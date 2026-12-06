@@ -8,6 +8,7 @@
 //! it gives is checked before it goes into a path.
 use crate::manage::status::AccessFailure;
 use crate::sync::rest::Rest;
+use crate::sync::za::crypto::KeyRef;
 use anyhow::{Context, Result, anyhow, ensure};
 use base64::Engine as _;
 use serde::Deserialize;
@@ -26,6 +27,10 @@ pub const MOST_MESSAGE: u64 =
 pub const MOST_OBJECT: u64 = 8 * 1024 * 1024;
 /// Messages per page of a listing.
 pub const PAGE: usize = 500;
+/// The most folder key records an account holds (the server's limit).
+pub const MOST_FOLDER_RECORDS: usize = 4096;
+/// The most bytes of one folder key record (the server's limit).
+const MOST_RECORD: usize = 16 * 1024;
 
 /// Where Pinal Mail's API is: Settings → Developer's value, else Pinal's.
 pub fn base() -> String {
@@ -121,6 +126,20 @@ pub fn valid_object_name(name: &str, extension: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'@'))
 }
 
+/// The key a mailbox's or collection's new content is sealed to, as the
+/// server says (`sealTo`): the service key (`fv`), or a folder key.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct SealTo {
+    pub fv: u64,
+    #[serde(default)]
+    pub folder: Option<String>,
+}
+impl SealTo {
+    pub fn key(&self) -> Result<KeyRef> {
+        KeyRef::from_parts(self.fv, self.folder.as_deref())
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct RemoteMailbox {
     pub id: String,
@@ -138,6 +157,9 @@ pub struct RemoteMailbox {
     pub total: i64,
     #[serde(default)]
     pub unread: i64,
+    /// The key its new mail is sealed to (servers with folder keys say).
+    #[serde(rename = "sealTo", default)]
+    pub seal_to: Option<SealTo>,
 }
 
 #[derive(Deserialize)]
@@ -184,12 +206,20 @@ pub struct Listed {
     pub sealed: bool,
     #[serde(default)]
     pub fv: Option<u64>,
+    /// The folder key its content key is sealed to; none for the service key.
+    #[serde(default)]
+    pub folder: Option<String>,
     #[serde(default)]
     pub ek: Option<String>,
     #[serde(default)]
     pub idx: Option<String>,
 }
 impl Listed {
+    /// The key its content key is sealed to, where it says (and that's a
+    /// key name).
+    pub fn key(&self) -> Option<KeyRef> {
+        KeyRef::from_parts(self.fv?, self.folder.as_deref()).ok()
+    }
     /// When it arrived, in seconds; 0 where the server didn't say.
     pub fn received(&self) -> i64 {
         chrono::DateTime::parse_from_rfc3339(&self.received_at)
@@ -223,7 +253,8 @@ pub struct Page {
 pub struct Append<'a> {
     pub mailbox: &'a str,
     pub blob_id: &'a str,
-    pub fv: u64,
+    /// The key `ek` is sealed to.
+    pub key: &'a KeyRef,
     pub ek: &'a [u8],
     pub idx: &'a [u8],
     pub file: &'a [u8],
@@ -254,6 +285,9 @@ pub struct Collection {
     pub components: String,
     #[serde(rename = "syncToken", default)]
     pub sync_token: i64,
+    /// The key its objects are sealed to (servers with folder keys say).
+    #[serde(rename = "sealTo", default)]
+    pub seal_to: Option<SealTo>,
 }
 
 #[derive(Deserialize)]
@@ -291,6 +325,76 @@ pub struct ObjectPage {
     /// More: the next page's `after`.
     #[serde(default)]
     pub after: Option<String>,
+}
+
+/// What a move answered: whether the message's content key should be
+/// sealed again, and to which key (its new mailbox's).
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Patched {
+    #[serde(default)]
+    pub rekey: bool,
+    #[serde(rename = "sealTo", default)]
+    pub seal_to: Option<SealTo>,
+}
+
+/// Which routes a folder key record belongs to: mail's (`m<id>`, and any
+/// name but a collection's) or calendars' and contacts' (`c<id>`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Folders {
+    Mail,
+    Dav,
+}
+impl Folders {
+    /// Which routes `folder`'s record is at.
+    pub fn of(folder: &str) -> Self {
+        if valid_id(folder, 'c') {
+            Folders::Dav
+        } else {
+            Folders::Mail
+        }
+    }
+    fn prefix(self) -> &'static str {
+        match self {
+            Folders::Mail => "/v1/mail/za/folders",
+            Folders::Dav => "/v1/dav/za/folders",
+        }
+    }
+}
+
+/// What the server does with a folder key record.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+pub struct FolderState {
+    pub folder: String,
+    pub version: u64,
+    /// Registered with a proof of the service key.
+    #[serde(default)]
+    pub verified: bool,
+    /// The service key version it was proven under.
+    #[serde(rename = "serviceVersion", default)]
+    pub service_version: Option<u64>,
+    /// New content is sealed to it.
+    #[serde(default)]
+    pub sealing: bool,
+    /// Refused for good (its `pub` or MAC was wrong).
+    #[serde(default)]
+    pub refused: bool,
+}
+
+/// An account's folder key records (as the apps wrote them) and what the
+/// server does with each.
+#[derive(Clone, Debug, Default)]
+pub struct FolderList {
+    pub records: Vec<Value>,
+    pub states: Vec<FolderState>,
+}
+
+/// A folder key registration challenge.
+#[derive(Clone, Debug)]
+pub struct Challenge {
+    pub sealed: Vec<u8>,
+    /// The service key version it's sealed to.
+    pub service_version: u64,
+    pub expires: i64,
 }
 
 /// Pinal Mail's API, signed in with the account's access token.
@@ -341,7 +445,7 @@ impl Api {
             (409, "not_zero_access") => anyhow!(NotZeroAccess),
             (409, "not_sealed") => anyhow!(NotSealedYet),
             (410, _) => anyhow!(StartOver),
-            (412, _) | (409, "exists") => anyhow!(Changed),
+            (412, _) | (409, "exists" | "refused") => anyhow!(Changed),
             (403, "insufficient_scope") => anyhow::Error::new(AccessFailure::Authentication)
                 .context(t!("zero-access-sign-in-again-for-access")),
             _ => self.rest.problem(status, &body, retry.as_deref()),
@@ -484,13 +588,16 @@ impl Api {
         let mut body = json!({
             "mailboxId": a.mailbox,
             "blobId": a.blob_id,
-            "fv": a.fv,
+            "fv": a.key.version(),
             "ek": b64(a.ek),
             "idx": b64(a.idx),
             "message": base64::engine::general_purpose::STANDARD.encode(a.file),
             "flags": a.flags,
             "receivedAt": chrono::DateTime::from_timestamp(a.received_at, 0).unwrap_or_default().to_rfc3339(),
         });
+        if let Some(f) = a.key.folder() {
+            body["folder"] = json!(f);
+        }
         if !a.message_id_hash.is_empty() {
             body["messageIdHash"] = json!(a.message_id_hash);
         }
@@ -505,8 +612,14 @@ impl Api {
         checked_id(&answer.id, 'e')?;
         Ok(answer)
     }
-    /// Sets a message's flags (all of them) and/or moves it.
-    pub fn patch(&self, id: &str, flags: Option<&[String]>, mailbox: Option<&str>) -> Result<()> {
+    /// Sets a message's flags (all of them) and/or moves it; a move says
+    /// whether its content key should be sealed again, and to which key.
+    pub fn patch(
+        &self,
+        id: &str,
+        flags: Option<&[String]>,
+        mailbox: Option<&str>,
+    ) -> Result<Patched> {
         let id = checked_id(id, 'e')?;
         let mut body = json!({});
         if let Some(flags) = flags {
@@ -515,12 +628,12 @@ impl Api {
         if let Some(m) = mailbox {
             body["mailboxId"] = json!(checked_id(m, 'm')?);
         }
-        self.with_body(
+        let answer = self.with_body(
             reqwest::Method::PATCH,
             &format!("/v1/mail/za/messages/{id}"),
             &body,
         )?;
-        Ok(())
+        Ok(serde_json::from_value(answer).unwrap_or_default())
     }
     pub fn delete(&self, id: &str) -> Result<()> {
         let id = checked_id(id, 'e')?;
@@ -534,13 +647,94 @@ impl Api {
             Err(e) => Err(e),
         }
     }
-    /// Its content key sealed again, to version `fv` (key rotation).
-    pub fn rekey(&self, id: &str, fv: u64, ek: &[u8]) -> Result<()> {
+    /// Its content key sealed again, to `key` (a move, a key rotation).
+    pub fn rekey(&self, id: &str, key: &KeyRef, ek: &[u8]) -> Result<()> {
         let id = checked_id(id, 'e')?;
+        let mut body = json!({"fv": key.version(), "ek": crate::sync::za::crypto::b64(ek)});
+        if let Some(f) = key.folder() {
+            body["folder"] = json!(f);
+        }
         self.with_body(
             reqwest::Method::POST,
             &format!("/v1/mail/za/messages/{id}/key"),
-            &json!({"fv": fv, "ek": crate::sync::za::crypto::b64(ek)}),
+            &body,
+        )?;
+        Ok(())
+    }
+
+    // Folder keys.
+
+    /// The account's folder key records at `which` routes. Records too
+    /// large, not objects, or past `MOST_FOLDER_RECORDS` are left out.
+    pub fn folders(&self, which: Folders) -> Result<FolderList> {
+        let answer = self.get(which.prefix(), MOST_PAGE)?;
+        let records: Vec<Value> = answer["folders"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| r.is_object() && r.to_string().len() <= MOST_RECORD)
+            .take(MOST_FOLDER_RECORDS)
+            .cloned()
+            .collect();
+        let states: Vec<FolderState> = answer["keys"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(MOST_FOLDER_RECORDS)
+            .filter_map(|k| serde_json::from_value(k.clone()).ok())
+            .collect();
+        Ok(FolderList { records, states })
+    }
+    /// A challenge for registering folder key `folder`.`version`.
+    pub fn folder_challenge(&self, folder: &str, version: u64) -> Result<Challenge> {
+        ensure!(
+            crate::sync::za::crypto::valid_folder(folder),
+            t!("zero-access-unexpected-answer")
+        );
+        let answer = self.with_body(
+            reqwest::Method::POST,
+            &format!(
+                "{}/{folder}/{version}/challenge",
+                Folders::of(folder).prefix()
+            ),
+            &json!({}),
+        )?;
+        let sealed = answer["challenge"]
+            .as_str()
+            .and_then(|c| crate::sync::za::crypto::unb64(c).ok())
+            .filter(|c| c.len() <= 256)
+            .with_context(|| t!("zero-access-unexpected-answer"))?;
+        Ok(Challenge {
+            sealed,
+            service_version: answer["serviceVersion"]
+                .as_u64()
+                .with_context(|| t!("zero-access-unexpected-answer"))?,
+            expires: answer["expires"]
+                .as_i64()
+                .with_context(|| t!("zero-access-unexpected-answer"))?,
+        })
+    }
+    /// Registers folder key record `record` (create-only) with `proof`,
+    /// the answer to its challenge.
+    pub fn put_folder(
+        &self,
+        folder: &str,
+        version: u64,
+        record: &Value,
+        proof: &str,
+    ) -> Result<()> {
+        ensure!(
+            crate::sync::za::crypto::valid_folder(folder),
+            t!("zero-access-unexpected-answer")
+        );
+        self.send(
+            self.rest
+                .request(
+                    reqwest::Method::PUT,
+                    &format!("{}/{folder}/{version}", Folders::of(folder).prefix()),
+                )?
+                .header("ZA-Proof", proof)
+                .json(record),
         )?;
         Ok(())
     }

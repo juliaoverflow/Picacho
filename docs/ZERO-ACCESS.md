@@ -4,7 +4,7 @@ How to bring Pinal's zero-access storage (the Zero-Access Storage and Access Spe
 "the spec") to Pinal Mail: Picacho Server (`Pinal Technologies/Picacho Mail/`,
 crate `picacho-server`) and this app (the GPUI mail client).
 
-**Status (2026-11-30):** Picacho **Server** has it (`Picacho Mail/src/za.rs`,
+**Status (2026-12-06):** Picacho **Server** has it (`Picacho Mail/src/za.rs`,
 pinaltech/Picacho-Server): sealing on arrival, migration of existing mail,
 Private-mode refusals, Open mode with app passwords (§4.1–4.5, §4.7), the
 ciphertext REST routes (§4.3, `src/jmap/za_rest.rs`), `/za/send` (§4.6), and
@@ -18,10 +18,15 @@ password, and sealed calendars and contacts (`src/sync/za/`,
 choosing.
 
 Differences from the plan below, as built: content keys are sealed to the
-mail **service** key (no per-mailbox folder keys yet), bound to the blob key;
-the sealed key is in both the blob header (`PZM1`) and the row
-(`za1:<account>:<version>:<ek>:<index>` in `envelope`), so copies and moves
-need no resealing.
+mailbox's **folder key** (`m<mailbox id>`; `c<collection id>` for a calendar
+or address book) once one is registered, else to the mail **service** key,
+bound to the blob key; the sealed key is in both the blob header (`PZM1`, or
+`PZM2` naming the folder) and the row (`za1:<account>:<key>:<ek>:<index>` in
+`envelope`, `<key>` being `<version>` or `<folder>.<version>`). Copies share
+one blob; a move asks for the content key to be sealed again to the new
+mailbox's key. There is no `za_message`/`za_folder` table split as planned in
+4.1: the row keeps the sealed key, and `za_folders` keeps the records (with
+whether each was proven, and under which service key version).
 
 ---
 
@@ -254,9 +259,18 @@ The app signs in to Pinal as a native developer app (`Service::Pinal`).
 ### Picacho, as built
 
 - **Formats** (`src/sync/za/crypto.rs`): HPKE (the `hpke` crate, the
-  version Picacho Server uses), `wrap`, `PZA1`, `PZM1` and `PZD1`, with
-  known-answer tests that open what the server's own functions sealed
-  (`tests/fixtures/za-vectors.json`). The index sealed with app-stored
+  version Picacho Server uses), `wrap`, `PZA1`, `PZM1`/`PZM2` and
+  `PZD1`/`PZD2` (the `2`s name a folder key: "PZM2" | version u32 | folder
+  length u8 | folder | ek length u16 | ek | file; "PZD2" the same with the
+  object's 16-byte id before the ek length), folder key records (`make_record`,
+  `check_record`, `folder_mac`: HMAC-SHA256 keyed by HKDF(service private key,
+  `"pinal-za/v1 folder-mac"`) over za.js's canonical JSON of the record
+  without `mac`), with known-answer tests that open what the server's own
+  functions sealed (`tests/fixtures/za-vectors.json`, and
+  `za-folder-vectors.json` printed by the server's
+  `za::za_tests::write_folder_vectors`); the server opens what Picacho makes
+  the same way (its `tests/fixtures/za-app-folder-vectors.json`, printed by
+  `sync::za::crypto::tests::write_app_folder_vectors`). The index sealed with app-stored
   messages is made by the server's `mime::summarize`, vendored as
   `src/sync/za/summary.rs`, so the server serves them in Open mode as mail it
   sealed (pinned by a test against the same vectors).
@@ -280,15 +294,36 @@ The app signs in to Pinal as a native developer app (`Service::Pinal`).
 - **Sync** (`src/manage/zero_access.rs`): each mailbox is listed newest
   first the first time (`?before=<uid>`), then by mod-sequence with the
   UIDs gone; rows are `{account}:za:{id}`, with UID, flags, key version and
-  sealed key in the store's `za_messages`. Flags are sent whole (`PATCH`
-  replaces them). Moves need no reseal (content keys are sealed to the
-  service key, not per-folder keys). Searching the server lists the mailbox
-  and matches opened indexes here.
+  sealed key in the store's `za_messages`, with the folder key it's sealed
+  to. Flags are sent whole (`PATCH` replaces them). A move whose answer says
+  `rekey: true` reseals the content key to the `sealTo` it names
+  (`POST …/messages/{id}/key` with `{fv, folder, ek}`); a reseal that fails
+  leaves the message sealed to the key it had, which still opens here.
+  Searching the server lists the mailbox and matches opened indexes here.
+- **Folder keys** (`src/manage/zero_access.rs`): where the server says each
+  mailbox's and collection's `sealTo` (one with folder keys) and it's the
+  service key, each check makes up to four folder keys: a fresh X25519 key,
+  its private half sealed to the current service key in its record (with
+  its MAC), registered at `PUT /v1/{mail,dav}/za/folders/{folder}/{version}`
+  with `ZA-Proof`, the answer to `POST …/challenge` (opened with the AAD
+  computed here, never the server's). Records are listed only when content
+  names a folder key not opened yet, and opened keys are kept in memory for
+  the account (`ZaFolders`), never in the cache or the keychain. A record is
+  read with once its sealed key opens and matches `pub`; content is sealed
+  to it (appends, Sent copies, drafts, notes, new events and cards) only
+  when its MAC is right and it was made under the current service key, else
+  to the service key. A record that isn't Picacho's (its `pub` not its
+  sealed key's) is never used, and the mailbox gets a new version. Content
+  sealed to a folder key whose record only a newer service key opens (as
+  the server says) asks to sign in again, as an unknown version does.
 - **Rotation**: a message sealed to a version the device lacks makes the
   account ask to sign in again (a fresh grant). With a newer version
-  granted, each check reseals a few pages of older messages' keys
-  (`POST …/messages/{id}/key`) and older calendar objects and cards (opened
-  and sealed again); once all are, Picacho calls
+  granted, each check reseals a few pages of messages sealed to an older
+  version or to a folder key made under one (whose record only the old key
+  opens) to their mailbox's key now (`POST …/messages/{id}/key`), and such
+  calendar objects and cards (opened and sealed again to their collection's
+  key); new folder keys are made under the new version meanwhile. Once all
+  are, Picacho calls
   `POST /api/keys/services/mail/retire` with `{version}` and forgets the key.
   Without calendar and contacts access, nothing is retired.
 - **Mode and rotation, at each check**: `GET /v1/mail/za/mailboxes` also
@@ -315,7 +350,9 @@ The app signs in to Pinal as a native developer app (`Service::Pinal`).
 - **Server additions this needed**: `accountId`, mailbox counts, and Mail's
   mode and key version in the REST answers, newest-first paging (`before`), paging in SQL with a
   `(mailbox_id, modseq, uid)` index, mailbox create/rename/delete routes,
-  and `/v1/dav/za`.
+  and `/v1/dav/za`; for folder keys, `sealTo` on mailboxes and collections,
+  `folder` beside `fv` in listings and reseals, `rekey`/`sealTo` in a move's
+  answer, `PZM2`/`PZD2`, and the folder routes with their challenge.
 
 ## 6. Order of work
 

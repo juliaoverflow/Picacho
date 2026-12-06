@@ -22,15 +22,44 @@
 //! The keys live in the keychain with the account's tokens (`Secret`);
 //! opened indexes and sources are kept in the cache like any other mail
 //! (encrypted where Settings → Privacy encrypts it).
+//!
+//! Folder keys (ZERO-ACCESS.md §3): the server may seal a mailbox's mail
+//! (`m<id>`), or a calendar's or address book's objects (`c<id>`), to a
+//! folder key whose private half is sealed to the service key in its
+//! record. Records are listed only when a message or object names a folder
+//! key this device hasn't opened, and opened keys are kept in memory per
+//! account (`ZaFolders`), never in the cache or the keychain. A record is
+//! read with once its sealed key opens and matches its `pub`; content is
+//! sealed to it only when its MAC is right too and it was made under the
+//! current service key. Where the server says what a mailbox's or
+//! collection's content is sealed to (`sealTo`) and it has no folder key,
+//! this device makes one (`za_make_folder_keys`, a few each check) and
+//! registers it with a proof of the service key. After a move the server
+//! asks for the content key to be sealed again to the new mailbox's key;
+//! after a rotation, what's sealed to an old service key, or to a folder
+//! key made under one, is sealed again before the old key is retired.
 use super::*;
 use crate::manage::store::ZaRow;
 use crate::sync::za::api::{self, Api, Listed, RemoteMailbox};
-use crate::sync::za::crypto::{self, KeyRing};
+use crate::sync::za::crypto::{self, KeyRef, KeyRing};
 use crate::sync::za::index::{self, Flags, Index};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
 
 /// How a row's id names its server message.
 const ROW: &str = ":za:";
+/// The most folder keys made for mailboxes and collections in one check.
+pub(super) const MAKE_PER_CHECK: usize = 4;
+
+/// An account's folder keys opened from their records: the keys, and for
+/// each the service key version it was made under and whether its MAC is
+/// right (only then is content sealed to it). Memory only.
+#[derive(Clone, Default)]
+pub(super) struct ZaFolders {
+    ring: KeyRing,
+    made: BTreeMap<(String, u64), (u64, bool)>,
+}
 /// The most messages of one mailbox gone through to empty it or mark it read.
 const MOST: usize = 50_000;
 
@@ -159,7 +188,21 @@ struct Listing {
 /// keys the grant gave.
 pub(super) struct ZaSession {
     pub(super) api: Api,
-    pub(super) ring: KeyRing,
+    /// The service keys, and the folder keys opened so far.
+    ring: std::cell::RefCell<KeyRing>,
+    /// Each opened folder key's service key version, and whether its MAC is right.
+    made: std::cell::RefCell<BTreeMap<(String, u64), (u64, bool)>>,
+    /// The folder key records were listed this session (once at most).
+    folders_listed: std::cell::Cell<bool>,
+    /// What the server said of each record, as last listed.
+    folder_states: std::cell::RefCell<Vec<api::FolderState>>,
+    /// Folder keys whose records are sealed to a newer service key than
+    /// this device was granted (as the server says): a fresh grant opens them.
+    not_granted: std::cell::RefCell<std::collections::HashSet<(String, u64)>>,
+    /// The account's calendars and address books, as last listed.
+    collections: std::cell::RefCell<Option<Vec<api::Collection>>>,
+    /// The account's id here (whose `ZaFolders` this session adds to).
+    account: String,
     /// The account's number at the server (what content keys are bound to).
     pub(super) server_account: i64,
     /// The key version Picacho seals to.
@@ -187,9 +230,26 @@ impl ZaSession {
     fn reload(&self) {
         self.boxes.borrow_mut().take();
     }
-    /// The public key new content is sealed to.
+    /// The current service key's public half: new content goes to it
+    /// where no folder key is to be sealed to.
     pub(super) fn public(&self) -> Result<[u8; 32]> {
-        self.ring.public(self.version)
+        self.ring.borrow().public(self.version)
+    }
+    /// The keys (service and folder keys opened so far).
+    pub(super) fn ring(&self) -> std::cell::Ref<'_, KeyRing> {
+        self.ring.borrow()
+    }
+    /// Whether `key` is the current service key, or a folder key made
+    /// under it: nothing to reseal before an old version is retired.
+    fn current(&self, key: &KeyRef) -> bool {
+        match key {
+            KeyRef::Service(v) => *v == self.version,
+            KeyRef::Folder(f, v) => self
+                .made
+                .borrow()
+                .get(&(f.clone(), *v))
+                .is_some_and(|(under, _)| *under == self.version),
+        }
     }
     /// A page of a listing, which must be this account's: content keys
     /// are bound to its number, and a page of another's isn't taken in.
@@ -205,6 +265,21 @@ impl ZaSession {
     }
     fn changes(&self, mailbox: &str, since: i64, cursor: Option<&str>) -> Result<api::Page> {
         self.checked(self.api.changes(mailbox, since, cursor)?)
+    }
+    /// `needs_new_grant`, and for a folder key whose record only a newer
+    /// service key than this device's opens, the same: sign in again.
+    fn needs_new_grant(&self, key: &KeyRef, e: anyhow::Error) -> anyhow::Error {
+        let not_granted = e.downcast_ref::<crypto::UnknownFolderKey>().is_some()
+            && key.folder().is_some_and(|f| {
+                self.not_granted
+                    .borrow()
+                    .contains(&(f.to_owned(), key.version()))
+            });
+        if not_granted {
+            return anyhow::Error::new(AccessFailure::Authentication)
+                .context(t!("zero-access-keys-rotated"));
+        }
+        needs_new_grant(e)
     }
 }
 
@@ -240,9 +315,22 @@ impl Backend {
                 .context(t!("zero-access-keys-rotated"))
         );
         let api = Api::new(&self.za_base(), &secret.access_token, self.tls_connector()?)?;
+        // Folder keys opened before, in this process.
+        let mut ring = ring;
+        let mut made = BTreeMap::new();
+        if let Some(f) = self.za_folders.lock().unwrap().get(&a.id) {
+            ring.merge(&f.ring);
+            made = f.made.clone();
+        }
         let mut session = ZaSession {
             api,
-            ring,
+            ring: std::cell::RefCell::new(ring),
+            made: std::cell::RefCell::new(made),
+            folders_listed: std::cell::Cell::new(false),
+            folder_states: std::cell::RefCell::new(Vec::new()),
+            not_granted: std::cell::RefCell::new(std::collections::HashSet::new()),
+            collections: std::cell::RefCell::new(None),
+            account: a.id.clone(),
             server_account: za.server_account,
             version: za.version,
             boxes: std::cell::RefCell::new(None),
@@ -266,7 +354,7 @@ impl Backend {
         if let Some(mode) = mode {
             self.update_za(a, |z| z.mode = mode)?;
         }
-        if version.is_some_and(|v| v > s.version && s.ring.private(v).is_err()) {
+        if version.is_some_and(|v| v > s.version && s.ring().private(v).is_err()) {
             return Err(anyhow::Error::new(AccessFailure::Authentication)
                 .context(t!("zero-access-keys-rotated")));
         }
@@ -307,6 +395,320 @@ impl Backend {
         Ok(())
     }
 
+    /// Lists the account's folder key records (once a session) and opens
+    /// those not opened yet with the service keys: each checked
+    /// (`crypto::check_record`), kept in the session and in memory for the
+    /// account. Calendars' and contacts' records need their scopes: without
+    /// them, mail's alone.
+    fn za_list_folders(&self, s: &ZaSession) -> Result<()> {
+        if s.folders_listed.replace(true) {
+            return Ok(());
+        }
+        let mut lists = vec![s.api.folders(api::Folders::Mail)?];
+        match s.api.folders(api::Folders::Dav) {
+            Ok(l) => lists.push(l),
+            Err(e) => {
+                eprintln!("Picacho: calendars' and contacts' folder keys aren't listed: {e:#}")
+            }
+        }
+        let mut states = Vec::new();
+        for list in lists {
+            for record in &list.records {
+                let (Some(folder), Some(version)) = (
+                    record.get("folder").and_then(|v| v.as_str()),
+                    record.get("version").and_then(Value::as_u64),
+                ) else {
+                    continue;
+                };
+                let key = KeyRef::Folder(folder.to_owned(), version);
+                if s.ring().has(&key) {
+                    continue;
+                }
+                let checked = crypto::check_record(&s.ring(), folder, version, record);
+                match checked {
+                    crypto::RecordCheck::Opened {
+                        private,
+                        under,
+                        verified,
+                    } => {
+                        if !verified {
+                            eprintln!(
+                                "Picacho: folder key {folder}.{version}'s record doesn't check out; it's read with, never sealed to"
+                            );
+                        }
+                        s.ring.borrow_mut().insert_folder(folder, version, private);
+                        s.made
+                            .borrow_mut()
+                            .insert((folder.to_owned(), version), (under, verified));
+                    }
+                    crypto::RecordCheck::Forged => {
+                        eprintln!(
+                            "Picacho: folder key {folder}.{version}'s record wasn't made with this account's key; it isn't used"
+                        );
+                        // Known, so a mailbox sealed to it gets a new one.
+                        s.made
+                            .borrow_mut()
+                            .insert((folder.to_owned(), version), (0, false));
+                    }
+                    crypto::RecordCheck::Unopened => {
+                        // Proven under a service key newer than this
+                        // device's: what's sealed to it needs a fresh grant.
+                        let newer = list.states.iter().any(|st| {
+                            st.folder == folder
+                                && st.version == version
+                                && st.service_version.is_some_and(|v| v > s.version)
+                        });
+                        if newer {
+                            s.not_granted
+                                .borrow_mut()
+                                .insert((folder.to_owned(), version));
+                        }
+                    }
+                }
+            }
+            states.extend(list.states);
+        }
+        *s.folder_states.borrow_mut() = states;
+        let mut cache = self.za_folders.lock().unwrap();
+        let kept = cache.entry(s.account.clone()).or_default();
+        let ring = s.ring();
+        for (folder, version) in ring.folder_keys() {
+            let key = KeyRef::Folder(folder.to_owned(), version);
+            if let Ok(k) = ring.private_for(&key) {
+                kept.ring
+                    .insert_folder(folder, version, zeroize::Zeroizing::new(*k));
+            }
+        }
+        kept.made
+            .extend(s.made.borrow().iter().map(|(k, v)| (k.clone(), *v)));
+        Ok(())
+    }
+
+    /// The keys, with `key` among them where its record opens (listed once
+    /// a session when a folder key isn't opened yet).
+    fn za_ring<'s>(&self, s: &'s ZaSession, key: &KeyRef) -> Result<std::cell::Ref<'s, KeyRing>> {
+        if key.folder().is_some() && !s.ring().has(key) && !s.folders_listed.get() {
+            self.za_list_folders(s)?;
+        }
+        Ok(s.ring.borrow())
+    }
+
+    /// What content of a mailbox or collection whose server says `seal_to`
+    /// is sealed to here, and its public key: that folder key where it's
+    /// opened, its MAC is right and it was made under the current service
+    /// key; else the current service key.
+    fn za_target(
+        &self,
+        s: &ZaSession,
+        seal_to: Option<&api::SealTo>,
+    ) -> Result<(KeyRef, [u8; 32])> {
+        if let Some(key) = seal_to
+            .and_then(|t| t.key().ok())
+            .filter(|k| k.folder().is_some())
+        {
+            let ring = self.za_ring(s, &key)?;
+            let usable = s
+                .made
+                .borrow()
+                .get(&(key.folder().unwrap_or_default().to_owned(), key.version()))
+                .is_some_and(|(under, verified)| *verified && *under == s.version);
+            if usable && let Ok(private) = ring.private_for(&key) {
+                return Ok((key.clone(), crypto::public_of(private)?));
+            }
+        }
+        Ok((KeyRef::Service(s.version), s.public()?))
+    }
+
+    /// A stored message, opened with the key its header names.
+    fn za_open_message(&self, s: &ZaSession, blob_id: &str, data: &[u8]) -> Result<Vec<u8>> {
+        let (key, _, _) = crypto::message_header(data)?;
+        crypto::open_message(&*self.za_ring(s, &key)?, s.server_account, blob_id, data)
+            .map_err(|e| s.needs_new_grant(&key, e))
+    }
+    fn za_open_message_prefix(&self, s: &ZaSession, blob_id: &str, data: &[u8]) -> Result<Vec<u8>> {
+        let (key, _, _) = crypto::message_header(data)?;
+        crypto::open_message_prefix(&*self.za_ring(s, &key)?, s.server_account, blob_id, data)
+            .map_err(|e| s.needs_new_grant(&key, e))
+    }
+    /// A sealed calendar object or card, opened with the key it names.
+    fn za_open_dav(&self, s: &ZaSession, data: &[u8]) -> Result<Vec<u8>> {
+        let key = crypto::dav_key(data)?;
+        crypto::open_dav(&*self.za_ring(s, &key)?, data).map_err(|e| s.needs_new_grant(&key, e))
+    }
+
+    /// Seals a message's content key (`row`'s, sealed to its `fv` and
+    /// `folder`) again to what its mailbox's `seal_to` says, as the server
+    /// asks after a move: the row then names its new key.
+    fn za_rekey_row(
+        &self,
+        s: &ZaSession,
+        id: &str,
+        row: &mut ZaRow,
+        seal_to: Option<&api::SealTo>,
+    ) -> Result<()> {
+        if row.ek.is_empty() || !api::valid_blob_id(&row.blob) {
+            return Ok(());
+        }
+        let from = KeyRef::from_parts(
+            row.fv,
+            (!row.folder.is_empty()).then_some(row.folder.as_str()),
+        )?;
+        let (to, public) = self.za_target(s, seal_to)?;
+        if from == to {
+            return Ok(());
+        }
+        let resealed = crypto::reseal_key(
+            &*self.za_ring(s, &from)?,
+            &from,
+            &crypto::unb64(&row.ek)?,
+            s.server_account,
+            &row.blob,
+            &public,
+        )
+        .map_err(needs_new_grant)?;
+        s.api.rekey(id, &to, &resealed)?;
+        row.fv = to.version();
+        row.folder = to.folder().unwrap_or_default().to_owned();
+        row.ek = crypto::b64(&resealed);
+        Ok(())
+    }
+
+    /// Moves message `id` (`row`) to mailbox `mb`, with `flags` where they
+    /// change too, and seals its content key again where the server asks.
+    /// A reseal that fails leaves it sealed to the key it had, which still
+    /// opens here: the move stands.
+    fn za_move(
+        &self,
+        s: &ZaSession,
+        id: &str,
+        row: &mut ZaRow,
+        mb: &RemoteMailbox,
+        flags: Option<&[String]>,
+    ) -> Result<()> {
+        let patched = s.api.patch(id, flags, Some(&mb.id))?;
+        row.mailbox = mb.id.clone();
+        // Its UID there is the server's to say (the next listing).
+        row.uid = 0;
+        if patched.rekey {
+            let seal_to = patched.seal_to.as_ref().or(mb.seal_to.as_ref());
+            if let Err(e) = self.za_rekey_row(s, id, row, seal_to) {
+                eprintln!("Picacho: a moved zero-access message ({id}) keeps its key: {e:#}");
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes and registers folder keys for the mailboxes or collections
+    /// `wanting` (their folder names: `m<id>`, `c<id>`), at most
+    /// `MAKE_PER_CHECK`: each a fresh keypair whose private half is sealed
+    /// to the current service key in its record, with its MAC, registered
+    /// with the answer to the server's challenge. Best effort: one that
+    /// fails is tried again next check, and none of it stops the check.
+    fn za_make_folder_keys(&self, s: &ZaSession, wanting: &[String]) {
+        if wanting.is_empty() {
+            return;
+        }
+        if let Err(e) = self.za_list_folders(s) {
+            eprintln!("Picacho: folder keys aren't made now: {e:#}");
+            return;
+        }
+        for folder in wanting
+            .iter()
+            .filter(|f| crypto::valid_folder(f))
+            .take(MAKE_PER_CHECK)
+        {
+            if let Err(e) = self.za_make_folder_key(s, folder) {
+                eprintln!("Picacho: no folder key for {folder} yet: {e:#}");
+                // The server's key version or this sign-in's scopes: the
+                // rest would fail alike.
+                if e.downcast_ref::<AccessFailure>().is_some()
+                    || e.downcast_ref::<crypto::Unopenable>().is_some()
+                {
+                    return;
+                }
+            }
+        }
+    }
+    fn za_make_folder_key(&self, s: &ZaSession, folder: &str) -> Result<()> {
+        // The next version of this folder's records.
+        let version = s
+            .folder_states
+            .borrow()
+            .iter()
+            .filter(|st| st.folder == folder)
+            .map(|st| st.version)
+            .chain(
+                s.made
+                    .borrow()
+                    .keys()
+                    .filter(|(f, _)| f == folder)
+                    .map(|(_, v)| *v),
+            )
+            .max()
+            .unwrap_or(0)
+            + 1;
+        ensure!(
+            version <= crypto::MOST_VERSION,
+            "too many folder key versions"
+        );
+        let created = chrono::Utc::now().timestamp();
+        let (record, private) =
+            crypto::make_record(&s.ring(), s.version, folder, version, created)?;
+        let challenge = s.api.folder_challenge(folder, version)?;
+        // Sealed to the key this device seals to: else it's behind (or
+        // ahead of) the server, and a fresh grant comes first.
+        ensure!(challenge.service_version == s.version, crypto::Unopenable);
+        let aad = crypto::challenge_aad(
+            s.server_account,
+            folder,
+            version,
+            s.version,
+            challenge.expires,
+        );
+        let proof = crypto::answer_challenge(
+            s.ring().private(s.version)?,
+            &challenge.sealed,
+            &aad,
+            challenge.expires,
+        )?;
+        s.api.put_folder(folder, version, &record, &proof)?;
+        s.ring
+            .borrow_mut()
+            .insert_folder(folder, version, private.clone());
+        s.made
+            .borrow_mut()
+            .insert((folder.to_owned(), version), (s.version, true));
+        let mut cache = self.za_folders.lock().unwrap();
+        let kept = cache.entry(s.account.clone()).or_default();
+        kept.ring.insert_folder(folder, version, private);
+        kept.made
+            .insert((folder.to_owned(), version), (s.version, true));
+        Ok(())
+    }
+
+    /// The folder names of those of `of` (folder name, what the server
+    /// says it seals to) that want a folder key made here: sealed to the
+    /// service key, or to a folder key opened here that isn't sealed to
+    /// (its MAC wrong, made under an older service key, or not made with
+    /// this account's key). One sealed to a folder key not opened here
+    /// yet (made by another device) is left. A server that says nothing
+    /// (an older one) gets none.
+    fn za_wanting<'a>(
+        &self,
+        s: &ZaSession,
+        of: impl Iterator<Item = (String, Option<&'a api::SealTo>)>,
+    ) -> Vec<String> {
+        let made = s.made.borrow();
+        of.filter_map(|(folder, seal_to)| match seal_to?.key().ok()? {
+            KeyRef::Service(_) => Some(folder),
+            KeyRef::Folder(f, v) => match made.get(&(f, v)) {
+                Some((under, verified)) if !(*verified && *under == s.version) => Some(folder),
+                _ => None,
+            },
+        })
+        .collect()
+    }
+
     /// A listed message's index, opened. None for one not sealed yet; a
     /// row saying it can't be opened for one that doesn't open (tampered
     /// with, or sealed to keys this device hasn't).
@@ -314,7 +716,7 @@ impl Backend {
         if !l.sealed {
             return Ok(None);
         }
-        let (Some(fv), Some(ek), Some(idx)) = (l.fv, l.ek.as_deref(), l.idx.as_deref()) else {
+        let (Some(key), Some(ek), Some(idx)) = (l.key(), l.ek.as_deref(), l.idx.as_deref()) else {
             return Ok(Some(unopenable()));
         };
         if !api::valid_blob_id(&l.blob_id) {
@@ -326,11 +728,12 @@ impl Backend {
         if idx.len() > index::MOST_INDEX + 64 {
             return Ok(Some(unopenable()));
         }
-        match crypto::open_index(&s.ring, s.server_account, &l.blob_id, fv, &ek, &idx) {
+        let opened = self.za_ring(s, &key).and_then(|ring| {
+            crypto::open_index(&ring, s.server_account, &l.blob_id, &key, &ek, &idx)
+        });
+        match opened.map_err(|e| s.needs_new_grant(&key, e)) {
             Ok(json) => Ok(Some(Index::parse(&json).unwrap_or_else(|_| unopenable()))),
-            Err(e) if e.downcast_ref::<crypto::UnknownVersion>().is_some() => {
-                Err(needs_new_grant(e))
-            }
+            Err(e) if e.downcast_ref::<AccessFailure>().is_some() => Err(e),
             Err(e) => {
                 eprintln!(
                     "Picacho: a zero-access message ({}) doesn't open: {e:#}",
@@ -460,6 +863,7 @@ impl Backend {
                 uid: l.uid,
                 flags: l.flags.join(" "),
                 fv: l.fv.unwrap_or(0),
+                folder: l.folder.clone().unwrap_or_default(),
                 ek: l.ek.clone().unwrap_or_default(),
                 blob: l.blob_id.clone(),
                 structure: index.bodystructure.clone(),
@@ -606,6 +1010,12 @@ impl Backend {
         let boxes = s.boxes()?;
         self.za_keys_said(a, &s)?;
         let _ = self.store.save_folders(&a.id, &remote_folders(&boxes));
+        // Folder keys for mailboxes the server seals to the service key.
+        let wanting = self.za_wanting(&s, boxes.iter().map(|b| (b.id.clone(), b.seal_to.as_ref())));
+        if !wanting.is_empty() {
+            self.za_make_folder_keys(&s, &wanting);
+            s.reload();
+        }
         let targets: Vec<&RemoteMailbox> = match mailbox.folder() {
             Folder::All | Folder::Starred => boxes
                 .iter()
@@ -708,8 +1118,7 @@ impl Backend {
         let s = self.za_session(a)?;
         let sealed = s.api.blob(id)?;
         self.note_traffic(a, sealed.len());
-        let raw = crypto::open_message(&s.ring, s.server_account, &row.blob, &sealed)
-            .map_err(needs_new_grant)?;
+        let raw = self.za_open_message(&s, &row.blob, &sealed)?;
         ensure!(
             raw.len() <= large::MAX_DOWNLOAD.max(MAX_MESSAGE),
             t!("zero-access-message-too-large")
@@ -817,21 +1226,25 @@ impl Backend {
         let estimate =
             leaves[..=last].iter().map(|l| l.size).sum::<usize>() + 32 * 1024 + 1024 * (last + 1);
         let ek = crypto::unb64(&row.ek).map(|k| k.len()).unwrap_or(256);
+        let key = KeyRef::from_parts(
+            row.fv,
+            (!row.folder.is_empty()).then_some(row.folder.as_str()),
+        )
+        .unwrap_or(KeyRef::Service(row.fv));
         let s = self.za_session(a)?;
         for want in [estimate, estimate.saturating_mul(4)] {
             if want > MOST_AHEAD {
                 break;
             }
-            let bytes = (10 + ek + crypto::file_bytes_for(want)) as u64;
+            let bytes =
+                (crypto::message_header_len(&key, ek) + crypto::file_bytes_for(want)) as u64;
             let (data, total) = s.api.blob_prefix(id, bytes)?;
             self.note_traffic(a, data.len());
             if data.len() as u64 >= total {
-                let raw = crypto::open_message(&s.ring, s.server_account, &row.blob, &data)
-                    .map_err(needs_new_grant)?;
+                let raw = self.za_open_message(&s, &row.blob, &data)?;
                 return Ok(ZaAhead::Whole(raw));
             }
-            let plain = crypto::open_message_prefix(&s.ring, s.server_account, &row.blob, &data)
-                .map_err(needs_new_grant)?;
+            let plain = self.za_open_message_prefix(&s, &row.blob, &data)?;
             if let Some(next) = text_of_prefix(a, m, &plain, &leaves)? {
                 return Ok(ZaAhead::Text(Box::new(next)));
             }
@@ -882,14 +1295,10 @@ impl Backend {
                 if unpinned {
                     flags.set(crate::sync::transport::PINNED_KEYWORD, false);
                 }
-                s.api
-                    .patch(id, unpinned.then_some(&flags.0), Some(&mb.id))?;
+                self.za_move(&s, id, &mut row, mb, unpinned.then_some(&flags.0))?;
                 if unpinned {
                     row.flags = flags.joined();
                 }
-                // Its UID there is the server's to say (the next listing).
-                row.mailbox = mb.id.clone();
-                row.uid = 0;
             } else {
                 let mut flags = Flags::parse(&row.flags);
                 match change {
@@ -1021,13 +1430,10 @@ impl Backend {
         );
         let index = Index::of(raw);
         let blob_id = crypto::blob_id();
-        let sealed = crypto::seal_message(
-            &s.public()?,
-            s.server_account,
-            &blob_id,
-            raw,
-            &index.to_json(),
-        )?;
+        // To the mailbox's folder key where there's one to seal to.
+        let (key, public) = self.za_target(s, mb.seal_to.as_ref())?;
+        let sealed =
+            crypto::seal_message(&public, s.server_account, &blob_id, raw, &index.to_json())?;
         let (msgid, refs) = index.hashes(s.server_account);
         let received = index
             .meta()
@@ -1037,7 +1443,7 @@ impl Backend {
         let appended = s.api.append(&api::Append {
             mailbox: &mb.id,
             blob_id: &blob_id,
-            fv: s.version,
+            key: &key,
             ek: &sealed.ek,
             idx: &sealed.idx,
             file: &sealed.file,
@@ -1139,8 +1545,7 @@ impl Backend {
                 continue;
             }
             let stored = s.api.blob(id)?;
-            let raw = crypto::open_message(&s.ring, s.server_account, blob, &stored)
-                .map_err(needs_new_grant)?;
+            let raw = self.za_open_message(&s, blob, &stored)?;
             ensure!(
                 raw.len() <= MAX_MESSAGE,
                 t!("zero-access-message-too-large")
@@ -1374,6 +1779,8 @@ impl Backend {
             ring.merge(&g.ring);
             ring.forget(&old.retired);
             secret.za_keys = ring.to_json().to_string();
+            // Folder keys are opened again with the keys this grant gave.
+            self.za_folders.lock().unwrap().remove(&account.id);
             secret.za_identity = crypto::b64(&g.identity);
             next.zero_access = Some(ZeroAccess {
                 mode: g.mode,
@@ -1462,21 +1869,24 @@ impl Backend {
     // Key rotation.
 
     /// After a key rotation (a newer version granted), reseals the content
-    /// keys of messages sealed to older versions to the current one, a few
-    /// pages each time; once every mailbox (and the calendars and contacts,
-    /// where this sign-in reaches them) holds nothing sealed to an old
-    /// version, tells Pinal Accounts it can retire it, and forgets its key.
+    /// keys of messages sealed to older versions, or to folder keys made
+    /// under them (whose records only an old key opens), to what their
+    /// mailbox's content is sealed to now, a few pages each time; once every
+    /// mailbox (and the calendars and contacts, where this sign-in reaches
+    /// them) holds nothing sealed so, tells Pinal Accounts it can retire the
+    /// old versions, and forgets their keys.
     fn reseal_za(&self, a: &Account, s: &ZaSession) -> Result<()> {
         let za = a.zero_access.clone().unwrap_or_default();
         let old: Vec<u64> = s
-            .ring
+            .ring()
             .versions()
             .filter(|v| *v < s.version && !za.retired.contains(v))
             .collect();
         if old.is_empty() {
             return Ok(());
         }
-        let public = s.public()?;
+        // Which folder keys were made under which service key.
+        self.za_list_folders(s)?;
         let key = format!("za_reseal:{}", a.id);
         #[derive(Default, Serialize, Deserialize)]
         struct Progress {
@@ -1512,24 +1922,26 @@ impl Backend {
                 }
                 pages += 1;
                 let page = s.newest(&mb.id, progress.before, api::PAGE)?;
+                let (to, public) = self.za_target(s, mb.seal_to.as_ref())?;
                 for l in &page.messages {
-                    let (Some(fv), Some(ek)) = (l.fv, l.ek.as_deref()) else {
+                    let (Some(from), Some(ek)) = (l.key(), l.ek.as_deref()) else {
                         continue;
                     };
-                    if fv >= s.version || !api::valid_blob_id(&l.blob_id) {
+                    if s.current(&from) || !api::valid_blob_id(&l.blob_id) {
                         continue;
                     }
                     let resealed = crypto::reseal_key(
-                        &s.ring,
-                        fv,
+                        &*self.za_ring(s, &from)?,
+                        &from,
                         &crypto::unb64(ek)?,
                         s.server_account,
                         &l.blob_id,
                         &public,
                     )?;
-                    s.api.rekey(&l.id, s.version, &resealed)?;
+                    s.api.rekey(&l.id, &to, &resealed)?;
                     if let Some(mut row) = self.store.za_row(&row_id(a, &l.id))? {
-                        row.fv = s.version;
+                        row.fv = to.version();
+                        row.folder = to.folder().unwrap_or_default().to_owned();
                         row.ek = crypto::b64(&resealed);
                         self.store.save_za_rows(&a.id, std::slice::from_ref(&row))?;
                     }
@@ -1542,9 +1954,9 @@ impl Backend {
             progress.done.push(mb.id.clone());
             progress.before = 0;
         }
-        // Calendars and contacts are sealed to the same key.
+        // Calendars and contacts are sealed to the same keys.
         if !progress.dav {
-            match self.reseal_za_dav(s, &public) {
+            match self.reseal_za_dav(s) {
                 Ok(()) => progress.dav = true,
                 Err(e) => {
                     // Without calendar and contacts access, nothing old can
@@ -1578,11 +1990,14 @@ impl Backend {
         Ok(())
     }
 
-    /// Reseals every calendar object and card sealed to an older key.
-    fn reseal_za_dav(&self, s: &ZaSession, public: &[u8; 32]) -> Result<()> {
+    /// Reseals every calendar object and card sealed to an older key (or a
+    /// folder key made under one) to what its collection's objects are
+    /// sealed to now.
+    fn reseal_za_dav(&self, s: &ZaSession) -> Result<()> {
         let (number, collections) = s.api.collections()?;
         for c in collections {
             let extension = if c.kind == "calendar" { ".ics" } else { ".vcf" };
+            let (to, public) = self.za_target(s, c.seal_to.as_ref())?;
             let mut after: Option<String> = None;
             loop {
                 let page = s.api.objects(&c.id, 0, after.as_deref())?;
@@ -1597,14 +2012,14 @@ impl Backend {
                         None if o.sealed == Some(false) => continue,
                         None => s.api.object(&c.id, &o.name)?,
                     };
-                    if crypto::dav_version(&data)? >= s.version {
+                    if s.current(&crypto::dav_key(&data)?) {
                         continue;
                     }
-                    let plain = crypto::open_dav(&s.ring, &data)?;
+                    let plain = self.za_open_dav(s, &data)?;
                     let text = String::from_utf8_lossy(&plain);
                     let uid = dav_uid(&text);
                     let comp = dav_component(&text, &c.kind);
-                    let sealed = crypto::seal_dav(public, s.version, &plain)?;
+                    let sealed = crypto::seal_dav(&public, &to, &plain)?;
                     s.api.put_object(
                         &c.id,
                         &o.name,
@@ -1685,6 +2100,7 @@ impl Backend {
                                 uid: l.uid,
                                 flags: l.flags.join(" "),
                                 fv: l.fv.unwrap_or(0),
+                                folder: l.folder.clone().unwrap_or_default(),
                                 ek: l.ek.clone().unwrap_or_default(),
                                 blob: l.blob_id.clone(),
                                 structure: index.bodystructure.clone(),
@@ -1733,6 +2149,7 @@ impl Backend {
                 uid: 0,
                 flags: flags.joined(),
                 fv: s.version,
+                folder: String::new(),
                 ek: String::new(),
                 blob: String::new(),
                 structure: String::new(),
@@ -1805,8 +2222,7 @@ impl Backend {
                 continue;
             }
             let sealed = s.api.blob(&l.id)?;
-            let raw = crypto::open_message(&s.ring, s.server_account, &l.blob_id, &sealed)
-                .map_err(needs_new_grant)?;
+            let raw = self.za_open_message(&s, &l.blob_id, &sealed)?;
             out.push((l.id.clone(), raw));
         }
         Ok(Some(out))
@@ -1867,10 +2283,8 @@ impl Backend {
             }
             let mut flags = Flags::parse(&row.flags);
             flags.set("\\Seen", false);
-            s.api.patch(id, Some(&flags.0), Some(&inbox.id))?;
+            self.za_move(&s, id, &mut row, inbox, Some(&flags.0))?;
             row.flags = flags.joined();
-            row.mailbox = inbox.id.clone();
-            row.uid = 0;
             self.store.save_za_rows(&a.id, std::slice::from_ref(&row))?;
             if let Some(m) = self.store.message(&row.id)? {
                 woke.push(Mail {
@@ -1962,11 +2376,24 @@ impl Backend {
         kind: &str,
     ) -> Result<(ZaSession, i64, Vec<api::Collection>)> {
         let s = self.za_session(a)?;
-        let (number, list) = s.api.collections()?;
+        let (number, mut list) = s.api.collections()?;
         ensure!(
             number == s.server_account,
             t!("zero-access-unexpected-answer")
         );
+        // Folder keys for calendars or address books the server seals to
+        // the service key (this sign-in may write them: it asked for them).
+        let wanting = self.za_wanting(
+            &s,
+            list.iter()
+                .filter(|c| c.kind == kind)
+                .map(|c| (c.id.clone(), c.seal_to.as_ref())),
+        );
+        if !wanting.is_empty() {
+            self.za_make_folder_keys(&s, &wanting);
+            list = s.api.collections()?.1;
+        }
+        *s.collections.borrow_mut() = Some(list.clone());
         let list = list.into_iter().filter(|c| c.kind == kind).collect();
         Ok((s, number, list))
     }
@@ -2018,11 +2445,10 @@ impl Backend {
                         sealed.len() as u64 <= api::MOST_OBJECT,
                         t!("zero-access-answer-too-large")
                     );
-                    let text = match crypto::open_dav(&s.ring, &sealed) {
+                    let text = match self.za_open_dav(s, &sealed) {
                         Ok(plain) => String::from_utf8_lossy(&plain).into_owned(),
-                        Err(e) if e.downcast_ref::<crypto::UnknownVersion>().is_some() => {
-                            return Err(needs_new_grant(e));
-                        }
+                        // Keys this device wasn't granted: sign in again.
+                        Err(e) if e.downcast_ref::<AccessFailure>().is_some() => return Err(e),
                         Err(e) => {
                             eprintln!(
                                 "Picacho: a sealed calendar item or contact ({}) doesn't open: {e:#}",
@@ -2061,7 +2487,19 @@ impl Backend {
         text: &str,
         etag: Option<&str>,
     ) -> Result<String> {
-        let sealed = crypto::seal_dav(&s.public()?, s.version, text.as_bytes())?;
+        // To the collection's folder key where there's one to seal to.
+        if s.collections.borrow().is_none() {
+            *s.collections.borrow_mut() = Some(s.api.collections()?.1);
+        }
+        let seal_to = s
+            .collections
+            .borrow()
+            .iter()
+            .flatten()
+            .find(|c| c.id == collection)
+            .and_then(|c| c.seal_to.clone());
+        let (key, public) = self.za_target(s, seal_to.as_ref())?;
+        let sealed = crypto::seal_dav(&public, &key, text.as_bytes())?;
         ensure!(
             sealed.len() as u64 <= api::MOST_OBJECT,
             t!("zero-access-object-too-large")
@@ -2237,6 +2675,7 @@ mod tests {
             modseq: 1,
             total: 0,
             unread: 0,
+            seal_to: None,
         }
     }
 

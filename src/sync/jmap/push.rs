@@ -160,6 +160,12 @@ impl Session {
         Ok(v["expires"].as_str().and_then(timestamp))
     }
 
+    /// Changes what a subscription is pushed (RFC 8620 §7.2: `types`).
+    pub fn set_push_subscription_types(&self, id: &str, types: &[&str]) -> Result<()> {
+        self.update_push_subscription(id, json!({ "types": types }))?;
+        Ok(())
+    }
+
     fn update_push_subscription(&self, id: &str, patch: Value) -> Result<Value> {
         let v = self.one("PushSubscription/set", json!({ "update": { id: patch } }))?;
         if let Some(e) = v["notUpdated"].get(id) {

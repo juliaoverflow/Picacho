@@ -567,6 +567,9 @@ pub struct Backend {
     credentials: Mutex<HashMap<String, Result<Secret, String>>>,
     /// Opened Pinal mail keys by account, held in memory only.
     mail_keys: Mutex<HashMap<String, Arc<Vec<pgp::composed::SignedSecretKey>>>>,
+    /// Zero-access folder keys opened from their records, by account
+    /// (`zero_access::ZaFolders`), held in memory only.
+    za_folders: Mutex<HashMap<String, zero_access::ZaFolders>>,
     /// Decrypted Pinal messages by id. Memory only: the cache on disk keeps
     /// them encrypted, so reloads from it get their bodies back from here.
     readable: Mutex<HashMap<String, Mail>>,
@@ -697,6 +700,7 @@ impl Backend {
             operations: Mutex::new(HashMap::new()),
             credentials: Mutex::new(HashMap::new()),
             mail_keys: Mutex::new(HashMap::new()),
+            za_folders: Mutex::new(HashMap::new()),
             readable: Mutex::new(HashMap::new()),
             renamed_elsewhere: Mutex::new(HashMap::new()),
             readable_order: Mutex::default(),
@@ -1430,6 +1434,7 @@ impl Backend {
         }
         self.credentials.lock().unwrap().remove(id);
         self.mail_keys.lock().unwrap().remove(id);
+        self.za_folders.lock().unwrap().remove(id);
         self.readable.lock().unwrap().retain(|_, m| m.account != id);
         // Message ids begin with their account's.
         let mine = format!("{id}:");

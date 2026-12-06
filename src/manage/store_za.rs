@@ -3,9 +3,9 @@
 //! and how far each server mailbox has been listed (`za_mailboxes`).
 //!
 //! - `za_messages`: per row id, its server mailbox and UID, its flags as
-//!   the server keeps them (a flag change sends them all), the key version
-//!   its content key is sealed to and that sealed key (for resealing after
-//!   a key rotation), its blob id (what its keys are bound to), and its MIME
+//!   the server keeps them (a flag change sends them all), the key its
+//!   content key is sealed to (version, and folder for a folder key) and
+//!   that sealed key (for resealing after a move or a key rotation), its blob id (what its keys are bound to), and its MIME
 //!   structure from its opened index (IMAP BODYSTRUCTURE: where its text is,
 //!   for reading that alone ahead of time). Never a key; what it holds of
 //!   the message is no more than its row, and it goes with its message.
@@ -23,6 +23,8 @@ pub struct ZaRow {
     /// Space-separated, as the server keeps them.
     pub flags: String,
     pub fv: u64,
+    /// The folder key its content key is sealed to; empty for the service key.
+    pub folder: String,
     /// The sealed content key, base64url.
     pub ek: String,
     pub blob: String,
@@ -40,9 +42,10 @@ fn za_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ZaRow> {
         ek: r.get(5)?,
         blob: r.get(6)?,
         structure: r.get(7)?,
+        folder: r.get(8)?,
     })
 }
-const ZA_COLUMNS: &str = "id, mailbox, uid, flags, fv, ek, blob, structure";
+const ZA_COLUMNS: &str = "id, mailbox, uid, flags, fv, ek, blob, structure, folder";
 /// The longest structure kept: a message of many parts' is a few kilobytes.
 pub const MOST_STRUCTURE: usize = 64 * 1024;
 
@@ -63,6 +66,11 @@ impl Store {
                 "ALTER TABLE za_messages ADD COLUMN structure TEXT NOT NULL DEFAULT '';",
             )?;
         }
+        if !has_column(&db, "za_messages", "folder")? {
+            db.execute_batch(
+                "ALTER TABLE za_messages ADD COLUMN folder TEXT NOT NULL DEFAULT '';",
+            )?;
+        }
         Ok(())
     }
 
@@ -75,9 +83,9 @@ impl Store {
         let tx = db.transaction()?;
         {
             let mut q = tx.prepare_cached(
-                "INSERT INTO za_messages (id, account, mailbox, uid, flags, fv, ek, blob, structure) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
+                "INSERT INTO za_messages (id, account, mailbox, uid, flags, fv, ek, blob, structure, folder) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)
                  ON CONFLICT(id) DO UPDATE SET account=excluded.account, mailbox=excluded.mailbox, uid=excluded.uid,
-                   flags=excluded.flags, fv=excluded.fv, ek=excluded.ek, blob=excluded.blob,
+                   flags=excluded.flags, fv=excluded.fv, ek=excluded.ek, blob=excluded.blob, folder=excluded.folder,
                    structure=CASE WHEN excluded.structure<>'' THEN excluded.structure ELSE structure END",
             )?;
             for r in rows {
@@ -95,7 +103,8 @@ impl Store {
                         r.structure.as_str()
                     } else {
                         ""
-                    }
+                    },
+                    r.folder
                 ])?;
             }
         }
@@ -197,6 +206,7 @@ mod tests {
             uid: 7,
             flags: "\\Seen".into(),
             fv: 1,
+            folder: "m1".into(),
             ek: "ek".into(),
             blob: "00".repeat(16),
             structure: "(\"text\" \"plain\" NIL NIL NIL \"7bit\" 1 1)".into(),

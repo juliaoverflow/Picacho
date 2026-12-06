@@ -371,6 +371,9 @@ pub mod test_server {
         pub authorization: String,
         /// The Range header, as sent; empty without one.
         pub range: String,
+        /// The ZA-Proof header (a zero-access folder key's registration),
+        /// as sent; empty without one.
+        pub za_proof: String,
     }
     impl Request {
         pub fn json(&self) -> serde_json::Value {
@@ -459,6 +462,7 @@ pub mod test_server {
                             let (mut length, mut content_type, mut authorization) =
                                 (0usize, String::new(), String::new());
                             let mut range = String::new();
+                            let mut za_proof = String::new();
                             loop {
                                 let mut line = String::new();
                                 reader.read_line(&mut line).unwrap();
@@ -472,6 +476,7 @@ pub mod test_server {
                                     "content-type" => content_type = v.trim().to_owned(),
                                     "authorization" => authorization = v.trim().to_owned(),
                                     "range" => range = v.trim().to_owned(),
+                                    "za-proof" => za_proof = v.trim().to_owned(),
                                     _ => {}
                                 }
                             }
@@ -484,6 +489,7 @@ pub mod test_server {
                                 body,
                                 authorization,
                                 range,
+                                za_proof,
                             };
                             seen.lock().unwrap().push(request.clone());
                             let (status, kind, mut reply, headers) = respond(&request);

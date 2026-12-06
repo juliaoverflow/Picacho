@@ -376,6 +376,7 @@ pub fn read_journals(
         add_member: None,
         timezone_id: String::new(),
         address_types: Vec::new(),
+        transparent: false,
     };
     let query = query_for(cal, QUERY);
     let read = dav::read_collection(

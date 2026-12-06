@@ -60,6 +60,9 @@ pub struct Collection {
     /// An address book's media types (`supported-address-data`, RFC 6352
     /// §6.2.2), as `text/vcard 3.0`, `application/vcard+json 4.0`.
     pub address_types: Vec<String>,
+    /// A calendar its owner left out of free/busy (RFC 6638 §9.1
+    /// `schedule-calendar-transp` set to `transparent`).
+    pub transparent: bool,
 }
 
 /// What a calendar collection takes (RFC 4791 §5.2.4–§5.2.9); each
@@ -622,6 +625,10 @@ fn namespace_of(name: &str) -> Option<&'static str> {
         | "calendar-availability"
         | "calendar-user-type"
         | "read-free-busy"
+        // RFC 6638 §9.1.
+        | "schedule-calendar-transp"
+        | "transparent"
+        | "opaque"
         // RFC 7529 §10.1.
         | "supported-rscale-set"
         | "supported-rscale" => CALDAV,
@@ -1061,7 +1068,7 @@ impl Client {
     /// The collections of kind `kind` (`addressbook` or `calendar`) at
     /// `home` (Depth 1), or `home` itself if it is one.
     fn collections(&self, home: &url::Url, kind: &str) -> Result<Vec<Collection>> {
-        let body = "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:r=\"urn:ietf:params:xml:ns:carddav\" xmlns:a=\"http://apple.com/ns/ical/\" xmlns:cs=\"http://calendarserver.org/ns/\"><d:prop><d:resourcetype/><d:displayname/><d:current-user-privilege-set/><c:supported-calendar-component-set/><a:calendar-color/><d:sync-token/><cs:getctag/><c:max-resource-size/><r:max-resource-size/><r:supported-address-data/><c:supported-calendar-data/><c:min-date-time/><c:max-date-time/><c:max-instances/><c:max-attendees-per-instance/><d:add-member/><c:calendar-timezone-id/><c:supported-rscale-set/></d:prop></d:propfind>";
+        let body = "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:r=\"urn:ietf:params:xml:ns:carddav\" xmlns:a=\"http://apple.com/ns/ical/\" xmlns:cs=\"http://calendarserver.org/ns/\"><d:prop><d:resourcetype/><d:displayname/><d:current-user-privilege-set/><c:supported-calendar-component-set/><a:calendar-color/><d:sync-token/><cs:getctag/><c:max-resource-size/><r:max-resource-size/><r:supported-address-data/><c:supported-calendar-data/><c:min-date-time/><c:max-date-time/><c:max-instances/><c:max-attendees-per-instance/><d:add-member/><c:calendar-timezone-id/><c:supported-rscale-set/><c:schedule-calendar-transp/></d:prop></d:propfind>";
         let text = self.xml("PROPFIND", home, "1", body)?;
         let doc = parse(&text)?;
         let mut out = Vec::new();
@@ -1187,6 +1194,10 @@ impl Client {
                     .filter(|u| same_site(u, home)),
                 timezone_id: found("calendar-timezone-id"),
                 address_types,
+                transparent: response
+                    .descendants()
+                    .filter(|n| is(n, "schedule-calendar-transp") && !failed_propstat(*n))
+                    .any(|n| n.children().any(|c| is(&c, "transparent"))),
             });
         }
         Ok(out)
@@ -2692,6 +2703,7 @@ mod tests {
             add_member: None,
             timezone_id: String::new(),
             address_types: Vec::new(),
+            transparent: false,
         };
         let known = vec![
             (at("a.ics"), "\"a1\"".to_owned()),

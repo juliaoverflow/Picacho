@@ -126,6 +126,86 @@ struct Server {
     smime_and_vapid: bool,
     /// Unreachable: connections are closed as soon as they're made.
     offline: bool,
+    /// Another's account (`u4`, Bo's) sharing calendars, task lists and
+    /// address books with the sign-in, in the modern session.
+    shared_dav: Option<SharedDav>,
+}
+
+/// What `u4` shares, and what was written there.
+#[derive(Default)]
+struct SharedDav {
+    calendars: Vec<Value>,
+    events: Vec<Value>,
+    task_lists: Vec<Value>,
+    tasks: Vec<Value>,
+    books: Vec<Value>,
+    cards: Vec<Value>,
+    /// Each /set there, as sent.
+    sets: Vec<(String, Value)>,
+    /// Its state: one counter for everything, moved by each /set.
+    state: u64,
+}
+
+impl SharedDav {
+    /// One method in `u4` (the fake keeps it simple: no paging, every
+    /// /changes says nothing changed).
+    fn method(&mut self, name: &str, args: &Value) -> Value {
+        let state = format!("u4s{}", self.state);
+        let (kind, op) = name.split_once('/').unwrap_or_default();
+        let objects = match kind {
+            "Calendar" => &mut self.calendars,
+            "CalendarEvent" => &mut self.events,
+            "TaskList" => &mut self.task_lists,
+            "Task" => &mut self.tasks,
+            "AddressBook" => &mut self.books,
+            "ContactCard" => &mut self.cards,
+            _ => return json!({ "type": "unknownMethod" }),
+        };
+        match op {
+            "get" => {
+                let list: Vec<&Value> = match args["ids"].as_array() {
+                    Some(ids) => objects.iter().filter(|o| ids.contains(&o["id"])).collect(),
+                    None => objects.iter().collect(),
+                };
+                json!({ "accountId": "u4", "list": list, "state": state, "notFound": [] })
+            }
+            "query" => {
+                let ids: Vec<&Value> = objects.iter().map(|o| &o["id"]).collect();
+                json!({ "accountId": "u4", "ids": ids, "total": ids.len(), "queryState": state })
+            }
+            "changes" => {
+                json!({ "accountId": "u4", "oldState": args["sinceState"], "newState": state,
+                "hasMoreChanges": false, "created": [], "updated": [], "destroyed": [] })
+            }
+            "set" => {
+                self.sets.push((name.to_owned(), args.clone()));
+                let mut created = serde_json::Map::new();
+                for (cid, o) in args["create"].as_object().into_iter().flatten() {
+                    let id = format!("N{}", objects.len() + 1);
+                    let mut o = o.clone();
+                    o["id"] = json!(id);
+                    objects.push(o);
+                    created.insert(cid.clone(), json!({ "id": id }));
+                }
+                let mut updated = serde_json::Map::new();
+                for (id, patch) in args["update"].as_object().into_iter().flatten() {
+                    if let Some(o) = objects.iter_mut().find(|o| o["id"] == id.as_str()) {
+                        for (k, v) in patch.as_object().into_iter().flatten() {
+                            o[k] = v.clone();
+                        }
+                        updated.insert(id.clone(), Value::Null);
+                    }
+                }
+                let gone: Vec<Value> = args["destroy"].as_array().cloned().unwrap_or_default();
+                objects.retain(|o| !gone.contains(&o["id"]));
+                self.state += 1;
+                json!({ "accountId": "u4", "oldState": state, "newState": format!("u4s{}", self.state),
+                    "created": created, "updated": updated, "destroyed": gone,
+                    "notCreated": {}, "notUpdated": {}, "notDestroyed": {} })
+            }
+            _ => json!({ "type": "unknownMethod" }),
+        }
+    }
 }
 
 const AUTH: &str = "Basic cWFAZXhhbXBsZS5jb206Zml4dHVyZS1wYXNzd29yZA=="; // qa@example.com:fixture-password
@@ -329,6 +409,17 @@ impl Server {
     }
     fn method(&mut self, name: &str, args: &Value, earlier: &[Value]) -> Vec<(String, Value)> {
         self.calls.push(name.to_owned());
+        if args["accountId"] == "u4"
+            && let Some(shared) = &mut self.shared_dav
+        {
+            let v = shared.method(name, args);
+            let answer = if v.get("type").is_some() {
+                "error"
+            } else {
+                name
+            };
+            return vec![(answer.into(), v)];
+        }
         if self.refuse == Some(name) {
             return vec![(
                 "error".into(),
@@ -1623,6 +1714,10 @@ impl Server {
                         "applicationServerKey": "BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8"
                     });
                 }
+                if self.shared_dav.is_some() {
+                    session["accounts"]["u4"] = json!({ "name": "Bo", "isPersonal": false, "accountCapabilities": {
+                        "urn:ietf:params:jmap:calendars": {}, "urn:ietf:params:jmap:tasks": {}, "urn:ietf:params:jmap:contacts": {} } });
+                }
                 if self.tasks_on {
                     session["capabilities"]["urn:ietf:params:jmap:tasks"] = json!({});
                     session["primaryAccounts"]["urn:ietf:params:jmap:tasks"] = json!("u1");
@@ -1701,7 +1796,8 @@ impl Server {
                     assert!(
                         args["accountId"] == "u1"
                             || (self.modern
-                                && (args["accountId"] == "u2" || args["accountId"] == "u3")),
+                                && (args["accountId"] == "u2" || args["accountId"] == "u3"))
+                            || (self.shared_dav.is_some() && args["accountId"] == "u4"),
                         "{name} names the account"
                     );
                 }
@@ -5001,6 +5097,39 @@ fn unverified_push_subscriptions_are_made_again() -> Result<()> {
     assert!(kept["made"].as_i64().unwrap() > chrono::Utc::now().timestamp() - 60);
     assert_eq!(kept["token"], json!(token));
     assert_eq!(mine(), [token.clone(), token.clone()]);
+    // A verified subscription made for mail's types alone (before
+    // calendars, tasks and contacts were pushed) has its types updated,
+    // once, and isn't made again.
+    let mut kept: Value = serde_json::from_str(&b.store.preference(&key).unwrap())?;
+    kept["verified"] = json!(true);
+    kept.as_object_mut().unwrap().remove("types");
+    b.store.set_preference(&key, &kept.to_string())?;
+    let id = kept["id"].as_str().unwrap().to_owned();
+    server.lock().unwrap().push[0]["types"] = json!(["Email", "Mailbox", "EmailDelivery"]);
+    b.jmap_push_register();
+    let now = server.lock().unwrap().push.clone();
+    assert_eq!((now.len(), now[0]["id"].as_str()), (1, Some(id.as_str())));
+    assert_eq!(
+        now[0]["types"].as_array().map(Vec::len),
+        Some(9),
+        "{}",
+        now[0]
+    );
+    assert!(
+        now[0]["types"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("CalendarEvent"))
+    );
+    let kept: Value = serde_json::from_str(&b.store.preference(&key).unwrap())?;
+    assert_eq!(kept["types"].as_array().map(Vec::len), Some(9));
+    let calls = server.lock().unwrap().calls.len();
+    b.jmap_push_register();
+    let sets = server.lock().unwrap().calls[calls..]
+        .iter()
+        .filter(|c| *c == "PushSubscription/set")
+        .count();
+    assert_eq!(sets, 0, "updated once");
     Ok(())
 }
 
@@ -5054,9 +5183,21 @@ fn jmap_push_subscriptions_are_made_verified_and_heard() -> Result<()> {
     let made = server.lock().unwrap().push.clone();
     assert_eq!(made.len(), 1);
     assert_eq!(made[0]["url"], "https://push.example/ep1");
+    // Mail's types, and calendars', tasks' and contacts' (read again as
+    // pushes say).
     assert_eq!(
         made[0]["types"],
-        json!(["Email", "Mailbox", "EmailDelivery"])
+        json!([
+            "Email",
+            "Mailbox",
+            "EmailDelivery",
+            "Calendar",
+            "CalendarEvent",
+            "TaskList",
+            "Task",
+            "AddressBook",
+            "ContactCard"
+        ])
     );
     let p256dh = made[0]["keys"]["p256dh"].as_str().unwrap().to_owned();
     let auth = made[0]["keys"]["auth"].as_str().unwrap().to_owned();
@@ -5745,5 +5886,314 @@ fn jmap_mailboxes_archive_to_local_folders_whole() -> Result<()> {
         b.local_source(&folder, &kept[0].unique)?
             .starts_with(b"From: Ann")
     );
+    Ok(())
+}
+
+/// Calendars, task lists and address books another account shares with
+/// the sign-in (`u4`, Bo's) are read alongside its own: ids from there are
+/// `u4:<id>` (its `c1` isn't the sign-in's `c1`), states cover both
+/// accounts, writes go to the account each thing is in, and a task moved
+/// to a list there is made there and removed here.
+#[test]
+fn jmap_shared_accounts_read_and_written_alongside_own() -> Result<()> {
+    let (cert, port, server, _running) = start(Server {
+        modern: true,
+        tasks_on: true,
+        dav_changes: true,
+        task_lists: vec![
+            json!({ "id": "l1", "name": "Mine", "isSubscribed": true, "myRights": { "mayWrite": true } }),
+        ],
+        tasks: vec![
+            json!({ "@type": "Task", "id": "T1", "uid": "mine@x", "taskListIds": { "l1": true }, "title": "Mine",
+                "links": { "k1": { "@type": "Link", "href": "https://example.com/spec" } }, "color": "teal" }),
+        ],
+        events: vec![
+            json!({ "@type": "Event", "id": "E7", "uid": "mine-ev@x", "calendarIds": { "c1": true }, "title": "Lunch",
+                "start": "2099-03-03T12:00:00", "timeZone": "Europe/Berlin", "duration": "PT1H",
+                "virtualLocations": { "v1": { "@type": "VirtualLocation", "uri": "https://meet.example/x" } } }),
+        ],
+        shared_dav: Some(SharedDav {
+            calendars: vec![
+                json!({ "id": "c1", "name": "Team", "isSubscribed": true, "myRights": { "mayReadItems": true, "mayWriteAll": true } }),
+                json!({ "id": "c2", "name": "Muted", "isSubscribed": false, "myRights": { "mayReadItems": true } }),
+            ],
+            events: vec![
+                json!({ "@type": "Event", "id": "E1", "uid": "standup@x", "calendarIds": { "c1": true }, "title": "Standup",
+                "start": "2099-03-02T09:00:00", "timeZone": "Europe/Berlin", "duration": "PT15M" }),
+            ],
+            task_lists: vec![
+                json!({ "id": "l1", "name": "Chores", "isSubscribed": true, "myRights": { "mayWrite": true } }),
+            ],
+            tasks: vec![
+                json!({ "@type": "Task", "id": "T1", "uid": "chore@x", "taskListIds": { "l1": true }, "title": "Chore" }),
+            ],
+            books: vec![
+                json!({ "id": "b1", "name": "Office", "isSubscribed": true, "myRights": { "mayWrite": false } }),
+                json!({ "id": "b2", "name": "Old", "isSubscribed": false, "myRights": { "mayWrite": false } }),
+            ],
+            cards: vec![
+                json!({ "@type": "Card", "id": "K1", "addressBookIds": { "b1": true }, "name": { "full": "Ana Shared" } }),
+                json!({ "@type": "Card", "id": "K2", "addressBookIds": { "b2": true }, "name": { "full": "Not Shown" } }),
+            ],
+            ..Default::default()
+        }),
+        ..Default::default()
+    })?;
+    let (b, mut a, path) = backend(&cert)?;
+    let _cleanup = Cleanup(path);
+    a.provider = Provider::Jmap;
+    a.incoming_port = port;
+    use crate::sync::jscal;
+    b.with_jmap(&a, |s| {
+        // Calendars: the sign-in's, then Bo's (named so); unsubscribed left out.
+        let cals = jscal::calendars(s)?;
+        let named: Vec<(&str, &str)> = cals
+            .iter()
+            .map(|c| (c.id.as_str(), c.name.as_str()))
+            .collect();
+        assert_eq!(named, [("c1", "Personal"), ("u4:c1", "Team (Bo)")]);
+        let ids: Vec<String> = cals.iter().map(|c| c.id.clone()).collect();
+        let (events, state) = jscal::events_in(s, &ids, 0, 4_102_444_800)?;
+        let shared = events.iter().find(|e| e.id == "u4:E1").expect("Bo's event");
+        assert_eq!(
+            (shared.calendar.as_str(), shared.event.summary.as_str()),
+            ("u4:c1", "Standup")
+        );
+        assert!(state.starts_with("picacho-states:"), "{state}");
+        // Changes over both accounts; a state from before Bo shared means
+        // reading everything again.
+        let (_, _, next) = jscal::event_changes(s, &ids, &state)?.expect("changes");
+        assert!(next.contains("u4s0"), "{next}");
+        assert!(jscal::event_changes(s, &ids, "e0")?.is_none());
+        assert!(jscal::event_changes(s, &["c1".to_owned()], &state)?.is_none());
+        // Edited and added where they are, then removed.
+        let mut edited = shared.event.clone();
+        edited.summary = "Standup (moved)".into();
+        let id = jscal::save_event_scheduled(
+            s,
+            Some("u4:E1"),
+            "u4:c1",
+            &edited,
+            &[],
+            None,
+            jscal::Scheduling::ByPicacho,
+        )?;
+        assert_eq!(id, "u4:E1");
+        let new = jscal::save_event_scheduled(
+            s,
+            None,
+            "u4:c1",
+            &edited,
+            &[],
+            None,
+            jscal::Scheduling::ByPicacho,
+        )?;
+        assert!(new.starts_with("u4:N"), "{new}");
+        jscal::delete_event_scheduled(s, &new, jscal::Scheduling::ByPicacho)?;
+        // Ids from an account that doesn't share with the sign-in aren't sent anywhere.
+        assert!(jscal::delete_event_scheduled(s, "u9:E1", jscal::Scheduling::ByPicacho).is_err());
+        // A shared calendar keeps its name; its colour is the sign-in's own.
+        jscal::update_calendar(s, "u4:c1", "Team (Bo)", "#00ff00")?;
+
+        // Task lists and tasks.
+        let lists = jscal::task_lists(s)?;
+        let named: Vec<(&str, &str)> = lists
+            .iter()
+            .map(|l| (l.id.as_str(), l.name.as_str()))
+            .collect();
+        assert_eq!(named, [("l1", "Mine"), ("u4:l1", "Chores (Bo)")]);
+        let (open, state) = jscal::open_tasks(s, &lists, 0)?;
+        let mut seen: Vec<(&str, &str)> = open
+            .iter()
+            .map(|t| (t.id.as_str(), t.list.as_str()))
+            .collect();
+        seen.sort();
+        assert_eq!(seen, [("T1", "l1"), ("u4:T1", "u4:l1")]);
+        assert!(state.starts_with("picacho-states:"), "{state}");
+        // An own event moved to Bo's calendar: made there with what
+        // Picacho doesn't model (its virtual location), removed here.
+        let lunch = events.iter().find(|e| e.id == "E7").expect("own event");
+        let lunch_id = jscal::save_event_scheduled(
+            s,
+            Some("E7"),
+            "u4:c1",
+            &lunch.event,
+            &[],
+            None,
+            jscal::Scheduling::ByPicacho,
+        )?;
+        assert!(lunch_id.starts_with("u4:N"), "{lunch_id}");
+        // Moved to Bo's list: made there, removed from the sign-in's.
+        let mine = open.iter().find(|t| t.id == "T1").unwrap();
+        let moved = jscal::save_task(s, Some("T1"), "u4:l1", &mine.event, None)?;
+        assert!(moved.starts_with("u4:N"), "{moved}");
+
+        // Address books and cards: those of books unsubscribed from aren't read.
+        let books = jscal::address_books(s)?;
+        assert!(
+            books
+                .iter()
+                .any(|b| b.id == "u4:b1" && b.name == "Office (Bo)" && !b.writable),
+            "{books:?}"
+        );
+        assert!(!books.iter().any(|b| b.id == "u4:b2"));
+        let (cards, book, state) = jscal::cards_in(s, &[])?;
+        let hrefs: Vec<&str> = cards
+            .iter()
+            .map(|c| c.href.as_str())
+            .filter(|h| h.starts_with("jmap:u4:"))
+            .collect();
+        assert_eq!(hrefs, ["jmap:u4:K1"]);
+        assert!(
+            !book.starts_with("jmap:u4:"),
+            "new cards go to the sign-in's own: {book}"
+        );
+        assert!(state.starts_with("picacho-states:"), "{state}");
+        Ok(())
+    })?;
+    let s = server.lock().unwrap();
+    let shared = s.shared_dav.as_ref().unwrap();
+    let sent: Vec<&str> = shared.sets.iter().map(|(m, _)| m.as_str()).collect();
+    assert_eq!(
+        sent,
+        [
+            "CalendarEvent/set",
+            "CalendarEvent/set",
+            "CalendarEvent/set",
+            "Calendar/set",
+            "CalendarEvent/set",
+            "Task/set"
+        ]
+    );
+    // The colour alone, not the owner's name.
+    assert_eq!(
+        shared.sets[3].1["update"]["c1"],
+        json!({ "color": "#00ff00" })
+    );
+    assert!(
+        shared
+            .events
+            .iter()
+            .any(|e| e["id"] == "E1" && e["title"] == "Standup (moved)")
+    );
+    // What Picacho doesn't model came along; where it was didn't.
+    let moved = shared
+        .tasks
+        .iter()
+        .find(|t| t["title"] == "Mine")
+        .expect("moved task");
+    assert_eq!(
+        moved["links"]["k1"]["href"], "https://example.com/spec",
+        "{moved}"
+    );
+    assert_eq!(moved["color"], "teal", "{moved}");
+    assert_eq!(moved["taskListIds"], json!({ "l1": true }), "{moved}");
+    assert_ne!(moved["id"], "T1");
+    assert!(
+        !s.tasks.iter().any(|t| t["id"] == "T1"),
+        "removed from the sign-in's list"
+    );
+    let lunch = shared
+        .events
+        .iter()
+        .find(|e| e["title"] == "Lunch")
+        .expect("moved event");
+    assert_eq!(
+        lunch["virtualLocations"]["v1"]["uri"], "https://meet.example/x",
+        "{lunch}"
+    );
+    assert_eq!(lunch["calendarIds"], json!({ "c1": true }));
+    assert!(
+        !s.events.iter().any(|e| e["id"] == "E7"),
+        "removed from the sign-in's calendar"
+    );
+    Ok(())
+}
+
+/// Pushed changes to calendars, tasks and contacts, in the sign-in's
+/// accounts and in Bo's shared one (`u4`), are told apart from mail's and
+/// from accounts it doesn't read; once noted, the next refresh reads the
+/// calendar of the source kept on the account again, and only that.
+#[test]
+fn jmap_pushes_refresh_calendars_tasks_and_contacts() -> Result<()> {
+    use crate::sync::jmap::{Heard, Push};
+    let (cert, port, server, _running) = start(Server {
+        modern: true,
+        tasks_on: true,
+        dav_changes: true,
+        shared_dav: Some(SharedDav::default()),
+        ..Default::default()
+    })?;
+    let (b, mut a, path) = backend(&cert)?;
+    let _cleanup = Cleanup(path);
+    a.provider = Provider::Jmap;
+    a.incoming_port = port;
+    b.store.save_account(&a)?;
+    b.with_jmap(&a, |s| {
+        let change = |c: &str| format!(r#"{{"@type":"StateChange","changed":{c}}}"#);
+        let own_events = change(r#"{"u1":{"CalendarEvent":"e2"}}"#);
+        let shared_tasks = change(r#"{"u4":{"Task":"u4s1"}}"#);
+        let shared_cards = change(r#"{"u4":{"ContactCard":"u4s1"},"u1":{"Email":"s9"}}"#);
+        let stranger = change(r#"{"u9":{"CalendarEvent":"x"}}"#);
+        let pim = Push::MAIL_AND_PIM;
+        assert_eq!(
+            s.heard(&own_events, &pim),
+            Heard {
+                calendars: true,
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            s.heard(&shared_tasks, &pim),
+            Heard {
+                tasks: true,
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            s.heard(&shared_cards, &pim),
+            Heard {
+                mail: true,
+                contacts: true,
+                ..Default::default()
+            }
+        );
+        assert!(!s.heard(&stranger, &pim).any());
+        // Mail's push alone hears nothing of the rest.
+        assert!(!s.heard(&own_events, &Push::MAIL).any());
+        assert!(s.heard(&shared_cards, &Push::MAIL).mail);
+        Ok(())
+    })?;
+    // The account keeps the calendar: a push to it reads the calendar again.
+    b.connect_jmap_calendar(&a)?;
+    assert!(b.is_jmap_pim_source(&a.id));
+    assert!(!b.is_jmap_pim_source("someone-else"));
+    let before = server.lock().unwrap().calls.len();
+    super::jmap_push::note_pim(
+        &a.id,
+        Heard {
+            calendars: true,
+            ..Default::default()
+        },
+    );
+    super::jmap_push::note_pim(
+        "someone-else",
+        Heard {
+            tasks: true,
+            ..Default::default()
+        },
+    );
+    let read = b.refresh_pushed_pim();
+    assert!(read.calendars && !read.tasks && !read.contacts, "{read:?}");
+    let calls = server.lock().unwrap().calls[before..].to_vec();
+    assert!(
+        calls.iter().any(|c| c.starts_with("CalendarEvent/")),
+        "{calls:?}"
+    );
+    assert!(!calls.iter().any(|c| c.starts_with("Task/")), "{calls:?}");
+    // Nothing noted since: nothing read.
+    let before = server.lock().unwrap().calls.len();
+    assert!(!b.refresh_pushed_pim().any());
+    assert_eq!(server.lock().unwrap().calls.len(), before);
     Ok(())
 }

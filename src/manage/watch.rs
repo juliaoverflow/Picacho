@@ -564,7 +564,23 @@ impl Backend {
             let pushes = self.with_jmap(a, |s| Ok(s.pushes()))?;
             let wait = if pushes {
                 let started = std::time::Instant::now();
-                self.with_jmap(a, |s| s.listen(stop, &mut || tell(&mut since).map(drop)))?;
+                // Calendars, tasks and contacts too, where a source of
+                // them is kept on this account: read again on the UI's
+                // next tick (`refresh_pushed_pim`).
+                let push = if self.is_jmap_pim_source(&a.id) {
+                    crate::sync::jmap::Push::MAIL_AND_PIM
+                } else {
+                    crate::sync::jmap::Push::MAIL
+                };
+                self.with_jmap(a, |s| {
+                    s.listen_for(&push, stop, &mut |heard| {
+                        super::jmap_push::note_pim(&a.id, heard);
+                        if heard.mail {
+                            tell(&mut since)?;
+                        }
+                        Ok(())
+                    })
+                })?;
                 // A stream the server keeps ending at once isn't reopened
                 // in a hurry.
                 if started.elapsed() < Duration::from_secs(10) {

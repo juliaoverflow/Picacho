@@ -96,7 +96,19 @@ pub fn set_distributor(d: Box<dyn Distributor>) {
     )),
     allow(dead_code)
 )]
-const TYPES: [&str; 3] = ["Email", "Mailbox", "EmailDelivery"];
+const TYPES: [&str; 9] = [
+    "Email",
+    "Mailbox",
+    "EmailDelivery",
+    // Calendars, tasks and contacts (`jmap::PIM_TYPES`), read again as
+    // pushes say (`note_pim`).
+    "Calendar",
+    "CalendarEvent",
+    "TaskList",
+    "Task",
+    "AddressBook",
+    "ContactCard",
+];
 /// How long a subscription is asked to last; the server may shorten it,
 /// and it is extended once less than `RENEW` is left (RFC 8620 §7.2:
 /// servers keep them at least 48 hours).
@@ -221,6 +233,10 @@ struct Subscription {
     /// when its verification never came.
     #[serde(default)]
     made: i64,
+    /// The types it's pushed (`TYPES` when it was made or last changed);
+    /// empty for one made before calendars, tasks and contacts were.
+    #[serde(default)]
+    types: Vec<String>,
 }
 
 /// How long a subscription may wait for the server's verification push
@@ -240,6 +256,29 @@ const VERIFY_WAIT: i64 = 3600;
 const LIVE_MARGIN: i64 = 600;
 /// The largest push message read (encrypted).
 pub(crate) const MOST_PUSH: usize = 16 * 1024;
+
+/// Calendars, tasks and contacts pushes said changed, by JMAP account,
+/// not yet read again (`Backend::refresh_pushed_pim`): no more entries
+/// than there are accounts.
+static PIM_PUSHED: Mutex<BTreeMap<String, jmap::Heard>> = Mutex::new(BTreeMap::new());
+
+/// A push (the event source, the WebSocket or the distributor's) said
+/// calendars, tasks or contacts changed for JMAP account `account`.
+pub(crate) fn note_pim(account: &str, heard: jmap::Heard) {
+    if !heard.pim() {
+        return;
+    }
+    let mut pushed = PIM_PUSHED.lock().unwrap_or_else(|e| e.into_inner());
+    let was = pushed.get(account).copied().unwrap_or_default();
+    pushed.insert(account.to_owned(), was.and(heard));
+}
+
+/// What pushes said changed since last asked, by account.
+pub(crate) fn take_pim() -> Vec<(String, jmap::Heard)> {
+    std::mem::take(&mut *PIM_PUSHED.lock().unwrap_or_else(|e| e.into_inner()))
+        .into_iter()
+        .collect()
+}
 
 /// What wakes an account's watcher when the distributor delivered a change
 /// (`ring`), while it waits for pushes rather than following the event
@@ -485,6 +524,18 @@ impl Backend {
                 }
                 kept = self.subscription(&a.id);
             }
+            // One made for fewer types (mail's alone, before calendars,
+            // tasks and contacts were pushed) is pushed them all now.
+            if kept.verified
+                && !kept.id.is_empty()
+                && kept.types != TYPES
+                && self
+                    .with_jmap(a, |s| s.set_push_subscription_types(&kept.id, &TYPES))
+                    .is_ok()
+            {
+                kept.types = TYPES.iter().map(|t| (*t).to_owned()).collect();
+                let _ = self.keep_subscription(&a.id, &kept);
+            }
             if kept.verified
                 && kept.expires > 0
                 && kept.expires - now < RENEW
@@ -539,6 +590,7 @@ impl Backend {
             vapid: vapid.unwrap_or_default(),
             token: kept.token,
             made: now,
+            types: TYPES.iter().map(|t| (*t).to_owned()).collect(),
         };
         self.keep_subscription(&a.id, &kept)
     }
@@ -570,7 +622,19 @@ impl Backend {
                 Ok(None)
             }
             change => {
-                let id = self.with_jmap(&a, |s| Ok(s.account().to_owned()))?;
+                let (id, pim) = self.with_jmap(&a, |s| {
+                    // Calendars, tasks and contacts, in the sign-in's
+                    // accounts for them and others' shared with it.
+                    let mut pim = jmap::Heard::default();
+                    if let jmap::PushMessage::StateChange(changed) = &change {
+                        for (account, types) in changed {
+                            let types: Vec<&str> = types.keys().map(String::as_str).collect();
+                            pim = pim.and(s.heard_in(account, &types));
+                        }
+                    }
+                    Ok((s.account().to_owned(), pim))
+                })?;
+                note_pim(&a.id, pim);
                 Ok(change.changes(&id, &TYPES).then_some(a))
             }
         }

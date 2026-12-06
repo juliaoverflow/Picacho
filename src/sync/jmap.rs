@@ -515,6 +515,12 @@ pub struct Session {
     /// Other accounts with mail that this sign-in reaches (shared with
     /// it): (id, name). The one used is `account_id`.
     other_accounts: Vec<(String, String)>,
+    /// Other accounts whose calendars, task lists or address books are
+    /// shared with this sign-in (RFC 8620 §2: listed with `isPersonal`
+    /// false, and JMAP Sharing, RFC 9670): (id, name, which of
+    /// `CALENDARS`, `TASKS` and `CONTACTS` each offers). At most
+    /// `MAX_SHARED_ACCOUNTS`, in the order the server lists them.
+    shared_accounts: Vec<(String, String, Vec<&'static str>)>,
     /// RFC 8621 §1.3.1: the mail account's limits: how many mailboxes a
     /// message may be in (`maxMailboxesPerEmail`, `None` for no limit),
     /// how deep folders may go (`maxMailboxDepth`), how long a folder's
@@ -714,6 +720,9 @@ pub(crate) fn session_redirect_allowed(first: &url::Url, next: &url::Url) -> Res
 /// The most read of a JMAP session document or upload answer: a few
 /// kilobytes are usual.
 const SESSION_LIMIT: u64 = 16 * 1024 * 1024;
+/// The most others' accounts read for shared calendars, task lists and
+/// address books (each costs requests on every refresh).
+pub const MAX_SHARED_ACCOUNTS: usize = 50;
 /// The most read of a method call's reply: a page of messages' properties,
 /// which is far less however many it lists.
 const REPLY_LIMIT: u64 = 256 * 1024 * 1024;
@@ -968,6 +977,27 @@ impl Session {
                 (id.clone(), name)
             })
             .collect();
+        // Others' accounts with calendars, task lists or address books:
+        // what they share with the sign-in, read alongside its own.
+        let shared_accounts: Vec<(String, String, Vec<&'static str>)> = v["accounts"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(id, a)| {
+                let offers: Vec<&'static str> = [CALENDARS, TASKS, CONTACTS]
+                    .into_iter()
+                    .filter(|cap| {
+                        a["accountCapabilities"].get(*cap).is_some()
+                            && v["primaryAccounts"][*cap].as_str() != Some(id.as_str())
+                    })
+                    .collect();
+                (!offers.is_empty() && a["isPersonal"].as_bool() != Some(true)).then(|| {
+                    let name = a["name"].as_str().unwrap_or(id).to_owned();
+                    (id.clone(), name, offers)
+                })
+            })
+            .take(MAX_SHARED_ACCOUNTS)
+            .collect();
         let read_only = v["accounts"]
             .as_object()
             .into_iter()
@@ -1053,6 +1083,7 @@ impl Session {
                 .to_owned(),
             push_state: Mutex::new(String::new()),
             other_accounts,
+            shared_accounts,
             read_only,
             mail_limits: MailLimits::read(&account[MAIL]),
             username: v["username"].as_str().unwrap_or_default().to_owned(),
@@ -1169,6 +1200,25 @@ impl Session {
     /// Other accounts with mail this sign-in reaches: (id, name).
     pub fn other_accounts(&self) -> &[(String, String)] {
         &self.other_accounts
+    }
+    /// Others' accounts sharing calendars (`CALENDARS`), task lists
+    /// (`TASKS`) or address books (`CONTACTS`) with this sign-in, where
+    /// the server has that kind: (id, name).
+    pub fn shared_accounts(&self, cap: &str) -> Vec<(&str, &str)> {
+        if !self.has(cap) {
+            return Vec::new();
+        }
+        self.shared_accounts
+            .iter()
+            .filter(|(_, _, offers)| offers.contains(&cap))
+            .map(|(id, name, _)| (id.as_str(), name.as_str()))
+            .collect()
+    }
+    /// Whether `account` is another's sharing `cap` with this sign-in.
+    pub fn shares(&self, account: &str, cap: &str) -> bool {
+        self.shared_accounts(cap)
+            .iter()
+            .any(|(id, _)| *id == account)
     }
     /// The session changed at the server since it was read (a response
     /// named another session state): it should be read again.
@@ -3499,22 +3549,15 @@ fn mail_quota(list: &[Value]) -> Option<(u64, u64)> {
 }
 
 impl Session {
-    /// Follows the server's pushed changes (an event source) until `stop`
-    /// or the connection ends, calling `heard` whenever mail changed.
-    pub fn listen(
-        &self,
-        stop: &std::sync::atomic::AtomicBool,
-        heard: &mut dyn FnMut() -> Result<()>,
-    ) -> Result<()> {
-        self.listen_for(&Push::MAIL, stop, heard)
-    }
-    /// As `listen`, for the data types `push` names, and (where it says)
-    /// ending after the first change.
+    /// Follows the server's pushed changes (an event source, or the
+    /// WebSocket) for the data types `push` names, until `stop` or the
+    /// connection ends (or, where `push` says, after the first change);
+    /// `heard` is told what each change was to (`Heard`).
     pub fn listen_for(
         &self,
         push: &Push,
         stop: &std::sync::atomic::AtomicBool,
-        heard: &mut dyn FnMut() -> Result<()>,
+        heard: &mut dyn FnMut(Heard) -> Result<()>,
     ) -> Result<()> {
         ensure!(
             self.pushes(),
@@ -3574,15 +3617,14 @@ impl Session {
         // timeout of their own: they are watched from here instead.
         let silence = Duration::from_secs(u64::from(PING_SECONDS) * 3);
         let reader = Watched::new(response, stop, silence);
-        let mut heard_for = || -> Result<bool> {
-            heard()?;
+        let mut heard_for = |h: Heard| -> Result<bool> {
+            heard(h)?;
             Ok(!push.close_after_state)
         };
         read_events(
             BufReader::new(reader),
             stop,
-            &self.account_id,
-            push,
+            &|data: &str| self.heard(data, push),
             &self.last_event_id,
             &mut heard_for,
         )
@@ -3598,12 +3640,61 @@ pub struct Push {
     /// End after the first change (`closeafter=state`), rather than
     /// following until stopped.
     pub close_after_state: bool,
+    /// Calendars, tasks and contacts too (`PIM_TYPES`), in the sign-in's
+    /// own accounts for them and in others' sharing them with it.
+    pub pim: bool,
+}
+/// The types of calendars, task lists and address books, and what's in
+/// them, followed for `Push::pim`.
+pub const PIM_TYPES: [&str; 6] = [
+    "Calendar",
+    "CalendarEvent",
+    "TaskList",
+    "Task",
+    "AddressBook",
+    "ContactCard",
+];
+/// Which kinds of data a pushed change (RFC 8620 §7.1) is to, among what
+/// this session reads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Heard {
+    /// Followed in the mail account (as `Push` says).
+    pub mail: bool,
+    pub calendars: bool,
+    pub tasks: bool,
+    pub contacts: bool,
+}
+impl Heard {
+    /// Anything heard of.
+    pub fn any(self) -> bool {
+        self.mail || self.pim()
+    }
+    /// Calendars, tasks or contacts.
+    pub fn pim(self) -> bool {
+        self.calendars || self.tasks || self.contacts
+    }
+    /// Both together.
+    pub fn and(self, other: Heard) -> Heard {
+        Heard {
+            mail: self.mail || other.mail,
+            calendars: self.calendars || other.calendars,
+            tasks: self.tasks || other.tasks,
+            contacts: self.contacts || other.contacts,
+        }
+    }
 }
 impl Push {
     /// Mail: messages and mailboxes, followed until stopped.
     pub const MAIL: Push = Push {
         types: Vec::new(),
         close_after_state: false,
+        pim: false,
+    };
+    /// Mail, and calendars, tasks and contacts, followed until stopped.
+    pub const MAIL_AND_PIM: Push = Push {
+        types: Vec::new(),
+        close_after_state: false,
+        pim: true,
     };
     /// Whether a change to `kind` is one followed.
     fn wants(&self, kind: &str) -> bool {
@@ -3615,11 +3706,19 @@ impl Push {
     }
     /// The types to ask the server for.
     fn names(&self) -> Vec<String> {
-        if self.types.is_empty() {
+        let mut names: Vec<String> = if self.types.is_empty() {
             vec!["Email".into(), "Mailbox".into()]
         } else {
             self.types.clone()
+        };
+        if self.pim && !names.iter().any(|t| t == "*") {
+            for t in PIM_TYPES {
+                if !names.iter().any(|n| n == t) {
+                    names.push(t.to_owned());
+                }
+            }
         }
+        names
     }
 }
 
@@ -3784,15 +3883,14 @@ fn template_encode(value: &str, reserved: bool) -> String {
 }
 
 /// Reads an event stream (`text/event-stream`) until `stop` or its end,
-/// calling `heard` for each state change of `account` to a type `push`
-/// follows; `heard` answering false ends it.
+/// calling `heard` for each state change `classify` says is to something
+/// followed; `heard` answering false ends it.
 fn read_events(
     mut reader: impl BufRead,
     stop: &std::sync::atomic::AtomicBool,
-    account: &str,
-    push: &Push,
+    classify: &dyn Fn(&str) -> Heard,
     last_id: &std::sync::Mutex<String>,
-    heard: &mut dyn FnMut() -> Result<bool>,
+    heard: &mut dyn FnMut(Heard) -> Result<bool>,
 ) -> Result<()> {
     use std::io::Read as _;
     use std::sync::atomic::Ordering;
@@ -3818,10 +3916,12 @@ fn read_events(
         }
         let line = line.trim_end_matches(['\r', '\n']);
         if line.is_empty() {
-            if (event.is_empty() || event == "state")
-                && state_change_for(&data, account, push)
-                && !heard()?
-            {
+            let h = if event.is_empty() || event == "state" {
+                classify(&data)
+            } else {
+                Heard::default()
+            };
+            if h.any() && !heard(h)? {
                 return Ok(());
             }
             event.clear();
@@ -4029,12 +4129,12 @@ impl Session {
 
 impl Session {
     /// Follows pushed changes over a WebSocket (RFC 8887), where the server
-    /// has no event source: as `listen`.
+    /// has no event source: as `listen_for`.
     fn listen_websocket(
         &self,
         push: &Push,
         stop: &std::sync::atomic::AtomicBool,
-        heard: &mut dyn FnMut() -> Result<()>,
+        heard: &mut dyn FnMut(Heard) -> Result<()>,
     ) -> Result<()> {
         use base64::Engine as _;
         use std::sync::atomic::Ordering;
@@ -4091,8 +4191,9 @@ impl Session {
                     if let Some(state) = push_state_of(&text) {
                         *self.push_state.lock().unwrap_or_else(|e| e.into_inner()) = state;
                     }
-                    if state_change_for(&text, &self.account_id, push) {
-                        heard()?;
+                    let h = self.heard(&text, push);
+                    if h.any() {
+                        heard(h)?;
                         if push.close_after_state {
                             finish(&mut socket);
                             return Ok(());
@@ -4133,6 +4234,49 @@ fn state_change_for(data: &str, account: &str, push: &Push) -> bool {
     v["changed"][account]
         .as_object()
         .is_some_and(|types| types.keys().any(|k| push.wants(k)))
+}
+
+impl Session {
+    /// What a StateChange (as sent) is to, for `push`: mail followed in
+    /// the mail account, and (`push.pim`) calendars, tasks and contacts in
+    /// the sign-in's accounts for them and others' sharing them.
+    pub fn heard(&self, data: &str, push: &Push) -> Heard {
+        let mut h = Heard {
+            mail: state_change_for(data, &self.account_id, push),
+            ..Default::default()
+        };
+        if !push.pim {
+            return h;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(data) else {
+            return h;
+        };
+        for (account, types) in v["changed"].as_object().into_iter().flatten() {
+            let types: Vec<&str> = types
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(t, _)| t.as_str())
+                .collect();
+            h = h.and(self.heard_in(account, &types));
+        }
+        h
+    }
+    /// What changes to `types` in `account` are to among calendars, tasks
+    /// and contacts this session reads.
+    pub fn heard_in(&self, account: &str, types: &[&str]) -> Heard {
+        let reads =
+            |own: Option<&str>, cap: &str| own == Some(account) || self.shares(account, cap);
+        let any = |names: &[&str]| types.iter().any(|t| names.contains(t));
+        Heard {
+            mail: false,
+            calendars: any(&["Calendar", "CalendarEvent"])
+                && reads(self.calendars_account(), CALENDARS),
+            tasks: any(&["TaskList", "Task"]) && reads(self.tasks_account(), TASKS),
+            contacts: any(&["AddressBook", "ContactCard"])
+                && reads(self.contacts_account(), CONTACTS),
+        }
+    }
 }
 
 /// Runs `work` on each item on at most `workers` threads at once, returning
@@ -4670,14 +4814,18 @@ mod tests {
         let change = r#"{"@type":"StateChange","changed":{"A1":{"Email":"s2"}}}"#;
         let stream =
             format!(": ping\r\n\r\nevent: state\r\ndata: {change}\r\n\r\ndata: {change}\n\n");
+        // Mail followed in A1, as `Session::heard` says for `Push::MAIL`.
+        let mail_in_a1 = |d: &str| Heard {
+            mail: state_change_for(d, "A1", &Push::MAIL),
+            ..Default::default()
+        };
         let mut heard = 0;
         read_events(
             stream.as_bytes(),
             &stop,
-            "A1",
-            &Push::MAIL,
+            &mail_in_a1,
             &Default::default(),
-            &mut || {
+            &mut |_| {
                 heard += 1;
                 Ok(true)
             },
@@ -4689,10 +4837,9 @@ mod tests {
         read_events(
             stream.as_bytes(),
             &stop,
-            "A1",
-            &Push::MAIL,
+            &mail_in_a1,
             &Default::default(),
-            &mut || {
+            &mut |_| {
                 heard += 1;
                 Ok(false)
             },
@@ -4704,10 +4851,9 @@ mod tests {
             read_events(
                 endless.as_bytes(),
                 &stop,
-                "A1",
-                &Push::MAIL,
+                &mail_in_a1,
                 &Default::default(),
-                &mut || Ok(true)
+                &mut |_| Ok(true)
             )
             .is_err()
         );
@@ -4716,10 +4862,9 @@ mod tests {
             read_events(
                 long_line.as_bytes(),
                 &stop,
-                "A1",
-                &Push::MAIL,
+                &mail_in_a1,
                 &Default::default(),
-                &mut || Ok(true)
+                &mut |_| Ok(true)
             )
             .is_err()
         );
@@ -5084,12 +5229,14 @@ mod tests {
         let events = Push {
             types: vec!["CalendarEvent".into()],
             close_after_state: true,
+            pim: false,
         };
         assert!(state_change_for(calendar, "u1", &events));
         assert!(!state_change_for(data, "u1", &events));
         let all = Push {
             types: vec!["*".into()],
             close_after_state: false,
+            pim: false,
         };
         assert!(state_change_for(calendar, "u1", &all));
         assert!(!state_change_for("not json", "u1", &mail));

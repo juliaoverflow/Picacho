@@ -13,6 +13,28 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Calendars, task lists and address books shared with you, over JMAP.**
+  What others share with you on a JMAP server (such as Picacho Server) now
+  shows up next to your own, named with the owner's name: their events,
+  tasks and contacts, which you can change where they let you. Ones you
+  unsubscribed from stay hidden. Changing a shared calendar's colour
+  changes it for you alone. Moving an event or task into a shared calendar
+  or list keeps everything it had.
+
+- **Calendars, tasks and contacts on JMAP servers update by themselves.**
+  Changes made elsewhere, including in calendars shared with you, show up
+  within about 20 seconds of the server announcing them, without
+  refreshing.
+
+- **A key per folder for zero-access Pinal Mail.** Each mailbox, calendar
+  and address book of a zero-access Pinal account gets a key of its own,
+  made on this device and kept sealed to your mail key, as Pinal Mail
+  servers that support it ask; new mail, Sent copies, drafts, events and
+  cards are sealed to it, and a message moved to another folder is sealed
+  to that folder's key. A key rotation reseals what older keys hold before
+  they're retired. Devices still on an older Picacho can't open mail sealed
+  to these keys: update them too.
+
 - **Picacho as an MCP server, for AI agents.** `picacho mcp` speaks the
   Model Context Protocol over standard input and output, so an agent that
   takes MCP servers (add one whose command is `picacho mcp`, with
@@ -1963,6 +1985,9 @@ same version in `Cargo.toml`.
   spacing still counts as the same one.
 
 ### Fixed
+
+- Find a Time no longer shows you busy for events in CalDAV calendars you
+  marked as not counting for free/busy (transparent, RFC 6638 §9.1).
 
 - `picacho action-items extract` gives an all-day item's date as its own
   day: west of UTC it said the day before.

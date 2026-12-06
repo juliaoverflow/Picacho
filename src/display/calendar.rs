@@ -1474,6 +1474,25 @@ impl MailApp {
         cx.notify();
     }
 
+    /// Reads again the calendars, tasks and contacts a JMAP server pushed
+    /// changes to (`Backend::refresh_pushed_pim`). Called with the mail
+    /// checks' timer.
+    pub(super) fn refresh_pushed_pim(&mut self, cx: &mut Context<Self>) {
+        self.task(
+            cx,
+            |b| Ok(b.refresh_pushed_pim()),
+            |this, read: anyhow::Result<crate::sync::jmap::Heard>, cx| {
+                let Ok(read) = read else { return };
+                if read.contacts {
+                    this.contacts_cache.borrow_mut().take();
+                }
+                if read.pim() {
+                    cx.notify();
+                }
+            },
+        );
+    }
+
     /// Shows reminders that are due, as notifications. Called with the
     /// mail checks' timer.
     pub(super) fn show_due_reminders(&mut self, cx: &mut Context<Self>) {

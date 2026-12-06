@@ -4,7 +4,7 @@
 // own tests) and keeping only ciphertext, flags and mailboxes.
 use super::*;
 use crate::sync::rest::test_server::{self, Request, json as answer};
-use crate::sync::za::crypto::{self, KeyRing};
+use crate::sync::za::crypto::{self, KeyRef, KeyRing};
 use crate::sync::za::index::Index;
 use base64::Engine as _;
 use serde_json::{Value, json};
@@ -32,10 +32,24 @@ struct FakeMessage {
     flags: Vec<String>,
     modseq: i64,
     fv: u64,
+    /// The folder key its content key is sealed to; none for the service key.
+    folder: Option<String>,
     ek: Vec<u8>,
     idx: Vec<u8>,
     file: Vec<u8>,
     received: i64,
+}
+
+/// A folder key record as the server keeps it.
+#[derive(Clone)]
+struct FakeRecord {
+    folder: String,
+    version: u64,
+    record: Value,
+    /// Proven (registered with the answer to a challenge), and under which
+    /// service key version.
+    proven: Option<u64>,
+    public: [u8; 32],
 }
 
 #[derive(Default)]
@@ -67,6 +81,12 @@ struct Fake {
     collections: Vec<FakeCollection>,
     next: i64,
     token: i64,
+    /// A server with folder keys: it says `sealTo`, seals to them, keeps
+    /// their records and asks for reseals after moves.
+    folder_keys: bool,
+    records: Vec<FakeRecord>,
+    /// Challenges given: (folder, version, nonce).
+    challenges: Vec<(String, u64, Vec<u8>)>,
 }
 
 impl Fake {
@@ -102,6 +122,22 @@ impl Fake {
         });
         id
     }
+    /// What new content of folder `folder` is sealed to: its newest proven
+    /// folder key under the current version, else the service key.
+    fn seal_to(&self, folder: &str) -> (Option<String>, u64, [u8; 32]) {
+        self.records
+            .iter()
+            .filter(|r| r.folder == folder && r.proven == Some(self.version))
+            .max_by_key(|r| r.version)
+            .map(|r| (Some(r.folder.clone()), r.version, r.public))
+            .unwrap_or((None, self.version, self.keys[&self.version]))
+    }
+    fn seal_to_json(&self, folder: &str) -> Value {
+        match self.seal_to(folder) {
+            (Some(f), v, _) => json!({"fv": v, "folder": f}),
+            (None, v, _) => json!({"fv": v}),
+        }
+    }
     fn box_id(&self, name: &str) -> i64 {
         self.boxes.iter().find(|b| b.name == name).unwrap().id
     }
@@ -112,18 +148,18 @@ impl Fake {
         b.uid_next += 1;
         (uid, b.modseq)
     }
-    /// Mail arriving, sealed as the server seals it (to key `version`).
+    /// Mail arriving, sealed as the server seals it (to key `version`, or
+    /// with folder keys to its mailbox's).
     fn deliver(&mut self, mailbox: &str, raw: &[u8], version: u64) -> i64 {
         let mailbox = self.box_id(mailbox);
         let blob = crypto::blob_id();
-        let sealed = crypto::seal_message(
-            &self.keys[&version],
-            ACCOUNT,
-            &blob,
-            raw,
-            &Index::of(raw).to_json(),
-        )
-        .unwrap();
+        let (folder, version, public) = if self.folder_keys {
+            self.seal_to(&format!("m{mailbox}"))
+        } else {
+            (None, version, self.keys[&version])
+        };
+        let sealed =
+            crypto::seal_message(&public, ACCOUNT, &blob, raw, &Index::of(raw).to_json()).unwrap();
         let (uid, modseq) = self.bump(mailbox);
         let id = self.next;
         self.next += 1;
@@ -135,6 +171,7 @@ impl Fake {
             flags: vec![],
             modseq,
             fv: version,
+            folder,
             ek: sealed.ek,
             idx: sealed.idx,
             file: sealed.file,
@@ -153,8 +190,16 @@ impl Fake {
         self.messages.iter().find(|m| m.id == id)
     }
     fn stored(m: &FakeMessage) -> Vec<u8> {
-        let mut out = b"PZM1".to_vec();
+        let mut out = if m.folder.is_some() {
+            b"PZM2".to_vec()
+        } else {
+            b"PZM1".to_vec()
+        };
         out.extend((m.fv as u32).to_be_bytes());
+        if let Some(f) = &m.folder {
+            out.push(f.len() as u8);
+            out.extend(f.as_bytes());
+        }
         out.extend((m.ek.len() as u16).to_be_bytes());
         out.extend(&m.ek);
         out.extend(&m.file);
@@ -163,7 +208,7 @@ impl Fake {
     fn listed(m: &FakeMessage) -> Value {
         json!({"id": format!("e{}", m.id), "uid": m.uid, "size": m.file.len(), "flags": m.flags, "modseq": m.modseq,
             "receivedAt": chrono::DateTime::from_timestamp(m.received, 0).unwrap().to_rfc3339(),
-            "threadId": format!("t{}", m.id), "blobId": m.blob, "sealed": true, "fv": m.fv,
+            "threadId": format!("t{}", m.id), "blobId": m.blob, "sealed": true, "fv": m.fv, "folder": m.folder,
             "ek": crypto::b64(&m.ek), "idx": crypto::b64(&m.idx)})
     }
     fn add_collection(&mut self, kind: &str, name: &str) -> i64 {
@@ -217,10 +262,77 @@ fn respond(f: &mut Fake, r: &Request) -> test_server::Answer {
     match (r.method.as_str(), parts.as_slice()) {
         ("GET", ["v1", "mail", "za", "mailboxes"]) => answer(
             200,
-            json!({"accountId": account, "mode": f.mode, "version": f.version, "mailboxes": f.boxes.iter().map(|b| json!({
+            json!({"accountId": account, "mode": f.mode, "version": f.version, "mailboxes": f.boxes.iter().map(|b| {
+            let mut o = json!({
             "id": format!("m{}", b.id), "name": b.name, "role": b.role, "uidValidity": b.validity, "uidNext": b.uid_next, "modseq": b.modseq,
-            "total": f.messages.iter().filter(|m| m.mailbox == b.id).count()})).collect::<Vec<_>>()}),
+            "total": f.messages.iter().filter(|m| m.mailbox == b.id).count()});
+            if f.folder_keys {
+                o["sealTo"] = f.seal_to_json(&format!("m{}", b.id));
+            }
+            o}).collect::<Vec<_>>()}),
         ),
+        ("GET", ["v1", which @ ("mail" | "dav"), "za", "folders"]) => {
+            let dav = *which == "dav";
+            let mine: Vec<&FakeRecord> = f
+                .records
+                .iter()
+                .filter(|r| r.folder.starts_with('c') == dav)
+                .collect();
+            answer(
+                200,
+                json!({"folders": mine.iter().map(|r| r.record.clone()).collect::<Vec<_>>(),
+                "keys": mine.iter().map(|r| json!({"folder": r.folder, "version": r.version, "verified": r.proven.is_some(),
+                    "serviceVersion": r.proven, "sealing": f.seal_to(&r.folder).0.is_some() && f.seal_to(&r.folder).1 == r.version})).collect::<Vec<_>>(),
+                "serviceVersion": f.version}),
+            )
+        }
+        ("POST", ["v1", _, "za", "folders", folder, version, "challenge"]) => {
+            let version: u64 = version.parse().unwrap();
+            let nonce: [u8; 32] = rand::random();
+            let expires = 1_900_000_000;
+            let aad = crypto::challenge_aad(ACCOUNT, folder, version, f.version, expires);
+            let sealed =
+                crypto::seal(&f.keys[&f.version], &nonce, crypto::CHALLENGE_INFO, &aad).unwrap();
+            f.challenges
+                .push(((*folder).to_owned(), version, nonce.to_vec()));
+            answer(
+                200,
+                json!({"challenge": crypto::b64(&sealed), "serviceVersion": f.version, "expires": expires, "aad": aad}),
+            )
+        }
+        ("PUT", ["v1", _, "za", "folders", folder, version]) => {
+            let version: u64 = version.parse().unwrap();
+            let record = r.json();
+            if f.records
+                .iter()
+                .any(|x| x.folder == *folder && x.version == version)
+            {
+                return answer(409, json!({"error": "exists"}));
+            }
+            let proven = r.za_proof.split_once('.').is_some_and(|(_, n)| {
+                f.challenges.iter().any(|(cf, cv, nonce)| {
+                    cf == folder
+                        && *cv == version
+                        && crypto::unb64(n).ok().as_deref() == Some(nonce)
+                })
+            });
+            if !proven {
+                return answer(403, json!({"error": "bad_proof"}));
+            }
+            let public: [u8; 32] = crypto::unb64(record["pub"].as_str().unwrap())
+                .unwrap()
+                .try_into()
+                .unwrap();
+            let version_now = f.version;
+            f.records.push(FakeRecord {
+                folder: (*folder).to_owned(),
+                version,
+                record: record.clone(),
+                proven: Some(version_now),
+                public,
+            });
+            answer(201, record)
+        }
         ("POST", ["v1", "mail", "za", "mailboxes"]) => {
             let name = r.json()["name"].as_str().unwrap().to_owned();
             if let Some((parent, _)) = name.rsplit_once('/')
@@ -315,6 +427,7 @@ fn respond(f: &mut Fake, r: &Request) -> test_server::Answer {
                 flags: serde_json::from_value(b["flags"].clone()).unwrap(),
                 modseq,
                 fv: b["fv"].as_u64().unwrap(),
+                folder: b["folder"].as_str().map(str::to_owned),
                 ek: crypto::unb64(b["ek"].as_str().unwrap()).unwrap(),
                 idx: crypto::unb64(b["idx"].as_str().unwrap()).unwrap(),
                 file: base64::engine::general_purpose::STANDARD
@@ -349,6 +462,18 @@ fn respond(f: &mut Fake, r: &Request) -> test_server::Answer {
                 m.mailbox = to;
                 m.uid = uid;
                 m.modseq = modseq;
+                // Sealed to another key than its new mailbox's: the app reseals.
+                if f.folder_keys {
+                    let (folder, fv, _) = f.seal_to(&format!("m{to}"));
+                    let m = &f.messages[pos];
+                    if (m.folder.clone(), m.fv) != (folder, fv) {
+                        return answer(
+                            200,
+                            json!({"id": format!("e{id}"), "rekey": true, "sealTo": f.seal_to_json(&format!("m{to}"))}),
+                        );
+                    }
+                }
+                return answer(200, json!({"id": format!("e{id}"), "rekey": false}));
             }
             answer(200, json!({"id": format!("e{id}")}))
         }
@@ -364,6 +489,7 @@ fn respond(f: &mut Fake, r: &Request) -> test_server::Answer {
             let id = num(id);
             let m = f.messages.iter_mut().find(|m| m.id == id).unwrap();
             m.fv = b["fv"].as_u64().unwrap();
+            m.folder = b["folder"].as_str().map(str::to_owned);
             m.ek = crypto::unb64(b["ek"].as_str().unwrap()).unwrap();
             answer(200, json!({"id": format!("e{id}")}))
         }
@@ -380,9 +506,14 @@ fn respond(f: &mut Fake, r: &Request) -> test_server::Answer {
         }
         ("GET", ["v1", "dav", "za", "collections"]) => answer(
             200,
-            json!({"accountId": account, "collections": f.collections.iter().map(|c| json!({
+            json!({"accountId": account, "collections": f.collections.iter().map(|c| {
+            let mut o = json!({
             "id": format!("c{}", c.id), "kind": c.kind, "name": c.name, "color": "", "components": if c.kind == "calendar" { "VEVENT,VTODO" } else { "" },
-            "syncToken": c.changes.last().map(|x| x.0).unwrap_or(0)})).collect::<Vec<_>>()}),
+            "syncToken": c.changes.last().map(|x| x.0).unwrap_or(0)});
+            if f.folder_keys {
+                o["sealTo"] = f.seal_to_json(&format!("c{}", c.id));
+            }
+            o}).collect::<Vec<_>>()}),
         ),
         ("GET", ["v1", "dav", "za", "collections", id, "objects"]) => {
             let c = f.collections.iter().find(|c| c.id == num(id)).unwrap();
@@ -658,7 +789,12 @@ fn zero_access_mail_is_read_changed_and_sent_sealed() -> Result<()> {
         let opened = crypto::open_message(&ring, ACCOUNT, &copy.blob, &Fake::stored(copy))?;
         assert!(String::from_utf8_lossy(&opened).contains("Hello"));
         let index = Index::parse(&crypto::open_index(
-            &ring, ACCOUNT, &copy.blob, copy.fv, &copy.ek, &copy.idx,
+            &ring,
+            ACCOUNT,
+            &copy.blob,
+            &KeyRef::Service(copy.fv),
+            &copy.ek,
+            &copy.idx,
         )?)?;
         assert_eq!(index.subject, "Hi there");
         assert!(
@@ -766,19 +902,19 @@ fn zero_access_calendars_and_contacts_are_sealed_here() -> Result<()> {
     fake.put_object(
         cal,
         "ev1.ics",
-        crypto::seal_dav(&public, 1, event.as_bytes())?,
+        crypto::seal_dav(&public, &KeyRef::Service(1), event.as_bytes())?,
     );
     let todo = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:t1\r\nSUMMARY:Buy stamps\r\nSTATUS:NEEDS-ACTION\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
     fake.put_object(
         cal,
         "t1.ics",
-        crypto::seal_dav(&public, 1, todo.as_bytes())?,
+        crypto::seal_dav(&public, &KeyRef::Service(1), todo.as_bytes())?,
     );
     let card = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:c1\r\nFN:Amy Adams\r\nEMAIL:amy@example.org\r\nEND:VCARD\r\n";
     fake.put_object(
         book,
         "c1.vcf",
-        crypto::seal_dav(&public, 1, card.as_bytes())?,
+        crypto::seal_dav(&public, &KeyRef::Service(1), card.as_bytes())?,
     );
     let (server, fake) = serve(fake);
     let (b, a, path) = setup(&server.base, &ring)?;
@@ -824,7 +960,7 @@ fn zero_access_calendars_and_contacts_are_sealed_here() -> Result<()> {
         "ev1.ics",
         crypto::seal_dav(
             &public,
-            1,
+            &KeyRef::Service(1),
             event.replace("Planning", "Replanning").as_bytes(),
         )?,
     );
@@ -989,6 +1125,343 @@ fn mail_with_attachments_reads_its_text_ahead_from_its_first_chunks() -> Result<
     assert!(!read.partial);
     assert!(b.store.has_raw(&row.id)?);
     assert_eq!(b.attachment(&a, &read, read.attachments()[0].part)?, pdf);
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+/// The folder key records at the fake, opened with `ring`'s service keys:
+/// (folder, version) of each that checks out (its pub and MAC).
+fn checked_records(f: &Fake, ring: &KeyRing) -> Vec<(String, u64)> {
+    f.records
+        .iter()
+        .filter(|r| {
+            matches!(
+                crypto::check_record(ring, &r.folder, r.version, &r.record),
+                crypto::RecordCheck::Opened { verified: true, .. }
+            )
+        })
+        .map(|r| (r.folder.clone(), r.version))
+        .collect()
+}
+
+/// A folder key opened from its record at the fake (a test's view).
+fn folder_private(
+    f: &Fake,
+    ring: &KeyRing,
+    folder: &str,
+    version: u64,
+) -> zeroize::Zeroizing<[u8; 32]> {
+    let r = f
+        .records
+        .iter()
+        .find(|r| r.folder == folder && r.version == version)
+        .unwrap();
+    match crypto::check_record(ring, folder, version, &r.record) {
+        crypto::RecordCheck::Opened { private, .. } => private,
+        _ => panic!("{folder}.{version} doesn't open"),
+    }
+}
+
+#[test]
+fn folder_keys_are_made_sealed_to_opened_and_followed() -> Result<()> {
+    let (private, public) = crypto::keypair();
+    let mut ring = KeyRing::default();
+    ring.insert(1, private);
+    let mut fake = Fake::new(public);
+    fake.folder_keys = true;
+    let before = fake.deliver("INBOX", &mail("Before", "Sealed to the service key."), 1);
+    let cal = fake.add_collection("calendar", "Calendar");
+    let (inbox, sent, trash, projects) = (
+        fake.box_id("INBOX"),
+        fake.box_id("Sent"),
+        fake.box_id("Trash"),
+        fake.box_id("Projects"),
+    );
+    // A record for Trash that wasn't made with this account's key (its pub
+    // isn't its sealed key's), which the server took (it can't tell).
+    {
+        let (made, _) = crypto::make_record(&ring, 1, &format!("m{trash}"), 1, 1)?;
+        let mut forged = made.clone();
+        forged["pub"] = json!(crypto::b64(&crypto::keypair().1));
+        let pubkey: [u8; 32] = crypto::unb64(forged["pub"].as_str().unwrap())?
+            .try_into()
+            .unwrap();
+        fake.records.push(FakeRecord {
+            folder: format!("m{trash}"),
+            version: 1,
+            record: forged,
+            proven: Some(1),
+            public: pubkey,
+        });
+    }
+    let (server, fake) = serve(fake);
+    let (b, a, path) = setup(&server.base, &ring)?;
+
+    // The first check makes folder keys for mailboxes sealed to the service
+    // key (a few at a time), each registered with a proof.
+    let listed = b.sync(&a, Folder::Inbox, 50)?;
+    assert_eq!(listed[0].subject, "Before");
+    let made = checked_records(&fake.lock().unwrap(), &ring);
+    assert_eq!(made.len(), zero_access::MAKE_PER_CHECK, "{made:?}");
+    assert!(made.contains(&(format!("m{inbox}"), 1)));
+    // The next makes the rest, and a new version for Trash's forged record.
+    b.sync(&a, Folder::Inbox, 50)?;
+    let made = checked_records(&fake.lock().unwrap(), &ring);
+    for m in [inbox, sent, trash, projects] {
+        assert!(
+            made.iter().any(|(f, _)| *f == format!("m{m}")),
+            "m{m}: {made:?}"
+        );
+    }
+    assert!(made.contains(&(format!("m{trash}"), 2)), "{made:?}");
+    assert_eq!(fake.lock().unwrap().seal_to(&format!("m{trash}")).1, 2);
+
+    // Mail arriving now is sealed to the inbox's folder key, and opens here.
+    let after =
+        fake.lock()
+            .unwrap()
+            .deliver("INBOX", &mail("After", "Sealed to the inbox's key."), 1);
+    assert_eq!(
+        fake.lock()
+            .unwrap()
+            .message(after)
+            .unwrap()
+            .folder
+            .as_deref(),
+        Some(format!("m{inbox}").as_str())
+    );
+    let listed = b.sync(&a, Folder::Inbox, 50)?;
+    let row = listed
+        .iter()
+        .find(|m| m.subject == "After")
+        .unwrap()
+        .clone();
+    assert_eq!(
+        b.read(&a, &row)?.body.as_deref().map(str::trim),
+        Some("Sealed to the inbox's key.")
+    );
+    // Another device (nothing opened yet) lists the records to open it.
+    {
+        let (b2, a2, path2) = setup(&server.base, &ring)?;
+        let listed = b2.sync(&a2, Folder::Inbox, 50)?;
+        let row = listed
+            .iter()
+            .find(|m| m.subject == "After")
+            .unwrap()
+            .clone();
+        assert!(!row.subject.is_empty());
+        assert_eq!(
+            b2.read(&a2, &row)?.body.as_deref().map(str::trim),
+            Some("Sealed to the inbox's key.")
+        );
+        let _ = std::fs::remove_dir_all(path2);
+    }
+
+    // Moved to Projects: the server asks for a reseal to Projects' key.
+    b.change_many(
+        &a,
+        std::slice::from_ref(&row),
+        Change::MoveTo("Projects".into()),
+    )?;
+    {
+        let f = fake.lock().unwrap();
+        let m = f.message(after).unwrap();
+        let (folder, fv, _) = f.seal_to(&format!("m{projects}"));
+        assert_eq!(
+            (m.mailbox, m.folder.clone(), m.fv),
+            (projects, folder.clone(), fv)
+        );
+        let mut keys = KeyRing::default();
+        keys.insert_folder(
+            folder.as_deref().unwrap(),
+            fv,
+            folder_private(&f, &ring, folder.as_deref().unwrap(), fv),
+        );
+        assert!(crypto::open_message(&keys, ACCOUNT, &m.blob, &Fake::stored(m)).is_ok());
+    }
+    let row = b.store.za_row(&row.id)?.unwrap();
+    assert_eq!(row.folder, format!("m{projects}"));
+    // Still opens here once moved (its source downloaded again).
+    let moved = b.store.message(&row.id)?.unwrap();
+    let raw = b.download_za(&a, &moved)?;
+    assert!(String::from_utf8_lossy(&raw).contains("Sealed to the inbox's key."));
+
+    // A Sent copy is sealed here to Sent's folder key.
+    b.send(
+        &a,
+        &Draft {
+            id: "d1".into(),
+            account: a.id.clone(),
+            to: "ana@example.org".into(),
+            subject: "Folder keyed copy".into(),
+            body: "Hello".into(),
+            ..Default::default()
+        },
+    )?;
+    {
+        let f = fake.lock().unwrap();
+        let copy = f.messages.iter().find(|m| m.mailbox == sent).unwrap();
+        assert_eq!(copy.folder, f.seal_to(&format!("m{sent}")).0);
+        assert!(copy.folder.is_some());
+        assert_eq!(&Fake::stored(copy)[..4], b"PZM2");
+    }
+    // The message from before stays sealed to the service key, and opens.
+    assert!(
+        fake.lock()
+            .unwrap()
+            .message(before)
+            .unwrap()
+            .folder
+            .is_none()
+    );
+
+    // Calendars: the calendar gets a folder key, and new events go to it.
+    let a = saved(&b, &a);
+    b.connect_pinal_calendar(&a)?;
+    assert!(
+        checked_records(&fake.lock().unwrap(), &ring)
+            .iter()
+            .any(|(f, _)| *f == format!("c{cal}"))
+    );
+    let mut e = crate::sync::ical::Event {
+        uid: "fk".into(),
+        summary: "Keyed".into(),
+        start: 1_800_000_000,
+        end: 1_800_003_600,
+        ..Default::default()
+    };
+    e.utc = true;
+    b.save_event(e, None)?;
+    {
+        let f = fake.lock().unwrap();
+        let c = f.collections.iter().find(|c| c.id == cal).unwrap();
+        let (_, data) = c.objects.values().next().unwrap();
+        assert_eq!(crypto::dav_key(data)?, KeyRef::Folder(format!("c{cal}"), 1));
+        let mut keys = KeyRing::default();
+        keys.insert_folder(
+            &format!("c{cal}"),
+            1,
+            folder_private(&f, &ring, &format!("c{cal}"), 1),
+        );
+        assert!(String::from_utf8_lossy(&crypto::open_dav(&keys, data)?).contains("SUMMARY:Keyed"));
+    }
+    b.sync_calendar()?;
+    assert!(
+        b.calendar_events()
+            .iter()
+            .any(|s| s.event.summary == "Keyed")
+    );
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+#[test]
+fn a_rotation_reseals_what_folder_keys_made_under_the_old_key_hold() -> Result<()> {
+    let (k1, p1) = crypto::keypair();
+    let (k2, p2) = crypto::keypair();
+    let mut fake = Fake::new(p1);
+    fake.keys.insert(2, p2);
+    fake.folder_keys = true;
+    let (server, fake) = serve(fake);
+    let mut ring = KeyRing::default();
+    ring.insert(1, k1);
+    let (mut b, a, path) = setup(&server.base, &ring)?;
+    // Folder keys made under key 1, and mail sealed to the inbox's.
+    b.sync(&a, Folder::Inbox, 50)?;
+    let old = fake
+        .lock()
+        .unwrap()
+        .deliver("INBOX", &mail("Old", "Under key 1."), 1);
+    let inbox = fake.lock().unwrap().box_id("INBOX");
+    assert_eq!(
+        fake.lock().unwrap().message(old).unwrap().folder,
+        Some(format!("m{inbox}"))
+    );
+    // The rotation: key 2, granted; the server seals to it (no folder key
+    // made under it yet).
+    fake.lock().unwrap().version = 2;
+    ring.insert(2, k2);
+    if let Some(s) = b.test_secret.as_mut() {
+        s.za_keys = ring.to_json().to_string();
+    }
+    let mut a = a;
+    a.zero_access.as_mut().unwrap().version = 2;
+    b.store.save_account(&a)?;
+    for _ in 0..4 {
+        // As saved after each check (what it retired), as the window passes it.
+        b.sync(&saved(&b, &a), Folder::Inbox, 50)?;
+    }
+    let f = fake.lock().unwrap();
+    // New folder keys under key 2, and the old message resealed to one.
+    let m = f.message(old).unwrap();
+    let (folder, fv, _) = f.seal_to(&format!("m{inbox}"));
+    assert!(
+        folder.is_some()
+            && f.records
+                .iter()
+                .any(|r| r.folder == format!("m{inbox}") && r.version == fv && r.proven == Some(2))
+    );
+    assert_eq!((m.folder.clone(), m.fv), (folder.clone(), fv));
+    // Nothing needs key 1 any more: retired, and the message opens without it.
+    assert_eq!(f.retired, [1]);
+    let mut only2 = KeyRing::default();
+    only2.insert(2, zeroize::Zeroizing::new(*ring.private(2)?));
+    let fk = folder_private(&f, &only2, folder.as_deref().unwrap(), fv);
+    only2.insert_folder(folder.as_deref().unwrap(), fv, fk);
+    assert!(crypto::open_message(&only2, ACCOUNT, &m.blob, &Fake::stored(m)).is_ok());
+    drop(f);
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+#[test]
+fn keys_not_granted_ask_to_sign_in_again_for_folder_keys_and_calendars_too() -> Result<()> {
+    let (k1, p1) = crypto::keypair();
+    let (k2, p2) = crypto::keypair();
+    let mut fake = Fake::new(p1);
+    fake.keys.insert(2, p2);
+    // A folder key for the inbox made under key 2 (another device, granted
+    // it), and mail sealed to it; this device holds key 1 alone.
+    let mut newer = KeyRing::default();
+    newer.insert(2, k2);
+    let inbox = fake.box_id("INBOX");
+    let (record, folder_key) = crypto::make_record(&newer, 2, &format!("m{inbox}"), 1, 1)?;
+    fake.records.push(FakeRecord {
+        folder: format!("m{inbox}"),
+        version: 1,
+        record,
+        proven: Some(2),
+        public: crypto::public_of(&folder_key)?,
+    });
+    fake.version = 2;
+    fake.folder_keys = true;
+    fake.deliver("INBOX", &mail("Keyed", "Under key 2's folder key."), 2);
+    fake.version = 1;
+    let cal = fake.add_collection("calendar", "Calendar");
+    fake.put_object(
+        cal,
+        "e.ics",
+        crypto::seal_dav(
+            &p2,
+            &KeyRef::Service(2),
+            b"BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:e\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        )?,
+    );
+    let (server, _fake) = serve(fake);
+    let mut ring = KeyRing::default();
+    ring.insert(1, k1);
+    let (b, a, path) = setup(&server.base, &ring)?;
+    let refused = b.sync(&a, Folder::Inbox, 50).unwrap_err();
+    assert!(
+        refused.downcast_ref::<AccessFailure>().is_some(),
+        "{refused:#}"
+    );
+    let a = saved(&b, &a);
+    let refused = b.connect_pinal_calendar(&a).unwrap_err();
+    assert!(
+        refused.downcast_ref::<AccessFailure>().is_some(),
+        "{refused:#}"
+    );
     let _ = std::fs::remove_dir_all(path);
     Ok(())
 }

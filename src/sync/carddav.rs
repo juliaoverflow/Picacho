@@ -2198,6 +2198,7 @@ mod tests {
             add_member: None,
             timezone_id: String::new(),
             address_types: vec!["application/vcard+json 4.0".into()],
+            transparent: false,
         };
         let limits = book_limits(&book);
         assert_eq!(limits.data_type, jcal::JCARD_TYPE);

@@ -2745,6 +2745,67 @@ impl Backend {
         }
         Ok(out)
     }
+    /// Whether JMAP account `id` keeps a calendar or contacts source.
+    pub(super) fn is_jmap_pim_source(&self, id: &str) -> bool {
+        let calendars = self.calendar_source_ids().iter().any(|s| {
+            self.in_calendar_source(s, || {
+                self.calendar_server().is_some_and(|c| c.jmap_account == id)
+            })
+        });
+        calendars
+            || self.contacts_source_ids().iter().any(|s| {
+                self.in_contacts_source(s, || {
+                    self.contacts_server().is_some_and(|c| c.jmap_account == id)
+                })
+            })
+    }
+    /// Reads again what pushes said changed (`jmap_push::note_pim`): the
+    /// calendars, tasks or contacts of the sources kept on those JMAP
+    /// accounts. Returns which kinds were read. What couldn't be read (the
+    /// server out of reach) is tried again next time.
+    pub fn refresh_pushed_pim(&self) -> crate::sync::jmap::Heard {
+        use crate::sync::jmap::Heard;
+        let mut read = Heard::default();
+        for (account, heard) in super::jmap_push::take_pim() {
+            let mut failed = Heard::default();
+            for id in self.calendar_source_ids() {
+                if !self.in_calendar_source(&id, || {
+                    self.calendar_server()
+                        .is_some_and(|c| c.jmap_account == account)
+                }) {
+                    continue;
+                }
+                if heard.calendars {
+                    match self.in_calendar_source(&id, || self.sync_calendar()) {
+                        Ok(_) => read.calendars = true,
+                        Err(_) => failed.calendars = true,
+                    }
+                }
+                if heard.tasks {
+                    match self.in_calendar_source(&id, || self.sync_tasks()) {
+                        Ok(_) => read.tasks = true,
+                        Err(_) => failed.tasks = true,
+                    }
+                }
+            }
+            if heard.contacts {
+                for id in self.contacts_source_ids() {
+                    if !self.in_contacts_source(&id, || {
+                        self.contacts_server()
+                            .is_some_and(|c| c.jmap_account == account)
+                    }) {
+                        continue;
+                    }
+                    match self.in_contacts_source(&id, || self.sync_contacts()) {
+                        Ok(_) => read.contacts = true,
+                        Err(_) => failed.contacts = true,
+                    }
+                }
+            }
+            super::jmap_push::note_pim(&account, failed);
+        }
+        read
+    }
     /// Reads the calendars and their events again.
     pub fn sync_calendar(&self) -> Result<usize> {
         if !within_one() {

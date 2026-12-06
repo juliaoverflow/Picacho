@@ -9,6 +9,7 @@
 //! keeps its JSON, and a change patches only the properties Picacho edits.
 use crate::sync::caldav::Share;
 use crate::sync::dav::{Access, FoundPrincipal};
+use crate::sync::jmap::{CALENDARS, CONTACTS, TASKS};
 use crate::sync::{carddav::Card, ical, jmap::Session};
 use anyhow::{Context, Result, bail, ensure};
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
@@ -23,6 +24,104 @@ fn refused(e: &anyhow::Error, kind: &str) -> bool {
     e.downcast_ref::<crate::sync::jmap::MethodError>()
         .is_some_and(|m| m.is(kind))
 }
+// Others' accounts.
+//
+// What others share with the sign-in (calendars, task lists, address
+// books: RFC 8620 §2 accounts with `isPersonal` false, JMAP Sharing RFC
+// 9670) is in their accounts, read alongside its own. An id from another's
+// account is `<account>:<id>` here (`:` is never in a JMAP id, RFC 8620
+// §1.2), so the rest of Picacho keeps it as it keeps any id, and a state
+// over several accounts is one string (`states_text`). Where nothing is
+// shared, ids and states are the server's, as before.
+
+/// Between an account and an id from it, in ids from others' accounts.
+const ACCOUNT_SEP: char = ':';
+/// What starts a state over several accounts (JSON: by account).
+const STATES: &str = "picacho-states:";
+/// The longest state over several accounts read back.
+const MAX_STATES_TEXT: usize = 64 * 1024;
+
+/// An id from `account` as the rest of Picacho has it.
+fn qualified(account: &str, own: &str, id: &str) -> String {
+    if account == own {
+        id.to_owned()
+    } else {
+        format!("{account}{ACCOUNT_SEP}{id}")
+    }
+}
+/// The account an id here is from (`own` unless another's sharing `cap`
+/// qualifies it), and the id the server gave.
+fn route<'a>(s: &Session, cap: &str, own: &str, id: &'a str) -> Result<(String, &'a str)> {
+    match id.split_once(ACCOUNT_SEP) {
+        None => Ok((own.to_owned(), id)),
+        Some((account, raw)) => {
+            ensure!(
+                s.shares(account, cap),
+                t!("sync-jscal-the-server-no-longer-has-it")
+            );
+            Ok((account.to_owned(), raw))
+        }
+    }
+}
+/// The accounts read for `cap`: the sign-in's own, then others' sharing
+/// it, with their owners' names.
+fn accounts_for(s: &Session, cap: &str, own: &str) -> Vec<(String, Option<String>)> {
+    let mut out = vec![(own.to_owned(), None)];
+    for (id, name) in s.shared_accounts(cap) {
+        if id != own {
+            out.push((id.to_owned(), Some(name.to_owned())));
+        }
+    }
+    out
+}
+/// `ids` by the account they're from, as the server gave them: the own
+/// account first (always, even with none), then others' with any. Ids of
+/// accounts that no longer share are left out.
+fn by_account(s: &Session, cap: &str, own: &str, ids: &[String]) -> Vec<(String, Vec<String>)> {
+    let mut out: Vec<(String, Vec<String>)> = vec![(own.to_owned(), Vec::new())];
+    for id in ids {
+        let Ok((account, raw)) = route(s, cap, own, id) else {
+            continue;
+        };
+        match out.iter_mut().find(|(a, _)| *a == account) {
+            Some((_, list)) => list.push(raw.to_owned()),
+            None => out.push((account, vec![raw.to_owned()])),
+        }
+    }
+    out
+}
+/// A collection's name, with its owner's where it's another's.
+fn shown_name(name: &str, owner: Option<&str>) -> String {
+    match owner {
+        Some(o) => format!("{name} ({o})"),
+        None => name.to_owned(),
+    }
+}
+/// The states in a state string, by account: a plain state is the own
+/// account's (as before anything was shared). `None` where it can't be read.
+fn states_of(text: &str, own: &str) -> Option<std::collections::BTreeMap<String, String>> {
+    match text.strip_prefix(STATES) {
+        None => Some([(own.to_owned(), text.to_owned())].into_iter().collect()),
+        Some(_) if text.len() > MAX_STATES_TEXT => None,
+        Some(json) => serde_json::from_str(json).ok(),
+    }
+}
+/// States by account as one string: the own account's alone as it is.
+fn states_text(states: &std::collections::BTreeMap<String, String>, own: &str) -> String {
+    match states.iter().next() {
+        Some((a, st)) if states.len() == 1 && a == own => st.clone(),
+        _ => format!(
+            "{STATES}{}",
+            serde_json::to_string(states).unwrap_or_default()
+        ),
+    }
+}
+/// Whether states read before (`known`) cover exactly the accounts read
+/// now: an account newly shared, or no longer, means reading all again.
+fn same_accounts(known: &std::collections::BTreeMap<String, String>, now: &[String]) -> bool {
+    known.len() == now.len() && now.iter().all(|a| known.contains_key(a))
+}
+
 /// What `Foo/changes` said since a state: created, updated and destroyed
 /// ids, and the new state. `None` when the server can't say (too old a
 /// state, or more changes than asked for at once), and everything is to
@@ -121,10 +220,11 @@ fn query_all(s: &Session, method: &str, account: &str, filter: Value) -> Result<
 }
 /// An event's version on the server now (`event_version`), by id.
 pub fn version_of(s: &Session, id: &str) -> Result<String> {
-    let account = s
+    let own = s
         .calendars_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
-    let (list, _) = get_all(s, "CalendarEvent/get", account, &[id.to_owned()])?;
+    let (account, id) = route(s, CALENDARS, own, id)?;
+    let (list, _) = get_all(s, "CalendarEvent/get", &account, &[id.to_owned()])?;
     Ok(list.first().map(event_version).unwrap_or_default())
 }
 /// An event's version for `Stored::etag`: as a card's.
@@ -164,20 +264,36 @@ pub struct JmapCalendar {
     pub writable: bool,
 }
 
-/// The calendars of the sign-in's calendar account.
+/// The calendars of the sign-in's calendar account, then those others
+/// share with it (named with their owner's name; those it unsubscribed
+/// from, `isSubscribed` false, left out).
 pub fn calendars(s: &Session) -> Result<Vec<JmapCalendar>> {
-    let account = s
+    let own = s
         .calendars_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
-    let v = s.call_one("Calendar/get", json!({ "accountId": account, "ids": null }))?;
-    Ok(v["list"]
+    let mut out = Vec::new();
+    for (account, owner) in accounts_for(s, CALENDARS, own) {
+        let v = match s.call_one("Calendar/get", json!({ "accountId": account, "ids": null })) {
+            Ok(v) => v,
+            // Another's account that stopped sharing meanwhile.
+            Err(_) if owner.is_some() => continue,
+            Err(e) => return Err(e),
+        };
+        out.extend(calendars_of(&v, &account, own, owner.as_deref()));
+    }
+    Ok(out)
+}
+/// The calendars in a `Calendar/get` answer from `account`.
+fn calendars_of(v: &Value, account: &str, own: &str, owner: Option<&str>) -> Vec<JmapCalendar> {
+    v["list"]
         .as_array()
         .into_iter()
         .flatten()
+        .filter(|c| owner.is_none() || c["isSubscribed"].as_bool() != Some(false))
         .filter_map(|c| {
             Some(JmapCalendar {
-                id: c["id"].as_str()?.to_owned(),
-                name: c["name"].as_str().unwrap_or("Calendar").to_owned(),
+                id: qualified(account, own, c["id"].as_str()?),
+                name: shown_name(c["name"].as_str().unwrap_or("Calendar"), owner),
                 color: c["color"].as_str().unwrap_or_default().to_owned(),
                 // Without rights listed, assume it can be written; with
                 // them, as they say.
@@ -189,7 +305,7 @@ pub fn calendars(s: &Session) -> Result<Vec<JmapCalendar>> {
                 },
             })
         })
-        .collect())
+        .collect()
 }
 
 /// The calendars and the address books changed since `since`
@@ -415,19 +531,22 @@ fn pointer_part(key: &str) -> String {
 
 /// The sign-in's account for what may be shared (calendars, address
 /// books), where the server shares (it has a directory, RFC 9670 §3).
-fn sharing_account(s: &Session, kind: &str) -> Result<String> {
-    let account = match kind {
-        "Calendar" => s.calendars_account(),
-        "AddressBook" => s.contacts_account(),
+///
+/// For collection `id`: the account it's in (another's, for one shared
+/// with the sign-in, where the server will refuse sharing it on), and its
+/// id there.
+fn sharing_account<'a>(s: &Session, kind: &str, id: &'a str) -> Result<(String, &'a str)> {
+    let (account, cap) = match kind {
+        "Calendar" => (s.calendars_account(), CALENDARS),
+        "AddressBook" => (s.contacts_account(), CONTACTS),
         _ => bail!(t!("sync-jscal-only-calendars-and-address-books-are")),
-    }
-    .with_context(|| t!("sync-jscal-this-jmap-server-doesnt-keep-those"))?
-    .to_owned();
+    };
+    let own = account.with_context(|| t!("sync-jscal-this-jmap-server-doesnt-keep-those"))?;
     ensure!(
         s.principals_account().is_some(),
         t!("sync-jscal-this-jmap-server-doesnt-share")
     );
-    Ok(account)
+    route(s, cap, own, id)
 }
 
 /// Changes one calendar or address book (`Foo/set`'s `update`), failing
@@ -455,8 +574,11 @@ fn update_collection(
 /// Who a calendar or address book is shared with, and what each may do
 /// (`shareWith`, RFC 9670 §3): by principal id, the rights given. Replaces
 /// whom it was shared with before.
+// Backend-only until the UI calls it: replacing whom a collection is
+// shared with at once (`share_one` changes one person's entry).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn share_with(s: &Session, kind: &str, id: &str, with: &Map<String, Value>) -> Result<()> {
-    let account = sharing_account(s, kind)?;
+    let (account, id) = sharing_account(s, kind, id)?;
     let mut patch = Map::new();
     patch.insert("shareWith".into(), Value::Object(with.clone()));
     update_collection(s, kind, &account, checked_id(id)?, patch)
@@ -551,7 +673,7 @@ fn share_map(
 /// sign-in itself, and rights that give nothing Picacho shows, aren't
 /// listed.
 pub fn shares(s: &Session, kind: &str, id: &str) -> Result<Vec<Share>> {
-    let account = sharing_account(s, kind)?;
+    let (account, id) = sharing_account(s, kind, id)?;
     let with = share_map(s, kind, &account, checked_id(id)?)?.unwrap_or_default();
     let me = s.current_principal();
     let entries: Vec<(String, Access)> = with
@@ -609,7 +731,7 @@ pub fn share_one(
     principal: &str,
     access: Option<Access>,
 ) -> Result<()> {
-    let account = sharing_account(s, kind)?;
+    let (account, id) = sharing_account(s, kind, id)?;
     let (id, principal) = (checked_id(id)?, checked_id(principal)?);
     ensure!(
         s.current_principal() != Some(principal),
@@ -623,7 +745,9 @@ pub fn share_one(
         (None, Some(a)) => {
             let mut with = Map::new();
             with.insert(principal.to_owned(), share_rights(kind, a, None)?);
-            return share_with(s, kind, id, &with);
+            let mut patch = Map::new();
+            patch.insert("shareWith".into(), Value::Object(with));
+            return update_collection(s, kind, &account, id, patch);
         }
         (Some(with), None) if !with.contains_key(principal) => return Ok(()),
         (Some(_), None) => {
@@ -1255,6 +1379,37 @@ fn apply_patch(object: &mut Map<String, Value>, path: &str, value: &Value) {
     }
 }
 
+/// What the server sets on an event or task itself, or what says where it
+/// is: not carried to a copy made in another account.
+const SERVER_SET: [&str; 9] = [
+    "id",
+    "blobId",
+    "calendarIds",
+    "taskListIds",
+    "created",
+    "updated",
+    "utcStart",
+    "utcEnd",
+    "baseEventId",
+];
+/// What to create in another account for an event or task moved there:
+/// the whole of it as it was (`carried`, its JSON where it was, so what
+/// Picacho doesn't model comes along), with `changes` (properties, or
+/// JSON Pointer patches) over it.
+fn carried_over(carried: &Value, changes: Map<String, Value>) -> Map<String, Value> {
+    let mut whole: Map<String, Value> = carried
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(k, _)| !SERVER_SET.contains(&k.as_str()))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    for (k, v) in &changes {
+        apply_patch(&mut whole, k, v);
+    }
+    whole
+}
+
 /// An event as JSCalendar properties (those Picacho edits), to create it
 /// or to patch the server's copy.
 pub fn to_jscalendar(e: &ical::Event, overrides: &[ical::Event]) -> Map<String, Value> {
@@ -1454,9 +1609,32 @@ pub fn events_in(
     from: i64,
     to: i64,
 ) -> Result<(Vec<JmapEvent>, String)> {
-    let account = s
+    let own = s
         .calendars_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
+    let mut out = Vec::new();
+    let mut states = std::collections::BTreeMap::new();
+    for (account, raw) in by_account(s, CALENDARS, own, calendars) {
+        let (events, state) = events_in_account(s, &account, &raw, from, to)?;
+        out.extend(events.into_iter().map(|e| requalified(e, &account, own)));
+        states.insert(account, state);
+    }
+    Ok((out, states_text(&states, own)))
+}
+/// An event read from `account`, with ids as the rest of Picacho has them.
+fn requalified(mut e: JmapEvent, account: &str, own: &str) -> JmapEvent {
+    e.id = qualified(account, own, &e.id);
+    e.calendar = qualified(account, own, &e.calendar);
+    e
+}
+/// `events_in` for the calendars of one account (ids as it gave them).
+fn events_in_account(
+    s: &Session,
+    account: &str,
+    calendars: &[String],
+    from: i64,
+    to: i64,
+) -> Result<(Vec<JmapEvent>, String)> {
     let mut out = Vec::new();
     let mut state = String::new();
     for calendar in calendars {
@@ -1509,9 +1687,36 @@ pub fn event_changes(
     calendars: &[String],
     since: &str,
 ) -> Result<Option<EventChanges>> {
-    let account = s
+    let own = s
         .calendars_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
+    let Some(known) = states_of(since, own) else {
+        return Ok(None);
+    };
+    let groups = by_account(s, CALENDARS, own, calendars);
+    let accounts: Vec<String> = groups.iter().map(|(a, _)| a.clone()).collect();
+    if !same_accounts(&known, &accounts) {
+        return Ok(None);
+    }
+    let (mut events, mut gone) = (Vec::new(), Vec::new());
+    let mut states = std::collections::BTreeMap::new();
+    for (account, raw) in groups {
+        let Some((e, g, state)) = event_changes_in(s, &account, &raw, &known[&account])? else {
+            return Ok(None);
+        };
+        events.extend(e.into_iter().map(|e| requalified(e, &account, own)));
+        gone.extend(g.iter().map(|id| qualified(&account, own, id)));
+        states.insert(account, state);
+    }
+    Ok(Some((events, gone, states_text(&states, own))))
+}
+/// `event_changes` in one account (calendar ids as it gave them).
+fn event_changes_in(
+    s: &Session,
+    account: &str,
+    calendars: &[String],
+    since: &str,
+) -> Result<Option<EventChanges>> {
     let Some(changed) = changes(s, "CalendarEvent/changes", account, since)? else {
         return Ok(None);
     };
@@ -1577,9 +1782,71 @@ pub fn save_event_scheduled(
     in_state: Option<&str>,
     scheduling: Scheduling,
 ) -> Result<String> {
-    let account = s
+    let own = s
         .calendars_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
+    let (account, calendar) = route(s, CALENDARS, own, calendar)?;
+    let current = id.map(|i| route(s, CALENDARS, own, i)).transpose()?;
+    let saved = match current {
+        // To a calendar in another account: made there, then removed
+        // where it was (an account can't move what's in another).
+        Some((from, old)) if from != account => {
+            // The whole of it, so what Picacho doesn't model comes along.
+            let (was, _) = get_all(s, "CalendarEvent/get", &from, &[old.to_owned()])?;
+            let was = was
+                .into_iter()
+                .next()
+                .with_context(|| t!("sync-jscal-the-server-no-longer-has-it"))?;
+            if let Some(version) = in_state.filter(|v| !v.is_empty()) {
+                ensure!(
+                    event_version(&was) == version,
+                    Conflict(
+                        "This event was changed elsewhere since it was read. Refresh the calendar and make the change again."
+                    )
+                );
+            }
+            let new = save_event_in(
+                s,
+                &account,
+                None,
+                Some(&was),
+                calendar,
+                event,
+                overrides,
+                None,
+                scheduling,
+            )?;
+            delete_event_in(s, &from, old, scheduling)?;
+            new
+        }
+        current => save_event_in(
+            s,
+            &account,
+            current.map(|(_, i)| i),
+            None,
+            calendar,
+            event,
+            overrides,
+            in_state,
+            scheduling,
+        )?,
+    };
+    Ok(qualified(&account, own, &saved))
+}
+/// `save_event_scheduled` in one account (ids as it gave them); a new
+/// event `carried` from another account starts as it was there.
+#[allow(clippy::too_many_arguments)]
+fn save_event_in(
+    s: &Session,
+    account: &str,
+    id: Option<&str>,
+    carried: Option<&Value>,
+    calendar: &str,
+    event: &ical::Event,
+    overrides: &[ical::Event],
+    in_state: Option<&str>,
+    scheduling: Scheduling,
+) -> Result<String> {
     let mut props = to_jscalendar(event, overrides);
     if scheduling != Scheduling::ByPicacho
         && let Some(Value::Object(people)) = props.get_mut("participants")
@@ -1596,7 +1863,7 @@ pub fn save_event_scheduled(
         Some(id) => get_all(s, "CalendarEvent/get", account, &[id.to_owned()])
             .map(|(list, state)| (list.into_iter().next(), state))
             .unwrap_or_default(),
-        None => (None, String::new()),
+        None => (carried.cloned(), String::new()),
     };
     if let Some(current) = &current {
         merge_entries(
@@ -1613,6 +1880,9 @@ pub fn save_event_scheduled(
             ],
         );
         keep_unmodelled(&mut props, current, event);
+    }
+    if let (None, Some(was)) = (id, carried) {
+        props = carried_over(was, props);
     }
     let args = match id {
         Some(id) => {
@@ -1856,9 +2126,14 @@ fn merge_entries(props: &mut Map<String, Value>, current: &Value, key: &str, our
 /// `Scheduling::ByServer` has the server tell the participants it is
 /// cancelled.
 pub fn delete_event_scheduled(s: &Session, id: &str, scheduling: Scheduling) -> Result<()> {
-    let account = s
+    let own = s
         .calendars_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
+    let (account, id) = route(s, CALENDARS, own, id)?;
+    delete_event_in(s, &account, id, scheduling)
+}
+/// Removes event `id` (as `account` gave it) from `account`.
+fn delete_event_in(s: &Session, account: &str, id: &str, scheduling: Scheduling) -> Result<()> {
     let v = s.call_one(
         "CalendarEvent/set",
         json!({ "accountId": account, "destroy": [id], "sendSchedulingMessages": scheduling.sends() }),
@@ -1906,27 +2181,87 @@ pub struct JmapBook {
     pub writable: bool,
 }
 
-/// The address books of the sign-in's contacts account.
+/// The address books of the sign-in's contacts account, then those others
+/// share with it (named with their owner's name; those it unsubscribed
+/// from left out).
 pub fn address_books(s: &Session) -> Result<Vec<JmapBook>> {
-    let account = s
+    let own = s
         .contacts_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
-    let v = s.call_one(
-        "AddressBook/get",
-        json!({ "accountId": account, "ids": null }),
-    )?;
-    Ok(v["list"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|b| {
-            Some(JmapBook {
-                id: b["id"].as_str()?.to_owned(),
-                name: b["name"].as_str().unwrap_or("Contacts").to_owned(),
-                writable: b["myRights"]["mayWrite"].as_bool().unwrap_or(true),
-            })
+    let mut out = Vec::new();
+    for (account, owner) in accounts_for(s, CONTACTS, own) {
+        let v = match s.call_one(
+            "AddressBook/get",
+            json!({ "accountId": account, "ids": null }),
+        ) {
+            Ok(v) => v,
+            // Another's account that stopped sharing meanwhile.
+            Err(_) if owner.is_some() => continue,
+            Err(e) => return Err(e),
+        };
+        out.extend(
+            v["list"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|b| owner.is_none() || b["isSubscribed"].as_bool() != Some(false))
+                .filter_map(|b| {
+                    Some(JmapBook {
+                        id: qualified(&account, own, b["id"].as_str()?),
+                        name: shown_name(
+                            b["name"].as_str().unwrap_or("Contacts"),
+                            owner.as_deref(),
+                        ),
+                        writable: b["myRights"]["mayWrite"].as_bool().unwrap_or(true),
+                    })
+                }),
+        );
+    }
+    Ok(out)
+}
+/// `jmap:<id>` with the id as the rest of Picacho has it.
+fn card_href(account: &str, own: &str, href: &str) -> String {
+    let id = href.strip_prefix("jmap:").unwrap_or(href);
+    format!("jmap:{}", qualified(account, own, id))
+}
+/// Whether a card read from another's account is in one of the address
+/// books shown from it (`books`: their ids there): those unsubscribed
+/// from aren't read.
+fn in_books(card: &Card, books: &[String]) -> bool {
+    serde_json::from_str::<Value>(&card.vcard)
+        .ok()
+        .and_then(|v| {
+            v["addressBookIds"]
+                .as_object()
+                .map(|ids| ids.keys().any(|k| books.contains(k)))
         })
-        .collect())
+        .unwrap_or(false)
+}
+/// The cards of `known` read from `account` with a photo kept as a blob,
+/// for reusing those photos (`fill_photos`): a blob id names data within
+/// its account only (RFC 8620 §6), so one from another account isn't the
+/// same photo even where the ids read the same.
+fn known_in(known: &[Card], account: &str, own: &str) -> Vec<Card> {
+    known
+        .iter()
+        .filter(|c| !c.photo_blob.is_empty())
+        .filter(|c| {
+            let id = c.href.strip_prefix("jmap:").unwrap_or(&c.href);
+            match id.split_once(ACCOUNT_SEP) {
+                Some((a, _)) => a == account,
+                None => account == own,
+            }
+        })
+        .cloned()
+        .collect()
+}
+/// The ids (as `account` gave them) of the address books shown from it.
+fn books_in(books: &[JmapBook], account: &str) -> Vec<String> {
+    let prefix = format!("{account}{ACCOUNT_SEP}");
+    books
+        .iter()
+        .filter_map(|b| b.id.strip_prefix(&prefix).map(str::to_owned))
+        .collect()
 }
 
 /// A JSContact card's name: `name.full`, else its components.
@@ -2587,10 +2922,40 @@ pub fn to_jscontact(card: &Card, before: Option<&Value>) -> Map<String, Value> {
 /// as blobs are reused from `known` (the cards as last read) where the
 /// blob is the same.
 pub fn cards_in(s: &Session, known: &[Card]) -> Result<(Vec<Card>, String, String)> {
-    let account = s
+    let own = s
         .contacts_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
     let books = address_books(s)?;
+    let mut out = Vec::new();
+    let mut states = std::collections::BTreeMap::new();
+    for (account, owner) in accounts_for(s, CONTACTS, own) {
+        let (cards, state) = match cards_in_account(s, &account, &known_in(known, &account, own)) {
+            Ok(read) => read,
+            Err(_) if owner.is_some() => continue,
+            Err(e) => return Err(e),
+        };
+        let shown = owner.is_some().then(|| books_in(&books, &account));
+        out.extend(
+            cards
+                .into_iter()
+                .filter(|c| shown.as_ref().is_none_or(|b| in_books(c, b)))
+                .map(|mut c| {
+                    c.href = card_href(&account, own, &c.href);
+                    c
+                }),
+        );
+        states.insert(account, state);
+    }
+    let book = books
+        .iter()
+        .find(|b| b.writable)
+        .map(|b| format!("jmap:{}", b.id))
+        .unwrap_or_default();
+    Ok((out, book, states_text(&states, own)))
+}
+/// Every card of one account and the ContactCard state they were read in
+/// (hrefs with ids as it gave them).
+fn cards_in_account(s: &Session, account: &str, known: &[Card]) -> Result<(Vec<Card>, String)> {
     // Every id by query, then the cards in pieces; a server without
     // ContactCard/query is asked for them all at once, as before.
     let (list, mut state) = match query_all(s, "ContactCard/query", account, json!({})) {
@@ -2616,12 +2981,7 @@ pub fn cards_in(s: &Session, known: &[Card]) -> Result<(Vec<Card>, String, Strin
     }
     let mut out: Vec<Card> = list.iter().map(jmap_card).collect();
     fill_photos(s, account, &mut out, &list, known);
-    let book = books
-        .iter()
-        .find(|b| b.writable)
-        .map(|b| format!("jmap:{}", b.id))
-        .unwrap_or_default();
-    Ok((out, book, state))
+    Ok((out, state))
 }
 /// The most photos downloaded in one read; the rest come on later reads.
 const PHOTOS_PER_READ: usize = 200;
@@ -2699,9 +3059,56 @@ fn jmap_card(c: &Value) -> Card {
 /// new state. `None` when the server can't say. Photos are as `cards_in`
 /// reads them.
 pub fn card_changes(s: &Session, since: &str, known: &[Card]) -> Result<Option<CardChanges>> {
-    let account = s
+    let own = s
         .contacts_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
+    let Some(states_known) = states_of(since, own) else {
+        return Ok(None);
+    };
+    let accounts = accounts_for(s, CONTACTS, own);
+    let ids: Vec<String> = accounts.iter().map(|(a, _)| a.clone()).collect();
+    if !same_accounts(&states_known, &ids) {
+        return Ok(None);
+    }
+    let books = if accounts.len() > 1 {
+        address_books(s)?
+    } else {
+        Vec::new()
+    };
+    let (mut cards, mut gone) = (Vec::new(), Vec::new());
+    let mut states = std::collections::BTreeMap::new();
+    for (account, owner) in accounts {
+        let Some((c, g, state)) = card_changes_in(
+            s,
+            &account,
+            &states_known[&account],
+            &known_in(known, &account, own),
+        )?
+        else {
+            return Ok(None);
+        };
+        let shown = owner.is_some().then(|| books_in(&books, &account));
+        for mut card in c {
+            card.href = card_href(&account, own, &card.href);
+            // Out of every address book shown from it: gone from here.
+            if shown.as_ref().is_none_or(|b| in_books(&card, b)) {
+                cards.push(card);
+            } else {
+                gone.push(card.href);
+            }
+        }
+        gone.extend(g.iter().map(|h| card_href(&account, own, h)));
+        states.insert(account, state);
+    }
+    Ok(Some((cards, gone, states_text(&states, own))))
+}
+/// `card_changes` in one account (hrefs with ids as it gave them).
+fn card_changes_in(
+    s: &Session,
+    account: &str,
+    since: &str,
+    known: &[Card],
+) -> Result<Option<CardChanges>> {
     let Some(changed) = changes(s, "ContactCard/changes", account, since)? else {
         return Ok(None);
     };
@@ -2718,9 +3125,39 @@ pub fn card_changes(s: &Session, since: &str, known: &[Card]) -> Result<Option<C
 
 /// Creates or changes a card; returns it as saved.
 pub fn save_card(s: &Session, card: &Card, book: &str) -> Result<Card> {
-    let account = s
+    let own = s
         .contacts_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
+    // In the account it's in, or (a new one) its address book's.
+    let at = card
+        .href
+        .strip_prefix("jmap:")
+        .filter(|i| !i.is_empty())
+        .or(book.strip_prefix("jmap:"))
+        .unwrap_or_default();
+    let (account, _) = route(s, CONTACTS, own, at)?;
+    let raw = |href: &str| -> Result<String> {
+        Ok(match href.strip_prefix("jmap:").filter(|i| !i.is_empty()) {
+            Some(id) => format!("jmap:{}", route(s, CONTACTS, own, id)?.1),
+            None => href.to_owned(),
+        })
+    };
+    let there = Card {
+        href: raw(&card.href)?,
+        ..card.clone()
+    };
+    // The address book matters only to a new card.
+    let book = if there.href.trim_start_matches("jmap:").is_empty() {
+        raw(book)?
+    } else {
+        String::new()
+    };
+    let mut saved = save_card_in(s, &account, &there, &book)?;
+    saved.href = card_href(&account, own, &saved.href);
+    Ok(saved)
+}
+/// `save_card` in one account (hrefs with ids as it gave them).
+fn save_card_in(s: &Session, account: &str, card: &Card, book: &str) -> Result<Card> {
     let before: Option<Value> = serde_json::from_str(&card.vcard)
         .ok()
         .filter(|v: &Value| v.is_object());
@@ -2794,13 +3231,14 @@ pub fn save_card(s: &Session, card: &Card, book: &str) -> Result<Card> {
 
 /// Removes a card.
 pub fn delete_card(s: &Session, card: &Card) -> Result<()> {
-    let account = s
+    let own = s
         .contacts_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
     let id = card
         .href
         .strip_prefix("jmap:")
         .with_context(|| t!("sync-jscal-this-contact-isnt-on-the-jmap"))?;
+    let (account, id) = route(s, CONTACTS, own, id)?;
     let v = s.call_one(
         "ContactCard/set",
         json!({ "accountId": account, "destroy": [id] }),
@@ -3028,13 +3466,24 @@ pub fn dismiss_notices(s: &Session, notices: &[Notice]) -> Result<()> {
 }
 
 /// Renames a calendar (and changes its colour; empty: as it is).
+///
+/// Another's calendar keeps its name (it's the owner's to change); its
+/// colour is the sign-in's own (JMAP Sharing: seen by no one else).
 pub fn update_calendar(s: &Session, id: &str, name: &str, color: &str) -> Result<()> {
-    let account = s
+    let own = s
         .calendars_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
-    let mut patch = json!({ "name": name });
+    let (account, id) = route(s, CALENDARS, own, id)?;
+    let mut patch = if account == own {
+        json!({ "name": name })
+    } else {
+        json!({})
+    };
     if !color.is_empty() {
         patch["color"] = json!(color);
+    }
+    if patch.as_object().is_some_and(Map::is_empty) {
+        return Ok(());
     }
     let v = s.call_one(
         "Calendar/set",
@@ -3050,9 +3499,10 @@ pub fn update_calendar(s: &Session, id: &str, name: &str, color: &str) -> Result
 }
 /// Deletes a calendar with its events (`onDestroyRemoveEvents`).
 pub fn delete_calendar(s: &Session, id: &str) -> Result<()> {
-    let account = s
+    let own = s
         .calendars_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
+    let (account, id) = route(s, CALENDARS, own, id)?;
     let v = s.call_one(
         "Calendar/set",
         json!({ "accountId": account, "destroy": [id], "onDestroyRemoveEvents": true }),
@@ -3069,9 +3519,10 @@ pub fn delete_calendar(s: &Session, id: &str) -> Result<()> {
 }
 /// Renames an address book.
 pub fn rename_address_book(s: &Session, id: &str, name: &str) -> Result<()> {
-    let account = s
+    let own = s
         .contacts_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
+    let (account, id) = route(s, CONTACTS, own, id)?;
     let v = s.call_one(
         "AddressBook/set",
         json!({ "accountId": account, "update": { id: { "name": name } } }),
@@ -3086,9 +3537,10 @@ pub fn rename_address_book(s: &Session, id: &str, name: &str) -> Result<()> {
 }
 /// Deletes an address book with its cards (`onDestroyRemoveContents`).
 pub fn delete_address_book(s: &Session, id: &str) -> Result<()> {
-    let account = s
+    let own = s
         .contacts_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-contacts"))?;
+    let (account, id) = route(s, CONTACTS, own, id)?;
     let v = s.call_one(
         "AddressBook/set",
         json!({ "accountId": account, "destroy": [id], "onDestroyRemoveContents": true }),
@@ -3126,21 +3578,35 @@ pub struct JmapTaskList {
     pub alerts_with_time: Value,
     pub alerts_without_time: Value,
 }
-/// Every task list of the sign-in's tasks account; none where the server
-/// keeps no tasks.
+/// Every task list of the sign-in's tasks account, then those others share
+/// with it (named with their owner's name); none where the server keeps
+/// no tasks.
 pub fn task_lists(s: &Session) -> Result<Vec<JmapTaskList>> {
-    let Some(account) = s.tasks_account() else {
+    let Some(own) = s.tasks_account() else {
         return Ok(Vec::new());
     };
-    let v = s.call_one("TaskList/get", json!({ "accountId": account, "ids": null }))?;
-    Ok(v["list"]
+    let mut out = Vec::new();
+    for (account, owner) in accounts_for(s, TASKS, own) {
+        let v = match s.call_one("TaskList/get", json!({ "accountId": account, "ids": null })) {
+            Ok(v) => v,
+            // Another's account that stopped sharing meanwhile.
+            Err(_) if owner.is_some() => continue,
+            Err(e) => return Err(e),
+        };
+        out.extend(task_lists_in(&v, &account, own, owner.as_deref()));
+    }
+    Ok(out)
+}
+/// The task lists in a `TaskList/get` answer from `account`.
+fn task_lists_in(v: &Value, account: &str, own: &str, owner: Option<&str>) -> Vec<JmapTaskList> {
+    v["list"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|l| {
             Some(JmapTaskList {
-                id: l["id"].as_str()?.to_owned(),
-                name: l["name"].as_str().unwrap_or("Tasks").to_owned(),
+                id: qualified(account, own, l["id"].as_str()?),
+                name: shown_name(l["name"].as_str().unwrap_or("Tasks"), owner),
                 color: l["color"].as_str().unwrap_or_default().to_owned(),
                 // Without rights listed, assume it can be written.
                 writable: !l["myRights"].is_object()
@@ -3154,7 +3620,36 @@ pub fn task_lists(s: &Session) -> Result<Vec<JmapTaskList>> {
                 alerts_without_time: l["defaultAlertsWithoutTime"].clone(),
             })
         })
-        .collect())
+        .collect()
+}
+/// `lists` by the account they're from, with ids as it gave them: the own
+/// account first (always), then others' with any.
+fn lists_by_account(
+    s: &Session,
+    own: &str,
+    lists: &[JmapTaskList],
+) -> Vec<(String, Vec<JmapTaskList>)> {
+    let mut out: Vec<(String, Vec<JmapTaskList>)> = vec![(own.to_owned(), Vec::new())];
+    for l in lists {
+        let Ok((account, raw)) = route(s, TASKS, own, &l.id) else {
+            continue;
+        };
+        let l = JmapTaskList {
+            id: raw.to_owned(),
+            ..l.clone()
+        };
+        match out.iter_mut().find(|(a, _)| *a == account) {
+            Some((_, v)) => v.push(l),
+            None => out.push((account, vec![l])),
+        }
+    }
+    out
+}
+/// A task read from `account`, with ids as the rest of Picacho has them.
+fn task_requalified(mut t: JmapTask, account: &str, own: &str) -> JmapTask {
+    t.id = qualified(account, own, &t.id);
+    t.list = qualified(account, own, &t.list);
+    t
 }
 /// Makes a task list named `name`, returning its id: for an account with
 /// none that new tasks could go to, where the account allows it
@@ -3187,9 +3682,10 @@ pub fn create_task_list(s: &Session, name: &str) -> Result<String> {
 }
 /// Renames task list `id`.
 pub fn rename_task_list(s: &Session, id: &str, name: &str) -> Result<()> {
-    let account = s
+    let own = s
         .tasks_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-tasks"))?;
+    let (account, id) = route(s, TASKS, own, id)?;
     let v = s.call_one(
         "TaskList/set",
         json!({ "accountId": account, "update": { id: { "name": name } } }),
@@ -3208,9 +3704,10 @@ pub fn rename_task_list(s: &Session, id: &str, name: &str) -> Result<()> {
 /// Deletes task list `id` with its tasks (`onDestroyRemoveTasks`); one
 /// already gone is fine.
 pub fn delete_task_list(s: &Session, id: &str) -> Result<()> {
-    let account = s
+    let own = s
         .tasks_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-tasks"))?;
+    let (account, id) = route(s, TASKS, own, id)?;
     let v = s.call_one(
         "TaskList/set",
         json!({ "accountId": account, "destroy": [id], "onDestroyRemoveTasks": true }),
@@ -3855,9 +4352,29 @@ pub fn open_tasks(
     lists: &[JmapTaskList],
     now: i64,
 ) -> Result<(Vec<JmapTask>, String)> {
-    let Some(account) = s.tasks_account() else {
+    let Some(own) = s.tasks_account() else {
         return Ok((Vec::new(), String::new()));
     };
+    let mut out = Vec::new();
+    let mut states = std::collections::BTreeMap::new();
+    for (account, raw) in lists_by_account(s, own, lists) {
+        let (tasks, state) = open_tasks_in(s, &account, &raw, now)?;
+        out.extend(
+            tasks
+                .into_iter()
+                .map(|t| task_requalified(t, &account, own)),
+        );
+        states.insert(account, state);
+    }
+    Ok((out, states_text(&states, own)))
+}
+/// `open_tasks` in one account (list ids as it gave them).
+fn open_tasks_in(
+    s: &Session,
+    account: &str,
+    lists: &[JmapTaskList],
+    now: i64,
+) -> Result<(Vec<JmapTask>, String)> {
     let ids = match query_all(
         s,
         "Task/query",
@@ -3893,9 +4410,28 @@ const MOST_DONE: usize = 300;
 /// where nothing changed since), newest first. Repeating ones aren't: one
 /// occurrence done isn't the task done.
 pub fn completed_tasks(s: &Session, lists: &[JmapTaskList], since: i64) -> Result<Vec<JmapTask>> {
-    let Some(account) = s.tasks_account() else {
+    let Some(own) = s.tasks_account() else {
         return Ok(Vec::new());
     };
+    let mut out = Vec::new();
+    for (account, raw) in lists_by_account(s, own, lists) {
+        if account != own && raw.is_empty() {
+            continue;
+        }
+        let done = completed_tasks_in(s, &account, &raw, since)?;
+        out.extend(done.into_iter().map(|t| task_requalified(t, &account, own)));
+    }
+    out.sort_by_key(|t| std::cmp::Reverse(t.event.completed_at));
+    out.truncate(MOST_DONE);
+    Ok(out)
+}
+/// `completed_tasks` in one account (list ids as it gave them).
+fn completed_tasks_in(
+    s: &Session,
+    account: &str,
+    lists: &[JmapTaskList],
+    since: i64,
+) -> Result<Vec<JmapTask>> {
     let query = |sorted: bool| {
         let mut args = json!({ "accountId": account, "filter": { "progress": ["completed"] }, "limit": MOST_DONE });
         if sorted {
@@ -3960,9 +4496,45 @@ pub fn task_changes(
     again: &[String],
     now: i64,
 ) -> Result<Option<TaskChanges>> {
-    let account = s
+    let own = s
         .tasks_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-tasks"))?;
+    let Some(known) = states_of(since, own) else {
+        return Ok(None);
+    };
+    let groups = lists_by_account(s, own, lists);
+    let accounts: Vec<String> = groups.iter().map(|(a, _)| a.clone()).collect();
+    if !same_accounts(&known, &accounts) {
+        return Ok(None);
+    }
+    let again = by_account(s, TASKS, own, again);
+    let (mut open, mut gone) = (Vec::new(), Vec::new());
+    let mut states = std::collections::BTreeMap::new();
+    for (account, raw) in groups {
+        let anew: Vec<String> = again
+            .iter()
+            .find(|(a, _)| *a == account)
+            .map(|(_, ids)| ids.clone())
+            .unwrap_or_default();
+        let Some((o, g, state)) = task_changes_in(s, &account, &raw, &known[&account], &anew, now)?
+        else {
+            return Ok(None);
+        };
+        open.extend(o.into_iter().map(|t| task_requalified(t, &account, own)));
+        gone.extend(g.iter().map(|id| qualified(&account, own, id)));
+        states.insert(account, state);
+    }
+    Ok(Some((open, gone, states_text(&states, own))))
+}
+/// `task_changes` in one account (ids as it gave them).
+fn task_changes_in(
+    s: &Session,
+    account: &str,
+    lists: &[JmapTaskList],
+    since: &str,
+    again: &[String],
+    now: i64,
+) -> Result<Option<TaskChanges>> {
     let Some(changed) = changes(s, "Task/changes", account, since)? else {
         return Ok(None);
     };
@@ -3994,10 +4566,11 @@ pub fn task_changes(
 }
 /// A task's version on the server now (as an event's), by id.
 pub fn task_version_of(s: &Session, id: &str) -> Result<String> {
-    let account = s
+    let own = s
         .tasks_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-tasks"))?;
-    let (list, _) = get_all(s, "Task/get", account, &[id.to_owned()])?;
+    let (account, id) = route(s, TASKS, own, id)?;
+    let (list, _) = get_all(s, "Task/get", &account, &[id.to_owned()])?;
     Ok(list.first().map(event_version).unwrap_or_default())
 }
 /// The patch changing one occurrence of a repeating task (`current`, the
@@ -4062,25 +4635,78 @@ pub fn save_task(
     task: &ical::Event,
     in_state: Option<&str>,
 ) -> Result<String> {
-    let account = s
+    let own = s
         .tasks_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-tasks"))?;
+    let (account, list) = route(s, TASKS, own, list)?;
+    let current = id.map(|i| route(s, TASKS, own, i)).transpose()?;
+    let saved = match current {
+        // To a list in another account: made there, then removed where it
+        // was (an account can't move what's in another).
+        Some((from, old)) if from != account => {
+            // The whole of it, so what Picacho doesn't model comes along.
+            let (was, _) = get_all(s, "Task/get", &from, &[old.to_owned()])?;
+            let was = was
+                .into_iter()
+                .next()
+                .with_context(|| t!("sync-jscal-the-server-no-longer-has-it"))?;
+            if let Some(version) = in_state.filter(|v| !v.is_empty()) {
+                ensure!(
+                    event_version(&was) == version,
+                    Conflict(
+                        "This task was changed elsewhere since it was read. Read your tasks again and make the change again."
+                    )
+                );
+            }
+            let new = save_task_in(s, &account, None, Some(&was), list, task, None)?;
+            delete_task_in(s, &from, old)?;
+            new
+        }
+        current => save_task_in(
+            s,
+            &account,
+            current.map(|(_, i)| i),
+            None,
+            list,
+            task,
+            in_state,
+        )?,
+    };
+    Ok(qualified(&account, own, &saved))
+}
+/// `save_task` in one account (ids as it gave them); a new task `carried`
+/// from another account starts as it was there.
+fn save_task_in(
+    s: &Session,
+    account: &str,
+    id: Option<&str>,
+    carried: Option<&Value>,
+    list: &str,
+    task: &ical::Event,
+    in_state: Option<&str>,
+) -> Result<String> {
     let (current, read_state) = match id {
         Some(id) => get_all(s, "Task/get", account, &[id.to_owned()])
             .map(|(list, state)| (list.into_iter().next(), state))
             .unwrap_or_default(),
-        None => (None, String::new()),
+        None => (carried.cloned(), String::new()),
     };
     let mut props = match (&current, task.recurrence_id) {
         (Some(c), Some(at)) if task_rule(c).is_some() => occurrence_patch(task, c, at),
         _ => to_jstask(task, current.as_ref()),
     };
-    // Already in the list: its other lists stay. Else moved to it alone.
-    if !current
-        .as_ref()
-        .is_some_and(|c| task_lists_of(c).iter().any(|l| l == list))
+    // Already in the list: its other lists stay. Else moved to it alone;
+    // one carried from another account always (its lists' ids there
+    // aren't this account's, even where they read the same).
+    if carried.is_some()
+        || !current
+            .as_ref()
+            .is_some_and(|c| task_lists_of(c).iter().any(|l| l == list))
     {
         props.insert("taskListIds".into(), json!({ list: true }));
+    }
+    if let (None, Some(was)) = (id, carried) {
+        props = carried_over(was, props);
     }
     let args = match id {
         Some(id) => json!({ "accountId": account, "update": { id: props } }),
@@ -4133,9 +4759,14 @@ pub fn save_task(
 }
 /// Removes a task (a repeating one: the whole series).
 pub fn delete_task(s: &Session, id: &str) -> Result<()> {
-    let account = s
+    let own = s
         .tasks_account()
         .with_context(|| t!("sync-jscal-this-jmap-server-has-no-tasks"))?;
+    let (account, id) = route(s, TASKS, own, id)?;
+    delete_task_in(s, &account, id)
+}
+/// Removes task `id` (as `account` gave it) from `account`.
+fn delete_task_in(s: &Session, account: &str, id: &str) -> Result<()> {
     let v = s.call_one("Task/set", json!({ "accountId": account, "destroy": [id] }))?;
     if let Some(e) = v["notDestroyed"].get(id)
         && e["type"] != "notFound"
@@ -4884,5 +5515,64 @@ mod tests {
         assert_eq!(p["anniversaries"]["d"]["place"]["full"], "Malmö");
         assert_eq!(p["anniversaries"]["b"]["place"]["full"], "Lund");
         assert_eq!(p["links"], Value::Null);
+    }
+
+    #[test]
+    fn ids_and_states_over_several_accounts() {
+        // Ids: the own account's as the server gave them, others' qualified.
+        assert_eq!(qualified("u1", "u1", "c1"), "c1");
+        assert_eq!(qualified("u4", "u1", "c1"), "u4:c1");
+        assert_eq!(shown_name("Team", Some("Bo")), "Team (Bo)");
+        assert_eq!(shown_name("Team", None), "Team");
+        // States: the own account's alone is plain, as before anything
+        // was shared; a plain one read back is the own account's.
+        let one: std::collections::BTreeMap<String, String> =
+            [("u1".to_owned(), "e5".to_owned())].into_iter().collect();
+        assert_eq!(states_text(&one, "u1"), "e5");
+        assert_eq!(states_of("e5", "u1"), Some(one.clone()));
+        let two: std::collections::BTreeMap<String, String> = [
+            ("u1".to_owned(), "e5".to_owned()),
+            ("u4".to_owned(), "7.2".to_owned()),
+        ]
+        .into_iter()
+        .collect();
+        let text = states_text(&two, "u1");
+        assert!(text.starts_with(STATES), "{text}");
+        assert_eq!(states_of(&text, "u1"), Some(two.clone()));
+        // Another account's alone isn't plain (it isn't the own account's).
+        let theirs: std::collections::BTreeMap<String, String> =
+            [("u4".to_owned(), "1".to_owned())].into_iter().collect();
+        assert!(states_text(&theirs, "u1").starts_with(STATES));
+        // Unreadable or overlong: read everything again.
+        assert_eq!(states_of(&format!("{STATES}not json"), "u1"), None);
+        assert_eq!(
+            states_of(&format!("{STATES}{}", "x".repeat(MAX_STATES_TEXT)), "u1"),
+            None
+        );
+        // The same accounts, or not.
+        assert!(same_accounts(&two, &["u1".to_owned(), "u4".to_owned()]));
+        assert!(!same_accounts(&two, &["u1".to_owned()]));
+        assert!(!same_accounts(&one, &["u1".to_owned(), "u4".to_owned()]));
+    }
+
+    #[test]
+    fn photos_are_reused_within_their_account_only() {
+        let card = |href: &str, blob: &str| Card {
+            href: href.into(),
+            photo_blob: blob.into(),
+            photo_read: "data:image/png;base64,AA".into(),
+            ..Default::default()
+        };
+        let known = vec![
+            card("jmap:K1", "B1"),
+            card("jmap:u4:K1", "B1"),
+            card("jmap:u5:K9", "B9"),
+            card("jmap:K2", ""),
+        ];
+        let hrefs = |v: Vec<Card>| v.into_iter().map(|c| c.href).collect::<Vec<_>>();
+        // The same blob id in Bo's account isn't the sign-in's photo.
+        assert_eq!(hrefs(known_in(&known, "u1", "u1")), ["jmap:K1"]);
+        assert_eq!(hrefs(known_in(&known, "u4", "u1")), ["jmap:u4:K1"]);
+        assert!(known_in(&known, "u6", "u1").is_empty());
     }
 }

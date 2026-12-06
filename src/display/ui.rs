@@ -5045,6 +5045,7 @@ impl MailApp {
                     this.digest_tick(cx);
                     this.refresh_aliases_due(views::ALIAS_REFRESH, cx);
                     this.show_due_reminders(cx);
+                    this.refresh_pushed_pim(cx);
                     this.refresh_jmap_threads(cx);
                     // A workspace's schedule may have turned.
                     this.apply_workspace(true, cx);

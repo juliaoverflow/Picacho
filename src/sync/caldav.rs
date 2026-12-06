@@ -158,6 +158,10 @@ pub struct Calendar {
     /// (Google's below `owner`, Microsoft 365's without `canShare`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_sharing: bool,
+    /// Left out of free/busy by its owner (RFC 6638 §9.1
+    /// `schedule-calendar-transp`): its events don't make the account busy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub transparent: bool,
 }
 fn is_unlimited(l: &dav::CalendarLimits) -> bool {
     *l == dav::CalendarLimits::default()
@@ -277,6 +281,7 @@ pub fn calendars(
         limits: c.limits,
         primary: false,
         no_sharing: false,
+        transparent: c.transparent,
     })
     .collect())
 }
@@ -646,10 +651,10 @@ pub fn own_free_busy(
         stamp(to)
     );
     let (mut busy, mut away) = (Vec::new(), Vec::new());
-    for cal in calendars
-        .iter()
-        .filter(|c| c.components.is_empty() || c.components.iter().any(|k| k == "VEVENT"))
-    {
+    // Calendars marked transparent (RFC 6638 §9.1) don't count for free/busy.
+    for cal in calendars.iter().filter(|c| {
+        !c.transparent && (c.components.is_empty() || c.components.iter().any(|k| k == "VEVENT"))
+    }) {
         // RFC 4791 §7.10: a 200 with a text/calendar VFREEBUSY.
         let text = c.report_text(&url::Url::parse(&cal.href)?, &body)?;
         for f in ical::parse_free_busy(&text) {
@@ -777,6 +782,7 @@ pub fn sync(
             add_member: None,
             timezone_id: String::new(),
             address_types: Vec::new(),
+            transparent: false,
         };
         // RFC 4791 §5.2.6–§5.2.7: a time range outside the calendar's
         // dates is refused (min-date-time, max-date-time).
@@ -1904,12 +1910,13 @@ mod tests {
     /// RFC 4791 §5.2.4–§5.2.9: a calendar's limits are read with it, and
     /// an event past them is refused before it is sent. MKCALENDAR sends
     /// a description and time zone (§5.3.1) and reads what was refused.
+    /// `schedule-calendar-transp` (RFC 6638 §9.1) is read too.
     #[test]
     fn calendar_limits_and_new_calendars() -> Result<()> {
         let (port, server) = dav::test_server(9, |method, path, body| {
             match (method, path) {
             ("OPTIONS", _) => ("200 OK", String::new()),
-            ("PROPFIND", "/.well-known/caldav") => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/.well-known/caldav</d:href><d:propstat><d:prop><d:current-user-principal><d:href>/p/</d:href></d:current-user-principal></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/cal/a/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:supported-calendar-data><c:calendar-data content-type=\"text/calendar\" version=\"2.0\"/></c:supported-calendar-data><c:min-date-time>19000101T000000Z</c:min-date-time><c:max-date-time>20491231T235959Z</c:max-date-time><c:max-instances>100</c:max-instances><c:max-attendees-per-instance>2</c:max-attendees-per-instance></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/cal/json/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:supported-calendar-data><c:calendar-data content-type=\"application/calendar+json\"/></c:supported-calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
+            ("PROPFIND", "/.well-known/caldav") => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/.well-known/caldav</d:href><d:propstat><d:prop><d:current-user-principal><d:href>/p/</d:href></d:current-user-principal></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/cal/a/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:supported-calendar-data><c:calendar-data content-type=\"text/calendar\" version=\"2.0\"/></c:supported-calendar-data><c:min-date-time>19000101T000000Z</c:min-date-time><c:max-date-time>20491231T235959Z</c:max-date-time><c:max-instances>100</c:max-instances><c:max-attendees-per-instance>2</c:max-attendees-per-instance><c:schedule-calendar-transp><c:opaque/></c:schedule-calendar-transp></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/cal/json/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:supported-calendar-data><c:calendar-data content-type=\"application/calendar+json\"/></c:supported-calendar-data><c:schedule-calendar-transp><c:transparent/></c:schedule-calendar-transp></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
             ("PROPFIND", _) => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:response><d:href>/p/</d:href><d:propstat><d:prop><c:calendar-home-set><d:href>/cal/</d:href></c:calendar-home-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
             ("MKCALENDAR", _) => {
                 assert!(body.contains("<c:calendar-timezone>BEGIN:VCALENDAR") && body.contains("TZID:Europe/Vienna"), "{body}");
@@ -1934,6 +1941,8 @@ mod tests {
         assert_eq!(cals.len(), 2);
         assert_eq!(cals[1].data_type, jcal::JCAL_TYPE);
         assert!(cals[0].data_type.is_empty());
+        // RFC 6638 §9.1: whether each counts for free/busy.
+        assert!(!cals[0].transparent && cals[1].transparent);
         let l = &cals[0].limits;
         assert_eq!((l.max_instances, l.max_attendees), (Some(100), Some(2)));
         assert_eq!(l.max_time, Some(2_524_607_999));
@@ -1998,7 +2007,8 @@ mod tests {
     }
 
     /// RFC 4791 §7.10: each calendar is asked for its busy time over the
-    /// range; overlapping periods from two calendars become one.
+    /// range; overlapping periods from two calendars become one. Task
+    /// lists and transparent calendars aren't asked.
     #[test]
     fn own_busy_time_comes_from_free_busy_query() -> Result<()> {
         let (port, server) = dav::test_server(2, |method, path, body| {
@@ -2034,12 +2044,17 @@ mod tests {
             components: vec!["VTODO".into()],
             ..cal("/cal/tasks/")
         };
+        // Nor a calendar left out of free/busy (RFC 6638 §9.1).
+        let hidden = Calendar {
+            transparent: true,
+            ..cal("/cal/holidays/")
+        };
         let from = 1_795_478_400; // 2026-11-24T00:00Z
         let busy = own_free_busy(
             &srv,
             "secret",
             crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
-            &[cal("/cal/work/"), cal("/cal/home/"), tasks],
+            &[cal("/cal/work/"), cal("/cal/home/"), tasks, hidden],
             from,
             from + 86_400,
         )?;
