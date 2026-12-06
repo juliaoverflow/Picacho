@@ -780,7 +780,11 @@ webauthn-authenticator-rs = { path = "../Picacho-Patches/webauthn-authenticator-
 # and each image's pixels (`hayro_syntax::limits`, set by Picacho), checked
 # before anything is allocated for them; and its caches of soft masks,
 # glyphs and outlines, each kept to a number of entries (their patch 0001).
+# hayro-jbig2 holds each JBIG2 decode to a memory budget, which hayro-syntax's
+# `set_max_image_pixels` sets, and ends symbol dictionaries that never did
+# (its patch 0001); hayro-syntax's patch needs it.
 hayro-syntax = { path = "../Picacho-Patches/hayro-syntax/crate" }
+hayro-jbig2 = { path = "../Picacho-Patches/hayro-jbig2/crate" }
 hayro-interpret = { path = "../Picacho-Patches/hayro-interpret/crate" }
 hayro = { path = "../Picacho-Patches/hayro/crate" }
 # The TLS version and cipher suite each connection's handshake settled on
