@@ -1,0 +1,22 @@
+{"capabilities":["operation.unread","operation.search","operation.sync","operation.lock","operation.compose","operation.hello","operation.status","operation.accounts","operation.folders","operation.workspaces","operation.message_get","operation.thread_get","operation.attachment_list","operation.attachment_save","operation.summary_get","operation.digest_show","operation.action_items_extract","operation.parcels_list","operation.receipts_list","operation.trips_list","operation.draft_create","operation.draft_list","operation.draft_update","operation.draft_delete","operation.open","operation.message_mark","operation.message_move","operation.message_archive","operation.message_trash","operation.message_snooze","operation.message_undo","operation.calendar_list","operation.calendar_events","operation.calendar_freebusy","operation.calendar_event_create","operation.calendar_event_update","operation.contacts_search","operation.contacts_get","operation.tasks_list","operation.tasks_add","operation.tasks_complete","search.paging","search.body","action_items_extract.add_tasks","option.dry_run","option.idempotency_key","option.non_interactive","protocol.requires","protocol.scopes","protocol.client","protocol.session","protocol.confirmation","protocol.fingerprint","protocol.cancel"],"commands":["status","unread","search","accounts","folders","workspaces","message_get","thread_get","attachment_list","attachment_save","summary_get","digest_show","action_items_extract","parcels_list","receipts_list","trips_list","draft_list","draft_create","draft_update","draft_delete","message_mark","message_move","message_archive","message_trash","message_snooze","message_undo","calendar_list","calendar_events","calendar_freebusy","calendar_event_create","calendar_event_update","contacts_search","contacts_get","tasks_list","tasks_add","tasks_complete","sync","lock","compose","open","session","mcp","capabilities","schema","version"],"protocol":1,"schema_version":1,"title":"Picacho command line"}
+envelope {"additionalProperties":false,"type":"object"}
+envelope.command! {"type":"string"}
+envelope.data {"type":["object","null"]}
+envelope.dry_run {"const":true}
+envelope.error {"additionalProperties":false,"type":"object"}
+envelope.error.code! {"pattern":"^[a-z_]+$","type":"string"}
+envelope.error.detail {"type":"string"}
+envelope.error.exit_status! {"minimum":0,"type":"integer"}
+envelope.error.message! {"type":"string"}
+envelope.ok! {"type":"boolean"}
+envelope.record {"type":"string"}
+envelope.schema_version! {"const":1}
+socket.asked {"additionalProperties":false,"type":"object"}
+socket.asked.dry_run {"type":"boolean"}
+socket.asked.idempotency_key {"pattern":"^[A-Za-z0-9._:-]{1,128}$","type":"string"}
+socket.asked.non_interactive {"type":"boolean"}
+socket.asked.request! {}
+socket.asked.request!|* {"command":["status","unread","search","accounts","folders","workspaces","message_get","thread_get","attachment_list","attachment_save","summary_get","digest_show","action_items_extract","parcels_list","receipts_list","trips_list","draft_list","draft_create","draft_update","draft_delete","message_mark","message_move","message_archive","message_trash","message_snooze","message_undo","calendar_list","calendar_events","calendar_freebusy","calendar_event_create","calendar_event_update","contacts_search","contacts_get","tasks_list","tasks_add","tasks_complete","sync","lock","compose","open","hello"]}
+socket.asked.requires {"maxItems":32,"type":"array"}
+socket.asked.requires[] {"maxLength":64,"pattern":"^[a-z0-9_.]{1,64}$","type":"string"}
+socket.asked.v! {"const":1}

@@ -101,8 +101,34 @@ fn custom_header(h: &crate::manage::custom_headers::CustomHeader) -> Result<head
     Ok(header::HeaderValue::new(name, h.value.clone()))
 }
 /// Whom a draft is from: one of the mailbox's other addresses (unless
-/// sent as an alias), else the account, with the name to show.
+/// sent as an alias), else the account, with the name to show; with the
+/// draft's plus-addressing tag (`Draft::plus_tag`), as `you+tag@domain`.
 fn sender<'a>(
+    a: &'a Account,
+    d: &Draft,
+) -> Result<(Option<&'a crate::manage::model::Identity>, Mailbox)> {
+    let (identity, mut from) = untagged_sender(a, d)?;
+    if let Some(tag) = plus_tag(d) {
+        let address = crate::manage::subaddress::tagged(from.email.as_ref(), tag)
+            .with_context(|| t!("sync-smtp-the-plus-address-tag-isnt-valid", tag = tag))?;
+        from.email = address
+            .parse()
+            .with_context(|| t!("sync-smtp-the-plus-address-tag-isnt-valid", tag = tag))?;
+    }
+    Ok((identity, from))
+}
+/// The plus-addressing tag From gets: the draft's, unless it is sent as an
+/// alias (or routed to an address of the provider's), which is an address
+/// of its own.
+fn plus_tag(d: &Draft) -> Option<&str> {
+    let tag = d.plus_tag.trim();
+    (!tag.is_empty() && d.send_as.trim().is_empty() && d.from_address.trim().is_empty())
+        .then_some(tag)
+}
+/// `sender` without the plus-addressing tag: the mailbox's own address,
+/// which the envelope names (bounces come back to it, the server checks it
+/// as the address signed in may send as, the keys that sign are its).
+fn untagged_sender<'a>(
     a: &'a Account,
     d: &Draft,
 ) -> Result<(Option<&'a crate::manage::model::Identity>, Mailbox)> {
@@ -167,7 +193,36 @@ pub(crate) fn build_to(
     message_id: Option<&str>,
 ) -> Result<Message> {
     let (identity, from) = sender(a, d)?;
+    // Sent on behalf of another's mailbox: Sender names you (RFC 5322
+    // §3.6.2), and so does the envelope, so bounces come back to you and
+    // your own keys sign it.
+    let on_behalf = identity
+        .filter(|i| i.delegation == crate::manage::model::Delegation::OnBehalf)
+        .map(|_| -> Result<Mailbox> {
+            Ok(Mailbox::new(
+                Some(a.name.clone()).filter(|n| !n.trim().is_empty()),
+                a.email
+                    .trim()
+                    .parse()
+                    .with_context(|| t!("sync-smtp-the-address-in-from-isnt-valid"))?,
+            ))
+        })
+        .transpose()?;
+    // A plus address in From: the envelope names the mailbox's own address
+    // (`untagged_sender`), so the server, the keys and bounces see that.
+    let mail_from = match (&on_behalf, plus_tag(d)) {
+        (Some(you), _) => you.email.clone(),
+        (None, Some(_)) => untagged_sender(a, d)?.1.email,
+        (None, None) => from.email.clone(),
+    };
+    // Its recipients, once each, for that envelope (only then).
+    let own_envelope = !draft && only_to.is_none() && mail_from != from.email;
+    let mut envelope_to: Vec<lettre::Address> = Vec::new();
+    let mut in_envelope = std::collections::HashSet::new();
     let mut builder = Message::builder().from(from.clone()).subject(&d.subject);
+    if let Some(you) = on_behalf {
+        builder = builder.sender(you);
+    }
     if !draft {
         // RFC 5322 §3.6.4: a Message-ID unique to this message. Without
         // one, lettre would name the computer's host; this uses the
@@ -183,6 +238,9 @@ pub(crate) fn build_to(
     for (field, list) in [(0, &d.to), (1, &d.cc), (2, &d.bcc)] {
         for (name, address) in recipients(list)? {
             let mailbox = Mailbox::new(name, address.parse()?);
+            if own_envelope && in_envelope.insert(mailbox.email.to_string().to_lowercase()) {
+                envelope_to.push(mailbox.email.clone());
+            }
             builder = match field {
                 0 => builder.to(mailbox),
                 1 => builder.cc(mailbox),
@@ -198,8 +256,8 @@ pub(crate) fn build_to(
         builder = builder
             .keep_bcc()
             .envelope(lettre::address::Envelope::new(
-                Some(from.email.clone()),
-                vec![from.email.clone()],
+                Some(mail_from.clone()),
+                vec![mail_from.clone()],
             )?)
             .raw_header(raw_header(DRAFT_HEADER, d.id.clone()));
         if d.formatted {
@@ -222,11 +280,18 @@ pub(crate) fn build_to(
         );
         if let Some(to) = only_to {
             builder = builder.envelope(lettre::address::Envelope::new(
-                Some(from.email.clone()),
+                Some(mail_from.clone()),
                 vec![
                     to.parse()
                         .with_context(|| t!("sync-smtp-isnt-a-valid-address", to = to))?,
                 ],
+            )?);
+        } else if own_envelope {
+            // As lettre would make it from the headers, but from the
+            // mailbox's own address.
+            builder = builder.envelope(lettre::address::Envelope::new(
+                Some(mail_from.clone()),
+                envelope_to,
             )?);
         }
     }
@@ -273,9 +338,11 @@ pub(crate) fn build_to(
             format!(
                 "<{}>",
                 match identity {
-                    _ if !alias.is_empty() => alias,
-                    Some(i) => i.email.trim(),
-                    None => &a.email,
+                    _ if !alias.is_empty() => alias.to_owned(),
+                    // The plus address From names, where it names one.
+                    _ if plus_tag(d).is_some() => from.email.to_string(),
+                    Some(i) => i.email.trim().to_owned(),
+                    None => a.email.clone(),
                 }
             ),
         ));
@@ -349,32 +416,35 @@ pub(crate) fn build_to(
     } else {
         InlineImages::default()
     };
-    let html = || {
-        SinglePart::html(if source {
+    // Code colored and math drawn as it is sent (`manage::typeset`), never
+    // in the draft's copy in Drafts, which is read back as written. Hand-
+    // written HTML goes as written.
+    let (html_text, generated) = if d.formatted {
+        let options = if draft || source {
+            crate::manage::typeset::Options::default()
+        } else {
+            d.typeset
+        };
+        let mut typesetter = crate::manage::typeset::Typesetter::new(
+            options,
+            &content_id_domain(&from_address(a, d)?),
+        );
+        let text = if source {
             source_html_body(&d.html, &inline)
         } else if rich {
-            rich_html_body(&d.html, &inline)
+            rich_html_typeset(&d.html, &inline, &mut typesetter)
         } else {
-            html_body_signed(&d.body, &d.signature_html, &inline)
-        })
+            html_body_typeset(&d.body, &d.signature_html, &inline, &mut typesetter)
+        };
+        (text, typesetter.into_parts())
+    } else {
+        (String::new(), Vec::new())
     };
-    // Without attachments, the text alone: a multipart/mixed wrapper made
-    // every message look like it had some.
-    if d.attachments.is_empty() {
-        return Ok(if d.formatted {
-            builder.multipart(
-                MultiPart::alternative()
-                    .singlepart(plain())
-                    .singlepart(html()),
-            )?
-        } else {
-            builder.singlepart(plain())?
-        });
-    }
-    let mut total = d.body.len();
-    let text = if d.formatted && !inline.images.is_empty() {
-        // RFC 2387 §3.1: the HTML first, its pictures after; the required
-        // `type` parameter names the HTML's type.
+    let html = || SinglePart::html(html_text.clone());
+    // The pictures the HTML shows go beside it, in multipart/related
+    // (RFC 2387 §3.1): the HTML first, its pictures after; the required
+    // `type` parameter names the HTML's type. `total` counts what's read.
+    let related = |total: &mut usize| -> Result<MultiPart> {
         let kind = header::ContentType::parse(&format!(
             "multipart/related; type=\"text/html\"; boundary=\"{}\"",
             uuid::Uuid::new_v4().simple()
@@ -388,9 +458,9 @@ pub(crate) fn build_to(
                     path = image.path.display()
                 )
             })?;
-            total += size as usize;
+            *total += size as usize;
             ensure!(
-                total < 4 * DEFAULT_LIMIT,
+                *total < 4 * DEFAULT_LIMIT,
                 t!("sync-smtp-attachments-are-too-large-to-send")
             );
             // A draft's files are sealed while the database is encrypted.
@@ -401,9 +471,47 @@ pub(crate) fn build_to(
                     .body(bytes, content_type(&image.path)),
             );
         }
+        // Equations drawn for it (`manage::typeset::math`).
+        for part in &generated {
+            *total += part.png.len();
+            ensure!(
+                *total < 4 * DEFAULT_LIMIT,
+                t!("sync-smtp-attachments-are-too-large-to-send")
+            );
+            related = related.singlepart(
+                Attachment::new_inline_with_name(part.content_id.clone(), part.name.clone()).body(
+                    part.png.clone(),
+                    header::ContentType::parse("image/png").expect("a valid content type"),
+                ),
+            );
+        }
+        Ok(related)
+    };
+    let shows_pictures = !inline.images.is_empty() || !generated.is_empty();
+    let mut total = d.body.len();
+    // Without attachments, the text alone: a multipart/mixed wrapper made
+    // every message look like it had some.
+    if d.attachments.is_empty() {
+        return Ok(if d.formatted && shows_pictures {
+            builder.multipart(
+                MultiPart::alternative()
+                    .singlepart(plain())
+                    .multipart(related(&mut total)?),
+            )?
+        } else if d.formatted {
+            builder.multipart(
+                MultiPart::alternative()
+                    .singlepart(plain())
+                    .singlepart(html()),
+            )?
+        } else {
+            builder.singlepart(plain())?
+        });
+    }
+    let text = if d.formatted && shows_pictures {
         MultiPart::alternative()
             .singlepart(plain())
-            .multipart(related)
+            .multipart(related(&mut total)?)
     } else if d.formatted {
         MultiPart::alternative()
             .singlepart(plain())
@@ -853,6 +961,9 @@ pub(crate) struct Endpoint {
     /// The account (its id) whose TLS client certificate is presented,
     /// and signs in where the server offers EXTERNAL (`sync::client_tls`).
     pub(crate) client_certificate: Option<String>,
+    /// The account (its id) whose network the connection takes (Settings →
+    /// Network's settings of its own, if any); `None`: the thread's.
+    pub(crate) route: Option<String>,
 }
 impl Endpoint {
     /// The account's own outgoing server.
@@ -869,9 +980,18 @@ impl Endpoint {
             implicit_tls: crate::manage::model::smtp_implicit_tls(a.smtp_tls, a.smtp_port),
             kerberos: a.kerberos,
             client_certificate: (!a.client_certificate.is_empty()).then(|| a.id.clone()),
+            route: Some(a.id.clone()),
         }
     }
-    /// A sending address's own outgoing server.
+    /// This server, reached by account `id`'s network.
+    pub(crate) fn routed(self, id: &str) -> Self {
+        Self {
+            route: Some(id.to_owned()),
+            ..self
+        }
+    }
+    /// A sending address's own outgoing server (its account's network
+    /// given by `routed`).
     pub(crate) fn of_identity(i: &crate::manage::model::Identity) -> Option<Self> {
         let s = i.smtp.as_ref()?;
         Some(Self {
@@ -883,6 +1003,7 @@ impl Endpoint {
             // A sending address's own server signs in with its password.
             kerberos: false,
             client_certificate: None,
+            route: None,
         })
     }
 }
@@ -1052,12 +1173,15 @@ struct Session<S: Read + Write> {
     reader: BufReader<S>,
     /// The last EHLO listed ENHANCEDSTATUSCODES (RFC 2034).
     enhanced: bool,
+    /// The last EHLO's keywords, as listed (for Settings → Diagnostics).
+    keywords: Vec<String>,
 }
 impl<S: Read + Write + Patience> Session<S> {
     fn new(stream: S) -> Self {
         Self {
             reader: BufReader::new(stream),
             enhanced: false,
+            keywords: Vec::new(),
         }
     }
     fn reply(&mut self) -> Result<Reply> {
@@ -1148,6 +1272,7 @@ impl<S: Read + Write + Patience> Session<S> {
                     "The outgoing server refused HELO",
                 )?;
                 self.enhanced = false;
+                self.keywords.clear();
                 return Ok(ServerLimits::default());
             }
             return Err(Refused(t!(
@@ -1158,6 +1283,7 @@ impl<S: Read + Write + Patience> Session<S> {
         }
         let limits = server_limits(reply.lines.iter().skip(1).map(String::as_str));
         self.enhanced = limits.enhanced;
+        self.keywords = reply.lines.iter().skip(1).cloned().collect();
         Ok(limits)
     }
     /// Signs in with the best mechanism the server offers.
@@ -1393,6 +1519,9 @@ fn open(
     secret: &str,
     tls: &native_tls::TlsConnector,
 ) -> Result<(Session<native_tls::TlsStream<Wire>>, ServerLimits)> {
+    // The account's network, for the connection and everything signing in
+    // asks for (Kerberos).
+    let _route = endpoint.route.as_deref().map(crate::sync::proxy::scope);
     let socket = crate::sync::transport::tcp(
         crate::sync::proxy::Service::Smtp,
         &endpoint.host,
@@ -1403,6 +1532,8 @@ fn open(
         Some(account) => crate::sync::client_tls::of(account, true)?,
         None => None,
     };
+    // The server's greeting, for Settings → Diagnostics.
+    let said;
     let mut session = if endpoint.implicit_tls {
         let stream = crate::sync::trust::connect_as(
             tls,
@@ -1429,10 +1560,12 @@ fn open(
                 explained = greeting.explained()
             )
         );
+        said = greeting.text();
         session
     } else {
         let mut plain = Session::new(socket);
         let greeting = plain.reply()?;
+        said = greeting.text();
         ensure!(
             greeting.code == 220,
             t!(
@@ -1486,6 +1619,16 @@ fn open(
         Session::new(stream)
     };
     let limits = session.ehlo()?;
+    crate::sync::health::note_server(
+        crate::sync::health::Server::new(
+            crate::sync::health::Protocol::Smtp,
+            &endpoint.host,
+            endpoint.port,
+            &session.keywords,
+            &limits.auth,
+        )
+        .detail("greeting", said),
+    );
     // A relay that takes mail by its senders' network offers no AUTH.
     // An access token, or Kerberos, is only for servers that sign in: one
     // offering no sign-in then is refused, not sent mail unauthenticated.
@@ -1603,12 +1746,22 @@ pub(crate) fn new_message_id(address: &str) -> String {
     format!("<{}@{domain}>", uuid::Uuid::new_v4().simple())
 }
 /// The address a draft is sent from, as Message-IDs name its domain: the
-/// alias's, else the sending address's or the account's.
+/// alias's, else the sending address's or the account's (with its plus
+/// tag, as From names it).
 pub(crate) fn from_address(a: &Account, d: &Draft) -> Result<String> {
     if !d.send_as.trim().is_empty() {
         return Ok(d.send_as.trim().to_owned());
     }
     Ok(sender(a, d)?.1.email.to_string())
+}
+/// `from_address` without the plus tag: the address of the mailbox the
+/// draft goes from, as rules for a sender name it (`you@domain` covers
+/// `you+tag@domain`, as the composer has it).
+pub(crate) fn mailbox_address(a: &Account, d: &Draft) -> Result<String> {
+    if !d.send_as.trim().is_empty() {
+        return Ok(d.send_as.trim().to_owned());
+    }
+    Ok(untagged_sender(a, d)?.1.email.to_string())
 }
 /// The Message-ID a built message has.
 #[cfg(test)]
@@ -2608,12 +2761,7 @@ fn inline_images_named(
     from: &str,
 ) -> InlineImages {
     let mut found = InlineImages::default();
-    let domain = new_message_id(from);
-    let domain = domain
-        .trim_end_matches('>')
-        .rsplit_once('@')
-        .map_or("localhost", |(_, d)| d)
-        .to_owned();
+    let domain = content_id_domain(from);
     for name in names {
         if found.images.iter().any(|i| i.name == name) {
             continue;
@@ -2635,6 +2783,15 @@ fn inline_images_named(
         }
     }
     found
+}
+/// The domain the Content-IDs of a message from `from` are made at: the
+/// one its Message-ID would have (the address's), else `localhost`.
+fn content_id_domain(from: &str) -> String {
+    let id = new_message_id(from);
+    id.trim_end_matches('>')
+        .rsplit_once('@')
+        .map_or("localhost", |(_, d)| d)
+        .to_owned()
 }
 /// The names `![…](file:<name>)` images in `markdown` refer to, in order.
 fn file_images(markdown: &str) -> Vec<String> {
@@ -2673,13 +2830,32 @@ fn html_body_with(markdown: &str, inline: &InlineImages) -> String {
 /// As `html_body_with`, with an HTML signature (`Draft::signature_html`)
 /// in place of its text where the body has that text unchanged after a
 /// `-- ` line. Elsewhere, or changed, the text is what goes.
+#[cfg(test)]
 fn html_body_signed(markdown: &str, signature_html: &str, inline: &InlineImages) -> String {
+    html_body_typeset(
+        markdown,
+        signature_html,
+        inline,
+        &mut crate::manage::typeset::Typesetter::off(),
+    )
+}
+/// As `html_body_signed`, its code blocks colored and its math drawn as
+/// `typesetter` says (the signature's HTML as it is).
+fn html_body_typeset(
+    markdown: &str,
+    signature_html: &str,
+    inline: &InlineImages,
+    typesetter: &mut crate::manage::typeset::Typesetter,
+) -> String {
+    use crate::manage::typeset::{finish_markdown_html, mark_markdown_math};
     // Each placed picture's address becomes a placeholder the compiler
     // lets through (it drops `cid:` as an unknown protocol); after, the
     // placeholder becomes the `cid:` address.
     let placeholder = |i: usize| format!("https://inline.invalid/{i}");
-    let rewrite = |markdown: &str| {
-        rewrite_file_images(markdown, true, |name| {
+    // Equations are marked before the Markdown is read, so their `_` and
+    // `*` aren't taken for emphasis.
+    let mut rewrite = |markdown: &str| {
+        rewrite_file_images(&mark_markdown_math(markdown, typesetter), true, |name| {
             inline
                 .images
                 .iter()
@@ -2688,14 +2864,21 @@ fn html_body_signed(markdown: &str, signature_html: &str, inline: &InlineImages)
         })
     };
     let mut html = match signed_at(markdown, signature_html) {
-        Some((at, after, delimited)) => html_document(&format!(
-            "{}<div class=\"picacho-signature\">{}{}</div>{}",
-            html_content(&rewrite(&markdown[..at])),
-            if delimited { "-- <br>" } else { "" },
-            safe_signature_html(signature_html),
-            html_content(&rewrite(after)),
-        )),
-        None => html_compiled(&rewrite(markdown)),
+        Some((at, after, delimited)) => {
+            let before = html_content(&rewrite(&markdown[..at]));
+            let after = html_content(&rewrite(after));
+            let before = finish_markdown_html(&before, typesetter);
+            let after = finish_markdown_html(&after, typesetter);
+            html_document(&format!(
+                "{before}<div class=\"picacho-signature\">{}{}</div>{after}",
+                if delimited { "-- <br>" } else { "" },
+                safe_signature_html(signature_html),
+            ))
+        }
+        None => {
+            let content = html_content(&rewrite(markdown));
+            html_document(&finish_markdown_html(&content, typesetter))
+        }
     };
     for (i, image) in inline.images.iter().enumerate() {
         html = html.replace(
@@ -2705,12 +2888,17 @@ fn html_body_signed(markdown: &str, signature_html: &str, inline: &InlineImages)
     }
     html
 }
-/// The HTML document of the formatted composer's `html`: its `file:`
-/// pictures shown from `inline`'s parts by `cid:`; one not among them (its
+/// The HTML document of the formatted composer's `html`, its code blocks
+/// colored and its math drawn as `typesetter` says: its `file:` pictures
+/// shown from `inline`'s parts by `cid:`; one not among them (its
 /// attachment removed) becomes its description, so no local file name
 /// goes out.
-fn rich_html_body(html: &str, inline: &InlineImages) -> String {
-    let content = crate::manage::richtext::html::rewrite_images(html, &|image| {
+fn rich_html_typeset(
+    html: &str,
+    inline: &InlineImages,
+    typesetter: &mut crate::manage::typeset::Typesetter,
+) -> String {
+    let content = crate::manage::typeset::typeset_html(html, typesetter, &|image| {
         let Some(name) = image.file_name() else {
             return Some(image.clone());
         };
@@ -2804,10 +2992,6 @@ fn rewrite_file_images(
         out.replace_range(start..end, &replacement);
     }
     out
-}
-/// The compiled HTML document of a Markdown body.
-fn html_compiled(markdown: &str) -> String {
-    html_document(&html_content(markdown))
 }
 /// An HTML signature as sent: without scripts, frames, forms, event
 /// handlers or `javascript:` addresses, which no mail app runs anyway.
@@ -3388,6 +3572,117 @@ mod tests {
         Ok(())
     }
 
+    /// Sent with Settings → Composing's code coloring and math: the code
+    /// colored in the HTML, each equation a picture beside it in
+    /// multipart/related (also without attachments), the plain text as
+    /// written. A draft's copy in Drafts is as written, and so is a
+    /// message sent without them.
+    #[test]
+    fn code_and_math_are_typeset_as_sent() -> Result<()> {
+        let mut a = Account::new(crate::manage::model::Provider::Imap);
+        a.email = "me@example.com".into();
+        let html = "<div>Euler: $e^{i\\pi}+1=0$</div>\
+                    <pre class=\"language-rust\">fn main() {}</pre>";
+        let mut d = Draft {
+            to: "ana@example.com".into(),
+            subject: "Math".into(),
+            body: "Euler: $e^{i\\pi}+1=0$\n\nfn main() {}".into(),
+            html: html.into(),
+            formatted: true,
+            typeset: crate::manage::typeset::Options {
+                highlight: true,
+                theme: crate::manage::typeset::CodeTheme::Github,
+                math: true,
+            },
+            ..Draft::default()
+        };
+        let raw = String::from_utf8_lossy(&build(&a, &d, false)?.formatted()).into_owned();
+        let parsed = mailparse::parse_mail(raw.as_bytes())?;
+        assert_eq!(parsed.ctype.mimetype, "multipart/alternative");
+        let plain = parsed.subparts[0].get_body()?;
+        assert!(plain.contains("$e^{i\\pi}+1=0$"), "{plain}");
+        let related = &parsed.subparts[1];
+        assert_eq!(related.ctype.mimetype, "multipart/related");
+        let body = related.subparts[0].get_body()?;
+        assert!(body.contains("<span style=\"color:#"), "{body}");
+        assert!(body.contains("background-color:"), "{body}");
+        let picture = &related.subparts[1];
+        assert_eq!(picture.ctype.mimetype, "image/png");
+        assert!(picture.get_body_raw()?.starts_with(b"\x89PNG"));
+        use mailparse::MailHeaderMap as _;
+        let cid = picture.headers.get_first_value("Content-ID").unwrap();
+        let cid = cid.trim().trim_start_matches('<').trim_end_matches('>');
+        assert!(
+            cid.starts_with("math-") && cid.ends_with("@example.com"),
+            "{cid}"
+        );
+        assert!(body.contains(&format!("src=\"cid:{cid}\"")), "{body}");
+        // With an attachment: the same, inside multipart/mixed.
+        let (dir, attachments) = with_files(&[("notes.pdf", b"%PDF")]);
+        d.attachments = attachments;
+        let raw_mixed = build(&a, &d, false)?.formatted();
+        let parsed_mixed = mailparse::parse_mail(&raw_mixed)?;
+        assert_eq!(parsed_mixed.ctype.mimetype, "multipart/mixed");
+        assert_eq!(
+            parsed_mixed.subparts[0].subparts[1].ctype.mimetype,
+            "multipart/related"
+        );
+        assert_eq!(parsed_mixed.subparts[1].ctype.mimetype, "application/pdf");
+        d.attachments.clear();
+        std::fs::remove_dir_all(dir)?;
+        // Its copy in Drafts: the HTML as written, no pictures.
+        let saved = String::from_utf8_lossy(&build(&a, &d, true)?.formatted()).into_owned();
+        assert!(!saved.contains("multipart/related") && !saved.contains("image/png"));
+        let parsed = mailparse::parse_mail(saved.as_bytes())?;
+        let body = parsed.subparts[1].get_body()?;
+        assert!(
+            body.contains("$e^{i\\pi}+1=0$") && !body.contains("color:#"),
+            "{body}"
+        );
+        // Off: as before.
+        d.typeset = Default::default();
+        let raw = build(&a, &d, false)?.formatted();
+        let parsed = mailparse::parse_mail(&raw)?;
+        assert_eq!(parsed.subparts[1].ctype.mimetype, "text/html");
+        assert_eq!(
+            parsed.subparts[1].get_body()?.replace("\r\n", "\n"),
+            rich_html_typeset(
+                html,
+                &InlineImages::default(),
+                &mut crate::manage::typeset::Typesetter::off()
+            )
+        );
+        Ok(())
+    }
+
+    /// A Markdown body (as Picacho wrote formatted mail before) is typeset
+    /// too: fenced code colored, math drawn, its signature's HTML as is.
+    #[test]
+    fn markdown_bodies_are_typeset() {
+        let mut ts = crate::manage::typeset::Typesetter::new(
+            crate::manage::typeset::Options {
+                highlight: true,
+                theme: crate::manage::typeset::CodeTheme::Github,
+                math: true,
+            },
+            "example.com",
+        );
+        let sig = "<b>Sam</b>";
+        let text = crate::manage::composing::signature_text(sig);
+        let body =
+            format!("See $x_1$:\n\n```python\ndef f(): pass\n```\n\n-- \n{text}\n\nAfter $y$");
+        let html = html_body_typeset(&body, sig, &InlineImages::default(), &mut ts);
+        assert!(html.contains("<b>Sam</b>"), "{html}");
+        assert!(html.contains("<span style=\"color:#"), "{html}");
+        let parts = ts.into_parts();
+        assert_eq!(parts.len(), 2, "{html}");
+        assert!(
+            !html.contains("x_1$") || html.contains("alt=\"$x_1$\""),
+            "{html}"
+        );
+        assert!(html.contains(&parts[1].content_id), "{html}");
+    }
+
     /// RFC 6532 §3.7: a forwarded message whose headers are in UTF-8 is
     /// attached as message/global; an ASCII one stays message/rfc822, as
     /// it is.
@@ -3660,6 +3955,90 @@ mod tests {
     /// Sent as one of the account's other addresses: it is in From, its
     /// own Reply-To is used (not the account's), and read receipts come
     /// back to it.
+    /// A plus tag puts the plus address in From (and in the read receipt
+    /// request), on the account's address or another of its addresses;
+    /// the envelope keeps the mailbox's own address, for the server's
+    /// checks, the keys and bounces. An alias takes no tag, and a tag that
+    /// can't go is refused rather than sent as something else.
+    #[test]
+    fn plus_tags_go_in_from_and_the_envelope_keeps_the_mailbox() -> Result<()> {
+        use crate::manage::model::Identity;
+        let mut a = Account::new(crate::manage::model::Provider::Imap);
+        a.email = "me@example.com".into();
+        a.name = "Me".into();
+        a.read_receipts = true;
+        a.identities = vec![Identity {
+            id: "desk".into(),
+            email: "desk@shop.example".into(),
+            ..Default::default()
+        }];
+        let d = Draft {
+            to: "ana@example.org".into(),
+            cc: "bo@example.org, ana@example.org".into(),
+            bcc: "cy@example.org".into(),
+            subject: "Hi".into(),
+            body: "Hello".into(),
+            plus_tag: "shop".into(),
+            ..Draft::default()
+        };
+        let headers = |m: &Message| {
+            let text = String::from_utf8_lossy(&m.formatted()).into_owned();
+            text.split("\r\n\r\n").next().unwrap_or_default().to_owned()
+        };
+        let m = build(&a, &d, false)?;
+        let h = headers(&m);
+        assert!(h.contains("From: Me <me+shop@example.com>"), "{h}");
+        assert!(h.contains("Disposition-Notification-To: <me+shop@example.com>"));
+        assert_eq!(
+            m.envelope().from().map(|f| f.to_string()).as_deref(),
+            Some("me@example.com")
+        );
+        let to: Vec<String> = m.envelope().to().iter().map(|t| t.to_string()).collect();
+        assert_eq!(to, ["ana@example.org", "bo@example.org", "cy@example.org"]);
+        assert!(!h.contains("Bcc:"), "{h}");
+        assert_eq!(from_address(&a, &d)?, "me+shop@example.com");
+        assert_eq!(mailbox_address(&a, &d)?, "me@example.com");
+        // A Bcc recipient's own copy: the envelope names them alone.
+        let alone = build_to(&a, &d, false, Some("cy@example.org"), None)?;
+        assert_eq!(
+            alone.envelope().from().map(|f| f.to_string()).as_deref(),
+            Some("me@example.com")
+        );
+        // A draft's copy names the plus address too.
+        let draft = build(&a, &d, true)?;
+        assert!(headers(&draft).contains("me+shop@example.com"));
+        // On another of the account's addresses.
+        let desk = Draft {
+            identity: "desk".into(),
+            ..d.clone()
+        };
+        let m = build(&a, &desk, false)?;
+        assert!(headers(&m).contains("desk+shop@shop.example"));
+        assert_eq!(
+            m.envelope().from().map(|f| f.to_string()).as_deref(),
+            Some("desk@shop.example")
+        );
+        // Sent as an alias: the alias, untagged.
+        let alias = Draft {
+            send_as: "x@alias.example".into(),
+            ..d.clone()
+        };
+        assert_eq!(from_address(&a, &alias)?, "x@alias.example");
+        assert!(!headers(&build(&a, &alias, false)?).contains("+shop"));
+        // Nothing but a tag gets into From.
+        for bad in ["a b", "x\r\nBcc: z@evil.example", "a+b", "a@b", "\"q\""] {
+            let d = Draft {
+                plus_tag: bad.into(),
+                ..d.clone()
+            };
+            assert!(build(&a, &d, false).is_err(), "{bad:?}");
+        }
+        // An address with a "+" of its own can't take one.
+        a.email = "me+work@example.com".into();
+        assert!(build(&a, &d, false).is_err());
+        Ok(())
+    }
+
     #[test]
     fn other_addresses_send_as_themselves() -> Result<()> {
         use crate::manage::model::Identity;
@@ -3796,6 +4175,7 @@ mod tests {
             implicit_tls: false,
             kerberos: false,
             client_certificate: Some("account".into()),
+            route: None,
         };
         let mut s = scripted(&format!("{ehlo}235 2.7.0 Accepted\r\n"));
         let limits = s.ehlo().unwrap();
@@ -3886,6 +4266,7 @@ mod tests {
             implicit_tls: false,
             kerberos: false,
             client_certificate: None,
+            route: None,
         };
         let e = text(s.authenticate(&endpoint, &limits, "pw").unwrap_err());
         assert_eq!(

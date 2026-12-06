@@ -141,3 +141,57 @@ inbox-control-pause-notifications = Pausar notificaciones
 inbox-control-for-an-hour = Durante una hora
 
 inbox-control-until-tomorrow = Hasta mañana por la mañana
+
+inbox-control-delivery = Entrega
+
+inbox-control-scheduled-delivery = Entregar el correo según un horario
+
+inbox-control-scheduled-delivery-caption = El correo nuevo espera, sin avisos ni recuentos, y llega a la bandeja de entrada todo junto a las horas de abajo. Nada cambia en el servidor, y la búsqueda lo sigue encontrando.
+
+inbox-control-delivery-times = Entregar a las
+
+inbox-control-no-delivery-times = Sin horas de entrega: el correo llega según viene
+
+inbox-control-delivery-placeholder = Hora, como 09:00
+
+inbox-control-add-delivery-time = Añadir hora
+
+inbox-control-remove-delivery-time = Quitar { $time }
+
+inbox-control-delivery-days = Días de entrega
+
+inbox-control-deliver-vips-at-once = Entregar al momento el correo de los VIP
+
+inbox-control-deliver-vips-at-once-caption = El correo de los VIP llega según viene y se avisa como siempre
+
+inbox-control-next-delivery = Próxima entrega a las { $time }
+
+inbox-control-no-delivery-scheduled = No hay entregas programadas: elige una hora y un día
+
+inbox-control-waiting-count = { $count ->
+        [one] { $count } mensaje espera
+       *[other] { $count } mensajes esperan
+    }
+
+inbox-control-waiting-for-delivery = { $count ->
+        [one] { $count } mensaje espera a la entrega de las { $time }
+       *[other] { $count } mensajes esperan a la entrega de las { $time }
+    }
+
+inbox-control-waiting-for-delivery-now = { $count ->
+        [one] { $count } mensaje espera a la entrega
+       *[other] { $count } mensajes esperan a la entrega
+    }
+
+inbox-control-deliver-now = Entregar ahora
+
+inbox-control-deliver-mail-now = Entregar el correo ahora
+
+inbox-control-delivered = { $count ->
+        [one] Entregado { $count } mensaje
+       *[other] Entregados { $count } mensajes
+    }
+
+inbox-control-enter-a-time-like = Introduce una hora como 09:00
+
+inbox-control-too-many-delivery-times = Como mucho { $count } horas de entrega

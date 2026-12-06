@@ -90,6 +90,14 @@ overview-brief-spent =
        *[other] הוצאתם { $amount } החודש, ב-{ $count } קבלות.
     }
 
+overview-brief-trip-starts = { $trip } מתחילה { $when }.
+
+overview-brief-trip-under-way = { $trip } כבר התחילה.
+
+overview-brief-trip-to = הנסיעה שלכם ל{ $place }
+
+overview-brief-next-trip = הנסיעה הבאה שלכם
+
 overview-brief-when-at = בשעה { $time }
 overview-brief-when-today = היום
 overview-brief-when-tomorrow = מחר

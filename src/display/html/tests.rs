@@ -160,6 +160,106 @@ fn resource_policy_blocks_every_network_path_and_enabling_it_loads_css_and_image
     server.join().unwrap();
 }
 
+/// With remote content allowed, known open trackers and images made to go
+/// unseen (1×1, or hidden for good) aren't loaded, and are counted once
+/// each; the email's other images are, a mobile-only one hidden by a
+/// container a media query can show included. A redirect to a tracker
+/// isn't followed. With remote content blocked, the same trackers are
+/// counted (none of them fetched, nor anything else).
+#[test]
+fn open_trackers_are_not_loaded_even_with_remote_content_allowed() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let paths = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen = paths.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = stop.clone();
+    let server = std::thread::spawn(move || {
+        while !stopped.load(Ordering::Relaxed) {
+            let Ok((mut socket, _)) = listener.accept() else {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            };
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut request = [0; 4096];
+            let Ok(len) = socket.read(&mut request) else {
+                continue;
+            };
+            let request = String::from_utf8_lossy(&request[..len]);
+            let path = request.split(' ').nth(1).unwrap_or("").to_owned();
+            seen.lock().unwrap().push(path.clone());
+            if path == "/redirect.gif" {
+                let _ = write!(
+                    socket,
+                    "HTTP/1.1 302 Found\r\nLocation: https://u1.ct.sendgrid.net/wf/open?upn=x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            } else {
+                let _ = write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            }
+        }
+    });
+    let html = format!(
+        "<style>#bg {{ background-image: url({origin}/track/open.php?u=1&id=2); height: 20px }}</style>\
+         <img src='{origin}/logo.png' width='200' height='50'>\
+         <img src='{origin}/pixel.gif' width='1' height='1' alt=''>\
+         <img src='{origin}/styled.gif' style='width: 1px !important; height: 1px'>\
+         <img src='{origin}/pixel.gif' width='0' height='0'>\
+         <div style='display:none'><span><img src='{origin}/hidden.gif'></span></div>\
+         <div class='mobile-only' style='display:none'><img src='{origin}/mobile.png'></div>\
+         <img src='{origin}/wf/open?upn=abc'>\
+         <img src='{origin}/redirect.gif' width='600'>\
+         <div id='bg'>Banner</div>"
+    );
+    let wait_for = |email: &mut EmailDocument, done: &dyn Fn(&EmailDocument) -> bool| {
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            email.layout(400);
+            if done(email) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "{:?}, requested {:?}",
+                email.blocked_trackers(),
+                paths.lock().unwrap()
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    {
+        let mut blocked = EmailDocument::new(&html, true);
+        wait_for(&mut blocked, &|e| e.blocked_trackers().count == 5);
+        assert_eq!(
+            blocked.blocked_trackers().providers,
+            ["Mailchimp", "SendGrid"]
+        );
+        assert!(paths.lock().unwrap().is_empty());
+    }
+    let mut allowed = EmailDocument::new(&html, false);
+    wait_for(&mut allowed, &|e| {
+        e.blocked_trackers().count == 6 && paths.lock().unwrap().len() >= 3
+    });
+    // Nothing else arrives late.
+    std::thread::sleep(Duration::from_millis(100));
+    allowed.layout(400);
+    let trackers = allowed.blocked_trackers();
+    assert_eq!(trackers.count, 6, "{trackers:?}");
+    assert_eq!(trackers.providers, ["Mailchimp", "SendGrid"]);
+    let mut requested = paths.lock().unwrap().clone();
+    requested.sort();
+    assert_eq!(requested, ["/logo.png", "/mobile.png", "/redirect.gif"]);
+    drop(allowed);
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap();
+}
+
 #[test]
 fn only_web_and_email_links_are_opened() {
     for url in [
@@ -976,7 +1076,7 @@ mod screen_reader {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let (source, inline) = (self.source.clone(), self.inline.clone());
             self.html.update(cx, |view, cx| {
-                view.set_content(&source, &inline, true, false, false, cx)
+                view.set_content(&source, &inline, "", true, false, false, cx)
             });
             div()
                 .id("host")

@@ -542,3 +542,96 @@ composer-autocrypt-discourages-encrypting = Некоторые получате�
 composer-autocrypt-no-key-yet = Для некоторых получателей пока нет известного ключа; Picacho ищет их при отправке и сообщит, у кого их нет.
 
 composer-autocrypt-discouraged-doubt = Некоторые получатели могут не суметь прочитать зашифрованную почту: их ключ устарел или получен только из чужого сообщения (Autocrypt).
+
+composer-available-times = Вставить свободное время…
+composer-available-title = Вставить свободное время
+composer-available-close = Закрыть свободное время
+composer-available-explained = Ваше свободное рабочее время из календаря будет вставлено в место курсора.
+composer-available-length = Длительность встречи
+composer-available-minutes = { $minutes } мин
+composer-available-within = В течение
+composer-available-days = { $days ->
+        [one] { $days } дня
+        [few] { $days } дней
+        [many] { $days } дней
+       *[other] { $days } дня
+    }
+composer-available-also-in = Также показать время в
+composer-available-zone-hint = Город или пояс собеседника (необязательно)
+composer-available-looking = Смотрим ваш календарь…
+composer-available-none = В это время в рабочие часы нет свободного времени.
+composer-available-no-calendar = Подключите календарь, чтобы предлагать свободное время.
+composer-available-insert = Вставить
+composer-slash-available = Свободное время
+composer-slash-available-detail = Свободное время из календаря
+
+# Plus addressing (you+tag@domain) in From.
+composer-plus-tag = +метка
+composer-plus-tag-make = Отправить с адреса +метка, созданного для получателя
+composer-plus-tag-another = Создать другую метку
+composer-plus-tag-remove = Отправить с адреса без метки
+composer-plus-tag-placeholder = метка
+composer-plus-tag-invalid = «{ $tag }» не может быть меткой: используйте буквы, цифры, «-», «_» или «.», до 40.
+
+# The footer's button and its menu's name
+composer-assist = Помощь в письме
+
+composer-assist-menu-caption = Работает с выделенным или со всем, что вы написали.
+
+# Tasks, in the menu, the slash menu and the panel's heading
+composer-assist-replies = Предложить ответы
+
+composer-assist-expand = Развернуть в текст
+
+composer-assist-professional = Сделать деловым
+
+composer-assist-friendly = Сделать дружелюбным
+
+composer-assist-concise = Сделать короче
+
+composer-assist-proofread = Проверить текст
+
+# Under each task in the slash menu
+composer-assist-slash-detail = Помощь в письме, на этом устройстве
+
+composer-assist-working = Пишу на этом устройстве…
+
+composer-assist-stop = Остановить
+
+composer-assist-close = Закрыть
+
+composer-assist-try-again = Повторить
+
+composer-assist-replace = Заменить
+
+composer-assist-open-settings = Открыть настройки
+
+composer-assist-unchanged = Исправления не нужны.
+
+composer-assist-ready = Предложение готово.
+
+composer-assist-replies-ready = { $count ->
+        [one] Предложен { $count } ответ.
+        [few] Предложено { $count } ответа.
+        [many] Предложено { $count } ответов.
+       *[other] Предложено { $count } ответа.
+    }
+
+# Above a proofreading's changes, struck through and written in
+composer-assist-changes = { $count ->
+        [one] { $count } изменение
+        [few] { $count } изменения
+        [many] { $count } изменений
+       *[other] { $count } изменения
+    }
+
+# $service: "Qwen3 1.7B", "Apple Foundation Models", "Gemini Nano"
+composer-assist-written-by = Написано в { $service }. Прочитайте перед отправкой: возможны ошибки.
+
+composer-assist-on-device = Работает на этом устройстве. Ничего никуда не отправляется и не сохраняется.
+
+composer-assist-not-in-html = Помощь в письме работает с текстом сообщения, а не с HTML, написанным вручную.
+
+composer-assist-select-text = В этой части есть картинки, таблицы или линии. Выделите текст, с которым нужно работать.
+
+composer-assist-changed = Текст изменился после того, как это было написано. Повторите.

@@ -41,3 +41,5 @@ outgoing-this-only-says-the-message-was = Ceci indique seulement que le message 
 outgoing-cloud-shared-as-links = Fichiers partagés sous forme de liens :
 
 outgoing-redirect-attached = Le message redirigé est joint.
+
+outgoing-available-times = Voici quelques créneaux qui me conviennent ({ $zone }) :

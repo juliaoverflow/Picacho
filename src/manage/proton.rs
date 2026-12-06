@@ -201,6 +201,7 @@ impl Backend {
         taken: &[String],
         cancel: Arc<AtomicBool>,
     ) -> Result<ProtonNext> {
+        let _route = crate::sync::proxy::scope(&account.id);
         self.proton_abandon();
         ensure!(proton::available(), "{}", proton::UNAVAILABLE);
         ensure!(
@@ -238,6 +239,7 @@ impl Backend {
         password: String,
         cancel: Arc<AtomicBool>,
     ) -> Result<ProtonNext> {
+        let _route = crate::sync::proxy::scope(&account.id);
         self.proton_abandon();
         ensure!(
             !password.is_empty(),
@@ -279,6 +281,8 @@ impl Backend {
     /// The code from an authenticator app (step two).
     pub fn proton_code(&self, code: String, cancel: Arc<AtomicBool>) -> Result<ProtonNext> {
         let mut p = self.proton_waiting()?;
+        // By the account's network (its own settings, if it has them).
+        let _route = crate::sync::proxy::scope(&p.account.id);
         if let Err(e) = p.login.submit_code(&code) {
             self.proton_keep(p);
             return Err(e);
@@ -294,6 +298,8 @@ impl Backend {
         cancel: Arc<AtomicBool>,
     ) -> Result<ProtonNext> {
         let mut p = self.proton_waiting()?;
+        // By the account's network (its own settings, if it has them).
+        let _route = crate::sync::proxy::scope(&p.account.id);
         let result = p
             .login
             .submit_key(method, pin, self.proton_prompt.clone(), &cancel);
@@ -307,6 +313,8 @@ impl Backend {
     /// The mailbox password (step three). A wrong one can be tried again.
     pub fn proton_mailbox(&self, password: String, cancel: Arc<AtomicBool>) -> Result<ProtonNext> {
         let mut p = self.proton_waiting()?;
+        // By the account's network (its own settings, if it has them).
+        let _route = crate::sync::proxy::scope(&p.account.id);
         match p.login.finish(Some(&password)) {
             Ok(signed) => self
                 .save_proton(p, signed, &cancel)
@@ -462,6 +470,7 @@ impl Backend {
     /// The account's Proton session, resumed (and its keys unlocked) on
     /// first use, then kept in memory.
     fn proton_session(&self, a: &Account) -> Result<Arc<Session>> {
+        let _route = crate::sync::proxy::scope(&a.id);
         if let Some(s) = self.proton.lock().unwrap().get(&a.id) {
             return Ok(s.clone());
         }
@@ -496,6 +505,7 @@ impl Backend {
         a: &Account,
         work: impl FnOnce(&Session) -> Result<T>,
     ) -> Result<T> {
+        let _route = crate::sync::proxy::scope(&a.id);
         let session = self.proton_session(a)?;
         let result = work(&session);
         self.keep_proton_tokens(a, &session);
@@ -1036,8 +1046,9 @@ impl Backend {
             }
             Change::Mark(Mark::Forwarded) => s.mark_forwarded(&ids),
             // Proton marks replies itself when they are sent, and has no
-            // flag for read receipts: these stay on this computer.
-            Change::Mark(_) => Ok(()),
+            // flag for read receipts: these stay on this computer. Nor
+            // for pins: `Backend::set_pinned` keeps those here.
+            Change::Mark(_) | Change::Pin(_) => Ok(()),
         })
     }
 

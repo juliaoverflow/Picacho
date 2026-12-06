@@ -42,6 +42,8 @@ toolbar-tool-open-window = 新しいウィンドウで開く
 
 toolbar-tool-show-original = ソースを表示
 
+toolbar-tool-read-aloud = 読み上げ
+
 toolbar-tool-more = その他
 
 toolbar-tool-spacer = 可変スペース

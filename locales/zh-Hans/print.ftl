@@ -31,7 +31,7 @@ print-summary = { $count } 封邮件 · { $pages } 页
 print-laying-out = 正在排版页面…
 print-updating = 更新中…
 print-more-pages-not-shown = 另有 { $count } 页会打印，此处不显示
-print-too-many-pages = 页数过多：超出 1,000 页（单封邮件为 200 页）的部分会被省略。
+print-too-many-pages = 页数过多：超出 5,000 页（单封邮件为 500 页）的部分会被省略，并在页面上注明。
 print-nothing-to-print = 没有可打印的内容。
 print-save-as = 另存为
 print-text = 文字
@@ -46,3 +46,49 @@ print-saving = 保存中…
 print-saved-as-html = 已另存为 HTML
 print-saved-as-text = 已另存为文字
 print-couldnt-save = 无法保存文件：{ $e }
+
+print-conversation-title = { $subject }（{ $count } 封邮件）
+
+print-print-conversation = 打印会话…
+
+print-save-conversation-as-pdf = 将会话存储为 PDF…
+
+print-message-id = Message-ID
+
+print-message-of = 第 { $number } 封，共 { $count } 封
+
+print-only-the-preview = 此邮件无法完整下载，只打印了其预览。
+
+print-date-span = { $first } – { $last }
+
+print-people = 参与者：{ $people }
+
+print-people-and-more = 参与者：{ $people } 及另外 { $count } 人
+
+print-printed-on = 打印于 { $date }
+
+print-subject = 主题
+
+print-page = 页码
+
+print-contents = 目录
+
+print-contents-page = 以目录页开始
+
+print-archival = 存储时使用归档 PDF（PDF/A-2b）
+
+print-message-cut-short = 此邮件超出了单封邮件可打印的最大页数，其余部分已省略。
+
+print-messages-left-out = 另有 { $count } 封邮件未打印：一次打印最多 { $pages } 页。
+
+print-laying-out-messages = 正在排版第 { $done } 封邮件，共 { $count } 封…
+
+print-progress = 正在准备第 { $done } 封邮件，共 { $count } 封…
+
+print-saved-not-archival = 已存储为 PDF；无法生成归档 PDF（PDF/A），因此是普通 PDF。
+
+print-finding-conversation = 正在查找会话的其余部分…
+
+print-conversation-not-completed = 无法连接服务器：只包含此设备上该会话的邮件。
+
+print-saved-archival-outlined = 已存储为归档 PDF（PDF/A）。部分文字以图形绘制，无法搜索：其字体不允许嵌入。

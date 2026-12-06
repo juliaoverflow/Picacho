@@ -47,11 +47,31 @@ use std::path::{Path, PathBuf};
 #[path = "local_folders_seal.rs"]
 mod seal;
 use seal::is_sealed;
+#[path = "local_folders_tree.rs"]
+pub mod tree;
+pub use tree::{Layout, Tree};
 
 /// The tree's folder inside the data directory, unless another is chosen.
 pub const DIR: &str = "Local Folders";
 /// The preference naming another location for the tree (an absolute path).
 pub const ROOT_PREFERENCE: &str = "local_folders_root";
+/// The preference saying the chosen location is kept in sync by another
+/// app (mbsync/isync, offlineimap, OfflineIMAP-like tools): `on`, else
+/// unset. Its files are then never sealed (the other app uploads them),
+/// and mail that may only be kept sealed isn't written there.
+pub const SYNCED_PREFERENCE: &str = "local_folders_synced";
+/// The files sync tools keep beside a folder's `cur`, `new` and `tmp`
+/// (mbsync/isync's state and UID validity), which tell a tree another app
+/// keeps in sync.
+const SYNC_TOOL_FILES: [&str; 4] = [
+    ".mbsyncstate",
+    ".uidvalidity",
+    ".isyncuidmap.db",
+    ".mbsyncstate.journal",
+];
+/// How many folders, and files in each, are looked at to tell a tree kept
+/// in sync by another app.
+const SYNC_TOOL_LOOK: usize = 64;
 /// How deep folders nest.
 pub const MAX_DEPTH: usize = 16;
 /// The longest folder name, in bytes (file systems allow 255).
@@ -497,6 +517,159 @@ fn make_maildir(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// A message's unique name as it goes into another folder: without the
+/// UID that mbsync/isync (`,U=123`) and offlineimap (`,U=123`,
+/// `,FMD5=…`, its folder's digest) put in names. Both pair a file with a
+/// server message by these, and require them gone when a message moves
+/// between folders, or they would take it for the old folder's message
+/// (mbsync's manual). Other parts of the name are kept.
+pub fn moved_unique(unique: &str) -> String {
+    let mut parts = unique.split(',');
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        let uid = part
+            .strip_prefix("U=")
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        let folder_digest = part
+            .strip_prefix("FMD5=")
+            .is_some_and(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_hexdigit()));
+        if !uid && !folder_digest {
+            out.push(',');
+            out.push_str(part);
+        }
+    }
+    out
+}
+
+/// Whether the tree at `root` is kept in sync by another app: one of its
+/// first `SYNC_TOOL_LOOK` folders (or the root itself) holds mbsync's
+/// state files, or names its messages with a UID (`,U=`) as mbsync and
+/// offlineimap do. Looks at a bounded number of entries, never through
+/// links.
+pub fn sync_tool_tree(root: &Path) -> bool {
+    let has_state = |dir: &Path| {
+        SYNC_TOOL_FILES
+            .iter()
+            .any(|f| std::fs::symlink_metadata(dir.join(f)).is_ok_and(|m| m.is_file()))
+    };
+    let named_with_uid = |dir: &Path| {
+        ["cur", "new"].iter().any(|sub| {
+            std::fs::read_dir(dir.join(sub)).is_ok_and(|entries| {
+                entries.flatten().take(SYNC_TOOL_LOOK).any(|e| {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    let unique = maildir::unique_part(&name);
+                    moved_unique(unique) != unique
+                })
+            })
+        })
+    };
+    if has_state(root) || named_with_uid(root) {
+        return true;
+    }
+    // Maildir++'s folders are hidden directories beside the inbox's own.
+    let hidden_folders = std::fs::read_dir(root)
+        .map(|entries| {
+            entries
+                .flatten()
+                .take(SYNC_TOOL_LOOK)
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+                        && super::mail_files::is_maildir(p)
+                })
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    if hidden_folders
+        .iter()
+        .any(|d| has_state(d) || named_with_uid(d))
+    {
+        return true;
+    }
+    let mut stack: Vec<(PathBuf, usize)> =
+        children(root).into_iter().map(|(_, d)| (d, 1)).collect();
+    let mut looked = 0;
+    while let Some((dir, depth)) = stack.pop() {
+        looked += 1;
+        if looked > SYNC_TOOL_LOOK {
+            break;
+        }
+        if has_state(&dir) || named_with_uid(&dir) {
+            return true;
+        }
+        if depth < MAX_DEPTH {
+            stack.extend(children(&dir).into_iter().map(|(_, c)| (c, depth + 1)));
+        }
+    }
+    false
+}
+
+/// A digest of the tree's shape and contents as directories show them:
+/// each folder's place with its own, `cur`'s and `new`'s modification
+/// times. A message arriving, going, moving or changing its marks renames
+/// or makes or removes an entry in one of these, which changes its
+/// directory's time; so two equal digests mean nothing listed changed
+/// (to the time's precision). Whatever the layout: the root's own `cur`
+/// and `new` (a Maildir++ inbox) count, and hidden directories that are
+/// Maildirs (Maildir++'s folders) are walked, other hidden ones (a
+/// notmuch database) not. At most `MAX_FOLDERS` folders, never through
+/// links: what `local_watch` polls when the system can't tell it of
+/// changes.
+pub fn tree_stamp(root: &Path) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let time = |path: &Path| {
+        std::fs::symlink_metadata(path)
+            .ok()
+            .filter(|m| m.is_dir())
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_nanos())
+    };
+    // A folder's directories as any layout has them, by name.
+    let inside = |dir: &Path| -> Vec<PathBuf> {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut out: Vec<PathBuf> = entries
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .filter(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                match name.strip_prefix('.') {
+                    Some(_) => super::mail_files::is_maildir(&e.path()),
+                    None => check_name(&name).is_ok_and(|n| n == name),
+                }
+            })
+            .map(|e| e.path())
+            .take(MAX_FOLDERS)
+            .collect();
+        out.sort();
+        out
+    };
+    time(root).hash(&mut hasher);
+    time(&root.join("cur")).hash(&mut hasher);
+    time(&root.join("new")).hash(&mut hasher);
+    let mut stack: Vec<(PathBuf, usize)> = inside(root).into_iter().rev().map(|d| (d, 1)).collect();
+    let mut seen = 0;
+    while let Some((dir, depth)) = stack.pop() {
+        seen += 1;
+        if seen > MAX_FOLDERS {
+            break;
+        }
+        dir.strip_prefix(root).unwrap_or(&dir).hash(&mut hasher);
+        time(&dir).hash(&mut hasher);
+        time(&dir.join("cur")).hash(&mut hasher);
+        time(&dir.join("new")).hash(&mut hasher);
+        if depth < MAX_DEPTH {
+            stack.extend(inside(&dir).into_iter().rev().map(|c| (c, depth + 1)));
+        }
+    }
+    hasher.finish()
+}
+
 /// Writes `raw` (as it goes on disk: `Backend::local_deliver` seals it)
 /// into the folder at `dir` as Maildir delivers, with
 /// `flags`: into `tmp` under a new unique name, synced, renamed into
@@ -536,6 +709,98 @@ fn deliver(dir: &Path, raw: &[u8], flags: &str, sync_cur: bool) -> Result<(Strin
         sync_dir(&dir.join("cur"));
     }
     Ok((unique, cur))
+}
+
+/// Puts detached attachments where the person chose, once all are saved,
+/// answering each one's place (`detach_local_attachments_then`).
+type Publish<'a> = &'a mut dyn FnMut(&[PathBuf]) -> Result<Vec<String>>;
+
+/// Which file is at a path, and as it was: its size, its modification time
+/// to the precision the file system keeps, and on Unix its device and
+/// inode (a file replaced by another, as editors and syncing tools do, is
+/// another file even with the same size and time).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FileStamp {
+    size: u64,
+    modified: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    inode: (u64, u64),
+}
+
+impl FileStamp {
+    /// The file at `path` itself, never a link's target.
+    fn of(path: &Path) -> std::io::Result<Self> {
+        let meta = std::fs::symlink_metadata(path)?;
+        Ok(Self {
+            size: meta.len(),
+            modified: meta.modified().ok(),
+            #[cfg(unix)]
+            inode: {
+                use std::os::unix::fs::MetadataExt as _;
+                (meta.dev(), meta.ino())
+            },
+        })
+    }
+}
+
+/// Writes `bytes` to the file at `path` (one the person chose for a
+/// detached attachment), synced, checked to hold all of them; a file left
+/// half-written by a failure is removed. With `fresh`, the file must be
+/// new: never one already there, nor through a link left in its place.
+fn write_whole(path: &Path, bytes: &[u8], fresh: bool) -> Result<()> {
+    let written = (|| -> std::io::Result<u64> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true);
+        if fresh {
+            options.create_new(true);
+        } else {
+            options.create(true).truncate(true);
+        }
+        let mut file = options.open(path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(file.metadata()?.len())
+    })();
+    match written {
+        Ok(len) if len == bytes.len() as u64 => Ok(()),
+        Ok(_) => {
+            let _ = std::fs::remove_file(path);
+            bail!(t!("local-folders-couldnt-write", path = path.display()))
+        }
+        Err(e) => {
+            let _ = std::fs::remove_file(path);
+            Err(e).with_context(|| t!("local-folders-couldnt-write", path = path.display()))
+        }
+    }
+}
+
+/// Replaces the message file at `path` (in the folder at `dir`) with
+/// `bytes`, as Maildir writes: into `tmp`, synced, then renamed over the
+/// file, so it is the old message or the new one whole, never part of
+/// either. Keeps its name, and so its marks.
+fn replace_file(dir: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
+    make_maildir(dir)?;
+    let tmp = dir
+        .join("tmp")
+        .join(format!(".strip-{}", uuid::Uuid::new_v4().simple()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let written = (|| -> std::io::Result<()> {
+        let mut file = options.open(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&tmp, path)
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e).with_context(|| t!("local-folders-couldnt-write", path = path.display()));
+    }
+    if let Some(parent) = path.parent() {
+        sync_dir(parent);
+    }
+    Ok(())
 }
 
 /// A folder name made from one another app gave (a Thunderbird folder, a
@@ -636,6 +901,17 @@ impl Backend {
     ) -> Result<(String, PathBuf, bool)> {
         let bytes = self.local_bytes(raw, zero_access)?;
         let sealed = is_sealed(&bytes);
+        // A flat tree's folder known only as a parent gets its directory
+        // with its first message.
+        let root = self.local_root();
+        if !real_dir(dir)
+            && self.local_layout().is_flat()
+            && dir.parent() == Some(root.as_path())
+            && real_dir(&root)
+        {
+            crate::manage::paths::create_private(dir)
+                .with_context(|| t!("local-folders-couldnt-write", path = dir.display()))?;
+        }
         let (unique, path) = deliver(dir, &bytes, flags, sync_cur)?;
         Ok((unique, path, sealed))
     }
@@ -661,20 +937,9 @@ impl Backend {
         }
     }
 
-    /// The Trash's place: the folder at the top called `Trash` (case
-    /// aside), whether or not it's there yet.
-    fn trash_of(root: &Path) -> FolderPath {
-        let name = children(root)
-            .into_iter()
-            .map(|(name, _)| name)
-            .find(|name| name.eq_ignore_ascii_case(TRASH))
-            .unwrap_or_else(|| TRASH.to_owned());
-        FolderPath(vec![name])
-    }
-
     /// The Trash's place.
     pub fn local_trash(&self) -> Result<FolderPath> {
-        Ok(Self::trash_of(&self.local_root_ready()?))
+        Ok(self.local_tree()?.trash())
     }
 
     /// Where the tree is: the location chosen, else `Local Folders` in
@@ -692,6 +957,61 @@ impl Backend {
         self.store
             .preference(ROOT_PREFERENCE)
             .is_some_and(|p| Path::new(&p).is_absolute())
+    }
+
+    /// How the tree's folders are laid out: as chosen (or found) for a
+    /// location chosen; the data directory's tree is always nested.
+    pub fn local_layout(&self) -> Layout {
+        if !self.local_root_chosen() {
+            return Layout::Nested;
+        }
+        self.store
+            .preference(tree::LAYOUT_PREFERENCE)
+            .and_then(|k| Layout::from_key(&k))
+            .unwrap_or_default()
+    }
+
+    /// Lays the chosen location's folders out as `layout` says from now
+    /// on (what another app keeps there decides it: mbsync's `SubFolders`,
+    /// offlineimap's `sep`). Refused for the data directory's tree.
+    pub fn set_local_layout(&self, layout: Layout) -> Result<()> {
+        ensure!(
+            self.local_root_chosen() || layout == Layout::Nested,
+            t!("local-folders-synced-needs-location")
+        );
+        self.store
+            .set_preference(tree::LAYOUT_PREFERENCE, layout.key())?;
+        *PRUNED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        Ok(())
+    }
+
+    /// The tree, its root made if it's the default one and missing.
+    pub(crate) fn local_tree(&self) -> Result<Tree> {
+        Ok(Tree::new(self.local_root_ready()?, self.local_layout()))
+    }
+
+    /// Whether the tree is kept in sync by another app (mbsync, isync,
+    /// offlineimap): only ever a location chosen, never the data
+    /// directory's.
+    pub fn local_synced(&self) -> bool {
+        self.local_root_chosen()
+            && self.store.preference(SYNCED_PREFERENCE).as_deref() == Some("on")
+    }
+
+    /// Says whether the chosen location is kept in sync by another app.
+    /// Turning it on brings sealed files back to plain ones (`local_upkeep`,
+    /// as the database's encryption being turned off does), but for those
+    /// that may only be kept sealed. Refused for the data directory's tree.
+    pub fn set_local_synced(&self, on: bool) -> Result<()> {
+        ensure!(
+            !on || self.local_root_chosen(),
+            t!("local-folders-synced-needs-location")
+        );
+        if on {
+            self.store.set_preference(SYNCED_PREFERENCE, "on")
+        } else {
+            self.store.remove_preference(SYNCED_PREFERENCE)
+        }
     }
 
     /// The tree's root, made if it's the default one and missing. A
@@ -715,10 +1035,13 @@ impl Backend {
     /// data directory again with `None`. Folders already in the old
     /// location stay there. A location holding the data directory, or
     /// inside the Maildir tree that keeps accounts' mail, is refused: its
-    /// other folders would be taken for mail folders.
+    /// other folders would be taken for mail folders. Its layout is found
+    /// from what's there (`tree::detect`).
     pub fn set_local_root(&self, path: Option<&Path>) -> Result<PathBuf> {
         let Some(path) = path else {
             self.store.set_preference(ROOT_PREFERENCE, "")?;
+            self.store.remove_preference(SYNCED_PREFERENCE)?;
+            self.store.remove_preference(tree::LAYOUT_PREFERENCE)?;
             self.forget_other_roots();
             return Ok(self.local_root());
         };
@@ -763,11 +1086,17 @@ impl Backend {
         }
         self.store
             .set_preference(ROOT_PREFERENCE, &chosen.to_string_lossy())?;
+        self.set_local_layout(tree::detect(&chosen))?;
+        // A tree mbsync or offlineimap keeps is taken as one at once: its
+        // files must stay plain for them (Local Folders' menu turns it
+        // off or on).
+        self.set_local_synced(sync_tool_tree(&chosen))?;
         self.forget_other_roots();
         Ok(chosen)
     }
 
-    /// Forgets the index of folders outside the tree's current root.
+    /// Forgets the index of folders outside the tree's current root (the
+    /// root itself is a Maildir++ tree's inbox).
     fn forget_other_roots(&self) {
         let root = dir_key(&self.local_root());
         let prefix = format!("{root}{}", std::path::MAIN_SEPARATOR);
@@ -776,7 +1105,7 @@ impl Backend {
         };
         let keep: HashSet<String> = rows
             .into_iter()
-            .filter(|d| d.starts_with(&prefix))
+            .filter(|d| d.starts_with(&prefix) || *d == root)
             .collect();
         let _ = self.store.keep_local_index(&keep);
     }
@@ -786,39 +1115,23 @@ impl Backend {
     /// holds and how many are unread. The index of folders gone is
     /// forgotten.
     pub fn local_folders(&self) -> Result<Vec<LocalFolder>> {
-        let root = self.local_root_ready()?;
-        let mut out: Vec<LocalFolder> = Vec::new();
-        // Depth first, children in name order: a stack of (path, dir),
-        // pushed in reverse.
-        let mut stack: Vec<(FolderPath, PathBuf)> = children(&root)
-            .into_iter()
-            .rev()
-            .filter_map(|(name, dir)| Some((FolderPath::new(&[name]).ok()?, dir)))
-            .collect();
-        while let Some((path, dir)) = stack.pop() {
-            if out.len() >= MAX_FOLDERS {
-                break;
-            }
+        let tree = self.local_tree()?;
+        let listed = tree.folders();
+        let mut out: Vec<LocalFolder> = Vec::with_capacity(listed.len());
+        for (i, (path, dir)) in listed.iter().enumerate() {
             let (mut count, mut unread) = (0, 0);
-            for f in files(&dir) {
+            for f in files(dir) {
                 count += 1;
                 if !f.status().read {
                     unread += 1;
                 }
             }
-            let inside = if path.parts().len() < MAX_DEPTH {
-                children(&dir)
-            } else {
-                Vec::new()
-            };
-            let has_children = !inside.is_empty();
-            for (name, child) in inside.into_iter().rev() {
-                if let Ok(p) = path.child(&name) {
-                    stack.push((p, child));
-                }
-            }
+            // Depth first: a folder's first child comes right after it.
+            let has_children = listed
+                .get(i + 1)
+                .is_some_and(|(next, _)| next.parent().as_ref() == Some(path));
             out.push(LocalFolder {
-                path,
+                path: path.clone(),
                 count,
                 unread,
                 has_children,
@@ -827,7 +1140,7 @@ impl Backend {
             });
         }
         // The Trash and what's in it, last.
-        let trash = Self::trash_of(&root);
+        let trash = tree.trash();
         for f in &mut out {
             f.in_trash = f.path.is_within(&trash);
             f.trash = f.path == trash;
@@ -835,7 +1148,7 @@ impl Backend {
         let (mut out, binned): (Vec<LocalFolder>, Vec<LocalFolder>) =
             out.into_iter().partition(|f| !f.in_trash);
         out.extend(binned);
-        let keep: HashSet<String> = out.iter().map(|f| dir_key(&f.path.dir(&root))).collect();
+        let keep: HashSet<String> = listed.iter().map(|(_, dir)| dir_key(dir)).collect();
         if out.len() < MAX_FOLDERS {
             let mut pruned = PRUNED.lock().unwrap_or_else(|e| e.into_inner());
             if pruned.as_ref() != Some(&keep) && self.store.keep_local_index(&keep).is_ok() {
@@ -845,16 +1158,17 @@ impl Backend {
         Ok(out)
     }
 
-    /// The directory of an existing folder.
+    /// The directory of an existing folder (in a flat tree, perhaps a
+    /// parent with no directory yet: `local_deliver` makes it).
     fn local_dir(&self, folder: &FolderPath) -> Result<PathBuf> {
-        let root = self.local_root_ready()?;
+        let tree = self.local_tree()?;
         // Checked again: a path may have come from anywhere.
         let folder = FolderPath::new(folder.parts())?;
         ensure!(
-            real_tree_dir(&root, &folder),
+            tree.exists(&folder),
             t!("local-folders-folder-missing", path = folder.label())
         );
-        Ok(folder.dir(&root))
+        Ok(tree.dir(&folder))
     }
 
     /// Makes a folder `name` inside `parent` (at the top for `None`).
@@ -867,31 +1181,44 @@ impl Backend {
             Some(p) => p.child(name)?,
             None => FolderPath::new(&[name])?,
         };
-        let root = self.local_root_ready()?;
-        let _tree = tree();
+        let tree = self.local_tree()?;
+        tree.check(&path)?;
+        let _held = self::tree();
         if let Some(p) = parent {
             ensure!(
-                real_tree_dir(&root, p),
+                tree.exists(p),
                 t!("local-folders-folder-missing", path = p.label())
             );
         }
-        let dir = path.dir(&root);
         ensure!(
-            std::fs::symlink_metadata(&dir).is_err() && !name_taken(&dir),
+            !tree.taken(&path),
             t!("local-folders-folder-exists", name = path.name())
         );
+        let dir = tree.dir(&path);
         crate::manage::paths::create_private(&dir)
             .with_context(|| t!("local-folders-couldnt-write", path = dir.display()))?;
         make_maildir(&dir)?;
         Ok(path)
     }
 
-    /// Makes `path` and the folders it's inside where missing.
+    /// Makes `path` and the folders it's inside where missing (in a flat
+    /// tree, parents need no directory of their own).
     pub fn ensure_local_folder(&self, path: &FolderPath) -> Result<()> {
-        let root = self.local_root_ready()?;
+        let tree = self.local_tree()?;
         let path = FolderPath::new(path.parts())?;
-        let _tree = tree();
-        let mut dir = root;
+        tree.check(&path)?;
+        let _held = self::tree();
+        if tree.layout().is_flat() {
+            let dir = tree.dir(&path);
+            match std::fs::symlink_metadata(&dir) {
+                Ok(m) if m.is_dir() => {}
+                Ok(_) => bail!(t!("local-folders-folder-exists", name = path.name())),
+                Err(_) => crate::manage::paths::create_private(&dir)
+                    .with_context(|| t!("local-folders-couldnt-write", path = dir.display()))?,
+            }
+            return make_maildir(&dir);
+        }
+        let mut dir = tree.root().to_path_buf();
         for part in path.parts() {
             dir.push(part);
             match std::fs::symlink_metadata(&dir) {
@@ -934,8 +1261,7 @@ impl Backend {
             None => FolderPath::new(&[path.name()])?,
         };
         // Its deepest folder must stay within the depth allowed.
-        let root = self.local_root_ready()?;
-        let below = depth_below(&path.dir(&root), MAX_DEPTH);
+        let below = self.local_tree()?.depth_below(path);
         ensure!(
             moved.parts().len() + below <= MAX_DEPTH,
             t!("local-folders-too-deep", max = MAX_DEPTH)
@@ -947,20 +1273,23 @@ impl Backend {
         if *from == to {
             return Ok(to);
         }
-        let root = self.local_root_ready()?;
+        let tree = self.local_tree()?;
+        ensure!(*from != tree.trash(), t!("local-folders-trash-stays"));
+        // A Maildir++ tree's inbox is its root: it never moves.
         ensure!(
-            *from != Self::trash_of(&root),
-            t!("local-folders-trash-stays")
+            tree.dir(from) != tree.root(),
+            t!("local-folders-inbox-is-the-root")
         );
-        let _tree = tree();
-        let (old, new) = (from.dir(&root), to.dir(&root));
+        tree.check(from)?;
+        tree.check(&to)?;
+        let _held = self::tree();
         ensure!(
-            real_tree_dir(&root, from),
+            tree.exists(from),
             t!("local-folders-folder-missing", path = from.label())
         );
         if let Some(parent) = to.parent() {
             ensure!(
-                real_tree_dir(&root, &parent),
+                tree.exists(&parent),
                 t!("local-folders-folder-missing", path = parent.label())
             );
         }
@@ -969,21 +1298,39 @@ impl Backend {
         // exactly the new name is there too; nothing may replace a folder.
         let case_only =
             from.parent() == to.parent() && from.name().to_lowercase() == to.name().to_lowercase();
-        let exact = new
-            .parent()
-            .is_some_and(|p| children(p).iter().any(|(name, _)| name == to.name()));
+        let exact = tree
+            .children(to.parent().as_ref())
+            .iter()
+            .any(|(name, _)| name == to.name());
         ensure!(
-            if case_only {
-                !exact
-            } else {
-                std::fs::symlink_metadata(&new).is_err() && !name_taken(&new)
-            },
+            if case_only { !exact } else { !tree.taken(&to) },
             t!("local-folders-folder-exists", name = to.name())
         );
-        std::fs::rename(&old, &new)
-            .with_context(|| t!("local-folders-couldnt-write", path = old.display()))?;
-        self.store
-            .move_local_index(&dir_key(&old), &dir_key(&new), std::path::MAIN_SEPARATOR)?;
+        // Each directory of the folder and those inside it: one in a
+        // nested tree, each its own in a flat one.
+        let moves: Vec<(PathBuf, PathBuf)> = tree
+            .subtree(from)
+            .into_iter()
+            .map(|(p, old)| {
+                let mut parts = to.parts().to_vec();
+                parts.extend_from_slice(&p.parts()[from.parts().len()..]);
+                (old, tree.dir(&FolderPath(parts)))
+            })
+            .collect();
+        if !case_only {
+            ensure!(
+                moves
+                    .iter()
+                    .all(|(_, new)| std::fs::symlink_metadata(new).is_err()),
+                t!("local-folders-folder-exists", name = to.name())
+            );
+        }
+        for (old, new) in &moves {
+            std::fs::rename(old, new)
+                .with_context(|| t!("local-folders-couldnt-write", path = old.display()))?;
+            self.store
+                .move_local_index(&dir_key(old), &dir_key(new), std::path::MAIN_SEPARATOR)?;
+        }
         Ok(to)
     }
 
@@ -992,21 +1339,22 @@ impl Backend {
     /// the Trash already. The Trash itself is emptied instead
     /// (`empty_local_trash`).
     pub fn delete_local_folder(&self, path: &FolderPath) -> Result<(Deleted, Option<FolderPath>)> {
-        let root = self.local_root_ready()?;
+        let tree = self.local_tree()?;
         let path = FolderPath::new(path.parts())?;
-        let trash = Self::trash_of(&root);
+        let trash = tree.trash();
         ensure!(path != trash, t!("local-folders-trash-stays"));
         if path.is_within(&trash) {
             return Ok((Deleted::ForGood(self.erase_local_folder(&path)?), None));
         }
         ensure!(
-            real_tree_dir(&root, &path),
+            tree.exists(&path),
             t!("local-folders-folder-missing", path = path.label())
         );
-        let count = count_below(&path.dir(&root));
+        let count = tree.count_below(&path);
         self.ensure_local_folder(&trash)?;
         // A name of its own in the Trash: "Name", then "Name 2"…
-        let taken: Vec<String> = children(&trash.dir(&root))
+        let taken: Vec<String> = tree
+            .children(Some(&trash))
             .into_iter()
             .map(|(n, _)| n.to_lowercase())
             .collect();
@@ -1021,7 +1369,7 @@ impl Backend {
             .find(|n| !taken.contains(&n.to_lowercase()) && check_name(n).is_ok())
             .with_context(|| t!("local-folders-folder-exists", name = path.name()))?;
         let to = trash.child(&name)?;
-        let below = depth_below(&path.dir(&root), MAX_DEPTH);
+        let below = tree.depth_below(&path);
         ensure!(
             to.parts().len() + below <= MAX_DEPTH,
             t!("local-folders-too-deep", max = MAX_DEPTH)
@@ -1033,28 +1381,34 @@ impl Backend {
     /// Deletes a folder with its messages and folders, for good. Returns
     /// how many messages went.
     fn erase_local_folder(&self, path: &FolderPath) -> Result<usize> {
-        let root = self.local_root_ready()?;
-        let _tree = tree();
-        let dir = path.dir(&root);
+        let tree = self.local_tree()?;
+        tree.check(path)?;
+        let _held = self::tree();
         ensure!(
-            real_tree_dir(&root, path),
+            tree.exists(path),
             t!("local-folders-folder-missing", path = path.label())
         );
-        let count = count_below(&dir);
-        // `remove_dir_all` removes links themselves, never what they point to.
-        std::fs::remove_dir_all(&dir)
-            .with_context(|| t!("local-folders-couldnt-delete", path = dir.display()))?;
-        self.store
-            .forget_local_index(&dir_key(&dir), std::path::MAIN_SEPARATOR)?;
+        let count = tree.count_below(path);
+        for (_, dir) in tree.subtree(path) {
+            // Never the root itself (a Maildir++ tree's inbox, which
+            // `check` keeps out of the Trash anyway).
+            ensure!(dir != tree.root(), t!("local-folders-trash-stays"));
+            // `remove_dir_all` removes links themselves, never what they
+            // point to.
+            std::fs::remove_dir_all(&dir)
+                .with_context(|| t!("local-folders-couldnt-delete", path = dir.display()))?;
+            self.store
+                .forget_local_index(&dir_key(&dir), std::path::MAIN_SEPARATOR)?;
+        }
         Ok(count)
     }
 
     /// Deletes everything in the Trash for good. Returns how many messages
     /// went.
     pub fn empty_local_trash(&self) -> Result<usize> {
-        let root = self.local_root_ready()?;
-        let trash = Self::trash_of(&root);
-        if !real_tree_dir(&root, &trash) {
+        let tree = self.local_tree()?;
+        let trash = tree.trash();
+        if !tree.exists(&trash) {
             return Ok(0);
         }
         let count = self.erase_local_folder(&trash)?;
@@ -1233,6 +1587,255 @@ impl Backend {
             .get_body_raw()?)
     }
 
+    /// Deletes `attachments` (some of a local message's, as its preview
+    /// lists them; none for all of them) from its file, leaving a short
+    /// note in each one's place (`sync::mime::strip`), as Delete
+    /// Attachments does to an account's mail. The file keeps its name and
+    /// marks, and is replaced whole only once the rewritten message is
+    /// written beside it.
+    pub fn delete_local_attachments(
+        &self,
+        folder: &FolderPath,
+        unique: &str,
+        attachments: &[Attachment],
+    ) -> Result<super::detach::Detached> {
+        self.strip_local(folder, unique, attachments, None)
+    }
+
+    /// Saves `attachments` (none: all) of a local message to `to`, calls
+    /// `publish` once every one is saved (it puts them where the person
+    /// chose and answers each one's place), then takes them out of the
+    /// file as `delete_local_attachments` does, each note saying where it
+    /// went. Nothing is taken out unless every one was saved.
+    pub fn detach_local_attachments_then(
+        &self,
+        folder: &FolderPath,
+        unique: &str,
+        attachments: &[Attachment],
+        to: &DetachTo,
+        publish: &mut dyn FnMut(&[PathBuf]) -> Result<Vec<String>>,
+    ) -> Result<super::detach::Detached> {
+        self.strip_local(folder, unique, attachments, Some((to, publish)))
+    }
+
+    /// `delete_local_attachments` and `detach_local_attachments_then`.
+    /// The file is read and rewritten outside the tree's lock (saving
+    /// large attachments takes a while); it's replaced under it, and only
+    /// if it is still the file that was read (its size and time), so a
+    /// change made meanwhile (another app, a move) is never overwritten.
+    fn strip_local(
+        &self,
+        folder: &FolderPath,
+        unique: &str,
+        attachments: &[Attachment],
+        detach: Option<(&DetachTo, Publish<'_>)>,
+    ) -> Result<super::detach::Detached> {
+        use super::detach::{self as d, Detached};
+        use crate::sync::mime::strip::{self, Removal};
+        let dir = self.local_dir(folder)?;
+        let found = locate(&dir, &[unique.to_owned()])
+            .remove(unique)
+            .with_context(|| t!("local-folders-message-missing"))?;
+        ensure!(
+            found.size <= d::MOST as u64 + seal::OVERHEAD,
+            t!("manage-detach-this-message-is-too-large-to")
+        );
+        // Which file this is, taken before it's read: anything changing it
+        // after shows here when it's to be replaced.
+        let read_as = FileStamp::of(&found.path)?;
+        let (raw, zero) = self.local_read(&found.path, d::MOST as u64)?;
+        // Their attachments are inside the encryption: taking them out
+        // would mean keeping the message decrypted.
+        ensure!(
+            !crate::manage::crypto::is_encrypted(&raw),
+            t!("manage-detach-attachments-cant-be-removed-from-encrypted")
+        );
+        // What the preview shows (and numbers attachments by): signed
+        // mail opened to what it signed.
+        let reader = reader_account();
+        let plain = self
+            .plaintext_of(&reader, None, &raw)
+            .map(|(_, readable)| readable)
+            .unwrap_or_else(|_| raw.clone());
+        let id = mail_id(folder, unique);
+        let listed = parse_message(&plain, &reader, &id, Folder::Inbox, "", 0)?;
+        let chosen = d::chosen(&listed, attachments)?;
+        let mut removals = Vec::with_capacity(chosen.len());
+        for attachment in &chosen {
+            removals.push(Removal {
+                part: d::same_attachment(&listed, attachment)?,
+                saved_as: None,
+            });
+        }
+        drop(listed);
+        // Opened to something else: each part must be the same in the
+        // file itself, or it can't be taken out of it.
+        if plain != raw {
+            d::same_parts(&raw, &plain, &removals)?;
+        }
+        let mut saved = Vec::new();
+        if let Some((to, publish)) = detach {
+            let names = || {
+                chosen
+                    .iter()
+                    .map(|x| x.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            let paths: Vec<PathBuf> = match to {
+                DetachTo::File(path) => {
+                    ensure!(
+                        chosen.len() == 1,
+                        t!("manage-detach-choose-a-folder-for-several-attachments")
+                    );
+                    vec![path.clone()]
+                }
+                DetachTo::Folder(into) => {
+                    ensure!(into.is_dir(), t!("manage-detach-the-folder-isnt-there"));
+                    crate::manage::attachments::file_names(
+                        chosen.iter().map(|x| x.name.as_str()),
+                        into,
+                    )
+                }
+            };
+            {
+                let parsed = mailparse::parse_mail(&plain)?;
+                let mut leaves = Vec::new();
+                crate::sync::mime::collect_leaves(&parsed, &mut leaves);
+                for ((attachment, removal), path) in chosen.iter().zip(&removals).zip(&paths) {
+                    let failed = || {
+                        t!(
+                            "manage-detach-couldnt-save-nothing-was-removed",
+                            name = attachment.name.as_str()
+                        )
+                    };
+                    let bytes = leaves
+                        .get(removal.part)
+                        .with_context(|| t!("sync-mime-the-attachment-is-no-longer-in"))
+                        .and_then(|leaf| Ok(leaf.get_body_raw()?))
+                        .with_context(failed)?;
+                    // A file of the person's choosing replaces what they
+                    // chose; one named in a folder is always a new file.
+                    let fresh = matches!(to, DetachTo::Folder(_));
+                    write_whole(path, &bytes, fresh).with_context(failed)?;
+                    // Saved as any attachment saved is: marked as from the internet.
+                    super::opened::mark_from_internet(path);
+                    saved.push(path.clone());
+                }
+            }
+            let places = publish(&saved).map_err(|e| {
+                e.context(t!(
+                    "manage-detach-couldnt-save-nothing-was-removed",
+                    name = names()
+                ))
+            })?;
+            ensure!(
+                places.len() == saved.len(),
+                t!(
+                    "manage-detach-couldnt-save-nothing-was-removed",
+                    name = names()
+                )
+            );
+            for (removal, place) in removals.iter_mut().zip(places) {
+                removal.saved_as = Some(place);
+            }
+        }
+        drop(plain);
+        let now = chrono::Local::now().fixed_offset();
+        let stripped = strip::strip(&raw, &removals, &now)?;
+        let freed = raw.len().saturating_sub(stripped.raw.len()) as u64;
+        drop(raw);
+        // Sealed as it was if it must stay so, else as files are now.
+        let bytes = self.local_bytes(&stripped.raw, zero)?;
+        {
+            let _tree = tree();
+            let now = locate(&dir, &[unique.to_owned()])
+                .remove(unique)
+                .with_context(|| t!("local-folders-message-missing"))?;
+            // Its marks may have changed (a rename); never its contents.
+            ensure!(
+                FileStamp::of(&now.path).ok() == Some(read_as),
+                t!("storage-local-changed")
+            );
+            replace_file(&dir, &now.path, &bytes)?;
+        }
+        // Listed again from the file.
+        self.store
+            .update_local_index(&dir_key(&dir), &[], &[unique.to_owned()])?;
+        Ok(Detached {
+            id: Some(id),
+            names: stripped.names,
+            freed,
+            saved,
+            unsigned: stripped.unsigned,
+        })
+    }
+
+    /// The `limit` largest message files in Local Folders, largest first,
+    /// each with what its file says and whether it's in the Trash. Every
+    /// folder's files are sized from their directory alone; only those
+    /// kept are read (from the index while unchanged). Nothing is made
+    /// where there is no tree yet. Stops between folders once `stop`.
+    pub(crate) fn local_largest(
+        &self,
+        limit: usize,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<(LocalMessage, bool)>> {
+        let root = self.local_root();
+        if !real_dir(&root) {
+            return Ok(Vec::new());
+        }
+        let tree = Tree::new(root, self.local_layout());
+        let folders = self.local_folders()?;
+        let mut top = crate::manage::store::TopN::new(limit);
+        for folder in &folders {
+            if stop() {
+                break;
+            }
+            let dir = tree.dir(&folder.path);
+            if !tree.exists(&folder.path) || !real_dir(&dir) {
+                continue;
+            }
+            for f in files(&dir) {
+                if top.wants(f.size) {
+                    let trash = folder.trash || folder.in_trash;
+                    top.offer(f.size, (folder.path.clone(), trash, dir.clone(), f));
+                }
+            }
+        }
+        let reader = reader_account();
+        let mut out = Vec::new();
+        for (path, trash, dir, f) in top.into_sorted() {
+            let kept = self
+                .store
+                .local_index_row(&dir_key(&dir), &f.unique)?
+                .filter(|r| r.size == f.size as i64 && r.mtime == f.mtime)
+                .and_then(|r| self.row_summary(&r.data).map(|s| (r.date, s)));
+            let (date, summary) = match kept {
+                Some(kept) => kept,
+                None => {
+                    let (date, summary, _) = self.summarize(&f, &reader);
+                    (date, summary)
+                }
+            };
+            let status = f.status();
+            out.push((
+                LocalMessage {
+                    folder: path,
+                    unique: f.unique.clone(),
+                    size: f.size,
+                    date,
+                    read: status.read,
+                    starred: status.flagged,
+                    answered: status.answered,
+                    summary,
+                },
+                trash,
+            ));
+        }
+        Ok(out)
+    }
+
     /// Marks local messages read or unread, starred or not, renaming their
     /// files (into `cur`, as Maildir does once a message was seen).
     /// Returns how many changed.
@@ -1292,7 +1895,9 @@ impl Backend {
     }
 
     /// Moves (or, with `keep`, copies) local messages into another local
-    /// folder, keeping their marks.
+    /// folder, keeping their marks. A file moved loses the UID a sync tool
+    /// put in its name (`moved_unique`), so that tool uploads it to its
+    /// new folder rather than taking it for the old one's message.
     pub fn transfer_local(
         &self,
         from: &FolderPath,
@@ -1321,14 +1926,18 @@ impl Backend {
                 let _tree = tree();
                 if !keep {
                     make_maildir(&target)?;
+                    let moved = moved_unique(&unique);
                     let dest = target
                         .join("cur")
-                        .join(format!("{unique}{}{flags}", maildir::INFO));
-                    // The same name in the folder: the file itself moves.
-                    let taken = !locate(&target, std::slice::from_ref(&unique)).is_empty();
+                        .join(format!("{moved}{}{flags}", maildir::INFO));
+                    // Not the same name in the folder: the file itself moves.
+                    let taken = !locate(&target, std::slice::from_ref(&moved)).is_empty();
                     if !taken && std::fs::rename(&f.path, &dest).is_ok() {
                         sync_dir(&target.join("cur"));
-                        carried.extend(rows.remove(&unique));
+                        carried.extend(
+                            rows.remove(&unique)
+                                .map(|row| LocalIndexRow { name: moved, ..row }),
+                        );
                         return Ok(());
                     }
                 }
@@ -1928,7 +2537,8 @@ fn children(dir: &Path) -> Vec<(String, PathBuf)> {
 
 /// Whether `dir` may become the tree's root: it's marked as one already,
 /// or holds nothing but hidden files and Maildir folders (an empty folder,
-/// or a Maildir tree another app keeps). A folder of documents is refused.
+/// or a Maildir tree another app keeps, a Maildir++ one's root being its
+/// inbox). A folder of documents is refused.
 fn holds_only_mail(dir: &Path) -> bool {
     if dir.join(MARKER).is_file() {
         return true;
@@ -1936,9 +2546,11 @@ fn holds_only_mail(dir: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
     };
+    // A Maildir++ tree's root is its inbox: its own `cur`, `new` and `tmp`.
+    let inbox = super::mail_files::is_maildir(dir);
     entries.flatten().all(|e| {
         let name = e.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') {
+        if name.starts_with('.') || (inbox && ["cur", "new", "tmp"].contains(&name.as_str())) {
             return true;
         }
         e.file_type().is_ok_and(|t| t.is_dir()) && maildir_like(&e.path(), MAX_DEPTH)
@@ -1969,19 +2581,6 @@ fn maildir_like(dir: &Path, depth: usize) -> bool {
         any = true;
     }
     any
-}
-
-/// Whether a folder beside `dir` has its name but for case: such a name
-/// is the same folder where the file system ignores case (macOS, Windows),
-/// and two folders apart elsewhere would confuse any copy of the tree.
-fn name_taken(dir: &Path) -> bool {
-    let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) else {
-        return false;
-    };
-    let name = name.to_string_lossy().to_lowercase();
-    children(parent)
-        .iter()
-        .any(|(other, _)| other.to_lowercase() == name)
 }
 
 /// How many levels of folders lie below `dir`, counting at most `limit`.

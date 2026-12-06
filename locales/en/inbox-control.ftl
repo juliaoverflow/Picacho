@@ -143,3 +143,57 @@ inbox-control-pause-notifications = Pause notifications
 inbox-control-for-an-hour = For an Hour
 
 inbox-control-until-tomorrow = Until Tomorrow Morning
+
+inbox-control-delivery = Delivery
+
+inbox-control-scheduled-delivery = Deliver mail on a schedule
+
+inbox-control-scheduled-delivery-caption = New mail waits, unannounced and uncounted, and arrives in your inbox together at the times below. Nothing changes on the server, and searching still finds it.
+
+inbox-control-delivery-times = Deliver at
+
+inbox-control-no-delivery-times = No delivery times: mail arrives as it comes
+
+inbox-control-delivery-placeholder = Time, as 09:00
+
+inbox-control-add-delivery-time = Add Time
+
+inbox-control-remove-delivery-time = Remove { $time }
+
+inbox-control-delivery-days = Delivery days
+
+inbox-control-deliver-vips-at-once = Deliver VIPs' mail at once
+
+inbox-control-deliver-vips-at-once-caption = Mail from VIPs arrives as it comes, and is announced as usual
+
+inbox-control-next-delivery = Next delivery at { $time }
+
+inbox-control-no-delivery-scheduled = No delivery scheduled: choose a time and a day
+
+inbox-control-waiting-count = { $count ->
+        [one] { $count } message waits
+       *[other] { $count } messages wait
+    }
+
+inbox-control-waiting-for-delivery = { $count ->
+        [one] { $count } message waits for delivery at { $time }
+       *[other] { $count } messages wait for delivery at { $time }
+    }
+
+inbox-control-waiting-for-delivery-now = { $count ->
+        [one] { $count } message waits for delivery
+       *[other] { $count } messages wait for delivery
+    }
+
+inbox-control-deliver-now = Deliver Now
+
+inbox-control-deliver-mail-now = Deliver Mail Now
+
+inbox-control-delivered = Delivered { $count ->
+        [one] { $count } message
+       *[other] { $count } messages
+    }
+
+inbox-control-enter-a-time-like = Enter a time like 09:00
+
+inbox-control-too-many-delivery-times = At most { $count } delivery times

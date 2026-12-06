@@ -121,7 +121,10 @@ Settings → Reading → Proxy blocks local network (offered when a proxy is
 set), or `PICACHO_PROXY_BLOCKS_LOCAL_NETWORK=1` for a whole computer, says
 the proxy itself refuses requests to its computer and network. Then the proxy is used, even one on the local
 network, and a name that leads inside the network here is still refused
-before the proxy is asked. The same holds for other requests to addresses
+before the proxy is asked. Remote resources go by the message's account's
+network (Settings → Network: its own settings where it has them, else the
+profile's), each account's fetches on a client of their own. The same holds
+for other requests to addresses
 strangers chose (one-click unsubscribing, MTA-STS policies, key lookups,
 revocation checks). Images, inline ones too,
 are decoded only up to 40 million pixels each and 160 million per email, so a
@@ -153,6 +156,22 @@ hue and chroma kept): grey and pale surfaces darken, dark text lightens,
 borders and rules lighten, saturated brand surfaces and the light text on
 them are kept slightly dimmed, text on a surface that stays light keeps its
 dark color, and images, SVG images included, are untouched.
+
+Open-tracking pixels are never loaded, remote content allowed or not
+(`html/resources.rs`, `manage/spy_pixels.rs`): known services' open-tracking
+endpoints (HubSpot, Mailchimp and Mandrill, SendGrid, Salesforce Marketing
+Cloud, Pardot and Sales Cloud, Mixmax, Amazon SES, Mailjet, Brevo, Eloqua,
+Marketo, Klaviyo, Mailtrack, Yesware, Streak, Superhuman, Google Analytics
+and others, never their image hosting), whether named by an `<img>`, a CSS
+background or a redirect (not followed), and images made to go unseen: no
+size given larger than a pixel (`width="1" height="1"`, `width: 0`), or no
+larger size and hidden by an inline `display: none`, `visibility: hidden` or
+`hidden` on the image or a container with no `class` or `id` a media query
+could show it by. Blitz asks for each `<img>` as it parses it, so the
+document's remote requests are held until its markup has been looked over.
+Each tracker address is counted once, and the reader's control row (and a
+message window's toolbar) shows a muted shield with the count, the services
+by name in its tooltip and accessible label.
 
 Screen readers see the email as a Document named "Message" (`html/view.rs`),
 holding the email's structure (`html/accessible.rs`), built on the email's
@@ -350,6 +369,22 @@ Settings → Composing: reply below the message or in a compose window, where
 new messages open, formatted or plain, reply all by default, quoting, undo
 delay, sending checks and a signature.
 
+## Attachment preview
+
+`attachment_preview.rs` is a dialog (a sheet on phones) of its own,
+`Modal::AttachmentPreview`, 1100 by 780 points at most, carrying its own
+toolbar (what the file is, its views' tabs, PDF zoom, Wrap Lines), notes
+(cut short, characters made visible, pages left out) and footer. Nothing
+it shows is laid out whole: text that doesn't wrap and tables are
+`uniform_list`s (rows of one height, scrolling sideways), wrapped text and
+PDF pages `list`s (rows measured as they come into view). A page's picture
+is asked for when its row is laid out, at the shown width times the
+window's scale in steps of 64 pixels, so scrolling and slight resizes
+don't draw pages again; until it arrives the page is a white sheet of its
+size with a spinner. The preview's tests are `attachment_preview_tests.rs`
+(debug selectors `attachment-preview`, `preview-table`, `preview-text`,
+`preview-pages`, `preview-page-N`, `preview-view-*`, `preview-zoom-*`).
+
 ## Conversations
 
 The reader shows the open message's conversation from the loaded list
@@ -361,6 +396,31 @@ The sender line reads "to Ana, Bo, me · cc Cy +2". A reply's quoted history
 (plain text after "On … wrote:" and similar, or Gmail/Apple/Outlook/
 Thunderbird quote markup in HTML) is folded behind a "•••" toggle. All of
 this is cached per message and list revision, never recomputed per frame.
+
+With `thread_tree` on (Settings → Reading, or the heading's **Tree**
+toggle, `Action::SetThreadTree`) the conversation is arranged by
+`conversation::reply_tree` (a message's parent is the newest of its
+References in the conversation; loops are broken; the walk keeps its own
+stack) and listed whole above the message, indented by depth (six levels
+at most), the open message marked (`thread-current`); `thread::fold_tree`
+folds a conversation of more than ten messages around it. The tree is
+cached beside the thread (`tree_cache`).
+
+## Patches
+
+A plain body holding a unified diff is drawn by `patch_view.rs` from
+`manage::patch`'s reading of the shown text (made with the plain body's
+Markdown, `patch_cache`, keyed as `plain_cache`): prose blocks as the
+reader's Markdown text, diff blocks as rows (`patch-block`, `patch-file`)
+of sanitized lines (`preview::text::sanitize`) with line numbers, each
+hunk's first row carrying Quote in Reply and Copy (`quote-hunk-N`,
+`copy-hunk-N`; `Action::QuoteHunk`, `Action::CopyHunk`). Quoting opens
+`compose::reply_quoting`, a reply whose quote is only the excerpt
+(`compose::Excerpt`, plain and Markdown), or adds it to the open reply
+(`Composer::insert_excerpt`). At most `FOLDED_LINES` rows are drawn until
+`patch-more` (`Action::ExpandPatch`), never more than `MAX_DRAWN`. The
+message window draws patches the same way. The tests are
+`patch_view_tests.rs` and `manage/patch_tests.rs`.
 
 ## Windows
 

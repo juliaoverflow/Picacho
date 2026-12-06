@@ -130,6 +130,16 @@ settings-trusted-sites = Trusted sites
 
 settings-links-to-sites-you-trust-open = Trust a site from a link's warning.
 
+settings-senders = Senders
+
+settings-warn-about-look-alike-senders = Warn about look-alike senders
+
+settings-warn-about-look-alike-senders-caption = Point out mail that uses the name of someone you know from another address, or comes from a domain that imitates one you correspond with.
+
+settings-trusted-senders = Trusted senders
+
+settings-trusted-senders-caption = Mail from these addresses isn't questioned.
+
 settings-remove = Remove
 
 settings-below-the-message = Below the message
@@ -368,6 +378,36 @@ settings-through = Through { $host }
 
 settings-through-s-server = Through { $email }'s server
 
+settings-identity-whose-mailbox = Whose mailbox
+
+settings-identity-own = Mine
+
+settings-identity-send-as = Send As
+
+settings-identity-on-behalf = Send on Behalf
+
+settings-identity-own-caption = One of your own addresses.
+
+settings-identity-send-as-caption = A shared or someone else's mailbox you have Send As permission for (Exchange, Microsoft 365). Recipients see only that mailbox.
+
+settings-identity-copy-to-mailbox = Keep sent copies in its Sent Items
+
+settings-identity-copy-to-mailbox-caption = What you send as it is kept in that mailbox's own Sent Items, where everyone sharing it sees it, rather than yours. Needs access to the mailbox itself; Microsoft 365 asks once in the browser.
+
+settings-shared-mailboxes = Shared mailboxes
+
+settings-shared-mailboxes-caption = Those Exchange lets you open. Add one to send from it; Exchange says whether you may when you first send.
+
+settings-shared-mailboxes-find = Find
+
+settings-shared-mailboxes-looking = Looking…
+
+settings-shared-mailboxes-none = No shared mailbox you could add.
+
+settings-shared-mailboxes-add = Add
+
+settings-identity-on-behalf-caption = Someone else's mailbox you have Send on Behalf permission for. Recipients see "you on behalf of" it; replies go to it, bounces to you, and your own certificate or key signs.
+
 settings-edit = Edit
 
 settings-remove-address = @Remove address
@@ -470,9 +510,28 @@ settings-markdown-shortcuts = Markdown shortcuts
 
 settings-markdown-shortcuts-caption = Typing "- ", "1. ", "> " or "## " starts a list, quote or heading, and **bold**, *italic*, `code` and ~~struck~~ text formats as it is typed. Type "/" for more.
 
+settings-code-and-math = Code and math
+
+settings-highlight-code = Highlight code blocks
+
+settings-highlight-code-caption = Code blocks in formatted messages are sent colored by language. Name the language after the ``` that starts a block (```python), or Picacho recognizes it.
+
+settings-code-colors = Code colors
+
+settings-render-math = Render LaTeX math
+
+settings-render-math-caption = Equations between $…$ or \(…\) in the text, and between $$…$$ or \[…\] on lines of their own, are sent as pictures; the LaTeX stays in the plain text and is shown where pictures are blocked.
+
 settings-send-pictures-at = Send pictures at
 
 settings-send-pictures-at-caption = Photos larger than this are made smaller as they’re sent, without where they were taken. Each message can choose otherwise.
 
 settings-large-attachments = Large attachments
 settings-backup-sync = Backup & Sync
+
+# Settings → Reading's group about how conversations are shown
+settings-conversations = Conversations
+
+settings-thread-tree = Show conversations as a tree
+
+settings-thread-tree-explained = Indent each reply under the message it answers, rather than listing them oldest first.

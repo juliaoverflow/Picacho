@@ -34,6 +34,13 @@ pub(crate) struct Fake {
     pub folders: Vec<FakeFolder>,
     pub messages: Vec<FakeMessage>,
     pub sent: Vec<Vec<u8>>,
+    /// Sent from a shared mailbox (`/users/{mailbox}/sendMail`).
+    pub shared_sent: Vec<(String, Vec<u8>)>,
+    /// Shared mailboxes the account can't reach (refused).
+    pub shared_refused: Vec<String>,
+    /// Requests under a shared mailbox's own messages: (method, path
+    /// from its address on).
+    pub shared_paths: Vec<String>,
     pub rules: Vec<Value>,
     pub replies: Value,
     pub next: u64,
@@ -285,7 +292,14 @@ impl Fake {
                     .into_owned()
             })
             .collect();
-        let parts: Vec<&str> = decoded.iter().map(String::as_str).collect();
+        let mut parts: Vec<&str> = decoded.iter().map(String::as_str).collect();
+        // A shared mailbox's own messages, as the signed-in one's are
+        // (`/users/{mailbox}/messages…`): noted, then served alike.
+        if parts.len() > 2 && parts[0] == "users" && parts[2] != "sendMail" {
+            self.shared_paths
+                .push(format!("{} {}", r.method, parts[1..].join("/")));
+            parts.splice(0..2, ["me"]);
+        }
         let fix = |v: Value| -> Answer {
             // Next links name the server's own address.
             let text = v.to_string().replace("{base}", base);
@@ -627,6 +641,19 @@ impl Fake {
                 ));
                 ok(json!({"uploadUrl": format!("{base}/upload-session/{n}")}))
             }
+            ("POST", ["users", mailbox, "sendMail"]) => {
+                if self.shared_refused.iter().any(|m| m == mailbox) {
+                    return answer(
+                        403,
+                        json!({"error": {"code": "ErrorAccessDenied", "message": "Access is denied. Check credentials and try again."}}),
+                    );
+                }
+                let raw = base64::engine::general_purpose::STANDARD
+                    .decode(&r.body)
+                    .unwrap();
+                self.shared_sent.push(((*mailbox).to_owned(), raw));
+                answer(202, Value::Null)
+            }
             ("POST", ["me", "sendMail"]) => {
                 assert_eq!(r.content_type, "text/plain");
                 let raw = base64::engine::general_purpose::STANDARD
@@ -844,4 +871,30 @@ fn attachments_are_listed_without_links_or_notes() {
             ("a5", "x", "application/octet-stream"),
         ]
     );
+}
+
+/// Exchange's pin (PR_RENEW_TIME far in the future, as Outlook pins) is
+/// read whatever spelling Graph gives its id; an unpinned message's renew
+/// time is its arrival.
+#[test]
+fn exchange_pins_are_read() {
+    let with = |id: &str, value: &str| {
+        Message::from_json(&serde_json::json!({
+            "id": "m1",
+            "singleValueExtendedProperties": [
+                { "id": id, "value": value },
+                { "id": "Integer 0xe08", "value": "1234" }
+            ]
+        }))
+    };
+    assert!(with("SystemTime 0xf02", PIN_TIME).pinned);
+    assert!(with("SystemTime 0x0F02", "4500-09-01T00:00:00.0000000Z").pinned);
+    assert!(!with("SystemTime 0xf02", "2026-10-24T10:00:00Z").pinned);
+    assert!(!with("Integer 0xf02", PIN_TIME).pinned, "another type");
+    assert_eq!(with("SystemTime 0xf02", PIN_TIME).size, 1234);
+    assert!(!Message::from_json(&serde_json::json!({ "id": "m2" })).pinned);
+    for bad in ["", "45", "4500", "x500-01-01", "999999-01-01"] {
+        assert!(!pinned_time(bad), "{bad:?}");
+    }
+    assert!(pinned_time(" 4500-09-01T00:00:00Z"));
 }

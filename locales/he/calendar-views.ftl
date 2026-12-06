@@ -86,3 +86,37 @@ calendar-views-event-moved-and-told =
         [one] האירוע הועבר, ואורח אחד קיבל הודעה
        *[other] האירוע הועבר, ו-{ $n } אורחים קיבלו הודעה
     }
+
+calendar-views-focus-on = מיקוד: { $title }
+calendar-views-focus-from-email = זמן מיקוד להודעה מאת { $from }, { $when }.
+calendar-views-focus-for-task = זמן מיקוד למשימה “{ $task }”.
+calendar-views-focus-too-far = אפשר לשריין זמן מיקוד רק בחמש השנים הקרובות.
+calendar-views-focus-added = { $count ->
+        [one] זמן מיקוד שוריין, { $when }
+       *[other] שוריינו { $count } פרקי זמן מיקוד, החל מ-{ $when }
+    }
+calendar-views-focus-gone = ההודעה או המשימה הזו כבר לא כאן.
+calendar-views-no-free-time = אין זמן פנוי בשעות העבודה שלך בשבועיים הקרובים.
+calendar-views-no-calendar-for-focus = כדי לשריין זמן, חברו לוח שנה שאפשר להוסיף אליו אירועים.
+calendar-views-task-gone = המשימה הזו הושלמה או שכבר אינה קיימת.
+calendar-views-open-task = פתיחת המשימה
+calendar-views-block-time = שריון זמן לזה
+calendar-views-block-time-for = שריון זמן עבור { $title }
+calendar-views-blocked = שוריין: { $when }
+calendar-views-plan = תכנון
+calendar-views-plan-tip = הודעות ומשימות לשריון זמן
+calendar-views-to-schedule = לתזמון
+calendar-views-plan-mail = מסומנות ולא נקראו
+calendar-views-plan-hint = גררו הודעה או משימה ללוח השנה כדי לשריין לה זמן מיקוד.
+calendar-views-plan-hint-touch = הקישו על לוח השנה שליד הודעה או משימה כדי לשריין לה זמן מיקוד.
+calendar-views-plan-empty = אין מה לתזמן: סמנו הודעה או הוסיפו משימה.
+calendar-views-refresh-planner = רענון
+calendar-views-hide-planner = הסתרת המתכנן
+calendar-views-time-zones = אזורי זמן
+calendar-views-second-zone = אזור זמן שני
+calendar-views-second-zone-hint = עיר או אזור, כמו Tokyo או Europe/Berlin
+calendar-views-second-zone-unknown = אזור הזמן הזה לא מוכר. הקלידו עיר כמו Tokyo או אזור כמו Asia/Tokyo.
+calendar-views-second-zone-shown = השעות של { $zone } מוצגות לצד השעות שלך.
+calendar-views-show-zone = הצגה
+calendar-views-remove-zone = הסרה
+calendar-views-zone-changes = הפרש השעות משתנה ב-{ $day }; השעות שלצד מוצגות לפי { $shown }.

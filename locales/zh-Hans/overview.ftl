@@ -55,6 +55,14 @@ overview-brief-spent = { $count ->
     [one] 你本月花费了 { $amount }，共一张收据。
    *[other] 你本月花费了 { $amount }，共 { $count } 张收据。
 }
+
+overview-brief-trip-starts = { $trip }将于{ $when }开始。
+
+overview-brief-trip-under-way = { $trip }已经开始。
+
+overview-brief-trip-to = 你前往{ $place }的行程
+
+overview-brief-next-trip = 你的下一个行程
 overview-brief-when-at = { $time }
 overview-brief-when-today = 今天
 overview-brief-when-tomorrow = 明天

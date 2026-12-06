@@ -213,7 +213,10 @@ impl MailApp {
         if tabs {
             let extras = &self.thread_extras;
             let sorter = &self.sorting.sorter;
-            // Mail waiting in the Screener isn't in the inbox's tabs.
+            // Mail waiting in the Screener, or for its delivery
+            // (`manage::delivery`), isn't in the inbox's tabs.
+            let holding = self.control.holding(&chrono::Local::now());
+            let control = &self.control;
             let mut unread = [0; Category::ALL.len()];
             let mut all = 0;
             for m in self.messages.iter().filter(|m| {
@@ -221,6 +224,7 @@ impl MailApp {
                     && !m.pending
                     && !extras.contains(&m.id)
                     && self.scope.admits(m)
+                    && !holding.is_some_and(|h| control.holds_with(&h, m))
                     && !self.screened(m)
             }) {
                 unread[sorter.tab_known(m) as usize] += 1;

@@ -156,3 +156,39 @@ calendar-views-event-moved-and-told = { $n ->
         [many] Событие перенесено, { $n } гостей уведомлены
        *[other] Событие перенесено, { $n } гостя уведомлены
     }
+
+calendar-views-focus-on = Фокус: { $title }
+calendar-views-focus-from-email = Время для письма от { $from }, { $when }.
+calendar-views-focus-for-task = Время для задачи «{ $task }».
+calendar-views-focus-too-far = Время можно забронировать только в пределах пяти лет.
+calendar-views-focus-added = { $count ->
+        [one] Время забронировано, { $when }
+        [few] Забронировано { $count } блока, с { $when }
+        [many] Забронировано { $count } блоков, с { $when }
+       *[other] Забронировано { $count } блока, с { $when }
+    }
+calendar-views-focus-gone = Этого письма или задачи больше нет.
+calendar-views-no-free-time = В ближайшие две недели в рабочее время нет свободного времени.
+calendar-views-no-calendar-for-focus = Чтобы бронировать время, подключите календарь, в который можно добавлять события.
+calendar-views-task-gone = Эта задача выполнена или удалена.
+calendar-views-open-task = Открыть задачу
+calendar-views-block-time = Забронировать время для этого
+calendar-views-block-time-for = Забронировать время для «{ $title }»
+calendar-views-blocked = Забронировано: { $when }
+calendar-views-plan = План
+calendar-views-plan-tip = Письма и задачи, для которых нужно время
+calendar-views-to-schedule = Запланировать
+calendar-views-plan-mail = Отмеченные и непрочитанные
+calendar-views-plan-hint = Перетащите письмо или задачу в календарь, чтобы забронировать для них время.
+calendar-views-plan-hint-touch = Нажмите на календарь рядом с письмом или задачей, чтобы забронировать для них время.
+calendar-views-plan-empty = Планировать нечего: отметьте письмо или добавьте задачу.
+calendar-views-refresh-planner = Обновить
+calendar-views-hide-planner = Скрыть планировщик
+calendar-views-time-zones = Часовые пояса
+calendar-views-second-zone = Второй часовой пояс
+calendar-views-second-zone-hint = Город или пояс, например Tokyo или Europe/Berlin
+calendar-views-second-zone-unknown = Такой часовой пояс неизвестен. Введите город, например Tokyo, или пояс, например Asia/Tokyo.
+calendar-views-second-zone-shown = { $zone } показан рядом с вашим временем.
+calendar-views-show-zone = Показать
+calendar-views-remove-zone = Убрать
+calendar-views-zone-changes = Разница во времени меняется { $day }; рядом показаны часы на { $shown }.

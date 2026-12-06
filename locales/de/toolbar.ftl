@@ -43,6 +43,8 @@ toolbar-tool-open-window = In neuem Fenster öffnen
 
 toolbar-tool-show-original = Original anzeigen
 
+toolbar-tool-read-aloud = Vorlesen
+
 toolbar-tool-more = Mehr
 
 toolbar-tool-spacer = Flexibler Abstand

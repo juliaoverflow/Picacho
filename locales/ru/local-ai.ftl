@@ -117,3 +117,39 @@ local-ai-ocr-looking = Поиск Tesseract…
 local-ai-ocr-found = Tesseract { $version }, распознаёт: { $languages }.
 
 local-ai-ocr-not-found = Tesseract не установлен. Установите его через менеджер пакетов (tesseract-ocr), Homebrew (brew install tesseract) или установщик для Windows, затем перезапустите Picacho либо укажите программу в { $variable }.
+
+local-ai-semantic-search = Поиск по смыслу
+
+local-ai-semantic-search-caption = Модель размером { $size } находит почту по тому, что вы ищете, а не только по словам из неё: «подтверждение рейса прошлой осенью» найдёт бронь авиакомпании за октябрь. Тема и текст каждого сообщения читаются один раз, в фоне
+
+local-ai-semantic-ready = { $count ->
+        [one] { $shown } сообщение можно найти по смыслу.
+        [few] Все { $shown } сообщения можно найти по смыслу.
+        [many] Все { $shown } сообщений можно найти по смыслу.
+       *[other] Все { $shown } сообщения можно найти по смыслу.
+    }
+
+local-ai-semantic-indexing = Чтение сообщений для поиска по смыслу: { $done } из { $shown }…
+
+# The group's heading
+local-ai-writing-help = Помощь в письме
+
+local-ai-writing-help-me-write = Помогать писать
+
+local-ai-writing-help-me-write-caption = В редакторе предлагает ответы, разворачивает заметки в целое сообщение, меняет тон черновика и проверяет его. Работает на этом устройстве: ничего из написанного никуда не отправляется и не сохраняется. Ничего не запускается, пока вы не попросите.
+
+local-ai-writing-who = Кто помогает
+
+local-ai-writing-checking = Проверяю, что есть на этом устройстве…
+
+# $service: "Apple Foundation Models", "Gemini Nano", "Qwen3 1.7B"; $language: a language's name
+local-ai-writing-ready = { $service } помогает писать на языке: { $language }.
+
+# $model: "Qwen3 1.7B"; $language: a language's name
+local-ai-writing-plan-download = Загрузите { $model } ниже, чтобы получить помощь в письме на языке: { $language }.
+
+local-ai-writing-unavailable = На этом устройстве нечем помочь писать на языке: { $language }.
+
+local-ai-writing-replies-on-open = Предлагать ответы при начале ответа
+
+local-ai-writing-replies-on-open-caption = Когда вы отвечаете на сообщение и ещё ничего не написали, предлагает несколько коротких ответов. Каждое предложение запускает модель на этом устройстве.

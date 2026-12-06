@@ -83,6 +83,8 @@ pub struct HtmlView {
     failed: bool,
     /// The message parts `source` refers to by `cid:` address.
     inline: Arc<InlineParts>,
+    /// Whose network remote content is fetched by: the message's account's.
+    route: crate::sync::proxy::Route,
     blocked: bool,
     /// Tracking is taken out of the links (see `manage::tracking`).
     clean_links: bool,
@@ -130,6 +132,8 @@ pub struct HtmlView {
     a11y_requested: bool,
     /// An element to bring into view once the document is laid out.
     pending_reveal: Option<String>,
+    /// The trackers the email asked for and didn't get.
+    trackers: super::BlockedTrackers,
 }
 impl EventEmitter<HtmlContextMenu> for HtmlView {}
 impl EventEmitter<HtmlLink> for HtmlView {}
@@ -162,6 +166,7 @@ impl HtmlView {
             source: Default::default(),
             failed: false,
             inline: Default::default(),
+            route: Default::default(),
             blocked: true,
             clean_links: false,
             dark: false,
@@ -193,6 +198,7 @@ impl HtmlView {
             a11y: Default::default(),
             a11y_requested: false,
             pending_reveal: None,
+            trackers: Default::default(),
         }
     }
     /// Shows emails larger or smaller (WCAG 1.4.4), now and from now on.
@@ -226,6 +232,11 @@ impl HtmlView {
     pub fn has_document(&self) -> bool {
         self.worker.is_some()
     }
+    /// The open-tracking pixels the email shown asked for and didn't get
+    /// (see `manage::spy_pixels`), whether remote content is allowed or not.
+    pub fn blocked_trackers(&self) -> &super::BlockedTrackers {
+        &self.trackers
+    }
     /// Whether the document is still being parsed, laid out or first painted.
     pub fn is_loading(&self) -> bool {
         self.worker.is_some() && !self.failed && (!self.laid_out || self.tiles.is_empty())
@@ -253,6 +264,7 @@ impl HtmlView {
         self.laid_out = false;
         self.selection = None;
         self.cursor = CursorStyle::Arrow;
+        self.trackers = Default::default();
         // The next document is asked for its structure anew.
         self.a11y_requested = false;
         self.a11y.borrow_mut().set_tree(None, self.generation);
@@ -266,10 +278,14 @@ impl HtmlView {
     /// same content again keeps the current document.
     /// `inline` holds the message's parts its HTML shows by `cid:` address;
     /// they arrive when the message has been read, which shows it again.
+    /// Remote content goes by `account`'s network (Settings → Network, its
+    /// own settings if it has them; empty: no account's).
+    #[allow(clippy::too_many_arguments)]
     pub fn set_content(
         &mut self,
         source: &std::rc::Rc<String>,
         inline: &Arc<InlineParts>,
+        account: &str,
         blocked: bool,
         dark: bool,
         clean_links: bool,
@@ -278,9 +294,11 @@ impl HtmlView {
         // Called on every render: the HTML prepared once and handed in
         // again is the same one (its pointer); only HTML made anew is
         // compared, before scanning it for its color scheme.
+        // Called on every render: compared without making a route.
         if self.worker.is_some()
             && self.dark == dark
             && self.blocked == blocked
+            && self.route.is_account(account)
             && self.clean_links == clean_links
             && (Arc::ptr_eq(&self.inline, inline) || self.inline == *inline)
             && (std::rc::Rc::ptr_eq(&self.source, source)
@@ -297,6 +315,8 @@ impl HtmlView {
         self.clear(cx);
         self.source = source.clone();
         self.inline = inline.clone();
+        let route = crate::sync::proxy::Route::account(account);
+        self.route = route.clone();
         self.blocked = blocked;
         self.clean_links = clean_links;
         self.tone = tone;
@@ -307,7 +327,8 @@ impl HtmlView {
         } else {
             html.into()
         };
-        self.worker = Some(worker::spawn(
+        self.worker = Some(worker::spawn_for(
+            route,
             shown.into_owned(),
             inline.clone(),
             blocked,
@@ -431,6 +452,12 @@ impl HtmlView {
             }
             Output::AccessibleBounds(bounds) => {
                 if self.a11y.borrow_mut().set_bounds(bounds) {
+                    cx.notify();
+                }
+            }
+            Output::Trackers(trackers) => {
+                if self.trackers != trackers {
+                    self.trackers = trackers;
                     cx.notify();
                 }
             }

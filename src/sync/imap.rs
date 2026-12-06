@@ -9,9 +9,19 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{borrow::Cow, net::TcpStream, time::Duration};
 pub(crate) type ImapSession = imap::Session<ImapStream>;
 /// A mail server's connection (`service` on `host`:`port`), through the
-/// proxy Settings → Network names for it, under the bounded `Wire`.
+/// proxy Settings → Network names for it (for the work on this thread:
+/// `proxy::Route`), under the bounded `Wire`.
 pub(crate) fn tcp(service: super::proxy::Service, host: &str, port: u16) -> Result<Wire> {
-    let s = super::proxy::connect(service, host, port, super::proxy::Patience::MAIL)
+    tcp_for(&super::proxy::Route::ambient(), service, host, port)
+}
+/// `tcp` for `route`'s work.
+pub(crate) fn tcp_for(
+    route: &super::proxy::Route,
+    service: super::proxy::Service,
+    host: &str,
+    port: u16,
+) -> Result<Wire> {
+    let s = super::proxy::connect_for(route, service, host, port, super::proxy::Patience::MAIL)
         .map_err(super::proxy::ConnectError::into_anyhow)?;
     s.set_read_timeout(Some(Duration::from_secs(30)))?;
     s.set_write_timeout(Some(Duration::from_secs(30)))?;
@@ -101,6 +111,9 @@ pub(crate) fn imap_login_interruptible(
     s: &Secret,
     tls: &native_tls::TlsConnector,
 ) -> Result<(ImapSession, TcpStream, super::stream::Tap)> {
+    // The account's network (its own settings, if any), for the connection
+    // and everything signing in asks for (Kerberos).
+    let _route = super::proxy::scope(&a.id);
     let mut socket = tcp(
         super::proxy::Service::Imap,
         &a.incoming_host,
@@ -138,7 +151,7 @@ pub(crate) fn imap_login_interruptible(
     // What the server offers for signing in, asked before the imap crate
     // takes the stream (it has no CAPABILITY before login). IMAP sends no
     // second greeting after STARTTLS.
-    let caps = pre_auth_capabilities(&mut stream, !a.incoming_starttls)?;
+    let (caps, greeting) = pre_auth_capabilities(&mut stream, !a.incoming_starttls)?;
     let binding = stream.binding();
     let mut client = imap::Client::new(stream);
     client.greeting_read = true;
@@ -238,7 +251,13 @@ pub(crate) fn imap_login_interruptible(
             error
         }
     })?;
-    prepare(&mut session, &compressing)?;
+    let heard = Heard {
+        host: &a.incoming_host,
+        port: a.incoming_port,
+        before_login: &caps,
+        greeting: greeting.as_deref(),
+    };
+    prepare(&mut session, &compressing, &heard)?;
     Ok((session, interrupter, tap))
 }
 /// What the app tells servers that ask who is connecting (ID, RFC 2971).
@@ -247,14 +266,58 @@ const CLIENT_ID: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     "\" \"vendor\" \"Pinal\")"
 );
+/// What the server said before signing in, for Settings → Diagnostics.
+struct Heard<'a> {
+    host: &'a str,
+    port: u16,
+    /// Its capabilities before signing in (uppercase).
+    before_login: &'a [String],
+    /// Its greeting's text, past `* OK` and any capability list.
+    greeting: Option<&'a str>,
+}
 /// After signing in: says who is connecting where the server asks (ID),
 /// and compresses the session where it can (COMPRESS=DEFLATE). Neither is
-/// required; a server that refuses one is used without it.
-fn prepare(session: &mut ImapSession, compressing: &std::sync::atomic::AtomicBool) -> Result<()> {
+/// required; a server that refuses one is used without it. What it can do
+/// once signed in is noted for Settings → Diagnostics (`health`), with the
+/// SASL mechanisms it offered before.
+fn prepare(
+    session: &mut ImapSession,
+    compressing: &std::sync::atomic::AtomicBool,
+    heard: &Heard<'_>,
+) -> Result<()> {
     let caps = session.capabilities()?;
     let (id, deflate) = (caps.has_str("ID"), caps.has_str("COMPRESS=DEFLATE"));
     let (language, comparator) = (caps.has_str("LANGUAGE"), caps.has_str("I18NLEVEL=2"));
+    let listed: Vec<String> = caps
+        .iter()
+        .map(|c| match c {
+            imap_proto::Capability::Imap4rev1 => "IMAP4rev1".to_owned(),
+            imap_proto::Capability::Auth(m) => format!("AUTH={m}"),
+            imap_proto::Capability::Atom(a) => (*a).to_owned(),
+        })
+        .collect();
     drop(caps);
+    let mut server = super::health::Server::new(
+        super::health::Protocol::Imap,
+        heard.host,
+        heard.port,
+        &listed,
+        auth_mechanisms(heard.before_login),
+    );
+    if let Some(greeting) = heard.greeting {
+        server = server.detail("greeting", greeting);
+    }
+    // What it listed only before signing in (STARTTLS, LOGINDISABLED…).
+    let only_before: Vec<&str> = heard
+        .before_login
+        .iter()
+        .filter(|c| !c.starts_with("AUTH=") && !listed.iter().any(|l| l.eq_ignore_ascii_case(c)))
+        .map(String::as_str)
+        .collect();
+    if !only_before.is_empty() {
+        server = server.detail("before sign-in", only_before.join(" "));
+    }
+    super::health::note_server(server);
     if id {
         optional(session.run_command_and_check_ok(CLIENT_ID))?;
     }
@@ -353,25 +416,32 @@ fn authenticate(
 /// The greeting (unless already read, after STARTTLS) and CAPABILITY,
 /// before signing in, read straight from the stream so nothing is left
 /// buffered for the imap crate. Capabilities in uppercase.
-fn pre_auth_capabilities(stream: &mut ImapStream, greeting: bool) -> Result<Vec<String>> {
+/// The server's capabilities before signing in (uppercase), and its
+/// greeting's text where it sent one.
+fn pre_auth_capabilities(
+    stream: &mut ImapStream,
+    greeting: bool,
+) -> Result<(Vec<String>, Option<String>)> {
     use std::io::Write;
     let words = |text: &str| -> Vec<String> {
         text.split_ascii_whitespace()
             .map(str::to_ascii_uppercase)
             .collect()
     };
+    let mut said = None;
     if greeting {
         let hello = read_line(stream)?;
         ensure!(
             hello.starts_with("* OK") && !hello.starts_with("* OKAY"),
             t!("sync-imap-imap-server-rejected-connection")
         );
+        said = Some(greeting_text(&hello));
         // Servers often list their capabilities in the greeting.
         if let Some((listed, _)) = hello
             .split_once("[CAPABILITY ")
             .and_then(|(_, rest)| rest.split_once(']'))
         {
-            return Ok(words(listed));
+            return Ok((words(listed), said));
         }
     }
     stream.write_all(b"p0 CAPABILITY\r\n")?;
@@ -384,12 +454,21 @@ fn pre_auth_capabilities(stream: &mut ImapStream, greeting: bool) -> Result<Vec<
                 rest.starts_with("OK"),
                 t!("sync-imap-the-imap-server-refused-capability")
             );
-            return Ok(caps);
+            return Ok((caps, said));
         }
         if let Some(listed) = reply.strip_prefix("* CAPABILITY ") {
             caps.extend(words(listed));
         }
     }
+}
+/// A greeting's text: past `* OK` and a response code (`[CAPABILITY …]`).
+fn greeting_text(hello: &str) -> String {
+    let rest = hello.strip_prefix("* OK").unwrap_or(hello).trim_start();
+    let rest = match rest.strip_prefix('[').and_then(|r| r.split_once(']')) {
+        Some((_, after)) => after,
+        None => rest,
+    };
+    super::health::clip(rest, super::health::MAX_TEXT)
 }
 /// One line from the server, a byte at a time so nothing past it is read.
 fn read_line(stream: &mut impl std::io::Read) -> Result<String> {
@@ -2236,9 +2315,15 @@ pub(crate) fn lacks_rights(rights: &str, needed: &str) -> Option<char> {
         !rights.contains(*r) && !older.is_some_and(|o| rights.contains(o))
     })
 }
+/// The keyword that pins a message to the top of its mailbox
+/// (`manage::pins`). No registered IMAP keyword says so (RFC 5788's
+/// registry); this is Picacho's, kept per mailbox as keywords are, and the
+/// JMAP spelling (`$pinned`) is the same keyword in lower case.
+pub const PINNED_KEYWORD: &str = "$Pinned";
 /// Keywords that mark messages for mail apps and servers, not labels a
 /// person set; these aren't shown.
-const SYSTEM_KEYWORDS: [&str; 16] = [
+const SYSTEM_KEYWORDS: [&str; 17] = [
+    PINNED_KEYWORD,
     "$Forwarded",
     "$MDNSent",
     "$Junk",
@@ -2490,6 +2575,10 @@ impl Row {
     /// A read receipt was sent or declined ($MDNSent, RFC 3503).
     pub(crate) fn mdn_sent(&self) -> bool {
         self.flag("$MDNSent")
+    }
+    /// Pinned to the top of its mailbox (`PINNED_KEYWORD`).
+    pub(crate) fn pinned(&self) -> bool {
+        self.flag(PINNED_KEYWORD)
     }
     /// The labels a person set, when this row says: Gmail's labels (where
     /// asked for, `gmail`), else the keywords among its flags.

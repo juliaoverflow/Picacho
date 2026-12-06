@@ -11,3 +11,17 @@ links-no-app-on-this-phone-can = אין בטלפון הזה אפליקציה ש�
 links-links-to-open-without-asking = קישורים אל { $site } נפתחים ללא שאלה
 links-link-copied = הקישור הועתק
 links-its-text-shows-but-it-goes-to = הטקסט שלו מציג { $shown }, אבל הוא מוביל אל { $site }.
+
+# src/display/impersonation.rs: senders who could pass for someone else.
+
+links-sender-borrows-a-name = ההודעה הזו משתמשת בשם { $name }, אבל היא מגיעה מ-{ $address }, ולא מ-{ $usual }, הכתובת שבה אתם מכירים את השולח.
+
+links-sender-domain-look-alike-letters = ההודעה הזו מגיעה מ-{ $domain }, שמשתמש בתווים דומים למראה כדי להיראות כמו { $like }, דומיין שאתם מתכתבים איתו.
+
+links-sender-domain-spelled-almost-like = ההודעה הזו מגיעה מ-{ $domain }, שנכתב כמעט כמו { $like }, דומיין שאתם מתכתבים איתו, אבל הוא דומיין אחר.
+
+links-sender-domain-adds-to = ההודעה הזו מגיעה מ-{ $domain }, שמוסיף מילים ל-{ $like }, דומיין שאתם מתכתבים איתו, אבל הוא דומיין אחר.
+
+links-trust-sender = אמון בשולח
+
+links-mail-from-address-wont-be-questioned = דואר מ-{ $address } לא יעורר שוב ספקות

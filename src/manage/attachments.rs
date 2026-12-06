@@ -386,6 +386,9 @@ pub struct Person {
     pub attachments: Vec<Item>,
     /// Events with them from now on, soonest first.
     pub events: Vec<Event>,
+    /// What their signature adds to the address book, or to their card
+    /// (`signature_contact`).
+    pub suggestion: Option<crate::manage::signature_contact::Suggestion>,
 }
 
 /// The most of each the contact panel lists.
@@ -429,6 +432,7 @@ impl Person {
             recent,
             attachments,
             events,
+            suggestion: None,
         }
     }
 }

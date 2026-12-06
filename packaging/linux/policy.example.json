@@ -1,0 +1,23 @@
+{
+  "RequireDatabaseEncryption": true,
+  "AppLock": { "Required": true, "MaxTimeoutMinutes": 5 },
+  "DisableExternalAI": true,
+  "AllowedCloudStorage": ["nextcloud", "webdav"],
+  "DisableMcp": true,
+  "AllowedAutomationScopes": ["read_metadata", "read_body"],
+  "Proxy": {
+    "Mode": "pac",
+    "PacUrl": "https://wpad.corp.example/proxy.pac",
+    "Bypass": "*.corp.example, 10.0.0.0/8, <local>",
+    "Locked": true
+  },
+  "Certificates": {
+    "Authorities": ["/etc/pki/ca-trust/source/anchors/corp-root.pem"],
+    "SMIMEAuthorities": ["/etc/pki/ca-trust/source/anchors/corp-smime.pem"]
+  },
+  "SingleSignOn": {
+    "Domains": ["corp.example"],
+    "Issuer": "https://login.corp.example/realms/mail",
+    "ClientId": "picacho"
+  }
+}

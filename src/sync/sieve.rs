@@ -815,6 +815,9 @@ pub struct Endpoint {
     /// The account (its id) whose TLS client certificate is presented,
     /// and signs in where the server offers EXTERNAL (`sync::client_tls`).
     pub client_certificate: Option<String>,
+    /// The account (its id) whose network the connection takes (Settings →
+    /// Network's settings of its own, if any); `None`: the thread's.
+    pub route: Option<String>,
 }
 
 /// One ManageSieve reply: OK, NO or BYE, with its text and its response
@@ -1039,6 +1042,8 @@ struct Capabilities {
     /// `VERSION "1.0"`: RFC 5804 itself, so CHECKSCRIPT, RENAMESCRIPT and
     /// NOOP are there (servers from before it lack them).
     rfc5804: bool,
+    /// The server's name and version, as it gives them (IMPLEMENTATION).
+    implementation: String,
 }
 fn capabilities(lines: &[Vec<String>]) -> Capabilities {
     let mut caps = Capabilities::default();
@@ -1052,6 +1057,9 @@ fn capabilities(lines: &[Vec<String>]) -> Capabilities {
             }
             (Some(k), _) if k == "STARTTLS" => caps.starttls = true,
             (Some(k), Some(_)) if k == "VERSION" => caps.rfc5804 = true,
+            (Some(k), Some(v)) if k == "IMPLEMENTATION" => {
+                caps.implementation = super::health::clip(v, super::health::MAX_TEXT)
+            }
             _ => {}
         }
     }
@@ -1065,6 +1073,9 @@ fn open(
     secret: &str,
     tls: &native_tls::TlsConnector,
 ) -> Result<(Secured, Opened)> {
+    // The account's network, for the connection and everything signing in
+    // asks for (Kerberos).
+    let _route = endpoint.route.as_deref().map(crate::sync::proxy::scope);
     let socket = crate::sync::transport::tcp(
         crate::sync::proxy::Service::Sieve,
         &endpoint.host,
@@ -1265,6 +1276,23 @@ fn open(
             caps.sieve = after.sieve;
         }
     }
+    // What it can do, for Settings → Diagnostics: ManageSieve's own
+    // capabilities, then Sieve's extensions.
+    let mut listed: Vec<String> = Vec::new();
+    if caps.rfc5804 {
+        listed.push("VERSION".to_owned());
+    }
+    listed.extend(caps.sieve.iter().cloned());
+    super::health::note_server(
+        super::health::Server::new(
+            super::health::Protocol::ManageSieve,
+            &endpoint.host,
+            endpoint.port,
+            listed,
+            &caps.sasl,
+        )
+        .detail("implementation", &caps.implementation),
+    );
     Ok((
         session,
         Opened {
@@ -1745,6 +1773,7 @@ mod tests {
             oauth: false,
             kerberos: false,
             client_certificate: None,
+            route: None,
         };
         assert!(
             referral(&r, &ep)

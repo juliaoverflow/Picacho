@@ -17,6 +17,24 @@ pub fn parse_message(
     parse_message_with(raw, account, id, folder, remote, uid, true, None)
 }
 
+/// When the mailbox's own server received the message: the date its
+/// topmost `Received` header ends with (after its last `;`, RFC 5321
+/// §4.4). Headers are added on top as mail travels, so the topmost is the
+/// last server's, the provider's, and nothing the sender wrote can come
+/// above it; the `Date` header is the sender's to set. For POP3, whose
+/// servers don't say when mail arrived (IMAP's INTERNALDATE). `None`
+/// without one, or with one dated more than a day ahead of `now` (a
+/// server clock that's wrong), or before 1990.
+pub fn received_at(raw: &[u8], now: i64) -> Option<i64> {
+    // The header block only, and only so much of it.
+    let head = &raw[..raw.len().min(256 * 1024)];
+    let (headers, _) = mailparse::parse_headers(head).ok()?;
+    let top = headers.get_first_value("Received")?;
+    let (_, date) = top.rsplit_once(';')?;
+    let at = mailparse::dateparse(date.trim()).ok()?;
+    (at >= 631_152_000 && at <= now.saturating_add(86_400)).then_some(at)
+}
+
 /// `parse_message` with its text read in `charset` rather than the one
 /// its parts (and its Subject, where unlabelled) say: for a message whose
 /// sender labelled it wrongly, read again in the encoding chosen in the
@@ -265,12 +283,10 @@ fn parse_message_with(
     // RFC 9228: the newest Delivered-To (the first in the header).
     mail.set_delivered_to(delivered_address(&header("Delivered-To")));
     mail.set_attachments(attachments);
-    let references = header("References");
-    mail.set_references(if references.trim().is_empty() {
-        header("In-Reply-To")
-    } else {
-        references
-    });
+    mail.set_references(thread_references(
+        &header("References"),
+        &header("In-Reply-To"),
+    ));
     // No receipt for mail that must not be answered (RFC 8098 §2.1,
     // §2.2, RFC 3834): reports, automatic mail, a null return path, or
     // options this app can't honour that the sender marked required.
@@ -965,9 +981,52 @@ fn entity(name: &str) -> Option<String> {
     Some(c.to_string())
 }
 
+/// The thread's earlier Message-IDs as kept with a message: its
+/// References, with its In-Reply-To after them where References doesn't
+/// name it (some mailers cut References short, or write it without the
+/// message they answer), so the last is always the message replied to,
+/// which arranging a conversation by replies (`conversation::reply_tree`)
+/// relies on. Only In-Reply-To's first Message-ID counts (RFC 5322 §3.6.4
+/// allows several, of which mailers write one).
+pub(crate) fn thread_references(references: &str, in_reply_to: &str) -> String {
+    let parent = crate::manage::conversation::referenced(in_reply_to).find(|id| id.contains('@'));
+    let references = references.trim();
+    match parent {
+        None if references.is_empty() => in_reply_to.trim().to_owned(),
+        None => references.to_owned(),
+        Some(parent) if references.is_empty() => format!("<{parent}>"),
+        Some(parent) => {
+            if crate::manage::conversation::referenced(references).any(|r| r == parent) {
+                references.to_owned()
+            } else {
+                format!("{references} <{parent}>")
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::manage::model::{Mail, Priority};
+
+    /// POP3's arrival time: the provider's own (topmost) Received
+    /// header's date, not the sender's Date, nor a Received header the
+    /// sender put below it.
+    #[test]
+    fn arrival_is_the_topmost_received_headers_date() {
+        let now = 1_795_780_000; // 27 November 2026, 11:46
+        let raw = b"Received: from mx.out.example (mx.out.example [192.0.2.1])\r\n\tby pop.isp.example with ESMTPS id 1;\r\n\tFri, 27 Nov 2026 10:20:00 +0000\r\nReceived: from forged by forged; Mon, 1 Jan 2024 00:00:00 +0000\r\nDate: Mon, 1 Jan 2024 00:00:00 +0000\r\nSubject: Old news\r\n\r\nBody";
+        assert_eq!(super::received_at(raw, now), Some(1_795_774_800));
+        // Without one, or with one that can't be right: none.
+        assert_eq!(
+            super::received_at(b"Date: Mon, 1 Jan 2024 00:00:00 +0000\r\n\r\nx", now),
+            None
+        );
+        let ahead = b"Received: by x; Fri, 27 Nov 2099 10:20:00 +0000\r\n\r\nx";
+        assert_eq!(super::received_at(ahead, now), None);
+        assert_eq!(super::received_at(b"Received: by x\r\n\r\nx", now), None);
+        assert_eq!(super::received_at(b"", now), None);
+    }
 
     fn priority(headers: &[(&str, &str)]) -> Priority {
         priority_of(&|name: &str| {
@@ -977,6 +1036,22 @@ mod tests {
                 .map(|(_, v)| (*v).to_owned())
                 .unwrap_or_default()
         })
+    }
+
+    #[test]
+    fn in_reply_to_ends_the_references_kept() {
+        use super::thread_references;
+        assert_eq!(thread_references("<a@x> <b@x>", "<b@x>"), "<a@x> <b@x>");
+        assert_eq!(thread_references("<a@x>", "<b@x>"), "<a@x> <b@x>");
+        assert_eq!(thread_references("", "<b@x>"), "<b@x>");
+        assert_eq!(thread_references("", "Ana's message <b@x>"), "<b@x>");
+        assert_eq!(thread_references("<a@x>", ""), "<a@x>");
+        assert_eq!(thread_references("", ""), "");
+        // In-Reply-To with no Message-ID in it adds nothing.
+        assert_eq!(
+            thread_references("<a@x>", "your message of Monday"),
+            "<a@x>"
+        );
     }
 
     #[test]

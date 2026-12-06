@@ -92,11 +92,26 @@ network-testing = בודק…
 network-save = שמירה
 network-saving = שומר…
 network-saved = הגדרות הרשת נשמרו.
-sync-proxy-not-through-tor = Proton Mail עדיין אינו יכול להתחבר דרך Tor: החיבורים שלו נעשים על ידי הלקוח שלו עצמו, שיעקוף את Tor. בחרו הגדרה אחרת בהגדרות ← רשת כדי להשתמש בחשבון הזה.
-network-proton-system = חשבונות Proton Mail מתחברים דרך הגדרות הפרוקסי של המערכת, לא אלה.
-network-proton-tor = חשבונות Proton Mail אינם מתחברים דרך Tor: החיבורים שלהם יעקפו אותו.
 sync-proxy-kerberos-not-through-tor = כניסה באמצעות Kerberos אינה יכולה לעבור דרך Tor: ה-Kerberos של המערכת פונה בעצמו לשרתי התחום שלכם, וכך עוקף את Tor. בחרו הגדרה אחרת בהגדרות ← רשת, או היכנסו בדרך אחרת.
 network-kerberos-tor = חשבונות שנכנסים באמצעות Kerberos אינם מתחברים דרך Tor: ה-Kerberos של המערכת יפנה לשרתי התחום שלכם בעקיפתו.
 network-kerberos-direct = כניסה באמצעות Kerberos פונה לשרתי התחום שלכם לפי הגדרת ה-Kerberos של המערכת (krb5.conf, או תחום Windows), לא דרך הפרוקסי הזה; שרתי הדואר עצמם כן עוברים דרכו.
 sync-proxy-pac-stopped-running = קובץ ה-PAC נעצר: הוא רץ זמן רב מדי או השתמש ביותר מדי זיכרון.
 sync-proxy-pac-no-process = לא ניתן היה להפעיל תהליך להרצת קובץ ה-PAC: { $error }
+
+## הגדרות הרשת של חשבון עצמו
+
+network-applies-to = הגדרות עבור
+network-applies-to-profile = כל החשבונות (הפרופיל)
+network-account-own = { $account } (הגדרות משלו)
+network-account-explained = { $account } יכול להתחבר בדרך משלו במקום בדרך של הפרופיל: דרך Tor או פרוקסי משלו, או ישירות לשרתים שלו, בזמן שהחשבונות האחרים שומרים על הגדרות הפרופיל.
+network-accounts-own = חשבונות עם הגדרות משלהם: { $accounts }.
+network-mode-profile = של הפרופיל
+network-account-follows = { $account } פועל לפי הגדרות הפרופיל ({ $mode }).
+network-account-everything = כל החיבורים של החשבון הזה עוברים בדרך הזו: לשרתי הדואר שלו ובקשות הרשת שלו.
+network-proton-push-tor = התראות הפוש של Proton Mail אינן מגיעות דרך Tor: הן מגיעות בחיבור של Firebase עצמו, שיעקוף אותו. Picacho בודק במקום זאת אם הגיע דואר חדש.
+sync-proxy-proton-push-not-through-tor = התראות הפוש של Proton Mail אינן יכולות לעבור דרך Tor: הן מגיעות בחיבור של Firebase עצמו, שיעקוף את Tor. Picacho בודק במקום זאת אם הגיע דואר חדש.
+sync-proxy-webview-cannot-follow = Proton רוצה לוודא שזה אתם, אבל לא ניתן להציג כאן את הבדיקה בהגדרות הרשת האלה: החלון שלה אינו יכול להשתמש בפרוקסי שמבקש סיסמה, ובמערכת הזו באף פרוקסי. בחרו הגדרה אחרת בהגדרות ← רשת כדי להתחבר, ואז בחרו שוב בהגדרה הזו.
+
+network-set-by-organization = הארגון שלכם קובע איך Picacho מתחבר, ולכן אי אפשר לשנות את ההגדרות האלה כאן.
+
+network-organization-default = הארגון שלכם מציע את ההגדרות האלה; שמירת הגדרות משלכם מחליפה אותן.

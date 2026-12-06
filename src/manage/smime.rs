@@ -11,6 +11,8 @@
 use crate::manage::store;
 mod capabilities;
 mod der;
+/// PIV cards reached over the smart card service, without a module.
+pub mod piv;
 pub mod revocation;
 /// Identities whose keys are on PKCS#11 tokens (security keys).
 pub mod token;
@@ -220,7 +222,7 @@ pub(crate) fn name(n: &openssl::x509::X509NameRef) -> String {
         .unwrap_or_default()
 }
 
-fn fingerprint(cert: &X509) -> String {
+pub(crate) fn fingerprint(cert: &X509) -> String {
     cert.digest(openssl::hash::MessageDigest::sha256())
         .map(|d| d.iter().map(|b| format!("{b:02X}")).collect())
         .unwrap_or_default()
@@ -331,6 +333,15 @@ impl Certificates {
         }));
         out.extend(self.others().iter().map(|c| info(c, false)));
         out
+    }
+    /// The certificates of the identities on tokens added already, by
+    /// fingerprint: looking for tokens skips those (`token::find`).
+    pub fn token_fingerprints(&self) -> token::Known {
+        self.tokens
+            .iter()
+            .filter_map(TokenIdentity::certificate)
+            .map(|c| fingerprint(&c))
+            .collect()
     }
     /// Adds identities found on a token, replacing any with the same
     /// certificate (here or on a token).
@@ -470,6 +481,31 @@ impl Certificates {
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn has_cert(&self, email: &str) -> bool {
         self.cert_for(email).is_some()
+    }
+    /// The certificate encrypting to `email` would use, if any.
+    pub(crate) fn encryption_certificate(&self, email: &str) -> Option<X509> {
+        self.cert_for(email)
+    }
+    /// Whether `email` can be encrypted to (the certificate `cert_for`
+    /// finds), and when it ends; otherwise whether there is none, or only
+    /// expired ones (the latest ending then).
+    pub fn encryption_state(&self, email: &str) -> crate::manage::compose_rules::KeyState {
+        use crate::manage::compose_rules::KeyState;
+        if let Some(c) = self.cert_for(email) {
+            return KeyState::Usable {
+                expires: Some(expires(&c)),
+            };
+        }
+        let wanted = email.trim().to_lowercase();
+        self.identities()
+            .into_iter()
+            .map(|(c, _, _)| c)
+            .chain(self.tokens.iter().filter_map(TokenIdentity::certificate))
+            .chain(self.others())
+            .filter(|c| emails(c).contains(&wanted))
+            .map(|c| expires(&c))
+            .max()
+            .map_or(KeyState::Missing, |at| KeyState::Expired { at: Some(at) })
     }
 }
 
@@ -1157,22 +1193,13 @@ fn trusted_builder() -> Result<X509StoreBuilder> {
 /// The system's trusted authorities and `own`, in a store still to be
 /// built.
 fn trusted_builder_with(own: Vec<X509>) -> Result<X509StoreBuilder> {
-    static ROOTS: std::sync::OnceLock<Vec<X509>> = std::sync::OnceLock::new();
     let mut builder = X509StoreBuilder::new()?;
     // OpenSSL's own configured authorities, where it has some.
     let _ = builder.set_default_paths();
     // And the system's (Windows' certificate store, macOS' keychain,
     // Linux' bundle): a vendored OpenSSL knows none of these, and every
-    // signature showed as unvouched for. Read once.
-    let roots = ROOTS.get_or_init(|| {
-        rustls_native_certs::load_native_certs()
-            .certs
-            .iter()
-            .filter(|der| may_vouch_for_mail(der.as_ref()))
-            .filter_map(|der| X509::from_der(der.as_ref()).ok())
-            .collect()
-    });
-    for root in roots {
+    // signature showed as unvouched for.
+    for root in system_mail_roots() {
         // Duplicates of a default path's are refused; that's fine.
         let _ = builder.add_cert(root.clone());
     }
@@ -1182,6 +1209,28 @@ fn trusted_builder_with(own: Vec<X509>) -> Result<X509StoreBuilder> {
         let _ = builder.add_cert(root);
     }
     Ok(builder)
+}
+
+/// The system's trusted authorities that may vouch for mail signers
+/// (`may_vouch_for_mail`), read once.
+fn system_mail_roots() -> &'static [X509] {
+    static ROOTS: std::sync::OnceLock<Vec<X509>> = std::sync::OnceLock::new();
+    ROOTS.get_or_init(|| {
+        rustls_native_certs::load_native_certs()
+            .certs
+            .iter()
+            .filter(|der| may_vouch_for_mail(der.as_ref()))
+            .filter_map(|der| X509::from_der(der.as_ref()).ok())
+            .collect()
+    })
+}
+
+/// The authorities trusted for S/MIME: the system's that may vouch for
+/// mail, and those trusted for S/MIME in Settings → Network → Certificates.
+pub(crate) fn mail_authorities() -> Vec<X509> {
+    let mut out = system_mail_roots().to_vec();
+    out.extend(crate::sync::trust::smime_roots());
+    out
 }
 
 /// Whether a system root may vouch for mail signers. The system's roots

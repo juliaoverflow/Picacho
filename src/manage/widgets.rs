@@ -16,6 +16,7 @@ use crate::manage::{
     parcels::{self, Override as ParcelOverride},
     receipts::{self, Kind as ReceiptKind},
     store::Store,
+    trips,
     workspaces::Workspaces,
 };
 use crate::sync::{caldav, ical};
@@ -34,7 +35,8 @@ pub const SNAPSHOT_FILE: &str = "widget-snapshot.json";
 /// - v1: initial Inbox / Unread / Calendar snapshot.
 /// - v2: per-account Packages & Receipts (up to 6 per account), receipt
 ///   `updated` timestamps, and `account_label` metadata.
-pub const SCHEMA_VERSION: u32 = 2;
+/// - v3: upcoming Trips (`trips`), and each account's count of them.
+pub const SCHEMA_VERSION: u32 = 3;
 /// Inbox messages kept for each account: its newest, and its newest unread
 /// ones however old, so a widget set to one account (or to its unread mail
 /// alone: the Inbox widget's filter, the Unread Mail widget's latest) has as
@@ -56,8 +58,10 @@ const PER_ACCOUNT_SUMMARY: usize = 50;
 /// Cap on packages / receipts kept in all, across many accounts.
 const MAX_PACKAGES: usize = 200;
 const MAX_RECEIPTS: usize = 200;
+/// Upcoming trips kept in all: few people have more ahead.
+const MAX_TRIPS: usize = 60;
 /// Preference key holding manual parcel overrides (`display::summary::OVERRIDES`).
-const PARCEL_OVERRIDES: &str = "parcel_statuses";
+const PARCEL_OVERRIDES: &str = parcels::OVERRIDES_PREFERENCE;
 /// Calendar agenda lookahead window (days from start of today).
 const AGENDA_DAYS: i64 = 14;
 /// Maximum length of subject / snippet fields kept in a widget snapshot.
@@ -83,6 +87,9 @@ pub struct Snapshot {
     pub packages: Vec<WidgetPackage>,
     #[serde(default)]
     pub receipts: Vec<WidgetReceipt>,
+    /// Trips not over yet, soonest first.
+    #[serde(default)]
+    pub trips: Vec<WidgetTrip>,
     /// The language Picacho shows (BCP 47): widgets write their own text in
     /// it, even where it isn't the system's.
     #[serde(default)]
@@ -98,6 +105,12 @@ pub struct Snapshot {
     /// Every workspace, for switching from the tray.
     #[serde(default)]
     pub workspaces: Vec<WidgetWorkspace>,
+    /// What programs may count from it (`automation::SnapshotGate`): the
+    /// command line answers `picacho unread` from the snapshot while
+    /// Picacho isn't running only where it says. None in snapshots from
+    /// before it, and those widgets write before Picacho does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation: Option<crate::manage::automation::SnapshotGate>,
 }
 
 /// A workspace, as the tray offers it.
@@ -133,10 +146,12 @@ impl Snapshot {
             events: Vec::new(),
             packages: Vec::new(),
             receipts: Vec::new(),
+            trips: Vec::new(),
             language: String::new(),
             labels: BTreeMap::new(),
             workspace: String::new(),
             workspaces: Vec::new(),
+            automation: None,
         }
         .worded()
     }
@@ -197,6 +212,26 @@ impl Snapshot {
         };
         counted.max(filtered_receipts(self, account_id, usize::MAX).len())
     }
+
+    /// How many upcoming trips the Summary lists for one account, or for
+    /// All Accounts when `None`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn trip_total(&self, account_id: Option<&str>) -> usize {
+        let counted = match account_id.filter(|id| !id.is_empty()) {
+            Some(id) => self
+                .accounts
+                .iter()
+                .find(|a| a.id == id)
+                .map_or(0, |a| a.trips),
+            None => self
+                .accounts
+                .iter()
+                .filter(|a| a.shown)
+                .map(|a| a.trips)
+                .sum(),
+        };
+        counted.max(filtered_trips(self, account_id, usize::MAX).len())
+    }
 }
 
 /// An account listed in widget configuration and unread summaries.
@@ -213,6 +248,9 @@ pub struct AccountSummary {
     /// Receipts the Summary lists for this account (not hidden).
     #[serde(default)]
     pub receipts: usize,
+    /// Upcoming trips the Summary lists for this account (not hidden).
+    #[serde(default)]
+    pub trips: usize,
     /// The workspace on shows it: All Accounts' counts and lists take it in.
     #[serde(default = "shown_by_default")]
     pub shown: bool,
@@ -295,6 +333,36 @@ pub struct WidgetReceipt {
     pub mail_id: String,
 }
 
+/// An upcoming trip shown in the Trips widget: its words written in the
+/// language Picacho shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WidgetTrip {
+    pub key: String,
+    /// "Trip to New York".
+    pub title: String,
+    /// "Mar 15 – Mar 23, 2027".
+    pub dates: String,
+    /// When it starts and ends (Unix seconds).
+    pub start: i64,
+    pub end: i64,
+    /// Its next booking's kind: "flight", "train", "bus", "hotel" or "car".
+    pub next_kind: String,
+    /// Its next booking: "UA 1234 · SFO → JFK".
+    pub next_title: String,
+    /// When that starts: "Mon, Mar 15 8:30 AM".
+    pub next_when: String,
+    /// Its gate, terminal, platform and seat: "Gate F12 · Terminal 3".
+    pub next_detail: String,
+    /// Its confirmation code.
+    pub confirmation: String,
+    /// How many bookings it has.
+    pub bookings: usize,
+    pub account_id: String,
+    #[serde(default)]
+    pub account_label: String,
+    pub mail_id: String,
+}
+
 /// What tapping a home-screen widget opens in Picacho.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WidgetAction {
@@ -302,6 +370,9 @@ pub enum WidgetAction {
     Inbox { account: Option<String> },
     /// Open a specific message in its account.
     Message { account: String, id: String },
+    /// Open one of the account's drafts in a composer, for the person to
+    /// review and send (`picacho open`). Nothing is sent by opening it.
+    Draft { account: String, id: String },
     /// Start composing a new message (optionally from a chosen account).
     Compose { account: Option<String> },
     /// Open the Calendar view.
@@ -310,6 +381,8 @@ pub enum WidgetAction {
     Packages { account: Option<String> },
     /// Open Summary → Receipts (optionally for a specific account).
     Receipts { account: Option<String> },
+    /// Open Summary → Trips (optionally for a specific account).
+    Trips { account: Option<String> },
     /// Open or focus the built-in desktop widget window (macOS, Linux, Windows).
     Panel,
     /// Join an event's video meeting (the Calendar widget's Join): the
@@ -326,10 +399,12 @@ impl WidgetAction {
         let mut url = match self {
             Self::Inbox { .. } => url::Url::parse("picacho://widget/inbox").unwrap(),
             Self::Message { .. } => url::Url::parse("picacho://widget/message").unwrap(),
+            Self::Draft { .. } => url::Url::parse("picacho://widget/draft").unwrap(),
             Self::Compose { .. } => url::Url::parse("picacho://widget/compose").unwrap(),
             Self::Calendar => url::Url::parse("picacho://widget/calendar").unwrap(),
             Self::Packages { .. } => url::Url::parse("picacho://widget/packages").unwrap(),
             Self::Receipts { .. } => url::Url::parse("picacho://widget/receipts").unwrap(),
+            Self::Trips { .. } => url::Url::parse("picacho://widget/trips").unwrap(),
             Self::Panel => url::Url::parse("picacho://widget/panel").unwrap(),
             Self::Join { .. } => url::Url::parse("picacho://widget/join").unwrap(),
         };
@@ -338,11 +413,12 @@ impl WidgetAction {
             | Self::Compose { account: Some(acc) }
             | Self::Packages { account: Some(acc) }
             | Self::Receipts { account: Some(acc) }
+            | Self::Trips { account: Some(acc) }
                 if !acc.is_empty() =>
             {
                 url.query_pairs_mut().append_pair("account", acc);
             }
-            Self::Message { account, id } => {
+            Self::Message { account, id } | Self::Draft { account, id } => {
                 url.query_pairs_mut()
                     .append_pair("account", account)
                     .append_pair("id", id);
@@ -394,6 +470,10 @@ impl WidgetAction {
                 account: param("account")?,
                 id: param("id")?,
             }),
+            "draft" => Some(Self::Draft {
+                account: param("account")?,
+                id: param("id")?,
+            }),
             "compose" => Some(Self::Compose {
                 account: param("account"),
             }),
@@ -402,6 +482,9 @@ impl WidgetAction {
                 account: param("account"),
             }),
             "receipts" => Some(Self::Receipts {
+                account: param("account"),
+            }),
+            "trips" => Some(Self::Trips {
                 account: param("account"),
             }),
             "panel" => Some(Self::Panel),
@@ -473,11 +556,20 @@ pub fn snapshot(store: &Store, now: i64) -> Snapshot {
     }
 
     let accounts = store.accounts().unwrap_or_default();
-    let unread_map = store.unread_counts().unwrap_or_default();
+    let mut unread_map = store.unread_counts().unwrap_or_default();
+    // Mail waiting for its delivery (`delivery`) isn't in the inbox yet:
+    // neither counted nor listed.
+    let local_now = Local::now();
+    let control = crate::manage::inbox_control::InboxControl::load(store);
+    let holding = control.holding(&local_now);
+    if holding.is_some() {
+        crate::manage::delivery::without_held(store, &mut unread_map, &local_now);
+    }
+    let held = |m: &Mail| holding.is_some_and(|h| control.holds_with(&h, m));
     let inbox_key = Folder::Inbox.key();
     // All Accounts is the workspace's accounts (`workspaces`).
     let workspaces = Workspaces::load(store);
-    let current = workspaces.current_at(&Local::now());
+    let current = workspaces.current_at(&local_now);
     let all_ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
     let shows = |id: &str| current.is_none_or(|w| w.shows_account_among(id, &all_ids));
 
@@ -503,9 +595,10 @@ pub fn snapshot(store: &Store, now: i64) -> Snapshot {
             unread,
             packages: 0,
             receipts: 0,
+            trips: 0,
             shown,
         });
-        for m in account_messages(store, &a.id, unread, per_account) {
+        for m in account_messages(store, &a.id, unread, per_account, &held) {
             raw_messages.push((m, label.clone()));
         }
     }
@@ -566,9 +659,13 @@ pub fn snapshot(store: &Store, now: i64) -> Snapshot {
         current.is_none_or(|w| w.shows_calendar(href))
     });
     // Mail looked through only for accounts whose mail changed in ways
-    // that matter to parcels and receipts since the last snapshot, and
-    // then once for both (`Store::widget_scans`).
-    let (tracked, listed) = if account_ids.is_empty() {
+    // that matter to parcels, receipts and trips since the last snapshot,
+    // and then once for all three (`Store::widget_scans`).
+    let crate::manage::store::WidgetScans {
+        parcels: tracked,
+        receipts: listed,
+        trips: found_trips,
+    } = if account_ids.is_empty() {
         Default::default()
     } else {
         let model = local_ai::parcel_enabled(store)
@@ -577,15 +674,19 @@ pub fn snapshot(store: &Store, now: i64) -> Snapshot {
         store
             .widget_scans(&account_ids, model.as_ref())
             .unwrap_or_else(|e| {
-                eprintln!("Picacho: could not scan packages and receipts for widgets: {e:#}");
+                eprintln!(
+                    "Picacho: could not scan packages, receipts and trips for widgets: {e:#}"
+                );
                 Default::default()
             })
     };
     let (packages, package_counts) = recent_packages(store, tracked, &account_labels);
     let (receipts, receipt_counts) = recent_receipts(store, listed, &account_labels);
+    let (trips, trip_counts) = upcoming_trips(store, found_trips, &account_labels, now);
     for a in &mut account_summaries {
         a.packages = package_counts.get(&a.id).copied().unwrap_or(0);
         a.receipts = receipt_counts.get(&a.id).copied().unwrap_or(0);
+        a.trips = trip_counts.get(&a.id).copied().unwrap_or(0);
     }
 
     let mut snap = Snapshot {
@@ -603,10 +704,14 @@ pub fn snapshot(store: &Store, now: i64) -> Snapshot {
         events,
         packages,
         receipts,
+        trips,
         language: String::new(),
         labels: BTreeMap::new(),
         workspace: current.map(|w| w.name.clone()).unwrap_or_default(),
         workspaces: workspace_list,
+        automation: Some(crate::manage::automation::SnapshotGate::of(
+            store, &accounts,
+        )),
     }
     .worded();
     if redacts(store) {
@@ -626,12 +731,21 @@ fn messages_per_account(accounts: usize) -> usize {
 /// unread message, `unread` of them, is already there). Rows waiting to be
 /// written to the server (`pending`) are left out, as the inbox lists them
 /// only once there.
-fn account_messages(store: &Store, account: &str, unread: usize, limit: usize) -> Vec<Mail> {
+fn account_messages(
+    store: &Store,
+    account: &str,
+    unread: usize,
+    limit: usize,
+    held: &dyn Fn(&Mail) -> bool,
+) -> Vec<Mail> {
+    // The newest are the likeliest held: twice as many looked at, so the
+    // delivered still fill the widget.
     let mut rows: Vec<Mail> = store
-        .newest(account, Folder::Inbox, limit)
+        .newest(account, Folder::Inbox, limit.saturating_mul(2))
         .unwrap_or_default()
         .into_iter()
-        .filter(|m| !m.pending)
+        .filter(|m| !m.pending && !held(m))
+        .take(limit)
         .collect();
     let unread_listed = rows.iter().filter(|m| m.unread).count();
     if unread > unread_listed {
@@ -640,7 +754,7 @@ fn account_messages(store: &Store, account: &str, unread: usize, limit: usize) -
             .newest_unread(account, Folder::Inbox, limit)
             .unwrap_or_default()
             .into_iter()
-            .filter(|m| !m.pending && !listed.contains(&m.id));
+            .filter(|m| !m.pending && !held(m) && !listed.contains(&m.id));
         rows.extend(older);
     }
     rows
@@ -656,10 +770,12 @@ pub fn inbox_unread(store: &Store) -> usize {
     let workspaces = Workspaces::load(store);
     let current = workspaces.current_at(&Local::now());
     let all_ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
+    // Without what waits for its delivery (`delivery`), as the snapshot.
+    let control = crate::manage::inbox_control::InboxControl::load(store);
     accounts
         .iter()
         .filter(|a| current.is_none_or(|w| w.shows_account_among(&a.id, &all_ids)))
-        .map(|a| store.inbox_unread(&a.id).unwrap_or(0))
+        .map(|a| crate::manage::delivery::inbox_unread_with(store, &control, &a.id).unwrap_or(0))
         .fold(0, usize::saturating_add)
 }
 
@@ -768,6 +884,18 @@ fn labels(snap: &Snapshot) -> BTreeMap<String, String> {
             "no-recent-receipts",
             t!("widgets-no-recent-receipts").to_owned(),
         ),
+        ("trips", t!("widgets-trips").to_owned()),
+        ("trips-of", t!("widgets-trips-of", account = "%1")),
+        ("trip", t!("manage-widgets-trip").to_owned()),
+        (
+            "no-upcoming-trips",
+            t!("widgets-no-upcoming-trips").to_owned(),
+        ),
+        ("flight", t!("trips-flight").to_owned()),
+        ("train", t!("trips-train").to_owned()),
+        ("bus", t!("trips-bus").to_owned()),
+        ("hotel", t!("trips-hotel").to_owned()),
+        ("car", t!("trips-car-rental").to_owned()),
     ]
     .into_iter()
     .map(|(name, text)| (name.to_owned(), text))
@@ -778,7 +906,11 @@ fn labels(snap: &Snapshot) -> BTreeMap<String, String> {
         .map(|a| Some(a.id.as_str()))
         .chain([None]);
     for account in choices {
-        for count in [snap.package_total(account), snap.receipt_total(account)] {
+        for count in [
+            snap.package_total(account),
+            snap.receipt_total(account),
+            snap.trip_total(account),
+        ] {
             labels.insert(
                 format!("view-all:{count}"),
                 t!("widgets-view-all", count = count),
@@ -852,7 +984,15 @@ pub fn redact(snap: &mut Snapshot) {
         e.join_url.clear();
         e.join_service.clear();
     }
+    // Rows name their account as the accounts above do: by number.
+    let numbered = |id: &str| {
+        labels
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| t!("manage-widgets-details-hidden").to_owned())
+    };
     for p in &mut snap.packages {
+        p.account_label = numbered(&p.account_id);
         p.title = t!("manage-widgets-package").to_owned();
         p.number.clear();
         // Who carries it says where it's from (a merchant's own delivery).
@@ -860,6 +1000,7 @@ pub fn redact(snap: &mut Snapshot) {
         p.key = opaque(&p.key);
     }
     for r in &mut snap.receipts {
+        r.account_label = numbered(&r.account_id);
         r.merchant = if r.refund {
             t!("manage-widgets-refund")
         } else {
@@ -869,6 +1010,16 @@ pub fn redact(snap: &mut Snapshot) {
         r.amount.clear();
         r.order.clear();
         r.key = opaque(&r.key);
+    }
+    // Where someone goes, when they're away and how to change their booking
+    // (a confirmation code and a surname are all an airline asks).
+    for t in &mut snap.trips {
+        t.account_label = numbered(&t.account_id);
+        t.title = t!("manage-widgets-trip").to_owned();
+        t.next_title.clear();
+        t.next_detail.clear();
+        t.confirmation.clear();
+        t.key = opaque(&t.key);
     }
 }
 
@@ -1019,6 +1170,85 @@ fn recent_receipts(
     (out, per_account)
 }
 
+/// The trips not over at `now` (up to `PER_ACCOUNT_SUMMARY` per account and
+/// `MAX_TRIPS` in all, soonest first), without those hidden in the Summary
+/// or cancelled; and how many the Summary lists per account.
+fn upcoming_trips(
+    store: &Store,
+    mut found: Vec<trips::Trip>,
+    account_labels: &HashMap<&str, &str>,
+    now: i64,
+) -> (Vec<WidgetTrip>, HashMap<String, usize>) {
+    if found.is_empty() {
+        return Default::default();
+    }
+    let hidden: Vec<String> = store
+        .preference(trips::HIDDEN_PREFERENCE)
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default();
+    trips::apply_hidden(&mut found, &hidden);
+    let mut per_account: HashMap<String, usize> = HashMap::new();
+    let mut out = Vec::new();
+    for t in found
+        .iter()
+        .filter(|t| !t.hidden && !t.cancelled() && t.upcoming(now))
+    {
+        let next = t.next(now).or(t.segments.first());
+        // Its next booking's newest email: what tapping it opens.
+        let Some(newest) = next.map(|b| b.newest()).or_else(|| t.newest()) else {
+            continue;
+        };
+        let count = per_account.entry(newest.account.clone()).or_insert(0);
+        *count += 1;
+        if *count > PER_ACCOUNT_SUMMARY || out.len() >= MAX_TRIPS {
+            continue;
+        }
+        let account_label = account_labels
+            .get(newest.account.as_str())
+            .copied()
+            .unwrap_or_default()
+            .to_owned();
+        let kind = |k: trips::Kind| match k {
+            trips::Kind::Flight => "flight",
+            trips::Kind::Train => "train",
+            trips::Kind::Bus => "bus",
+            trips::Kind::Hotel => "hotel",
+            trips::Kind::Car => "car",
+        };
+        out.push(WidgetTrip {
+            key: t.key(),
+            title: truncate_chars(&collapse_whitespace(&t.title()), MAX_SUBJECT_CHARS),
+            dates: t.date_range(),
+            start: t.start(),
+            end: t.end(),
+            next_kind: next
+                .map(|b| kind(b.segment.kind))
+                .unwrap_or("flight")
+                .to_owned(),
+            next_title: next
+                .map(|b| {
+                    truncate_chars(&collapse_whitespace(&b.segment.title()), MAX_SUBJECT_CHARS)
+                })
+                .unwrap_or_default(),
+            next_when: next
+                .and_then(|b| b.segment.when_label())
+                .unwrap_or_default(),
+            next_detail: next
+                .map(|b| truncate_chars(&b.segment.facts_label(), MAX_SNIPPET_CHARS))
+                .unwrap_or_default(),
+            confirmation: truncate_chars(
+                t.confirmations().first().copied().unwrap_or_default(),
+                40,
+            ),
+            bookings: t.segments.len(),
+            account_id: newest.account.clone(),
+            account_label,
+            mail_id: newest.mail_id.clone(),
+        });
+    }
+    (out, per_account)
+}
+
 fn clean_sender_name(sender: &str) -> Option<String> {
     let name = match sender.find('<') {
         Some(i) => sender[..i].trim(),
@@ -1088,6 +1318,25 @@ pub fn filtered_receipts<'a>(
         .iter()
         .filter(|r| {
             account_filter.map_or_else(|| snapshot.shown(&r.account_id), |id| r.account_id == id)
+        })
+        .take(limit)
+        .collect()
+}
+
+/// Filters `snapshot`'s upcoming trips by optional account (`None` / `""`
+/// for All Accounts).
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn filtered_trips<'a>(
+    snapshot: &'a Snapshot,
+    account_id: Option<&str>,
+    limit: usize,
+) -> Vec<&'a WidgetTrip> {
+    let account_filter = account_id.filter(|id| !id.is_empty());
+    snapshot
+        .trips
+        .iter()
+        .filter(|t| {
+            account_filter.map_or_else(|| snapshot.shown(&t.account_id), |id| t.account_id == id)
         })
         .take(limit)
         .collect()
@@ -1660,11 +1909,29 @@ mod redact_tests {
             join_url: "https://zoom.us/j/555?pwd=secret".into(),
             join_service: "Zoom".into(),
         });
+        snap.trips.push(WidgetTrip {
+            key: "flight:UA1234:2027-03-15".into(),
+            title: "Trip to Honolulu".into(),
+            dates: "Mar 15 – Mar 22, 2027".into(),
+            start: 10,
+            end: 20,
+            next_kind: "flight".into(),
+            next_title: "UA 1234 · SFO → HNL".into(),
+            next_when: "Mon, Mar 15 8:30 AM".into(),
+            next_detail: "Gate F12".into(),
+            confirmation: "K7XQ2M".into(),
+            bookings: 2,
+            account_id: "a".into(),
+            account_label: "Work".into(),
+            mail_id: "m".into(),
+        });
         redact(&mut snap);
         let json = serde_json::to_string(&snap).unwrap();
-        // Nor the account's name: it says whose mail it is.
+        // Nor the account's name: it says whose mail it is; nor where a
+        // trip goes, nor its booking's code.
         for secret in [
-            "Ana", "Salary", "salary", "Doctor", "Clinic", "Work", "zoom", "Zoom",
+            "Ana", "Salary", "salary", "Doctor", "Clinic", "Work", "zoom", "Zoom", "Honolulu",
+            "HNL", "UA1234", "K7XQ2M", "F12",
         ] {
             assert!(!json.contains(secret), "{secret} in {json}");
         }
@@ -1704,6 +1971,10 @@ mod tests {
                 account: "acc:work/1".into(),
                 id: "acc:work/1:inbox:42 99".into(),
             },
+            WidgetAction::Draft {
+                account: "acc-1".into(),
+                id: "0b5e8f9c-2f4e-4c55-9a5e-3d2a1c7b6e10".into(),
+            },
             WidgetAction::Compose { account: None },
             WidgetAction::Compose {
                 account: Some("acc-2".into()),
@@ -1714,6 +1985,10 @@ mod tests {
                 account: Some("acc-1".into()),
             },
             WidgetAction::Receipts { account: None },
+            WidgetAction::Trips { account: None },
+            WidgetAction::Trips {
+                account: Some("acc-1".into()),
+            },
             WidgetAction::Receipts {
                 account: Some("acc-2".into()),
             },
@@ -1736,6 +2011,11 @@ mod tests {
         assert_eq!(WidgetAction::parse("picacho://widget/unknown"), None);
         assert_eq!(
             WidgetAction::parse("picacho://widget/message?account=a"),
+            None
+        );
+        assert_eq!(WidgetAction::parse("picacho://widget/draft?id=d"), None);
+        assert_eq!(
+            WidgetAction::parse("picacho://widget/draft?account=a&id="),
             None
         );
         assert_eq!(WidgetAction::parse("mailto:ana@example.com"), None);
@@ -2115,12 +2395,14 @@ mod tests {
                 unread: 2,
                 packages: 0,
                 receipts: 0,
+                trips: 0,
                 shown: true,
             }],
             language: String::new(),
             labels: BTreeMap::new(),
             workspace: String::new(),
             workspaces: Vec::new(),
+            automation: None,
             messages: vec![WidgetMessage {
                 id: "m1".into(),
                 account_id: "a1".into(),
@@ -2148,6 +2430,7 @@ mod tests {
             }],
             packages: Vec::new(),
             receipts: Vec::new(),
+            trips: Vec::new(),
         };
         let raw = waybar_json(&snap);
         let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
@@ -2229,6 +2512,76 @@ mod tests {
         assert_eq!(snap2.receipt_total(None), 7);
         assert_eq!(snap2.receipts[0].merchant, "Coffee 7");
 
+        drop(store);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn snapshot_includes_upcoming_trips_respecting_hidden() {
+        let (store, dir) = temp_store();
+        store
+            .save_account(&account("work", "me@example.com", "Work"))
+            .unwrap();
+        let now = chrono::Utc::now();
+        let day = |d: i64| {
+            (now + chrono::Duration::days(d))
+                .format("%a, %b %-d, %Y")
+                .to_string()
+        };
+        let template = demo_mail().remove(0);
+        let flight = |id: &str, number: &str, route: &str, on: String, sent: i64| {
+            let mut m = template.clone();
+            m.id = format!("work:inbox:{id}");
+            m.message_id = format!("<{id}@united.com>");
+            m.account = "work".into();
+            m.folder = Folder::Inbox;
+            m.from = "unitedairlines@united.com".into();
+            m.sender = "United".into();
+            m.subject = "Your flight confirmation".into();
+            m.body = Some(format!(
+                "Confirmation number: K7XQ2M\n{on}\nFlight {number}\n{route}\nDepart 8:30 AM Arrive 4:05 PM\nGate F12"
+            ));
+            m.date = sent;
+            m
+        };
+        let sent = now.timestamp() - 86_400;
+        // Over already (another booking): no widget lists it.
+        let mut old = flight("old", "UA 9", "SFO → SEA", day(-3), sent - 20 * 86_400);
+        old.body = old.body.map(|b| b.replace("K7XQ2M", "ZZ11YY"));
+        store
+            .save_messages(&[
+                flight("out", "UA 1234", "SFO → HNL", day(10), sent),
+                flight("back", "UA 1235", "HNL → SFO", day(17), sent),
+                old,
+            ])
+            .unwrap();
+        let snap = snapshot(&store, now.timestamp());
+        assert_eq!(snap.trips.len(), 1, "{:#?}", snap.trips);
+        let t = &snap.trips[0];
+        assert_eq!(t.title, "Trip to Honolulu");
+        assert_eq!(t.bookings, 2);
+        assert_eq!(t.next_kind, "flight");
+        assert_eq!(t.next_title, "UA 1234 · SFO → HNL");
+        assert_eq!(t.next_detail, "Gate F12");
+        assert_eq!(t.confirmation, "K7XQ2M");
+        assert_eq!(t.mail_id, "work:inbox:out");
+        assert_eq!(snap.accounts[0].trips, 1);
+        assert_eq!(snap.trip_total(None), 1);
+        assert_eq!(filtered_trips(&snap, Some("other"), 10).len(), 0);
+        assert!(snap.labels.contains_key("trips"));
+        // Hiding a trip (its bookings' keys) leaves it out.
+        let found = store.trips(&["work".into()]).unwrap().trips;
+        let upcoming = found.iter().find(|t| t.upcoming(now.timestamp())).unwrap();
+        let keys: Vec<String> = upcoming.segments.iter().map(|b| b.key()).collect();
+        store
+            .set_preference(
+                trips::HIDDEN_PREFERENCE,
+                &serde_json::to_string(&keys).unwrap(),
+            )
+            .unwrap();
+        let snap = snapshot(&store, now.timestamp());
+        assert!(snap.trips.is_empty());
+        assert_eq!(snap.trip_total(None), 0);
         drop(store);
         let _ = std::fs::remove_dir_all(dir);
     }

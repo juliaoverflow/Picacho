@@ -42,6 +42,10 @@ widget-window-loading-receipts = Загрузка чеков…
 
 widget-window-no-recent-receipts = Нет недавних чеков
 
+widget-window-loading-trips = Загрузка поездок…
+
+widget-window-no-upcoming-trips = Нет предстоящих поездок
+
 widget-window-order = Заказ { $order }
 
 widget-window-refund = Возврат
@@ -57,6 +61,8 @@ widget-window-calendar = Календарь
 widget-window-packages = Посылки
 
 widget-window-receipts = Чеки
+
+widget-window-trips = Поездки
 
 widget-window-today = Сегодня
 

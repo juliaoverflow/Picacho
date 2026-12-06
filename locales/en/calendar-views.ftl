@@ -148,3 +148,61 @@ calendar-views-event-moved-and-told = { $n ->
         [one] Event moved, and 1 guest was told
        *[other] Event moved, and { $n } guests were told
     }
+
+## Focus time blocked out for emails and tasks (time_blocks.rs).
+
+# A focus block's title in the calendar. $title: the email's subject or the
+# task's name
+calendar-views-focus-on = Focus: { $title }
+# A focus block's notes, for an email. $from: who sent it; $when: its date
+calendar-views-focus-from-email = Focus time for an email from { $from }, { $when }.
+# A focus block's notes, for a task. $task: the task's name
+calendar-views-focus-for-task = Focus time for the task “{ $task }”.
+calendar-views-focus-too-far = Focus time can only be blocked out within five years from now.
+# After blocking out time. $when: the day and time the first block starts
+calendar-views-focus-added = { $count ->
+        [one] Focus time blocked out, { $when }
+       *[other] { $count } focus blocks blocked out, from { $when }
+    }
+calendar-views-focus-gone = That email or task isn’t here anymore.
+calendar-views-no-free-time = There’s no free time in your working hours in the next two weeks.
+calendar-views-no-calendar-for-focus = Connect a calendar you can add events to, to block out time.
+calendar-views-task-gone = That task is done or no longer there.
+# The event editor's button, for a focus block of a task
+calendar-views-open-task = Open Task
+# The message menu's entry
+calendar-views-block-time = Block Out Time for This
+# A button beside an email or task in the planner and the Tasks view.
+# $title: its subject or name
+calendar-views-block-time-for = Block out time for { $title }
+# Under an email or task in the planner. $when: when its focus time starts
+calendar-views-blocked = Blocked out { $when }
+
+## The planner beside the calendar's grids.
+
+# The toolbar's switch showing the planner
+calendar-views-plan = Plan
+calendar-views-plan-tip = Emails and tasks to block out time for
+# The planner's heading
+calendar-views-to-schedule = To Schedule
+calendar-views-plan-mail = Flagged and unread
+calendar-views-plan-hint = Drag an email or a task onto the calendar to block out focus time for it.
+calendar-views-plan-hint-touch = Tap the calendar beside an email or a task to block out focus time for it.
+calendar-views-plan-empty = Nothing to schedule: flag an email or add a task.
+calendar-views-refresh-planner = Refresh
+calendar-views-hide-planner = Hide the planner
+
+## The second time zone beside the Day and Week grids' hours.
+
+calendar-views-time-zones = Time zones
+calendar-views-second-zone = Second time zone
+calendar-views-second-zone-hint = A city or a zone, like Tokyo or Europe/Berlin
+calendar-views-second-zone-unknown = That time zone isn’t known. Type a city like Tokyo or a zone like Asia/Tokyo.
+# $zone: the city, its short name and its offset from UTC
+calendar-views-second-zone-shown = Showing { $zone } beside your hours.
+calendar-views-show-zone = Show
+calendar-views-remove-zone = Remove
+# On hover over the second zone's name, where daylight saving starts or
+# ends in either zone during the days shown. $day: the day it changes;
+# $shown: the day whose hours the ruler shows
+calendar-views-zone-changes = The time difference changes on { $day }; the hours beside are { $shown }’s.

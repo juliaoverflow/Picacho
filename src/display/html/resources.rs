@@ -123,8 +123,86 @@ fn font_safe(bytes: &[u8]) -> bool {
     check().unwrap_or(false)
 }
 
+/// The most distinct tracker addresses told apart in an email's count;
+/// past it, each blocked one is counted without being remembered.
+const MAX_DISTINCT_TRACKERS: usize = 1024;
+/// The most requests held while the email's markup is looked over for
+/// tracking pixels (see `Resources::hold`); past it they are refused.
+const MAX_HELD: usize = 4096;
+
+/// The trackers an email asked for and didn't get (see `Tally`), for the
+/// reader's indicator.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BlockedTrackers {
+    /// Distinct tracker addresses not loaded.
+    pub count: usize,
+    /// The known services among them (`manage::spy_pixels`), by name,
+    /// sorted; the rest are pixels made to go unseen.
+    pub providers: Vec<&'static str>,
+}
+
+/// The trackers not loaded for one email, counted once per address, from
+/// its document thread and its fetchers (a redirect to a tracker).
+#[derive(Default)]
+pub struct Tally {
+    /// Bumped with each new one, so the document thread can tell a change
+    /// without locking.
+    revision: AtomicU64,
+    inner: Mutex<TallyInner>,
+}
+#[derive(Default)]
+struct TallyInner {
+    seen: std::collections::HashSet<u64>,
+    /// Counted past `MAX_DISTINCT_TRACKERS`.
+    overflow: usize,
+    providers: std::collections::BTreeSet<&'static str>,
+}
+impl Tally {
+    /// Counts `url`, a tracker of `provider`'s (`None`: an unseen pixel's),
+    /// unless it was counted already.
+    pub fn add(&self, url: &str, provider: Option<&'static str>) {
+        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+        let hash = BuildHasherDefault::<DefaultHasher>::default().hash_one(url);
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if inner.seen.contains(&hash) {
+            return;
+        }
+        if inner.seen.len() < MAX_DISTINCT_TRACKERS {
+            inner.seen.insert(hash);
+        } else {
+            inner.overflow = inner.overflow.saturating_add(1);
+        }
+        if let Some(provider) = provider {
+            inner.providers.insert(provider);
+        }
+        drop(inner);
+        self.revision.fetch_add(1, Ordering::AcqRel);
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+    pub fn report(&self) -> BlockedTrackers {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        BlockedTrackers {
+            count: inner.seen.len().saturating_add(inner.overflow),
+            providers: inner.providers.iter().copied().collect(),
+        }
+    }
+}
+
 pub struct Resources {
     blocked: bool,
+    /// Open-tracking pixels asked for and not loaded, whether remote
+    /// content is allowed or not.
+    trackers: Arc<Tally>,
+    /// Remote requests made while the email is parsed, held until its
+    /// markup has been looked over for tracking pixels (`hold`, `release`):
+    /// Blitz asks for each `<img>` as it parses it, before its size and
+    /// visibility can be read.
+    held: Mutex<Option<Vec<Fetch>>>,
+    /// The addresses of the email's images made to go unseen (1×1, or
+    /// hidden for good), set by `release`: never loaded.
+    beacons: OnceLock<std::collections::HashSet<String>>,
     /// The message's own parts, for `cid:` addresses. Local, so shown
     /// even while remote content is blocked.
     inline: Arc<InlineParts>,
@@ -151,11 +229,90 @@ pub struct Resources {
     /// Decoded image pixels handed over so far (see `admit`), the
     /// pictures inside the email's own `<svg>` elements' too.
     pixels: Arc<AtomicU64>,
+    /// Whose network remote content is fetched by (`proxy::Route`): the
+    /// account of the message, as its document thread was started with.
+    route: crate::sync::proxy::Route,
 }
 impl Resources {
     /// The count of decoded image pixels handed over so far, shared.
     pub fn pixels(&self) -> Arc<AtomicU64> {
         self.pixels.clone()
+    }
+    /// The count of trackers not loaded, shared.
+    pub fn trackers(&self) -> Arc<Tally> {
+        self.trackers.clone()
+    }
+    /// Holds remote requests from now until `release`.
+    pub fn hold(&self) {
+        *self.held.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
+    }
+    /// Takes `beacons` (addresses as Blitz resolves them) as the email's
+    /// tracking pixels, and lets the requests held go on: theirs refused
+    /// and counted, the others fetched or refused as remote content is.
+    pub fn release(&self, beacons: std::collections::HashSet<String>) {
+        let _ = self.beacons.set(beacons);
+        let held = self
+            .held
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .unwrap_or_default();
+        for (request, handler) in held {
+            self.remote(request, handler);
+        }
+    }
+    /// Whether `url` is a tracker: a known service's (`Some(Some(name))`)
+    /// or one of the email's unseen pixels (`Some(None)`).
+    fn tracker(&self, url: &url::Url) -> Option<Option<&'static str>> {
+        if let Some(provider) = crate::manage::spy_pixels::tracker(url) {
+            return Some(Some(provider));
+        }
+        self.beacons
+            .get()
+            .is_some_and(|beacons| beacons.contains(url.as_str()))
+            .then_some(None)
+    }
+    /// A request for anything but the email's own parts: held while the
+    /// markup is looked over, refused (and counted) if a tracker's, fetched
+    /// if remote content is allowed and the email's limits leave room.
+    fn remote(&self, request: Request, handler: Box<dyn NetHandler>) {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return;
+        }
+        let (request, handler) = {
+            let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+            match held.as_mut() {
+                Some(held) if held.len() < MAX_HELD => {
+                    held.push((request, handler));
+                    return;
+                }
+                Some(_) => {
+                    drop(held);
+                    handler.bytes(request.url.to_string(), Bytes::new());
+                    return;
+                }
+                None => (request, handler),
+            }
+        };
+        let url = request.url.to_string();
+        if remote_url(&request.url)
+            && let Some(provider) = self.tracker(&request.url)
+        {
+            self.trackers.add(&url, provider);
+            handler.bytes(url, Bytes::new());
+        } else if !self.blocked
+            && fetchable(&request.url)
+            && request.method == blitz_traits::net::Method::GET
+            && self.count.fetch_add(1, Ordering::Relaxed) < MAX_REQUESTS
+        {
+            self.pending.fetch_add(1, Ordering::AcqRel);
+            if self.fetcher().send((request, handler)).is_err() {
+                self.pending.fetch_sub(1, Ordering::AcqRel);
+            }
+        } else {
+            // Complete refused resources, so Blitz never waits forever on a stylesheet.
+            handler.bytes(url, Bytes::new());
+        }
     }
     pub fn new(
         blocked: bool,
@@ -166,6 +323,9 @@ impl Resources {
     ) -> Self {
         Self {
             blocked,
+            trackers: Arc::default(),
+            held: Mutex::new(None),
+            beacons: OnceLock::new(),
             inline,
             changed,
             cancelled,
@@ -175,6 +335,7 @@ impl Resources {
             fetched: Arc::default(),
             served: Mutex::default(),
             pixels: Arc::default(),
+            route: crate::sync::proxy::Route::ambient(),
         }
     }
     /// A local resource's bytes as handed over: as they are, or none when
@@ -214,7 +375,7 @@ impl Resources {
         self.fetcher.get_or_init(|| {
             let (tx, rx) = mpsc::channel::<Fetch>();
             let rx = Arc::new(Mutex::new(rx));
-            let (proxies, client) = shared_client();
+            let (proxies, client) = shared_client(&self.route);
             for _ in 0..FETCHERS {
                 let (rx, client, proxies) = (rx.clone(), client.clone(), proxies.clone());
                 let shared = Shared {
@@ -223,6 +384,7 @@ impl Resources {
                     fetched: self.fetched.clone(),
                     pending: self.pending.clone(),
                     pixels: self.pixels.clone(),
+                    trackers: self.trackers.clone(),
                 };
                 let _ = std::thread::Builder::new()
                     .name("picacho-fetch".into())
@@ -232,20 +394,34 @@ impl Resources {
         })
     }
 }
-/// The HTTP client and proxies every email's fetches share. Each made its
-/// own before: a blocking client is a runtime thread and connection pool of
-/// its own, one more for each email opened with remote content allowed.
-/// Each email still keeps to its own limits (`Shared`).
-fn shared_client() -> (Arc<Proxies>, Option<reqwest::blocking::Client>) {
-    static SHARED: std::sync::OnceLock<(Arc<Proxies>, Option<reqwest::blocking::Client>)> =
-        std::sync::OnceLock::new();
-    SHARED
-        .get_or_init(|| {
-            let proxies = Arc::new(Proxies::live());
-            let client = client(&proxies);
-            (proxies, client)
-        })
-        .clone()
+/// The most routes (accounts' networks) whose fetches' clients are kept.
+const MAX_SHARED_CLIENTS: usize = 16;
+/// The HTTP client and proxies every email's fetches share, one per route
+/// (the account's network: a connection kept by one account's fetches is
+/// never another's). Each email made its own before: a blocking client is
+/// a runtime thread and connection pool of its own, one more for each
+/// email opened with remote content allowed. Each email still keeps to its
+/// own limits (`Shared`).
+fn shared_client(
+    route: &crate::sync::proxy::Route,
+) -> (Arc<Proxies>, Option<reqwest::blocking::Client>) {
+    type Kept = (
+        crate::sync::proxy::Route,
+        Arc<Proxies>,
+        Option<reqwest::blocking::Client>,
+    );
+    static SHARED: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
+    let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, proxies, client)) = shared.iter().find(|(r, ..)| r == route) {
+        return (proxies.clone(), client.clone());
+    }
+    let proxies = Arc::new(Proxies::live(route.clone()));
+    let client = client(&proxies);
+    if shared.len() >= MAX_SHARED_CLIENTS {
+        shared.remove(0);
+    }
+    shared.push((route.clone(), proxies.clone(), client.clone()));
+    (proxies, client)
 }
 fn client(proxies: &Arc<Proxies>) -> Option<reqwest::blocking::Client> {
     let redirects = proxies.clone();
@@ -254,7 +430,7 @@ fn client(proxies: &Arc<Proxies>) -> Option<reqwest::blocking::Client> {
         reqwest::header::ACCEPT,
         reqwest::header::HeaderValue::from_static(ACCEPT),
     );
-    crate::sync::proxy::http_client()
+    crate::sync::proxy::http_client_for(proxies.route.clone())
         .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .referer(false)
         .user_agent(USER_AGENT)
@@ -263,7 +439,11 @@ fn client(proxies: &Arc<Proxies>) -> Option<reqwest::blocking::Client> {
         // Names that lead to this computer or its network aren't fetched.
         .dns_resolver(Arc::new(PublicOnly(proxies.clone())))
         .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-            if attempt.previous().len() >= 5 || !redirects.admits(attempt.url()) {
+            // A redirect to a tracker isn't followed (see `fetch_all`).
+            if attempt.previous().len() >= 5
+                || !redirects.admits(attempt.url())
+                || crate::manage::spy_pixels::tracker(attempt.url()).is_some()
+            {
                 attempt.stop()
             } else {
                 attempt.follow()
@@ -279,6 +459,7 @@ struct Shared {
     fetched: Arc<AtomicU64>,
     pending: Arc<AtomicUsize>,
     pixels: Arc<AtomicU64>,
+    trackers: Arc<Tally>,
 }
 /// Fetches what the document asks for until it is dropped or cancelled.
 fn fetch_all(
@@ -293,6 +474,7 @@ fn fetch_all(
         fetched,
         pending,
         pixels,
+        trackers,
     } = shared;
     loop {
         // One waits on the queue at a time; the others are fetching.
@@ -312,12 +494,23 @@ fn fetch_all(
                 let limit = reserve(fetched)?;
                 let mut used = 0;
                 let result = (|| {
-                    let mut response = client
-                        .get(request.url.clone())
-                        .send()
-                        .ok()?
-                        .error_for_status()
-                        .ok()?;
+                    let response = client.get(request.url.clone()).send().ok()?;
+                    // A redirect not followed (`client`): to a tracker,
+                    // counted as one; past the limit or inside the network,
+                    // nothing. Its body is no image either way.
+                    if response.status().is_redirection() {
+                        if let Some(target) = response
+                            .headers()
+                            .get(reqwest::header::LOCATION)
+                            .and_then(|l| l.to_str().ok())
+                            .and_then(|l| response.url().join(l).ok())
+                            && let Some(provider) = crate::manage::spy_pixels::tracker(&target)
+                        {
+                            trackers.add(target.as_str(), Some(provider));
+                        }
+                        return None;
+                    }
+                    let mut response = response.error_for_status().ok()?;
                     if response.content_length().is_some_and(|n| n > limit) {
                         return None;
                     }
@@ -405,10 +598,12 @@ struct Proxies {
         hyper_util::client::proxy::matcher::Matcher,
         std::collections::HashSet<String>,
     )>,
+    /// Whose settings, when live: the message's account's.
+    route: crate::sync::proxy::Route,
 }
 impl Proxies {
-    fn live() -> Self {
-        Self { fixed: None }
+    fn live(route: crate::sync::proxy::Route) -> Self {
+        Self { fixed: None, route }
     }
     #[cfg(test)]
     fn with(matcher: hyper_util::client::proxy::matcher::Matcher) -> Self {
@@ -423,6 +618,7 @@ impl Proxies {
             .collect();
         Self {
             fixed: Some((matcher, hosts)),
+            route: crate::sync::proxy::Route::default(),
         }
     }
     /// Whether `name` is a proxy's own (which may be on the local network).
@@ -439,7 +635,7 @@ impl Proxies {
                 .as_str()
                 .parse::<http::Uri>()
                 .is_ok_and(|uri| matcher.intercept(&uri).is_some()),
-            None => crate::sync::proxy::intercepts(url),
+            None => crate::sync::proxy::intercepts_for(&self.route, url),
         }
     }
     /// Whether an email may load `url` (see `fetchable`). Straight to its
@@ -450,7 +646,10 @@ impl Proxies {
     /// environment, `public_net::proxy_filters_egress`); even then, a name
     /// that leads inside here is refused before the proxy is asked.
     fn admits(&self, url: &url::Url) -> bool {
-        self.admits_with(url, crate::sync::public_net::proxy_filters_egress())
+        self.admits_with(
+            url,
+            crate::sync::public_net::proxy_filters_egress_for(&self.route),
+        )
     }
     fn admits_with(&self, url: &url::Url, filtered: bool) -> bool {
         if !fetchable(url) {
@@ -479,8 +678,13 @@ impl Proxies {
         };
         // Names aren't looked up here through Tor, which refuses the local
         // network itself.
-        if self.fixed.is_none() && !crate::sync::proxy::local_dns_allowed() {
+        if self.fixed.is_none() && crate::sync::proxy::filters_egress_for(&self.route) {
             return true;
+        }
+        // Nor for this route while another goes through Tor (work said to
+        // be no account's might be that one's): nothing here can tell.
+        if self.fixed.is_none() && !crate::sync::proxy::local_dns_allowed_for(&self.route) {
+            return false;
         }
         use std::net::ToSocketAddrs as _;
         match (name, 0).to_socket_addrs() {
@@ -544,18 +748,8 @@ impl NetProvider for Resources {
             let part = self.inline.get(&url);
             let bytes = self.local_served(&url, part.as_deref().map_or(&[][..], |b| &b[..]));
             handler.bytes(url, Bytes::from(bytes));
-        } else if !self.blocked
-            && fetchable(&request.url)
-            && request.method == blitz_traits::net::Method::GET
-            && self.count.fetch_add(1, Ordering::Relaxed) < MAX_REQUESTS
-        {
-            self.pending.fetch_add(1, Ordering::AcqRel);
-            if self.fetcher().send((request, handler)).is_err() {
-                self.pending.fetch_sub(1, Ordering::AcqRel);
-            }
         } else {
-            // Complete refused resources, so Blitz never waits forever on a stylesheet.
-            handler.bytes(url, Bytes::new());
+            self.remote(request, handler);
         }
     }
 }

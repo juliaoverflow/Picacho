@@ -83,6 +83,14 @@ widgets-order = Order { $number }
 
 widgets-no-recent-receipts = No recent receipts
 
+# The Trips widget's title
+widgets-trips = Trips
+
+# The Trips widget's title when it shows one account's
+widgets-trips-of = Trips · { $account }
+
+widgets-no-upcoming-trips = No upcoming trips
+
 # Opens the whole list of packages or receipts
 widgets-view-all = { $count ->
         [one] View all { $count }
@@ -120,3 +128,7 @@ widgets-plasmoid-packages-about = Your recent tracked packages and delivery prog
 widgets-plasmoid-receipts = Picacho Receipts
 
 widgets-plasmoid-receipts-about = Your recent receipts and refunds from Picacho
+
+widgets-plasmoid-trips = Picacho Trips
+
+widgets-plasmoid-trips-about = Your upcoming flights, trains and hotel stays from Picacho

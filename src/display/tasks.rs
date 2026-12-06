@@ -8,13 +8,110 @@
 //! are added here too; their lists are made, renamed and deleted here, and
 //! Exchange's tasks can repeat.
 //!
+//! The same tasks are shown as a list or as a Board: columns by status
+//! (Not started, In progress, Waiting, Completed) or by priority, a card
+//! dragged from one column to another moving the task there (done, opened
+//! again, under way, waiting, or given that priority), or moved with its
+//! Move menu from the keyboard and on phones. Which is shown, and how the
+//! Board groups, is remembered.
+//!
 //! What tasks are and where they're kept is the backend's
 //! (`manage::backend::calendar::tasks`).
 use super::item_editors::{ItemForm, ItemKind, ItemMark};
 use super::multi_input::MultiField;
 use super::*;
-use crate::manage::backend::calendar::tasks::{self as model, Due, TaskDraft};
+use crate::manage::backend::calendar::tasks::{
+    self as model, BoardColumn, BoardGrouping, Due, PriorityBand, TaskDraft, TaskStatus,
+};
 use crate::sync::caldav::Stored;
+
+/// Whether the tasks are shown as a list or a Board (the preference).
+pub(super) const TASKS_LAYOUT: &str = "tasks_layout";
+/// How the Board groups its columns (the preference).
+pub(super) const TASKS_BOARD_GROUP: &str = "tasks_board_group";
+/// The most cards a column shows until all are asked for: a column of
+/// thousands is laid out on each frame otherwise.
+pub(super) const BOARD_CARDS: usize = 100;
+/// The most cards moved while a save is under way that wait their turn.
+const MOST_QUEUED_MOVES: usize = 50;
+
+/// How the open tasks are shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum TaskLayout {
+    #[default]
+    List,
+    Board,
+}
+
+/// A card dragged on the Board: its task (its UID), named as it follows
+/// the pointer.
+#[derive(Clone, Debug)]
+pub(super) struct TaskCardDrag {
+    pub(super) uid: String,
+    pub(super) label: String,
+}
+
+/// A column's name on the Board.
+pub(super) fn column_label(column: BoardColumn) -> &'static str {
+    match column {
+        BoardColumn::Status(s) => status_label(s),
+        BoardColumn::Priority(PriorityBand::High) => t!("tasks-priority-high"),
+        BoardColumn::Priority(PriorityBand::Medium) => t!("tasks-priority-medium"),
+        BoardColumn::Priority(PriorityBand::Low) => t!("tasks-priority-low"),
+        BoardColumn::Priority(PriorityBand::None) => t!("tasks-board-no-priority"),
+    }
+}
+
+fn status_label(s: TaskStatus) -> &'static str {
+    match s {
+        TaskStatus::NotStarted => t!("tasks-status-not-started"),
+        TaskStatus::InProgress => t!("tasks-status-in-progress"),
+        TaskStatus::Waiting => t!("tasks-status-waiting"),
+        TaskStatus::Completed => t!("tasks-completed"),
+    }
+}
+
+/// A column's mark: by status, grey to do, the accent under way, yellow
+/// waiting, green done; by priority, as tasks' priorities are drawn.
+fn column_color(column: BoardColumn, c: Colors) -> u32 {
+    match column {
+        BoardColumn::Status(TaskStatus::NotStarted) => c.muted,
+        BoardColumn::Status(TaskStatus::InProgress) => c.accent,
+        BoardColumn::Status(TaskStatus::Waiting) => c.warning,
+        BoardColumn::Status(TaskStatus::Completed) => c.success,
+        BoardColumn::Priority(PriorityBand::High) => c.danger,
+        BoardColumn::Priority(PriorityBand::Medium) => c.warning,
+        BoardColumn::Priority(PriorityBand::Low) => c.accent,
+        BoardColumn::Priority(PriorityBand::None) => c.muted,
+    }
+}
+
+/// A status's icon beside its name.
+fn status_icon(s: TaskStatus) -> &'static str {
+    match s {
+        TaskStatus::NotStarted => "circle",
+        TaskStatus::InProgress => "circle-dot",
+        TaskStatus::Waiting => "hourglass",
+        TaskStatus::Completed => "circle-check",
+    }
+}
+
+/// What every card of a Board is drawn with: today (for what's overdue),
+/// each open task's name (a subtask's parent) and how many subtasks it has,
+/// and each list's name.
+struct CardContext<'a> {
+    today: chrono::NaiveDate,
+    names: &'a HashMap<String, String>,
+    subtasks: &'a HashMap<String, usize>,
+    list_name: &'a dyn Fn(&str) -> String,
+}
+
+/// The statuses the task editor offers: done is its checkbox's.
+const OPEN_STATUSES: [TaskStatus; 3] = [
+    TaskStatus::NotStarted,
+    TaskStatus::InProgress,
+    TaskStatus::Waiting,
+];
 
 /// Which tasks the view lists.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -97,6 +194,9 @@ pub(super) enum TaskAction {
     OpenLink(String),
     /// Adds a task about a message (its id), with the text chosen in it.
     FromMail(String, Option<String>),
+    /// Adds a task for each deadline and action item in a message's (its
+    /// id) conversation.
+    Extract(String),
     Sync,
     /// Adds a mail account's task service (its id): To Do or Google Tasks.
     ConnectService(String),
@@ -107,6 +207,17 @@ pub(super) enum TaskAction {
     RemoveSource(String),
     /// Shows the task services in place of the tasks, or hides them.
     Services(bool),
+    /// Shows the tasks as a list or a Board.
+    Layout(TaskLayout),
+    /// Groups the Board's columns by status or by priority.
+    Group(BoardGrouping),
+    /// Moves a task (its UID) to a column of the Board: dropped there, or
+    /// chosen from its Move menu.
+    MoveTo(String, BoardColumn),
+    /// Shows every card of a column, past `BOARD_CARDS`.
+    ShowColumn(BoardColumn),
+    /// Where the edited task stands while to do.
+    Status(TaskStatus),
     /// How the edited task repeats (an RRULE; empty: it doesn't).
     Repeat(String),
     /// Starts naming a new list.
@@ -163,6 +274,24 @@ pub(super) struct TasksView {
     pub(super) error: Option<String>,
     /// The task services shown in place of the tasks.
     pub(super) services: bool,
+    /// A list or the Board, and how the Board groups.
+    pub(super) layout: TaskLayout,
+    pub(super) grouping: BoardGrouping,
+    /// The Board's columns showing all their cards.
+    pub(super) columns_shown: std::collections::HashSet<BoardColumn>,
+    /// A card moved and not yet saved: shown in its new column meanwhile.
+    pub(super) moving: Option<(String, BoardColumn)>,
+    /// Cards moved while another job ran, oldest first, each to move once
+    /// it's done (whether its notice can put it back): shown where they're
+    /// going meanwhile. At most `MOST_QUEUED_MOVES`.
+    pub(super) queued_moves: std::collections::VecDeque<(String, BoardColumn, bool)>,
+    /// Action items being read by the summary model (`extract_action_items`):
+    /// raising it stops them.
+    pub(super) extracting: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// Where the edited task stands, and stood when opened (a status
+    /// changed only when chosen).
+    pub(super) status: TaskStatus,
+    pub(super) status_before: TaskStatus,
     /// The sidebar's count of tasks due now, with what it was counted from
     /// (`tasks_due_now`): the sidebar is drawn often, the tasks seldom change.
     due_now: std::cell::Cell<Option<(u64, usize)>>,
@@ -196,8 +325,34 @@ impl TasksView {
             busy: false,
             error: None,
             services: false,
+            layout: TaskLayout::default(),
+            grouping: BoardGrouping::default(),
+            columns_shown: Default::default(),
+            moving: None,
+            queued_moves: Default::default(),
+            extracting: None,
+            status: TaskStatus::NotStarted,
+            status_before: TaskStatus::NotStarted,
             due_now: std::cell::Cell::new(None),
         }
+    }
+    /// Shown as when Picacho was last open: a list or the Board, and how
+    /// the Board grouped.
+    pub(super) fn with_saved_layout(mut self, store: &crate::manage::store::Store) -> Self {
+        self.layout = match store.preference(TASKS_LAYOUT).as_deref() {
+            Some("board") => TaskLayout::Board,
+            _ => TaskLayout::List,
+        };
+        self.grouping = match store.preference(TASKS_BOARD_GROUP).as_deref() {
+            Some("priority") => BoardGrouping::Priority,
+            _ => BoardGrouping::Status,
+        };
+        self
+    }
+    /// Whether the Board is what's shown: it is for what's to do, not the
+    /// Completed history (which the Board's last column shows).
+    pub(super) fn board_shown(&self) -> bool {
+        self.layout == TaskLayout::Board && self.filter != TaskFilter::Completed
     }
 }
 
@@ -211,8 +366,53 @@ fn quiet_field(input: Input, c: Colors) -> Input {
     })
 }
 
+/// What extracting a conversation's action items came to.
+enum Extracted {
+    /// None found; `encrypted`: some of its mail was left out, encrypted.
+    Nothing {
+        encrypted: bool,
+    },
+    Added(crate::manage::backend::calendar::tasks::AddedItems),
+}
+
+/// Reads the conversation `sources` (each message with its account,
+/// whether its mailbox keeps it encrypted, and whether the person sent
+/// it) for its deadlines and action items, by rules and, `with_model`, by
+/// the summary model too, and adds them as tasks. Off the window's thread.
+/// `Stopped` once `cancel` is raised.
+fn read_action_items(
+    b: &Backend,
+    sources: Vec<(Mail, Option<Account>, bool, bool)>,
+    with_model: bool,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> anyhow::Result<Extracted> {
+    use crate::manage::action_items;
+    use crate::manage::summarize::sources::{Reading, keep_in_memory, readable};
+    let mut read = Vec::with_capacity(sources.len());
+    let mut encrypted = false;
+    for (mail, account, zero_access, mine) in sources {
+        let mail = readable(b, mail, account.as_ref(), Reading::Asked);
+        if keep_in_memory(b, &mail, zero_access) {
+            encrypted = true;
+            continue;
+        }
+        let new_text = action_items::new_text(&mail);
+        read.push((mail, new_text, mine));
+    }
+    let read: Vec<(&Mail, &str, bool)> = read
+        .iter()
+        .map(|(m, t, mine)| (m, t.as_str(), *mine))
+        .collect();
+    let items =
+        action_items::in_mail_with_model(&b.store, &read, &chrono::Local, with_model, cancel)?;
+    if items.is_empty() {
+        return Ok(Extracted::Nothing { encrypted });
+    }
+    Ok(Extracted::Added(b.add_action_items(&items)?))
+}
+
 /// When a task is due, as the list says it.
-fn due_text(e: &crate::sync::ical::Event) -> String {
+pub(super) fn due_text(e: &crate::sync::ical::Event) -> String {
     let Some(at) = chrono::DateTime::from_timestamp(e.start, 0).filter(|_| e.start != 0) else {
         return String::new();
     };
@@ -243,6 +443,7 @@ impl MailApp {
                 Ok(done) => this.notice(done, false, cx),
                 Err(e) => this.tasks.error = Some(format!("{e:#}")),
             }
+            this.next_task_move(cx);
         });
     }
 
@@ -310,6 +511,50 @@ impl MailApp {
                 self.tasks.services = false;
             }
             TaskAction::Services(on) => self.tasks.services = on,
+            TaskAction::Layout(layout) => {
+                self.tasks.layout = layout;
+                self.tasks.services = false;
+                if layout == TaskLayout::Board {
+                    // The Board is for what's to do; its last column is
+                    // the history.
+                    if self.tasks.filter == TaskFilter::Completed {
+                        self.tasks.filter = TaskFilter::All;
+                    }
+                    if self.tasks.grouping == BoardGrouping::Status {
+                        self.sync_completed_quietly(cx);
+                    }
+                }
+                self.backend.store.set_preference_soon(
+                    TASKS_LAYOUT,
+                    match layout {
+                        TaskLayout::List => "list",
+                        TaskLayout::Board => "board",
+                    },
+                );
+            }
+            TaskAction::Group(grouping) => {
+                if grouping == BoardGrouping::Status && self.tasks.grouping != grouping {
+                    self.sync_completed_quietly(cx);
+                }
+                self.tasks.grouping = grouping;
+                self.tasks.columns_shown.clear();
+                self.backend.store.set_preference_soon(
+                    TASKS_BOARD_GROUP,
+                    match grouping {
+                        BoardGrouping::Status => "status",
+                        BoardGrouping::Priority => "priority",
+                    },
+                );
+            }
+            TaskAction::MoveTo(uid, to) => self.move_task_to(uid, to, true, cx),
+            TaskAction::ShowColumn(column) => {
+                self.tasks.columns_shown.insert(column);
+            }
+            TaskAction::Status(s) => {
+                if OPEN_STATUSES.contains(&s) {
+                    self.tasks.status = s;
+                }
+            }
             TaskAction::QuickAdd => {
                 let summary = self.tasks.quick.read(cx).value().trim().to_owned();
                 if summary.is_empty() {
@@ -352,6 +597,8 @@ impl MailApp {
                 self.tasks.url.clear();
                 self.tasks.repeat.clear();
                 self.tasks.repeat_before.clear();
+                self.tasks.status = TaskStatus::NotStarted;
+                self.tasks.status_before = TaskStatus::NotStarted;
                 // A subtask goes in its parent's list.
                 let parent_list = parent
                     .as_ref()
@@ -400,6 +647,12 @@ impl MailApp {
                 self.tasks.url = t.event.url.clone();
                 self.tasks.repeat = t.event.recurrence.clone();
                 self.tasks.repeat_before = t.event.recurrence.clone();
+                let status = match TaskStatus::of(&t.event) {
+                    TaskStatus::Completed => TaskStatus::NotStarted,
+                    s => s,
+                };
+                self.tasks.status = status;
+                self.tasks.status_before = status;
                 self.tasks.error = None;
                 self.tasks.editing = Some(Editing::Task(uid));
             }
@@ -536,6 +789,10 @@ impl MailApp {
                     // Only a rule chosen here is written.
                     repeat: (self.tasks.repeat != self.tasks.repeat_before)
                         .then(|| self.tasks.repeat.clone()),
+                    // Likewise a status: one another app set (Exchange's
+                    // deferred) stays unless another is chosen.
+                    status: (self.tasks.status != self.tasks.status_before)
+                        .then_some(self.tasks.status),
                 };
                 self.tasks.editing = None;
                 self.tasks_run(cx, move |b| {
@@ -578,6 +835,7 @@ impl MailApp {
                             Ok(()) => this.notice_undo(t!("tasks-done"), Undo::TaskDone(uid), cx),
                             Err(e) => this.tasks.error = Some(format!("{e:#}")),
                         }
+                        this.next_task_move(cx);
                     },
                 );
             }
@@ -595,6 +853,7 @@ impl MailApp {
                 self.open_email_link(url, cx);
             }
             TaskAction::FromMail(id, selection) => self.add_mail_task(id, selection, cx),
+            TaskAction::Extract(id) => self.extract_action_items(id, cx),
             TaskAction::Sync => {
                 let history = self.tasks.filter == TaskFilter::Completed;
                 self.tasks_run(cx, move |b| {
@@ -638,6 +897,150 @@ impl MailApp {
         cx.notify();
     }
 
+    /// Moves task `uid` to column `to` of the Board in the background, its
+    /// card shown there meanwhile. Moved to Completed it's done; out of it,
+    /// open again. `undoable`: the notice's Undo puts it back where it was.
+    pub(super) fn move_task_to(
+        &mut self,
+        uid: String,
+        to: BoardColumn,
+        undoable: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tasks.busy {
+            // Its turn comes when the job under way is done; moved again
+            // before then, only where it went last.
+            self.tasks.queued_moves.retain(|(u, ..)| *u != uid);
+            if self.tasks.queued_moves.len() < MOST_QUEUED_MOVES {
+                self.tasks.queued_moves.push_back((uid, to, undoable));
+            } else {
+                self.tasks.error = Some(t!("tasks-board-still-saving").into());
+            }
+            cx.notify();
+            return;
+        }
+        // Where it is now, in the grouping it's moved in.
+        let open = self
+            .backend
+            .calendar_tasks()
+            .into_iter()
+            .find(|t| t.event.uid == uid);
+        let (from, summary, priority, repeats) = match open {
+            Some(t) => {
+                let from = match (to, BoardColumn::of(&t.event, to.grouping())) {
+                    (_, BoardColumn::Status(TaskStatus::Completed)) => {
+                        BoardColumn::Status(TaskStatus::NotStarted)
+                    }
+                    (_, from) => from,
+                };
+                (
+                    from,
+                    t.event.summary,
+                    t.event.priority,
+                    !t.event.recurrence.is_empty(),
+                )
+            }
+            None => {
+                let Some(t) = self
+                    .backend
+                    .completed_tasks()
+                    .into_iter()
+                    .find(|t| t.event.uid == uid)
+                else {
+                    self.tasks.error = Some(t!("manage-calendar-this-task-is-no-longer-on").into());
+                    cx.notify();
+                    return;
+                };
+                // A done task has no priority's column.
+                if matches!(to, BoardColumn::Priority(_)) {
+                    return;
+                }
+                (
+                    BoardColumn::Status(TaskStatus::Completed),
+                    t.event.summary,
+                    t.event.priority,
+                    false,
+                )
+            }
+        };
+        if from == to {
+            return;
+        }
+        // The editor open on it would save what it was.
+        if self.tasks.editing == Some(Editing::Task(uid.clone())) {
+            self.tasks.editing = None;
+        }
+        self.tasks.busy = true;
+        self.tasks.error = None;
+        self.tasks.moving = Some((uid.clone(), to));
+        let moved = uid.clone();
+        self.task(
+            cx,
+            move |b| b.move_on_board(&moved, to),
+            move |this, result, cx| {
+                this.tasks.busy = false;
+                this.tasks.moving = None;
+                match result {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        let done = to == BoardColumn::Status(TaskStatus::Completed);
+                        let text = if done {
+                            t!("tasks-done").to_owned()
+                        } else {
+                            t!(
+                                "tasks-moved",
+                                summary = Self::named(&summary),
+                                column = column_label(to)
+                            )
+                        };
+                        // A repeating task done went on to its next time:
+                        // there's nothing to put back.
+                        let undo = match from {
+                            BoardColumn::Priority(_) => Undo::TaskPriority(uid, priority),
+                            from => Undo::TaskMoved(uid, from),
+                        };
+                        if undoable && !(done && repeats) {
+                            this.notice_undo(text, undo, cx);
+                        } else {
+                            this.notice(text, false, cx);
+                        }
+                    }
+                    Err(e) => this.tasks.error = Some(format!("{e:#}")),
+                }
+                this.next_task_move(cx);
+                cx.notify();
+            },
+        );
+    }
+    /// Starts the next card moved while a job ran (those that turn out to
+    /// be where they're going already are passed over).
+    pub(super) fn next_task_move(&mut self, cx: &mut Context<Self>) {
+        while !self.tasks.busy
+            && let Some((uid, to, undoable)) = self.tasks.queued_moves.pop_front()
+        {
+            self.move_task_to(uid, to, undoable, cx);
+        }
+    }
+    /// Gives task `uid` back the priority it had (Undo of a move on the
+    /// Board by priority).
+    pub(super) fn restore_task_priority(
+        &mut self,
+        uid: String,
+        priority: u8,
+        cx: &mut Context<Self>,
+    ) {
+        self.tasks_run(cx, move |b| {
+            b.set_task_priority(&uid, priority)?;
+            let summary = b
+                .calendar_tasks()
+                .into_iter()
+                .find(|t| t.event.uid == uid)
+                .map(|t| t.event.summary)
+                .unwrap_or_default();
+            Ok(t!("tasks-put-back", summary = Self::named(&summary)))
+        });
+    }
+
     /// Makes a done task (its UID) to do again.
     pub(super) fn reopen_task_now(&mut self, uid: String, cx: &mut Context<Self>) {
         self.tasks_run(cx, move |b| {
@@ -650,6 +1053,117 @@ impl MailApp {
         self.tasks_run(cx, move |b| {
             b.delete_task(&uid).map(|()| t!("tasks-deleted").into())
         });
+    }
+
+    /// Takes back the tasks just added from a conversation (Undo).
+    pub(super) fn remove_added_tasks(&mut self, uids: Vec<String>, cx: &mut Context<Self>) {
+        self.tasks_run(cx, move |b| {
+            for uid in &uids {
+                b.delete_task(uid)?;
+            }
+            Ok(t!("tasks-action-items-removed", count = uids.len()))
+        });
+    }
+
+    /// "Extract Action Items": the deadlines and action items of message
+    /// `id`'s conversation (its first message and newest, as summaries
+    /// read it), a task each, at once, where new tasks go, each due when
+    /// the mail says and linking back to its message; the notice's Undo
+    /// takes them back. Read off the window's thread, downloading what
+    /// isn't here as opening it would. Mail encrypted end to end, or kept
+    /// encrypted by its mailbox, is left out: its words never go into
+    /// tasks, which servers keep as they are.
+    pub(super) fn extract_action_items(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(m) = self.messages.iter().find(|m| m.id == id) else {
+            return;
+        };
+        if self.backend.calendar_server().is_none() {
+            self.notice(t!("tasks-set-up-a-task-list-first"), true, cx);
+            return;
+        }
+        self.menu = None;
+        let rows = self.thread(m);
+        let mails: Vec<&Mail> = crate::manage::summarize::sources::thread_reads(
+            rows.iter().map(|&i| &self.messages[i]).collect(),
+        );
+        // Each with its account, whether its mailbox keeps it encrypted,
+        // and whether the person sent it (what they said they'd do counts).
+        let sources: Vec<(Mail, Option<Account>, bool, bool)> = mails
+            .into_iter()
+            .map(|m| {
+                let account = self.account_of(m);
+                let mine = crate::manage::action_items::sent_by_person(
+                    m,
+                    account.as_ref().map(|a| a.email.as_str()),
+                );
+                (m.clone(), account, self.keeps_encrypted(m), mine)
+            })
+            .collect();
+        // The summary model reads them too where it's downloaded (seconds
+        // to a minute): said so, and one conversation at a time.
+        let with_model = crate::manage::action_items::model::available(&self.backend.store);
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if let Some(earlier) = self.tasks.extracting.replace(cancel.clone()) {
+            earlier.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        if with_model {
+            self.notice(t!("tasks-reading-action-items"), false, cx);
+        }
+        let flag = cancel.clone();
+        self.task(
+            cx,
+            move |b| read_action_items(&b, sources, with_model, &flag),
+            move |this, result, cx| {
+                // Another started since: its answer is the one shown.
+                let current = this
+                    .tasks
+                    .extracting
+                    .as_ref()
+                    .is_some_and(|c| Arc::ptr_eq(c, &cancel));
+                if current {
+                    this.tasks.extracting = None;
+                    this.action_items_done(result, cx);
+                }
+            },
+        );
+    }
+
+    /// Stops reading action items with the summary model, if it is.
+    pub(super) fn stop_extracting(&mut self) {
+        if let Some(cancel) = self.tasks.extracting.take() {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Says what extracting action items came to, with Undo where tasks
+    /// were added.
+    fn action_items_done(&mut self, result: anyhow::Result<Extracted>, cx: &mut Context<Self>) {
+        let this = self;
+        match result {
+            Ok(Extracted::Nothing { encrypted: true }) => {
+                this.notice(t!("tasks-action-items-encrypted"), false, cx)
+            }
+            Ok(Extracted::Nothing { encrypted: false }) => {
+                this.notice(t!("tasks-no-action-items-found"), false, cx)
+            }
+            Ok(Extracted::Added(added)) if added.added.is_empty() => {
+                this.notice(t!("tasks-action-items-already-tasks"), false, cx)
+            }
+            Ok(Extracted::Added(added)) => {
+                let uids: Vec<String> = added.added.iter().map(|t| t.event.uid.clone()).collect();
+                let text = match &added.failed {
+                    Some(e) => t!(
+                        "tasks-added-action-items-but",
+                        count = uids.len(),
+                        error = e.clone()
+                    ),
+                    None => t!("tasks-added-action-items", count = uids.len()),
+                };
+                this.notice_undo(text, Undo::TasksAdded(uids), cx);
+            }
+            Err(e) if crate::manage::summarize::stopped(&e) => {}
+            Err(e) => this.notice(format!("{e:#}"), true, cx),
+        }
     }
 
     /// "Add to Tasks": a task about message `id` at once, where new tasks
@@ -785,7 +1299,10 @@ impl MailApp {
             names.insert(l.href, l.name);
         }
         let list_name = |href: &str| names.get(href).cloned().unwrap_or_default();
-        let completed = self.backend.completed_tasks().len();
+        // The Completed history, read once for the page: its count, and
+        // the list or the Board's last column.
+        let done_all = self.backend.completed_tasks();
+        let completed = done_all.len();
         let counts = TaskFilter::ALL.map(|f| match f {
             TaskFilter::Completed => completed,
             f => open
@@ -990,6 +1507,47 @@ impl MailApp {
         if let Some(tag) = self.tasks.tag.as_ref().filter(|_| !services) {
             within.push(format!("#{tag}"));
         }
+        // A list or the Board, for what's to do.
+        let layout_toggle = (!services && !nowhere && self.tasks.filter != TaskFilter::Completed)
+            .then(|| self.tasks_layout_toggle(cx));
+        // How the Board groups.
+        let grouping = (!services && !nowhere && self.tasks.board_shown()).then(|| {
+            div()
+                .id("tasks-board-grouping")
+                .debug_selector(|| "tasks-board-grouping".into())
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .text_size(c.ts(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(c.muted))
+                        .child(t!("tasks-board-group-by")),
+                )
+                .child(
+                    div().w(px(260.)).max_w_full().child(
+                        self.segmented(
+                            "tasks-group",
+                            [
+                                (BoardGrouping::Status, t!("tasks-board-by-status")),
+                                (BoardGrouping::Priority, t!("tasks-priority")),
+                            ]
+                            .into_iter()
+                            .map(|(g, label)| {
+                                (
+                                    label.to_owned(),
+                                    act(TaskAction::Group(g)),
+                                    self.tasks.grouping == g,
+                                )
+                            })
+                            .collect(),
+                            cx,
+                        ),
+                    ),
+                )
+        });
         let header = div()
             .flex()
             .flex_wrap()
@@ -1021,6 +1579,7 @@ impl MailApp {
                         )
                     }),
             )
+            .children(layout_toggle)
             .child(
                 self.icon_action(
                     "tasks-sync",
@@ -1228,6 +1787,7 @@ impl MailApp {
             .gap_5()
             .child(header)
             .children(above)
+            .children(grouping)
             .children(naming)
             // An editor shows what went wrong saving itself.
             .children(
@@ -1255,7 +1815,9 @@ impl MailApp {
                 main = main.child(quick);
             }
             main = if self.tasks.filter == TaskFilter::Completed {
-                main.child(self.completed_list(&list_name, cx))
+                main.child(self.completed_list(done_all, &list_name, cx))
+            } else if self.tasks.board_shown() && !nowhere {
+                main.child(self.task_board(open, done_all, today, &list_name, cx))
             } else {
                 main.child(self.open_task_list(open, today, &list_name, cx))
             };
@@ -1542,6 +2104,639 @@ impl MailApp {
         out.into_any_element()
     }
 
+    /// List or Board: two icons in a track, the one shown pressed.
+    fn tasks_layout_toggle(&self, cx: &Context<Self>) -> Stateful<Div> {
+        let c = self.colors();
+        let size = if self.mobile.on {
+            super::mobile::TOUCH
+        } else {
+            28.
+        };
+        let choice = |layout: TaskLayout, icon: &'static str, label: &'static str, i: usize| {
+            let on = self.tasks.layout == layout;
+            let id = format!("tasks-layout-{i}");
+            let selector = id.clone();
+            div()
+                .id(SharedString::from(id))
+                .debug_selector(move || selector)
+                .role(Role::RadioButton)
+                .aria_label(label)
+                .aria_selected(on)
+                .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                .aria_position_in_set(i + 1)
+                .aria_size_of_set(2)
+                .focusable()
+                .tab_stop(true)
+                .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
+                .size(px(size))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius_sm()))
+                .cursor_pointer()
+                .when(on, |d| d.bg(rgb(c.raised)).shadow_sm())
+                .when(!on, |d| d.hover(move |s| s.bg(rgb(c.soft))))
+                .child(icon_el(icon, 15., if on { c.accent } else { c.muted }))
+                .tooltip(move |w, cx| Tooltip::new(label).build(w, cx))
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    this.handle(Action::Tasks(TaskAction::Layout(layout)), w, cx)
+                }))
+        };
+        div()
+            .id("tasks-layout")
+            .debug_selector(|| "tasks-layout".into())
+            .role(Role::RadioGroup)
+            .aria_label(t!("tasks-layout"))
+            .p(px(2.))
+            .flex()
+            .gap(px(2.))
+            .rounded(px(radius_md()))
+            .bg(rgb(c.bg))
+            .border_1()
+            .border_color(rgb(c.border))
+            .child(choice(TaskLayout::List, "list", t!("tasks-layout-list"), 0))
+            .child(choice(
+                TaskLayout::Board,
+                "kanban",
+                t!("tasks-layout-board"),
+                1,
+            ))
+    }
+
+    /// The Board: the tasks the filter, list and tag pick, in columns by
+    /// status (the Completed history the last) or by priority. A card
+    /// dropped on another column moves its task there.
+    fn task_board(
+        &self,
+        open: Vec<Stored>,
+        done: Vec<Stored>,
+        today: chrono::NaiveDate,
+        list_name: &dyn Fn(&str) -> String,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let grouping = self.tasks.grouping;
+        let tag = self.tasks.tag.clone();
+        let picks = |t: &Stored| {
+            self.tasks.list.as_ref().is_none_or(|l| &t.calendar == l)
+                && tag
+                    .as_ref()
+                    .is_none_or(|g| t.event.categories.iter().any(|x| x.eq_ignore_ascii_case(g)))
+        };
+        // Each task's name and how many subtasks it has to do, for the
+        // cards that say whose subtask they are and how many they have.
+        let mut names: HashMap<String, String> = HashMap::new();
+        let mut subtasks: HashMap<String, usize> = HashMap::new();
+        for t in &open {
+            names.insert(t.event.uid.clone(), t.event.summary.clone());
+            if !t.event.parent.is_empty() {
+                *subtasks.entry(t.event.parent.clone()).or_default() += 1;
+            }
+        }
+        let filter = self.tasks.filter;
+        let picked: Vec<Stored> = open
+            .into_iter()
+            .filter(|t| picks(t))
+            .filter(|t| filter.lists(Due::of(&t.event, today)))
+            .collect();
+        let done: Vec<Stored> = if grouping == BoardGrouping::Status {
+            done.into_iter()
+                .filter(|t| self.shows_calendar(&t.calendar))
+                .filter(|t| picks(t))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut columns = model::board(picked, done, grouping);
+        // Cards being moved (and waiting their turn) are shown where
+        // they're going.
+        let moves: Vec<(String, BoardColumn)> = self
+            .tasks
+            .moving
+            .iter()
+            .cloned()
+            .chain(
+                self.tasks
+                    .queued_moves
+                    .iter()
+                    .map(|(uid, to, _)| (uid.clone(), *to)),
+            )
+            .collect();
+        for (uid, to) in &moves {
+            if !columns.iter().any(|(c, _)| c == to) {
+                continue;
+            }
+            let mut card = None;
+            for (_, rows) in columns.iter_mut() {
+                if let Some(at) = rows.iter().position(|(t, _)| &t.event.uid == uid) {
+                    card = Some(rows.remove(at).0);
+                }
+            }
+            if let Some(card) = card
+                && let Some((_, rows)) = columns.iter_mut().find(|(c, _)| c == to)
+            {
+                rows.insert(0, (card, 0));
+            }
+        }
+        let mut board = div()
+            .id("tasks-board")
+            .debug_selector(|| "tasks-board".into())
+            .role(Role::Group)
+            .aria_label(t!("tasks-layout-board"))
+            .w_full()
+            .min_w_0()
+            .overflow_x_scroll()
+            .pb_2()
+            .flex()
+            .items_start()
+            .gap_3();
+        let ctx = CardContext {
+            today,
+            names: &names,
+            subtasks: &subtasks,
+            list_name,
+        };
+        for (i, (column, rows)) in columns.into_iter().enumerate() {
+            board = board.child(self.board_column(i, column, rows, &ctx, cx));
+        }
+        board.into_any_element()
+    }
+
+    /// A column of the Board: its name and count over its cards, the place
+    /// cards are dropped to move their tasks to it.
+    fn board_column(
+        &self,
+        i: usize,
+        column: BoardColumn,
+        rows: Vec<(Stored, usize)>,
+        ctx: &CardContext,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let c = self.colors();
+        let count = rows.len();
+        let shown = if self.tasks.columns_shown.contains(&column) {
+            count
+        } else {
+            count.min(BOARD_CARDS)
+        };
+        let title = column_label(column);
+        let mark = column_color(column, c);
+        let header = div()
+            .px_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .size(px(8.))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .bg(rgb(mark)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(c.ts(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .px(px(7.))
+                    .h(px(18.))
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .bg(rgb(c.soft))
+                    .text_size(c.ts(11.))
+                    .text_color(rgb(c.muted))
+                    .child(count.to_string()),
+            );
+        let mut cards = div().flex().flex_col().gap_2().min_h(px(96.));
+        if rows.is_empty() {
+            cards = cards.child(
+                div()
+                    .h(px(72.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(radius_md()))
+                    .border_1()
+                    .border_dashed()
+                    .border_color(rgb(c.border))
+                    .text_size(c.ts(12.))
+                    .text_color(rgb(c.muted))
+                    .child(if self.mobile.on {
+                        t!("tasks-board-nothing-here")
+                    } else {
+                        t!("tasks-board-drop-here")
+                    }),
+            );
+        }
+        for (n, (t, _)) in rows.into_iter().take(shown).enumerate() {
+            cards = cards.child(self.board_card(i, n, shown, column, &t, ctx, cx));
+        }
+        if shown < count {
+            cards = cards.child(div().px_1().child(self.link(
+                &format!("tasks-column-more-{i}"),
+                &t!("tasks-board-show-all", n = count),
+                Action::Tasks(TaskAction::ShowColumn(column)),
+                cx,
+            )));
+        }
+        let id = format!("tasks-column-{i}");
+        let selector = id.clone();
+        div()
+            .id(SharedString::from(id))
+            .debug_selector(move || selector)
+            .role(Role::List)
+            .aria_label(t!("tasks-board-column", column = title, n = count))
+            .w(px(if self.mobile.on { 288. } else { 272. }))
+            .flex_shrink_0()
+            .p_2()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .rounded(px(radius_lg()))
+            .border_1()
+            .border_color(rgb(c.border))
+            .bg(rgb(c.surface))
+            .child(header)
+            .child(cards)
+            .drag_over::<TaskCardDrag>(move |s, _, _, _| {
+                s.bg(rgb(c.soft)).border_color(rgb(c.accent))
+            })
+            .on_drop(cx.listener(move |this, d: &TaskCardDrag, w, cx| {
+                this.handle(
+                    Action::Tasks(TaskAction::MoveTo(d.uid.clone(), column)),
+                    w,
+                    cx,
+                )
+            }))
+            .into_any_element()
+    }
+
+    /// One card of the Board: its task's name, when it's due, its priority
+    /// or status, list, tags and subtasks; done from its ring; moved by
+    /// dragging it or with its Move menu. Clicking an open one edits it.
+    #[allow(clippy::too_many_arguments)]
+    fn board_card(
+        &self,
+        column_index: usize,
+        position: usize,
+        count: usize,
+        column: BoardColumn,
+        t: &Stored,
+        ctx: &CardContext,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let c = self.colors();
+        let e = &t.event;
+        let uid = e.uid.clone();
+        let key = format!("{column_index}-{position}");
+        let done = column == BoardColumn::Status(TaskStatus::Completed);
+        let moving = self.tasks.moving.as_ref().is_some_and(|(m, _)| *m == uid)
+            || self.tasks.queued_moves.iter().any(|(m, ..)| *m == uid);
+        let meta = |icon: &'static str, text: String, color: u32| {
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .min_w_0()
+                .text_color(rgb(color))
+                .child(icon_el(icon, 12., color))
+                .child(div().min_w_0().truncate().child(text))
+                .into_any_element()
+        };
+        let mut details: Vec<AnyElement> = Vec::new();
+        if done {
+            if let Some(when) =
+                chrono::DateTime::from_timestamp(e.completed_at, 0).filter(|_| e.completed_at != 0)
+            {
+                details.push(meta(
+                    "circle-check",
+                    t!(
+                        "tasks-done-on",
+                        when = when
+                            .with_timezone(&chrono::Local)
+                            .local(t!("dates-weekday-month-day"))
+                    ),
+                    c.muted,
+                ));
+            }
+        } else {
+            let when = due_text(e);
+            if !when.is_empty() {
+                let overdue = Due::of(e, ctx.today) == Due::Overdue;
+                details.push(meta(
+                    "calendar",
+                    if overdue {
+                        t!("calendar-overdue", due = when)
+                    } else {
+                        when
+                    },
+                    if overdue { c.danger } else { c.muted },
+                ));
+            }
+        }
+        let priority_color = match e.priority {
+            1..=4 => Some(c.danger),
+            5 => Some(c.warning),
+            6..=9 => Some(c.accent),
+            _ => None,
+        };
+        // What the columns don't already say: its priority by status, its
+        // status by priority.
+        match column {
+            BoardColumn::Status(_) => {
+                if let Some(color) = priority_color {
+                    details.push(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .text_color(rgb(color))
+                            .child(div().size(px(6.)).rounded_full().bg(rgb(color)))
+                            .child(priority_label(e.priority))
+                            .into_any_element(),
+                    );
+                }
+            }
+            BoardColumn::Priority(_) => {
+                let status = TaskStatus::of(e);
+                if status != TaskStatus::NotStarted {
+                    let column = BoardColumn::Status(status);
+                    details.push(meta(
+                        status_icon(status),
+                        status_label(status).to_owned(),
+                        column_color(column, c),
+                    ));
+                }
+            }
+        }
+        if let Some(parent) = ctx.names.get(&e.parent) {
+            details.push(meta(
+                "corner-down-right",
+                t!("tasks-subtask-of", parent = Self::named(parent)),
+                c.muted,
+            ));
+        }
+        if let Some(n) = ctx.subtasks.get(&e.uid).filter(|n| **n > 0) {
+            details.push(meta("list-checks", t!("tasks-subtasks", n = *n), c.muted));
+        }
+        let list = (ctx.list_name)(&t.calendar);
+        if !list.is_empty() && self.tasks.list.is_none() {
+            details.push(meta("list", list, c.muted));
+        }
+        for tag in e.categories.iter().take(6) {
+            details.push(
+                div()
+                    .px(px(6.))
+                    .max_w(px(160.))
+                    .truncate()
+                    .rounded_full()
+                    .bg(rgb(c.soft))
+                    .text_color(rgb(c.accent))
+                    .child(format!("#{tag}"))
+                    .into_any_element(),
+            );
+        }
+        // Done from its ring (open), or shown done.
+        let ring = priority_color.unwrap_or(c.muted);
+        let mark = if done {
+            div()
+                .size(px(24.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .size(px(18.))
+                        .rounded_full()
+                        .bg(rgb(c.accent))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon_el("check", 11., c.on_accent)),
+                )
+                .into_any_element()
+        } else {
+            let id = format!("task-card-done-{key}");
+            let group = SharedString::from(id.clone());
+            let selector = id.clone();
+            let to = BoardColumn::Status(TaskStatus::Completed);
+            let uid = uid.clone();
+            div()
+                .id(SharedString::from(id))
+                .debug_selector(move || selector)
+                .group(group.clone())
+                .role(Role::CheckBox)
+                .aria_label(t!("tasks-mark-done", summary = e.summary))
+                .aria_toggled(Toggled::False)
+                .focusable()
+                .tab_stop(true)
+                .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
+                .size(px(if self.mobile.on {
+                    super::mobile::TOUCH
+                } else {
+                    24.
+                }))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .child(
+                    div()
+                        .size(px(18.))
+                        .rounded_full()
+                        .border_2()
+                        .border_color(rgb(ring))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .group_hover(group.clone(), move |s| s.bg(rgb(c.soft)))
+                        .child(
+                            div()
+                                .opacity(0.)
+                                .group_hover(group, |s| s.opacity(1.))
+                                .child(icon_el("check", 11., ring)),
+                        ),
+                )
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    // Not the card's own click (its editor).
+                    cx.stop_propagation();
+                    this.handle(Action::Tasks(TaskAction::MoveTo(uid.clone(), to)), w, cx)
+                }))
+                .into_any_element()
+        };
+        // Moved from the keyboard or on a phone: a menu of the columns.
+        let move_menu = self.card_move_menu(&key, &e.summary, &uid, column, cx);
+        let summary = div()
+            .flex_1()
+            .min_w_0()
+            .pt(px(2.))
+            .text_size(c.ts(13.))
+            .line_clamp(3)
+            .when(done, |d| d.line_through().text_color(rgb(c.muted)))
+            .child(Self::named(&e.summary));
+        let body = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .child(mark)
+                    .child(summary)
+                    .child(move_menu),
+            )
+            .when(!details.is_empty(), |d| {
+                d.child(
+                    div()
+                        .pl(px(32.))
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x_2()
+                        .gap_y_1()
+                        .text_size(c.ts(11.5))
+                        .text_color(rgb(c.muted))
+                        .children(details),
+                )
+            });
+        let editing = self.tasks.editing.as_ref() == Some(&Editing::Task(uid.clone()));
+        let id = format!("task-card-{key}");
+        let selector = id.clone();
+        let spoken = if done {
+            t!("tasks-board-card-done", summary = Self::named(&e.summary))
+        } else {
+            Self::named(&e.summary)
+        };
+        div()
+            .id(SharedString::from(id))
+            .debug_selector(move || selector)
+            .role(Role::ListItem)
+            .aria_label(spoken)
+            .aria_position_in_set(position + 1)
+            .aria_size_of_set(count)
+            .when(!done, |d| {
+                let uid = uid.clone();
+                d.aria_description(t!("calendar-edit").to_owned())
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.handle(Action::Tasks(TaskAction::Edit(uid.clone())), w, cx)
+                    }))
+            })
+            .p_2()
+            .rounded(px(radius_md()))
+            .border_1()
+            .border_color(rgb(if editing { c.accent } else { c.border }))
+            .bg(rgb(if editing { c.soft } else { c.raised }))
+            .when(!editing, |d| d.hover(move |s| s.border_color(rgb(c.muted))))
+            .when(moving, |d| d.opacity(0.6))
+            .when(!self.mobile.on && !moving, |d| {
+                d.on_drag(
+                    TaskCardDrag {
+                        uid: uid.clone(),
+                        label: Self::named(&e.summary),
+                    },
+                    move |d: &TaskCardDrag, offset, _, cx| {
+                        cx.new(|_| super::organize::MailDragPreview {
+                            label: d.label.clone().into(),
+                            c,
+                            offset,
+                        })
+                    },
+                )
+            })
+            .child(body)
+            .into_any_element()
+    }
+
+    /// A card's Move menu: a small button that opens the columns to move
+    /// it to (task `uid`, in `column`), the one it's in checked. The menu
+    /// is made when opened, not for every card on every frame.
+    fn card_move_menu(
+        &self,
+        key: &str,
+        summary: &str,
+        uid: &str,
+        column: BoardColumn,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let c = self.colors();
+        let id: SharedString = format!("task-card-move-{key}").into();
+        let selector = id.to_string();
+        let open = self
+            .menu
+            .as_ref()
+            .is_some_and(|m| m.owner.as_ref() == Some(&id));
+        let uid = uid.to_owned();
+        let anchor = Rc::new(Cell::new(Bounds::default()));
+        let label = t!("tasks-move-task", summary = Self::named(summary));
+        let tip: SharedString = label.clone().into();
+        let size = if self.mobile.on {
+            super::mobile::TOUCH
+        } else {
+            24.
+        };
+        div()
+            .id(id.clone())
+            .debug_selector(move || selector)
+            .role(Role::Button)
+            .aria_label(label)
+            .aria_expanded(open)
+            .focusable()
+            .tab_stop(true)
+            .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
+            .relative()
+            .size(px(size))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(radius_sm()))
+            .cursor_pointer()
+            .hover(move |s| s.bg(rgb(c.soft)))
+            .child(icon_el("ellipsis", 14., c.muted))
+            .child(
+                canvas(
+                    {
+                        let anchor = anchor.clone();
+                        move |bounds, _, _| anchor.set(bounds)
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
+            .on_click(cx.listener(move |this, _, w, cx| {
+                // Not the card's own click (its editor).
+                cx.stop_propagation();
+                let entries: Vec<Entry> = BoardColumn::all(column.grouping())
+                    .into_iter()
+                    .map(|to| {
+                        checked(
+                            column_label(to),
+                            to == column,
+                            Action::Tasks(TaskAction::MoveTo(uid.clone(), to)),
+                        )
+                    })
+                    .collect();
+                this.open_dropdown(id.clone(), anchor.get(), entries, w, cx)
+            }))
+    }
+
     /// A group's name over its tasks, with how many there are.
     fn tasks_group_title(&self, title: &str, count: usize, alert: bool) -> Div {
         let c = self.colors();
@@ -1666,6 +2861,15 @@ impl MailApp {
                     .into_any_element(),
             );
         }
+        // Under way or waiting, as the Board's columns say.
+        let status = TaskStatus::of(e);
+        if matches!(status, TaskStatus::InProgress | TaskStatus::Waiting) {
+            details.push(meta(
+                Some(status_icon(status)),
+                status_label(status).to_owned(),
+                column_color(BoardColumn::Status(status), c),
+            ));
+        }
         if !e.recurrence.is_empty() {
             details.push(meta(
                 Some("refresh"),
@@ -1758,6 +2962,20 @@ impl MailApp {
                 cx,
             ));
         }
+        // Focus time for it, at the next free time; or dragged onto the
+        // calendar (the sidebar's Calendar opens it) where it should go.
+        if self.can_block_time() {
+            actions = actions.child(self.icon_action(
+                SharedString::from(format!("task-block-{i}")),
+                &t!("calendar-views-block-time-for", title = e.summary),
+                "calendar-plus",
+                Action::Calendar(super::calendar_views::CalAction::Block(
+                    vec![super::time_blocks::BlockItem::Task(uid.clone())],
+                    super::time_blocks::BlockAt::Next,
+                )),
+                cx,
+            ));
+        }
         if depth == 0 {
             actions = actions.child(self.icon_action(
                 SharedString::from(format!("task-subtask-{i}")),
@@ -1831,6 +3049,15 @@ impl MailApp {
             .when(position > 0, |d| d.border_t_1().border_color(rgb(c.border)))
             .when(editing, |d| d.bg(rgb(c.soft)))
             .when(!editing, |d| d.hover(move |s| s.bg(rgb(c.surface))))
+            .when(!self.mobile.on, |d| {
+                d.on_drag(
+                    super::time_blocks::BlockDrag {
+                        items: vec![super::time_blocks::BlockItem::Task(uid.clone())],
+                        label: e.summary.clone(),
+                    },
+                    super::time_blocks::drag_preview(c, "tasks"),
+                )
+            })
             .flex()
             .items_center()
             .gap_3()
@@ -1841,11 +3068,14 @@ impl MailApp {
     }
 
     /// The tasks done lately, each to open again.
-    fn completed_list(&self, list_name: &dyn Fn(&str) -> String, cx: &Context<Self>) -> AnyElement {
+    fn completed_list(
+        &self,
+        done: Vec<Stored>,
+        list_name: &dyn Fn(&str) -> String,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let c = self.colors();
-        let done: Vec<Stored> = self
-            .backend
-            .completed_tasks()
+        let done: Vec<Stored> = done
             .into_iter()
             .filter(|t| self.shows_calendar(&t.calendar))
             .filter(|t| self.tasks.list.as_ref().is_none_or(|l| &t.calendar == l))
@@ -2025,6 +3255,20 @@ impl MailApp {
                 .collect(),
             cx,
         );
+        let statuses = self.segmented(
+            "task-status",
+            OPEN_STATUSES
+                .into_iter()
+                .map(|s| {
+                    (
+                        status_label(s).to_owned(),
+                        act(TaskAction::Status(s)),
+                        self.tasks.status == s,
+                    )
+                })
+                .collect(),
+            cx,
+        );
         // A subtask stays in its parent's list.
         let choose_list = self.tasks.parent.is_empty() && lists.len() > 1;
         let list_choice = choose_list.then(|| {
@@ -2188,6 +3432,14 @@ impl MailApp {
                     .gap_1()
                     .child(label(t!("tasks-priority")))
                     .child(priorities),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(label(t!("tasks-status")))
+                    .child(statuses),
             )
             .children(list_choice.map(|l| {
                 div()

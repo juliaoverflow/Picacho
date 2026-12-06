@@ -30,6 +30,13 @@ rm -rf "$bundle/Contents/Helpers" "$bundle/Contents/PlugIns" "$bundle/Contents/F
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp "target/$profile/picacho" "$bundle/Contents/MacOS/picacho"
 cp packaging/Info.plist "$bundle/Contents/Info.plist"
+# The command line: Contents/Resources/bin/picacho finds the app through
+# any symbolic link to it on PATH, which install-cli.sh makes (or a
+# Homebrew cask's `binary`). Resources, sealed by the bundle's signature.
+rm -rf "$bundle/Contents/Resources/bin"
+mkdir -p "$bundle/Contents/Resources/bin"
+install -m 755 packaging/macos/picacho-cli "$bundle/Contents/Resources/bin/picacho"
+install -m 755 packaging/macos/install-cli.sh "$bundle/Contents/Resources/install-cli.sh"
 if [ -f assets/AppIcon.icns ]; then
     cp assets/AppIcon.icns "$bundle/Contents/Resources/AppIcon.icns"
 fi
@@ -70,6 +77,22 @@ if command -v swiftc >/dev/null 2>&1; then
         summarize=yes
     else
         echo "Leaving out Apple's summaries: libpicacho_summarize.dylib didn't build."
+    fi
+fi
+# AVSpeechSynthesizer, for reading messages and digests aloud: loaded the same
+# way (src/manage/speech/engine/apple.rs). Without it, Read Aloud says it
+# isn't available on this Mac.
+speech=no
+if command -v swiftc >/dev/null 2>&1; then
+    mkdir -p "$bundle/Contents/Frameworks"
+    if swiftc -O -emit-library -module-name PicachoSpeech \
+        -target "$(uname -m)-apple-macos12.0" \
+        -framework AVFoundation \
+        packaging/apple/speech.swift \
+        -o "$bundle/Contents/Frameworks/libpicacho_speech.dylib"; then
+        speech=yes
+    else
+        echo "Leaving out reading aloud: libpicacho_speech.dylib didn't build."
     fi
 fi
 # Ad-hoc signatures change identity on rebuild and can invalidate Keychain ACLs.
@@ -236,6 +259,14 @@ if [ "$summarize" = yes ]; then
     else
         codesign --force --options runtime --timestamp --sign "$identity" \
             "$bundle/Contents/Frameworks/libpicacho_summarize.dylib"
+    fi
+fi
+if [ "$speech" = yes ]; then
+    if [ "$identity" = - ]; then
+        codesign --force --sign - "$bundle/Contents/Frameworks/libpicacho_speech.dylib"
+    else
+        codesign --force --options runtime --timestamp --sign "$identity" \
+            "$bundle/Contents/Frameworks/libpicacho_speech.dylib"
     fi
 fi
 if [ "$identity" = - ]; then

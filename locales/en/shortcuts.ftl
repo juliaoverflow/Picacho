@@ -193,3 +193,61 @@ shortcuts-reset-all-shortcuts = Reset All Shortcuts
 shortcuts-find-in-draft = Find and Replace in Message
 
 shortcuts-redirect = Redirect
+
+# Settings → Keyboard Shortcuts: built-in sets of shortcuts from other mail
+# apps, chosen in one click (src/display/shortcut_presets.rs).
+shortcuts-presets = Presets
+
+shortcuts-presets-explained = Start from the shortcuts of the app you're used to, then change any of them below.
+
+# Picacho's own shortcuts, every action's default.
+shortcuts-preset-picacho = Picacho Default
+
+shortcuts-preset-picacho-about = Picacho's own shortcuts, as in its menus
+
+# Gmail's keyboard shortcuts, which Superhuman shares. Product names: keep.
+shortcuts-preset-gmail = Gmail / Superhuman
+
+# The keys named are typed as is: E, #, G then I. Keep them.
+shortcuts-preset-gmail-about = E archives, # deletes, G then I goes to the inbox
+
+shortcuts-preset-apple-mail = Apple Mail
+
+# ⌘R, ⌃⌘A: keys, keep them. On Windows and Linux ⌘ is Ctrl.
+shortcuts-preset-apple-mail-about = ⌘R replies, ⌃⌘A archives, ⌘⌫ deletes
+
+shortcuts-preset-thunderbird = Thunderbird
+
+# Ctrl+L, A, M: keys, keep them.
+shortcuts-preset-thunderbird-about = Ctrl+L forwards, A archives, M marks as read
+
+# Vim, the text editor, and Mutt, the terminal mail app. Product names: keep.
+shortcuts-preset-vim = Vim / Mutt
+
+# J, K, D, /: keys, keep them.
+shortcuts-preset-vim-about = J and K move, D deletes, / searches
+
+# Choosing a preset while shortcuts were changed: asked before replacing them.
+shortcuts-preset-replaces-changes = { $count ->
+        [one] Your changed shortcut will be replaced by { $preset }'s.
+       *[other] Your { $count } changed shortcuts will be replaced by { $preset }'s.
+    }
+
+shortcuts-keep-my-shortcuts = Keep My Shortcuts
+
+# The button that confirms the preset: “Use Gmail / Superhuman”.
+shortcuts-use-preset = Use { $preset }
+
+# Under the presets, once some shortcuts were changed from the chosen one.
+shortcuts-changed-from-preset = { $count ->
+        [one] One shortcut changed from { $preset }
+       *[other] { $count } shortcuts changed from { $preset }
+    }
+
+shortcuts-now-using-preset = Now using { $preset } shortcuts
+
+# Reset All Shortcuts with a preset chosen: back to that preset's keys.
+shortcuts-every-shortcut-is-back-to-preset = Every shortcut is back to { $preset }'s
+
+# The shortcuts file names a preset Picacho doesn't have.
+shortcuts-the-preset-isnt-known = the shortcuts preset “{ $preset }” isn't known; using { $default }

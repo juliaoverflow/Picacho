@@ -67,14 +67,6 @@ server-extras-took-relayed-mail =
        *[other] { $n } messages récupérés dans la boîte de réception.
     }
 
-server-extras-tls-reports-for = Rapports TLS pour { $domain }
-
-server-extras-tls-reports-caption = Si les serveurs de messagerie qui distribuent du courrier à votre domaine sont invités à rapporter le déroulement du chiffrement (TLS-RPT).
-
-server-extras-tls-reports-go-to = Les serveurs de messagerie envoient leurs rapports à { $to }.
-
-server-extras-no-tls-reports = { $domain } ne demande aucun rapport TLS. Pour en recevoir, publiez un enregistrement TXT à _smtp._tls.{ $domain } comme « v=TLSRPTv1; rua=mailto:reports@{ $domain } ».
-
 server-extras-add-note = Ajouter une note
 
 server-extras-note = Note
@@ -94,3 +86,14 @@ server-extras-shared-with-everyone = Partagée avec tout le monde
 server-extras-the-server-kept-the-search = Le serveur n'a pas supprimé la recherche.
 
 server-extras-search-removed-from-the-server = « { $name } » supprimée du serveur.
+
+server-extras-domain-health-for = Santé du domaine { $domain }
+server-extras-domain-health-caption = Vérifie les enregistrements DNS qui permettent aux autres serveurs de messagerie de faire confiance au courrier de votre domaine et de lui en distribuer de façon sûre : SPF, DKIM, DMARC, MX, MTA-STS, DANE, TLS-RPT, BIMI et votre annuaire de clés web (WKD).
+server-extras-health-check = Vérification
+server-extras-health-result = Résultat
+server-extras-health-details = Détails
+server-extras-health-good = Bon
+server-extras-health-weak = Pourrait être renforcé
+server-extras-health-bad = À corriger
+server-extras-health-absent = Non configuré
+server-extras-health-unknown = Vérification impossible

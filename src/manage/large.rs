@@ -302,6 +302,7 @@ impl Backend {
         next.answered = m.answered;
         next.forwarded = m.forwarded;
         next.mdn_sent = m.mdn_sent;
+        next.set_pinned(m.pinned());
         next.set_thread_id(m.thread_id());
         next.gmail_id = m.gmail_id;
         Ok(next)

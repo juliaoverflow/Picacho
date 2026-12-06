@@ -55,6 +55,10 @@ manage-archive-marked-deleted = { $count ->
        *[other] { $count } marked deleted in the file were kept
     }
 
+# src/manage/automation/scopes.rs
+
+manage-automation-too-many-settings = Too many folders are kept from programs to save. Keep a folder they’re in from programs instead.
+
 # src/manage/avatar.rs
 
 manage-avatar-this-image-could-not-be-read = This image could not be read.
@@ -353,6 +357,32 @@ manage-calendar-invited-you = { $who } invited you to { $event }.
 manage-calendar-someone-invited-you = Someone invited you to { $event }.
 
 manage-calendar-was-cancelled = { $event } was cancelled.
+
+# src/manage/compose_assist/mod.rs
+
+manage-compose-assist-turn-on-first = Turn on Writing help first.
+
+manage-compose-assist-unavailable = Nothing on this device helps write in this language.
+
+manage-compose-assist-download-first = Download the writing model first (Settings → Local AI → Writing help).
+
+manage-compose-assist-nothing-written = Write something first, or select the text to work on.
+
+manage-compose-assist-no-message = There’s no message to suggest replies to.
+
+manage-compose-assist-too-long = This is too long to work on at once. Select a part of it and try again.
+
+manage-compose-assist-empty = { $service } wrote nothing usable.
+
+manage-compose-assist-strayed = { $service } wrote something other than what was asked. Try again.
+
+# src/manage/summarize/system.rs: writing help
+
+manage-compose-assist-system-failed = { $service } couldn’t help with this text.
+
+manage-compose-assist-system-refused = { $service } declined to help with this text.
+
+manage-compose-assist-system-too-long = This text is too long for { $service }. Select a part of it and try again.
 
 # src/manage/composing.rs
 
@@ -1341,6 +1371,9 @@ manage-widgets-refund = Refund
 
 manage-widgets-purchase = Purchase
 
+# A trip in a widget, while mail is hidden outside Picacho
+manage-widgets-trip = Trip
+
 manage-widgets-no-title = (No title)
 
 manage-widgets-picacho-open-to-sign-in = Picacho — open to sign in
@@ -1496,6 +1529,11 @@ manage-organize-choose-a-template = Choose the template to reply with
 manage-organize-commands-arent-run-here = Rules can't run commands on this device
 
 manage-organize-the-command-isnt-valid = The command isn't complete: check its quotes
+
+# $extension: the extension's id
+manage-organize-run-extension = Send to extension “{ $extension }”
+
+manage-organize-choose-an-extension = Choose the extension to send it to
 
 manage-organize-type-valid-addresses = Type the addresses to send to, separated by commas
 
@@ -1710,3 +1748,50 @@ manage-cloud-icloud-upload-slow = iCloud is taking too long to upload the file.
 manage-cloud-icloud-no-link = iCloud didn’t make a link to the file: { $reason }
 
 manage-cloud-proton-drive-upload-failed = Proton Drive didn’t take the file
+
+# src/manage/vault_keys.rs: the database key wrapped by security keys.
+
+manage-vault-keys-the-local-database-is-locked-with = Picacho's local database is locked with a security key. Plug one in that was set up for it, and touch it.
+
+manage-vault-keys-the-keychain-kept-its-copy = The system keychain kept its copy of the database key, so it isn't yet guarded by the security key alone. Try again.
+
+manage-vault-keys-the-file-is-damaged = The file with the database key wrapped by your security keys (mail.sqlite3.securitykeys) is damaged.
+
+manage-vault-keys-at-most = At most { $most } security keys can be set up.
+
+manage-vault-keys-already-set-up = This security key is set up already.
+
+manage-vault-keys-couldnt-wrap = Couldn't encrypt the database key with the security key.
+
+manage-vault-keys-didnt-unwrap = This security key didn't give the secret it gave when it was set up (was it reset, or its PIN added or removed?). Use another key set up for Picacho.
+
+manage-vault-keys-couldnt-read = Couldn't read which security keys keep the database key.
+
+manage-vault-keys-couldnt-save = Couldn't save the database key wrapped by the security key.
+
+manage-vault-keys-couldnt-remove = Couldn't remove the database key wrapped by your security keys.
+
+manage-vault-keys-encrypt-first = Encrypt the local database first.
+
+manage-vault-keys-changed-meanwhile = The security keys changed while this one was being set up. Try again.
+
+manage-outgoing-cloud-not-allowed = Your organization doesn’t allow this cloud storage.
+
+manage-delegation-send-as-denied = { $account } may not send as { $mailbox }. Ask its administrator for Send As permission on that mailbox, or choose Send on Behalf for it in Settings if that is what was given.
+
+manage-delegation-on-behalf-denied = { $account } may not send on behalf of { $mailbox }. Ask its administrator for Send on Behalf permission on that mailbox, or choose Send As for it in Settings if that is what was given.
+
+manage-delegation-send-as-caption = Shared mailbox · sent as it through { $email }
+
+manage-delegation-on-behalf-caption = Delegated · { $name } on behalf of it
+
+manage-delegation-on-behalf-line = { $name } on behalf of { $mailbox }
+manage-headless-drafts-couldnt-attach = “{ $name }” couldn't be attached to the draft.
+
+manage-delegation-copy-not-allowed = The copy of this message is in your own Sent Items: Microsoft hasn't yet let Picacho keep copies in { $mailbox }'s. Save that address again in Settings to allow it.
+
+manage-delegation-copy-unreachable = The copy of this message is in your own Sent Items: your account can't open { $mailbox }'s Sent Items. Its administrator can give you access to that mailbox.
+
+manage-delegation-copy-access-declined = Microsoft didn't give Picacho access to send from shared mailboxes, so their copies can't be kept in their own Sent Items.
+
+manage-delegation-no-shared-list = Only Exchange accounts can list the shared mailboxes you may open.

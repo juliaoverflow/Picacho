@@ -61,7 +61,7 @@ print-more-pages-not-shown = { $count ->
         [many] تُطبع { $count } صفحة إضافية لا تُعرض هنا
        *[other] تُطبع { $count } صفحة إضافية لا تُعرض هنا
     }
-print-too-many-pages = صفحات كثيرة جدًا: يُستبعد ما لا يتسع في 1000 صفحة (أو 200 لرسالة واحدة).
+print-too-many-pages = صفحات كثيرة جدًا: يُستبعد ما لا يتسع في 5000 صفحة (أو 500 لرسالة واحدة)، وتذكر الصفحات ذلك.
 print-nothing-to-print = لا شيء للطباعة.
 print-save-as = الحفظ بصيغة
 print-text = نص
@@ -88,3 +88,67 @@ print-saving = جارٍ الحفظ…
 print-saved-as-html = حُفظ بصيغة HTML
 print-saved-as-text = حُفظ كنص
 print-couldnt-save = تعذّر حفظ الملف: { $e }
+
+print-conversation-title = { $subject } ({ $count ->
+        [one] رسالة واحدة
+        [two] رسالتان
+        [few] { $count } رسائل
+        [many] { $count } رسالة
+       *[other] { $count } رسالة
+    })
+
+print-print-conversation = طباعة المحادثة…
+
+print-save-conversation-as-pdf = حفظ المحادثة بصيغة PDF…
+
+print-message-id = Message-ID
+
+print-message-of = الرسالة { $number } من { $count }
+
+print-only-the-preview = تعذّر تنزيل هذه الرسالة كاملة، لذا طُبعت معاينتها فقط.
+
+print-date-span = { $first } – { $last }
+
+print-people = الأشخاص: { $people }
+
+print-people-and-more = الأشخاص: { $people } و{ $count ->
+        [one] شخص آخر
+        [two] شخصان آخران
+        [few] { $count } أشخاص آخرين
+        [many] { $count } شخصًا آخر
+       *[other] { $count } شخص آخر
+    }
+
+print-printed-on = طُبع في { $date }
+
+print-subject = الموضوع
+
+print-page = الصفحة
+
+print-contents = المحتويات
+
+print-contents-page = البدء بصفحة محتويات
+
+print-archival = PDF للأرشفة (PDF/A-2b) عند الحفظ
+
+print-message-cut-short = تتجاوز هذه الرسالة أقصى عدد من الصفحات يُطبع لرسالة واحدة: أُسقط باقيها.
+
+print-messages-left-out = { $count ->
+        [one] لم تُطبع رسالة أخرى: تتوقف الطباعة الواحدة عند { $pages } صفحة.
+        [two] لم تُطبع رسالتان أخريان: تتوقف الطباعة الواحدة عند { $pages } صفحة.
+        [few] لم تُطبع { $count } رسائل أخرى: تتوقف الطباعة الواحدة عند { $pages } صفحة.
+        [many] لم تُطبع { $count } رسالة أخرى: تتوقف الطباعة الواحدة عند { $pages } صفحة.
+       *[other] لم تُطبع { $count } رسالة أخرى: تتوقف الطباعة الواحدة عند { $pages } صفحة.
+    }
+
+print-laying-out-messages = جارٍ تنسيق الرسالة { $done } من { $count }…
+
+print-progress = جارٍ تجهيز الرسالة { $done } من { $count }…
+
+print-saved-not-archival = حُفظ بصيغة PDF؛ تعذّر جعله للأرشفة (PDF/A)، فهو ملف PDF عادي.
+
+print-finding-conversation = جارٍ البحث عن باقي المحادثة…
+
+print-conversation-not-completed = تعذّر الوصول إلى الخادم: لا تُضمَّن إلا رسائل المحادثة الموجودة على هذا الجهاز.
+
+print-saved-archival-outlined = حُفظ بصيغة PDF للأرشفة (PDF/A). رُسم بعض النص كأشكال فلا يمكن البحث فيه: لا يسمح خطه بتضمينه.

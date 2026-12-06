@@ -43,10 +43,6 @@ server-extras-took-relayed-mail = { $n ->
         [many] استُلمت { $n } رسالة إلى الوارد.
        *[other] استُلمت { $n } رسالة إلى الوارد.
     }
-server-extras-tls-reports-for = تقارير TLS لـ { $domain }
-server-extras-tls-reports-caption = هل يُطلب من خوادم البريد التي تسلّم إلى نطاقك أن تبلّغ عن كيفية سير التشفير (TLS-RPT).
-server-extras-tls-reports-go-to = ترسل خوادم البريد تقاريرها إلى { $to }.
-server-extras-no-tls-reports = لا يطلب { $domain } تقارير TLS. للحصول عليها، انشر سجل TXT في _smtp._tls.{ $domain } مثل «v=TLSRPTv1; rua=mailto:reports@{ $domain }».
 server-extras-add-note = إضافة ملاحظة
 server-extras-note = ملاحظة
 server-extras-the-server-kept-no-note = لم يحتفظ الخادم بالملاحظة.
@@ -57,3 +53,14 @@ server-extras-shared-search-in-menu = مشترك على الخادم: { $name }
 server-extras-shared-with-everyone = مشترك مع الجميع
 server-extras-the-server-kept-the-search = لم يزل الخادم عملية البحث.
 server-extras-search-removed-from-the-server = أُزيلت «{ $name }» من الخادم.
+
+server-extras-domain-health-for = حالة النطاق { $domain }
+server-extras-domain-health-caption = يفحص سجلات DNS التي تتيح لخوادم البريد الأخرى الوثوق ببريد نطاقك وتسليمه إليه بأمان: SPF وDKIM وDMARC وMX وMTA-STS وDANE وTLS-RPT وBIMI ودليل مفاتيح الويب (WKD).
+server-extras-health-check = الفحص
+server-extras-health-result = النتيجة
+server-extras-health-details = التفاصيل
+server-extras-health-good = جيد
+server-extras-health-weak = يمكن تقويته
+server-extras-health-bad = يحتاج إلى انتباه
+server-extras-health-absent = غير مُعَدّ
+server-extras-health-unknown = تعذّر الفحص

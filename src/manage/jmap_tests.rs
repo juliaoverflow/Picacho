@@ -5531,6 +5531,7 @@ fn jmap_dated_archives_and_cleanup_rules() -> Result<()> {
         &[super::Moved {
             before: m.clone(),
             change: Change::Move(Folder::Archive),
+            pinned_here: false,
         }],
     )?;
     assert_eq!(back, 1);

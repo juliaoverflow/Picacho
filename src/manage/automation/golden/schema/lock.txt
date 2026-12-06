@@ -1,0 +1,10 @@
+{"command":"lock","limits":[],"scope":"off","tier":"action","transport":"socket"}
+input {"additionalProperties":false,"type":"object"}
+input.command {"const":"lock"}
+output {"additionalProperties":false,"type":"object"}
+output.was_locked! {"type":"boolean"}
+dry_run {"additionalProperties":false,"type":"object"}
+dry_run.request! {"additionalProperties":false,"type":"object"}
+dry_run.request!.command! {"const":"lock"}
+records.summary {"additionalProperties":false,"type":"object"}
+records.summary.was_locked! {"type":"boolean"}

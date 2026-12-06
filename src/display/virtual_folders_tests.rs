@@ -530,3 +530,59 @@ fn favorites_show_in_the_collapsed_sidebar(cx: &mut TestAppContext) {
         assert_eq!(this.mailbox(), receipts());
     });
 }
+
+/// A virtual folder taking in the inbox doesn't count inbox mail waiting
+/// for its delivery (`manage::delivery`), as it doesn't list it; one of
+/// other folders counts as before.
+#[test]
+fn waiting_inbox_mail_isnt_counted_in_virtual_folders() {
+    let store = store();
+    let now = chrono::Utc::now().timestamp();
+    let row = |id: &str, folder: Folder, date: i64| Mail {
+        id: id.into(),
+        account: "a".into(),
+        from: "x@shop.example".into(),
+        folder,
+        unread: true,
+        date,
+        ..Mail::default()
+    };
+    store
+        .save_messages(&[
+            row("a:old", Folder::Inbox, now - 7200),
+            row("a:new", Folder::Inbox, now - 600),
+            row("a:kept", Folder::Archive, now - 600),
+        ])
+        .unwrap();
+    let scope = |mailbox: Folder| {
+        vec![FolderRef {
+            account: "a".into(),
+            mailbox: mailbox.into(),
+            email: String::new(),
+        }]
+    };
+    let (inbox, all, archive) = (
+        scope(Folder::Inbox),
+        scope(Folder::All),
+        scope(Folder::Archive),
+    );
+    let count = || {
+        super::virtual_folders::count_unread(
+            &store,
+            vec![inbox.clone(), all.clone(), archive.clone()],
+        )
+    };
+    let before = count();
+    assert_eq!((before[&inbox], before[&all], before[&archive]), (2, 3, 1));
+    // One delivery a day, two minutes from now; delivered by hand an hour
+    // ago: the newer inbox message waits.
+    let local = chrono::Local::now();
+    let minute = chrono::Timelike::hour(&local) * 60 + chrono::Timelike::minute(&local);
+    let mut control = crate::manage::inbox_control::InboxControl::default();
+    control.delivery.set_enabled(true, 0);
+    control.delivery.times = vec![((minute + 2) % (24 * 60)) as u16];
+    control.delivery.deliver_now(now - 3600);
+    control.save(&store);
+    let after = count();
+    assert_eq!((after[&inbox], after[&all], after[&archive]), (1, 2, 1));
+}

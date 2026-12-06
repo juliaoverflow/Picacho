@@ -73,11 +73,13 @@ impl FindTime {
     }
 
     /// `who`'s busy time, as found (`None`: not known, or not yet).
+    #[cfg(test)]
     pub(super) fn busy_of(&self, who: &str) -> Option<&[(i64, i64)]> {
         self.of(who).map(|f| f.busy.as_slice())
     }
 
     /// Everyone's busy time, together.
+    #[cfg(test)]
     pub(super) fn anyone_busy(&self) -> Vec<(i64, i64)> {
         merged(
             self.found

@@ -83,7 +83,7 @@ fn replies_open_inline_and_reply_all_copies_others(cx: &mut TestAppContext) {
         reply_placement: ReplyPlacement::Window,
         ..ComposeOptions::default()
     };
-    act(&view, Action::SetComposeOptions(options), cx);
+    act(&view, Action::SetComposeOptions(Box::new(options)), cx);
     let other = view.read_with(cx, |this, _| this.messages[3].id.clone());
     act(&view, Action::Select(other), cx);
     act(&view, Action::Reply(false), cx);
@@ -379,6 +379,125 @@ fn sending_addresses_are_added_in_settings_and_offered_in_from(cx: &mut TestAppC
                 .is_empty()
         );
     });
+}
+
+/// A shared mailbox sent on behalf of is chosen in the address's form,
+/// saved, answered from when mail came to it, and shown in From as whose
+/// it is.
+#[gpui::test]
+fn delegated_mailboxes_are_set_in_settings_and_shown_in_from(cx: &mut TestAppContext) {
+    use crate::manage::model::Delegation;
+    let (view, cx, store) = two_accounts(cx);
+    let work = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+    act(&view, Action::AccountSettings(work.clone()), cx);
+    act(&view, Action::AddIdentity(work.clone()), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("identity-delegation-0").is_some());
+    act(
+        &view,
+        Action::SetIdentityDelegation(Delegation::OnBehalf),
+        cx,
+    );
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.identity_inputs[0], "boss@example.com", w, cx);
+        MailApp::set(&this.identity_inputs[1], "Bo Chief", w, cx);
+        this.handle(Action::SaveIdentity, w, cx);
+    });
+    cx.run_until_parked();
+    let boss = view.read_with(cx, |this, _| {
+        assert!(this.identity_edit.is_none(), "the form closes once saved");
+        let a = this.accounts.iter().find(|a| a.id == work).unwrap();
+        a.identities[0].clone()
+    });
+    assert_eq!(boss.delegation, Delegation::OnBehalf);
+    let saved = store.accounts().unwrap();
+    assert_eq!(
+        saved.iter().find(|a| a.id == work).unwrap().identities[0].delegation,
+        Delegation::OnBehalf
+    );
+    // Editing it again keeps its choice.
+    act(
+        &view,
+        Action::EditIdentity(work.clone(), boss.id.clone()),
+        cx,
+    );
+    view.read_with(cx, |this, _| {
+        assert_eq!(
+            this.identity_edit.as_ref().unwrap().delegation,
+            Delegation::OnBehalf
+        );
+    });
+    act(&view, Action::CancelIdentity, cx);
+    // Mail to the mailbox is answered from it, and From says so.
+    let id = view.read_with(cx, |this, _| {
+        this.messages
+            .iter()
+            .find(|m| m.account == work)
+            .unwrap()
+            .id
+            .clone()
+    });
+    view.update(cx, |this, _| {
+        let m = this.messages.iter_mut().find(|m| m.id == id).unwrap();
+        m.to = "Bo Chief <boss@example.com>".into();
+        store.save_messages(std::slice::from_ref(m)).unwrap();
+    });
+    act(&view, Action::Select(id.clone()), cx);
+    act(&view, Action::Reply(false), cx);
+    let composer = view.read_with(cx, |this, cx| {
+        let composer = this.composers.last().unwrap().clone();
+        assert_eq!(composer.read(cx).draft.identity, boss.id);
+        composer
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("compose-from-delegated").is_some());
+    composer.update(cx, |c, _| c.open_from_menu());
+    frame(cx);
+    assert!(cx.debug_bounds("from-delegated-0").is_some());
+}
+
+/// A shared mailbox found by Exchange opens the address form as Send As;
+/// keeping its copies in its own Sent Items is offered only where the
+/// account can (Microsoft Graph, Exchange Web Services).
+#[gpui::test]
+fn shared_mailboxes_are_added_as_send_as_with_their_copies_where_possible(cx: &mut TestAppContext) {
+    use crate::manage::model::{Delegation, Provider};
+    let (view, cx, _store) = two_accounts(cx);
+    let work = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+    act(&view, Action::AccountSettings(work.clone()), cx);
+    act(
+        &view,
+        Action::AddSharedMailbox(work.clone(), "sales@example.com".into(), "Sales".into()),
+        cx,
+    );
+    frame(cx);
+    view.read_with(cx, |this, cx| {
+        let edit = this.identity_edit.as_ref().unwrap();
+        assert_eq!(edit.delegation, Delegation::SendAs);
+        assert_eq!(
+            MailApp::value(&this.identity_inputs[0], cx),
+            "sales@example.com"
+        );
+        assert_eq!(MailApp::value(&this.identity_inputs[1], cx), "Sales");
+    });
+    // Through IMAP and SMTP: not offered.
+    assert!(cx.debug_bounds("identity-copy-to-mailbox").is_none());
+    // Through Microsoft Graph: offered, and switched.
+    view.update(cx, |this, _| {
+        let a = this.accounts.iter_mut().find(|a| a.id == work).unwrap();
+        a.provider = Provider::Outlook;
+        a.api = true;
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("identity-copy-to-mailbox").is_some());
+    act(&view, Action::ToggleIdentityCopy, cx);
+    view.read_with(cx, |this, _| {
+        assert!(this.identity_edit.as_ref().unwrap().copy_to_mailbox);
+    });
+    // One's own address isn't offered it.
+    act(&view, Action::SetIdentityDelegation(Delegation::Own), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("identity-copy-to-mailbox").is_none());
 }
 
 /// Each sending address's automatic Cc and Bcc are set in Settings, put
@@ -1331,7 +1450,7 @@ fn replies_and_signatures_are_placed_as_chosen(cx: &mut TestAppContext) {
     use crate::manage::composing::{ReplyStyle, SignaturePlacement};
     let (view, cx, _) = two_accounts(cx);
     let reply = |options: ComposeOptions, index: usize, cx: &mut VisualTestContext| {
-        act(&view, Action::SetComposeOptions(options), cx);
+        act(&view, Action::SetComposeOptions(Box::new(options)), cx);
         let id = view.read_with(cx, |this, _| this.messages[index].id.clone());
         act(&view, Action::Select(id), cx);
         act(&view, Action::Reply(false), cx);
@@ -1558,7 +1677,11 @@ fn sending_outside_the_organization_asks_first(cx: &mut TestAppContext) {
 
     let mut options = view.read_with(cx, |this, _| this.compose_options.clone());
     options.warn_external_recipients = true;
-    act(&view, Action::SetComposeOptions(options.clone()), cx);
+    act(
+        &view,
+        Action::SetComposeOptions(Box::new(options.clone())),
+        cx,
+    );
     // The sender's own domain is the organization; only Eve is outside it.
     assert_eq!(
         doubts(&composer, cx),
@@ -1653,7 +1776,7 @@ fn replies_to_many_people_ask_first(cx: &mut TestAppContext) {
     composer.update(cx, |c, _| c.draft.forwarding = false);
     let mut options = view.read_with(cx, |this, _| this.compose_options.clone());
     options.confirm_reply_to = 0;
-    act(&view, Action::SetComposeOptions(options), cx);
+    act(&view, Action::SetComposeOptions(Box::new(options)), cx);
     assert!(doubts(&composer, cx).is_empty());
 }
 
@@ -1672,7 +1795,7 @@ fn settings_set_the_organization_and_large_reply_guardrails(cx: &mut TestAppCont
     let mut options = view.read_with(cx, |this, _| this.compose_options.clone());
     options.warn_external_recipients = true;
     options.confirm_reply_to = 20;
-    act(&view, Action::SetComposeOptions(options), cx);
+    act(&view, Action::SetComposeOptions(Box::new(options)), cx);
     frame(cx);
     assert!(cx.debug_bounds("internal-domains").is_some());
 
@@ -1849,7 +1972,7 @@ fn signatures_without_their_line_are_still_found(cx: &mut TestAppContext) {
         reply_placement: ReplyPlacement::Window,
         ..ComposeOptions::default()
     };
-    act(&view, Action::SetComposeOptions(options), cx);
+    act(&view, Action::SetComposeOptions(Box::new(options)), cx);
     let id = view.read_with(cx, |this, _| this.messages[2].id.clone());
     act(&view, Action::Select(id), cx);
     act(&view, Action::Reply(false), cx);
@@ -2170,4 +2293,31 @@ fn rich_text_reads_pictures_as_their_descriptions(cx: &mut TestAppContext) {
     assert!((at - picture.left()).abs() < px(1.), "{at:?} {picture:?}");
     assert!(positions[8] - positions[7] >= 40. - 0.5, "{positions:?}");
     assert!(bounds.top() <= picture.top() && bounds.bottom() >= picture.bottom() - px(1.));
+}
+
+/// An organization's policy offers only the cloud storages it allows, or
+/// none, and says so.
+#[gpui::test]
+fn an_organizations_policy_limits_cloud_storage(cx: &mut TestAppContext) {
+    use crate::manage::composing::CloudKind;
+    use crate::manage::policy::{Policy, testing};
+    let only = testing::set(Policy {
+        allowed_cloud_storage: Some(vec![CloudKind::Nextcloud]),
+        ..Policy::default()
+    });
+    let (view, cx, _) = two_accounts(cx);
+    act(&view, Action::Settings, cx);
+    act(&view, Action::SettingsPage(Page::Composing), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("cloud-policy").is_some());
+    assert!(cx.debug_bounds("cloud-kind-0").is_some(), "Nextcloud");
+    assert!(cx.debug_bounds("cloud-kind-1").is_none(), "nothing else");
+    drop(only);
+    let _none = testing::set(Policy {
+        disable_cloud_storage: true,
+        ..Policy::default()
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("cloud-policy").is_some());
+    assert!(cx.debug_bounds("cloud-kind-0").is_none());
 }

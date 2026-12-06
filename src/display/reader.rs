@@ -469,21 +469,8 @@ impl MailApp {
                     .child(self.contact_panel_toggle(cx))
             });
         let panel = self.shows_contact_panel(single);
-        if panel && self.contact_panel_stale(&m.id) {
-            // Only what tells who the other person is: never its text.
-            let m = Mail {
-                id: m.id.clone(),
-                account: m.account.clone(),
-                folder: m.folder,
-                from: m.from.clone(),
-                sender: m.sender.clone(),
-                to: m.to.clone(),
-                ..Mail::default()
-            };
-            let view = cx.entity().downgrade();
-            cx.defer(move |cx| {
-                let _ = view.update(cx, |this, cx| this.ensure_contact_panel(&m, cx));
-            });
+        if panel {
+            self.request_contact_panel(m, m.body.is_some() || m.html.is_some(), cx);
         }
         // The reader's width: the pane's, or the window's less the sidebar
         // with the reader below the list.
@@ -689,13 +676,19 @@ impl MailApp {
                     ),
             )
             .when(self.details_open, |d| d.child(self.details_panel(m, cx)))
+            .children(self.impersonation_banner(m, cx))
             .children(self.server_spam_banner(m, cx))
             .children(self.snooze_banner(m, cx))
             .children(self.follow_up_banner(m, cx))
             .children(self.receipt_banner(m, cx))
             .children(self.unsubscribe_banner(m, cx))
             .children(self.translation_banner(m, cx))
-            .children(self.summary_banner(m, cx));
+            .children(self.summary_banner(m, cx))
+            .children(self.signature_banner(
+                m,
+                super::window::content_size(window).width < px(900.),
+                cx,
+            ));
         let locked = m.body.is_none() && self.locked.contains(&m.account);
         let options = self.reading_options(m);
         let dark = self.email_dark(options);
@@ -723,7 +716,7 @@ impl MailApp {
         // so a folding phone's reader beside its list had them run past
         // its edge.
         let narrow = room < px(super::panes::READER_MIN)
-            || f32::from(room) - 2. * pad < self.rendering_controls_width(m, options, window);
+            || f32::from(room) - 2. * pad < self.rendering_controls_width(m, options, window, cx);
         content = content
             .when(!locked, |d| {
                 d.child(self.rendering_controls(m, options, narrow, cx))
@@ -742,6 +735,7 @@ impl MailApp {
                     .flatten(),
             )
             .children((!locked).then(|| self.tls_report_card(m)).flatten())
+            .children((!locked).then(|| self.dmarc_report_card(m)).flatten())
             .children((!locked).then(|| self.security_key_card(m, cx)).flatten())
             .children((!locked).then(|| self.setup_message_card(m, cx)).flatten())
             .children(
@@ -758,6 +752,13 @@ impl MailApp {
                     this.check_delivery_report(&m, cx);
                     this.complete_server_thread(&m, cx);
                 });
+            });
+        }
+        // Who the person knows, for telling senders who pass for them.
+        if self.sender_checks.stale(&self.control.vips) {
+            let view = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| this.read_familiar(cx));
             });
         }
         // A note on the message, where its server keeps them (ANNOTATE).
@@ -842,6 +843,7 @@ impl MailApp {
                     view.set_content(
                         &shown,
                         &m.inline,
+                        &m.account,
                         options.block_remote,
                         dark,
                         self.clean_links,
@@ -891,6 +893,7 @@ impl MailApp {
                     view.set_content(
                         &marked,
                         &m.inline,
+                        &m.account,
                         options.block_remote,
                         dark,
                         self.clean_links,
@@ -903,6 +906,7 @@ impl MailApp {
                 self.html_view.update(cx, |view, cx| view.clear(cx));
                 let loading = m.body.is_none() && self.reading.as_ref() == Some(&m.id);
                 let (body, quoted) = self.plain_body(m);
+                let patch = self.plain_patch(m);
                 has_quotes = quoted;
                 // Laid out the way its text reads (as `dir="auto"`): a
                 // Hebrew message right to left in an English window, an
@@ -932,35 +936,19 @@ impl MailApp {
                                         .px_5()
                                         .py_4()
                                 })
-                                .child(
-                                    gpui_component::text::TextView::markdown(
+                                .children(match &patch {
+                                    Some(patch) => self.patch_body(m, patch, cx),
+                                    None => vec![self.plain_text_view(
                                         SharedString::from(format!(
                                             "body-{}-{}-{}",
                                             m.id,
                                             self.quotes_open,
                                             self.translated_body(m).is_some()
                                         )),
-                                        body,
-                                    )
-                                    .selectable(true)
-                                    // Its links open as the email's own do
-                                    // (warned of on a phone).
-                                    .on_link_click({
-                                        let app = cx.weak_entity();
-                                        move |url, _, _, cx| {
-                                            let url = url.to_string();
-                                            let _ = app.update(cx, |this, cx| {
-                                                this.open_email_link(url, cx)
-                                            });
-                                        }
-                                    })
-                                    // TextView fills its parent's height by default; in
-                                    // the scrolling reader that is the visible area, so
-                                    // long mail was cut off.
-                                    .h_auto()
-                                    .text_size(c.ts(14.))
-                                    .line_height(relative(1.8)),
-                                ),
+                                        body.clone(),
+                                        cx,
+                                    )],
+                                }),
                         )
                     });
             }
@@ -1159,124 +1147,6 @@ const OPEN_FADE: Duration = Duration::from_millis(220);
 impl MailApp {
     /// Locked messages use the same toolbar, scrolling region and pane sizing
     /// as readable mail. Keeping the shell shared prevents layout drift.
-    /// Reads a downloaded message once for a delivery report (RFC 3464,
-    /// RFC 6533), from its cached source: nothing is fetched for it.
-    fn check_delivery_report(&mut self, m: &Mail, cx: &mut Context<Self>) {
-        if self.delivery_reports.contains_key(&m.id) {
-            return;
-        }
-        // Until its source is downloaded there's nothing to read; it is
-        // looked at again once there is (asked of the index alone, cheaply).
-        if !self.backend.store.has_source(&m.id).unwrap_or(false) {
-            return;
-        }
-        if self.delivery_reports.len() >= super::READER_CACHE {
-            self.delivery_reports.clear();
-            self.tls_reports.clear();
-        }
-        // Read off the UI thread: its source is inflated (up to tens of
-        // megabytes) and parsed. Marked meanwhile, so it's read once. A
-        // TLS report (RFC 8460) is looked for in the same reading.
-        self.delivery_reports.insert(m.id.clone(), None);
-        let (id, mail) = (m.id.clone(), m.clone());
-        type Reports = (
-            Option<Option<crate::sync::dsn::DeliveryReport>>,
-            Option<crate::sync::tls_rpt::TlsReport>,
-        );
-        self.task(
-            cx,
-            move |b| Ok((b.delivery_report(&mail), b.tls_report(&mail))),
-            move |this, result: anyhow::Result<Reports>, cx| {
-                let Ok((delivery, tls)) = result else { return };
-                if let Some(Some(report)) = delivery {
-                    this.delivery_reports.insert(id.clone(), Some(report));
-                    cx.notify();
-                }
-                if let Some(report) = tls {
-                    this.tls_reports.insert(id, report);
-                    cx.notify();
-                }
-            },
-        );
-    }
-    /// What an SMTP TLS report (RFC 8460) says, above its text: who sent
-    /// it, the days, and per policy how many deliveries used TLS and why
-    /// the others didn't.
-    fn tls_report_card(&self, m: &Mail) -> Option<AnyElement> {
-        let report = self.tls_reports.get(&m.id)?;
-        let c = self.colors();
-        let day = |t: &str| t.split('T').next().unwrap_or(t).to_owned();
-        let heading = t!(
-            "reader-tls-report-from",
-            organization = if report.organization.is_empty() {
-                report.contact.clone()
-            } else {
-                report.organization.clone()
-            },
-            start = day(&report.start),
-            end = day(&report.end)
-        );
-        let rows = report.policies.iter().take(50).enumerate().map(|(i, p)| {
-            let kind = match p.kind.as_str() {
-                "sts" => "MTA-STS",
-                "tlsa" => "DANE",
-                _ => t!("reader-tls-report-no-policy"),
-            };
-            div()
-                .id(SharedString::from(format!("tls-report-{i}")))
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap_x_2()
-                        .child(
-                            div()
-                                .min_w_0()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(p.domain.clone()),
-                        )
-                        .child(div().text_color(rgb(c.muted)).child(kind)),
-                )
-                .child(
-                    div()
-                        .text_size(c.ts(12.))
-                        .text_color(rgb(if p.failures > 0 { c.danger } else { c.muted }))
-                        .child(t!(
-                            "reader-tls-report-sessions",
-                            successes = p.successes,
-                            failures = p.failures
-                        )),
-                )
-                .children(p.failure_details.iter().take(10).map(|(why, mx, n)| {
-                    div()
-                        .text_size(c.ts(11.))
-                        .text_color(rgb(c.muted))
-                        .child(format!("{why} · {mx} · {n}"))
-                }))
-        });
-        Some(
-            div()
-                .id("tls-report")
-                .debug_selector(|| "tls-report".into())
-                .role(Role::Region)
-                .aria_label(t!("reader-tls-report"))
-                .m_3()
-                .p_3()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .rounded(px(radius_md()))
-                .border_1()
-                .border_color(rgb(c.border))
-                .bg(rgb(c.raised))
-                .child(div().font_weight(FontWeight::MEDIUM).child(heading))
-                .children(rows)
-                .into_any_element(),
-        )
-    }
     /// What a delivery report says of each recipient, above its text: who,
     /// what happened, the status code, and the server's words, muted.
     fn delivery_report_card(&self, m: &Mail, cx: &Context<Self>) -> Option<AnyElement> {
@@ -2351,6 +2221,30 @@ impl MailApp {
         }
         if showing_html {
             let allowed = !options.block_remote;
+            // The open-tracking pixels not loaded, quietly: a shield and
+            // how many, the services by name in its tooltip.
+            let trackers = self.html_view.read(cx).blocked_trackers();
+            if trackers.count > 0 {
+                let tip = SharedString::from(trackers_blocked_text(trackers));
+                row = row.child(
+                    div()
+                        .id("email-trackers-blocked")
+                        .debug_selector(|| "email-trackers-blocked".into())
+                        .role(Role::Status)
+                        .aria_label(tip.clone())
+                        .h(px(bar_h))
+                        .flex_shrink_0()
+                        .px(px(6.))
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .text_size(c.ts(12.))
+                        .text_color(rgb(c.muted))
+                        .child(icon_el("shield", icon, c.muted))
+                        .child(fmt_count(trackers.count))
+                        .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
+                );
+            }
             row = row.child(
                 div()
                     .id("toggle-email-remote")
@@ -2435,7 +2329,13 @@ impl MailApp {
 
     /// How wide `rendering_controls` is with its labels, from the widths of
     /// its words and the sizes of its controls (both larger on a phone).
-    fn rendering_controls_width(&self, m: &Mail, options: ReadingOptions, window: &Window) -> f32 {
+    fn rendering_controls_width(
+        &self,
+        m: &Mail,
+        options: ReadingOptions,
+        window: &Window,
+        cx: &App,
+    ) -> f32 {
         let c = self.colors();
         let (seg_w, icon) = if self.mobile.on {
             (super::mobile::TOUCH - 6., 18.)
@@ -2459,6 +2359,11 @@ impl MailApp {
         if options.html && m.html.is_some() {
             width +=
                 8. + 2. + 10. + icon + 1. + 8. + label(t!("reader-remote-images")) + 8. + 28. + 6.;
+            // The trackers not loaded: a shield and a count.
+            let trackers = self.html_view.read(cx).blocked_trackers().count;
+            if trackers > 0 {
+                width += 8. + 6. + icon + 4. + label(&fmt_count(trackers)) + 6.;
+            }
             // The menu of whose remote content loads.
             if crate::manage::reading::sender_entries(&m.from).is_some() {
                 width += 8. + seg_w;
@@ -2876,18 +2781,35 @@ impl MailApp {
         {
             return rows.clone();
         }
-        let rows = super::thread::conversation(&self.messages, m);
+        let rows = super::thread::conversation(&self.messages, m, self.org.threads());
         let rows = Rc::new(rows);
         *self.thread_cache.borrow_mut() = Some((m.id.clone(), self.list_revision, rows.clone()));
         rows
     }
 
+    /// The open message's conversation as a tree of who replied to whom
+    /// (`thread::reply_tree`), worked out once per message and list.
+    pub(super) fn thread_tree(&self, m: &Mail) -> Rc<Vec<super::thread::TreeRow>> {
+        if let Some((id, revision, tree)) = &*self.tree_cache.borrow()
+            && id == &m.id
+            && *revision == self.list_revision
+        {
+            return tree.clone();
+        }
+        let rows = self.thread(m);
+        let tree = Rc::new(super::thread::reply_tree(&self.messages, &rows));
+        *self.tree_cache.borrow_mut() = Some((m.id.clone(), self.list_revision, tree.clone()));
+        tree
+    }
+
     /// Cards for the conversation's other messages, before or after `m`.
-    /// A long history folds its middle behind a "more" row.
+    /// A long history folds its middle behind a "more" row. As a tree
+    /// (Settings → Reading), the whole conversation is listed above `m`,
+    /// each reply indented under what it answers, `m` marked.
     fn thread_cards(&self, m: &Mail, before: bool, cx: &Context<Self>) -> Vec<AnyElement> {
         let c = self.colors();
         let rows = self.thread(m);
-        if rows.len() < 2 {
+        if rows.len() < 2 || (self.thread_tree && !before) {
             return vec![];
         }
         let position = rows
@@ -2903,6 +2825,7 @@ impl MailApp {
         };
         let mut out = vec![];
         if before {
+            let tree = self.thread_tree;
             out.push(
                 div()
                     .id("thread-label")
@@ -2915,120 +2838,223 @@ impl MailApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(c.muted))
                     .child(icon_el("thread", 13., c.muted))
-                    .child(t!("reader-conversation-messages", count = rows.len()))
-                    .into_any_element(),
-            );
-        }
-        let own: Vec<String> = self.accounts.iter().map(|a| a.email.clone()).collect();
-        let card =
-            |index: usize| {
-                let x = &self.messages[index];
-                let id = x.id.clone();
-                let to = super::thread::short_names(&self.unreversed(x, &x.to), &own);
-                div()
-                    .id(SharedString::from(format!("thread-{}", x.id)))
-                    .debug_selector(|| "thread-card".into())
-                    .mb_2()
-                    .px_3()
-                    .py(px(9.))
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .rounded(px(radius_md()))
-                    .border_1()
-                    .border_color(rgb(c.border))
-                    .bg(rgb(c.bg))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(c.raised)))
-                    .child(avatar(&x.initials(), 28., index, c))
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(1.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            // A long name ends in an ellipsis,
-                                            // leaving the date its room.
-                                            .min_w_0()
-                                            .max_w(relative(0.75))
-                                            .truncate()
-                                            .text_size(c.ts(13.))
-                                            .font_weight(if x.unread {
-                                                FontWeight::BOLD
-                                            } else {
-                                                FontWeight::SEMIBOLD
-                                            })
-                                            .child(x.sender.clone()),
-                                    )
-                                    .when(!to.is_empty(), |d| {
-                                        d.child(
-                                            div()
-                                                .min_w_0()
-                                                .truncate()
-                                                .text_size(c.ts(11.))
-                                                .text_color(rgb(c.muted))
-                                                .child(t!("reader-to-2", to = to.join(", "))),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(c.ts(12.))
-                                    .text_color(rgb(c.muted))
-                                    .child(super::preview(&self.hide_codes(x, &x.snippet))),
-                            ),
+                            .truncate()
+                            .child(t!("reader-conversation-messages", count = rows.len())),
                     )
                     .child(
                         div()
+                            .id("thread-tree-toggle")
+                            .debug_selector(|| "thread-tree-toggle".into())
                             .flex_shrink_0()
-                            .text_size(c.ts(11.))
-                            .text_color(rgb(c.muted))
-                            .child(date_short(x.date)),
-                    )
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.handle(Action::Select(id.clone()), w, cx)
-                    }))
-                    .into_any_element()
-            };
-        if before && side.len() > 4 && !self.thread_open {
-            out.push(card(side[0]));
-            let hidden = side.len() - 3;
-            out.push(
-                div()
-                    .id("thread-more")
-                    .debug_selector(|| "thread-more".into())
-                    .mb_2()
-                    .h(px(30.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(radius_md()))
-                    .border_1()
-                    .border_dashed()
-                    .border_color(rgb(c.border))
-                    .text_size(c.ts(12.))
-                    .text_color(rgb(c.muted))
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(rgb(c.raised)).text_color(rgb(c.text)))
-                    .child(t!("reader-more-messages", hidden = hidden))
-                    .on_click(
-                        cx.listener(|this, _, w, cx| this.handle(Action::ExpandThread, w, cx)),
+                            .h(px(if c.touch { 30. } else { 22. }))
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .rounded(px(radius_sm()))
+                            .cursor_pointer()
+                            .font_weight(FontWeight::MEDIUM)
+                            .hover(move |s| s.bg(rgb(c.raised)).text_color(rgb(c.text)))
+                            .child(icon_el(
+                                if tree { "list" } else { "list-tree" },
+                                13.,
+                                c.muted,
+                            ))
+                            .child(if tree {
+                                t!("reader-thread-show-by-date")
+                            } else {
+                                t!("reader-thread-show-as-tree")
+                            })
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.handle(Action::SetThreadTree(!tree), w, cx)
+                            })),
                     )
                     .into_any_element(),
             );
-            out.extend(side[side.len() - 2..].iter().map(|i| card(*i)));
+        }
+        let own: Vec<String> = self.accounts.iter().map(|a| a.email.clone()).collect();
+        // A message's card; `reading` for the open message in the tree.
+        let card = |index: usize, reading: bool| {
+            let x = &self.messages[index];
+            let id = x.id.clone();
+            let to = super::thread::short_names(&self.unreversed(x, &x.to), &own);
+            div()
+                .id(SharedString::from(format!("thread-{}", x.id)))
+                .debug_selector(move || {
+                    if reading {
+                        "thread-current".into()
+                    } else {
+                        "thread-card".into()
+                    }
+                })
+                .flex_1()
+                .min_w_0()
+                .mb_2()
+                .px_3()
+                .py(px(9.))
+                .flex()
+                .items_center()
+                .gap_3()
+                .rounded(px(radius_md()))
+                .border_1()
+                .when(reading, |d| d.border_color(rgb(c.accent)).bg(rgb(c.soft)))
+                .when(!reading, |d| {
+                    d.border_color(rgb(c.border))
+                        .bg(rgb(c.bg))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(rgb(c.raised)))
+                })
+                .child(avatar(&x.initials(), 28., index, c))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        // A long name ends in an ellipsis,
+                                        // leaving the date its room.
+                                        .min_w_0()
+                                        .max_w(relative(0.75))
+                                        .truncate()
+                                        .text_size(c.ts(13.))
+                                        .font_weight(if x.unread {
+                                            FontWeight::BOLD
+                                        } else {
+                                            FontWeight::SEMIBOLD
+                                        })
+                                        .child(x.sender.clone()),
+                                )
+                                .when(!to.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_size(c.ts(11.))
+                                            .text_color(rgb(c.muted))
+                                            .child(t!("reader-to-2", to = to.join(", "))),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(c.ts(12.))
+                                .text_color(rgb(c.muted))
+                                .child(if reading {
+                                    t!("reader-thread-reading").to_owned()
+                                } else {
+                                    super::preview(&self.hide_codes(x, &x.snippet))
+                                }),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(c.ts(11.))
+                        .text_color(rgb(c.muted))
+                        .child(date_short(x.date)),
+                )
+                .when(!reading, |d| {
+                    d.on_click(cx.listener(move |this, _, w, cx| {
+                        this.handle(Action::Select(id.clone()), w, cx)
+                    }))
+                })
+        };
+        let more = |hidden: usize| {
+            div()
+                .id("thread-more")
+                .debug_selector(|| "thread-more".into())
+                .flex_1()
+                .mb_2()
+                .h(px(30.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius_md()))
+                .border_1()
+                .border_dashed()
+                .border_color(rgb(c.border))
+                .text_size(c.ts(12.))
+                .text_color(rgb(c.muted))
+                .cursor_pointer()
+                .hover(move |s| s.bg(rgb(c.raised)).text_color(rgb(c.text)))
+                .child(t!("reader-more-messages", hidden = hidden))
+                .on_click(cx.listener(|this, _, w, cx| this.handle(Action::ExpandThread, w, cx)))
+        };
+        if self.thread_tree {
+            let current = rows.get(position).copied().unwrap_or(usize::MAX);
+            let tree = self.thread_tree(m);
+            // Indented by depth, up to `MAX_INDENT` levels: deeper replies
+            // line up at the deepest, the depth said in their branch mark.
+            const MAX_INDENT: usize = 6;
+            let step = if c.touch { 12. } else { 18. };
+            let indented = |depth: usize, el: AnyElement| {
+                let shown = depth.min(MAX_INDENT);
+                div()
+                    .flex()
+                    .items_start()
+                    .pl(px(shown.saturating_sub(1) as f32 * step))
+                    .when(depth > 0, |d| {
+                        d.child(
+                            div()
+                                .w(px(step))
+                                .flex_shrink_0()
+                                .pt(px(14.))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .child(icon_el("corner-down-right", 12., c.muted))
+                                .when(depth > MAX_INDENT, |d| {
+                                    d.child(
+                                        div()
+                                            .text_size(c.ts(9.))
+                                            .text_color(rgb(c.muted))
+                                            .child(depth.to_string()),
+                                    )
+                                }),
+                        )
+                    })
+                    .child(el)
+                    .into_any_element()
+            };
+            for item in super::thread::fold_tree(&tree, current, self.thread_open) {
+                out.push(match item {
+                    super::thread::TreeItem::Message(r) => indented(
+                        r.depth,
+                        card(r.index, r.index == current).into_any_element(),
+                    ),
+                    super::thread::TreeItem::More { hidden, depth } => {
+                        indented(depth, more(hidden).into_any_element())
+                    }
+                });
+            }
+        } else if before && side.len() > 4 && !self.thread_open {
+            out.push(div().flex().child(card(side[0], false)).into_any_element());
+            let hidden = side.len() - 3;
+            out.push(div().flex().child(more(hidden)).into_any_element());
+            out.extend(
+                side[side.len() - 2..]
+                    .iter()
+                    .map(|i| div().flex().child(card(*i, false)).into_any_element()),
+            );
         } else {
-            out.extend(side.iter().map(|i| card(*i)));
+            out.extend(
+                side.iter()
+                    .map(|i| div().flex().child(card(*i, false)).into_any_element()),
+            );
         }
         if before {
             out.push(
@@ -3084,14 +3110,14 @@ impl MailApp {
         hidden
     }
 
-    /// The plain body as the reader's Markdown, without the quoted history
-    /// unless it is open; and whether there is quoted history.
-    pub(super) fn plain_body(&self, m: &Mail) -> (SharedString, bool) {
+    /// What the open plain body is shown with: the message, its quotes,
+    /// links, alias, text (or translation) and hidden codes. Keys the
+    /// plain body's caches.
+    fn plain_key(&self, m: &Mail) -> String {
         let mask = self.mask_for(m);
         let codes = self.hidden_codes(m);
-        // Its translation, while shown.
         let translated = self.translated_body(m);
-        let key = format!(
+        format!(
             "{}:{}:{}:{}:{}:{}:{}",
             m.id,
             self.quotes_open,
@@ -3100,12 +3126,22 @@ impl MailApp {
             m.body.as_ref().map_or(0, String::len),
             translated.as_ref().map_or(0, |t| t.len() + 1),
             codes.join("\u{1}")
-        );
+        )
+    }
+
+    /// The plain body as the reader's Markdown, without the quoted history
+    /// unless it is open; and whether there is quoted history.
+    pub(super) fn plain_body(&self, m: &Mail) -> (SharedString, bool) {
+        let key = self.plain_key(m);
         if let Some((k, text, quoted)) = &*self.plain_cache.borrow()
             && k == &key
         {
             return (text.clone(), *quoted);
         }
+        let mask = self.mask_for(m);
+        let codes = self.hidden_codes(m);
+        // Its translation, while shown.
+        let translated = self.translated_body(m);
         let body = translated
             .map(|t| (*t).clone())
             .or_else(|| m.body.clone())
@@ -3135,8 +3171,175 @@ impl MailApp {
             shown
         };
         let text = SharedString::from(plain_markdown(&shown));
+        // A patch in it (`git send-email`'s, or hunks a review quotes),
+        // read once with the text it's shown as.
+        let patch = super::patch_view::prepare(&shown).map(Rc::new);
+        *self.patch_cache.borrow_mut() = Some((key.clone(), patch));
         *self.plain_cache.borrow_mut() = Some((key, text.clone(), quoted.is_some()));
         (text, quoted.is_some())
+    }
+
+    /// The patch in the open plain body, as `plain_body` shows it, ready
+    /// to draw; `None` when it has none.
+    pub(super) fn plain_patch(&self, m: &Mail) -> Option<Rc<super::patch_view::PatchBody>> {
+        let key = self.plain_key(m);
+        let cached = |this: &Self| {
+            this.patch_cache
+                .borrow()
+                .as_ref()
+                .filter(|(k, _)| *k == key)
+                .map(|(_, p)| p.clone())
+        };
+        if let Some(found) = cached(self) {
+            return found;
+        }
+        self.plain_body(m);
+        cached(self).flatten()
+    }
+
+    /// Plain text (as the reader's Markdown) drawn as the reader draws a
+    /// plain email: selectable, its links opened as the email's own are.
+    fn plain_text_view(
+        &self,
+        id: SharedString,
+        markdown: SharedString,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let c = self.colors();
+        gpui_component::text::TextView::markdown(id, markdown)
+            .selectable(true)
+            // Its links open as the email's own do (warned of on a phone).
+            .on_link_click({
+                let app = cx.weak_entity();
+                move |url, _, _, cx| {
+                    let url = url.to_string();
+                    let _ = app.update(cx, |this, cx| this.open_email_link(url, cx));
+                }
+            })
+            // TextView fills its parent's height by default; in the
+            // scrolling reader that is the visible area, so long mail was
+            // cut off.
+            .h_auto()
+            .text_size(c.ts(14.))
+            .line_height(relative(1.8))
+            .into_any_element()
+    }
+
+    /// A plain email with a patch in it: its words as plain text, its
+    /// diffs colored, each hunk with Quote in Reply and Copy.
+    fn patch_body(
+        &self,
+        m: &Mail,
+        patch: &super::patch_view::PatchBody,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let c = self.colors();
+        let id = format!(
+            "patch-{}-{}-{}",
+            m.id,
+            self.quotes_open,
+            self.translated_body(m).is_some()
+        );
+        let prose = |block: usize, markdown: SharedString| {
+            self.plain_text_view(SharedString::from(format!("{id}-{block}")), markdown, cx)
+        };
+        let hunk_tools = |hunk: usize| -> Option<AnyElement> {
+            let tool =
+                |name: &'static str, icon: &'static str, tip: &'static str, action: Action| {
+                    div()
+                        .id((name, hunk))
+                        .debug_selector(move || format!("{name}-{hunk}"))
+                        .flex_shrink_0()
+                        .size(px(if c.touch { 30. } else { 18. }))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(radius_sm()))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(rgb(c.border)))
+                        .child(icon_el(icon, 12., c.muted))
+                        .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            cx.stop_propagation();
+                            this.handle(action.clone(), w, cx)
+                        }))
+                };
+            Some(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_1()
+                    .pr_1()
+                    .child(tool(
+                        "quote-hunk",
+                        "message-square-quote",
+                        t!("reader-quote-hunk"),
+                        Action::QuoteHunk(hunk),
+                    ))
+                    .child(tool(
+                        "copy-hunk",
+                        "copy",
+                        t!("reader-copy-hunk"),
+                        Action::CopyHunk(hunk),
+                    ))
+                    .into_any_element(),
+            )
+        };
+        let more = |left: usize| {
+            div()
+                .id("patch-more")
+                .debug_selector(|| "patch-more".into())
+                .mb_2()
+                .h(px(30.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius_md()))
+                .border_1()
+                .border_dashed()
+                .border_color(rgb(c.border))
+                .text_size(c.ts(12.))
+                .text_color(rgb(c.muted))
+                .cursor_pointer()
+                .hover(move |s| s.bg(rgb(c.raised)).text_color(rgb(c.text)))
+                .child(t!("reader-patch-more-lines", count = left))
+                .on_click(cx.listener(|this, _, w, cx| this.handle(Action::ExpandPatch, w, cx)))
+                .into_any_element()
+        };
+        super::patch_view::draw(
+            patch,
+            &super::patch_view::Drawing {
+                colors: c,
+                mono: theme::mono_font().or_else(|| (!self.mobile.on).then(|| "Menlo".into())),
+                id: id.clone(),
+                open: self.patch_open,
+                prose: &prose,
+                hunk_tools: &hunk_tools,
+                more: &more,
+            },
+        )
+    }
+
+    /// Answers the open message quoting just hunk `hunk` of its patch,
+    /// with its file's header, to comment under it as reviews of patches
+    /// do; a reply already open to it gets the quote where its writer
+    /// writes.
+    pub(super) fn quote_hunk(&mut self, hunk: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(m) = self.selected_mail() else {
+            return;
+        };
+        let Some(body) = self.plain_patch(&m) else {
+            return;
+        };
+        if body.patch.hunks.get(hunk).is_none() {
+            return;
+        }
+        let excerpt = super::compose::Excerpt {
+            plain: body.patch.quote_plain(&body.text, hunk),
+            markdown: body.patch.quote_markdown(&body.text, hunk),
+        };
+        self.reply_quoting(m, excerpt, None, w, cx);
     }
 
     /// The "•••" pill that shows or hides a reply's quoted history.

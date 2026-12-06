@@ -3,25 +3,50 @@
 //! belong together is `manage::conversation`'s, shared with summaries
 //! written as mail arrives.
 
+pub(super) use crate::manage::conversation::{
+    TreeRow, conversation, conversation_subject, reply_tree,
+};
 use crate::manage::conversation::{belongs, referenced};
-pub(super) use crate::manage::conversation::{conversation, conversation_subject};
 use crate::manage::model::Mail;
+use crate::manage::threading::ThreadOverrides;
 use std::collections::{HashMap, HashSet};
 
 /// Messages with one conversation subject: all of them, and those that
 /// are replies.
 type SubjectRows = (Vec<usize>, Vec<usize>);
 
+/// The list's rows grouped by conversation (`group`).
+#[derive(Debug, Default)]
+pub(super) struct Grouped {
+    /// Of the rows, the first of each conversation, in their order.
+    pub(super) kept: Vec<usize>,
+    /// How many messages each kept row's conversation holds, where more
+    /// than one.
+    pub(super) counts: HashMap<usize, usize>,
+    /// The kept rows whose conversation holds a message `group`'s `marked`
+    /// picked (a pinned one, which lifts the whole conversation).
+    pub(super) marked: HashSet<usize>,
+}
+
 /// The list's rows grouped by conversation, as the reader gathers them:
 /// of `rows` (indexes into `messages`, in the order shown), the first of
-/// each conversation, and how many messages each kept row's conversation
-/// holds (among all of `messages`, which is what opening it shows).
+/// each conversation, how many messages each kept row's conversation
+/// holds (among all of `messages`, which is what opening it shows), and
+/// which hold a message `marked` picks. Conversations split or merged by
+/// hand (`ov`) count as they're shown.
 ///
 /// Each kept row's conversation is `conversation`'s for it, found through
 /// indexes of thread ids, Message-IDs, references and subjects rather
 /// than by going through every message for every row.
-pub(super) fn group(messages: &[Mail], rows: &[usize]) -> (Vec<usize>, HashMap<usize, usize>) {
+pub(super) fn group(
+    messages: &[Mail],
+    rows: &[usize],
+    ov: &ThreadOverrides,
+    marked: impl Fn(&Mail) -> bool,
+) -> Grouped {
     let trim = |id: &str| id.trim().trim_matches(|c| c == '<' || c == '>').to_owned();
+    // Each message's thread, as overrides make it, worked out once.
+    let threads: Vec<&str> = messages.iter().map(|x| ov.thread_of(x)).collect();
     let mut by_thread: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
     let mut by_id: HashMap<(&str, String), Vec<usize>> = HashMap::new();
     let mut referring: HashMap<(&str, String), Vec<usize>> = HashMap::new();
@@ -32,7 +57,7 @@ pub(super) fn group(messages: &[Mail], rows: &[usize]) -> (Vec<usize>, HashMap<u
     // through (and sorting) every message of a common subject for each row.
     let mut by_subject: HashMap<(&str, String), SubjectRows> = HashMap::new();
     let mut by_subject_loose: HashMap<(&str, String), SubjectRows> = HashMap::new();
-    let permanent = |x: &Mail| !x.thread_id().is_empty() && !x.thread_id().starts_with("t:");
+    let permanent = |t: &str| !t.is_empty() && !t.starts_with("t:");
     let mut subjects: Vec<String> = Vec::with_capacity(messages.len());
     for (i, x) in messages.iter().enumerate() {
         let key = conversation_subject(&x.subject);
@@ -41,11 +66,9 @@ pub(super) fn group(messages: &[Mail], rows: &[usize]) -> (Vec<usize>, HashMap<u
             continue;
         }
         let account = x.account.as_str();
-        if !x.thread_id().is_empty() {
-            by_thread
-                .entry((account, x.thread_id()))
-                .or_default()
-                .push(i);
+        let thread = threads[i];
+        if !thread.is_empty() {
+            by_thread.entry((account, thread)).or_default().push(i);
         }
         if !x.message_id.is_empty() {
             by_id
@@ -66,7 +89,7 @@ pub(super) fn group(messages: &[Mail], rows: &[usize]) -> (Vec<usize>, HashMap<u
             if reply {
                 entry.1.push(i);
             }
-            if !permanent(x) {
+            if !permanent(thread) {
                 let entry = by_subject_loose.entry((account, key.clone())).or_default();
                 entry.0.push(i);
                 if reply {
@@ -79,6 +102,7 @@ pub(super) fn group(messages: &[Mail], rows: &[usize]) -> (Vec<usize>, HashMap<u
     let mut taken: HashSet<usize> = HashSet::new();
     let mut kept = Vec::new();
     let mut counts = HashMap::new();
+    let mut lifted = HashSet::new();
     let mut candidates: Vec<usize> = Vec::new();
     // Which messages are already candidates for the row being grouped:
     // the row's number, so nothing needs clearing (nor sorting, to drop
@@ -96,10 +120,11 @@ pub(super) fn group(messages: &[Mail], rows: &[usize]) -> (Vec<usize>, HashMap<u
         }
         let account = m.account.as_str();
         let key = &subjects[row];
+        let thread = threads[row];
         candidates.clear();
         candidates.push(row);
-        if !m.thread_id().is_empty()
-            && let Some(v) = by_thread.get(&(account, m.thread_id()))
+        if !thread.is_empty()
+            && let Some(v) = by_thread.get(&(account, thread))
         {
             candidates.extend(v);
         }
@@ -113,7 +138,7 @@ pub(super) fn group(messages: &[Mail], rows: &[usize]) -> (Vec<usize>, HashMap<u
                 candidates.extend(v);
             }
         }
-        let subject_rows = if permanent(m) {
+        let subject_rows = if permanent(thread) {
             &by_subject_loose
         } else {
             &by_subject
@@ -133,19 +158,81 @@ pub(super) fn group(messages: &[Mail], rows: &[usize]) -> (Vec<usize>, HashMap<u
             }
             listed[i] = row;
             let x = &messages[i];
-            if !belongs(m, key, x) {
+            if !belongs(m, thread, key, x, threads[i]) {
                 continue;
             }
             taken.insert(i);
             if x.message_id.is_empty() || seen_ids.insert(x.message_id.as_str()) {
                 found += 1;
             }
+            if marked(x) {
+                lifted.insert(row);
+            }
         }
         if found > 1 {
             counts.insert(row, found);
         }
     }
-    (kept, counts)
+    Grouped {
+        kept,
+        counts,
+        marked: lifted,
+    }
+}
+
+/// A conversation shown as a tree folds once it has more messages than this.
+pub(super) const TREE_FOLDS_AT: usize = 10;
+
+/// A row of a conversation's tree as the reader lists it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TreeItem {
+    Message(TreeRow),
+    /// Messages left out, `hidden` of them, the first `depth` replies deep.
+    More {
+        hidden: usize,
+        depth: usize,
+    },
+}
+
+/// A conversation's tree (`reply_tree`) as listed around the open message
+/// (`current`, an index into the messages): whole when `open` or short;
+/// otherwise its first message, the open message's ancestors, the open
+/// message and its replies, with each run of others left out as one row.
+pub(super) fn fold_tree(tree: &[TreeRow], current: usize, open: bool) -> Vec<TreeItem> {
+    if open || tree.len() <= TREE_FOLDS_AT {
+        return tree.iter().copied().map(TreeItem::Message).collect();
+    }
+    let parents: HashMap<usize, Option<usize>> = tree.iter().map(|r| (r.index, r.parent)).collect();
+    let mut keep: HashSet<usize> = HashSet::new();
+    keep.insert(tree[0].index);
+    // The open message and what it answers, up to the first message; the
+    // walk stops at a message already kept (references never loop here).
+    let mut at = Some(current);
+    while let Some(i) = at {
+        if !keep.insert(i) && i != tree[0].index {
+            break;
+        }
+        at = parents.get(&i).copied().flatten();
+    }
+    keep.extend(
+        tree.iter()
+            .filter(|r| r.parent == Some(current))
+            .map(|r| r.index),
+    );
+    let mut out: Vec<TreeItem> = Vec::new();
+    for r in tree {
+        if keep.contains(&r.index) {
+            out.push(TreeItem::Message(*r));
+        } else if let Some(TreeItem::More { hidden, .. }) = out.last_mut() {
+            *hidden += 1;
+        } else {
+            out.push(TreeItem::More {
+                hidden: 1,
+                depth: r.depth,
+            });
+        }
+    }
+    out
 }
 
 /// Splits a plain-text reply into what was written now and the quoted
@@ -325,10 +412,11 @@ mod tests {
             mail("1", "Lunch", "", 1),
         ];
         let rows: Vec<usize> = (0..messages.len()).collect();
-        let (kept, counts) = group(&messages, &rows);
+        let none = ThreadOverrides::default();
+        let Grouped { kept, counts, .. } = group(&messages, &rows, &none, |_| false);
         assert_eq!(kept, vec![0, 2, 4, 5, 6]);
         for &row in &kept {
-            let whole = conversation(&messages, &messages[row]).len();
+            let whole = conversation(&messages, &messages[row], &none).len();
             assert_eq!(counts.get(&row).copied().unwrap_or(1), whole, "row {row}");
         }
         assert_eq!(
@@ -352,8 +440,69 @@ mod tests {
         let mut with_copy = messages.clone();
         with_copy.insert(2, copy);
         let rows: Vec<usize> = (0..with_copy.len()).collect();
-        let (kept, counts) = group(&with_copy, &rows);
+        let Grouped { kept, counts, .. } = group(&with_copy, &rows, &none, |_| false);
         assert!(!kept.contains(&2));
         assert_eq!(counts.get(&0), Some(&4));
+    }
+
+    /// A long conversation's tree keeps the way from its first message to
+    /// the open one, and the open one's replies; the rest folds into rows.
+    #[test]
+    fn a_long_tree_folds_around_the_open_message() {
+        let row = |index, depth, parent| TreeRow {
+            index,
+            depth,
+            parent,
+        };
+        // 0 ─ 1 ─ 2 ─ 3, with 4..=11 answering 0, and 12 answering 2.
+        let mut tree = vec![row(0, 0, None), row(1, 1, Some(0)), row(2, 2, Some(1))];
+        tree.push(row(3, 3, Some(2)));
+        tree.push(row(12, 3, Some(2)));
+        tree.extend((4..=11).map(|i| row(i, 1, Some(0))));
+        let folded = fold_tree(&tree, 2, false);
+        let shown: Vec<String> = folded
+            .iter()
+            .map(|t| match t {
+                TreeItem::Message(r) => r.index.to_string(),
+                TreeItem::More { hidden, depth } => format!("+{hidden}@{depth}"),
+            })
+            .collect();
+        assert_eq!(shown, ["0", "1", "2", "3", "12", "+8@1"]);
+        assert_eq!(fold_tree(&tree, 2, true).len(), tree.len());
+        assert_eq!(fold_tree(&tree[..5], 2, false).len(), 5, "short: whole");
+    }
+
+    /// Conversations split or merged by hand are grouped as the reader
+    /// gathers them; a conversation holding a marked (pinned) message is
+    /// marked by its first row, whichever message is marked.
+    #[test]
+    fn the_list_groups_split_and_merged_conversations() {
+        use crate::manage::threading::{plan_merge, plan_split};
+        let mut alerts: Vec<Mail> = (1..=3)
+            .map(|i| {
+                let mut m = mail(&format!("a{i}"), "Disk almost full", "", 10 - i);
+                m.set_thread_id("gm:7");
+                m
+            })
+            .collect();
+        alerts.push(mail("1", "Lunch", "", 3));
+        alerts.push(mail("2", "lunch, at noon", "", 2));
+        let rows: Vec<usize> = (0..alerts.len()).collect();
+        let mut ov = ThreadOverrides::default();
+        let g = group(&alerts, &rows, &ov, |_| false);
+        assert_eq!(g.kept, vec![0, 3, 4]);
+        // The second alert split off; the lunch messages merged.
+        ov.apply(&plan_split(&alerts, 1, &ov).unwrap());
+        ov.apply(&plan_merge(&alerts, &[3, 4], &ov).unwrap());
+        let g = group(&alerts, &rows, &ov, |m| m.id == "2");
+        assert_eq!(g.kept, vec![0, 1, 3]);
+        assert_eq!(g.counts.get(&0), Some(&2));
+        assert_eq!(g.counts.get(&1), None);
+        assert_eq!(g.counts.get(&3), Some(&2));
+        for &row in &g.kept {
+            let whole = conversation(&alerts, &alerts[row], &ov).len();
+            assert_eq!(g.counts.get(&row).copied().unwrap_or(1), whole, "row {row}");
+        }
+        assert_eq!(g.marked, HashSet::from([3]), "by its older message");
     }
 }

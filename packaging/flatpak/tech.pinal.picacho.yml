@@ -23,8 +23,9 @@ finish-args:
   - --share=ipc
   - --socket=wayland
   - --socket=fallback-x11
-  # GPU rendering only. USB security keys (passkey sign-in) are hidraw
-  # devices, which only --device=all exposes (--device=usb and
+  # GPU rendering only. USB security keys (passkey sign-in, and unlocking
+  # with one, sync/fido_secret.rs) are hidraw devices, which only
+  # --device=all exposes (--device=usb and
   # --device=input don't, as of Flatpak 1.18), and that also hands cameras,
   # microphones and every other device to an app that renders untrusted
   # mail. So it is the person's choice: `flatpak override --user
@@ -44,6 +45,10 @@ finish-args:
   # Notification sounds Picacho plays itself: its built-in sounds and sound
   # files chosen in Settings (manage/sounds.rs).
   - --socket=pulseaudio
+  # Reading mail aloud with the host's Speech Dispatcher (its socket, which
+  # it makes in the runtime folder; manage/speech/engine/ssip.rs). Read only:
+  # connecting needs nothing more, and nothing else there is reachable.
+  - --filesystem=xdg-run/speech-dispatcher:ro
   # KDE Plasma's color scheme, read only, for emails' prefers-contrast where
   # Plasma's portal doesn't say (src/display/desktop_contrast.rs).
   - --filesystem=xdg-config/kdeglobals:ro
@@ -144,6 +149,10 @@ modules:
     build-commands:
       - cargo build --release --locked
       - install -Dm755 "$CARGO_TARGET_DIR/release/picacho" /app/bin/picacho
+      # The command line on the host's PATH: a wrapper that runs
+      # `flatpak run --command=picacho`, copied out with
+      # `flatpak run --command=cat tech.pinal.picacho /app/share/picacho/cli/picacho-flatpak`.
+      - install -Dm755 packaging/linux/picacho-flatpak /app/share/picacho/cli/picacho-flatpak
       - install -Dm644 packaging/linux/tech.pinal.picacho.svg /app/share/icons/hicolor/scalable/apps/tech.pinal.picacho.svg
       # Mail in GNOME's and KDE's searches (Settings → Privacy), which ask
       # Picacho over D-Bus on tech.pinal.picacho.SearchProvider, a name of

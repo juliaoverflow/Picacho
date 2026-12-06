@@ -105,3 +105,9 @@ trust-valid = Valid
 trust-valid-range = { $from } to { $until }
 trust-serial = Serial number
 trust-and-more = , and { $n } more
+
+trust-managed-connections = Trusted by your organization for connections
+
+trust-managed-smime = Trusted by your organization for S/MIME
+
+trust-managed-both = Trusted by your organization for connections and S/MIME

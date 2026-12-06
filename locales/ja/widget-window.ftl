@@ -37,6 +37,10 @@ widget-window-loading-receipts = 領収書を読み込み中…
 
 widget-window-no-recent-receipts = 最近の領収書はありません
 
+widget-window-loading-trips = 旅行を読み込み中…
+
+widget-window-no-upcoming-trips = 今後の旅行はありません
+
 widget-window-order = 注文 { $order }
 
 widget-window-refund = 返金
@@ -52,6 +56,8 @@ widget-window-calendar = カレンダー
 widget-window-packages = 荷物
 
 widget-window-receipts = 領収書
+
+widget-window-trips = 旅行
 
 widget-window-today = 今日
 

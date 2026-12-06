@@ -28,7 +28,7 @@ mod nested;
 mod protected;
 mod signers;
 mod v6;
-pub use autocrypt::{Peer, Recommendation, key_fingerprint, peer_preference_key};
+pub use autocrypt::{Peer, Recommendation, key_fingerprint, peer_preference_key, usable_key_for};
 /// RFC 9788 §4.4.2's From comparison, shared with S/MIME.
 pub(crate) use protected::from_mismatch;
 
@@ -793,6 +793,39 @@ impl Keyring {
                     .chain(self.cards.iter().filter_map(card::CardKey::certificate))
                     .find(|k| usable(k))
             })
+    }
+    /// Whether `email` can be encrypted to (`key_for`), and when its key
+    /// ends; otherwise why not: no key for it, or only expired or revoked
+    /// ones (an expired one is said first: it can be renewed).
+    pub fn encryption_state(&self, email: &str) -> crate::manage::compose_rules::KeyState {
+        use crate::manage::compose_rules::KeyState;
+        if let Some(k) = self.key_for(email) {
+            return KeyState::Usable {
+                expires: keys::expires(&k),
+            };
+        }
+        let mut state = KeyState::Missing;
+        let mut consider = |k: &SignedPublicKey| {
+            if !has_address(k, email) {
+                return;
+            }
+            if k.details.revocation_signatures.is_empty() && primary_expired(k) {
+                let at = keys::expires(k);
+                state = match state {
+                    KeyState::Expired { at: before } if before.max(at) == before => state,
+                    _ => KeyState::Expired { at },
+                };
+            } else if state == KeyState::Missing {
+                state = KeyState::Revoked;
+            }
+        };
+        for k in self.each_public() {
+            consider(&k);
+        }
+        for k in self.own_public_keys() {
+            consider(&k);
+        }
+        state
     }
 }
 

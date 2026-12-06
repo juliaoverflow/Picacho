@@ -22,6 +22,22 @@
 //!    "bullets": 3, "max_tokens": 256}
 //!       → {"summary": "…"} or {"error": "too-long" | "refused" |
 //!         "language" | "unavailable" | "busy" | "failed"}
+//! Writing help (`manage::compose_assist`) asks the same bridge:
+//!   {"op": "status", "language": "de", "feature": "rewrite" | "proofread"}
+//!       → as above, for ML Kit's rewriting or proofreading feature (Apple's
+//!         model is asked without a feature: it does both)
+//!   {"op": "write", "language": "de", "instructions": "…", "text": "…",
+//!    "max_tokens": 1024}
+//!       → Apple: {"summary": "…"} or {"error": …}, as "summarize"
+//!   {"op": "rewrite", "language": "de", "text": "…", "style": "elaborate" |
+//!    "professional" | "friendly" | "shorten"}
+//!   {"op": "proofread", "language": "de", "text": "…"}
+//!   {"op": "prompt", "instructions": "…", "text": "…", "max_tokens": 192,
+//!    "temperature": 0.8, "seed": 1}
+//!       → ML Kit: {"text": "…"} or {"error": …}
+//! ML Kit's rewriter and proofreader take no instructions either, and read
+//! at most `NANO_WRITING_TOKENS` of text; its Prompt API (feature "prompt")
+//! is Gemini Nano itself, which follows Picacho's instructions.
 //! "ready": the model writes the language now. "downloadable" (ML Kit):
 //! the summarization feature is fetched by the system on first use (by
 //! "summarize"). "preparing" (Apple): the system is still downloading its
@@ -90,6 +106,41 @@ const REQUEST_BYTES: usize = 256 * 1024;
 /// language (Summarize.java's `language`); others aren't asked about.
 pub const NANO_LANGUAGES: &[&str] = &["en", "ja", "ko"];
 
+/// The languages ML Kit's GenAI rewriting and proofreading read and write,
+/// by base language (Summarize.java's `writingLanguage`).
+pub const NANO_WRITING_LANGUAGES: &[&str] = &["en", "ja", "ko", "de", "fr", "it", "es"];
+
+/// The most text ML Kit's rewriter and proofreader take, in tokens (their
+/// documented limit is 256; `text::estimate_tokens` estimates from above).
+pub const NANO_WRITING_TOKENS: usize = 256;
+
+/// The longest answer to a writing request, in tokens (Apple's; the Swift
+/// side caps it the same, summarize.swift's `longestWriting`).
+pub const WRITING_TOKENS: usize = 1536;
+
+/// What ML Kit is asked to do with the person's text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Writing {
+    /// Rewriting, in one of ML Kit's styles ("elaborate", "professional",
+    /// "friendly", "shorten").
+    Rewrite(&'static str),
+    /// Proofreading.
+    Proofread,
+    /// A prompt of Picacho's own (ML Kit's Prompt API).
+    Prompt,
+}
+
+impl Writing {
+    /// The feature the system is asked about.
+    fn feature(self) -> &'static str {
+        match self {
+            Writing::Rewrite(_) => "rewrite",
+            Writing::Proofread => "proofread",
+            Writing::Prompt => "prompt",
+        }
+    }
+}
+
 /// The system's model, where this device has one. Asked again once `FRESH`
 /// has passed (on Android each ask goes through Google Play services).
 pub fn service() -> Option<Service> {
@@ -119,14 +170,31 @@ pub fn service() -> Option<Service> {
 /// counts so for this ask only.
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
 fn status(language: &str, wait: Duration) -> String {
+    status_of(None, language, wait)
+}
+
+/// `status`, for one of ML Kit's features (`Writing::feature`) where one is
+/// named; remembered apart from the summarizer's.
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
+fn status_of(feature: Option<&str>, language: &str, wait: Duration) -> String {
     let wait = wait.min(STATUS_WAIT);
+    let key = match feature {
+        Some(feature) => format!("{feature}:{language}"),
+        None => language.to_owned(),
+    };
     let lock = || STATUS.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((known, at)) = lock().get(language)
+    if let Some((known, at)) = lock().get(&key)
         && at.elapsed() < FRESH
     {
         return known.clone();
     }
-    let request = serde_json::json!({ "op": "status", "language": language }).to_string();
+    let request = match feature {
+        Some(feature) => {
+            serde_json::json!({ "op": "status", "language": language, "feature": feature })
+        }
+        None => serde_json::json!({ "op": "status", "language": language }),
+    }
+    .to_string();
     let answer = ask(&request, wait, None)
         .filter(|a| matches!(a.as_str(), "ready" | "downloadable" | "preparing"));
     let Some(answer) = answer.or_else(|| (wait >= STATUS_WAIT).then(|| "unsupported".into()))
@@ -140,7 +208,7 @@ fn status(language: &str, wait: Duration) -> String {
             known.clear();
         }
     }
-    known.insert(language.to_owned(), (answer.clone(), Instant::now()));
+    known.insert(key, (answer.clone(), Instant::now()));
     answer
 }
 
@@ -165,6 +233,36 @@ pub fn supports_within(service: Service, language: &str, wait: std::time::Durati
         }
         _ => {
             let _ = (language, wait);
+            false
+        }
+    }
+}
+
+/// Whether the system's model helps write in `language` (a base language)
+/// now, doing `writing` (ML Kit's feature; Apple's model does it all),
+/// waiting at most `wait` for the system to say.
+pub fn supports_writing_within(
+    service: Service,
+    writing: Writing,
+    language: &str,
+    wait: std::time::Duration,
+) -> bool {
+    match service {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        Service::Apple => {
+            let _ = writing;
+            status(language, wait) == "ready"
+        }
+        #[cfg(target_os = "android")]
+        Service::Nano => {
+            NANO_WRITING_LANGUAGES.contains(&language)
+                && matches!(
+                    status_of(Some(writing.feature()), language, wait).as_str(),
+                    "ready" | "downloadable"
+                )
+        }
+        _ => {
+            let _ = (writing.feature(), language, wait);
             false
         }
     }
@@ -225,6 +323,9 @@ pub fn version_within(service: Service, wait: std::time::Duration) -> String {
 struct Answer {
     #[serde(default)]
     summary: Option<String>,
+    /// ML Kit's rewriter's and proofreader's answer.
+    #[serde(default)]
+    text: Option<String>,
     #[serde(default)]
     error: Option<String>,
 }
@@ -276,6 +377,134 @@ pub fn summarize(
         let _ = (kind, request, instructions, language, cancel);
         anyhow::bail!(t!(
             "manage-summarize-system-failed",
+            service = service.label()
+        ))
+    }
+}
+
+/// Apple's model's answer to `instructions` about `text` (the person's
+/// draft and any mail, fenced by `compose_assist::prompt`), at most
+/// `max_tokens` (`WRITING_TOKENS` at most), in `language`: writing help.
+/// Waits as `summarize` does. Run off the window's thread.
+pub fn write(
+    service: Service,
+    instructions: &str,
+    text: &str,
+    language: &str,
+    max_tokens: usize,
+    cancel: &AtomicBool,
+) -> Result<String> {
+    let json = serde_json::json!({
+        "op": "write",
+        "language": language,
+        "instructions": instructions,
+        "text": text,
+        "max_tokens": max_tokens.min(WRITING_TOKENS),
+    })
+    .to_string();
+    writing_answer(service, &json, cancel)
+}
+
+/// ML Kit's answer to `writing` the person's `text` in `language`: the
+/// text rewritten in a style, or proofread. Waits as `summarize` does. Run
+/// off the window's thread.
+pub fn nano_write(
+    writing: Writing,
+    text: &str,
+    language: &str,
+    cancel: &AtomicBool,
+) -> Result<String> {
+    let json = match writing {
+        Writing::Rewrite(style) => serde_json::json!({
+            "op": "rewrite",
+            "language": language,
+            "text": text,
+            "style": style,
+        }),
+        Writing::Proofread => serde_json::json!({
+            "op": "proofread",
+            "language": language,
+            "text": text,
+        }),
+        Writing::Prompt => anyhow::bail!(t!(
+            "manage-compose-assist-system-failed",
+            service = Service::Nano.label()
+        )),
+    }
+    .to_string();
+    writing_answer(Service::Nano, &json, cancel)
+}
+
+/// The longest answer asked of ML Kit's Prompt API, in tokens (the Java
+/// side's `LONGEST_ANSWER`).
+pub const NANO_PROMPT_ANSWER: usize = 512;
+
+/// Gemini Nano's answer, through ML Kit's Prompt API, to `instructions`
+/// about `text` (fenced by `compose_assist::prompt`), at most `max_tokens`
+/// (`NANO_PROMPT_ANSWER` at most), sampled at `temperature` from `seed`.
+/// Waits as `summarize` does. Run off the window's thread.
+pub fn nano_prompt(
+    instructions: &str,
+    text: &str,
+    max_tokens: usize,
+    temperature: f32,
+    seed: u32,
+    cancel: &AtomicBool,
+) -> Result<String> {
+    let json = serde_json::json!({
+        "op": "prompt",
+        "instructions": instructions,
+        "text": text,
+        "max_tokens": max_tokens.min(NANO_PROMPT_ANSWER),
+        "temperature": temperature,
+        "seed": seed,
+    })
+    .to_string();
+    writing_answer(Service::Nano, &json, cancel)
+}
+
+/// The system's answer to a writing request (`json`): its text, or why
+/// there is none.
+fn writing_answer(service: Service, json: &str, cancel: &AtomicBool) -> Result<String> {
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "android"))]
+    {
+        use anyhow::bail;
+        let label = service.label();
+        if json.len() > REQUEST_BYTES {
+            bail!(t!("manage-compose-assist-system-too-long", service = label));
+        }
+        let Some(answer) = ask(json, SUMMARY_WAIT, Some(cancel)) else {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(super::Stopped.into());
+            }
+            bail!(t!("manage-compose-assist-system-failed", service = label));
+        };
+        let answer: Answer = serde_json::from_str(&answer).map_err(|_| {
+            anyhow::anyhow!(t!("manage-compose-assist-system-failed", service = label))
+        })?;
+        match (answer.text.or(answer.summary), answer.error.as_deref()) {
+            (Some(text), None) => Ok(text),
+            (_, Some("too-long")) => {
+                bail!(t!("manage-compose-assist-system-too-long", service = label))
+            }
+            (_, Some("refused")) => {
+                bail!(t!("manage-compose-assist-system-refused", service = label))
+            }
+            (_, Some("language")) => {
+                bail!(t!("manage-summarize-system-language", service = label))
+            }
+            (_, Some("unavailable")) => {
+                bail!(t!("manage-summarize-system-unavailable", service = label))
+            }
+            (_, Some("busy")) => bail!(t!("manage-summarize-system-busy", service = label)),
+            _ => bail!(t!("manage-compose-assist-system-failed", service = label)),
+        }
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "android")))]
+    {
+        let _ = (json, cancel);
+        anyhow::bail!(t!(
+            "manage-compose-assist-system-failed",
             service = service.label()
         ))
     }

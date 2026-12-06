@@ -107,3 +107,9 @@ cloud-settings-icloud-explained = Файлы помещаются в папку 
 cloud-settings-no-proton-account = Добавьте учётную запись Proton (со входом напрямую в Proton, а не через Bridge), чтобы использовать её Proton Drive.
 
 cloud-settings-proton-account-caption = Собственный Proton Drive, доступ через вход в учётную запись. Файлы шифруются на этом устройстве до загрузки; в ссылках после символа # указан их пароль.
+
+cloud-settings-not-allowed = { $host } настроен, но ваша организация этого не разрешает: большие вложения отправляются по почте.
+
+cloud-settings-turned-off-by-organization = Ваша организация не разрешает передавать большие вложения из облачного хранилища.
+
+cloud-settings-limited-by-organization = Ваша организация разрешает только хранилища, перечисленные здесь.

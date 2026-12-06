@@ -48,6 +48,8 @@ pub(crate) const SETTINGS: &[&str] = &[
     "local_ai_otp",
     "local_ai_parcel",
     "local_ai_replies",
+    // Searching by meaning (`manage::semantic`).
+    "local_ai_semantic",
     "local_ai_when",
     // Reading pictures and scans with Tesseract for the index (`manage::ocr`).
     "attachment_ocr",

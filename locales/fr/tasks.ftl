@@ -204,6 +204,29 @@ tasks-add-to-tasks-button = @Ajouter aux tâches
 
 tasks-add-selection-to-tasks = Ajouter la sélection aux tâches
 
+tasks-extract-action-items = Extraire les actions à faire
+
+tasks-added-action-items = { $count ->
+    [one] Une action à faire ajoutée aux tâches
+   *[other] { $count } actions à faire ajoutées aux tâches
+}
+
+tasks-added-action-items-but = { $count ->
+    [one] Une action à faire ajoutée aux tâches ; le reste n'a pas pu l'être : { $error }
+   *[other] { $count } actions à faire ajoutées aux tâches ; le reste n'a pas pu l'être : { $error }
+}
+
+tasks-action-items-already-tasks = Les actions à faire de cette conversation sont déjà dans les tâches
+
+tasks-no-action-items-found = Aucune échéance ni action à faire trouvée dans cette conversation
+
+tasks-action-items-encrypted = Aucune action à faire trouvée ; les messages chiffrés ont été laissés de côté, pour que leur contenu reste hors de vos tâches
+
+tasks-action-items-removed = { $count ->
+    [one] Tâche retirée
+   *[other] { $count } tâches retirées
+}
+
 ## Services de tâches.
 
 sync-todo-steps-have-no-steps = Microsoft To Do ne conserve les étapes que sous les tâches, pas sous d'autres étapes.
@@ -217,3 +240,33 @@ sync-ews-tasks-a-repeating-task-needs-a-due-date = Une tâche récurrente a beso
 sync-ews-tasks-exchange-has-no-tasks-folder = Exchange n'a pas indiqué où cette boîte aux lettres conserve les tâches.
 
 sync-ews-tasks-exchange-didnt-say-which-folder = Exchange n'a pas indiqué quel dossier il a créé.
+
+tasks-status = Statut
+tasks-status-not-started = Pas commencée
+tasks-status-in-progress = En cours
+tasks-status-waiting = En attente
+tasks-layout = Afficher les tâches en
+tasks-layout-list = Liste
+tasks-layout-board = Tableau
+tasks-board-group-by = Grouper par
+tasks-board-by-status = Statut
+tasks-board-no-priority = Sans priorité
+tasks-board-drop-here = Déposez des tâches ici
+tasks-board-nothing-here = Aucune tâche
+tasks-board-show-all = Afficher les { $n }
+tasks-board-column = { $column }, { $n ->
+    [one] une tâche
+   *[other] { $n } tâches
+}
+tasks-board-card-done = { $summary }, terminée
+tasks-subtask-of = Sous-tâche de { $parent }
+tasks-subtasks = { $n ->
+    [one] Une sous-tâche
+   *[other] { $n } sous-tâches
+}
+tasks-move-task = Déplacer « { $summary } »
+tasks-moved = « { $summary } » déplacée dans { $column }
+tasks-put-back = « { $summary } » est revenue à sa place
+tasks-board-still-saving = Les dernières tâches déplacées sont encore en cours d’enregistrement. Déplacez celle-ci de nouveau dans un instant.
+
+tasks-reading-action-items = Lecture de cette conversation à la recherche d'actions à faire…

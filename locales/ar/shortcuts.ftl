@@ -99,3 +99,36 @@ shortcuts-edit-as-text = تحرير كنص
 shortcuts-reset-all-shortcuts = إعادة ضبط كل الاختصارات
 shortcuts-find-in-draft = بحث واستبدال في الرسالة
 shortcuts-redirect = إعادة توجيه كما هي
+shortcuts-presets = مجموعات جاهزة
+shortcuts-presets-explained = ابدأ باختصارات التطبيق الذي اعتدت عليه، ثم غيّر أيًّا منها أدناه.
+shortcuts-preset-picacho = افتراضي Picacho
+shortcuts-preset-picacho-about = اختصارات Picacho الخاصة، كما في قوائمه
+shortcuts-preset-gmail = Gmail / Superhuman
+shortcuts-preset-gmail-about = E للأرشفة، # للحذف، G ثم I للانتقال إلى البريد الوارد
+shortcuts-preset-apple-mail = Apple Mail
+shortcuts-preset-apple-mail-about = ⌘R للرد، ⌃⌘A للأرشفة، ⌘⌫ للحذف
+shortcuts-preset-thunderbird = Thunderbird
+shortcuts-preset-thunderbird-about = Ctrl+L لإعادة التوجيه، A للأرشفة، M للتعليم كمقروءة
+shortcuts-preset-vim = Vim / Mutt
+shortcuts-preset-vim-about = J وK للتنقل، D للحذف، / للبحث
+shortcuts-preset-replaces-changes = { $count ->
+        [zero] لا توجد اختصارات مغيّرة لتُستبدل باختصارات { $preset }.
+        [one] سيُستبدل اختصارك المغيّر باختصار { $preset }.
+        [two] سيُستبدل اختصاراك المغيّران باختصارات { $preset }.
+        [few] ستُستبدل اختصاراتك المغيّرة البالغة { $count } باختصارات { $preset }.
+        [many] ستُستبدل اختصاراتك المغيّرة البالغة { $count } باختصارات { $preset }.
+       *[other] ستُستبدل اختصاراتك المغيّرة البالغة { $count } باختصارات { $preset }.
+    }
+shortcuts-keep-my-shortcuts = الإبقاء على اختصاراتي
+shortcuts-use-preset = استخدام { $preset }
+shortcuts-changed-from-preset = { $count ->
+        [zero] لم يتغيّر أي اختصار عن { $preset }
+        [one] تغيّر اختصار واحد عن { $preset }
+        [two] تغيّر اختصاران عن { $preset }
+        [few] تغيّرت { $count } اختصارات عن { $preset }
+        [many] تغيّر { $count } اختصارًا عن { $preset }
+       *[other] تغيّر { $count } اختصار عن { $preset }
+    }
+shortcuts-now-using-preset = تُستخدم الآن اختصارات { $preset }
+shortcuts-every-shortcut-is-back-to-preset = عادت كل الاختصارات إلى اختصارات { $preset }
+shortcuts-the-preset-isnt-known = مجموعة الاختصارات «{ $preset }» غير معروفة؛ يُستخدم { $default }

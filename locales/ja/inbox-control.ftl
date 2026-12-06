@@ -132,3 +132,45 @@ inbox-control-pause-notifications = 通知を一時停止
 inbox-control-for-an-hour = 1 時間
 
 inbox-control-until-tomorrow = 明日の朝まで
+
+inbox-control-delivery = 配信
+
+inbox-control-scheduled-delivery = 決まった時刻にメールを配信
+
+inbox-control-scheduled-delivery-caption = 新着メールは通知もカウントもされずに待機し、下の時刻にまとめて受信トレイに届きます。サーバー上では何も変わらず、検索では引き続き見つかります。
+
+inbox-control-delivery-times = 配信時刻
+
+inbox-control-no-delivery-times = 配信時刻がありません。メールは届きしだい表示されます
+
+inbox-control-delivery-placeholder = 時刻（例：09:00）
+
+inbox-control-add-delivery-time = 時刻を追加
+
+inbox-control-remove-delivery-time = { $time } を削除
+
+inbox-control-delivery-days = 配信する曜日
+
+inbox-control-deliver-vips-at-once = VIP のメールはすぐに配信
+
+inbox-control-deliver-vips-at-once-caption = VIP からのメールは届きしだい表示され、通常どおり通知されます
+
+inbox-control-next-delivery = 次の配信は { $time }
+
+inbox-control-no-delivery-scheduled = 配信予定がありません。時刻と曜日を選んでください
+
+inbox-control-waiting-count = { $count } 件が待機中
+
+inbox-control-waiting-for-delivery = { $count } 件のメッセージが { $time } の配信を待っています
+
+inbox-control-waiting-for-delivery-now = { $count } 件のメッセージが配信を待っています
+
+inbox-control-deliver-now = 今すぐ配信
+
+inbox-control-deliver-mail-now = メールを今すぐ配信
+
+inbox-control-delivered = { $count } 件のメッセージを配信しました
+
+inbox-control-enter-a-time-like = 09:00 のように時刻を入力してください
+
+inbox-control-too-many-delivery-times = 配信時刻は { $count } 個までです

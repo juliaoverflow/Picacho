@@ -543,6 +543,38 @@ pub struct Identity {
     pub auto_bcc: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub smtp: Option<OutgoingServer>,
+    /// Whose address it is: yours (an alias of your mailbox), or a shared
+    /// or someone else's mailbox you were given Send As or Send on Behalf
+    /// for (Exchange, Microsoft 365, or any server that grants it).
+    #[serde(default, skip_serializing_if = "Delegation::is_own")]
+    pub delegation: Delegation,
+    /// A shared or another's mailbox: the copy of what is sent as it is
+    /// kept in that mailbox's Sent Items rather than yours, where the
+    /// account can (`delegation::can_copy_to_mailbox`: Microsoft Graph and
+    /// Exchange Web Services).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub copy_to_mailbox: bool,
+}
+/// How a sending address that isn't the mailbox's own is sent as
+/// (`Identity::delegation`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Delegation {
+    /// One of your own addresses: From names it, and nothing else.
+    #[default]
+    Own,
+    /// A shared mailbox (or another's) with Send As permission: From names
+    /// it alone, as if it sent the message itself.
+    SendAs,
+    /// Another's mailbox with Send on Behalf permission: From names it and
+    /// Sender names you (RFC 5322 §3.6.2), so recipients see "you on
+    /// behalf of it"; bounces and your signature are yours.
+    OnBehalf,
+}
+impl Delegation {
+    pub fn is_own(&self) -> bool {
+        *self == Delegation::Own
+    }
 }
 /// An outgoing (SMTP) server and the name to sign in to it with.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -563,6 +595,10 @@ pub fn smtp_implicit_tls(setting: Option<bool>, port: u16) -> bool {
     setting.unwrap_or(port == 465)
 }
 impl Identity {
+    /// Whether it is a shared or another's mailbox (`delegation`).
+    pub fn delegated(&self) -> bool {
+        !self.delegation.is_own()
+    }
     /// Where its outgoing server's password is kept in the keychain.
     pub fn secret_id(&self) -> String {
         format!("identity:{}", self.id)
@@ -1156,6 +1192,12 @@ pub struct MailExtra {
     /// How urgent its sender marked it (X-Priority, Importance, Priority;
     /// Exchange's and Graph's importance); normal where it doesn't say.
     priority: Priority,
+    /// Pinned to the top of its folder, as its server keeps it: IMAP's
+    /// and zero-access mail's `$Pinned` keyword, JMAP's `$pinned`,
+    /// Exchange's own pin (Graph and EWS, `manage::pins`). Independent of
+    /// the star. Pins kept only on this computer are in the store's
+    /// `message_pins`, not here.
+    pinned: bool,
 }
 impl MailExtra {
     fn is_empty(&self) -> bool {
@@ -1176,6 +1218,7 @@ impl MailExtra {
             && self.smime_status.is_empty()
             && self.spam_report.is_none()
             && self.priority.is_normal()
+            && !self.pinned
     }
 }
 
@@ -1311,6 +1354,15 @@ impl Mail {
     pub fn set_priority(&mut self, priority: Priority) {
         self.change_extra(priority.is_normal(), |e| e.priority = priority);
     }
+    /// Pinned to the top of its folder at its server (see
+    /// `MailExtra::pinned`); `Organizing::is_pinned` also counts pins kept
+    /// on this computer.
+    pub fn pinned(&self) -> bool {
+        self.extra.as_ref().is_some_and(|e| e.pinned)
+    }
+    pub fn set_pinned(&mut self, pinned: bool) {
+        self.change_extra(!pinned, |e| e.pinned = pinned);
+    }
     /// Takes the attachments out, leaving none.
     pub fn take_attachments(&mut self) -> Vec<Attachment> {
         let taken = self
@@ -1412,6 +1464,8 @@ struct MailRecord {
     spam_report: Option<crate::manage::junk::ServerVerdict>,
     #[serde(default, deserialize_with = "lenient_priority")]
     priority: Priority,
+    #[serde(default)]
+    pinned: bool,
 }
 /// A saved priority, or normal where what was saved can't be read (a
 /// later version's level, a damaged row): a message's row is never lost
@@ -1512,6 +1566,10 @@ struct MailRecordRef<'a> {
     spam_report: Option<crate::manage::junk::ServerVerdict>,
     #[serde(skip_serializing_if = "Priority::is_normal")]
     priority: Priority,
+    // Written only when set: the store's partial index of pinned rows
+    // (`store_pins.rs`) is on `json_extract(data,'$.pinned')`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pinned: bool,
 }
 fn no_text(s: &&str) -> bool {
     s.is_empty()
@@ -1541,6 +1599,7 @@ impl From<MailRecord> for Mail {
                 .spam_report
                 .and_then(crate::manage::junk::ServerVerdict::sanitized),
             priority: r.priority,
+            pinned: r.pinned,
         };
         Mail {
             id: r.id,
@@ -1621,6 +1680,7 @@ impl Serialize for Mail {
             smime_status: self.smime_status(),
             spam_report: self.spam_report(),
             priority: self.priority(),
+            pinned: self.pinned(),
         }
         .serialize(serializer)
     }
@@ -1666,6 +1726,10 @@ impl InlineParts {
     }
     /// At most this much is kept per message.
     pub const MAX_BYTES: usize = 32 * 1024 * 1024;
+    /// The parts' bytes in all.
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
     /// At most this many parts are kept per message.
     pub const MAX_PARTS: usize = 1024;
     /// Adds a part under its Content-ID header (`<id>`). Returns false,
@@ -1893,6 +1957,12 @@ pub struct Draft {
     /// sent as; empty to send as the account (or `send_as`).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub identity: String,
+    /// A plus-addressing tag (`manage::subaddress`): From names the
+    /// account's address, or `identity`'s, as `you+tag@domain`, as a reply
+    /// to mail that came to that address is. Empty for the address itself;
+    /// never used with `send_as` (an alias is its own address).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub plus_tag: String,
     /// Set only while sending: the address From names, when routing made
     /// it one of the account's own addresses at its provider (a Proton
     /// address listed as an alias), which the provider sends from itself.
@@ -2031,6 +2101,12 @@ pub struct Draft {
     /// the system's). Only the composer reads it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub spell_language: String,
+    /// Set only while sending (`outgoing::prepare`, from Settings →
+    /// Composing): how a formatted message's code blocks and math are
+    /// drawn in the HTML sent. The default leaves them as written, as a
+    /// draft's copy in Drafts keeps them.
+    #[serde(skip)]
+    pub typeset: crate::manage::typeset::Options,
 }
 /// Delivery report options (RFC 3461 §4.1, §4.3). The defaults ask for
 /// every report and only the headers back, as Picacho always did.
@@ -2192,6 +2268,11 @@ impl Draft {
         }
         if self.html_source {
             h.update(b"html-source\0");
+        }
+        // Added later, likewise: From names it.
+        if !self.plus_tag.is_empty() {
+            h.update(b"plus-tag\0");
+            h.update(self.plus_tag.as_bytes());
         }
         // Added later, likewise: the draft's copy names it.
         if !self.spell_language.is_empty() {

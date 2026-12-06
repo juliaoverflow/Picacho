@@ -40,3 +40,5 @@ outgoing-this-only-says-the-message-was = Это означает лишь то,
 outgoing-cloud-shared-as-links = Файлы, переданные ссылками:
 
 outgoing-redirect-attached = Перенаправленное сообщение прикреплено.
+
+outgoing-available-times = Мне подходит это время ({ $zone }):

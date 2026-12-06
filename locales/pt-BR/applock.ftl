@@ -158,3 +158,244 @@ applock-answer-desktop-search-while-encrypted-caption = Qualquer programa da sua
 applock-system-authentication-caption = Aceita o que o login do seu computador aceita, como a senha da sua conta.
 
 applock-windows-hello-caption = Aceita seu rosto, sua impressão digital ou o PIN do Windows Hello.
+
+# src/display/applock_keys.rs: security keys in the app lock and for the database.
+
+applock-keys-security-key-pin = PIN da chave de segurança
+
+applock-keys-that-key-doesnt-unlock = Essa chave de segurança não desbloqueia o Picacho.
+
+applock-keys-security-key-n = Chave de segurança { $n }
+
+applock-keys-the-key-unlocks-picacho = A chave de segurança agora desbloqueia o Picacho
+
+applock-keys-the-key-opens-the-database = A chave de segurança agora abre o banco de dados local
+
+applock-keys-the-keychain-keeps-the-key-again = O chaveiro do sistema volta a guardar a chave do banco de dados
+
+applock-keys-continue = Continuar
+
+applock-keys-use-security-key = Usar chave de segurança
+
+applock-keys-remove = Remover
+
+applock-keys-unlock-with-a-security-key = Desbloquear com uma chave de segurança
+
+applock-keys-unlock-caption = Conecte uma chave de segurança FIDO2 (YubiKey, Nitrokey, SoloKey, Token2…) e toque nela, informando o PIN se ela tiver um. Ela precisa da extensão hmac-secret, que a maioria das chaves FIDO2 tem.
+
+applock-keys-require-a-security-key-to-open = Exigir uma chave de segurança para abrir o Picacho
+
+applock-keys-database-off-caption = Guarda a chave do banco de dados só protegida pela sua chave de segurança, não no chaveiro do sistema: o Picacho abre quando uma for conectada e tocada. Até lá, os e-mails não são verificados em segundo plano. Configure também uma chave reserva: sem nenhuma, o banco de dados não pode ser lido.
+
+applock-keys-database-on-caption = A chave do banco de dados é guardada só protegida por estas chaves. O Picacho abre quando uma for conectada e tocada, e até lá os e-mails não são verificados em segundo plano. Remover a última chave devolve a chave do banco de dados ao chaveiro do sistema.
+
+applock-keys-add-security-key = Adicionar chave de segurança
+
+applock-keys-add-another-key = Adicionar outra chave
+
+applock-keys-use-your-security-key-or = Use sua chave de segurança ou informe seu código de acesso.
+
+applock-required-by-organization = Sua organização exige o bloqueio do app, então ele não pode ser desativado.
+
+applock-encryption-required-by-organization = Sua organização exige que o banco de dados local seja criptografado, então ele não pode ser descriptografado.
+
+applock-policy-encrypting = Sua organização exige que o banco de dados local seja criptografado: criptografando agora.
+
+applock-policy-encryption-failed = Sua organização exige que o banco de dados local seja criptografado, mas não foi possível: { $e }. O Picacho tenta de novo na próxima vez que abrir.
+
+applock-policy-choose-passcode = Escolha um código de acesso
+
+applock-policy-choose-passcode-caption = Sua organização exige um código de acesso de pelo menos 4 caracteres para abrir o Picacho.
+
+applock-policy-lock-after-caption = { $minutes ->
+        [0] Sua organização exige o código de acesso assim que o Picacho for deixado.
+        [one] Sua organização permite no máximo { $minutes } minuto.
+       *[other] Sua organização permite no máximo { $minutes } minutos.
+    }
+
+applock-policy-title = Gerenciado pela sua organização
+
+applock-policy-explained = A política da sua organização define estes itens, e eles não podem ser alterados aqui:
+
+applock-policy-read-from = Lida de { $sources }.
+
+applock-policy-sets-encryption = O banco de dados local é criptografado.
+
+applock-policy-sets-lock = O bloqueio do app está ativado.
+
+applock-policy-sets-lock-after = { $minutes ->
+        [0] O Picacho bloqueia assim que é deixado.
+        [one] O Picacho bloqueia após no máximo { $minutes } minuto fora dele.
+       *[other] O Picacho bloqueia após no máximo { $minutes } minutos fora dele.
+    }
+
+applock-policy-sets-no-external-ai = Os e-mails nunca são enviados a serviços de tradução ou de IA fora deste dispositivo.
+
+applock-policy-sets-no-cloud = Anexos grandes não são compartilhados a partir de armazenamento na nuvem.
+
+applock-policy-sets-cloud-only = Anexos grandes são compartilhados apenas a partir de { $storages }.
+
+applock-policy-sets-proxy-locked = As conexões seguem o que ela define (Ajustes → Rede).
+
+applock-policy-sets-proxy-default = As conexões seguem o que ela sugere até você escolher outro modo (Ajustes → Rede).
+
+applock-policy-sets-authorities = { $count ->
+        [one] { $count } autoridade certificadora é confiável (Ajustes → Rede).
+       *[other] { $count } autoridades certificadoras são confiáveis (Ajustes → Rede).
+    }
+
+applock-policy-sets-sso = Endereços em { $domains } entram com { $issuer }.
+
+applock-policy-sets-no-cli-automation = Programas não podem consultar o Picacho sobre e-mails pela linha de comando.
+
+applock-policy-sets-no-mcp = Agentes de IA (servidores do Model Context Protocol) não podem consultar o Picacho sobre e-mails.
+
+applock-policy-sets-no-automation = Programas não podem consultar o Picacho sobre e-mails.
+
+applock-policy-sets-automation-scopes = Programas só podem receber { $scopes }.
+
+applock-policy-unreadable = Não foi possível ler a política em { $source }: { $error }
+
+applock-policy-insecure = { $path } pode ser alterado por outras pessoas além dos administradores do sistema, então não é usado.
+
+applock-policy-invalid = O valor de { $key } na política não é válido, então não é usado.
+
+applock-policy-invalid-restricting = O valor de { $key } na política não é válido, então os programas neste computador não têm permissão para nada que ele poderia ter permitido.
+
+applock-policy-unknown = { $key } na política não é um ajuste que o Picacho conheça.
+
+applock-policy-certificate = O certificado { $entry } da política não é confiável: { $error }
+
+applock-policy-path-not-absolute = um arquivo de certificado é indicado pelo caminho completo
+
+applock-policy-too-large = é grande demais
+
+applock-policy-not-an-object = não é um objeto JSON
+
+applock-programs-title = Programas neste computador
+
+applock-programs-pause = Pausar acesso de agentes
+
+applock-programs-pause-caption = Impede de uma vez que scripts e agentes de IA obtenham qualquer coisa sobre seus e-mails, seja qual for a permissão abaixo. Suas escolhas são mantidas para quando você desativar a pausa.
+
+applock-programs-pause-on-caption = O acesso de agentes está pausado: os programas não obtêm nada sobre seus e-mails até você desativar a pausa. Eles ainda podem bloquear o Picacho.
+
+applock-programs-scope = O que os programas podem pedir
+
+applock-programs-scope-off = Nada
+
+applock-programs-scope-read-metadata = Contagens e remetentes
+
+applock-programs-scope-read-body = Ler e-mails
+
+applock-programs-scope-triage-and-drafts = Ler e redigir
+
+applock-programs-scope-pim-write = Ler, redigir e agendas
+
+applock-programs-scope-off-caption = Programas executados por você, como scripts e agentes de IA que usam “picacho”, não obtêm nada sobre seus e-mails. Eles ainda podem bloquear o Picacho.
+
+applock-programs-scope-read-metadata-caption = Os programas podem contar e-mails não lidos, verificar se há e-mails novos e buscar por remetente, assunto, data, pasta e marcas. Eles nunca veem o que uma mensagem diz.
+
+applock-programs-scope-read-body-caption = Os programas também podem buscar no conteúdo das mensagens e ver as prévias delas.
+
+applock-programs-scope-triage-and-drafts-caption = Os programas também podem escrever, alterar e excluir rascunhos e abrir novas mensagens para você concluir. Nada é enviado sem você.
+
+applock-programs-scope-pim-write-caption = Os programas também podem alterar calendários, contatos e tarefas, onde o Picacho permitir.
+
+applock-programs-scopes-by-organization = Sua organização escolhe quais destas permissões os programas podem receber.
+
+applock-programs-scope-not-allowed = Sua organização não permite que os programas recebam esta permissão.
+
+applock-programs-cli-off-by-organization = Sua organização não permite que os programas consultem o Picacho sobre e-mails pela linha de comando.
+
+applock-programs-accounts = Contas que os programas veem
+
+applock-programs-accounts-caption = Os programas não sabem nada de uma conta desativada aqui. Contas que você adicionar depois ficam desativadas quando você tiver desativado alguma.
+
+applock-programs-choose-folders = Escolher pastas
+
+applock-programs-hide-folders = Ocultar pastas
+
+applock-programs-hide-codes = Ocultar códigos de login dos programas
+
+applock-programs-hide-codes-caption = Códigos no que os programas leem aparecem como pontos.
+
+applock-programs-hide-secrets = Ocultar senhas e chaves dos programas
+
+applock-programs-hide-secrets-caption = Senhas, tokens e chaves no que os programas leem são removidos.
+
+applock-programs-allowed-folders = Pastas ocultas que os programas podem usar
+
+applock-programs-allowed-folders-caption = Os programas não podem anexar arquivos de pastas cujo nome começa com um ponto (como .ssh ou .config), onde ficam chaves e configurações, nem salvar anexos nelas. Adicione uma pasta aqui para permitir mesmo assim; as pastas ocultas dentro dela continuam proibidas.
+
+applock-programs-add-allowed-folder = Adicionar pasta…
+
+applock-programs-choose-allowed-folder = Escolha uma pasta que os programas podem usar
+
+applock-programs-remove-allowed-folder = Remover
+
+applock-programs-folder-refused = Não é possível dar aos programas “{ $path }” ({ $reason }): é uma pasta do sistema, os dados de um app ou os do próprio Picacho.
+
+applock-programs-too-many-folders = É possível dar aos programas no máximo { $max } pastas.
+
+applock-programs-locked-and-encrypted = Enquanto o Picacho está bloqueado, os programas não veem nenhum e-mail. Eles nunca veem o que dizem e-mails com criptografia de ponta a ponta, nem e-mails de caixas de correio do Proton ou do Pinal Mail com acesso zero.
+
+applock-activity-title = Atividade de agentes
+
+applock-activity-log = Solicitações de programas
+
+applock-activity-caption = O que scripts e agentes de IA pediram ao Picacho neste computador: quando, de qual perfil, o que pediram, a conta e como terminou. O que os e-mails dizem e o que foi buscado nunca são registrados. As { $kept } solicitações mais recentes são mantidas.
+
+applock-activity-refresh = Atualizar
+
+applock-activity-clear = Limpar registro
+
+applock-activity-show-more = Mostrar mais
+
+applock-activity-loading = Carregando…
+
+applock-activity-empty = Nenhum programa pediu nada ao Picacho ainda.
+
+applock-activity-client-cli = Linha de comando
+
+applock-activity-client-mcp = Agente de IA (MCP)
+
+applock-activity-all-accounts = Todas as contas
+
+applock-activity-in-profile = { $account } · perfil “{ $profile }”
+
+applock-activity-status-ok = Respondida
+
+applock-activity-status-partial = Feita em parte
+
+applock-activity-status-dry-run = Verificada, não feita
+
+applock-activity-status-paused = Recusada: acesso de agentes pausado
+
+applock-activity-status-scope = Recusada: não permitida
+
+applock-activity-status-policy = Recusada pela sua organização
+
+applock-activity-status-locked = Recusada: o Picacho estava bloqueado
+
+applock-activity-status-no-such-account = Conta inexistente
+
+applock-activity-status-no-such-message = Mensagem inexistente
+
+applock-activity-status-declined = Não feita: você não permitiu
+
+applock-activity-status-confirmation-required = Não feita: precisava da sua confirmação
+
+applock-activity-status-failed = Falhou ({ $code })
+
+applock-activity-unknown-command = Solicitação ilegível
+
+applock-activity-status-busy = Recusada: muitas ao mesmo tempo
+
+applock-activity-status-cancelled = Cancelada
+
+applock-activity-status-unreadable = Recusada: não pôde ser lida
+
+applock-programs-mcp-off-by-organization = Sua organização não permite que agentes de IA consultem o Picacho sobre e-mails por “picacho mcp”.
+
+applock-activity-client-other = Outro programa

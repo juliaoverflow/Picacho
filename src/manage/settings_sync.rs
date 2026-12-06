@@ -164,6 +164,8 @@ impl Group {
                 // `reading::REMOTE_SENDERS_PREFERENCE`.
                 "remote_content_senders",
                 "print_options",
+                // `speech::PREFERENCE`: how fast mail is read aloud.
+                "read-aloud",
             ],
             Self::Organizing => &["organizing", "inbox-control", "categories", "label-colors"],
             Self::Workspaces => &[crate::manage::workspaces::PREFERENCE],

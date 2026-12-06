@@ -127,6 +127,16 @@ settings-trusted-sites = Vertrauenswürdige Websites
 
 settings-links-to-sites-you-trust-open = Vertrauen Sie einer Website über die Warnung eines Links.
 
+settings-senders = Absender
+
+settings-warn-about-look-alike-senders = Vor täuschend ähnlichen Absendern warnen
+
+settings-warn-about-look-alike-senders-caption = Auf E-Mails hinweisen, die den Namen einer bekannten Person von einer anderen Adresse verwenden oder von einer Domain kommen, die eine Domain nachahmt, mit der Sie korrespondieren.
+
+settings-trusted-senders = Vertrauenswürdige Absender
+
+settings-trusted-senders-caption = E-Mails von diesen Adressen werden nicht hinterfragt.
+
 settings-remove = Entfernen
 
 settings-below-the-message = Unter der Nachricht
@@ -365,6 +375,20 @@ settings-through = Über { $host }
 
 settings-through-s-server = Über den Server von { $email }
 
+settings-identity-whose-mailbox = Wessen Postfach
+
+settings-identity-own = Meines
+
+settings-identity-send-as = Senden als
+
+settings-identity-on-behalf = Im Auftrag senden
+
+settings-identity-own-caption = Eine Ihrer eigenen Adressen.
+
+settings-identity-send-as-caption = Ein freigegebenes oder fremdes Postfach, für das Sie die Berechtigung „Senden als“ haben (Exchange, Microsoft 365). Empfänger sehen nur dieses Postfach.
+
+settings-identity-on-behalf-caption = Ein fremdes Postfach, für das Sie die Berechtigung „Im Auftrag senden“ haben. Empfänger sehen „Sie im Auftrag von“ diesem Postfach; Antworten gehen an dieses, Unzustellbarkeitsmeldungen an Sie, und Ihr eigenes Zertifikat oder Ihr eigener Schlüssel signiert.
+
 settings-edit = Bearbeiten
 
 settings-remove-address = @Adresse entfernen
@@ -467,6 +491,18 @@ settings-markdown-shortcuts = Markdown-Kürzel
 
 settings-markdown-shortcuts-caption = Die Eingabe von "- ", "1. ", "> " oder "## " beginnt eine Liste, ein Zitat oder eine Überschrift, und **fett**, *kursiv*, `Code` und ~~durchgestrichen~~ werden beim Tippen formatiert. Tippen Sie "/" für mehr.
 
+settings-code-and-math = Code und Mathematik
+
+settings-highlight-code = Codeblöcke hervorheben
+
+settings-highlight-code-caption = Codeblöcke in formatierten Nachrichten werden nach Sprache eingefärbt gesendet. Geben Sie die Sprache nach den ``` an, die einen Block beginnen (```python), oder Picacho erkennt sie.
+
+settings-code-colors = Codefarben
+
+settings-render-math = LaTeX-Formeln darstellen
+
+settings-render-math-caption = Gleichungen zwischen $…$ oder \(…\) im Text sowie zwischen $$…$$ oder \[…\] in eigenen Zeilen werden als Bilder gesendet; das LaTeX bleibt im Nur-Text-Teil und wird angezeigt, wo Bilder blockiert sind.
+
 settings-send-pictures-at = Bilder senden mit
 
 settings-send-pictures-at-caption = Fotos, die größer sind, werden beim Senden verkleinert, ohne Aufnahmeort. Jede Nachricht kann anders entscheiden.
@@ -474,3 +510,26 @@ settings-send-pictures-at-caption = Fotos, die größer sind, werden beim Senden
 settings-large-attachments = Große Anhänge
 
 settings-backup-sync = Backup & Synchronisierung
+
+# Settings → Reading's group about how conversations are shown
+settings-conversations = Unterhaltungen
+
+settings-thread-tree = Unterhaltungen als Baum anzeigen
+
+settings-thread-tree-explained = Jede Antwort eingerückt unter der Nachricht zeigen, auf die sie antwortet, statt sie nach Alter aufzulisten.
+
+settings-identity-copy-to-mailbox = Gesendete Kopien in dessen Gesendeten Elementen ablegen
+
+settings-identity-copy-to-mailbox-caption = Was Sie als dieses Postfach senden, wird in den Gesendeten Elementen dieses Postfachs abgelegt, wo es alle sehen, die es nutzen, statt in Ihren. Erfordert Zugriff auf das Postfach selbst; Microsoft 365 fragt einmal im Browser danach.
+
+settings-shared-mailboxes = Freigegebene Postfächer
+
+settings-shared-mailboxes-caption = Die, die Exchange Sie öffnen lässt. Fügen Sie eines hinzu, um daraus zu senden; Exchange sagt Ihnen beim ersten Senden, ob Sie es dürfen.
+
+settings-shared-mailboxes-find = Suchen
+
+settings-shared-mailboxes-looking = Suche läuft …
+
+settings-shared-mailboxes-none = Kein freigegebenes Postfach, das Sie hinzufügen könnten.
+
+settings-shared-mailboxes-add = Hinzufügen

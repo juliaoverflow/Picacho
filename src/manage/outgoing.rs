@@ -78,6 +78,8 @@ pub fn prepare(
         resized: 0,
         folder: None,
     };
+    // Its code colored and its math drawn as Settings → Composing says.
+    prepared.draft.typeset = options.typeset();
     let size = d.image_size.unwrap_or(options.image_size);
     if let Some(max) = size.max_side() {
         for i in 0..prepared.draft.attachments.len() {

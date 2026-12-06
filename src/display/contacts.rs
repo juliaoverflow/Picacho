@@ -1228,7 +1228,7 @@ impl MailApp {
         );
     }
 
-    fn edit_contact(
+    pub(super) fn edit_contact(
         &mut self,
         card: Option<crate::sync::carddav::Card>,
         w: &mut Window,

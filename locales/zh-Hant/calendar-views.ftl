@@ -81,3 +81,34 @@ calendar-views-event-moved-and-told = { $n ->
         [one] 活動已移動，並已通知 1 位來賓
        *[other] 活動已移動，並已通知 { $n } 位來賓
     }
+
+calendar-views-focus-on = 專注：{ $title }
+calendar-views-focus-from-email = 為來自 { $from } 的郵件（{ $when }）預留的專注時間。
+calendar-views-focus-for-task = 為任務「{ $task }」預留的專注時間。
+calendar-views-focus-too-far = 只能在從現在起五年內預留專注時間。
+calendar-views-focus-added = 已預留 { $count } 段專注時間，從 { $when } 開始
+calendar-views-focus-gone = 該郵件或任務已不存在。
+calendar-views-no-free-time = 未來兩週的工作時間內沒有空閒時間。
+calendar-views-no-calendar-for-focus = 請連接一個可以新增活動的日曆來預留時間。
+calendar-views-task-gone = 該任務已完成或不存在。
+calendar-views-open-task = 開啟任務
+calendar-views-block-time = 為此預留時間
+calendar-views-block-time-for = 為「{ $title }」預留時間
+calendar-views-blocked = 已預留：{ $when }
+calendar-views-plan = 計畫
+calendar-views-plan-tip = 需要預留時間的郵件和任務
+calendar-views-to-schedule = 待安排
+calendar-views-plan-mail = 已標記和未讀
+calendar-views-plan-hint = 將郵件或任務拖到日曆上即可預留專注時間。
+calendar-views-plan-hint-touch = 輕點郵件或任務旁邊的日曆圖示即可預留專注時間。
+calendar-views-plan-empty = 沒有待安排的內容：標記一封郵件或新增一個任務。
+calendar-views-refresh-planner = 重新整理
+calendar-views-hide-planner = 隱藏計畫面板
+calendar-views-time-zones = 時區
+calendar-views-second-zone = 第二時區
+calendar-views-second-zone-hint = 城市或時區，如 Tokyo 或 Europe/Berlin
+calendar-views-second-zone-unknown = 無法識別該時區。請輸入城市（如 Tokyo）或時區（如 Asia/Tokyo）。
+calendar-views-second-zone-shown = 正在你的時間旁顯示 { $zone }。
+calendar-views-show-zone = 顯示
+calendar-views-remove-zone = 移除
+calendar-views-zone-changes = 時差將在 { $day } 改變；旁邊顯示的是 { $shown } 的時間。

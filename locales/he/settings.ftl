@@ -235,7 +235,60 @@ settings-inbox-control = בקרת דואר נכנס
 settings-workspaces = סביבות עבודה
 settings-markdown-shortcuts = קיצורי Markdown
 settings-markdown-shortcuts-caption = הקלדת "- ", "1. ", "> " או "## " פותחת רשימה, ציטוט או כותרת, וטקסט ב-**מודגש**, *נטוי*, `קוד` ו-~~קו חוצה~~ מעוצב תוך כדי הקלדה. הקלידו "/" לעוד.
+settings-code-and-math = קוד ומתמטיקה
+settings-highlight-code = הדגשת בלוקי קוד
+settings-highlight-code-caption = בלוקי קוד בהודעות מעוצבות נשלחים צבועים לפי שפת התכנות. כתבו את שם השפה אחרי ה-``` שפותח את הבלוק (```python), או ש-Picacho יזהה אותה.
+settings-code-colors = צבעי קוד
+settings-render-math = הצגת נוסחאות LaTeX
+settings-render-math-caption = משוואות בין $…$ או \(…\) בתוך הטקסט, ובין $$…$$ או \[…\] בשורות נפרדות, נשלחות כתמונות; קוד ה-LaTeX נשאר בגרסת הטקסט הפשוט ומוצג כשתמונות חסומות.
 settings-send-pictures-at = שליחת תמונות ברזולוציה
 settings-send-pictures-at-caption = תמונות גדולות מזה מוקטנות בעת השליחה, בלי המקום שבו צולמו. כל הודעה יכולה לבחור אחרת.
 settings-large-attachments = קבצים מצורפים גדולים
 settings-backup-sync = גיבוי וסנכרון
+
+# Settings → Reading's group about how conversations are shown
+settings-conversations = שיחות
+
+settings-thread-tree = הצגת שיחות כעץ
+
+settings-thread-tree-explained = הזחת כל תשובה מתחת להודעה שהיא עונה לה, במקום לרשום אותן מהישנה לחדשה.
+
+settings-senders = שולחים
+
+settings-warn-about-look-alike-senders = אזהרה על שולחים מתחזים
+
+settings-warn-about-look-alike-senders-caption = הצבעה על דואר שמשתמש בשם של מישהו שאתם מכירים מכתובת אחרת, או שמגיע מדומיין שמחקה דומיין שאתם מתכתבים איתו.
+
+settings-trusted-senders = שולחים מהימנים
+
+settings-trusted-senders-caption = דואר מהכתובות האלה אינו מעורר ספקות.
+
+settings-identity-whose-mailbox = של מי התיבה
+
+settings-identity-own = שלי
+
+settings-identity-send-as = שליחה בתור (Send As)
+
+settings-identity-on-behalf = שליחה מטעם (Send on Behalf)
+
+settings-identity-own-caption = אחת מהכתובות שלכם.
+
+settings-identity-send-as-caption = תיבה משותפת, או תיבה של מישהו אחר, שיש לכם הרשאת "שליחה בתור" (Send As) עבורה (Exchange, Microsoft 365). הנמענים רואים רק את התיבה הזו.
+
+settings-identity-on-behalf-caption = תיבה של מישהו אחר שיש לכם הרשאת "שליחה מטעם" (Send on Behalf) עבורה. הנמענים רואים "אתם מטעם" התיבה; תשובות מגיעות אליה, הודעות על כשל בשליחה מגיעות אליכם, והתעודה או המפתח שלכם חותמים.
+
+settings-identity-copy-to-mailbox = שמירת עותקים שנשלחו בפריטים שנשלחו שלה
+
+settings-identity-copy-to-mailbox-caption = מה שאתם שולחים בתור התיבה הזו נשמר בפריטים שנשלחו של התיבה עצמה, שם כל מי שמשתף אותה רואה זאת, ולא בשלכם. נדרשת גישה לתיבה עצמה; Microsoft 365 שואלת פעם אחת בדפדפן.
+
+settings-shared-mailboxes = תיבות משותפות
+
+settings-shared-mailboxes-caption = אלה ש-Exchange מאפשר לכם לפתוח. הוסיפו אחת כדי לשלוח ממנה; Exchange יאמר אם מותר לכם כשתשלחו בפעם הראשונה.
+
+settings-shared-mailboxes-find = חיפוש
+
+settings-shared-mailboxes-looking = מחפש…
+
+settings-shared-mailboxes-none = אין תיבה משותפת שאפשר להוסיף.
+
+settings-shared-mailboxes-add = הוספה

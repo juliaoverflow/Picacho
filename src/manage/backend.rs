@@ -30,6 +30,8 @@ pub(crate) mod snooze;
 pub use snooze::Snoozed;
 #[path = "follow_up.rs"]
 pub mod follow_up;
+#[path = "headless_drafts.rs"]
+pub mod headless_drafts;
 #[path = "journal.rs"]
 pub mod journal;
 #[path = "message_notes.rs"]
@@ -73,8 +75,13 @@ pub mod dav_accounts;
 pub mod detach;
 #[path = "local_folders.rs"]
 pub mod local_folders;
+/// Focus time blocked out for mail and tasks, time zones, and free times.
+#[path = "scheduling.rs"]
+pub mod scheduling;
 #[path = "source_certificates.rs"]
 mod source_certificates;
+#[path = "storage.rs"]
+pub mod storage;
 pub use detach::DetachTo;
 #[path = "extras.rs"]
 mod extras;
@@ -82,6 +89,8 @@ mod extras;
 pub mod mailbox_acl;
 #[path = "rule_ops.rs"]
 mod rule_ops;
+#[path = "rules_enforcement.rs"]
+mod rules_enforcement;
 pub(crate) use rule_ops::own_addresses;
 #[path = "google_pim.rs"]
 mod google_pim;
@@ -115,6 +124,20 @@ mod api_filters;
 #[path = "api_parts.rs"]
 mod api_parts;
 use api_parts::{apart_mail, apart_text, api_whole_most};
+
+/// A POP3 message as parsed (`parse_message`), dated when the provider's
+/// server received it (`mime::received_at`) rather than when its sender
+/// says it was written, as IMAP's INTERNALDATE dates mail: so it sorts by
+/// arrival, and scheduled delivery (`delivery`) can't be skipped by a
+/// backdated `Date` header. Messages without a usable `Received` keep
+/// their `Date`.
+fn parse_pop(raw: &[u8], a: &Account, id: &str, folder: Folder, number: u32) -> Result<Mail> {
+    let mut m = parse_message(raw, a, id, folder, "INBOX", number)?;
+    if let Some(at) = crate::sync::mime::received_at(raw, chrono::Utc::now().timestamp()) {
+        m.date = at;
+    }
+    Ok(m)
+}
 #[path = "ews.rs"]
 mod ews;
 #[path = "gmail.rs"]
@@ -196,6 +219,7 @@ pub(super) fn text_only_row(listed: &Mail, mut next: Mail) -> Option<Mail> {
     }
     next.unread = listed.unread;
     next.starred = listed.starred;
+    next.set_pinned(listed.pinned());
     next.size = listed.size;
     next.set_labels(listed.labels().to_vec());
     next.answered = listed.answered;
@@ -226,6 +250,9 @@ fn pop_secret<'a>(a: &Account, s: &'a Secret) -> &'a str {
 pub(crate) fn protocol_tests_tls() -> Result<(Vec<u8>, native_tls::TlsAcceptor)> {
     protocol_tests::tls_fixture()
 }
+#[cfg(test)]
+#[path = "compose_rules_tests.rs"]
+mod compose_rules_tests;
 #[cfg(test)]
 #[path = "detach_tests.rs"]
 mod detach_tests;
@@ -285,6 +312,11 @@ pub enum Change {
     Label(String, bool),
     /// Marks what was done with it, for this and other mail apps.
     Mark(Mark),
+    /// Pins it to the top of its folder (true) or unpins it, apart from
+    /// its star: `$Pinned` over IMAP, `$pinned` over JMAP, Exchange's own
+    /// pin over Graph and EWS. Sent by `Backend::set_pinned`, which keeps
+    /// pins on this computer for servers that can't.
+    Pin(bool),
 }
 /// What was done with a message, kept as flags on the server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -320,15 +352,21 @@ impl Change {
             _ => false,
         }
     }
-    /// Applies the change to a copy of a message.
+    /// Applies the change to a copy of a message. A pin belongs to the
+    /// folder it was made in: moved mail isn't pinned where it goes.
     pub fn apply(&self, m: &mut Mail) {
         match self {
             Self::Read(read) => m.unread = !read,
             Self::Star(star) => m.starred = *star,
-            Self::Move(folder) => m.folder = *folder,
+            Self::Pin(pin) => m.set_pinned(*pin),
+            Self::Move(folder) => {
+                m.folder = *folder;
+                m.set_pinned(false);
+            }
             Self::MoveTo(name) => {
                 m.folder = Folder::Other;
                 m.remote_folder = name.clone();
+                m.set_pinned(false);
             }
             Self::Label(label, add) => {
                 let mut labels: Vec<String> =
@@ -349,6 +387,7 @@ impl Change {
         match self {
             Self::Read(read) => m.unread != *read,
             Self::Star(star) => m.starred == *star,
+            Self::Pin(pin) => m.pinned() == *pin,
             Self::Label(label, add) => m.labels().contains(label) == *add,
             Self::Mark(Mark::Answered) => m.answered,
             Self::Mark(Mark::Forwarded) => m.forwarded,
@@ -507,6 +546,20 @@ impl<V: Clone> Recent<V> {
 
 /// The saved text of the calendar's events, and the events read from it.
 type CalendarCache = calendar::EventCache;
+
+/// The reports a message carries (see `Backend::reports`).
+#[derive(Clone, Debug, Default)]
+pub struct MessageReports {
+    pub delivery: Option<crate::sync::dsn::DeliveryReport>,
+    pub tls: Option<crate::sync::tls_rpt::TlsReport>,
+    pub dmarc: Option<crate::sync::dmarc_report::DmarcReport>,
+}
+
+/// The preference prefix keeping, per domain, the DKIM selectors DMARC
+/// reports saw it sign with (comma-separated).
+const DKIM_SELECTORS: &str = "dkim_selectors:";
+/// The newest Sent messages whose headers are read for selectors.
+const SELECTOR_MESSAGES: usize = 10;
 
 pub struct Backend {
     pub store: Arc<Store>,
@@ -731,7 +784,10 @@ impl Backend {
     /// presenting its client certificate where it has one.
     pub(super) fn account_tls(&self, a: &Account) -> Result<crate::sync::trust::Tls> {
         let client = crate::sync::client_tls::of(&a.id, !a.client_certificate.is_empty())?;
-        Ok(crate::sync::trust::Tls::new(self.tls_connector()?).with_client(client))
+        Ok(crate::sync::trust::Tls::new(self.tls_connector()?)
+            .with_client(client)
+            // And its network: its own settings in Settings → Network, if any.
+            .with_route(crate::sync::proxy::Route::account(&a.id)))
     }
     /// The TLS settings for a calendar or contacts source's server: signing
     /// in as mail account `mail_account` (by id, where not empty), that
@@ -776,6 +832,52 @@ impl Backend {
         ids.extend(self.ews.lock().unwrap().keys().cloned());
         for id in ids {
             self.disconnect(&id);
+        }
+        Ok(())
+    }
+    /// Saves the profile's network settings (Settings → Network) and applies
+    /// them; the kept connections of the accounts that follow them are let
+    /// go, as for `set_account_network`. Blocks on the keychain.
+    pub fn set_network(
+        &self,
+        settings: crate::sync::proxy::Settings,
+        password: crate::sync::proxy::PasswordChange,
+    ) -> Result<()> {
+        crate::sync::proxy::save(&self.store, settings, password)?;
+        let own = crate::sync::proxy::saved_accounts(&self.store);
+        let mut proton = false;
+        for a in self.store.accounts()? {
+            if own.contains_key(&a.id) {
+                continue;
+            }
+            self.reconnect_later(&a.id);
+            proton |= self.proton.lock().unwrap().remove(&a.id).is_some();
+        }
+        if proton {
+            self.update_proton_push();
+        }
+        Ok(())
+    }
+    /// Saves account `id`'s own network settings (`None`: it follows the
+    /// profile's again) and applies them. Its kept connections, watches and
+    /// web sessions are let go: made the way before, they'd keep going that
+    /// way (an account just moved to Tor would carry on around it). Blocks
+    /// on the keychain.
+    pub fn set_account_network(
+        &self,
+        id: &str,
+        settings: Option<crate::sync::proxy::Settings>,
+        password: crate::sync::proxy::PasswordChange,
+    ) -> Result<()> {
+        ensure!(
+            self.store.accounts()?.iter().any(|a| a.id == id),
+            t!("manage-backend-the-account-was-removed")
+        );
+        crate::sync::proxy::save_account(&self.store, id, settings, password)?;
+        self.reconnect_later(id);
+        let proton = self.proton.lock().unwrap().remove(id).is_some();
+        if proton {
+            self.update_proton_push();
         }
         Ok(())
     }
@@ -1093,6 +1195,8 @@ impl Backend {
             .clone();
         let _renewing = renewing.lock().unwrap_or_else(|e| e.into_inner());
         let mut s = self.saved_credentials(&who.id)?;
+        // Renewed by the network of the account whose sign-in it is.
+        let _route = crate::sync::proxy::scope(&who.id);
         if crate::sync::oauth::refresh(who, &mut s)? {
             self.save_credentials(&who.id, &s)?;
         }
@@ -1146,6 +1250,7 @@ impl Backend {
         identity: crate::manage::model::Identity,
         password: Option<String>,
     ) -> Result<Account> {
+        let _route = crate::sync::proxy::scope(account);
         identity.validate()?;
         let lock = self.account_lock(account);
         let _operation = lock.lock().unwrap();
@@ -1166,7 +1271,9 @@ impl Backend {
                 address = identity.email.trim()
             )
         );
-        if let Some(endpoint) = crate::sync::smtp::Endpoint::of_identity(&identity) {
+        if let Some(endpoint) =
+            crate::sync::smtp::Endpoint::of_identity(&identity).map(|e| e.routed(&a.id))
+        {
             let secret = match password.filter(|p| !p.is_empty()) {
                 Some(password) => Secret {
                     password,
@@ -1266,7 +1373,11 @@ impl Backend {
             && a.credentials_of.is_empty()
             && let Ok(secret) = self.credentials(&a)
         {
+            // By the account's network as it is now: its own settings are
+            // forgotten below, perhaps before this runs.
+            let route = crate::sync::proxy::Route::account(&a.id).pinned();
             std::thread::spawn(move || {
+                let _route = route.enter();
                 if let Some(endpoint) = crate::sync::oauth::revocation_endpoint(&a) {
                     let _ = crate::sync::oauth::revoke(&endpoint, &a.client_id, &secret);
                 }
@@ -1338,6 +1449,13 @@ impl Backend {
         let _ = store::secret_entry(id).and_then(|e| e.delete_credential().map_err(Into::into));
         // Its client certificate's key goes with it.
         let _ = crate::sync::client_tls::forget(id);
+        // What its own connections heard of its servers (its rows went
+        // with `Store::remove_account`).
+        crate::sync::health::forget_account(id);
+        // And its own network settings, with their proxy password.
+        if let Err(e) = crate::sync::proxy::forget_account(&self.store, id) {
+            eprintln!("Picacho: couldn't forget the account's network settings: {e:#}");
+        }
         // The account's mail, perhaps most of the cache: its space given back.
         let _ = self.store.give_back_space();
         Ok(())
@@ -1348,6 +1466,7 @@ impl Backend {
     /// and keeps nothing if that fails; the keychain's password is left as
     /// it was, for turning it off again.
     pub fn set_kerberos(&self, account: &Account, on: bool) -> Result<Account> {
+        let _route = crate::sync::proxy::scope(&account.id);
         let mut next = account.clone();
         next.kerberos = on;
         next.validate()?;
@@ -1386,6 +1505,7 @@ impl Backend {
         der: &[u8],
         password: &str,
     ) -> Result<Account> {
+        let _route = crate::sync::proxy::scope(&account.id);
         use crate::sync::client_tls;
         ensure!(
             account.takes_client_certificate(),
@@ -1432,6 +1552,7 @@ impl Backend {
     /// which sends the password itself to the server. Turning it on signs
     /// in that way first and keeps nothing if that fails.
     pub fn set_ews_basic(&self, account: &Account, on: bool) -> Result<Account> {
+        let _route = crate::sync::proxy::scope(&account.id);
         let mut next = account.clone();
         next.ews_basic = on;
         next.validate()?;
@@ -1454,6 +1575,7 @@ impl Backend {
         password: String,
         cancel: Arc<AtomicBool>,
     ) -> Result<Account> {
+        let _route = crate::sync::proxy::scope(&account.id);
         if !account.credentials_of.is_empty() {
             let owner = self
                 .store
@@ -1492,6 +1614,7 @@ impl Backend {
     /// cached the old way (its messages have other ids now), which the next
     /// check lists again. Drafts are kept and upload the new way.
     pub fn switch_api(&self, a: &Account, on: bool, cancel: Arc<AtomicBool>) -> Result<Account> {
+        let _route = crate::sync::proxy::scope(&a.id);
         ensure!(
             matches!(a.provider, Provider::Gmail | Provider::Outlook) && a.oauth && a.sso.is_none(),
             t!("manage-model-the-gmail-api-and-microsoft-graph")
@@ -2004,6 +2127,7 @@ impl Backend {
         mailbox: impl Into<Mailbox>,
         limit: usize,
     ) -> Result<Vec<Mail>> {
+        let _route = crate::sync::proxy::scope(&a.id);
         let mailbox = mailbox.into();
         // Background downloads and listing give way to a sync between
         // messages, so new mail isn't stuck behind a whole batch.
@@ -2011,15 +2135,33 @@ impl Backend {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         drop(waiting);
+        // Timed from here, not while waiting for the account's other work.
+        let started = chrono::Utc::now().timestamp();
+        let clock = std::time::Instant::now();
+        let mut retried = false;
         let result = match self.sync_once(a, &mailbox, limit) {
             Err(error) if crate::sync::retry::transient(&error) => {
                 // Only downloads/snapshots are replayed, never MOVE or SMTP.
+                retried = true;
                 std::thread::sleep(std::time::Duration::from_millis(250));
                 self.sync_once(a, &mailbox, limit)
             }
             result => result,
         };
         drop(_operation);
+        crate::manage::diagnostics::record(
+            &self.store,
+            a,
+            crate::manage::diagnostics::Run {
+                kind: "sync",
+                protocol: crate::manage::diagnostics::incoming_protocol(a),
+                scope: &mailbox.key(),
+                started,
+                took: clock.elapsed(),
+                retried,
+            },
+            result.as_ref().map(|listed| Some(listed.len() as u64)),
+        );
         // What after-sending rules do to a sent copy, once it is listed.
         if result.is_ok() {
             crate::manage::rule_effects::apply_pending_sent(self, a);
@@ -2863,7 +3005,7 @@ impl Backend {
                 continue;
             }
             let id = format!("{prefix}{uid}");
-            let mut m = parse_message(&top, a, &id, Folder::Inbox, "INBOX", *number)?;
+            let mut m = parse_pop(&top, a, &id, Folder::Inbox, *number)?;
             // The header block isn't its text: no snippet or body yet.
             m.body = None;
             m.html = None;
@@ -2880,7 +3022,7 @@ impl Backend {
                 let id = format!("{prefix}{uid}");
                 pop.command(&format!("RETR {number}"))?;
                 let raw = pop.multiline(MAX_MESSAGE)?;
-                let mut m = parse_message(&raw, a, &id, Folder::Inbox, "INBOX", *number)?;
+                let mut m = parse_pop(&raw, a, &id, Folder::Inbox, *number)?;
                 m.size = raw.len() as u32;
                 self.store.save_download(&m, &raw)?;
                 fetched += 1;
@@ -2947,6 +3089,7 @@ impl Backend {
                 let mut m = old.clone();
                 m.unread = !row.seen();
                 m.starred = row.flagged();
+                m.set_pinned(row.pinned());
                 m.answered = row.answered();
                 m.forwarded = row.forwarded();
                 // Kept once handled here; see `Store::apply_changes`.
@@ -3095,6 +3238,7 @@ impl Backend {
             let mut m = parse_message(header, a, &id, folder, remote, row.uid)?;
             m.unread = !row.seen();
             m.starred = row.flagged();
+            m.set_pinned(row.pinned());
             m.size = row.size.unwrap_or(0);
             m.gmail_id = row.gmail_id.unwrap_or(0);
             m.set_email_id(row.email_id.clone().unwrap_or_default());
@@ -3150,7 +3294,7 @@ impl Backend {
         pop.command(&format!("RETR {number}"))?;
         let raw = pop.multiline(MAX_MESSAGE)?;
         let _ = pop.command("QUIT");
-        let mut next = parse_message(&raw, a, &m.id, m.folder, "INBOX", *number)?;
+        let mut next = parse_pop(&raw, a, &m.id, m.folder, *number)?;
         next.size = raw.len() as u32;
         next.folder = m.folder;
         next.unread = m.unread;
@@ -3203,7 +3347,7 @@ impl Backend {
                     let Some(top) = pop.top(*number, 256 * 1024)? else {
                         continue;
                     };
-                    let mut m = parse_message(&top, a, &id, Folder::Inbox, "INBOX", *number)?;
+                    let mut m = parse_pop(&top, a, &id, Folder::Inbox, *number)?;
                     m.body = None;
                     m.html = None;
                     m.snippet.clear();
@@ -3213,7 +3357,7 @@ impl Backend {
             } else {
                 pop.command(&format!("RETR {number}"))?;
                 let raw = pop.multiline(MAX_MESSAGE)?;
-                let mut m = parse_message(&raw, a, &id, Folder::Inbox, "INBOX", *number)?;
+                let mut m = parse_pop(&raw, a, &id, Folder::Inbox, *number)?;
                 m.size = raw.len() as u32;
                 if let Some(old) = cached {
                     m.folder = old.folder;
@@ -3733,6 +3877,7 @@ impl Backend {
     /// The message exactly as the server delivered it, downloading it first
     /// when only its headers are cached.
     pub fn original(&self, a: &Account, m: &Mail) -> Result<Vec<u8>> {
+        let _route = crate::sync::proxy::scope(&a.id);
         if let Some(raw) = self.store.raw(&m.id)? {
             return Ok(raw);
         }
@@ -3744,17 +3889,111 @@ impl Backend {
     /// What a delivery report (DSN, RFC 3464) says of each recipient:
     /// `None` until `m`'s source is downloaded, then `Some(None)` where it
     /// isn't a report. For the reader to show each recipient's outcome.
+    #[cfg(test)]
     pub fn delivery_report(&self, m: &Mail) -> Option<Option<crate::sync::dsn::DeliveryReport>> {
         let raw = self.store.raw(&m.id).ok()??;
         Some(crate::sync::dsn::parse(&raw))
     }
-    /// What an SMTP TLS report (TLS-RPT, RFC 8460) in `m` says, once its
-    /// source is downloaded; `None` otherwise or where it isn't one.
-    pub fn tls_report(&self, m: &Mail) -> Option<crate::sync::tls_rpt::TlsReport> {
+    /// The reports `m` carries, read from its source in one parse: a
+    /// delivery report (RFC 3464), an SMTP TLS report (TLS-RPT, RFC 8460)
+    /// and a DMARC aggregate report (RFC 7489). `None` until its source is
+    /// downloaded. The DKIM selectors a DMARC report saw signing for one
+    /// of your accounts' domains are noted for its domain health check.
+    pub fn reports(&self, m: &Mail) -> Option<MessageReports> {
         let raw = self.store.raw(&m.id).ok()??;
-        crate::sync::tls_rpt::parse(&raw)
+        let Ok(mail) = mailparse::parse_mail(&raw) else {
+            return Some(MessageReports::default());
+        };
+        let delivery = crate::sync::dsn::from_mail(&mail);
+        // A message is one kind of report at most; the others aren't
+        // looked for once one is found.
+        let tls = delivery
+            .is_none()
+            .then(|| crate::sync::tls_rpt::from_mail(&mail))
+            .flatten();
+        let dmarc = (delivery.is_none() && tls.is_none())
+            .then(|| crate::sync::dmarc_report::from_mail(&mail))
+            .flatten();
+        if let Some(report) = &dmarc {
+            self.note_dkim_selectors(report);
+        }
+        Some(MessageReports {
+            delivery,
+            tls,
+            dmarc,
+        })
+    }
+    /// Keeps the selectors `report` saw signing for its domain, where it
+    /// is one of your accounts' (`DKIM_SELECTORS`), the newest first.
+    fn note_dkim_selectors(&self, report: &crate::sync::dmarc_report::DmarcReport) {
+        let domain = &report.published.domain;
+        if domain.is_empty() {
+            return;
+        }
+        let own = self.store.accounts().is_ok_and(|accounts| {
+            accounts.iter().any(|a| {
+                crate::manage::diagnostics::checks::email_domain(&a.email).as_deref()
+                    == Some(domain.as_str())
+            })
+        });
+        if !own {
+            return;
+        }
+        let seen = &report.dkim_selectors;
+        if seen.is_empty() {
+            return;
+        }
+        let key = format!("{DKIM_SELECTORS}{domain}");
+        let kept = self.store.preference(&key).unwrap_or_default();
+        let mut list: Vec<&str> = seen.iter().map(String::as_str).collect();
+        for s in kept.split(',').filter(|s| !s.is_empty()) {
+            if !list.contains(&s) {
+                list.push(s);
+            }
+        }
+        list.truncate(crate::sync::domain_audit::MOST_SELECTORS / 2);
+        let value = list.join(",");
+        if value != kept {
+            let _ = self.store.set_preference(&key, &value);
+        }
+    }
+    /// The DKIM selectors to look `domain`'s keys up under: those DMARC
+    /// reports saw it sign with, those of the account's own downloaded
+    /// Sent mail (`DKIM-Signature: d=<domain>; s=…`, read from the newest
+    /// few messages' headers alone), then common ones.
+    pub fn dkim_selectors(&self, a: &Account, domain: &str) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .store
+            .preference(&format!("{DKIM_SELECTORS}{domain}"))
+            .unwrap_or_default()
+            .split(',')
+            .filter(|s| crate::sync::dmarc_report::is_selector(s))
+            .map(str::to_owned)
+            .collect();
+        for m in self
+            .store
+            .newest(&a.id, Folder::Sent, SELECTOR_MESSAGES)
+            .unwrap_or_default()
+        {
+            let Ok(Some(head)) = self.store.raw_head(&m.id, 64 * 1024) else {
+                continue;
+            };
+            for s in crate::sync::domain_audit::signature_selectors(&head, domain) {
+                if !out.contains(&s) {
+                    out.push(s);
+                }
+            }
+        }
+        for s in crate::sync::domain_audit::COMMON_SELECTORS {
+            if !out.iter().any(|o| o == s) {
+                out.push((*s).to_owned());
+            }
+        }
+        out.truncate(crate::sync::domain_audit::MOST_SELECTORS);
+        out
     }
     pub fn read(&self, a: &Account, m: &Mail) -> Result<Mail> {
+        let _route = crate::sync::proxy::scope(&a.id);
         // Already downloaded: there is nothing to ask the server, so don't
         // wait for the account's connection, which a sync or a background
         // download can hold for a while.
@@ -3769,6 +4008,7 @@ impl Backend {
                 .refresh_message(&kept)?
                 .map_or(next.clone(), |current| {
                     let labels = current.labels().to_vec();
+                    let pinned = current.pinned();
                     let mut next = Mail {
                         unread: current.unread,
                         starred: current.starred,
@@ -3777,6 +4017,7 @@ impl Backend {
                         ..next
                     };
                     next.set_labels(labels);
+                    next.set_pinned(pinned);
                     next
                 }));
         }
@@ -3974,6 +4215,7 @@ impl Backend {
         next.size = m.size;
         // What only the server's listing says, not the message's source.
         next.set_labels(m.labels().to_vec());
+        next.set_pinned(m.pinned());
         if next.gmail_id == 0 {
             next.gmail_id = m.gmail_id;
         }
@@ -4850,6 +5092,36 @@ impl Backend {
         }
         self.change_many_now(a, mails, change)
     }
+    /// A program's triage change (`automation::triage`): `change_many`,
+    /// and, for mail moved into or out of Spam, the junk filter taught
+    /// which it is, as moving it by hand in the window teaches it.
+    pub fn triage(&self, a: &Account, mails: &[Mail], change: Change) -> Result<()> {
+        let teaches = mails
+            .iter()
+            .any(|m| crate::manage::junk::lesson_of(m.folder, &change).is_some());
+        let lesson = teaches.then(|| change.clone());
+        self.change_many(a, mails, change)?;
+        if let Some(change) = lesson {
+            crate::manage::junk::learn_from_change(&self.store, mails, &change);
+        }
+        Ok(())
+    }
+    /// Puts back mail `triage` moved (`undo_moves_which`), the junk filter
+    /// forgetting what the moves taught it, as the window's Undo does.
+    /// Returns which went back, by their ids before the move.
+    pub fn undo_triage(&self, a: &Account, moved: &[Moved]) -> Result<Vec<String>> {
+        let undone = self.undo_moves_which(a, moved)?;
+        let taught: Vec<Mail> = moved
+            .iter()
+            .filter(|m| undone.contains(&m.before.id))
+            .filter(|m| crate::manage::junk::lesson_of(m.before.folder, &m.change).is_some())
+            .map(|m| m.before.clone())
+            .collect();
+        if let Err(e) = crate::manage::junk::forget(&self.store, &taught) {
+            eprintln!("Picacho: the junk filter couldn't forget mail moved back: {e:#}");
+        }
+        Ok(undone)
+    }
     /// `change_many`, archives going to the Archive folder itself.
     fn change_many_now(&self, a: &Account, mails: &[Mail], change: Change) -> Result<()> {
         let lock = self.account_lock(&a.id);
@@ -5004,11 +5276,20 @@ impl Backend {
         }
         for (first, uids) in groups {
             let selected = c.select_for(first)?;
-            c.require_writable(match &change {
-                Change::Move(_) | Change::MoveTo(_) => t!("manage-backend-move-messages-out"),
-                Change::Label(..) => t!("manage-backend-change-labels"),
-                _ => t!("manage-backend-change-messages"),
-            })?;
+            // A pin the mailbox can't keep (read-only, no `w` right, or no
+            // new keywords: PERMANENTFLAGS without \*) is kept on this
+            // computer instead (`manage::pins`).
+            let pin_here = matches!(change, Change::Pin(_))
+                && !(selected.keywords
+                    && !selected.read_only
+                    && c.has_rights(&first.remote_folder, "w")?);
+            if !matches!(change, Change::Pin(_)) {
+                c.require_writable(match &change {
+                    Change::Move(_) | Change::MoveTo(_) => t!("manage-backend-move-messages-out"),
+                    Change::Label(..) => t!("manage-backend-change-labels"),
+                    _ => t!("manage-backend-change-messages"),
+                })?;
+            }
             if target.is_some() {
                 c.require_rights(
                     &first.remote_folder,
@@ -5070,6 +5351,30 @@ impl Backend {
             for chunk in uids.chunks(batch) {
                 let set = uid_set(chunk);
                 let mut moved_to: Option<(u32, Vec<(u32, u32)>)> = None;
+                // A pin stays with its folder: the copy moved elsewhere
+                // isn't pinned there (MOVE and COPY keep keywords).
+                if change.moves() && selected.keywords {
+                    let pinned: Vec<u32> = current
+                        .iter()
+                        .filter(|m| {
+                            m.pinned()
+                                && m.remote_folder == first.remote_folder
+                                && same_validity(m, first)
+                                && chunk.contains(&m.uid)
+                        })
+                        .map(|m| m.uid)
+                        .collect();
+                    if !pinned.is_empty() {
+                        optional(
+                            c.session
+                                .uid_store(
+                                    uid_set(&pinned),
+                                    format!("-FLAGS.SILENT ({PINNED_KEYWORD})"),
+                                )
+                                .map(|_| ()),
+                        )?;
+                    }
+                }
                 if let Some((add, remove)) = training {
                     // A server that refuses the keywords still moves the mail.
                     optional(
@@ -5115,6 +5420,13 @@ impl Backend {
                                 "-FLAGS.SILENT (\\Flagged)"
                             },
                         )?;
+                    }
+                    // Kept on this computer once committed, below.
+                    Change::Pin(_) if pin_here => {}
+                    Change::Pin(pin) => {
+                        let sign = if pin { '+' } else { '-' };
+                        c.session
+                            .uid_store(&set, format!("{sign}FLAGS.SILENT ({PINNED_KEYWORD})"))?;
                     }
                     Change::Label(_, add) => {
                         let label = label.as_deref().unwrap_or_default();
@@ -5175,6 +5487,13 @@ impl Backend {
                     })
                     .cloned()
                     .collect();
+                if let Change::Pin(pin) = change
+                    && (pin_here || !pin)
+                {
+                    // Kept here where the server can't; an unpin also
+                    // drops a pin kept here before.
+                    self.store.set_local_pins(&confirmed, pin)?;
+                }
                 if commit {
                     self.commit_change(&confirmed, change.clone(), true)?;
                     if let (Some((validity, pairs)), Some(target)) = (moved_to.take(), &target) {
@@ -5299,6 +5618,7 @@ impl Backend {
     /// Downloads the full content of up to `max` messages that are only known
     /// by their headers. Returns how many were stored.
     pub fn download_batch(&self, a: &Account, max: usize) -> Result<usize> {
+        let _route = crate::sync::proxy::scope(&a.id);
         if a.provider == Provider::Pop3 {
             return Ok(0);
         }
@@ -5551,6 +5871,7 @@ impl Backend {
         a: &Account,
         plan: &crate::manage::subscriptions::Plan,
     ) -> Result<crate::manage::subscriptions::Outcome> {
+        let _route = crate::sync::proxy::scope(&a.id);
         crate::manage::subscriptions::unsubscribe(plan, &a.id, |d| self.send(a, d))
     }
     /// Sends the scheduled draft `id` if it is due. The window and the
@@ -5618,6 +5939,7 @@ impl Backend {
     /// Sends a draft. Once the server accepts it, it is sent: anything that
     /// then didn't work (a copy in Sent, receipts) is a note, not an error.
     pub fn send_noting(&self, a: &Account, d: &Draft) -> Result<Vec<String>> {
+        let _route = crate::sync::proxy::scope(&a.id);
         self.send_held(a, d, None)
     }
     /// Hands a scheduled draft to its server, which holds it and sends it at
@@ -5627,6 +5949,7 @@ impl Backend {
     /// is sent as far as Picacho is concerned: it's no longer a draft, and
     /// can't be changed or taken back.
     pub fn hand_to_server(&self, a: &Account, id: &str) -> Result<bool> {
+        let _route = crate::sync::proxy::scope(&a.id);
         let now = chrono::Utc::now().timestamp();
         let Some(d) = self.store.draft(id)? else {
             return Ok(false);
@@ -5653,13 +5976,43 @@ impl Backend {
     /// picture size, and, with cloud storage set up, its largest files
     /// shared as links when it would be too large (or, sent, the server
     /// said it was, before taking it).
+    /// `send_held_unrecorded`, recorded for Settings → Diagnostics.
     fn send_held(&self, a: &Account, d: &Draft, hold_until: Option<i64>) -> Result<Vec<String>> {
+        let started = chrono::Utc::now().timestamp();
+        let clock = std::time::Instant::now();
+        let result = self.send_held_unrecorded(a, d, hold_until);
+        crate::manage::diagnostics::record(
+            &self.store,
+            a,
+            crate::manage::diagnostics::Run {
+                kind: "send",
+                protocol: crate::manage::diagnostics::outgoing_protocol(a),
+                scope: "",
+                started,
+                took: clock.elapsed(),
+                retried: false,
+            },
+            result.as_ref().map(|_| Some(1)),
+        );
+        result
+    }
+    fn send_held_unrecorded(
+        &self,
+        a: &Account,
+        d: &Draft,
+        hold_until: Option<i64>,
+    ) -> Result<Vec<String>> {
         use crate::manage::outgoing;
         let options: crate::manage::composing::ComposeOptions = self
             .store
             .preference(crate::manage::composing::PREFERENCE)
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        // Recipient rules requiring encryption: turned on here whatever
+        // made the draft, or nothing goes (`rules_enforcement`). Before
+        // anything is prepared: encrypted files are never shared as links.
+        let enforced = self.enforce_rules(a, d)?;
+        let d: &Draft = &enforced;
         // iCloud Drive set up on a Mac (settings synced here) shares
         // nothing elsewhere: sent by mail, as without cloud storage.
         let shares =
@@ -5697,7 +6050,10 @@ impl Backend {
             prepared = outgoing::prepare(&self.store.path, &options, d, Some(limit), &share)?;
             result = self.send_held_once(a, &prepared.draft, hold_until);
         }
-        let mut notes = result?;
+        // A server refusing a shared or another's mailbox says which
+        // permission to ask for (`delegation::explain`).
+        let mut notes =
+            result.map_err(|e| crate::manage::delegation::explain(a, &prepared.draft, e))?;
         if !prepared.shared.is_empty() {
             let names: Vec<&str> = prepared.shared.iter().map(|s| s.name.as_str()).collect();
             notes.push(t!(
@@ -5731,6 +6087,13 @@ impl Backend {
                     .unwrap_or_default(),
             )
         };
+        // Never storage the organization's policy turned off, whatever was
+        // set up before it did.
+        ensure!(
+            storage.kind == CloudKind::None
+                || crate::manage::policy::current().cloud_allowed(storage.kind),
+            t!("manage-outgoing-cloud-not-allowed")
+        );
         match storage.kind {
             CloudKind::None => bail!(t!("manage-outgoing-cloud-not-set-up")),
             CloudKind::ICloudDrive => return Ok(Sharer::ICloud(icloud::ICloud::new(storage)?)),
@@ -5787,6 +6150,39 @@ impl Backend {
             &base,
             self.tls_connector()?,
         )?))
+    }
+    /// Asks Microsoft, in the browser, for `a` to send from shared and
+    /// others' mailboxes (`oauth::GRAPH_SEND_SHARED`, `GRAPH_MAIL_SHARED`),
+    /// so their copies are kept in their own Sent Items, and keeps the
+    /// sign-in that covers it. Already given, or not a Graph account
+    /// (Exchange Web Services needs nothing more), nothing is asked.
+    pub fn allow_shared_sent_copies(
+        &self,
+        a: &Account,
+        cancel: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<()> {
+        if !(a.provider == Provider::Outlook && a.graph() && a.oauth) {
+            return Ok(());
+        }
+        if crate::manage::delegation::graph_shared_granted(&self.credentials(a)?.extra_scopes) {
+            return Ok(());
+        }
+        let grant = crate::sync::oauth::authorize_with(
+            a,
+            &[
+                crate::sync::oauth::GRAPH_SEND_SHARED,
+                crate::sync::oauth::GRAPH_MAIL_SHARED,
+            ],
+            cancel,
+        )?;
+        let (secret, _) = crate::sync::oauth::redeem(a, &grant)?;
+        ensure!(
+            crate::manage::delegation::graph_shared_granted(&secret.extra_scopes),
+            t!("manage-delegation-copy-access-declined")
+        );
+        self.save_credentials(&a.id, &secret)?;
+        self.graph.lock().unwrap().remove(&a.id);
+        Ok(())
     }
     /// Asks, in the browser, for access to `a`'s Google Drive or OneDrive
     /// (only Picacho's own files on Drive) on top of its mail, and keeps the
@@ -5907,6 +6303,7 @@ impl Backend {
         d: &Draft,
         hold_until: Option<i64>,
     ) -> Result<Vec<String>> {
+        let _route = crate::sync::proxy::scope(&a.id);
         // Encrypted with Bcc through Proton's API: one message goes to
         // everyone, so it can't be kept from naming the Bcc recipients' keys
         // (RFC 5322 §3.6.3), and Proton rebuilds each submission from its
@@ -5990,7 +6387,8 @@ impl Backend {
         let identity = (d.send_as.trim().is_empty() && !d.identity.is_empty())
             .then(|| a.identity(&d.identity))
             .flatten();
-        let own_server = identity.and_then(|i| Endpoint::of_identity(i).map(|e| (i, e)));
+        let own_server =
+            identity.and_then(|i| Endpoint::of_identity(i).map(|e| (i, e.routed(&a.id))));
         let (endpoint, secret) = match &own_server {
             Some((i, endpoint)) => (endpoint.clone(), self.identity_secret(i)?.password),
             None => {
@@ -6005,6 +6403,8 @@ impl Backend {
         let mut filed_already = false;
         // Sent as inline PGP, being too large for PGP/MIME (Microsoft).
         let mut sent_inline = false;
+        // Where a shared mailbox's copy went, when not where asked.
+        let mut copy_notes: Vec<String> = Vec::new();
         let delivered = if a.api_sending() && own_server.is_none() {
             // Through Proton's API: it encrypts for the recipients it can,
             // signs, and files the message in Sent itself. A JMAP server
@@ -6095,10 +6495,10 @@ impl Backend {
                     self.send_gmail(a, d, &raw)?;
                     false
                 } else if a.graph() {
-                    self.send_graph(a, d, &raw, hold_until)?;
+                    copy_notes.extend(self.send_graph(a, d, &raw, hold_until)?);
                     false
                 } else if a.ews() {
-                    self.send_ews(a, d, &raw, hold_until)?;
+                    copy_notes.extend(self.send_ews(a, d, &raw, hold_until)?);
                     false
                 } else if a.zero_access() {
                     self.send_za(a, &from, &to, &raw, hold_until)?;
@@ -6145,7 +6545,7 @@ impl Backend {
             self.note_tracking(a, &message_id_of(&delivered.raw), &delivered.tracking);
         }
         let sent_raw = delivered.raw;
-        let mut notes = Vec::new();
+        let mut notes = copy_notes;
         if !unchecked.is_empty() {
             notes.push(t!(
                 "manage-backend-it-was-encrypted-to-keys-found",
@@ -6571,6 +6971,25 @@ impl Backend {
         }
         Ok(())
     }
+    /// Changes draft `id` as `change` does and saves it, if it is still
+    /// here (not discarded meanwhile): the next draft sync uploads it in
+    /// place of its earlier copy. `None` when there is no such draft.
+    /// Nothing is sent: what would schedule or send it is never touched.
+    #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+    pub fn rewrite_draft(
+        &self,
+        id: &str,
+        change: impl FnOnce(&mut Draft),
+    ) -> Result<Option<Draft>> {
+        let Some(mut d) = self.store.draft(id)? else {
+            return Ok(None);
+        };
+        let (send_at, outbox) = (d.send_at, d.outbox.clone());
+        change(&mut d);
+        d.send_at = send_at;
+        d.outbox = outbox;
+        Ok(self.store.update_draft(&d)?.then_some(d))
+    }
     /// Notes a draft's server copy to be removed at the next draft sync.
     pub(super) fn queue_draft_removal(&self, account: &str, remote: RemoteDraft) -> Result<()> {
         let _guard = DRAFT_REMOVALS.lock().unwrap_or_else(|e| e.into_inner());
@@ -6614,9 +7033,33 @@ impl Backend {
     /// One to be encrypted with S/MIME, or without a key of yours to seal
     /// it with, isn't uploaded (`None`): it stays on this device.
     pub(super) fn draft_upload(&self, a: &Account, d: &Draft) -> Result<Option<Vec<u8>>> {
-        if !d.encrypt {
-            return Ok(Some(crate::sync::smtp::build(a, d, true)?.formatted()));
-        }
+        // A recipient rule requiring encryption: sealed (or kept here) as
+        // a draft to be encrypted is, even before the composer turned
+        // encryption on (one written before the rule).
+        let required = if d.encrypt {
+            None
+        } else {
+            self.rules_require_encryption(a, d)
+        };
+        let sealed;
+        let d = match required {
+            None if !d.encrypt => {
+                return Ok(Some(crate::sync::smtp::build(a, d, true)?.formatted()));
+            }
+            None => d,
+            Some(method) => {
+                sealed = Draft {
+                    encrypt: true,
+                    smime: match method {
+                        crate::manage::compose_rules::Method::Smime => true,
+                        crate::manage::compose_rules::Method::OpenPgp => false,
+                        _ => d.smime,
+                    },
+                    ..d.clone()
+                };
+                &sealed
+            }
+        };
         // Whether it can be sealed is known before the message (with every
         // attachment read from disk) is built, once.
         let Some((me, smime)) = self.draft_seal(a, d)? else {
@@ -6780,6 +7223,7 @@ impl Backend {
     /// either side go from the other. A draft changed here since its last
     /// upload is never thrown away. Returns how many drafts changed here.
     pub fn sync_drafts(&self, a: &Account) -> Result<usize> {
+        let _route = crate::sync::proxy::scope(&a.id);
         if a.provider == Provider::Pop3 {
             return Ok(0);
         }
@@ -7090,6 +7534,17 @@ impl Backend {
             d.spell_language = crate::sync::smtp::read_draft_spelling(&options);
             d.read_receipt = read;
             d.delivery_receipt = delivery;
+            // Written from a plus address of the account's, or of one of
+            // its other addresses: it goes from there again.
+            let from = crate::sync::smtp::recipients(&header("From"))
+                .ok()
+                .and_then(|list| list.into_iter().next())
+                .map(|(_, email)| email)
+                .unwrap_or_default();
+            if let Some((identity, tag)) = crate::manage::subaddress::sender_tag(&from, a) {
+                d.identity = identity;
+                d.plus_tag = tag;
+            }
             d.headers = crate::manage::custom_headers::kept(names.into_iter().filter_map(|name| {
                 let value = parsed.headers.get_first_value(&name)?;
                 Some(crate::manage::custom_headers::CustomHeader { name, value })
@@ -7172,6 +7627,7 @@ impl Backend {
         Ok(d)
     }
     pub fn attachment(&self, a: &Account, m: &Mail, part: usize) -> Result<Vec<u8>> {
+        let _route = crate::sync::proxy::scope(&a.id);
         // A message too large to download whole: just this part, from the
         // server, under the account's lock. One downloaded already needs no
         // lock: saving its attachment waited behind a whole sync.
@@ -7485,6 +7941,7 @@ fn flag_update(r: &crate::sync::transport::Row, gmail: bool) -> store::FlagUpdat
         answered: r.answered(),
         forwarded: r.forwarded(),
         mdn_sent: r.mdn_sent(),
+        pinned: r.pinned(),
     }
 }
 /// UIDs of the selected mailbox's messages within the account's sync
@@ -7493,15 +7950,26 @@ fn flag_update(r: &crate::sync::transport::Row, gmail: bool) -> store::FlagUpdat
 /// mailbox is searched in windows of UIDs (see `search_uids`), so neither
 /// outgrows the connection's size limit.
 fn search(c: &mut Connection, a: &Account, starred_only: bool) -> Result<Vec<u32>> {
-    let mut query = if starred_only { "FLAGGED" } else { "ALL" }.to_owned();
-    if a.sync.days > 0 {
-        // Older mail stays on the server; reconciling drops it from the cache.
-        let since = chrono::Utc::now() - chrono::Duration::days(a.sync.days.into());
-        query = format!("{query} SINCE {}", since.format("%-d-%b-%Y"));
-    }
+    let query = window_query(a.sync.days, starred_only, chrono::Utc::now());
     let ext = c.extensions()?;
     let selected = c.current().cloned().unwrap_or_default();
     search_uids(&mut c.session, None, &ext, &selected, &query)
+}
+/// The SEARCH criteria of `search`: every message, or the flagged ones for
+/// Starred, within `days` (none: all of them). Older mail stays on the
+/// server, and reconciling drops it from the cache, except pinned mail
+/// (`$Pinned`), which the folder keeps on top whatever its age.
+fn window_query(days: u32, starred_only: bool, now: chrono::DateTime<chrono::Utc>) -> String {
+    if days == 0 {
+        return if starred_only { "FLAGGED" } else { "ALL" }.to_owned();
+    }
+    let since = now - chrono::Duration::days(days.into());
+    let since = since.format("%-d-%b-%Y");
+    if starred_only {
+        format!("FLAGGED SINCE {since}")
+    } else {
+        format!("OR SINCE {since} KEYWORD {PINNED_KEYWORD}")
+    }
 }
 
 /// The server mailbox behind a mailbox view.

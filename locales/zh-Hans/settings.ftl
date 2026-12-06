@@ -235,7 +235,60 @@ settings-inbox-control = 收件箱控制
 settings-workspaces = 工作区
 settings-markdown-shortcuts = Markdown 快速键
 settings-markdown-shortcuts-caption = 输入“- ”、“1. ”、“> ”或“## ”会开始列表、引用或标题，而 **粗体**、*斜体*、`代码` 和 ~~删除线~~ 文字会在输入时套用格式。输入“/”可查看更多。
+settings-code-and-math = 代码与数学公式
+settings-highlight-code = 代码块语法高亮
+settings-highlight-code-caption = 格式化邮件中的代码块会按编程语言着色后发送。在代码块开头的 ``` 后写上语言名（```python），或由 Picacho 自动识别。
+settings-code-colors = 代码配色
+settings-render-math = 渲染 LaTeX 公式
+settings-render-math-caption = 正文中 $…$ 或 \(…\) 之间、以及单独成行的 $$…$$ 或 \[…\] 之间的公式会以图片发送；LaTeX 原文保留在纯文本版本中，并在图片被屏蔽时显示。
 settings-send-pictures-at = 发送图片时的大小
 settings-send-pictures-at-caption = 大于此大小的相片在发送时会缩小，且不含拍摄地点。每封邮件也可以另行选择。
 settings-large-attachments = 大型附件
 settings-backup-sync = 备份与同步
+
+# Settings → Reading's group about how conversations are shown
+settings-conversations = 会话
+
+settings-thread-tree = 以树状显示会话
+
+settings-thread-tree-explained = 将每条回复缩进显示在其所回复的邮件下方，而不是按时间从早到晚排列。
+
+settings-senders = 发件人
+
+settings-warn-about-look-alike-senders = 对相似的发件人发出警告
+
+settings-warn-about-look-alike-senders-caption = 指出使用你认识的人的名字却来自其他地址的邮件，或来自模仿你有往来的域名的邮件。
+
+settings-trusted-senders = 受信任的发件人
+
+settings-trusted-senders-caption = 来自这些地址的邮件不会被质疑。
+
+settings-identity-whose-mailbox = 谁的邮箱
+
+settings-identity-own = 我的
+
+settings-identity-send-as = 以其身份发送
+
+settings-identity-on-behalf = 代表发送
+
+settings-identity-own-caption = 你自己的地址之一。
+
+settings-identity-send-as-caption = 你拥有“Send As”权限的共享邮箱或他人的邮箱（Exchange、Microsoft 365）。收件人只会看到该邮箱。
+
+settings-identity-on-behalf-caption = 你拥有“Send on Behalf”权限的他人的邮箱。收件人会看到“你代表”该邮箱；回复会发往该邮箱，退信会发给你，并由你自己的凭证或密钥签名。
+
+settings-identity-copy-to-mailbox = 将已发送副本保存到其已发送邮件中
+
+settings-identity-copy-to-mailbox-caption = 以该邮箱身份发送的邮件会保存在该邮箱自己的已发送邮件中，共用它的所有人都能看到，而不是保存在你的已发送邮件中。需要访问邮箱本身；Microsoft 365 会在浏览器中询问一次。
+
+settings-shared-mailboxes = 共享邮箱
+
+settings-shared-mailboxes-caption = Exchange 允许你打开的邮箱。添加一个即可从中发送；是否允许发送，Exchange 会在你首次发送时告知。
+
+settings-shared-mailboxes-find = 查找
+
+settings-shared-mailboxes-looking = 正在查找…
+
+settings-shared-mailboxes-none = 没有可添加的共享邮箱。
+
+settings-shared-mailboxes-add = 添加

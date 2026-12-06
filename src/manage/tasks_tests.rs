@@ -387,6 +387,80 @@ fn tasks_from_email_and_tags_as_typed() {
     assert!(none.notes.is_empty());
 }
 
+/// A conversation's action items become tasks where new tasks go, each
+/// linking back to its message, due when the mail said; extracting again
+/// adds nothing twice.
+#[test]
+fn action_items_become_tasks_once() -> Result<()> {
+    use crate::manage::action_items::{Due, Item, Source, extract};
+    let (b, path) = backend()?;
+    let tasks = Arc::new(M::new(Vec::new()));
+    let (_google, _source) = google_source(&b, tasks.clone())?;
+    let sent = chrono::DateTime::parse_from_rfc3339("2026-12-01T10:00:00Z")
+        .unwrap()
+        .timestamp();
+    let text = "Could you send the signed contract by Friday? ASAP: please call the notary.";
+    let items = extract(
+        &[Source {
+            message_id: "<deal/7@example.se>",
+            from: "Bo <bo@example.se>",
+            date: sent,
+            text,
+            mine: false,
+        }],
+        &chrono::Utc,
+    );
+    assert_eq!(items.len(), 2);
+    let draft = TaskDraft::from_action_item(&items[0]);
+    assert_eq!(draft.summary, "Send the signed contract by Friday");
+    assert_eq!(draft.url, "mid:deal%2F7@example.se");
+    assert!(draft.all_day && draft.due > sent);
+    assert!(
+        draft
+            .notes
+            .starts_with("Could you send the signed contract by Friday?")
+            && draft.notes.contains("Bo <bo@example.se>"),
+        "{}",
+        draft.notes
+    );
+    assert_eq!(TaskDraft::from_action_item(&items[1]).priority, 1);
+    let added = b.add_action_items(&items)?;
+    assert_eq!((added.added.len(), added.already), (2, 0));
+    assert!(added.failed.is_none());
+    assert_eq!(added.added[0].event.url, draft.url);
+    assert_eq!(tasks.lock().unwrap().len(), 2);
+    // Again: both are tasks already.
+    let again = b.add_action_items(&items)?;
+    assert_eq!((again.added.len(), again.already), (0, 2));
+    assert_eq!(tasks.lock().unwrap().len(), 2);
+    // Without a due date, none is set.
+    let undated = Item {
+        summary: "Water the plants".into(),
+        sentence: "Please water the plants.".into(),
+        due: None,
+        urgent: false,
+        message_id: "<p@x>".into(),
+        from: String::new(),
+        date: sent,
+    };
+    let d = TaskDraft::from_action_item(&undated);
+    assert_eq!(
+        (d.due, d.all_day, d.notes.as_str()),
+        (0, false, "Please water the plants.")
+    );
+    let timed = Item {
+        due: Some(Due {
+            at: sent + 3600,
+            all_day: false,
+        }),
+        ..undated
+    };
+    assert_eq!(TaskDraft::from_action_item(&timed).due, sent + 3600);
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
 /// A Google account with Google Tasks added, against `tasks`.
 fn google_source(b: &Backend, tasks: Arc<M<Vec<Value>>>) -> Result<(test_server::Server, String)> {
     let google = google_tasks(tasks);
@@ -791,5 +865,399 @@ fn google_task_lists_are_made_renamed_and_deleted() -> Result<()> {
     assert_eq!(b.default_task_list(), None);
     drop(b);
     let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+/// Where tasks stand (`TaskStatus`) from what services say, and the bands
+/// of priority the Board groups by.
+#[test]
+fn tasks_stand_by_status_and_priority_band() {
+    let with = |status: &str, completed: bool| Event {
+        status: status.into(),
+        completed,
+        task: true,
+        ..Default::default()
+    };
+    assert_eq!(TaskStatus::of(&with("", false)), TaskStatus::NotStarted);
+    assert_eq!(
+        TaskStatus::of(&with("NEEDS-ACTION", false)),
+        TaskStatus::NotStarted
+    );
+    // Exchange's and To Do's deferred isn't offered: not started.
+    assert_eq!(
+        TaskStatus::of(&with("DEFERRED", false)),
+        TaskStatus::NotStarted
+    );
+    assert_eq!(
+        TaskStatus::of(&with("IN-PROCESS", false)),
+        TaskStatus::InProgress
+    );
+    assert_eq!(
+        TaskStatus::of(&with(crate::sync::ical::WAITING, false)),
+        TaskStatus::Waiting
+    );
+    // Done is done, whatever its status said before.
+    assert_eq!(
+        TaskStatus::of(&with("IN-PROCESS", true)),
+        TaskStatus::Completed
+    );
+
+    assert_eq!(
+        (0..=9).map(PriorityBand::of).collect::<Vec<_>>(),
+        [
+            PriorityBand::None,
+            PriorityBand::High,
+            PriorityBand::High,
+            PriorityBand::High,
+            PriorityBand::High,
+            PriorityBand::Medium,
+            PriorityBand::Low,
+            PriorityBand::Low,
+            PriorityBand::Low,
+            PriorityBand::Low,
+        ]
+    );
+    // A task keeps its own priority within the band it's put in.
+    assert_eq!(PriorityBand::High.priority_for(3), 3);
+    assert_eq!(PriorityBand::High.priority_for(7), 1);
+    assert_eq!(PriorityBand::Medium.priority_for(0), 5);
+    assert_eq!(PriorityBand::Low.priority_for(5), 9);
+    assert_eq!(PriorityBand::None.priority_for(2), 0);
+}
+
+/// The Board's columns: by status (done ones last, newest first, as the
+/// history has them) or by priority (without them), each column in the
+/// lists' order with subtasks after their task.
+#[test]
+fn the_board_groups_tasks_into_columns() {
+    let status = |mut t: Stored, s: &str| {
+        t.event.status = s.into();
+        t
+    };
+    let open = vec![
+        task("write", 300, true, 0, ""),
+        status(task("review", 200, true, 1, ""), "IN-PROCESS"),
+        status(task("outline", 100, true, 0, "write"), "IN-PROCESS"),
+        status(task("call", 0, false, 9, ""), crate::sync::ical::WAITING),
+        task("draft", 250, true, 5, "write"),
+        // Read as done but still listed (as a server may have it): to do.
+        Stored {
+            event: Event {
+                completed: true,
+                ..task("odd", 50, true, 0, "").event
+            },
+            ..Default::default()
+        },
+    ];
+    let mut newer = task("filed", 0, false, 0, "");
+    newer.event.completed = true;
+    newer.event.completed_at = 2_000;
+    let mut older = task("paid", 0, false, 0, "");
+    older.event.completed = true;
+    older.event.completed_at = 1_000;
+    let done = vec![newer, older];
+    let names = |rows: &[(Stored, usize)]| -> Vec<(String, usize)> {
+        rows.iter()
+            .map(|(t, d)| (t.event.uid.clone(), *d))
+            .collect()
+    };
+
+    let columns = board(open.clone(), done.clone(), BoardGrouping::Status);
+    let got: Vec<(BoardColumn, Vec<(String, usize)>)> =
+        columns.iter().map(|(c, rows)| (*c, names(rows))).collect();
+    let s = |n: &str, d: usize| (n.to_owned(), d);
+    assert_eq!(
+        got,
+        [
+            (
+                BoardColumn::Status(TaskStatus::NotStarted),
+                vec![s("odd", 0), s("write", 0), s("draft", 1)]
+            ),
+            (
+                BoardColumn::Status(TaskStatus::InProgress),
+                vec![s("outline", 0), s("review", 0)]
+            ),
+            (BoardColumn::Status(TaskStatus::Waiting), vec![s("call", 0)]),
+            (
+                BoardColumn::Status(TaskStatus::Completed),
+                vec![s("filed", 0), s("paid", 0)]
+            ),
+        ]
+    );
+
+    let columns = board(open, done, BoardGrouping::Priority);
+    let got: Vec<(BoardColumn, Vec<(String, usize)>)> =
+        columns.iter().map(|(c, rows)| (*c, names(rows))).collect();
+    assert_eq!(
+        got,
+        [
+            (
+                BoardColumn::Priority(PriorityBand::High),
+                vec![s("review", 0)]
+            ),
+            (
+                BoardColumn::Priority(PriorityBand::Medium),
+                vec![s("draft", 0)]
+            ),
+            (BoardColumn::Priority(PriorityBand::Low), vec![s("call", 0)]),
+            // A subtask after its task where both are in the column.
+            (
+                BoardColumn::Priority(PriorityBand::None),
+                vec![s("odd", 0), s("write", 0), s("outline", 1)]
+            ),
+        ],
+        "done ones aren't grouped by priority"
+    );
+    assert_eq!(
+        BoardColumn::all(BoardGrouping::Priority)
+            .iter()
+            .map(|c| c.grouping())
+            .collect::<Vec<_>>(),
+        [BoardGrouping::Priority; 4]
+    );
+}
+
+/// Subtasks of subtasks come after the rest, one deep, in order; a
+/// task's subtasks are found however many tasks there are.
+#[test]
+fn ordering_many_tasks_keeps_each_subtask_under_its_task() {
+    let mut tasks: Vec<Stored> = (0..2_000)
+        .map(|i| task(&format!("t{i:04}"), 1_000 + i, true, 0, ""))
+        .collect();
+    for i in 0..2_000 {
+        tasks.push(task(
+            &format!("s{i:04}"),
+            5_000 + i,
+            true,
+            0,
+            &format!("t{i:04}"),
+        ));
+    }
+    tasks.push(task("deep", 1, true, 0, "s0001"));
+    let started = std::time::Instant::now();
+    let order = ordered(tasks);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(order.len(), 4_001);
+    for pair in order[..4_000].chunks(2) {
+        assert_eq!(pair[0].1, 0);
+        assert_eq!(pair[1].1, 1);
+        assert_eq!(pair[1].0.event.parent, pair[0].0.event.uid);
+    }
+    assert_eq!(
+        (order[4_000].0.event.uid.as_str(), order[4_000].1),
+        ("deep", 1)
+    );
+}
+
+/// Moved on the Board, at Google (which keeps only whether it's done):
+/// under way and waiting are kept here through syncs, until it's done
+/// there; done into the history, opened again from it under way, and
+/// given a band's priority, its own kept within the band.
+#[test]
+fn board_moves_change_a_tasks_status_and_priority() -> Result<()> {
+    let (b, path) = backend()?;
+    let tasks = Arc::new(M::new(Vec::new()));
+    let (_google, _source) = google_source(&b, tasks.clone())?;
+    let report = b.add_task_draft(&TaskDraft {
+        summary: "Report".into(),
+        priority: 3,
+        list: "gtasks:L1".into(),
+        ..Default::default()
+    })?;
+    let uid = report.event.uid.clone();
+    let now = |b: &Backend| b.calendar_tasks().into_iter().find(|t| t.event.uid == uid);
+    // Under way: Google doesn't say so, so it's kept here.
+    assert!(b.move_on_board(&uid, BoardColumn::Status(TaskStatus::InProgress))?);
+    assert_eq!(
+        TaskStatus::of(&now(&b).unwrap().event),
+        TaskStatus::InProgress
+    );
+    assert_eq!(tasks.lock().unwrap()[0]["status"], "needsAction");
+    b.sync_tasks()?;
+    assert_eq!(
+        TaskStatus::of(&now(&b).unwrap().event),
+        TaskStatus::InProgress,
+        "kept through a sync"
+    );
+    // Where it is already: nothing sent.
+    let etag = tasks.lock().unwrap()[0]["etag"].clone();
+    assert!(!b.move_on_board(&uid, BoardColumn::Status(TaskStatus::InProgress))?);
+    assert_eq!(tasks.lock().unwrap()[0]["etag"], etag);
+    // Waiting.
+    assert!(b.set_task_status(&uid, TaskStatus::Waiting)?);
+    b.sync_tasks()?;
+    assert_eq!(TaskStatus::of(&now(&b).unwrap().event), TaskStatus::Waiting);
+    // By priority: a high one stays the high it was; another band's
+    // priority otherwise.
+    assert!(!b.move_on_board(&uid, BoardColumn::Priority(PriorityBand::High))?);
+    assert!(b.move_on_board(&uid, BoardColumn::Priority(PriorityBand::Low))?);
+    b.sync_tasks()?;
+    let read = now(&b).unwrap();
+    assert_eq!(read.event.priority, 9);
+    assert_eq!(TaskStatus::of(&read.event), TaskStatus::Waiting);
+    // Done: into the history, done at Google.
+    assert!(b.move_on_board(&uid, BoardColumn::Status(TaskStatus::Completed))?);
+    assert!(now(&b).is_none());
+    assert_eq!(b.completed_tasks()[0].event.uid, uid);
+    assert_eq!(tasks.lock().unwrap()[0]["status"], "completed");
+    assert!(!b.set_task_status(&uid, TaskStatus::Completed)?);
+    // A done task has no priority column.
+    assert!(
+        b.move_on_board(&uid, BoardColumn::Priority(PriorityBand::High))
+            .is_err()
+    );
+    // Opened again under way, in one save.
+    assert!(b.move_on_board(&uid, BoardColumn::Status(TaskStatus::InProgress))?);
+    assert!(b.completed_tasks().is_empty());
+    assert_eq!(tasks.lock().unwrap()[0]["status"], "needsAction");
+    b.sync_tasks()?;
+    assert_eq!(
+        TaskStatus::of(&now(&b).unwrap().event),
+        TaskStatus::InProgress
+    );
+    // Done at Google: done, whatever was kept here.
+    {
+        let mut kept = tasks.lock().unwrap();
+        kept[0]["status"] = "completed".into();
+    }
+    b.sync_tasks()?;
+    assert!(now(&b).is_none());
+    // One that isn't there can't be moved.
+    assert!(
+        b.move_on_board("no-such-task", BoardColumn::Status(TaskStatus::Waiting))
+            .is_err()
+    );
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// The editor's status: written when chosen, left as it was otherwise.
+#[test]
+fn the_editors_status_is_written_only_when_chosen() -> Result<()> {
+    let (b, path) = backend()?;
+    let tasks = Arc::new(M::new(Vec::new()));
+    let (_google, _source) = google_source(&b, tasks.clone())?;
+    let draft = TaskDraft {
+        summary: "Plan".into(),
+        list: "gtasks:L1".into(),
+        status: Some(TaskStatus::Waiting),
+        ..Default::default()
+    };
+    let made = b.add_task_draft(&draft)?;
+    assert_eq!(TaskStatus::of(&made.event), TaskStatus::Waiting);
+    // Renamed without choosing a status: still waiting.
+    let edited = b.edit_task_draft(
+        &made.event.uid,
+        &TaskDraft {
+            summary: "Plan Q1".into(),
+            status: None,
+            ..draft.clone()
+        },
+    )?;
+    assert_eq!(TaskStatus::of(&edited.event), TaskStatus::Waiting);
+    // Done isn't the editor's to choose.
+    let edited = b.edit_task_draft(
+        &made.event.uid,
+        &TaskDraft {
+            status: Some(TaskStatus::Completed),
+            ..draft
+        },
+    )?;
+    assert_eq!(TaskStatus::of(&edited.event), TaskStatus::Waiting);
+    assert!(!edited.event.completed);
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// An action item is a task already where one links to its message with
+/// the same name (case and runs of spaces aside), still to do or done
+/// lately, or where an item before it is the same: nothing is planned
+/// twice, and what's planned goes to the list asked for.
+#[test]
+fn action_items_planned_once_against_open_and_done_tasks() -> Result<()> {
+    use crate::manage::action_items::{Item, task_key};
+    let (b, path) = backend()?;
+    let item = |summary: &str, message: &str| Item {
+        summary: summary.into(),
+        sentence: format!("Please {summary}."),
+        due: None,
+        urgent: false,
+        message_id: message.into(),
+        from: "Bo <bo@example.org>".into(),
+        date: 1_800_000_000,
+    };
+    let stored = |uid: &str, summary: &str, url: &str, done: bool| Stored {
+        event: Event {
+            uid: uid.into(),
+            summary: summary.into(),
+            url: url.into(),
+            task: true,
+            completed: done,
+            completed_at: if done { 1_800_000_100 } else { 0 },
+            ..Default::default()
+        },
+        calendar: "http://127.0.0.1:1/tasks/".into(),
+        ..Default::default()
+    };
+    b.store.set_preference(
+        "calendar_server",
+        &json!({"url": "http://127.0.0.1:1", "user": "ana"}).to_string(),
+    )?;
+    b.store.set_preference(
+        "calendar_tasks",
+        &serde_json::to_string(&[stored("o@x", "Send  the Contract ", "mid:a@x", false)])?,
+    )?;
+    b.store.set_preference(
+        "calendar_tasks_done",
+        &serde_json::to_string(&[stored("d@x", "call the notary", "mid:a@x", true)])?,
+    )?;
+    let items = [
+        item("send the contract", "<a@x>"),
+        item("Call the notary", "<a@x>"),
+        item("Book the room", "<a@x>"),
+        item("book  the ROOM", "<a@x>"),
+        // Another message's is another task.
+        item("Send the contract", "<b@x>"),
+    ];
+    let planned = b.plan_action_items(&items, "http://127.0.0.1:1/tasks/");
+    assert_eq!(planned.already, 3);
+    let made: Vec<(usize, &str, &str)> = planned
+        .drafts
+        .iter()
+        .map(|(i, d)| (*i, d.summary.as_str(), d.url.as_str()))
+        .collect();
+    assert_eq!(
+        made,
+        [
+            (2, "Book the room", "mid:a@x"),
+            (4, "Send the contract", "mid:b@x")
+        ]
+    );
+    assert!(
+        planned
+            .drafts
+            .iter()
+            .all(|(_, d)| d.list == "http://127.0.0.1:1/tasks/")
+    );
+    // Nothing planned, nothing added (and nothing asked of a server).
+    let none = b.add_planned_items(PlannedItems {
+        drafts: Vec::new(),
+        already: 2,
+    })?;
+    assert_eq!((none.added.len(), none.already), (0, 2));
+    assert_eq!(task_key("  Send\tthe   CONTRACT "), "send the contract");
+    assert_eq!(task_key(&"x".repeat(500)).chars().count(), 121);
+    // A draft's task as a program's dry run shows it.
+    let e = TaskDraft::from_action_item(&items[2]).to_event();
+    assert!(e.task && e.uid.is_empty());
+    assert_eq!(e.summary, "Book the room");
+    drop(b);
+    std::fs::remove_dir_all(path)?;
     Ok(())
 }

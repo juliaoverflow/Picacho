@@ -23,6 +23,8 @@ toolbar-tool-star = نجمة
 toolbar-tool-print = طباعة
 toolbar-tool-open-window = فتح في نافذة جديدة
 toolbar-tool-show-original = إظهار الأصل
+
+toolbar-tool-read-aloud = القراءة بصوت عالٍ
 toolbar-tool-more = المزيد
 toolbar-tool-spacer = مسافة مرنة
 toolbar-tool-separator = فاصل

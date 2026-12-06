@@ -17,3 +17,15 @@ contact-panel-no-attachments = لا مرفقات مشتركة مؤخرًا
 contact-panel-browse-attachments = تصفح كل مرفقاته
 contact-panel-upcoming-events = الأحداث القادمة
 contact-panel-no-events = لا أحداث قادمة معه
+contact-panel-signature-found = وُجد في توقيعه
+contact-panel-signature-newer = أحدث في توقيعه
+contact-panel-signature-add = إضافة جهة الاتصال
+contact-panel-signature-update = تحديث جهة الاتصال
+contact-panel-signature-review = مراجعة
+contact-panel-signature-dismiss = @تجاهل
+contact-panel-signature-added = تمت إضافة { $name } إلى جهات الاتصال.
+contact-panel-signature-updated = تم تحديث { $name } في جهات الاتصال.
+
+contact-panel-signature-banner = في توقيعه: { $details }
+
+contact-panel-signature-banner-newer = الأحدث في توقيعه: { $details }

@@ -194,3 +194,47 @@ shortcuts-reset-all-shortcuts = Alle Tastenkürzel zurücksetzen
 shortcuts-find-in-draft = In Nachricht suchen und ersetzen
 
 shortcuts-redirect = Umleiten
+
+shortcuts-presets = Vorlagen
+
+shortcuts-presets-explained = Beginnen Sie mit den Tastenkürzeln der App, die Sie gewohnt sind, und ändern Sie dann beliebige davon unten.
+
+shortcuts-preset-picacho = Picacho-Standard
+
+shortcuts-preset-picacho-about = Picachos eigene Tastenkürzel, wie in seinen Menüs
+
+shortcuts-preset-gmail = Gmail / Superhuman
+
+shortcuts-preset-gmail-about = E archiviert, # löscht, G und dann I öffnet den Posteingang
+
+shortcuts-preset-apple-mail = Apple Mail
+
+shortcuts-preset-apple-mail-about = ⌘R antwortet, ⌃⌘A archiviert, ⌘⌫ löscht
+
+shortcuts-preset-thunderbird = Thunderbird
+
+shortcuts-preset-thunderbird-about = Strg+L leitet weiter, A archiviert, M markiert als gelesen
+
+shortcuts-preset-vim = Vim / Mutt
+
+shortcuts-preset-vim-about = J und K blättern, D löscht, / sucht
+
+shortcuts-preset-replaces-changes = { $count ->
+        [one] Ihr geändertes Tastenkürzel wird durch das von { $preset } ersetzt.
+       *[other] Ihre { $count } geänderten Tastenkürzel werden durch die von { $preset } ersetzt.
+    }
+
+shortcuts-keep-my-shortcuts = Meine Tastenkürzel behalten
+
+shortcuts-use-preset = { $preset } verwenden
+
+shortcuts-changed-from-preset = { $count ->
+        [one] Ein Tastenkürzel gegenüber { $preset } geändert
+       *[other] { $count } Tastenkürzel gegenüber { $preset } geändert
+    }
+
+shortcuts-now-using-preset = Jetzt mit den Tastenkürzeln von { $preset }
+
+shortcuts-every-shortcut-is-back-to-preset = Alle Tastenkürzel sind wieder die von { $preset }
+
+shortcuts-the-preset-isnt-known = Die Tastenkürzel-Vorlage „{ $preset }“ ist unbekannt; { $default } wird verwendet

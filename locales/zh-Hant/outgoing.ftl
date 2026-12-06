@@ -41,3 +41,5 @@ outgoing-this-only-says-the-message-was = 這只表示郵件已被顯示，並�
 outgoing-cloud-shared-as-links = 以連結方式分享的檔案：
 
 outgoing-redirect-attached = 重新導向的郵件已作為附件附上。
+
+outgoing-available-times = 以下時間我都可以（{ $zone }）：

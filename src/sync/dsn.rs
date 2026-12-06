@@ -99,9 +99,15 @@ impl RecipientStatus {
 /// report-type is delivery-status (RFC 3464 §2), with a
 /// message/delivery-status part, or message/global-delivery-status for
 /// internationalized addresses (RFC 6533 §6).
+#[cfg(test)]
 pub(crate) fn parse(raw: &[u8]) -> Option<DeliveryReport> {
     let mail = mailparse::parse_mail(raw).ok()?;
-    let report = find_report(&mail)?;
+    from_mail(&mail)
+}
+
+/// The delivery report a parsed message is, if it is one.
+pub(crate) fn from_mail(mail: &ParsedMail) -> Option<DeliveryReport> {
+    let report = find_report(mail)?;
     let body = report.get_body_raw().ok()?;
     parse_fields(&body)
 }

@@ -1,0 +1,5 @@
+{"command":"schema","limits":[],"scope":"off","tier":"introspect","transport":"local"}
+input {"additionalProperties":false,"type":"object"}
+input.command {"enum":["status","unread","search","accounts","folders","workspaces","message_get","thread_get","attachment_list","attachment_save","summary_get","digest_show","action_items_extract","parcels_list","receipts_list","trips_list","draft_list","draft_create","draft_update","draft_delete","message_mark","message_move","message_archive","message_trash","message_snooze","message_undo","calendar_list","calendar_events","calendar_freebusy","calendar_event_create","calendar_event_update","contacts_search","contacts_get","tasks_list","tasks_add","tasks_complete","sync","lock","compose","open","session","mcp","capabilities","schema","version"],"type":"string"}
+output {"type":"object"}
+records.summary {"type":"object"}

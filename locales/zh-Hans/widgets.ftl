@@ -33,6 +33,13 @@ widgets-receipts-of = 收据 · { $account }
 widgets-receipt = 收据
 widgets-order = 订单 { $number }
 widgets-no-recent-receipts = 最近没有收据
+
+widgets-trips = 行程
+
+widgets-trips-of = 行程 · { $account }
+
+widgets-no-upcoming-trips = 没有即将开始的行程
+
 widgets-view-all = 查看全部 { $count }
 widgets-hide-when-nothing-is-unread = 没有未读邮件时隐藏在系统匣中
 widgets-unread = 未读邮件
@@ -46,3 +53,7 @@ widgets-plasmoid-packages = Picacho 包裹
 widgets-plasmoid-packages-about = Picacho 中你最近追踪的包裹和配送进度
 widgets-plasmoid-receipts = Picacho 收据
 widgets-plasmoid-receipts-about = Picacho 中你最近的收据和退款
+
+widgets-plasmoid-trips = Picacho 行程
+
+widgets-plasmoid-trips-about = Picacho 中你即将开始的航班、火车和酒店住宿

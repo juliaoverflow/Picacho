@@ -802,8 +802,6 @@ ui-mb = { $mb } MB
 
 ui-sent-as = { $alias } として送信
 
-ui-detached = 取り出し済み
-
 ui-beta-build = ベータ版
 
 ui-version = バージョン { $version }

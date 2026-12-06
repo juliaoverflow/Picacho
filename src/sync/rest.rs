@@ -37,14 +37,29 @@ pub fn not_found(e: &anyhow::Error) -> bool {
 #[derive(Debug)]
 pub struct Refused {
     pub status: u16,
+    /// The service's own code for it (Graph's `error.code`, such as
+    /// `ErrorAccessDenied`), where it gave one; at most `MAX_CODE` bytes.
+    pub code: String,
     message: String,
 }
+
+/// Most of an error code kept (`Refused::code`): codes are short words.
+const MAX_CODE: usize = 100;
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)
     }
 }
 impl std::error::Error for Refused {}
+
+/// The service's code a refusal (`Refused`) came with, if `e` is one
+/// and it gave one.
+pub fn refused_code(e: &anyhow::Error) -> Option<&str> {
+    e.chain()
+        .find_map(|c| c.downcast_ref::<Refused>())
+        .map(|r| r.code.as_str())
+        .filter(|c| !c.is_empty())
+}
 
 /// The HTTP status a refusal (`Refused`) came with, if `e` is one.
 pub fn refused_status(e: &anyhow::Error) -> Option<u16> {
@@ -81,7 +96,9 @@ impl Rest {
             return Err(anyhow::Error::new(AccessFailure::Authentication)
                 .context(t!("sync-rest-your-sign-in-expired-reconnect-the")));
         }
-        let http = crate::sync::trust::http_client_public(tls.clone())
+        // A provider's own API (Gmail's, Graph's): noted for Settings →
+        // Diagnostics, as an account's servers are.
+        let http = crate::sync::trust::http_client_provider(tls.clone())
             .timeout(REQUEST_TIMEOUT)
             .connect_timeout(Duration::from_secs(12))
             // The token goes to the API's own host only.
@@ -196,6 +213,11 @@ impl Rest {
             }
             _ => anyhow::Error::new(Refused {
                 status: status.as_u16(),
+                code: v["error"]["code"]
+                    .as_str()
+                    .filter(|c| c.len() <= MAX_CODE && c.chars().all(|c| c.is_ascii_graphic()))
+                    .unwrap_or_default()
+                    .to_owned(),
                 message: t!(
                     "sync-rest-answered",
                     service = self.service,

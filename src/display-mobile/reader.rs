@@ -260,6 +260,21 @@ impl MailApp {
                     t!("ui-show-raw"),
                     act(Action::ShowOriginal),
                 )),
+                Tool::ReadAloud => {
+                    let (label, glyph) = self.read_aloud_tool(&id);
+                    Some(
+                        self.touch_icon(
+                            "mobile-reader-read-aloud",
+                            glyph,
+                            label,
+                            act(Action::ReadAloud(
+                                super::super::read_aloud::ReadAloudAction::Message(id.clone()),
+                            )),
+                            cx,
+                        )
+                        .into_any_element(),
+                    )
+                }
                 Tool::More => Some(icon(
                     "mobile-reader-more",
                     t!("mobile-reader-more"),

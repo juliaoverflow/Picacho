@@ -171,7 +171,7 @@ pub fn save_pending(dir: &Path, requests: &[String]) -> std::io::Result<()> {
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     for r in requests {
-        if let Some(valid) = request(r.strip_prefix("file:").unwrap_or(r)) {
+        if let Some(valid) = pending_request(r) {
             all.push(valid);
         }
     }
@@ -209,8 +209,19 @@ pub fn load_pending(dir: &Path) -> Vec<String> {
     serde_json::from_slice::<Vec<String>>(&bytes)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|r| request(r.strip_prefix("file:").unwrap_or(&r)))
+        .filter_map(|r| pending_request(&r))
         .collect()
+}
+
+/// `r` as the handover file keeps it, checked again: what `request`
+/// takes, or a new message the command line asked for (`picacho compose`,
+/// which only the socket takes: `automation::COMPOSE_REQUEST`).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn pending_request(r: &str) -> Option<String> {
+    if let Some(compose) = crate::manage::automation::Compose::from_request(r) {
+        return Some(compose.to_request());
+    }
+    request(r.strip_prefix("file:").unwrap_or(r))
 }
 
 /// Whether `request` is the Share extension's (`picacho://share`, as
@@ -500,6 +511,25 @@ mod tests {
         );
         assert!(!dir.join(PENDING_FILE).exists());
         assert!(load_pending(&dir).is_empty());
+        // A new message the command line asked for is handed over too,
+        // with its files; never from a link or the command line itself.
+        let compose = crate::manage::automation::Compose {
+            to: vec!["ana@example.com".into()],
+            subject: "Notes".into(),
+            attachments: vec![eml.clone()],
+            ..Default::default()
+        }
+        .checked()
+        .unwrap()
+        .to_request();
+        assert_eq!(request(&compose), None);
+        assert!(
+            parse_args(vec![std::ffi::OsString::from(&compose)])
+                .requests
+                .is_empty()
+        );
+        save_pending(&dir, std::slice::from_ref(&compose)).unwrap();
+        assert_eq!(load_pending(&dir), vec![compose]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -39,6 +39,10 @@ widget-window-loading-receipts = Loading receipts…
 
 widget-window-no-recent-receipts = No recent receipts
 
+widget-window-loading-trips = Loading trips…
+
+widget-window-no-upcoming-trips = No upcoming trips
+
 widget-window-order = Order { $order }
 
 widget-window-refund = Refund
@@ -54,6 +58,8 @@ widget-window-calendar = Calendar
 widget-window-packages = Packages
 
 widget-window-receipts = Receipts
+
+widget-window-trips = Trips
 
 widget-window-today = Today
 

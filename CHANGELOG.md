@@ -13,6 +13,718 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Picacho as an MCP server, for AI agents.** `picacho mcp` speaks the
+  Model Context Protocol over standard input and output, so an agent that
+  takes MCP servers (add one whose command is `picacho mcp`, with
+  `--profile NAME` for another profile) can use Picacho's commands as its
+  tools: searching and reading mail, drafts, triage, calendars, contacts,
+  tasks and the rest, each giving the same JSON as `--json` does, and
+  each saying whether it changes anything, may change or remove what's
+  there, is safe to ask again and reaches a server, so the agent can ask
+  you before it does. Long ones, such as checking for mail, say how far
+  they've got as they go. Nothing but the protocol is written to standard
+  output. `--read-only` offers only the tools that change nothing. The
+  tier for programs in Settings → Privacy, the app lock, Pause Agent
+  Access and the organization's DisableMcp hold as for any program, and
+  Agent Activity shows each call as asked by an MCP server. A call the
+  agent cancels stops holding up the calls after it, and the tools listed
+  are those the Picacho answering can do: one still running from before
+  an update offers only what it knows, and the agent is told to list them
+  again once the newer one answers.
+- **The `picacho` command on every system.** On Windows the installer
+  puts `picacho` on your PATH: a small console program that starts
+  Picacho and waits, so commands typed in Command Prompt or PowerShell
+  print before the next prompt, return their exit status, stop with
+  Ctrl+C, and AI agents can run `picacho mcp` with pipes; opening the
+  window still shows no console. On macOS,
+  `Picacho.app/Contents/Resources/install-cli.sh` links the app's
+  `picacho` command into your PATH, and the link follows the app through
+  updates. The Flatpak carries a `picacho` wrapper for the host that runs
+  the command inside the sandbox (also published, signed, at
+  linux.repo.pinal.tech and with each release), and the AppImage's
+  `--install-cli` writes `~/.local/bin/picacho`, which runs that AppImage.
+  On Windows, when Picacho can't open (no such profile, a Picacho running
+  but not answering), the command says why and exits with status 1.
+
+- **AI agents get context, ready-made requests, and ask you before risky
+  changes.** `picacho mcp` now offers resources an agent can attach without
+  calling a tool: your accounts, a message, its conversation, upcoming
+  events and today's digest (`picacho://accounts`,
+  `picacho://mail/{account}/{id}`, `picacho://thread/{account}/{id}`,
+  `picacho://calendar/upcoming`, `picacho://digest/today`). It also offers
+  four prompts, which agents show as ready-made requests: Triage inbox,
+  Summarize thread, Draft reply (saved as a draft, never sent) and Meeting
+  prep. Before deleting or rewriting a draft, moving mail to Trash or Junk,
+  changing an event, saving over a file, or changing 25 messages or more at
+  once, Picacho asks you through the agent what it's about to do, where the
+  agent supports it, and does it only if you allow it; Agent Activity
+  lists the ones you didn't allow. `--require-confirmation` refuses those
+  changes when the agent can't ask you. An agent can also subscribe to a
+  resource and is told when it changes, without filling Agent Activity
+  with every look.
+
+- **Setting up Picacho in Claude Desktop, Cursor, VS Code and
+  Antigravity.** A new page,
+  [The command line and the MCP server](docs/usage/cli-mcp.md), gathers
+  every `picacho` command, the JSON other programs read, and how to add
+  `picacho mcp` to Claude Desktop, Claude Code, Cursor, VS Code (Copilot
+  agent mode) and Antigravity, with a configuration to copy for each, the
+  full path to use on each system, a second server for another profile,
+  what an agent never gets, and what to do when it doesn't connect.
+
+- **One connection for many requests, for programs that ask a lot.**
+  `picacho session` reads requests from standard input, a line of JSON
+  each, and answers them over one connection to the running Picacho,
+  several at once and each as soon as it's done, as JSON lines tagged
+  with the request's id. A long request says how far it has got first:
+  that it started, that it's still being worked on every few seconds,
+  and for `picacho sync` each account as it's checked. Where Picacho
+  isn't running, the session opens its store once and keeps it open
+  while it lasts, rather than every command opening it again; opening
+  Picacho meanwhile hands over to its window. `--ensure-background`, on
+  any command that asks Picacho, starts Picacho's background process
+  where none runs and asks it, so the commands after it find it running.
+  The same limits hold as for single commands: requests as long, the
+  same few answered at once, and a few sessions together, each closed
+  after ten idle minutes. A request can be cancelled with a
+  `{"cancel": ID}` line: one not started isn't done, a check stops after
+  the account it's on, and a change already under way finishes, its
+  answer saying so; nothing is ever undone. What a program asked is
+  cancelled too when it goes away, and an agent cancelling a call in
+  `picacho mcp` stops it in Picacho, not only waiting for it.
+
+- **Tasks from the command line, and action items made tasks, for scripts
+  and AI agents.** `picacho tasks list` lists the tasks still to do,
+  soonest due first with each subtask after its parent (`--list L`, `--due
+  overdue|today|upcoming|someday`, or `--completed` for those done
+  lately), `picacho tasks add --title T` adds one (`--due`, `--priority`,
+  `--notes`, `--tag`, `--parent`, `--list`), and `picacho tasks complete
+  UID` marks one done as the Tasks view does; a repeating task comes back
+  for its next time. `picacho action-items extract ID --add-tasks` turns
+  the conversation's deadlines and action items into tasks, linking back
+  to the message, and never adds the same one twice: an item already a
+  task, still to do or done lately, is left alone. `--dry-run` shows the
+  tasks as they would be saved, and with `--idempotency-key` a retried
+  `tasks add` makes one task, not two, even after Picacho restarts and
+  in To Do, Google Tasks and Exchange, which name tasks themselves. Listing needs **Read mail**;
+  adding and completing, `--add-tasks` included, need **Read, draft and
+  calendars**. None of them is answered while Picacho is locked, lists of
+  accounts kept from programs are left out, and what Proton's and
+  zero-access Pinal Mail's tasks say is never given. Nothing deletes a
+  task.
+- **Calendars and contacts from the command line, for scripts and AI
+  agents.** `picacho calendar list` lists your calendars and which may be
+  written, `picacho calendar events --from WHEN --to WHEN` the events
+  between two times (each time a repeating event happens on its own), and
+  `picacho calendar freebusy` when you're busy and your free times in
+  your working hours, and, with `--attendee`, when others are, as Find a
+  Time asks your calendar server. `picacho calendar event create --title
+  T --start WHEN` adds an event and `picacho calendar event update UID`
+  changes one; `--dry-run` shows the event as it would be saved, and with
+  `--idempotency-key` a retried request makes one event, not two, even
+  after Picacho restarts. Events written by programs never have guests and
+  meetings are left to you, so nothing is ever sent to anyone.
+  `picacho contacts search WORDS` and `picacho contacts get ID` read your
+  address book (never a photo). Reading events and contacts needs **Read
+  mail**, writing events **Read, draft and calendars**; none of them is
+  answered while Picacho is locked, and calendars and contacts of accounts
+  kept from programs, and what Proton's and zero-access Pinal Mail's say,
+  are left out.
+- **Triage mail from the command line, for scripts and AI agents, and
+  undo it.** `picacho message mark --read|--unread|--star|--unstar`,
+  `picacho message move --to FOLDER`, `picacho message archive`,
+  `picacho message trash` and `picacho message snooze --until WHEN` (or
+  `--for 2h`) take up to 500 messages at once, as a search lists them,
+  and do what the window's commands do, without opening it. Each prints
+  the messages it changed (with their new ids where a move gave them
+  others) and an undo token: `picacho message undo TOKEN` puts them back
+  as they were, for a day; snoozed mail goes back where it was, read or
+  unread as it was. Nothing is ever deleted for
+  good. `--dry-run` shows what would change first. They need **Read and
+  draft** in Settings → Privacy → Programs on This Computer, aren't
+  answered while Picacho is locked, do nothing unless every message is
+  one programs may read, never move mail into a folder kept from
+  programs, and with `--idempotency-key` a retried request is done once.
+- **Drafts from the command line, for scripts and AI agents, without
+  opening Picacho.** `picacho draft create` saves a new draft in Drafts,
+  or, with `--reply-to ID` (and `--reply-all`), a reply started as Reply
+  and Reply All start one: from the address of yours it came to, to the
+  right people, "Re: …", in its conversation, signed and quoted as
+  Settings → Composing says. `picacho draft list` shows your drafts and
+  which you have open, `picacho draft update ID` changes one's recipients,
+  subject, text or files, and `picacho draft delete ID` deletes one; a
+  draft you have open in Picacho, scheduled to send or being sent is left
+  alone. Drafts reach the server's Drafts folder right away, even when
+  Picacho isn't running, and attached files are copied with the draft, so
+  a script may delete its own. Nothing is ever sent from the command line: `picacho open LINK`
+  opens a draft in Picacho's window for you to review and send. They need
+  **Read and draft** in Settings → Privacy → Programs on This Computer,
+  aren't answered while Picacho is locked, never give what an encrypted or
+  zero-access draft says, and with `--idempotency-key` a retried request
+  saves one draft, not two.
+- **Summaries, digests, action items, parcels, receipts and trips from
+  the command line, for scripts and AI agents.** `picacho summary get ID`
+  prints the summary Picacho already wrote of a conversation (in the
+  reader, or as mail arrived), `picacho digest show` the newest daily
+  digest kept (`--account`, `--day`, `--period` choose another), and
+  `picacho action-items extract ID` the deadlines and action items in a
+  conversation, as Extract Action Items finds them, without making tasks.
+  `picacho parcels list`, `picacho receipts list` (with what was spent)
+  and `picacho trips list` (`--upcoming` for those not over) list what
+  your Summary shows, a page at a time, with each item's messages. They
+  only read: nothing is summarized, built, downloaded or looked up for a
+  program, a summary is given only while it's of the mail as it is now,
+  passwords and keys stay hidden as Settings asks, and what you hid from
+  the Summary stays hidden. They need
+  **Read mail**, aren't answered while Picacho is locked, and leave out
+  accounts and folders kept from programs and anything from end-to-end
+  encrypted or zero-access mail. Summaries and digests print between the
+  same untrusted-content markers as messages, and every answer is marked
+  `"untrusted_content": true`.
+- **List and save attachments from the command line, safely for AI
+  agents.** `picacho attachment list ID` lists a message's attachments:
+  each one's number, its name as the message gives it, the name it's saved
+  under, its type and size, and whether it can be saved now.
+  `picacho attachment save ID PART --out PATH` saves one from the message
+  as it is on this computer (nothing is downloaded), as a new file or into
+  a folder under a safe name, readable only by you and marked as
+  downloaded where the system marks downloads. It never writes through a
+  link, into a hidden folder (such as `~/.config` or `.git`), into the
+  system's folders, apps' own data or Picacho's own, never over a file
+  unless you add `--overwrite`, and `--max-bytes N` refuses anything
+  larger. It needs **Read mail**, isn't answered while Picacho is locked,
+  and never gives what end-to-end encrypted or zero-access mail holds.
+- **Read a message or a conversation from the command line, safely for AI
+  agents.** `picacho message get ID` prints a message and `picacho thread
+  get ID` the conversation it's in (IDs as `picacho search` gives them):
+  who sent it, to whom, when, the subject, attachments' names and the text
+  as a reader sees it — no scripts, styles, pictures or tracking pixels,
+  nothing the message's markup or styles hide on a phone or a computer
+  (its style sheets are applied as a mail client applies them), no
+  low-contrast or tiny text, no zero-width or other invisible characters,
+  and without the
+  quoted message and signature unless you add `--quotes`. `--markdown`
+  keeps headings, lists, tables and links; `--html` and `--raw` give the
+  message as received. Every message is marked `"untrusted_content": true`
+  with its `provenance` (which fields the sender wrote, what was taken out,
+  how many hidden elements there were, and how many style sheets on the
+  web it names weren't loaded), and plain text and Markdown print
+  the text between markers the message can't forge. Nothing is downloaded
+  or loaded to read it. It needs **Read mail** in Settings → Privacy →
+  Programs on This Computer, isn't answered while Picacho is locked, and
+  leaves out accounts and folders kept from programs and what end-to-end
+  encrypted and zero-access mail says.
+- **Choose what programs on your computer can ask Picacho.** Settings →
+  Privacy → **Programs on This Computer** chooses, as tiers, what scripts
+  and AI agents using the `picacho` command line or `picacho mcp` get: **Nothing**, **Counts and senders** (counts,
+  checks, and searches by sender, subject, date and folder, without
+  previews), **Read mail** (searching what messages say, with previews),
+  **Read and draft** (new messages for you to finish) and **Read, draft and
+  calendars**. Turn accounts off so programs never see them, and keep
+  folders from them with **Choose Folders**. **Hide sign-in codes from
+  programs** and **Hide passwords and keys from programs** are on unless
+  you turn them off. Programs see no mail while Picacho is locked, and
+  never what end-to-end encrypted mail or Proton and zero-access Pinal Mail
+  mailboxes say. Programs get nothing about mail until you choose a tier.
+  A request beyond the tier is refused with the code `scope`, and
+  `picacho capabilities` lists the tier each command needs.
+- **Pause Agent Access, and see what programs asked.** Settings → Privacy →
+  Programs on This Computer has **Pause Agent Access** at the top: one
+  click and scripts and AI agents get nothing about your mail, whatever
+  you allowed, until you turn it off (refusals have the code `paused`;
+  they can still lock Picacho). **Agent Activity** below it lists the
+  newest requests programs made — when, from which profile, the command,
+  whether the command line or an AI agent's MCP server asked, the account
+  and how it ended — with **Refresh**, **Show More** and **Clear Log**. It
+  never records what was searched for or what a message says, and keeps
+  the newest 1,000 requests in Picacho's database, encrypted with it.
+  Requests Picacho turned away before answering — unreadable, too many at
+  once, cancelled before they started — are listed too, and a profile you
+  renamed is shown by its new name.
+- **Organizations can limit what programs ask Picacho.** The policy's
+  **DisableCliAutomation** keeps the command line from answering about mail,
+  **DisableMcp** does the same for AI agents' Model Context Protocol
+  servers, and **AllowedAutomationScopes** lists the only tiers Settings
+  offers; refusals have the code `policy`. `picacho mcp` doesn't offer AI
+  agents the tools, resources and prompts the policy keeps from them, and
+  no program can get around a switch by saying it's Picacho's command line
+  or its MCP server: only Picacho's own program is taken as either, and
+  any other is held to both switches and shown in Agent Activity as
+  **Another program**.
+- **Nothing about mail reaches a program while Picacho is locked.** Every
+  command, tool and resource that reads or changes mail, drafts, events,
+  contacts or tasks answers `locked` until you unlock Picacho; counts,
+  checking for mail and the lists of accounts, folders and calendars still
+  answer, as the tray and widgets do.
+- **Local Folders work with mbsync, isync and offlineimap.** Choose the
+  Maildir tree such a tool syncs as Local Folders' location and it's seen
+  as one (⋯ → **Kept in Sync by Another App** says so, and turns it off or
+  on): mail the tool delivers, marks or removes shows on the page as it
+  happens, and what you do in Picacho — marking, moving, copying in mail,
+  deleting — is what the tool syncs back. A message moved between folders
+  loses the tool's UID from its file name, as mbsync asks, so it's uploaded
+  to its new folder. Its files stay plain even while Picacho's data is
+  encrypted, since the tool uploads them; Pinal Mail's end-to-end encrypted
+  mail isn't copied there. Maildir++ trees (mbsync's `SubFolders
+  Maildir++`, Dovecot's: the inbox at the top, `.Folder.Subfolder` beside
+  it) and offlineimap's flat ones (`Folder.Subfolder`) are recognized and
+  written as such, international names included; ⋯ chooses the layout by
+  hand. Any Local Folders tree is now watched for other apps' changes while
+  the page is open, on Android too.
+- **Extensions: send mail to note apps, issue trackers and CRMs without
+  shell glue.** An extension is a folder in Picacho's data folder's
+  `extensions/` with an `extension.json` naming its program and what it may
+  read (the message's text, or the whole message) and do (mark, star, add
+  labels, add to the note). Settings → Rules & Layout → Extensions lists
+  them and allows each on this computer; rules get **Send to extension**,
+  and a message's menu **Send to** each allowed one. Picacho hands it the
+  message as JSON on its input and does only what it's allowed of what it
+  answers (`{"actions": [{"type": "label", "name": "Ticket 42"}]}`). It
+  runs without a shell, with an emptied environment, in its own folder, for
+  30 seconds unless it asks for up to 2 minutes, and asks to be allowed
+  again whenever its `extension.json` changes what it runs or may do. On
+  Linux (Landlock) and macOS it can write only in its own folder and the
+  folders its `extension.json` names (never Picacho's data), and uses the
+  network only if it says `"network": true`; Settings says what holds on
+  each computer. Everything it started is stopped with it when it runs too
+  long, on Windows too.
+- **S/MIME security keys work with no setup.** Settings → Encryption →
+  Add Certificates now finds a YubiKey's PIV or a PIV smart card by itself:
+  leave the module empty and Picacho tries the standard OpenSC and Yubico
+  modules wherever they're installed (Linux distributions, p11-kit's
+  configuration, Flatpak, NixOS, Homebrew, MacPorts, Program Files), then
+  the card itself over the smart card service, with no module installed at
+  all. A wrong PIN stops there, so it costs one try, and the card says how
+  many are left. With two keys connected, only one is ever sent the PIN:
+  keys already added are skipped, so each new key is added in turn with
+  its own PIN.
+- **Send As and Send on Behalf for shared mailboxes.** An other address in
+  Settings → account → Sending can be marked as a shared or someone else's
+  mailbox you have Send As or Send on Behalf permission for (Exchange,
+  Microsoft 365 over IMAP, Graph or EWS). The composer's From menu lists
+  them under your mailbox with whose mailbox each is, and From reads as
+  recipients will see it ("Ana on behalf of Sales"). Send on Behalf names
+  you as Sender, so bounces come back to you and your own certificate signs.
+  When the server refuses, sending says which permission to ask the
+  mailbox's administrator for. On Microsoft 365 (through Graph) and
+  Exchange Web Services, a shared mailbox can keep what you send as it in
+  its own Sent Items, where everyone sharing it sees it, and Exchange
+  accounts list the shared mailboxes you can open, to add in a click.
+- **Search mail by meaning, on the device.** Turn on Settings → Local AI →
+  Search by meaning, and the search field also finds mail about what you
+  type when you've forgotten its words: "flight confirmation from last
+  autumn" finds the airline's booking from October. A small model
+  (multilingual-e5-small, about 132 MB) reads each message once in the
+  background and works beside the full-text index; your operators still
+  narrow what it finds, times like "last autumn", "in March" or "two weeks
+  ago" narrow it to then (in other languages too with Understand typed
+  dates on, seasons as your hemisphere has them), and "Includes mail
+  similar in meaning" says when it added some. The newest mail is read
+  first. `picacho search` finds the same. Nothing leaves the device, and
+  turning it off deletes the model and what it kept.
+- **Extract Action Items.** A message's menu now turns its conversation's
+  requests, deadlines, checklists and "Next steps" into tasks in one click,
+  each due when the mail says ("by Friday", "end of the month", "March 3,
+  5pm"), named by what to do, and linking back to its message. On a
+  computer with the summary model downloaded, it also reads requests in
+  any language and however they're worded; only sentences really in the
+  mail become tasks. Undo takes them back, and extracting again adds
+  nothing twice. Encrypted mail is left out of it.
+- **Writing help in the composer, on the device.** Turn on Settings →
+  Local AI → Writing help, and the composer's ✨ button (or the formatted
+  editor's slash menu) can proofread what you wrote for spelling, grammar
+  and clarity, showing each correction struck through and written in;
+  write notes out as a whole message; make a draft professional, friendly
+  or concise; and, in a reply, suggest three short replies to the message.
+  It works on your selection, or on everything you wrote (never the quote
+  or signature). Nothing changes until you click **Replace** or a reply;
+  only the words that changed are rewritten, so your formatting,
+  pictures and tables stay, and one undo puts your text back. It runs on Apple's Foundation Models,
+  Gemini Nano (Android's Play build, long drafts a few paragraphs at a
+  time) or Qwen3, the model summaries use: nothing you write leaves the
+  device or is kept. Replies can also be suggested as you start a reply
+  (off by default).
+- **Organization policies for managed computers.** Administrators can set
+  Picacho's policy for everyone on a computer: `/etc/picacho/policy.json`
+  on Linux, a configuration profile's managed preferences on macOS, and
+  Group Policy on Windows (ADMX template in `packaging/windows/policy`). A
+  policy can require the encrypted database (Picacho encrypts it as it
+  opens, and it can't be decrypted), require the app lock (a new window
+  asks for a passcode before anything else) and cap its time away, keep
+  mail away from translation services outside the device, turn off or
+  limit cloud storage for large attachments, set the proxy (as a default,
+  or locked), trust the organization's certificate authorities, and set
+  the single sign-on for its domains when accounts are added. Settings →
+  Privacy shows what the policy sets and anything in it that couldn't be
+  used; settings it sets can't be changed. See `docs/usage/managed.md`.
+- **Contacts from signatures.** When a sender's signature has their job
+  title, organization, phone numbers or postal address, the reader's
+  contact panel shows what it found under their name. **Add Contact**
+  saves them to your address book in one click; for someone already in
+  it, the panel lists only what is new or changed (a new title, another
+  number) and **Update Contact** adds it to their card. **Review** opens
+  the details in the contact editor first, and the close button hides
+  the suggestion. On phones and tablets, and in a desktop window too
+  narrow for the panel, the same suggestion appears as a banner above the
+  message. Signatures are read in English, Spanish, German, French,
+  Portuguese, Japanese, Chinese, Russian, Arabic and Hebrew, including
+  full-width numbers. It reads their newest signature, including the
+  message you have open when it was decrypted or downloaded but not
+  saved, never the quoted message, and nothing is saved until you click.
+- **Warnings about senders passing for someone you know.** A banner above
+  the message points out mail that uses the name of a VIP, a contact or
+  someone you correspond with often from an address that isn't theirs
+  ("Ana Lima" from a new Gmail address, or a name that is a familiar
+  address), and mail from a domain that imitates one you correspond with:
+  look-alike letters from other alphabets or digits (`paypa1.com`,
+  `аpple.com` in Cyrillic), a letter or two apart (`linkedln.com`), or the
+  familiar name with words added (`acme-billing.com`). **Trust Sender**
+  stops the warning for that address, and **Move to Spam** is beside it.
+  It works out who you know on the device from your VIPs, contacts and
+  recent mail, and stores nothing new. Settings → Reading turns the
+  warnings off and lists the senders you trusted. Message windows show
+  the same warning under the sender.
+- **DMARC and TLS reports as tables, and your domain's health.** DMARC
+  aggregate reports (`.xml.gz`, `.zip` or plain XML) and SMTP TLS reports
+  (`.json.gz` or JSON) show above the message as pass and fail tables
+  instead of raw attachments: for DMARC, each sending server's messages
+  with DMARC, DKIM and SPF results and what the receiver did, with totals
+  and the policy applied; for TLS, each policy's successful and failed
+  sessions, then why sessions failed, by receiving and sending server.
+  An account at a domain of its own has **Domain health** in its
+  Settings (replacing the TLS reports check), also part of Diagnostics'
+  security checks: SPF (one record, its DNS lookups across includes, how
+  it ends), DKIM keys (under the selectors your Sent mail and its DMARC
+  reports name, and common ones; type, size, revoked or testing), DMARC
+  (policy, percentage, report addresses and whether outside ones agreed
+  to take reports), MX (and null MX), MTA-STS, DANE for the MX hosts,
+  TLS-RPT, BIMI (record, logo address, mark certificate verified) and the
+  Web Key Directory's key for your address, each graded in one table.
+- **Whole conversations and selections as one PDF.** **Print
+  Conversation…** and **Save Conversation as PDF…** (the reader's and the
+  message list's menus, the File menu, the command palette) print or save
+  every message of a conversation, oldest first, in one paginated,
+  searchable document for legal, accounting, compliance and support
+  records; a selection saves as one PDF the same way. Several messages
+  begin with a contents page (dates, people, and each message with the
+  page it starts on, linked), are numbered, and are bookmarked in the PDF,
+  whose document information names the conversation, its dates and its
+  senders. Headers can show each message's Message-ID, a message that
+  couldn't be downloaded whole says so, and anything left out past the
+  most pages is said on the pages themselves. A conversation is completed
+  from its server first (messages filed elsewhere or not listed yet), and
+  says so if the server can't be reached. **Archival PDF (PDF/A-2b)** is a
+  choice for saving, also for mail with photos or characters no font has.
+  Up to 2,000 messages and 5,000 pages, read and laid out one message at a
+  time with progress shown, and written to the file only once whole.
+
+- **Scheduled inbox delivery.** Settings → Inbox Control → **Deliver
+  mail on a schedule** surfaces new mail in batches at the times chosen
+  (09:00, 13:00 and 17:00 to start with, on chosen days) rather than as it
+  arrives. Quiet hours only silence notifications; with delivery on, mail
+  that came since the last delivery waits outside the inbox, its unread
+  counts, the widgets and the app icon, unannounced, then arrives together
+  and is announced once at its time. **Deliver now** (above the inbox, in
+  Settings and the command palette) brings it at once, VIPs' mail comes
+  straight through unless that's turned off, and search still finds
+  waiting mail (All Mail, Starred and saved searches leave it out until
+  it's delivered). On iOS the delivery's notification is scheduled with
+  the system, so it shows on time even while Picacho isn't running.
+  Nothing changes on the server.
+
+- **POP3 mail is dated when it arrived.** Messages downloaded over POP3
+  take the time the provider's server received them (its own `Received`
+  header) rather than the date the sender wrote, as IMAP mail does, so a
+  backdated message no longer sorts below older mail.
+
+- **Replies from plus addresses, and +tags in a click.** Mail sent to
+  `you+tag@example.com` (in To or Cc, or by Bcc or a list, as Delivered-To
+  says) is answered from that plus address, on the account's address or
+  any of its other addresses, and your plus addresses are never copied on
+  a reply. The composer's **+tag** beside From makes a tag for whom the
+  message is to (`shop` for `orders@mail.shop.co.uk`) or a random one,
+  changed or taken off in place. From names the plus address while the
+  envelope keeps the mailbox's own, so servers' sender checks, signing
+  keys and bounces work as before.
+
+- **Recipient rules: format, signature and encryption by recipient,
+  domain and sender.** Settings → Composing → **Recipient rules** chooses
+  plain text or formatted, no signature or a signature of its own, and
+  encryption **When possible** or **Always** (OpenPGP, S/MIME or either)
+  for particular addresses and domains (subdomains included), for everyone
+  inside or outside the organization, or for everyone, optionally only for
+  one mailbox or sending address, which gives it its own defaults: plain
+  text for `lists.kernel.org`, a formal signature outside the company and
+  none inside, always encrypted to `legal@example.com`. The composer
+  applies them as recipients and the sender change and says what they did.
+  **Always** fails closed: encryption stays on, and a message to someone
+  it covers isn't sent while their key is missing, expired or revoked
+  (OpenPGP keys are looked up first), whatever made it: scheduled mail
+  whose key expired meanwhile, the Outbox, automatic replies; invitations,
+  redirects and read receipts aren't sent them unencrypted, and their
+  drafts reach the server only sealed.
+
+- **A command line for launchers, scripts and window managers.**
+  `picacho unread` prints the unread count (`--by-account` for each
+  account's), `picacho search` the newest messages matching a search as the
+  message list takes it, with the link that opens each, `picacho sync`
+  checks for new mail now and waits until it's done, `picacho lock` locks
+  Picacho, and `picacho compose --to … --subject … --attach …` opens a new
+  message with its files (nothing is sent). Each asks the Picacho that's
+  running, over the socket a second launch uses (only your own programs are
+  answered), or answers by itself when none runs; `--json` prints the whole
+  answer, and the exit status says what went wrong. Commands that touch
+  mail answer only once Settings → Privacy → **Programs on This Computer**
+  lets programs in, and wait behind the app lock.
+
+- **The command line speaks to other programs and agents in one shape.**
+  `--format json` (or `--json`) prints every answer and every error,
+  mistakes in the command itself included, as one versioned object
+  (`schema_version`, `ok`, `command`, then `data` or an `error` with a
+  stable `code`, a message and the exit status); `--format jsonl` prints a
+  line per message or account and a closing summary, and `--format
+  markdown` prints tables. `picacho help search` (or `picacho search
+  --help`) explains one command. `--input-json -` or `--input-json @FILE`
+  takes the request's fields as JSON, options typed after it adding to
+  them; `--dry-run` checks a request (its accounts, files and the lock) and
+  prints it without doing it; `--idempotency-key KEY` makes `sync`, `lock`
+  and `compose` sent again with the same key answer as the first time
+  instead of opening a second message, for a day, even when the retry
+  reaches a Picacho started since (the window opened after the command
+  line answered by itself, or Picacho opened again); and `--non-interactive` never waits
+  for a person, refusing standard input from a terminal and a new message
+  while Picacho is locked.
+
+- **Scripts and agents can look around, and read results a page at a
+  time.** `picacho status` says how Picacho is: which process answered,
+  whether it's locked, what programs may ask and whether Pause Agent Access
+  is on, and, where programs may count mail, the accounts, unread mail and
+  workspace on. `picacho accounts`, `picacho folders` and `picacho
+  workspaces` list what programs may name (never accounts or folders kept
+  from them). Searches and lists come a page at a time: each answer says
+  `has_more` and gives `next_cursor` for `--cursor` (or skip with
+  `--offset`), and a search's next page stays put while new mail arrives
+  and never repeats a message shown under another label. A search also
+  says `total`: how many messages match.
+  `--fields id,subject` prints only those fields, `--compact` a few, and
+  `--full` every one, with each message's text under **Read mail** (cut by
+  `--max-body-chars`, sign-in codes and passwords hidden).
+
+- **The command line says what it can do.** `picacho capabilities` lists
+  each command with how far it reaches (reading counts, reading mail,
+  changing something in Picacho, or opening something for you to finish),
+  its limits, options, formats and exit statuses, and what the Picacho
+  that's running can do, so a script can tell when it needs restarting
+  after an update. `picacho schema search` (or `picacho schema` for
+  every command) prints the JSON Schema of what a command takes and
+  prints. A request the running Picacho is too old for is refused as
+  `unsupported`, naming what's missing.
+
+- **Conversations as a tree.** Settings → Reading → **Show conversations
+  as a tree** (or **Tree** beside a conversation's heading in the reader)
+  lists the whole conversation above the open message by who replied to
+  whom: each reply indented under the message it answers (In-Reply-To, and
+  the newest of References the conversation holds, so a reply whose parent
+  wasn't downloaded hangs from the nearest ancestor that was), replies to
+  one message oldest first, the open message marked. A long conversation
+  shows the way from its first message to the open one and the open one's
+  replies, folding the rest. **By date** goes back to oldest first.
+  References that loop are broken, and a message whose References doesn't
+  name the message In-Reply-To answers now names it last.
+
+- **Patches in mail.** Plain-text messages with a patch in them (`git
+  format-patch` and `git send-email`'s, or a `.diff` pasted in) show it as
+  a colored diff: each file under its path with how many lines it adds and
+  removes, added lines on green and removed ones on red with their line
+  numbers, hunk headers and diffstats colored, and the message's own words
+  around it as before. A hunk holds exactly the lines its header counts, so
+  the "-- " and Git version after a patch, or a list after it, aren't
+  colored. Reviews' quoted hunks (`> +added`, `> -removed`), trimmed and
+  with comments between, are colored inside their quote. Each hunk has
+  **Quote in Reply**, which answers quoting just that hunk and its file's
+  header, to comment under it (again with a reply open, it adds the next
+  hunk to that reply; a formatted reply quotes it as a `diff` code block),
+  and **Copy**. A patch's characters that reorder text (as "Trojan Source"
+  hides changes with them) show as their codes, with a warning above it. A
+  long patch shows its first 800 lines until **N more lines of the patch**;
+  past 5,000 lines the rest is plain text. The attachment preview colors
+  `.patch` and `.diff` files the same way.
+
+- **Sync Diagnostics.** Settings → Sync Diagnostics (and **Open
+  Diagnostics** on each account's page) shows, for each account, its
+  servers and what they say they can do (IMAP, POP3, SMTP and ManageSieve
+  capabilities, a JMAP session's, Exchange's version, a CalDAV or CardDAV
+  server's compliance classes), each with the RFC that defines it; how
+  Picacho's last connection to each was secured (TLS version, cipher suite,
+  certificate, verified or by an exception, a client certificate presented,
+  how long it took, or why it failed), for web connections as for mail
+  protocols; and its recent syncs and sends, how long each took and each
+  error, with the typical and slowest times and failures in a row. **Run
+  Checks** looks at each server's TLS and certificate chain and its DANE
+  (TLSA) records, validated with DNSSEC and matched against what it shows,
+  and at the email domain's MX records, MTA-STS policy (and the MX hosts it
+  doesn't name), TLS-RPT addresses and DANE. **Export Redacted Diagnostic
+  Bundle** saves a ZIP for a bug report, with passwords, tokens, keys, your
+  addresses, names and folders' names scrubbed and no mail at all; **Copy
+  Summary** copies the account's part, redacted the same way. The background
+  process's syncs are recorded too; **Clear** forgets it all.
+
+- **Read Aloud.** Listen to a message or the Daily digest with your
+  system's own voices, without running a screen reader: from a message's
+  menu, the reader's toolbar (add **Read Aloud** in Settings → Appearance →
+  Toolbars), the digest page, the command palette or ⌘⌥U (Ctrl+Alt+U). A
+  player over the bottom of the window shows the sentence being read with
+  its word highlighted, and goes back or on a sentence, pauses and resumes,
+  and reads from 0.5× to 3× (Settings → Reading → Read Aloud). Messages are
+  read with their sender, subject and date, links named by their site, and
+  each part in a voice of its language; quoted text and signatures are left
+  out unless you choose otherwise. It uses AVSpeechSynthesizer on macOS and
+  iOS, Windows' speech voices, Android's text-to-speech (only voices on the
+  device) and Speech Dispatcher on Linux, which the Flatpak can now reach.
+
+- **Keyboard shortcut presets.** Settings → Keyboard Shortcuts starts every
+  shortcut from the mail app you're used to in one click: Picacho Default,
+  Gmail / Superhuman, Apple Mail, Thunderbird or Vim / Mutt. Change single
+  shortcuts on top of it; resetting one, or all, goes back to the preset's
+  keys. Single-key shortcuts such as Gmail's `e` or Mutt's `d` work whenever
+  you aren't typing in a field or looking at a dialog, and can now be
+  recorded for any action outside the composer.
+
+- **Syntax-highlighted code and LaTeX math in formatted mail.** Code blocks
+  are sent colored by language, in a box of your chosen colors (Settings →
+  Composing → Code and math), as inline styles every mail app keeps. Name
+  the language after the ```` ``` ```` that starts a block (```` ```rust ````),
+  or Picacho recognizes it from the code. Turn on **Render LaTeX math** to
+  send `$…$`, `$$…$$`, `\(…\)` and `\[…\]` equations (and ```` ```math ````
+  blocks) as pictures drawn on your device, with their LaTeX as the text
+  shown where pictures are blocked; prices like "$5 or $10" stay text. The
+  draft and the plain-text version keep what you wrote.
+
+- **A Board for tasks.** Tasks can be shown as a board instead of a list,
+  in columns by status (Not started, In progress, Waiting, Completed) or by
+  priority (High, Medium, Low, No priority). Drag a card to another column
+  to start a task, mark it waiting, finish it, open it again from
+  Completed, or change its priority; Undo puts it back. Each card's Move
+  menu does the same from the keyboard and on phones, and the task editor
+  sets a task's status too. Statuses are kept where your tasks are:
+  CalDAV, JMAP, Exchange and Microsoft To Do keep them on the server, and
+  Google Tasks on this device.
+
+- **Time-blocking from your inbox.** Drag an email or a task onto the
+  calendar to block out focus time for it: on the Day or Week grid where you
+  drop it, on a day of the Month grid at that day's first free time.
+  Dragging over the sidebar's Calendar opens it. **Plan** shows your open
+  tasks and flagged and unread mail beside the calendar, each also blocked
+  out at your next free time with one click (and from a message's menu or a
+  task's row). Each block links back: the event opens its email or task
+  again, and Undo takes it away.
+- **A second time zone** beside the Day and Week grids' hours, chosen with
+  the globe in the toolbar (a city or a zone), marking where it's already
+  the next day.
+- **Insert Available Times** in the composer (More, or `/available`): your
+  free times within your working hours, from the calendar, written into the
+  reply as a list by day, in your zone and optionally theirs.
+
+- **Trips in the Summary.** Flights, trains, buses, hotel stays and rental
+  cars your mail says are booked now show as trips: a **Trips** widget with
+  your next trips and what's next in each, and a **Trips** page with every
+  trip as a card and its bookings as a timeline, with confirmation codes
+  (PNR), departure and arrival, check-in and boarding times, gates,
+  terminals, platforms and seats. **Add to Calendar** puts a booking, or a
+  whole trip, in your calendar in one click, in the departure airport's time
+  zone with the details in its notes and a reminder; adding it again after a
+  gate change updates the event. Without a calendar connected, it saves a
+  calendar file for any calendar app. Bookings are read on this device from
+  the reservation markup airlines and hotels send, or else from the email's
+  text (in English, German, Spanish, French, Italian, Portuguese and Dutch);
+  later emails update gates, times and cancellations. The briefing mentions your next trip, the Desktop
+  Widget window has a Trips tab, and KDE Plasma a Picacho Trips widget.
+  While mail is hidden outside Picacho, widgets say only that a trip is
+  coming, not where.
+
+- **Pin to Top, kept by the server.** Pinning a message keeps it anchored
+  above newer mail in its folder, apart from its star, and now syncs: the
+  `$Pinned` keyword over IMAP (each mailbox's own), `$pinned` over JMAP,
+  Outlook's own pin for Microsoft 365, Outlook.com and Exchange (pins made
+  in Outlook show here too), and Pinal Mail's zero-access flags. POP3,
+  Gmail through its API, Proton and IMAP mailboxes that refuse new keywords
+  keep pins on this computer. A folder keeps up to five pinned
+  (Settings → Rules & Layout → **Pinned messages per folder**, 2 to 5);
+  in a list grouped by conversation the whole conversation is anchored.
+  A pin belongs to its folder: moving the message unpins it, and Undo pins
+  it again. Pinned mail stays on this computer past the sync window. Pins
+  made by earlier versions are kept, in each folder their message is in.
+- **Split and merge conversations by hand.** **Split from Conversation**
+  in a message's menu takes it, and the replies to it, into a conversation
+  of their own, for two unrelated alerts grouped by a shared subject (or by
+  a server that threads by subject); with several messages selected,
+  **Merge Conversations** puts back together what a mail app that broke
+  In-Reply-To split apart. Later replies follow. **Group Automatically
+  Again** undoes either. Kept on this computer only, and followed by the
+  list, the reader, muting and watching, and summaries.
+- **Storage cleanup.** Settings → **Storage** shows what your mail takes and
+  what to clean up first: each account's server storage (its quota, the
+  deleted mail the server still keeps where it says, and its largest
+  folders on servers with STATUS=SIZE) beside what its mail takes here;
+  the room Picacho takes on this device as one bar, split into the mail
+  database (with **Give Back Free Space**), Maildir storage, Local
+  Folders, Local AI's and translation's models, opened attachments' copies
+  (**Clear**) and unfinished downloads; and the top senders by size, the
+  largest messages and the largest attachments, of one account or all of
+  them, with the largest messages in Local Folders. **Strip** takes a
+  message's attachments out (one, or all of them), on its server too,
+  leaving a short note in each one's place; **Detach…** saves them to a
+  file first. Local Folders' messages can now be stripped and detached
+  too, from Storage, a message's menu or the attachments in its preview:
+  the file is rewritten in place, keeping its name and marks, and never
+  over a change another app made meanwhile.
+- **Attachments previewed inside Picacho.** **Preview** beside a PDF, text
+  file, source code, CSV or TSV, Word, Excel, PowerPoint, OpenDocument,
+  Rich Text or HTML file or an archive (and **View** in the attachment
+  browser) shows it in Picacho's own read-only preview instead of another
+  app: a PDF's pages, zoomed, and its text; code coloured; a table; a
+  document's text; an HTML file's text and source, with nothing in it
+  loaded or run; an archive's file names. **Copy Text**, **Open in Another
+  App** and **Save…** are at its foot. PDF pages are drawn by a renderer
+  written in Rust that forbids unsafe code (hayro), in a separate process
+  that can't open files or connections and is stopped past its memory or
+  time limits, so a hostile PDF can't harm Picacho. Characters that would
+  disguise text or a file's name ("Trojan Source") are shown as their codes.
+- **Unlock with a security key.** Settings → Privacy → App Lock →
+  **Unlock with a security key** sets up FIDO2 security keys (YubiKey,
+  Nitrokey, SoloKey, Token2 and most others) that unlock Picacho with a
+  touch, and their PIN if they have one: on a computer the lock screen looks
+  for one as it appears, so plugging it in and touching it unlocks. It uses
+  the keys' `hmac-secret` extension, so Picacho keeps nothing that unlocks
+  without the key itself. For Linux desktops without a fingerprint reader
+  especially; also over NFC on phones.
+- **A security key for the encrypted database.** With the local database
+  encrypted, **Require a security key to open Picacho** keeps its key only
+  wrapped by your security keys instead of in the system keychain: Picacho
+  opens once one is plugged in and touched (and the app lock doesn't ask
+  again). Mail isn't checked in the background until then; set up a spare
+  key. On computers.
+
+- **Network settings per account.** Settings → Network → **Settings for**
+  gives one account settings of its own instead of the profile's: a personal
+  or Proton account through Tor or a SOCKS5 proxy while a work Exchange or
+  Microsoft 365 account goes straight to its servers or follows the
+  company's PAC file, without a profile for each. They cover all of the
+  account's connections (mail servers, web services, sign-in renewals,
+  pushes, its messages' remote content), with its own proxy password, its
+  own Tor circuits and its own PAC file's answers.
+- **Proton Mail through Tor and proxies.** Proton accounts now connect
+  through the proxy or Tor chosen in Settings → Network, the profile's or
+  their own, rather than always the system's proxy. Their push
+  notifications still don't go through Tor; Picacho checks for new mail
+  instead.
+- **Tracking pixels blocked, even with remote images on.** Mail whose remote
+  images you load still doesn't load open-tracking pixels: HubSpot's,
+  Mailchimp's, SendGrid's, Salesforce's, Mixmax's and other mail services'
+  tracking addresses (in images, CSS backgrounds or redirects), and hidden
+  1×1 tracking images from anyone. The pictures those services host still
+  show. A small shield beside **Remote images** shows how many trackers were
+  blocked, naming the services in its tooltip.
 - **Find a Time.** The event editor's **Find a Time** shows a grid of the
   event's day, in the event's time zone, with a row for you and each guest:
   everyone's busy time, the time outside their working hours shaded, and
@@ -1245,8 +1957,35 @@ same version in `Cargo.toml`.
 - With several address books, the contact editor chooses which one a new
   contact goes in and says which one a contact is in, and Contacts can list
   one address book alone and names each person's book.
+- **Extract Action Items adds each task once.** An item whose task you
+  already finished lately (in Completed), or that comes twice in the same
+  conversation, isn't added again, and a task renamed only in its case or
+  spacing still counts as the same one.
 
 ### Fixed
+
+- `picacho action-items extract` gives an all-day item's date as its own
+  day: west of UTC it said the day before.
+
+- Text in saved and printed PDFs drawn with a font's alternate shapes
+  (a colon between figures, parentheses and dashes beside them) can be
+  searched and copied; it was left out of the PDF's text.
+
+- The Settings shortcut (⌘, / Ctrl+,) works again: the comma it ends with
+  was read as separating two shortcuts. A shortcut ending in a comma
+  (`secondary-,`) is read as the comma key, and the shortcuts file writes
+  the comma and # keys as `comma` and `hash`.
+
+- Escape and ⌘W / Ctrl+W close message and editor windows in every
+  language, not only in English.
+
+- Editing a CalDAV task that was in progress no longer made it "needs
+  action" again and dropped its percent complete, and editing a cancelled
+  one no longer reopened it.
+
+- While mail is hidden outside Picacho, the widgets' Packages and Receipts
+  rows named their account as it is, not by number as the rest of the
+  snapshot does.
 
 - Outlook mail stopped downloading with "Unable to parse status
   response" when the server described a message in a way Picacho couldn't
@@ -1325,6 +2064,41 @@ same version in `Cargo.toml`.
   imap-proto 0008–0011).
 
 ### Security
+
+- **AI agents never see text hidden in HTML mail in search results.**
+  Previews and texts of search results (`picacho search`, the MCP server's
+  `search` tool) are now read as `message get` reads mail: what the HTML
+  hides from you (hidden by style or attribute, white on white, too
+  small, off the page) and characters that aren't drawn or that reorder
+  text (zero-width characters, bidirectional overrides, Unicode tags) are
+  taken out, so instructions written for machines can't reach an agent
+  through a search. Senders and subjects of results lose those characters
+  too.
+- **An organization's switch turning programs off that can't be read turns
+  them off.** A policy whose `DisableMcp` or `DisableCliAutomation` isn't
+  `true` or `false` (or `1`/`0`, `yes`/`no`) now turns the MCP server or
+  the command line off, as a mistaken `AllowedAutomationScopes` already
+  allows nothing, rather than being left out. Settings → Privacy names it
+  among the policy's problems, saying programs are allowed nothing it could
+  have allowed rather than that it isn't used.
+- **Programs attach only ordinary files to new messages and drafts.**
+  Files `picacho compose --attach` and `picacho draft create|update`
+  (and AI agents asking Picacho through an MCP server) attach must be
+  regular files that aren't links or hard links, aren't hidden or in a
+  hidden folder (so `~/.ssh` keys and `~/.config` tokens can't be
+  attached), aren't the system's (`/proc`, `/etc`…), apps' own data or
+  Picacho's own (wherever the profile is), and hold at most 1 GiB
+  together. Each is copied into the message from the file as Picacho
+  checked it, so swapping or changing the original afterwards changes
+  nothing that's sent. Others are refused with the code `path_refused`,
+  which names the reason. Settings → Privacy → Programs on This Computer →
+  **Hidden folders programs may use** lets programs use a hidden folder
+  you choose (not the hidden folders inside it). Files you attach in the
+  window are as before.
+- **Attachments programs save can't be steered through a link.** On
+  Linux, macOS and FreeBSD, `picacho attachment save` writes through its
+  folder opened without following links, so a folder swapped for a link
+  after it was checked makes the save fail instead of writing elsewhere.
 
 - **Copied sign-in codes stay out of clipboard histories on every system**:
   Copy Code now marks the code sensitive on macOS, iPhone and iPad, Windows
@@ -1414,6 +2188,9 @@ same version in `Cargo.toml`.
   be edited (see relay/README.md).
 
 ### Performance
+
+- The Summary lists each account's messages once to look for packages,
+  receipts and trips, rather than once for each.
 
 - Push relay: real pushes to APNs work (the HTTP/2 client had no timer and
   panicked at its first connection), idle APNs connections are kept alive,

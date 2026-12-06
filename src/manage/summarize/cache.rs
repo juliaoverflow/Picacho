@@ -301,6 +301,28 @@ pub fn peek(store: &Store, key: &Key) -> Option<(String, Service, bool)> {
     }
 }
 
+/// The summary kept under `key` of mail that had `fingerprint`, who wrote
+/// it, and whether it is kept in memory only (encrypted mail's): `get`,
+/// saying where it was found, for a reader that must never give what is
+/// kept in memory only.
+pub fn find(store: &Store, key: &Key, fingerprint: &[u8; 32]) -> Option<(String, Service, bool)> {
+    let remembered = memory(|m| {
+        let entry = m.entries.get(key)?;
+        (entry.fingerprint == *fingerprint).then(|| (entry.summary.clone(), entry.service))
+    });
+    if let Some((summary, service)) = remembered {
+        return Some((summary, service, true));
+    }
+    match store.cached_summary(key.bytes(), fingerprint) {
+        Ok(Some((summary, service))) => Some((summary, Service::from_id(&service)?, false)),
+        Ok(None) => None,
+        Err(e) => {
+            eprintln!("Picacho: couldn't read a kept summary: {e:#}");
+            None
+        }
+    }
+}
+
 /// Whether anything is kept under `key`, in memory or on disk, whatever
 /// it summarized: a look before the mail is read (`get` then checks it).
 pub fn contains(store: &Store, key: &Key) -> bool {

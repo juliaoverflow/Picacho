@@ -972,7 +972,7 @@ impl<'a> Look<'a> {
 }
 
 /// Whether `domain` is one of `domains` or under one.
-fn in_domains(domain: &str, domains: &[&str]) -> bool {
+pub(crate) fn in_domains(domain: &str, domains: &[&str]) -> bool {
     !domain.is_empty()
         && domains.iter().any(|d| {
             domain == *d
@@ -1271,7 +1271,7 @@ const TRANSACTIONAL_WORDS: &[&str] = &[
 /// Airlines, railways, hotels and booking sites: their mail (but offers)
 /// is Travel.
 #[rustfmt::skip]
-const TRAVEL_DOMAINS: &[&str] = &[
+pub(crate) const TRAVEL_DOMAINS: &[&str] = &[
     "booking.com", "airbnb.com", "expedia.com", "hotels.com", "kayak.com", "trivago.com", "agoda.com",
     "tripadvisor.com", "skyscanner.net", "ryanair.com", "easyjet.com", "lufthansa.com", "delta.com",
     "united.com", "aa.com", "britishairways.com", "ba.com", "airfrance.fr", "klm.com", "iberia.com",

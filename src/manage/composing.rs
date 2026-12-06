@@ -110,6 +110,20 @@ pub struct ComposeOptions {
     pub image_size: ImageSize,
     /// Where attachments too large to send go instead, shared as links.
     pub cloud: CloudStorage,
+    /// Code blocks in formatted messages are sent colored by language, in
+    /// a box of `code_theme`'s colors.
+    pub highlight_code: bool,
+    pub code_theme: crate::manage::typeset::CodeTheme,
+    /// LaTeX math in formatted messages (`$…$`, `$$…$$`, `\(…\)`,
+    /// `\[…\]`) is sent drawn as pictures.
+    pub render_math: bool,
+    /// The format, signature and encryption chosen otherwise for
+    /// particular recipients, domains and senders, in order: for each
+    /// recipient the first rule that says something decides
+    /// (`compose_rules`). Entries that can't be read are left out, not
+    /// the whole preference.
+    #[serde(deserialize_with = "crate::manage::compose_rules::deserialize_rules")]
+    pub recipient_rules: Vec<crate::manage::compose_rules::ComposeRule>,
 }
 
 /// How large attached pictures (photos) are sent: as they are, or made
@@ -213,9 +227,12 @@ impl CloudKind {
             _ => None,
         }
     }
-    /// Whether this device can use it: iCloud Drive is Apple's.
+    /// Whether this device can use it: iCloud Drive is Apple's, and the
+    /// organization's policy may allow only some storages, or none
+    /// (`manage::policy`).
     pub fn available_here(self) -> bool {
-        self != CloudKind::ICloudDrive || cfg!(any(target_os = "macos", target_os = "ios"))
+        (self != CloudKind::ICloudDrive || cfg!(any(target_os = "macos", target_os = "ios")))
+            && crate::manage::policy::current().cloud_allowed(self)
     }
 }
 
@@ -323,6 +340,22 @@ impl Default for ComposeOptions {
             markdown_shortcuts: true,
             image_size: ImageSize::Large,
             cloud: CloudStorage::default(),
+            highlight_code: true,
+            code_theme: crate::manage::typeset::CodeTheme::default(),
+            // `$` is common in mail (prices): math only when asked for.
+            render_math: false,
+            recipient_rules: Vec::new(),
+        }
+    }
+}
+
+impl ComposeOptions {
+    /// How formatted messages' code and math are sent.
+    pub fn typeset(&self) -> crate::manage::typeset::Options {
+        crate::manage::typeset::Options {
+            highlight: self.highlight_code,
+            theme: self.code_theme,
+            math: self.render_math,
         }
     }
 }
@@ -576,6 +609,36 @@ pub fn swap_signature(body: &str, old: &str, new: &str, below_quote: bool) -> Op
     };
     let mut out = body.to_owned();
     out.insert_str(at, new);
+    Some(out)
+}
+
+/// `swap_signature` for a signature (`old`, a `Signature::part`) found as
+/// lines of their own wherever they are, not only after a blank line, as
+/// text made from a formatted draft has it: replaced by `new` (a part
+/// too), or taken out with the line breaks before it. `None` when it
+/// isn't there unchanged.
+pub fn swap_signature_lines(body: &str, old: &str, new: &str, below_quote: bool) -> Option<String> {
+    let old = old.trim_end_matches('\n');
+    if old.trim().is_empty() || old == new {
+        return None;
+    }
+    let whole = |&i: &usize| {
+        (i == 0 || body[..i].ends_with('\n'))
+            && (body[i + old.len()..].is_empty() || body[i + old.len()..].starts_with('\n'))
+    };
+    let mut found = body.match_indices(old).map(|(i, _)| i).filter(whole);
+    let at = if below_quote {
+        found.last()
+    } else {
+        found.next()
+    }?;
+    let mut out = body.to_owned();
+    if new.is_empty() {
+        let start = body[..at].trim_end_matches('\n').len();
+        out.replace_range(start..at + old.len(), "");
+    } else {
+        out.replace_range(at..at + old.len(), new);
+    }
     Some(out)
 }
 
@@ -869,6 +932,31 @@ fn signatures_swap_when_the_sender_changes() {
 
 #[cfg(test)]
 #[test]
+fn signatures_swap_in_text_made_from_formatted_drafts() {
+    // One line break before it, a trailing one after.
+    let body = "Hi\n-- \nSam\n";
+    assert_eq!(
+        swap_signature_lines(body, "-- \nSam", "-- \nSam Lee\nAcme", false).unwrap(),
+        "Hi\n-- \nSam Lee\nAcme\n"
+    );
+    assert_eq!(
+        swap_signature_lines(body, "-- \nSam", "", false).unwrap(),
+        "Hi\n"
+    );
+    // Only as lines of their own, and unchanged.
+    assert_eq!(
+        swap_signature_lines("Hi -- \nSam", "-- \nSam", "x", false),
+        None
+    );
+    assert_eq!(
+        swap_signature_lines("Hi\n-- \nSamuel", "-- \nSam", "x", false),
+        None
+    );
+    assert_eq!(swap_signature_lines(body, "", "x", false), None);
+}
+
+#[cfg(test)]
+#[test]
 fn answers_are_arranged_as_chosen() {
     let sig = Signature::from_setting("Sam");
     let quote = "On Monday, Ana wrote:\n> hello".to_owned();
@@ -1107,6 +1195,143 @@ where
             time = time
         )
     }
+}
+
+// What an answer says from the message it answers: shared by the
+// window's composer (`display::compose`) and drafts written without a
+// window (`backend::headless_drafts`).
+
+/// "Re: …" or "Fwd: …", without stacking prefixes.
+pub fn reply_subject(subject: &str, forward: bool) -> String {
+    let lower = subject.trim_start().to_lowercase();
+    if forward {
+        if lower.starts_with("fwd:") || lower.starts_with("fw:") {
+            subject.to_string()
+        } else {
+            format!("Fwd: {subject}")
+        }
+    } else if lower.starts_with("re:") {
+        subject.to_string()
+    } else {
+        format!("Re: {subject}")
+    }
+}
+
+/// To and Cc for a reply: the sender (or where they asked replies to go);
+/// for Reply All also everyone else on To and Cc, never yourself. `own`
+/// holds your addresses: the account's first, then the alias it was sent
+/// to. Only the account's marks mail as your own sent message: addy.io
+/// forwards mail as if it came from the alias. `mailboxes` are your
+/// addresses whose plus addresses (`you+tag@domain`) are yours too: the
+/// account's and its other addresses (never an alias's: `alias+…` is how
+/// some services route mail to others).
+pub fn reply_recipients(
+    m: &crate::manage::model::Mail,
+    all: bool,
+    own: &[&str],
+    mailboxes: &[&str],
+) -> (String, String) {
+    let own: Vec<&str> = own.iter().copied().filter(|o| !o.is_empty()).collect();
+    let mailboxes: Vec<&str> = mailboxes
+        .iter()
+        .copied()
+        .filter(|o| crate::manage::subaddress::taggable(o))
+        .collect();
+    let tagged = |email: &str| {
+        mailboxes
+            .iter()
+            .any(|o| crate::manage::subaddress::tag_of(email, o).is_some())
+    };
+    let mut seen: std::collections::HashSet<String> =
+        own.iter().map(|o| o.to_lowercase()).collect();
+    let format = |name: Option<String>, email: &str| match name {
+        Some(n) if !n.is_empty() && n != email => {
+            if n.contains([',', '"']) {
+                format!("\"{}\" <{email}>", n.replace('"', ""))
+            } else {
+                format!("{n} <{email}>")
+            }
+        }
+        _ => email.to_string(),
+    };
+    let mut to = vec![];
+    // Replying to your own sent message answers its recipients, also one
+    // sent from a plus address of the account's.
+    let from_you = own.first().is_some_and(|o| {
+        m.from.eq_ignore_ascii_case(o) || crate::manage::subaddress::tag_of(&m.from, o).is_some()
+    });
+    if from_you {
+        for (name, email) in crate::sync::smtp::recipients(&m.to).unwrap_or_default() {
+            if !tagged(&email) && seen.insert(email.to_lowercase()) {
+                to.push(format(name, &email));
+            }
+        }
+    } else {
+        // Alias services and mailing lists name their reply address in
+        // Reply-To; the sender is then left out, as mail clients do.
+        let reply_to = crate::sync::smtp::recipients(&m.reply_to).unwrap_or_default();
+        if !reply_to.is_empty() {
+            seen.insert(m.from.to_lowercase());
+            for (name, email) in reply_to {
+                if !tagged(&email) && seen.insert(email.to_lowercase()) {
+                    to.push(format(name, &email));
+                }
+            }
+        } else if !m.from.is_empty() {
+            seen.insert(m.from.to_lowercase());
+            to.push(format(Some(m.sender.clone()), &m.from));
+        }
+    }
+    let mut cc = vec![];
+    if all {
+        for list in [m.to.as_str(), m.cc()] {
+            for (name, email) in crate::sync::smtp::recipients(list).unwrap_or_default() {
+                if !tagged(&email) && seen.insert(email.to_lowercase()) {
+                    cc.push(format(name, &email));
+                }
+            }
+        }
+    }
+    (to.join(", "), cc.join(", "))
+}
+
+/// The sendable alias a message was addressed to, if any.
+pub fn alias_addressed<'a>(
+    m: &crate::manage::model::Mail,
+    aliases: &'a [crate::manage::forwarding::SendAlias],
+) -> Option<&'a crate::manage::forwarding::SendAlias> {
+    aliases
+        .iter()
+        .find(|a| addressed(m).contains(&a.email.to_lowercase()))
+}
+
+/// The account's other address a message was sent to (To or Cc), if any.
+pub fn identity_addressed<'a>(
+    m: &crate::manage::model::Mail,
+    a: &'a crate::manage::model::Account,
+) -> Option<&'a crate::manage::model::Identity> {
+    if a.identities.is_empty() {
+        return None;
+    }
+    let addressed = addressed(m);
+    a.identities
+        .iter()
+        .find(|i| addressed.contains(&i.email.to_lowercase()))
+}
+
+/// The addresses a message was sent to, lowercase: To and Cc, then the one
+/// it was delivered to (Delivered-To, RFC 9228), which names the person's
+/// own address also when they got it by Bcc or through a list.
+fn addressed(m: &crate::manage::model::Mail) -> Vec<String> {
+    let mut out: Vec<String> = [m.to.as_str(), m.cc()]
+        .into_iter()
+        .flat_map(|list| crate::sync::smtp::recipients(list).unwrap_or_default())
+        .map(|(_, email)| email.to_lowercase())
+        .collect();
+    if !m.delivered_to().is_empty() {
+        out.push(m.delivered_to().to_owned());
+    }
+    out
 }
 
 #[cfg(test)]

@@ -1,7 +1,8 @@
 //! The app lock (Settings → Privacy): a passcode, and optionally Touch ID,
 //! Face ID, the phone's fingerprint or face unlock, Windows Hello, or on
-//! Linux a fingerprint (fprintd) or the desktop's sign-in (polkit), asked for when
-//! Picacho opens and when it comes back after being away for a while.
+//! Linux a fingerprint (fprintd) or the desktop's sign-in (polkit), or a
+//! security key (its hmac-secret, `UnlockKey`), asked for when Picacho
+//! opens and when it comes back after being away for a while.
 //!
 //! It guards the window, not the data: mail is still checked, sent and
 //! announced while locked, and the background checks run without it. The
@@ -86,7 +87,40 @@ pub fn set_locked(locked: bool) {
 /// show mail the lock screen hides.
 #[cfg_attr(not(any(target_os = "linux", target_os = "freebsd")), allow(dead_code))]
 pub fn locked_now(store: &Store) -> bool {
+    #[cfg(test)]
+    if let Some(window_locked) = testing::get() {
+        return window_locked && LockSettings::load(store).enabled();
+    }
     !UNLOCKED.load(Ordering::Acquire) && LockSettings::load(store).enabled()
+}
+
+/// Tests' own window lock, for the thread they answer on: the process's
+/// (`UNLOCKED`) is shared with the window's tests, which unlock it.
+#[cfg(test)]
+pub mod testing {
+    use std::cell::Cell;
+
+    thread_local! {
+        static LOCKED: Cell<Option<bool>> = const { Cell::new(None) };
+    }
+
+    pub(super) fn get() -> Option<bool> {
+        LOCKED.with(Cell::get)
+    }
+
+    /// In effect on this thread until dropped.
+    pub struct Guard(());
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            LOCKED.with(|l| l.set(None));
+        }
+    }
+
+    /// The window as `locked` (or not) on this thread.
+    pub fn set(locked: bool) -> Guard {
+        LOCKED.with(|l| l.set(Some(locked)));
+        Guard(())
+    }
 }
 
 /// The shortest passcode.
@@ -126,6 +160,38 @@ pub struct LockSettings {
     /// Seconds away before locking again; 0 locks as soon as Picacho is left.
     #[serde(default = "default_after")]
     pub after: u64,
+    /// Security keys that unlock too (their hmac-secret).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub security_keys: Vec<UnlockKey>,
+    /// What those keys work out their secret of (32 bytes, Base64).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_salt: Option<String>,
+}
+
+/// The most security keys the lock keeps.
+pub const MOST_KEYS: usize = crate::sync::fido_secret::MOST_KEYS;
+/// HKDF's info for what is kept of a key's secret.
+const KEY_CHECK_INFO: &str = "picacho/v1/app-lock-key-check";
+
+/// A security key that unlocks the lock: its credential (`fido_secret`),
+/// and a one-way digest of what it works out for the lock's salt, which
+/// unlocking compares. Nothing kept here lets anyone work that out.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UnlockKey {
+    pub id: String,
+    pub name: String,
+    credential: String,
+    /// Whether the key verified its user when set up (`Candidate`).
+    #[serde(default)]
+    uv: bool,
+    check: String,
+    /// When it was set up (Unix seconds).
+    pub added: i64,
+}
+
+/// What is kept of a security key's secret: HKDF of it.
+fn key_check(output: &[u8; 32]) -> Zeroizing<[u8; 32]> {
+    super::crypto::hkdf(output, KEY_CHECK_INFO)
 }
 
 fn default_after() -> u64 {
@@ -144,6 +210,10 @@ impl LockSettings {
     }
 
     pub fn save(&self, store: &Store) -> Result<()> {
+        // The organization's policy keeps the lock on (`manage::policy`).
+        if self.passcode.is_none() && super::policy::current().app_lock_required {
+            bail!(t!("applock-required-by-organization"));
+        }
         LOCK_ON.store(self.enabled(), Ordering::Relaxed);
         if self.passcode.is_none() {
             store.remove_preference(PREFERENCE)?;
@@ -161,14 +231,118 @@ impl LockSettings {
         self.passcode.is_some()
     }
 
+    /// Seconds away before locking again: as chosen, within the longest
+    /// the organization's policy allows.
+    pub fn effective_after(&self) -> u64 {
+        super::policy::current().lock_after(self.after)
+    }
+
     /// Whether being away for `away` locks Picacho again.
     pub fn locks_after(&self, away: Duration) -> bool {
-        self.enabled() && away.as_secs() >= self.after
+        self.enabled() && away.as_secs() >= self.effective_after()
     }
 
     /// Whether `passcode` is the lock's passcode.
     pub fn verify(&self, passcode: &str) -> bool {
         self.passcode.as_ref().is_some_and(|h| h.verify(passcode))
+    }
+
+    /// Whether a security key may unlock: the lock is on, with keys set up.
+    pub fn allows_security_key(&self) -> bool {
+        self.enabled() && !self.security_keys.is_empty() && self.key_salt().is_some()
+    }
+
+    /// What the keys work out their secret of.
+    pub fn key_salt(&self) -> Option<[u8; 32]> {
+        B64.decode(self.key_salt.as_deref()?).ok()?.try_into().ok()
+    }
+
+    /// The salt a key being set up works its secret out of: the lock's, or
+    /// a new one for the first key.
+    pub fn salt_for_new_key(&self) -> [u8; 32] {
+        self.key_salt().unwrap_or_else(rand::random)
+    }
+
+    /// What unlocking asks a security key about.
+    pub fn key_candidates(&self) -> Vec<crate::sync::fido_secret::Candidate> {
+        self.security_keys
+            .iter()
+            .filter_map(|k| {
+                Some(crate::sync::fido_secret::Candidate {
+                    credential_id: B64.decode(&k.credential).ok()?,
+                    user_verified: k.uv,
+                })
+            })
+            .collect()
+    }
+
+    /// These settings with the key just set up (`enrolled`, its secret of
+    /// `salt`) added as `name`.
+    pub fn with_key(
+        &self,
+        salt: &[u8; 32],
+        name: &str,
+        enrolled: &crate::sync::fido_secret::Enrolled,
+        now: i64,
+    ) -> Result<Self> {
+        if !self.enabled() {
+            bail!(t!("applock-turn-on-the-app-lock-in"));
+        }
+        if self.security_keys.len() >= MOST_KEYS {
+            bail!(t!("manage-vault-keys-at-most", most = MOST_KEYS));
+        }
+        // Another salt: the keys changed while this one was being set up.
+        if self.key_salt().is_some_and(|s| s != *salt) {
+            bail!(t!("manage-vault-keys-changed-meanwhile"));
+        }
+        let credential = B64.encode(&enrolled.credential_id);
+        if self
+            .security_keys
+            .iter()
+            .any(|k| k.credential == credential)
+        {
+            bail!(t!("manage-vault-keys-already-set-up"));
+        }
+        let mut next = self.clone();
+        next.key_salt = Some(B64.encode(salt));
+        next.security_keys.push(UnlockKey {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.chars().take(64).collect(),
+            credential,
+            uv: enrolled.user_verified,
+            check: B64.encode(&key_check(&enrolled.output)[..]),
+            added: now,
+        });
+        Ok(next)
+    }
+
+    /// These settings without the security key `id`.
+    pub fn without_key(&self, id: &str) -> Self {
+        let mut next = self.clone();
+        next.security_keys.retain(|k| k.id != id);
+        if next.security_keys.is_empty() {
+            next.key_salt = None;
+        }
+        next
+    }
+
+    /// Whether what a security key worked out is that of a key set up.
+    pub fn verify_key(&self, derived: &crate::sync::fido_secret::Derived) -> bool {
+        if !self.allows_security_key() {
+            return false;
+        }
+        let credential = B64.encode(&derived.credential_id);
+        let Some(key) = self
+            .security_keys
+            .iter()
+            .find(|k| k.credential == credential)
+        else {
+            return false;
+        };
+        let Ok(expected) = B64.decode(&key.check) else {
+            return false;
+        };
+        constant_time_eq(&key_check(&derived.output)[..], &expected)
     }
 
     /// Whether the kind of biometrics named `id` (`Biometry::id`) may
@@ -353,6 +527,106 @@ mod tests {
     }
 
     #[test]
+    fn a_security_key_set_up_unlocks_and_no_other() {
+        use crate::sync::fido_secret::testing::SoftKey;
+        let lock = LockSettings {
+            passcode: Some(PasscodeHash::new("2468").unwrap()),
+            ..LockSettings::default()
+        };
+        assert!(!lock.allows_security_key());
+        let salt = lock.salt_for_new_key();
+        let blue = SoftKey::new(1);
+        let lock = lock
+            .with_key(&salt, "Blue", &blue.enroll(&salt, None).unwrap(), 10)
+            .unwrap();
+        assert!(lock.allows_security_key());
+        assert_eq!(lock.salt_for_new_key(), salt, "the salt is kept");
+        let candidates = lock.key_candidates();
+        assert_eq!(candidates.len(), 1);
+        assert!(lock.verify_key(&blue.derive(&salt, &candidates, None).unwrap()));
+        // The right credential but another secret (a reset key, a forged
+        // answer) doesn't unlock.
+        let mut forged = blue.clone();
+        forged.secret = [7; 32];
+        assert!(!lock.verify_key(&forged.derive(&salt, &candidates, None).unwrap()));
+        // Nor the right key's secret of another salt.
+        assert!(!lock.verify_key(&blue.derive(&[3; 32], &candidates, None).unwrap()));
+        // The same key isn't set up twice; another salt is refused.
+        assert!(
+            lock.with_key(&salt, "Again", &blue.enroll(&salt, None).unwrap(), 11)
+                .is_err()
+        );
+        let green = SoftKey::new(2);
+        assert!(
+            lock.with_key(
+                &[9; 32],
+                "Green",
+                &green.enroll(&[9; 32], None).unwrap(),
+                11
+            )
+            .is_err()
+        );
+        let lock = lock
+            .with_key(&salt, "Green", &green.enroll(&salt, None).unwrap(), 11)
+            .unwrap();
+        let candidates = lock.key_candidates();
+        assert!(lock.verify_key(&green.derive(&salt, &candidates, None).unwrap()));
+        // Kept as saved.
+        let back: LockSettings =
+            serde_json::from_str(&serde_json::to_string(&lock).unwrap()).unwrap();
+        assert_eq!(back, lock);
+        // Removed, it no longer unlocks; the last takes the salt with it.
+        let id = lock.security_keys[0].id.clone();
+        let lock = lock.without_key(&id);
+        assert!(!lock.verify_key(&blue.derive(&salt, &candidates, None).unwrap()));
+        let id = lock.security_keys[0].id.clone();
+        let lock = lock.without_key(&id);
+        assert!(!lock.allows_security_key() && lock.key_salt.is_none());
+        // Nor while the lock is off.
+        assert!(
+            LockSettings::default()
+                .with_key(&salt, "Blue", &blue.enroll(&salt, None).unwrap(), 12)
+                .is_err()
+        );
+    }
+
+    /// The organization's policy keeps the lock on and its time away short.
+    #[test]
+    fn an_organizations_policy_keeps_the_lock_on_and_short() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("picacho-lock-{}", uuid::Uuid::new_v4()));
+        let store = Store::open(&dir)?;
+        let _policy = crate::manage::policy::testing::set(crate::manage::policy::Policy {
+            app_lock_required: true,
+            app_lock_max_after: Some(5 * 60),
+            ..Default::default()
+        });
+        let settings = LockSettings {
+            passcode: Some(PasscodeHash::new("1357")?),
+            after: 60 * 60,
+            ..LockSettings::default()
+        };
+        settings.save(&store)?;
+        assert_eq!(
+            settings.effective_after(),
+            5 * 60,
+            "an hour is cut to five minutes"
+        );
+        assert!(settings.locks_after(Duration::from_secs(5 * 60)));
+        assert!(!settings.locks_after(Duration::from_secs(4 * 60)));
+        let short = LockSettings {
+            after: 60,
+            ..settings.clone()
+        };
+        assert_eq!(short.effective_after(), 60, "shorter is kept");
+        // It can't be turned off.
+        assert!(LockSettings::default().save(&store).is_err());
+        assert!(LockSettings::load(&store).enabled());
+        drop(store);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
+
+    #[test]
     fn tries_slow_down_after_a_few_wrong_ones() {
         let f = |count| Failures { count, last: 1000 };
         assert_eq!(f(4).wait_until(), None);
@@ -372,6 +646,7 @@ mod tests {
             biometrics: true,
             biometry: Some("fingerprint".into()),
             after: 0,
+            ..LockSettings::default()
         };
         settings.save(&store)?;
         let loaded = LockSettings::load(&store);

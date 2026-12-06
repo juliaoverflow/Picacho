@@ -1246,6 +1246,27 @@ impl MailApp {
                 cx,
             ));
         }
+        // A digest shown can be read aloud (`read_aloud.rs`).
+        if shown.is_some_and(|k| k.digest.is_some()) {
+            let reading = shown.is_some_and(|k| {
+                self.read_aloud
+                    .reading(&super::read_aloud::Source::Digest(k.id.clone()))
+            });
+            let (label, icon) = if !reading {
+                (t!("read-aloud-read-digest"), "volume-2")
+            } else if self.read_aloud.playing() {
+                (t!("read-aloud-pause"), "pause")
+            } else {
+                (t!("read-aloud-play"), "play")
+            };
+            actions = actions.child(self.small_button(
+                "digest-read-aloud".into(),
+                label,
+                icon,
+                Action::ReadAloud(super::read_aloud::ReadAloudAction::Digest),
+                cx,
+            ));
+        }
         // Nothing set up: the panel stays open, as it's where that's done.
         let open = self.digests.customize;
         if !unscheduled {
@@ -1262,6 +1283,68 @@ impl MailApp {
         }
         heading = heading.child(actions);
         heading
+    }
+
+    /// The digest the Daily digest page shows, as read aloud: its day, the
+    /// overview, Needs you, Primary (and how many more), the template
+    /// groups and the other mail's counts, as the page's options show them;
+    /// Picacho's words in the interface's language, each line in its own.
+    pub(super) fn digest_script(&self) -> Option<(DigestId, crate::manage::speech::Script)> {
+        use crate::manage::speech::Script;
+        use crate::manage::translate::detect;
+        let (scope, scopes) = self.digest_scopes()?;
+        let kept = self.digests.current(&scopes)?;
+        let digest = kept.digest.as_ref()?.shown(&self.digest_options(&scope));
+        let interface = Some(crate::i18n::language());
+        let title = t!("read-aloud-digest-title", day = day_title(&kept.id));
+        let mut script = Script::new(&title);
+        script.line(&title, interface);
+        if !digest.overview.trim().is_empty() {
+            script.prose(&digest.overview, interface);
+        }
+        let lines = |script: &mut Script, heading: &str, items: &[Item]| {
+            if items.is_empty() {
+                return;
+            }
+            script.line(heading, interface);
+            for item in items {
+                script.line(&item.text, detect::language(&item.text).or(interface));
+            }
+        };
+        lines(
+            &mut script,
+            t!("summarize-digest-needs-you"),
+            &digest.needs_you,
+        );
+        lines(&mut script, t!("summarize-digest-primary"), &digest.primary);
+        if digest.more_primary > 0 {
+            script.line(
+                &t!("summarize-digest-more", count = digest.more_primary),
+                interface,
+            );
+        }
+        lines(
+            &mut script,
+            t!("summarize-digest-transactions"),
+            &digest.transactions,
+        );
+        lines(&mut script, t!("summarize-digest-finance"), &digest.finance);
+        lines(&mut script, t!("summarize-digest-travel"), &digest.travel);
+        if !digest.counts.is_empty() {
+            script.line(t!("summarize-digest-other"), interface);
+            for (category, count) in &digest.counts {
+                script.line(
+                    &t!(
+                        "read-aloud-digest-count",
+                        category = category.label(),
+                        count = *count
+                    ),
+                    interface,
+                );
+            }
+        }
+        script.finish(interface);
+        Some((kept.id.clone(), script))
     }
 
     /// A slim notice on the digest page: an icon, what it says, and what

@@ -1,0 +1,18 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Pinal Technologies"
+            }
+        ],
+        "Category": "Online Services",
+        "Description": "Your upcoming flights, trains and hotel stays from Picacho",
+        "Icon": "tech.pinal.picacho",
+        "Id": "tech.pinal.picacho.trips",
+        "License": "MIT",
+        "Name": "Picacho Trips",
+        "Version": "0.2.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

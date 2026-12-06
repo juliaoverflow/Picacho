@@ -527,3 +527,85 @@ composer-autocrypt-discourages-encrypting = Alguns destinatários podem não con
 composer-autocrypt-no-key-yet = Nenhuma chave é conhecida ainda para alguns destinatários; o Picacho as procura ao enviar e informa quem não tem.
 
 composer-autocrypt-discouraged-doubt = Alguns destinatários podem não conseguir ler e-mails criptografados: a chave deles é antiga ou veio somente de uma mensagem de outra pessoa (Autocrypt).
+
+composer-available-times = Inserir horários disponíveis…
+composer-available-title = Inserir horários disponíveis
+composer-available-close = Fechar horários disponíveis
+composer-available-explained = Seus horários livres dentro do seu horário de trabalho, do calendário, escritos onde está o cursor.
+composer-available-length = Duração da reunião
+composer-available-minutes = { $minutes } min
+composer-available-within = Nos próximos
+composer-available-days = { $days ->
+        [one] 1 dia
+       *[other] { $days } dias
+    }
+composer-available-also-in = Mostrar também os horários em
+composer-available-zone-hint = Cidade ou fuso da pessoa (opcional)
+composer-available-looking = Consultando seu calendário…
+composer-available-none = Não há tempo livre no seu horário de trabalho nesse período.
+composer-available-no-calendar = Conecte um calendário para oferecer seus horários livres.
+composer-available-insert = Inserir
+composer-slash-available = Horários disponíveis
+composer-slash-available-detail = Seus horários livres do calendário
+
+# Plus addressing (you+tag@domain) in From.
+composer-plus-tag = +tag
+composer-plus-tag-make = Enviar de um endereço +tag, criado para o destinatário
+composer-plus-tag-another = Criar outra tag
+composer-plus-tag-remove = Enviar do endereço sem tag
+composer-plus-tag-placeholder = tag
+composer-plus-tag-invalid = “{ $tag }” não pode ser uma tag: use letras, números, “-”, “_” ou “.”, até 40.
+
+composer-assist = Ajuda para escrever
+
+composer-assist-menu-caption = Atua no que você selecionou ou em tudo o que escreveu.
+
+composer-assist-replies = Sugerir respostas
+
+composer-assist-expand = Desenvolver o texto
+
+composer-assist-professional = Deixar profissional
+
+composer-assist-friendly = Deixar amigável
+
+composer-assist-concise = Deixar conciso
+
+composer-assist-proofread = Revisar
+
+composer-assist-slash-detail = Ajuda para escrever, neste dispositivo
+
+composer-assist-working = Escrevendo neste dispositivo…
+
+composer-assist-stop = Parar
+
+composer-assist-close = Fechar
+
+composer-assist-try-again = Tentar de novo
+
+composer-assist-replace = Substituir
+
+composer-assist-open-settings = Abrir Ajustes
+
+composer-assist-unchanged = Nenhuma correção necessária.
+
+composer-assist-ready = Uma sugestão está pronta.
+
+composer-assist-replies-ready = { $count ->
+        [one] { $count } resposta sugerida.
+       *[other] { $count } respostas sugeridas.
+    }
+
+composer-assist-changes = { $count ->
+        [one] { $count } alteração
+       *[other] { $count } alterações
+    }
+
+composer-assist-written-by = Escrito por { $service }. Confira antes de enviar: ele pode errar.
+
+composer-assist-on-device = Roda neste dispositivo. Nada é enviado nem guardado em lugar nenhum.
+
+composer-assist-not-in-html = A ajuda para escrever atua no texto da mensagem, não em HTML escrito à mão.
+
+composer-assist-select-text = Esta parte tem imagens, tabelas ou linhas. Selecione o texto em que atuar.
+
+composer-assist-changed = O texto mudou desde que isto foi escrito. Tente de novo.

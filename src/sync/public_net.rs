@@ -85,9 +85,19 @@ fn proxy_filters_egress_by_environment() -> bool {
 /// themselves: by the environment (which Settings can't turn off), or by
 /// the setting; or the proxy is Tor, which does (`proxy::filters_egress`).
 pub(crate) fn proxy_filters_egress() -> bool {
+    proxy_filters_egress_declared() || crate::sync::proxy::filters_egress()
+}
+
+/// `proxy_filters_egress` for `route`'s connections.
+pub(crate) fn proxy_filters_egress_for(route: &crate::sync::proxy::Route) -> bool {
+    proxy_filters_egress_declared() || crate::sync::proxy::filters_egress_for(route)
+}
+
+/// Whether the environment or the setting says the proxies refuse the
+/// local network themselves (whichever proxy it is).
+pub(crate) fn proxy_filters_egress_declared() -> bool {
     proxy_filters_egress_by_environment()
         || PROXY_SETTING.load(std::sync::atomic::Ordering::Relaxed)
-        || crate::sync::proxy::filters_egress()
 }
 
 /// Whether the environment says so (Settings shows the setting as on, and
@@ -127,11 +137,33 @@ pub fn proxy_configured() -> bool {
 /// refused, before the proxy is asked; unless names mustn't be looked up
 /// here at all (Tor, which refuses them itself: `proxy::local_dns_allowed`).
 pub(crate) fn proxied_reaches_inside(name: &str, filtered: bool) -> bool {
+    proxied_reaches_inside_for(
+        name,
+        filtered,
+        crate::sync::proxy::filters_egress(),
+        crate::sync::proxy::local_dns_allowed(),
+    )
+}
+
+/// `proxied_reaches_inside` for a proxy that refuses the local network
+/// itself or not (`refuses_inside`: Tor), where names may be looked up
+/// here or not (`dns_allowed`): when they may not, and the proxy isn't
+/// one that refuses, nothing here can tell, so the request may reach
+/// inside.
+pub(crate) fn proxied_reaches_inside_for(
+    name: &str,
+    filtered: bool,
+    refuses_inside: bool,
+    dns_allowed: bool,
+) -> bool {
     if !filtered {
         return true;
     }
-    if !crate::sync::proxy::local_dns_allowed() {
+    if refuses_inside {
         return false;
+    }
+    if !dns_allowed {
+        return true;
     }
     use std::net::ToSocketAddrs as _;
     // Every address: with a public one and a private one, the proxy may
@@ -194,7 +226,11 @@ pub(crate) fn vouched_reaches_inside(url: &url::Url) -> bool {
 /// whose servers are plain http) and not to this computer or its network
 /// (`reaches_inside`). With `PublicOnly` as the client's resolver.
 pub(crate) fn public_redirects(max: usize) -> reqwest::redirect::Policy {
+    // Asked on the client's own thread: by the route of the work it's
+    // built for, as its proxy is (`proxy::http_client`).
+    let route = crate::sync::proxy::Route::ambient();
     reqwest::redirect::Policy::custom(move |attempt| {
+        let _route = route.enter();
         let url = attempt.url();
         if attempt.previous().len() >= max
             || (url.scheme() != "https" && !cfg!(test))
@@ -324,5 +360,27 @@ mod tests {
         assert!(proxied_reaches_inside("localhost", false));
         assert!(proxied_reaches_inside("localhost", true));
         assert!(!proxied_reaches_inside("does-not-resolve.invalid", true));
+    }
+
+    /// Through a proxy that refuses the local network itself (Tor), nothing
+    /// is looked up here; through another, where names may not be looked
+    /// up here (another account on Tor), nothing can tell: refused.
+    #[test]
+    fn what_cant_be_checked_here_is_refused() {
+        assert!(!proxied_reaches_inside_for("localhost", true, true, false));
+        assert!(proxied_reaches_inside_for(
+            "does-not-resolve.invalid",
+            true,
+            false,
+            false
+        ));
+        assert!(!proxied_reaches_inside_for(
+            "does-not-resolve.invalid",
+            true,
+            false,
+            true
+        ));
+        assert!(proxied_reaches_inside_for("localhost", true, false, true));
+        assert!(proxied_reaches_inside_for("localhost", false, true, true));
     }
 }

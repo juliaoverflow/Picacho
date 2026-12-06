@@ -156,6 +156,18 @@ reader-remote-images-are-blocked-so-senders = Las imágenes remotas están bloqu
 
 reader-remote-images = Imágenes remotas
 
+reader-trackers-blocked = { $count ->
+        [one] Se bloqueó { $shown } imagen de rastreo oculta que avisa al remitente cuando abres esto
+       *[other] Se bloquearon { $shown } imágenes de rastreo ocultas que avisan al remitente cuando abres esto
+    }
+
+reader-trackers-blocked-from = { $count ->
+        [one] Se bloqueó { $shown } rastreador que avisa al remitente cuando abres esto: { $providers }
+       *[other] Se bloquearon { $shown } rastreadores que avisan al remitente cuando abres esto: { $providers }
+    }
+
+reader-trackers-separator = { ", " }
+
 reader-view-headers = Ver cabeceras
 
 reader-view-html = Ver HTML
@@ -253,3 +265,54 @@ reader-converted-a-server = Un servidor
 reader-converted-another-form = otra forma
 
 reader-remote-content-for-this-sender = Contenido remoto de este remitente
+
+reader-thread-show-as-tree = Árbol
+
+reader-thread-show-by-date = Por fecha
+
+# The open message, where a conversation's tree lists it
+reader-thread-reading = Leyendo ahora
+
+# A hunk of a patch in a message, quoted alone in a reply to comment under it
+reader-quote-hunk = Citar en la respuesta
+
+reader-copy-hunk = Copiar fragmento
+
+reader-hunk-copied = Fragmento copiado
+
+reader-hunk-too-large-to-copy = El fragmento es demasiado grande para el portapapeles de Android
+
+reader-patch-more-lines = { $count ->
+        [one] { $count } línea más del parche
+       *[other] { $count } líneas más del parche
+    }
+
+# Bidirectional control characters ("Trojan Source") in a patch
+reader-patch-reordering = Este parche tiene { $count ->
+        [one] un carácter
+       *[other] { $count } caracteres
+    } que reordenan el texto y pueden ocultar lo que hace un cambio. Se muestran como sus códigos.
+
+reader-dmarc-report = Informe DMARC
+reader-dmarc-report-from = Informe DMARC de { $organization } sobre { $domain }, del { $start } al { $end }
+reader-dmarc-report-totals = { $messages } mensajes: { $passed } superaron DMARC, { $failed } no ({ $quarantined } en cuarentena, { $rejected } rechazados)
+reader-dmarc-report-policy = Política del dominio para el correo que no la supera: { $policy }, para el { $percent }% de él
+reader-report-domain = Dominio
+reader-report-policy = Política
+reader-report-successful = Correctas
+reader-report-failed = Fallidas
+reader-report-failures = Fallos
+reader-report-failure = Fallo
+reader-report-receiving-server = Servidor receptor
+reader-report-sending-server = Servidor emisor
+reader-report-sessions = Sesiones
+reader-report-messages = Mensajes
+reader-report-applied = Aplicado
+reader-report-from-domain = Dominio del remitente
+reader-report-pass = supera
+reader-report-fail = falla
+reader-report-neutral = neutro
+reader-report-delivered = entregado
+reader-report-quarantined = en cuarentena
+reader-report-rejected = rechazado
+reader-report-more = { $n } más sin mostrar

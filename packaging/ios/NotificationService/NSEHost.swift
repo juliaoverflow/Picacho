@@ -99,3 +99,56 @@ func withNSEUTF8<R>(_ text: String, _ body: (UnsafePointer<UInt8>?, Int) -> R) -
         return withUnsafePointer(to: &empty) { body($0, 0) }
     }
 }
+
+/// Schedules the notifications the library described for the next
+/// delivery of held mail (src/ios.rs `schedule_delivery`), as the app's
+/// Notifications.swift does: a push that brought mail scheduled delivery
+/// holds is announced at the delivery's time, which the library has
+/// marked as promised, so the extension must schedule it itself.
+@_cdecl("picacho_ios_schedule_notifications")
+public func picachoNSEScheduleNotifications(_ ptr: UnsafePointer<UInt8>?, _ len: Int) {
+    guard let ptr, len > 0,
+          let plan = (try? JSONSerialization.jsonObject(with: Data(bytes: ptr, count: len))) as? [String: Any],
+          let prefix = plan["prefix"] as? String, !prefix.isEmpty
+    else { return }
+    let notes = plan["notes"] as? [[String: Any]] ?? []
+    let center = UNUserNotificationCenter.current()
+    // The extension may end once its push is answered: wait (briefly) for
+    // the requests to be made.
+    let done = DispatchSemaphore(value: 0)
+    center.getPendingNotificationRequests { pending in
+        let stale = pending.map(\.identifier).filter { $0.hasPrefix(prefix) }
+        center.removePendingNotificationRequests(withIdentifiers: stale)
+        let group = DispatchGroup()
+        for note in notes {
+            let text = { (key: String) in note[key] as? String ?? "" }
+            guard text("id").hasPrefix(prefix),
+                  let at = (note["at"] as? NSNumber)?.doubleValue
+            else { continue }
+            let content = UNMutableNotificationContent()
+            content.title = text("title")
+            content.subtitle = text("subtitle")
+            content.body = text("body")
+            content.sound = .default
+            content.threadIdentifier = text("thread")
+            content.categoryIdentifier = text("category")
+            var info: [String: Any] = ["delivery": true]
+            if !text("target").isEmpty {
+                info["target"] = text("target")
+            }
+            content.userInfo = info
+            let wait = max(1, at - Date().timeIntervalSince1970)
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false)
+            let request = UNNotificationRequest(identifier: text("id"), content: content, trigger: trigger)
+            group.enter()
+            center.add(request) { error in
+                if let error {
+                    NSLog("Picacho: a delivery's notification couldn't be scheduled: %@", error.localizedDescription)
+                }
+                group.leave()
+            }
+        }
+        group.notify(queue: .global()) { done.signal() }
+    }
+    _ = done.wait(timeout: .now() + 2)
+}

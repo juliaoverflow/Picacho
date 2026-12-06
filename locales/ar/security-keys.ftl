@@ -74,3 +74,10 @@ security-keys-lock = قفل
 security-keys-remove = إزالة
 security-keys-message-needs-key = هذه الرسالة مشفّرة لمفتاح الأمان لديك. أدخل رقم PIN الخاص به لقراءتها.
 security-keys-on-key = على { $name }
+security-keys-piv-pin-length = رقم PIV PIN من 6 إلى 8 أحرف. لم يُرسل، لذا لم تُستهلك أي محاولة.
+security-keys-piv-card-refused = رفضت بطاقة PIV العملية ({ $code }).
+security-keys-piv-unsupported-key = مفتاح بطاقة PIV من نوع لا يستطيع S/MIME استخدامه هنا (RSA من 1024 إلى 4096 بت، أو EC P-256 أو P-384).
+security-keys-piv-yubikey = YubiKey { $serial }
+security-keys-piv-card = بطاقة PIV { $serial }
+
+security-keys-already-added = شهادات مفاتيح الأمان المتصلة مضافة بالفعل. لإضافة مفتاح آخر، صِله بالجهاز.

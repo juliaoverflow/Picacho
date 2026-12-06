@@ -310,10 +310,6 @@ impl Backend {
     /// come back to the inbox, unread, then. Returns the folder's name.
     pub fn snooze(&self, a: &Account, mails: &[Mail], until: i64) -> Result<String> {
         ensure!(
-            a.provider != Provider::Pop3,
-            t!("manage-snooze-snoozing-needs-mail-kept-on-the")
-        );
-        ensure!(
             until > chrono::Utc::now().timestamp(),
             t!("manage-snooze-choose-a-time-in-the-future")
         );
@@ -321,14 +317,9 @@ impl Backend {
             !mails.is_empty(),
             t!("manage-snooze-choose-messages-to-snooze")
         );
-        ensure!(
-            mails.iter().all(|m| m.account == a.id),
-            t!("manage-snooze-message-belongs-to-another-account")
-        );
-        ensure!(
-            mails.iter().all(|m| !m.message_id.trim().is_empty()),
-            t!("manage-snooze-this-message-has-no-message-id")
-        );
+        for m in mails {
+            Self::snoozable(a, m)?;
+        }
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         let mut current = Vec::new();
@@ -374,6 +365,74 @@ impl Backend {
             self.save_snoozed(Some(c), &a.id, &list)?;
             Ok(folder)
         })
+    }
+    /// Whether `m` of account `a` can be snoozed: mail kept on a server
+    /// (not POP3's), of `a`, with a Message-ID to find it by again. Its
+    /// error says why not. What `snooze` checks of each message, and a
+    /// program's snooze before anything is done (`automation::triage`).
+    pub fn snoozable(a: &Account, m: &Mail) -> Result<()> {
+        ensure!(
+            a.provider != Provider::Pop3,
+            t!("manage-snooze-snoozing-needs-mail-kept-on-the")
+        );
+        ensure!(
+            m.account == a.id,
+            t!("manage-snooze-message-belongs-to-another-account")
+        );
+        ensure!(
+            !m.message_id.trim().is_empty(),
+            t!("manage-snooze-this-message-has-no-message-id")
+        );
+        Ok(())
+    }
+    /// Puts back what `snooze` did, rather than waking the mail: `moved`
+    /// (each message as it was, and its move to the Snoozed folder) go
+    /// back to the folders they were in, read or unread and pinned as they
+    /// were (`undo_moves_which`); then the snoozes of `message_ids` are
+    /// as they were: none, or the one in `previous` (a message snoozed
+    /// already, whose earlier time it keeps again). Returns the ids of
+    /// `moved` (before the move) put back; a message snoozed already never
+    /// moved, and so is put back once its time is.
+    ///
+    /// The mail goes back first: a snooze forgotten while its mail stayed
+    /// in Snoozed would leave it there for good, while one left behind by
+    /// mail gone back is forgotten at its time (moved out by hand).
+    pub fn undo_snooze(
+        &self,
+        a: &Account,
+        moved: &[Moved],
+        message_ids: &[String],
+        previous: &[Snoozed],
+    ) -> Result<Vec<String>> {
+        ensure!(
+            a.provider != Provider::Pop3,
+            t!("manage-snooze-snoozing-needs-mail-kept-on-the")
+        );
+        let going: Vec<Moved> = moved
+            .iter()
+            .filter(|m| {
+                !previous
+                    .iter()
+                    .any(|p| p.message_id == m.before.message_id.trim())
+            })
+            .cloned()
+            .collect();
+        let back = self.undo_moves_which(a, &going)?;
+        // Read and written under the account's lock, as waking does.
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        let mut list = self.snoozed(&a.id);
+        list.retain(|s| !message_ids.contains(&s.message_id));
+        for p in previous {
+            if message_ids.contains(&p.message_id) {
+                list.push(Snoozed {
+                    changed: 0,
+                    ..p.clone()
+                });
+            }
+        }
+        self.save_snoozed(None, &a.id, &list)?;
+        Ok(back)
     }
     /// Brings snoozed messages back now.
     pub fn unsnooze(&self, a: &Account, message_ids: &[String]) -> Result<Vec<Snoozed>> {

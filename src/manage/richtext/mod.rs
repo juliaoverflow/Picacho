@@ -745,6 +745,69 @@ impl Doc {
         out
     }
 
+    /// The stretches of text in `start..end` that hold no picture, rule or
+    /// table cell's edge: split at each picture, left out at each rule, and
+    /// split where one block and the next aren't in the same cell. Each is
+    /// text alone (its `text_between` has no picture), and those with
+    /// nothing but white space are left out. Writing help works on them, so
+    /// the pictures, rules and tables between stay as they are.
+    pub fn text_stretches(&self, start: Pos, end: Pos) -> Vec<(Pos, Pos)> {
+        let (start, end) = (self.clamp(start), self.clamp(end.max(start)));
+        let mut out: Vec<(Pos, Pos)> = Vec::new();
+        let mut open: Option<Pos> = None;
+        let mut last = start;
+        let mut previous: Option<usize> = None;
+        let mut close = |open: &mut Option<Pos>, at: Pos| {
+            if let Some(from) = open.take()
+                && from < at
+            {
+                out.push((from, at));
+            }
+        };
+        for bi in start.block..=end.block {
+            let block = self.block(bi);
+            let from = if bi == start.block { start.offset } else { 0 };
+            let to = if bi == end.block {
+                end.offset
+            } else {
+                block.len()
+            };
+            if block.is_rule() {
+                close(&mut open, last);
+                previous = None;
+                continue;
+            }
+            if previous.is_some_and(|p| !table::same_cell(&self.block(p).path, &block.path)) {
+                close(&mut open, last);
+            }
+            let mut from_here = from;
+            for (at, _) in block.images() {
+                if at < from || at >= to {
+                    continue;
+                }
+                // A picture opening the line ends the stretch with the
+                // line before it.
+                match open {
+                    Some(o) if o.block < bi && at == from => close(&mut open, last),
+                    Some(_) => close(&mut open, Pos::new(bi, at)),
+                    None => {
+                        open = Some(Pos::new(bi, from_here));
+                        close(&mut open, Pos::new(bi, at));
+                    }
+                }
+                from_here = at + OBJECT_STR.len();
+            }
+            if open.is_none() {
+                open = Some(Pos::new(bi, from_here.min(to)));
+            }
+            last = Pos::new(bi, to);
+            previous = Some(bi);
+        }
+        close(&mut open, last);
+        out.retain(|&(a, b)| !self.text_between(a, b).trim().is_empty());
+        out
+    }
+
     /// The text between `start` and `end`, a line per block, pictures as
     /// their descriptions.
     pub fn text_between(&self, start: Pos, end: Pos) -> String {
@@ -965,6 +1028,52 @@ impl Doc {
                 b.path[last] = b.path[last].renamed("pre");
             } else if !b.is_rule() && !b.is_pre() {
                 b.path.push(Element::new("pre"));
+            }
+        }
+    }
+
+    /// Sets the language block `bi`'s code block (its `<pre>`) is written
+    /// in, as HTML says it (a `language-…` class), or none. Nothing for a
+    /// block outside one.
+    pub fn set_code_language(&mut self, bi: usize, language: Option<&str>) {
+        let Some(old) = self.blocks[bi]
+            .path
+            .iter()
+            .rev()
+            .find(|e| e.is("pre"))
+            .cloned()
+        else {
+            return;
+        };
+        let mut classes: Vec<String> = old
+            .attr("class")
+            .unwrap_or("")
+            .split_whitespace()
+            .filter(|c| !c.starts_with("language-"))
+            .map(str::to_owned)
+            .collect();
+        // Only a name a class can hold.
+        if let Some(lang) = language.filter(|l| {
+            !l.is_empty()
+                && l.len() <= 40
+                && l.chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '-' | '+' | '#' | '.' | '_'))
+        }) {
+            classes.push(format!("language-{lang}"));
+        }
+        let mut new = (*old).clone();
+        new.attrs.retain(|(n, _)| n != "class");
+        if !classes.is_empty() {
+            new.attrs.push(("class".into(), classes.join(" ")));
+        }
+        let new = Rc::new(new);
+        for i in 0..self.blocks.len() {
+            if self.blocks[i].path.iter().any(|e| Rc::ptr_eq(e, &old)) {
+                for e in self.block_mut(i).path.iter_mut() {
+                    if Rc::ptr_eq(e, &old) {
+                        *e = new.clone();
+                    }
+                }
             }
         }
     }

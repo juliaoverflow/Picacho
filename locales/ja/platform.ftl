@@ -67,3 +67,62 @@ main-cannot-find-the-application-data-directory = アプリケーションのデ
 
 main-picacho-is-already-running-but-isnt = Picacho はすでに実行中ですが、応答していません。終了してから、もう一度 Picacho を開いてください。
 main-no-such-profile = 「{ $name }」というプロファイルはありません。プロファイル: { $profiles }。
+
+cli-see-help = コマンドと指定できる内容は「picacho help」で確認できます。
+cli-unknown-option = ここには「{ $option }」というオプションはありません。
+cli-needs-value = 「{ $option }」の後には値が必要です。
+cli-not-a-number = 「{ $value }」は「{ $option }」に指定できる数値ではありません。
+cli-search-needs-words = 検索する内容を指定してください。
+cli-unexpected = 「{ $command }」には「{ $argument }」を指定できません。
+cli-body-unreadable = メッセージの本文を読み込めませんでした: { $error }
+cli-body-too-long = メッセージの本文が Picacho で扱える長さを超えています。
+cli-not-a-file = 「{ $path }」は添付できるファイルではありません。
+cli-no-answer = Picacho が時間内に応答しませんでした。
+cli-other-version = 実行中の Picacho はこの要求を理解できません。終了してから、もう一度 Picacho を開いてください。
+cli-bad-request = Picacho は要求を読み取れませんでした: { $detail }
+cli-busy = Picacho はほかの要求を処理中です。少ししてからもう一度お試しください。
+cli-unavailable = Picacho は今これを実行できません。
+cli-locked = Picacho はロックされています。ロックを解除してから、もう一度お試しください。
+cli-lock-off = アプリロックはオフです。設定 → プライバシー でオンにしてください。
+cli-no-such-account = 「{ $account }」というアカウントはありません。
+cli-needs-attention = 確認する前に、Picacho で対応が必要です。
+cli-throttled = サーバーから、次の確認まで待つよう求められました。
+cli-not-checked = Picacho が停止する前に確認されませんでした。
+cli-scope = 設定 → プライバシー → このコンピューター上のプログラム で、プログラムにこの操作が許可されていません。「{ $scope }」が必要です。
+cli-scope-folder = 設定 → プライバシー → このコンピューター上のプログラム で、このフォルダーはプログラムに見えないようになっています。
+cli-policy = 組織のポリシー（{ $key }）により、プログラムにこの操作は許可されていません。
+cli-paused = 設定 → プライバシー で、エージェントのアクセスが一時停止されています。プログラムが Picacho にメールについて問い合わせられるようにするには、「エージェントのアクセスを一時停止」をオフにしてください。
+
+cli-cancelled = 要求は完了する前にキャンセルされました。
+cli-no-such-message = ここでプログラムが読み取れるメッセージ「{ $id }」はありません。
+cli-no-such-attachment = このメッセージには添付ファイル { $part } がありません。「picacho attachment list」で添付ファイルを確認できます。
+cli-not-downloaded = これはこのコンピューターにありません。Picacho でメッセージを開いてダウンロードしてから、もう一度お試しください。
+cli-kept-in-memory = このメッセージは暗号化されているか、ゼロアクセスのメールボックスにあるため、Picacho は保持している内容をプログラムに渡しません。
+cli-too-large = 「{ $name }」は、ここで Picacho が許可しているサイズを超えています。
+cli-file-exists = 「{ $path }」はすでに存在します。置き換えるには --overwrite を使ってください。
+cli-path-refused = Picacho は、プログラムが「{ $path }」を使うことを許可していません（{ $reason }）。リンク、隠しファイルやフォルダー、システムのフォルダー、アプリ自身のデータは、プログラムから保護されています。
+cli-see-command-help = 指定できる内容は「picacho help { $command }」で確認できます。
+cli-unknown-format = 「{ $format }」という形式はありません。json、jsonl、markdown、plain のいずれかを使ってください。
+cli-unknown-command = 「{ $command }」というコマンドはありません。
+cli-input-source = 「{ $value }」では入力元が分かりません。標準入力には - を、ファイルには @FILE を使ってください。
+cli-stdin-twice = 標準入力を読み取れるのは、--input-json と --body-file のどちらか一方だけです。
+cli-bad-idempotency-key = べき等キーは、英字、数字、ドット、コロン、ハイフン、アンダースコアの 1 〜 { $max } 文字です。
+cli-input-invalid = この入力は、ここで Picacho が受け付ける要求ではありません: { $error }
+cli-stdin-is-terminal = 標準入力はターミナルですが、--non-interactive が指定されています。入力をパイプで渡すか、ファイルを指定してください。
+cli-input-unreadable = 入力を読み取れませんでした: { $error }
+cli-input-too-long = 入力が Picacho で扱える長さを超えています。
+cli-not-all-checked = すべてのアカウントを確認できたわけではありません。
+cli-key-reused = このべき等キーは、別の要求にすでに使われています。
+cli-in-progress = このべき等キーで最初に送られた要求が、まだ処理中です。少ししてからもう一度お試しください。
+cli-declined = この変更は許可されなかったため、何も行われませんでした。
+cli-confirmation-required = この変更にはあなたの確認が必要ですが、要求したプログラムがあなたに確認できなかったため、何も行われませんでした。変更は Picacho で行えます。
+cli-draft-in-use = { $reason ->
+    [open] この下書きは Picacho で開かれているため、閉じるまでプログラムは変更も削除もできません。
+    [scheduled] この下書きは送信予約されているため、プログラムは変更も削除もできません。
+   *[other] この下書きは送信中のため、プログラムは変更も削除もできません。
+}
+cli-shim-no-location = このプログラムの場所を特定できません: { $error }
+cli-shim-not-found = { $dir } の隣にも 1 つ上のフォルダーにも Picacho がありません。Picacho をインストールし直してください。
+cli-shim-cannot-start = Picacho（{ $program }）を起動できませんでした: { $error }
+cli-shim-lost = Picacho（{ $program }）を見失いました: { $error }
+cli-shim-started-by-itself = このプログラムは、それ自身の別のコピーから起動されました。Picacho 本体のプログラムがあるべき場所に、このプログラムのコピーが置かれていませんか。Picacho をインストールし直してください。

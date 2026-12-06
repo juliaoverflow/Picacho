@@ -11,7 +11,8 @@ pub(crate) enum SecurityKeyAction {
     FindCards,
     /// Adds a connected card (its ident) as your OpenPGP key.
     AddCard(String),
-    /// Adds the S/MIME identities on the tokens the module field names.
+    /// Adds the S/MIME identities on the tokens the module field names,
+    /// or wherever they are found when it is empty.
     AddToken,
     /// Unlocks a key (its PIN's id) with the PIN field.
     Unlock(String),

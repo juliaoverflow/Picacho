@@ -66,6 +66,7 @@ organize-rules-applied-to-1-message = 已將規則套用到 1 封郵件
 organize-rules-applied-to-messages = 已將規則套用到 { $shown } 封郵件
 organize-rules-couldnt-be-applied-everywhere = 無法在所有地方套用規則：{ $e }
 organize-searching-message-text = 正在搜尋郵件文字…
+organize-includes-mail-similar-in-meaning = 包含語意相近的郵件
 organize-asking-the-server-about-mail-not = 正在向伺服器詢問尚未下載的郵件…
 organize-save-search = 儲存搜尋
 organize-search-all-mail-on-this-computer = 搜尋這部裝置上的所有郵件
@@ -154,3 +155,36 @@ organize-favorites-2 = 我的最愛資料夾
 organize-favorites-empty = 在資料夾的選單中選擇「加入我的最愛」，即可將它保留在側邊欄頂端。
 organize-favorite-not-here = 未顯示：其帳號或資料夾不在這裡，或不在此工作區中
 organize-favorite-move-down = @下移
+
+## 將郵件傳送給擴充功能的規則，以及「設定 → 規則與版面」的
+## 擴充功能：以類型化 JSON 接收郵件的程式（extension.json）
+
+organize-run-extension = 傳送給擴充功能
+organize-no-extensions-yet = 這部電腦上尚未安裝任何擴充功能：請見下方的「擴充功能」。
+organize-extension-caption = 擴充功能會取得郵件的寄件人、收件人、主旨和日期，以及其 extension.json 允許它讀取的內容。它的回應只能依其 extension.json 的許可，標示、加星號、加標籤或加入備註。
+organize-extension-not-installed-here = 這部電腦上沒有安裝它的擴充功能
+organize-extension-not-allowed-here = 在你允許之前，它的擴充功能不會在這部電腦上執行
+organize-extensions-title = 擴充功能
+organize-extensions-none = 還沒有擴充功能。擴充功能是 { $path } 中的資料夾，內有一個 extension.json，指明它的程式，以及它可以讀取和執行的動作：筆記應用程式、議題追蹤工具或 CRM 就能從規則和郵件的選單，以類型化 JSON 取得郵件。
+organize-extensions-intro = 擴充功能是 { $path } 中的資料夾。每個擴充功能在此允許後才會執行，如果其 extension.json 變更了它所執行的程式或可執行的動作，就會再次詢問。
+organize-extensions-confined = 在這部電腦上，擴充功能只能寫入自己的資料夾和其 extension.json 指定的資料夾，而且只有在其 extension.json 寫了 "network": true 時才能使用網路。
+organize-extensions-confined-files = 在這部電腦上，擴充功能只能寫入自己的資料夾和其 extension.json 指定的資料夾；這個系統無法阻止它使用網路。
+organize-extensions-not-confined = 這個系統無法限制擴充功能只能使用自己的資料夾或不能使用網路：它會以你的權限執行，和你安裝的任何程式一樣。
+organize-extensions-uses-network = 會使用網路。
+organize-extensions-writes-to = 會寫入 { $places }。
+organize-extensions-show-folder = 顯示資料夾
+organize-extensions-not-allowed = 這部電腦上不允許：規則和選單不會執行它。
+organize-extensions-reads-envelope = 寄件人、收件人、主旨和日期
+organize-extensions-reads-text = 郵件的文字
+organize-extensions-reads-source = 整封郵件
+organize-extensions-writes-mark = 標示為已讀或未讀
+organize-extensions-writes-star = 加星號
+organize-extensions-writes-label = 加標籤
+organize-extensions-writes-note = 加入備註
+organize-extensions-permissions = 會取得{ $reads }。可以{ $writes }。
+organize-extensions-permissions-read-only = 會取得{ $reads }。不會變更任何內容。
+organize-extensions-send-to = 傳送給 { $name }
+organize-extensions-sending = 正在傳送給 { $name }…
+organize-extensions-answered = { $name }：{ $log }
+organize-extensions-sent = 已傳送 { $count } 封郵件給 { $name }。
+organize-extensions-refused = 它要求了 { $count } 項不被允許的操作，已略過。

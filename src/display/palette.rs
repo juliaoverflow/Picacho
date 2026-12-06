@@ -731,7 +731,7 @@ impl MailApp {
             item.keys = shortcuts::current(b.name, cx);
             items.push(item);
         }
-        let more: [(&'static str, &'static str, Run); 13] = [
+        let more: [(&'static str, &'static str, Run); 15] = [
             (
                 t!("palette-mark-all-as-read"),
                 "mail-open",
@@ -761,6 +761,16 @@ impl MailApp {
                 t!("palette-save-as-pdf"),
                 "download",
                 Run::Command(Box::new(SaveAsPdf)),
+            ),
+            (
+                t!("print-save-conversation-as-pdf"),
+                "download",
+                Run::Command(Box::new(SaveConversationAsPdf)),
+            ),
+            (
+                t!("print-print-conversation"),
+                "print",
+                Run::Command(Box::new(PrintConversation)),
             ),
             (
                 t!("palette-open-calendar"),
@@ -802,6 +812,20 @@ impl MailApp {
             more.into_iter()
                 .map(|(title, icon, run)| Item::new(Kind::Command, title, icon, run)),
         );
+        // Scheduled delivery's Deliver now (`manage::delivery`), while on.
+        let delivery = &self.control.delivery;
+        if delivery.active() {
+            items.push(
+                Item::new(
+                    Kind::Command,
+                    t!("inbox-control-deliver-mail-now"),
+                    "mail",
+                    Run::action(Action::Control(inbox_control::ControlAction::DeliverNow)),
+                )
+                .detail(delivery.times_text())
+                .keywords(t!("inbox-control-delivery")),
+            );
+        }
         items
     }
 

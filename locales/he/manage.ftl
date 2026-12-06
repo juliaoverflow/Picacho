@@ -697,6 +697,9 @@ manage-widgets-event = אירוע
 manage-widgets-package = חבילה
 manage-widgets-refund = החזר
 manage-widgets-purchase = רכישה
+
+manage-widgets-trip = נסיעה
+
 manage-widgets-no-title = (ללא כותרת)
 manage-widgets-picacho-open-to-sign-in = Picacho — פתחו כדי להיכנס
 manage-widgets-picacho-all-caught-up = Picacho — אין חדש
@@ -911,3 +914,84 @@ manage-cloud-icloud-upload-failed = iCloud לא הצליח להעלות את ה�
 manage-cloud-icloud-upload-slow = iCloud לוקח זמן רב מדי להעלות את הקובץ.
 manage-cloud-icloud-no-link = iCloud לא יצר קישור לקובץ: { $reason }
 manage-cloud-proton-drive-upload-failed = Proton Drive לא קיבל את הקובץ
+
+# src/manage/vault_keys.rs: the database key wrapped by security keys.
+
+manage-vault-keys-the-local-database-is-locked-with = מסד הנתונים המקומי של Picacho נעול במפתח אבטחה. חברו מפתח שהוגדר בשבילו וגעו בו.
+
+manage-vault-keys-the-keychain-kept-its-copy = מחזיק המפתחות של המערכת שמר את העותק שלו של מפתח מסד הנתונים, ולכן הוא עדיין לא מוגן במפתח האבטחה בלבד. נסו שוב.
+
+manage-vault-keys-the-file-is-damaged = הקובץ עם מפתח מסד הנתונים שמוגן במפתחות האבטחה שלכם (mail.sqlite3.securitykeys) פגום.
+
+manage-vault-keys-at-most = אפשר להגדיר לכל היותר { $most } מפתחות אבטחה.
+
+manage-vault-keys-already-set-up = מפתח האבטחה הזה כבר מוגדר.
+
+manage-vault-keys-couldnt-wrap = לא ניתן היה להצפין את מפתח מסד הנתונים במפתח האבטחה.
+
+manage-vault-keys-didnt-unwrap = מפתח האבטחה הזה לא נתן את הסוד שנתן כשהוגדר (האם אופס, או שנוסף או הוסר לו PIN?). השתמשו במפתח אחר שהוגדר בשביל Picacho.
+
+manage-vault-keys-couldnt-read = לא ניתן היה לקרוא אילו מפתחות אבטחה שומרים את מפתח מסד הנתונים.
+
+manage-vault-keys-couldnt-save = לא ניתן היה לשמור את מפתח מסד הנתונים המוגן במפתח האבטחה.
+
+manage-vault-keys-couldnt-remove = לא ניתן היה להסיר את מפתח מסד הנתונים המוגן במפתחות האבטחה שלכם.
+
+manage-vault-keys-encrypt-first = הצפינו קודם את מסד הנתונים המקומי.
+
+manage-vault-keys-changed-meanwhile = מפתחות האבטחה השתנו בזמן שהמפתח הזה הוגדר. נסו שוב.
+
+# src/manage/automation/scopes.rs
+
+manage-automation-too-many-settings = יותר מדי תיקיות מוסתרות מתוכניות מכדי לשמור. הסתירו מתוכניות תיקייה שהן נמצאות בה במקום זאת.
+
+# src/manage/compose_assist/mod.rs
+
+manage-compose-assist-turn-on-first = הפעילו קודם את העזרה בכתיבה.
+
+manage-compose-assist-unavailable = שום דבר במכשיר הזה אינו עוזר לכתוב בשפה הזו.
+
+manage-compose-assist-download-first = הורידו קודם את מודל הכתיבה (הגדרות ← בינה מלאכותית מקומית ← עזרה בכתיבה).
+
+manage-compose-assist-nothing-written = כתבו קודם משהו, או בחרו את הטקסט לעבוד עליו.
+
+manage-compose-assist-no-message = אין הודעה להציע לה תשובות.
+
+manage-compose-assist-too-long = זה ארוך מכדי לעבוד על הכול בבת אחת. בחרו חלק ממנו ונסו שוב.
+
+manage-compose-assist-empty = { $service } לא כתב דבר שאפשר להשתמש בו.
+
+manage-compose-assist-system-failed = { $service } לא הצליח לעזור עם הטקסט הזה.
+
+manage-compose-assist-system-refused = { $service } סירב לעזור עם הטקסט הזה.
+
+manage-compose-assist-system-too-long = הטקסט הזה ארוך מדי עבור { $service }. בחרו חלק ממנו ונסו שוב.
+
+# $extension: the extension's id
+manage-organize-run-extension = שליחה להרחבה “{ $extension }”
+
+manage-organize-choose-an-extension = בחרו את ההרחבה שאליה לשלוח
+
+manage-outgoing-cloud-not-allowed = הארגון שלכם אינו מתיר את האחסון בענן הזה.
+
+manage-delegation-send-as-denied = ל-{ $account } אין הרשאה לשלוח בתור { $mailbox }. בקשו ממנהל התיבה הרשאת "שליחה בתור" (Send As) לתיבה הזו, או בחרו עבורה "שליחה מטעם" (Send on Behalf) בהגדרות אם זה מה שניתן.
+
+manage-delegation-on-behalf-denied = ל-{ $account } אין הרשאה לשלוח מטעם { $mailbox }. בקשו ממנהל התיבה הרשאת "שליחה מטעם" (Send on Behalf) לתיבה הזו, או בחרו עבורה "שליחה בתור" (Send As) בהגדרות אם זה מה שניתן.
+
+manage-delegation-send-as-caption = תיבה משותפת · נשלח בתור התיבה דרך { $email }
+
+manage-delegation-on-behalf-caption = בהאצלה · { $name } מטעם התיבה
+
+manage-delegation-on-behalf-line = { $name } מטעם { $mailbox }
+
+manage-headless-drafts-couldnt-attach = לא ניתן היה לצרף את „{ $name }” לטיוטה.
+
+manage-compose-assist-strayed = { $service } כתב משהו שונה ממה שנתבקש. נסו שוב.
+
+manage-delegation-copy-not-allowed = העותק של ההודעה הזו נמצא בפריטים שנשלחו שלכם: מיקרוסופט עדיין לא אפשרה ל-Picacho לשמור עותקים בפריטים שנשלחו של { $mailbox }. שמרו את הכתובת הזו שוב בהגדרות כדי לאפשר זאת.
+
+manage-delegation-copy-unreachable = העותק של ההודעה הזו נמצא בפריטים שנשלחו שלכם: החשבון שלכם אינו יכול לפתוח את הפריטים שנשלחו של { $mailbox }. מנהל המערכת שלו יכול לתת לכם גישה לתיבה הזו.
+
+manage-delegation-copy-access-declined = מיקרוסופט לא נתנה ל-Picacho גישה לשליחה מתיבות משותפות, ולכן אי אפשר לשמור את העותקים שלהן בפריטים שנשלחו שלהן.
+
+manage-delegation-no-shared-list = רק חשבונות Exchange יכולים להציג רשימה של התיבות המשותפות שמותר לכם לפתוח.

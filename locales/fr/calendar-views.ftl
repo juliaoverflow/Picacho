@@ -159,3 +159,37 @@ calendar-views-event-moved-and-told =
         [one] Événement déplacé, et 1 invité a été prévenu
        *[other] Événement déplacé, et { $n } invités ont été prévenus
     }
+
+calendar-views-focus-on = Concentration : { $title }
+calendar-views-focus-from-email = Temps de concentration pour un e-mail de { $from }, { $when }.
+calendar-views-focus-for-task = Temps de concentration pour la tâche « { $task } ».
+calendar-views-focus-too-far = Le temps de concentration ne peut être réservé que dans les cinq prochaines années.
+calendar-views-focus-added = { $count ->
+        [one] Temps de concentration réservé, { $when }
+       *[other] { $count } blocs de concentration réservés, à partir de { $when }
+    }
+calendar-views-focus-gone = Cet e-mail ou cette tâche n’est plus là.
+calendar-views-no-free-time = Aucun créneau libre dans vos heures de travail pendant les deux prochaines semaines.
+calendar-views-no-calendar-for-focus = Connectez un calendrier où vous pouvez ajouter des événements pour réserver du temps.
+calendar-views-task-gone = Cette tâche est terminée ou n’existe plus.
+calendar-views-open-task = Ouvrir la tâche
+calendar-views-block-time = Réserver du temps pour ceci
+calendar-views-block-time-for = Réserver du temps pour { $title }
+calendar-views-blocked = Réservé : { $when }
+calendar-views-plan = Planifier
+calendar-views-plan-tip = E-mails et tâches pour lesquels réserver du temps
+calendar-views-to-schedule = À planifier
+calendar-views-plan-mail = Suivis et non lus
+calendar-views-plan-hint = Faites glisser un e-mail ou une tâche sur le calendrier pour y réserver du temps de concentration.
+calendar-views-plan-hint-touch = Touchez le calendrier à côté d’un e-mail ou d’une tâche pour y réserver du temps de concentration.
+calendar-views-plan-empty = Rien à planifier : suivez un e-mail ou ajoutez une tâche.
+calendar-views-refresh-planner = Actualiser
+calendar-views-hide-planner = Masquer le planificateur
+calendar-views-time-zones = Fuseaux horaires
+calendar-views-second-zone = Second fuseau horaire
+calendar-views-second-zone-hint = Une ville ou un fuseau, comme Tokyo ou Europe/Berlin
+calendar-views-second-zone-unknown = Ce fuseau horaire est inconnu. Saisissez une ville comme Tokyo ou un fuseau comme Asia/Tokyo.
+calendar-views-second-zone-shown = { $zone } est affiché à côté de vos heures.
+calendar-views-show-zone = Afficher
+calendar-views-remove-zone = Retirer
+calendar-views-zone-changes = Le décalage horaire change le { $day } ; les heures affichées sont celles du { $shown }.

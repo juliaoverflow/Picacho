@@ -1672,6 +1672,115 @@ impl Backend {
     }
 }
 
+/// What a card `Backend::find_contacts` found has for a photo when it has
+/// one: the photo itself is left out.
+pub const PHOTO_LEFT_OUT: &str = "left-out";
+
+/// The words of a contacts search, lowercase: at most 16 of them, so a
+/// long search costs no more than a short one for each card.
+pub fn search_words(query: &str) -> Vec<String> {
+    query
+        .split_whitespace()
+        .take(16)
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Whether `card` has each of `words` (lowercase, `search_words`) in its
+/// name, nicknames, organization, job title or an address; a word of
+/// digits (with `+`, `-`, `.` and parentheses) in a phone number too, as
+/// its digits; a whole search written as a number (`+49 (30) 1234`) in a
+/// phone number as its digits. Every card has none.
+pub fn card_matches(card: &Card, words: &[String]) -> bool {
+    let has = |text: &str, word: &str| text.to_lowercase().contains(word);
+    let numeric = |w: &str| w.chars().all(|c| c.is_ascii_digit() || "+-().".contains(c));
+    let digits_of = |text: &str| -> String { text.chars().filter(char::is_ascii_digit).collect() };
+    if !words.is_empty() && words.iter().all(|w| numeric(w)) {
+        let digits = digits_of(&words.concat());
+        if digits.len() >= 3 && card.phones.iter().any(|p| digits_of(p).contains(&digits)) {
+            return true;
+        }
+    }
+    words.iter().all(|word| {
+        has(&card.name, word)
+            || card.nicknames.iter().any(|n| has(n, word))
+            || has(&card.org, word)
+            || has(&card.title, word)
+            || card.emails.iter().any(|e| has(e, word))
+            || {
+                let digits = digits_of(word);
+                digits.len() >= 3
+                    && numeric(word)
+                    && card.phones.iter().any(|p| digits_of(p).contains(&digits))
+            }
+    })
+}
+
+/// How a card is put in order by name: its name, else its first address,
+/// case aside.
+pub fn sort_name(card: &Card) -> String {
+    let name = card.name.trim();
+    if name.is_empty() {
+        card.emails.first().map(String::as_str).unwrap_or_default()
+    } else {
+        name
+    }
+    .to_lowercase()
+}
+
+impl Backend {
+    /// The cards of the contacts sources (ids, `""` for the first) that
+    /// `shown` keeps which have every word of `query` (`card_matches`;
+    /// every card for an empty one), each with its source, by name. Each
+    /// source's cards are read and matched in turn, and only what's found
+    /// is kept, without what makes a card large: its photo (`photo` is
+    /// `PHOTO_LEFT_OUT` where it had one) and the card as the server had
+    /// it (`vcard`).
+    pub fn find_contacts(&self, query: &str, shown: impl Fn(&str) -> bool) -> Vec<(String, Card)> {
+        let words = search_words(query);
+        let mut found: Vec<(String, Card)> = Vec::new();
+        for id in self.contacts_source_ids() {
+            if !shown(&id) {
+                continue;
+            }
+            let cards = self.in_contacts_source(&id, || self.contacts());
+            found.extend(
+                cards
+                    .into_iter()
+                    .filter(|c| card_matches(c, &words))
+                    .map(|mut c| {
+                        if !c.photo.is_empty() {
+                            c.photo = PHOTO_LEFT_OUT.to_owned();
+                        }
+                        c.photo_blob.clear();
+                        c.photo_read.clear();
+                        c.vcard.clear();
+                        (id.clone(), c)
+                    }),
+            );
+        }
+        found.sort_by_cached_key(|(source, c)| (sort_name(c), c.uid.clone(), source.clone()));
+        found
+    }
+
+    /// The card `uid` names in the first of the contacts sources `shown`
+    /// keeps that has it, with its source.
+    pub fn contact_in(&self, uid: &str, shown: impl Fn(&str) -> bool) -> Option<(String, Card)> {
+        if uid.is_empty() {
+            return None;
+        }
+        self.contacts_source_ids()
+            .into_iter()
+            .filter(|id| shown(id))
+            .find_map(|id| {
+                self.in_contacts_source(&id, || self.contacts())
+                    .into_iter()
+                    .find(|c| c.uid == uid)
+                    .map(|c| (id.clone(), c))
+            })
+    }
+}
+
 /// The address book as (name, address) pairs, one per address, for
 /// suggestions.
 pub fn people(cards: &[Card]) -> Vec<(String, String)> {
@@ -1953,3 +2062,7 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "contacts_tests.rs"]
+mod search_tests;

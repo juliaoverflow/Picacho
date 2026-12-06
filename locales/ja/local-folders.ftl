@@ -264,3 +264,23 @@ local-folders-plain-text = プレーンテキスト
 local-folders-load-remote = リモートコンテンツを読み込む
 
 local-folders-save-attachment = { $name } を保存
+
+local-folders-synced = 別のアプリで同期（mbsync、offlineimap）
+
+local-folders-synced-on = ローカルフォルダーのファイルは、同期するアプリが扱えるようそのままの形式で保たれ、そのアプリによる変更はすぐここに反映されます。
+
+local-folders-synced-off = Picacho のデータが暗号化されている間、ローカルフォルダーのファイルも再び暗号化されます。
+
+local-folders-synced-needs-location = 別のアプリで同期できるのは、あなたが選んだ場所だけです。
+
+local-folders-layout-nested = フォルダーの中にフォルダー（mbsync の「Verbatim」）
+
+local-folders-layout-maildir-plus = Maildir++: 受信トレイが最上位、.フォルダー.サブフォルダー
+
+local-folders-layout-flat = フラット: フォルダー.サブフォルダー（offlineimap）
+
+local-folders-name-dots-flat = この場所ではフォルダー名にドットを使えません。この場所ではドットでフォルダーを区切ります。
+
+local-folders-inbox-is-the-root = Maildir++ の場所では、受信トレイがその場所そのものです。受信トレイの中にフォルダーはなく、ほかのフォルダーに INBOX という名前は付けられません。
+
+local-folders-synced-zero-access = このメッセージ自体の暗号化は、別のアプリが同期するフォルダーには保てません。そのアプリのサーバーに読める状態で届いてしまいます。

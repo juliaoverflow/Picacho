@@ -499,3 +499,76 @@ composer-autocrypt-discourages-encrypting = 一部の宛先は暗号化された
 composer-autocrypt-no-key-yet = 一部の宛先の鍵がまだわかりません。Picacho は送信時に鍵を探し、鍵のない人を知らせます。
 
 composer-autocrypt-discouraged-doubt = 一部の宛先は暗号化されたメールを読めない可能性があります。鍵が古いか、ほかの人のメッセージからしか入手していません（Autocrypt）。
+
+composer-available-times = 空き時間を挿入…
+composer-available-title = 空き時間を挿入
+composer-available-close = 空き時間を閉じる
+composer-available-explained = カレンダーから勤務時間内の空き時間を、カーソルの位置に書き込みます。
+composer-available-length = 会議の長さ
+composer-available-minutes = { $minutes } 分
+composer-available-within = 期間
+composer-available-days = { $days } 日間
+composer-available-also-in = 次の時刻も表示
+composer-available-zone-hint = 相手の都市またはゾーン（任意）
+composer-available-looking = カレンダーを確認しています…
+composer-available-none = その期間の勤務時間内に空き時間はありません。
+composer-available-no-calendar = 空き時間を提案するにはカレンダーを接続してください。
+composer-available-insert = 挿入
+composer-slash-available = 空き時間
+composer-slash-available-detail = カレンダーの空き時間
+
+# Plus addressing (you+tag@domain) in From.
+composer-plus-tag = +タグ
+composer-plus-tag-make = 宛先に合わせた +タグ アドレスから送信
+composer-plus-tag-another = 別のタグを作成
+composer-plus-tag-remove = タグなしのアドレスから送信
+composer-plus-tag-placeholder = タグ
+composer-plus-tag-invalid = 「{ $tag }」はタグにできません。英数字、「-」「_」「.」を 40 文字まで使えます。
+
+composer-assist = 文章作成支援
+
+composer-assist-menu-caption = 選択した部分、または書いた内容全体に対して動作します。
+
+composer-assist-replies = 返信を提案
+
+composer-assist-expand = 文章に書き起こす
+
+composer-assist-professional = ビジネス向けの文体にする
+
+composer-assist-friendly = 親しみやすい文体にする
+
+composer-assist-concise = 簡潔にする
+
+composer-assist-proofread = 校正
+
+composer-assist-slash-detail = 文章作成支援（このデバイス上）
+
+composer-assist-working = このデバイスで文章を作成中…
+
+composer-assist-stop = 停止
+
+composer-assist-close = 閉じる
+
+composer-assist-try-again = もう一度試す
+
+composer-assist-replace = 置き換える
+
+composer-assist-open-settings = 設定を開く
+
+composer-assist-unchanged = 修正の必要はありません。
+
+composer-assist-ready = 提案の準備ができました。
+
+composer-assist-replies-ready = { $count } 件の返信を提案しました。
+
+composer-assist-changes = { $count } 件の変更
+
+composer-assist-written-by = { $service } が作成しました。誤りを含む可能性があるため、送信前に確認してください。
+
+composer-assist-on-device = このデバイス上で実行されます。何も送信されず、保存もされません。
+
+composer-assist-not-in-html = 文章作成支援は、メッセージのテキストに対して動作します。手書きの HTML には対応していません。
+
+composer-assist-select-text = この部分には画像、表、罫線が含まれています。対象のテキストを選択してください。
+
+composer-assist-changed = 作成後にテキストが変更されました。もう一度試してください。

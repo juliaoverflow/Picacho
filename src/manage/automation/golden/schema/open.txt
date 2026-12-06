@@ -1,0 +1,12 @@
+{"command":"open","limits":[{"field":"link","max":4096,"min":1,"over":"refused","unit":"bytes"}],"scope":"triage_and_drafts","tier":"interactive","transport":"socket"}
+input {"additionalProperties":false,"type":"object"}
+input.command {"const":"open"}
+input.link! {"maxLength":4096,"minLength":1,"pattern":"^picacho://widget/draft\\?[^\\u0000-\\u0008\\u000a-\\u001f\\u007f-\\u009f]*$","type":"string","x-picacho-max-bytes":4096}
+output {"additionalProperties":false,"type":"object"}
+output.waits_for_unlock! {"type":"boolean"}
+dry_run {"additionalProperties":false,"type":"object"}
+dry_run.request! {"additionalProperties":false,"type":"object"}
+dry_run.request!.command! {"const":"open"}
+dry_run.request!.link! {"maxLength":4096,"minLength":1,"pattern":"^picacho://widget/draft\\?[^\\u0000-\\u0008\\u000a-\\u001f\\u007f-\\u009f]*$","type":"string","x-picacho-max-bytes":4096}
+records.summary {"additionalProperties":false,"type":"object"}
+records.summary.waits_for_unlock! {"type":"boolean"}

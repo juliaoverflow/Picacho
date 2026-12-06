@@ -127,6 +127,7 @@ impl MailApp {
         if open {
             self.summary_receipts = true;
             self.summary_packages = false;
+            self.summary_trips = false;
             self.receipt_search.update(cx, |s, cx| s.focus(w, cx));
             self.load_parcel_texts(cx);
         } else {

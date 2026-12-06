@@ -92,3 +92,73 @@ inbox-control-resume = استئناف
 inbox-control-pause-notifications = إيقاف الإشعارات مؤقتًا
 inbox-control-for-an-hour = لمدة ساعة
 inbox-control-until-tomorrow = حتى صباح الغد
+
+inbox-control-delivery = التسليم
+
+inbox-control-scheduled-delivery = تسليم البريد وفق جدول
+
+inbox-control-scheduled-delivery-caption = ينتظر البريد الجديد دون إشعار أو عدّ، ثم يصل إلى صندوق الوارد دفعة واحدة في الأوقات أدناه. لا يتغير شيء على الخادم، ويظل البحث يجده.
+
+inbox-control-delivery-times = التسليم في
+
+inbox-control-no-delivery-times = لا أوقات للتسليم: يصل البريد فور وروده
+
+inbox-control-delivery-placeholder = الوقت، مثل 09:00
+
+inbox-control-add-delivery-time = إضافة وقت
+
+inbox-control-remove-delivery-time = إزالة { $time }
+
+inbox-control-delivery-days = أيام التسليم
+
+inbox-control-deliver-vips-at-once = تسليم بريد كبار الشخصيات فورًا
+
+inbox-control-deliver-vips-at-once-caption = يصل بريد كبار الشخصيات فور وروده، ويُعلَن عنه كالمعتاد
+
+inbox-control-next-delivery = التسليم التالي في { $time }
+
+inbox-control-no-delivery-scheduled = لا تسليم مجدول: اختر وقتًا ويومًا
+
+inbox-control-waiting-count = { $count ->
+        [zero] لا رسائل بانتظار التسليم
+        [one] رسالة واحدة بانتظار التسليم
+        [two] رسالتان بانتظار التسليم
+        [few] { $count } رسائل بانتظار التسليم
+        [many] { $count } رسالة بانتظار التسليم
+       *[other] { $count } رسالة بانتظار التسليم
+    }
+
+inbox-control-waiting-for-delivery = { $count ->
+        [zero] لا رسائل بانتظار التسليم في { $time }
+        [one] رسالة واحدة بانتظار التسليم في { $time }
+        [two] رسالتان بانتظار التسليم في { $time }
+        [few] { $count } رسائل بانتظار التسليم في { $time }
+        [many] { $count } رسالة بانتظار التسليم في { $time }
+       *[other] { $count } رسالة بانتظار التسليم في { $time }
+    }
+
+inbox-control-waiting-for-delivery-now = { $count ->
+        [zero] لا رسائل بانتظار التسليم
+        [one] رسالة واحدة بانتظار التسليم
+        [two] رسالتان بانتظار التسليم
+        [few] { $count } رسائل بانتظار التسليم
+        [many] { $count } رسالة بانتظار التسليم
+       *[other] { $count } رسالة بانتظار التسليم
+    }
+
+inbox-control-deliver-now = التسليم الآن
+
+inbox-control-deliver-mail-now = تسليم البريد الآن
+
+inbox-control-delivered = { $count ->
+        [zero] لم تُسلَّم أي رسالة
+        [one] سُلِّمت رسالة واحدة
+        [two] سُلِّمت رسالتان
+        [few] سُلِّمت { $count } رسائل
+        [many] سُلِّمت { $count } رسالة
+       *[other] سُلِّمت { $count } رسالة
+    }
+
+inbox-control-enter-a-time-like = أدخل وقتًا مثل 09:00
+
+inbox-control-too-many-delivery-times = { $count } أوقات تسليم على الأكثر

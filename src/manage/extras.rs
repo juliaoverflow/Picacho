@@ -163,6 +163,9 @@ impl Backend {
                     .and_then(|(h, _)| h.get_first_value("Original-Recipient"))
             })
             .unwrap_or_default();
+        // A report names the message (its subject) and goes unencrypted:
+        // never to someone a recipient rule requires encrypting mail to.
+        self.refuse_cleartext(a, &a.email, &to, None)?;
         let raw = crate::sync::smtp::receipt(a, m, &to, &original_recipient);
         let to_all = to;
         if a.provider == Provider::Proton {
@@ -518,6 +521,7 @@ impl Backend {
             oauth: a.oauth,
             kerberos: a.kerberos,
             client_certificate: (!a.client_certificate.is_empty()).then(|| a.id.clone()),
+            route: Some(a.id.clone()),
         }
     }
     /// Whether the account's provider might have a filter server. Gmail,
@@ -1051,17 +1055,6 @@ impl Backend {
             };
         }
     }
-    /// Where the account's domain asks for TLS reports (TLS-RPT, RFC 8460
-    /// §3): its `_smtp._tls` record's addresses; `None` where it has none.
-    pub fn tls_reporting(&self, a: &Account) -> Result<Option<Vec<String>>> {
-        let domain = a
-            .email
-            .rsplit_once('@')
-            .map(|(_, d)| d.to_ascii_lowercase())
-            .filter(|d| !d.is_empty())
-            .with_context(|| t!("manage-extras-this-account-has-no-domain"))?;
-        crate::sync::tls_rpt::lookup(&domain)
-    }
     /// Asks the account's outgoing server to deliver `domain`'s waiting
     /// mail to the domain's own servers now (ETRN). Returns its answer.
     pub fn request_queue_run(&self, a: &Account, domain: &str) -> Result<String> {
@@ -1184,6 +1177,7 @@ impl Backend {
         m: &Mail,
         envid: Option<&str>,
     ) -> Result<Vec<crate::sync::smtp::mtqp::Tracked>> {
+        let _route = crate::sync::proxy::scope(&m.account);
         let tracking = self.tracking_of(m, envid);
         ensure!(!tracking.is_empty(), t!("sync-smtp-mtqp-not-tracked"));
         let tls = self.tls_connector()?;

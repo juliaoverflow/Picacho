@@ -845,8 +845,6 @@ ui-mb = { $mb } MB
 
 ui-sent-as = Sent as { $alias }
 
-ui-detached = Detached
-
 ui-beta-build = Beta Build
 
 ui-version = Version { $version }

@@ -101,3 +101,9 @@ cloud-settings-icloud-explained = Files are put in Picacho’s folder in iCloud 
 cloud-settings-no-proton-account = Add a Proton account (signed in to Proton directly, not through Bridge) to use its Proton Drive.
 
 cloud-settings-proton-account-caption = Its own Proton Drive, over the account’s sign-in. Files are encrypted on this device before they’re uploaded; links carry their password after the #.
+
+cloud-settings-not-allowed = { $host } is set up, but your organization doesn’t allow it: large attachments are sent by mail.
+
+cloud-settings-turned-off-by-organization = Your organization doesn’t allow sharing large attachments from cloud storage.
+
+cloud-settings-limited-by-organization = Your organization allows only the storages listed here.

@@ -5,9 +5,12 @@
 //! email where the reader has room, and over its right edge where it
 //! doesn't. What it lists is read off the window's thread
 //! (`manage::attachments::Person`), from the workspace's accounts,
-//! address books and calendars.
+//! address books and calendars. What the sender's signature says of them
+//! (`manage::signature_contact`) is offered as a one-click Add Contact or
+//! Update Contact, or reviewed in the contact editor first.
 use super::*;
 use crate::manage::attachments::{self as lib, Item, Person};
+use crate::manage::signature_contact::{self as signature, Suggestion};
 
 /// The panel's width.
 pub(super) const PANEL_WIDTH: f32 = 300.;
@@ -19,6 +22,9 @@ const PREFERENCE: &str = "contact_panel";
 /// How long a message stays selected before its person is read: arrowing
 /// through the list reads only the message it stops at.
 const SETTLE: Duration = Duration::from_millis(150);
+/// The people whose signature's suggestion was dismissed, remembered
+/// until Picacho quits, at most.
+const DISMISSED: usize = 512;
 
 /// The panel's state.
 pub(super) struct ContactPanel {
@@ -28,6 +34,13 @@ pub(super) struct ContactPanel {
     for_message: String,
     /// The message whose person is being read.
     loading: Option<String>,
+    /// The message last read with its text shown: one whose text arrives
+    /// after it was read is read once more, for its signature.
+    text_for: String,
+    /// Addresses (lowercase) whose signature's suggestion was dismissed.
+    dismissed: HashSet<String>,
+    /// A suggestion is being saved.
+    applying: bool,
     /// Raised for each reading, and to forget them: a reading whose number
     /// is no longer this one stops (the background checks it between its
     /// steps), and what it found is dropped.
@@ -41,6 +54,9 @@ impl ContactPanel {
             person: None,
             for_message: String::new(),
             loading: None,
+            text_for: String::new(),
+            dismissed: HashSet::new(),
+            applying: false,
             generation: Default::default(),
         }
     }
@@ -59,6 +75,13 @@ pub(super) enum PanelAction {
     AddContact(String, String),
     /// Opens an attachment of theirs with its app.
     OpenAttachment(Item),
+    /// Adds the contact their signature suggests, or updates their card
+    /// with it, at once.
+    ApplySignature,
+    /// Opens what their signature suggests in the contact editor first.
+    ReviewSignature,
+    /// Hides their signature's suggestion until Picacho quits.
+    DismissSignature,
 }
 
 impl MailApp {
@@ -100,8 +123,87 @@ impl MailApp {
                 self.contact_emails.set_values([address], w, cx);
             }
             PanelAction::OpenAttachment(item) => self.library_open_file(item, false, cx),
+            PanelAction::ApplySignature => self.apply_signature(cx),
+            PanelAction::ReviewSignature => {
+                let Some(s) = self.panel_suggestion().cloned() else {
+                    return;
+                };
+                self.menu = None;
+                self.forget_contact_panel();
+                // Their card as it is now, with what the signature adds; a
+                // card gone meanwhile makes a new one.
+                let card = s
+                    .uid
+                    .as_ref()
+                    .and_then(|uid| self.backend.contacts().into_iter().find(|c| &c.uid == uid))
+                    .unwrap_or_default();
+                self.edit_contact(Some(s.apply(card)), w, cx);
+            }
+            PanelAction::DismissSignature => {
+                if let Some(address) = self.panel_suggestion().map(|s| s.address.clone()) {
+                    let dismissed = &mut self.contact_panel.dismissed;
+                    if dismissed.len() >= DISMISSED {
+                        dismissed.clear();
+                    }
+                    dismissed.insert(address);
+                }
+            }
         }
         cx.notify();
+    }
+
+    /// The suggestion from the signature of the person the panel shows,
+    /// unless it was dismissed.
+    fn panel_suggestion(&self) -> Option<&Suggestion> {
+        let panel = &self.contact_panel;
+        panel
+            .person
+            .as_ref()?
+            .suggestion
+            .as_ref()
+            .filter(|s| !panel.dismissed.contains(&s.address))
+    }
+
+    /// Saves what the signature suggests, off the window's thread, then
+    /// reads the person again (their card now has it).
+    fn apply_signature(&mut self, cx: &mut Context<Self>) {
+        if self.contact_panel.applying {
+            return;
+        }
+        let Some(s) = self.panel_suggestion().cloned() else {
+            return;
+        };
+        self.contact_panel.applying = true;
+        self.task(
+            cx,
+            move |b| {
+                let card = b.apply_signature(&s)?;
+                let name = if card.name.is_empty() {
+                    s.address.clone()
+                } else {
+                    card.name
+                };
+                Ok((s.updates(), name))
+            },
+            |this, result, cx| {
+                this.contact_panel.applying = false;
+                // Suggestions are gathered again with the new card.
+                this.contacts_cache.borrow_mut().take();
+                this.forget_contact_panel();
+                match result {
+                    Ok((updated, name)) => {
+                        let done = if updated {
+                            t!("contact-panel-signature-updated", name = name)
+                        } else {
+                            t!("contact-panel-signature-added", name = name)
+                        };
+                        this.notice(done, false, cx);
+                    }
+                    Err(e) => this.notice(format!("{e:#}"), true, cx),
+                }
+                cx.notify();
+            },
+        );
     }
 
     /// Has the panel read the open message's person again when it next shows.
@@ -120,17 +222,58 @@ impl MailApp {
     }
 
     /// Whether the panel neither shows the person of the message `id` nor
-    /// is reading them.
-    pub(super) fn contact_panel_stale(&self, id: &str) -> bool {
+    /// is reading them, or read them before the message's text was here
+    /// (`has_text`: it is now), so its signature wasn't read.
+    pub(super) fn contact_panel_stale(&self, id: &str, has_text: bool) -> bool {
         let panel = &self.contact_panel;
-        panel.for_message != id && panel.loading.as_deref() != Some(id)
+        (panel.for_message != id && panel.loading.as_deref() != Some(id))
+            || (has_text && panel.text_for != id)
     }
 
-    /// Reads the person of `m` for the panel, unless it shows them already
-    /// or is reading them.
-    pub(super) fn ensure_contact_panel(&mut self, m: &Mail, cx: &mut Context<Self>) {
-        if !self.contact_panel_stale(&m.id) {
+    /// Has the person of `m` (shown with its text where `has_text`) read
+    /// after this frame, unless they are already: for the panel, or for the
+    /// signature's banner where the panel can't show. Called while drawing,
+    /// so only what tells who the other person is is copied, never the text.
+    pub(super) fn request_contact_panel(&self, m: &Mail, has_text: bool, cx: &mut Context<Self>) {
+        if !self.contact_panel_stale(&m.id, has_text) {
             return;
+        }
+        let m = Mail {
+            id: m.id.clone(),
+            account: m.account.clone(),
+            folder: m.folder,
+            from: m.from.clone(),
+            sender: m.sender.clone(),
+            to: m.to.clone(),
+            ..Mail::default()
+        };
+        let view = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let _ = view.update(cx, |this, cx| this.ensure_contact_panel(&m, has_text, cx));
+        });
+    }
+
+    /// Whether the signature's suggestion shows as a banner over the email
+    /// (`signature_banner`) rather than in the panel: on a phone, which has
+    /// no panel, and on a desktop where the panel is open but the reader
+    /// is alone in the window (`single`), leaving it no room.
+    pub(super) fn signature_in_banner(&self, single: bool) -> bool {
+        self.mobile.on || (self.contact_panel.open && single)
+    }
+
+    /// Reads the person of `m` (whose text is here where `has_text`) for
+    /// the panel, unless it shows them already or is reading them.
+    pub(super) fn ensure_contact_panel(
+        &mut self,
+        m: &Mail,
+        has_text: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.contact_panel_stale(&m.id, has_text) {
+            return;
+        }
+        if has_text {
+            self.contact_panel.text_for = m.id.clone();
         }
         let own: HashSet<String> = self
             .accounts
@@ -140,6 +283,11 @@ impl MailApp {
             })
             .map(|e| e.trim().to_lowercase())
             .collect();
+        // Only a message they sent has their signature.
+        let theirs = {
+            let from = m.from.trim().to_lowercase();
+            m.folder != Folder::Sent && !from.is_empty() && !own.contains(&from)
+        };
         let Some((name, address)) = lib::counterpart(m, &own) else {
             self.contact_panel.person = None;
             self.contact_panel.for_message = m.id.clone();
@@ -171,13 +319,23 @@ impl MailApp {
             cx.background_executor().timer(SETTLE).await;
             let _ = this.update(cx, move |this, cx| {
                 if current.load(Relaxed) == generation {
+                    // The message as the reader holds it, its text maybe
+                    // decrypted or downloaded but not saved: copied once,
+                    // after it has stayed selected, and only where it has
+                    // their signature. It stays in memory.
+                    let shown = this
+                        .selected_ref()
+                        .filter(|s| {
+                            theirs && s.id == open && (s.body.is_some() || s.html.is_some())
+                        })
+                        .cloned();
                     this.read_contact_panel(
                         generation,
                         current,
                         (name, address),
                         accounts,
                         workspace,
-                        open,
+                        (open, theirs, shown),
                         cx,
                     );
                 }
@@ -186,9 +344,9 @@ impl MailApp {
         .detach();
     }
 
-    /// Reads the person `who` (name, address) of the message `open` for
-    /// the panel, in the background, unless reading `generation` is
-    /// overtaken first.
+    /// Reads the person `who` (name, address) of the message `open` (sent
+    /// by them where `theirs`) for the panel, in the background, unless
+    /// reading `generation` is overtaken first.
     #[allow(clippy::too_many_arguments)]
     fn read_contact_panel(
         &mut self,
@@ -197,7 +355,7 @@ impl MailApp {
         (name, address): (String, String),
         accounts: Vec<String>,
         workspace: Option<crate::manage::workspaces::Workspace>,
-        open: String,
+        (open, theirs, shown): (String, bool, Option<Mail>),
         cx: &mut Context<Self>,
     ) {
         use std::sync::atomic::Ordering::Relaxed;
@@ -226,7 +384,22 @@ impl MailApp {
                     None => b.agenda(now, until),
                 };
                 let events = lib::events_with(agenda, &address, lib::PANEL_EVENTS);
-                Ok(Person::from_mail(address, name, card, mail, &open, events))
+                // Their signature: in the message open where they sent it,
+                // else in their latest mail.
+                let opened = if theirs { open.as_str() } else { "" };
+                let suggestion = signature::suggestion_for(
+                    &b,
+                    opened,
+                    shown,
+                    (&name, &address),
+                    card.as_ref(),
+                    &mail,
+                    overtaken,
+                );
+                anyhow::ensure!(!overtaken(), "overtaken");
+                let mut person = Person::from_mail(address, name, card, mail, &open, events);
+                person.suggestion = suggestion;
+                Ok(person)
             },
             move |this, result, cx| {
                 if latest.load(Relaxed) != generation {
@@ -443,6 +616,10 @@ impl MailApp {
                 PanelAction::AddContact(p.name.clone(), p.address.clone()),
             ),
         };
+        // A suggestion to add them makes Add to Contacts (an empty editor)
+        // its Review.
+        let suggestion = self.panel_suggestion().filter(|s| s.address == p.address);
+        let adding = card.is_none() && suggestion.is_some();
         let browse = Action::Attachments(super::attachments::LibAction::Open {
             account: ALL_MAIL.into(),
             mailbox: None,
@@ -524,21 +701,25 @@ impl MailApp {
                         .border_1()
                         .border_color(rgb(c.border)),
                     )
-                    .child(
-                        self.button(
-                            "contact-panel-card",
-                            contact.0,
-                            contact.1,
-                            Action::ContactPanel(contact.2),
-                            false,
-                            cx,
+                    .when(!adding, |d| {
+                        d.child(
+                            self.button(
+                                "contact-panel-card",
+                                contact.0,
+                                contact.1,
+                                Action::ContactPanel(contact.2),
+                                false,
+                                cx,
+                            )
+                            .h(px(30.))
+                            .text_size(px(12.))
+                            .border_1()
+                            .border_color(rgb(c.border)),
                         )
-                        .h(px(30.))
-                        .text_size(px(12.))
-                        .border_1()
-                        .border_color(rgb(c.border)),
-                    ),
+                    }),
             )
+            // What their signature adds.
+            .children(suggestion.map(|s| self.signature_suggestion(s, cx)))
             // Their latest mail.
             .child(label(t!("contact-panel-recent-mail")))
             .when(p.recent.is_empty(), |d| {
@@ -656,11 +837,215 @@ impl MailApp {
     }
 }
 
+impl MailApp {
+    /// The signature's suggestion over the email, where the panel can't
+    /// show it (`signature_in_banner`; `single`: the reader is alone in
+    /// the window): what it found on one line, Add Contact or Update
+    /// Contact, Review and Dismiss. Has the person read when they aren't.
+    pub(super) fn signature_banner(
+        &self,
+        m: &Mail,
+        single: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        if !self.signature_in_banner(single) {
+            return None;
+        }
+        self.request_contact_panel(m, m.body.is_some() || m.html.is_some(), cx);
+        if self.contact_panel.for_message != m.id {
+            return None;
+        }
+        let s = self.panel_suggestion()?;
+        let details = suggestion_rows(s)
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let (text, label, icon) = if s.updates() {
+            (
+                t!("contact-panel-signature-banner-newer", details = details),
+                t!("contact-panel-signature-update"),
+                "user-pen",
+            )
+        } else {
+            (
+                t!("contact-panel-signature-banner", details = details),
+                t!("contact-panel-signature-add"),
+                "user-plus",
+            )
+        };
+        let applying = self.contact_panel.applying;
+        Some(
+            self.banner(
+                "signature-banner",
+                "sparkles",
+                BannerStyle::Outlined,
+                div().whitespace_normal().child(text),
+                [
+                    self.button(
+                        "signature-banner-apply",
+                        label,
+                        icon,
+                        Action::ContactPanel(PanelAction::ApplySignature),
+                        false,
+                        cx,
+                    )
+                    .when(applying, |d| d.opacity(0.6))
+                    .into_any_element(),
+                    self.link(
+                        "signature-banner-review",
+                        t!("contact-panel-signature-review"),
+                        Action::ContactPanel(PanelAction::ReviewSignature),
+                        cx,
+                    )
+                    .into_any_element(),
+                    self.link(
+                        "signature-banner-dismiss",
+                        t!("contact-panel-signature-dismiss").trim_start_matches('@'),
+                        Action::ContactPanel(PanelAction::DismissSignature),
+                        cx,
+                    )
+                    .into_any_element(),
+                ],
+            )
+            .into_any_element(),
+        )
+    }
+
+    /// What the signature `s` adds to the address book or their card:
+    /// each thing found, then Add Contact or Update Contact (at once),
+    /// Review (in the editor) and Dismiss. Plain text only: nothing in it
+    /// is a link.
+    fn signature_suggestion(&self, s: &Suggestion, cx: &Context<Self>) -> Stateful<Div> {
+        let c = self.colors();
+        let rows = suggestion_rows(s);
+        let (label, icon) = if s.updates() {
+            (t!("contact-panel-signature-update"), "user-pen")
+        } else {
+            (t!("contact-panel-signature-add"), "user-plus")
+        };
+        let applying = self.contact_panel.applying;
+        div()
+            .id("contact-panel-signature")
+            .debug_selector(|| "contact-panel-signature".into())
+            .role(Role::Group)
+            .aria_label(t!("contact-panel-signature-found"))
+            .mt_4()
+            .p_3()
+            .rounded(px(radius_sm()))
+            .border_1()
+            .border_color(rgb(c.border))
+            .bg(rgb(c.raised))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(icon_el("sparkles", 13., c.accent))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(c.muted))
+                            .child(if s.updates() {
+                                t!("contact-panel-signature-newer")
+                            } else {
+                                t!("contact-panel-signature-found")
+                            }),
+                    )
+                    .child(
+                        self.button(
+                            "contact-panel-signature-dismiss",
+                            t!("contact-panel-signature-dismiss"),
+                            "x",
+                            Action::ContactPanel(PanelAction::DismissSignature),
+                            false,
+                            cx,
+                        )
+                        .h(px(24.)),
+                    ),
+            )
+            .children(rows.into_iter().map(|(icon, text)| {
+                div()
+                    .flex()
+                    .items_start()
+                    .gap_2()
+                    .text_size(px(12.))
+                    .child(div().pt(px(2.)).child(icon_el(icon, 13., c.muted)))
+                    .child(div().flex_1().min_w_0().whitespace_normal().child(text))
+            }))
+            .child(
+                div()
+                    .mt_1()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .child(
+                        self.button(
+                            "contact-panel-signature-apply",
+                            label,
+                            icon,
+                            Action::ContactPanel(PanelAction::ApplySignature),
+                            true,
+                            cx,
+                        )
+                        .h(px(30.))
+                        .text_size(px(12.))
+                        .when(applying, |d| d.opacity(0.6)),
+                    )
+                    .child(
+                        self.button(
+                            "contact-panel-signature-review",
+                            t!("contact-panel-signature-review"),
+                            "pencil",
+                            Action::ContactPanel(PanelAction::ReviewSignature),
+                            false,
+                            cx,
+                        )
+                        .h(px(30.))
+                        .text_size(px(12.))
+                        .border_1()
+                        .border_color(rgb(c.border)),
+                    ),
+            )
+    }
+}
+
 #[cfg(test)]
 impl MailApp {
     pub(super) fn contact_panel_person(&self) -> Option<&Person> {
         self.contact_panel.person.as_ref()
     }
+
+    /// Forgets the suggestions dismissed.
+    pub(super) fn contact_panel_undismiss(&mut self) {
+        self.contact_panel.dismissed.clear();
+    }
+}
+
+/// What the suggestion `s` holds, a row each with its icon: the name, the
+/// title and organization together, each phone number and address.
+fn suggestion_rows(s: &Suggestion) -> Vec<(&'static str, String)> {
+    let mut rows: Vec<(&'static str, String)> = Vec::new();
+    if let Some(name) = &s.name {
+        rows.push(("user", name.clone()));
+    }
+    let work = [s.title.as_deref(), s.org.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    if !work.is_empty() {
+        rows.push(("building", work));
+    }
+    rows.extend(s.phones.iter().map(|ph| ("phone", ph.clone())));
+    rows.extend(s.addresses.iter().map(|a| ("map-pin", a.clone())));
+    rows
 }
 
 /// When an event is, as the panel lists it: its day, and its time unless

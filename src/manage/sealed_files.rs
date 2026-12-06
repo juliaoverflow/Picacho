@@ -154,6 +154,48 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Copies the file `from` (open) to `to`, a new file (never one already
+/// there, never through a link), readable only by this user: sealed while
+/// the database of the store whose directory holds `to` is encrypted (read
+/// whole to be sealed, as `write` takes it), else copied as it is read. At
+/// most `limit` bytes: a file longer than that (grown since it was looked
+/// at) isn't copied. A copy that fails is removed. Returns its contents'
+/// size.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+pub fn copy_file_into(from: std::fs::File, to: &Path, limit: u64) -> Result<u64> {
+    use std::io::{Read as _, Write as _};
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let key = with_keys(to, |k| k.and_then(|k| k.current.clone()));
+    let mut out = options.open(to)?;
+    let copied = (|| -> Result<u64> {
+        let mut from = from.take(limit.saturating_add(1));
+        let size = match &key {
+            Some(key) => {
+                let mut plain = Zeroizing::new(Vec::new());
+                from.read_to_end(&mut plain)?;
+                ensure!(plain.len() as u64 <= limit, "longer than {limit} bytes");
+                out.write_all(&seal(key, &plain)?)?;
+                plain.len() as u64
+            }
+            None => std::io::copy(&mut from, &mut out)?,
+        };
+        ensure!(size <= limit, "longer than {limit} bytes");
+        out.sync_all()?;
+        Ok(size)
+    })();
+    if copied.is_err() {
+        drop(out);
+        let _ = std::fs::remove_file(to);
+    }
+    copied
+}
+
 /// The contents of the file at `path`, opened where it is sealed: with the
 /// database's key, or an old one a pending migration still keeps.
 pub fn read(path: &Path) -> Result<Vec<u8>> {

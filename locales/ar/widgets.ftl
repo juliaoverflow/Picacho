@@ -33,6 +33,13 @@ widgets-receipts-of = الإيصالات · { $account }
 widgets-receipt = إيصال
 widgets-order = الطلب { $number }
 widgets-no-recent-receipts = لا إيصالات حديثة
+
+widgets-trips = الرحلات
+
+widgets-trips-of = الرحلات · { $account }
+
+widgets-no-upcoming-trips = لا رحلات قادمة
+
 widgets-view-all = { $count ->
         [one] عرض الكل ({ $count })
        *[other] عرض الكل ({ $count })
@@ -56,3 +63,7 @@ widgets-plasmoid-packages = طرود Picacho
 widgets-plasmoid-packages-about = طرودك المتتبَّعة حديثًا وتقدم توصيلها من Picacho
 widgets-plasmoid-receipts = إيصالات Picacho
 widgets-plasmoid-receipts-about = إيصالاتك الأخيرة ومبالغ استردادك من Picacho
+
+widgets-plasmoid-trips = رحلات Picacho
+
+widgets-plasmoid-trips-about = رحلاتك الجوية والقطارات والإقامات الفندقية القادمة من Picacho

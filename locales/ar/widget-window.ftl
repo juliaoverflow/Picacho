@@ -27,6 +27,11 @@ widget-window-expected = المتوقع { $expected }
 widget-window-package = طرد
 widget-window-loading-receipts = جارٍ تحميل الإيصالات…
 widget-window-no-recent-receipts = لا إيصالات حديثة
+
+widget-window-loading-trips = جارٍ تحميل الرحلات…
+
+widget-window-no-upcoming-trips = لا رحلات قادمة
+
 widget-window-order = الطلب { $order }
 widget-window-refund = استرداد
 widget-window-compose = إنشاء
@@ -35,6 +40,9 @@ widget-window-unread = غير مقروءة
 widget-window-calendar = التقويم
 widget-window-packages = الطرود
 widget-window-receipts = الإيصالات
+
+widget-window-trips = الرحلات
+
 widget-window-today = اليوم
 widget-window-all-day = { $day } · طوال اليوم
 widget-window-tomorrow = غدًا

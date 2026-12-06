@@ -53,3 +53,6 @@ cloud-settings-dropbox-links-expire-caption = تحتاج الروابط المن
 cloud-settings-icloud-explained = توضع الملفات في مجلد Picacho في iCloud Drive، وينشئ iCloud رابطًا يستطيع أي شخص تنزيل نسخة منه بعد رفعها. ويقرر iCloud مدة عمل الروابط.
 cloud-settings-no-proton-account = أضف حساب Proton (مسجّلًا الدخول إلى Proton مباشرة، وليس عبر Bridge) لاستخدام Proton Drive الخاص به.
 cloud-settings-proton-account-caption = Proton Drive الخاص به، عبر تسجيل دخول الحساب. تُشفَّر الملفات على هذا الجهاز قبل رفعها؛ وتحمل الروابط كلمة مرورها بعد الرمز #.
+cloud-settings-not-allowed = { $host } مُعدّ، لكن مؤسستك لا تسمح به: تُرسل المرفقات الكبيرة بالبريد.
+cloud-settings-turned-off-by-organization = لا تسمح مؤسستك بمشاركة المرفقات الكبيرة من التخزين السحابي.
+cloud-settings-limited-by-organization = تسمح مؤسستك بوحدات التخزين المدرجة هنا فقط.

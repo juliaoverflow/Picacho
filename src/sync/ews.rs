@@ -47,7 +47,7 @@ const PARTS_BATCH: usize = 20;
 /// XML, and no answer is read past `MOST`.
 pub const WHOLE_MOST: usize = (MOST as usize) / 4 * 3 - 64 * 1024;
 /// What the message list shows of a message.
-const ITEM_PROPERTIES: &str = r#"<t:FieldURI FieldURI="item:Subject"/><t:FieldURI FieldURI="message:From"/><t:FieldURI FieldURI="item:DateTimeReceived"/><t:FieldURI FieldURI="message:IsRead"/><t:FieldURI FieldURI="item:Size"/><t:FieldURI FieldURI="item:HasAttachments"/><t:FieldURI FieldURI="message:InternetMessageId"/><t:FieldURI FieldURI="item:Categories"/><t:FieldURI FieldURI="item:DisplayTo"/><t:FieldURI FieldURI="item:DisplayCc"/><t:FieldURI FieldURI="item:ParentFolderId"/><t:FieldURI FieldURI="item:ItemClass"/><t:FieldURI FieldURI="item:Importance"/><t:FieldURI FieldURI="item:ConversationId"/><t:ExtendedFieldURI PropertyTag="0x1090" PropertyType="Integer"/><t:ExtendedFieldURI PropertyTag="0x1081" PropertyType="Integer"/>"#;
+const ITEM_PROPERTIES: &str = r#"<t:FieldURI FieldURI="item:Subject"/><t:FieldURI FieldURI="message:From"/><t:FieldURI FieldURI="item:DateTimeReceived"/><t:FieldURI FieldURI="message:IsRead"/><t:FieldURI FieldURI="item:Size"/><t:FieldURI FieldURI="item:HasAttachments"/><t:FieldURI FieldURI="message:InternetMessageId"/><t:FieldURI FieldURI="item:Categories"/><t:FieldURI FieldURI="item:DisplayTo"/><t:FieldURI FieldURI="item:DisplayCc"/><t:FieldURI FieldURI="item:ParentFolderId"/><t:FieldURI FieldURI="item:ItemClass"/><t:FieldURI FieldURI="item:Importance"/><t:FieldURI FieldURI="item:ConversationId"/><t:ExtendedFieldURI PropertyTag="0x1090" PropertyType="Integer"/><t:ExtendedFieldURI PropertyTag="0x1081" PropertyType="Integer"/><t:ExtendedFieldURI PropertyTag="0x0F02" PropertyType="SystemTime"/>"#;
 
 /// How the server is signed in to.
 #[derive(Clone)]
@@ -153,6 +153,83 @@ pub fn folder_id(folder: &str) -> String {
         format!(r#"<t:FolderId Id="{}"/>"#, esc(folder))
     }
 }
+/// A distinguished folder of another mailbox (`mailbox`, by address), as
+/// a shared mailbox's Sent Items is named.
+pub fn shared_folder_id(folder: &str, mailbox: &str) -> String {
+    format!(
+        r#"<t:DistinguishedFolderId Id="{}"><t:Mailbox><t:EmailAddress>{}</t:EmailAddress></t:Mailbox></t:DistinguishedFolderId>"#,
+        esc(folder),
+        esc(mailbox)
+    )
+}
+
+/// What Exchange answers where it won't save a copy in another mailbox's
+/// folder: no access to it, no such mailbox or folder. It then neither
+/// makes nor sends the message.
+pub const SHARED_SENT_REFUSED: &[&str] = &[
+    "ErrorAccessDenied",
+    "ErrorNonExistentMailbox",
+    "ErrorFolderNotFound",
+    "ErrorInvalidSmtpAddress",
+];
+
+/// Whether an answer has a response message in error with one of `codes`.
+fn refused_any(answer: &str, codes: &[&str]) -> bool {
+    let Ok(doc) = roxmltree::Document::parse(answer) else {
+        return false;
+    };
+    doc.descendants()
+        .filter(|n| n.is_element() && n.tag_name().name().ends_with("ResponseMessage"))
+        .any(|m| {
+            m.attribute("ResponseClass") == Some("Error")
+                && codes.contains(&text(m, "ResponseCode").as_str())
+        })
+}
+
+/// A shared or another's mailbox the account may open (`shared_mailboxes`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharedMailbox {
+    pub email: String,
+    pub name: String,
+}
+
+/// Most alternate mailboxes read from one answer: an organization may give
+/// someone many, but a menu of more isn't of use.
+pub const MAX_SHARED_MAILBOXES: usize = 200;
+
+/// The mailboxes an AlternateMailboxes answer lists that mail can be sent
+/// from (delegate and team mailboxes with an address; never archives, nor
+/// the account itself), each once, up to `MAX_SHARED_MAILBOXES`.
+pub(crate) fn alternate_mailboxes(xml: &str, own: &str) -> Vec<SharedMailbox> {
+    let Ok(doc) = roxmltree::Document::parse(xml) else {
+        return Vec::new();
+    };
+    let mut out: Vec<SharedMailbox> = Vec::new();
+    for m in doc.descendants().filter(|n| named(*n, "AlternateMailbox")) {
+        if !matches!(text(m, "Type").as_str(), "Delegate" | "TeamMailbox") {
+            continue;
+        }
+        let email = text(m, "SmtpAddress").trim().to_owned();
+        if email.parse::<lettre::Address>().is_err()
+            || email.eq_ignore_ascii_case(own.trim())
+            || out.iter().any(|o| o.email.eq_ignore_ascii_case(&email))
+        {
+            continue;
+        }
+        let name: String = text(m, "DisplayName")
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(200)
+            .collect();
+        out.push(SharedMailbox { email, name });
+        if out.len() >= MAX_SHARED_MAILBOXES {
+            break;
+        }
+    }
+    out
+}
+
 /// The distinguished folders Picacho names.
 pub const DISTINGUISHED: &[&str] = &[
     "msgfolderroot",
@@ -189,6 +266,9 @@ pub struct Message {
     pub size: u64,
     /// PR_LAST_VERB_EXECUTED: 102 replied, 103 replied to all, 104 forwarded.
     pub last_verb: Option<i64>,
+    /// Pinned to the top of its folder: Exchange's pin, PR_RENEW_TIME far
+    /// in the future (`graph::PIN_PROPERTY`).
+    pub pinned: bool,
     /// Its message class ("IPM.Note", "IPM.Note.Rules.OofTemplate.Microsoft"…).
     pub item_class: String,
     /// How urgent its sender marked it: "Low", "Normal" or "High".
@@ -234,10 +314,12 @@ impl Message {
             let tag = child(p, "ExtendedFieldURI")
                 .and_then(|u| u.attribute("PropertyTag"))
                 .and_then(property_tag);
-            let value: Option<i64> = text(p, "Value").parse().ok();
+            let raw = text(p, "Value");
+            let value: Option<i64> = raw.parse().ok();
             match tag {
                 Some(0x1090) => m.flagged = value == Some(2),
                 Some(0x1081) => m.last_verb = value,
+                Some(0x0F02) => m.pinned = super::graph::pinned_time(&raw),
                 _ => {}
             }
         }
@@ -454,6 +536,8 @@ enum Update {
     Integer(&'static str, i64),
     /// The categories; none removes them.
     Categories(Vec<String>),
+    /// Exchange's pin, set (true) or removed.
+    Pinned(bool),
 }
 /// The kinds of item that are messages (and so can be read or not).
 const MESSAGE_KINDS: &[&str] = &[
@@ -483,6 +567,14 @@ impl Update {
             Self::Integer(tag, value) => format!(
                 r#"<t:SetItemField><t:ExtendedFieldURI PropertyTag="{tag}" PropertyType="Integer"/><t:{kind}><t:ExtendedProperty><t:ExtendedFieldURI PropertyTag="{tag}" PropertyType="Integer"/><t:Value>{value}</t:Value></t:ExtendedProperty></t:{kind}></t:SetItemField>"#
             ),
+            Self::Pinned(true) => format!(
+                r#"<t:SetItemField><t:ExtendedFieldURI PropertyTag="0x0F02" PropertyType="SystemTime"/><t:{kind}><t:ExtendedProperty><t:ExtendedFieldURI PropertyTag="0x0F02" PropertyType="SystemTime"/><t:Value>{}</t:Value></t:ExtendedProperty></t:{kind}></t:SetItemField>"#,
+                super::graph::PIN_TIME
+            ),
+            Self::Pinned(false) => {
+                r#"<t:DeleteItemField><t:ExtendedFieldURI PropertyTag="0x0F02" PropertyType="SystemTime"/></t:DeleteItemField>"#
+                    .to_owned()
+            }
             Self::Categories(cats) if cats.is_empty() => {
                 r#"<t:DeleteItemField><t:FieldURI FieldURI="item:Categories"/></t:DeleteItemField>"#
                     .to_owned()
@@ -536,10 +628,51 @@ pub struct Session {
     /// id was last seen as: changes name it, as Exchange's schema wants.
     kinds: std::sync::Mutex<std::collections::HashMap<String, String>>,
     tls: crate::sync::trust::Tls,
+    /// The server's version was noted for Settings → Diagnostics (once a
+    /// session: every answer carries it).
+    version_noted: std::sync::atomic::AtomicBool,
 }
 
 /// The binding data of the server's TLS channel, where it is known.
 type Binding = std::sync::Mutex<Option<Vec<u8>>>;
+
+/// The server's version, from an answer's SOAP header
+/// (`<h:ServerVersionInfo MajorVersion="15" … Version="V2017_07_11"/>`):
+/// its attributes, as (name, value). Only the start of the answer is read,
+/// where the header is, and at most a few attributes, each cut short.
+pub(crate) fn server_version(answer: &str) -> Option<Vec<(String, String)>> {
+    const HEAD: usize = 8192;
+    let mut end = answer.len().min(HEAD);
+    while !answer.is_char_boundary(end) {
+        end -= 1;
+    }
+    let head = &answer[..end];
+    let start = head.find("ServerVersionInfo")?;
+    let rest = &head[start + "ServerVersionInfo".len()..];
+    let tag = &rest[..rest.find('>')?];
+    let mut out = Vec::new();
+    let mut attributes = tag;
+    while out.len() < 8 {
+        let Some(eq) = attributes.find("=\"") else {
+            break;
+        };
+        let name = attributes[..eq].trim().rsplit(char::is_whitespace).next()?;
+        let value_start = eq + 2;
+        let Some(close) = attributes[value_start..].find('"') else {
+            break;
+        };
+        let value = &attributes[value_start..value_start + close];
+        // Only plain attribute names; a namespace declaration says nothing.
+        if !name.is_empty()
+            && !name.starts_with("xmlns")
+            && name.chars().all(|c| c.is_ascii_alphanumeric())
+        {
+            out.push((name.to_owned(), crate::sync::health::clip(value, 64)));
+        }
+        attributes = &attributes[value_start + close + 1..];
+    }
+    (!out.is_empty()).then_some(out)
+}
 
 /// The HTTP client for a server: one kept connection (NTLM and Negotiate
 /// authenticate a connection), no redirects, the server's certificate
@@ -943,6 +1076,7 @@ impl Session {
             ntlm_kept: std::sync::atomic::AtomicBool::new(false),
             kinds: Default::default(),
             tls,
+            version_noted: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -975,7 +1109,37 @@ impl Session {
             )?
         };
         let answer = String::from_utf8_lossy(&bytes).into_owned();
+        if (200..300).contains(&status)
+            && !self
+                .version_noted
+                .load(std::sync::atomic::Ordering::Relaxed)
+            && let Some(version) = server_version(&answer)
+        {
+            self.note_version(&version);
+        }
         checked(status, answer, allow)
+    }
+
+    /// Notes the server's version (its SOAP header's `ServerVersionInfo`)
+    /// for Settings → Diagnostics.
+    fn note_version(&self, version: &[(String, String)]) {
+        let Ok(url) = url::Url::parse(&self.url) else {
+            return;
+        };
+        let mut server = crate::sync::health::Server::new(
+            crate::sync::health::Protocol::Ews,
+            url.host_str().unwrap_or_default(),
+            url.port_or_known_default().unwrap_or(443),
+            std::iter::empty::<&str>(),
+            std::iter::empty::<&str>(),
+        )
+        .detail("requested schema", VERSION);
+        for (key, value) in version {
+            server = server.detail(key, value);
+        }
+        crate::sync::health::note_server(server);
+        self.version_noted
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     // Folders.
@@ -1425,6 +1589,16 @@ impl Session {
                 .collect::<Vec<_>>(),
         )
     }
+    /// Pins items to the top of their folders as Outlook does
+    /// (PR_RENEW_TIME at `graph::PIN_TIME`), or unpins them (the property
+    /// removed).
+    pub fn set_pinned(&self, ids: &[String], pinned: bool) -> Result<()> {
+        self.update(
+            &ids.iter()
+                .map(|id| (id.clone(), Update::Pinned(pinned)))
+                .collect::<Vec<_>>(),
+        )
+    }
     /// Sets PR_LAST_VERB_EXECUTED (102 replied, 104 forwarded).
     pub fn set_last_verb(&self, ids: &[String], verb: i64) -> Result<()> {
         self.update(
@@ -1496,14 +1670,72 @@ impl Session {
     /// and keeps it in Sent Items; with `at`, Exchange holds it until
     /// then (PR_DEFERRED_SEND_TIME).
     pub fn send(&self, raw: &[u8], at: Option<i64>) -> Result<()> {
+        self.send_saving(raw, at, None).map(drop)
+    }
+    /// `send`, keeping the copy in `mailbox`'s Sent Items (a shared or
+    /// another's mailbox sent as, which the account may open) rather than
+    /// the account's own. Where Exchange won't put it there
+    /// (`SHARED_SENT_REFUSED`: then it wasn't sent either), it is sent
+    /// again saving the copy in the account's own: false.
+    pub fn send_saving(&self, raw: &[u8], at: Option<i64>, mailbox: Option<&str>) -> Result<bool> {
         let deferred = at
             .map(|at| format!(r#"<t:ExtendedProperty><t:ExtendedFieldURI PropertyTag="0x3FEF" PropertyType="SystemTime"/><t:Value>{}</t:Value></t:ExtendedProperty>"#, ews_time(at)))
             .unwrap_or_default();
-        self.call(
-            &format!(r#"<m:CreateItem MessageDisposition="SendAndSaveCopy"><m:SavedItemFolderId>{}</m:SavedItemFolderId><m:Items><t:Message><t:MimeContent CharacterSet="UTF-8">{}</t:MimeContent>{deferred}</t:Message></m:Items></m:CreateItem>"#, folder_id("sentitems"), b64(raw)),
-            &[],
+        let body = |folder: &str| {
+            format!(
+                r#"<m:CreateItem MessageDisposition="SendAndSaveCopy"><m:SavedItemFolderId>{folder}</m:SavedItemFolderId><m:Items><t:Message><t:MimeContent CharacterSet="UTF-8">{}</t:MimeContent>{deferred}</t:Message></m:Items></m:CreateItem>"#,
+                b64(raw)
+            )
+        };
+        if let Some(mailbox) = mailbox.map(str::trim).filter(|m| !m.is_empty()) {
+            let answer = self.call(
+                &body(&shared_folder_id("sentitems", mailbox)),
+                SHARED_SENT_REFUSED,
+            )?;
+            if !refused_any(&answer, SHARED_SENT_REFUSED) {
+                return Ok(true);
+            }
+        }
+        self.call(&body(&folder_id("sentitems")), &[])?;
+        Ok(false)
+    }
+    /// The shared and others' mailboxes the account was given access to,
+    /// as Exchange's Autodiscover lists them (GetUserSettings'
+    /// AlternateMailboxes, [MS-OXWSADISC] §3.1.4.1.3.1: those opened with
+    /// it, as Outlook adds them): candidates to send as. Whether it may
+    /// send as one, Exchange says only when it is tried.
+    pub fn shared_mailboxes(&self) -> Result<Vec<SharedMailbox>> {
+        let parsed = url::Url::parse(&self.url)?;
+        let host = parsed.host_str().context("not an address")?;
+        let url = match parsed.port() {
+            Some(port) => format!(
+                "{}://{host}:{port}/autodiscover/autodiscover.svc",
+                parsed.scheme()
+            ),
+            None => format!("{}://{host}/autodiscover/autodiscover.svc", parsed.scheme()),
+        };
+        let request = format!(
+            r#"<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="{SOAP}" xmlns:a="http://schemas.microsoft.com/exchange/2010/Autodiscover" xmlns:wsa="http://www.w3.org/2005/08/addressing"><soap:Header><a:RequestedServerVersion>Exchange2013</a:RequestedServerVersion><wsa:Action>http://schemas.microsoft.com/exchange/2010/Autodiscover/Autodiscover/GetUserSettings</wsa:Action><wsa:To>{}</wsa:To></soap:Header><soap:Body><a:GetUserSettingsRequestMessage><a:Request><a:Users><a:User><a:Mailbox>{}</a:Mailbox></a:User></a:Users><a:RequestedSettings><a:Setting>AlternateMailboxes</a:Setting></a:RequestedSettings></a:Request></a:GetUserSettingsRequestMessage></soap:Body></soap:Envelope>"#,
+            esc(&url),
+            esc(&self.email)
+        );
+        let (status, bytes) = post(
+            &self.http,
+            &url,
+            &self.auth,
+            "text/xml; charset=utf-8",
+            request.as_bytes(),
+            &self.binding,
+            Reach::Server,
         )?;
-        Ok(())
+        ensure!(
+            status == 200,
+            t!("sync-ews-exchange-answered", status = status, message = "")
+        );
+        Ok(alternate_mailboxes(
+            &String::from_utf8_lossy(&bytes),
+            &self.email,
+        ))
     }
     /// Puts a message in `folder` as it was: delivered, not a draft
     /// (PR_MESSAGE_FLAGS set as it is made), read or not. Its id.

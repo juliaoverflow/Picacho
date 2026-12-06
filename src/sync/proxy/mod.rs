@@ -3,7 +3,7 @@
 //! none, one given by hand (HTTP or SOCKS5), Tor, or a proxy
 //! auto-configuration (PAC) file.
 //!
-//! Web requests (reqwest) ask `for_url` for each request's proxy, so a
+//! Web requests (reqwest) ask `for_url_for` for each request's proxy, so a
 //! change applies to clients already built. Mail servers (IMAP, POP3,
 //! SMTP, ManageSieve) and the other plain TCP connections open through
 //! `connect`, which makes the tunnel itself: HTTP CONNECT, SOCKS5 or
@@ -16,22 +16,46 @@
 //! would make itself (DKIM, SPF, DMARC, DANE) are left out
 //! (`local_dns_allowed`), and each server gets its own circuit (stream
 //! isolation by SOCKS credentials).
+//!
+//! Each account may have settings of its own instead of the profile's
+//! (`save_account`): a personal account over Tor or a SOCKS5 proxy beside
+//! a work account that goes straight to its Exchange server or follows the
+//! company's PAC file. A connection follows its `Route`: the account it is
+//! for, carried with what makes it (an IMAP sign-in, an SMTP `Endpoint`, a
+//! web client's `trust::Tls`), or the thread's (`scope`, set where work for
+//! one account runs), captured when a web client is built. A connection
+//! made for no account in particular (`Route::default`) follows the
+//! profile, except to a server only accounts with settings of their own
+//! use (their incoming and outgoing servers): then theirs, the most private
+//! where they differ (`State::claims`), so work that didn't say whose it
+//! was doesn't leave an account's Tor. Accounts with settings of their own
+//! have their own Tor circuits, their own PAC file's answers, and their own
+//! proxy password in the keychain.
+//!
+//! An organization's policy (`manage::policy`) may set the profile's
+//! settings (`set_managed`): as the default while none were saved, or, when
+//! locked, in place of the profile's and accounts' own, which Settings then
+//! can't change. Such settings carry no password.
 mod pac;
 mod tunnel;
 
 /// A PAC file's own process (`main.rs`): its flag, its entry point, and
-/// the allocator that limits its memory.
+/// the allocator that limits its memory (which the attachment preview's
+/// PDF renderer's process uses too).
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) use pac::{
     LimitedAllocator,
     child::{FLAG as PAC_WORKER_FLAG, main as pac_worker},
+    limit_memory as limit_process_memory,
 };
 pub(crate) use tunnel::TunnelError;
 
 use hyper_util::client::proxy::matcher::Matcher;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
+use std::marker::PhantomData;
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -43,6 +67,23 @@ use zeroize::Zeroizing;
 pub const PREFERENCE: &str = "network_proxy";
 /// The keychain entry of the proxy's password.
 const PASSWORD_SECRET: &str = "network-proxy-password";
+/// The preference accounts' own settings are saved under (a JSON object of
+/// `Settings` by account id), beside the profile's and for the same
+/// reasons: in the database, not shared.
+pub const ACCOUNTS_PREFERENCE: &str = "network_proxy_accounts";
+/// The keychain entry of an account's own proxy password: this, then the
+/// account's id.
+const ACCOUNT_PASSWORD_PREFIX: &str = "network-proxy-password-account-";
+/// The most accounts with settings of their own, and the longest JSON
+/// they're read from: past these, the saved value isn't Picacho's.
+const MAX_ACCOUNT_ROUTES: usize = 256;
+const MAX_ACCOUNTS_JSON: usize = 2 * 1024 * 1024;
+/// The most servers accounts' settings claim for connections made for no
+/// account in particular (`State::claims`).
+const MAX_CLAIMED_HOSTS: usize = 4096;
+/// The most web clients `kept_client` keeps for each use: one per route
+/// asked for, the least recently built going first.
+const MAX_KEPT_CLIENTS: usize = 16;
 /// How long fetching a PAC file may take.
 pub(crate) const FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Tor's SOCKS port (the Tor daemon's; Tor Browser's is 9150).
@@ -261,6 +302,36 @@ impl Settings {
             Ok(())
         }
     }
+
+    /// As an account's own settings: they cover every connection of the
+    /// account's, its mail servers' too (the profile's "mail servers too"
+    /// is the profile's choice; an account choosing its own route chose it
+    /// for all of them).
+    fn for_account(mut self) -> Self {
+        self.mail = true;
+        self
+    }
+
+    /// Whether connections may be made through these settings at all with
+    /// a proxy of their own (for `configured`).
+    fn proxied(&self) -> bool {
+        matches!(self.mode, Mode::Manual | Mode::Tor | Mode::Pac)
+    }
+}
+
+/// Whether `id` can be an account's id here: what Picacho makes (UUIDs) and
+/// tests use, and nothing that could change the keychain entry's meaning.
+pub(crate) fn valid_account_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'@'))
+}
+
+/// The keychain entry of account `id`'s own proxy password.
+fn account_secret(id: &str) -> String {
+    format!("{ACCOUNT_PASSWORD_PREFIX}{id}")
 }
 
 /// How a proxy is spoken to.
@@ -459,9 +530,13 @@ fn authority_host(host: &str) -> String {
     }
 }
 
-/// The settings in effect, with what they need at hand.
-struct Active {
+/// The settings in effect, with what they need at hand: the profile's, or
+/// an account's own.
+pub(crate) struct Active {
     settings: Settings,
+    /// The keychain entry of the password (`PASSWORD_SECRET`, or an
+    /// account's `account_secret`).
+    secret: String,
     /// The password, once read from the keychain: `None` until then.
     password: Mutex<Option<Option<Zeroizing<String>>>>,
     /// System: web requests' proxies, as reqwest would find them.
@@ -480,7 +555,24 @@ struct Active {
 }
 
 impl Active {
+    /// The profile's settings, with their own PAC worker.
     fn new(settings: Settings, password: Option<Option<Zeroizing<String>>>) -> Self {
+        Self::with_secret(
+            settings,
+            password,
+            PASSWORD_SECRET.to_owned(),
+            &mut PacPool::default(),
+        )
+    }
+
+    /// Settings whose password is in the keychain as `secret`; a PAC file
+    /// another of the same build already runs is shared (`pacs`).
+    fn with_secret(
+        settings: Settings,
+        password: Option<Option<Zeroizing<String>>>,
+        secret: String,
+        pacs: &mut PacPool,
+    ) -> Self {
         let (system_web, system_mail) = if settings.mode == Mode::System {
             let env = |names: [&str; 2]| {
                 names
@@ -499,7 +591,7 @@ impl Active {
         } else {
             (None, None)
         };
-        let pac = (settings.mode == Mode::Pac).then(|| pac::Pac::start(settings.pac_url.clone()));
+        let pac = (settings.mode == Mode::Pac).then(|| pacs.get(&settings.pac_url));
         let mut known = HashSet::new();
         match settings.mode {
             Mode::Manual => {
@@ -536,6 +628,7 @@ impl Active {
             .collect::<String>();
         Self {
             settings,
+            secret,
             password: Mutex::new(password),
             system_web,
             system_mail,
@@ -553,7 +646,7 @@ impl Active {
         }
         let mut slot = self.password.lock().unwrap_or_else(|e| e.into_inner());
         if slot.is_none() {
-            let read = crate::manage::store::read_secret_text(PASSWORD_SECRET);
+            let read = crate::manage::store::read_secret_text(&self.secret);
             if let Err(e) = &read {
                 eprintln!("Picacho: couldn't read the proxy's password: {e:#}");
             }
@@ -745,46 +838,523 @@ fn hop_of(intercept: &hyper_util::client::proxy::matcher::Intercept) -> Option<H
     })
 }
 
-/// The settings in effect, and the JSON they were loaded from.
-static ACTIVE: RwLock<Option<(Arc<Active>, String)>> = RwLock::new(None);
-
-fn current() -> Arc<Active> {
-    if let Some((active, _)) = &*ACTIVE.read().unwrap_or_else(|e| e.into_inner()) {
-        return active.clone();
+/// PAC workers by file address, shared by the settings of one build that
+/// name the same file: one worker (and process) per file, not per account.
+#[derive(Default)]
+struct PacPool(HashMap<String, Arc<pac::Pac>>);
+impl PacPool {
+    fn get(&mut self, url: &str) -> Arc<pac::Pac> {
+        self.0
+            .entry(url.to_owned())
+            .or_insert_with(|| pac::Pac::start(url.to_owned()))
+            .clone()
     }
-    let mut slot = ACTIVE.write().unwrap_or_else(|e| e.into_inner());
-    slot.get_or_insert_with(|| {
-        (
-            Arc::new(Active::new(Settings::default(), None)),
-            String::new(),
-        )
+}
+
+/// Whose settings a connection follows: an account's (its own where it has
+/// them, else the profile's), or no account's in particular. Cheap to
+/// clone; carried by what makes connections, and captured by web clients
+/// when they're built (`http_client_for`).
+#[derive(Clone, Default)]
+pub(crate) struct Route(Via);
+
+#[derive(Clone, Default)]
+enum Via {
+    /// No account in particular: the profile's settings, or those of the
+    /// accounts that claim the server (`State::claims`).
+    #[default]
+    Unscoped,
+    /// This account's own settings where it has them, else the profile's,
+    /// as they are when each connection is made.
+    Account(Arc<str>),
+    /// The settings an account had when pinned (`Route::pinned`), for work
+    /// that may outlive them (a sign-in revoked as the account goes).
+    Pinned(Arc<Active>),
+}
+
+impl Route {
+    /// Account `id`'s; no account's if `id` is empty.
+    pub(crate) fn account(id: &str) -> Self {
+        if id.is_empty() {
+            Self(Via::Unscoped)
+        } else {
+            Self(Via::Account(Arc::from(id)))
+        }
+    }
+    /// The route of the work running on this thread (`scope`), else no
+    /// account's.
+    pub(crate) fn ambient() -> Self {
+        SCOPE.try_with(|s| s.borrow().clone()).unwrap_or_default()
+    }
+    /// Whether this is `Route::account(id)`, without making one.
+    pub(crate) fn is_account(&self, id: &str) -> bool {
+        match &self.0 {
+            Via::Unscoped => id.is_empty(),
+            Via::Account(account) => **account == *id,
+            Via::Pinned(_) => false,
+        }
+    }
+    /// The account it is, where it names one (not a pinned route's).
+    pub(crate) fn account_id(&self) -> Option<String> {
+        match &self.0 {
+            Via::Account(account) => Some(account.to_string()),
+            Via::Unscoped | Via::Pinned(_) => None,
+        }
+    }
+    /// Whether this is some account's.
+    pub(crate) fn scoped(&self) -> bool {
+        !matches!(self.0, Via::Unscoped)
+    }
+    /// This route with the settings it has now, kept whatever happens to
+    /// them (the account removed, its settings changed).
+    pub(crate) fn pinned(&self) -> Self {
+        match &self.0 {
+            Via::Account(_) => Self(Via::Pinned(current().active_for(self, None))),
+            _ => self.clone(),
+        }
+    }
+    /// Makes this the route of this thread's work until the returned guard
+    /// is dropped (then the one before is again).
+    pub(crate) fn enter(&self) -> Scope {
+        let previous = SCOPE
+            .try_with(|s| std::mem::replace(&mut *s.borrow_mut(), self.clone()))
+            .ok();
+        Scope {
+            previous,
+            _thread: PhantomData,
+        }
+    }
+    /// What tells kept web clients of different routes apart.
+    fn key(&self) -> String {
+        match &self.0 {
+            Via::Unscoped => String::new(),
+            Via::Account(id) => format!("a:{id}"),
+            Via::Pinned(active) => format!("p:{:p}", Arc::as_ptr(active)),
+        }
+    }
+}
+
+impl PartialEq for Route {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Via::Unscoped, Via::Unscoped) => true,
+            (Via::Account(a), Via::Account(b)) => a == b,
+            (Via::Pinned(a), Via::Pinned(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+impl Eq for Route {}
+
+impl std::fmt::Debug for Route {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.0 {
+            Via::Unscoped => f.write_str("Route(unscoped)"),
+            Via::Account(id) => write!(f, "Route({id})"),
+            Via::Pinned(_) => f.write_str("Route(pinned)"),
+        }
+    }
+}
+
+thread_local! {
+    /// The route of the work running on this thread (`Route::enter`).
+    static SCOPE: RefCell<Route> = RefCell::new(Route::default());
+}
+
+/// Work for one route on this thread, until dropped (`Route::enter`). Not
+/// `Send`: it restores the thread it was made on.
+#[must_use = "the route applies only while the scope is kept"]
+pub(crate) struct Scope {
+    previous: Option<Route>,
+    _thread: PhantomData<*const ()>,
+}
+impl Drop for Scope {
+    fn drop(&mut self) {
+        if let Some(previous) = self.previous.take() {
+            let _ = SCOPE.try_with(|s| *s.borrow_mut() = previous);
+        }
+    }
+}
+
+/// Makes account `id`'s settings this thread's until the guard is dropped:
+/// what connects for it meanwhile without saying whose it is (DNS checks,
+/// web clients built now, plain connections) follows them.
+pub(crate) fn scope(id: &str) -> Scope {
+    Route::account(id).enter()
+}
+
+/// Every set of settings in effect: the profile's, and accounts' own.
+pub(crate) struct State {
+    profile: Arc<Active>,
+    accounts: HashMap<Arc<str>, Arc<Active>>,
+    /// Servers (`claim_key`) that connections made for no account follow
+    /// accounts' own settings to, rather than the profile's: those only
+    /// accounts with settings of their own use, or where accounts differ,
+    /// the most private of theirs (`privacy`). Empty while no account has
+    /// settings of its own.
+    claims: HashMap<String, Arc<Active>>,
+}
+
+impl State {
+    fn new(profile: Arc<Active>) -> Self {
+        Self {
+            profile,
+            accounts: HashMap::new(),
+            claims: HashMap::new(),
+        }
+    }
+
+    /// The settings `route` follows, to `host` where known.
+    fn active_for(&self, route: &Route, host: Option<&str>) -> Arc<Active> {
+        match &route.0 {
+            Via::Pinned(active) => active.clone(),
+            Via::Account(id) => self.accounts.get(id).unwrap_or(&self.profile).clone(),
+            Via::Unscoped => host
+                .filter(|_| !self.claims.is_empty())
+                .and_then(|h| self.claims.get(&claim_key(h)))
+                .unwrap_or(&self.profile)
+                .clone(),
+        }
+    }
+
+    fn actives(&self) -> impl Iterator<Item = &Arc<Active>> {
+        std::iter::once(&self.profile).chain(self.accounts.values())
+    }
+
+    /// Whether names may be looked up here for `route`'s work: not for an
+    /// account on Tor; and for work of no account in particular, only
+    /// while no account is (it may be that account's, said nowhere).
+    fn local_dns_allowed(&self, route: &Route) -> bool {
+        match &route.0 {
+            Via::Unscoped => self.actives().all(|a| a.settings.mode != Mode::Tor),
+            _ => self.active_for(route, None).settings.mode != Mode::Tor,
+        }
+    }
+}
+
+/// How private a way of connecting is, for servers accounts share
+/// (`State::claims`): Tor, then a proxy given by hand or a PAC file's, then
+/// the system's, then none.
+fn privacy(mode: Mode) -> u8 {
+    match mode {
+        Mode::Tor => 4,
+        Mode::Manual => 3,
+        Mode::Pac => 2,
+        Mode::System => 1,
+        Mode::Direct => 0,
+    }
+}
+
+/// A server's name as claims are kept: ASCII, lowercase, without brackets
+/// or a final dot.
+fn claim_key(host: &str) -> String {
+    let bare = host.trim().trim_matches(['[', ']']).trim_end_matches('.');
+    if bare.parse::<IpAddr>().is_ok() {
+        return bare.to_ascii_lowercase();
+    }
+    idna::domain_to_ascii(bare)
+        .unwrap_or_else(|_| bare.to_owned())
+        .to_ascii_lowercase()
+}
+
+/// The servers account `a` itself connects to, which its settings claim
+/// (`State::claims`): incoming, outgoing (its own and its addresses'), and
+/// Exchange's.
+fn servers_of(a: &crate::manage::model::Account) -> Vec<String> {
+    let mut hosts = vec![a.incoming_host.clone(), a.smtp_host.clone()];
+    if let Some(host) = url::Url::parse(&a.ews_url)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+    {
+        hosts.push(host);
+    }
+    hosts.extend(
+        a.identities
+            .iter()
+            .filter_map(|i| i.smtp.as_ref().map(|s| s.host.clone())),
+    );
+    let mut keys: Vec<String> = hosts
+        .iter()
+        .map(|h| claim_key(h))
+        .filter(|h| !h.is_empty() && !loopback(h))
+        .collect();
+    keys.sort();
+    keys.dedup();
+    keys
+}
+
+/// Which servers follow accounts' own settings when connected to for no
+/// account in particular (see `State::claims`).
+fn claims(
+    hosts: &[(String, Vec<String>)],
+    accounts: &HashMap<Arc<str>, Arc<Active>>,
+    profile: &Arc<Active>,
+) -> HashMap<String, Arc<Active>> {
+    if accounts.is_empty() {
+        return HashMap::new();
+    }
+    let mut by_host: HashMap<&str, Vec<&Arc<Active>>> = HashMap::new();
+    for (id, servers) in hosts {
+        let active = accounts.get(id.as_str()).unwrap_or(profile);
+        for host in servers {
+            if by_host.len() >= MAX_CLAIMED_HOSTS && !by_host.contains_key(host.as_str()) {
+                continue;
+            }
+            let candidates = by_host.entry(host.as_str()).or_default();
+            if !candidates.iter().any(|c| Arc::ptr_eq(c, active)) {
+                candidates.push(active);
+            }
+        }
+    }
+    by_host
+        .into_iter()
+        .filter_map(|(host, candidates)| {
+            // The most private; of equals, the first (accounts by id).
+            let best = candidates
+                .iter()
+                .copied()
+                .fold(None, |best: Option<&Arc<Active>>, c| match best {
+                    Some(b) if privacy(b.settings.mode) >= privacy(c.settings.mode) => Some(b),
+                    _ => Some(c),
+                })?;
+            (!Arc::ptr_eq(best, profile)).then(|| (host.to_owned(), best.clone()))
+        })
+        .collect()
+}
+
+/// What the settings in effect are built from, as saved.
+struct Saved {
+    profile: Settings,
+    accounts: BTreeMap<String, Settings>,
+    /// Each account's servers by id, in id order (`servers_of`); read only
+    /// while some account has settings of its own.
+    hosts: Vec<(String, Vec<String>)>,
+}
+
+/// Whose settings were just saved, built anew whether or not they changed
+/// (a PAC file fetched again), with the password set or cleared with them.
+struct Fresh {
+    target: Target,
+    password: Option<Option<Zeroizing<String>>>,
+}
+#[derive(Clone, PartialEq, Eq)]
+enum Target {
+    Profile,
+    Account(String),
+}
+
+/// The settings in effect for `saved`; what didn't change keeps what it
+/// has from `old` (its PAC worker, the password read, its Tor circuits).
+fn build(saved: &Saved, fresh: Option<Fresh>, old: Option<&State>) -> State {
+    let (target, mut preload) = match fresh {
+        Some(f) => (Some(f.target), Some(f.password)),
+        None => (None, None),
+    };
+    // PAC workers of the settings kept, shared with new settings naming
+    // the same file.
+    let mut pacs = PacPool::default();
+    let kept = |old_active: Option<&Arc<Active>>, settings: &Settings, renewed: bool| {
+        old_active
+            .filter(|a| !renewed && a.settings == *settings)
+            .cloned()
+    };
+    let old_accounts = old.map(|o| &o.accounts);
+    let renewed_profile = target == Some(Target::Profile);
+    let mut make = |settings: &Settings,
+                    secret: String,
+                    old_active: Option<&Arc<Active>>,
+                    renewed: bool,
+                    pacs: &mut PacPool|
+     -> Arc<Active> {
+        if let Some(active) = kept(old_active, settings, renewed) {
+            return active;
+        }
+        let password = if renewed {
+            preload.take().flatten()
+        } else {
+            None
+        };
+        // A password already read stays at hand, unless it changed.
+        let password = password.or_else(|| {
+            let old = old_active?;
+            if !(old.settings.has_password && settings.has_password) || old.secret != secret {
+                return None;
+            }
+            old.password
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone()
+        });
+        if renewed {
+            // Fetched again, not taken from another's worker.
+            Arc::new(Active::with_secret(
+                settings.clone(),
+                password,
+                secret,
+                &mut PacPool::default(),
+            ))
+        } else {
+            Arc::new(Active::with_secret(
+                settings.clone(),
+                password,
+                secret,
+                pacs,
+            ))
+        }
+    };
+    // First what is kept, so new settings can share its PAC workers.
+    let mut seed = |active: &Arc<Active>| {
+        if let Some(pac) = &active.pac {
+            pacs.0
+                .entry(active.settings.pac_url.clone())
+                .or_insert_with(|| pac.clone());
+        }
+    };
+    if let Some(old) = old {
+        if !renewed_profile && old.profile.settings == saved.profile {
+            seed(&old.profile);
+        }
+        for (id, active) in &old.accounts {
+            let renewed = target.as_ref() == Some(&Target::Account(id.to_string()));
+            if !renewed && saved.accounts.get(&**id) == Some(&active.settings) {
+                seed(active);
+            }
+        }
+    }
+    let profile = make(
+        &saved.profile,
+        PASSWORD_SECRET.to_owned(),
+        old.map(|o| &o.profile),
+        renewed_profile,
+        &mut pacs,
+    );
+    let accounts: HashMap<Arc<str>, Arc<Active>> = saved
+        .accounts
+        .iter()
+        .map(|(id, settings)| {
+            let renewed = target.as_ref() == Some(&Target::Account(id.clone()));
+            let old_active = old_accounts.and_then(|a| a.get(id.as_str()));
+            let active = make(settings, account_secret(id), old_active, renewed, &mut pacs);
+            (Arc::from(id.as_str()), active)
+        })
+        .collect();
+    let claims = claims(&saved.hosts, &accounts, &profile);
+    State {
+        profile,
+        accounts,
+        claims,
+    }
+}
+
+/// The settings in effect, with what they were built from: the saved JSON,
+/// a digest of the accounts' servers and the organization's settings' turn.
+struct Loaded {
+    state: Arc<State>,
+    profile_json: String,
+    accounts_json: String,
+    hosts: u64,
+    managed: u64,
+}
+static LOADED: RwLock<Option<Loaded>> = RwLock::new(None);
+
+/// Settings an organization's policy sets (`manage::policy`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Managed {
+    /// The profile's settings, normalized and checked; never a password.
+    pub settings: Settings,
+    /// They replace the profile's and accounts' own, and Settings can't
+    /// change them; otherwise they are only the default until the person
+    /// saves settings of their own.
+    pub locked: bool,
+}
+
+/// The organization's settings, with a turn counted at each change so the
+/// settings in effect are built again (`Loaded::managed`).
+static MANAGED: RwLock<(u64, Option<Managed>)> = RwLock::new((0, None));
+
+/// Puts an organization's settings in effect (`None`: none). Refused (and
+/// none set) where they aren't usable settings.
+pub fn set_managed(managed: Option<Managed>) -> Result<(), Problem> {
+    let managed = match managed {
+        Some(mut m) => {
+            m.settings = m.settings.normalized();
+            m.settings.has_password = false;
+            if let Err(problem) = m.settings.check(None) {
+                let mut slot = MANAGED.write().unwrap_or_else(|e| e.into_inner());
+                *slot = (slot.0 + 1, None);
+                return Err(problem);
+            }
+            Some(m)
+        }
+        None => None,
+    };
+    let mut slot = MANAGED.write().unwrap_or_else(|e| e.into_inner());
+    *slot = (slot.0 + 1, managed);
+    Ok(())
+}
+
+/// The organization's settings, if its policy sets any.
+pub fn managed() -> Option<Managed> {
+    MANAGED.read().unwrap_or_else(|e| e.into_inner()).1.clone()
+}
+
+/// Whether the organization's settings replace the person's.
+pub fn locked() -> bool {
+    managed().is_some_and(|m| m.locked)
+}
+
+fn managed_turn() -> (u64, Option<Managed>) {
+    MANAGED.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The profile's settings in effect: the organization's when locked or
+/// while none were saved, else those saved as `json`.
+fn effective_profile(json: &str, managed: Option<&Managed>) -> Settings {
+    match managed {
+        Some(m) if m.locked || json.trim().is_empty() => m.settings.clone(),
+        _ => parse(json),
+    }
+}
+
+/// Accounts' own settings in effect: none while the organization's are
+/// locked, else those saved as `json`.
+fn effective_accounts(json: &str, managed: Option<&Managed>) -> BTreeMap<String, Settings> {
+    if managed.is_some_and(|m| m.locked) {
+        return BTreeMap::new();
+    }
+    parse_accounts(json)
+}
+
+fn current() -> Arc<State> {
+    if let Some(loaded) = &*LOADED.read().unwrap_or_else(|e| e.into_inner()) {
+        return loaded.state.clone();
+    }
+    let mut slot = LOADED.write().unwrap_or_else(|e| e.into_inner());
+    slot.get_or_insert_with(|| Loaded {
+        state: Arc::new(State::new(Arc::new(Active::new(Settings::default(), None)))),
+        profile_json: String::new(),
+        accounts_json: String::new(),
+        hosts: 0,
+        managed: 0,
     })
-    .0
+    .state
     .clone()
 }
 
-fn install(settings: Settings, password: Option<Option<Zeroizing<String>>>, json: String) {
-    let mut slot = ACTIVE.write().unwrap_or_else(|e| e.into_inner());
-    // A password already read stays at hand, unless it changed.
-    let password = password.or_else(|| {
-        let (old, _) = slot.as_ref()?;
-        if !(old.settings.has_password && settings.has_password) {
-            return None;
-        }
-        old.password
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-    });
-    *slot = Some((Arc::new(Active::new(settings, password)), json));
-}
-
-/// The settings as saved in `store` (the defaults where none or unreadable).
+/// The profile's settings as saved in `store` (the defaults where none or
+/// unreadable), or the organization's where they apply
+/// (`effective_profile`).
 pub fn saved(store: &crate::manage::store::Store) -> Settings {
-    parse(&store.preference(PREFERENCE).unwrap_or_default())
+    effective_profile(
+        &store.preference(PREFERENCE).unwrap_or_default(),
+        managed().as_ref(),
+    )
 }
 
 fn parse(json: &str) -> Settings {
+    if json.len() > MAX_ACCOUNTS_JSON {
+        return Settings::default();
+    }
     serde_json::from_str::<Settings>(json)
         .ok()
         .map(Settings::normalized)
@@ -792,20 +1362,112 @@ fn parse(json: &str) -> Settings {
         .unwrap_or_default()
 }
 
-/// Loads the saved settings for this process's connections, if they
-/// changed (every process that opens the store, and the background
-/// checks, which another process's Settings may have changed meanwhile).
-pub fn load(store: &crate::manage::store::Store) {
-    let json = store.preference(PREFERENCE).unwrap_or_default();
-    if ACTIVE
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .as_ref()
-        .is_some_and(|(_, loaded)| *loaded == json)
+/// Accounts' own settings as saved: each that is valid, by account id. An
+/// unreadable entry is left out, not the others with it.
+fn parse_accounts(json: &str) -> BTreeMap<String, Settings> {
+    if json.trim().is_empty() || json.len() > MAX_ACCOUNTS_JSON {
+        return BTreeMap::new();
+    }
+    let Ok(entries) = serde_json::from_str::<BTreeMap<String, serde_json::Value>>(json) else {
+        return BTreeMap::new();
+    };
+    entries
+        .into_iter()
+        .filter(|(id, _)| valid_account_id(id))
+        .filter_map(|(id, value)| {
+            let settings = serde_json::from_value::<Settings>(value)
+                .ok()?
+                .normalized()
+                .for_account();
+            settings.check(None).is_ok().then_some((id, settings))
+        })
+        .take(MAX_ACCOUNT_ROUTES)
+        .collect()
+}
+
+/// Accounts' own settings as saved in `store`, by account id (none while
+/// the organization's are locked).
+pub fn saved_accounts(store: &crate::manage::store::Store) -> BTreeMap<String, Settings> {
+    effective_accounts(
+        &store.preference(ACCOUNTS_PREFERENCE).unwrap_or_default(),
+        managed().as_ref(),
+    )
+}
+
+/// Account `id`'s own settings as saved in `store`; `None` where it
+/// follows the profile's.
+#[cfg(test)]
+pub fn saved_account(store: &crate::manage::store::Store, id: &str) -> Option<Settings> {
+    saved_accounts(store).remove(id)
+}
+
+/// Each account's servers, by id (`servers_of`).
+fn account_hosts(store: &crate::manage::store::Store) -> Vec<(String, Vec<String>)> {
+    let mut hosts: Vec<(String, Vec<String>)> = store
+        .accounts()
+        .unwrap_or_default()
+        .iter()
+        .map(|a| (a.id.clone(), servers_of(a)))
+        .collect();
+    hosts.sort_by(|a, b| a.0.cmp(&b.0));
+    hosts
+}
+
+fn digest(hosts: &[(String, Vec<String>)]) -> u64 {
+    use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(hosts)
+}
+
+/// Builds the settings in effect from `store` anew if anything they're
+/// built from changed, or `fresh` names settings just saved.
+fn refresh(store: &crate::manage::store::Store, fresh: Option<Fresh>) {
+    let profile_json = store.preference(PREFERENCE).unwrap_or_default();
+    let accounts_json = store.preference(ACCOUNTS_PREFERENCE).unwrap_or_default();
+    let (managed_turn, managed) = managed_turn();
+    let accounts = effective_accounts(&accounts_json, managed.as_ref());
+    // Accounts' servers matter only while some have settings of their own.
+    let hosts = if accounts.is_empty() {
+        Vec::new()
+    } else {
+        account_hosts(store)
+    };
+    let hosts_digest = digest(&hosts);
+    if fresh.is_none()
+        && LOADED
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|l| {
+                l.profile_json == profile_json
+                    && l.accounts_json == accounts_json
+                    && l.hosts == hosts_digest
+                    && l.managed == managed_turn
+            })
     {
         return;
     }
-    install(parse(&json), None, json);
+    let saved = Saved {
+        profile: effective_profile(&profile_json, managed.as_ref()),
+        accounts,
+        hosts,
+    };
+    let mut slot = LOADED.write().unwrap_or_else(|e| e.into_inner());
+    let state = build(&saved, fresh, slot.as_ref().map(|l| &*l.state));
+    *slot = Some(Loaded {
+        state: Arc::new(state),
+        profile_json,
+        accounts_json,
+        hosts: hosts_digest,
+        managed: managed_turn,
+    });
+}
+
+/// Loads the saved settings for this process's connections, if they
+/// changed (every process that opens the store, and the background
+/// checks, which another process's Settings may have changed meanwhile):
+/// the profile's, accounts' own, and the servers accounts use.
+pub fn load(store: &crate::manage::store::Store) {
+    refresh(store, None);
 }
 
 /// What happens to the saved password.
@@ -813,6 +1475,48 @@ pub enum PasswordChange {
     Keep,
     Set(Zeroizing<String>),
     Clear,
+}
+
+/// Normalizes and checks `settings`, with the password being typed.
+fn checked(settings: Settings, password: &PasswordChange) -> anyhow::Result<Settings> {
+    let settings = settings.normalized();
+    let typed = match password {
+        PasswordChange::Set(p) => Some(p.as_str()),
+        _ => None,
+    };
+    settings
+        .check(typed)
+        .map_err(|p| anyhow::anyhow!(p.message()))?;
+    Ok(settings)
+}
+
+/// Writes or removes the password kept as `secret` for `settings` (which
+/// had one saved when `had`), noting in them whether there is one; returns
+/// it when it was set or cleared now. Blocks on the keychain.
+fn keep_password(
+    secret: &str,
+    settings: &mut Settings,
+    had: bool,
+    password: PasswordChange,
+) -> anyhow::Result<Option<Option<Zeroizing<String>>>> {
+    Ok(match password {
+        PasswordChange::Set(p) if !p.is_empty() => {
+            crate::manage::store::write_secret_text(secret, &p)?;
+            settings.has_password = true;
+            Some(Some(p))
+        }
+        PasswordChange::Set(_) | PasswordChange::Clear => {
+            if settings.has_password || had {
+                crate::manage::store::delete_secret(secret)?;
+            }
+            settings.has_password = false;
+            Some(None)
+        }
+        PasswordChange::Keep => {
+            settings.has_password = had;
+            None
+        }
+    })
 }
 
 /// Saves `settings` (and the password, to the keychain) and applies them
@@ -823,63 +1527,128 @@ pub fn save(
     settings: Settings,
     password: PasswordChange,
 ) -> anyhow::Result<()> {
-    let mut settings = settings.normalized();
-    let typed = match &password {
-        PasswordChange::Set(p) => Some(p.as_str()),
-        _ => None,
-    };
-    settings
-        .check(typed)
-        .map_err(|p| anyhow::anyhow!(p.message()))?;
-    let preloaded = match password {
-        PasswordChange::Set(p) if !p.is_empty() => {
-            crate::manage::store::write_secret_text(PASSWORD_SECRET, &p)?;
-            settings.has_password = true;
-            Some(Some(p))
-        }
-        PasswordChange::Set(_) | PasswordChange::Clear => {
-            if settings.has_password || saved(store).has_password {
-                crate::manage::store::delete_secret(PASSWORD_SECRET)?;
-            }
-            settings.has_password = false;
-            Some(None)
-        }
-        PasswordChange::Keep => {
-            settings.has_password = saved(store).has_password;
-            None
-        }
-    };
+    anyhow::ensure!(!locked(), t!("network-set-by-organization"));
+    let mut settings = checked(settings, &password)?;
+    // The password saved before, not the organization's settings' (none).
+    let had = parse(&store.preference(PREFERENCE).unwrap_or_default()).has_password;
+    let preloaded = keep_password(PASSWORD_SECRET, &mut settings, had, password)?;
     let json = serde_json::to_string(&settings)?;
     store.set_preference(PREFERENCE, &json)?;
-    install(settings, preloaded, json);
+    refresh(
+        store,
+        Some(Fresh {
+            target: Target::Profile,
+            password: preloaded,
+        }),
+    );
     Ok(())
+}
+
+/// Saves account `id`'s own settings (`None`: it follows the profile's
+/// again, and its own password is forgotten) and applies them to this
+/// process's connections. Blocks on the keychain: not for the interface's
+/// thread.
+pub fn save_account(
+    store: &crate::manage::store::Store,
+    id: &str,
+    settings: Option<Settings>,
+    password: PasswordChange,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(valid_account_id(id), "not an account's id");
+    // Forgetting an account's settings as it is removed works while locked.
+    anyhow::ensure!(
+        settings.is_none() || !locked(),
+        t!("network-set-by-organization")
+    );
+    let mut all = parse_accounts(&store.preference(ACCOUNTS_PREFERENCE).unwrap_or_default());
+    let secret = account_secret(id);
+    let had = all.get(id).is_some_and(|s| s.has_password);
+    let preloaded = match settings {
+        None => {
+            if all.remove(id).is_some() && had {
+                crate::manage::store::delete_secret(&secret)?;
+            }
+            Some(None)
+        }
+        Some(settings) => {
+            let mut settings = checked(settings, &password)?.for_account();
+            anyhow::ensure!(
+                all.contains_key(id) || all.len() < MAX_ACCOUNT_ROUTES,
+                "too many accounts with network settings of their own"
+            );
+            let preloaded = keep_password(&secret, &mut settings, had, password)?;
+            all.insert(id.to_owned(), settings);
+            preloaded
+        }
+    };
+    if all.is_empty() {
+        store.remove_preference(ACCOUNTS_PREFERENCE)?;
+    } else {
+        store.set_preference(ACCOUNTS_PREFERENCE, &serde_json::to_string(&all)?)?;
+    }
+    refresh(
+        store,
+        Some(Fresh {
+            target: Target::Account(id.to_owned()),
+            password: preloaded,
+        }),
+    );
+    Ok(())
+}
+
+/// Forgets account `id`'s own settings and password, as it is removed.
+/// Blocks on the keychain.
+pub fn forget_account(store: &crate::manage::store::Store, id: &str) -> anyhow::Result<()> {
+    let all = parse_accounts(&store.preference(ACCOUNTS_PREFERENCE).unwrap_or_default());
+    if !valid_account_id(id) || !all.contains_key(id) {
+        return Ok(());
+    }
+    save_account(store, id, None, PasswordChange::Clear)
 }
 
 /// Whether Picacho may look names up itself, with the system's resolver
 /// (DKIM, SPF, DMARC and DANE checks, and the checks that keep requests
-/// from reaching the local network): not with Tor, where every lookup
-/// would tell the network which servers and senders are involved.
+/// from reaching the local network), for the work on this thread
+/// (`local_dns_allowed_for`).
 pub(crate) fn local_dns_allowed() -> bool {
-    current().settings.mode != Mode::Tor
+    local_dns_allowed_for(&Route::ambient())
+}
+
+/// Whether Picacho may look names up itself for `route`'s work: not with
+/// Tor, where every lookup would tell the network which servers and
+/// senders are involved; and for work of no account in particular, not
+/// while any account goes through Tor (it may be that account's).
+pub(crate) fn local_dns_allowed_for(route: &Route) -> bool {
+    current().local_dns_allowed(route)
+}
+
+/// Whether `route`'s connections go through Tor.
+pub(crate) fn tor_for(route: &Route) -> bool {
+    current().active_for(route, None).settings.mode == Mode::Tor
 }
 
 /// Connections Picacho doesn't make itself, so can't send through a proxy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unroutable {
-    /// Proton's API client and its push receiver, which follow only the
-    /// system's proxy.
-    Proton,
+    /// Proton's push receiver (Firebase's connection), which follows only
+    /// the system's proxy, and the registration that ties an account to it.
+    ProtonPush,
     /// The system's Kerberos, which finds and asks its realm's servers
     /// (KDCs) itself, as its own settings say.
     Kerberos,
 }
 
-/// Fails with Tor for connections Picacho can't route itself (`what`):
-/// those would leave Tor, so they aren't made.
+/// Fails with Tor, for the work on this thread, for connections Picacho
+/// can't route itself (`what`): those would leave Tor, so they aren't made.
 pub(crate) fn ensure_routable(what: Unroutable) -> anyhow::Result<()> {
-    if current().settings.mode == Mode::Tor {
+    ensure_routable_for(&Route::ambient(), what)
+}
+
+/// `ensure_routable` for `route`'s work.
+pub(crate) fn ensure_routable_for(route: &Route, what: Unroutable) -> anyhow::Result<()> {
+    if tor_for(route) {
         anyhow::bail!(match what {
-            Unroutable::Proton => t!("sync-proxy-not-through-tor"),
+            Unroutable::ProtonPush => t!("sync-proxy-proton-push-not-through-tor"),
             Unroutable::Kerberos => t!("sync-proxy-kerberos-not-through-tor"),
         });
     }
@@ -887,53 +1656,81 @@ pub(crate) fn ensure_routable(what: Unroutable) -> anyhow::Result<()> {
 }
 
 /// Whether the proxy refuses to connect to this computer and its network
-/// itself: Tor does (`ClientRejectInternalAddresses`, and exits'
-/// `ExitPolicyRejectPrivate`).
+/// itself, for the work on this thread: Tor does
+/// (`ClientRejectInternalAddresses`, and exits' `ExitPolicyRejectPrivate`).
 pub(crate) fn filters_egress() -> bool {
-    current().settings.mode == Mode::Tor
+    filters_egress_for(&Route::ambient())
 }
 
-/// Whether any proxy is in use.
-pub(crate) fn configured() -> bool {
-    let active = current();
-    match active.settings.mode {
-        Mode::Direct => false,
-        Mode::System => !active
-            .known_hosts
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_empty(),
-        Mode::Manual | Mode::Tor | Mode::Pac => true,
+/// `filters_egress` for `route`'s connections.
+pub(crate) fn filters_egress_for(route: &Route) -> bool {
+    tor_for(route)
+}
+
+impl Active {
+    /// Whether these settings use any proxy.
+    fn configured(&self) -> bool {
+        match self.settings.mode {
+            Mode::Direct => false,
+            Mode::System => !self
+                .known_hosts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty(),
+            Mode::Manual | Mode::Tor | Mode::Pac => true,
+        }
     }
 }
 
-/// Whether `name` is a proxy's own name (which may be on the local network).
-pub(crate) fn is_proxy_host(name: &str) -> bool {
-    let name = name.trim_matches(['[', ']']).to_ascii_lowercase();
-    current()
-        .known_hosts
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .contains(&name)
+/// Whether any proxy is in use for the work on this thread; for work of no
+/// account in particular, whether the profile or any account uses one.
+pub(crate) fn configured() -> bool {
+    let route = Route::ambient();
+    let state = current();
+    if route.scoped() {
+        return state.active_for(&route, None).configured();
+    }
+    state.profile.configured() || state.accounts.values().any(|a| a.settings.proxied())
 }
 
-/// Whether a web request to `url` goes through a proxy.
+/// Whether `name` is a proxy's own name (which may be on the local
+/// network): the profile's or any account's.
+pub(crate) fn is_proxy_host(name: &str) -> bool {
+    let name = name.trim_matches(['[', ']']).to_ascii_lowercase();
+    current().actives().any(|a| {
+        a.known_hosts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&name)
+    })
+}
+
+/// Whether a web request to `url` goes through a proxy, for the work on
+/// this thread.
 pub(crate) fn intercepts(url: &url::Url) -> bool {
+    intercepts_for(&Route::ambient(), url)
+}
+
+/// Whether `route`'s web request to `url` goes through a proxy.
+pub(crate) fn intercepts_for(route: &Route, url: &url::Url) -> bool {
     let (Some(host), Some(port)) = (url.host_str(), url.port_or_known_default()) else {
         return false;
     };
     matches!(
-        current().ways(url.scheme(), host, port, false).first(),
+        current()
+            .active_for(route, Some(host))
+            .ways(url.scheme(), host, port, false)
+            .first(),
         Some(Way::Proxy(_))
     )
 }
 
-/// The proxy for a web request to `url`, as reqwest takes it, or `None` to
-/// go straight there.
-pub(crate) fn for_url(url: &url::Url) -> Option<url::Url> {
+/// The proxy for `route`'s web request to `url`, as reqwest takes it, or
+/// `None` to go straight there.
+pub(crate) fn for_url_for(route: &Route, url: &url::Url) -> Option<url::Url> {
     let host = url.host_str()?;
     let port = url.port_or_known_default()?;
-    let active = current();
+    let active = current().active_for(route, Some(host));
     for way in active.ways(url.scheme(), host, port, false) {
         match way {
             Way::Direct => return None,
@@ -950,36 +1747,147 @@ pub(crate) fn for_url(url: &url::Url) -> Option<url::Url> {
         .then(|| url::Url::parse("socks5h://unusable.invalid:9").expect("a valid URL"))
 }
 
-/// The proxy every web client takes: asked per request, so Settings'
-/// changes apply to clients already built.
-pub(crate) fn reqwest_proxy() -> reqwest::Proxy {
-    reqwest::Proxy::custom(for_url)
+/// The proxy a web client takes for `route`'s requests: asked per request,
+/// so Settings' changes apply to clients already built.
+pub(crate) fn reqwest_proxy_for(route: Route) -> reqwest::Proxy {
+    reqwest::Proxy::custom(move |url| for_url_for(&route, url))
 }
 
-/// A blocking web client's builder with the proxy set, and the
-/// certificate authorities Settings → Network → Certificates trusts.
+/// A blocking web client's builder with the proxy set for the work on
+/// this thread, and the certificate authorities Settings → Network →
+/// Certificates trusts.
 pub(crate) fn http_client() -> reqwest::blocking::ClientBuilder {
-    crate::sync::trust::add_web_roots(reqwest::blocking::Client::builder().proxy(reqwest_proxy()))
+    http_client_for(Route::ambient())
 }
 
-/// A web client kept in `slot`, built by `build` the first time and again
-/// once the trust settings change (`http_client` builds their authorities
-/// in; the proxy is looked up for each request, so it may change freely).
-/// Building one per request loaded the system's roots again, started a
-/// thread, and kept no connection for the next.
+/// `http_client` for `route`'s requests.
+pub(crate) fn http_client_for(route: Route) -> reqwest::blocking::ClientBuilder {
+    crate::sync::trust::add_web_roots(
+        reqwest::blocking::Client::builder().proxy(reqwest_proxy_for(route)),
+    )
+}
+
+/// Web clients kept for one use (`kept_client`): by trust settings'
+/// generation and route.
+pub(crate) struct KeptClients(Mutex<Vec<(u64, String, reqwest::blocking::Client)>>);
+impl KeptClients {
+    pub(crate) const fn new() -> Self {
+        Self(Mutex::new(Vec::new()))
+    }
+}
+
+/// A web client kept in `slot` for the work on this thread's route, built
+/// by `build` the first time and again once the trust settings change
+/// (`http_client` builds their authorities in; the proxy is looked up for
+/// each request, so it may change freely). Building one per request loaded
+/// the system's roots again, started a thread, and kept no connection for
+/// the next. Each route has its own: one account's connections are never
+/// another's (a kept connection would go the other's way).
 pub(crate) fn kept_client(
-    slot: &'static std::sync::Mutex<Option<(u64, reqwest::blocking::Client)>>,
+    slot: &'static KeptClients,
     build: impl FnOnce() -> anyhow::Result<reqwest::blocking::Client>,
 ) -> anyhow::Result<reqwest::blocking::Client> {
     let generation = crate::sync::trust::generation();
-    if let Some((built, client)) = &*slot.lock().unwrap_or_else(|e| e.into_inner())
-        && *built == generation
+    let key = Route::ambient().key();
     {
-        return Ok(client.clone());
+        let mut kept = slot.0.lock().unwrap_or_else(|e| e.into_inner());
+        kept.retain(|(built, ..)| *built == generation);
+        if let Some((_, _, client)) = kept.iter().find(|(_, k, _)| *k == key) {
+            return Ok(client.clone());
+        }
     }
     let client = build()?;
-    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((generation, client.clone()));
+    let mut kept = slot.0.lock().unwrap_or_else(|e| e.into_inner());
+    kept.retain(|(built, k, _)| *built == generation && *k != key);
+    if kept.len() >= MAX_KEPT_CLIENTS {
+        kept.remove(0);
+    }
+    kept.push((generation, key, client.clone()));
     Ok(client)
+}
+
+/// The proxy a webview should be given for `route`'s page at `url` (Proton's
+/// human verification): `Ok(None)` to leave it the system's way;
+/// `Err` where a webview can't follow the route (a proxy that wants a
+/// password, one over TLS, SOCKS4, or none on this system), so the page
+/// isn't shown rather than shown around it.
+pub(crate) fn webview_proxy(route: &Route, url: &url::Url) -> anyhow::Result<Option<WebviewProxy>> {
+    let active = current().active_for(route, url.host_str());
+    webview_proxy_of(&active, url)
+}
+
+/// `webview_proxy` by `active`'s settings.
+fn webview_proxy_of(active: &Active, url: &url::Url) -> anyhow::Result<Option<WebviewProxy>> {
+    let host = url.host_str().unwrap_or_default();
+    let port = url.port_or_known_default().unwrap_or(443);
+    let refused = || anyhow::anyhow!(t!("sync-proxy-webview-cannot-follow"));
+    if active.settings.mode == Mode::System {
+        return Ok(None);
+    }
+    let way = active
+        .ways(url.scheme(), host, port, false)
+        .into_iter()
+        .next();
+    let hop = match way {
+        None | Some(Way::Direct) if active.settings.mode != Mode::Tor => return Ok(None),
+        Some(Way::Proxy(hop)) => hop,
+        _ => return Err(refused()),
+    };
+    let socks = match hop.protocol {
+        Protocol::Http => false,
+        // Webviews look names up through SOCKS5 proxies themselves.
+        Protocol::Socks5 { .. } => true,
+        Protocol::Https | Protocol::Socks4 => return Err(refused()),
+    };
+    // Tor's isolation credentials are optional; a proxy's password can't be given.
+    let needs_password = match &hop.auth {
+        Auth::None | Auth::Isolated => false,
+        Auth::Configured | Auth::Given(..) | Auth::Header(_) => true,
+    };
+    if needs_password || !cfg!(any(target_os = "linux", target_os = "freebsd", windows)) {
+        return Err(refused());
+    }
+    Ok(Some(WebviewProxy {
+        socks,
+        host: hop.host,
+        port: hop.port,
+    }))
+}
+
+/// A proxy for a webview (`webview_proxy`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+pub(crate) struct WebviewProxy {
+    /// SOCKS5 rather than HTTP CONNECT.
+    pub(crate) socks: bool,
+    pub(crate) host: String,
+    pub(crate) port: u16,
+}
+// Phones show the page in the app's own webview, which takes no proxy.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+impl WebviewProxy {
+    /// One line, as the verification window reads it from its input:
+    /// `socks5 host port` or `http host port`.
+    pub(crate) fn line(&self) -> String {
+        format!(
+            "{} {} {}",
+            if self.socks { "socks5" } else { "http" },
+            self.host,
+            self.port
+        )
+    }
+    /// The line `line` wrote, if it is one (and names a server a proxy can be).
+    pub(crate) fn parse(line: &str) -> Option<Self> {
+        let mut words = line.split_ascii_whitespace();
+        let socks = match words.next()? {
+            "socks5" => true,
+            "http" => false,
+            _ => return None,
+        };
+        let host = proxy_host(words.next()?)?;
+        let port: u16 = words.next()?.parse().ok().filter(|p| *p != 0)?;
+        words.next().is_none().then_some(Self { socks, host, port })
+    }
 }
 
 /// Why a connection couldn't be made.
@@ -1077,14 +1985,26 @@ impl Patience {
 }
 
 /// Connects to `host`:`port` for `service`, through the proxy Settings
-/// name for it. Blocks.
+/// name for it, for the work on this thread (its `Route`). Blocks.
 pub(crate) fn connect(
     service: Service,
     host: &str,
     port: u16,
     patience: Patience,
 ) -> Result<TcpStream, ConnectError> {
-    connect_with(&current(), service, host, port, patience, false).map(|(s, _)| s)
+    connect_for(&Route::ambient(), service, host, port, patience)
+}
+
+/// `connect` for `route`'s work.
+pub(crate) fn connect_for(
+    route: &Route,
+    service: Service,
+    host: &str,
+    port: u16,
+    patience: Patience,
+) -> Result<TcpStream, ConnectError> {
+    let active = current().active_for(route, Some(host));
+    connect_with(&active, service, host, port, patience, false).map(|(s, _)| s)
 }
 
 /// `connect` to a server another server named (a stranger's choice): never
@@ -1096,7 +2016,8 @@ pub(crate) fn connect_public(
     port: u16,
     patience: Patience,
 ) -> Result<TcpStream, ConnectError> {
-    connect_with(&current(), service, host, port, patience, true).map(|(s, _)| s)
+    let active = current().active_for(&Route::ambient(), Some(host));
+    connect_with(&active, service, host, port, patience, true).map(|(s, _)| s)
 }
 
 /// Connects by the first of `active`'s ways that works; returns the
@@ -1130,11 +2051,16 @@ fn connect_with(
                 .map_err(error),
             Way::Proxy(hop) => {
                 // Through a proxy, which looks the name up itself: refused
-                // unless the proxy refuses the local network itself.
+                // unless the proxy refuses the local network itself. These
+                // settings' own: Tor refuses it, and names aren't looked
+                // up here for a connection through Tor.
+                let tor = active.settings.mode == Mode::Tor;
                 if public_only
-                    && crate::sync::public_net::proxied_reaches_inside(
+                    && crate::sync::public_net::proxied_reaches_inside_for(
                         &ascii,
-                        crate::sync::public_net::proxy_filters_egress(),
+                        tor || crate::sync::public_net::proxy_filters_egress_declared(),
+                        tor,
+                        !tor,
                     )
                 {
                     Err(error(Failure::ProxiedInside))
@@ -1310,14 +2236,35 @@ pub fn test(
     password: PasswordChange,
     target: Option<TestTarget>,
 ) -> anyhow::Result<String> {
-    let mut settings = settings.normalized();
-    let typed = match &password {
-        PasswordChange::Set(p) => Some(p.as_str()),
-        _ => None,
-    };
-    settings
-        .check(typed)
-        .map_err(|p| anyhow::anyhow!(p.message()))?;
+    let kept = current().profile.settings.has_password;
+    try_settings(settings, password, kept, PASSWORD_SECRET.to_owned(), target)
+}
+
+/// `test` for account `id`'s own settings (not yet saved), whose saved
+/// password, if any, is the account's.
+pub fn test_account(
+    id: &str,
+    settings: Settings,
+    password: PasswordChange,
+    target: Option<TestTarget>,
+) -> anyhow::Result<String> {
+    anyhow::ensure!(valid_account_id(id), "not an account's id");
+    let kept = current()
+        .accounts
+        .get(id)
+        .is_some_and(|a| a.settings.has_password);
+    let settings = settings.for_account();
+    try_settings(settings, password, kept, account_secret(id), target)
+}
+
+fn try_settings(
+    settings: Settings,
+    password: PasswordChange,
+    kept: bool,
+    secret: String,
+    target: Option<TestTarget>,
+) -> anyhow::Result<String> {
+    let mut settings = checked(settings, &password)?;
     let preloaded = match password {
         PasswordChange::Set(p) => {
             settings.has_password = !p.is_empty();
@@ -1328,11 +2275,11 @@ pub fn test(
             Some(None)
         }
         PasswordChange::Keep => {
-            settings.has_password = current().settings.has_password;
+            settings.has_password = kept;
             None
         }
     };
-    let active = Active::new(settings, preloaded);
+    let active = Active::with_secret(settings, preloaded, secret, &mut PacPool::default());
     if let Some(pac) = &active.pac {
         pac.check()
             .map_err(|e| anyhow::anyhow!(t!("sync-proxy-pac-failed", error = e)))?;
@@ -1410,9 +2357,18 @@ pub fn system_proxies() -> (Option<String>, Option<String>) {
     (label(false), label(true))
 }
 
-/// The last failure of the PAC file in effect, if any.
+/// The last failure of the profile's PAC file in effect, if any.
 pub fn pac_error() -> Option<String> {
-    current().pac.as_ref().and_then(|p| p.last_error())
+    current().profile.pac.as_ref().and_then(|p| p.last_error())
+}
+
+/// The last failure of account `id`'s own PAC file in effect, if any.
+pub fn pac_error_for(id: &str) -> Option<String> {
+    current()
+        .accounts
+        .get(id)
+        .and_then(|a| a.pac.as_ref())
+        .and_then(|p| p.last_error())
 }
 
 #[cfg(test)]

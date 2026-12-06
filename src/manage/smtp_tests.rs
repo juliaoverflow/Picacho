@@ -254,6 +254,25 @@ fn bcc_never_goes_out_but_stays_in_sent() -> Result<()> {
     );
     // The Sent copy is otherwise the message as sent.
     assert!(sent.ends_with(&t.text()), "{sent}");
+    // Settings → Diagnostics recorded the send, and what the outgoing
+    // server said after STARTTLS (its EHLO keywords, its SASL).
+    let runs = b.store.sync_runs(&a.id, 10)?;
+    assert!(
+        runs.iter()
+            .any(|r| r.kind == "send" && r.ok && r.protocol == "SMTP")
+    );
+    let report = crate::manage::diagnostics::reports(&b.store, std::slice::from_ref(&a)).remove(0);
+    let outgoing = report
+        .endpoints
+        .iter()
+        .find(|e| e.endpoint.protocol == crate::sync::health::Protocol::Smtp)
+        .expect("the outgoing server");
+    assert_eq!(outgoing.endpoint.upgrade, crate::sync::trust::Upgrade::Smtp);
+    let said = outgoing.server.as_ref().expect("its EHLO is noted");
+    assert_eq!(said.capabilities, vec!["AUTH PLAIN".to_owned()]);
+    assert_eq!(said.sasl, vec!["PLAIN".to_owned()]);
+    let handshake = outgoing.handshake.as_ref().expect("its handshake is noted");
+    assert_eq!(handshake.upgrade, crate::sync::trust::Upgrade::Smtp);
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())
@@ -1487,6 +1506,40 @@ fn too_large_messages_share_their_files_as_links() -> Result<()> {
     );
     // The draft's own files are as they were.
     assert_eq!(std::fs::metadata(&photo)?.len() as usize, bytes.len());
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// A draft written from a plus address of the account's (here or in
+/// another app) opens to go from it again; others' addresses don't.
+#[test]
+fn drafts_from_a_plus_address_go_from_it_again() -> Result<()> {
+    let (b, a, path) = backend(&[])?;
+    let d = Draft {
+        id: "tagged".into(),
+        account: a.id.clone(),
+        to: "ana@example.org".into(),
+        subject: "Order".into(),
+        body: "Hello".into(),
+        plus_tag: "shop".into(),
+        ..Draft::default()
+    };
+    let uploaded = crate::sync::smtp::build(&a, &d, true)?.formatted();
+    let back = b.draft_from(&a, "tagged-back", &uploaded)?;
+    assert_eq!(back.plus_tag, "shop");
+    assert!(back.identity.is_empty());
+    let tagged = format!(
+        "From: Me <{}>\r\nTo: ana@example.org\r\nSubject: x\r\n\r\nHi\r\n",
+        crate::manage::subaddress::tagged(&a.email, "news").unwrap()
+    );
+    assert_eq!(
+        b.draft_from(&a, "other", tagged.as_bytes())?.plus_tag,
+        "news"
+    );
+    let theirs =
+        b"From: you+news@elsewhere.example\r\nTo: ana@example.org\r\nSubject: x\r\n\r\nHi\r\n";
+    assert!(b.draft_from(&a, "theirs", theirs)?.plus_tag.is_empty());
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())

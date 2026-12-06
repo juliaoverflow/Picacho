@@ -33,9 +33,12 @@ use webauthn_authenticator_rs::{
     types::{CableRequestType, CableState, EnrollSampleStatus},
     ui::UiCallback,
 };
+use webauthn_authenticator_rs::{ctap2::CtapAuthenticator, transport::Token};
 use webauthn_rs_proto::{
-    AllowCredentials, PublicKeyCredentialRequestOptions, UserVerificationPolicy,
+    AllowCredentials, PublicKeyCredential, PublicKeyCredentialRequestOptions,
+    UserVerificationPolicy,
 };
+use zeroize::Zeroizing;
 
 /// How to reach the authenticator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,22 +134,30 @@ fn user_handle(handle: Option<&[u8]>) -> Option<Vec<u8>> {
         .map(<[u8]>::to_vec)
 }
 
-/// The authenticator library's questions, answered from the sign-in.
+/// The authenticator library's questions, answered from the sign-in (or
+/// from whoever asked for the key, `fido_secret`).
 #[derive(Debug)]
-struct Answers {
-    pin: Option<String>,
+pub(super) struct Answers {
+    pin: Option<Zeroizing<String>>,
     pin_asked: AtomicBool,
     prompt: Arc<Mutex<Prompt>>,
 }
 impl Answers {
-    fn show(&self, p: Prompt) {
-        *self.prompt.lock().unwrap() = p;
+    fn new(pin: Option<String>, prompt: Arc<Mutex<Prompt>>) -> Self {
+        Self {
+            pin: pin.filter(|p| !p.is_empty()).map(Zeroizing::new),
+            pin_asked: AtomicBool::new(false),
+            prompt,
+        }
+    }
+    pub(super) fn show(&self, p: Prompt) {
+        *self.prompt.lock().unwrap_or_else(|e| e.into_inner()) = p;
     }
 }
 impl UiCallback for Answers {
     fn request_pin(&self) -> Option<String> {
         self.pin_asked.store(true, Ordering::Relaxed);
-        self.pin.clone()
+        self.pin.as_ref().map(|p| p.as_str().to_owned())
     }
     fn request_touch(&self) {
         self.show(Prompt::Touch);
@@ -271,7 +282,7 @@ pub fn request_options(options: &Value) -> Result<PublicKeyCredentialRequestOpti
 }
 
 /// The WebAuthn error, said for a person; a PIN problem asks for the PIN.
-fn explain(e: WebauthnCError, answers: &Answers) -> anyhow::Error {
+pub(super) fn explain(e: WebauthnCError, answers: &Answers) -> anyhow::Error {
     use webauthn_authenticator_rs::error::CtapError::*;
     match e {
         WebauthnCError::Ctap(Ctap2PinInvalid | Ctap2PinAuthInvalid) => {
@@ -326,15 +337,18 @@ pub async fn assert(
     prompt: Arc<Mutex<Prompt>>,
     cancel: &AtomicBool,
 ) -> Result<Assertion> {
-    let answers = Answers {
-        pin: pin.filter(|p| !p.is_empty()),
-        pin_asked: AtomicBool::new(false),
-        prompt,
-    };
+    let answers = Answers::new(pin, prompt);
     let result = match method {
         Method::SecurityKey => {
             answers.show(Prompt::Insert);
-            security_key(&answers, options, client_data_hash, cancel).await
+            let work = Work::Sign {
+                options,
+                hash: client_data_hash.to_vec(),
+            };
+            security_key(&answers, work, cancel)
+                .await
+                .and_then(signed)
+                .map(|c| (c, None))
         }
         Method::Phone => phone(&answers, options, client_data_hash, cancel).await,
         // Offered only with webauthn.dll, which is delay-loaded: checked
@@ -360,7 +374,9 @@ pub async fn assert(
     })
 }
 
-enum Failure {
+/// Why a key's work failed: the library's error (said for a person by
+/// `explain`), or one already said.
+pub(super) enum Failure {
     Webauthn(WebauthnCError),
     Other(anyhow::Error),
 }
@@ -377,8 +393,78 @@ impl From<anyhow::Error> for Failure {
 /// The signed credential, and the client data when the authenticator made
 /// its own (Windows Hello).
 #[cfg(not(target_os = "android"))]
-type Signed =
-    std::result::Result<(webauthn_rs_proto::PublicKeyCredential, Option<Vec<u8>>), Failure>;
+type Signed = std::result::Result<(PublicKeyCredential, Option<Vec<u8>>), Failure>;
+
+/// What a security key, once found, is asked to do.
+pub(super) enum Work {
+    /// Sign Proton's challenge (its client data's hash).
+    Sign {
+        options: PublicKeyCredentialRequestOptions,
+        hash: Vec<u8>,
+    },
+    /// Make or use an `hmac-secret` credential (`fido_secret`).
+    Secret(super::fido_secret::Job),
+}
+
+/// What the key did.
+pub(super) enum Done {
+    Signed(PublicKeyCredential),
+    Secret(super::fido_secret::Outcome),
+}
+
+/// The signature, of work that was signing.
+fn signed(done: Done) -> std::result::Result<PublicKeyCredential, Failure> {
+    match done {
+        Done::Signed(c) => Ok(c),
+        Done::Secret(_) => Err(WebauthnCError::Internal.into()),
+    }
+}
+
+/// Does `work` with a key found and set up (`CtapAuthenticator::new`), on
+/// whichever platform reached it.
+async fn perform<T: Token>(
+    auth: &mut CtapAuthenticator<'_, T, Answers>,
+    answers: &Answers,
+    work: Work,
+) -> std::result::Result<Done, Failure> {
+    match work {
+        Work::Sign { options, hash } => Ok(Done::Signed(
+            AuthenticatorBackendHashedClientData::perform_auth(
+                auth,
+                hash,
+                options,
+                WAIT.as_millis() as u32,
+            )?,
+        )),
+        Work::Secret(job) => Ok(Done::Secret(
+            super::fido_secret::perform(auth, answers, job).await?,
+        )),
+    }
+}
+
+/// Finds a security key (plugged in; on a phone, held to it or plugged in)
+/// and does `work` with it, as `assert` does for Proton. Waits up to a
+/// minute for a key, or until `cancel`; `prompt` follows what it waits for.
+pub(super) async fn with_security_key(
+    work: Work,
+    pin: Option<String>,
+    prompt: Arc<Mutex<Prompt>>,
+    cancel: &AtomicBool,
+) -> Result<Done> {
+    let answers = Answers::new(pin, prompt);
+    answers.show(Prompt::Insert);
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let result = security_key(&answers, work, cancel).await;
+    #[cfg(target_os = "android")]
+    let result = android_key(&answers, work, cancel).await;
+    #[cfg(target_os = "ios")]
+    let result = ios_key(&answers, work, cancel).await;
+    answers.show(Prompt::Idle);
+    result.map_err(|e| match e {
+        Failure::Webauthn(e) => explain(e, &answers),
+        Failure::Other(e) => e,
+    })
+}
 
 /// On Android: a security key held to the phone or plugged in, or a
 /// passkey from Android's Credential Manager.
@@ -392,18 +478,18 @@ pub async fn assert(
     prompt: Arc<Mutex<Prompt>>,
     cancel: &AtomicBool,
 ) -> Result<Assertion> {
-    let answers = Answers {
-        pin: pin.filter(|p| !p.is_empty()),
-        pin_asked: AtomicBool::new(false),
-        prompt,
-    };
+    let answers = Answers::new(pin, prompt);
     if method == Method::Phone {
         answers.show(Prompt::Working);
         let signed = crate::android::passkey(&options, client_data_json, client_data_hash, cancel);
         answers.show(Prompt::Idle);
         return signed;
     }
-    let result = android_key(&answers, options, client_data_hash, cancel).await;
+    let work = Work::Sign {
+        options,
+        hash: client_data_hash.to_vec(),
+    };
+    let result = android_key(&answers, work, cancel).await.and_then(signed);
     answers.show(Prompt::Idle);
     let credential = result.map_err(|e| match e {
         Failure::Webauthn(e) => explain(e, &answers),
@@ -423,12 +509,10 @@ pub async fn assert(
 #[cfg(target_os = "android")]
 async fn android_key(
     answers: &Answers,
-    options: PublicKeyCredentialRequestOptions,
-    hash: &[u8],
+    work: Work,
     cancel: &AtomicBool,
-) -> std::result::Result<webauthn_rs_proto::PublicKeyCredential, Failure> {
+) -> std::result::Result<Done, Failure> {
     use crate::android::{KeySearch, Nfc};
-    use webauthn_authenticator_rs::{ctap2::CtapAuthenticator, transport::Token};
     let search = KeySearch::start()?;
     answers.show(match search.nfc {
         Nfc::On => Prompt::Insert,
@@ -446,15 +530,10 @@ async fn android_key(
     } else {
         Prompt::Working
     });
-    let signed = AuthenticatorBackendHashedClientData::perform_auth(
-        &mut auth,
-        hash.to_vec(),
-        options,
-        WAIT.as_millis() as u32,
-    )?;
+    let done = perform(&mut auth, answers, work).await?;
     drop(auth);
     drop(search);
-    Ok(signed)
+    Ok(done)
 }
 
 /// Resolves when the sign-in is cancelled.
@@ -490,15 +569,11 @@ fn no_key_found() -> &'static str {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 async fn security_key(
     answers: &Answers,
-    options: PublicKeyCredentialRequestOptions,
-    hash: &[u8],
+    work: Work,
     cancel: &AtomicBool,
-) -> Signed {
+) -> std::result::Result<Done, Failure> {
     use futures::StreamExt;
-    use webauthn_authenticator_rs::{
-        ctap2::CtapAuthenticator,
-        transport::{AnyTransport, TokenEvent, Transport},
-    };
+    use webauthn_authenticator_rs::transport::{AnyTransport, TokenEvent, Transport};
     let transport = AnyTransport::new().await?;
     let mut tokens = transport.watch().await?;
     let find = async {
@@ -519,13 +594,12 @@ async fn security_key(
         () = cancelled(cancel) => return Err(anyhow!(t!("sync-fido-sign-in-cancelled")).into()),
     };
     answers.show(Prompt::Touch);
-    let signed = AuthenticatorBackendHashedClientData::perform_auth(
-        &mut auth,
-        hash.to_vec(),
-        options,
-        WAIT.as_millis() as u32,
-    )?;
-    Ok((signed, None))
+    // Signing blocks until the key answers; a secret's commands are awaited,
+    // and cancelling (the passcode unlocked meanwhile) stops waiting.
+    tokio::select! {
+        done = perform(&mut auth, answers, work) => done,
+        () = cancelled(cancel) => Err(WebauthnCError::Cancelled.into()),
+    }
 }
 
 #[cfg(not(target_os = "android"))]
@@ -588,13 +662,18 @@ pub async fn assert(
     prompt: Arc<Mutex<Prompt>>,
     cancel: &AtomicBool,
 ) -> Result<Assertion> {
-    let answers = Answers {
-        pin: pin.filter(|p| !p.is_empty()),
-        pin_asked: AtomicBool::new(false),
-        prompt,
-    };
+    let answers = Answers::new(pin, prompt);
     let result = match method {
-        Method::SecurityKey => ios_key(&answers, options, client_data_hash, cancel).await,
+        Method::SecurityKey => {
+            let work = Work::Sign {
+                options,
+                hash: client_data_hash.to_vec(),
+            };
+            ios_key(&answers, work, cancel)
+                .await
+                .and_then(signed)
+                .map(|c| (c, None))
+        }
         Method::Phone => phone(&answers, options, client_data_hash, cancel).await,
     };
     answers.show(Prompt::Idle);
@@ -617,12 +696,11 @@ pub async fn assert(
 #[cfg(target_os = "ios")]
 async fn ios_key(
     answers: &Answers,
-    options: PublicKeyCredentialRequestOptions,
-    hash: &[u8],
+    work: Work,
     cancel: &AtomicBool,
-) -> Signed {
+) -> std::result::Result<Done, Failure> {
     use crate::ios::keys::NfcSearch;
-    use webauthn_authenticator_rs::ctap2::CtapAuthenticator;
+    let secret = matches!(work, Work::Secret(_));
     const HOLD: &str = "Hold your security key near the top of your iPhone.";
     answers.show(Prompt::Insert);
     let search = NfcSearch::start(HOLD)?;
@@ -633,19 +711,14 @@ async fn ios_key(
         search.finish(Some(t!("sync-fido-that-security-key-couldnt-be-used-3")));
         return Err(anyhow!(t!("sync-fido-that-security-key-couldnt-be-used-2")).into());
     };
-    let signed = AuthenticatorBackendHashedClientData::perform_auth(
-        &mut auth,
-        hash.to_vec(),
-        options,
-        WAIT.as_millis() as u32,
-    );
+    let done = perform(&mut auth, answers, work).await;
     drop(auth);
-    search.finish(
-        signed
-            .is_err()
-            .then_some(t!("sync-fido-the-security-key-didnt-sign-in")),
-    );
-    Ok((signed?, None))
+    search.finish(done.is_err().then_some(if secret {
+        t!("fido-secret-the-security-key-didnt-answer")
+    } else {
+        t!("sync-fido-the-security-key-didnt-sign-in")
+    }));
+    done
 }
 
 /// Whether Proton's options name any key at all, and this system can use one.
@@ -699,11 +772,7 @@ mod tests {
         assert_eq!(user_handle(None), None);
         assert_eq!(user_handle(Some(&[7; 65])), None);
         // A cancelled sign-in says so, rather than that the key failed.
-        let answers = Answers {
-            pin: None,
-            pin_asked: AtomicBool::new(false),
-            prompt: Default::default(),
-        };
+        let answers = Answers::new(None, Default::default());
         let e = explain(WebauthnCError::Cancelled, &answers);
         assert_eq!(e.to_string(), "Using the security key was cancelled.");
     }

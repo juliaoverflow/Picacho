@@ -101,4 +101,10 @@ final class Native {
 
     /** Registers the JMAP accounts with the distributor again. Blocks. */
     static native void pushRegister(String dataDir);
+
+    /**
+     * What happened to an utterance read aloud ({@link Speech}): its id, the
+     * event's kind, and for a word its range in UTF-16 code units.
+     */
+    static native void speechEvent(long id, int kind, int start, int end);
 }

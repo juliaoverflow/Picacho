@@ -199,15 +199,16 @@ impl crate::manage::backend::Backend {
         self.set_keyring(next)?;
         Ok(key)
     }
-    /// Adds the S/MIME identities on the tokens a PKCS#11 module reaches,
-    /// checking (and keeping) their PIN.
+    /// Adds the S/MIME identities on the tokens a PKCS#11 module reaches
+    /// (or, with no module named, whichever standard module or PIV card
+    /// finds them: `token::find`), checking (and keeping) their PIN.
     pub fn add_token_identities(
         &self,
         module: &str,
         pin: &str,
     ) -> anyhow::Result<Vec<crate::manage::smime::CertInfo>> {
-        let found = crate::manage::smime::token::discover(module.trim(), pin)?;
         let mut certs = crate::manage::smime::Certificates::clone(&self.certificates());
+        let found = crate::manage::smime::token::find(module, pin, &certs.token_fingerprints())?;
         let added = certs.add_tokens(found);
         self.set_certificates(certs)?;
         Ok(added)

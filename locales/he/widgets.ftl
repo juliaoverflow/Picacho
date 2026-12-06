@@ -49,6 +49,12 @@ widgets-receipt = קבלה
 widgets-order = הזמנה { $number }
 widgets-no-recent-receipts = אין קבלות אחרונות
 
+widgets-trips = נסיעות
+
+widgets-trips-of = נסיעות · { $account }
+
+widgets-no-upcoming-trips = אין נסיעות קרובות
+
 widgets-view-all =
     { $count ->
         [one] הצגת { $count }
@@ -73,3 +79,7 @@ widgets-plasmoid-packages = חבילות של Picacho
 widgets-plasmoid-packages-about = החבילות האחרונות שבמעקב והתקדמות המשלוח שלהן מ-Picacho
 widgets-plasmoid-receipts = קבלות של Picacho
 widgets-plasmoid-receipts-about = הקבלות וההחזרים האחרונים שלכם מ-Picacho
+
+widgets-plasmoid-trips = נסיעות של Picacho
+
+widgets-plasmoid-trips-about = הטיסות, הרכבות והשהיות במלון הקרובות שלכם מ-Picacho

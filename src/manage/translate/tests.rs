@@ -36,6 +36,30 @@ fn a_service_without_its_key_is_off() {
     }
 }
 
+/// An organization's policy keeping mail off services elsewhere turns
+/// them off, keys or not, and a server of one's own too.
+#[test]
+fn an_organizations_policy_turns_services_elsewhere_off() {
+    use crate::manage::policy::Policy;
+    let vars = env(&[
+        ("PICACHO_DEEPL_API_KEY", "abc:fx"),
+        ("PICACHO_LIBRETRANSLATE_URL", "http://localhost:5000"),
+    ]);
+    let open = Policy::default();
+    assert!(keys::deepl_under(&open, &vars).is_some());
+    assert!(keys::libretranslate_under(&open, &vars).is_some());
+    let closed = Policy {
+        disable_external_ai: true,
+        ..Policy::default()
+    };
+    assert_eq!(keys::deepl_under(&closed, &vars), None);
+    assert_eq!(keys::libretranslate_under(&closed, &vars), None);
+    // And so nothing elsewhere is offered.
+    let _policy = crate::manage::policy::testing::set(closed);
+    let (store, _dir) = store();
+    assert!(services(&store).iter().all(|s| s.on_device()));
+}
+
 #[test]
 fn a_libretranslate_server_of_ones_own_needs_no_key() {
     let own = keys::libretranslate_from(&env(&[(

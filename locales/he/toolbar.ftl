@@ -21,6 +21,8 @@ toolbar-tool-star = כוכב
 toolbar-tool-print = הדפסה
 toolbar-tool-open-window = פתיחה בחלון חדש
 toolbar-tool-show-original = הצגת המקור
+
+toolbar-tool-read-aloud = הקראה
 toolbar-tool-more = עוד
 toolbar-tool-spacer = רווח גמיש
 toolbar-tool-separator = מפריד

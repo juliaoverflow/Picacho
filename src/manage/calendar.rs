@@ -120,7 +120,7 @@ thread_local! {
 /// sent by the server or asked of it), as the meetings among them were
 /// sent, if ever, when they were made. Saves left for later (offline)
 /// stay quiet when they're sent.
-pub(super) fn quietly<T>(work: impl FnOnce() -> T) -> T {
+pub(crate) fn quietly<T>(work: impl FnOnce() -> T) -> T {
     struct Restore(bool);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -339,7 +339,7 @@ impl Backend {
     /// The events, parsed only when their saved text changed (see
     /// `calendar_cache`): whatever wrote it, the text read now decides.
     /// Outside any source, every source's together.
-    pub(super) fn cached_events(&self) -> Arc<Vec<Stored>> {
+    pub(crate) fn cached_events(&self) -> Arc<Vec<Stored>> {
         if !within_one() {
             let parts: Vec<Arc<Vec<Stored>>> = self
                 .calendar_source_ids()
@@ -2441,6 +2441,13 @@ impl Backend {
             .iter_mut()
             .find(|t| t.event.uid == uid)
             .with_context(|| t!("manage-calendar-this-task-is-no-longer-on"))?;
+        // Its status says so too (RFC 5545 §3.8.1.11): done, or to do again
+        // (one still to do keeps whether it's under way or waiting).
+        if done {
+            task.event.status = "COMPLETED".into();
+        } else if task.event.completed {
+            task.event.status = "NEEDS-ACTION".into();
+        }
         task.event.completed = done;
         task.event.completed_at = if done {
             chrono::Utc::now().timestamp()
@@ -2452,8 +2459,12 @@ impl Backend {
         let calendar = task.calendar.clone();
         *task = self.calendar_save(&server, &calendar, task)?;
         let repeats = !task.event.recurrence.is_empty();
-        // Exchange's repeating task came back to do, due next: it stays.
+        // Exchange's repeating task came back to do, due next: it stays,
+        // not started.
         let moved_on = done && repeats && !task.event.completed;
+        if moved_on && task.event.status == "COMPLETED" {
+            task.event.status = "NEEDS-ACTION".into();
+        }
         if done && !moved_on {
             let finished = task.clone();
             tasks.retain(|t| t.event.uid != uid);
@@ -3554,6 +3565,9 @@ impl Backend {
             &reply,
             &m.message_id,
         );
+        // A recipient rule requiring encryption: no answer goes (nor is
+        // filed) in the clear (`compose_rules`).
+        self.refuse_cleartext(a, &me, std::slice::from_ref(&organizer.email), None)?;
         if internal && self.calendar_server().is_some() {
             // Between Proton users the calendar's answer comes first and
             // the mail is bookkeeping, as in Proton's apps: when Proton
@@ -4488,6 +4502,9 @@ impl Backend {
             &calendar,
             "",
         );
+        // Refused for everyone before it goes to anyone, where a recipient
+        // rule requires encrypting mail to one of them.
+        self.refuse_cleartext(a, &me, &guests, None)?;
         for guest in &guests {
             self.send_raw(a, &me, guest, &raw)?;
         }
@@ -4504,6 +4521,9 @@ impl Backend {
                 && to.contains('@'),
             t!("manage-calendar-isnt-a-valid-address", to = to)
         );
+        // Invitations and answers go as they are, unencrypted: never to
+        // someone a recipient rule requires encrypting mail to.
+        self.refuse_cleartext(a, from, &[to.to_owned()], Some(raw))?;
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         match a.provider {
@@ -4726,6 +4746,7 @@ impl Backend {
     /// nothing)… `None` when it couldn't be checked. Checked now: the
     /// domain's records are looked up in DNS.
     fn dmarc_verdict(&self, a: &Account, m: &Mail) -> Result<Option<String>> {
+        let _route = crate::sync::proxy::scope(&a.id);
         #[cfg(test)]
         {
             let _ = a;

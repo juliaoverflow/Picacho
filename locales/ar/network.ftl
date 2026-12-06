@@ -94,11 +94,24 @@ network-testing = جارٍ الاختبار…
 network-save = حفظ
 network-saving = جارٍ الحفظ…
 network-saved = حُفظت إعدادات الشبكة.
-sync-proxy-not-through-tor = لا يستطيع Proton Mail الاتصال عبر Tor بعد: إذ تُجرى اتصالاته بعميله الخاص الذي سيتجاوز Tor. اختر إعدادًا آخر في الإعدادات ← الشبكة لاستخدام هذا الحساب.
-network-proton-system = تتصل حسابات Proton Mail عبر إعدادات وكيل النظام، وليس هذه.
-network-proton-tor = لا تتصل حسابات Proton Mail عبر Tor: فاتصالاتها ستتجاوزه.
 sync-proxy-kerberos-not-through-tor = لا يمكن لتسجيل الدخول عبر Kerberos أن يمر عبر Tor: فكيربيروس النظام يتصل بخوادم نطاقك بنفسه، مما سيتجاوز Tor. اختر إعدادًا آخر في الإعدادات ← الشبكة، أو سجّل الدخول بطريقة أخرى.
 network-kerberos-tor = لا تتصل الحسابات التي تسجّل الدخول عبر Kerberos عبر Tor: فكيربيروس النظام سيتصل بخوادم نطاقك متجاوزًا إياه.
 network-kerberos-direct = يسأل تسجيل الدخول عبر Kerberos خوادم نطاقك وفق إعداد كيربيروس النظام (krb5.conf، أو نطاق Windows)، وليس عبر هذا الوكيل؛ أما خوادم البريد نفسها فتمر عبره.
 sync-proxy-pac-stopped-running = أُوقف ملف PAC: فقد عمل مدة طويلة جدًا أو استهلك ذاكرة كبيرة جدًا.
 sync-proxy-pac-no-process = تعذّر بدء عملية لتشغيل ملف PAC: { $error }
+
+## إعدادات الشبكة الخاصة بحساب
+
+network-applies-to = الإعدادات لـ
+network-applies-to-profile = كل الحسابات (الملف الشخصي)
+network-account-own = { $account } (إعداداته الخاصة)
+network-account-explained = يمكن لـ { $account } أن يتصل بطريقته الخاصة بدلًا من طريقة الملف الشخصي: عبر Tor أو وكيل خاص به، أو مباشرة إلى خوادمه، بينما تحتفظ الحسابات الأخرى بإعدادات الملف الشخصي.
+network-accounts-own = حسابات لها إعداداتها الخاصة: { $accounts }.
+network-mode-profile = كالملف الشخصي
+network-account-follows = يتبع { $account } إعدادات الملف الشخصي ({ $mode }).
+network-account-everything = كل اتصالات هذا الحساب تسلك هذا الطريق: إلى خوادم بريده وطلبات الويب الخاصة به.
+network-proton-push-tor = لا تصل إشعارات Proton Mail الفورية عبر Tor: فهي تصل عبر اتصال Firebase الخاص، الذي سيتجاوزه. يتحقق Picacho من البريد الجديد بدلًا من ذلك.
+sync-proxy-proton-push-not-through-tor = لا يمكن أن تمر إشعارات Proton Mail الفورية عبر Tor: فهي تصل عبر اتصال Firebase الخاص، الذي سيتجاوز Tor. يتحقق Picacho من البريد الجديد بدلًا من ذلك.
+sync-proxy-webview-cannot-follow = تريد Proton التحقق من أنك أنت، لكن لا يمكن عرض التحقق بإعدادات الشبكة هذه هنا: لا تستطيع نافذته استخدام وكيل يطلب كلمة مرور، ولا أي وكيل على هذا النظام. اختر إعدادًا آخر في الإعدادات ← الشبكة لتسجيل الدخول، ثم اختر هذا الإعداد مجددًا.
+network-set-by-organization = تحدد مؤسستك كيفية اتصال Picacho، لذا لا يمكن تغيير هذه الإعدادات هنا.
+network-organization-default = تقترح مؤسستك هذه الإعدادات؛ وحفظ إعداداتك يستبدلها.

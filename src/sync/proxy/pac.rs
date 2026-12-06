@@ -1098,8 +1098,12 @@ static ALLOCATED: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsiz
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 const EXIT_OVER_MEMORY: i32 = 77;
 
+/// Holds this process to `bytes` of allocations from now on: past them it
+/// ends (`LimitedAllocator`). For processes started to read something
+/// untrusted: a PAC file's, and the attachment preview's PDF renderer
+/// (`manage::preview::pdf`).
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn limit_memory(bytes: usize) {
+pub(crate) fn limit_memory(bytes: usize) {
     MEMORY_LIMIT.store(bytes, Ordering::Relaxed);
 }
 

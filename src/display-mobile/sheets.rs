@@ -456,6 +456,7 @@ impl MailApp {
                 | Modal::Snooze(_)
                 | Modal::FollowUp(_)
                 | Modal::PrintPreview
+                | Modal::AttachmentPreview
         );
         let wide = Self::mobile_split(window);
         let max_h = f32::from(size.height) * SHEET_MAX;
@@ -469,6 +470,17 @@ impl MailApp {
             .border_l_0()
             .border_r_0()
             .text_size(px(16.))
+    }
+
+    /// How wide a dialog's sheet is: the screen's width, or `SHEET_WIDTH`
+    /// where the list sits beside the reader.
+    pub(in crate::display::ui) fn mobile_sheet_width(window: &Window) -> f32 {
+        let width = f32::from(window.viewport_size().width);
+        if Self::mobile_split(window) {
+            width.min(SHEET_WIDTH)
+        } else {
+            width
+        }
     }
 
     /// The frame a dialog's sheet sits in: the dimmed screen, the sheet at

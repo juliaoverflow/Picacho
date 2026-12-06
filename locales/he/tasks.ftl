@@ -108,3 +108,54 @@ sync-ews-tasks-exchange-cant-repeat-so = Exchange אינו יכול לחזור �
 sync-ews-tasks-a-repeating-task-needs-a-due-date = משימה חוזרת דורשת תאריך יעד.
 sync-ews-tasks-exchange-has-no-tasks-folder = Exchange לא אמר היכן תיבת הדואר הזו שומרת משימות.
 sync-ews-tasks-exchange-didnt-say-which-folder = Exchange לא אמר איזו תיקייה יצר.
+
+tasks-status = סטטוס
+tasks-status-not-started = טרם התחילה
+tasks-status-in-progress = בתהליך
+tasks-status-waiting = בהמתנה
+tasks-layout = הצגת המשימות כ
+tasks-layout-list = רשימה
+tasks-layout-board = לוח
+tasks-board-group-by = קיבוץ לפי
+tasks-board-by-status = סטטוס
+tasks-board-no-priority = ללא עדיפות
+tasks-board-drop-here = אפשר לשחרר כאן משימות
+tasks-board-nothing-here = אין משימות
+tasks-board-show-all = הצגת כל ה־{ $n }
+tasks-board-column = { $column }, { $n ->
+    [one] משימה אחת
+    [two] שתי משימות
+   *[other] { $n } משימות
+}
+tasks-board-card-done = { $summary }, הושלמה
+tasks-subtask-of = תת־משימה של { $parent }
+tasks-subtasks = { $n ->
+    [one] תת־משימה אחת
+    [two] שתי תת־משימות
+   *[other] { $n } תת־משימות
+}
+tasks-move-task = העברת “{ $summary }”
+tasks-moved = “{ $summary }” הועברה אל { $column }
+tasks-put-back = “{ $summary }” חזרה למקומה
+tasks-board-still-saving = המשימות שהועברו לאחרונה עדיין נשמרות. אפשר להעביר את זו שוב בעוד רגע.
+tasks-extract-action-items = חילוץ פריטי פעולה
+tasks-added-action-items = { $count ->
+    [one] פריט פעולה אחד התווסף למשימות
+    [two] שני פריטי פעולה התווספו למשימות
+   *[other] { $count } פריטי פעולה התווספו למשימות
+}
+tasks-added-action-items-but = { $count ->
+    [one] פריט פעולה אחד התווסף למשימות; את השאר לא ניתן היה להוסיף: { $error }
+    [two] שני פריטי פעולה התווספו למשימות; את השאר לא ניתן היה להוסיף: { $error }
+   *[other] { $count } פריטי פעולה התווספו למשימות; את השאר לא ניתן היה להוסיף: { $error }
+}
+tasks-action-items-already-tasks = פריטי הפעולה של השיחה הזו כבר במשימות
+tasks-no-action-items-found = לא נמצאו מועדים או פריטי פעולה בשיחה הזו
+tasks-action-items-encrypted = לא נמצאו פריטי פעולה; הודעות מוצפנות הושארו בחוץ, כדי שהמילים שלהן לא ייכנסו למשימות שלכם
+tasks-action-items-removed = { $count ->
+    [one] המשימה הוסרה
+    [two] שתי משימות הוסרו
+   *[other] { $count } משימות הוסרו
+}
+
+tasks-reading-action-items = קורא את השיחה הזו בחיפוש אחר פריטי פעולה…

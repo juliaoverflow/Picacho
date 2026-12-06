@@ -87,20 +87,35 @@ fn finish(found: Option<(String, String)>) -> ! {
 }
 
 /// Shows Proton's verification page at `url` until it passes or the
-/// window is closed. Never returns.
-pub fn run(url: &str) -> ! {
+/// window is closed, through `proxy` (`proxy::WebviewProxy::line`; empty:
+/// the system's way). Never returns.
+pub fn run(url: &str, proxy: &str) -> ! {
     if !url.starts_with("https://verify.proton.me/") {
         eprintln!("picacho: refusing to open {url}: not Proton's verification page");
         std::process::exit(64);
     }
-    if let Err(e) = show(url) {
+    // A proxy that can't be read, or given to this system's webview, isn't
+    // gone around: the page isn't shown.
+    let proxy = match proxy {
+        "" => None,
+        line => match crate::sync::proxy::WebviewProxy::parse(line) {
+            Some(proxy) if cfg!(any(target_os = "linux", target_os = "freebsd", windows)) => {
+                Some(proxy)
+            }
+            _ => {
+                eprintln!("picacho: refusing to open the page: its proxy can't be used here");
+                std::process::exit(64);
+            }
+        },
+    };
+    if let Err(e) = show(url, proxy) {
         eprintln!("picacho: couldn't open the verification window: {e}");
         std::process::exit(70);
     }
     finish(None)
 }
 
-fn show(url: &str) -> anyhow::Result<()> {
+fn show(url: &str, proxy: Option<crate::sync::proxy::WebviewProxy>) -> anyhow::Result<()> {
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
         .with_title(t!("verify-proton-verify-that-its-you"))
@@ -144,6 +159,20 @@ fn show(url: &str) -> anyhow::Result<()> {
                 Err(()) => finish(None),
             }
         });
+    let builder = match proxy {
+        Some(proxy) => {
+            let endpoint = wry::ProxyEndpoint {
+                host: proxy.host,
+                port: proxy.port.to_string(),
+            };
+            builder.with_proxy_config(if proxy.socks {
+                wry::ProxyConfig::Socks5(endpoint)
+            } else {
+                wry::ProxyConfig::Http(endpoint)
+            })
+        }
+        None => builder,
+    };
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     let _webview = builder.build(&window)?;
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]

@@ -102,3 +102,9 @@ cloud-settings-icloud-explained = Los archivos se guardan en la carpeta de Picac
 cloud-settings-no-proton-account = Añade una cuenta de Proton (con inicio de sesión directo en Proton, no a través de Bridge) para usar su Proton Drive.
 
 cloud-settings-proton-account-caption = Su propio Proton Drive, con el inicio de sesión de la cuenta. Los archivos se cifran en este dispositivo antes de subirse; los enlaces llevan su contraseña tras el #.
+
+cloud-settings-not-allowed = { $host } está configurado, pero tu organización no lo permite: los archivos adjuntos grandes se envían por correo.
+
+cloud-settings-turned-off-by-organization = Tu organización no permite compartir archivos adjuntos grandes desde el almacenamiento en la nube.
+
+cloud-settings-limited-by-organization = Tu organización solo permite los almacenamientos que se indican aquí.

@@ -13,3 +13,12 @@ links-no-app-on-this-phone-can = 這支手機上沒有任何應用程式可以�
 links-links-to-open-without-asking = 不經詢問直接開啟 { $site } 的連結
 links-link-copied = 已拷貝連結
 links-its-text-shows-but-it-goes-to = 它顯示的文字是 { $shown }，但實際會前往 { $site }。
+
+# src/display/impersonation.rs: senders who could pass for someone else.
+
+links-sender-borrows-a-name = 這封郵件使用了「{ $name }」這個名字，但寄件地址是 { $address }，而不是你所熟悉的 { $usual }。
+links-sender-domain-look-alike-letters = 這封郵件來自 { $domain }，它使用外觀相似的字元來冒充你有往來的網域 { $like }。
+links-sender-domain-spelled-almost-like = 這封郵件來自 { $domain }，其拼法幾乎與你有往來的網域 { $like } 相同，但它是另一個網域。
+links-sender-domain-adds-to = 這封郵件來自 { $domain }，它在你有往來的網域 { $like } 上加了文字，但它是另一個網域。
+links-trust-sender = 信任寄件人
+links-mail-from-address-wont-be-questioned = 來自 { $address } 的郵件不會再被質疑

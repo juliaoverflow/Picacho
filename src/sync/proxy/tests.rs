@@ -683,3 +683,442 @@ fn the_test_reports_where_it_went() {
     );
     assert!(bad.is_err());
 }
+
+/// The settings in effect for a profile and accounts' own settings, with
+/// each account's servers, as `refresh` builds them from a store.
+fn state_of(profile: Settings, accounts: &[(&str, Settings)], hosts: &[(&str, &[&str])]) -> State {
+    let saved = Saved {
+        profile,
+        accounts: accounts
+            .iter()
+            .map(|(id, s)| ((*id).to_owned(), s.clone().for_account()))
+            .collect(),
+        hosts: hosts
+            .iter()
+            .map(|(id, servers)| {
+                (
+                    (*id).to_owned(),
+                    servers.iter().map(|h| claim_key(h)).collect(),
+                )
+            })
+            .collect(),
+    };
+    build(&saved, None, None)
+}
+
+fn tor(port: u16) -> Settings {
+    Settings {
+        mode: Mode::Tor,
+        tor_host: "127.0.0.1".into(),
+        tor_port: port,
+        ..Settings::default()
+    }
+}
+
+fn direct() -> Settings {
+    Settings {
+        mode: Mode::Direct,
+        ..Settings::default()
+    }
+}
+
+#[test]
+fn accounts_own_settings_are_read_one_by_one() {
+    let json = serde_json::json!({
+        "personal": tor(9050),
+        "work": { "mode": "manual", "kind": "socks5", "host": " Proxy.Example ", "port": 1080, "mail": false },
+        // Not valid settings: left out, not the others with it.
+        "broken": { "mode": "manual", "host": "", "port": 0 },
+        "garbled": "not settings",
+        // Not an id Picacho makes: never a keychain entry of its own.
+        "../../etc": direct(),
+        "": direct(),
+    })
+    .to_string();
+    let read = parse_accounts(&json);
+    assert_eq!(
+        read.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["personal", "work"]
+    );
+    assert_eq!(read["personal"].mode, Mode::Tor);
+    let work = &read["work"];
+    assert_eq!(work.host, "proxy.example");
+    // An account's own settings cover its mail servers too.
+    assert!(work.mail);
+    assert!(parse_accounts("").is_empty());
+    assert!(parse_accounts("[1, 2]").is_empty());
+    assert!(parse_accounts(&" ".repeat(MAX_ACCOUNTS_JSON + 1)).is_empty());
+    // At most so many accounts are taken.
+    let many: BTreeMap<String, Settings> = (0..MAX_ACCOUNT_ROUTES + 10)
+        .map(|i| (format!("a{i}"), direct()))
+        .collect();
+    assert_eq!(
+        parse_accounts(&serde_json::to_string(&many).unwrap()).len(),
+        MAX_ACCOUNT_ROUTES
+    );
+    assert!(valid_account_id("0f7c3a52-9d1e-4b5e-8a43-6f1e2d3c4b5a"));
+    for bad in ["", "a/b", "a b", "a:b", "é", &"a".repeat(65)] {
+        assert!(!valid_account_id(bad), "{bad:?}");
+    }
+}
+
+#[test]
+fn each_account_follows_its_own_settings_or_the_profiles() {
+    let state = state_of(
+        direct(),
+        &[
+            ("personal", tor(9050)),
+            ("work", manual(Kind::Socks5, 1080)),
+        ],
+        &[
+            ("personal", &["imap.personal.test", "imap.shared.test"]),
+            ("work", &["outlook.work.test"]),
+            ("other", &["imap.other.test", "IMAP.Shared.Test."]),
+        ],
+    );
+    let mode = |route: &Route, host: Option<&str>| state.active_for(route, host).settings.mode;
+    assert_eq!(mode(&Route::account("personal"), None), Mode::Tor);
+    assert_eq!(mode(&Route::account("work"), None), Mode::Manual);
+    // Without settings of its own: the profile's.
+    assert_eq!(mode(&Route::account("other"), None), Mode::Direct);
+    assert_eq!(mode(&Route::account(""), None), Mode::Direct);
+    // Work said to be no account's follows the accounts whose servers it
+    // reaches: only theirs, or the most private where they differ.
+    let unscoped = Route::default();
+    assert_eq!(mode(&unscoped, Some("imap.personal.test")), Mode::Tor);
+    assert_eq!(mode(&unscoped, Some("outlook.work.test")), Mode::Manual);
+    assert_eq!(mode(&unscoped, Some("[imap.shared.test]")), Mode::Tor);
+    assert_eq!(mode(&unscoped, Some("imap.other.test")), Mode::Direct);
+    assert_eq!(mode(&unscoped, Some("example.com")), Mode::Direct);
+    assert_eq!(mode(&unscoped, None), Mode::Direct);
+    // Names aren't looked up here for an account on Tor, nor for work of
+    // no account in particular while one is.
+    assert!(!state.local_dns_allowed(&Route::account("personal")));
+    assert!(state.local_dns_allowed(&Route::account("work")));
+    assert!(state.local_dns_allowed(&Route::account("other")));
+    assert!(!state.local_dns_allowed(&unscoped));
+    // With no account on Tor, they are.
+    let calm = state_of(direct(), &[("work", manual(Kind::Http, 3128))], &[]);
+    assert!(calm.local_dns_allowed(&unscoped));
+    // Nothing claimed while no account has settings of its own.
+    let plain = state_of(tor(9050), &[], &[("other", &["imap.other.test"])]);
+    assert!(plain.claims.is_empty());
+    assert!(!plain.local_dns_allowed(&Route::account("other")));
+}
+
+#[test]
+fn accounts_connect_their_own_way_side_by_side() {
+    let (socks, heard) = socks5_proxy(1, false);
+    // A server this computer runs, for the account that goes straight.
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let server_port = server.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        if let Ok((mut s, _)) = server.accept() {
+            s.write_all(b"* OK direct\r\n").unwrap();
+        }
+    });
+    let state = state_of(
+        tor(1),
+        &[
+            ("personal", manual(Kind::Socks5, socks)),
+            ("work", direct()),
+        ],
+        &[],
+    );
+    let personal = state.active_for(&Route::account("personal"), Some("imap.personal.test"));
+    let (stream, through) = connect_with(
+        &personal,
+        Service::Imap,
+        "imap.personal.test",
+        993,
+        QUICK,
+        false,
+    )
+    .unwrap();
+    assert_eq!(greeting(stream), "* OK imap.personal.test:993\r\n");
+    assert_eq!(through, Some(format!("socks5h://127.0.0.1:{socks}")));
+    assert_eq!(heard.recv().unwrap().target, "imap.personal.test:993");
+    // The profile's Tor isn't running; the work account doesn't use it.
+    let work = state.active_for(&Route::account("work"), Some("127.0.0.2"));
+    assert_eq!(work.ways("imap", "imap.work.test", 993, true).len(), 1);
+    assert!(matches!(
+        work.ways("imap", "imap.work.test", 993, true)[0],
+        Way::Direct
+    ));
+    let (stream, through) =
+        connect_with(&work, Service::Imap, "127.0.0.1", server_port, QUICK, false).unwrap();
+    assert_eq!(through, None);
+    assert_eq!(greeting(stream), "* OK direct\r\n");
+}
+
+#[test]
+fn accounts_on_tor_have_circuits_of_their_own() {
+    let state = state_of(direct(), &[("one", tor(9050)), ("two", tor(9050))], &[]);
+    let credentials = |id: &str| {
+        let active = state.active_for(&Route::account(id), None);
+        let Way::Proxy(hop) = active.ways("imaps", "imap.same.test", 993, true).remove(0) else {
+            panic!("Tor goes through Tor");
+        };
+        active.credentials(&hop, "imap.same.test").unwrap()
+    };
+    let (one, two) = (credentials("one"), credentials("two"));
+    // The same server, but not the same circuit: an exit can't tie the
+    // two accounts together.
+    assert_eq!(*one.1, *two.1);
+    assert_ne!(one.0, two.0);
+}
+
+#[test]
+fn unchanged_settings_are_kept_and_pac_files_shared() {
+    let pac = |url: &str| Settings {
+        mode: Mode::Pac,
+        pac_url: url.into(),
+        ..Settings::default()
+    };
+    let missing = "file:///nonexistent/picacho-test.pac";
+    let first = state_of(pac(missing), &[("a", pac(missing)), ("b", direct())], &[]);
+    // One worker for one file.
+    assert!(Arc::ptr_eq(
+        first.profile.pac.as_ref().unwrap(),
+        first.accounts["a"].pac.as_ref().unwrap()
+    ));
+    let saved = Saved {
+        profile: pac(missing),
+        accounts: [
+            ("a".to_owned(), pac(missing).for_account()),
+            ("b".to_owned(), tor(9050).for_account()),
+            ("c".to_owned(), direct().for_account()),
+        ]
+        .into_iter()
+        .collect(),
+        hosts: Vec::new(),
+    };
+    let second = build(&saved, None, Some(&first));
+    // What didn't change is what it was (its worker, password, circuits).
+    assert!(Arc::ptr_eq(&first.profile, &second.profile));
+    assert!(Arc::ptr_eq(&first.accounts["a"], &second.accounts["a"]));
+    assert!(!Arc::ptr_eq(&first.accounts["b"], &second.accounts["b"]));
+    assert_eq!(second.accounts["c"].settings.mode, Mode::Direct);
+    assert_eq!(second.accounts["c"].secret, account_secret("c"));
+    // Settings just saved are built anew, their PAC file fetched again,
+    // with the password just typed.
+    let third = build(
+        &saved,
+        Some(Fresh {
+            target: Target::Account("a".into()),
+            password: Some(Some(Zeroizing::new("typed".into()))),
+        }),
+        Some(&second),
+    );
+    assert!(!Arc::ptr_eq(&second.accounts["a"], &third.accounts["a"]));
+    assert!(!Arc::ptr_eq(
+        third.profile.pac.as_ref().unwrap(),
+        third.accounts["a"].pac.as_ref().unwrap()
+    ));
+    assert!(Arc::ptr_eq(&second.profile, &third.profile));
+    assert_eq!(
+        third.accounts["a"]
+            .password
+            .lock()
+            .unwrap()
+            .clone()
+            .flatten()
+            .as_deref()
+            .map(String::as_str),
+        Some("typed")
+    );
+}
+
+#[test]
+fn scopes_set_the_threads_route_until_dropped() {
+    assert_eq!(Route::ambient(), Route::default());
+    {
+        let _outer = scope("outer");
+        assert_eq!(Route::ambient(), Route::account("outer"));
+        {
+            let _inner = scope("inner");
+            assert_eq!(Route::ambient(), Route::account("inner"));
+            // Other threads keep their own.
+            std::thread::spawn(|| assert_eq!(Route::ambient(), Route::default()))
+                .join()
+                .unwrap();
+        }
+        assert_eq!(Route::ambient(), Route::account("outer"));
+        let _none = Route::default().enter();
+        assert!(!Route::ambient().scoped());
+    }
+    assert_eq!(Route::ambient(), Route::default());
+    assert_ne!(Route::account("a"), Route::account("b"));
+    assert!(Route::account("a").is_account("a"));
+    assert!(!Route::account("a").is_account("b"));
+    assert!(Route::default().is_account(""));
+    assert_eq!(format!("{:?}", Route::account("a")), "Route(a)");
+}
+
+#[test]
+fn kept_clients_are_kept_per_route() {
+    static SLOT: KeptClients = KeptClients::new();
+    let built = std::sync::atomic::AtomicUsize::new(0);
+    let build = || {
+        built.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(reqwest::blocking::Client::new())
+    };
+    let _ = kept_client(&SLOT, build).unwrap();
+    let _ = kept_client(&SLOT, build).unwrap();
+    assert_eq!(built.load(std::sync::atomic::Ordering::Relaxed), 1);
+    {
+        let _route = scope("personal");
+        let _ = kept_client(&SLOT, build).unwrap();
+        let _ = kept_client(&SLOT, build).unwrap();
+    }
+    assert_eq!(built.load(std::sync::atomic::Ordering::Relaxed), 2);
+    // Bounded: the least recently built go first.
+    for i in 0..MAX_KEPT_CLIENTS + 4 {
+        let _route = scope(&format!("account-{i}"));
+        let _ = kept_client(&SLOT, build).unwrap();
+    }
+    assert!(SLOT.0.lock().unwrap().len() <= MAX_KEPT_CLIENTS);
+}
+
+#[test]
+fn webviews_follow_the_route_or_arent_shown() {
+    let page = url::Url::parse("https://verify.proton.me/?token=t").unwrap();
+    let of = |settings: Settings| webview_proxy_of(&Active::new(settings, Some(None)), &page);
+    assert_eq!(of(Settings::default()).unwrap(), None);
+    assert_eq!(of(direct()).unwrap(), None);
+    let socks = of(manual(Kind::Socks5, 1080));
+    let tor_page = of(tor(9150));
+    let with_password = of(Settings {
+        username: "me".into(),
+        ..manual(Kind::Http, 3128)
+    });
+    // A proxy that wants a password can never be given to a webview.
+    assert!(with_password.is_err());
+    if cfg!(any(target_os = "linux", target_os = "freebsd", windows)) {
+        let socks = socks.unwrap().unwrap();
+        assert!(socks.socks);
+        assert_eq!((socks.host.as_str(), socks.port), ("127.0.0.1", 1080));
+        assert_eq!(WebviewProxy::parse(&socks.line()), Some(socks));
+        assert_eq!(tor_page.unwrap().unwrap().port, 9150);
+        let http = of(manual(Kind::Http, 3128)).unwrap().unwrap();
+        assert_eq!(http.line(), "http 127.0.0.1 3128");
+    } else {
+        // Elsewhere the webview can't take a proxy: not shown around it.
+        assert!(socks.is_err());
+        assert!(tor_page.is_err());
+    }
+    for bad in [
+        "",
+        "socks4 127.0.0.1 1080",
+        "http 127.0.0.1",
+        "http 127.0.0.1 0",
+        "http not\u{7}host 80",
+        "socks5 a.example 1080 extra",
+    ] {
+        assert_eq!(WebviewProxy::parse(bad), None, "{bad:?}");
+    }
+}
+
+#[test]
+fn accounts_settings_are_saved_and_forgotten_with_the_account() {
+    let dir = std::env::temp_dir().join(format!("proxy-test-{}", uuid::Uuid::new_v4()));
+    let store = crate::manage::store::Store::open(&dir).unwrap();
+    // No password: nothing goes to the keychain in tests.
+    save_account(&store, "work", Some(direct()), PasswordChange::Keep).unwrap();
+    // (Neither uses a proxy: the settings in effect are the process's, which
+    // tests running alongside share.)
+    save_account(
+        &store,
+        "corp",
+        Some(Settings::default()),
+        PasswordChange::Keep,
+    )
+    .unwrap();
+    assert_eq!(saved_account(&store, "work").unwrap().mode, Mode::Direct);
+    assert!(saved_account(&store, "work").unwrap().mail);
+    assert_eq!(saved_accounts(&store).len(), 2);
+    // Settings that can't be used aren't saved.
+    assert!(
+        save_account(
+            &store,
+            "work",
+            Some(manual(Kind::Http, 0)),
+            PasswordChange::Keep
+        )
+        .is_err()
+    );
+    assert!(save_account(&store, "a/b", Some(direct()), PasswordChange::Keep).is_err());
+    assert!(test_account("a b", direct(), PasswordChange::Keep, None).is_err());
+    assert_eq!(saved_account(&store, "work").unwrap().mode, Mode::Direct);
+    // Back to the profile's.
+    save_account(&store, "work", None, PasswordChange::Clear).unwrap();
+    assert_eq!(saved_account(&store, "work"), None);
+    forget_account(&store, "corp").unwrap();
+    forget_account(&store, "never-had-any").unwrap();
+    assert!(saved_accounts(&store).is_empty());
+    assert_eq!(store.preference(ACCOUNTS_PREFERENCE), None);
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn servers_an_account_uses_are_the_ones_it_claims() {
+    let mut a = crate::manage::model::Account::new(crate::manage::model::Provider::Imap);
+    a.incoming_host = "IMAP.Example.com.".into();
+    a.smtp_host = "smtp.example.com".into();
+    a.ews_url = "https://outlook.example.com/EWS/Exchange.asmx".into();
+    a.identities.push(crate::manage::model::Identity {
+        smtp: Some(crate::manage::model::OutgoingServer {
+            host: "smtp.other.example".into(),
+            port: 587,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let mut local = a.clone();
+    local.incoming_host = "127.0.0.1".into();
+    assert_eq!(
+        servers_of(&a),
+        [
+            "imap.example.com",
+            "outlook.example.com",
+            "smtp.example.com",
+            "smtp.other.example"
+        ]
+    );
+    // This computer is never claimed: it's always reached directly.
+    assert!(!servers_of(&local).contains(&"127.0.0.1".to_owned()));
+}
+
+/// An organization's settings are the profile's default until the person
+/// saves their own; locked, they replace the profile's and accounts' own.
+#[test]
+fn an_organizations_settings_default_or_replace_the_persons() {
+    let corporate = Managed {
+        settings: Settings {
+            mode: Mode::Pac,
+            pac_url: "https://wpad.corp.example/proxy.pac".into(),
+            ..Settings::default()
+        },
+        locked: false,
+    };
+    let own = serde_json::to_string(&Settings {
+        mode: Mode::Direct,
+        ..Settings::default()
+    })
+    .unwrap();
+    let accounts = format!(r#"{{"acct-1": {own}}}"#);
+    // Nothing set: the defaults.
+    assert_eq!(effective_profile("", None), Settings::default());
+    // A default: taken while nothing was saved, not over what was.
+    assert_eq!(effective_profile("", Some(&corporate)).mode, Mode::Pac);
+    assert_eq!(effective_profile(&own, Some(&corporate)).mode, Mode::Direct);
+    assert_eq!(effective_accounts(&accounts, Some(&corporate)).len(), 1);
+    // Locked: over what was saved, and accounts follow the profile.
+    let locked = Managed {
+        locked: true,
+        ..corporate
+    };
+    assert_eq!(effective_profile(&own, Some(&locked)).mode, Mode::Pac);
+    assert!(effective_accounts(&accounts, Some(&locked)).is_empty());
+}

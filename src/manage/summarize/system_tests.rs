@@ -206,8 +206,17 @@ fn the_play_build_bounds_every_wait_and_runs_one_summary_at_a_time() {
     assert!(PLAY.contains("future.cancel(true)"));
     assert!(PLAY.contains("new Semaphore(1)"));
     assert!(PLAY.contains("RUNNING.release()"));
-    // Picacho's instructions aren't passed on: ML Kit reads only the text.
-    assert!(!PLAY.contains("getString(\"instructions\")"));
+    // Picacho's instructions go only to the Prompt API (Gemini Nano
+    // itself): the summarizer, rewriter and proofreader read only the text.
+    assert_eq!(PLAY.matches("getString(\"instructions\")").count(), 1);
+    let read_at = PLAY.find("getString(\"instructions\")").unwrap();
+    let prompt_at = PLAY
+        .find("private static String prompt(JSONObject request)")
+        .unwrap();
+    let next_method = PLAY[prompt_at + 1..]
+        .find("private static String ")
+        .map_or(PLAY.len(), |i| prompt_at + 1 + i);
+    assert!((prompt_at..next_method).contains(&read_at));
 }
 
 #[test]
@@ -218,4 +227,116 @@ fn ml_kit_is_asked_only_about_its_languages() {
     for language in ["de", "fr", "zh"] {
         assert!(!supports(Service::Nano, language));
     }
+}
+
+#[test]
+fn writing_answers_parse_as_text_or_an_error() {
+    let ok: Answer = serde_json::from_str(r#"{"text": "Fixed."}"#).unwrap();
+    assert_eq!(ok.text.as_deref(), Some("Fixed."));
+    assert_eq!(ok.summary, None);
+    // Apple answers writing as it answers summaries.
+    let apple: Answer = serde_json::from_str(r#"{"summary": "Fixed."}"#).unwrap();
+    assert_eq!(apple.summary.as_deref(), Some("Fixed."));
+}
+
+#[test]
+fn without_a_system_model_no_writing_is_asked() {
+    if service().is_some() {
+        return;
+    }
+    let cancel = AtomicBool::new(false);
+    assert!(
+        write(
+            Service::Apple,
+            "Proofread.",
+            "<draft>x</draft>",
+            "en",
+            64,
+            &cancel
+        )
+        .is_err()
+    );
+    assert!(nano_write(Writing::Proofread, "x", "en", &cancel).is_err());
+    for service in [Service::Apple, Service::Nano] {
+        assert!(!supports_writing_within(
+            service,
+            Writing::Proofread,
+            "en",
+            std::time::Duration::from_millis(10)
+        ));
+    }
+}
+
+#[test]
+fn swift_writes_for_writing_help_within_its_bound() {
+    assert!(SWIFT.contains("case \"write\":"));
+    assert!(SWIFT.contains(&format!("private let longestWriting = {WRITING_TOKENS}")));
+    // Writing help's answers are bounded the same on both sides.
+    assert!(SWIFT.contains("longestWriting)"));
+}
+
+#[test]
+fn the_play_build_rewrites_and_proofreads_in_rusts_languages() {
+    for op in ["case \"rewrite\":", "case \"proofread\":"] {
+        assert!(PLAY.contains(op), "Summarize.java answers {op}");
+    }
+    for style in ["elaborate", "professional", "friendly", "shorten"] {
+        assert!(
+            PLAY.contains(&format!("case \"{style}\":")),
+            "Summarize.java maps {style}"
+        );
+    }
+    for language in NANO_WRITING_LANGUAGES {
+        assert!(
+            PLAY.contains(&format!("case \"{language}\":")),
+            "Summarize.java maps {language}"
+        );
+    }
+    assert_eq!(
+        PLAY.matches("return RewriterOptions.Language.").count(),
+        NANO_WRITING_LANGUAGES.len()
+    );
+    // Their features are the Play build's alone, and the F-Droid build
+    // still links nothing of Google's.
+    for artifact in ["genai-rewriting", "genai-proofreading"] {
+        assert!(GRADLE.contains(&format!(
+            "\"playImplementation\"(\"com.google.mlkit:{artifact}:"
+        )));
+    }
+    assert!(!FDROID.contains("com.google"));
+    // Bounded and one at a time, as summaries are.
+    assert!(PLAY.contains("LONGEST_WRITING") && PLAY.contains("LONGEST_WRITTEN"));
+    assert_eq!(PLAY.matches("RUNNING.release()").count(), 4);
+}
+
+#[test]
+fn the_play_build_prompts_gemini_nano_within_rusts_bounds() {
+    assert!(PLAY.contains("case \"prompt\":"));
+    assert!(PLAY.contains("return promptStatus(app);"));
+    assert!(PLAY.contains(&format!(
+        "private static final int LONGEST_ANSWER = {NANO_PROMPT_ANSWER};"
+    )));
+    // Picacho's instructions, as the system's where the model takes them,
+    // and no tools.
+    assert!(PLAY.contains("new SystemInstruction(instructions)"));
+    // An answer cut at the token limit is refused, not passed on.
+    assert!(PLAY.contains("Candidate.FinishReason.MAX_TOKENS"));
+    assert!(!PLAY.contains("setTools(") && !PLAY.contains("setDynamicTools("));
+    assert!(GRADLE.contains("\"playImplementation\"(\"com.google.mlkit:genai-prompt:"));
+    // Its coroutines need stdlib 2: the BOM aligns it.
+    assert!(GRADLE.contains("kotlin-bom:2."));
+    assert!(RUST.contains("\"op\": \"prompt\""));
+    assert_eq!(Writing::Prompt.feature(), "prompt");
+    let cancel = AtomicBool::new(false);
+    if service().is_none() {
+        assert!(nano_prompt("Reply.", "<message>Hi</message>", 64, 0.8, 1, &cancel).is_err());
+        assert!(nano_write(Writing::Prompt, "x", "en", &cancel).is_err());
+    }
+}
+
+#[test]
+fn writing_status_is_remembered_apart_from_summaries() {
+    assert_eq!(Writing::Proofread.feature(), "proofread");
+    assert_eq!(Writing::Rewrite("shorten").feature(), "rewrite");
+    assert!(RUST.contains("format!(\"{feature}:{language}\")"));
 }

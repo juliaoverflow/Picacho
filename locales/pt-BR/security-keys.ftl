@@ -117,3 +117,15 @@ security-keys-remove = Remover
 security-keys-message-needs-key = Esta mensagem está criptografada para a sua chave de segurança. Informe o PIN dela para lê-la.
 
 security-keys-on-key = Em { $name }
+
+security-keys-piv-pin-length = Um PIN de PIV tem de 6 a 8 caracteres. Ele não foi enviado, então nenhuma tentativa foi gasta.
+
+security-keys-piv-card-refused = O cartão PIV recusou a operação ({ $code }).
+
+security-keys-piv-unsupported-key = A chave do cartão PIV é de um tipo que o S/MIME não pode usar aqui (RSA de 1024 a 4096 bits, ou EC P-256 ou P-384).
+
+security-keys-piv-yubikey = YubiKey { $serial }
+
+security-keys-piv-card = Cartão PIV { $serial }
+
+security-keys-already-added = Os certificados das chaves de segurança conectadas já foram adicionados. Para adicionar outra chave, conecte-a.

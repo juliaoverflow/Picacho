@@ -13,6 +13,11 @@ mod applock;
 mod applock_tests;
 #[path = "client_certificate.rs"]
 mod client_certificate;
+#[path = "impersonation.rs"]
+mod impersonation;
+#[cfg(test)]
+#[path = "impersonation_tests.rs"]
+mod impersonation_tests;
 #[path = "links.rs"]
 mod links;
 /// The Profile Manager shown before Picacho starts.
@@ -26,6 +31,7 @@ mod reading_choices;
 #[path = "recovery.rs"]
 mod recovery;
 use crate::i18n::dates::Local as _;
+use crate::manage::backend::calendar::tasks as tasks_model;
 use crate::manage::backend::{KeyMethod, KeyPrompt};
 use proton_login::ProtonStage;
 #[path = "catalog.rs"]
@@ -34,6 +40,12 @@ mod catalog;
 mod categories;
 #[path = "compose.rs"]
 mod compose;
+/// Settings → Local AI → Writing help, kept in step in open composers.
+#[path = "compose_assist.rs"]
+mod compose_assist;
+#[cfg(test)]
+#[path = "compose_assist_tests.rs"]
+mod compose_assist_tests;
 #[path = "contacts.rs"]
 mod contacts;
 #[path = "encryption.rs"]
@@ -59,7 +71,18 @@ mod outbox_tests;
 mod retention;
 #[path = "security_keys.rs"]
 mod security_keys;
+#[path = "storage.rs"]
+mod storage;
 use security_keys::SecurityKeyAction;
+/// Settings → Diagnostics: accounts' servers, capabilities, TLS, recent
+/// syncs, security checks and the redacted diagnostic bundle.
+#[path = "account_diagnostics.rs"]
+mod account_diagnostics;
+#[path = "attachment_preview.rs"]
+mod attachment_preview;
+#[cfg(test)]
+#[path = "attachment_preview_tests.rs"]
+mod attachment_preview_tests;
 #[path = "attachments.rs"]
 mod attachments;
 #[cfg(test)]
@@ -68,6 +91,13 @@ mod attachments_tests;
 #[cfg(test)]
 #[path = "authoring_tests.rs"]
 mod authoring_tests;
+/// What the command line asks of the window: checking for mail, locking,
+/// new messages (`manage::automation`).
+#[path = "automation.rs"]
+mod automation;
+#[cfg(test)]
+#[path = "automation_tests.rs"]
+mod automation_tests;
 #[cfg(test)]
 #[path = "books_tests.rs"]
 mod books_tests;
@@ -79,6 +109,9 @@ mod calendar_views_tests;
 /// Settings → Network → Certificates.
 #[path = "certificates.rs"]
 mod certificates;
+#[cfg(test)]
+#[path = "compose_rules_tests.rs"]
+mod compose_rules_tests;
 #[cfg(test)]
 #[path = "compose_tests.rs"]
 mod compose_tests;
@@ -98,6 +131,8 @@ mod event_server;
 #[cfg(test)]
 #[path = "event_server_tests.rs"]
 mod event_server_tests;
+#[path = "extensions.rs"]
+mod extensions;
 #[path = "item_editors.rs"]
 mod item_editors;
 #[cfg(test)]
@@ -183,6 +218,9 @@ mod prompt;
 #[path = "retention_tests.rs"]
 mod retention_tests;
 #[cfg(test)]
+#[path = "storage_tests.rs"]
+mod storage_tests;
+#[cfg(test)]
 #[path = "when_tests.rs"]
 mod when_tests;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -191,6 +229,8 @@ mod widget_window;
 use panes::{LIST_MIN, Pane, Resize};
 #[path = "reader.rs"]
 mod reader;
+#[path = "report_cards.rs"]
+mod report_cards;
 use reader::BannerStyle;
 use settings::Rows;
 #[path = "appearance.rs"]
@@ -221,10 +261,18 @@ mod list_table;
 #[cfg(test)]
 #[path = "list_table_tests.rs"]
 mod list_table_tests;
+#[cfg(test)]
+#[path = "pins_tests.rs"]
+mod pins_tests;
 /// The Quick Filter bar above the message list: Unread, Starred, Contacts,
 /// Attachments and Tags toggles and a text filter with its scopes.
 #[path = "quick_filter.rs"]
 mod quick_filter;
+#[path = "time_blocks.rs"]
+mod time_blocks;
+#[cfg(test)]
+#[path = "time_blocks_tests.rs"]
+mod time_blocks_tests;
 use quick_filter::Filter;
 /// The daily digest's page, and building digests due (`summarize::digest`).
 #[path = "digest.rs"]
@@ -249,14 +297,29 @@ mod notes_tests;
 mod organize;
 #[path = "overview.rs"]
 mod overview;
+/// Patches in plain-text mail, drawn as colored diffs.
+#[path = "patch_view.rs"]
+mod patch_view;
+#[cfg(test)]
+#[path = "patch_view_tests.rs"]
+mod patch_view_tests;
 #[cfg(test)]
 #[path = "quick_filter_tests.rs"]
 mod quick_filter_tests;
+/// Reading the open message, or the digest shown, aloud (`manage::speech`).
+#[path = "read_aloud.rs"]
+mod read_aloud;
+#[cfg(test)]
+#[path = "read_aloud_tests.rs"]
+mod read_aloud_tests;
 #[cfg(test)]
 #[path = "reading_tests.rs"]
 mod reading_tests;
 #[path = "receipts.rs"]
 mod receipts;
+/// Settings → Composing → Recipient rules.
+#[path = "recipient_rules.rs"]
+mod recipient_rules;
 #[cfg(test)]
 #[path = "responsive_tests.rs"]
 mod responsive_tests;
@@ -266,6 +329,13 @@ mod scenes_tests;
 #[cfg(test)]
 #[path = "search_tests.rs"]
 mod search_tests;
+/// Searching mail by meaning (Local AI's search model), and Settings →
+/// Local AI → Search by meaning.
+#[path = "semantic.rs"]
+mod semantic;
+#[cfg(test)]
+#[path = "semantic_tests.rs"]
+mod semantic_tests;
 #[path = "settings.rs"]
 mod settings;
 /// The desktop app's life beyond its windows: background and tray.
@@ -329,6 +399,9 @@ mod translate;
 mod translate_tests;
 #[path = "tree.rs"]
 mod tree;
+/// The Summary's Trips widget and page, and adding trips to the calendar.
+#[path = "trips.rs"]
+mod trips;
 #[path = "views.rs"]
 mod views;
 #[path = "virtual_folders.rs"]
@@ -443,6 +516,10 @@ actions!(
         FindInMessage,
         PrintMessage,
         SaveAsPdf,
+        /// Prints, or saves as one PDF, the open message's whole
+        /// conversation, oldest first.
+        PrintConversation,
+        SaveConversationAsPdf,
         ToggleThreads,
         /// Tabs (`tabs.rs`): a new one, the open one closed, the next and
         /// the previous one.
@@ -459,13 +536,25 @@ actions!(
         /// (`attachments.rs`).
         ShowAttachmentBrowser,
         /// Opens or closes the command palette (`palette.rs`).
-        ShowCommandPalette
+        ShowCommandPalette,
+        /// Reads the open message (or the digest shown) aloud, or pauses
+        /// and goes on while reading (`read_aloud.rs`).
+        ReadAloud,
+        /// Stops reading aloud and closes the player.
+        StopReadingAloud,
+        /// Reads aloud a step faster, or slower.
+        ReadAloudFaster,
+        ReadAloudSlower
     ]
 );
 
 const TITLEBAR_HEIGHT: f32 = 38.;
 /// The preference holding emails' text zoom.
 const TEXT_ZOOM: &str = "text_zoom";
+/// A conversation as a tree of replies, by message and list revision.
+type ThreadTree = (String, u64, Rc<Vec<thread::TreeRow>>);
+/// The preference that shows conversations as a tree of replies.
+const THREAD_TREE_PREFERENCE: &str = "thread_tree";
 /// The text zoom steps, as browsers have them.
 const ZOOM_STEPS: [f32; 11] = [0.5, 0.67, 0.8, 0.9, 1., 1.1, 1.25, 1.5, 1.75, 2., 3.];
 /// The text zoom one step from `now` (`direction` 1 or -1, within
@@ -875,6 +964,10 @@ enum Modal {
     /// The print preview (`print_preview`): messages laid out on pages
     /// as they print, with the layout's choices, to print or save.
     PrintPreview,
+    /// An attachment shown inside Picacho, read only
+    /// (`attachment_preview`): a PDF's pages, text, code, a table, a
+    /// document's text.
+    AttachmentPreview,
     /// Where to redirect a message (`redirect`), sent on as it is.
     Redirect,
     /// Naming a local folder, or archiving a mailbox into Local Folders.
@@ -1050,6 +1143,9 @@ enum Page {
     /// (sign-in registrations, servers, service keys), set here over the
     /// build's.
     Developer,
+    /// Sync Diagnostics: each account's servers, their capabilities and
+    /// TLS, recent syncs, security checks and the redacted bundle.
+    Diagnostics,
     LocalAi,
     /// Rules & Layout: blocked senders, rules applied here, saved
     /// searches, list density, the reader's place.
@@ -1063,6 +1159,9 @@ enum Page {
     /// Backup & Sync: profiles, backups, moving from other apps, settings
     /// shared across computers, Maildir storage.
     Backup,
+    /// Storage: what mail takes on its servers and here, and what to
+    /// clean up first (`storage`).
+    Storage,
     /// Keyboard Shortcuts: every shortcut, changed by pressing new keys.
     Shortcuts,
     Account(String),
@@ -1096,12 +1195,23 @@ pub(super) enum Undo {
     Snooze(String, Vec<String>),
     /// A task just added (from an email): deleted again (its UID).
     TaskAdded(String),
+    /// Tasks just added from a conversation's action items: deleted again
+    /// (their UIDs).
+    TasksAdded(Vec<String>),
     /// A task just marked done: to do again (its UID).
     TaskDone(String),
+    /// A task just moved on the Board (its UID): back to the column it
+    /// was in.
+    TaskMoved(String, tasks_model::BoardColumn),
+    /// A task just given another priority on the Board (its UID): the
+    /// priority it had.
+    TaskPriority(String, u8),
     /// A note just added (from an email): deleted again (notebook, UID).
     NoteAdded(String, String),
     /// A redirect waiting out its delay (its token): not sent.
     Redirect(u64),
+    /// Focus time just blocked out (its events' UIDs): taken away again.
+    FocusAdded(Vec<String>),
 }
 /// Which delivery report option (`DsnOptions`) a switch turns over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1545,6 +1655,9 @@ enum Action {
     SetSuggestReplies(bool),
     /// Turns Settings → Local AI → Sort the inbox on or off.
     SetSortAi(bool),
+    /// Searches mail by meaning too (downloading the search model), or
+    /// stops (deleting it and every message's vector).
+    SetSemanticSearch(bool),
     /// Reads pictures and scanned PDFs among attachments with Tesseract for
     /// the search index (Settings → Local AI → Text in pictures), or stops.
     SetAttachmentOcr(bool),
@@ -1581,6 +1694,15 @@ enum Action {
     ToggleQuotes,
     /// Lists every message of a long conversation.
     ExpandThread,
+    /// Shows conversations as a tree of replies (true) or oldest first.
+    SetThreadTree(bool),
+    /// Shows the whole of the open message's patch, past its first lines.
+    ExpandPatch,
+    /// Answers the open message quoting just this hunk of its patch (by
+    /// index), to comment under it; a reply already open gets the quote.
+    QuoteHunk(usize),
+    /// Copies a hunk of the open message's patch (by index).
+    CopyHunk(usize),
     ShowOriginal,
     /// Emails one zoom step larger (1), smaller (-1), or at their own size
     /// (0), from the email's menu: the zoom a phone, without ⌘+ and ⌘−,
@@ -1630,6 +1752,24 @@ enum Action {
     /// Opens the Packages page's search field (true), or closes it and
     /// lists every package again.
     SearchParcels(bool),
+    /// Shows every Summary trip on a page of its own (true), or goes back
+    /// to the Summary's widgets (false).
+    SummaryTrips(bool),
+    /// Offers what can be done with a Summary trip, by its key.
+    TripMenu(String),
+    /// Offers what can be done with one booking of a Summary trip: the
+    /// trip's key, the booking's.
+    SegmentMenu(String, String),
+    /// Hides a Summary trip (true) or shows it again, by its key.
+    HideTrip(String, bool),
+    /// Lists hidden trips on the Trips page too (true), or not.
+    ShowHiddenTrips(bool),
+    /// Lists more past trips on the Trips page (true), or the latest few.
+    ShowPastTrips(bool),
+    /// Puts a Summary trip's bookings in the calendar (or saves them as a
+    /// calendar file without one): the trip's key, and one booking's key
+    /// for that booking alone.
+    AddTripToCalendar(String, Option<String>),
     /// Edits a Summary parcel's name or sender in place, by its key.
     EditParcel(String, ParcelField),
     /// Stops downloading shipping mail for the Summary.
@@ -1699,6 +1839,17 @@ enum Action {
     /// Switches the address being edited between the mailbox's outgoing
     /// server and one of its own.
     ToggleIdentityServer,
+    /// Chooses whose mailbox the address being edited is: yours, or a
+    /// shared or another's sent as or on behalf of.
+    SetIdentityDelegation(crate::manage::model::Delegation),
+    /// Switches whether the shared mailbox being edited keeps the copy of
+    /// what is sent as it in its own Sent Items.
+    ToggleIdentityCopy,
+    /// Lists the shared mailboxes an Exchange account may open (account).
+    FindSharedMailboxes(String),
+    /// Starts adding one of those as a sending address: (account, address,
+    /// name).
+    AddSharedMailbox(String, String, String),
     /// Looks up the JMAP accounts shared with this account's sign-in.
     FindShared(String),
     /// Adds a JMAP account shared with this one's sign-in: (account, id at
@@ -1742,6 +1893,12 @@ enum Action {
     SetLinkWarnings(bool),
     /// Stop trusting this site's links.
     UntrustSite(String),
+    /// Point out senders who could pass for someone else.
+    SetSenderWarnings(bool),
+    /// Mail from this address isn't questioned again.
+    TrustSender(String),
+    /// Question mail from this address again.
+    UntrustSender(String),
     About,
     ChooseService(Service),
     OpenLink(&'static str),
@@ -1792,7 +1949,8 @@ enum Action {
     OpenDraft(String),
     /// Puts back a message whose sending was delayed for undo.
     UndoSend(u64),
-    SetComposeOptions(ComposeOptions),
+    /// Boxed: the options are large, and every control's action is cloned.
+    SetComposeOptions(Box<ComposeOptions>),
     /// Lists All Accounts when there are several accounts.
     SetAllMail(bool),
     /// The service picked in Forwarding settings' add form.
@@ -1910,8 +2068,12 @@ enum Action {
     /// Summaries in the reader, and Settings → Local AI → Summaries
     /// (`summarize.rs`).
     Summary(summarize::SummaryAction),
+    /// Settings → Local AI → Writing help (`compose_assist.rs`).
+    Writing(compose_assist::WritingAction),
     /// The daily digest's page (`digest.rs`).
     Digest(digest::DigestAction),
+    /// Reading a message or a digest aloud, and its player (`read_aloud.rs`).
+    ReadAloud(read_aloud::ReadAloudAction),
     /// The junk filter's settings and training (`junk`).
     Junk(junk::JunkAction),
     /// Labels' colors and how the list shows labels (`label_colors`).
@@ -1919,6 +2081,8 @@ enum Action {
     /// Archiving by date, folder cleanup rules and emptying on closing
     /// (`retention`).
     Retention(retention::RetentionAction),
+    /// Settings → Storage's explorer and cleanups (`storage`).
+    Storage(storage::StorageAction),
     /// The Outbox: messages sent offline, waiting for a connection
     /// (`outbox`).
     Outbox(outbox::OutboxAction),
@@ -1936,6 +2100,8 @@ enum Action {
     Keys(shortcuts::KeyAction),
     /// Signatures per mailbox and templates.
     Templates(templates::TemplateAction),
+    /// Settings → Composing → Recipient rules.
+    ComposeRules(recipient_rules::RuleAction),
     /// The cloud storage large attachments are shared from.
     Cloud(cloud_settings::CloudAction),
     /// Settings → Network: the proxy.
@@ -1944,6 +2110,8 @@ enum Action {
     Configuration(developer::ConfigAction),
     /// Settings → Developer: diagnostics, data locations, the phone preview.
     Developer(diagnostics::DevAction),
+    /// Settings → Diagnostics: an account's servers, syncs and checks.
+    Diagnostics(account_diagnostics::DiagAction),
     /// Settings → Network: certificates trusted beyond the system's.
     Certificates(certificates::CertificatesAction),
     /// Settings → Backup & Sync.
@@ -1964,6 +2132,8 @@ enum Action {
     Attachments(attachments::LibAction),
     /// Local Folders (`local_folders.rs`).
     Local(local_folders::LocalAction),
+    /// Extensions' settings and Send to entries (`extensions.rs`).
+    Extension(extensions::ExtAction),
     /// The reader's contact panel (`contact_panel.rs`).
     ContactPanel(contact_panel::PanelAction),
     /// Where the contact, task and event editors are shown
@@ -2120,6 +2290,9 @@ pub struct MailApp {
     /// Syncs Refresh asked for, by (account, mailbox key): only the open
     /// mailbox (or the inbox) is fetched, and they show as checking.
     manual_refresh: HashSet<(String, String)>,
+    /// Checks the command line asked for (`picacho sync`), answered once
+    /// their accounts' inboxes are checked.
+    cli_syncs: Vec<automation::CliSync>,
     /// While Refresh runs after it was announced: the accounts it couldn't
     /// check so far (their names), said when it ends (`announce.rs`).
     refresh_failures: Option<Vec<String>>,
@@ -2229,6 +2402,8 @@ pub struct MailApp {
     auto_bcc_input: Entity<InputState>,
     /// The sending address being added or changed in Settings, if any.
     identity_edit: Option<settings::IdentityEdit>,
+    /// The shared mailboxes an Exchange account may open, as last looked up.
+    shared_mailboxes: Option<settings::SharedMailboxes>,
     /// Its fields: address, name, Reply-To, server, port, sign-in name,
     /// password, automatic Cc and automatic Bcc.
     identity_inputs: [Entity<InputState>; 9],
@@ -2288,6 +2463,17 @@ pub struct MailApp {
     list_revision: u64,
     /// The open message's conversation: (message, list revision, rows).
     thread_cache: std::cell::RefCell<Option<ThreadRows>>,
+    /// The open message's conversation as a tree of replies, by the same
+    /// key as `thread_cache`.
+    tree_cache: std::cell::RefCell<Option<ThreadTree>>,
+    /// How many messages another message's conversation has (one a menu
+    /// was opened for), by message and list revision, worked out once
+    /// rather than each time the menu is drawn, without displacing the
+    /// open message's `thread_cache`.
+    conversation_size_cache: std::cell::RefCell<Option<(String, u64, usize)>>,
+    /// What the next messages printed or saved say first, as their
+    /// document's note (`tools::with_whole_conversation`).
+    print_note: Option<String>,
     /// The selected messages' places in `messages` and who they are from,
     /// for the selection summary (`selection_summary`), drawn each frame.
     selection_cache: std::cell::RefCell<Option<reader::SelectionCache>>,
@@ -2295,6 +2481,11 @@ pub struct MailApp {
     /// conversation is listed.
     quotes_open: bool,
     thread_open: bool,
+    /// The open message's patch is shown whole, not just its first lines.
+    patch_open: bool,
+    /// Conversations are shown as a tree of who replied to whom, indented,
+    /// rather than oldest first (Settings → Reading).
+    thread_tree: bool,
     /// The open HTML email without its quoted history, worked out once.
     quote_cache: std::cell::RefCell<Option<(String, Option<Rc<String>>)>>,
     /// The open message's HTML as the reader last prepared it (see
@@ -2308,6 +2499,9 @@ pub struct MailApp {
     /// The open plain email as Markdown: (message and quote state, text,
     /// whether it has quoted history).
     plain_cache: std::cell::RefCell<Option<(String, SharedString, bool)>>,
+    /// The patch in the open plain email, ready to draw, by `plain_cache`'s
+    /// key: `None` inside when it has none.
+    patch_cache: std::cell::RefCell<Option<(String, Option<Rc<patch_view::PatchBody>>)>>,
     /// The open message's reading options, read from preferences once.
     options_cache: std::cell::RefCell<Option<(String, ReadingOptions)>>,
     _subscriptions: Vec<Subscription>,
@@ -2378,6 +2572,11 @@ pub struct MailApp {
     /// The open print preview.
     print_preview: Option<Entity<print_preview::PrintPreview>>,
     print_preview_subscription: Option<Subscription>,
+    /// The attachment preview (`Modal::AttachmentPreview`), what it heard
+    /// from, and the attachment it shows.
+    attachment_preview: Option<Entity<attachment_preview::AttachmentPreview>>,
+    attachment_preview_subscription: Option<Subscription>,
+    attachment_preview_item: Option<crate::manage::attachments::Item>,
     /// Each account's snoozed messages.
     snoozed: HashMap<String, Vec<crate::manage::backend::Snoozed>>,
     /// Each account's sent mail waited on for a reply.
@@ -2422,6 +2621,8 @@ pub struct MailApp {
     label_ui: label_colors::LabelUi,
     /// Archiving by date and folder cleanup, and Settings' state for them.
     retention: retention::RetentionUi,
+    /// Settings → Storage's report and choices.
+    storage_ui: storage::StorageUi,
     /// What folders keep for reading offline, and Settings' state for it.
     offline: offline_policy::OfflineUi,
     /// Server folders being moved or subscribed to, and Settings' list of
@@ -2436,6 +2637,11 @@ pub struct MailApp {
     toolbars: crate::manage::toolbar::Toolbars,
     lens: inbox_control::Lens,
     screened_waiting: usize,
+    /// How much of the inbox waits for its delivery (`manage::delivery`),
+    /// and where delivery held mail from when last looked: when that
+    /// moves, mail was delivered (`delivery_tick`).
+    held_waiting: usize,
+    delivery_from: Option<i64>,
     /// Workspaces (`manage::workspaces`), the one the window shows, and
     /// Settings' fields for them.
     workspaces: crate::manage::workspaces::Workspaces,
@@ -2477,6 +2683,8 @@ pub struct MailApp {
     /// Settings → Composing: the mailbox whose signature is edited (None:
     /// every mailbox's), and the template being named.
     templates: templates::TemplatesUi,
+    /// Settings → Composing → Recipient rules' form.
+    recipient_rules: recipient_rules::RulesUi,
     /// Settings → Composing → Large attachments: the cloud storage's fields.
     cloud: cloud_settings::CloudUi,
     /// Settings → Backup & Sync.
@@ -2489,6 +2697,8 @@ pub struct MailApp {
     configuration: developer::ConfigUi,
     /// Settings → Developer: the logs read, the phone preview's fields.
     developer: diagnostics::DevUi,
+    /// Settings → Diagnostics: the reports read, the checks run.
+    diag: account_diagnostics::DiagUi,
     /// Settings → Network: certificate authorities and server exceptions.
     certificates: certificates::CertificatesUi,
     /// Calendar or Contacts shown in place of the list and reader.
@@ -2500,6 +2710,8 @@ pub struct MailApp {
     /// Local Folders: mail kept on this computer apart from any account
     /// (`local_folders.rs`).
     local_view: local_folders::LocalView,
+    /// The extensions installed and allowed, as last read (`extensions.rs`).
+    ext_view: extensions::ExtView,
     /// The reader's contact panel (`contact_panel.rs`).
     contact_panel: contact_panel::ContactPanel,
     /// Where the contact, task and event editors are shown
@@ -2577,6 +2789,9 @@ pub struct MailApp {
     /// Opening links from email: the phone's warning, trusted sites, the
     /// desktop's hovered address (see `links`).
     links: links::LinkSafety,
+    /// Senders who could pass for someone else: the warnings' switch,
+    /// trusted senders, and who the person knows (see `impersonation`).
+    sender_checks: impersonation::SenderChecks,
     /// Picacho keeps checking mail once its windows close (Settings →
     /// General; on Android, its mail service), and shows its tray icon while
     /// a window is open too.
@@ -2612,8 +2827,14 @@ pub struct MailApp {
     /// Summarizing mail (Settings → Local AI → Summaries) and each
     /// message's summary.
     summarizing: summarize::Summarizing,
+    /// Searching mail by meaning (Settings → Local AI → Search by meaning).
+    semantic: semantic::Semantic,
+    /// Writing help in the composer (Settings → Local AI → Writing help).
+    writing: compose_assist::WritingHelp,
     /// The daily digests kept, and those being built (`digest.rs`).
     digests: digest::Digests,
+    /// What is read aloud, and the player reading it (`read_aloud.rs`).
+    read_aloud: read_aloud::ReadAloud,
     /// Local AI and its sign-in code hiding (Settings → Local AI).
     local_ai: bool,
     hide_codes: bool,
@@ -2751,6 +2972,22 @@ pub struct MailApp {
     /// The Receipts page's search field, and whether it is open.
     receipt_search: Entity<InputState>,
     receipts_search: bool,
+    /// The trips the Summary lists, soonest first; and how many emails were
+    /// looked through for them.
+    trips: Vec<crate::manage::trips::Trip>,
+    trips_scanned: usize,
+    /// The Summary shows its Trips page (every trip) rather than its widgets.
+    summary_trips: bool,
+    /// The Trips page lists hidden trips too; and how many more past trips
+    /// than its first few it shows.
+    trips_show_hidden: bool,
+    trips_past_shown: usize,
+    /// A calendar takes new events (Add to Calendar adds to it, rather than
+    /// saving a calendar file), as of the Summary's last look.
+    trips_calendar: bool,
+    /// The UIDs of the calendar's events made from bookings
+    /// (`trips::calendar::uid`): which are in the calendar already.
+    trips_in_calendar: HashSet<String>,
     /// Why the last download of shipping mail stopped.
     summary_error: Option<String>,
     /// Reverse addresses that write as an alias, to show which alias sent
@@ -2890,6 +3127,8 @@ pub struct MailApp {
     delivery_reports: HashMap<String, Option<crate::sync::dsn::DeliveryReport>>,
     /// SMTP TLS reports (TLS-RPT, RFC 8460) read the same way.
     tls_reports: HashMap<String, crate::sync::tls_rpt::TlsReport>,
+    /// DMARC aggregate reports (RFC 7489) read the same way.
+    dmarc_reports: HashMap<String, crate::sync::dmarc_report::DmarcReport>,
     /// The message whose invitation is being answered.
     invitation_busy: Option<String>,
     /// The invitation (its message) whose propose-a-time form is open.
@@ -2978,6 +3217,9 @@ pub struct MailApp {
     fwd_description: Entity<InputState>,
     /// A new alias form asked for by a composer whose subscription had no window.
     pending_new_alias: Option<(String, String)>,
+    /// Settings → Local AI asked for by such a composer (writing help's
+    /// model to download).
+    pending_assist_settings: bool,
     /// When each service's aliases were last fetched.
     fwd_refreshed: HashMap<String, std::time::Instant>,
     /// The alias ("service:alias") whose reverse aliases are shown, and
@@ -3125,6 +3367,7 @@ impl MailApp {
         let alias_routes = fwd::routes(&store);
         let reverse_contacts = Arc::new(fwd::reverse_contacts(&store));
         let clean_links = store.preference("clean_links").as_deref() != Some("false");
+        let thread_tree = store.preference(THREAD_TREE_PREFERENCE).as_deref() == Some("true");
         let print_options = crate::manage::printing::PrintOptions::parse(
             store
                 .preference(crate::manage::printing::PREFERENCE)
@@ -3132,8 +3375,12 @@ impl MailApp {
         );
         let proxy_blocks_local = crate::sync::public_net::proxy_setting(&store);
         let link_safety = links::LinkSafety::load(&store);
+        let sender_checks = impersonation::SenderChecks::load(&store);
         let translating = translate::Translating::new(&store);
         let summarizing = summarize::Summarizing::new(&store);
+        let semantic = semantic::Semantic::new(&store);
+        let writing = compose_assist::WritingHelp::new(&store);
+        let read_aloud = read_aloud::ReadAloud::new(&store);
         let local_ai = crate::manage::local_ai::enabled(&store);
         let hide_codes = crate::manage::local_ai::otp_enabled(&store);
         let understand_dates = crate::manage::local_ai::when_enabled(&store);
@@ -3295,6 +3542,7 @@ impl MailApp {
             },
         ));
         let templates = templates::TemplatesUi::new(window, cx);
+        let recipient_rules = recipient_rules::RulesUi::new(window, cx);
         let lock = applock::LockUi::new(&backend.store, window, cx);
         subscriptions.extend(lock.subscribe(window, cx));
         let network = network::NetworkUi::new(&backend.store, window, cx);
@@ -3320,6 +3568,14 @@ impl MailApp {
                 this.refresh_biometry(w, cx)
             });
         }
+        // Which security keys keep the database's key, for Settings.
+        cx.defer_in(window, |this: &mut Self, _, cx| {
+            this.refresh_database_keys(cx)
+        });
+        // The organization's policy wants the database encrypted.
+        cx.defer_in(window, |this: &mut Self, _, cx| {
+            this.enforce_database_encryption(cx)
+        });
         if lock.locked {
             // Biometrics are asked for once the window is up and in front.
             cx.defer_in(window, |this: &mut Self, w, cx| {
@@ -3330,6 +3586,20 @@ impl MailApp {
         }
         let mut cal = calendar_views::CalViews::new(window, cx);
         cal.load_hidden(&backend.store);
+        let tasks = tasks::TasksView::new(window, cx).with_saved_layout(&backend.store);
+        // Enter in the second time zone's field shows the zone typed;
+        // typing redraws the zones it may be.
+        subscriptions.push(
+            cx.subscribe_in(
+                &cal.zone_input,
+                window,
+                |this, _, event, w, cx| match event {
+                    InputEvent::PressEnter { .. } => this.set_second_zone(None, w, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            ),
+        );
         let library = attachments::Library::new(window, cx);
         let local_view = local_folders::LocalView::new(window, cx);
         subscriptions.extend(local_view.subscribe(cx));
@@ -3459,13 +3729,8 @@ impl MailApp {
         let key_lookup = input("name@example.com", false, window, cx);
         let autocrypt_reset = input("name@example.com", false, window, cx);
         let hw_pin = input(t!("security-keys-pin-placeholder"), true, window, cx);
+        // Left empty, the token is found by itself (`token::find`).
         let hw_module = input(t!("security-keys-module-placeholder"), false, window, cx);
-        if let Some(first) = crate::manage::smime::token::suggested_modules()
-            .into_iter()
-            .next()
-        {
-            hw_module.update(cx, |s, cx| s.set_value(first, window, cx));
-        }
         let key_passphrase = input(
             t!("ui-passphrase-only-for-a-protected-secret"),
             true,
@@ -4128,6 +4393,7 @@ impl MailApp {
             downloading: HashSet::new(),
             retrying: HashSet::new(),
             manual_refresh: HashSet::new(),
+            cli_syncs: Vec::new(),
             refresh_failures: None,
             known: HashMap::new(),
             busy: 0,
@@ -4187,6 +4453,7 @@ impl MailApp {
             auto_cc_input,
             auto_bcc_input,
             identity_edit: None,
+            shared_mailboxes: None,
             identity_inputs,
             login_pending: None,
             login_revision: 0,
@@ -4215,13 +4482,19 @@ impl MailApp {
             options_cache: Default::default(),
             list_revision: 0,
             thread_cache: Default::default(),
+            tree_cache: Default::default(),
+            conversation_size_cache: Default::default(),
+            print_note: None,
             selection_cache: Default::default(),
             quotes_open: false,
             thread_open: false,
+            patch_open: false,
+            thread_tree,
             quote_cache: Default::default(),
             prepared_html: Default::default(),
             thumbnail_html: Default::default(),
             plain_cache: Default::default(),
+            patch_cache: Default::default(),
             _subscriptions: subscriptions,
             load_generation: 0,
             read_generation: 0,
@@ -4295,6 +4568,7 @@ impl MailApp {
             clean_links,
             proxy_blocks_local,
             links: link_safety,
+            sender_checks,
             background,
             tray_icon,
             app_badge,
@@ -4311,7 +4585,10 @@ impl MailApp {
             closing: None,
             translating,
             summarizing,
+            semantic,
+            writing,
             digests: digest::Digests::default(),
+            read_aloud,
             local_ai,
             hide_codes,
             otp: None,
@@ -4377,6 +4654,13 @@ impl MailApp {
             receipts_show_hidden: false,
             receipt_search,
             receipts_search: false,
+            trips: Vec::new(),
+            trips_scanned: 0,
+            summary_trips: false,
+            trips_show_hidden: false,
+            trips_past_shown: 0,
+            trips_calendar: false,
+            trips_in_calendar: HashSet::new(),
             summary_error: None,
             scope: fwd::Scope::default(),
             fwd_service: ForwardingService::default(),
@@ -4479,6 +4763,7 @@ impl MailApp {
             invitations: HashMap::new(),
             delivery_reports: HashMap::new(),
             tls_reports: HashMap::new(),
+            dmarc_reports: HashMap::new(),
             invitation_busy: None,
             proposing: None,
             calendar_url,
@@ -4500,7 +4785,7 @@ impl MailApp {
             event_guests,
             collection_name: input(t!("ui-name"), false, window, cx),
             task_editing: None,
-            tasks: tasks::TasksView::new(window, cx),
+            tasks,
             notes: notes_view,
             task_title: input(t!("ui-task"), false, window, cx),
             task_due: input(t!("ui-2026-11-24-17-00-a"), false, window, cx),
@@ -4529,6 +4814,7 @@ impl MailApp {
             fwd_editing: None,
             fwd_description,
             pending_new_alias: None,
+            pending_assist_settings: false,
             fwd_refreshed: HashMap::new(),
             fwd_reverse: None,
             fwd_contacts: HashMap::new(),
@@ -4544,6 +4830,9 @@ impl MailApp {
             print_options,
             print_preview: None,
             print_preview_subscription: None,
+            attachment_preview: None,
+            attachment_preview_subscription: None,
+            attachment_preview_item: None,
             snoozed: HashMap::new(),
             snooze_shared: None,
             follow_ups: HashMap::new(),
@@ -4565,6 +4854,7 @@ impl MailApp {
             labels,
             label_ui,
             retention,
+            storage_ui: storage::StorageUi::default(),
             offline,
             remote_folder_ui: remote_folders::RemoteFolderUi::default(),
             control,
@@ -4572,6 +4862,8 @@ impl MailApp {
             toolbars,
             lens: inbox_control::Lens::Inbox,
             screened_waiting: 0,
+            held_waiting: 0,
+            delivery_from: None,
             workspaces,
             ws_ui,
             sorting,
@@ -4588,10 +4880,12 @@ impl MailApp {
             within: None,
             applying_rules: false,
             templates,
+            recipient_rules,
             cloud,
             network,
             configuration,
             developer,
+            diag: Default::default(),
             certificates,
             migration,
             lock,
@@ -4599,6 +4893,7 @@ impl MailApp {
             cal,
             library,
             local_view,
+            ext_view: extensions::ExtView::default(),
             contact_panel,
             item_editors,
             server_notes: HashMap::new(),
@@ -4679,11 +4974,13 @@ impl MailApp {
                             "Network" => Page::Network,
                             "Translation" => Page::Translation,
                             "Developer" => Page::Developer,
+                            "Diagnostics" => Page::Diagnostics,
                             "LocalAi" => Page::LocalAi,
                             "Organizing" => Page::Organizing,
                             "InboxControl" => Page::InboxControl,
                             "Workspaces" => Page::Workspaces,
                             "Backup" => Page::Backup,
+                            "Storage" => Page::Storage,
                             "Shortcuts" => Page::Shortcuts,
                             _ => continue,
                         };
@@ -4723,6 +5020,8 @@ impl MailApp {
             this.load_avatar(a, cx);
         }
         this.start_local_ai(cx);
+        // The extensions a message's menu offers.
+        this.load_extensions(cx);
         // What waits in the Outbox, for the sidebar (sent by `send_due`).
         this.load_outbox(cx);
         cx.spawn(async move |this, cx| {
@@ -4749,6 +5048,8 @@ impl MailApp {
                     this.refresh_jmap_threads(cx);
                     // A workspace's schedule may have turned.
                     this.apply_workspace(true, cx);
+                    // And a delivery time come (`manage::delivery`).
+                    this.delivery_tick(cx);
                     true
                 });
                 if !checked.unwrap_or(false) {
@@ -4800,6 +5101,10 @@ impl MailApp {
         // here on.
         self.summarizing.pause_ahead();
         self.digests.stop();
+        // Nothing is read aloud from a window that's gone.
+        self.read_aloud.halt();
+        // Nor are action items read for it.
+        self.stop_extracting();
     }
     /// Phones: quits once Trash and Spam are emptied where asked
     /// (`retention::empty_on_exit`, within its limit).
@@ -5524,10 +5829,21 @@ impl MailApp {
             let present: HashSet<&String> = self.messages.iter().map(|m| &m.id).collect();
             self.selection.retain(|id| present.contains(id));
         }
+        // Mail waiting for its delivery isn't in the inbox yet.
+        let now = chrono::Local::now();
+        let holding = self
+            .control
+            .holding(&now)
+            .filter(|_| self.folder == Folder::Inbox || self.hides_held(!query.is_empty()));
+        let control = &self.control;
         self.loaded_unread = self
             .messages
             .iter()
-            .filter(|m| m.unread && self.scope.admits(m))
+            .filter(|m| {
+                m.unread
+                    && self.scope.admits(m)
+                    && !holding.is_some_and(|h| control.holds_with(&h, m))
+            })
             .count();
         self.list_revision += 1;
         self.sync_selecting();
@@ -5572,7 +5888,9 @@ impl MailApp {
                         .filter(|(_, plan)| plan.downloads_any())
                         .collect();
                     let virtual_unread = virtual_folders::count_unread(&store, scopes);
-                    let raw = store.unread_counts()?;
+                    let mut raw = store.unread_counts()?;
+                    // Mail waiting for its delivery isn't counted yet.
+                    crate::manage::delivery::without_held(&store, &mut raw, &chrono::Local::now());
                     // Recipients are only read when an alias has a view of its own.
                     let rows = if fwd::separate_views(&forwarding).is_empty() {
                         Vec::new()
@@ -6703,11 +7021,36 @@ impl MailApp {
             "tasks",
             Action::Tasks(tasks::TaskAction::FromMail(m.id.clone(), None)),
         ));
+        // Its conversation's deadlines and action items, a task each.
+        entries.push(entry(
+            t!("tasks-extract-action-items"),
+            "list-checks",
+            Action::Tasks(tasks::TaskAction::Extract(m.id.clone())),
+        ));
+        // Focus time for it at the next free time (`time_blocks.rs`).
+        if self.can_block_time() {
+            entries.push(entry(
+                t!("calendar-views-block-time"),
+                "calendar-plus",
+                Action::Calendar(calendar_views::CalAction::Block(
+                    vec![time_blocks::BlockItem::Mail(m.id.clone())],
+                    time_blocks::BlockAt::Next,
+                )),
+            ));
+        }
         entries.push(entry(
             t!("notes-add-to-notes"),
             "sticky-note",
             Action::Notes(notes::NoteAction::FromMail(m.id.clone(), None)),
         ));
+        {
+            let (label, icon) = self.read_aloud_tool(&m.id);
+            entries.push(entry(
+                label,
+                icon,
+                Action::ReadAloud(read_aloud::ReadAloudAction::Message(m.id.clone())),
+            ));
+        }
         entries.extend(self.summary_entries(m));
         entries.extend(
             self.move_folder_entry(t!("ui-move-to-folder-2"), MoveTarget::Mail(ids.clone())),
@@ -6717,6 +7060,7 @@ impl MailApp {
         );
         entries.extend(self.label_entry(t!("ui-labels"), MoveTarget::Mail(ids.clone())));
         entries.extend(self.local_entries(&MoveTarget::Mail(ids.clone())));
+        entries.extend(self.extension_entries(&ids));
         if matches!(m.folder, Folder::Trash | Folder::Junk) {
             entries.push(danger(
                 t!("ui-delete-permanently-2"),
@@ -7267,6 +7611,8 @@ impl MailApp {
             move |this, result, cx| {
                 this.sync_requests.remove(&(id.clone(), key.clone()));
                 let again = this.sync_again.remove(&(id.clone(), key.clone()));
+                let failure = result.as_ref().err().map(|e| format!("{e:#}"));
+                let mut arrived_here = 0;
                 // Asked for by Refresh. A sync asked for again runs once
                 // more; that one finishes the refresh.
                 let manual = if again.is_some() {
@@ -7304,9 +7650,16 @@ impl MailApp {
                     if inbox {
                         let first = !this.known.contains_key(&id);
                         let (arrived, held) = this.note_inbox(&id, &messages);
+                        arrived_here = arrived.len();
+                        // What waits for its delivery is announced then.
+                        this.hold_arrivals(&arrived, cx);
                         // Their threads are summarized ahead of time,
                         // where summaries as mail arrives are on.
                         this.summarize_arrivals(&id, first, &arrived, messages, cx);
+                        // And searched by meaning.
+                        if !arrived.is_empty() {
+                            this.index_vectors(cx);
+                        }
                         this.apply_arrival_rules(&id, arrived, held, cx);
                         // Drafts written on other devices appear, and ones
                         // written here reach them, with the inbox's checks
@@ -7347,6 +7700,12 @@ impl MailApp {
                     // Not run again: the refresh ends here.
                     this.manual_refresh.remove(&(id.clone(), key.clone()));
                     this.announce_refresh_finished(cx);
+                }
+                if inbox {
+                    // Run again, the check the command line waits for ends
+                    // with that one.
+                    let ends = !this.sync_requests.contains(&(id.clone(), key.clone()));
+                    this.cli_inbox_checked(&id, failure, arrived_here, ends);
                 }
                 this.refresh_counts(cx);
             },
@@ -7496,6 +7855,11 @@ impl MailApp {
                 this.layout = layout;
                 this.set_messages(messages, cx);
                 this.listed = Some(key);
+            }
+            // Pins kept here changed meanwhile (a queued pin replayed into
+            // a mailbox that can't keep it, say): read again.
+            if this.org.overlay.pins.stale() {
+                this.reload_pins(cx);
             }
             this.reload_follow_up(cx);
         });
@@ -7932,6 +8296,7 @@ impl MailApp {
         self.details_open = false;
         self.quotes_open = false;
         self.thread_open = false;
+        self.patch_open = false;
         self.open_anim += 1;
         self.open_at = Some(std::time::Instant::now());
         self.reveal = None;
@@ -8123,6 +8488,22 @@ impl MailApp {
         {
             change.apply(m);
         }
+        // A pin kept here belongs to the folder the message leaves (and
+        // comes back with Undo).
+        let pinned_here: HashSet<String> = if change.moves() {
+            ids.iter()
+                .filter(|id| self.org.overlay.pins.has(id))
+                .cloned()
+                .collect()
+        } else {
+            HashSet::new()
+        };
+        if !pinned_here.is_empty() {
+            let pins = Arc::make_mut(&mut self.org.overlay.pins);
+            for id in &pinned_here {
+                pins.forget(id);
+            }
+        }
         // A subscription lists its mail in every folder but Spam and Trash.
         let leaves = match change {
             Change::Move(folder) if self.subs_open => {
@@ -8174,6 +8555,7 @@ impl MailApp {
                         .map(|before| Moved {
                             before: before.clone(),
                             change: change.clone(),
+                            pinned_here: pinned_here.contains(&before.id),
                         })
                         .collect();
                     (a.id.clone(), moved)
@@ -8260,9 +8642,13 @@ impl MailApp {
                 }
             }
             Undo::TaskAdded(uid) => self.remove_added_task(uid, cx),
+            Undo::TasksAdded(uids) => self.remove_added_tasks(uids, cx),
             Undo::TaskDone(uid) => self.reopen_task_now(uid, cx),
+            Undo::TaskMoved(uid, column) => self.move_task_to(uid, column, false, cx),
+            Undo::TaskPriority(uid, priority) => self.restore_task_priority(uid, priority, cx),
             Undo::NoteAdded(notebook, uid) => self.remove_added_note(notebook, uid, cx),
             Undo::Redirect(token) => self.cancel_redirect(token, cx),
+            Undo::FocusAdded(uids) => self.remove_focus_blocks(uids, cx),
             Undo::Draft(id) => {
                 if self.discarding.remove(&id) && self.folder == Folder::Drafts {
                     self.load_drafts(cx);
@@ -8910,16 +9296,47 @@ impl MailApp {
         let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
             return;
         };
+        // While delivery holds inbox mail (`manage::delivery`), what waits
+        // hasn't been seen and stays unread: the delivered unread mail of
+        // the inbox (or All Mail, or Starred, which list it too) is marked
+        // by id, rather than the whole mailbox at the server.
+        let holding = (matches!(
+            mailbox,
+            Mailbox::Standard(Folder::Inbox | Folder::All | Folder::Starred)
+        ) && self.control.delivery.active())
+        .then(|| self.control.clone());
         if self.account.as_ref() == Some(&id) && self.mailbox() == mailbox {
+            let now = chrono::Local::now();
+            let hold = holding
+                .as_ref()
+                .and_then(|c| c.holding(&now).map(|h| (c, h)));
             for m in &mut self.messages {
-                m.unread = false;
+                if !hold.is_some_and(|(c, h)| c.holds_with(&h, m)) {
+                    m.unread = false;
+                }
             }
             self.filter(cx);
         }
         self.unread.remove(&(id.clone(), mailbox.key()));
         self.task(
             cx,
-            move |b| b.mark_all_read(&a, &mailbox),
+            move |b| match holding {
+                Some(control) => {
+                    let now = chrono::Local::now();
+                    let hold = control.holding(&now);
+                    let delivered: Vec<Mail> = b
+                        .store
+                        .unread_summaries(&a.id, mailbox.clone())?
+                        .into_iter()
+                        .filter(|m| !hold.is_some_and(|h| control.holds_with(&h, m)))
+                        .collect();
+                    if delivered.is_empty() {
+                        return Ok(());
+                    }
+                    b.change_many(&a, &delivered, Change::Read(true))
+                }
+                None => b.mark_all_read(&a, &mailbox),
+            },
             move |this, result, cx| {
                 this.refresh_counts(cx);
                 this.account_result(&id, IssueSource::Change, &result, cx);
@@ -9070,11 +9487,15 @@ impl MailApp {
             } else if self.summary_open && self.summary_receipts && self.receipts_search {
                 self.search_receipts(false, w, cx);
             } else if self.summary_open
-                && (self.summary_packages || self.summary_receipts || self.summary_digest)
+                && (self.summary_packages
+                    || self.summary_receipts
+                    || self.summary_digest
+                    || self.summary_trips)
             {
                 self.summary_packages = false;
                 self.summary_receipts = false;
                 self.summary_digest = false;
+                self.summary_trips = false;
             } else if self.mobile.on || window::content_size(w).width < px(900.) {
                 self.selected = None;
                 self.read_generation += 1;
@@ -9094,6 +9515,10 @@ impl MailApp {
         // Its pages are let go of.
         self.print_preview = None;
         self.print_preview_subscription = None;
+        // And the attachment preview's, with its renderer.
+        self.attachment_preview = None;
+        self.attachment_preview_subscription = None;
+        self.attachment_preview_item = None;
         self.status.clear();
         self.error = false;
         self.drop_proton_login(cx);
@@ -9219,6 +9644,15 @@ impl MailApp {
             .unwrap_or_default();
         Self::set(&self.form[SSO_ISSUER], issuer, w, cx);
         self.sso_scope = scope;
+        // The organization's policy names the sign-in for its domains, over
+        // what the domain's configuration says.
+        let email = Self::value(&self.form[EMAIL], cx);
+        if let Some(sso) = crate::manage::policy::current().sso_for(&email) {
+            self.setup_sso = true;
+            Self::set(&self.form[SSO_ISSUER], sso.issuer.clone(), w, cx);
+            Self::set(&self.form[SSO_CLIENT], sso.client_id.clone(), w, cx);
+            self.sso_scope = sso.scope.clone();
+        }
         // The configuration's user name, unless one was typed already.
         if let Some(username) = &settings.username
             && Self::value(&self.form[LOGIN], cx).trim().is_empty()
@@ -9716,9 +10150,13 @@ impl MailApp {
         self.sender_checking = Some(id.clone());
         let (raw, mut details) = (original.raw.clone(), original.details.clone());
         let message = id.clone();
+        // Message ids begin with their account's: its checks go its way
+        // (Settings → Network), and with Tor not at all.
+        let account = id.split(':').next().unwrap_or_default().to_owned();
         self.task(
             cx,
             move |b| {
+                let _route = crate::sync::proxy::scope(&account);
                 crate::sync::auth::check(&raw, &mut details);
                 // RFC 5280 §6.3, RFC 6960: an S/MIME signer's revocation is
                 // asked here, with the sender's other checks, not on reading:
@@ -9782,6 +10220,7 @@ impl MailApp {
         self.task(
             cx,
             move |b| {
+                let _route = crate::sync::proxy::scope(&a.id);
                 let raw = b.original(&a, &m)?;
                 let mut details = crate::sync::mime::details(&raw, b.decrypts(&a, &raw));
                 crate::sync::auth::check(&raw, &mut details);
@@ -9921,6 +10360,10 @@ impl MailApp {
             Action::Tools(tools::ToolAction::FindOpen),
         ));
         if let Some(id) = self.selected.clone() {
+            // The whole conversation, as one document, where there is one.
+            let conversation = self
+                .selected_mail()
+                .is_some_and(|m| self.has_conversation(&m));
             // A phone or tablet without the system's printing offers none.
             if crate::display::html::print::printing_available() {
                 entries.push(entry(
@@ -9928,12 +10371,26 @@ impl MailApp {
                     "print",
                     Action::Tools(tools::ToolAction::Print(id.clone())),
                 ));
+                if conversation {
+                    entries.push(entry(
+                        t!("print-print-conversation"),
+                        "print",
+                        Action::Tools(tools::ToolAction::PrintConversation(id.clone())),
+                    ));
+                }
             }
             entries.push(entry(
                 t!("ui-save-as-pdf"),
                 "download",
-                Action::Tools(tools::ToolAction::SavePdf(id.clone())),
+                Action::Tools(tools::ToolAction::SavePdf(vec![id.clone()])),
             ));
+            if conversation {
+                entries.push(entry(
+                    t!("print-save-conversation-as-pdf"),
+                    "download",
+                    Action::Tools(tools::ToolAction::SaveConversationPdf(id.clone())),
+                ));
+            }
             entries.push(entry(
                 t!("print-save-as-html"),
                 "code",
@@ -10063,33 +10520,8 @@ impl MailApp {
             },
             None => m.attachments().to_vec(),
         };
-        let count = if chosen.is_empty() { 0 } else { chosen.len() };
-        let names = if chosen.is_empty() {
-            t!("ui-all-its-attachments").to_owned()
-        } else {
-            const SHOWN: usize = 5;
-            let mut names: Vec<String> = chosen
-                .iter()
-                .take(SHOWN)
-                .map(|a| {
-                    // A name as long as a message can make it, shortened.
-                    let name: String = a.name.chars().take(80).collect();
-                    let more = if a.name.chars().count() > 80 {
-                        "…"
-                    } else {
-                        ""
-                    };
-                    format!("“{name}{more}”")
-                })
-                .collect();
-            if chosen.len() > SHOWN {
-                names.push(t!(
-                    "ui-and-more-attachments",
-                    shown = fmt_count(chosen.len() - SHOWN)
-                ));
-            }
-            names.join(", ")
-        };
+        let count = chosen.len();
+        let names = attachment_names(&chosen);
         let freed: u64 = chosen.iter().map(|a| a.size as u64).sum();
         let size = human_size(freed);
         let action = Action::RemoveAttachments(m.id.clone(), chosen, detach);
@@ -10243,6 +10675,8 @@ impl MailApp {
                     }
                 }
                 this.refresh_counts(cx);
+                // Settings → Storage, where it's shown, measured again.
+                this.storage_changed(cx);
             },
         );
     }
@@ -10916,6 +11350,25 @@ impl MailApp {
                     edit.own_server = !edit.own_server;
                 }
             }
+            Action::SetIdentityDelegation(delegation) => {
+                if let Some(edit) = &mut self.identity_edit {
+                    edit.delegation = delegation;
+                }
+            }
+            Action::ToggleIdentityCopy => {
+                if let Some(edit) = &mut self.identity_edit {
+                    edit.copy_to_mailbox = !edit.copy_to_mailbox;
+                }
+            }
+            Action::FindSharedMailboxes(account) => self.find_shared_mailboxes(account, cx),
+            Action::AddSharedMailbox(account, email, name) => {
+                self.start_identity(account, None, w, cx);
+                Self::set(&self.identity_inputs[0], email, w, cx);
+                Self::set(&self.identity_inputs[1], name, w, cx);
+                if let Some(edit) = &mut self.identity_edit {
+                    edit.delegation = crate::manage::model::Delegation::SendAs;
+                }
+            }
             Action::FindShared(id) => self.find_shared(id, cx),
             Action::AddShared(owner, jmap_id, name) => self.add_shared(owner, jmap_id, name, cx),
             Action::ToggleIdentityTls => {
@@ -11262,6 +11715,15 @@ impl MailApp {
                     // downloaded, Apple Intelligence turned on).
                     self.summarizing.planned = None;
                     self.plan_summaries(cx);
+                    self.replan_writing(cx);
+                }
+                if page == Page::Diagnostics {
+                    // What was recorded since it was last shown.
+                    self.load_diagnostics(cx);
+                }
+                if page == Page::Privacy {
+                    // What programs asked since it was last shown.
+                    self.load_agent_activity(cx);
                 }
                 if page == Page::Developer {
                     // Changes made to the keychain outside Picacho since.
@@ -11270,7 +11732,13 @@ impl MailApp {
                         self.dev_action(diagnostics::DevAction::RefreshLogs, w, cx);
                     }
                 }
+                if page == Page::Storage {
+                    self.load_storage(cx);
+                } else {
+                    self.leave_storage();
+                }
                 if page == Page::Organizing {
+                    self.load_extensions(cx);
                     self.load_junk_stats(cx);
                     self.load_retention_runs(cx);
                     self.load_known_labels(cx);
@@ -11333,6 +11801,7 @@ impl MailApp {
             Action::SetFindParcels(on) => self.set_find_parcels(on, cx),
             Action::SetSuggestReplies(on) => self.set_suggest_replies(on, cx),
             Action::SetSortAi(on) => self.set_sort_ai(on, cx),
+            Action::SetSemanticSearch(on) => self.set_semantic_search(on, cx),
             Action::SetAttachmentOcr(on) => self.set_attachment_ocr(on, cx),
             Action::ForgetSortLearning => self.forget_sort_learning(cx),
             Action::SmartReply(intent) => self.smart_reply(intent, w, cx),
@@ -11501,6 +11970,33 @@ impl MailApp {
                 self.html_view.update(cx, |view, cx| view.clear(cx));
             }
             Action::ExpandThread => self.thread_open = true,
+            Action::SetThreadTree(on) => {
+                self.thread_tree = on;
+                self.thread_open = false;
+                self.backend
+                    .store
+                    .set_preference_soon(THREAD_TREE_PREFERENCE, if on { "true" } else { "false" });
+            }
+            Action::ExpandPatch => self.patch_open = true,
+            Action::QuoteHunk(hunk) => self.quote_hunk(hunk, w, cx),
+            Action::CopyHunk(hunk) => {
+                if let Some(m) = self.selected_mail()
+                    && let Some(body) = self.plain_patch(&m)
+                {
+                    let text = body.hunk_text(hunk);
+                    if text.is_empty() {
+                        return;
+                    }
+                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                    // Android's clipboard, now: GPUI's is only the app's own.
+                    #[cfg(target_os = "android")]
+                    if !crate::android::copy_to_system(&text) {
+                        self.notice(t!("reader-hunk-too-large-to-copy"), true, cx);
+                        return;
+                    }
+                    self.notice(t!("reader-hunk-copied"), false, cx);
+                }
+            }
             Action::ToggleDetails => {
                 self.details_open = !self.details_open;
                 if self.details_open {
@@ -11523,18 +12019,46 @@ impl MailApp {
                 self.summary_packages = show;
                 self.summary_receipts = false;
                 self.summary_digest = false;
+                self.summary_trips = false;
                 cx.notify();
             }
             Action::SummaryReceipts(show) => {
                 self.summary_receipts = show;
                 self.summary_packages = false;
                 self.summary_digest = false;
+                self.summary_trips = false;
                 cx.notify();
+            }
+            Action::SummaryTrips(show) => {
+                self.summary_trips = show;
+                self.summary_packages = false;
+                self.summary_receipts = false;
+                self.summary_digest = false;
+                cx.notify();
+            }
+            Action::TripMenu(key) => self.trip_menu(&key, w, cx),
+            Action::SegmentMenu(trip, segment) => self.segment_menu(&trip, &segment, w, cx),
+            Action::HideTrip(key, hide) => self.hide_trip(&key, hide, cx),
+            Action::ShowHiddenTrips(show) => {
+                self.trips_show_hidden = show;
+                cx.notify();
+            }
+            Action::ShowPastTrips(more) => {
+                self.trips_past_shown = if more {
+                    self.trips_past_shown + trips::PAST_PAGE
+                } else {
+                    0
+                };
+                cx.notify();
+            }
+            Action::AddTripToCalendar(key, segment) => {
+                self.add_trip_to_calendar(&key, segment.as_deref(), cx)
             }
             Action::SummaryDigest(show) => {
                 self.summary_digest = show;
                 self.summary_packages = false;
                 self.summary_receipts = false;
+                self.summary_trips = false;
                 if show {
                     self.load_digests(cx);
                 }
@@ -11558,6 +12082,7 @@ impl MailApp {
                 self.summary_packages = true;
                 self.summary_receipts = false;
                 self.summary_digest = false;
+                self.summary_trips = false;
                 self.summary_expanded.insert(key);
                 cx.notify();
             }
@@ -11640,6 +12165,9 @@ impl MailApp {
             Action::LinkChoice(choice) => self.choose_link(choice, cx),
             Action::SetLinkWarnings(on) => self.set_link_warnings(on, cx),
             Action::UntrustSite(site) => self.untrust_site(&site, cx),
+            Action::SetSenderWarnings(on) => self.set_sender_warnings(on, cx),
+            Action::TrustSender(address) => self.trust_sender(&address, cx),
+            Action::UntrustSender(address) => self.untrust_sender(&address, cx),
             Action::OpenUrl(url) => {
                 self.menu = None;
                 if matches!(self.modal, Some(Modal::LinkWarning(_))) {
@@ -11813,7 +12341,7 @@ impl MailApp {
                 }
             }
             Action::UndoSend(id) => self.undo_send(id, w, cx),
-            Action::SetComposeOptions(options) => self.save_compose_options(options, cx),
+            Action::SetComposeOptions(options) => self.save_compose_options(*options, cx),
             Action::SetAllMail(on) => self.set_all_mail(on, cx),
             Action::ForwardingService(service) => {
                 if service != self.fwd_service && self.fwd_pass_login.is_some() {
@@ -11994,14 +12522,18 @@ impl MailApp {
             Action::Workspaces(action) => self.workspace_action(action, w, cx),
             Action::Attachments(action) => self.library_action(action, w, cx),
             Action::Local(action) => self.local_action(action, w, cx),
+            Action::Extension(action) => self.extension_action(action, w, cx),
             Action::ContactPanel(action) => self.panel_action(action, w, cx),
             Action::Items(action) => self.item_action(action, w, cx),
             Action::Categories(action) => self.cat_action(action, w, cx),
             Action::Summary(action) => self.summary_action(action, w, cx),
+            Action::Writing(action) => self.writing_action(action, cx),
             Action::Digest(action) => self.digest_action(action, w, cx),
+            Action::ReadAloud(action) => self.read_aloud_action(action, w, cx),
             Action::Junk(action) => self.junk_action(action, cx),
             Action::Labels(action) => self.label_action(action, w, cx),
             Action::Retention(action) => self.retention_action(action, w, cx),
+            Action::Storage(action) => self.storage_action(action, w, cx),
             Action::Outbox(action) => self.outbox_action(action, w, cx),
             Action::OfflinePolicy(action) => self.offline_policy_action(action, w, cx),
             Action::RemoteFolders(action) => self.remote_folder_action(action, w, cx),
@@ -12009,10 +12541,12 @@ impl MailApp {
             Action::Tools(action) => self.tool_action(action, w, cx),
             Action::Keys(action) => self.key_action(action, cx),
             Action::Templates(action) => self.template_action(action, w, cx),
+            Action::ComposeRules(action) => self.rule_action(action, w, cx),
             Action::Cloud(action) => self.cloud_action(action, w, cx),
             Action::Network(action) => self.network_action(action, w, cx),
             Action::Configuration(action) => self.config_action(action, w, cx),
             Action::Developer(action) => self.dev_action(action, w, cx),
+            Action::Diagnostics(action) => self.diag_action(action, w, cx),
             Action::Certificates(action) => self.certificates_action(action, w, cx),
             Action::Migration(action) => self.migration_action(action, w, cx),
             Action::Calendar(action) => self.cal_action(action, w, cx),
@@ -12223,6 +12757,8 @@ impl MailApp {
             id: existing.map(|i| i.id),
             tls: server.tls,
             own_server: i.smtp.is_some(),
+            delegation: i.delegation,
+            copy_to_mailbox: i.copy_to_mailbox,
             had_password: i.smtp.is_some(),
             saving: false,
             error: None,
@@ -12268,6 +12804,9 @@ impl MailApp {
             auto_cc: value(7),
             auto_bcc: value(8),
             smtp,
+            delegation: edit.delegation,
+            copy_to_mailbox: edit.copy_to_mailbox
+                && edit.delegation != crate::manage::model::Delegation::Own,
         };
         if let Err(e) = identity.validate() {
             self.identity_failed(e.to_string(), cx);
@@ -12284,9 +12823,29 @@ impl MailApp {
         }
         let account = edit.account.clone();
         let password = (!password.is_empty()).then_some(password);
+        // Keeping a shared mailbox's copies in its own Sent Items through
+        // Microsoft Graph needs Microsoft's leave first, asked for in the
+        // browser (once); Exchange Web Services needs nothing more.
+        let grant = self
+            .accounts
+            .iter()
+            .find(|a| a.id == account)
+            .filter(|a| {
+                identity.copy_to_mailbox
+                    && crate::manage::delegation::can_copy_to_mailbox(a, &identity)
+            })
+            .cloned();
         self.task(
             cx,
-            move |b| b.save_identity(&account, identity, password),
+            move |b| {
+                if let Some(a) = &grant {
+                    b.allow_shared_sent_copies(
+                        a,
+                        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                    )?;
+                }
+                b.save_identity(&account, identity, password)
+            },
             move |this, result, cx| match result {
                 Ok(a) => {
                     this.identity_edit = None;
@@ -12294,6 +12853,40 @@ impl MailApp {
                     this.notice(t!("ui-address-saved"), false, cx);
                 }
                 Err(e) => this.identity_failed(format!("{e:#}"), cx),
+            },
+        );
+    }
+    /// Asks Exchange for the shared mailboxes `account` may open, for
+    /// Settings to offer adding.
+    fn find_shared_mailboxes(&mut self, account: String, cx: &mut Context<Self>) {
+        let Some(a) = self.accounts.iter().find(|a| a.id == account).cloned() else {
+            return;
+        };
+        if self
+            .shared_mailboxes
+            .as_ref()
+            .is_some_and(|s| s.account == account && s.loading)
+        {
+            return;
+        }
+        self.shared_mailboxes = Some(settings::SharedMailboxes {
+            account: account.clone(),
+            loading: true,
+            found: None,
+        });
+        self.task(
+            cx,
+            move |b| b.ews_shared_mailboxes(&a),
+            move |this, result, cx| {
+                if let Some(s) = this
+                    .shared_mailboxes
+                    .as_mut()
+                    .filter(|s| s.account == account)
+                {
+                    s.loading = false;
+                    s.found = Some(result.map_err(|e| format!("{e:#}")));
+                }
+                cx.notify();
             },
         );
     }
@@ -15958,10 +16551,17 @@ impl MailApp {
             Modal::PassSignIn(_) => t!("ui-sign-in-to-proton-pass"),
             Modal::Confirm(_) => "",
             Modal::PrintPreview => t!("print-preview-title"),
+            Modal::AttachmentPreview => "",
             Modal::Local(m) => self.local_modal_title(m),
         };
         let title: SharedString = match modal {
             Modal::Confirm(confirm) => confirm.title.clone().into(),
+            // The attachment's name.
+            Modal::AttachmentPreview => self
+                .attachment_preview
+                .as_ref()
+                .map(|p| SharedString::from(p.read(cx).shown_name().to_owned()))
+                .unwrap_or_default(),
             _ => title.into(),
         };
         let content = match modal {
@@ -15985,6 +16585,10 @@ impl MailApp {
             Modal::LinkWarning(url) => self.link_warning_modal(url),
             Modal::PassSignIn(id) => self.pass_sign_in_form(id, cx),
             Modal::PrintPreview => match &self.print_preview {
+                Some(preview) => preview.clone().into_any_element(),
+                None => div().into_any_element(),
+            },
+            Modal::AttachmentPreview => match &self.attachment_preview {
                 Some(preview) => preview.clone().into_any_element(),
                 None => div().into_any_element(),
             },
@@ -16025,6 +16629,7 @@ impl MailApp {
                 | Modal::Confirm(_) => 400.,
                 Modal::Settings | Modal::Original => 820.,
                 Modal::PrintPreview => 1000.,
+                Modal::AttachmentPreview => attachment_preview::MODAL_WIDTH,
             }))
             .max_w(available_width)
             .when(*modal == Modal::Settings, |d| {
@@ -16043,6 +16648,9 @@ impl MailApp {
             })
             .when(*modal == Modal::PrintPreview, |d| {
                 d.h(px(720.).min(available_height))
+            })
+            .when(*modal == Modal::AttachmentPreview, |d| {
+                d.h(px(attachment_preview::MODAL_HEIGHT).min(available_height))
             })
             .max_h(available_height)
             .rounded(px(radius_xl()))
@@ -16115,7 +16723,10 @@ impl MailApp {
                     .flex_col()
                     .child(content)
                     .into_any_element(),
-                Modal::Settings | Modal::Original | Modal::PrintPreview => div()
+                Modal::Settings
+                | Modal::Original
+                | Modal::PrintPreview
+                | Modal::AttachmentPreview => div()
                     .id("modal-body")
                     .debug_selector(|| "modal-body".into())
                     .flex_1()
@@ -16190,6 +16801,7 @@ impl MailApp {
                 | Modal::Snooze(_)
                 | Modal::FollowUp(_)
                 | Modal::PrintPreview
+                | Modal::AttachmentPreview
         ) {
             // These carry their own buttons.
             return self.modal_frame(panel, window, cx);
@@ -16519,6 +17131,10 @@ impl Render for MailApp {
         self.apply_pending_place(window, cx);
         self.sync_item_editors(window, cx);
         self.apply_pending_new_alias(window, cx);
+        if std::mem::take(&mut self.pending_assist_settings) {
+            self.handle(Action::Settings, window, cx);
+            self.handle(Action::SettingsPage(Page::LocalAi), window, cx);
+        }
         self.apply_pending_listed(cx);
         self.sort_in_background(cx);
         self.fetch_server_order(cx);
@@ -16543,7 +17159,11 @@ impl Render for MailApp {
         }
         SPINNING.with(|s| s.set(false));
         if self.lock.locked {
-            let screen = self.lock_screen(window, cx);
+            let screen = if self.lock.setup_required() {
+                self.lock_setup_screen(window, cx)
+            } else {
+                self.lock_screen(window, cx)
+            };
             return self.with_closing_cover(screen, window, cx);
         }
         if self.lock.obscured {
@@ -16673,7 +17293,13 @@ impl MailApp {
         div()
             .id("mail-app")
             .child(stray_drags)
-            .key_context("Mail")
+            // Shortcuts of keys typed as they are (Gmail's `e`) work only
+            // while no dialog is open: `shortcuts::GUARD`.
+            .key_context(if self.browsing() {
+                "Mail Browse"
+            } else {
+                "Mail"
+            })
             .track_focus(&self.focus)
             .size_full()
             .relative()
@@ -16707,6 +17333,7 @@ impl MailApp {
                 d.children(self.composer_layer(window, cx))
                     .children(self.item_editor_layer(window, cx))
             })
+            .children(self.read_aloud_layer(window, cx))
             .children(self.notice_toast(window, cx))
             .when(self.modal.is_some(), |d| d.child(self.modal(window, cx)))
             .when(
@@ -16755,6 +17382,32 @@ impl MailApp {
                     this.handle(Action::Tools(tools::ToolAction::FindOpen), w, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &ReadAloud, w, cx| {
+                if this.modal.is_none() && !this.onboarding {
+                    this.handle(
+                        Action::ReadAloud(read_aloud::ReadAloudAction::Toggle),
+                        w,
+                        cx,
+                    );
+                }
+            }))
+            .on_action(cx.listener(|this, _: &StopReadingAloud, w, cx| {
+                this.handle(Action::ReadAloud(read_aloud::ReadAloudAction::Stop), w, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ReadAloudFaster, w, cx| {
+                this.handle(
+                    Action::ReadAloud(read_aloud::ReadAloudAction::Faster),
+                    w,
+                    cx,
+                );
+            }))
+            .on_action(cx.listener(|this, _: &ReadAloudSlower, w, cx| {
+                this.handle(
+                    Action::ReadAloud(read_aloud::ReadAloudAction::Slower),
+                    w,
+                    cx,
+                );
+            }))
             .on_action(cx.listener(|this, _: &PrintMessage, w, cx| {
                 if this.modal.is_some() {
                     return;
@@ -16767,10 +17420,37 @@ impl MailApp {
                 }
             }))
             .on_action(cx.listener(|this, _: &SaveAsPdf, w, cx| {
+                if this.modal.is_some() {
+                    return;
+                }
+                // Messages picked in the list are saved together.
+                if this.selecting && !this.selection.is_empty() {
+                    let ids = this.selected_in_order();
+                    this.handle(Action::Tools(tools::ToolAction::SavePdf(ids)), w, cx);
+                } else if let Some(id) = this.selected.clone() {
+                    this.handle(Action::Tools(tools::ToolAction::SavePdf(vec![id])), w, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &PrintConversation, w, cx| {
                 if this.modal.is_none()
                     && let Some(id) = this.selected.clone()
                 {
-                    this.handle(Action::Tools(tools::ToolAction::SavePdf(id)), w, cx);
+                    this.handle(
+                        Action::Tools(tools::ToolAction::PrintConversation(id)),
+                        w,
+                        cx,
+                    );
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SaveConversationAsPdf, w, cx| {
+                if this.modal.is_none()
+                    && let Some(id) = this.selected.clone()
+                {
+                    this.handle(
+                        Action::Tools(tools::ToolAction::SaveConversationPdf(id)),
+                        w,
+                        cx,
+                    );
                 }
             }))
             .on_action(cx.listener(|this, _: &ShowAttachmentBrowser, w, cx| {
@@ -17151,6 +17831,36 @@ impl MailApp {
 fn swallow_press(_: &MouseDownEvent, _: &mut Window, cx: &mut App) {
     cx.stop_propagation()
 }
+/// The attachments a question about removing them names: the first few,
+/// quoted and shortened, and how many more; "all of its attachments"
+/// where none are listed yet (the message isn't downloaded).
+pub(super) fn attachment_names(chosen: &[Attachment]) -> String {
+    if chosen.is_empty() {
+        return t!("ui-all-its-attachments").to_owned();
+    }
+    const SHOWN: usize = 5;
+    let mut names: Vec<String> = chosen
+        .iter()
+        .take(SHOWN)
+        .map(|a| {
+            // A name as long as a message can make it, shortened.
+            let name: String = a.name.chars().take(80).collect();
+            let more = if a.name.chars().count() > 80 {
+                "…"
+            } else {
+                ""
+            };
+            format!("“{name}{more}”")
+        })
+        .collect();
+    if chosen.len() > SHOWN {
+        names.push(t!(
+            "ui-and-more-attachments",
+            shown = fmt_count(chosen.len() - SHOWN)
+        ));
+    }
+    names.join(", ")
+}
 /// What deleting `count` attachments did, with the room it freed where
 /// that is worth saying (a kilobyte or more).
 pub(super) fn deleted_text(count: usize, freed: u64) -> String {
@@ -17220,6 +17930,22 @@ fn fmt_count(n: usize) -> String {
         out.push(ch);
     }
     out
+}
+/// What the reader's tracker indicator says: how many open-tracking pixels
+/// weren't loaded, and the services they're from where known.
+fn trackers_blocked_text(trackers: &super::html::BlockedTrackers) -> String {
+    let (count, shown) = (trackers.count, fmt_count(trackers.count));
+    if trackers.providers.is_empty() {
+        t!("reader-trackers-blocked", count = count, shown = shown)
+    } else {
+        let providers = trackers.providers.join(t!("reader-trackers-separator"));
+        t!(
+            "reader-trackers-blocked-from",
+            count = count,
+            shown = shown,
+            providers = providers
+        )
+    }
 }
 /// A circular progress track starting at twelve o'clock.
 fn ring(progress: f32, track: u32, fill: u32) -> Canvas<()> {
@@ -17856,8 +18582,8 @@ pub(super) fn app_bindings_from(
     // The main window's, as the shortcuts file changes them.
     let (mut bindings, warnings) = shortcuts::bindings_from(path, cx);
     bindings.extend([
-        key(cx, "secondary-w", CloseWindow, Some(t!("ui-detached"))),
-        key(cx, "escape", Close, Some(t!("ui-detached"))),
+        key(cx, "secondary-w", CloseWindow, Some("Detached")),
+        key(cx, "escape", Close, Some("Detached")),
         key(cx, "cmd-h", Hide, None),
         key(cx, "alt-cmd-h", HideOthers, None),
     ]);
@@ -17892,23 +18618,8 @@ fn app_bindings(cx: &App) -> Vec<KeyBinding> {
 /// service) comes here, so pushes resume with the saved registration
 /// whenever one starts.
 pub fn new_backend(store: Arc<Store>) -> Arc<Backend> {
-    // What notifications may say (Settings → Privacy), for every process
-    // that shows them.
-    crate::manage::applock::load_hiding(&store);
-    // The interface's language, as Settings chose it (or the system's).
-    crate::i18n::set_preference(store.preference(crate::i18n::PREFERENCE).as_deref());
-    crate::i18n::set_outgoing(
-        store
-            .preference(crate::i18n::OUTGOING_PREFERENCE)
-            .as_deref(),
-    );
-    crate::i18n::set_direction(
-        store
-            .preference(crate::i18n::DIRECTION_PREFERENCE)
-            .as_deref(),
-    );
     let settings = store.clone();
-    let backend = Arc::new(Backend::new(store));
+    let backend = plain_backend(store);
     let fetching = Arc::downgrade(&backend);
     backend.on_proton_notice(|a, title, body| {
         if a.sync.notify {
@@ -17983,12 +18694,17 @@ pub fn new_backend(store: Arc<Store>) -> Arc<Backend> {
             // Blocked, muted, or filed away by a rule: not announced. (The
             // rules themselves apply once the inbox is checked.)
             let org = crate::manage::organize::Organizing::load(&settings);
+            // Pushed as it arrives in the inbox: dated now, for scheduled
+            // delivery (`manage::delivery`), which holds it till its time.
             let pushed = crate::manage::model::Mail {
                 id: message.to_owned(),
                 account: a.id.clone(),
                 sender: sender.to_owned(),
                 from: sender.to_owned(),
                 subject: subject.to_owned(),
+                folder: crate::manage::model::Folder::Inbox,
+                date: chrono::Utc::now().timestamp(),
+                unread: true,
                 ..Default::default()
             };
             // Kept quiet, but perhaps a watched conversation's reply: asked
@@ -18020,6 +18736,13 @@ pub fn new_backend(store: Arc<Store>) -> Arc<Backend> {
                 }
                 let gate =
                     crate::manage::inbox_control::Gate::load(&backend, std::slice::from_ref(a));
+                // Held for its delivery: announced then, with what else
+                // waited.
+                if gate.holds(&pushed) {
+                    crate::manage::delivery::note_held(&backend.store, [&pushed], pushed.date);
+                    crate::manage::delivery::reschedule(&backend);
+                    return;
+                }
                 if !gate.announces(&pushed, || {
                     crate::manage::categories::Content::quick(&pushed)
                 }) {
@@ -18042,6 +18765,29 @@ pub fn new_backend(store: Arc<Store>) -> Arc<Backend> {
     });
     backend.reconcile_proton_push();
     backend
+}
+
+/// The backend for `store` with the settings every process that shows
+/// something reads (what notifications may say, the interface's language),
+/// but none of Proton's pushes: for a process that runs only a moment (the
+/// command line's check while Picacho isn't running).
+pub fn plain_backend(store: Arc<Store>) -> Arc<Backend> {
+    // What notifications may say (Settings → Privacy), for every process
+    // that shows them.
+    crate::manage::applock::load_hiding(&store);
+    // The interface's language, as Settings chose it (or the system's).
+    crate::i18n::set_preference(store.preference(crate::i18n::PREFERENCE).as_deref());
+    crate::i18n::set_outgoing(
+        store
+            .preference(crate::i18n::OUTGOING_PREFERENCE)
+            .as_deref(),
+    );
+    crate::i18n::set_direction(
+        store
+            .preference(crate::i18n::DIRECTION_PREFERENCE)
+            .as_deref(),
+    );
+    Arc::new(Backend::new(store))
 }
 
 /// Runs the app on this system's own GPUI platform. `instance` answers
@@ -18319,7 +19065,9 @@ fn menus() -> Vec<Menu> {
                 MenuItem::action(t!("ui-check-for-new-mail"), Refresh),
                 MenuItem::separator(),
                 MenuItem::action(t!("ui-print"), PrintMessage),
+                MenuItem::action(t!("print-print-conversation"), PrintConversation),
                 MenuItem::action(t!("ui-save-as-pdf"), SaveAsPdf),
+                MenuItem::action(t!("print-save-conversation-as-pdf"), SaveConversationAsPdf),
                 MenuItem::separator(),
                 MenuItem::action(t!("ui-close-window"), CloseWindow),
             ],
@@ -19017,34 +19765,6 @@ mod tests {
         assert!(cx.debug_bounds("service-Gmail").is_some());
     }
 
-    #[test]
-    #[ignore]
-    fn scratch_long_profile() {
-        let dir = std::path::PathBuf::from(std::env::var("LONG_PROFILE").unwrap());
-        let store = Store::open(&dir).unwrap();
-        for (name, email) in [
-            (
-                "Work",
-                "alexandria.konstantinopoulou-wellington.department-of-research@subdivision.internationalconglomerate-example.com",
-            ),
-            (
-                "Home",
-                "home.address.that.is.extraordinarily.long.indeed@example.com",
-            ),
-        ] {
-            let mut a = Account::new(Provider::Imap);
-            a.name = name.into();
-            a.email = email.into();
-            a.incoming_host = "imap.invalid".into();
-            store.save_account(&a).unwrap();
-            let mut mails = demo_mail();
-            for m in &mut mails {
-                m.account = a.id.clone();
-                m.id = format!("{}:{}", a.id, m.id);
-            }
-            store.save_messages(&mails).unwrap();
-        }
-    }
     pub(super) fn two_accounts(
         cx: &mut TestAppContext,
     ) -> (Entity<MailApp>, &mut VisualTestContext, Arc<Store>) {
@@ -19087,7 +19807,7 @@ mod tests {
             modifiers: Modifiers::none(),
         });
     }
-    fn center(cx: &mut VisualTestContext, selector: &'static str) -> Point<Pixels> {
+    pub(super) fn center(cx: &mut VisualTestContext, selector: &'static str) -> Point<Pixels> {
         frame(cx);
         cx.debug_bounds(selector)
             .unwrap_or_else(|| panic!("{selector} was not rendered"))

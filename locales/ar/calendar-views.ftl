@@ -87,3 +87,40 @@ calendar-views-event-moved-and-told = { $n ->
         [many] نُقل الحدث، وأُبلغ { $n } ضيفًا
        *[other] نُقل الحدث، وأُبلغ { $n } ضيف
     }
+
+calendar-views-focus-on = تركيز: { $title }
+calendar-views-focus-from-email = وقت تركيز لرسالة من { $from }، { $when }.
+calendar-views-focus-for-task = وقت تركيز للمهمة «{ $task }».
+calendar-views-focus-too-far = لا يمكن حجز وقت التركيز إلا خلال السنوات الخمس القادمة.
+calendar-views-focus-added = { $count ->
+        [one] حُجز وقت تركيز، { $when }
+        [two] حُجزت فترتا تركيز، من { $when }
+        [few] حُجزت { $count } فترات تركيز، من { $when }
+        [many] حُجزت { $count } فترة تركيز، من { $when }
+       *[other] حُجزت { $count } فترة تركيز، من { $when }
+    }
+calendar-views-focus-gone = لم تعد تلك الرسالة أو المهمة موجودة.
+calendar-views-no-free-time = لا يوجد وقت فراغ ضمن ساعات عملك خلال الأسبوعين القادمين.
+calendar-views-no-calendar-for-focus = صِل تقويمًا يمكنك إضافة أحداث إليه لحجز الوقت.
+calendar-views-task-gone = تلك المهمة مكتملة أو لم تعد موجودة.
+calendar-views-open-task = فتح المهمة
+calendar-views-block-time = حجز وقت لهذا
+calendar-views-block-time-for = حجز وقت لـ { $title }
+calendar-views-blocked = محجوز: { $when }
+calendar-views-plan = التخطيط
+calendar-views-plan-tip = رسائل ومهام لحجز وقت لها
+calendar-views-to-schedule = للجدولة
+calendar-views-plan-mail = المُعلَّمة وغير المقروءة
+calendar-views-plan-hint = اسحب رسالة أو مهمة إلى التقويم لحجز وقت تركيز لها.
+calendar-views-plan-hint-touch = انقر على التقويم بجانب رسالة أو مهمة لحجز وقت تركيز لها.
+calendar-views-plan-empty = لا شيء للجدولة: علّم رسالة أو أضف مهمة.
+calendar-views-refresh-planner = تحديث
+calendar-views-hide-planner = إخفاء المخطِّط
+calendar-views-time-zones = المناطق الزمنية
+calendar-views-second-zone = منطقة زمنية ثانية
+calendar-views-second-zone-hint = مدينة أو منطقة، مثل Tokyo أو Europe/Berlin
+calendar-views-second-zone-unknown = هذه المنطقة الزمنية غير معروفة. اكتب مدينة مثل Tokyo أو منطقة مثل Asia/Tokyo.
+calendar-views-second-zone-shown = يُعرض { $zone } بجانب ساعاتك.
+calendar-views-show-zone = عرض
+calendar-views-remove-zone = إزالة
+calendar-views-zone-changes = يتغير فرق التوقيت في { $day }؛ الساعات المعروضة بجانبه هي ساعات { $shown }.

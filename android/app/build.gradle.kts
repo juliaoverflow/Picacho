@@ -123,10 +123,18 @@ dependencies {
     "playImplementation"("com.google.mlkit:translate:17.0.3")
     // Summarizing mail with Gemini Nano (src/play/java/.../Summarize.java).
     "playImplementation"("com.google.mlkit:genai-summarization:1.0.0-beta1")
-    // Its androidx dependencies bring kotlin-stdlib 1.8 (which has the
-    // jdk7/jdk8 classes in it) beside kotlin-stdlib-jdk7/jdk8 1.6 (which
-    // have the same classes): the BOM puts all three at one version, where
-    // the jdk7/jdk8 artifacts are empty.
-    "playImplementation"(platform("org.jetbrains.kotlin:kotlin-bom:1.8.10"))
+    // Writing help's rewriting and proofreading (src/manage/compose_assist).
+    "playImplementation"("com.google.mlkit:genai-rewriting:1.0.0-beta1")
+    "playImplementation"("com.google.mlkit:genai-proofreading:1.0.0-beta1")
+    // Writing help's suggested replies, through Gemini Nano's Prompt API. It
+    // brings genai-common 1.0.0-beta5 for the features above too (a superset
+    // of beta1's: its callbacks' methods only became default ones), and
+    // kotlinx-coroutines, which needs kotlin-stdlib 2.x (the BOM below).
+    "playImplementation"("com.google.mlkit:genai-prompt:1.0.0-beta5")
+    // Its androidx dependencies bring kotlin-stdlib (which has the jdk7/jdk8
+    // classes in it) beside kotlin-stdlib-jdk7/jdk8 1.6 (which have the same
+    // classes): the BOM puts all three at one version, where the jdk7/jdk8
+    // artifacts are empty. 2.4.0 is the stdlib genai-prompt is built with.
+    "playImplementation"(platform("org.jetbrains.kotlin:kotlin-bom:2.4.0"))
     "playImplementation"("com.google.android.gms:play-services-base:18.11.1")
 }

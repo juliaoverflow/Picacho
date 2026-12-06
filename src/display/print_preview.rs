@@ -8,13 +8,16 @@
 //!
 //! The pages are laid out and drawn on a background thread
 //! (`html::print::Laid`), again whenever a choice changes; a layout made
-//! stale by a newer choice is cancelled. Only the first `PREVIEW_PAGES`
-//! pages are drawn, within `PREVIEW_BYTES` of pictures.
+//! stale by a newer choice is cancelled. The messages are read whole one
+//! at a time as they are laid out (a whole conversation can be hundreds),
+//! and how many are done is shown meanwhile. Only the first
+//! `PREVIEW_PAGES` pages are kept and drawn, within `PREVIEW_BYTES` of
+//! pictures; the rest are only counted.
 use super::tools::SaveFormat;
 use super::*;
-use crate::display::html::print::{Cancelled, Laid};
-use crate::manage::printing::{HeaderStyle, Margins, Paper, PrintItem, PrintOptions};
-use std::sync::atomic::AtomicBool;
+use crate::display::html::print::{Cancelled, Control, Laid};
+use crate::manage::printing::{HeaderStyle, Margins, Paper, PrintOptions, PrintSource};
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 
 /// What the preview reports.
 pub(super) enum PreviewEvent {
@@ -44,15 +47,30 @@ struct Drawn {
     page: (f32, f32),
 }
 
-/// Lays `items` out as `options` say and draws the first pages for a
-/// screen of `scale` pixels per logical pixel.
+/// How often the count of messages laid out is shown again.
+const PROGRESS_EVERY: Duration = Duration::from_millis(300);
+
+/// Lays the messages of `source` out as `options` say (counting them in
+/// `progress`) and draws the first pages for a screen of `scale` pixels
+/// per logical pixel.
 fn draw(
-    items: &[PrintItem],
+    source: &dyn PrintSource,
     options: &PrintOptions,
     scale: f32,
     cancel: &AtomicBool,
+    progress: &AtomicUsize,
 ) -> anyhow::Result<Drawn> {
-    let mut laid = Laid::new(items, options, None, Some(cancel))?;
+    let laid = Laid::layout(
+        source,
+        options,
+        None,
+        Control {
+            cancel: Some(cancel),
+            progress: Some(progress),
+            keep: Some(PREVIEW_PAGES),
+            ..Control::default()
+        },
+    )?;
     let page = laid.page_size();
     let shown = laid.page_count().min(PREVIEW_PAGES);
     let mut px_per_pt = PAGE_WIDTH * scale.clamp(1., 4.) / page.0;
@@ -81,7 +99,7 @@ fn draw(
 
 pub(super) struct PrintPreview {
     colors: Colors,
-    items: Arc<Vec<PrintItem>>,
+    source: Arc<dyn PrintSource>,
     options: PrintOptions,
     /// The pages drawn, and their size shown (logical pixels).
     pages: Vec<(Arc<RenderImage>, Size<Pixels>)>,
@@ -92,9 +110,16 @@ pub(super) struct PrintPreview {
     /// choices made meanwhile.
     drawing: bool,
     again: bool,
+    /// How many messages the layout in progress has laid out.
+    progress: Arc<AtomicUsize>,
+    /// The count is being shown again as it goes.
+    ticking: bool,
     /// Stops the layout in progress.
     cancel: Arc<AtomicBool>,
     error: Option<String>,
+    /// Something to know about what's printed (a conversation its server
+    /// couldn't complete), shown above the pages.
+    note: Option<String>,
     /// The window's pixels per logical pixel, pages are drawn for.
     scale: f32,
     scroll: ScrollHandle,
@@ -112,7 +137,7 @@ impl Drop for PrintPreview {
 
 impl PrintPreview {
     pub(super) fn new(
-        items: Vec<PrintItem>,
+        source: Arc<dyn PrintSource>,
         options: PrintOptions,
         colors: Colors,
         scale: f32,
@@ -120,15 +145,18 @@ impl PrintPreview {
     ) -> Self {
         let mut preview = Self {
             colors,
-            items: Arc::new(items),
+            source,
             options: options.normalized(),
             pages: Vec::new(),
             total: 0,
             truncated: false,
             drawing: false,
             again: false,
+            progress: Arc::new(AtomicUsize::new(0)),
+            ticking: false,
             cancel: Arc::new(AtomicBool::new(false)),
             error: None,
+            note: None,
             scale,
             scroll: ScrollHandle::new(),
         };
@@ -136,9 +164,21 @@ impl PrintPreview {
         preview
     }
 
+    /// Shows `note` above the pages.
+    pub(super) fn set_note(&mut self, note: String, cx: &mut Context<Self>) {
+        self.note = Some(note);
+        cx.notify();
+    }
+
+    /// The note shown above the pages.
+    #[cfg(test)]
+    pub(super) fn note(&self) -> Option<&str> {
+        self.note.as_deref()
+    }
+
     /// The messages shown.
-    pub(super) fn items(&self) -> Vec<PrintItem> {
-        self.items.as_ref().clone()
+    pub(super) fn source(&self) -> Arc<dyn PrintSource> {
+        self.source.clone()
     }
 
     /// The choices shown.
@@ -167,23 +207,45 @@ impl PrintPreview {
         self.error = None;
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancel = cancel.clone();
-        let items = self.items.clone();
+        let progress = Arc::new(AtomicUsize::new(0));
+        self.progress = progress.clone();
+        let source = self.source.clone();
         let options = self.options;
         let scale = self.scale;
+        self.tick(cx);
         cx.spawn(async move |this, cx| {
-            let drawn = cx
-                .background_executor()
-                .spawn(async move {
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        draw(&items, &options, scale, &cancel)
-                    }))
-                    .unwrap_or_else(|_| {
+            let work = move || {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    draw(source.as_ref(), &options, scale, &cancel, &progress)
+                }))
+                .unwrap_or_else(|_| {
+                    Err(anyhow::anyhow!(t!(
+                        "ui-something-went-wrong-while-doing-this"
+                    )))
+                })
+            };
+            // A thread of its own: laying out hundreds of messages takes
+            // minutes, which would hold one of the shared pool's threads.
+            // Tests lay out on their executor, which they wait for.
+            #[cfg(not(test))]
+            let drawn = {
+                let (sent, received) = futures::channel::oneshot::channel();
+                let started = std::thread::Builder::new()
+                    .name("print-preview".into())
+                    .spawn(move || {
+                        let _ = sent.send(work());
+                    });
+                match started {
+                    Ok(_) => received.await.unwrap_or_else(|_| {
                         Err(anyhow::anyhow!(t!(
                             "ui-something-went-wrong-while-doing-this"
                         )))
-                    })
-                })
-                .await;
+                    }),
+                    Err(e) => Err(e.into()),
+                }
+            };
+            #[cfg(test)]
+            let drawn = cx.background_executor().spawn(async move { work() }).await;
             let _ = this.update(cx, |this, cx| {
                 this.drawing = false;
                 if this.again {
@@ -200,6 +262,32 @@ impl PrintPreview {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Shows the count of messages laid out again every `PROGRESS_EVERY`
+    /// while several are being laid out.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        if self.ticking || self.source.len() < 2 {
+            return;
+        }
+        self.ticking = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(PROGRESS_EVERY).await;
+                let going = this.update(cx, |this, cx| {
+                    if this.drawing {
+                        cx.notify();
+                    } else {
+                        this.ticking = false;
+                    }
+                    this.drawing
+                });
+                if !matches!(going, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Shows pages just drawn, letting go of those shown before.
@@ -474,6 +562,13 @@ impl PrintPreview {
                 o.fields.attachments,
                 cx,
                 |o| o.fields.attachments = !o.fields.attachments,
+            ))
+            .child(self.check(
+                "print-field-message-id".into(),
+                t!("print-message-id"),
+                o.fields.message_id,
+                cx,
+                |o| o.fields.message_id = !o.fields.message_id,
             ));
         let footer = div()
             .flex()
@@ -518,8 +613,15 @@ impl PrintPreview {
             .child(div().mt_1().child(fields))
             .child(self.section(t!("print-footer")))
             .child(footer)
-            .when(self.items.len() > 1, |d| {
+            .when(self.source.len() > 1, |d| {
                 d.child(self.section(t!("print-messages")))
+                    .child(self.check(
+                        "print-contents".into(),
+                        t!("print-contents-page"),
+                        o.contents,
+                        cx,
+                        |o| o.contents = !o.contents,
+                    ))
                     .child(self.check(
                         "print-new-page-each".into(),
                         t!("print-each-on-a-new-page"),
@@ -528,6 +630,29 @@ impl PrintPreview {
                         |o| o.new_page_each = !o.new_page_each,
                     ))
             })
+            .child(self.section("PDF"))
+            .child(self.check(
+                "print-archival".into(),
+                t!("print-archival"),
+                o.archival,
+                cx,
+                |o| o.archival = !o.archival,
+            ))
+    }
+
+    /// What the layout in progress says: how many messages of how many
+    /// are laid out, when there are several.
+    fn laying_out(&self) -> String {
+        let count = self.source.len();
+        if count > 1 {
+            t!(
+                "print-laying-out-messages",
+                done = self.progress.load(Ordering::Relaxed).min(count),
+                count = count
+            )
+        } else {
+            t!("print-laying-out").to_owned()
+        }
     }
 
     /// The pages, as they print.
@@ -540,6 +665,23 @@ impl PrintPreview {
             .flex_col()
             .items_center()
             .gap_4();
+        if let Some(note) = &self.note {
+            column = column.child(
+                div()
+                    .id("print-preview-note")
+                    .debug_selector(|| "print-preview-note".into())
+                    .max_w(px(PAGE_WIDTH))
+                    .px_3()
+                    .py_2()
+                    .rounded(px(radius_sm()))
+                    .bg(rgb(c.raised))
+                    .border_1()
+                    .border_color(rgb(c.border))
+                    .text_size(c.ts(12.))
+                    .text_color(rgb(c.warning))
+                    .child(note.clone()),
+            );
+        }
         if let Some(error) = &self.error {
             column = column.child(
                 div()
@@ -560,7 +702,7 @@ impl PrintPreview {
                     .text_size(c.ts(13.))
                     .text_color(rgb(c.muted))
                     .child(spinner(16., c.muted))
-                    .child(t!("print-laying-out")),
+                    .child(self.laying_out()),
             );
         }
         for (i, (image, shown)) in self.pages.iter().enumerate() {
@@ -640,7 +782,11 @@ impl PrintPreview {
                         .text_size(c.ts(11.))
                         .text_color(rgb(c.muted))
                         .child(spinner(12., c.muted))
-                        .child(t!("print-updating")),
+                        .child(if self.source.len() > 1 {
+                            self.laying_out()
+                        } else {
+                            t!("print-updating").to_owned()
+                        }),
                 )
             })
             .into_any_element()
@@ -657,11 +803,11 @@ impl Render for PrintPreview {
         }
         let c = self.colors;
         let summary = if self.total == 0 {
-            t!("print-message-count", count = self.items.len())
+            t!("print-message-count", count = self.source.len())
         } else {
             t!(
                 "print-summary",
-                count = self.items.len(),
+                count = self.source.len(),
                 pages = self.total
             )
         };

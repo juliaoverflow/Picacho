@@ -103,6 +103,21 @@ enum Picture {
     Failed,
 }
 
+/// What stands between stretches of text writing help works on
+/// (`RichEditor::stretches_text`): a picture, a rule or a table cell's
+/// edge reads as a paragraph's end.
+pub(super) const STRETCH_BREAK: &str = "\n\n";
+
+/// `text` split at its first run of white space with a line break in it:
+/// what's before and after it.
+fn split_at_break(text: &str) -> Option<(String, String)> {
+    let at = text.find('\n')?;
+    let start = text[..at].trim_end().len();
+    let rest = &text[at..];
+    let end = at + (rest.len() - rest.trim_start().len());
+    Some((text[..start].to_owned(), text[end..].to_owned()))
+}
+
 /// The largest side a picture is decoded at: enough for any window.
 const PICTURE_MAX: u32 = 2400;
 
@@ -427,6 +442,201 @@ impl RichEditor {
             self.maybe_open_slash(text, cx);
             self.apply_input_rules(text, window, cx);
         }
+    }
+    /// The text writing help works on in `stretches` (`Doc::text_stretches`):
+    /// each stretch's text, a blank line between them, where the pictures,
+    /// rules and table cells' edges were.
+    pub(super) fn stretches_text(&self, stretches: &[(Pos, Pos)]) -> String {
+        stretches
+            .iter()
+            .map(|&(a, b)| self.doc.text_between(self.doc.clamp(a), self.doc.clamp(b)))
+            .collect::<Vec<_>>()
+            .join(STRETCH_BREAK)
+    }
+
+    /// Makes the text of `stretches` (`Doc::text_stretches`, in order),
+    /// which reads `before` (`stretches_text`), read `after` (a suggestion
+    /// of writing help), as one step to undo, and selects it all. Only what
+    /// differs, word by word (`diff::fine`), is deleted and written: the
+    /// words kept keep their formatting, what is written takes the style of
+    /// the text it replaces (or follows), and the pictures, rules and table
+    /// cells between the stretches are never touched: a change across a
+    /// break between stretches deletes on both sides of it and writes in
+    /// the first. Whether it did: not where the text there no longer reads
+    /// `before`.
+    pub(super) fn replace_stretches(
+        &mut self,
+        stretches: &[(Pos, Pos)],
+        before: &str,
+        after: &str,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::manage::compose_assist::diff::{self, Change};
+        if self.disabled || stretches.is_empty() || self.stretches_text(stretches) != before {
+            return false;
+        }
+        // Where each block's text of each stretch starts within `before`,
+        // and each stretch's span there.
+        let mut lines: Vec<(usize, Pos)> = Vec::new();
+        let mut spans: Vec<(usize, usize)> = Vec::with_capacity(stretches.len());
+        let mut at = 0;
+        for (k, &(start, end)) in stretches.iter().enumerate() {
+            if k > 0 {
+                at += STRETCH_BREAK.len();
+            }
+            let (start, end) = (self.doc.clamp(start), self.doc.clamp(end));
+            let from_at = at;
+            for bi in start.block..=end.block {
+                let from = if bi == start.block { start.offset } else { 0 };
+                let to = if bi == end.block {
+                    end.offset
+                } else {
+                    self.doc.block(bi).len()
+                };
+                if bi > start.block {
+                    at += 1;
+                }
+                lines.push((at, Pos::new(bi, from)));
+                at += to.saturating_sub(from);
+            }
+            spans.push((from_at, at));
+        }
+        let pos_of = |offset: usize| -> Pos {
+            let i = lines
+                .partition_point(|(s, _)| *s <= offset)
+                .saturating_sub(1);
+            let (s, p) = lines[i];
+            Pos::new(p.block, p.offset + offset.saturating_sub(s))
+        };
+        // The edits, as (offset in `before`, length taken out, written).
+        let mut edits: Vec<(usize, usize, String)> = Vec::new();
+        let mut offset = 0;
+        let pieces = diff::fine(before, after);
+        let mut i = 0;
+        while i < pieces.len() {
+            let piece = &pieces[i];
+            match piece.change {
+                Change::Same => offset += piece.text.len(),
+                Change::Removed => {
+                    let written = match pieces.get(i + 1) {
+                        Some(next) if next.change == Change::Added => {
+                            i += 1;
+                            next.text.clone()
+                        }
+                        _ => String::new(),
+                    };
+                    edits.push((offset, piece.text.len(), written));
+                    offset += piece.text.len();
+                }
+                Change::Added => edits.push((offset, 0, piece.text.clone())),
+            }
+            i += 1;
+        }
+        // Each edit as deletions within the stretches it touches and one
+        // insertion: in a stretch where it starts there, else at the start
+        // of the next. Their styles are the text's as it was.
+        enum Op {
+            Delete(Pos, Pos),
+            Insert(Pos, String, Rc<rt::Style>),
+        }
+        let mut ops: Vec<(usize, u8, usize, Op)> = Vec::new();
+        for (seq, (offset, taken, written)) in edits.into_iter().enumerate() {
+            for &(s, e) in &spans {
+                let (a, b) = (offset.max(s), (offset + taken).min(e));
+                if a < b {
+                    ops.push((a, 0, seq, Op::Delete(pos_of(a), pos_of(b))));
+                }
+            }
+            if written.is_empty() {
+                continue;
+            }
+            // Taking out a whole break between stretches, and writing a
+            // line break: that break is the stretches' own. What's
+            // written before it goes at the first's end, after it at the
+            // next's start.
+            let crossed = spans
+                .windows(2)
+                .position(|w| offset <= w[0].1 && offset + taken >= w[1].0);
+            let mut written = written;
+            if let Some(j) = crossed
+                && let Some((head, tail)) = split_at_break(&written)
+            {
+                let next = spans[j + 1].0;
+                if !tail.is_empty() {
+                    let p = pos_of(next);
+                    let style = self.doc.block(p.block).style_at(p.offset + 1);
+                    ops.push((
+                        next,
+                        1,
+                        seq,
+                        Op::Insert(p, tail, Rc::new(style.continued())),
+                    ));
+                }
+                written = head;
+                if written.is_empty() {
+                    continue;
+                }
+            }
+            let at = spans
+                .iter()
+                .find(|&&(s, e)| offset >= s && offset <= e)
+                .map(|_| offset)
+                .or_else(|| spans.iter().map(|&(s, _)| s).find(|&s| s > offset))
+                .unwrap_or_else(|| spans.last().map_or(0, |&(_, e)| e));
+            let p = pos_of(at);
+            let block = self.doc.block(p.block);
+            let style = if taken > 0 && at == offset {
+                block.style_at(p.offset + 1)
+            } else {
+                block.style_at(p.offset)
+            };
+            ops.push((
+                at,
+                1,
+                seq,
+                Op::Insert(p, written, Rc::new(style.continued())),
+            ));
+        }
+        // From the last place, so every earlier position still names the
+        // same text; at one place, deleting before writing, and later text
+        // written first.
+        ops.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)).then(b.2.cmp(&a.2)));
+        let first = self.doc.clamp(stretches[0].0);
+        let last = self.doc.clamp(stretches[stretches.len() - 1].1);
+        // What follows the last stretch doesn't change: its end is found
+        // again from there.
+        let blocks_after = self.doc.blocks.len() - 1 - last.block;
+        let tail = self.doc.block(last.block).len() - last.offset;
+        self.begin(EditKind::Other);
+        for (_, _, _, op) in ops {
+            match op {
+                Op::Delete(from, to) => {
+                    self.doc.delete(from, to);
+                }
+                Op::Insert(p, written, style) => {
+                    let mut at = p;
+                    for (n, line) in written.split('\n').enumerate() {
+                        if n > 0 {
+                            at = self.doc.split(at);
+                        }
+                        at = self.doc.insert_text(at, line, style.clone());
+                    }
+                }
+            }
+        }
+        let end_block = self.doc.blocks.len().saturating_sub(1 + blocks_after);
+        let end = Pos::new(
+            end_block,
+            self.doc.block(end_block).len().saturating_sub(tail),
+        );
+        self.sel = Selection {
+            anchor: first,
+            head: self.doc.clamp(end),
+        };
+        self.pending = None;
+        self.finish(EditKind::Other, window, cx);
+        true
     }
     /// Puts `fragment` (pasted formatting) over the selection.
     pub(super) fn insert_doc(

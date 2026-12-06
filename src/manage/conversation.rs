@@ -1,9 +1,11 @@
 //! Which messages belong together in a conversation, worked out from the
-//! messages alone: the reader gathers a conversation with it
+//! messages, and conversations split or merged by hand
+//! (`manage::threading`): the reader gathers a conversation with it
 //! (`display/thread.rs`), and summaries written as mail arrives
 //! (`summarize::ahead`) gather the same messages.
 use crate::manage::model::Mail;
-use std::collections::HashSet;
+use crate::manage::threading::{ThreadOverrides, is_manual};
+use std::collections::{HashMap, HashSet};
 
 /// A subject without reply and forward prefixes ("Re:", "Fwd:", "AW:"…),
 /// any number of them, compared case-insensitively.
@@ -54,14 +56,15 @@ pub fn may_be_conversation(subject: &str, key: &str) -> bool {
 }
 
 /// `m`'s conversation among `messages`, as indexes, oldest first,
-/// including `m` itself. The server's thread ids decide where both
-/// messages have one (Gmail's X-GM-THRID, OBJECTID's THREADID, or IMAP
-/// THREAD within a mailbox); otherwise messages join by References, or by
-/// subject when at least one is a reply (so newsletters that reuse a
-/// subject stay apart).
-pub fn conversation(messages: &[Mail], m: &Mail) -> Vec<usize> {
+/// including `m` itself. A conversation split or merged by hand (`ov`)
+/// holds just the messages put in it; otherwise the server's thread ids
+/// decide where both messages have one (Gmail's X-GM-THRID, OBJECTID's
+/// THREADID, or IMAP THREAD within a mailbox); otherwise messages join by
+/// References, or by subject when at least one is a reply (so newsletters
+/// that reuse a subject stay apart).
+pub fn conversation(messages: &[Mail], m: &Mail, ov: &ThreadOverrides) -> Vec<usize> {
     let key = conversation_subject(&m.subject);
-    let mut rows = members(messages, m, &key, 0..messages.len());
+    let mut rows = members(messages, m, &key, 0..messages.len(), ov);
     rows.sort_by_key(|i| messages[*i].date);
     rows
 }
@@ -75,10 +78,15 @@ pub(crate) fn members(
     m: &Mail,
     key: &str,
     candidates: impl Iterator<Item = usize>,
+    ov: &ThreadOverrides,
 ) -> Vec<usize> {
     let mut seen = HashSet::new();
+    let thread = ov.thread_of(m);
     candidates
-        .filter(|&i| belongs(m, key, &messages[i]))
+        .filter(|&i| {
+            let x = &messages[i];
+            belongs(m, thread, key, x, ov.thread_of(x))
+        })
         // The same message under several labels or folders shows once.
         .filter(|&i| {
             let x = &messages[i];
@@ -88,10 +96,19 @@ pub(crate) fn members(
 }
 
 /// Whether `x` is in `m`'s conversation (`key` being `m`'s
-/// `conversation_subject`).
-pub(crate) fn belongs(m: &Mail, key: &str, x: &Mail) -> bool {
+/// `conversation_subject`), each with its thread as `ThreadOverrides::
+/// thread_of` has it (`m_thread`, `x_thread`): a conversation split or
+/// merged by hand (`threading::MANUAL`) holds only the messages put in it
+/// and their replies, whatever their headers or server say.
+pub(crate) fn belongs(m: &Mail, m_thread: &str, key: &str, x: &Mail, x_thread: &str) -> bool {
     if x.account != m.account || x.pending {
         return false;
+    }
+    if x.id == m.id {
+        return true;
+    }
+    if is_manual(m_thread) || is_manual(x_thread) {
+        return m_thread == x_thread;
     }
     let replyish = |x: &Mail| !x.references().is_empty() || x.subject.trim().to_lowercase() != key;
     let linked = |a: &Mail, b: &Mail| {
@@ -99,17 +116,16 @@ pub(crate) fn belongs(m: &Mail, key: &str, x: &Mail) -> bool {
     };
     // Permanent server thread ids (not IMAP THREAD's, which only cover
     // one mailbox) settle it either way.
-    let permanent = |x: &Mail| !x.thread_id().is_empty() && !x.thread_id().starts_with("t:");
-    if !x.thread_id().is_empty() && !m.thread_id().is_empty() {
-        if x.thread_id() == m.thread_id() {
+    let permanent = |t: &str| !t.is_empty() && !t.starts_with("t:");
+    if !x_thread.is_empty() && !m_thread.is_empty() {
+        if x_thread == m_thread {
             return true;
         }
-        if permanent(x) && permanent(m) {
-            return x.id == m.id;
+        if permanent(x_thread) && permanent(m_thread) {
+            return false;
         }
     }
-    x.id == m.id
-        || linked(x, m)
+    linked(x, m)
         || linked(m, x)
         || (key.chars().count() > 2
             && may_be_conversation(&x.subject, key)
@@ -117,9 +133,108 @@ pub(crate) fn belongs(m: &Mail, key: &str, x: &Mail) -> bool {
             && (replyish(x) || replyish(m)))
 }
 
+/// The most Message-IDs of a message's References looked through for
+/// its parent, from the newest: a header naming thousands (a loop of
+/// mailing lists, or a crafted message) costs no more than this.
+const MAX_ANCESTORS: usize = 256;
+
+/// One message of a conversation arranged by who replied to whom
+/// (`reply_tree`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TreeRow {
+    /// The message, an index into the messages.
+    pub index: usize,
+    /// How many replies deep it is: 0 for a message that answers none of
+    /// the conversation's.
+    pub depth: usize,
+    /// The message it answers (an index into the messages), where that is
+    /// in the conversation.
+    pub parent: Option<usize>,
+}
+
+/// A conversation's messages (`rows`, indexes into `messages`, oldest
+/// first, as `conversation` gives them) arranged by who replied to whom,
+/// depth first: each message followed by its replies (oldest first), each
+/// with theirs. A message answers the newest message it references
+/// (In-Reply-To, the last of References) that is in the conversation, so
+/// a reply whose parent wasn't loaded hangs from the nearest ancestor that
+/// was; a message that references none of them (it joined by subject, or
+/// by the server's thread) starts a branch of its own.
+///
+/// References that loop (a message naming its own reply, or itself) are
+/// broken at the oldest message caught in the loop, so every message is
+/// listed exactly once. The walk keeps its own stack: a chain of
+/// thousands of replies doesn't recurse.
+pub fn reply_tree(messages: &[Mail], rows: &[usize]) -> Vec<TreeRow> {
+    fn trim(id: &str) -> &str {
+        id.trim().trim_matches(|c| c == '<' || c == '>')
+    }
+    // Each Message-ID's position in `rows`; a copy (under another label)
+    // is found by its first.
+    let mut by_id: HashMap<&str, usize> = HashMap::with_capacity(rows.len());
+    for (p, &i) in rows.iter().enumerate() {
+        let id = trim(&messages[i].message_id);
+        if !id.is_empty() {
+            by_id.entry(id).or_insert(p);
+        }
+    }
+    let mut parent: Vec<Option<usize>> = rows
+        .iter()
+        .enumerate()
+        .map(|(p, &i)| {
+            referenced(messages[i].references())
+                .rev()
+                .take(MAX_ANCESTORS)
+                .find_map(|r| by_id.get(r).copied().filter(|&q| q != p))
+        })
+        .collect();
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); rows.len()];
+    for (p, up) in parent.iter().enumerate() {
+        if let Some(q) = up {
+            children[*q].push(p);
+        }
+    }
+    let mut out = Vec::with_capacity(rows.len());
+    let mut placed = vec![false; rows.len()];
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    let mut walk =
+        |root: usize, parent: &[Option<usize>], placed: &mut Vec<bool>, out: &mut Vec<TreeRow>| {
+            stack.push((root, 0));
+            while let Some((p, depth)) = stack.pop() {
+                if std::mem::replace(&mut placed[p], true) {
+                    continue;
+                }
+                out.push(TreeRow {
+                    index: rows[p],
+                    depth,
+                    parent: parent[p].map(|q| rows[q]),
+                });
+                // Pushed newest first, so the oldest reply comes out next.
+                for &child in children[p].iter().rev() {
+                    if !placed[child] {
+                        stack.push((child, depth + 1));
+                    }
+                }
+            }
+        };
+    for p in 0..rows.len() {
+        if parent[p].is_none() {
+            walk(p, &parent, &mut placed, &mut out);
+        }
+    }
+    // What's left loops: each loop starts again at its oldest message.
+    for p in 0..rows.len() {
+        if !placed[p] {
+            parent[p] = None;
+            walk(p, &parent, &mut placed, &mut out);
+        }
+    }
+    out
+}
+
 /// The Message-IDs a References (or In-Reply-To) header names, without
-/// their angle brackets.
-pub(crate) fn referenced(references: &str) -> impl Iterator<Item = &str> {
+/// their angle brackets, oldest first (the last is the one replied to).
+pub(crate) fn referenced(references: &str) -> impl DoubleEndedIterator<Item = &str> {
     references
         .split(|c: char| c.is_whitespace() || c == '<' || c == '>' || c == ',')
         .filter(|r| !r.is_empty())

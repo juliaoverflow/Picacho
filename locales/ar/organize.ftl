@@ -190,3 +190,45 @@ organize-favorites-2 = المجلدات المفضلة
 organize-favorites-empty = اختر «إضافة إلى المفضلة» من قائمة مجلد لإبقائه في أعلى الشريط الجانبي.
 organize-favorite-not-here = غير معروض: حسابه أو مجلده ليس هنا، أو ليس في مساحة العمل هذه
 organize-favorite-move-down = @نقل لأسفل
+organize-includes-mail-similar-in-meaning = يشمل البريد المشابه في المعنى
+organize-run-extension = إرسال إلى امتداد
+organize-no-extensions-yet = لا توجد امتدادات مثبّتة على هذا الكمبيوتر بعد: انظر الامتدادات أدناه.
+organize-extension-caption = يحصل الامتداد على مرسل الرسالة ومستلميها وموضوعها وتاريخها، وعلى ما يتيح له extension.json قراءته. ولا يمكن لإجابته إلا أن تعلّم الرسالة أو تضع عليها نجمة أو تصنيفًا أو تضيف ملاحظة، بحسب ما يسمح به extension.json.
+organize-extension-not-installed-here = امتدادها غير مثبّت على هذا الكمبيوتر
+organize-extension-not-allowed-here = لا يعمل امتدادها على هذا الكمبيوتر حتى تسمح به
+organize-extensions-title = الامتدادات
+organize-extensions-none = لا امتدادات بعد. الامتداد مجلد في { $path } يحتوي على extension.json يسمّي برنامجه وما يجوز له قراءته وفعله: فيمكن عندئذ لتطبيق ملاحظات أو متتبع مشكلات أو CRM أن يحصل على الرسائل من القواعد ومن قائمة الرسالة، بصيغة JSON مصنَّفة.
+organize-extensions-intro = الامتدادات مجلدات في { $path }. لا يعمل أي منها إلا بعد السماح به هنا، ويُسأل مجددًا إذا غيّر extension.json ما يشغّله أو ما يجوز له فعله.
+organize-extensions-confined = على هذا الكمبيوتر يكتب الامتداد في مجلده الخاص والمجلدات التي يسمّيها extension.json فقط، ولا يستخدم الشبكة إلا إذا نص extension.json على "network": true.
+organize-extensions-confined-files = على هذا الكمبيوتر يكتب الامتداد في مجلده الخاص والمجلدات التي يسمّيها extension.json فقط؛ ولا يستطيع هذا النظام منعه من استخدام الشبكة.
+organize-extensions-not-confined = لا يستطيع هذا النظام حصر الامتداد في مجلداته الخاصة أو منعه من استخدام الشبكة: فهو يعمل بصلاحياتك، كأي برنامج تثبّته.
+organize-extensions-uses-network = يستخدم الشبكة.
+organize-extensions-writes-to = يكتب في { $places }.
+organize-extensions-show-folder = إظهار المجلد
+organize-extensions-not-allowed = غير مسموح به على هذا الكمبيوتر: لا تشغّله القواعد ولا القوائم.
+organize-extensions-reads-envelope = المرسل والمستلمين والموضوع والتاريخ
+organize-extensions-reads-text = نص الرسالة
+organize-extensions-reads-source = الرسالة كاملة
+organize-extensions-writes-mark = التعليم كمقروءة أو غير مقروءة
+organize-extensions-writes-star = وضع نجمة
+organize-extensions-writes-label = إضافة تصنيفات
+organize-extensions-writes-note = الإضافة إلى الملاحظة
+organize-extensions-permissions = يحصل على { $reads }. يجوز له: { $writes }.
+organize-extensions-permissions-read-only = يحصل على { $reads }. لا يغيّر شيئًا.
+organize-extensions-send-to = إرسال إلى { $name }
+organize-extensions-sending = جارٍ الإرسال إلى { $name }…
+organize-extensions-answered = { $name }: { $log }
+organize-extensions-sent = { $count ->
+        [one] أُرسلت إلى { $name }.
+        [two] أُرسلت رسالتان إلى { $name }.
+        [few] أُرسلت { $count } رسائل إلى { $name }.
+        [many] أُرسلت { $count } رسالة إلى { $name }.
+       *[other] أُرسلت { $count } رسالة إلى { $name }.
+    }
+organize-extensions-refused = { $count ->
+        [one] طلب شيئًا واحدًا غير مسموح به، فتُرك.
+        [two] طلب شيئين غير مسموح بهما، فتُركا.
+        [few] طلب { $count } أشياء غير مسموح بها، فتُركت.
+        [many] طلب { $count } شيئًا غير مسموح بها، فتُركت.
+       *[other] طلب { $count } شيء غير مسموح بها، فتُركت.
+    }

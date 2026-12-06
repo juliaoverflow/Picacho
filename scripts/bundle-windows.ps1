@@ -5,9 +5,11 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\bundle-windows.ps1 [release|debug] [-Arch x64|arm64]
 #       [-Stage all|build|package] [-ExeDir <folder>] [-WidgetsDir <folder>] [-NoWidgets]
 #
-# Stages: "build" compiles picacho.exe and the widgets' provider and nothing
-# more (no signing, so no credentials are needed or seen); "package" signs
-# a picacho.exe and widgets already built (in -ExeDir and -WidgetsDir, or
+# Stages: "build" compiles picacho.exe, its console shim picacho-cli.exe
+# (installed as bin\picacho.exe, the command line on PATH) and the widgets'
+# provider and nothing more (no signing, so no credentials are needed or
+# seen); "package" signs a picacho.exe, picacho-cli.exe and widgets already
+# built (in -ExeDir and -WidgetsDir, or
 # the build stage's folders), makes the MSIs and signs them; "all", the
 # default, does both. release.yml builds in one job and packages in
 # another, so the code that compiles (crates' build scripts, NuGet
@@ -97,22 +99,34 @@ if ($Stage -ne "package") {
     if ($widgets) { Build-PicachoWidgets -Arch $Arch -OutDir $WidgetsDir }
 }
 if (-not $ExeDir) { $ExeDir = "target\$target\$BuildProfile" }
-$exe = Join-Path $ExeDir "picacho.exe"
-if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "picacho.exe isn't in $ExeDir" }
+foreach ($name in @("picacho.exe", "picacho-cli.exe")) {
+    if (-not (Test-Path -LiteralPath (Join-Path $ExeDir $name) -PathType Leaf)) { throw "$name isn't in $ExeDir" }
+}
 $ExeDir = (Resolve-Path -LiteralPath $ExeDir).Path
 $exe = Join-Path $ExeDir "picacho.exe"
-# picacho.exe is the architecture asked for (its PE header's machine).
+$cli = Join-Path $ExeDir "picacho-cli.exe"
+# Both are the architecture asked for (their PE header's machine), and the
+# shim a console program (its optional header's subsystem, 3), so shells
+# wait for it.
 $machine = @{ x64 = 0x8664; arm64 = 0xAA64 }[$Arch]
-$stream = [IO.File]::OpenRead($exe)
-try {
-    $reader = New-Object IO.BinaryReader($stream)
-    $stream.Position = 0x3C
-    $stream.Position = $reader.ReadInt32() + 4
-    $found = $reader.ReadUInt16()
-} finally { $stream.Dispose() }
-if ($found -ne $machine) { throw ("$exe is for machine 0x{0:X4}, not {1}" -f $found, $Arch) }
+foreach ($file in @($exe, $cli)) {
+    $stream = [IO.File]::OpenRead($file)
+    try {
+        $reader = New-Object IO.BinaryReader($stream)
+        $stream.Position = 0x3C
+        $pe = $reader.ReadInt32()
+        $stream.Position = $pe + 4
+        $found = $reader.ReadUInt16()
+        # The subsystem: 68 bytes into the optional header, which follows
+        # the signature (4) and the file header (20).
+        $stream.Position = $pe + 24 + 68
+        $subsystem = $reader.ReadUInt16()
+    } finally { $stream.Dispose() }
+    if ($found -ne $machine) { throw ("$file is for machine 0x{0:X4}, not {1}" -f $found, $Arch) }
+    if ($file -eq $cli -and $subsystem -ne 3) { throw "$file isn't a console program (subsystem $subsystem)" }
+}
 if ($Stage -eq "build") {
-    Write-Host "Built $exe"
+    Write-Host "Built $exe and $cli"
     if ($widgets) { Write-Host "Built the widgets in $WidgetsDir" }
     return
 }
@@ -123,10 +137,11 @@ $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' |
 $msiVersion = ($version -split '[-+]')[0]
 if ($msiVersion -notmatch '^\d+\.\d+\.\d+$') { throw "Cargo.toml's version $version doesn't start with major.minor.patch" }
 
-# picacho.exe is signed before WiX puts it in the MSI (and checked again
-# once the MSIs are made, as it is what they install).
+# picacho.exe and picacho-cli.exe are signed before WiX puts them in the
+# MSI (and checked again once the MSIs are made, as they are what they
+# install).
 if ($signing) {
-    Invoke-PicachoSign -Config $signing -Files @($exe) -CacheDir $signingCache
+    Invoke-PicachoSign -Config $signing -Files @($exe, $cli) -CacheDir $signingCache
 }
 
 # The widgets: staged (checked, PicachoWidgets.exe signed), then their
@@ -241,6 +256,7 @@ if ($msis.Count -eq 0) { throw "No installer was built (packaging\windows\picach
 if ($signing) {
     # All of them in one signing.
     Invoke-PicachoSign -Config $signing -Files $msis -CacheDir $signingCache
-    # And picacho.exe and the widgets, as packaged, are still the signed ones.
-    Assert-PicachoSigned -Files (@($exe) + $widgetsSigned) -Subject $signing.Subject -Thumbprint $signing.Thumbprint
+    # And picacho.exe, picacho-cli.exe and the widgets, as packaged, are
+    # still the signed ones.
+    Assert-PicachoSigned -Files (@($exe, $cli) + $widgetsSigned) -Subject $signing.Subject -Thumbprint $signing.Thumbprint
 }

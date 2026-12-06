@@ -66,3 +66,15 @@ security-keys-lock = נעילה
 security-keys-remove = הסרה
 security-keys-message-needs-key = ההודעה הזו מוצפנת עבור מפתח האבטחה שלכם. הזינו את קוד ה-PIN שלו כדי לקרוא אותה.
 security-keys-on-key = ב-{ $name }
+
+security-keys-piv-pin-length = קוד PIN של PIV הוא באורך של 6 עד 8 תווים. הוא לא נשלח, ולכן לא נוצל ניסיון.
+
+security-keys-piv-card-refused = כרטיס ה-PIV סירב לפעולה ({ $code }).
+
+security-keys-piv-unsupported-key = המפתח בכרטיס ה-PIV הוא מסוג ש-S/MIME אינו יכול להשתמש בו כאן (RSA של 1024 עד 4096 סיביות, או EC P-256 או P-384).
+
+security-keys-piv-yubikey = YubiKey { $serial }
+
+security-keys-piv-card = כרטיס PIV { $serial }
+
+security-keys-already-added = האישורים שבמפתחות האבטחה המחוברים כבר נוספו. כדי להוסיף מפתח נוסף, חברו אותו.

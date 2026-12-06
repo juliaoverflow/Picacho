@@ -195,3 +195,47 @@ shortcuts-reset-all-shortcuts = Réinitialiser tous les raccourcis
 shortcuts-find-in-draft = Rechercher et remplacer dans le message
 
 shortcuts-redirect = Rediriger
+
+shortcuts-presets = Préréglages
+
+shortcuts-presets-explained = Partez des raccourcis de l’app dont vous avez l’habitude, puis modifiez ceux que vous voulez ci-dessous.
+
+shortcuts-preset-picacho = Picacho par défaut
+
+shortcuts-preset-picacho-about = Les raccourcis propres à Picacho, comme dans ses menus
+
+shortcuts-preset-gmail = Gmail / Superhuman
+
+shortcuts-preset-gmail-about = E archive, # supprime, G puis I ouvre la boîte de réception
+
+shortcuts-preset-apple-mail = Apple Mail
+
+shortcuts-preset-apple-mail-about = ⌘R répond, ⌃⌘A archive, ⌘⌫ supprime
+
+shortcuts-preset-thunderbird = Thunderbird
+
+shortcuts-preset-thunderbird-about = Ctrl+L transfère, A archive, M marque comme lu
+
+shortcuts-preset-vim = Vim / Mutt
+
+shortcuts-preset-vim-about = J et K se déplacent, D supprime, / recherche
+
+shortcuts-preset-replaces-changes = { $count ->
+        [one] Votre raccourci modifié sera remplacé par celui de { $preset }.
+       *[other] Vos { $count } raccourcis modifiés seront remplacés par ceux de { $preset }.
+    }
+
+shortcuts-keep-my-shortcuts = Garder mes raccourcis
+
+shortcuts-use-preset = Utiliser { $preset }
+
+shortcuts-changed-from-preset = { $count ->
+        [one] Un raccourci modifié par rapport à { $preset }
+       *[other] { $count } raccourcis modifiés par rapport à { $preset }
+    }
+
+shortcuts-now-using-preset = Raccourcis de { $preset } utilisés
+
+shortcuts-every-shortcut-is-back-to-preset = Tous les raccourcis sont revenus à ceux de { $preset }
+
+shortcuts-the-preset-isnt-known = le préréglage de raccourcis « { $preset } » est inconnu ; { $default } est utilisé

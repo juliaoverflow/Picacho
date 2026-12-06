@@ -531,9 +531,27 @@ impl MailApp {
         } else {
             above
         };
+        // Reading aloud: the player above the bar, notices above it.
+        let player = self
+            .read_aloud_player_bar(cx)
+            .filter(|_| self.modal.is_none())
+            .map(|bar| {
+                div()
+                    .absolute()
+                    .left(px(insets.left + GUTTER))
+                    .right(px(insets.right + GUTTER))
+                    .bottom(px(above))
+                    .child(bar)
+            });
+        let above = if player.is_some() {
+            above + TOUCH + 28.
+        } else {
+            above
+        };
         outbox
             .map(IntoElement::into_any_element)
             .into_iter()
+            .chain(player.map(IntoElement::into_any_element))
             .chain(self.mobile_notice(insets, above, cx))
             .collect()
     }

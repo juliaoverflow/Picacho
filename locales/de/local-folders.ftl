@@ -41,6 +41,26 @@ local-folders-location-overlaps = Lokale Ordner können dort nicht gespeichert w
 
 local-folders-location-not-empty = Wählen Sie einen leeren Ordner oder einen, der nur Maildir-Ordner enthält: Lokale Ordner behandeln jeden Ordner darin als E-Mails.
 
+local-folders-synced = Von einer anderen App synchron gehalten (mbsync, offlineimap)
+
+local-folders-synced-on = Die Dateien der lokalen Ordner bleiben für die App, die sie synchronisiert, unverschlüsselt, und ihre Änderungen erscheinen hier sofort.
+
+local-folders-synced-off = Die Dateien der lokalen Ordner werden wieder verschlüsselt, solange die Daten von Picacho es sind.
+
+local-folders-synced-needs-location = Nur ein von Ihnen gewählter Speicherort kann von einer anderen App synchron gehalten werden.
+
+local-folders-layout-nested = Ordner in Ordnern (mbsync „Verbatim“)
+
+local-folders-layout-maildir-plus = Maildir++: Posteingang oben, .Ordner.Unterordner
+
+local-folders-layout-flat = Flach: Ordner.Unterordner (offlineimap)
+
+local-folders-name-dots-flat = Ordnernamen dürfen hier keinen Punkt enthalten: Dieser Speicherort trennt Ordner mit Punkten.
+
+local-folders-inbox-is-the-root = An einem Maildir++-Speicherort ist der Posteingang der Speicherort selbst: Er enthält keine Ordner, und kein anderer Ordner darf INBOX heißen.
+
+local-folders-synced-zero-access = Die eigene Verschlüsselung dieser Nachricht kann nicht in einem Ordner aufbewahrt werden, den eine andere App synchronisiert: Sie würde lesbar beim Server dieser App ankommen.
+
 local-folders-title = Lokale Ordner
 
 local-folders-more = Mehr

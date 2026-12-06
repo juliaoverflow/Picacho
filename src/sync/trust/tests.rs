@@ -606,6 +606,74 @@ fn authorities_vouch_for_their_servers() {
     );
 }
 
+/// An organization's authorities (its policy's) are checked as Settings
+/// checks a file, and vouch for their servers beside the profile's, which
+/// they don't change.
+#[test]
+fn an_organizations_authorities_vouch_beside_the_profiles() {
+    let root = make("Org Root", &[], true, None, -1, 365);
+    let expired = make("Old Root", &[], true, None, -30, -1);
+    let server_cert = make("srv", &["srv.test"], false, Some(&root), -1, 30);
+    let (managed, problems) = managed_from(&[
+        (root.pem(), true, false),
+        (expired.pem(), true, false),
+        (server_cert.pem(), true, false),
+        (b"not a certificate".to_vec(), true, true),
+    ]);
+    assert_eq!(managed.len(), 1, "only the valid authority is kept");
+    assert_eq!(managed[0].info.sha256, root.sha256());
+    assert_eq!(
+        problems.iter().map(|(i, _)| *i).collect::<Vec<_>>(),
+        vec![1, 2, 3],
+        "each refused entry is named"
+    );
+    let leaf = make(
+        "localhost",
+        &["localhost", "127.0.0.1"],
+        false,
+        Some(&root),
+        -1,
+        30,
+    );
+    let server = Server::start(acceptor(&leaf, &[]), Speaks::Hello);
+    let with = Arc::new(Active::with_managed(
+        Settings::default(),
+        Arc::new(managed.clone()),
+    ));
+    assert_eq!(with.connection_authorities().count(), 1);
+    assert!(with.settings.authorities.is_empty(), "not the profile's");
+    let (stream, excepted) = connect_with(
+        &with,
+        &connector_for(&with).unwrap(),
+        "localhost",
+        server.port,
+        Upgrade::None,
+        tcp(server.port),
+        true,
+    )
+    .unwrap();
+    assert!(!excepted);
+    assert_eq!(hello(stream), "hello\n");
+    // Trusted for S/MIME only, it vouches for no server.
+    let mut smime = managed;
+    smime[0].connections = false;
+    smime[0].smime = true;
+    let smime_only = Arc::new(Active::with_managed(Settings::default(), Arc::new(smime)));
+    assert_eq!(smime_only.connection_authorities().count(), 0);
+    assert!(
+        connect_with(
+            &smime_only,
+            &connector_for(&smime_only).unwrap(),
+            "localhost",
+            server.port,
+            Upgrade::None,
+            tcp(server.port),
+            true
+        )
+        .is_err()
+    );
+}
+
 fn get(client: &reqwest::blocking::Client, port: u16) -> Result<String, String> {
     client
         .get(format!("https://127.0.0.1:{port}/"))
@@ -654,6 +722,33 @@ fn web_clients_take_exceptions_and_verify_the_rest() {
     let error = get(&client, unknown.port).unwrap_err();
     assert!(about_certificate(&error), "{error}");
     assert!(recent().iter().any(|r| r.port == unknown.port));
+
+    // Each connection was noted for Settings → Diagnostics: the version
+    // and cipher suite (through the patched reqwest and native-tls), the
+    // certificate, and whether an exception let it through.
+    let (handshakes, _) = crate::sync::health::snapshot();
+    let noted = |port: u16| {
+        handshakes
+            .iter()
+            .find(|h| h.host == "127.0.0.1" && h.port == port)
+            .cloned()
+            .unwrap_or_else(|| panic!("{port} noted"))
+    };
+    let by_exception = noted(pinned.port);
+    assert!(by_exception.exception && by_exception.error.is_none());
+    assert!(matches!(
+        by_exception.version.as_deref(),
+        Some("TLS 1.2" | "TLS 1.3")
+    ));
+    assert!(by_exception.cipher.is_some());
+    assert_eq!(by_exception.certificate.as_ref().unwrap().subject, "nas");
+    let verified_noted = noted(verified.port);
+    assert!(!verified_noted.exception && verified_noted.error.is_none());
+    assert_eq!(
+        verified_noted.certificate.as_ref().unwrap().issuer,
+        "Corp Root"
+    );
+    assert!(noted(unknown.port).error.is_some());
 
     // The exception names a different certificate: refused.
     let mut s = Settings::default();

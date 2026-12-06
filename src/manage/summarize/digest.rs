@@ -953,11 +953,13 @@ fn gather(
         }
         primary.sort_by_key(|m| std::cmp::Reverse(m.date));
         let mut taken: HashSet<&str> = HashSet::new();
+        // Conversations split or merged by hand are told as shown.
+        let overrides = crate::manage::threading::ThreadOverrides::load(&b.store);
         for m in primary {
             if taken.contains(m.id.as_str()) {
                 continue;
             }
-            let mut members: Vec<&Mail> = conversation(&rows, m)
+            let mut members: Vec<&Mail> = conversation(&rows, m, &overrides)
                 .into_iter()
                 .map(|i| &rows[i])
                 .collect();

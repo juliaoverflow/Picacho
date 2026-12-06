@@ -19,3 +19,9 @@ recovery-try-again = Tentar novamente
 recovery-picacho-couldnt-open-its-local-database = O Picacho não conseguiu abrir o banco de dados local
 
 recovery-folder = Pasta: { $path }
+
+# src/display/recovery.rs: unlocking with a security key.
+
+recovery-keys-plug-in-a-security-key-set-up = Conecte uma chave de segurança configurada para este banco de dados e toque nela (informe o PIN se ela pedir). Sem nenhuma delas, Recomeçar deixa o banco de dados de lado, ao lado de onde estava (nada é excluído), e abre o Picacho com um novo, vazio.
+
+recovery-keys-unlock-picacho = Desbloquear o Picacho

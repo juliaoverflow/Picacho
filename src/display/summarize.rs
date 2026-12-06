@@ -511,7 +511,7 @@ impl MailApp {
 
     /// Whether `m`'s mailbox keeps its mail encrypted at the provider (an
     /// encrypted Pinal mailbox, Proton).
-    fn keeps_encrypted(&self, m: &Mail) -> bool {
+    pub(super) fn keeps_encrypted(&self, m: &Mail) -> bool {
         self.encrypted.contains(&m.account)
             || self
                 .account_of(m)
@@ -767,8 +767,10 @@ impl MailApp {
 
     /// Downloads Picacho's own model (from message `id`'s banner, or
     /// Settings), then writes the summaries that waited for it.
-    fn download_summary_model(&mut self, id: Option<String>, cx: &mut Context<Self>) {
-        if !self.summarizing.on {
+    /// Downloads Picacho's own model, for summaries or writing help (both
+    /// use it).
+    pub(super) fn download_summary_model(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        if !self.summarizing.on && !self.writing.on {
             return;
         }
         if let Some(id) = &id {
@@ -802,7 +804,7 @@ impl MailApp {
                     .collect();
                 match result {
                     // Turned off while downloading: don't keep it.
-                    Ok(()) if !this.summarizing.on => {
+                    Ok(()) if !this.summarizing.on && !this.writing.on => {
                         this.task(cx, |b| local_ai::SUMMARIES.remove(&b.store), |_, _, _| {});
                     }
                     Ok(()) => {
@@ -836,6 +838,7 @@ impl MailApp {
                     }
                 }
                 this.replan_summaries(cx);
+                this.replan_writing(cx);
             },
         );
         self.follow_download(cx);
@@ -850,6 +853,8 @@ impl MailApp {
             return;
         }
         stop_all(&mut self.summarizing.messages);
+        // Action items it reads stop with it.
+        self.stop_extracting();
         self.summarizing.error = None;
         self.task(
             cx,
@@ -866,6 +871,7 @@ impl MailApp {
                     }
                 }
                 this.replan_summaries(cx);
+                this.replan_writing(cx);
             },
         );
     }
@@ -897,12 +903,16 @@ impl MailApp {
             self.digests.stop();
             self.digests.list.clear();
             self.digests.shown = None;
-            // Nothing to forget where they were never on.
+            // Nothing to forget where they were never on. Writing help
+            // keeps the model it shares.
             if was || local_ai::SUMMARIES.is_installed(&self.backend.store) {
                 self.task(
                     cx,
                     |b| {
                         summarize::cache::forget(&b.store)?;
+                        if crate::manage::compose_assist::uses_model(&b.store) {
+                            return Ok(());
+                        }
                         local_ai::SUMMARIES.remove(&b.store)
                     },
                     |this, result, cx| {

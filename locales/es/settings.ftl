@@ -124,6 +124,16 @@ settings-trusted-sites = Sitios de confianza
 
 settings-links-to-sites-you-trust-open = Confía en un sitio desde el aviso de un enlace.
 
+settings-senders = Remitentes
+
+settings-warn-about-look-alike-senders = Avisar de remitentes que se parecen a otros
+
+settings-warn-about-look-alike-senders-caption = Señala el correo que usa el nombre de alguien que conoces desde otra dirección, o que viene de un dominio que imita a uno con el que te escribes.
+
+settings-trusted-senders = Remitentes de confianza
+
+settings-trusted-senders-caption = El correo de estas direcciones no se pone en duda.
+
 settings-remove = Quitar
 
 settings-below-the-message = Debajo del mensaje
@@ -362,6 +372,20 @@ settings-through = A través de { $host }
 
 settings-through-s-server = A través del servidor de { $email }
 
+settings-identity-whose-mailbox = De quién es el buzón
+
+settings-identity-own = Mío
+
+settings-identity-send-as = Enviar como
+
+settings-identity-on-behalf = Enviar en nombre de
+
+settings-identity-own-caption = Una de tus propias direcciones.
+
+settings-identity-send-as-caption = Un buzón compartido o de otra persona para el que tienes el permiso Enviar como (Exchange, Microsoft 365). Los destinatarios solo ven ese buzón.
+
+settings-identity-on-behalf-caption = El buzón de otra persona para el que tienes el permiso Enviar en nombre de. Los destinatarios ven «tú en nombre de» ese buzón; las respuestas van a él, los rebotes a ti, y firma tu propio certificado o clave.
+
 settings-edit = Editar
 
 settings-remove-address = @Quitar dirección
@@ -464,9 +488,44 @@ settings-markdown-shortcuts = Atajos de Markdown
 
 settings-markdown-shortcuts-caption = Escribir "- ", "1. ", "> " o "## " empieza una lista, una cita o un encabezado, y el texto en **negrita**, *cursiva*, `código` y ~~tachado~~ se formatea al escribirlo. Escribe "/" para ver más.
 
+settings-code-and-math = Código y matemáticas
+
+settings-highlight-code = Resaltar bloques de código
+
+settings-highlight-code-caption = Los bloques de código de los mensajes con formato se envían coloreados según el lenguaje. Indica el lenguaje tras los ``` que abren el bloque (```python) o Picacho lo reconocerá.
+
+settings-code-colors = Colores del código
+
+settings-render-math = Mostrar fórmulas LaTeX
+
+settings-render-math-caption = Las ecuaciones entre $…$ o \(…\) en el texto, y entre $$…$$ o \[…\] en líneas propias, se envían como imágenes; el LaTeX se queda en el texto sin formato y se muestra donde se bloquean las imágenes.
+
 settings-send-pictures-at = Enviar las fotos a
 
 settings-send-pictures-at-caption = Las fotos más grandes se reducen al enviarlas, sin el lugar donde se tomaron. Cada mensaje puede elegir otra cosa.
 
 settings-large-attachments = Adjuntos grandes
 settings-backup-sync = Copia de seguridad y sincronización
+
+# Settings → Reading's group about how conversations are shown
+settings-conversations = Conversaciones
+
+settings-thread-tree = Mostrar las conversaciones como un árbol
+
+settings-thread-tree-explained = Sangra cada respuesta bajo el mensaje al que responde, en lugar de listarlas de la más antigua a la más reciente.
+
+settings-identity-copy-to-mailbox = Guardar las copias enviadas en sus Enviados
+
+settings-identity-copy-to-mailbox-caption = Lo que envías como ese buzón se guarda en los Enviados del propio buzón, donde lo ve todo el que lo comparte, en lugar de en los tuyos. Requiere acceso al buzón en sí; Microsoft 365 lo pide una vez en el navegador.
+
+settings-shared-mailboxes = Buzones compartidos
+
+settings-shared-mailboxes-caption = Los que Exchange te deja abrir. Añade uno para enviar desde él; Exchange indica si puedes hacerlo la primera vez que envíes.
+
+settings-shared-mailboxes-find = Buscar
+
+settings-shared-mailboxes-looking = Buscando…
+
+settings-shared-mailboxes-none = No hay ningún buzón compartido que puedas añadir.
+
+settings-shared-mailboxes-add = Añadir

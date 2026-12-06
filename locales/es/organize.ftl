@@ -135,6 +135,8 @@ organize-rules-couldnt-be-applied-everywhere = No se pudieron aplicar las reglas
 
 organize-searching-message-text = Buscando en el texto de los mensajes…
 
+organize-includes-mail-similar-in-meaning = Incluye correo de significado parecido
+
 organize-asking-the-server-about-mail-not = Preguntando al servidor por el correo aún no descargado…
 
 organize-save-search = Guardar búsqueda
@@ -319,3 +321,67 @@ organize-favorites-empty = Elige Añadir a favoritas en el menú de una carpeta 
 organize-favorite-not-here = No se muestra: su cuenta o carpeta no está aquí, o no está en este espacio de trabajo
 
 organize-favorite-move-down = @Bajar
+
+organize-run-extension = Enviar a una extensión
+
+organize-no-extensions-yet = Todavía no hay extensiones instaladas en este ordenador: consulta Extensiones abajo.
+
+organize-extension-caption = La extensión recibe el remitente, los destinatarios, el asunto y la fecha del mensaje, y lo que su extension.json le permite leer. Su respuesta solo puede marcar, destacar, etiquetar o añadir una nota, según lo que permita su extension.json.
+
+organize-extension-not-installed-here = Su extensión no está instalada en este ordenador
+
+organize-extension-not-allowed-here = Su extensión no se ejecuta en este ordenador hasta que la permitas
+
+organize-extensions-title = Extensiones
+
+organize-extensions-none = Todavía no hay extensiones. Una extensión es una carpeta en { $path } con un extension.json que indica su programa y lo que puede leer y hacer: una app de notas, un gestor de incidencias o un CRM pueden así recibir mensajes desde las reglas y desde el menú de un mensaje, como JSON tipado.
+
+organize-extensions-intro = Las extensiones son carpetas en { $path }. Cada una se ejecuta solo una vez permitida aquí, y vuelve a preguntar si su extension.json cambia lo que ejecuta o puede hacer.
+
+organize-extensions-confined = En este ordenador una extensión solo escribe en su propia carpeta y en las que nombra su extension.json, y usa la red solo si su extension.json dice "network": true.
+
+organize-extensions-confined-files = En este ordenador una extensión solo escribe en su propia carpeta y en las que nombra su extension.json; este sistema no puede impedirle el acceso a la red.
+
+organize-extensions-not-confined = Este sistema no puede limitar una extensión a sus propias carpetas ni impedirle el acceso a la red: se ejecuta con tus permisos, como cualquier programa que instales.
+
+organize-extensions-uses-network = Usa la red.
+
+organize-extensions-writes-to = Escribe en { $places }.
+
+organize-extensions-show-folder = Mostrar carpeta
+
+organize-extensions-not-allowed = No permitida en este ordenador: las reglas y los menús no la ejecutan.
+
+organize-extensions-reads-envelope = remitente, destinatarios, asunto y fecha
+
+organize-extensions-reads-text = el texto del mensaje
+
+organize-extensions-reads-source = el mensaje completo
+
+organize-extensions-writes-mark = marcar como leído o no leído
+
+organize-extensions-writes-star = destacar
+
+organize-extensions-writes-label = añadir etiquetas
+
+organize-extensions-writes-note = añadir a la nota
+
+organize-extensions-permissions = Recibe { $reads }. Puede { $writes }.
+
+organize-extensions-permissions-read-only = Recibe { $reads }. No cambia nada.
+
+organize-extensions-send-to = Enviar a { $name }
+
+organize-extensions-sending = Enviando a { $name }…
+
+organize-extensions-answered = { $name }: { $log }
+
+organize-extensions-sent = { $count ->
+    [one] Enviado a { $name }.
+   *[other] { $count } mensajes enviados a { $name }.
+}
+
+organize-extensions-refused = { $count ->
+    [one] Pidió una cosa que no tiene permitida, y se omitió.
+   *[other] Pidió { $count } cosas que no tiene permitidas, y se omitieron.
+}

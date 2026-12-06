@@ -104,3 +104,31 @@ local-ai-ocr-looking = Tesseract を探しています…
 local-ai-ocr-found = Tesseract { $version }、読み取り言語: { $languages }。
 
 local-ai-ocr-not-found = Tesseract がインストールされていません。パッケージマネージャー（tesseract-ocr）、Homebrew（brew install tesseract）、または Windows インストーラーでインストールしてから Picacho を再起動するか、{ $variable } でプログラムを指定してください。
+
+local-ai-semantic-search = 意味で検索
+
+local-ai-semantic-search-caption = { $size } のモデルが、検索語そのものを含むメールだけでなく、その内容に関するメールを探します。たとえば「去年の秋の航空券の確認」で、10 月の航空会社の予約メールが見つかります。各メッセージの件名と本文は、バックグラウンドで一度だけ読み取られます
+
+local-ai-semantic-ready = { $shown } 件のメッセージを意味で検索できます。
+
+local-ai-semantic-indexing = 意味検索のためにメッセージを読み込み中: { $done } / { $shown } 件…
+
+local-ai-writing-help = 文章作成支援
+
+local-ai-writing-help-me-write = 文章作成を支援
+
+local-ai-writing-help-me-write-caption = 作成画面で、返信の提案、メモ書きからのメッセージ全体の作成、下書きの文体の変更と校正を行います。このデバイス上で実行され、書いた内容は送信も保存もされません。依頼するまで何も実行されません。
+
+local-ai-writing-who = 支援するもの
+
+local-ai-writing-checking = このデバイスで利用できるものを確認中…
+
+local-ai-writing-ready = { $service } が { $language } での文章作成を支援します。
+
+local-ai-writing-plan-download = { $language } での文章作成支援を使うには、下で { $model } をダウンロードしてください。
+
+local-ai-writing-unavailable = このデバイスには、{ $language } での文章作成を支援するものがありません。
+
+local-ai-writing-replies-on-open = 返信の作成開始時に返信を提案
+
+local-ai-writing-replies-on-open-caption = メッセージに返信するとき、まだ何も書いていなければ、短い返信をいくつか提案します。提案のたびに、このデバイスでモデルが実行されます。

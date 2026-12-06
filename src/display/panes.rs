@@ -822,6 +822,7 @@ impl MailApp {
                 view.set_content(
                     &html,
                     &m.inline,
+                    &m.account,
                     options.block_remote,
                     dark,
                     self.clean_links,

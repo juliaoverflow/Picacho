@@ -1225,6 +1225,8 @@ manage-widgets-refund = Возврат
 
 manage-widgets-purchase = Покупка
 
+manage-widgets-trip = Поездка
+
 manage-widgets-no-title = (Без названия)
 
 manage-widgets-picacho-open-to-sign-in = Picacho — откройте, чтобы войти
@@ -1603,3 +1605,80 @@ manage-cloud-icloud-upload-slow = iCloud слишком долго загруж�
 manage-cloud-icloud-no-link = iCloud не создал ссылку на файл: { $reason }
 
 manage-cloud-proton-drive-upload-failed = Proton Drive не принял файл
+
+# src/manage/vault_keys.rs: the database key wrapped by security keys.
+
+manage-vault-keys-the-local-database-is-locked-with = Локальная база данных Picacho заблокирована ключом безопасности. Подключите ключ, настроенный для неё, и коснитесь его.
+
+manage-vault-keys-the-keychain-kept-its-copy = Системная связка ключей сохранила свою копию ключа базы данных, поэтому он пока защищён не только ключом безопасности. Повторите попытку.
+
+manage-vault-keys-the-file-is-damaged = Файл с ключом базы данных, защищённым вашими ключами безопасности (mail.sqlite3.securitykeys), повреждён.
+
+manage-vault-keys-at-most = Можно настроить не больше { $most } ключей безопасности.
+
+manage-vault-keys-already-set-up = Этот ключ безопасности уже настроен.
+
+manage-vault-keys-couldnt-wrap = Не удалось зашифровать ключ базы данных ключом безопасности.
+
+manage-vault-keys-didnt-unwrap = Этот ключ безопасности выдал не тот секрет, что при настройке (его сбросили, добавили или убрали PIN-код?). Используйте другой ключ, настроенный для Picacho.
+
+manage-vault-keys-couldnt-read = Не удалось прочитать, какие ключи безопасности хранят ключ базы данных.
+
+manage-vault-keys-couldnt-save = Не удалось сохранить ключ базы данных, защищённый ключом безопасности.
+
+manage-vault-keys-couldnt-remove = Не удалось удалить ключ базы данных, защищённый вашими ключами безопасности.
+
+manage-vault-keys-encrypt-first = Сначала зашифруйте локальную базу данных.
+
+manage-vault-keys-changed-meanwhile = Ключи безопасности изменились, пока настраивался этот. Повторите попытку.
+
+manage-automation-too-many-settings = Слишком много папок скрыто от программ, чтобы сохранить. Скройте от программ лучше папку, в которой они лежат.
+
+manage-compose-assist-turn-on-first = Сначала включите помощь в письме.
+
+manage-compose-assist-unavailable = На этом устройстве нечем помочь писать на этом языке.
+
+manage-compose-assist-download-first = Сначала загрузите модель для письма («Настройки → Локальный ИИ → Помощь в письме»).
+
+manage-compose-assist-nothing-written = Сначала что-нибудь напишите или выделите текст, с которым нужно работать.
+
+manage-compose-assist-no-message = Нет сообщения, на которое можно предложить ответы.
+
+manage-compose-assist-too-long = Это слишком длинно, чтобы обработать за раз. Выделите часть и повторите.
+
+manage-compose-assist-empty = { $service } не написал ничего подходящего.
+
+manage-compose-assist-system-failed = { $service } не смог помочь с этим текстом.
+
+manage-compose-assist-system-refused = { $service } отказался помогать с этим текстом.
+
+manage-compose-assist-system-too-long = Этот текст слишком длинный для { $service }. Выделите часть и повторите.
+
+# $extension: the extension's id
+manage-organize-run-extension = Отправить расширению «{ $extension }»
+
+manage-organize-choose-an-extension = Выберите расширение, которому отправить
+
+manage-outgoing-cloud-not-allowed = Ваша организация не разрешает это облачное хранилище.
+
+manage-delegation-send-as-denied = { $account } не может отправлять как { $mailbox }. Попросите его администратора выдать разрешение «Отправить как» для этого ящика или выберите для него «Отправить от имени» в настройках, если выдано оно.
+
+manage-delegation-on-behalf-denied = { $account } не может отправлять от имени { $mailbox }. Попросите его администратора выдать разрешение «Отправить от имени» для этого ящика или выберите для него «Отправить как» в настройках, если выдано оно.
+
+manage-delegation-send-as-caption = Общий ящик · отправка от его имени через { $email }
+
+manage-delegation-on-behalf-caption = Делегированный ящик · { $name } от его имени
+
+manage-delegation-on-behalf-line = { $name } от имени { $mailbox }
+
+manage-headless-drafts-couldnt-attach = Не удалось прикрепить «{ $name }» к черновику.
+
+manage-compose-assist-strayed = { $service } написал не то, о чём просили. Попробуйте ещё раз.
+
+manage-delegation-copy-not-allowed = Копия этого сообщения лежит в ваших собственных «Отправленных»: Microsoft пока не разрешила Picacho хранить копии в «Отправленных» ящика { $mailbox }. Сохраните этот адрес в настройках ещё раз, чтобы разрешить это.
+
+manage-delegation-copy-unreachable = Копия этого сообщения лежит в ваших собственных «Отправленных»: ваша учётная запись не может открыть «Отправленные» ящика { $mailbox }. Его администратор может дать вам доступ к этому ящику.
+
+manage-delegation-copy-access-declined = Microsoft не дала Picacho доступ к отправке из общих ящиков, поэтому их копии нельзя хранить в их собственных «Отправленных».
+
+manage-delegation-no-shared-list = Только учётные записи Exchange могут показать список общих ящиков, которые вы можете открыть.

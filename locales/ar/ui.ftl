@@ -491,7 +491,6 @@ ui-dismiss-notification = @تجاهل الإشعار
 ui-kb = { $kb } كيلوبايت
 ui-mb = { $mb } ميغابايت
 ui-sent-as = أُرسلت باسم { $alias }
-ui-detached = مفصولة
 ui-beta-build = إصدار تجريبي
 ui-version = الإصدار { $version }
 ui-settings-2 = الإعدادات…

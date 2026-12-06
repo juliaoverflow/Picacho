@@ -700,6 +700,72 @@ pub fn app_search_request(request: &str) -> Option<String> {
     .flatten()
 }
 
+/// Starts reading `text` aloud (`Speech.speak`), in place of anything being
+/// read: utterance `id`, in `language` (a BCP 47 tag, or "" for the phone's
+/// own), at `rate` (1 is normal). What happens to it comes back through
+/// `Native.speechEvent`. False where it couldn't be asked.
+pub fn speech_speak(id: i64, text: &str, language: &str, rate: f32) -> bool {
+    call_java("Speech.speak", |env, java| {
+        let text = env.new_string(text)?;
+        let language = env.new_string(language)?;
+        env.call_static_method(
+            &java.speech,
+            jni_str!("speak"),
+            jni_sig!("(Landroid/content/Context;JLjava/lang/String;Ljava/lang/String;F)Z"),
+            &[
+                JValue::Object(java.context.as_obj()),
+                JValue::Long(id),
+                JValue::Object(&text),
+                JValue::Object(&language),
+                JValue::Float(rate),
+            ],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
+/// Stops reading aloud (`Speech.stop`).
+pub fn speech_stop() {
+    with_java("Speech.stop", |env, java| {
+        env.call_static_method(&java.speech, jni_str!("stop"), jni_sig!("()V"), &[])?;
+        Ok(())
+    });
+}
+
+/// Nothing more to read for now: the sound is given back (`Speech.idle`).
+pub fn speech_idle() {
+    with_java("Speech.idle", |env, java| {
+        env.call_static_method(&java.speech, jni_str!("idle"), jni_sig!("()V"), &[])?;
+        Ok(())
+    });
+}
+
+/// Shuts the speech engine down until reading starts again (`Speech.release`).
+pub fn speech_release() {
+    with_java("Speech.release", |env, java| {
+        env.call_static_method(&java.speech, jni_str!("release"), jni_sig!("()V"), &[])?;
+        Ok(())
+    });
+}
+
+/// `Native.speechEvent(id, kind, start, end)`: what happened to an
+/// utterance read aloud (`manage::speech`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_tech_pinal_picacho_Native_speechEvent<'caller>(
+    env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    id: jni::sys::jlong,
+    kind: jni::sys::jint,
+    start: jni::sys::jint,
+    end: jni::sys::jint,
+) {
+    native(env, |_| {
+        crate::manage::speech::android_event(id, kind, start, end);
+        Ok(())
+    });
+}
+
 /// Says `text` to TalkBack (`Accessibility.announce`): while a screen
 /// reader is on and Picacho is in front (`display::announce`).
 pub fn announce(text: &str) {
@@ -1656,6 +1722,8 @@ struct Java {
     app_search: Global<JClass<'static>>,
     /// Announcements for screen readers (`Accessibility`).
     accessibility: Global<JClass<'static>>,
+    /// Reading mail aloud (`Speech`).
+    speech: Global<JClass<'static>>,
     /// The app's package name (`tech.pinal.picacho`, or the beta's).
     package: String,
 }
@@ -1757,6 +1825,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_attach<'caller>(
         let summarize = env.find_class(jni_str!("tech/pinal/picacho/Summarize"))?;
         let app_search = env.find_class(jni_str!("tech/pinal/picacho/AppSearch"))?;
         let accessibility = env.find_class(jni_str!("tech/pinal/picacho/Accessibility"))?;
+        let speech = env.find_class(jni_str!("tech/pinal/picacho/Speech"))?;
         let package = env
             .call_method(
                 &context,
@@ -1788,6 +1857,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_attach<'caller>(
             summarize: env.new_global_ref(&summarize)?,
             app_search: env.new_global_ref(&app_search)?,
             accessibility: env.new_global_ref(&accessibility)?,
+            speech: env.new_global_ref(&speech)?,
             package,
         };
         let _ = JAVA.set(java);

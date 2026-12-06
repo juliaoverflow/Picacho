@@ -111,11 +111,26 @@ network-save = Save
 network-saving = Saving…
 network-saved = Network settings saved.
 
-sync-proxy-not-through-tor = Proton Mail can't connect through Tor yet: its connections are made by its own client, which would go around Tor. Choose another setting in Settings → Network to use this account.
-network-proton-system = Proton Mail accounts connect through the system's proxy settings, not these.
-network-proton-tor = Proton Mail accounts don't connect through Tor: their connections would go around it.
 sync-proxy-kerberos-not-through-tor = Kerberos sign-in can't go through Tor: the system's Kerberos contacts your realm's servers itself, which would go around Tor. Choose another setting in Settings → Network, or sign in another way.
 network-kerberos-tor = Accounts that sign in with Kerberos don't connect through Tor: the system's Kerberos would contact your realm's servers around it.
 network-kerberos-direct = Kerberos sign-in asks your realm's servers as the system's Kerberos is set up (krb5.conf, or the Windows domain), not through this proxy; the mail servers themselves still are.
 sync-proxy-pac-stopped-running = The PAC file was stopped: it ran too long or used too much memory.
 sync-proxy-pac-no-process = Couldn't start a process to run the PAC file: { $error }
+
+## An account's own network settings
+
+network-applies-to = Settings for
+network-applies-to-profile = All accounts (the profile)
+network-account-own = { $account } (its own settings)
+network-account-explained = { $account } can connect its own way instead of the profile's: through Tor or a proxy of its own, or straight to its servers, while the other accounts keep the profile's settings.
+network-accounts-own = Accounts with settings of their own: { $accounts }.
+network-mode-profile = Profile's
+network-account-follows = { $account } follows the profile's settings ({ $mode }).
+network-account-everything = Every connection of this account's goes this way: its mail servers and its web requests.
+network-proton-push-tor = Proton Mail push notifications don't come through Tor: they arrive over Firebase's own connection, which would go around it. Picacho checks for new mail instead.
+sync-proxy-proton-push-not-through-tor = Proton Mail push notifications can't go through Tor: they arrive over Firebase's own connection, which would go around Tor. Picacho checks for new mail instead.
+sync-proxy-webview-cannot-follow = Proton wants to check that it's you, but its check can't be shown through these network settings here: its window can't use a proxy that asks for a password, or any proxy on this system. Choose another setting in Settings → Network to sign in, then choose this one again.
+
+network-set-by-organization = Your organization sets how Picacho connects, so these settings can’t be changed here.
+
+network-organization-default = Your organization suggests these settings; saving your own replaces them.

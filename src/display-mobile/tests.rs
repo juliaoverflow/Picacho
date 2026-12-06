@@ -2244,3 +2244,33 @@ fn security_keys_are_left_out_of_mobile_settings(cx: &mut TestAppContext) {
     assert!(!shown(cx, "security-keys-find"));
     view.read_with(cx, |this, _| assert!(!this.security_keys_available()));
 }
+
+/// Reading a message aloud on a phone: the player sits above the
+/// message's bar, its controls a fingertip's size.
+#[gpui::test]
+fn the_read_aloud_player_sits_above_the_bar(cx: &mut TestAppContext) {
+    use super::super::read_aloud::ReadAloudAction;
+    let (view, cx) = phone(PHONE, cx);
+    let id = first_message(&view, cx);
+    act(&view, Action::Select(id.clone()), cx);
+    act(&view, Action::ReadAloud(ReadAloudAction::Message(id)), cx);
+    let started = std::time::Instant::now();
+    loop {
+        cx.run_until_parked();
+        let playing = view.update(cx, |this, cx| {
+            this.read_aloud_changed(cx);
+            this.read_aloud.status.state == crate::manage::speech::State::Playing
+        });
+        if playing {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let player = bounds(cx, "read-aloud-bar");
+    let bar = bounds(cx, "mobile-reader-toolbar");
+    assert!(player.bottom() <= bar.top(), "{player:?} over {bar:?}");
+    for control in ["read-aloud-previous", "read-aloud-next", "read-aloud-close"] {
+        touchable(cx, control);
+    }
+}

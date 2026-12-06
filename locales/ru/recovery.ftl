@@ -18,3 +18,9 @@ recovery-try-again = Повторить
 recovery-picacho-couldnt-open-its-local-database = Picacho не удалось открыть свою локальную базу данных
 
 recovery-folder = Папка: { $path }
+
+# src/display/recovery.rs: unlocking with a security key.
+
+recovery-keys-plug-in-a-security-key-set-up = Подключите ключ безопасности, настроенный для этой базы данных, и коснитесь его (введите PIN-код, если он попросит). Без них кнопка «Начать заново» отложит базу данных рядом с прежним местом (ничего не удаляется) и откроет Picacho с новой, пустой.
+
+recovery-keys-unlock-picacho = Разблокировать Picacho

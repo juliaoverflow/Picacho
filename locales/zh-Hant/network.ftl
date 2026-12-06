@@ -112,11 +112,24 @@ network-save = 儲存
 network-saving = 正在儲存…
 network-saved = 已儲存網路設定。
 
-sync-proxy-not-through-tor = Proton Mail 目前無法透過 Tor 連線：它的連線由自己的用戶端建立，會繞過 Tor。請在設定 → 網路中選擇其他設定，以使用這個帳號。
-network-proton-system = Proton Mail 帳號會透過系統的代理伺服器設定連線，而不是這些設定。
-network-proton-tor = Proton Mail 帳號不會透過 Tor 連線：它們的連線會繞過 Tor。
 sync-proxy-kerberos-not-through-tor = Kerberos 登入無法透過 Tor：系統的 Kerberos 會自行聯絡你的領域伺服器，而這會繞過 Tor。請在設定 → 網路中選擇其他設定，或以其他方式登入。
 network-kerberos-tor = 以 Kerberos 登入的帳號不會透過 Tor 連線：系統的 Kerberos 會繞過 Tor 聯絡你的領域伺服器。
 network-kerberos-direct = Kerberos 登入會依系統的 Kerberos 設定（krb5.conf，或 Windows 網域）詢問你的領域伺服器，而不是透過這個代理伺服器；郵件伺服器本身仍會透過它。
 sync-proxy-pac-stopped-running = PAC 檔案已被停止：它執行太久或使用太多記憶體。
 sync-proxy-pac-no-process = 無法啟動執行 PAC 檔案的處理程序：{ $error }
+
+## 帳號自己的網路設定
+
+network-applies-to = 設定對象
+network-applies-to-profile = 所有帳號（設定檔）
+network-account-own = { $account }（自己的設定）
+network-account-explained = { $account } 可以不依設定檔，而用自己的方式連線：透過 Tor 或自己的代理伺服器，或直接連線到它的伺服器，其他帳號則繼續使用設定檔的設定。
+network-accounts-own = 有自己設定的帳號：{ $accounts }。
+network-mode-profile = 跟隨設定檔
+network-account-follows = { $account } 使用設定檔的設定（{ $mode }）。
+network-account-everything = 這個帳號的所有連線都走這條路：連線到郵件伺服器以及網頁請求。
+network-proton-push-tor = Proton Mail 的推播通知不會透過 Tor 送達：它們經由 Firebase 自己的連線送達，會繞過 Tor。Picacho 會改為檢查新郵件。
+sync-proxy-proton-push-not-through-tor = Proton Mail 的推播通知無法透過 Tor：它們經由 Firebase 自己的連線送達，會繞過 Tor。Picacho 會改為檢查新郵件。
+sync-proxy-webview-cannot-follow = Proton 想確認是你本人，但在這裡無法用這些網路設定顯示它的驗證：它的視窗不能使用要求密碼的代理伺服器，在這個系統上也不能使用任何代理伺服器。請在設定 → 網路中選擇其他設定來登入，然後再改回這個設定。
+network-set-by-organization = Picacho 的連線方式由你的組織設定，因此無法在此變更這些設定。
+network-organization-default = 你的組織建議了這些設定；儲存你自己的設定會取代它們。

@@ -1672,3 +1672,15 @@ sync-ews-share-not-an-address = 請輸入要共用對象的地址。
 sync-oauth-dropbox-port-busy = 另一個應用程式正在使用連接埠 { $port }，而 Dropbox 會將登入結果傳回這裡。請關閉它後再試一次。
 sync-oauth-dropbox-not-registered = 這個版本的 Picacho 沒有 Dropbox 應用程式金鑰（設定 → 開發人員 → 設定檔中的 PICACHO_DROPBOX_APP_KEY）。
 sync-proton-drive-no-access = Proton 沒有讓 Picacho 登入所用的工作階段（{ $app }）存取 Proton Drive。其權限範圍：{ $scopes }。
+
+# src/sync/fido_secret.rs: security keys' hmac-secret.
+
+fido-secret-this-security-key-isnt-set-up = 此安全金鑰未為此設定。請使用其他金鑰，或在「設定 → 隱私」中設定此金鑰。
+
+fido-secret-this-security-key-has-no-hmac-secret = 此安全金鑰無法為 Picacho 保存機密（缺少 FIDO2 的 hmac-secret 擴充功能）。大多數 FIDO2 金鑰都有；較舊的僅支援 U2F 的金鑰沒有。
+
+fido-secret-this-security-key-no-longer-verifies = 此安全金鑰設定時使用了 PIN，但現在沒有 PIN（是否已重設？）。請重新為它設定 PIN，或使用其他金鑰。
+
+fido-secret-the-security-key-didnt-answer = 安全金鑰沒有回應。請再試一次。
+
+sync-smtp-the-plus-address-tag-isnt-valid = 「{ $tag }」不能作為加號地址標籤：請使用字母、數字、「-」、「_」或「.」，最多 40 個，且地址本身不含「+」。

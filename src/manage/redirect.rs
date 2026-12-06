@@ -275,6 +275,9 @@ impl Backend {
             );
             for_resending_into(&raw, &mut resent)?;
         }
+        // Sent on as it came: unencrypted, never to someone a recipient
+        // rule requires encrypting mail to (`compose_rules`).
+        self.refuse_cleartext(a, &from, &to, Some(&resent))?;
         {
             let lock = self.account_lock(&a.id);
             let _operation = lock.lock().unwrap();
@@ -293,7 +296,7 @@ impl Backend {
                     let own = id
                         .as_deref()
                         .and_then(|id| a.identity(id))
-                        .and_then(|i| Endpoint::of_identity(i).map(|e| (i, e)));
+                        .and_then(|i| Endpoint::of_identity(i).map(|e| (i, e.routed(&a.id))));
                     let (endpoint, secret) = match own {
                         Some((i, endpoint)) => (endpoint, self.identity_secret(i)?.password),
                         None => {

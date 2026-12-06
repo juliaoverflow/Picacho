@@ -44,6 +44,8 @@ toolbar-tool-open-window = Ouvrir dans une nouvelle fenêtre
 
 toolbar-tool-show-original = Afficher l'original
 
+toolbar-tool-read-aloud = Lire à voix haute
+
 toolbar-tool-more = Plus
 
 toolbar-tool-spacer = Espace flexible

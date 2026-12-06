@@ -114,3 +114,37 @@ local-ai-ocr-looking = Procurando o Tesseract…
 local-ai-ocr-found = Tesseract { $version }, lendo { $languages }.
 
 local-ai-ocr-not-found = O Tesseract não está instalado. Instale-o com seu gerenciador de pacotes (tesseract-ocr), o Homebrew (brew install tesseract) ou o instalador dele para Windows, depois reinicie o Picacho, ou informe o programa em { $variable }.
+
+local-ai-semantic-search = Buscar por significado
+
+local-ai-semantic-search-caption = Um modelo de { $size } encontra e-mails sobre o que você busca, e não só e-mails com as mesmas palavras: “confirmação de voo do outono passado” encontra a reserva da companhia aérea de outubro. O assunto e o texto de cada mensagem são lidos uma vez, em segundo plano.
+
+local-ai-semantic-ready = { $count ->
+        [one] { $shown } mensagem pode ser encontrada por significado.
+       *[other] Todas as { $shown } mensagens podem ser encontradas por significado.
+    }
+
+local-ai-semantic-indexing = { $count ->
+        [one] Lendo mensagens para a busca por significado: { $done } de { $shown }…
+       *[other] Lendo mensagens para a busca por significado: { $done } de { $shown }…
+    }
+
+local-ai-writing-help = Ajuda para escrever
+
+local-ai-writing-help-me-write = Ajudar a escrever
+
+local-ai-writing-help-me-write-caption = No editor, sugere respostas, desenvolve anotações em uma mensagem completa, muda o tom de um rascunho e o revisa. Roda neste dispositivo: nada do que você escreve é enviado nem guardado em lugar nenhum. Nada roda até você pedir.
+
+local-ai-writing-who = Quem ajuda
+
+local-ai-writing-checking = Verificando o que este dispositivo tem…
+
+local-ai-writing-ready = { $service } ajuda a escrever em { $language }.
+
+local-ai-writing-plan-download = Baixe { $model } abaixo para receber ajuda para escrever em { $language }.
+
+local-ai-writing-unavailable = Nada neste dispositivo ajuda a escrever em { $language }.
+
+local-ai-writing-replies-on-open = Sugerir respostas ao iniciar uma
+
+local-ai-writing-replies-on-open-caption = Quando você responde a uma mensagem e ainda não escreveu nada, sugere algumas respostas curtas. Cada sugestão executa o modelo neste dispositivo.

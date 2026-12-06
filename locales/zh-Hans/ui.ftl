@@ -417,7 +417,6 @@ ui-dismiss-notification = @关闭通知
 ui-kb = { $kb } KB
 ui-mb = { $mb } MB
 ui-sent-as = 以 { $alias } 发送
-ui-detached = 已分离
 ui-beta-build = 测试版
 ui-version = 版本 { $version }
 ui-settings-2 = 设置…

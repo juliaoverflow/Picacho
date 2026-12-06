@@ -682,6 +682,76 @@ pub(crate) fn dane(domain: &str) -> anyhow::Result<bool> {
     })
 }
 
+/// The most TLSA records kept of one answer: real servers publish a few
+/// (a current key and the next).
+const MOST_TLSA: usize = 32;
+
+/// TLSA records' fields and data, and what DNSSEC says of the answer.
+pub(crate) type TlsaAnswer = (Vec<(Tlsa, Vec<u8>)>, Validation);
+
+/// The TLSA records at `name` (`_<port>._tcp.<host>.`), validated with
+/// DNSSEC (`validating`): each one's fields and data, and what DNSSEC says
+/// of the answer. None at all is an empty answer; bogus ones are none.
+pub(crate) fn tlsa_records(name: &str) -> anyhow::Result<TlsaAnswer> {
+    use anyhow::Context as _;
+    use mail_auth::hickory_resolver::proto::rr::{RData, RecordType};
+    let checker = checker().with_context(|| t!("sync-auth-dns-isnt-available"))?;
+    checker.runtime.block_on(async {
+        tokio::time::timeout(TIMEOUT, async {
+            let (found, validation) = validated_lookup(name, RecordType::TLSA).await?;
+            let records = found
+                .iter()
+                .filter_map(|data| match data {
+                    RData::TLSA(t) => Some((
+                        Tlsa {
+                            usage: t.cert_usage.into(),
+                            selector: t.selector.into(),
+                            matching: t.matching.into(),
+                        },
+                        t.cert_data.clone(),
+                    )),
+                    _ => None,
+                })
+                .take(MOST_TLSA)
+                .collect();
+            Ok((records, validation))
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!(t!("sync-auth-dns-didnt-answer-in-time")))?
+    })
+}
+
+/// A domain's MX records as (preference, host), validated with DNSSEC,
+/// and what DNSSEC says of them.
+pub(crate) fn validated_mx(domain: &str) -> anyhow::Result<(Vec<(u16, String)>, Validation)> {
+    use anyhow::Context as _;
+    use mail_auth::hickory_resolver::proto::rr::{RData, RecordType};
+    let checker = checker().with_context(|| t!("sync-auth-dns-isnt-available"))?;
+    checker.runtime.block_on(async {
+        tokio::time::timeout(TIMEOUT, async {
+            let (found, validation) = validated_lookup(domain, RecordType::MX).await?;
+            let mut mx: Vec<(u16, String)> = found
+                .iter()
+                .filter_map(|data| match data {
+                    RData::MX(m) => Some((
+                        m.preference,
+                        m.exchange
+                            .to_ascii()
+                            .trim_end_matches('.')
+                            .to_ascii_lowercase(),
+                    )),
+                    _ => None,
+                })
+                .take(64)
+                .collect();
+            mx.sort();
+            Ok((mx, validation))
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!(t!("sync-auth-dns-didnt-answer-in-time")))?
+    })
+}
+
 /// A service's SRV records (RFC 2782), such as `_jmap._tcp.<domain>`:
 /// (target, port), the most preferred first. Empty when there are none or
 /// the record says the service isn't offered (a target of ".").
@@ -776,38 +846,64 @@ pub(crate) fn smimea(email: &str) -> anyhow::Result<DnsKeys> {
 
 pub(crate) fn txt(name: &str) -> anyhow::Result<Vec<String>> {
     use anyhow::Context as _;
-    use mail_auth::hickory_resolver::proto::rr::{RData, RecordType};
     let checker = checker().with_context(|| t!("sync-auth-dns-isnt-available"))?;
     checker.runtime.block_on(async {
-        tokio::time::timeout(TIMEOUT, async {
-            let found = match checker
-                .authenticator
-                .resolver()
-                .lookup(name, RecordType::TXT)
-                .await
-            {
-                Ok(found) => found,
-                Err(e) if e.is_no_records_found() || e.is_nx_domain() => return Ok(vec![]),
-                Err(e) => anyhow::bail!("{e}"),
-            };
-            Ok(found
-                .answers()
-                .iter()
-                .filter_map(|r| match &r.data {
-                    RData::TXT(t) => Some(
-                        t.txt_data
-                            .iter()
-                            .map(|p| String::from_utf8_lossy(p).into_owned())
-                            .collect::<Vec<String>>()
-                            .join(" "),
-                    ),
-                    _ => None,
-                })
-                .collect())
-        })
-        .await
-        .map_err(|_| anyhow::anyhow!(t!("sync-auth-dns-didnt-answer-in-time")))?
+        tokio::time::timeout(TIMEOUT, txt_lookup(checker, name, " "))
+            .await
+            .map_err(|_| anyhow::anyhow!(t!("sync-auth-dns-didnt-answer-in-time")))?
     })
+}
+
+/// The TXT records at each of `names`, looked up at once (on the DNS
+/// runtime, not a thread each), in the same order; each its own answer or
+/// error. All of them within `TIMEOUT`: those unanswered by then fail.
+/// Each record's strings are joined as SPF, DKIM and DMARC read them
+/// (RFC 7208 §3.3, RFC 6376 §3.6.2.2): with nothing between.
+pub(crate) fn txt_many(names: &[String]) -> Vec<anyhow::Result<Vec<String>>> {
+    let Some(checker) = checker() else {
+        return names
+            .iter()
+            .map(|_| Err(anyhow::anyhow!(t!("sync-auth-dns-isnt-available"))))
+            .collect();
+    };
+    checker.runtime.block_on(async {
+        futures::future::join_all(names.iter().map(|name| async move {
+            tokio::time::timeout(TIMEOUT, txt_lookup(checker, name, ""))
+                .await
+                .map_err(|_| anyhow::anyhow!(t!("sync-auth-dns-didnt-answer-in-time")))?
+        }))
+        .await
+    })
+}
+
+/// The TXT records at `name`, each record's strings joined with `joint`:
+/// none where the name or its records don't exist.
+async fn txt_lookup(checker: &Checker, name: &str, joint: &str) -> anyhow::Result<Vec<String>> {
+    use mail_auth::hickory_resolver::proto::rr::{RData, RecordType};
+    let found = match checker
+        .authenticator
+        .resolver()
+        .lookup(name, RecordType::TXT)
+        .await
+    {
+        Ok(found) => found,
+        Err(e) if e.is_no_records_found() || e.is_nx_domain() => return Ok(vec![]),
+        Err(e) => anyhow::bail!("{e}"),
+    };
+    Ok(found
+        .answers()
+        .iter()
+        .filter_map(|r| match &r.data {
+            RData::TXT(t) => Some(
+                t.txt_data
+                    .iter()
+                    .map(|p| String::from_utf8_lossy(p).into_owned())
+                    .collect::<Vec<String>>()
+                    .join(joint),
+            ),
+            _ => None,
+        })
+        .collect())
 }
 
 pub(crate) fn srv(name: &str) -> anyhow::Result<Vec<(String, u16)>> {

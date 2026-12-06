@@ -68,11 +68,12 @@
 //! Gemini Nano's summarizer doesn't, so Qwen3 does it, or a template.
 pub mod ahead;
 pub mod cache;
+pub(crate) mod css;
 pub mod digest;
 pub mod output;
 pub mod prompt;
 pub mod sources;
-mod system;
+pub(crate) mod system;
 pub mod text;
 
 pub use prompt::Kind;
@@ -346,10 +347,14 @@ pub fn local_supports(language: &str) -> bool {
 
 /// Turns summaries off: the preference, the summaries kept (in memory and
 /// on disk), and the model Picacho downloaded for them (over a gigabyte on
-/// a computer). The system's models are the system's.
+/// a computer), unless writing help still uses it
+/// (`compose_assist::uses_model`). The system's models are the system's.
 pub fn turn_off(store: &Store) -> Result<()> {
     store.set_preference(ENABLED_PREFERENCE, "false")?;
     cache::forget(store)?;
+    if crate::manage::compose_assist::uses_model(store) {
+        return Ok(());
+    }
     local_ai::SUMMARIES.remove(store)
 }
 
@@ -544,6 +549,63 @@ pub fn kept(
                 text,
                 service,
                 kept: true,
+            })
+        })
+}
+
+/// A summary kept, as `kept_for` finds it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeptSummary {
+    /// Display text (`output::display_text`).
+    pub text: String,
+    pub service: Service,
+    /// Which of the subjects asked for it summarizes.
+    pub subject: usize,
+    /// It is kept in memory only (encrypted mail's summary).
+    pub memory_only: bool,
+}
+
+/// The first summary kept of `subjects` (in that order), each with the
+/// fingerprint of its mail as the reader prepares it now
+/// (`cache::fingerprint` of `text::message` or `text::thread`), by a
+/// service ready now in the reader's language: the one the reader would
+/// show, and none where the mail changed since it was summarized (a
+/// message downloaded whole, another claiming its Message-ID). Never
+/// writes one. Run off the window's thread (it may ask the system what it
+/// has).
+pub fn kept_for(store: &Store, subjects: &[(cache::Subject, [u8; 32])]) -> Option<KeptSummary> {
+    if subjects.is_empty() || !enabled(store) {
+        return None;
+    }
+    let language = language(store);
+    let services: Vec<(Service, String)> = ready(store, &language)
+        .into_iter()
+        .map(|s| (s, model_version(s)))
+        .collect();
+    kept_among(store, subjects, &services, &language)
+}
+
+/// `kept_for`, by `services` (each with its model's version) in
+/// `language`.
+pub fn kept_among(
+    store: &Store,
+    subjects: &[(cache::Subject, [u8; 32])],
+    services: &[(Service, String)],
+    language: &str,
+) -> Option<KeptSummary> {
+    subjects
+        .iter()
+        .enumerate()
+        .find_map(|(i, (subject, fingerprint))| {
+            services.iter().find_map(|(service, version)| {
+                let key = cache::Key::new(subject, *service, version, language);
+                let (text, service, memory_only) = cache::find(store, &key, fingerprint)?;
+                (!text.trim().is_empty()).then_some(KeptSummary {
+                    text,
+                    service,
+                    subject: i,
+                    memory_only,
+                })
             })
         })
 }

@@ -194,3 +194,51 @@ shortcuts-reset-all-shortcuts = Сбросить все сочетания
 shortcuts-find-in-draft = Найти и заменить в сообщении
 
 shortcuts-redirect = Перенаправить
+
+shortcuts-presets = Наборы
+
+shortcuts-presets-explained = Начните с сочетаний клавиш привычного приложения, а затем измените любые из них ниже.
+
+shortcuts-preset-picacho = Picacho по умолчанию
+
+shortcuts-preset-picacho-about = Собственные сочетания Picacho, как в его меню
+
+shortcuts-preset-gmail = Gmail / Superhuman
+
+shortcuts-preset-gmail-about = E — в архив, # — удалить, G, затем I — во «Входящие»
+
+shortcuts-preset-apple-mail = Apple Mail
+
+shortcuts-preset-apple-mail-about = ⌘R — ответить, ⌃⌘A — в архив, ⌘⌫ — удалить
+
+shortcuts-preset-thunderbird = Thunderbird
+
+shortcuts-preset-thunderbird-about = Ctrl+L — переслать, A — в архив, M — отметить прочитанным
+
+shortcuts-preset-vim = Vim / Mutt
+
+shortcuts-preset-vim-about = J и K — перемещение, D — удалить, / — поиск
+
+shortcuts-preset-replaces-changes = { $count ->
+        [one] { $count } изменённое сочетание будет заменено сочетанием из { $preset }.
+        [few] { $count } изменённых сочетания будут заменены сочетаниями из { $preset }.
+        [many] { $count } изменённых сочетаний будут заменены сочетаниями из { $preset }.
+       *[other] { $count } изменённого сочетания будут заменены сочетаниями из { $preset }.
+    }
+
+shortcuts-keep-my-shortcuts = Оставить мои сочетания
+
+shortcuts-use-preset = Использовать { $preset }
+
+shortcuts-changed-from-preset = { $count ->
+        [one] Изменено { $count } сочетание относительно { $preset }
+        [few] Изменено { $count } сочетания относительно { $preset }
+        [many] Изменено { $count } сочетаний относительно { $preset }
+       *[other] Изменено { $count } сочетания относительно { $preset }
+    }
+
+shortcuts-now-using-preset = Используются сочетания { $preset }
+
+shortcuts-every-shortcut-is-back-to-preset = Все сочетания снова как в { $preset }
+
+shortcuts-the-preset-isnt-known = набор сочетаний «{ $preset }» неизвестен; используется { $default }

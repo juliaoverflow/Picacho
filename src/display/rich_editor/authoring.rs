@@ -22,6 +22,11 @@ pub(in crate::display::ui) enum SlashCommand {
     Template(usize),
     /// The composer's: snippet `n`, at the caret.
     Snippet(usize),
+    /// The composer's: Insert Available Times.
+    AvailableTimes,
+    /// The composer's: writing help (`manage::compose_assist`), on the
+    /// selection or what was written.
+    Assist(crate::manage::compose_assist::Task),
 }
 
 /// An entry of the slash menu.
@@ -166,6 +171,13 @@ fn builtin() -> Vec<SlashItem> {
             t!("composer-slash-time-detail"),
             "clock",
             "now",
+        ),
+        item(
+            SlashCommand::AvailableTimes,
+            t!("composer-slash-available"),
+            t!("composer-slash-available-detail"),
+            "calendar",
+            "free busy availability schedule meeting slots",
         ),
     ]
 }
@@ -313,6 +325,10 @@ impl RichEditor {
             self.begin(EditKind::Other);
             self.doc.block_mut(head.block).runs.clear();
             self.doc.toggle_pre(head.block..=head.block);
+            // "```rust": the block says its language, which its colors
+            // follow as it's sent (`manage::typeset`).
+            self.doc
+                .set_code_language(head.block, authoring::fence_language(&text).as_deref());
             self.sel = Selection::caret(Pos::new(head.block, 0));
             self.pending = None;
             self.finish(EditKind::Other, Some(window), cx);
@@ -481,6 +497,8 @@ impl RichEditor {
             SlashCommand::Emoji
                 | SlashCommand::Date
                 | SlashCommand::Time
+                | SlashCommand::AvailableTimes
+                | SlashCommand::Assist(_)
                 | SlashCommand::Template(_)
                 | SlashCommand::Snippet(_)
         ) {

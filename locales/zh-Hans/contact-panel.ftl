@@ -17,3 +17,15 @@ contact-panel-no-attachments = 最近没有共用的附件
 contact-panel-browse-attachments = 浏览对方的所有附件
 contact-panel-upcoming-events = 即将到来的活动
 contact-panel-no-events = 没有与对方的即将到来的活动
+contact-panel-signature-found = 在对方的签名中找到
+contact-panel-signature-newer = 对方的签名中有较新的数据
+contact-panel-signature-add = 添加联系人
+contact-panel-signature-update = 更新联系人
+contact-panel-signature-review = 检查
+contact-panel-signature-dismiss = @忽略
+contact-panel-signature-added = 已将 { $name } 添加到联系人。
+contact-panel-signature-updated = 已在联系人中更新 { $name }。
+
+contact-panel-signature-banner = 签名中：{ $details }
+
+contact-panel-signature-banner-newer = 签名中的较新信息：{ $details }

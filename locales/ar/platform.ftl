@@ -36,3 +36,62 @@ ios-sign-in-cancelled = أُلغي تسجيل الدخول.
 main-cannot-find-the-application-data-directory = تعذّر العثور على مجلد بيانات التطبيق
 main-picacho-is-already-running-but-isnt = Picacho قيد التشغيل بالفعل لكنه لا يستجيب. أنهِه، ثم افتح Picacho مرة أخرى.
 main-no-such-profile = لا يوجد ملف شخصي باسم «{ $name }». الملفات الشخصية هي: { $profiles }.
+
+cli-see-help = شغّل «picacho help» لعرض الأوامر وما تقبله.
+cli-unknown-option = لا يوجد خيار «{ $option }» هنا.
+cli-needs-value = يحتاج «{ $option }» إلى قيمة بعده.
+cli-not-a-number = «{ $value }» ليس رقمًا يقبله «{ $option }».
+cli-search-needs-words = حدّد ما تريد البحث عنه.
+cli-unexpected = لا يقبل «{ $command }» القيمة «{ $argument }».
+cli-body-unreadable = تعذّرت قراءة نص الرسالة: { $error }
+cli-body-too-long = نص الرسالة أطول مما يقبله Picacho.
+cli-not-a-file = «{ $path }» ليس ملفًا يمكن إرفاقه.
+cli-no-answer = لم يستجب Picacho في الوقت المناسب.
+cli-other-version = لا يفهم Picacho الذي قيد التشغيل هذا الطلب. أنهِه، ثم افتح Picacho مرة أخرى.
+cli-bad-request = تعذّر على Picacho قراءة الطلب: { $detail }
+cli-busy = Picacho مشغول بطلبات أخرى. حاول مرة أخرى بعد قليل.
+cli-unavailable = لا يستطيع Picacho فعل ذلك الآن.
+cli-locked = Picacho مقفل. ألغِ قفله، ثم حاول مرة أخرى.
+cli-lock-off = قفل التطبيق متوقف. فعّله من الإعدادات ← الخصوصية.
+cli-no-such-account = لا يوجد حساب «{ $account }».
+cli-needs-attention = يحتاج إلى انتباهك في Picacho قبل أن يمكن فحصه.
+cli-throttled = طلب خادمه من Picacho الانتظار قبل الفحص مرة أخرى.
+cli-not-checked = لم يُفحص قبل أن يتوقف Picacho.
+cli-scope = لا تسمح الإعدادات ← الخصوصية ← البرامج على هذا الكمبيوتر للبرامج بفعل ذلك. يلزم «{ $scope }».
+cli-scope-folder = تحجب الإعدادات ← الخصوصية ← البرامج على هذا الكمبيوتر هذا المجلد عن البرامج.
+cli-policy = لا تسمح سياسة مؤسستك ({ $key }) للبرامج بفعل ذلك.
+cli-paused = وصول الوكلاء متوقف مؤقتًا في الإعدادات ← الخصوصية. أوقف «إيقاف وصول الوكلاء مؤقتًا» ليتمكن البرامج من سؤال Picacho عن البريد.
+
+cli-cancelled = أُلغي الطلب قبل اكتماله.
+cli-no-such-message = لا توجد رسالة «{ $id }» يمكن للبرامج قراءتها هنا.
+cli-no-such-attachment = ليس في الرسالة مرفق { $part }. شغّل «picacho attachment list» لعرض مرفقاتها.
+cli-not-downloaded = هذا غير موجود على هذا الكمبيوتر. افتح الرسالة في Picacho لتنزيله، ثم حاول مرة أخرى.
+cli-kept-in-memory = هذه الرسالة مشفّرة أو في صندوق بريد ذي وصول صفري، لذا لا يعطي Picacho أبدًا ما يحتفظ به للبرامج.
+cli-too-large = «{ $name }» أكبر مما يسمح به Picacho هنا.
+cli-file-exists = «{ $path }» موجود بالفعل. استخدم --overwrite لاستبداله.
+cli-path-refused = لا يسمح Picacho للبرامج باستخدام «{ $path }» ({ $reason }): تُحجب عنها الروابط والملفات والمجلدات المخفية ومجلدات النظام وبيانات التطبيقات الخاصة.
+cli-see-command-help = شغّل «picacho help { $command }» لعرض ما يقبله.
+cli-unknown-format = لا توجد صيغة «{ $format }». استخدم json أو jsonl أو markdown أو plain.
+cli-unknown-command = لا يوجد أمر «{ $command }».
+cli-input-source = «{ $value }» لا يحدد مصدر المدخلات. استخدم - للدخل القياسي أو @FILE لملف.
+cli-stdin-twice = يمكن لواحد فقط من --input-json و--body-file قراءة الدخل القياسي.
+cli-bad-idempotency-key = مفتاح التكرار الآمن (idempotency key) من 1 إلى { $max } من الحروف والأرقام والنقاط والنقطتين الرأسيتين والشرطات والشرطات السفلية.
+cli-input-invalid = المدخلات ليست طلبًا يقبله Picacho هنا: { $error }
+cli-stdin-is-terminal = الدخل القياسي طرفية وقد أُعطي --non-interactive. مرّر المدخلات عبر أنبوب، أو سمِّ ملفًا.
+cli-input-unreadable = تعذّرت قراءة المدخلات: { $error }
+cli-input-too-long = المدخلات أطول مما يقبله Picacho.
+cli-not-all-checked = تعذّر فحص كل الحسابات.
+cli-key-reused = سبق استخدام مفتاح التكرار الآمن هذا لطلب مختلف.
+cli-in-progress = الطلب الذي أُرسل أولًا بمفتاح التكرار الآمن هذا ما زال قيد الإجابة. حاول مرة أخرى بعد قليل.
+cli-declined = لم تسمح بهذا التغيير، لذا لم يُنفَّذ شيء.
+cli-confirmation-required = يحتاج هذا التغيير إلى تأكيدك، وتعذّر على البرنامج الطالب أن يسألك، لذا لم يُنفَّذ شيء. يمكنك إجراؤه في Picacho.
+cli-draft-in-use = { $reason ->
+        [open] هذه المسودة مفتوحة لديك في Picacho، لذا لا يمكن للبرامج تغييرها أو حذفها حتى تغلقها.
+        [scheduled] هذه المسودة مجدولة للإرسال، لذا لا يمكن للبرامج تغييرها أو حذفها.
+       *[other] هذه المسودة قيد الإرسال، لذا لا يمكن للبرامج تغييرها أو حذفها.
+    }
+cli-shim-no-location = تعذّر تحديد مكان هذا البرنامج: { $error }
+cli-shim-not-found = Picacho ليس بجوار { $dir } ولا في مجلد أعلى منه. ثبّت Picacho مرة أخرى.
+cli-shim-cannot-start = تعذّر تشغيل Picacho ({ $program }): { $error }
+cli-shim-lost = فُقد أثر Picacho ({ $program }): { $error }
+cli-shim-started-by-itself = شغّلت نسخة أخرى من هذا البرنامج نفسه. هل توجد نسخة منه في مكان برنامج Picacho نفسه؟ ثبّت Picacho مرة أخرى.

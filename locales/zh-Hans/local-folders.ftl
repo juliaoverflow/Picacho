@@ -240,3 +240,23 @@ local-folders-show-html = 显示格式
 local-folders-plain-text = 纯文字
 local-folders-load-remote = 加载远程内容
 local-folders-save-attachment = 保存 { $name }
+
+local-folders-synced = 由其他应用同步（mbsync、offlineimap）
+
+local-folders-synced-on = 本机文件夹的文件会保持原样，供负责同步的应用使用，该应用所做的更改会即时显示在此。
+
+local-folders-synced-off = Picacho 的数据加密时，本机文件夹的文件也会再次加密。
+
+local-folders-synced-needs-location = 只有你选择的位置才能由其他应用同步。
+
+local-folders-layout-nested = 文件夹内含文件夹（mbsync“Verbatim”）
+
+local-folders-layout-maildir-plus = Maildir++：收件箱位于顶层，.文件夹.子文件夹
+
+local-folders-layout-flat = 扁平：文件夹.子文件夹（offlineimap）
+
+local-folders-name-dots-flat = 此处的文件夹名称不能包含点：这个位置以点分隔文件夹。
+
+local-folders-inbox-is-the-root = 在 Maildir++ 位置中，收件箱就是该位置本身：其中没有文件夹，也不能有其他文件夹叫做 INBOX。
+
+local-folders-synced-zero-access = 这封邮件自身的加密无法保存在由其他应用同步的文件夹中：它会以可读的形式到达该应用的服务器。

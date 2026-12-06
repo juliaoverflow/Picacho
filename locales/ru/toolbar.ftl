@@ -43,6 +43,8 @@ toolbar-tool-open-window = Открыть в новом окне
 
 toolbar-tool-show-original = Показать оригинал
 
+toolbar-tool-read-aloud = Прочитать вслух
+
 toolbar-tool-more = Ещё
 
 toolbar-tool-spacer = Гибкий промежуток

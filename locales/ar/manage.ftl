@@ -662,6 +662,9 @@ manage-widgets-event = حدث
 manage-widgets-package = طرد
 manage-widgets-refund = استرداد
 manage-widgets-purchase = شراء
+
+manage-widgets-trip = رحلة
+
 manage-widgets-no-title = (بلا عنوان)
 manage-widgets-picacho-open-to-sign-in = Picacho — افتحه لتسجيل الدخول
 manage-widgets-picacho-all-caught-up = Picacho — لا جديد
@@ -871,3 +874,79 @@ manage-cloud-icloud-upload-failed = تعذّر على iCloud رفع الملف: 
 manage-cloud-icloud-upload-slow = يستغرق iCloud وقتًا طويلًا في رفع الملف.
 manage-cloud-icloud-no-link = لم ينشئ iCloud رابطًا للملف: { $reason }
 manage-cloud-proton-drive-upload-failed = لم يقبل Proton Drive الملف
+
+# src/manage/vault_keys.rs: the database key wrapped by security keys.
+
+manage-vault-keys-the-local-database-is-locked-with = قاعدة بيانات Picacho المحلية مقفلة بمفتاح أمان. وصّل مفتاحًا أُعدّ لها والمسه.
+
+manage-vault-keys-the-keychain-kept-its-copy = احتفظت سلسلة مفاتيح النظام بنسختها من مفتاح قاعدة البيانات، لذا لا يحميه مفتاح الأمان وحده بعد. حاول مرة أخرى.
+
+manage-vault-keys-the-file-is-damaged = الملف الذي يحوي مفتاح قاعدة البيانات المحمي بمفاتيح الأمان (mail.sqlite3.securitykeys) تالف.
+
+manage-vault-keys-at-most = يمكن إعداد { $most } مفاتيح أمان على الأكثر.
+
+manage-vault-keys-already-set-up = مفتاح الأمان هذا مُعدّ بالفعل.
+
+manage-vault-keys-couldnt-wrap = تعذّر تشفير مفتاح قاعدة البيانات بمفتاح الأمان.
+
+manage-vault-keys-didnt-unwrap = لم يُعطِ مفتاح الأمان هذا السرّ الذي أعطاه عند إعداده (هل أُعيد ضبطه، أو أُضيف رقم PIN أو أُزيل؟). استخدم مفتاحًا آخر مُعدًّا لـ Picacho.
+
+manage-vault-keys-couldnt-read = تعذّرت قراءة مفاتيح الأمان التي تحفظ مفتاح قاعدة البيانات.
+
+manage-vault-keys-couldnt-save = تعذّر حفظ مفتاح قاعدة البيانات المحمي بمفتاح الأمان.
+
+manage-vault-keys-couldnt-remove = تعذّرت إزالة مفتاح قاعدة البيانات المحمي بمفاتيح الأمان.
+
+manage-vault-keys-encrypt-first = شفّر قاعدة البيانات المحلية أولًا.
+
+manage-vault-keys-changed-meanwhile = تغيّرت مفاتيح الأمان أثناء إعداد هذا المفتاح. حاول مرة أخرى.
+
+manage-automation-too-many-settings = عدد المجلدات المحجوبة عن البرامج أكبر من أن يُحفظ. احجب عنها بدلًا من ذلك مجلدًا موجودة فيه.
+
+manage-compose-assist-turn-on-first = فعّل المساعدة في الكتابة أولًا.
+
+manage-compose-assist-unavailable = لا شيء على هذا الجهاز يساعد في الكتابة بهذه اللغة.
+
+manage-compose-assist-download-first = نزّل نموذج الكتابة أولًا (الإعدادات ← الذكاء الاصطناعي المحلي ← المساعدة في الكتابة).
+
+manage-compose-assist-nothing-written = اكتب شيئًا أولًا، أو حدّد النص المراد العمل عليه.
+
+manage-compose-assist-no-message = لا توجد رسالة لاقتراح ردود عليها.
+
+manage-compose-assist-too-long = هذا النص أطول من أن يُعالج دفعة واحدة. حدّد جزءًا منه وحاول مرة أخرى.
+
+manage-compose-assist-empty = لم يكتب { $service } شيئًا صالحًا للاستخدام.
+
+manage-compose-assist-system-failed = تعذّرت مساعدة { $service } في هذا النص.
+
+manage-compose-assist-system-refused = رفض { $service } المساعدة في هذا النص.
+
+manage-compose-assist-system-too-long = هذا النص أطول مما يقبله { $service }. حدّد جزءًا منه وحاول مرة أخرى.
+
+manage-organize-run-extension = إرسال إلى الامتداد «{ $extension }»
+
+manage-organize-choose-an-extension = اختر الامتداد الذي سيُرسل إليه
+
+manage-outgoing-cloud-not-allowed = لا تسمح مؤسستك بهذا التخزين السحابي.
+
+manage-delegation-send-as-denied = لا يحق لـ { $account } الإرسال باسم { $mailbox }. اطلب من مسؤوله إذن «الإرسال باسم» على صندوق البريد هذا، أو اختر له «الإرسال نيابةً عن» في الإعدادات إن كان هذا ما مُنح.
+
+manage-delegation-on-behalf-denied = لا يحق لـ { $account } الإرسال نيابةً عن { $mailbox }. اطلب من مسؤوله إذن «الإرسال نيابةً عن» على صندوق البريد هذا، أو اختر له «الإرسال باسم» في الإعدادات إن كان هذا ما مُنح.
+
+manage-delegation-send-as-caption = صندوق بريد مشترك · يُرسل باسمه عبر { $email }
+
+manage-delegation-on-behalf-caption = مفوَّض · { $name } نيابةً عنه
+
+manage-delegation-on-behalf-line = { $name } نيابةً عن { $mailbox }
+
+manage-headless-drafts-couldnt-attach = تعذّر إرفاق «{ $name }» بالمسودة.
+
+manage-compose-assist-strayed = كتب { $service } شيئًا غير ما طُلب منه. حاول مرة أخرى.
+
+manage-delegation-copy-not-allowed = نسخة هذه الرسالة موجودة في المرسلة الخاصة بك: لم تسمح Microsoft بعد لـ Picacho بحفظ نسخ في المرسلة الخاصة بـ { $mailbox }. احفظ ذلك العنوان مرة أخرى في الإعدادات للسماح بذلك.
+
+manage-delegation-copy-unreachable = نسخة هذه الرسالة موجودة في المرسلة الخاصة بك: لا يستطيع حسابك فتح المرسلة الخاصة بـ { $mailbox }. يمكن لمسؤوله منحك حق الوصول إلى ذلك الصندوق.
+
+manage-delegation-copy-access-declined = لم تمنح Microsoft تطبيق Picacho حق الإرسال من الصناديق المشتركة، لذلك لا يمكن حفظ نسخها في المرسلة الخاصة بها.
+
+manage-delegation-no-shared-list = حسابات Exchange وحدها يمكنها سرد الصناديق المشتركة التي يمكنك فتحها.

@@ -1,10 +1,13 @@
 //! Settings → Network: the proxy Picacho's connections go through
 //! (`sync::proxy`): the system's, none, one given by hand (HTTP or SOCKS5),
 //! Tor, or a proxy auto-configuration (PAC) file; and whether mail servers
-//! go through it too. Below, the certificates trusted beyond the system's
-//! (`certificates`).
+//! go through it too. The profile's settings, or one account's own instead
+//! (a personal account through Tor beside a work account that goes
+//! straight to its servers), chosen at the top. Below, the certificates
+//! trusted beyond the system's (`certificates`).
 use super::*;
 use crate::sync::proxy::{self, Kind, Mode, PasswordChange, Settings as ProxySettings};
+use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -17,6 +20,10 @@ pub(super) enum NetworkAction {
     Mail(bool),
     /// Forgets the saved password when next saved (or takes that back).
     ForgetPassword(bool),
+    /// Shows the profile's settings (`None`) or an account's (by id).
+    Scope(Option<String>),
+    /// The account shown follows the profile's settings (when saved).
+    Inherit,
     Save,
     Test,
 }
@@ -32,8 +39,18 @@ pub(super) struct NetworkUi {
     pac_url: Entity<InputState>,
     /// The choices made without typing (mode, kind, switches), not yet saved.
     draft: ProxySettings,
-    /// What's saved and in effect.
+    /// What's saved and in effect, for the settings shown: the profile's,
+    /// or the account's own (the defaults while it has none).
     saved: ProxySettings,
+    /// Whose settings are shown: the profile's (`None`) or an account's.
+    account: Option<String>,
+    /// The account shown follows the profile's settings (not yet saved
+    /// where it has its own).
+    inherit: bool,
+    /// The profile's settings, as saved.
+    profile: ProxySettings,
+    /// Accounts' own settings, as saved, by account id.
+    own: BTreeMap<String, ProxySettings>,
     /// The saved password goes when these settings are saved.
     forget_password: bool,
     saving: bool,
@@ -106,7 +123,11 @@ impl NetworkUi {
                 cx,
             ),
             draft: saved.clone(),
+            profile: saved.clone(),
             saved,
+            account: None,
+            inherit: false,
+            own: proxy::saved_accounts(store),
             forget_password: false,
             saving: false,
             testing: false,
@@ -201,23 +222,79 @@ impl MailApp {
         (settings, change)
     }
 
-    /// The server Settings' test connects to: the first account's incoming
-    /// server, or its outgoing one.
+    /// The server Settings' test connects to: the account's shown, else the
+    /// first account's incoming server, or its outgoing one.
     fn network_test_target(&self) -> Option<proxy::TestTarget> {
-        self.accounts.iter().find_map(|a| {
-            let (host, port) = if !a.incoming_host.trim().is_empty() && a.incoming_port != 0 {
-                (&a.incoming_host, a.incoming_port)
-            } else if !a.smtp_host.trim().is_empty() && a.smtp_port != 0 {
-                (&a.smtp_host, a.smtp_port)
-            } else {
-                return None;
-            };
-            Some(proxy::TestTarget {
-                service: proxy::Service::for_port(port),
-                host: host.trim().to_owned(),
-                port,
+        let shown = self.network.account.as_deref();
+        self.accounts
+            .iter()
+            .filter(|a| shown.is_none_or(|id| a.id == id))
+            .find_map(|a| {
+                let (host, port) = if !a.incoming_host.trim().is_empty() && a.incoming_port != 0 {
+                    (&a.incoming_host, a.incoming_port)
+                } else if !a.smtp_host.trim().is_empty() && a.smtp_port != 0 {
+                    (&a.smtp_host, a.smtp_port)
+                } else {
+                    return None;
+                };
+                Some(proxy::TestTarget {
+                    service: proxy::Service::for_port(port),
+                    host: host.trim().to_owned(),
+                    port,
+                })
             })
-        })
+    }
+
+    /// Shows `account`'s settings (`None`: the profile's) in the page's
+    /// fields, as saved.
+    fn show_network_scope(&mut self, account: Option<String>, w: &mut Window, cx: &mut App) {
+        let ui = &mut self.network;
+        let own = account.as_ref().and_then(|id| ui.own.get(id)).cloned();
+        ui.inherit = account.is_some() && own.is_none();
+        ui.saved = match &account {
+            None => ui.profile.clone(),
+            // An account without settings of its own starts from the
+            // defaults when given some.
+            Some(_) => own.unwrap_or_default(),
+        };
+        ui.draft = ui.saved.clone();
+        ui.account = account;
+        ui.forget_password = false;
+        ui.status = None;
+        let saved = ui.saved.clone();
+        let port = |p: u16| if p == 0 { String::new() } else { p.to_string() };
+        for (state, value) in [
+            (ui.host.clone(), saved.host.clone()),
+            (ui.port.clone(), port(saved.port)),
+            (ui.user.clone(), saved.username.clone()),
+            (ui.password.clone(), String::new()),
+            (ui.bypass.clone(), saved.bypass.clone()),
+            (ui.tor_host.clone(), saved.tor_host.clone()),
+            (ui.tor_port.clone(), port(saved.tor_port)),
+            (ui.pac_url.clone(), saved.pac_url.clone()),
+        ] {
+            Self::set(&state, value, w, cx);
+        }
+    }
+
+    /// The name an account goes by on this page.
+    fn network_account_name(a: &Account) -> String {
+        if a.label().trim().is_empty() {
+            a.email.clone()
+        } else {
+            a.label().to_owned()
+        }
+    }
+
+    /// A mode's name, as the mode choice says it.
+    fn network_mode_name(mode: Mode) -> &'static str {
+        match mode {
+            Mode::System => t!("network-mode-system"),
+            Mode::Direct => t!("network-mode-direct"),
+            Mode::Manual => t!("network-mode-manual"),
+            Mode::Tor => t!("network-mode-tor"),
+            Mode::Pac => t!("network-mode-pac"),
+        }
     }
 
     pub(super) fn network_action(
@@ -227,8 +304,23 @@ impl MailApp {
         cx: &mut Context<Self>,
     ) {
         match action {
+            NetworkAction::Scope(account) => {
+                if self.network.saving || self.network.testing {
+                    return;
+                }
+                // Only an account that is here.
+                let account = account.filter(|id| self.accounts.iter().any(|a| &a.id == id));
+                self.show_network_scope(account, w, cx);
+            }
+            NetworkAction::Inherit => {
+                if self.network.account.is_some() {
+                    self.network.inherit = true;
+                    self.network.status = None;
+                }
+            }
             NetworkAction::Mode(mode) => {
                 self.network.draft.mode = mode;
+                self.network.inherit = false;
                 self.network.status = None;
                 if mode == Mode::System {
                     // The system's settings may have changed since.
@@ -246,12 +338,24 @@ impl MailApp {
                 if self.network.saving {
                     return;
                 }
+                if crate::manage::policy::current()
+                    .proxy
+                    .as_ref()
+                    .is_some_and(|m| m.locked)
+                {
+                    self.network.status = Some((false, t!("network-set-by-organization").into()));
+                    cx.notify();
+                    return;
+                }
                 let (settings, change) = self.typed_network(cx);
                 let typed = match &change {
                     PasswordChange::Set(p) => Some(p.as_str()),
                     _ => None,
                 };
-                if let Err(problem) = settings.clone().normalized().check(typed) {
+                let account = self.network.account.clone();
+                // Following the profile's settings again: nothing to check.
+                let inherit = account.is_some() && self.network.inherit;
+                if !inherit && let Err(problem) = settings.clone().normalized().check(typed) {
                     self.network.status = Some((false, problem.message()));
                     cx.notify();
                     return;
@@ -263,18 +367,41 @@ impl MailApp {
                 self.task(
                     cx,
                     move |b| {
-                        proxy::save(&b.store, settings, change)?;
-                        Ok(proxy::saved(&b.store))
+                        match &account {
+                            None => b.set_network(settings, change)?,
+                            Some(id) if inherit => {
+                                b.set_account_network(id, None, PasswordChange::Clear)?
+                            }
+                            Some(id) => b.set_account_network(id, Some(settings), change)?,
+                        }
+                        Ok((
+                            account,
+                            proxy::saved(&b.store),
+                            proxy::saved_accounts(&b.store),
+                        ))
                     },
                     |this, result, cx| {
                         this.network.saving = false;
                         match result {
-                            Ok(saved) => {
-                                this.network.draft = saved.clone();
-                                this.network.saved = saved;
-                                this.network.forget_password = false;
-                                this.network.status = Some((true, t!("network-saved").into()));
+                            Ok((account, profile, own)) => {
+                                let ui = &mut this.network;
+                                ui.profile = profile;
+                                ui.own = own;
+                                // Unless another was chosen meanwhile.
+                                if ui.account == account {
+                                    let own = account.as_ref().and_then(|id| ui.own.get(id));
+                                    ui.inherit = account.is_some() && own.is_none();
+                                    ui.saved = match &account {
+                                        None => ui.profile.clone(),
+                                        Some(_) => own.cloned().unwrap_or_default(),
+                                    };
+                                    ui.draft = ui.saved.clone();
+                                    ui.forget_password = false;
+                                    ui.status = Some((true, t!("network-saved").into()));
+                                }
                                 this.notice(t!("network-saved"), false, cx);
+                                // The connections let go for the new way.
+                                this.watch_inboxes();
                             }
                             Err(e) => this.network.status = Some((false, format!("{e:#}"))),
                         }
@@ -287,11 +414,18 @@ impl MailApp {
                 }
                 let (settings, change) = self.typed_network(cx);
                 let target = self.network_test_target();
+                let (account, inherit) = (self.network.account.clone(), self.network.inherit);
+                let profile = self.network.profile.clone();
                 self.network.testing = true;
                 self.network.status = None;
                 self.task(
                     cx,
-                    move |_| proxy::test(settings, change, target),
+                    move |_| match account {
+                        None => proxy::test(settings, change, target),
+                        // The profile's settings as saved, to this account's server.
+                        Some(_) if inherit => proxy::test(profile, PasswordChange::Keep, target),
+                        Some(id) => proxy::test_account(&id, settings, change, target),
+                    },
                     |this, result, _| {
                         this.network.testing = false;
                         this.network.status = Some(match result {
@@ -325,29 +459,46 @@ impl MailApp {
                 .max_w_full()
                 .child(field(Input::new(state), c, busy))
         };
+        // The account shown, if not the profile's settings.
+        let shown = ui
+            .account
+            .as_ref()
+            .and_then(|id| self.accounts.iter().find(|a| &a.id == id));
+        let inherit = shown.is_some() && ui.inherit;
+        let mut choices: Vec<(String, Action, bool)> = Vec::new();
+        if shown.is_some() {
+            choices.push((
+                t!("network-mode-profile").to_owned(),
+                act(NetworkAction::Inherit),
+                inherit,
+            ));
+        }
+        choices.extend(
+            [
+                Mode::System,
+                Mode::Direct,
+                Mode::Manual,
+                Mode::Tor,
+                Mode::Pac,
+            ]
+            .into_iter()
+            .map(|mode| {
+                (
+                    Self::network_mode_name(mode).to_owned(),
+                    act(NetworkAction::Mode(mode)),
+                    !inherit && draft.mode == mode,
+                )
+            }),
+        );
         let modes = self
-            .segmented(
-                "network-mode",
-                [
-                    (t!("network-mode-system"), Mode::System),
-                    (t!("network-mode-direct"), Mode::Direct),
-                    (t!("network-mode-manual"), Mode::Manual),
-                    (t!("network-mode-tor"), Mode::Tor),
-                    (t!("network-mode-pac"), Mode::Pac),
-                ]
-                .into_iter()
-                .map(|(label, mode)| {
-                    (
-                        label.to_owned(),
-                        act(NetworkAction::Mode(mode)),
-                        draft.mode == mode,
-                    )
-                })
-                .collect(),
-                cx,
-            )
-            .max_w(px(560.));
+            .segmented("network-mode", choices, cx)
+            .max_w(px(if shown.is_some() { 660. } else { 560. }));
+        // An account's own settings cover all its connections; the
+        // profile's may leave mail servers out.
         let mail_switch = || {
+            if shown.is_some() {
+                return caption(t!("network-account-everything").into());
+            }
             self.toggle_row(
                 t!("network-mail-too"),
                 t!("network-mail-too-caption"),
@@ -407,11 +558,101 @@ impl MailApp {
                 text_field("network-bypass", &ui.bypass, 460.),
             ))
         };
-        let mut rows = Rows::new()
-            .row(caption(t!("network-explained").into()))
-            .row(self.setting(t!("network-proxy"), "", modes));
-        match draft.mode {
-            Mode::System => {
+        let mut rows = Rows::new().row(caption(t!("network-explained").into()));
+        // The organization's policy: settings Settings can't change, or the
+        // defaults it chose.
+        let policy = crate::manage::policy::current();
+        let managed = policy.proxy.as_ref();
+        let locked = managed.as_ref().is_some_and(|m| m.locked);
+        if let Some(m) = managed {
+            rows = rows.row(
+                div()
+                    .id("network-managed")
+                    .debug_selector(|| "network-managed".into())
+                    .child(caption(if m.locked {
+                        t!("network-set-by-organization").into()
+                    } else {
+                        t!("network-organization-default").into()
+                    })),
+            );
+        }
+        // Whose settings: the profile's, or one account's own instead
+        // (none while the organization's are locked).
+        if !self.accounts.is_empty() && !locked {
+            let mut scopes = vec![(
+                t!("network-applies-to-profile").to_owned(),
+                act(NetworkAction::Scope(None)),
+                shown.is_none(),
+            )];
+            scopes.extend(self.accounts.iter().map(|a| {
+                let name = Self::network_account_name(a);
+                let label = if ui.own.contains_key(&a.id) {
+                    t!("network-account-own", account = name.as_str())
+                } else {
+                    name
+                };
+                (
+                    label,
+                    act(NetworkAction::Scope(Some(a.id.clone()))),
+                    shown.is_some_and(|s| s.id == a.id),
+                )
+            }));
+            rows = rows.row(self.setting(
+                t!("network-applies-to"),
+                "",
+                self.dropdown("network-scope", scopes, cx),
+            ));
+            rows = match shown {
+                Some(a) => rows.row(caption(t!(
+                    "network-account-explained",
+                    account = Self::network_account_name(a).as_str()
+                ))),
+                None => {
+                    let own: Vec<String> = self
+                        .accounts
+                        .iter()
+                        .filter_map(|a| {
+                            let mode = ui.own.get(&a.id)?.mode;
+                            Some(format!(
+                                "{} ({})",
+                                Self::network_account_name(a),
+                                Self::network_mode_name(mode)
+                            ))
+                        })
+                        .collect();
+                    if own.is_empty() {
+                        rows
+                    } else {
+                        rows.row(
+                            div()
+                                .id("network-accounts-own")
+                                .debug_selector(|| "network-accounts-own".into())
+                                .child(caption(t!(
+                                    "network-accounts-own",
+                                    accounts = own.join(", ")
+                                ))),
+                        )
+                    }
+                }
+            };
+        }
+        rows = rows.row(self.setting(t!("network-proxy"), "", modes));
+        let mode = if inherit { None } else { Some(draft.mode) };
+        match mode {
+            None => {
+                let name = shown.map(Self::network_account_name).unwrap_or_default();
+                rows = rows.row(
+                    div()
+                        .id("network-follows")
+                        .debug_selector(|| "network-follows".into())
+                        .child(caption(t!(
+                            "network-account-follows",
+                            account = name.as_str(),
+                            mode = Self::network_mode_name(ui.profile.mode)
+                        ))),
+                );
+            }
+            Some(Mode::System) => {
                 let (web, mail) = &ui.system;
                 rows = rows
                     .row(caption(match web {
@@ -424,10 +665,10 @@ impl MailApp {
                     }))
                     .row(mail_switch());
             }
-            Mode::Direct => {
+            Some(Mode::Direct) => {
                 rows = rows.row(caption(t!("network-direct-explained").into()));
             }
-            Mode::Manual => {
+            Some(Mode::Manual) => {
                 let kinds = self
                     .segmented(
                         "network-kind",
@@ -474,7 +715,7 @@ impl MailApp {
                 }
                 rows = bypass(rows).row(mail_switch());
             }
-            Mode::Tor => {
+            Some(Mode::Tor) => {
                 rows = rows
                     .row(caption(t!("network-tor-explained").into()))
                     .row(self.setting_row(
@@ -489,7 +730,7 @@ impl MailApp {
                     ))
                     .row(caption(t!("network-tor-privacy").into()));
             }
-            Mode::Pac => {
+            Some(Mode::Pac) => {
                 rows = rows
                     .row(self.setting(
                         t!("network-pac-url"),
@@ -498,8 +739,13 @@ impl MailApp {
                     ))
                     .row(caption(t!("network-pac-credentials").into()));
                 rows = bypass(credentials(rows)).row(mail_switch());
+                let error = match shown {
+                    None => proxy::pac_error(),
+                    Some(a) if ui.own.contains_key(&a.id) => proxy::pac_error_for(&a.id),
+                    Some(_) => None,
+                };
                 if ui.saved.mode == Mode::Pac
-                    && let Some(error) = proxy::pac_error()
+                    && let Some(error) = error
                 {
                     rows = rows.row(
                         div()
@@ -511,22 +757,33 @@ impl MailApp {
                 }
             }
         }
-        // Proton's own client makes its connections (sync::proton).
-        if self.accounts.iter().any(|a| a.provider == Provider::Proton) {
-            rows = match draft.mode {
-                Mode::System => rows,
-                Mode::Tor => rows.row(caption(t!("network-proton-tor").into())),
-                Mode::Direct | Mode::Manual | Mode::Pac => {
-                    rows.row(caption(t!("network-proton-system").into()))
-                }
-            };
+        // The accounts these settings are for: the one shown, or those
+        // that follow the profile's.
+        let covered: Vec<&Account> = match shown {
+            Some(a) => vec![a],
+            None => self
+                .accounts
+                .iter()
+                .filter(|a| !ui.own.contains_key(&a.id))
+                .collect(),
+        };
+        // Proton's pushes come through Firebase's own connection
+        // (sync::proton_push), which can't go through Tor.
+        if mode == Some(Mode::Tor)
+            && covered
+                .iter()
+                .any(|a| a.provider == Provider::Proton && a.sync.proton_push)
+        {
+            rows = rows.row(caption(t!("network-proton-push-tor").into()));
         }
         // The system's Kerberos asks its realm's servers itself (sync::gss).
-        if self.accounts.iter().any(|a| a.kerberos) {
-            rows = match draft.mode {
-                Mode::System | Mode::Direct => rows,
-                Mode::Tor => rows.row(caption(t!("network-kerberos-tor").into())),
-                Mode::Manual | Mode::Pac => rows.row(caption(t!("network-kerberos-direct").into())),
+        if covered.iter().any(|a| a.kerberos) {
+            rows = match mode {
+                None | Some(Mode::System | Mode::Direct) => rows,
+                Some(Mode::Tor) => rows.row(caption(t!("network-kerberos-tor").into())),
+                Some(Mode::Manual | Mode::Pac) => {
+                    rows.row(caption(t!("network-kerberos-direct").into()))
+                }
             };
         }
         let status = if ui.saving {
@@ -566,17 +823,19 @@ impl MailApp {
                     )
                     .when(busy, |d| d.opacity(0.6)),
                 )
-                .child(
-                    self.button(
-                        "network-save",
-                        t!("network-save"),
-                        "save",
-                        act(NetworkAction::Save),
-                        true,
-                        cx,
+                .when(!locked, |d| {
+                    d.child(
+                        self.button(
+                            "network-save",
+                            t!("network-save"),
+                            "save",
+                            act(NetworkAction::Save),
+                            true,
+                            cx,
+                        )
+                        .when(busy, |d| d.opacity(0.6)),
                     )
-                    .when(busy, |d| d.opacity(0.6)),
-                ),
+                }),
         );
         self.settings_column()
             .child(self.settings_group(t!("network-proxy"), rows))
@@ -590,6 +849,37 @@ mod tests {
     use super::super::tests::{act, frame, two_accounts};
     use super::*;
     use std::prelude::v1::test;
+
+    /// The organization's locked settings: said, not saved over, and no
+    /// account gets settings of its own.
+    #[gpui::test]
+    fn an_organizations_locked_settings_cant_be_saved(cx: &mut gpui::TestAppContext) {
+        use crate::manage::policy::{Policy, testing};
+        let _policy = testing::set(Policy {
+            proxy: Some(proxy::Managed {
+                settings: ProxySettings {
+                    mode: Mode::Direct,
+                    ..ProxySettings::default()
+                },
+                locked: true,
+            }),
+            ..Policy::default()
+        });
+        let (view, cx, store) = two_accounts(cx);
+        act(&view, Action::Settings, cx);
+        act(&view, Action::SettingsPage(Page::Network), cx);
+        frame(cx);
+        assert!(cx.debug_bounds("network-managed").is_some());
+        assert!(cx.debug_bounds("network-save").is_none());
+        assert!(cx.debug_bounds("network-scope").is_none());
+        act(&view, Action::Network(NetworkAction::Save), cx);
+        view.read_with(cx, |this, _| {
+            let (ok, said) = this.network.status.clone().expect("a status");
+            assert!(!ok);
+            assert_eq!(said, t!("network-set-by-organization"));
+        });
+        assert_eq!(store.preference(proxy::PREFERENCE), None);
+    }
 
     /// Every mode's form draws; a bad server name is refused before
     /// anything is saved; No proxy is saved to the store.
@@ -649,6 +939,75 @@ mod tests {
             assert_eq!(this.network.saved.mode, Mode::Direct);
         });
         assert_eq!(proxy::saved(&store).mode, Mode::Direct);
+    }
+
+    /// An account's own settings: chosen at the top, saved for it alone
+    /// (the profile's left as they are), and given up again.
+    #[gpui::test]
+    fn an_account_gets_settings_of_its_own(cx: &mut gpui::TestAppContext) {
+        let (view, cx, store) = two_accounts(cx);
+        act(&view, Action::Settings, cx);
+        act(&view, Action::SettingsPage(Page::Network), cx);
+        frame(cx);
+        assert!(cx.debug_bounds("network-scope").is_some());
+        let id = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+        act(
+            &view,
+            Action::Network(NetworkAction::Scope(Some(id.clone()))),
+            cx,
+        );
+        frame(cx);
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.network.account.as_deref(), Some(id.as_str()));
+            assert!(this.network.inherit);
+        });
+        // "Profile's" first, chosen; and what it follows said.
+        assert!(cx.debug_bounds("network-follows").is_some());
+        // Its own: no proxy (what tests running alongside expect anyway).
+        act(
+            &view,
+            Action::Network(NetworkAction::Mode(Mode::Direct)),
+            cx,
+        );
+        frame(cx);
+        assert!(cx.debug_bounds("network-follows").is_none());
+        // Mail servers aren't a choice of their own for an account.
+        assert!(cx.debug_bounds("network-mail").is_none());
+        act(&view, Action::Network(NetworkAction::Save), cx);
+        cx.run_until_parked();
+        view.read_with(cx, |this, _| {
+            assert!(!this.network.saving);
+            assert!(!this.network.inherit);
+            assert_eq!(this.network.saved.mode, Mode::Direct);
+            assert!(this.network.own.contains_key(&id));
+        });
+        assert_eq!(
+            proxy::saved_account(&store, &id).map(|s| s.mode),
+            Some(Mode::Direct)
+        );
+        assert_eq!(store.preference(proxy::PREFERENCE), None);
+        // The profile's page lists it.
+        act(&view, Action::Network(NetworkAction::Scope(None)), cx);
+        frame(cx);
+        assert!(cx.debug_bounds("network-accounts-own").is_some());
+        // Following the profile's settings again.
+        act(
+            &view,
+            Action::Network(NetworkAction::Scope(Some(id.clone()))),
+            cx,
+        );
+        act(&view, Action::Network(NetworkAction::Inherit), cx);
+        act(&view, Action::Network(NetworkAction::Save), cx);
+        cx.run_until_parked();
+        assert_eq!(proxy::saved_account(&store, &id), None);
+        view.read_with(cx, |this, _| assert!(this.network.inherit));
+        // An account that isn't here can't be chosen.
+        act(
+            &view,
+            Action::Network(NetworkAction::Scope(Some("gone".into()))),
+            cx,
+        );
+        view.read_with(cx, |this, _| assert_eq!(this.network.account, None));
     }
 
     #[test]

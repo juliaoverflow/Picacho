@@ -32,6 +32,10 @@
 //! The settings are a preference in the database (`PREFERENCE`): they
 //! belong to this computer and are never shared through settings sync,
 //! which only takes the settings it lists.
+//!
+//! An organization's policy (`manage::policy`) may add authorities of its
+//! own (`set_managed_authorities`): trusted beside the profile's, shown in
+//! Settings, never saved in the database nor removable there.
 mod cert;
 mod http;
 mod probe;
@@ -39,7 +43,9 @@ mod probe;
 mod tests;
 
 pub use cert::{CertInfo, normalize_host, read_certificates, valid_host};
-pub(crate) use http::{http_client, http_client_public, same_server_redirects, secure_redirects};
+pub(crate) use http::{
+    http_client, http_client_provider, http_client_public, same_server_redirects, secure_redirects,
+};
 pub use probe::{Acceptance, Probe, Upgrade, probe};
 
 use anyhow::{Result, bail, ensure};
@@ -359,6 +365,8 @@ impl Settings {
 /// The settings in effect in this process, ready for use.
 pub(crate) struct Active {
     settings: Settings,
+    /// The organization's authorities (`set_managed_authorities`).
+    managed: Arc<Vec<Authority>>,
     /// Bumped by every change: connectors and stores built from the
     /// settings are kept until it moves.
     generation: u64,
@@ -373,7 +381,16 @@ static GENERATION: AtomicU64 = AtomicU64::new(1);
 
 impl Active {
     fn new(settings: Settings) -> Self {
-        let connections = || settings.authorities.iter().filter(|a| a.connections);
+        Self::with_managed(settings, managed_now())
+    }
+    fn with_managed(settings: Settings, managed: Arc<Vec<Authority>>) -> Self {
+        let connections = || {
+            settings
+                .authorities
+                .iter()
+                .chain(managed.iter())
+                .filter(|a| a.connections)
+        };
         let tls_roots = connections()
             .filter_map(|a| native_tls::Certificate::from_der(&a.der).ok())
             .collect();
@@ -387,6 +404,7 @@ impl Active {
             .collect();
         Self {
             settings,
+            managed,
             generation: GENERATION.fetch_add(1, Ordering::AcqRel) + 1,
             tls_roots,
             web_roots,
@@ -428,6 +446,61 @@ impl Active {
     fn has_exceptions(&self) -> bool {
         !self.pins.is_empty()
     }
+    /// The authorities trusted for connections: the profile's, then the
+    /// organization's.
+    fn connection_authorities(&self) -> impl Iterator<Item = &Authority> {
+        self.settings
+            .authorities
+            .iter()
+            .chain(self.managed.iter())
+            .filter(|a| a.connections)
+    }
+}
+
+/// The organization's authorities, as its policy last set them.
+static MANAGED: RwLock<Option<Arc<Vec<Authority>>>> = RwLock::new(None);
+
+fn managed_now() -> Arc<Vec<Authority>> {
+    MANAGED
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_default()
+}
+
+/// Authorities an organization's policy trusts (`manage::policy`), beside
+/// the profile's: the data of each (`read_certificates`'s formats), with
+/// what it is trusted for. Each is checked as `Settings::add_authorities`
+/// checks a file added in Settings (an authority, still valid), and at most
+/// `MAX_AUTHORITIES` are kept. Returns what each entry's problem was, by
+/// its index, for the policy's own list of problems.
+pub fn managed_from(entries: &[(Vec<u8>, bool, bool)]) -> (Vec<Authority>, Vec<(usize, String)>) {
+    let mut settings = Settings::default();
+    let mut problems = Vec::new();
+    for (i, (data, connections, smime)) in entries.iter().enumerate() {
+        if let Err(e) = settings.add_authorities(data, *connections, *smime) {
+            problems.push((i, format!("{e:#}")));
+        }
+    }
+    (settings.authorities, problems)
+}
+
+/// Puts the organization's authorities in effect for this process's
+/// connections and S/MIME, replacing those set before.
+pub fn set_managed_authorities(authorities: Vec<Authority>) {
+    let managed = Arc::new(authorities);
+    *MANAGED.write().unwrap_or_else(|e| e.into_inner()) = Some(managed.clone());
+    let mut slot = ACTIVE.write().unwrap_or_else(|e| e.into_inner());
+    let (settings, json) = match slot.as_ref() {
+        Some((active, json)) => (active.settings.clone(), json.clone()),
+        None => (Settings::default(), String::new()),
+    };
+    *slot = Some((Arc::new(Active::with_managed(settings, managed)), json));
+}
+
+/// The organization's authorities in effect, for Settings to list.
+pub fn managed_authorities() -> Vec<Authority> {
+    current().managed.to_vec()
 }
 
 /// The settings in effect, and the JSON they were loaded from.
@@ -444,8 +517,10 @@ pub(crate) fn current() -> Arc<Active> {
 }
 
 fn install(settings: Settings, json: String) {
-    *ACTIVE.write().unwrap_or_else(|e| e.into_inner()) =
-        Some((Arc::new(Active::new(settings)), json));
+    // Built holding the slot, so the organization's authorities set
+    // meanwhile (`set_managed_authorities`) aren't replaced by older ones.
+    let mut slot = ACTIVE.write().unwrap_or_else(|e| e.into_inner());
+    *slot = Some((Arc::new(Active::new(settings)), json));
 }
 
 /// The settings in effect in this process.
@@ -492,10 +567,12 @@ pub fn save(store: &crate::manage::store::Store, settings: &Settings) -> Result<
 /// The system's roots and the authorities trusted for S/MIME, as OpenSSL
 /// certificates (`manage::smime`).
 pub fn smime_roots() -> Vec<openssl::x509::X509> {
-    current()
+    let active = current();
+    active
         .settings
         .authorities
         .iter()
+        .chain(active.managed.iter())
         .filter(|a| a.smime)
         .filter_map(|a| openssl::x509::X509::from_der(&a.der).ok())
         .collect()
@@ -740,20 +817,43 @@ impl ClientCert {
 /// `Tls::connect`, web clients built with `http_client`, both presenting
 /// it. Servers others name (`http_client_public`, redirects elsewhere)
 /// never see it: a certificate names its holder.
+///
+/// The account's network route (`proxy::Route`) travels with them too, so
+/// its web clients go its way (Settings → Network's settings of its own)
+/// whichever thread builds them.
 #[derive(Clone)]
 pub struct Tls {
     base: native_tls::TlsConnector,
     client: Option<Arc<ClientCert>>,
+    route: crate::sync::proxy::Route,
 }
 
 impl Tls {
-    /// `base` alone, presenting no certificate.
+    /// `base` alone, presenting no certificate, for no account in
+    /// particular (web clients take the route of the thread building them).
     pub fn new(base: native_tls::TlsConnector) -> Self {
-        Self { base, client: None }
+        Self {
+            base,
+            client: None,
+            route: crate::sync::proxy::Route::default(),
+        }
     }
     /// These settings, presenting `client` where there is one.
     pub fn with_client(self, client: Option<Arc<ClientCert>>) -> Self {
         Self { client, ..self }
+    }
+    /// These settings, for `route`'s connections.
+    pub(crate) fn with_route(self, route: crate::sync::proxy::Route) -> Self {
+        Self { route, ..self }
+    }
+    /// The route web clients built with these settings follow: theirs, else
+    /// the thread's.
+    pub(crate) fn route(&self) -> crate::sync::proxy::Route {
+        if self.route.scoped() {
+            self.route.clone()
+        } else {
+            crate::sync::proxy::Route::ambient()
+        }
     }
     /// The connector without the certificate: for connections where the
     /// server is verified and nothing more (and for what isn't the
@@ -769,9 +869,11 @@ impl Tls {
     pub fn presents(&self) -> bool {
         self.client.is_some()
     }
-    /// The same settings without the certificate, for servers others name.
+    /// The same settings without the certificate, for servers others name
+    /// (still by the account's route: its network is its own whoever named
+    /// the server).
     pub fn public(&self) -> Self {
-        Self::new(self.base.clone())
+        Self::new(self.base.clone()).with_route(self.route.clone())
     }
     /// Secures `stream` to `host`:`port` as `connect` does, presenting the
     /// certificate where there is one.
@@ -840,8 +942,52 @@ where
 }
 
 /// `connect_with`, presenting `client`'s certificate where there is one.
+/// When `record`, how the handshake went is noted for Settings →
+/// Diagnostics (`health`): its version, cipher suite and certificate, or
+/// why it failed.
 #[allow(clippy::too_many_arguments)]
 fn connect_inner<S>(
+    active: &Active,
+    tls: &native_tls::TlsConnector,
+    client: Option<&ClientCert>,
+    host: &str,
+    port: u16,
+    upgrade: Upgrade,
+    stream: S,
+    record: bool,
+) -> Result<(native_tls::TlsStream<S>, bool), TlsError>
+where
+    S: Read + Write + std::fmt::Debug + 'static,
+{
+    let started = std::time::Instant::now();
+    let secured = handshake(active, tls, client, host, port, upgrade, stream, record);
+    if record {
+        let name = host.trim().trim_matches(['[', ']']);
+        match &secured {
+            Ok((stream, excepted)) => crate::sync::health::note_handshake(
+                name,
+                port,
+                upgrade,
+                stream,
+                *excepted,
+                client.is_some(),
+                started,
+            ),
+            Err(e) => crate::sync::health::note_handshake_failed(
+                name,
+                port,
+                upgrade,
+                &e.to_string(),
+                started,
+            ),
+        }
+    }
+    secured
+}
+
+/// The handshake `connect_inner` makes.
+#[allow(clippy::too_many_arguments)]
+fn handshake<S>(
     active: &Active,
     tls: &native_tls::TlsConnector,
     client: Option<&ClientCert>,

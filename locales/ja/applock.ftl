@@ -151,3 +151,239 @@ applock-answer-desktop-search-while-encrypted-caption = デスクトップセッ
 applock-system-authentication-caption = アカウントのパスワードなど、コンピューターのサインインで使えるものを受け付けます。
 
 applock-windows-hello-caption = 顔、指紋、Windows Hello の PIN を受け付けます。
+
+# src/display/applock_keys.rs: security keys in the app lock and for the database.
+
+applock-keys-security-key-pin = セキュリティキーの PIN
+
+applock-keys-that-key-doesnt-unlock = そのセキュリティキーでは Picacho のロックを解除できません。
+
+applock-keys-security-key-n = セキュリティキー { $n }
+
+applock-keys-the-key-unlocks-picacho = セキュリティキーで Picacho のロックを解除できるようになりました
+
+applock-keys-the-key-opens-the-database = セキュリティキーでローカルデータベースを開けるようになりました
+
+applock-keys-the-keychain-keeps-the-key-again = システムのキーチェーンが再びデータベースの鍵を保持します
+
+applock-keys-continue = 続ける
+
+applock-keys-use-security-key = セキュリティキーを使う
+
+applock-keys-remove = 削除
+
+applock-keys-unlock-with-a-security-key = セキュリティキーでロックを解除
+
+applock-keys-unlock-caption = FIDO2 セキュリティキー（YubiKey、Nitrokey、SoloKey、Token2 など）を差し込んで触れてください。PIN がある場合は入力します。ほとんどの FIDO2 キーにある hmac-secret 拡張が必要です。
+
+applock-keys-require-a-security-key-to-open = Picacho を開くときにセキュリティキーを要求
+
+applock-keys-database-off-caption = データベースの鍵をシステムのキーチェーンではなく、セキュリティキーで保護した形でのみ保持します。キーを差し込んで触れると Picacho が開きます。それまでバックグラウンドでメールは確認されません。予備のキーも設定してください。キーがすべてなくなると、データベースは読み取れません。
+
+applock-keys-database-on-caption = データベースの鍵はこれらのキーで保護した形でのみ保持されます。キーを差し込んで触れると Picacho が開き、それまでバックグラウンドでメールは確認されません。最後のキーを削除すると、データベースの鍵はシステムのキーチェーンに戻ります。
+
+applock-keys-add-security-key = セキュリティキーを追加
+
+applock-keys-add-another-key = 別のキーを追加
+
+applock-keys-use-your-security-key-or = セキュリティキーを使うか、パスコードを入力してください。
+
+applock-required-by-organization = 組織がアプリロックを必須としているため、オフにできません。
+
+applock-encryption-required-by-organization = 組織がローカルデータベースの暗号化を必須としているため、復号できません。
+
+applock-policy-encrypting = 組織がローカルデータベースの暗号化を必須としています。今すぐ暗号化しています。
+
+applock-policy-encryption-failed = 組織がローカルデータベースの暗号化を必須としていますが、暗号化できませんでした: { $e }。Picacho は次に開いたときにもう一度試します。
+
+applock-policy-choose-passcode = パスコードを選択
+
+applock-policy-choose-passcode-caption = 組織は、Picacho を開くために 4 文字以上のパスコードを必須としています。
+
+applock-policy-lock-after-caption = { $minutes ->
+        [0] 組織は、Picacho を離れたらすぐにパスコードを求めることを必須としています。
+       *[other] 組織が許可しているのは、最長 { $minutes } 分までです。
+    }
+
+applock-policy-title = 組織による管理
+
+applock-policy-explained = 次の項目は組織のポリシーで設定されており、ここでは変更できません:
+
+applock-policy-read-from = { $sources } から読み込みました。
+
+applock-policy-sets-encryption = ローカルデータベースは暗号化されます。
+
+applock-policy-sets-lock = アプリロックはオンです。
+
+applock-policy-sets-lock-after = { $minutes ->
+        [0] Picacho は、離れるとすぐにロックされます。
+       *[other] Picacho は、離れてから最長 { $minutes } 分でロックされます。
+    }
+
+applock-policy-sets-no-external-ai = メールがこのデバイスの外にある翻訳サービスや AI サービスに送信されることはありません。
+
+applock-policy-sets-no-cloud = 大きな添付ファイルはクラウドストレージから共有されません。
+
+applock-policy-sets-cloud-only = 大きな添付ファイルは { $storages } からのみ共有されます。
+
+applock-policy-sets-proxy-locked = 接続はポリシーが指定する方法で行われます（設定 → ネットワーク）。
+
+applock-policy-sets-proxy-default = 別の方法を選ぶまで、接続はポリシーが推奨する方法で行われます（設定 → ネットワーク）。
+
+applock-policy-sets-authorities = { $count } 個の認証局が信頼されています（設定 → ネットワーク）。
+
+applock-policy-sets-sso = { $domains } のアドレスは { $issuer } でサインインします。
+
+applock-policy-sets-no-cli-automation = プログラムがコマンドラインから Picacho にメールについて問い合わせることはできません。
+
+applock-policy-sets-no-mcp = AI エージェント（Model Context Protocol サーバー）が Picacho にメールについて問い合わせることはできません。
+
+applock-policy-sets-no-automation = プログラムが Picacho にメールについて問い合わせることはできません。
+
+applock-policy-sets-automation-scopes = プログラムに許可できるのは { $scopes } のみです。
+
+applock-policy-unreadable = { $source } のポリシーを読み込めませんでした: { $error }
+
+applock-policy-insecure = { $path } はシステム管理者以外も変更できるため、使用されません。
+
+applock-policy-invalid = ポリシーの { $key } が有効でないため、使用されません。
+
+applock-policy-invalid-restricting = ポリシーの { $key } が有効でないため、このコンピューター上のプログラムには、それが許可し得たものが何も許可されません。
+
+applock-policy-unknown = ポリシーの { $key } は Picacho が認識する設定ではありません。
+
+applock-policy-certificate = ポリシーの証明書 { $entry } は信頼されていません: { $error }
+
+applock-policy-path-not-absolute = 証明書ファイルはフルパスで指定してください
+
+applock-policy-too-large = 大きすぎます
+
+applock-policy-not-an-object = JSON オブジェクトではありません
+
+applock-programs-title = このコンピューター上のプログラム
+
+applock-programs-pause = エージェントのアクセスを一時停止
+
+applock-programs-pause-caption = 下で何を許可していても、スクリプトや AI エージェントがメールに関する情報を一切取得できないようにします。オフにするまで、選択内容は保持されます。
+
+applock-programs-pause-on-caption = エージェントのアクセスは一時停止中です。これをオフにするまで、プログラムはメールに関する情報を取得できません。Picacho のロックは引き続き可能です。
+
+applock-programs-scope = プログラムが問い合わせできる内容
+
+applock-programs-scope-off = なし
+
+applock-programs-scope-read-metadata = 件数と差出人
+
+applock-programs-scope-read-body = メールの読み取り
+
+applock-programs-scope-triage-and-drafts = 読み取りと下書き
+
+applock-programs-scope-pim-write = 読み取り、下書き、カレンダー
+
+applock-programs-scope-off-caption = スクリプトや「picacho」を使う AI エージェントなど、あなたの権限で動くプログラムは、メールに関する情報を取得できません。Picacho のロックは引き続き可能です。
+
+applock-programs-scope-read-metadata-caption = プログラムは、未読メールの数え上げ、新着メールの確認、差出人、件名、日付、フォルダー、マークによる検索ができます。メッセージの内容は見えません。
+
+applock-programs-scope-read-body-caption = プログラムは、メッセージの内容の検索とプレビューの表示もできます。
+
+applock-programs-scope-triage-and-drafts-caption = プログラムは、下書きの作成・変更・削除や、あなたが仕上げるための新規メッセージを開くこともできます。あなたの操作なしに送信されることはありません。
+
+applock-programs-scope-pim-write-caption = プログラムは、Picacho が許可する範囲で、カレンダー、連絡先、タスクの変更もできます。
+
+applock-programs-scopes-by-organization = プログラムに許可できる内容は、組織が選びます。
+
+applock-programs-scope-not-allowed = 組織は、プログラムにこれを許可していません。
+
+applock-programs-cli-off-by-organization = 組織は、プログラムがコマンドラインから Picacho にメールについて問い合わせることを許可していません。
+
+applock-programs-accounts = プログラムに見えるアカウント
+
+applock-programs-accounts-caption = ここでオフにしたアカウントについて、プログラムは何も知りません。1 つオフにすると、その後に追加したアカウントはオフになります。
+
+applock-programs-choose-folders = フォルダーを選択
+
+applock-programs-hide-folders = フォルダーを非表示
+
+applock-programs-hide-codes = サインインコードをプログラムに見せない
+
+applock-programs-hide-codes-caption = プログラムが読み取る内容に含まれるコードは、点で表示されます。
+
+applock-programs-hide-secrets = パスワードとキーをプログラムに見せない
+
+applock-programs-hide-secrets-caption = プログラムが読み取る内容に含まれるパスワード、トークン、キーは取り除かれます。
+
+applock-programs-allowed-folders = プログラムが使える隠しフォルダ
+
+applock-programs-allowed-folders-caption = プログラムは、名前がドットで始まるフォルダ（.ssh や .config など、鍵や設定が保存される場所）からファイルを添付したり、そこに添付ファイルを保存したりできません。それでも使わせたいフォルダはここに追加してください。その中の隠しフォルダは引き続き使えません。
+
+applock-programs-add-allowed-folder = フォルダを追加…
+
+applock-programs-choose-allowed-folder = プログラムが使えるフォルダを選択
+
+applock-programs-remove-allowed-folder = 削除
+
+applock-programs-folder-refused = 「{ $path }」はプログラムに使わせられません（{ $reason }）。システムのフォルダ、アプリ自身のデータ、または Picacho 自身のデータです。
+
+applock-programs-too-many-folders = プログラムに使わせられるフォルダは最大 { $max } 個です。
+
+applock-programs-locked-and-encrypted = Picacho がロックされている間、プログラムにメールは見えません。エンドツーエンドで暗号化されたメールの内容や、Proton またはゼロアクセスの Pinal Mail のメールボックスにあるメールは、常に見えません。
+
+applock-activity-title = エージェントのアクティビティ
+
+applock-activity-log = プログラムからのリクエスト
+
+applock-activity-caption = このコンピューターで、スクリプトや AI エージェントが Picacho に問い合わせた内容です。日時、プロファイル、要求した内容、アカウント、結果が記録されます。メールの内容や検索した語句は記録されません。最新の { $kept } 件のリクエストが保持されます。
+
+applock-activity-refresh = 更新
+
+applock-activity-clear = ログを消去
+
+applock-activity-show-more = さらに表示
+
+applock-activity-loading = 読み込み中…
+
+applock-activity-empty = Picacho に問い合わせたプログラムはまだありません。
+
+applock-activity-client-cli = コマンドライン
+
+applock-activity-client-mcp = AI エージェント（MCP）
+
+applock-activity-all-accounts = すべてのアカウント
+
+applock-activity-in-profile = { $account } · プロファイル「{ $profile }」
+
+applock-activity-status-ok = 応答済み
+
+applock-activity-status-partial = 一部のみ実行
+
+applock-activity-status-dry-run = 確認のみ（未実行）
+
+applock-activity-status-paused = 拒否: エージェントのアクセスが一時停止中
+
+applock-activity-status-scope = 拒否: 許可されていません
+
+applock-activity-status-policy = 組織により拒否
+
+applock-activity-status-locked = 拒否: Picacho がロックされていました
+
+applock-activity-status-no-such-account = アカウントがありません
+
+applock-activity-status-no-such-message = メッセージがありません
+
+applock-activity-status-declined = 未実行: 許可されませんでした
+
+applock-activity-status-confirmation-required = 未実行: 確認が必要でした
+
+applock-activity-status-failed = 失敗（{ $code }）
+
+applock-activity-unknown-command = 読み取れない要求
+
+applock-activity-status-busy = 拒否: 同時に多すぎます
+
+applock-activity-status-cancelled = キャンセル済み
+
+applock-activity-status-unreadable = 拒否: 読み取れませんでした
+
+applock-programs-mcp-off-by-organization = 組織は、AI エージェントが「picacho mcp」から Picacho にメールについて問い合わせることを許可していません。
+
+applock-activity-client-other = 別のプログラム

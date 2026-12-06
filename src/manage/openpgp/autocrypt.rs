@@ -208,6 +208,18 @@ pub fn key_fingerprint(data: &[u8]) -> Option<String> {
     keys.next()?.ok().map(|k| fingerprint(&k))
 }
 
+/// The fingerprint of the key in `data` (binary or armored, as a lookup
+/// serves it) that names `email` among its live user ids and whose
+/// bindings verify: what a correspondent's lookup would take
+/// (`add_found`). `None` where no key there would do.
+pub fn usable_key_for(data: &[u8], email: &str) -> Option<String> {
+    let (keys, _) = SignedPublicKey::from_reader_many(data).ok()?;
+    keys.filter_map(|k| k.ok())
+        .take(16)
+        .find(|k| has_address(k, email) && k.verify_bindings().is_ok())
+        .map(|k| fingerprint(&k))
+}
+
 impl Keyring {
     /// Whether the found key with this fingerprint needs no comparing with
     /// its owner: you marked it as checked, or its domain published it in

@@ -31,7 +31,7 @@ use std::sync::{
 };
 
 /// `API_BASE_URL`: Proton's mail API.
-const API_BASE_URL: &str = "https://mail-api.proton.me/";
+pub(crate) const API_BASE_URL: &str = "https://mail-api.proton.me/";
 /// `SRP_SALT_SUFFIX`: appended to the salt of password versions 3 and 4.
 const SRP_SALT_SUFFIX: [u8; 6] = *b"proton";
 /// `REFRESH_REDIRECT_URI`: sent with every token refresh.
@@ -369,6 +369,29 @@ pub(crate) fn verification_result(
     Ok(Some((token, kind)))
 }
 
+/// A client for Proton's API by the network of the work on this thread
+/// (`proxy::Route`): the proxy Settings → Network gives it, the profile's
+/// or the account's own, Tor included.
+pub(crate) fn api_client(
+    config: Arc<DeploymentConfig>,
+) -> protected_email_bridge::Result<ApiClient> {
+    api_client_for(config, crate::sync::proxy::Route::ambient())
+}
+
+/// `api_client` for `route`'s requests.
+pub(crate) fn api_client_for(
+    config: Arc<DeploymentConfig>,
+    route: crate::sync::proxy::Route,
+) -> protected_email_bridge::Result<ApiClient> {
+    ApiClient::with_options(
+        config,
+        protected_email_bridge::api::ClientOptions {
+            proxy: Some(crate::sync::proxy::reqwest_proxy_for(route)),
+            ..Default::default()
+        },
+    )
+}
+
 /// The argument that starts Picacho as Proton's verification window
 /// (`display::verify`) rather than as the app.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -416,8 +439,19 @@ fn verified(output: &[u8]) -> Option<HumanVerification> {
 /// On Android the page opens in an activity of its own, with a WebView
 /// (`VerifyActivity`); on iOS in a sheet over the app, with a WKWebView
 /// (packaging/ios/Verify.swift).
+///
+/// The page goes the sign-in's way (`route`, Settings → Network): a webview
+/// can't be given a proxy here, so it isn't shown where one is set rather
+/// than shown around it (`proxy::webview_proxy`).
 #[cfg(any(target_os = "android", target_os = "ios"))]
-fn verify_human(methods: &[String], token: &str, cancel: &AtomicBool) -> Result<HumanVerification> {
+fn verify_human(
+    methods: &[String],
+    token: &str,
+    cancel: &AtomicBool,
+    route: &crate::sync::proxy::Route,
+) -> Result<HumanVerification> {
+    let page = url::Url::parse(&verification_url(methods, token))?;
+    crate::sync::proxy::webview_proxy(route, &page)?;
     #[cfg(target_os = "android")]
     let shown = crate::android::verify(&verification_url(methods, token), cancel)?;
     #[cfg(target_os = "ios")]
@@ -430,9 +464,19 @@ fn verify_human(methods: &[String], token: &str, cancel: &AtomicBool) -> Result<
         None => bail!(t!("sync-proton-protons-check-was-closed-before-it")),
     }
 }
+/// The window's webview goes the sign-in's way (`route`, Settings →
+/// Network): given the proxy where one is set and it can take it, and not
+/// shown at all where it can't (`proxy::webview_proxy`).
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-fn verify_human(methods: &[String], token: &str, cancel: &AtomicBool) -> Result<HumanVerification> {
+fn verify_human(
+    methods: &[String],
+    token: &str,
+    cancel: &AtomicBool,
+    route: &crate::sync::proxy::Route,
+) -> Result<HumanVerification> {
     use std::io::Read;
+    let page = verification_url(methods, token);
+    let proxy = crate::sync::proxy::webview_proxy(route, &url::Url::parse(&page)?)?;
     // The window is WebView2's, whose loader is delay-loaded and whose
     // runtime Windows 10 may lack: asked here, as the check's process would
     // otherwise end without a word.
@@ -456,7 +500,11 @@ fn verify_human(methods: &[String], token: &str, cancel: &AtomicBool) -> Result<
         .with_context(|| t!("sync-proton-couldnt-open-a-window-for-protons"))?;
     if let Some(mut input) = child.stdin.take() {
         use std::io::Write as _;
-        let written = writeln!(input, "{}", verification_url(methods, token));
+        // Then the proxy, if any, on a line of its own (`display::verify`).
+        let written = writeln!(input, "{page}").and_then(|()| match &proxy {
+            Some(proxy) => writeln!(input, "{}", proxy.line()),
+            None => writeln!(input),
+        });
         drop(input);
         if let Err(e) = written {
             let _ = child.kill();
@@ -544,9 +592,11 @@ impl Login {
         cancel: &AtomicBool,
         verifying: &dyn Fn(),
     ) -> Result<Self> {
+        // The network of the work on this thread, taken before its runtime.
+        let route = crate::sync::proxy::Route::ambient();
+        let verify_route = route.clone();
         block_on(async {
-            crate::sync::proxy::ensure_routable(crate::sync::proxy::Unroutable::Proton)?;
-            let client = ApiClient::new(config).explained()?;
+            let client = api_client_for(config, route).explained()?;
             let mut hv = None;
             let mut checks = 0;
             loop {
@@ -563,7 +613,7 @@ impl Login {
                         }
                         checks += 1;
                         verifying();
-                        hv = Some(verify_human(&methods, &token, cancel)?);
+                        hv = Some(verify_human(&methods, &token, cancel, &verify_route)?);
                         if cancel.load(Ordering::Relaxed) {
                             bail!(t!("sync-proton-sign-in-cancelled"));
                         }
@@ -789,14 +839,12 @@ pub struct Events {
     pub notices: Vec<Notification>,
 }
 
-/// Ends a saved session at Proton (removing the account here).
+/// Ends a saved session at Proton (removing the account here), by the
+/// network of the work on this thread (the account's).
 pub fn sign_out(saved: &Saved) {
-    // Not through Tor: the session is only forgotten here.
-    if crate::sync::proxy::ensure_routable(crate::sync::proxy::Unroutable::Proton).is_err() {
-        return;
-    }
+    let route = crate::sync::proxy::Route::ambient();
     block_on(async {
-        if let Ok(client) = ApiClient::new(config()) {
+        if let Ok(client) = api_client_for(config(), route) {
             client.set_tokens(saved.tokens()).await;
             let _ = client.logout().await;
         }
@@ -880,9 +928,9 @@ impl Session {
                     .context(AccessFailure::Authentication)
             })?;
         let renewed = Arc::new(Mutex::new(None));
+        let route = crate::sync::proxy::Route::ambient();
         let ctx = block_on(async {
-            crate::sync::proxy::ensure_routable(crate::sync::proxy::Unroutable::Proton)?;
-            let client = ApiClient::new(config()).explained()?;
+            let client = api_client_for(config(), route).explained()?;
             client.set_tokens(saved.tokens()).await;
             let slot = renewed.clone();
             client

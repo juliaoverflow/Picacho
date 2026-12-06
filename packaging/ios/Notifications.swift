@@ -46,8 +46,12 @@ final class PicachoNotifications: NSObject, UNUserNotificationCenterDelegate {
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
+        // A delivery's announcement scheduled ahead (src/ios.rs
+        // `schedule_delivery`) neither: in front, the delivered mail shows
+        // in the list as it surfaces.
         if notification.request.trigger is UNPushNotificationTrigger
             || notification.request.content.userInfo["instant"] as? Bool == true
+            || notification.request.content.userInfo["delivery"] as? Bool == true
         {
             completionHandler([])
             return
@@ -107,6 +111,57 @@ public func picachoIosNotify(_ ptr: UnsafePointer<UInt8>?, _ len: Int) {
     UNUserNotificationCenter.current().add(request) { error in
         if let error {
             NSLog("Picacho: a notification couldn't be shown: %@", error.localizedDescription)
+        }
+    }
+}
+
+/// Schedules the notifications Rust described for the next delivery of
+/// held mail (src/ios.rs `schedule_delivery`): `prefix`, which the ids of
+/// those scheduled before begin with (they're taken away first), and
+/// `notes`, each as `picacho_ios_notify` takes them with `at`, the time to
+/// show it (Unix seconds). None: nothing is scheduled any more.
+@_cdecl("picacho_ios_schedule_notifications")
+public func picachoIosScheduleNotifications(_ ptr: UnsafePointer<UInt8>?, _ len: Int) {
+    guard let plan = picachoJSON(ptr, len) as? [String: Any],
+          let prefix = plan["prefix"] as? String, !prefix.isEmpty
+    else { return }
+    let notes = plan["notes"] as? [[String: Any]] ?? []
+    picachoScheduleDelivery(prefix: prefix, notes: notes)
+}
+
+/// Takes away the pending notifications whose ids begin with `prefix`,
+/// then schedules `notes` (see `picacho_ios_schedule_notifications`).
+func picachoScheduleDelivery(prefix: String, notes: [[String: Any]]) {
+    let center = UNUserNotificationCenter.current()
+    center.getPendingNotificationRequests { pending in
+        let stale = pending.map(\.identifier).filter { $0.hasPrefix(prefix) }
+        center.removePendingNotificationRequests(withIdentifiers: stale)
+        for note in notes {
+            let text = { (key: String) in note[key] as? String ?? "" }
+            guard text("id").hasPrefix(prefix),
+                  let at = (note["at"] as? NSNumber)?.doubleValue
+            else { continue }
+            let content = UNMutableNotificationContent()
+            content.title = text("title")
+            content.subtitle = text("subtitle")
+            content.body = text("body")
+            content.sound = .default
+            content.threadIdentifier = text("thread")
+            content.categoryIdentifier = text("category")
+            var info: [String: Any] = ["delivery": true]
+            if !text("target").isEmpty {
+                info["target"] = text("target")
+            }
+            content.userInfo = info
+            // At least a second ahead: iOS refuses a trigger in the past.
+            let wait = max(1, at - Date().timeIntervalSince1970)
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: wait, repeats: false)
+            let request = UNNotificationRequest(identifier: text("id"), content: content, trigger: trigger)
+            center.add(request) { error in
+                if let error {
+                    NSLog("Picacho: a delivery's notification couldn't be scheduled: %@", error.localizedDescription)
+                }
+            }
         }
     }
 }

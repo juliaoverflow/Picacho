@@ -78,6 +78,8 @@ pub fn task_of(v: &Value) -> Event {
         status: match status {
             "inProgress" => "IN-PROCESS",
             "completed" => "COMPLETED",
+            "waitingOnOthers" => crate::sync::ical::WAITING,
+            "deferred" => "DEFERRED",
             _ => "NEEDS-ACTION",
         }
         .to_owned(),
@@ -105,7 +107,7 @@ pub fn task_json(e: &Event, new: bool) -> Value {
         "title": e.summary,
         "body": {"content": e.description, "contentType": "text"},
         "importance": importance(e.priority),
-        "status": if e.completed { "completed" } else if e.status == "IN-PROCESS" { "inProgress" } else { "notStarted" },
+        "status": status_out(e),
         "categories": e.categories,
     });
     v["dueDateTime"] = match due_day(e) {
@@ -116,6 +118,20 @@ pub fn task_json(e: &Event, new: bool) -> Value {
         v["linkedResources"] = json!([link_json(e)]);
     }
     v
+}
+
+/// A task's status as To Do's (`taskStatus`): done, under way, waiting
+/// on others, deferred, or not started.
+fn status_out(e: &Event) -> &'static str {
+    if e.completed {
+        return "completed";
+    }
+    match e.status.as_str() {
+        "IN-PROCESS" => "inProgress",
+        crate::sync::ical::WAITING => "waitingOnOthers",
+        "DEFERRED" => "deferred",
+        _ => "notStarted",
+    }
 }
 
 fn link_json(e: &Event) -> Value {
@@ -365,6 +381,24 @@ mod tests {
     use super::*;
     use crate::sync::rest::test_server::{json as answer, start};
     use std::sync::{Arc, Mutex};
+
+    /// Every status To Do keeps is read and written back as it was;
+    /// waiting on others is the Board's Waiting.
+    #[test]
+    fn to_do_statuses_are_read_and_written() {
+        for (todo, ours) in [
+            ("notStarted", "NEEDS-ACTION"),
+            ("inProgress", "IN-PROCESS"),
+            ("waitingOnOthers", crate::sync::ical::WAITING),
+            ("deferred", "DEFERRED"),
+            ("completed", "COMPLETED"),
+        ] {
+            let e = task_of(&json!({"id": "A", "title": "T", "status": todo}));
+            assert_eq!(e.status, ours, "{todo}");
+            assert_eq!(e.completed, todo == "completed");
+            assert_eq!(task_json(&e, false)["status"], todo);
+        }
+    }
 
     /// To Do's JSON, as Microsoft documents it, read as a task and written
     /// back: importance is priority, the day due, Picacho's link.

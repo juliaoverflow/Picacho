@@ -75,7 +75,7 @@ print-more-pages-not-shown = { $count ->
        *[other] Mais { $count } páginas são impressas, não exibidas aqui
     }
 
-print-too-many-pages = Páginas demais: o que não couber em 1.000 páginas (ou 200 para uma mensagem) fica de fora.
+print-too-many-pages = Páginas demais: o que não couber em 5.000 páginas (ou 500 para uma mensagem) fica de fora, e as páginas avisam.
 
 print-nothing-to-print = Não há nada para imprimir.
 
@@ -110,3 +110,58 @@ print-saved-as-html = Salvo como HTML
 print-saved-as-text = Salvo como texto
 
 print-couldnt-save = Não foi possível salvar o arquivo: { $e }
+
+print-conversation-title = { $subject } ({ $count ->
+        [one] { $count } mensagem
+       *[other] { $count } mensagens
+    })
+
+print-print-conversation = Imprimir conversa…
+
+print-save-conversation-as-pdf = Salvar conversa como PDF…
+
+print-message-id = Message-ID
+
+print-message-of = Mensagem { $number } de { $count }
+
+print-only-the-preview = Só foi possível imprimir a prévia desta mensagem: ela não pôde ser baixada por inteiro.
+
+print-date-span = { $first } – { $last }
+
+print-people = Pessoas: { $people }
+
+print-people-and-more = Pessoas: { $people } e mais { $count ->
+        [one] { $count }
+       *[other] { $count }
+    }
+
+print-printed-on = Impresso em { $date }
+
+print-subject = Assunto
+
+print-page = Página
+
+print-contents = Sumário
+
+print-contents-page = Começar com uma página de sumário
+
+print-archival = PDF de arquivamento (PDF/A-2b) ao salvar
+
+print-message-cut-short = Esta mensagem continua além do máximo de páginas impressas para uma mensagem: o restante fica de fora.
+
+print-messages-left-out = { $count ->
+        [one] Mais { $count } mensagem não foi impressa: uma impressão para em { $pages } páginas.
+       *[other] Mais { $count } mensagens não foram impressas: uma impressão para em { $pages } páginas.
+    }
+
+print-laying-out-messages = Diagramando a mensagem { $done } de { $count }…
+
+print-progress = Preparando a mensagem { $done } de { $count }…
+
+print-saved-not-archival = Salvo como PDF; não foi possível torná-lo de arquivamento (PDF/A), então é um PDF comum.
+
+print-finding-conversation = Buscando o restante da conversa…
+
+print-conversation-not-completed = Não foi possível acessar o servidor: só as mensagens da conversa que estão neste dispositivo foram incluídas.
+
+print-saved-archival-outlined = Salvo como PDF de arquivamento (PDF/A). Parte do texto foi desenhada como formas e não pode ser pesquisada: a fonte dele não permite ser incorporada.

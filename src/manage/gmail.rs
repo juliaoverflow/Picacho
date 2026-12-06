@@ -168,6 +168,7 @@ impl Backend {
         Ok(session)
     }
     fn open_gmail(&self, a: &Account, secret: &Secret) -> Result<Session> {
+        let _route = crate::sync::proxy::scope(&a.id);
         Session::open(
             &api_base(a, gmail::BASE),
             &secret.access_token,
@@ -181,6 +182,7 @@ impl Backend {
         a: &Account,
         work: impl FnOnce(&Session) -> Result<T>,
     ) -> Result<T> {
+        let _route = crate::sync::proxy::scope(&a.id);
         let session = self.gmail_session(a)?;
         let result = work(&session);
         if let Err(e) = &result {
@@ -195,6 +197,7 @@ impl Backend {
     /// Signs in to check the account (adding or reconnecting it): the
     /// mailbox must be the address signed in with.
     pub(super) fn check_gmail(&self, a: &Account, secret: &Secret) -> Result<()> {
+        let _route = crate::sync::proxy::scope(&a.id);
         let s = self.open_gmail(a, secret)?;
         let profile = s.profile()?;
         ensure!(
@@ -630,8 +633,9 @@ impl Backend {
                     }
                 }
                 // Gmail has no flags for replies, forwards or receipts:
-                // these stay on this computer.
-                Change::Mark(_) => Ok(()),
+                // these stay on this computer. Nor any for pins:
+                // `Backend::set_pinned` keeps those here.
+                Change::Mark(_) | Change::Pin(_) => Ok(()),
             }
         })
     }

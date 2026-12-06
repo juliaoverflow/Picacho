@@ -64,3 +64,7 @@ outgoing-cloud-shared-as-links = Files shared as links:
 # The text of a redirected message sent as an attachment, where the
 # account's service can't redirect mail as it is
 outgoing-redirect-attached = The redirected message is attached.
+
+# Before a list of free times written into a message (Insert Available
+# Times), a line for each day. $zone: the time zone the times are in
+outgoing-available-times = Here are some times that work for me ({ $zone }):

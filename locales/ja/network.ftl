@@ -111,11 +111,26 @@ network-save = 保存
 network-saving = 保存中…
 network-saved = ネットワークの設定を保存しました。
 
-sync-proxy-not-through-tor = Proton Mail はまだ Tor 経由で接続できません。接続は Proton 独自のクライアントが行うため、Tor を迂回してしまいます。このアカウントを使うには、設定 → ネットワーク で別の設定を選んでください。
-network-proton-system = Proton Mail アカウントは、この設定ではなくシステムのプロキシ設定を使って接続します。
-network-proton-tor = Proton Mail アカウントは Tor 経由では接続しません。接続が Tor を迂回してしまうためです。
 sync-proxy-kerberos-not-through-tor = Kerberos サインインは Tor を経由できません。システムの Kerberos がレルムのサーバーに直接接続するため、Tor を迂回してしまいます。設定 → ネットワーク で別の設定を選ぶか、別の方法でサインインしてください。
 network-kerberos-tor = Kerberos でサインインするアカウントは Tor 経由では接続しません。システムの Kerberos が Tor を迂回してレルムのサーバーに接続してしまうためです。
 network-kerberos-direct = Kerberos サインインは、このプロキシではなく、システムの Kerberos の設定（krb5.conf または Windows ドメイン）に従ってレルムのサーバーに問い合わせます。メールサーバー自体への接続はプロキシを経由します。
 sync-proxy-pac-stopped-running = PAC ファイルを停止しました。実行時間が長すぎるか、メモリを使いすぎました。
 sync-proxy-pac-no-process = PAC ファイルを実行するプロセスを開始できませんでした: { $error }
+
+## アカウント独自のネットワーク設定
+
+network-applies-to = 設定の対象
+network-applies-to-profile = すべてのアカウント（プロファイル）
+network-account-own = { $account }（独自の設定）
+network-account-explained = { $account } はプロファイルの設定の代わりに独自の方法で接続できます。Tor や独自のプロキシを経由したり、サーバーに直接接続したりでき、ほかのアカウントはプロファイルの設定のままです。
+network-accounts-own = 独自の設定があるアカウント: { $accounts }。
+network-mode-profile = プロファイルの設定
+network-account-follows = { $account } はプロファイルの設定（{ $mode }）に従います。
+network-account-everything = このアカウントのすべての接続（メールサーバーへの接続と Web リクエスト）がこの方法を使います。
+network-proton-push-tor = Proton Mail のプッシュ通知は Tor 経由では届きません。通知は Firebase 独自の接続で届くため、Tor を迂回してしまいます。代わりに Picacho が新着メールを確認します。
+sync-proxy-proton-push-not-through-tor = Proton Mail のプッシュ通知は Tor を経由できません。通知は Firebase 独自の接続で届くため、Tor を迂回してしまいます。代わりに Picacho が新着メールを確認します。
+sync-proxy-webview-cannot-follow = Proton が本人確認を求めていますが、ここではこのネットワーク設定で確認画面を表示できません。確認ウィンドウはパスワードを求めるプロキシを使えず、このシステムではプロキシ自体を使えません。サインインするには 設定 → ネットワーク で別の設定を選び、その後この設定に戻してください。
+
+network-set-by-organization = Picacho の接続方法は組織が設定しているため、これらの設定はここでは変更できません。
+
+network-organization-default = 組織がこれらの設定を推奨しています。ご自身の設定を保存すると置き換わります。

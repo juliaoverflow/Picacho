@@ -1,0 +1,85 @@
+# Developing Picacho
+
+Reference for building, checking and releasing. For the code map, see `ARCHITECTURE.md`. For per-platform user build steps, see `README.md`.
+
+## Toolchain
+
+- Rust 1.98+ (edition 2024). Don't raise it: the Flatpak builds with the GNOME SDK's Rust.
+- Linux: dev libraries for ALSA, X11/XCB, XKB, Wayland, fontconfig, FreeType, Vulkan, EGL, OpenSSL, D-Bus, Secret Service, and WebKitGTK 4.1 + GTK 3 (Proton's verification window, `--proton-verify`).
+- macOS: Xcode (`xcodebuild -downloadComponent MetalToolchain` if Metal is missing), XcodeGen.
+- Windows: MSVC, Windows SDK, Perl, .NET 8+ (WiX from `.config/dotnet-tools.json`).
+- Android: SDK/NDK, JDK 17+, `cargo-ndk`, `aarch64-linux-android` and `x86_64-linux-android` targets.
+- iOS: Xcode signed in, XcodeGen, the `aarch64-apple-ios` target.
+
+## Patched crates
+
+`[patch]` in `Cargo.toml` points at `../Picacho-Patches/<crate>/crate`. Each entry's comment says why it is patched. `scripts/check-patches.sh` (CI and release) refuses `path = "../…"` and git dependencies without a 40-hex `rev`. To change a patch: push Picacho-Patches, set `rev`, then run `cargo update -p <crate>`. `Cargo.lock` pins `command-fds` 0.3.1 and `libc` 0.2.183 because GPUI's `xattr` uses Linux's removed `ENOATTR`.
+
+## Features
+
+Default: `pinal` (Pinal Mail in Add Account), `envoy` (on-device translation), `qwen3` (on-device summaries). Optional: `sample-data` (fictional inbox for UI work), `stalls` (Linux stall watchdog, never in releases).
+
+## Running
+
+```sh
+cargo run --release --locked
+cargo run --features sample-data
+PICACHO_MOBILE=1 cargo run               # phone UI in a window
+PICACHO_HOME=/tmp/picacho-dev cargo run  # isolated profile
+```
+
+## Tests
+
+- About 2,600 tests. CI runs `cargo test --locked` on macOS, `scripts/l10n/coverage.py --check` on Ubuntu, and Windows MSI builds with widget tests.
+- Local-AI tests download models once into `target/test-models` (pinned in `src/manage/local_ai/mod.rs`), so the first run needs network access.
+- `#[ignore]` tests are live tests. Their file headers say how to run them (for example `manage/pinal_tests.rs`). Dovecot comparisons use `scripts/local-mail-server.py` with `PICACHO_DOVECOT_PREFIX`.
+
+## Cross-target checks
+
+- Windows from Linux: `cargo clippy --target x86_64-pc-windows-gnu`.
+- Android: `cargo ndk -t arm64-v8a clippy --lib`.
+- Platform slices from any OS: `scripts/check-{macos-shares,ios-paste,ios-rich-clipboard,ios-secret-clipboard,spotlight,tray}.sh`.
+
+## Packaging
+
+These scripts load `.env` (keys documented in `.env.example`).
+
+| Script | Output |
+| --- | --- |
+| `scripts/bundle.sh` | `dist/Picacho.app` (macOS) or `dist/picacho` (Linux) |
+| `scripts/package-linux.sh [deb\|rpm\|appimage]` | `dist/linux/` |
+| `scripts/flatpak-local.sh` | Local Flatpak |
+| `scripts/bundle-windows.ps1` | `dist\Picacho-<ver>-<arch>.msi` (with `picacho-cli.exe`, the console shim, as `bin\picacho.exe`) |
+| `scripts/bundle-windows.sh` | Debug exe cross-built from Linux |
+| `scripts/build-android.sh` | APKs (`fdroid`, `play` flavours) |
+| `scripts/bundle-ios.sh` | iOS app installed on a device |
+
+## Debugging
+
+- `PICACHO_DEV_DIR=<dir>` (debug builds): drive the window from `<dir>/cmd` (see `src/display/devdriver.rs`).
+- Stalls: build with `--features stalls` and `CARGO_PROFILE_RELEASE_STRIP=false CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`, run with `PICACHO_STALLS=1`, and read `stalls.txt` in the logs folder (needs `eu-stack`).
+- Logs: `~/.local/state/picacho` on Linux.
+- CLI: `picacho unread|search|sync|lock|compose|capabilities|schema|help` (`docs/usage/cli-mcp.md`). On Windows, try release-mode behaviour through the console shim: `cargo build --release` then `target\release\picacho-cli.exe unread` (it starts the `picacho.exe` beside it and waits). A new command or request option goes in the registry (`manage/automation/operations.rs`, schema in `schema.rs`) and, when the socket answers it, in `CAPABILITIES` (never in `BASELINE`); `PROTOCOL` changes only for what an older peer would misread. `scripts/check-json-schemas.py` checks every schema with Python's `jsonschema` (in a virtual environment: `pip install jsonschema`) besides the tests' own validator: that each is valid draft 2020-12 and passes or fails each value the schema tests try as they do (it runs the ignored `schemas_agree_with_another_validator`, which writes them to `PICACHO_SCHEMA_SAMPLES`). What programs and agents read is held to golden files (`src/manage/automation/golden/`, `src/manage/mcp/golden/`): a change to a schema, an envelope, an error code or the MCP server's tools fails `cargo test --locked conformance` until `PICACHO_UPDATE_GOLDEN=1 cargo test --locked conformance` writes them again; review the difference, and raise `SCHEMA_VERSION` where a field's meaning changed or one went away. `tests/mcp_stdio.rs` holds the built binary to the same files (`cargo test --locked --test mcp_stdio`).
+
+## Branches and releases
+
+- `dev` is where changes land. `beta` publishes the rolling beta on every push. `stable` takes PRs only, and merging tags `vX.Y.Z`. Work happens on `feat/*` and `fix/*` branches.
+- To release: bump the version in `Cargo.toml`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD`, then open a PR into `stable`. Signing happens only in `release.yml`.
+
+## Verification record
+
+After a significant change, append to `VERIFICATION.md`:
+
+```
+## <Topic> (<Month D, YYYY>)
+
+Verified on <OS/arch> with Rust <ver>: <commands> pass (N passed, M ignored).
+
+Tests cover: …
+
+Not verified here: …
+```
+
+## Docs to keep current
+
+`ARCHITECTURE.md` (subsystems and entry points), `SYNCHRONIZATION.md` (protocols), `DISPLAY.md` (view behaviour), `USAGE.md` and `usage/*.md` (user-facing behaviour, one page per area), `PUSH.md`, `ZERO-ACCESS.md`, `TRANSLATING.md`, `README.md` (build steps and features).

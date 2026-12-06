@@ -146,6 +146,7 @@ fn autodiscover_auth(a: &Account, secret: &Secret) -> Auth {
 
 impl Backend {
     fn ews_session(&self, a: &Account) -> Result<Arc<Session>> {
+        let _route = crate::sync::proxy::scope(&a.id);
         let now = chrono::Utc::now().timestamp();
         if let Some((s, expires)) = self.ews.lock().unwrap().get(&a.id)
             && *expires > now + 120
@@ -177,6 +178,7 @@ impl Backend {
         a: &Account,
         work: impl FnOnce(&Session) -> Result<T>,
     ) -> Result<T> {
+        let _route = crate::sync::proxy::scope(&a.id);
         let session = self.ews_session(a)?;
         let result = work(&session);
         if let Err(e) = &result {
@@ -190,6 +192,7 @@ impl Backend {
     /// Signs in to check the account (adding or reconnecting it). Where no
     /// EWS address was given, Autodiscover finds it (kept in the account).
     pub(super) fn check_ews(&self, a: &mut Account, secret: &Secret) -> Result<()> {
+        let _route = crate::sync::proxy::scope(&a.id);
         if a.ews_url.is_empty()
             && let Ok(Some(found)) = ews::autodiscover(
                 &a.email,
@@ -289,6 +292,7 @@ impl Backend {
         mail.remote_folder = remote;
         mail.unread = !m.read;
         mail.starred = m.flagged;
+        mail.set_pinned(m.pinned);
         mail.answered = matches!(m.last_verb, Some(102 | 103));
         mail.forwarded = m.last_verb == Some(104);
         if m.size > 0 {
@@ -558,6 +562,7 @@ impl Backend {
         self.with_ews(a, |s| match change {
             Change::Read(read) => s.set_read(&all, *read).map(|_| false),
             Change::Star(star) => s.set_flagged(&all, *star).map(|_| false),
+            Change::Pin(pin) => s.set_pinned(&all, *pin).map(|_| false),
             Change::Mark(Mark::Answered) => s.set_last_verb(&all, 102).map(|_| false),
             Change::Mark(Mark::Forwarded) => s.set_last_verb(&all, 104).map(|_| false),
             Change::Mark(Mark::ReceiptHandled) => Ok(false),
@@ -599,6 +604,16 @@ impl Backend {
                     }
                     _ => unreachable!("a move"),
                 };
+                // A pin stays with its folder: pinned items moved elsewhere
+                // are unpinned first (the property moves with the item).
+                let pinned: Vec<String> = current
+                    .iter()
+                    .filter(|m| m.pinned())
+                    .filter_map(|m| ews_id(a, m).map(str::to_owned))
+                    .collect();
+                if !pinned.is_empty() {
+                    s.set_pinned(&pinned, false)?;
+                }
                 let new_ids = s.move_to(&all, &target)?;
                 // The rows take their new ids; the old ones are kept a while.
                 let mut moved: Vec<(String, String)> = self
@@ -621,6 +636,7 @@ impl Backend {
                     let mut row = m.clone();
                     row.id = row_id(a, &new);
                     row.folder = folder;
+                    row.set_pinned(false);
                     row.remote_folder = if folder == Folder::Other {
                         remote.clone()
                     } else {
@@ -808,15 +824,40 @@ impl Backend {
     }
     /// Sends through Exchange, which keeps it in Sent Items; with
     /// `hold_until`, Exchange holds it until then.
+    /// Sent as a shared mailbox whose copy is to be kept in its own Sent
+    /// Items (`delegation::copy_to`), the copy is saved there where
+    /// Exchange lets the account; otherwise in the account's, and the note
+    /// returned says so.
     pub(super) fn send_ews(
         &self,
         a: &Account,
         d: &Draft,
         raw: &[u8],
         hold_until: Option<i64>,
-    ) -> Result<()> {
+    ) -> Result<Option<String>> {
         let raw = crate::sync::smtp::with_bcc(raw.to_vec(), d)?;
-        self.with_ews(a, |s| s.send(&raw, hold_until))
+        let mailbox = crate::manage::delegation::copy_to(a, d);
+        let saved_there = self.with_ews(a, |s| s.send_saving(&raw, hold_until, mailbox))?;
+        Ok(mailbox
+            .filter(|_| !saved_there)
+            .map(|m| t!("manage-delegation-copy-unreachable", mailbox = m.to_owned())))
+    }
+    /// The shared and others' mailboxes an Exchange account may open, as
+    /// Autodiscover lists them: candidates to send as (Settings).
+    pub fn ews_shared_mailboxes(
+        &self,
+        a: &Account,
+    ) -> Result<Vec<crate::sync::ews::SharedMailbox>> {
+        ensure!(a.ews(), t!("manage-delegation-no-shared-list"));
+        let mut found = self.with_ews(a, |s| s.shared_mailboxes())?;
+        found.retain(|m| {
+            !m.email.eq_ignore_ascii_case(&a.email)
+                && !a
+                    .identities
+                    .iter()
+                    .any(|i| i.email.eq_ignore_ascii_case(&m.email))
+        });
+        Ok(found)
     }
     pub(super) fn file_sent_copy_ews(&self, a: &Account, raw: &[u8]) -> Result<()> {
         self.with_ews(a, |s| s.import(raw, "sentitems", true).map(drop))

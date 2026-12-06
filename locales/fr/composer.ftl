@@ -537,3 +537,85 @@ composer-autocrypt-discourages-encrypting = Certains destinataires pourraient ne
 composer-autocrypt-no-key-yet = Aucune clé n'est encore connue pour certains destinataires ; Picacho les recherche à l'envoi et indique ceux qui n'en ont pas.
 
 composer-autocrypt-discouraged-doubt = Certains destinataires pourraient ne pas pouvoir lire le courrier chiffré : leur clé est ancienne ou provient uniquement d'un message de quelqu'un d'autre (Autocrypt).
+
+composer-available-times = Insérer mes disponibilités…
+composer-available-title = Insérer mes disponibilités
+composer-available-close = Fermer les disponibilités
+composer-available-explained = Vos créneaux libres pendant vos heures de travail, d’après le calendrier, écrits à l’emplacement du curseur.
+composer-available-length = Durée de la réunion
+composer-available-minutes = { $minutes } min
+composer-available-within = Dans les
+composer-available-days = { $days ->
+        [one] 1 jour
+       *[other] { $days } jours
+    }
+composer-available-also-in = Afficher aussi les heures en
+composer-available-zone-hint = Sa ville ou son fuseau (facultatif)
+composer-available-looking = Consultation de votre calendrier…
+composer-available-none = Aucun créneau libre dans vos heures de travail sur cette période.
+composer-available-no-calendar = Connectez un calendrier pour proposer vos disponibilités.
+composer-available-insert = Insérer
+composer-slash-available = Disponibilités
+composer-slash-available-detail = Vos disponibilités d’après le calendrier
+
+# Plus addressing (you+tag@domain) in From.
+composer-plus-tag = +étiquette
+composer-plus-tag-make = Envoyer depuis une adresse +étiquette, créée pour le destinataire
+composer-plus-tag-another = Créer une autre étiquette
+composer-plus-tag-remove = Envoyer depuis l’adresse sans étiquette
+composer-plus-tag-placeholder = étiquette
+composer-plus-tag-invalid = « { $tag } » ne peut pas être une étiquette : utilisez des lettres, chiffres, « - », « _ » ou « . », jusqu’à 40.
+
+composer-assist = Aide à la rédaction
+
+composer-assist-menu-caption = Agit sur ce que vous avez sélectionné, ou sur tout ce que vous avez écrit.
+
+composer-assist-replies = Suggérer des réponses
+
+composer-assist-expand = Rédiger en entier
+
+composer-assist-professional = Rendre plus professionnel
+
+composer-assist-friendly = Rendre plus amical
+
+composer-assist-concise = Rendre plus concis
+
+composer-assist-proofread = Corriger
+
+composer-assist-slash-detail = Aide à la rédaction, sur cet appareil
+
+composer-assist-working = Rédaction sur cet appareil…
+
+composer-assist-stop = Arrêter
+
+composer-assist-close = Fermer
+
+composer-assist-try-again = Réessayer
+
+composer-assist-replace = Remplacer
+
+composer-assist-open-settings = Ouvrir les réglages
+
+composer-assist-unchanged = Aucune correction nécessaire.
+
+composer-assist-ready = Une suggestion est prête.
+
+composer-assist-replies-ready = { $count ->
+        [one] { $count } réponse suggérée.
+       *[other] { $count } réponses suggérées.
+    }
+
+composer-assist-changes = { $count ->
+        [one] { $count } modification
+       *[other] { $count } modifications
+    }
+
+composer-assist-written-by = Rédigé par { $service }. Relisez-le avant de l'envoyer : il peut se tromper.
+
+composer-assist-on-device = Fonctionne sur cet appareil. Rien n'est envoyé ni conservé.
+
+composer-assist-not-in-html = L'aide à la rédaction agit sur le texte du message, pas sur du HTML écrit à la main.
+
+composer-assist-select-text = Cette partie contient des images, des tableaux ou des lignes. Sélectionnez le texte à traiter.
+
+composer-assist-changed = Le texte a changé depuis cette rédaction. Réessayez.

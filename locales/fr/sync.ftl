@@ -2166,3 +2166,15 @@ sync-oauth-dropbox-port-busy = Une autre app utilise le port { $port }, où Drop
 sync-oauth-dropbox-not-registered = Cette version de Picacho n'a pas de clé d'application Dropbox (PICACHO_DROPBOX_APP_KEY dans Réglages → Développeur → Configuration).
 
 sync-proton-drive-no-access = Proton ne donne à la session avec laquelle Picacho s'est connecté ({ $app }) aucun accès à Proton Drive. Ses portées : { $scopes }.
+
+# src/sync/fido_secret.rs: security keys' hmac-secret.
+
+fido-secret-this-security-key-isnt-set-up = Cette clé de sécurité n'est pas configurée pour cela. Utilisez-en une autre, ou configurez celle-ci dans Réglages → Confidentialité.
+
+fido-secret-this-security-key-has-no-hmac-secret = Cette clé de sécurité ne peut pas garder de secret pour Picacho (il lui manque l'extension hmac-secret de FIDO2). La plupart des clés FIDO2 l'ont ; les anciennes clés U2F seulement ne l'ont pas.
+
+fido-secret-this-security-key-no-longer-verifies = Cette clé de sécurité a été configurée avec son code PIN, mais n'en a plus (a-t-elle été réinitialisée ?). Définissez-lui à nouveau un code PIN, ou utilisez une autre clé.
+
+fido-secret-the-security-key-didnt-answer = La clé de sécurité n'a pas répondu. Réessayez.
+
+sync-smtp-the-plus-address-tag-isnt-valid = « { $tag } » ne peut pas être une étiquette d’adresse plus : utilisez des lettres, chiffres, « - », « _ » ou « . », jusqu’à 40, sur une adresse sans « + » propre.

@@ -128,6 +128,16 @@ settings-trusted-sites = Sites de confiance
 
 settings-links-to-sites-you-trust-open = Faites confiance à un site depuis l'avertissement d'un lien.
 
+settings-senders = Expéditeurs
+
+settings-warn-about-look-alike-senders = Avertir pour les expéditeurs qui en imitent d'autres
+
+settings-warn-about-look-alike-senders-caption = Signale le courrier qui utilise le nom d'une personne que vous connaissez depuis une autre adresse, ou qui vient d'un domaine imitant un domaine avec lequel vous correspondez.
+
+settings-trusted-senders = Expéditeurs de confiance
+
+settings-trusted-senders-caption = Le courrier de ces adresses n'est pas remis en question.
+
 settings-remove = Retirer
 
 settings-below-the-message = Sous le message
@@ -366,6 +376,20 @@ settings-through = Via { $host }
 
 settings-through-s-server = Via le serveur de { $email }
 
+settings-identity-whose-mailbox = De quelle boîte
+
+settings-identity-own = La mienne
+
+settings-identity-send-as = Envoyer en tant que
+
+settings-identity-on-behalf = Envoyer de la part de
+
+settings-identity-own-caption = Une de vos propres adresses.
+
+settings-identity-send-as-caption = Une boîte partagée ou appartenant à quelqu'un d'autre pour laquelle vous avez l'autorisation « Envoyer en tant que » (Exchange, Microsoft 365). Les destinataires ne voient que cette boîte.
+
+settings-identity-on-behalf-caption = Une boîte appartenant à quelqu'un d'autre pour laquelle vous avez l'autorisation « Envoyer de la part de ». Les destinataires voient « vous de la part de » cette boîte ; les réponses vont à elle, les rejets à vous, et votre propre certificat ou clé signe.
+
 settings-edit = Modifier
 
 settings-remove-address = @Supprimer l'adresse
@@ -468,6 +492,18 @@ settings-markdown-shortcuts = Raccourcis Markdown
 
 settings-markdown-shortcuts-caption = Saisir "- ", "1. ", "> " ou "## " commence une liste, une citation ou un titre, et le texte en **gras**, *italique*, `code` et ~~barré~~ est mis en forme pendant la saisie. Saisissez "/" pour en voir plus.
 
+settings-code-and-math = Code et mathématiques
+
+settings-highlight-code = Coloration du code
+
+settings-highlight-code-caption = Les blocs de code des messages mis en forme sont envoyés colorés selon le langage. Indiquez le langage après les ``` qui ouvrent un bloc (```python), ou Picacho le reconnaît.
+
+settings-code-colors = Couleurs du code
+
+settings-render-math = Afficher les formules LaTeX
+
+settings-render-math-caption = Les équations entre $…$ ou \(…\) dans le texte, et entre $$…$$ ou \[…\] sur leurs propres lignes, sont envoyées sous forme d'images ; le LaTeX reste dans la version texte brut et s'affiche là où les images sont bloquées.
+
 settings-send-pictures-at = Envoyer les images à
 
 settings-send-pictures-at-caption = Les photos plus grandes que cela sont réduites à l'envoi, sans le lieu de prise de vue. Chaque message peut choisir autrement.
@@ -475,3 +511,26 @@ settings-send-pictures-at-caption = Les photos plus grandes que cela sont rédui
 settings-large-attachments = Grosses pièces jointes
 
 settings-backup-sync = Sauvegarde et synchronisation
+
+# Settings → Reading's group about how conversations are shown
+settings-conversations = Conversations
+
+settings-thread-tree = Afficher les conversations en arbre
+
+settings-thread-tree-explained = Décaler chaque réponse sous le message auquel elle répond, plutôt que de les lister de la plus ancienne à la plus récente.
+
+settings-identity-copy-to-mailbox = Conserver les copies envoyées dans ses éléments envoyés
+
+settings-identity-copy-to-mailbox-caption = Ce que vous envoyez avec cette boîte est conservé dans les éléments envoyés de cette boîte, où tous ceux qui la partagent le voient, plutôt que dans les vôtres. Nécessite l'accès à la boîte elle-même ; Microsoft 365 le demande une fois dans le navigateur.
+
+settings-shared-mailboxes = Boîtes partagées
+
+settings-shared-mailboxes-caption = Celles qu'Exchange vous laisse ouvrir. Ajoutez-en une pour envoyer depuis elle ; Exchange indique si vous le pouvez au premier envoi.
+
+settings-shared-mailboxes-find = Rechercher
+
+settings-shared-mailboxes-looking = Recherche…
+
+settings-shared-mailboxes-none = Aucune boîte partagée à ajouter.
+
+settings-shared-mailboxes-add = Ajouter

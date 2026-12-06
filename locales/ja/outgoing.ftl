@@ -40,3 +40,5 @@ outgoing-this-only-says-the-message-was = これはメッセージが表示さ�
 outgoing-cloud-shared-as-links = リンクとして共有されたファイル:
 
 outgoing-redirect-attached = リダイレクトされたメッセージを添付しています。
+
+outgoing-available-times = 以下の時間でしたら都合がつきます（{ $zone }）：

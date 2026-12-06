@@ -323,3 +323,69 @@ organize-favorites-empty = Escolha Adicionar às favoritas no menu de uma pasta 
 organize-favorite-not-here = Não exibida: a conta ou a pasta dela não está aqui, ou não está neste espaço de trabalho
 
 organize-favorite-move-down = @Mover para baixo
+
+organize-includes-mail-similar-in-meaning = Inclui também e-mails de significado parecido
+
+organize-run-extension = Enviar à extensão
+
+organize-no-extensions-yet = Nenhuma extensão está instalada neste computador ainda: veja Extensões abaixo.
+
+organize-extension-caption = A extensão recebe o remetente, os destinatários, o assunto e a data da mensagem, e o que o extension.json dela permite ler. A resposta dela só pode marcar, destacar com estrela, etiquetar ou acrescentar uma nota, conforme o extension.json permitir.
+
+organize-extension-not-installed-here = A extensão dela não está instalada neste computador
+
+organize-extension-not-allowed-here = A extensão dela não roda neste computador até você permitir
+
+organize-extensions-title = Extensões
+
+organize-extensions-none = Nenhuma extensão ainda. Uma extensão é uma pasta em { $path } com um extension.json que indica seu programa e o que ela pode ler e fazer: um app de notas, um rastreador de problemas ou um CRM pode então receber mensagens de regras e do menu de uma mensagem, como JSON tipado.
+
+organize-extensions-intro = As extensões são pastas em { $path }. Cada uma só roda depois de permitida aqui, e pergunta de novo se o extension.json dela mudar o que ela executa ou pode fazer.
+
+organize-extensions-confined = Neste computador, uma extensão escreve apenas na própria pasta e nas que o extension.json dela indica, e só usa a rede se o extension.json disser "network": true.
+
+organize-extensions-confined-files = Neste computador, uma extensão escreve apenas na própria pasta e nas que o extension.json dela indica; este sistema não consegue impedir que ela use a rede.
+
+organize-extensions-not-confined = Este sistema não consegue manter uma extensão em suas próprias pastas nem longe da rede: ela roda com os seus direitos, como qualquer programa que você instala.
+
+organize-extensions-uses-network = Usa a rede.
+
+organize-extensions-writes-to = Escreve em { $places }.
+
+organize-extensions-show-folder = Mostrar pasta
+
+organize-extensions-not-allowed = Não permitida neste computador: regras e menus não a executam.
+
+organize-extensions-reads-envelope = remetente, destinatários, assunto e data
+
+organize-extensions-reads-text = o texto da mensagem
+
+organize-extensions-reads-source = a mensagem inteira
+
+organize-extensions-writes-mark = marcar como lida ou não lida
+
+organize-extensions-writes-star = marcar com estrela
+
+organize-extensions-writes-label = adicionar etiquetas
+
+organize-extensions-writes-note = acrescentar à nota
+
+organize-extensions-permissions = Recebe { $reads }. Pode { $writes }.
+
+organize-extensions-permissions-read-only = Recebe { $reads }. Não altera nada.
+
+organize-extensions-send-to = Enviar a { $name }
+
+organize-extensions-sending = Enviando a { $name }…
+
+organize-extensions-answered = { $name }: { $log }
+
+organize-extensions-sent = { $count ->
+    [one] Enviada a { $name }.
+   *[other] { $count } mensagens enviadas a { $name }.
+}
+
+organize-extensions-refused = { $count ->
+    [one] Ela pediu uma coisa que não é permitida, e isso foi deixado de fora.
+   *[other] Ela pediu { $count } coisas que não são permitidas, e isso foi deixado de fora.
+}

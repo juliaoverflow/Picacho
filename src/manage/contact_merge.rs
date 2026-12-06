@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 /// A phone number to compare: its digits, the last nine where it has more
 /// (so `+46 70 123 45 67` and `070-123 45 67` are the same number). Too
 /// short a number (an extension) isn't compared.
-fn phone_key(phone: &str) -> Option<String> {
+pub(crate) fn phone_key(phone: &str) -> Option<String> {
     let digits: String = phone.chars().filter(char::is_ascii_digit).collect();
     if digits.len() < 6 {
         return None;

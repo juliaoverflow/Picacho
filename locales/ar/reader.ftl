@@ -91,6 +91,26 @@ reader-show-the-plain-text-version = إظهار نسخة النص العادي
 reader-remote-images-and-styles-load-from = تُحمَّل الصور والأنماط البعيدة من خوادم المرسل
 reader-remote-images-are-blocked-so-senders = الصور البعيدة محظورة حتى لا يعرف المرسلون أنك فتحت هذه الرسالة
 reader-remote-images = الصور البعيدة
+
+reader-trackers-blocked = { $count ->
+        [zero] لم تُحظر أي صورة تتبع مخفية
+        [one] حُظرت صورة تتبع مخفية واحدة تُعلم المرسل بموعد فتحك لهذه الرسالة
+        [two] حُظرت صورتا تتبع مخفيتان تُعلمان المرسل بموعد فتحك لهذه الرسالة
+        [few] حُظرت { $shown } صور تتبع مخفية تُعلم المرسل بموعد فتحك لهذه الرسالة
+        [many] حُظرت { $shown } صورة تتبع مخفية تُعلم المرسل بموعد فتحك لهذه الرسالة
+       *[other] حُظرت { $shown } صورة تتبع مخفية تُعلم المرسل بموعد فتحك لهذه الرسالة
+    }
+
+reader-trackers-blocked-from = { $count ->
+        [zero] لم يُحظر أي متتبع: { $providers }
+        [one] حُظر متتبع واحد يُعلم المرسل بموعد فتحك لهذه الرسالة: { $providers }
+        [two] حُظر متتبعان يُعلمان المرسل بموعد فتحك لهذه الرسالة: { $providers }
+        [few] حُظرت { $shown } متتبعات تُعلم المرسل بموعد فتحك لهذه الرسالة: { $providers }
+        [many] حُظر { $shown } متتبعًا يُعلم المرسل بموعد فتحك لهذه الرسالة: { $providers }
+       *[other] حُظر { $shown } متتبع يُعلم المرسل بموعد فتحك لهذه الرسالة: { $providers }
+    }
+
+reader-trackers-separator = { "، " }
 reader-view-headers = عرض الترويسات
 reader-view-html = عرض HTML
 reader-view-raw = عرض المصدر الخام
@@ -143,3 +163,48 @@ reader-converted-by = { $known ->
 reader-converted-a-server = خادم
 reader-converted-another-form = صيغة أخرى
 reader-remote-content-for-this-sender = المحتوى البعيد لهذا المرسل
+
+reader-thread-show-as-tree = شجرة
+
+reader-thread-show-by-date = حسب التاريخ
+
+# The open message, where a conversation's tree lists it
+reader-thread-reading = تقرؤها الآن
+
+# A hunk of a patch in a message, quoted alone in a reply to comment under it
+reader-quote-hunk = اقتباس في الرد
+
+reader-copy-hunk = نسخ المقطع
+
+reader-hunk-copied = نُسخ المقطع
+
+reader-hunk-too-large-to-copy = المقطع أكبر من أن تتسع له حافظة Android
+
+reader-patch-more-lines = { $count } أسطر أخرى من الرقعة
+
+# Bidirectional control characters ("Trojan Source") in a patch
+reader-patch-reordering = تحتوي هذه الرقعة على { $count } من المحارف التي تعيد ترتيب النص، وقد تُخفي ما يفعله التغيير. تُعرض برموزها.
+
+reader-dmarc-report = تقرير DMARC
+reader-dmarc-report-from = تقرير DMARC من { $organization } عن { $domain }، من { $start } إلى { $end }
+reader-dmarc-report-totals = عدد الرسائل: { $messages }. اجتاز DMARC: { $passed }، ولم يجتزه: { $failed } (في الحجر: { $quarantined }، مرفوض: { $rejected })
+reader-dmarc-report-policy = سياسة النطاق للبريد الذي لا يجتاز التحقق: { $policy }، على { $percent }% منه
+reader-report-domain = النطاق
+reader-report-policy = السياسة
+reader-report-successful = الناجحة
+reader-report-failed = الفاشلة
+reader-report-failures = حالات الفشل
+reader-report-failure = الفشل
+reader-report-receiving-server = الخادم المستقبِل
+reader-report-sending-server = الخادم المرسِل
+reader-report-sessions = الجلسات
+reader-report-messages = الرسائل
+reader-report-applied = المُطبَّق
+reader-report-from-domain = نطاق المرسل
+reader-report-pass = اجتاز
+reader-report-fail = فشل
+reader-report-neutral = محايد
+reader-report-delivered = سُلِّم
+reader-report-quarantined = في الحجر
+reader-report-rejected = مرفوض
+reader-report-more = غير معروض: { $n }

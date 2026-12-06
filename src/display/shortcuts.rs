@@ -3,10 +3,28 @@
 //! when Picacho starts and reloaded automatically whenever the file changes.
 //! `secondary` is ⌘ on macOS and iPadOS and Ctrl elsewhere; several shortcuts for one
 //! action are separated by commas, and `none` takes an action's shortcut away.
-//! Lines that don't parse keep the default.
+//! Lines that don't parse keep the default. A `preset = gmail` line starts
+//! from another app's shortcuts (`Preset`) instead of Picacho's own.
 use super::*;
 
+#[path = "shortcut_presets.rs"]
+mod presets;
+pub(super) use presets::Preset;
+
 const FILE: &str = "shortcuts.txt";
+
+/// The line naming the preset the file starts from; not an action.
+const PRESET: &str = "preset";
+
+/// The most of the shortcuts file read: far more than every action's
+/// line, commented, takes. A larger file is read only this far.
+const MAX_FILE: u64 = 256 * 1024;
+
+/// The most shortcuts one action takes; any after them are left out.
+const MAX_SHORTCUTS: usize = 8;
+
+/// The most keys pressed one after another in a shortcut read.
+const MAX_STROKES: usize = 4;
 
 /// Whether shortcuts are written and shown as on a Mac, `secondary` being
 /// ⌘: on macOS, and on an iPad's keyboard, whose shortcuts are ⌘'s too
@@ -15,12 +33,44 @@ pub(super) const MAC_KEYS: bool = cfg!(any(target_os = "macos", target_os = "ios
 
 /// A shortcut as GPUI is to read it: on iPadOS, where GPUI would take
 /// `secondary` for Ctrl, with ⌘ spelled out. Elsewhere it is unchanged.
+/// The keys the file spells out are GPUI's own characters (`hash`, `#`).
 pub(super) fn for_gpui(keys: &str) -> std::borrow::Cow<'_, str> {
+    let keys = unalias(keys);
     if cfg!(target_os = "ios") {
-        std::borrow::Cow::Owned(secondary_as_cmd(keys))
+        std::borrow::Cow::Owned(secondary_as_cmd(&keys))
     } else {
-        std::borrow::Cow::Borrowed(keys)
+        keys
     }
+}
+
+/// Keys the shortcuts file spells out, as the characters they are: `#`
+/// would begin a comment there, and a comma would separate shortcuts.
+const ALIASES: [(&str, &str); 2] = [("hash", "#"), ("comma", ",")];
+
+/// `keys` with each keystroke's spelled-out key (`secondary-hash`) as its
+/// character (`secondary-#`).
+fn unalias(keys: &str) -> std::borrow::Cow<'_, str> {
+    let alias_of = |stroke: &str| {
+        let (mods, key) = match stroke.rfind('-') {
+            // `secondary--`: the minus key, not an alias.
+            Some(i) if i + 1 < stroke.len() => stroke.split_at(i + 1),
+            Some(_) => return None,
+            None => ("", stroke),
+        };
+        ALIASES
+            .iter()
+            .find(|(name, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, char)| format!("{mods}{char}"))
+    };
+    if !keys.split_whitespace().any(|s| alias_of(s).is_some()) {
+        return std::borrow::Cow::Borrowed(keys);
+    }
+    std::borrow::Cow::Owned(
+        keys.split_whitespace()
+            .map(|s| alias_of(s).unwrap_or_else(|| s.to_owned()))
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
 }
 
 /// `keys` with each `secondary` modifier written `cmd`. Only modifiers
@@ -272,6 +322,51 @@ pub(super) fn bindable() -> Vec<Bindable> {
             t!("shortcuts-print"),
             "secondary-p",
             PrintMessage,
+        ),
+        // None unless given one: the File menu and the message's menus
+        // offer them.
+        b(
+            Messages,
+            "print-conversation",
+            t!("print-print-conversation"),
+            "",
+            PrintConversation,
+        ),
+        b(
+            Messages,
+            "save-conversation-as-pdf",
+            t!("print-save-conversation-as-pdf"),
+            "",
+            SaveConversationAsPdf,
+        ),
+        b(
+            Messages,
+            "read-aloud",
+            t!("read-aloud-shortcut-read"),
+            "secondary-alt-u",
+            ReadAloud,
+        ),
+        // None unless given one: the player's close button stops it.
+        b(
+            Messages,
+            "stop-reading-aloud",
+            t!("read-aloud-shortcut-stop"),
+            "",
+            StopReadingAloud,
+        ),
+        b(
+            Messages,
+            "read-aloud-faster",
+            t!("read-aloud-shortcut-faster"),
+            "",
+            ReadAloudFaster,
+        ),
+        b(
+            Messages,
+            "read-aloud-slower",
+            t!("read-aloud-shortcut-slower"),
+            "",
+            ReadAloudSlower,
         ),
         b(
             Messages,
@@ -614,11 +709,47 @@ fn parse(text: &str) -> HashMap<String, String> {
         .collect()
 }
 
+/// The file at `path` as text, at most `MAX_FILE` bytes of it (a line cut
+/// off there is left out), bytes that aren't UTF-8 replaced. Empty when
+/// there's no file.
+fn read_bounded(path: &std::path::Path) -> std::io::Result<String> {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(MAX_FILE + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_FILE {
+        bytes.truncate(MAX_FILE as usize);
+        let end = bytes.iter().rposition(|&b| b == b'\n').map_or(0, |i| i + 1);
+        bytes.truncate(end);
+    }
+    Ok(match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(e) => String::from_utf8_lossy(e.as_bytes()).into_owned(),
+    })
+}
+
 /// The shortcuts as the file at `path` changes them.
 pub(super) fn overrides_from(path: &std::path::Path) -> HashMap<String, String> {
-    std::fs::read_to_string(path)
-        .map(|t| parse(&t))
+    read_bounded(path).map(|t| parse(&t)).unwrap_or_default()
+}
+
+/// The preset the file's changes start from: Picacho's own when it names
+/// none, or one that isn't known.
+pub(super) fn preset_of(custom: &HashMap<String, String>) -> Preset {
+    custom
+        .get(PRESET)
+        .and_then(|id| Preset::from_id(id))
         .unwrap_or_default()
+}
+
+/// An action's keys before the file changes them: its preset's, or
+/// Picacho's default.
+pub(super) fn base(b: &Bindable, custom: &HashMap<String, String>) -> String {
+    match preset_of(custom).keys(b.name) {
+        Some(keys) => keys.to_owned(),
+        None => b.default.clone(),
+    }
 }
 
 /// The file's header, above a line per action.
@@ -626,7 +757,46 @@ const HEADER: &str = "# Picacho's keyboard shortcuts, also changed in Settings �
      # Take the # off a line and change its keys; changes apply without restarting.\n\
      # `secondary` is Cmd on macOS and iPadOS and Ctrl elsewhere; other\n\
      # modifiers are ctrl, alt, shift and cmd. Separate several shortcuts\n\
-     # with commas; `none` takes an action's shortcut away.\n";
+     # with commas; `none` takes an action's shortcut away. A key without\n\
+     # Cmd, Ctrl or Alt (`e`, `g i`) works while no text field is being typed in.\n\
+     # `preset` starts from another app's shortcuts: picacho, gmail,\n\
+     # apple-mail, thunderbird or vim. The lines below are its keys.\n";
+
+/// The file's text for `preset` without changes: its line, then every
+/// action with its keys commented out.
+fn preset_text(preset: Preset) -> String {
+    let custom = HashMap::from([(PRESET.to_owned(), preset.id().to_owned())]);
+    let mut text = String::from(HEADER);
+    text.push_str(&format!("\n{PRESET} = {}\n", preset.id()));
+    let all = bindable();
+    for group in Group::ALL {
+        text.push_str(&format!("\n# {}\n", group.title()));
+        for b in all.iter().filter(|b| b.group == group) {
+            text.push_str(&format!("# {} = {}\n", b.name, base(b, &custom)));
+        }
+    }
+    text
+}
+
+/// Writes `text` to `path` whole or not at all: to a file beside it,
+/// then moved over it, so the watcher never reads half a file.
+fn write_atomic(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp);
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+/// Starts the file at `path` over from `preset`, every change gone.
+fn apply_preset_at(path: &std::path::Path, preset: Preset) -> std::io::Result<()> {
+    write_atomic(path, &preset_text(preset))
+}
 
 /// The file, written with every action and its default (commented out)
 /// if there is none yet.
@@ -640,17 +810,7 @@ fn ensure_file_at(path: &std::path::Path) -> std::io::Result<()> {
     if path.exists() {
         return Ok(());
     }
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let mut text = String::from(HEADER);
-    for group in Group::ALL {
-        text.push_str(&format!("\n# {}\n", group.title()));
-        for b in bindable().into_iter().filter(|b| b.group == group) {
-            text.push_str(&format!("# {} = {}\n", b.name, b.default));
-        }
-    }
-    std::fs::write(path, text)
+    write_atomic(path, &preset_text(Preset::Picacho))
 }
 
 /// `text` with `name`'s line, set or commented out, replaced by `line`: in
@@ -684,22 +844,29 @@ fn with_line(text: &str, name: &str, line: &str) -> String {
 }
 
 /// Gives `name` these keys in the file at `path` (`none` for no shortcut),
-/// or its default again with `None`.
+/// or its preset's (or default) again with `None`.
 fn set_at(path: &std::path::Path, name: &str, keys: Option<&str>) -> std::io::Result<()> {
+    set_many_at(path, &[(name, keys)])
+}
+
+/// [`set_at`] for several actions, the file written once.
+fn set_many_at(path: &std::path::Path, changes: &[(&str, Option<&str>)]) -> std::io::Result<()> {
     ensure_file_at(path)?;
-    let line = match keys {
-        Some(keys) => format!("{name} = {keys}"),
-        None => {
-            let default = bindable()
-                .into_iter()
-                .find(|b| b.name == name)
-                .map(|b| b.default)
-                .unwrap_or_default();
-            format!("# {name} = {default}")
-        }
-    };
-    let text = std::fs::read_to_string(path)?;
-    std::fs::write(path, with_line(&text, name, &line))
+    let mut text = read_bounded(path)?;
+    let custom = parse(&text);
+    let all = bindable();
+    for &(name, keys) in changes {
+        // A line is written for actions there are, never for `preset`.
+        let Some(b) = all.iter().find(|b| b.name == name) else {
+            continue;
+        };
+        let line = match keys {
+            Some(keys) => format!("{name} = {keys}"),
+            None => format!("# {name} = {}", base(b, &custom)),
+        };
+        text = with_line(&text, name, &line);
+    }
+    write_atomic(path, &text)
 }
 
 /// The host's operating system, for reading `secondary`: an iPad's
@@ -716,34 +883,66 @@ fn os() -> gpui::OperatingSystem {
 
 /// One shortcut as its keystrokes: one (`secondary-shift-r`), or several
 /// pressed one after another (`secondary-k secondary-s`).
+/// Several keys or more than `MAX_STROKES`, and keys GPUI would take for
+/// something else (a lone modifier, an empty key), aren't read.
 fn strokes(keys: &str) -> Option<Vec<Keystroke>> {
+    let keys = unalias(keys);
     let strokes = keys
         .split_whitespace()
-        .map(|k| Keystroke::parse_with_os(k, os()).ok())
+        .map(|k| {
+            Keystroke::parse_with_os(k, os())
+                .ok()
+                .filter(|s| !s.key.is_empty())
+        })
         .collect::<Option<Vec<_>>>()?;
-    (!strokes.is_empty()).then_some(strokes)
+    (!strokes.is_empty() && strokes.len() <= MAX_STROKES).then_some(strokes)
 }
 
-/// The shortcuts in a comma-separated list, each as written.
+/// The shortcuts in a comma-separated list, each as written, at most
+/// `MAX_SHORTCUTS` of them. A comma right after a modifier
+/// (`secondary-,`, not `secondary--,`) is the comma key, not a separator.
 fn split(keys: &str) -> Vec<String> {
-    keys.split(',')
+    let mut out = Vec::new();
+    let mut start = 0;
+    // Where the keystroke being read began.
+    let mut stroke = 0;
+    for (i, ch) in keys.char_indices() {
+        if ch.is_whitespace() {
+            stroke = i + ch.len_utf8();
+        } else if ch == ',' {
+            let so_far = &keys[stroke..i];
+            let after_modifier = so_far.len() > 1
+                && so_far.ends_with('-')
+                && !so_far[..so_far.len() - 1].ends_with('-');
+            if !after_modifier {
+                out.push(&keys[start..i]);
+                start = i + 1;
+                stroke = i + 1;
+            }
+        }
+    }
+    out.push(&keys[start..]);
+    out.into_iter()
         .map(str::trim)
         .filter(|k| !k.is_empty())
+        .take(MAX_SHORTCUTS)
         .map(str::to_owned)
         .collect()
 }
 
+/// The shortcuts in `keys` if every one can be read and there is one.
+fn readable(keys: &str) -> Option<Vec<String>> {
+    let keys = split(keys);
+    (!keys.is_empty() && keys.iter().all(|k| strokes(k).is_some())).then_some(keys)
+}
+
 /// The shortcuts an action has: the file's when they can be read, its
-/// default otherwise, none for `none`.
+/// preset's (or default) otherwise, none for `none`.
 pub(super) fn effective(b: &Bindable, custom: &HashMap<String, String>) -> Vec<String> {
     match custom.get(b.name).map(String::as_str) {
         Some("none") => Vec::new(),
-        Some(keys)
-            if !split(keys).is_empty() && split(keys).iter().all(|k| strokes(k).is_some()) =>
-        {
-            split(keys)
-        }
-        _ => split(&b.default),
+        Some(keys) => readable(keys).unwrap_or_else(|| split(&base(b, custom))),
+        None => split(&base(b, custom)),
     }
 }
 
@@ -767,17 +966,40 @@ fn same(a: &str, b: &str) -> bool {
 /// Whether one shortcut begins the other (`secondary-k` and
 /// `secondary-k secondary-s`), or they're the same: pressing the shorter
 /// waits to see whether the longer is coming.
+#[cfg(test)]
 fn competes(a: &str, b: &str) -> bool {
-    match both(a, b) {
-        Some((a, b)) => a.iter().zip(&b).all(|(a, b)| one(a, b)),
-        None => a.eq_ignore_ascii_case(b),
+    Parsed::new(a).competes(&Parsed::new(b))
+}
+
+/// A shortcut with its keystrokes read once, for comparing it with many.
+struct Parsed {
+    text: String,
+    strokes: Option<Vec<Keystroke>>,
+}
+impl Parsed {
+    fn new(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            strokes: strokes(text),
+        }
+    }
+    fn all(keys: &[String]) -> Vec<Self> {
+        keys.iter().map(|k| Self::new(k)).collect()
+    }
+    /// [`competes`].
+    fn competes(&self, other: &Self) -> bool {
+        match (&self.strokes, &other.strokes) {
+            (Some(a), Some(b)) => a.iter().zip(b).all(|(a, b)| one(a, b)),
+            _ => self.text.eq_ignore_ascii_case(&other.text),
+        }
     }
 }
 
-/// Whether an action has its default shortcuts.
+/// Whether an action has its preset's shortcuts (Picacho's default
+/// without one).
 pub(super) fn is_default(b: &Bindable, custom: &HashMap<String, String>) -> bool {
     let now = effective(b, custom);
-    let default = split(&b.default);
+    let default = split(&base(b, custom));
     now.len() == default.len() && now.iter().zip(&default).all(|(a, b)| same(a, b))
 }
 
@@ -796,13 +1018,26 @@ pub(super) fn clashes<'a>(
     all: &'a [Bindable],
     custom: &HashMap<String, String>,
 ) -> Vec<&'a Bindable> {
+    let theirs: Vec<Vec<Parsed>> = all
+        .iter()
+        .map(|o| Parsed::all(&effective(o, custom)))
+        .collect();
+    clashes_among(b, &Parsed::all(keys), all, &theirs)
+}
+
+/// [`clashes`] with every action's shortcuts (`theirs`, in `all`'s order)
+/// read already: Settings finds each action's clashes on every frame.
+fn clashes_among<'a>(
+    b: &Bindable,
+    mine: &[Parsed],
+    all: &'a [Bindable],
+    theirs: &[Vec<Parsed>],
+) -> Vec<&'a Bindable> {
     all.iter()
-        .filter(|o| o.name != b.name && overlap(b, o))
-        .filter(|o| {
-            effective(o, custom)
-                .iter()
-                .any(|k| keys.iter().any(|mine| competes(k, mine)))
-        })
+        .zip(theirs)
+        .filter(|(o, _)| o.name != b.name && overlap(b, o))
+        .filter(|(_, keys)| keys.iter().any(|k| mine.iter().any(|m| k.competes(m))))
+        .map(|(o, _)| o)
         .collect()
 }
 
@@ -839,7 +1074,11 @@ fn written_one(k: &Keystroke) -> String {
     if m.function {
         out.push_str("fn-");
     }
-    out.push_str(&k.key);
+    // Spelled out where the file would read the character as syntax.
+    match ALIASES.iter().find(|(_, char)| *char == k.key) {
+        Some((name, _)) => out.push_str(name),
+        None => out.push_str(&k.key),
+    }
     out
 }
 
@@ -988,13 +1227,30 @@ pub(super) fn bindings_from(path: &std::path::Path, cx: &App) -> (Vec<KeyBinding
 fn bindings_for(custom: &HashMap<String, String>, cx: &App) -> (Vec<KeyBinding>, Vec<String>) {
     let mut out = Vec::new();
     let mut warnings = Vec::new();
+    let preset = preset_of(custom);
+    if let Some(id) = custom.get(PRESET)
+        && Preset::from_id(id).is_none()
+    {
+        let msg = t!(
+            "shortcuts-the-preset-isnt-known",
+            preset = id.as_str(),
+            default = Preset::Picacho.label()
+        );
+        eprintln!("Picacho: {msg}");
+        warnings.push(msg);
+    }
     for b in bindable() {
         let load = |keys: &str| -> Option<Vec<KeyBinding>> {
             let mut bindings = Vec::new();
-            for k in split(keys) {
+            for k in readable(keys)? {
                 for (action, context) in &b.targets {
+                    let context = if guarded(&k) {
+                        format!("({context}) && {GUARD}")
+                    } else {
+                        (*context).to_owned()
+                    };
                     let context = Some(std::rc::Rc::new(
-                        KeyBindingContextPredicate::parse(context).ok()?,
+                        KeyBindingContextPredicate::parse(&context).ok()?,
                     ));
                     bindings.push(
                         KeyBinding::load(
@@ -1011,6 +1267,7 @@ fn bindings_for(custom: &HashMap<String, String>, cx: &App) -> (Vec<KeyBinding>,
             }
             Some(bindings)
         };
+        let base = preset.keys(b.name).unwrap_or(&b.default);
         match custom.get(b.name).map(String::as_str) {
             Some("none") => {}
             Some(keys) => match load(keys) {
@@ -1020,17 +1277,44 @@ fn bindings_for(custom: &HashMap<String, String>, cx: &App) -> (Vec<KeyBinding>,
                         "shortcuts-the-shortcut-for-isnt-understood-keeping",
                         keys = keys,
                         name = b.name,
-                        default = b.default
+                        default = base
                     );
                     eprintln!("Picacho: {msg}");
                     warnings.push(msg);
-                    out.extend(load(&b.default).unwrap_or_default());
+                    out.extend(load(base).unwrap_or_default());
                 }
             },
-            None => out.extend(load(&b.default).unwrap_or_default()),
+            None => out.extend(load(base).unwrap_or_default()),
         }
     }
     (out, warnings)
+}
+
+/// Where a shortcut [`guarded`] works besides its own place: while
+/// Picacho's window isn't showing a dialog (`Browse`, which the main
+/// window's root adds then; see `ui::MailApp::root`), and while neither a
+/// text field (`Input`, the rich editor's too) nor a menu has the keyboard.
+pub(super) const GUARD: &str = "Browse && !Input && !PopupMenu";
+
+/// Whether a shortcut starts with a key typed as is, without ⌘, Ctrl,
+/// Alt or Fn: a letter (`e`), a symbol (`#`, `shift-3`), an arrow or
+/// Backspace, which a text field would take for itself. Those shortcuts
+/// only work outside text fields and menus (`GUARD`). Escape and the
+/// function keys aren't typed, and work everywhere.
+fn guarded(keys: &str) -> bool {
+    strokes(keys)
+        .and_then(|s| s.into_iter().next())
+        .is_some_and(|first| typed_alone(&first))
+}
+
+/// Whether a keystroke is one a text field takes: [`guarded`]'s first key.
+fn typed_alone(k: &Keystroke) -> bool {
+    let m = &k.modifiers;
+    let function_key = k
+        .key
+        .strip_prefix('f')
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    !(m.control || m.alt || m.platform || m.function || k.key == "escape" || function_key)
 }
 
 /// Every action's default keys are bound, in every place they work.
@@ -1108,6 +1392,9 @@ pub(super) struct KeysUi {
     pressed: Vec<Keystroke>,
     /// Counts keys pressed, so a pause saves only after the last.
     presses: u64,
+    /// A preset chosen while shortcuts were changed from the current one,
+    /// waiting to be confirmed: it replaces those changes.
+    pending_preset: Option<Preset>,
 }
 
 /// How long recording waits for another key of a sequence, as long as
@@ -1126,10 +1413,17 @@ pub(super) enum KeyAction {
     Reset(&'static str),
     /// Takes this action's shortcut away.
     Remove(&'static str),
-    /// Every action's default shortcut again.
+    /// Every action's preset (or default) shortcut again.
     ResetAll,
     /// Opens `shortcuts.txt` in the system's text editor.
     OpenFile,
+    /// Starts over from this preset's shortcuts; asks first when
+    /// shortcuts were changed, which it would replace.
+    Preset(Preset),
+    /// Starts over from the preset waiting to be confirmed.
+    ConfirmPreset,
+    /// Keeps the shortcuts as they are instead.
+    CancelPreset,
 }
 
 impl MailApp {
@@ -1176,23 +1470,44 @@ impl MailApp {
             }
             KeyAction::ResetAll => {
                 self.stop_recording(cx);
-                let path = file_path();
-                let result = (|| -> std::io::Result<()> {
-                    for b in bindable() {
-                        set_at(&path, b.name, None)?;
-                    }
-                    Ok(())
-                })();
-                match result {
+                let preset = preset_of(&custom(cx));
+                match apply_preset_at(&file_path(), preset) {
                     Ok(()) => {
                         self.apply_shortcuts(cx);
-                        self.notice(t!("shortcuts-every-shortcut-is-back-to-its"), false, cx);
+                        let said = if preset == Preset::Picacho {
+                            t!("shortcuts-every-shortcut-is-back-to-its").to_owned()
+                        } else {
+                            t!(
+                                "shortcuts-every-shortcut-is-back-to-preset",
+                                preset = preset.label()
+                            )
+                        };
+                        self.notice(said, false, cx);
                     }
                     Err(e) => {
                         self.notice(t!("shortcuts-couldnt-save-the-shortcuts", e = e), true, cx)
                     }
                 }
             }
+            KeyAction::Preset(preset) => {
+                self.stop_recording(cx);
+                let custom = custom(cx);
+                let changed = bindable().iter().any(|b| !is_default(b, &custom));
+                if changed {
+                    // Asked on the page, beside the presets.
+                    self.keys_ui.pending_preset = Some(preset);
+                } else if preset != preset_of(&custom) {
+                    self.use_preset(preset, cx);
+                }
+            }
+            KeyAction::ConfirmPreset => {
+                let pending = self.keys_ui.pending_preset.take();
+                self.stop_recording(cx);
+                if let Some(preset) = pending {
+                    self.use_preset(preset, cx);
+                }
+            }
+            KeyAction::CancelPreset => self.keys_ui.pending_preset = None,
             KeyAction::OpenFile => match ensure_file() {
                 Ok(path) => cx.open_with_system(&path),
                 Err(e) => self.notice(
@@ -1203,6 +1518,28 @@ impl MailApp {
             },
         }
         cx.notify();
+    }
+
+    /// Whether the main window shows mail, calendars and the like without
+    /// a dialog over them, so its root adds the `Browse` key context
+    /// ([`GUARD`]) for shortcuts of keys typed as they are.
+    pub(super) fn browsing(&self) -> bool {
+        self.modal.is_none() && !self.onboarding && self.closing.is_none()
+    }
+
+    /// Starts the shortcuts over from `preset`.
+    fn use_preset(&mut self, preset: Preset, cx: &mut Context<Self>) {
+        match apply_preset_at(&file_path(), preset) {
+            Ok(()) => {
+                self.apply_shortcuts(cx);
+                self.notice(
+                    t!("shortcuts-now-using-preset", preset = preset.label()),
+                    false,
+                    cx,
+                );
+            }
+            Err(e) => self.notice(t!("shortcuts-couldnt-save-the-shortcuts", e = e), true, cx),
+        }
     }
 
     fn stop_recording(&mut self, cx: &mut Context<Self>) {
@@ -1225,13 +1562,20 @@ impl MailApp {
             cx.notify();
             return;
         }
-        // A letter, a digit or the space bar alone would be typed instead;
-        // after the first key of a sequence, it's fine.
-        let typed =
-            k.key.chars().count() == 1 || matches!(k.key.as_str(), "space" | "enter" | "tab");
+        // Space, Enter and Tab alone press buttons and move between them;
+        // a letter, symbol, arrow or Backspace alone works only outside
+        // text fields (`guarded`), which writing never is. After the first
+        // key of a sequence, any key is fine.
+        let activates = matches!(k.key.as_str(), "space" | "enter" | "tab");
+        let outside_text = self.keys_ui.recording.is_some_and(|name| {
+            bindable()
+                .iter()
+                .find(|b| b.name == name)
+                .is_some_and(|b| b.targets.iter().all(|(_, context)| *context == "Mail"))
+        });
         if self.keys_ui.pressed.is_empty()
-            && typed
             && !(m.control || m.alt || m.platform || m.function)
+            && (activates || (typed_alone(&k) && !outside_text))
         {
             self.keys_ui.hint = Some(if MAC_KEYS {
                 t!("shortcuts-add-or-to-that-key").into()
@@ -1323,12 +1667,174 @@ impl MailApp {
         cx.refresh_windows();
     }
 
+    /// Settings → Keyboard Shortcuts' presets: a card for each, the one
+    /// the shortcuts start from chosen, chosen with one click (asking first
+    /// when that would replace changed shortcuts).
+    fn presets_section(
+        &self,
+        all: &[Bindable],
+        custom: &HashMap<String, String>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let c = self.colors();
+        let touch = self.mobile.on;
+        let current = preset_of(custom);
+        let changed = all.iter().filter(|b| !is_default(b, custom)).count();
+        let cards = Preset::ALL.iter().map(|&preset| {
+            let selected = preset == current;
+            let id = format!("shortcut-preset-{}", preset.id());
+            let selector = id.clone();
+            div()
+                .id(SharedString::from(id))
+                .debug_selector(move || selector)
+                .role(Role::RadioButton)
+                .aria_label(preset.label())
+                .aria_selected(selected)
+                .aria_toggled(if selected {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
+                .focusable()
+                .tab_stop(true)
+                .w(px(if touch { 200. } else { 172. }))
+                .min_h(px(if touch { mobile::TOUCH } else { 56. }))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .px_3()
+                .py_2()
+                .rounded(px(radius_lg()))
+                .border_2()
+                .border_color(rgb(if selected { c.accent } else { c.border }))
+                .bg(rgb(c.raised))
+                .cursor_pointer()
+                .when(!selected, |d| {
+                    d.hover(move |s| s.border_color(rgb(c.muted)))
+                })
+                .focus_visible(move |s| s.border_color(rgb(c.accent)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(c.ts(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(preset.label()),
+                        )
+                        .when(selected, |d| d.child(icon_el("check", 13., c.accent))),
+                )
+                .child(
+                    div()
+                        .text_size(c.ts(11.))
+                        .text_color(rgb(c.muted))
+                        .child(preset.about()),
+                )
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    this.handle(Action::Keys(KeyAction::Preset(preset)), w, cx)
+                }))
+        });
+        let gallery = div()
+            .id("shortcut-presets")
+            .debug_selector(|| "shortcut-presets".into())
+            .role(Role::RadioGroup)
+            .aria_label(t!("shortcuts-presets"))
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .children(cards);
+        let mut section = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(self.section(t!("shortcuts-presets")))
+            .child(
+                div()
+                    .px_1()
+                    .text_size(c.ts(12.))
+                    .text_color(rgb(c.muted))
+                    .child(t!("shortcuts-presets-explained")),
+            )
+            .child(gallery);
+        if let Some(pending) = self.keys_ui.pending_preset {
+            section = section.child(
+                div()
+                    .id("shortcut-preset-confirm")
+                    .debug_selector(|| "shortcut-preset-confirm".into())
+                    .role(Role::Alert)
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .rounded(px(radius_lg()))
+                    .border_1()
+                    .border_color(rgb(c.warning))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(160.))
+                            .text_size(c.ts(12.))
+                            .child(t!(
+                                "shortcuts-preset-replaces-changes",
+                                preset = pending.label(),
+                                count = changed
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(self.button(
+                                "shortcut-preset-cancel",
+                                t!("shortcuts-keep-my-shortcuts"),
+                                "close",
+                                Action::Keys(KeyAction::CancelPreset),
+                                false,
+                                cx,
+                            ))
+                            .child(self.button(
+                                "shortcut-preset-apply",
+                                &t!("shortcuts-use-preset", preset = pending.label()),
+                                "keyboard",
+                                Action::Keys(KeyAction::ConfirmPreset),
+                                true,
+                                cx,
+                            )),
+                    ),
+            );
+        } else if changed > 0 {
+            section = section.child(
+                div()
+                    .px_1()
+                    .text_size(c.ts(12.))
+                    .text_color(rgb(c.muted))
+                    .child(t!(
+                        "shortcuts-changed-from-preset",
+                        preset = current.label(),
+                        count = changed
+                    )),
+            );
+        }
+        section
+    }
+
     /// Settings → Keyboard Shortcuts.
     pub(super) fn shortcuts_page(&self, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
         let all = bindable();
         let custom = custom(cx);
         let changed = all.iter().any(|b| !is_default(b, &custom));
+        // Each action's shortcuts, read once for this frame's clashes.
+        let effective_all: Vec<Vec<String>> = all.iter().map(|b| effective(b, &custom)).collect();
+        let parsed_all: Vec<Vec<Parsed>> = effective_all.iter().map(|k| Parsed::all(k)).collect();
         // On a tablet, every control takes a fingertip.
         let touch = self.mobile.on;
         let button_size = if touch { mobile::TOUCH } else { 24. };
@@ -1378,6 +1884,7 @@ impl MailApp {
                     t!("shortcuts-click-a-shortcut-and-press-the")
                 }),
         );
+        page = page.child(self.presets_section(&all, &custom, cx));
         for group in Group::ALL {
             let mut rows = div()
                 .flex()
@@ -1388,10 +1895,10 @@ impl MailApp {
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised));
-            for b in all.iter().filter(|b| b.group == group) {
-                let keys = effective(b, &custom);
+            for (i, b) in all.iter().enumerate().filter(|(_, b)| b.group == group) {
+                let keys = &effective_all[i];
                 let recording = self.keys_ui.recording == Some(b.name);
-                let clash = clashes(b, &keys, &all, &custom);
+                let clash = clashes_among(b, &parsed_all[i], &all, &parsed_all);
                 let name = b.name;
                 let label = b.label;
                 let id = format!("shortcut-{name}");
@@ -1759,7 +2266,7 @@ mod tests {
 
     #[gpui::test]
     fn keys_pressed_in_settings_become_the_shortcut(cx: &mut gpui::TestAppContext) {
-        use super::super::tests::{act, frame, open, store};
+        use super::super::tests::{act, center, frame, open, store};
         let (view, cx) = open(store(), cx);
         // Help → Keyboard Shortcuts is Settings' page.
         act(&view, Action::Help, cx);
@@ -1776,12 +2283,14 @@ mod tests {
         view.read_with(cx, |this, _| assert!(this.keys_ui.recording.is_none()));
         assert!(!overrides_from(&file_path()).contains_key("forward"));
 
-        // A letter alone isn't taken; with the secondary key it is, and
-        // Reply, which had it, gives it up.
+        // Space alone isn't taken (it presses buttons); with the secondary
+        // key a letter is, and Reply, which had it, gives it up.
         act(&view, Action::Keys(KeyAction::Record("forward")), cx);
-        cx.simulate_keystrokes("r");
+        cx.simulate_keystrokes("space");
         view.read_with(cx, |this, _| {
-            assert_eq!(this.keys_ui.recording, Some("forward"))
+            assert_eq!(this.keys_ui.recording, Some("forward"));
+            assert!(this.keys_ui.pressed.is_empty());
+            assert!(this.keys_ui.hint.is_some());
         });
         let secondary = if MAC_KEYS { "cmd" } else { "ctrl" };
         cx.simulate_keystrokes(&format!("{secondary}-shift-r"));
@@ -1840,10 +2349,450 @@ mod tests {
             );
         });
 
+        // A preset chosen with shortcuts changed asks first, and keeping
+        // them changes nothing.
+        let before = std::fs::read_to_string(file_path()).unwrap();
+        act(&view, Action::Keys(KeyAction::Preset(Preset::Gmail)), cx);
+        frame(cx);
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.keys_ui.pending_preset, Some(Preset::Gmail))
+        });
+        assert!(cx.debug_bounds("shortcut-preset-confirm").is_some());
+        act(&view, Action::Keys(KeyAction::CancelPreset), cx);
+        view.read_with(cx, |this, _| assert!(this.keys_ui.pending_preset.is_none()));
+        assert_eq!(std::fs::read_to_string(file_path()).unwrap(), before);
+
+        // Confirmed, the file starts over from Gmail's keys.
+        act(&view, Action::Keys(KeyAction::Preset(Preset::Gmail)), cx);
+        let apply = center(cx, "shortcut-preset-apply");
+        cx.simulate_click(apply, Modifiers::none());
+        cx.run_until_parked();
+        let custom = overrides_from(&file_path());
+        assert_eq!(preset_of(&custom), Preset::Gmail);
+        assert!(!custom.contains_key("forward"), "the changes are gone");
+        let all = bindable();
+        let find = |n: &str| all.iter().find(|b| b.name == n).unwrap();
+        assert_eq!(effective(find("archive"), &custom), vec!["e"]);
+        assert!(all.iter().all(|b| is_default(b, &custom)));
+        view.read_with(cx, |this, cx| {
+            assert!(this.keys_ui.pending_preset.is_none());
+            assert_eq!(tip("@Archive", "archive", cx), "@Archive · E");
+        });
+        // Bound outside text fields and dialogs only.
+        cx.update(|_, cx| {
+            let keymap = cx.key_bindings();
+            let keymap = keymap.borrow();
+            let archive: Vec<String> = keymap
+                .bindings()
+                .filter(|b| b.action().name() == Archive.name())
+                .map(|b| b.predicate().map(|p| p.to_string()).unwrap_or_default())
+                .collect();
+            assert_eq!(archive.len(), 1);
+            assert!(archive[0].contains("Browse") && archive[0].contains("!Input"));
+        });
+        // Settings is a dialog: no single-key shortcuts behind it.
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.browsing(), this.modal.is_none() && !this.onboarding)
+        });
+
+        // On a preset, an action of the mail list takes a key alone...
+        act(&view, Action::Keys(KeyAction::Record("archive")), cx);
+        cx.simulate_keystrokes("y");
+        cx.executor().advance_clock(SEQUENCE_PAUSE);
+        cx.run_until_parked();
+        let custom = overrides_from(&file_path());
+        assert_eq!(custom.get("archive").map(String::as_str), Some("y"));
+        assert_eq!(preset_of(&custom), Preset::Gmail, "the preset stays");
+        // ...but writing, always in a text field, doesn't.
+        act(&view, Action::Keys(KeyAction::Record("bold")), cx);
+        cx.simulate_keystrokes("y");
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.keys_ui.recording, Some("bold"));
+            assert!(this.keys_ui.pressed.is_empty());
+        });
+        act(&view, Action::Keys(KeyAction::Cancel), cx);
+        // An action's own reset goes back to the preset's keys.
+        act(&view, Action::Keys(KeyAction::Reset("archive")), cx);
+        let custom = overrides_from(&file_path());
+        assert_eq!(effective(find("archive"), &custom), vec!["e"]);
+        // So does Reset All, keeping the preset.
+        act(&view, Action::Keys(KeyAction::Remove("reply")), cx);
+        act(&view, Action::Keys(KeyAction::ResetAll), cx);
+        let custom = overrides_from(&file_path());
+        assert_eq!(preset_of(&custom), Preset::Gmail);
+        assert_eq!(effective(find("reply"), &custom), vec!["r"]);
+        // With nothing changed, another preset is used at once.
+        act(&view, Action::Keys(KeyAction::Preset(Preset::Picacho)), cx);
+        view.read_with(cx, |this, _| assert!(this.keys_ui.pending_preset.is_none()));
+        let custom = overrides_from(&file_path());
+        assert_eq!(preset_of(&custom), Preset::Picacho);
+
         act(&view, Action::Keys(KeyAction::ResetAll), cx);
         let custom = overrides_from(&file_path());
         assert!(bindable().iter().all(|b| is_default(b, &custom)));
+        assert!(
+            bindable()
+                .iter()
+                .all(|b| effective(b, &custom) == split(&b.default))
+        );
         let _ = std::fs::remove_dir_all(file_path().parent().unwrap());
+    }
+
+    #[gpui::test]
+    fn the_main_window_says_when_keys_alone_are_shortcuts(cx: &mut gpui::TestAppContext) {
+        use super::super::tests::{frame, open, store};
+        let (view, cx) = open(store(), cx);
+        let browsing = |cx: &mut gpui::VisualTestContext| {
+            frame(cx);
+            cx.update(|w, _| {
+                w.context_stack()
+                    .iter()
+                    .any(|c| c.contains("Browse") && c.contains("Mail"))
+            })
+        };
+        view.update_in(cx, |this, w, cx| {
+            this.onboarding = false;
+            this.modal = None;
+            w.focus(&this.focus, cx);
+            cx.notify();
+        });
+        assert!(browsing(cx));
+        // A dialog over the mail: keys alone are typed, not shortcuts.
+        view.update(cx, |this, cx| {
+            this.modal = Some(Modal::About);
+            cx.notify();
+        });
+        assert!(!browsing(cx));
+        view.update(cx, |this, cx| {
+            this.modal = None;
+            this.onboarding = true;
+            cx.notify();
+        });
+        assert!(!browsing(cx));
+    }
+
+    fn temp_file() -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("picacho-shortcuts-{}", uuid::Uuid::new_v4()));
+        let path = dir.join("shortcuts.txt");
+        (dir, path)
+    }
+
+    #[test]
+    fn presets_are_named_and_found_by_name() {
+        for preset in Preset::ALL {
+            assert_eq!(Preset::from_id(preset.id()), Some(preset));
+            assert_eq!(
+                Preset::from_id(&preset.id().to_uppercase()),
+                Some(preset),
+                "names are matched ignoring case"
+            );
+            assert!(!preset.label().is_empty() && !preset.about().is_empty());
+        }
+        assert_eq!(Preset::from_id(" superhuman "), Some(Preset::Gmail));
+        assert_eq!(Preset::from_id("mutt"), Some(Preset::Vim));
+        assert_eq!(Preset::from_id("outlook"), None);
+        assert_eq!(Preset::default(), Preset::Picacho);
+    }
+
+    #[test]
+    fn every_presets_keys_are_read_and_dont_compete() {
+        let all = bindable();
+        for preset in Preset::ALL {
+            let custom = HashMap::from([(PRESET.to_owned(), preset.id().to_owned())]);
+            for b in &all {
+                if let Some(keys) = preset.keys(b.name) {
+                    let read = readable(keys)
+                        .unwrap_or_else(|| panic!("{}: {} = {keys}", preset.id(), b.name));
+                    assert_eq!(effective(b, &custom), read);
+                    // Different from the default, or it needn't be listed.
+                    assert!(
+                        !(read.len() == split(&b.default).len()
+                            && read.iter().zip(split(&b.default)).all(|(a, d)| same(a, &d))),
+                        "{}: {} is Picacho's default",
+                        preset.id(),
+                        b.name
+                    );
+                    // A key alone works only outside text fields: never
+                    // in a composer.
+                    if b.targets.iter().any(|(_, c)| *c != "Mail") {
+                        assert!(
+                            read.iter().all(|k| !guarded(k)),
+                            "{}: {} can't work while writing",
+                            preset.id(),
+                            b.name
+                        );
+                    }
+                }
+                assert!(
+                    clashes(b, &effective(b, &custom), &all, &custom).is_empty(),
+                    "{}: {} competes with {:?}",
+                    preset.id(),
+                    b.name,
+                    clashes(b, &effective(b, &custom), &all, &custom)
+                        .iter()
+                        .map(|o| o.name)
+                        .collect::<Vec<_>>()
+                );
+                assert!(is_default(b, &custom));
+            }
+        }
+        for name in all.iter().map(|b| b.name) {
+            assert_ne!(name, PRESET, "`preset` is the file's, not an action's");
+        }
+    }
+
+    #[test]
+    fn preset_names_in_the_table_are_actions() {
+        // Every name a preset lists is one `bindable` has, so a renamed
+        // action doesn't silently drop out of a preset.
+        let all = bindable();
+        let names: Vec<&str> = all.iter().map(|b| b.name).collect();
+        let text = include_str!("shortcut_presets.rs");
+        for line in text.lines() {
+            let line = line.trim();
+            let Some(rest) = line.strip_prefix('"') else {
+                continue;
+            };
+            let Some((name, tail)) = rest.split_once('"') else {
+                continue;
+            };
+            if tail.trim_start().starts_with("=>") || tail.trim_start().starts_with("if MAC_KEYS") {
+                assert!(names.contains(&name), "shortcut_presets.rs names {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn commas_and_hashes_are_keys_where_written_so() {
+        assert_eq!(split("secondary-,"), vec!["secondary-,"]);
+        assert_eq!(
+            split("secondary-,, secondary-x"),
+            vec!["secondary-,", "secondary-x"]
+        );
+        // Without a second comma, the comma key begins a sequence.
+        assert_eq!(
+            split("secondary-, secondary-x"),
+            vec!["secondary-, secondary-x"]
+        );
+        assert_eq!(
+            split("secondary--, secondary-x"),
+            vec!["secondary--", "secondary-x"]
+        );
+        assert_eq!(
+            split("secondary-=,secondary-+"),
+            vec!["secondary-=", "secondary-+"]
+        );
+        assert_eq!(split(" a , , b "), vec!["a", "b"]);
+        assert_eq!(split(&"a,".repeat(100)).len(), MAX_SHORTCUTS);
+        assert_eq!(unalias("g hash"), "g #");
+        assert_eq!(unalias("secondary-HASH"), "secondary-#");
+        assert_eq!(unalias("comma"), ",");
+        assert_eq!(unalias("secondary--"), "secondary--");
+        assert_eq!(unalias("shift-r"), "shift-r");
+        // Settings' ⌘, is read as the comma key.
+        let settings = strokes("secondary-,").unwrap();
+        assert_eq!(settings[0].key, ",");
+        assert!(same("secondary-,", "secondary-comma"));
+        // Pressed, they're written spelled out, which reads back the same.
+        let hash = Keystroke::parse_with_os("#", os()).unwrap();
+        assert_eq!(written(std::slice::from_ref(&hash)), "hash");
+        let comma = Keystroke::parse_with_os("secondary-,", os()).unwrap();
+        assert_eq!(written(std::slice::from_ref(&comma)), "secondary-comma");
+        // A lone modifier, an empty key or too long a sequence isn't read.
+        assert!(strokes("secondary-").is_none());
+        assert!(strokes("a b c d e").is_none());
+        assert!(strokes("a b c d").is_some());
+        // Parsed, a `#` stays out of the comment.
+        let m = parse("delete = hash # Gmail's\ngo-trash = g hash\n");
+        assert_eq!(m.get("delete").map(String::as_str), Some("hash"));
+        assert_eq!(m.get("go-trash").map(String::as_str), Some("g hash"));
+    }
+
+    #[test]
+    fn keys_typed_alone_work_only_outside_text_fields_and_dialogs() {
+        for keys in ["e", "shift-3", "hash", "g i", "backspace", "up", "shift-u"] {
+            assert!(guarded(keys), "{keys}");
+        }
+        for keys in [
+            "secondary-e",
+            "alt-down",
+            "escape",
+            "f5",
+            "ctrl-tab",
+            "fn-a",
+        ] {
+            assert!(!guarded(keys), "{keys}");
+        }
+        let predicate = KeyBindingContextPredicate::parse(&format!("(Mail) && {GUARD}")).unwrap();
+        let stack = |contexts: &[&str]| -> Vec<KeyContext> {
+            contexts
+                .iter()
+                .map(|c| KeyContext::parse(c).unwrap())
+                .collect()
+        };
+        assert!(predicate.depth_of(&stack(&["Mail Browse"])).is_some());
+        assert!(
+            predicate
+                .depth_of(&stack(&["Root", "Mail Browse", "List"]))
+                .is_some()
+        );
+        // A text field, the rich editor, a menu, or a dialog open.
+        assert!(
+            predicate
+                .depth_of(&stack(&["Mail Browse", "Input"]))
+                .is_none()
+        );
+        assert!(
+            predicate
+                .depth_of(&stack(&["Mail Browse", "Composer", "Input"]))
+                .is_none()
+        );
+        assert!(
+            predicate
+                .depth_of(&stack(&["Mail Browse", "PopupMenu"]))
+                .is_none()
+        );
+        assert!(predicate.depth_of(&stack(&["Mail"])).is_none());
+    }
+
+    #[gpui::test]
+    fn presets_bind_their_keys_where_they_work(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            for preset in Preset::ALL {
+                let custom = HashMap::from([(PRESET.to_owned(), preset.id().to_owned())]);
+                let (bindings, warnings) = bindings_for(&custom, cx);
+                assert!(warnings.is_empty(), "{}: {warnings:?}", preset.id());
+                let expected: usize = bindable()
+                    .iter()
+                    .map(|b| effective(b, &custom).len() * b.targets.len())
+                    .sum();
+                assert_eq!(bindings.len(), expected, "{}", preset.id());
+            }
+
+            // Gmail's: `#` (Shift-3 on most keyboards) deletes, `e`
+            // archives, outside text fields only.
+            let custom = HashMap::from([(PRESET.to_owned(), "gmail".to_owned())]);
+            let keymap = gpui::Keymap::new(bindings_for(&custom, cx).0);
+            let stack = |contexts: &[&str]| -> Vec<KeyContext> {
+                contexts
+                    .iter()
+                    .map(|c| KeyContext::parse(c).unwrap())
+                    .collect()
+            };
+            let browsing = stack(&["Mail Browse"]);
+            let typing = stack(&["Mail Browse", "Input"]);
+            let dialog = stack(&["Mail"]);
+            let typed = |key: &str, shift: bool, char: &str| Keystroke {
+                modifiers: Modifiers {
+                    shift,
+                    ..Default::default()
+                },
+                key: key.into(),
+                key_char: Some(char.into()),
+            };
+            let action_for = |k: &Keystroke, stack: &[KeyContext]| {
+                keymap
+                    .bindings_for_input(std::slice::from_ref(k), stack)
+                    .0
+                    .first()
+                    .map(|b| b.action().name())
+            };
+            assert_eq!(
+                action_for(&typed("e", false, "e"), &browsing),
+                Some(Archive.name())
+            );
+            assert_eq!(action_for(&typed("e", false, "e"), &typing), None);
+            assert_eq!(action_for(&typed("e", false, "e"), &dialog), None);
+            assert_eq!(
+                action_for(&typed("3", true, "#"), &browsing),
+                Some(DeleteMail.name())
+            );
+            // `g` waits for the folder's key.
+            let (found, pending) = keymap.bindings_for_input(&[typed("g", false, "g")], &browsing);
+            assert!(found.is_empty() && pending);
+            let (found, _) = keymap
+                .bindings_for_input(&[typed("g", false, "g"), typed("i", false, "i")], &browsing);
+            assert_eq!(
+                found.first().map(|b| b.action().name()),
+                Some(GoInbox.name())
+            );
+            // Modified shortcuts still work while typing.
+            let send = Keystroke::parse_with_os("secondary-enter", os()).unwrap();
+            assert_eq!(
+                action_for(&send, &stack(&["Mail Browse", "Composer", "Input"])),
+                Some(composer::SendDraft.name())
+            );
+
+            // A preset that isn't known is said, and Picacho's are kept.
+            let custom = HashMap::from([(PRESET.to_owned(), "outlook".to_owned())]);
+            let (bindings, warnings) = bindings_for(&custom, cx);
+            assert_eq!(warnings.len(), 1);
+            assert!(warnings[0].contains("outlook"));
+            assert_eq!(bindings.len(), bindings_for(&HashMap::new(), cx).0.len());
+        });
+    }
+
+    #[test]
+    fn a_preset_starts_the_file_over_and_changes_build_on_it() {
+        let (dir, path) = temp_file();
+        set_at(&path, "reply", Some("secondary-y")).unwrap();
+        apply_preset_at(&path, Preset::Thunderbird).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\npreset = thunderbird\n"));
+        assert!(text.contains("# archive = a\n"), "its keys are listed");
+        assert!(!dir.join("shortcuts.txt.tmp").exists());
+        let custom = overrides_from(&path);
+        assert!(!custom.contains_key("reply"), "changes are replaced");
+        let all = bindable();
+        let find = |n: &str| all.iter().find(|b| b.name == n).unwrap();
+        assert_eq!(effective(find("forward"), &custom), vec!["secondary-l"]);
+        assert_eq!(effective(find("reply"), &custom), vec!["secondary-shift-r"]);
+        // A change, then back to the preset's keys.
+        set_at(&path, "archive", Some("shift-a")).unwrap();
+        let custom = overrides_from(&path);
+        assert_eq!(effective(find("archive"), &custom), vec!["shift-a"]);
+        assert!(!is_default(find("archive"), &custom));
+        set_at(&path, "archive", None).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let archive_lines = text
+            .lines()
+            .filter(|l| l.trim_start_matches(['#', ' ']).starts_with("archive ="))
+            .count();
+        assert_eq!(archive_lines, 1);
+        assert!(text.contains("# archive = a\n"));
+        // Keys that can't be read fall back to the preset's, not Picacho's.
+        std::fs::write(&path, format!("{text}forward = secondary-\n")).unwrap();
+        let custom = overrides_from(&path);
+        assert_eq!(effective(find("forward"), &custom), vec!["secondary-l"]);
+        // `preset` is never written as an action's line.
+        set_many_at(&path, &[(PRESET, Some("vim")), ("delete", Some("none"))]).unwrap();
+        let custom = overrides_from(&path);
+        assert_eq!(preset_of(&custom), Preset::Thunderbird);
+        assert!(effective(find("delete"), &custom).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_huge_shortcuts_file_is_read_only_so_far() {
+        let (dir, path) = temp_file();
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut text = String::from("reply = secondary-y\n");
+        while (text.len() as u64) < MAX_FILE + 10 {
+            text.push_str("# padding padding padding padding\n");
+        }
+        text.push_str("archive = none\n");
+        std::fs::write(&path, &text).unwrap();
+        let read = read_bounded(&path).unwrap();
+        assert!(read.len() as u64 <= MAX_FILE);
+        assert!(read.ends_with('\n'), "no line is cut in half");
+        let custom = overrides_from(&path);
+        assert_eq!(custom.get("reply").map(String::as_str), Some("secondary-y"));
+        assert!(!custom.contains_key("archive"));
+        // Bytes that aren't UTF-8 don't lose the rest.
+        std::fs::write(&path, b"\xff\xfe\nreply = secondary-u\n").unwrap();
+        let custom = overrides_from(&path);
+        assert_eq!(custom.get("reply").map(String::as_str), Some("secondary-u"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[gpui::test]

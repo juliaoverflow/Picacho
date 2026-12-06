@@ -2067,7 +2067,9 @@ mod tests {
             sent("shop+ana=example.org@me.anonaddy.com", "").as_deref(),
             Some("shop@me.anonaddy.com")
         );
-        // Only the person's own aliases, and not plain plus addressing.
+        // Only the person's own aliases, and not plain plus addressing: an
+        // alias's `+` is how the service routes to others (plus addresses
+        // of the person's own are `subaddress`'s, never an alias's).
         assert_eq!(sent("other+ana=example.org@me.anonaddy.com", ""), None);
         assert_eq!(sent("shop+news@me.anonaddy.com", ""), None);
         assert_eq!(sent("ana@example.org", ""), None);

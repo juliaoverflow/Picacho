@@ -158,7 +158,8 @@ The Android app has what the desktop has, including:
   refresh), a compact **Unread Mail** widget, an upcoming **Calendar**
   agenda widget, and **Packages** and **Receipts** widgets showing as many
   of your recent deliveries and receipts as fit, with **View all** for the
-  rest.
+  rest; on desktops (the Desktop Widget window and KDE Plasma) also a
+  **Trips** widget with your upcoming flights, trains and hotel stays.
 - Proton: second factors with a security key (USB or NFC) or a passkey
   (Android 14 and later, through Credential Manager), and Proton's human
   verification (CAPTCHA) in a WebView (`VerifyActivity`).
@@ -270,9 +271,44 @@ Beyond reading, writing and organizing mail, Picacho has:
   Where the server can hold a message (SMTP FUTURERELEASE, JMAP HOLDUNTIL),
   Settings → account → Sending → **Let the server send scheduled messages**
   sends it even when the computer is off.
+- **A command line.** `picacho unread`, `picacho search from:ana invoice`,
+  `picacho message get ID`, `picacho thread get ID`,
+  `picacho attachment list ID`, `picacho attachment save ID PART --out
+  PATH`, `picacho summary get ID`, `picacho digest show`,
+  `picacho action-items extract ID` (`--add-tasks` makes them tasks,
+  each once), `picacho tasks list|add|complete`, `picacho parcels list`,
+  `picacho receipts list`, `picacho trips list`, `picacho sync`,
+  `picacho lock`, `picacho compose --to … --attach …`, `picacho draft
+  create --reply-to ID`, `picacho draft list|update|delete` and `picacho
+  open LINK` ask the running Picacho (or answer by themselves when it
+  isn't running) for launchers, shell scripts, tiling window managers and
+  AI agents (messages are read cleaned of hidden text and marked as
+  untrusted, and nothing is fetched to read them; drafts are written
+  without opening a window, and never sent: you review and send them);
+  `--json` prints
+  the whole answer, `picacho session` answers many requests over one
+  connection with their progress (`--ensure-background` starts Picacho in
+  the background first where it isn't running), `picacho mcp` serves the
+  same commands to AI agents as a Model Context Protocol server's tools
+  (`--read-only` for those that change nothing), `picacho capabilities` says what each command may do
+  and `picacho schema` gives their JSON Schema. The Windows installer puts
+  `picacho` on PATH as a console program; macOS, Flatpak and AppImage
+  installs add it with one command. See
+  [the command line](docs/usage/cli-mcp.md#the-command-line) and
+  [where the command is](docs/usage/cli-mcp.md#where-the-command-is).
 - **Inline images.** Pictures the HTML shows from the message itself
   (`cid:` parts, such as logos and signatures) are displayed, even with
   remote content blocked.
+- **Attachments previewed inside Picacho.** PDFs, text, source code, CSV
+  and TSV tables, Word, Excel, PowerPoint, OpenDocument and Rich Text
+  documents, HTML files and archives open in a read-only preview rather
+  than in another app: a PDF's pages (zoomed, drawn a few at a time) and
+  its text, code coloured, a table, a document's text, an HTML file's text
+  and source, an archive's file names. Nothing in a file is run or loaded.
+  PDF pages are drawn by a renderer written in Rust that forbids unsafe
+  code, in a process of its own held to memory, time and file limits (on
+  phones, on a thread of its own held to the same time and limits), and
+  characters that would disguise text or a file's name are shown as codes.
 - **Calendar invitations** (Settings → Calendar). An invitation in mail
   (iCalendar, from Google, Outlook, Apple and others) shows what, when, where
   and who above the message, with **Accept**, **Maybe** and **Decline**.
@@ -325,8 +361,9 @@ Beyond reading, writing and organizing mail, Picacho has:
   - Pinal Mail's zero-access encryption works without any of this.
 - **App lock and an encrypted database** (Settings → Privacy).
   - *App lock:* Picacho asks for a passcode, or Touch ID, Face ID, the
-    phone's fingerprint or face unlock, Windows Hello, or on Linux a
-    fingerprint (fprintd) or the desktop's own sign-in dialog (polkit),
+    phone's fingerprint or face unlock, Windows Hello, on Linux a
+    fingerprint (fprintd) or the desktop's own sign-in dialog (polkit), or
+    a FIDO2 security key (its `hmac-secret`, over USB or NFC),
     when it opens and when you come back
     to it after a while (immediately, or after 1, 5, 15 or 60 minutes away).
     **Lock Picacho** in the Picacho menu (⌥⌘L, Ctrl+Alt+L) locks it at

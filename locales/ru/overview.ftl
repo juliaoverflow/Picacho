@@ -97,6 +97,14 @@ overview-brief-spent = { $count ->
    *[other] В этом месяце вы потратили { $amount } по { $count } чека.
 }
 
+overview-brief-trip-starts = { $trip } начинается: { $when }.
+
+overview-brief-trip-under-way = { $trip } уже началась.
+
+overview-brief-trip-to = Ваша поездка — { $place }
+
+overview-brief-next-trip = Ваша следующая поездка
+
 overview-brief-when-at = в { $time }
 
 overview-brief-when-today = сегодня

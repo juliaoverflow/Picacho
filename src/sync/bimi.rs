@@ -159,8 +159,7 @@ pub fn fetch_certificate(url: &str) -> Result<Vec<u8>> {
         !crate::sync::public_net::reaches_inside(&parsed),
         t!("bimi-the-certificate-address-isnt-valid")
     );
-    static CLIENT: std::sync::Mutex<Option<(u64, reqwest::blocking::Client)>> =
-        std::sync::Mutex::new(None);
+    static CLIENT: crate::sync::proxy::KeptClients = crate::sync::proxy::KeptClients::new();
     let client = crate::sync::proxy::kept_client(&CLIENT, || {
         Ok(crate::sync::proxy::http_client()
             .min_tls_version(reqwest::tls::Version::TLS_1_2)

@@ -235,7 +235,48 @@ settings-inbox-control = التحكم في الوارد
 settings-workspaces = مساحات العمل
 settings-markdown-shortcuts = اختصارات Markdown
 settings-markdown-shortcuts-caption = كتابة "- " أو "1. " أو "> " أو "## " تبدأ قائمة أو اقتباسًا أو عنوانًا، وتُنسَّق نصوص **غامق** و*مائل* و`شيفرة` و~~مشطوب~~ أثناء كتابتها. اكتب "/" للمزيد.
+settings-code-and-math = الشيفرة والرياضيات
+settings-highlight-code = تلوين كتل الشيفرة
+settings-highlight-code-caption = تُرسَل كتل الشيفرة في الرسائل المنسَّقة ملوَّنةً حسب لغة البرمجة. اكتب اسم اللغة بعد ``` التي تبدأ الكتلة (```python)، أو يتعرّف عليها Picacho.
+settings-code-colors = ألوان الشيفرة
+settings-render-math = عرض صيغ LaTeX
+settings-render-math-caption = تُرسَل المعادلات المكتوبة بين $…$ أو \(…\) داخل النص، وبين $$…$$ أو \[…\] في أسطر مستقلة، على هيئة صور؛ ويبقى نص LaTeX في النسخة النصية العادية ويظهر حيث تُحجب الصور.
 settings-send-pictures-at = إرسال الصور بحجم
 settings-send-pictures-at-caption = تُصغَّر الصور الأكبر من هذا أثناء إرسالها، دون مكان التقاطها. ويمكن لكل رسالة أن تختار غير ذلك.
 settings-large-attachments = المرفقات الكبيرة
 settings-backup-sync = النسخ الاحتياطي والمزامنة
+
+# Settings → Reading's group about how conversations are shown
+settings-conversations = المحادثات
+
+settings-thread-tree = عرض المحادثات على شكل شجرة
+
+settings-thread-tree-explained = إزاحة كل رد تحت الرسالة التي يرد عليها، بدلًا من سردها من الأقدم إلى الأحدث.
+settings-senders = المرسلون
+settings-warn-about-look-alike-senders = التحذير من المرسلين المنتحلين
+settings-warn-about-look-alike-senders-caption = التنبيه إلى البريد الذي يستخدم اسم شخص تعرفه من عنوان آخر، أو الوارد من نطاق ينتحل نطاقًا تراسله.
+settings-trusted-senders = المرسلون الموثوق بهم
+settings-trusted-senders-caption = لا يُشكّ في البريد الوارد من هذه العناوين.
+settings-identity-whose-mailbox = صندوق بريد من
+settings-identity-own = صندوقي
+settings-identity-send-as = الإرسال باسم
+settings-identity-on-behalf = الإرسال نيابةً عن
+settings-identity-own-caption = أحد عناوينك.
+settings-identity-send-as-caption = صندوق بريد مشترك أو يخص شخصًا آخر لديك إذن «الإرسال باسم» له (Exchange وMicrosoft 365). يرى المستلمون ذلك الصندوق فقط.
+settings-identity-on-behalf-caption = صندوق بريد يخص شخصًا آخر لديك إذن «الإرسال نيابةً عن» له. يرى المستلمون «أنت نيابةً عن» صاحبه؛ وتذهب الردود إليه، والرسائل المرتدة إليك، ويوقّع بشهادتك أو مفتاحك.
+
+settings-identity-copy-to-mailbox = حفظ النسخ المرسلة في المرسلة الخاصة به
+
+settings-identity-copy-to-mailbox-caption = ما ترسله باسم ذلك الصندوق يُحفظ في المرسلة الخاصة به، حيث يراه كل من يشاركه، بدلًا من مرسلتك. يتطلب الوصول إلى الصندوق نفسه؛ ويسأل Microsoft 365 مرة واحدة في المتصفح.
+
+settings-shared-mailboxes = الصناديق المشتركة
+
+settings-shared-mailboxes-caption = تلك التي يتيح لك Exchange فتحها. أضف واحدًا للإرسال منه؛ ويخبرك Exchange إن كان مسموحًا لك عند أول إرسال.
+
+settings-shared-mailboxes-find = بحث
+
+settings-shared-mailboxes-looking = جارٍ البحث…
+
+settings-shared-mailboxes-none = لا يوجد صندوق مشترك يمكنك إضافته.
+
+settings-shared-mailboxes-add = إضافة

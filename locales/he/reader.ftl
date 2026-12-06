@@ -86,6 +86,18 @@ reader-show-the-plain-text-version = הצגת גרסת הטקסט הפשוט
 reader-remote-images-and-styles-load-from = תמונות וסגנונות מרוחקים נטענים מהשרתים של השולח
 reader-remote-images-are-blocked-so-senders = תמונות מרוחקות חסומות כדי ששולחים לא יידעו שפתחתם את ההודעה
 reader-remote-images = תמונות מרוחקות
+
+reader-trackers-blocked = { $count ->
+        [one] נחסמה תמונת מעקב נסתרת אחת שמודיעה לשולח מתי פתחתם את ההודעה
+       *[other] נחסמו { $shown } תמונות מעקב נסתרות שמודיעות לשולח מתי פתחתם את ההודעה
+    }
+
+reader-trackers-blocked-from = { $count ->
+        [one] נחסם רכיב מעקב אחד שמודיע לשולח מתי פתחתם את ההודעה: { $providers }
+       *[other] נחסמו { $shown } רכיבי מעקב שמודיעים לשולח מתי פתחתם את ההודעה: { $providers }
+    }
+
+reader-trackers-separator = { ", " }
 reader-view-headers = הצגת כותרות
 reader-view-html = הצגת HTML
 reader-view-raw = הצגת המקור הגולמי
@@ -145,3 +157,48 @@ reader-converted-by =
 reader-converted-a-server = שרת
 reader-converted-another-form = צורה אחרת
 reader-remote-content-for-this-sender = תוכן מרוחק עבור השולח הזה
+
+reader-thread-show-as-tree = עץ
+
+reader-thread-show-by-date = לפי תאריך
+
+# The open message, where a conversation's tree lists it
+reader-thread-reading = נקראת עכשיו
+
+# A hunk of a patch in a message, quoted alone in a reply to comment under it
+reader-quote-hunk = ציטוט בתשובה
+
+reader-copy-hunk = העתקת מקטע
+
+reader-hunk-copied = המקטע הועתק
+
+reader-hunk-too-large-to-copy = המקטע גדול מדי עבור הלוח של Android
+
+reader-patch-more-lines = עוד { $count } שורות של התיקון
+
+# Bidirectional control characters ("Trojan Source") in a patch
+reader-patch-reordering = בתיקון הזה יש { $count } תווים שמשנים את סדר הטקסט, וכך עלולים להסתיר מה שינוי עושה. הם מוצגים כקודים שלהם.
+
+reader-dmarc-report = דוח DMARC
+reader-dmarc-report-from = דוח DMARC מאת { $organization } על { $domain }, מ־{ $start } עד { $end }
+reader-dmarc-report-totals = הודעות: { $messages }. עברו DMARC: { $passed }, נכשלו: { $failed } (בהסגר: { $quarantined }, נדחו: { $rejected })
+reader-dmarc-report-policy = מדיניות הדומיין לדואר שנכשל: { $policy }, על { $percent }% ממנו
+reader-report-domain = דומיין
+reader-report-policy = מדיניות
+reader-report-successful = הצליחו
+reader-report-failed = נכשלו
+reader-report-failures = כשלים
+reader-report-failure = כשל
+reader-report-receiving-server = שרת מקבל
+reader-report-sending-server = שרת שולח
+reader-report-sessions = הפעלות
+reader-report-messages = הודעות
+reader-report-applied = הוחל
+reader-report-from-domain = דומיין השולח
+reader-report-pass = עבר
+reader-report-fail = נכשל
+reader-report-neutral = ניטרלי
+reader-report-delivered = נמסר
+reader-report-quarantined = בהסגר
+reader-report-rejected = נדחה
+reader-report-more = לא מוצגים: { $n }

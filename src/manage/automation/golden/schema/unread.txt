@@ -1,0 +1,25 @@
+{"command":"unread","limits":[{"field":"account","max":320,"min":0,"over":"refused","unit":"bytes"}],"scope":"read_metadata","tier":"metadata","transport":"socket"}
+input {"additionalProperties":false,"type":"object"}
+input.account {"maxLength":320,"pattern":"^[^\\u0000-\\u0008\\u000a-\\u001f\\u007f-\\u009f]*$","type":["string","null"],"x-picacho-max-bytes":320}
+input.command {"const":"unread"}
+output {"additionalProperties":false,"type":"object"}
+output.accounts! {"type":"array"}
+output.accounts![] {"additionalProperties":false,"type":"object"}
+output.accounts![].email! {"type":"string"}
+output.accounts![].id! {"type":"string"}
+output.accounts![].name! {"type":"string"}
+output.accounts![].shown! {"type":"boolean"}
+output.accounts![].unread! {"minimum":0,"type":"integer"}
+output.total! {"minimum":0,"type":"integer"}
+dry_run {"additionalProperties":false,"type":"object"}
+dry_run.request! {"additionalProperties":false,"type":"object"}
+dry_run.request!.account {"maxLength":320,"pattern":"^[^\\u0000-\\u0008\\u000a-\\u001f\\u007f-\\u009f]*$","type":["string","null"],"x-picacho-max-bytes":320}
+dry_run.request!.command! {"const":"unread"}
+records.account {"additionalProperties":false,"type":"object"}
+records.account.email! {"type":"string"}
+records.account.id! {"type":"string"}
+records.account.name! {"type":"string"}
+records.account.shown! {"type":"boolean"}
+records.account.unread! {"minimum":0,"type":"integer"}
+records.summary {"additionalProperties":false,"type":"object"}
+records.summary.total! {"minimum":0,"type":"integer"}

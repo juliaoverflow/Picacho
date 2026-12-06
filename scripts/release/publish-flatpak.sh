@@ -57,5 +57,11 @@ site="$work/site"
 mkdir -p "$site/screenshots"
 cp packaging/flatpak/picacho.flatpakrepo packaging/flatpak/tech.pinal.picacho.*.flatpakref "$site/"
 cp packaging/linux/tech.pinal.picacho.svg "$site/"
+# The command line's wrapper for the host (docs/usage/cli-mcp.md, "Where the command
+# is"), with a detached signature by the repository's key, which the
+# .flatpakref files carry, for checking it before it goes on PATH.
+cp packaging/linux/picacho-flatpak "$site/picacho-flatpak"
+gpg --batch --yes --homedir "$GNUPGHOME" --local-user "$FLATPAK_GPG_KEY_ID" \
+    --armor --detach-sign --output "$site/picacho-flatpak.asc" "$site/picacho-flatpak"
 cp docs/screenshots/*.png "$site/screenshots/"
 rclone copy --checksum "$site" r2:$bucket

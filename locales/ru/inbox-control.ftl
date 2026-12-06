@@ -143,3 +143,65 @@ inbox-control-pause-notifications = Приостановить уведомле�
 inbox-control-for-an-hour = На час
 
 inbox-control-until-tomorrow = До завтрашнего утра
+
+inbox-control-delivery = Доставка
+
+inbox-control-scheduled-delivery = Доставлять почту по расписанию
+
+inbox-control-scheduled-delivery-caption = Новые письма ждут — без уведомлений и без счётчиков — и приходят во «Входящие» все вместе в указанное ниже время. На сервере ничего не меняется, и поиск по-прежнему их находит.
+
+inbox-control-delivery-times = Доставлять в
+
+inbox-control-no-delivery-times = Время доставки не задано: письма приходят сразу
+
+inbox-control-delivery-placeholder = Время, например 09:00
+
+inbox-control-add-delivery-time = Добавить время
+
+inbox-control-remove-delivery-time = Удалить { $time }
+
+inbox-control-delivery-days = Дни доставки
+
+inbox-control-deliver-vips-at-once = Доставлять письма VIP сразу
+
+inbox-control-deliver-vips-at-once-caption = Письма от VIP приходят сразу, и о них сообщается как обычно
+
+inbox-control-next-delivery = Следующая доставка в { $time }
+
+inbox-control-no-delivery-scheduled = Доставка не запланирована: выберите время и день
+
+inbox-control-waiting-count = { $count ->
+        [one] { $count } письмо ждёт
+        [few] { $count } письма ждут
+        [many] { $count } писем ждут
+       *[other] { $count } письма ждут
+    }
+
+inbox-control-waiting-for-delivery = { $count ->
+        [one] { $count } письмо ждёт доставки в { $time }
+        [few] { $count } письма ждут доставки в { $time }
+        [many] { $count } писем ждут доставки в { $time }
+       *[other] { $count } письма ждут доставки в { $time }
+    }
+
+inbox-control-waiting-for-delivery-now = { $count ->
+        [one] { $count } письмо ждёт доставки
+        [few] { $count } письма ждут доставки
+        [many] { $count } писем ждут доставки
+       *[other] { $count } письма ждут доставки
+    }
+
+inbox-control-deliver-now = Доставить сейчас
+
+inbox-control-deliver-mail-now = Доставить почту сейчас
+
+inbox-control-delivered = { $count ->
+        [one] Доставлено { $count } письмо
+        [few] Доставлено { $count } письма
+        [many] Доставлено { $count } писем
+       *[other] Доставлено { $count } письма
+    }
+
+inbox-control-enter-a-time-like = Введите время, например 09:00
+
+inbox-control-too-many-delivery-times = Не больше { $count } вариантов времени доставки

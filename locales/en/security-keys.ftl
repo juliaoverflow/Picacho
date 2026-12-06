@@ -85,11 +85,11 @@ security-keys-added = { $name } was added
 
 security-keys-pkcs11 = PKCS#11 tokens (S/MIME)
 
-security-keys-pkcs11-caption = A PKCS#11 module, such as OpenSC's or Yubico's ykcs11, reaches the S/MIME certificates on a smart card or a YubiKey's PIV.
+security-keys-pkcs11-caption = S/MIME certificates on a YubiKey's PIV or a PIV smart card are found over the smart card service, with no module installed. Name a PKCS#11 module only for another kind of token.
 
-security-keys-pkcs11-found = A PKCS#11 module, such as OpenSC's or Yubico's ykcs11, reaches the S/MIME certificates on a smart card or a YubiKey's PIV. Found here: { $modules }
+security-keys-pkcs11-found = S/MIME certificates on a YubiKey's PIV or a smart card are found through these modules, then over the smart card service: { $modules }. Name a PKCS#11 module only for another kind of token.
 
-security-keys-module-placeholder = Path to the PKCS#11 module
+security-keys-module-placeholder = Found automatically (or a PKCS#11 module's path)
 
 security-keys-add-from-token = Add Certificates
 
@@ -117,3 +117,15 @@ security-keys-remove = Remove
 security-keys-message-needs-key = This message is encrypted to your security key. Enter its PIN to read it.
 
 security-keys-on-key = On { $name }
+
+security-keys-already-added = The certificates on the security keys connected are added already. To add another key, connect it.
+
+security-keys-piv-pin-length = A PIV PIN is 6 to 8 characters. It wasn't sent, so no try was used.
+
+security-keys-piv-card-refused = The PIV card refused the operation ({ $code }).
+
+security-keys-piv-unsupported-key = The PIV card's key is of a kind S/MIME can't use here (RSA 1024 to 4096 bits, or EC P-256 or P-384).
+
+security-keys-piv-yubikey = YubiKey { $serial }
+
+security-keys-piv-card = PIV card { $serial }

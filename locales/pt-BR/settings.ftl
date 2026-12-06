@@ -468,9 +468,68 @@ settings-markdown-shortcuts = Atalhos de Markdown
 
 settings-markdown-shortcuts-caption = Digitar "- ", "1. ", "> " ou "## " inicia uma lista, citação ou título, e **negrito**, *itálico*, `código` e ~~tachado~~ são formatados enquanto você digita. Digite "/" para mais.
 
+settings-code-and-math = Código e matemática
+
+settings-highlight-code = Destacar blocos de código
+
+settings-highlight-code-caption = Blocos de código em mensagens formatadas são enviados coloridos conforme a linguagem. Indique a linguagem depois dos ``` que abrem um bloco (```python), ou o Picacho a reconhece.
+
+settings-code-colors = Cores do código
+
+settings-render-math = Exibir fórmulas LaTeX
+
+settings-render-math-caption = Equações entre $…$ ou \(…\) no texto, e entre $$…$$ ou \[…\] em linhas próprias, são enviadas como imagens; o LaTeX permanece no texto simples e aparece onde as imagens estão bloqueadas.
+
 settings-send-pictures-at = Enviar imagens em
 
 settings-send-pictures-at-caption = Fotos maiores que isso são reduzidas ao serem enviadas, sem o local onde foram tiradas. Cada mensagem pode escolher de outra forma.
 
 settings-large-attachments = Anexos grandes
 settings-backup-sync = Backup e sincronização
+
+# Settings → Reading's group about how conversations are shown
+settings-conversations = Conversas
+
+settings-thread-tree = Mostrar conversas como árvore
+
+settings-thread-tree-explained = Recuar cada resposta sob a mensagem que ela responde, em vez de listá-las da mais antiga para a mais recente.
+
+settings-senders = Remetentes
+
+settings-warn-about-look-alike-senders = Avisar sobre remetentes parecidos
+
+settings-warn-about-look-alike-senders-caption = Aponta e-mails que usam o nome de alguém que você conhece a partir de outro endereço, ou que vêm de um domínio que imita um com o qual você se corresponde.
+
+settings-trusted-senders = Remetentes confiáveis
+
+settings-trusted-senders-caption = E-mails destes endereços não são questionados.
+
+settings-identity-whose-mailbox = De quem é a caixa de correio
+
+settings-identity-own = Minha
+
+settings-identity-send-as = Enviar como
+
+settings-identity-on-behalf = Enviar em nome de
+
+settings-identity-own-caption = Um dos seus próprios endereços.
+
+settings-identity-send-as-caption = Uma caixa de correio compartilhada ou de outra pessoa para a qual você tem a permissão Enviar como (Exchange, Microsoft 365). Os destinatários veem apenas essa caixa de correio.
+
+settings-identity-on-behalf-caption = Uma caixa de correio de outra pessoa para a qual você tem a permissão Enviar em nome de. Os destinatários veem "você em nome de" ela; as respostas vão para ela, as devoluções para você, e seu próprio certificado ou chave assina.
+
+settings-identity-copy-to-mailbox = Guardar cópias enviadas nos Enviados dela
+
+settings-identity-copy-to-mailbox-caption = O que você envia como essa caixa de correio é guardado nos Enviados da própria caixa, onde todos que a compartilham veem, em vez de nos seus. Requer acesso à própria caixa de correio; o Microsoft 365 pergunta uma vez no navegador.
+
+settings-shared-mailboxes = Caixas de correio compartilhadas
+
+settings-shared-mailboxes-caption = As que o Exchange permite que você abra. Adicione uma para enviar a partir dela; o Exchange informa se você pode no primeiro envio.
+
+settings-shared-mailboxes-find = Localizar
+
+settings-shared-mailboxes-looking = Procurando…
+
+settings-shared-mailboxes-none = Nenhuma caixa de correio compartilhada que você possa adicionar.
+
+settings-shared-mailboxes-add = Adicionar

@@ -1279,3 +1279,171 @@ fn the_overview_makes_two_columns_where_theres_room(cx: &mut TestAppContext) {
         assert!(b.right() <= page.right(), "{s} {b:?} in {page:?}");
     }
 }
+
+/// A flight booking's email: two flights from `out` days on, a week apart.
+fn flights_booked(account: &str, id: &str, out: i64) -> Mail {
+    let now = chrono::Utc::now();
+    let day = |d: i64| {
+        (now + chrono::Duration::days(d))
+            .format("%a, %b %-d, %Y")
+            .to_string()
+    };
+    let body = format!(
+        "Confirmation number: K7XQ2M\n\n{}\nFlight UA 1234\nSan Francisco (SFO) to Honolulu (HNL)\nDepart 8:30 AM    Arrive 11:05 AM\nSeat 14C\nTerminal 3 · Gate F12\nBoarding 7:50 AM\n\n{}\nFlight UA 1235\nHonolulu (HNL) to San Francisco (SFO)\nDepart 1:30 PM    Arrive 9:45 PM\nSeat 22A",
+        day(out),
+        day(out + 7)
+    );
+    Mail {
+        id: format!("{account}:{id}"),
+        account: account.into(),
+        folder: Folder::Inbox,
+        remote_folder: "INBOX".into(),
+        from: "unitedairlines@united.com".into(),
+        sender: "United".into(),
+        subject: "Your flight confirmation".into(),
+        snippet: body.chars().take(80).collect(),
+        date: now.timestamp() - 3600,
+        body: Some(body),
+        message_id: format!("<{id}@united.com>"),
+        ..Mail::default()
+    }
+}
+
+#[gpui::test]
+fn the_summary_shows_trips_as_cards_and_adds_them_to_the_calendar(cx: &mut TestAppContext) {
+    let (view, cx, store) = two_accounts(cx);
+    let first = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+    store
+        .save_messages(&[flights_booked(&first, "trip", 3)])
+        .unwrap();
+    act(&view, Action::OpenSummary(first.clone()), cx);
+    cx.run_until_parked();
+    frame(cx);
+    // The widget: the trip ahead, and what's next in it.
+    assert!(cx.debug_bounds("summary-trips-widget").is_some());
+    assert!(cx.debug_bounds("summary-widget-trip-0").is_some());
+    assert!(cx.debug_bounds("summary-widget-trip-next-0").is_some());
+    let key = view.read_with(cx, |this, _| {
+        assert_eq!(this.trips.len(), 1);
+        let t = &this.trips[0];
+        assert_eq!(t.segments.len(), 2);
+        assert_eq!(t.title(), "Trip to Honolulu");
+        assert_eq!(t.segments[0].segment.gate.as_deref(), Some("F12"));
+        // The briefing says when it starts.
+        let brief = this.overview_brief().text;
+        assert!(brief.contains("Your trip to Honolulu starts"), "{brief}");
+        t.key()
+    });
+    // The page: the trip's card, its bookings a timeline.
+    let more = cx.debug_bounds("summary-trips-more").unwrap().center();
+    cx.simulate_click(more, Modifiers::none());
+    frame(cx);
+    assert!(cx.debug_bounds("summary-trips-page").is_some());
+    assert!(cx.debug_bounds("summary-trips-upcoming").is_some());
+    assert!(cx.debug_bounds("summary-trip-0").is_some());
+    assert!(cx.debug_bounds("summary-segment-0-0").is_some());
+    assert!(cx.debug_bounds("summary-segment-0-1").is_some());
+    assert!(cx.debug_bounds("summary-segment-facts-0-0").is_some());
+    assert!(cx.debug_bounds("summary-segment-code-0-0").is_some());
+    // No calendar connected: Add to Calendar saves a calendar file.
+    assert!(cx.debug_bounds("summary-trips-no-calendar").is_some());
+    let dir = std::env::temp_dir().join(format!("picacho-trip-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("trip.ics");
+    let add = cx.debug_bounds("summary-trip-calendar-0").unwrap().center();
+    cx.simulate_click(add, Modifiers::none());
+    let chosen = file.clone();
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    cx.run_until_parked();
+    let ics = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(ics.matches("BEGIN:VEVENT").count(), 2, "{ics}");
+    assert!(ics.contains("SUMMARY:Flight UA 1234: SFO → HNL"), "{ics}");
+    assert!(ics.contains("TZID=America/Los_Angeles"), "{ics}");
+    // One booking alone.
+    let file = dir.join("flight.ics");
+    let segment = view.read_with(cx, |this, _| this.trips[0].segments[1].key());
+    act(
+        &view,
+        Action::AddTripToCalendar(key.clone(), Some(segment)),
+        cx,
+    );
+    let chosen = file.clone();
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    cx.run_until_parked();
+    let ics = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(ics.matches("BEGIN:VEVENT").count(), 1);
+    assert!(ics.contains("UA 1235"));
+    std::fs::remove_dir_all(&dir).ok();
+    // Back to the widgets.
+    let back = cx.debug_bounds("summary-back").unwrap().center();
+    cx.simulate_click(back, Modifiers::none());
+    frame(cx);
+    assert!(cx.debug_bounds("summary-trips-widget").is_some());
+    // Hidden, it is left out, and stays so when looked at again.
+    act(&view, Action::HideTrip(key.clone(), true), cx);
+    act(&view, Action::OpenSummary(first.clone()), cx);
+    cx.run_until_parked();
+    frame(cx);
+    assert!(cx.debug_bounds("summary-widget-trip-0").is_none());
+    assert!(cx.debug_bounds("summary-trips-empty").is_some());
+    act(&view, Action::SummaryTrips(true), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("summary-trip-0").is_none());
+    act(&view, Action::ShowHiddenTrips(true), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("summary-trip-0").is_some());
+    act(&view, Action::HideTrip(key.clone(), false), cx);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.listed_trips(false).count(), 1)
+    });
+    // Escape goes back to the widgets.
+    act(&view, Action::SummaryTrips(false), cx);
+    view.read_with(cx, |this, _| assert!(!this.summary_trips));
+
+    // A booking already in the calendar (added from here before) says so.
+    let uid = view.read_with(cx, |this, _| {
+        crate::manage::trips::calendar::uid(&this.trips[0].segments[0].segment)
+    });
+    let set = |key: &str, value: String| store.set_preference(key, &value).unwrap();
+    set(
+        "calendar_server",
+        serde_json::to_string(&crate::sync::caldav::Server {
+            url: "http://127.0.0.1:9".into(),
+            user: "ana".into(),
+            ..Default::default()
+        })
+        .unwrap(),
+    );
+    set(
+        "calendars",
+        serde_json::to_string(&[crate::sync::caldav::Calendar {
+            href: "/cal/home/".into(),
+            name: "Home".into(),
+            writable: true,
+            ..Default::default()
+        }])
+        .unwrap(),
+    );
+    set(
+        "calendar_events",
+        serde_json::to_string(&[crate::sync::caldav::Stored {
+            event: crate::sync::ical::Event {
+                uid: uid.clone(),
+                summary: "Flight UA 1234: SFO → HNL".into(),
+                start: 1,
+                end: 2,
+                ..Default::default()
+            },
+            calendar: "/cal/home/".into(),
+            href: "/cal/home/flight.ics".into(),
+            ..Default::default()
+        }])
+        .unwrap(),
+    );
+    act(&view, Action::OpenSummary(first.clone()), cx);
+    cx.run_until_parked();
+    act(&view, Action::SummaryTrips(true), cx);
+    frame(cx);
+    view.read_with(cx, |this, _| assert!(this.trips_in_calendar.contains(&uid)));
+    assert!(cx.debug_bounds("summary-trips-no-calendar").is_none());
+}

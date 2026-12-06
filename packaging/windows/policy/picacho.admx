@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Group Policy template for Picacho (src/manage/policy.rs). Copy this file to
+  %SystemRoot%\PolicyDefinitions (or the domain's Central Store) and
+  en-US\picacho.adml to its en-US folder. Policies are written under
+  HKLM (Computer Configuration) or HKCU (User Configuration)
+  \SOFTWARE\Policies\PinalTech\Picacho; the computer's win where both set one.
+-->
+<policyDefinitions xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   revision="1.0" schemaVersion="1.0"
+                   xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <policyNamespaces>
+    <target prefix="picacho" namespace="PinalTech.Policies.Picacho" />
+    <using prefix="windows" namespace="Microsoft.Policies.Windows" />
+  </policyNamespaces>
+  <resources minRequiredRevision="1.0" />
+  <supportedOn>
+    <definitions>
+      <definition name="SUPPORTED_Picacho" displayName="$(string.SUPPORTED_Picacho)" />
+    </definitions>
+  </supportedOn>
+  <categories>
+    <category name="Picacho" displayName="$(string.Picacho)" />
+  </categories>
+  <policies>
+    <policy name="RequireDatabaseEncryption" class="Both" displayName="$(string.RequireDatabaseEncryption)"
+            explainText="$(string.RequireDatabaseEncryption_Explain)"
+            key="Software\Policies\PinalTech\Picacho" valueName="RequireDatabaseEncryption">
+      <parentCategory ref="Picacho" />
+      <supportedOn ref="SUPPORTED_Picacho" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="AppLockRequired" class="Both" displayName="$(string.AppLockRequired)"
+            explainText="$(string.AppLockRequired_Explain)"
+            key="Software\Policies\PinalTech\Picacho\AppLock" valueName="Required">
+      <parentCategory ref="Picacho" />
+      <supportedOn ref="SUPPORTED_Picacho" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="AppLockMaxTimeout" class="Both" displayName="$(string.AppLockMaxTimeout)"
+            explainText="$(string.AppLockMaxTimeout_Explain)"
+            key="Software\Policies\PinalTech\Picacho\AppLock" presentation="$(presentation.AppLockMaxTimeout)">
+      <parentCategory ref="Picacho" />
+      <supportedOn ref="SUPPORTED_Picacho" />
+      <elements>
+        <decimal id="MaxTimeoutMinutes" valueName="MaxTimeoutMinutes" minValue="0" maxValue="1440" required="true" />
+      </elements>
+    </policy>
+    <policy name="DisableExternalAI" class="Both" displayName="$(string.DisableExternalAI)"
+            explainText="$(string.DisableExternalAI_Explain)"
+            key="Software\Policies\PinalTech\Picacho" valueName="DisableExternalAI">
+      <parentCategory ref="Picacho" />
+      <supportedOn ref="SUPPORTED_Picacho" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="DisableCloudStorage" class="Both" displayName="$(string.DisableCloudStorage)"
+            explainText="$(string.DisableCloudStorage_Explain)"
+            key="Software\Policies\PinalTech\Picacho" valueName="DisableCloudStorage">
+      <parentCategory ref="Picacho" />
+      <supportedOn ref="SUPPORTED_Picacho" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="AllowedCloudStorage" class="Both" displayName="$(string.AllowedCloudStorage)"
+            explainText="$(string.AllowedCloudStorage_Explain)"
+            key="Software\Policies\PinalTech\Picacho\AllowedCloudStorage" presentation="$(presentation.AllowedCloudStorage)">
+      <parentCategory ref="Picacho" />
+      <supportedOn ref="SUPPORTED_Picacho" />
+      <elements>
+        <list id="AllowedCloudStorageList" key="Software\Policies\PinalTech\Picacho\AllowedCloudStorage" valuePrefix="" />
+      </elements>
+    </policy>
+    <policy name="DisableCliAutomation" class="Both" displayName="$(string.DisableCliAutomation)"
+            explainText="$(string.DisableCliAutomation_Explain)"
+            key="Software\Policies\PinalTech\Picacho" valueName="DisableCliAutomation">
+      <parentCategory ref="Picacho" />
+      <supportedOn ref="SUPPORTED_Picacho" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="DisableMcp" class="Both" displayName="$(string.DisableMcp)"
+            explainText="$(string.DisableMcp_Explain)"
+            key="Software\Policies\PinalTech\Picacho" valueName="DisableMcp">
+      <parentCategory ref="Picacho" />
+      <supportedOn ref="SUPPORTED_Picacho" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
+    <policy name="AllowedAutomationScopes" class="Both" displayName="$(string.AllowedAutomationScopes)"
+            explainText="$(string.AllowedAutomationScopes_Explain)"
+            key="Software\Policies\PinalTech\Picacho\AllowedAutomationScopes" presentation="$(presentation.AllowedAutomationScopes)">
+      <parentCategory ref="Picacho" />
+      <supportedOn ref="SUPPORTED_Picacho" />
+      <elements>
+        <list id="AllowedAutomationScopesList" key="Software\Policies\PinalTech\Picacho\AllowedAutomationScopes" valuePrefix="" />
+      </elements>
+    </policy>
+    <policy name="Proxy" class="Both" displayName="$(string.Proxy)"
+            explainText="$(string.Proxy_Explain)"
+            key="Software\Policies\PinalTech\Picacho\Proxy" presentation="$(presentation.Proxy)">
+      <parentCategory ref="Picacho" />
+      <supportedOn ref="SUPPORTED_Picacho" />
+      <elements>
+        <enum id="ProxyMode" valueName="Mode" required="true">
+          <item displayName="$(string.ProxyModeSystem)"><value><string>system</string></value></item>
+          <item displayName="$(string.ProxyModeDirect)"><value><string>direct</string></value></item>
+          <item displayName="$(string.ProxyModeManual)"><value><string>manual</string></value></item>
+          <item displayName="$(string.ProxyModePac)"><value><string>pac</string></value></item>
+          <item displayName="$(string.ProxyModeTor)"><value><string>tor</string></value></item>
+        </enum>
+        <enum id="ProxyKind" valueName="Kind">
+          <item displayName="$(string.ProxyKindHttp)"><value><string>http</string></value></item>
+          <item displayName="$(string.ProxyKindSocks5)"><value><string>socks5</string></value></item>
+        </enum>
+        <text id="ProxyHost" valueName="Host" maxLength="253" />
+        <decimal id="ProxyPort" valueName="Port" minValue="0" maxValue="65535" />
+        <text id="ProxyUsername" valueName="Username" maxLength="255" />
+        <boolean id="ProxyRemoteDNS" valueName="RemoteDNS">
+          <trueValue><decimal value="1" /></trueValue>
+          <falseValue><decimal value="0" /></falseValue>
+        </boolean>
+        <text id="ProxyPacUrl" valueName="PacUrl" maxLength="2048" />
+        <text id="ProxyBypass" valueName="Bypass" maxLength="2048" />
+        <text id="ProxyTorHost" valueName="TorHost" maxLength="253" />
+        <decimal id="ProxyTorPort" valueName="TorPort" minValue="0" maxValue="65535" />
+        <boolean id="ProxyMail" valueName="Mail">
+          <trueValue><decimal value="1" /></trueValue>
+          <falseValue><decimal value="0" /></falseValue>
+        </boolean>
+        <boolean id="ProxyLocked" valueName="Locked">
+          <trueValue><decimal value="1" /></trueValue>
+          <falseValue><decimal value="0" /></falseValue>
+        </boolean>
+      </elements>
+    </policy>
+    <policy name="Authorities" class="Both" displayName="$(string.Authorities)"
+            explainText="$(string.Authorities_Explain)"
+            key="Software\Policies\PinalTech\Picacho\Certificates\Authorities" presentation="$(presentation.Authorities)">
+      <parentCategory ref="Picacho" />
+      <supportedOn ref="SUPPORTED_Picacho" />
+      <elements>
+        <list id="AuthoritiesList" key="Software\Policies\PinalTech\Picacho\Certificates\Authorities" valuePrefix="" />
+      </elements>
+    </policy>
+    <policy name="SMIMEAuthorities" class="Both" displayName="$(string.SMIMEAuthorities)"
+            explainText="$(string.SMIMEAuthorities_Explain)"
+            key="Software\Policies\PinalTech\Picacho\Certificates\SMIMEAuthorities" presentation="$(presentation.SMIMEAuthorities)">
+      <parentCategory ref="Picacho" />
+      <supportedOn ref="SUPPORTED_Picacho" />
+      <elements>
+        <list id="SMIMEAuthoritiesList" key="Software\Policies\PinalTech\Picacho\Certificates\SMIMEAuthorities" valuePrefix="" />
+      </elements>
+    </policy>
+    <policy name="SingleSignOn" class="Both" displayName="$(string.SingleSignOn)"
+            explainText="$(string.SingleSignOn_Explain)"
+            key="Software\Policies\PinalTech\Picacho\SingleSignOn" presentation="$(presentation.SingleSignOn)">
+      <parentCategory ref="Picacho" />
+      <supportedOn ref="SUPPORTED_Picacho" />
+      <elements>
+        <text id="SsoDomains" valueName="Domains" maxLength="4096" required="true" />
+        <text id="SsoIssuer" valueName="Issuer" maxLength="2048" required="true" />
+        <text id="SsoClientId" valueName="ClientId" maxLength="256" />
+        <text id="SsoScope" valueName="Scope" maxLength="1024" />
+      </elements>
+    </policy>
+  </policies>
+</policyDefinitions>

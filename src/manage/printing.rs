@@ -2,9 +2,14 @@
 //!
 //! `PrintOptions` are what the print preview offers (paper, orientation,
 //! margins, scale, the header's layout and fields, the footer, whether
-//! each message starts a page); they are kept as the `print_options`
-//! preference and used by Print, Save as PDF (`display::html::print`),
-//! Save as HTML and Save as Text alike.
+//! each message starts a page, a contents page, archival PDF); they are
+//! kept as the `print_options` preference and used by Print, Save as PDF
+//! (`display::html::print`), Save as HTML and Save as Text alike.
+//!
+//! What is printed comes from a `PrintSource`: the messages as listed
+//! (subject, sender, date), each read whole only when it is laid out or
+//! written, so a whole conversation or a large selection is never held in
+//! memory at once.
 //!
 //! Save as HTML writes one self-contained page: each message's headers as
 //! chosen, then its body as the reader shows it, with its inline (`cid:`)
@@ -23,8 +28,9 @@ use std::collections::HashMap;
 /// The preference the last choices are kept in.
 pub const PREFERENCE: &str = "print_options";
 
-/// The most messages printed or saved together.
-pub const MAX_BATCH: usize = 50;
+/// The most messages printed or saved together: a whole conversation or
+/// selection, read one message at a time as it is laid out.
+pub const MAX_BATCH: usize = 2000;
 
 /// The most bytes of pictures embedded in one saved HTML page; pictures
 /// past it are left out rather than growing the page without bound.
@@ -140,6 +146,9 @@ pub struct HeaderFields {
     pub cc: bool,
     pub date: bool,
     pub attachments: bool,
+    /// The Message-ID, which names the message for records (off unless
+    /// chosen).
+    pub message_id: bool,
 }
 impl Default for HeaderFields {
     fn default() -> Self {
@@ -149,6 +158,7 @@ impl Default for HeaderFields {
             cc: true,
             date: true,
             attachments: true,
+            message_id: false,
         }
     }
 }
@@ -171,6 +181,12 @@ pub struct PrintOptions {
     pub footer_title: bool,
     /// Each message after the first starts a page of its own.
     pub new_page_each: bool,
+    /// Several messages begin with a contents page: what was printed, its
+    /// dates and people, and each message with the page it starts on.
+    pub contents: bool,
+    /// A saved PDF is written as PDF/A-2b, for keeping (when what it
+    /// shows allows: otherwise as an ordinary PDF, and said so).
+    pub archival: bool,
 }
 impl Default for PrintOptions {
     fn default() -> Self {
@@ -184,6 +200,8 @@ impl Default for PrintOptions {
             page_numbers: true,
             footer_title: false,
             new_page_each: false,
+            contents: true,
+            archival: false,
         }
     }
 }
@@ -241,6 +259,59 @@ pub struct PrintItem {
     pub from: String,
     pub date: String,
     pub remote: bool,
+    /// It couldn't be read whole (offline, say): what the list has of it
+    /// is printed, and its headers say so.
+    pub incomplete: bool,
+}
+
+/// Where the messages printed or saved together come from, in order.
+///
+/// `listed` is what the list has of each (enough for titles, contents
+/// and headers); `whole` reads one whole when it is laid out or written,
+/// and is let go of after, so only one message's content is held at a
+/// time however many are printed.
+pub trait PrintSource: Send + Sync {
+    /// How many messages.
+    fn len(&self) -> usize;
+    /// Message `i` as listed (perhaps without its body yet).
+    fn listed(&self, i: usize) -> Option<&PrintItem>;
+    /// Message `i` read whole, or as listed (`incomplete`) when it can't be.
+    fn whole(&self, i: usize) -> Option<PrintItem> {
+        self.listed(i).cloned()
+    }
+    /// How many messages couldn't be read whole so far.
+    fn failed(&self) -> usize {
+        0
+    }
+    /// What the document should say about what it holds, first (a
+    /// conversation its server couldn't complete).
+    fn note(&self) -> Option<&str> {
+        None
+    }
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+impl PrintSource for Vec<PrintItem> {
+    fn len(&self) -> usize {
+        self.as_slice().len()
+    }
+    fn listed(&self, i: usize) -> Option<&PrintItem> {
+        self.get(i)
+    }
+}
+impl PrintSource for &[PrintItem] {
+    fn len(&self) -> usize {
+        <[PrintItem]>::len(self)
+    }
+    fn listed(&self, i: usize) -> Option<&PrintItem> {
+        self.get(i)
+    }
+}
+
+/// The messages of `source` as listed, in order.
+pub fn listed(source: &dyn PrintSource) -> impl Iterator<Item = &PrintItem> {
+    (0..source.len()).filter_map(move |i| source.listed(i))
 }
 impl PrintItem {
     /// Its subject, or the words for none.
@@ -265,6 +336,11 @@ impl PrintItem {
         add(fields.to, t!("html-print-to"), &self.mail.to);
         add(fields.cc, t!("html-print-cc"), self.mail.cc());
         add(fields.date, t!("html-print-date"), &self.date);
+        add(
+            fields.message_id,
+            t!("print-message-id"),
+            &self.mail.message_id,
+        );
         let names: Vec<&str> = self
             .mail
             .attachments()
@@ -292,18 +368,121 @@ impl PrintItem {
     }
 }
 
-/// What printed or saved messages are called: the one message's subject,
-/// or how many there are.
-pub fn title(items: &[PrintItem]) -> String {
-    match items {
-        [one] => one.subject().to_owned(),
-        _ => t!("print-messages-title", count = items.len()),
+/// What the messages of `source` printed or saved together are called:
+/// the one message's subject; a conversation's subject (without its Re:
+/// and Fwd:) when every message has it; or how many there are.
+pub fn title_of(source: &dyn PrintSource) -> String {
+    let count = source.len();
+    let mut all = listed(source);
+    let Some(first) = all.next() else {
+        return t!("print-messages-title", count = 0);
+    };
+    if count == 1 {
+        return first.subject().to_owned();
+    }
+    let key = crate::manage::conversation::conversation_subject(&first.mail.subject);
+    let shared = !key.is_empty()
+        && all.all(|i| crate::manage::conversation::conversation_subject(&i.mail.subject) == key);
+    if shared {
+        t!(
+            "print-conversation-title",
+            subject = bare_subject(first.subject()),
+            count = count
+        )
+    } else {
+        t!("print-messages-title", count = count)
     }
 }
 
-/// A file name for `items` saved with `extension` ("pdf", "html", "txt").
-pub fn file_name(items: &[PrintItem], extension: &str) -> String {
-    crate::manage::backend::opened::safe_file_name(&format!("{}.{extension}", title(items)))
+/// `subject` without the Re:, Fwd: (and their translations) replies and
+/// forwards add before it, its own case kept.
+pub fn bare_subject(subject: &str) -> &str {
+    const PREFIXES: [&str; 10] = [
+        "re:", "fwd:", "fw:", "aw:", "wg:", "sv:", "vs:", "tr:", "rv:", "réf:",
+    ];
+    let mut s = subject.trim();
+    loop {
+        let found = PREFIXES.iter().find(|p| {
+            s.get(..p.len())
+                .is_some_and(|head| head.to_lowercase() == **p)
+        });
+        if let Some(p) = found {
+            s = s[p.len()..].trim_start();
+            continue;
+        }
+        // "Re[2]:" and "Re (2):" as some clients write them.
+        let lower = s.get(..4).map(str::to_ascii_lowercase).unwrap_or_default();
+        if (lower.starts_with("re[") || lower.starts_with("re ("))
+            && let Some(i) = s.find(':').filter(|i| *i < 8)
+        {
+            s = s[i + 1..].trim_start();
+            continue;
+        }
+        break;
+    }
+    if s.is_empty() { subject.trim() } else { s }
+}
+
+/// A file name for the messages of `source` saved with `extension`
+/// ("pdf", "html", "txt").
+pub fn file_name_of(source: &dyn PrintSource, extension: &str) -> String {
+    crate::manage::backend::opened::safe_file_name(&format!("{}.{extension}", title_of(source)))
+}
+
+/// The people the messages of `source` are from, each once (by address,
+/// as the first of their messages names them), in order; at most `most`.
+pub fn senders(source: &dyn PrintSource, most: usize) -> (Vec<String>, usize) {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    let mut more = 0usize;
+    for item in listed(source) {
+        let from = item.from.trim();
+        let key = if item.mail.from.trim().is_empty() {
+            from.to_lowercase()
+        } else {
+            item.mail.from.trim().to_lowercase()
+        };
+        if from.is_empty() || !seen.insert(key) {
+            continue;
+        }
+        if out.len() < most {
+            out.push(from.to_owned());
+        } else {
+            more += 1;
+        }
+    }
+    (out, more)
+}
+
+/// The span the messages of `source` were sent in: the earliest's and the
+/// latest's dates as listed, when they have them.
+pub fn date_span(source: &dyn PrintSource) -> Option<(&str, &str)> {
+    let dated = || listed(source).filter(|i| i.mail.date > 0 && !i.date.trim().is_empty());
+    let first = dated().min_by_key(|i| i.mail.date)?;
+    let last = dated().max_by_key(|i| i.mail.date)?;
+    Some((first.date.trim(), last.date.trim()))
+}
+
+/// One line saying what `source` holds: how many messages, and when they
+/// were sent.
+pub fn summary_line(source: &dyn PrintSource) -> String {
+    let count = t!("print-message-count", count = source.len());
+    match date_span(source) {
+        Some((first, last)) if first != last => {
+            format!(
+                "{count} · {}",
+                t!("print-date-span", first = first, last = last)
+            )
+        }
+        Some((only, _)) => format!("{count} · {only}"),
+        None => count,
+    }
+}
+
+/// Where message `index` (from 0) of `count` stands, for its headers when
+/// several are printed together; `None` for one.
+pub fn sequence(index: usize, count: usize) -> Option<String> {
+    (count > 1).then(|| t!("print-message-of", number = index + 1, count = count))
 }
 
 /// Text for HTML: in an element (`attribute` false) or a quoted attribute.
@@ -327,45 +506,112 @@ pub fn escape_html(text: &str, attribute: bool) -> String {
 /// `items` as plain text: each message's headers (as `options` lay them
 /// out) above its text, messages apart by a rule, or by a form feed where
 /// each starts a page.
+#[cfg(test)]
 pub fn messages_text(items: &[PrintItem], options: &PrintOptions) -> String {
-    let mut out = String::new();
-    for (i, item) in items.iter().enumerate() {
+    let mut out = Vec::new();
+    // Writing to memory can't fail.
+    let _ = write_messages_text(&items, options, &mut out);
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// `messages_text` for the messages of `source`, written to `out` one
+/// message at a time (each read whole only while it is written). Several
+/// messages begin with a contents list when `options.contents`.
+pub fn write_messages_text(
+    source: &dyn PrintSource,
+    options: &PrintOptions,
+    out: &mut dyn std::io::Write,
+) -> std::io::Result<()> {
+    let count = source.len();
+    if let Some(note) = source.note() {
+        writeln!(out, "({note})\n")?;
+    }
+    if options.contents && count > 1 {
+        writeln!(out, "{}", title_of(source))?;
+        writeln!(out, "{}", summary_line(source))?;
+        let (people, more) = senders(source, CONTENTS_PEOPLE);
+        if !people.is_empty() {
+            writeln!(out, "{}", people_line(&people, more))?;
+        }
+        writeln!(out)?;
+        for (i, item) in listed(source).enumerate() {
+            writeln!(
+                out,
+                "{:>4}. {} · {} · {}",
+                i + 1,
+                one_line(&item.date),
+                one_line(&item.from),
+                one_line(item.subject())
+            )?;
+        }
+        if options.new_page_each {
+            out.write_all("\u{c}".as_bytes())?;
+        } else {
+            writeln!(out, "\n{}\n", "—".repeat(40))?;
+        }
+    }
+    for i in 0..count {
+        let Some(item) = source.whole(i) else {
+            continue;
+        };
         if i > 0 {
             if options.new_page_each {
-                out.push('\u{c}');
+                out.write_all("\u{c}".as_bytes())?;
             } else {
-                out.push_str("\n\n");
-                out.push_str(&"—".repeat(40));
-                out.push_str("\n\n");
+                writeln!(out, "\n\n{}\n", "—".repeat(40))?;
             }
         }
         let rows = item.header_rows(&options.fields);
         match options.header {
-            HeaderStyle::Full => {
-                out.push_str(item.subject());
-                out.push('\n');
-                for (label, value) in &rows {
-                    out.push_str(&format!("{label}: {value}\n"));
+            HeaderStyle::Full | HeaderStyle::Compact => {
+                if let Some(seq) = sequence(i, count) {
+                    writeln!(out, "[{seq}]")?;
                 }
-                out.push('\n');
-            }
-            HeaderStyle::Compact => {
-                out.push_str(item.subject());
-                out.push('\n');
-                if !rows.is_empty() {
-                    let line: Vec<String> = rows.iter().map(|(_, v)| v.clone()).collect();
-                    out.push_str(&line.join(" · "));
-                    out.push('\n');
+                writeln!(out, "{}", item.subject())?;
+                if options.header == HeaderStyle::Full {
+                    for (label, value) in &rows {
+                        writeln!(out, "{label}: {value}")?;
+                    }
+                } else if !rows.is_empty() {
+                    let line: Vec<&str> = rows.iter().map(|(_, v)| v.as_str()).collect();
+                    writeln!(out, "{}", line.join(" · "))?;
                 }
-                out.push('\n');
+                if item.incomplete {
+                    writeln!(out, "({})", t!("print-only-the-preview"))?;
+                }
+                writeln!(out)?;
             }
-            HeaderStyle::None => {}
+            HeaderStyle::None => {
+                if item.incomplete {
+                    writeln!(out, "({})\n", t!("print-only-the-preview"))?;
+                }
+            }
         }
         let text = item.text();
-        out.push_str(text.trim_end());
-        out.push('\n');
+        writeln!(out, "{}", text.trim_end())?;
     }
-    out
+    Ok(())
+}
+
+/// The most people named on a contents page; the rest are counted.
+pub const CONTENTS_PEOPLE: usize = 30;
+
+/// "People: Ana, Bo and 3 others".
+pub fn people_line(people: &[String], more: usize) -> String {
+    let names = people.join(", ");
+    if more > 0 {
+        t!("print-people-and-more", people = names, count = more)
+    } else {
+        t!("print-people", people = names)
+    }
+}
+
+/// `text` on one line: its line breaks and controls as spaces.
+fn one_line(text: &str) -> String {
+    text.split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 // Save as HTML.
@@ -385,11 +631,33 @@ font-weight:600 !important;color:#111 !important}\
 .picacho-compact{font-size:13px !important;color:#444 !important}\
 .picacho-plain{white-space:pre-wrap;overflow-wrap:break-word;font-size:14px;line-height:1.55}\
 .picacho-message+.picacho-message{border-top:1px solid #d0d4da;padding-top:24px}\
+.picacho-seq{font-size:12px !important;color:#5f6368 !important;margin:0 0 4px 0 !important}\
+.picacho-note{font-size:12px !important;color:#a50e0e !important;margin:4px 0 0 0 !important}\
+.picacho-contents{max-width:900px;margin:0 auto 40px auto;font-size:13px}\
+.picacho-contents h1{font-size:22px;margin:0 0 8px 0}\
+.picacho-contents .picacho-meta{color:#444;margin:0 0 4px 0}\
+.picacho-contents ol{padding-left:2.5em;line-height:1.6}\
+.picacho-contents a{color:#1a5fb4;text-decoration:none}\
 @media print{body{padding:0}.picacho-message{max-width:none}}";
 
 /// `items` as one self-contained HTML page (see the module's notes).
+#[cfg(test)]
 pub fn messages_html(items: &[PrintItem], options: &PrintOptions) -> String {
-    let remote = items.iter().any(|i| i.remote);
+    let mut out = Vec::new();
+    // Writing to memory can't fail.
+    let _ = write_messages_html(&items, options, &mut out);
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// `messages_html` for the messages of `source`, written to `out` one
+/// message at a time (each read whole only while it is written).
+pub fn write_messages_html(
+    source: &dyn PrintSource,
+    options: &PrintOptions,
+    out: &mut dyn std::io::Write,
+) -> std::io::Result<()> {
+    let count = source.len();
+    let remote = listed(source).any(|i| i.remote);
     let csp = if remote {
         "default-src 'none'; img-src data: https: http:; style-src 'unsafe-inline' https:; \
          font-src data: https:; form-action 'none'; base-uri 'none'"
@@ -420,66 +688,122 @@ pub fn messages_html(items: &[PrintItem], options: &PrintOptions) -> String {
             options.scale as f32 / 100.
         ));
     }
-    let title = title(items);
-    let mut out = String::with_capacity(
-        items
-            .iter()
-            .map(|i| {
-                i.mail.html.as_ref().map_or(0, String::len)
-                    + i.mail.body.as_ref().map_or(0, String::len)
-            })
-            .sum::<usize>()
-            + 4096,
-    );
+    let title = title_of(source);
     // The headers' words read the way the interface's language does; each
     // message's body the way its own text does (`dir="auto"`).
     let direction = match crate::i18n::language_direction(crate::i18n::language()) {
         crate::i18n::Direction::RightToLeft => "rtl",
         crate::i18n::Direction::LeftToRight => "ltr",
     };
-    out.push_str(&format!(
+    write!(
+        out,
         "<!DOCTYPE html>\n<html dir=\"{direction}\"><head><meta charset=\"utf-8\">\n"
-    ));
-    out.push_str(&format!(
-        "<meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\">\n"
-    ));
-    out.push_str("<meta name=\"referrer\" content=\"no-referrer\">\n");
-    out.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
-    out.push_str("<meta name=\"generator\" content=\"Picacho\">\n");
-    out.push_str(&format!("<title>{}</title>\n", escape_html(&title, false)));
-    out.push_str(&format!(
-        "<style>{PAGE_CSS}{page_rule}</style>\n</head><body>\n"
-    ));
+    )?;
+    writeln!(
+        out,
+        "<meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\">"
+    )?;
+    out.write_all(b"<meta name=\"referrer\" content=\"no-referrer\">\n")?;
+    out.write_all(b"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")?;
+    out.write_all(b"<meta name=\"generator\" content=\"Picacho\">\n")?;
+    writeln!(out, "<title>{}</title>", escape_html(&title, false))?;
+    write!(out, "<style>{PAGE_CSS}{page_rule}</style>\n</head><body>\n")?;
+    if let Some(note) = source.note() {
+        writeln!(
+            out,
+            "<div class=\"picacho-contents\"><div class=\"picacho-note\">{}</div></div>",
+            escape_html(note, false)
+        )?;
+    }
+    if options.contents && count > 1 {
+        out.write_all(contents_html(source).as_bytes())?;
+    }
     let mut budget = MAX_EMBEDDED;
-    for item in items {
-        out.push_str("<article class=\"picacho-message\">\n");
-        out.push_str(&headers_html(item, options));
-        out.push_str("<div class=\"picacho-body\" dir=\"auto\">\n");
+    for i in 0..count {
+        let Some(item) = source.whole(i) else {
+            continue;
+        };
+        writeln!(
+            out,
+            "<article class=\"picacho-message\" id=\"picacho-m{}\">",
+            i + 1
+        )?;
+        out.write_all(headers_html(&item, options, sequence(i, count)).as_bytes())?;
+        out.write_all(b"<div class=\"picacho-body\" dir=\"auto\">\n")?;
         let m = &item.mail;
         match (&m.html, &m.body) {
             (Some(html), _) if !html.trim().is_empty() => {
-                out.push_str(&sanitize_email(html, &m.inline, item.remote, &mut budget));
+                out.write_all(
+                    sanitize_email(html, &m.inline, item.remote, &mut budget).as_bytes(),
+                )?;
             }
             _ => {
-                out.push_str("<div class=\"picacho-plain\">");
-                out.push_str(&escape_html(&item.text(), false));
-                out.push_str("</div>");
+                out.write_all(b"<div class=\"picacho-plain\">")?;
+                out.write_all(escape_html(&item.text(), false).as_bytes())?;
+                out.write_all(b"</div>")?;
             }
         }
-        out.push_str("\n</div>\n</article>\n");
+        out.write_all(b"\n</div>\n</article>\n")?;
     }
-    out.push_str("</body></html>\n");
+    out.write_all(b"</body></html>\n")?;
+    Ok(())
+}
+
+/// The saved page's contents: what it holds, and a link to each message.
+fn contents_html(source: &dyn PrintSource) -> String {
+    let mut out = String::from("<nav class=\"picacho-contents\">");
+    out.push_str(&format!(
+        "<h1>{}</h1><div class=\"picacho-meta\">{}</div>",
+        escape_html(&title_of(source), false),
+        escape_html(&summary_line(source), false)
+    ));
+    let (people, more) = senders(source, CONTENTS_PEOPLE);
+    if !people.is_empty() {
+        out.push_str(&format!(
+            "<div class=\"picacho-meta\">{}</div>",
+            escape_html(&people_line(&people, more), false)
+        ));
+    }
+    out.push_str("<ol>");
+    for (i, item) in listed(source).enumerate() {
+        out.push_str(&format!(
+            "<li><a href=\"#picacho-m{}\">{}</a> · {} · {}</li>",
+            i + 1,
+            escape_html(item.subject(), false),
+            escape_html(item.from.trim(), false),
+            escape_html(item.date.trim(), false)
+        ));
+    }
+    out.push_str("</ol></nav>\n");
     out
 }
 
-/// A message's headers for the saved page, as `options` lay them out.
-fn headers_html(item: &PrintItem, options: &PrintOptions) -> String {
+/// A message's headers for the saved page, as `options` lay them out;
+/// `sequence` says where it stands among several.
+fn headers_html(item: &PrintItem, options: &PrintOptions, sequence: Option<String>) -> String {
     let rows = item.header_rows(&options.fields);
     let subject = escape_html(item.subject(), false);
+    let seq = sequence
+        .map(|s| {
+            format!(
+                "<div class=\"picacho-seq\">{}</div>",
+                escape_html(&s, false)
+            )
+        })
+        .unwrap_or_default();
+    let note = if item.incomplete {
+        format!(
+            "<div class=\"picacho-note\">{}</div>",
+            escape_html(t!("print-only-the-preview"), false)
+        )
+    } else {
+        String::new()
+    };
     match options.header {
-        HeaderStyle::None => String::new(),
+        HeaderStyle::None if note.is_empty() => String::new(),
+        HeaderStyle::None => format!("<header class=\"picacho-headers\">{note}</header>\n"),
         HeaderStyle::Full => {
-            let mut out = format!("<header class=\"picacho-headers\"><h1>{subject}</h1>");
+            let mut out = format!("<header class=\"picacho-headers\">{seq}<h1>{subject}</h1>");
             for (label, value) in rows {
                 out.push_str(&format!(
                     "<div class=\"picacho-row\"><span class=\"picacho-k\">{}:</span> {}</div>",
@@ -487,13 +811,14 @@ fn headers_html(item: &PrintItem, options: &PrintOptions) -> String {
                     escape_html(&value, false)
                 ));
             }
+            out.push_str(&note);
             out.push_str("</header>\n");
             out
         }
         HeaderStyle::Compact => {
             let line: Vec<String> = rows.iter().map(|(_, v)| escape_html(v, false)).collect();
             format!(
-                "<header class=\"picacho-headers\"><h1>{subject}</h1><div class=\"picacho-compact\">{}</div></header>\n",
+                "<header class=\"picacho-headers\">{seq}<h1>{subject}</h1><div class=\"picacho-compact\">{}</div>{note}</header>\n",
                 line.join(" · ")
             )
         }
@@ -1008,6 +1333,7 @@ mod tests {
             from: "Ana <ana@example.org>".into(),
             date: "Nov 24, 2026".into(),
             remote,
+            incomplete: false,
         }
     }
 
@@ -1047,12 +1373,18 @@ mod tests {
     fn text_has_the_chosen_headers_and_each_message() {
         let a = item(None, Some("Hello\r\nthere"), false);
         let b = item(Some("<p>From <b>HTML</b></p>"), None, false);
-        let mut o = PrintOptions::default();
+        let mut o = PrintOptions {
+            contents: false,
+            ..PrintOptions::default()
+        };
         o.fields.to = false;
         let text = messages_text(&[a.clone(), b.clone()], &o);
-        assert!(text.starts_with(
-            "Quarterly <report>\nFrom: Ana <ana@example.org>\nDate: Nov 24, 2026\n\nHello\nthere\n"
-        ));
+        assert!(text.starts_with(&format!(
+            "[{}]\nQuarterly <report>\nFrom: Ana <ana@example.org>\nDate: Nov 24, 2026\n\nHello\nthere\n",
+            t!("print-message-of", number = 1, count = 2)
+        )));
+        // One message alone: no number.
+        assert!(messages_text(std::slice::from_ref(&a), &o).starts_with("Quarterly <report>\n"));
         assert!(!text.contains("To:"));
         assert!(text.contains("From HTML"));
         assert!(!text.contains('\r'));
@@ -1135,5 +1467,174 @@ mod tests {
         assert!(html.contains("@page{size:A5 landscape;margin:72pt}"));
         assert!(html.contains("break-before:page"));
         assert_eq!(html.matches("<article").count(), 2);
+    }
+
+    fn sent(subject: &str, from: &str, date: i64, body: &str) -> PrintItem {
+        PrintItem {
+            mail: Mail {
+                subject: subject.into(),
+                from: from.into(),
+                to: "team@example.org".into(),
+                message_id: format!("<{date}@example.org>"),
+                body: Some(body.into()),
+                date,
+                ..Mail::default()
+            },
+            from: from.into(),
+            date: format!("Nov {date}, 2026"),
+            remote: false,
+            incomplete: false,
+        }
+    }
+
+    fn thread() -> Vec<PrintItem> {
+        vec![
+            sent("Budget 2027", "ana@example.org", 2, "First."),
+            sent("RE: Budget 2027", "bo@example.org", 3, "Second."),
+            sent("Re: Re: Budget 2027", "ana@example.org", 4, "Third."),
+        ]
+    }
+
+    #[test]
+    fn a_conversation_is_titled_by_its_subject_and_mixed_mail_by_count() {
+        let items = thread();
+        assert_eq!(
+            title_of(&items),
+            t!(
+                "print-conversation-title",
+                subject = "Budget 2027",
+                count = 3
+            )
+        );
+        assert!(title_of(&items).contains("Budget 2027"));
+        let mut mixed = thread();
+        mixed.push(sent("Lunch?", "cy@example.org", 5, "Hungry."));
+        assert_eq!(title_of(&mixed), t!("print-messages-title", count = 4));
+        assert_eq!(title_of(&items[..1].to_vec()), "Budget 2027");
+        assert!(file_name_of(&items, "pdf").ends_with(".pdf"));
+        assert!(!file_name_of(&items, "pdf").contains('/'));
+    }
+
+    #[test]
+    fn bare_subjects_keep_their_case_and_lose_reply_prefixes() {
+        assert_eq!(bare_subject("Re: Fwd: RE: Plans"), "Plans");
+        assert_eq!(bare_subject("AW: WG: Angebot"), "Angebot");
+        assert_eq!(bare_subject("Re[2]: Plans"), "Plans");
+        assert_eq!(bare_subject("Re (3): Plans"), "Plans");
+        assert_eq!(bare_subject("Réf: Dossier"), "Dossier");
+        assert_eq!(bare_subject("Regarding: plans"), "Regarding: plans");
+        // Nothing but a prefix: the subject stays.
+        assert_eq!(bare_subject("Re:"), "Re:");
+        assert_eq!(bare_subject("  日本語 "), "日本語");
+    }
+
+    #[test]
+    fn contents_name_the_span_people_and_each_message() {
+        let items = thread();
+        let (people, more) = senders(&items, 10);
+        assert_eq!(people, ["ana@example.org", "bo@example.org"]);
+        assert_eq!(more, 0);
+        let (people, more) = senders(&items, 1);
+        assert_eq!((people.len(), more), (1, 1));
+        assert_eq!(date_span(&items), Some(("Nov 2, 2026", "Nov 4, 2026")));
+        assert!(summary_line(&items).contains("Nov 2, 2026"));
+        assert_eq!(sequence(0, 1), None);
+        assert_eq!(
+            sequence(1, 3),
+            Some(t!("print-message-of", number = 2, count = 3))
+        );
+
+        let o = PrintOptions::default();
+        assert!(o.contents);
+        let text = messages_text(&items, &o);
+        // The contents list each message once, then each message follows.
+        assert!(text.starts_with(&title_of(&items)));
+        assert!(text.contains("   1. Nov 2, 2026 · ana@example.org · Budget 2027"));
+        assert!(text.contains("   3. Nov 4, 2026"));
+        assert!(text.contains(&format!(
+            "[{}]",
+            t!("print-message-of", number = 3, count = 3)
+        )));
+        assert!(text.contains("Third."));
+        let html = messages_html(&items, &o);
+        assert!(html.contains("<nav class=\"picacho-contents\">"));
+        for n in 1..=3 {
+            assert!(html.contains(&format!("href=\"#picacho-m{n}\"")));
+            assert!(html.contains(&format!("id=\"picacho-m{n}\"")));
+        }
+        // Without contents, or for one message, none.
+        let off = PrintOptions {
+            contents: false,
+            ..o
+        };
+        assert!(!messages_html(&items, &off).contains("picacho-contents\">"));
+        assert!(!messages_html(&items[..1], &o).contains("<nav"));
+    }
+
+    #[test]
+    fn records_name_their_message_ids_and_say_what_is_incomplete() {
+        let mut items = thread();
+        items[1].incomplete = true;
+        let mut o = PrintOptions::default();
+        assert!(!o.fields.message_id);
+        assert!(!messages_text(&items, &o).contains("<3@example.org>"));
+        o.fields.message_id = true;
+        let text = messages_text(&items, &o);
+        assert!(text.contains(&format!("{}: <3@example.org>", t!("print-message-id"))));
+        assert_eq!(text.matches(t!("print-only-the-preview")).count(), 1);
+        let html = messages_html(&items, &o);
+        assert!(html.contains("&lt;3@example.org&gt;"));
+        assert!(html.contains("picacho-note"));
+        // Even without headers, an incomplete message says so.
+        o.header = HeaderStyle::None;
+        assert!(messages_html(&items, &o).contains("picacho-note"));
+        assert!(messages_text(&items, &o).contains(t!("print-only-the-preview")));
+    }
+
+    #[test]
+    fn options_kept_before_these_choices_read_with_their_defaults() {
+        let old = r#"{"paper":"a4","landscape":false,"margins":"normal","scale":100,
+            "header":"full","fields":{"from":true,"to":true,"cc":true,"date":true,
+            "attachments":true},"page_numbers":true,"footer_title":false,"new_page_each":false}"#;
+        let o = PrintOptions::parse(Some(old));
+        assert_eq!(o.paper, Paper::A4);
+        assert!(o.contents && !o.archival && !o.fields.message_id);
+        let chosen = PrintOptions {
+            contents: false,
+            archival: true,
+            ..o
+        };
+        assert_eq!(PrintOptions::parse(Some(&chosen.to_json())), chosen);
+    }
+
+    /// Writers read each message whole once, in order, as they write it.
+    #[test]
+    fn writers_read_each_message_whole_once_in_order() {
+        struct Watched {
+            items: Vec<PrintItem>,
+            read: std::sync::Mutex<Vec<usize>>,
+        }
+        impl PrintSource for Watched {
+            fn len(&self) -> usize {
+                self.items.len()
+            }
+            fn listed(&self, i: usize) -> Option<&PrintItem> {
+                self.items.get(i)
+            }
+            fn whole(&self, i: usize) -> Option<PrintItem> {
+                self.read.lock().unwrap().push(i);
+                self.items.get(i).cloned()
+            }
+        }
+        let watched = Watched {
+            items: thread(),
+            read: Default::default(),
+        };
+        let mut out = Vec::new();
+        write_messages_html(&watched, &PrintOptions::default(), &mut out).unwrap();
+        assert_eq!(*watched.read.lock().unwrap(), [0, 1, 2]);
+        watched.read.lock().unwrap().clear();
+        write_messages_text(&watched, &PrintOptions::default(), &mut out).unwrap();
+        assert_eq!(*watched.read.lock().unwrap(), [0, 1, 2]);
     }
 }

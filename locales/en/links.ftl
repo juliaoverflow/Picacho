@@ -21,3 +21,17 @@ links-links-to-open-without-asking = Links to { $site } open without asking
 links-link-copied = Link copied
 
 links-its-text-shows-but-it-goes-to = Its text shows { $shown }, but it goes to { $site }.
+
+# src/display/impersonation.rs: senders who could pass for someone else.
+
+links-sender-borrows-a-name = This message uses the name { $name }, but it comes from { $address }, not { $usual }, the address you know them by.
+
+links-sender-domain-look-alike-letters = This message comes from { $domain }, which uses look-alike characters to pass for { $like }, a domain you correspond with.
+
+links-sender-domain-spelled-almost-like = This message comes from { $domain }, which is spelled almost like { $like }, a domain you correspond with, but is a different one.
+
+links-sender-domain-adds-to = This message comes from { $domain }, which adds words to { $like }, a domain you correspond with, but is a different one.
+
+links-trust-sender = Trust Sender
+
+links-mail-from-address-wont-be-questioned = Mail from { $address } won't be questioned again

@@ -150,23 +150,7 @@ pub(super) fn format_in(t: i64, all_day: bool, zone: Option<chrono_tz::Tz>) -> S
 /// A time zone as typed: an IANA name ("Europe/Berlin", any case), or a
 /// city alone where only one zone has it ("berlin", "New York").
 pub(super) fn find_zone(text: &str) -> Option<chrono_tz::Tz> {
-    let text = text.trim();
-    if text.is_empty() {
-        return None;
-    }
-    if let Ok(z) = text.parse::<chrono_tz::Tz>() {
-        return Some(z);
-    }
-    let wanted = text.to_ascii_lowercase().replace(' ', "_");
-    let matches: Vec<chrono_tz::Tz> = chrono_tz::TZ_VARIANTS
-        .iter()
-        .copied()
-        .filter(|z| {
-            let name = z.name().to_ascii_lowercase();
-            name == wanted || name.rsplit('/').next() == Some(wanted.as_str())
-        })
-        .collect();
-    (matches.len() == 1).then(|| matches[0])
+    crate::manage::backend::scheduling::find_zone(text)
 }
 
 /// Whether `zone` keeps this computer's time (the same offsets all year).
@@ -2419,10 +2403,11 @@ impl MailApp {
             .gap_5()
             .child(self.calendar_toolbar(can_add, cx))
             .children(self.calendar_filter_row(cx))
-            .child(
-                self.calendar_grid(cx)
-                    .unwrap_or_else(|| self.calendar_agenda(cx)),
-            )
+            .child(match self.calendar_grid(cx) {
+                // Beside the planner, while it's open (`time_blocks.rs`).
+                Some(grid) => self.with_planner(grid, cx),
+                None => self.calendar_agenda(cx),
+            })
             .into_any_element()
     }
 
@@ -2501,6 +2486,8 @@ impl MailApp {
                 &self.event_location,
             ))
             .children(self.event_meeting(uid, cx))
+            // A focus block's email or task (`time_blocks.rs`).
+            .children(self.focus_link_row(uid, cx))
             .child(
                 div()
                     .flex()

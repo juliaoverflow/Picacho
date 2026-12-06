@@ -106,6 +106,10 @@ pub struct Tracked {
     auto: (usize, Option<Status>, bool),
 }
 
+/// The preference holding the statuses, names and hiding set by hand on
+/// parcels (a JSON list of `Override`s).
+pub const OVERRIDES_PREFERENCE: &str = "parcel_statuses";
+
 /// A status set by hand on a parcel, or its hiding, as saved: it holds
 /// while new emails about the parcel arrive, until it is taken back.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,6 +199,22 @@ impl Tracked {
             .filter_map(|e| e.status)
             .find(|s| s.stage() == Some(self.stage))
             .map_or(STAGES[self.stage], Status::label)
+    }
+    /// Where it is, as `status_label` says it, for other programs: as set
+    /// by hand, its trouble, or its stage as the newest email at that stage
+    /// names it (delivered where it's taken to have been, `assumed`).
+    pub fn status(&self) -> Status {
+        if let Some(s) = self.manual.or(self.trouble) {
+            return s;
+        }
+        if self.assumed {
+            return Status::Delivered;
+        }
+        self.history
+            .iter()
+            .filter_map(|e| e.status)
+            .find(|s| s.stage() == Some(self.stage))
+            .unwrap_or_else(|| Status::at_stage(self.stage))
     }
     /// An email says it was delivered.
     pub fn delivered(&self) -> bool {

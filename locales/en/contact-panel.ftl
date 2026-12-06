@@ -29,3 +29,23 @@ contact-panel-browse-attachments = Browse all their attachments
 contact-panel-upcoming-events = Upcoming events
 
 contact-panel-no-events = No upcoming events with them
+
+contact-panel-signature-found = Found in their signature
+
+contact-panel-signature-newer = Newer in their signature
+
+contact-panel-signature-add = Add Contact
+
+contact-panel-signature-update = Update Contact
+
+contact-panel-signature-review = Review
+
+contact-panel-signature-dismiss = @Dismiss
+
+contact-panel-signature-added = Added { $name } to Contacts.
+
+contact-panel-signature-updated = Updated { $name } in Contacts.
+
+contact-panel-signature-banner = In their signature: { $details }
+
+contact-panel-signature-banner-newer = Newer in their signature: { $details }

@@ -2085,3 +2085,15 @@ sync-oauth-dropbox-port-busy = Dropbox がサインインの結果を返すポ�
 sync-oauth-dropbox-not-registered = この Picacho のビルドには Dropbox のアプリキーがありません（設定 → 開発者 → 構成 の PICACHO_DROPBOX_APP_KEY）。
 
 sync-proton-drive-no-access = Proton は Picacho がサインインしたセッション（{ $app }）に Proton Drive へのアクセス権を与えていません。スコープ: { $scopes }。
+
+# src/sync/fido_secret.rs: security keys' hmac-secret.
+
+fido-secret-this-security-key-isnt-set-up = このセキュリティキーはこの用途に設定されていません。別のキーを使うか、設定 → プライバシーでこのキーを設定してください。
+
+fido-secret-this-security-key-has-no-hmac-secret = このセキュリティキーは Picacho のための秘密を保持できません（FIDO2 の hmac-secret 拡張がありません）。ほとんどの FIDO2 キーにはありますが、古い U2F 専用キーにはありません。
+
+fido-secret-this-security-key-no-longer-verifies = このセキュリティキーは PIN 付きで設定されましたが、現在は PIN がありません（リセットされましたか？）。もう一度 PIN を設定するか、別のキーを使ってください。
+
+fido-secret-the-security-key-didnt-answer = セキュリティキーが応答しませんでした。もう一度お試しください。
+
+sync-smtp-the-plus-address-tag-isnt-valid = 「{ $tag }」はプラスアドレスのタグにできません。英数字、「-」「_」「.」を 40 文字まで、「+」を含まないアドレスで使えます。

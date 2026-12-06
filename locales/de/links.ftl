@@ -22,3 +22,15 @@ links-links-to-open-without-asking = Links zu { $site } werden ohne Nachfrage ge
 links-link-copied = Link kopiert
 
 links-its-text-shows-but-it-goes-to = Sein Text zeigt { $shown }, aber er führt zu { $site }.
+
+links-sender-borrows-a-name = Diese Nachricht verwendet den Namen { $name }, kommt aber von { $address } und nicht von { $usual }, der Adresse, unter der Sie die Person kennen.
+
+links-sender-domain-look-alike-letters = Diese Nachricht kommt von { $domain }. Diese Domain verwendet ähnlich aussehende Zeichen, um sich als { $like } auszugeben, eine Domain, mit der Sie korrespondieren.
+
+links-sender-domain-spelled-almost-like = Diese Nachricht kommt von { $domain }. Diese Domain ist fast wie { $like } geschrieben, eine Domain, mit der Sie korrespondieren, aber sie ist eine andere.
+
+links-sender-domain-adds-to = Diese Nachricht kommt von { $domain }. Diese Domain fügt { $like } Wörter hinzu, einer Domain, mit der Sie korrespondieren, aber sie ist eine andere.
+
+links-trust-sender = Absender vertrauen
+
+links-mail-from-address-wont-be-questioned = E-Mails von { $address } werden nicht mehr hinterfragt

@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  An example configuration profile for Picacho's policy (src/manage/policy.rs,
+  docs/usage/managed.md). An MDM installs the payload's keys as managed
+  preferences for tech.pinal.picacho (/Library/Managed Preferences). Change
+  the values, give the profile and payload UUIDs of your own, and deploy it
+  with your MDM. Keys are those of /etc/picacho/policy.json on Linux.
+-->
+<plist version="1.0">
+<dict>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>PayloadType</key>
+      <string>tech.pinal.picacho</string>
+      <key>PayloadIdentifier</key>
+      <string>tech.pinal.picacho.policy.settings</string>
+      <key>PayloadUUID</key>
+      <string>6F2C1B0E-8F7A-4D2B-9C1E-3A5B7D9F1E20</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>PayloadDisplayName</key>
+      <string>Picacho</string>
+      <key>RequireDatabaseEncryption</key>
+      <true/>
+      <key>AppLock</key>
+      <dict>
+        <key>Required</key>
+        <true/>
+        <key>MaxTimeoutMinutes</key>
+        <integer>5</integer>
+      </dict>
+      <key>DisableExternalAI</key>
+      <true/>
+      <key>AllowedCloudStorage</key>
+      <array>
+        <string>nextcloud</string>
+        <string>icloud_drive</string>
+      </array>
+      <key>DisableMcp</key>
+      <true/>
+      <key>AllowedAutomationScopes</key>
+      <array>
+        <string>read_metadata</string>
+        <string>read_body</string>
+      </array>
+      <key>Proxy</key>
+      <dict>
+        <key>Mode</key>
+        <string>pac</string>
+        <key>PacUrl</key>
+        <string>https://wpad.corp.example/proxy.pac</string>
+        <key>Locked</key>
+        <true/>
+      </dict>
+      <key>Certificates</key>
+      <dict>
+        <key>Authorities</key>
+        <array>
+          <string>/Library/Application Support/Corp/corp-root.pem</string>
+        </array>
+      </dict>
+      <key>SingleSignOn</key>
+      <dict>
+        <key>Domains</key>
+        <array>
+          <string>corp.example</string>
+        </array>
+        <key>Issuer</key>
+        <string>https://login.corp.example/realms/mail</string>
+        <key>ClientId</key>
+        <string>picacho</string>
+      </dict>
+    </dict>
+  </array>
+  <key>PayloadDisplayName</key>
+  <string>Picacho policy</string>
+  <key>PayloadIdentifier</key>
+  <string>tech.pinal.picacho.policy</string>
+  <key>PayloadScope</key>
+  <string>System</string>
+  <key>PayloadType</key>
+  <string>Configuration</string>
+  <key>PayloadUUID</key>
+  <string>0B8E4C6A-2D1F-4E3A-8B5C-7F9A1D3E5C42</string>
+  <key>PayloadVersion</key>
+  <integer>1</integer>
+</dict>
+</plist>

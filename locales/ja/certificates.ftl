@@ -103,3 +103,6 @@ trust-valid = 有効期間
 trust-valid-range = { $from } 〜 { $until }
 trust-serial = シリアル番号
 trust-and-more = 、ほか { $n } 件
+trust-managed-connections = 組織により、接続に対して信頼されています
+trust-managed-smime = 組織により、S/MIME に対して信頼されています
+trust-managed-both = 組織により、接続と S/MIME に対して信頼されています

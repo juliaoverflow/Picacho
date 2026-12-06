@@ -5,8 +5,9 @@ import android.content.Context;
 /**
  * The F-Droid build's system model for summaries: none. The Play build's
  * (src/play) uses Gemini Nano through Google's ML Kit, which F-Droid
- * doesn't allow; here Picacho summarizes with its own model, Qwen3
- * (src/manage/summarize), and Rust never asks for a summary here.
+ * doesn't allow; here Picacho summarizes, and helps write
+ * (src/manage/compose_assist), with its own model, Qwen3
+ * (src/manage/summarize), and Rust never asks for either here.
  */
 final class Summarize {
     private Summarize() {}

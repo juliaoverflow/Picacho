@@ -45,9 +45,17 @@ impl DeepL {
     }
 }
 
-/// DeepL's key, when one is set.
+/// DeepL's key, when one is set and the organization's policy doesn't
+/// keep mail from services off the device.
 pub fn deepl() -> Option<DeepL> {
-    deepl_from(&variable)
+    deepl_under(&crate::manage::policy::current(), &variable)
+}
+
+pub(super) fn deepl_under(policy: &crate::manage::policy::Policy, get: Lookup) -> Option<DeepL> {
+    if policy.disable_external_ai {
+        return None;
+    }
+    deepl_from(get)
 }
 
 pub(super) fn deepl_from(get: Lookup) -> Option<DeepL> {
@@ -166,7 +174,19 @@ fn is_public_instance(host: &str) -> bool {
 ///   it isn't used without.
 /// - Both: the server, with the key.
 pub fn libretranslate() -> Option<LibreTranslate> {
-    libretranslate_from(&variable)
+    libretranslate_under(&crate::manage::policy::current(), &variable)
+}
+
+pub(super) fn libretranslate_under(
+    policy: &crate::manage::policy::Policy,
+    get: Lookup,
+) -> Option<LibreTranslate> {
+    // Not even a server of one's own: the organization keeps mail on the
+    // device (`manage::policy`).
+    if policy.disable_external_ai {
+        return None;
+    }
+    libretranslate_from(get)
 }
 
 pub(super) fn libretranslate_from(get: Lookup) -> Option<LibreTranslate> {

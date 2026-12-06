@@ -161,9 +161,17 @@ pub fn is_rule_line(text: &str) -> bool {
 pub fn is_fence_line(text: &str) -> bool {
     let t = text.trim();
     t.starts_with("```")
+        && t[3..].chars().count() <= 40
         && t[3..]
             .chars()
-            .all(|c| c.is_alphanumeric() || c == '-' || c == '+')
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '+' | '#' | '.' | '_'))
+}
+
+/// The language a fence line (`is_fence_line`) names, lowercase: "```Rust"
+/// names "rust"; "```" none.
+pub fn fence_language(text: &str) -> Option<String> {
+    let word = text.trim().strip_prefix("```")?.trim();
+    (is_fence_line(text) && !word.is_empty()).then(|| word.to_lowercase())
 }
 
 /// How well `query` matches an entry named `label` with `keywords` (a
@@ -242,7 +250,13 @@ mod tests {
         assert!(!is_rule_line("--"));
         assert!(is_fence_line("```"));
         assert!(is_fence_line("```rust"));
+        assert!(is_fence_line("```c#"));
         assert!(!is_fence_line("``` x y"));
+        assert!(!is_fence_line("```<script>"));
+        assert_eq!(fence_language("```Rust"), Some("rust".into()));
+        assert_eq!(fence_language("```c++"), Some("c++".into()));
+        assert_eq!(fence_language("```"), None);
+        assert_eq!(fence_language("``` x y"), None);
     }
 
     #[test]

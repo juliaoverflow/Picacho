@@ -86,6 +86,14 @@ overview-brief-spent = { $count ->
    *[other] Sie haben diesen Monat { $amount } ausgegeben, laut { $count } Belegen.
 }
 
+overview-brief-trip-starts = { $trip } beginnt { $when }.
+
+overview-brief-trip-under-way = { $trip } hat begonnen.
+
+overview-brief-trip-to = Ihre Reise nach { $place }
+
+overview-brief-next-trip = Ihre nächste Reise
+
 overview-brief-when-at = um { $time }
 
 overview-brief-when-today = heute

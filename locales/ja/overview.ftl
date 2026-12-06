@@ -33,6 +33,14 @@ overview-brief-snoozed = { $snoozed }が戻ってきます。最初は{ $when }�
 
 overview-brief-spent = 今月は { $count } 件の領収書で { $amount } を使いました。
 
+overview-brief-trip-starts = { $trip }は{ $when }に始まります。
+
+overview-brief-trip-under-way = { $trip }が始まっています。
+
+overview-brief-trip-to = { $place } への旅行
+
+overview-brief-next-trip = 次の旅行
+
 overview-brief-when-at = { $time }
 overview-brief-when-today = 今日
 overview-brief-when-tomorrow = 明日

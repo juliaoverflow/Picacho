@@ -288,7 +288,14 @@ pub(super) fn filter_for(
         // again then.
         let start = (now - i64::from(days) * 86_400).div_euclid(86_400) * 86_400;
         let after = jmap::utc_date(start);
-        json!({ "operator": "AND", "conditions": [condition, { "after": after }] })
+        // Pinned mail stays whatever its age, as over IMAP; Starred keeps
+        // its window.
+        let within = if mailbox.folder() == Folder::Starred {
+            json!({ "after": after })
+        } else {
+            json!({ "operator": "OR", "conditions": [{ "after": after }, { "hasKeyword": PINNED }] })
+        };
+        json!({ "operator": "AND", "conditions": [condition, within] })
     } else {
         condition
     })
@@ -407,6 +414,10 @@ struct Synced {
     query_state: String,
 }
 
+/// `PINNED_KEYWORD` as JMAP spells keywords (RFC 8621 §4.1.1: IMAP's,
+/// in lower case).
+const PINNED: &str = "$pinned";
+
 /// The patch that makes a change to one message.
 fn patch_for(places: &[Place], change: &Change) -> Result<Map<String, Value>> {
     let mut p = Map::new();
@@ -419,6 +430,7 @@ fn patch_for(places: &[Place], change: &Change) -> Result<Map<String, Value>> {
     match change {
         Change::Read(read) => keyword("$seen", *read),
         Change::Star(star) => keyword("$flagged", *star),
+        Change::Pin(pin) => keyword(PINNED, *pin),
         Change::Mark(Mark::Answered) => keyword("$answered", true),
         Change::Mark(Mark::Forwarded) => keyword("$forwarded", true),
         Change::Mark(Mark::ReceiptHandled) => keyword("$mdnsent", true),
@@ -451,6 +463,7 @@ impl Backend {
     /// browser sign-in, until its access token is about to expire, when
     /// the token is renewed (`credentials`) and the session opened again.
     fn jmap_session(&self, a: &Account) -> Result<Arc<Session>> {
+        let _route = crate::sync::proxy::scope(&a.id);
         let now = chrono::Utc::now().timestamp();
         // A session the server says changed (`stale`) is read again.
         if let Some((s, expires)) = self.jmap.lock().unwrap().get(&a.id)
@@ -485,6 +498,7 @@ impl Backend {
     /// of the last sign-in is kept, so later ones start there. Where it no
     /// longer works, the entered server's well-known address is tried.
     fn open_jmap(&self, a: &Account, secret: &Secret) -> Result<Session> {
+        let _route = crate::sync::proxy::scope(&a.id);
         let entered = crate::sync::jmap::session_url(&a.incoming_host, a.incoming_port);
         let key = format!("jmap_session_url:{}:{entered}", a.id);
         let saved = self
@@ -536,6 +550,7 @@ impl Backend {
         a: &Account,
         work: impl FnOnce(&Session) -> Result<T>,
     ) -> Result<T> {
+        let _route = crate::sync::proxy::scope(&a.id);
         let session = self.jmap_session(a)?;
         let result = work(&session);
         if let Err(e) = &result {
@@ -606,6 +621,7 @@ impl Backend {
     }
     /// Signs in to check the account (adding or reconnecting it).
     pub(super) fn check_jmap(&self, a: &Account, secret: &Secret) -> Result<()> {
+        let _route = crate::sync::proxy::scope(&a.id);
         self.open_jmap(a, secret)?.reload_mailboxes()?;
         Ok(())
     }
@@ -723,6 +739,7 @@ impl Backend {
         mail.remote_folder = remote;
         mail.unread = !e.has_keyword("$seen");
         mail.starred = e.has_keyword("$flagged");
+        mail.set_pinned(e.has_keyword(PINNED));
         mail.answered = e.has_keyword("$answered");
         mail.forwarded = e.has_keyword("$forwarded");
         mail.mdn_sent = e.has_keyword("$mdnsent");
@@ -1177,9 +1194,22 @@ impl Backend {
         }
         self.with_jmap(a, |s| {
             let places = self.jmap_places(a, s, false)?;
-            let patch = Value::Object(patch_for(&places, change)?);
-            let patches: Map<String, Value> =
-                ids.into_iter().map(|id| (id, patch.clone())).collect();
+            let patch = patch_for(&places, change)?;
+            // A pin stays with its folder: a pinned message moved elsewhere
+            // is unpinned in the same patch.
+            let mut unpinning = patch.clone();
+            if change.moves() {
+                unpinning.insert(format!("keywords/{PINNED}"), Value::Null);
+            }
+            let (patch, unpinning) = (Value::Object(patch), Value::Object(unpinning));
+            let patches: Map<String, Value> = current
+                .iter()
+                .filter_map(|m| {
+                    let id = jmap_id(a, m)?.to_owned();
+                    let p = if m.pinned() { &unpinning } else { &patch };
+                    Some((id, p.clone()))
+                })
+                .collect();
             s.update(patches)
         })
     }
@@ -2541,12 +2571,33 @@ mod tests {
             filter_for(&p, &Folder::Starred.into(), 0, 0).unwrap(),
             json!({ "hasKeyword": "$flagged" })
         );
+        // Within the window, or pinned whatever its age.
         let windowed = filter_for(&p, &Folder::Inbox.into(), 1, 86_400).unwrap();
         assert_eq!(windowed["operator"], "AND");
-        assert_eq!(windowed["conditions"][1]["after"], "1970-01-01T00:00:00Z");
+        assert_eq!(
+            windowed["conditions"][1],
+            json!({ "operator": "OR", "conditions": [
+                { "after": "1970-01-01T00:00:00Z" },
+                { "hasKeyword": "$pinned" }
+            ] })
+        );
+        // Starred keeps its window alone.
+        let starred = filter_for(&p, &Folder::Starred.into(), 1, 86_400).unwrap();
+        assert_eq!(
+            starred["conditions"][1],
+            json!({ "after": "1970-01-01T00:00:00Z" })
+        );
         assert_eq!(
             Value::Object(patch_for(&p, &Change::Read(false)).unwrap()),
             json!({ "keywords/$seen": null })
+        );
+        assert_eq!(
+            Value::Object(patch_for(&p, &Change::Pin(true)).unwrap()),
+            json!({ "keywords/$pinned": true })
+        );
+        assert_eq!(
+            Value::Object(patch_for(&p, &Change::Pin(false)).unwrap()),
+            json!({ "keywords/$pinned": null })
         );
         assert_eq!(
             Value::Object(patch_for(&p, &Change::Move(Folder::Trash)).unwrap()),

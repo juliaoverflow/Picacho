@@ -75,6 +75,9 @@ pub struct TaskDraft {
     /// How it repeats (an RRULE; empty: it doesn't); `None`: as it did.
     /// Only lists that repeat tasks (`task_list_repeats`) take a rule.
     pub repeat: Option<String>,
+    /// Where it stands while still to do (not started, under way,
+    /// waiting); `None`: as it did. Done is `complete_task`'s.
+    pub status: Option<TaskStatus>,
 }
 
 impl TaskDraft {
@@ -90,6 +93,18 @@ impl TaskDraft {
         }
         out
     }
+    /// The task it writes, as a new one would be saved (no UID yet): what
+    /// a program's dry run shows.
+    pub fn to_event(&self) -> Event {
+        let mut e = Event {
+            task: true,
+            utc: true,
+            ..Default::default()
+        };
+        apply(&mut e, self);
+        e
+    }
+
     /// A task to do about email `m`: named after its subject (or the first
     /// line of the text chosen in it), with what was chosen, who it's from
     /// and a link back to it (RFC 2392 `mid:`) in its notes.
@@ -123,6 +138,68 @@ impl TaskDraft {
             ..Default::default()
         }
     }
+
+    /// A task for a deadline or action item found in a conversation
+    /// (`action_items`): named by what to do, due when the mail says
+    /// (high priority where it's urgent), the sentence it was found in,
+    /// who wrote it and when in its notes, and a link back to its message.
+    pub fn from_action_item(item: &crate::manage::action_items::Item) -> Self {
+        let mut notes = vec![item.sentence.trim().to_owned()];
+        let from = item.from.trim();
+        if !from.is_empty() {
+            let when = chrono::DateTime::from_timestamp(item.date, 0)
+                .map(|d| {
+                    d.with_timezone(&chrono::Local)
+                        .format("%Y-%m-%d %H:%M")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            notes.push(t!("manage-tasks-from-email", from = from, when = when));
+        }
+        let (due, all_day) = item.due.map_or((0, false), |d| (d.at, d.all_day));
+        Self {
+            summary: item.summary.clone(),
+            notes: notes.join("\n\n"),
+            due,
+            all_day,
+            priority: if item.urgent { 1 } else { 0 },
+            url: mail_link(&item.message_id),
+            ..Default::default()
+        }
+    }
+}
+
+/// What adding a conversation's action items came to
+/// (`Backend::add_action_items`).
+#[derive(Debug, Default)]
+pub struct AddedItems {
+    /// The tasks added, in the items' order.
+    pub added: Vec<Stored>,
+    /// Items already tasks (the same name, linking to the same message),
+    /// still to do or done lately, or given twice.
+    pub already: usize,
+    /// Why the rest couldn't be added, where one failed after some were.
+    pub failed: Option<String>,
+}
+
+/// The tasks a conversation's action items would add
+/// (`Backend::plan_action_items`), nothing saved yet.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PlannedItems {
+    /// A task for each item that isn't one yet, in the items' order, with
+    /// the item's place among them.
+    pub drafts: Vec<(usize, TaskDraft)>,
+    /// Items already tasks, or the same as one before them.
+    pub already: usize,
+}
+
+/// What tells an action item's task apart: its message's link and its
+/// name (`action_items::task_key`).
+fn item_key(url: &str, summary: &str) -> (String, String) {
+    (
+        url.trim().to_owned(),
+        crate::manage::action_items::task_key(summary),
+    )
 }
 
 /// The first line of `text`, not too long to name a task.
@@ -206,6 +283,167 @@ impl Due {
     }
 }
 
+/// Where a task stands in its work: the Board's columns by status. Open
+/// tasks keep it in `Event::status` (RFC 5545's NEEDS-ACTION and
+/// IN-PROCESS, and `ical::WAITING`); a done one is `Event::completed`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TaskStatus {
+    NotStarted,
+    InProgress,
+    /// Waiting on someone else.
+    Waiting,
+    Completed,
+}
+
+impl TaskStatus {
+    pub const ALL: [Self; 4] = [
+        Self::NotStarted,
+        Self::InProgress,
+        Self::Waiting,
+        Self::Completed,
+    ];
+    /// Where task `e` stands. A status Picacho doesn't offer (Exchange's
+    /// and To Do's deferred) is not started.
+    pub fn of(e: &Event) -> Self {
+        if e.completed {
+            return Self::Completed;
+        }
+        match e.status.as_str() {
+            "IN-PROCESS" => Self::InProgress,
+            crate::sync::ical::WAITING => Self::Waiting,
+            _ => Self::NotStarted,
+        }
+    }
+    /// `Event::status` for an open task standing so.
+    fn word(self) -> &'static str {
+        match self {
+            Self::NotStarted => "NEEDS-ACTION",
+            Self::InProgress => "IN-PROCESS",
+            Self::Waiting => crate::sync::ical::WAITING,
+            Self::Completed => "COMPLETED",
+        }
+    }
+}
+
+/// The Board's columns by priority: RFC 5545's 1–4 high, 5 medium, 6–9
+/// low, and none (0).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PriorityBand {
+    High,
+    Medium,
+    Low,
+    None,
+}
+
+impl PriorityBand {
+    pub const ALL: [Self; 4] = [Self::High, Self::Medium, Self::Low, Self::None];
+    pub fn of(priority: u8) -> Self {
+        match priority {
+            1..=4 => Self::High,
+            5 => Self::Medium,
+            6..=9 => Self::Low,
+            _ => Self::None,
+        }
+    }
+    /// The priority a task of priority `current` takes when put in this
+    /// band: its own where it's of the band already (a 2 stays a 2), else
+    /// the one the task editor writes for it.
+    pub fn priority_for(self, current: u8) -> u8 {
+        if Self::of(current) == self {
+            return current;
+        }
+        match self {
+            Self::High => 1,
+            Self::Medium => 5,
+            Self::Low => 9,
+            Self::None => 0,
+        }
+    }
+}
+
+/// How the Board groups tasks into columns.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BoardGrouping {
+    #[default]
+    Status,
+    Priority,
+}
+
+/// One of the Board's columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BoardColumn {
+    Status(TaskStatus),
+    Priority(PriorityBand),
+}
+
+impl BoardColumn {
+    /// The columns of a grouping, in order. Done tasks are a column by
+    /// status; by priority, only what's to do is shown.
+    pub fn all(grouping: BoardGrouping) -> Vec<Self> {
+        match grouping {
+            BoardGrouping::Status => TaskStatus::ALL.into_iter().map(Self::Status).collect(),
+            BoardGrouping::Priority => PriorityBand::ALL.into_iter().map(Self::Priority).collect(),
+        }
+    }
+    /// The grouping it's a column of.
+    pub fn grouping(self) -> BoardGrouping {
+        match self {
+            Self::Status(_) => BoardGrouping::Status,
+            Self::Priority(_) => BoardGrouping::Priority,
+        }
+    }
+    /// The column of `grouping` task `e` is in.
+    pub fn of(e: &Event, grouping: BoardGrouping) -> Self {
+        match grouping {
+            BoardGrouping::Status => Self::Status(TaskStatus::of(e)),
+            BoardGrouping::Priority => Self::Priority(PriorityBand::of(e.priority)),
+        }
+    }
+}
+
+/// The Board: each column of `grouping` with its tasks. Open tasks
+/// (`open`) are ordered as the lists order them (`ordered`), a subtask
+/// after its parent where both are in the column; done ones (`done`,
+/// newest first, as the history keeps them) only by status.
+pub fn board(
+    open: Vec<Stored>,
+    done: Vec<Stored>,
+    grouping: BoardGrouping,
+) -> Vec<(BoardColumn, Vec<(Stored, usize)>)> {
+    let mut columns: Vec<(BoardColumn, Vec<Stored>)> = BoardColumn::all(grouping)
+        .into_iter()
+        .map(|c| (c, Vec::new()))
+        .collect();
+    for t in open {
+        // An open task that says it's done (read so) is still to do here.
+        let column = match BoardColumn::of(&t.event, grouping) {
+            BoardColumn::Status(TaskStatus::Completed) => {
+                BoardColumn::Status(TaskStatus::NotStarted)
+            }
+            c => c,
+        };
+        if let Some((_, tasks)) = columns.iter_mut().find(|(c, _)| *c == column) {
+            tasks.push(t);
+        }
+    }
+    let mut done = Some(done);
+    columns
+        .into_iter()
+        .map(|(column, tasks)| {
+            let rows = if column == BoardColumn::Status(TaskStatus::Completed) {
+                done.take()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|t| (t, 0))
+                    .collect()
+            } else {
+                ordered(tasks)
+            };
+            (column, rows)
+        })
+        .collect()
+}
+
 /// Tasks in the order the Tasks view lists them: soonest due first, then
 /// the most important, then by name; each task's subtasks right after it.
 /// Returns each with how deep it is (0, or 1 for a subtask).
@@ -231,16 +469,26 @@ pub fn ordered(tasks: Vec<Stored>) -> Vec<(Stored, usize)> {
     top.sort_by_key(rank);
     subs.sort_by_key(rank);
     let mut out = Vec::with_capacity(top.len() + subs.len());
+    // Each top task's subtasks, in order, found by its UID: once each,
+    // rather than going through every subtask again for every task.
+    let tops: std::collections::HashSet<&str> = top.iter().map(|t| t.event.uid.as_str()).collect();
+    let mut mine: std::collections::HashMap<String, Vec<Stored>> = std::collections::HashMap::new();
+    let mut deeper = Vec::new();
+    for s in subs {
+        if tops.contains(s.event.parent.as_str()) {
+            mine.entry(s.event.parent.clone()).or_default().push(s);
+        } else {
+            deeper.push(s);
+        }
+    }
+    drop(tops);
     for t in top {
-        let uid = t.event.uid.clone();
+        let subs = mine.remove(&t.event.uid);
         out.push((t, 0));
-        let (mine, rest): (Vec<Stored>, Vec<Stored>) =
-            subs.into_iter().partition(|s| s.event.parent == uid);
-        subs = rest;
-        out.extend(mine.into_iter().map(|s| (s, 1)));
+        out.extend(subs.into_iter().flatten().map(|s| (s, 1)));
     }
     // Subtasks of subtasks: after the rest, one deep.
-    out.extend(subs.into_iter().map(|s| (s, 1)));
+    out.extend(deeper.into_iter().map(|s| (s, 1)));
     out
 }
 
@@ -282,6 +530,14 @@ impl Backend {
     /// Adds a task as written in the Tasks view: in the list chosen, else
     /// where new tasks go.
     pub fn add_task_draft(&self, d: &TaskDraft) -> Result<Stored> {
+        self.add_task_draft_as(d, None)
+    }
+
+    /// Adds a task as `add_task_draft` does, with UID `uid` where one is
+    /// given (a program's idempotency key names it, so asking again finds
+    /// it), else a new one. A service that names its tasks itself (To Do,
+    /// Google Tasks, Exchange) keeps its own.
+    pub fn add_task_draft_as(&self, d: &TaskDraft, uid: Option<&str>) -> Result<Stored> {
         ensure!(
             !d.summary.trim().is_empty(),
             t!("manage-calendar-give-the-task-a-name")
@@ -309,7 +565,7 @@ impl Backend {
                     .find(takes)
                     .unwrap_or(first)
             });
-            return self.in_calendar_source(&id, || self.add_task_draft(&d));
+            return self.in_calendar_source(&id, || self.add_task_draft_as(&d, uid));
         }
         let server = self
             .calendar_server()
@@ -334,7 +590,9 @@ impl Backend {
         };
         self.check_repeat(&list, d, "")?;
         let mut event = Event {
-            uid: format!("{}@picacho", uuid::Uuid::new_v4()),
+            uid: uid
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("{}@picacho", uuid::Uuid::new_v4())),
             task: true,
             utc: true,
             ..Default::default()
@@ -351,6 +609,70 @@ impl Backend {
         caldav::sort_tasks(&mut tasks);
         self.set_cal_pref(TASKS, &serde_json::to_string(&tasks)?)?;
         Ok(saved)
+    }
+
+    /// Adds the deadlines and action items found in a conversation
+    /// (`action_items::extract`) as tasks, where new tasks go, each linking
+    /// back to its message. One already a task (the same name, linking to
+    /// the same message: extracted before, still to do or done lately) isn't
+    /// added again (`plan_action_items`). Stops at the first the server
+    /// refuses: an error where none was added, else what was, with why.
+    pub fn add_action_items(
+        &self,
+        items: &[crate::manage::action_items::Item],
+    ) -> Result<AddedItems> {
+        self.add_planned_items(self.plan_action_items(items, ""))
+    }
+
+    /// The tasks `items` would add to list `list` (its href; empty: where
+    /// new tasks go), nothing saved: one for each item that isn't a task
+    /// yet. An item is one already where a task, still to do or in the
+    /// Completed history, links to its message with the same name
+    /// (`action_items::task_key`: case and runs of spaces aside), or where
+    /// an item before it is the same.
+    pub fn plan_action_items(
+        &self,
+        items: &[crate::manage::action_items::Item],
+        list: &str,
+    ) -> PlannedItems {
+        let mut known: std::collections::HashSet<(String, String)> = self
+            .calendar_tasks()
+            .into_iter()
+            .chain(self.completed_tasks())
+            .map(|t| item_key(&t.event.url, &t.event.summary))
+            .collect();
+        let mut out = PlannedItems::default();
+        for (i, item) in items.iter().enumerate() {
+            let mut draft = TaskDraft::from_action_item(item);
+            if !known.insert(item_key(&draft.url, &draft.summary)) {
+                out.already += 1;
+                continue;
+            }
+            draft.list = list.to_owned();
+            out.drafts.push((i, draft));
+        }
+        out
+    }
+
+    /// Adds the tasks `planned` holds (`plan_action_items`), in order.
+    /// Stops at the first the server refuses: an error where none was
+    /// added, else what was, with why.
+    pub fn add_planned_items(&self, planned: PlannedItems) -> Result<AddedItems> {
+        let mut out = AddedItems {
+            already: planned.already,
+            ..AddedItems::default()
+        };
+        for (_, draft) in planned.drafts {
+            match self.add_task_draft(&draft) {
+                Ok(saved) => out.added.push(saved),
+                Err(e) if out.added.is_empty() => return Err(e),
+                Err(e) => {
+                    out.failed = Some(format!("{e:#}"));
+                    break;
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Adds tasks read from iCalendar (another app's) to task list `list`
@@ -1019,6 +1341,15 @@ impl Backend {
     }
     /// Opens a done task (from the Completed history) again, on its server.
     pub fn reopen_task(&self, uid: &str) -> Result<Stored> {
+        self.reopen_task_as(uid, TaskStatus::NotStarted)
+    }
+    /// Opens a done task again standing as `status` (under way, waiting,
+    /// or not started), saved once.
+    fn reopen_task_as(&self, uid: &str, status: TaskStatus) -> Result<Stored> {
+        let status = match status {
+            TaskStatus::Completed => TaskStatus::NotStarted,
+            s => s,
+        };
         if !within_one() {
             let id = self
                 .calendar_source_ids()
@@ -1029,7 +1360,7 @@ impl Backend {
                     })
                 })
                 .with_context(|| t!("manage-calendar-this-task-is-no-longer-on"))?;
-            return self.in_calendar_source(&id, || self.reopen_task(uid));
+            return self.in_calendar_source(&id, || self.reopen_task_as(uid, status));
         }
         let server = self
             .calendar_server()
@@ -1042,7 +1373,7 @@ impl Backend {
         let mut task = history.remove(index);
         task.event.completed = false;
         task.event.completed_at = 0;
-        task.event.status = "NEEDS-ACTION".into();
+        task.event.status = status.word().into();
         task.event.sequence += 1;
         let calendar = task.calendar.clone();
         let saved = self.calendar_save(&server, &calendar, &task)?;
@@ -1053,6 +1384,91 @@ impl Backend {
         self.set_cal_pref(TASKS, &serde_json::to_string(&tasks)?)?;
         self.set_cal_pref(TASKS_DONE, &serde_json::to_string(&history)?)?;
         Ok(saved)
+    }
+    /// Puts task `uid` where `status` says, as a card moved on the Board:
+    /// done (into the Completed history, as `complete_task`), opened again
+    /// from the history, or still to do and under way, waiting on others,
+    /// or not started. Returns whether anything changed (nothing is sent
+    /// where it stands so already).
+    pub fn set_task_status(&self, uid: &str, status: TaskStatus) -> Result<bool> {
+        let open = self
+            .calendar_tasks()
+            .into_iter()
+            .find(|t| t.event.uid == uid);
+        match (open, status) {
+            (Some(_), TaskStatus::Completed) => {
+                self.complete_task(uid, true)?;
+                Ok(true)
+            }
+            (Some(_), s) => self.change_task(uid, &|e: &mut Event| {
+                e.completed = false;
+                e.status = s.word().to_owned();
+            }),
+            (None, TaskStatus::Completed) => {
+                ensure!(
+                    self.completed_tasks().iter().any(|t| t.event.uid == uid),
+                    t!("manage-calendar-this-task-is-no-longer-on")
+                );
+                Ok(false)
+            }
+            (None, s) => self.reopen_task_as(uid, s).map(|_| true),
+        }
+    }
+    /// Gives open task `uid` priority `priority` (1 the highest … 9 the
+    /// lowest; 0 none). Returns whether it changed.
+    pub fn set_task_priority(&self, uid: &str, priority: u8) -> Result<bool> {
+        let priority = priority.min(9);
+        self.change_task(uid, &|e: &mut Event| e.priority = priority)
+    }
+    /// Moves task `uid` to a column of the Board: its status, or a band of
+    /// priority (keeping its own priority where it's of that band).
+    /// Returns whether anything changed.
+    pub fn move_on_board(&self, uid: &str, column: BoardColumn) -> Result<bool> {
+        match column {
+            BoardColumn::Status(s) => self.set_task_status(uid, s),
+            BoardColumn::Priority(band) => {
+                let current = self
+                    .calendar_tasks()
+                    .into_iter()
+                    .find(|t| t.event.uid == uid)
+                    .map(|t| t.event.priority)
+                    .with_context(|| t!("manage-calendar-this-task-is-no-longer-on"))?;
+                self.set_task_priority(uid, band.priority_for(current))
+            }
+        }
+    }
+    /// Changes open task `uid` as `change` does, keeping the rest of it as
+    /// the server has it (`ical::update_task`). Nothing is sent where
+    /// nothing changed. Returns whether it changed.
+    fn change_task(&self, uid: &str, change: &dyn Fn(&mut Event)) -> Result<bool> {
+        if let Some(id) = self.route_event(uid) {
+            return self.in_calendar_source(&id, || self.change_task(uid, change));
+        }
+        let server = self
+            .calendar_server()
+            .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
+        let mut tasks = self.calendar_tasks();
+        let task = tasks
+            .iter_mut()
+            .find(|t| t.event.uid == uid)
+            .with_context(|| t!("manage-calendar-this-task-is-no-longer-on"))?;
+        let mut changed = task.event.clone();
+        change(&mut changed);
+        if changed == task.event {
+            return Ok(false);
+        }
+        changed.sequence += 1;
+        task.event = changed;
+        let calendar = task.calendar.clone();
+        *task = self.calendar_save(&server, &calendar, task)?;
+        let repeats = !task.event.recurrence.is_empty();
+        caldav::sort_tasks(&mut tasks);
+        self.set_cal_pref(TASKS, &serde_json::to_string(&tasks)?)?;
+        // A repeating JMAP task: the occurrence to do may be another now.
+        if repeats && self.calendar_jmap(&server)?.is_some() {
+            self.sync_tasks()?;
+        }
+        Ok(true)
     }
     /// Empties the Completed history (the tasks stay done on their servers).
     pub fn clear_completed_tasks(&self) -> Result<()> {
@@ -1377,6 +1793,9 @@ struct Keeps {
     due_time: bool,
     notes: bool,
     url: bool,
+    /// Whether it's under way or waiting (To Do's status); every service
+    /// keeps whether it's done.
+    status: bool,
 }
 
 impl Keeps {
@@ -1398,6 +1817,7 @@ impl Keeps {
                 due: true,
                 notes: true,
                 url: true,
+                status: true,
                 ..Default::default()
             }),
             _ => None,
@@ -1421,6 +1841,10 @@ struct Kept {
     notes: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     url: String,
+    /// An open task's status other than not started (`Event::status`:
+    /// IN-PROCESS, `ical::WAITING`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    status: String,
 }
 
 fn is_zero(n: &u8) -> bool {
@@ -1456,6 +1880,10 @@ impl Kept {
             } else {
                 e.url.clone()
             },
+            status: match TaskStatus::of(e) {
+                TaskStatus::InProgress | TaskStatus::Waiting if !keeps.status => e.status.clone(),
+                _ => String::new(),
+            },
         }
     }
     /// Puts it back on task `e` as read from the service, where the
@@ -1477,6 +1905,18 @@ impl Kept {
         }
         if !keeps.url && e.url.is_empty() {
             e.url = self.url.clone();
+        }
+        // Under way or waiting while the service still has it to do; one
+        // done there is done.
+        if !keeps.status
+            && !e.completed
+            && matches!(e.status.as_str(), "" | "NEEDS-ACTION")
+            && matches!(
+                self.status.as_str(),
+                "IN-PROCESS" | crate::sync::ical::WAITING
+            )
+        {
+            e.status = self.status.clone();
         }
         if !keeps.due {
             if self.due != 0 {
@@ -1510,6 +1950,9 @@ fn apply(e: &mut Event, d: &TaskDraft) {
     e.url = d.url.trim().to_owned();
     if let Some(rule) = &d.repeat {
         e.recurrence = rule.trim().to_owned();
+    }
+    if let Some(s) = d.status.filter(|s| *s != TaskStatus::Completed) {
+        e.status = s.word().to_owned();
     }
 }
 

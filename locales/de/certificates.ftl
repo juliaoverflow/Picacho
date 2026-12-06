@@ -169,3 +169,9 @@ trust-valid-range = { $from } bis { $until }
 trust-serial = Seriennummer
 
 trust-and-more = , und { $n } weitere
+
+trust-managed-connections = Von Ihrer Organisation für Verbindungen als vertrauenswürdig eingestuft
+
+trust-managed-smime = Von Ihrer Organisation für S/MIME als vertrauenswürdig eingestuft
+
+trust-managed-both = Von Ihrer Organisation für Verbindungen und S/MIME als vertrauenswürdig eingestuft

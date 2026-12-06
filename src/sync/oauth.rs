@@ -658,8 +658,7 @@ impl BoundedJson for reqwest::blocking::Response {
     }
 }
 fn http() -> Result<reqwest::blocking::Client> {
-    static CLIENT: std::sync::Mutex<Option<(u64, reqwest::blocking::Client)>> =
-        std::sync::Mutex::new(None);
+    static CLIENT: crate::sync::proxy::KeptClients = crate::sync::proxy::KeptClients::new();
     crate::sync::proxy::kept_client(&CLIENT, || {
         Ok(crate::sync::proxy::http_client()
             .min_tls_version(reqwest::tls::Version::TLS_1_2)
@@ -1228,6 +1227,13 @@ pub const GOOGLE_PEOPLE: &str = "https://www.googleapis.com/auth/contacts";
 pub const GOOGLE_DRIVE: &str = "https://www.googleapis.com/auth/drive.file";
 /// OneDrive through Microsoft Graph, for the same; asked only when chosen.
 pub const GRAPH_FILES: &str = "https://graph.microsoft.com/Files.ReadWrite";
+/// Sending from a shared or another's mailbox through Microsoft Graph, so
+/// its copy is kept in that mailbox's Sent Items: asked for only when an
+/// address is set to (`Identity::copy_to_mailbox`). Mail.Send.Shared sends
+/// (`/users/{mailbox}/sendMail`); Mail.ReadWrite.Shared makes the drafts a
+/// large or scheduled message goes as there.
+pub const GRAPH_SEND_SHARED: &str = "https://graph.microsoft.com/Mail.Send.Shared";
+pub const GRAPH_MAIL_SHARED: &str = "https://graph.microsoft.com/Mail.ReadWrite.Shared";
 /// Google Tasks (`sync/google/tasks.rs`); asked only when chosen.
 pub const GOOGLE_TASKS: &str = "https://www.googleapis.com/auth/tasks";
 /// Microsoft To Do through Microsoft Graph (`sync/graph/todo.rs`); asked
@@ -2025,7 +2031,9 @@ fn exchange(
 }
 /// Scopes asked for on top of the mail ones, only when chosen: calendars,
 /// contacts, tasks, and storage for large attachments.
-const EXTRA_SCOPES: [&str; 9] = [
+const EXTRA_SCOPES: [&str; 11] = [
+    GRAPH_SEND_SHARED,
+    GRAPH_MAIL_SHARED,
     GOOGLE_CALENDAR,
     GOOGLE_CONTACTS,
     GOOGLE_PEOPLE,

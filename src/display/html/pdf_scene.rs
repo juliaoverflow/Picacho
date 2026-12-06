@@ -30,13 +30,192 @@ use std::sync::Arc;
 pub(super) struct Resources {
     fonts: HashMap<(u64, u32, Vec<NormalizedCoord>), Option<PdfFont>>,
     images: HashMap<u64, Option<krilla::image::Image>>,
+    /// Drawn for PDF/A: images aren't interpolated, a glyph no font has
+    /// (`.notdef`) is drawn as the box it shows rather than embedded, and
+    /// text in a font whose license forbids embedding as outlines.
+    archival: bool,
+    /// How many glyphs were drawn as outlines (not searchable) for that.
+    outlined: usize,
 }
 
-/// A font as the PDF has it, and the characters its glyphs stand for.
+impl Resources {
+    /// Resources for a PDF/A document (see `archival`).
+    pub(super) fn archival() -> Self {
+        Self {
+            archival: true,
+            ..Self::default()
+        }
+    }
+
+    /// How many glyphs were drawn as outlines, their text not searchable:
+    /// their font's license forbids embedding it in an archival PDF.
+    pub(super) fn outlined(&self) -> usize {
+        self.outlined
+    }
+}
+
+/// A font as the PDF has it, and the characters its glyphs stand for:
+/// one each (`chars`), or several for ligatures the character map doesn't
+/// name (`ligatures`).
 #[derive(Clone)]
 struct PdfFont {
     font: krilla::text::Font,
     chars: Arc<HashMap<u32, char>>,
+    ligatures: Arc<HashMap<u32, Box<str>>>,
+    /// Its license allows embedding for printing and viewing only where
+    /// its owner agrees ("Restricted License embedding", OpenType's
+    /// fsType 2), which PDF/A takes as not at all.
+    restricted: bool,
+    /// Its data, for drawing its glyphs as outlines.
+    data: FontData,
+}
+
+/// Whether `c` is in one of Unicode's Private Use Areas, whose meaning
+/// is each font's own.
+fn private_use(c: char) -> bool {
+    matches!(c, '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}')
+}
+
+/// The most substitutions read from a font for `substituted_text`: a
+/// font (an email's own web font among them) can't make that take long.
+const MOST_SUBSTITUTIONS: usize = 200_000;
+/// The most lookups read from a font's substitutions.
+const MOST_LOOKUPS: usize = 4096;
+
+/// Characters for glyphs the character map doesn't name: those OpenType's
+/// substitutions put in place of glyphs it does (contextual and stylistic
+/// alternates, case-sensitive punctuation, figures' and small capitals'
+/// forms) stand for the same character, and ligatures for their
+/// components' characters. So text shaped with them is searched and
+/// copied as it reads (a colon between figures, "(" before one), rather
+/// than left out of the PDF's text.
+fn substituted_text(
+    font: &skrifa::FontRef,
+    chars: &mut HashMap<u32, char>,
+    ligatures: &mut HashMap<u32, Box<str>>,
+) {
+    use skrifa::raw::TableProvider as _;
+    use skrifa::raw::tables::gsub::{SingleSubst, SubstitutionSubtables};
+    let Ok(gsub) = font.gsub() else {
+        return;
+    };
+    let Ok(list) = gsub.lookup_list() else {
+        return;
+    };
+    let mut budget = MOST_SUBSTITUTIONS;
+    // A substitution's glyph may itself be substituted by a later lookup:
+    // a few passes follow such chains.
+    for _ in 0..3 {
+        let mut changed = false;
+        // `to` stands for what `from` does, if it has nothing of its own.
+        fn single(from: u32, to: u32, chars: &mut HashMap<u32, char>) -> bool {
+            if !chars.contains_key(&to)
+                && let Some(c) = chars.get(&from).copied()
+            {
+                chars.insert(to, c);
+                return true;
+            }
+            false
+        }
+        for lookup in list.lookups().iter().take(MOST_LOOKUPS).flatten() {
+            let Ok(subtables) = lookup.subtables() else {
+                continue;
+            };
+            match subtables {
+                SubstitutionSubtables::Single(tables) => {
+                    for table in tables.iter().flatten() {
+                        match table {
+                            SingleSubst::Format1(t) => {
+                                let Ok(coverage) = t.coverage() else {
+                                    continue;
+                                };
+                                let delta = i32::from(t.delta_glyph_id());
+                                for g in coverage.iter() {
+                                    budget = budget.saturating_sub(1);
+                                    if budget == 0 {
+                                        return;
+                                    }
+                                    let from = g.to_u32();
+                                    let to = (from as i32 + delta).rem_euclid(65536) as u32;
+                                    changed |= single(from, to, chars);
+                                }
+                            }
+                            SingleSubst::Format2(t) => {
+                                let Ok(coverage) = t.coverage() else {
+                                    continue;
+                                };
+                                for (g, to) in coverage.iter().zip(t.substitute_glyph_ids()) {
+                                    budget = budget.saturating_sub(1);
+                                    if budget == 0 {
+                                        return;
+                                    }
+                                    changed |= single(g.to_u32(), to.get().to_u32(), chars);
+                                }
+                            }
+                        }
+                    }
+                }
+                SubstitutionSubtables::Alternate(tables) => {
+                    for table in tables.iter().flatten() {
+                        let Ok(coverage) = table.coverage() else {
+                            continue;
+                        };
+                        for (g, set) in coverage.iter().zip(table.alternate_sets().iter()) {
+                            let Ok(set) = set else {
+                                continue;
+                            };
+                            for to in set.alternate_glyph_ids() {
+                                budget = budget.saturating_sub(1);
+                                if budget == 0 {
+                                    return;
+                                }
+                                changed |= single(g.to_u32(), to.get().to_u32(), chars);
+                            }
+                        }
+                    }
+                }
+                SubstitutionSubtables::Ligature(tables) => {
+                    for table in tables.iter().flatten() {
+                        let Ok(coverage) = table.coverage() else {
+                            continue;
+                        };
+                        for (g, set) in coverage.iter().zip(table.ligature_sets().iter()) {
+                            let Ok(set) = set else {
+                                continue;
+                            };
+                            for ligature in set.ligatures().iter().flatten() {
+                                budget = budget.saturating_sub(1);
+                                if budget == 0 {
+                                    return;
+                                }
+                                let glyph = ligature.ligature_glyph().to_u32();
+                                if chars.contains_key(&glyph) || ligatures.contains_key(&glyph) {
+                                    continue;
+                                }
+                                let components = ligature.component_glyph_ids();
+                                // Ligatures of a few characters, each named.
+                                if components.len() > 8 {
+                                    continue;
+                                }
+                                let text: Option<String> = std::iter::once(g.to_u32())
+                                    .chain(components.iter().map(|c| c.get().to_u32()))
+                                    .map(|c| chars.get(&c).copied())
+                                    .collect();
+                                if let Some(text) = text {
+                                    ligatures.insert(glyph, text.into_boxed_str());
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
 }
 
 impl Resources {
@@ -48,10 +227,32 @@ impl Resources {
                 let bytes: Arc<dyn AsRef<[u8]> + Send + Sync> = Arc::new(data.data.clone());
                 let font_ref = skrifa::FontRef::from_index(data.data.as_ref(), data.index).ok()?;
                 // The lowest character for each glyph.
+                // Characters of the Private Use Areas only where nothing
+                // else names the glyph: fonts give their alternates such
+                // codes (U+E081 for a capital-height "("), which search
+                // can't find, besides the substitution that gives them
+                // their character.
                 let mut chars = HashMap::new();
+                let mut private = HashMap::new();
                 for (code, glyph) in skrifa::MetadataProvider::charmap(&font_ref).mappings() {
                     if let Some(c) = char::from_u32(code) {
-                        chars.entry(glyph.to_u32()).or_insert(c);
+                        let map = if private_use(c) {
+                            &mut private
+                        } else {
+                            &mut chars
+                        };
+                        map.entry(glyph.to_u32()).or_insert(c);
+                    }
+                }
+                let mut ligatures = HashMap::new();
+                substituted_text(&font_ref, &mut chars, &mut ligatures);
+                let restricted = {
+                    use skrifa::raw::TableProvider as _;
+                    font_ref.os2().is_ok_and(|os2| os2.fs_type() & 0xF == 2)
+                };
+                for (glyph, c) in private {
+                    if !ligatures.contains_key(&glyph) {
+                        chars.entry(glyph).or_insert(c);
                     }
                 }
                 let font = if coords.iter().any(|c| *c != 0) {
@@ -77,22 +278,28 @@ impl Resources {
                 Some(PdfFont {
                     font,
                     chars: Arc::new(chars),
+                    ligatures: Arc::new(ligatures),
+                    restricted,
+                    data: data.clone(),
                 })
             })
             .clone()
     }
 
     fn image(&mut self, image: &peniko::ImageData) -> Option<krilla::image::Image> {
+        // PDF/A forbids asking viewers to smooth images.
+        let interpolate = !self.archival;
         self.images
             .entry(image.data.id())
-            .or_insert_with(|| pdf_image(image))
+            .or_insert_with(|| pdf_image(image, interpolate))
             .clone()
     }
 }
 
 /// An image for the PDF: photographs (opaque, and not small) as JPEG,
-/// the rest losslessly with their transparency.
-fn pdf_image(image: &peniko::ImageData) -> Option<krilla::image::Image> {
+/// smoothed by viewers where `interpolate`; the rest losslessly with
+/// their transparency.
+fn pdf_image(image: &peniko::ImageData, interpolate: bool) -> Option<krilla::image::Image> {
     let (w, h) = (image.width, image.height);
     let bytes = image.data.as_ref();
     if w == 0 || h == 0 || bytes.len() < (w as usize) * (h as usize) * 4 {
@@ -129,7 +336,7 @@ fn pdf_image(image: &peniko::ImageData) -> Option<krilla::image::Image> {
             image::ExtendedColorType::Rgb8,
         );
         if encoded.is_ok()
-            && let Ok(img) = krilla::image::Image::from_jpeg(jpeg.into(), true)
+            && let Ok(img) = krilla::image::Image::from_jpeg(jpeg.into(), interpolate)
         {
             return Some(img);
         }
@@ -383,6 +590,100 @@ impl<'s, 'p> PdfScene<'s, 'p> {
         }) {}
     }
 
+    /// Draws `glyphs` of `font` as filled (or stroked) outlines rather
+    /// than text, in `run`'s space.
+    #[allow(clippy::too_many_arguments)]
+    fn outline_glyphs(
+        &mut self,
+        font: &FontData,
+        font_size: f32,
+        coords: &[NormalizedCoord],
+        glyphs: &[Glyph],
+        run: Affine,
+        style: StyleRef<'_>,
+        paint: krilla::paint::Paint,
+        opacity: f32,
+    ) {
+        use skrifa::MetadataProvider as _;
+        use skrifa::outline::{DrawSettings, OutlinePen};
+        /// Collects an outline, y down, placed at a glyph's origin.
+        struct Pen<'a> {
+            path: &'a mut kurbo::BezPath,
+            x: f64,
+            y: f64,
+        }
+        impl Pen<'_> {
+            fn at(&self, x: f32, y: f32) -> kurbo::Point {
+                kurbo::Point::new(self.x + x as f64, self.y - y as f64)
+            }
+        }
+        impl OutlinePen for Pen<'_> {
+            fn move_to(&mut self, x: f32, y: f32) {
+                let p = self.at(x, y);
+                self.path.move_to(p);
+            }
+            fn line_to(&mut self, x: f32, y: f32) {
+                let p = self.at(x, y);
+                self.path.line_to(p);
+            }
+            fn quad_to(&mut self, cx0: f32, cy0: f32, x: f32, y: f32) {
+                let (c, p) = (self.at(cx0, cy0), self.at(x, y));
+                self.path.quad_to(c, p);
+            }
+            fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+                let (c0, c1, p) = (self.at(cx0, cy0), self.at(cx1, cy1), self.at(x, y));
+                self.path.curve_to(c0, c1, p);
+            }
+            fn close(&mut self) {
+                self.path.close_path();
+            }
+        }
+        let Ok(font_ref) = skrifa::FontRef::from_index(font.data.as_ref(), font.index) else {
+            return;
+        };
+        let location: Vec<skrifa::instance::NormalizedCoord> = coords
+            .iter()
+            .map(|c| skrifa::instance::NormalizedCoord::from_bits(*c))
+            .collect();
+        let outlines = font_ref.outline_glyphs();
+        let mut shape = kurbo::BezPath::new();
+        for g in glyphs {
+            let Some(outline) = outlines.get(skrifa::GlyphId::new(g.id)) else {
+                continue;
+            };
+            let settings = DrawSettings::unhinted(
+                skrifa::instance::Size::new(font_size),
+                skrifa::instance::LocationRef::new(&location),
+            );
+            let mut pen = Pen {
+                path: &mut shape,
+                x: g.x as f64,
+                y: g.y as f64,
+            };
+            let _ = outline.draw(settings, &mut pen);
+        }
+        let Some(p) = path(&shape, run) else {
+            return;
+        };
+        match style {
+            StyleRef::Fill(_) => {
+                self.surface.set_stroke(None);
+                self.surface.set_fill(Some(Fill {
+                    paint,
+                    opacity: unit(opacity),
+                    rule: FillRule::NonZero,
+                }));
+            }
+            StyleRef::Stroke(s) => {
+                self.surface.set_fill(None);
+                self.surface.set_stroke(Some(pdf_stroke(s, paint, opacity)));
+            }
+        }
+        self.surface.draw_path(&p);
+        self.surface.set_fill(None);
+        self.surface.set_stroke(None);
+    }
+
     fn draw_image(
         &mut self,
         image: ImageBrushRef<'_>,
@@ -621,22 +922,6 @@ impl PaintScene for PdfScene<'_, '_> {
         if opacity <= 0. {
             return;
         }
-        // The run's text, a character for each glyph that has one.
-        let mut text = String::new();
-        let mut placed = Vec::with_capacity(glyphs.len());
-        for (i, g) in glyphs.iter().enumerate() {
-            let start = text.len();
-            if let Some(c) = pdf_font.chars.get(&g.id) {
-                text.push(*c);
-            }
-            let next_x = glyphs.get(i + 1).map(|n| n.x).unwrap_or(g.x);
-            placed.push(Placed {
-                id: g.id,
-                range: start..text.len(),
-                advance: (next_x - g.x) / font_size,
-                y_offset: (first.y - g.y) / font_size,
-            });
-        }
         // A glyph transform (synthetic italics' skew) about the baseline.
         let origin = Affine::translate((first.x as f64, first.y as f64));
         let run = match glyph_transform {
@@ -644,6 +929,72 @@ impl PaintScene for PdfScene<'_, '_> {
             None => transform,
         };
         let style = style.into();
+        let archival = self.resources.archival;
+        // PDF/A: a font that may not be embedded is drawn as outlines.
+        if archival && pdf_font.restricted {
+            self.resources.outlined += glyphs.len();
+            self.outline_glyphs(
+                &pdf_font.data,
+                font_size,
+                normalized_coords,
+                &glyphs,
+                run,
+                style,
+                paint,
+                opacity,
+            );
+            return;
+        }
+        // PDF/A: a glyph no font has (`.notdef`) is drawn as its box.
+        let missing = |g: &Glyph| archival && g.id == 0;
+        let shown: Vec<Glyph> = glyphs.iter().copied().filter(|g| !missing(g)).collect();
+        for (i, g) in glyphs.iter().enumerate().filter(|(_, g)| missing(g)) {
+            let width = glyphs
+                .get(i + 1)
+                .map(|n| n.x - g.x)
+                .filter(|w| *w > font_size * 0.2)
+                .unwrap_or(font_size * 0.6);
+            let inset = font_size * 0.08;
+            let rect = kurbo::Rect::new(
+                (g.x + inset) as f64,
+                (g.y - font_size * 0.72) as f64,
+                (g.x + width - inset).max(g.x + inset * 2.) as f64,
+                g.y as f64,
+            );
+            if let Some(p) = path(&rect, run) {
+                let scale = run.determinant().abs().sqrt() as f32;
+                self.surface.set_fill(None);
+                self.surface.set_stroke(Some(Stroke {
+                    paint: paint.clone(),
+                    width: (font_size * 0.06 * scale).max(0.1),
+                    opacity: unit(opacity),
+                    ..Stroke::default()
+                }));
+                self.surface.draw_path(&p);
+                self.surface.set_stroke(None);
+            }
+        }
+        let Some(start) = shown.first().copied() else {
+            return;
+        };
+        // The run's text, a character for each glyph that has one.
+        let mut text = String::new();
+        let mut placed = Vec::with_capacity(shown.len());
+        for (i, g) in shown.iter().enumerate() {
+            let at = text.len();
+            if let Some(c) = pdf_font.chars.get(&g.id) {
+                text.push(*c);
+            } else if let Some(s) = pdf_font.ligatures.get(&g.id) {
+                text.push_str(s);
+            }
+            let next_x = shown.get(i + 1).map(|n| n.x).unwrap_or(g.x);
+            placed.push(Placed {
+                id: g.id,
+                range: at..text.len(),
+                advance: (next_x - g.x) / font_size,
+                y_offset: (start.y - g.y) / font_size,
+            });
+        }
         let bold = embolden.x.max(embolden.y) as f32;
         let fill = || Fill {
             paint: paint.clone(),
@@ -669,7 +1020,7 @@ impl PaintScene for PdfScene<'_, '_> {
         }
         self.surface.push_transform(&transform_of(run));
         self.surface.draw_glyphs(
-            krilla::geom::Point::from_xy(first.x, first.y),
+            krilla::geom::Point::from_xy(start.x, start.y),
             &placed,
             pdf_font.font.clone(),
             &text,
@@ -704,5 +1055,124 @@ impl PaintScene for PdfScene<'_, '_> {
             BoxShadowGeometry::new(box_shape, offset, spread + grow, 0., kind)
                 .draw_unblurred(self, transform, ring);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::display::html::document::{EmailDocument, Tone};
+    use anyrender::recording::RenderCommand;
+
+    #[test]
+    fn private_use_areas_are_told_apart() {
+        assert!(private_use('\u{E081}'));
+        assert!(private_use('\u{F8FF}'));
+        assert!(private_use('\u{F0000}'));
+        assert!(private_use('\u{10FFFD}'));
+        assert!(!private_use('('));
+        assert!(!private_use('–'));
+        assert!(!private_use('日'));
+    }
+
+    /// Every glyph of text shaped with alternates (punctuation between
+    /// figures, before them) stands for a character search can find,
+    /// whatever the system's interface font.
+    #[test]
+    fn shaped_punctuation_keeps_its_characters() {
+        let mut doc = EmailDocument::with_parts(
+            "<!doctype html><html><head><style>html,body{font-family:system-ui,\
+             -apple-system,'Segoe UI',sans-serif}</style></head>\
+             <body>Totals (6 items) at 8:24 – 9:30 [Q3] {ok}</body></html>",
+            Default::default(),
+            true,
+            Tone::Light,
+        );
+        doc.set_screen(200, 1.);
+        doc.layout(800);
+        let mut scene = anyrender::Scene::new();
+        doc.paint_into(&mut scene, 800, 100, 0.);
+        let mut resources = Resources::default();
+        let mut text = String::new();
+        for cmd in &scene.commands {
+            let RenderCommand::GlyphRun(run) = cmd else {
+                continue;
+            };
+            let Some(font) = resources.font(&run.font_data, &run.normalized_coords) else {
+                continue;
+            };
+            for g in &run.glyphs {
+                if let Some(c) = font.chars.get(&g.id) {
+                    assert!(!private_use(*c), "glyph {} reads as {c:?}", g.id);
+                    text.push(*c);
+                } else if let Some(s) = font.ligatures.get(&g.id) {
+                    text.push_str(s);
+                }
+            }
+        }
+        let squeezed: String = text.split_whitespace().collect();
+        if squeezed.is_empty() {
+            // No system font to shape with here.
+            return;
+        }
+        assert_eq!(squeezed, "Totals(6items)at8:24–9:30[Q3]{ok}");
+    }
+
+    /// Text in a font whose license forbids embedding is drawn as outlines
+    /// in an archival PDF, which stays PDF/A.
+    #[test]
+    fn restricted_fonts_are_outlined_in_archival_pdfs() {
+        let mut doc = EmailDocument::with_parts(
+            "<!doctype html><html><body>Restricted words</body></html>",
+            Default::default(),
+            true,
+            Tone::Light,
+        );
+        doc.set_screen(200, 1.);
+        doc.layout(600);
+        let mut scene = anyrender::Scene::new();
+        doc.paint_into(&mut scene, 600, 100, 0.);
+        let mut resources = Resources::archival();
+        let mut any = false;
+        for cmd in &scene.commands {
+            if let RenderCommand::GlyphRun(run) = cmd {
+                resources.font(&run.font_data, &run.normalized_coords);
+                any = true;
+            }
+        }
+        if !any {
+            // No system font to shape with here.
+            return;
+        }
+        for font in resources.fonts.values_mut().flatten() {
+            font.restricted = true;
+        }
+        let settings = krilla::SerializeSettings {
+            configuration: krilla::configure::ConfigurationBuilder::new()
+                .with_archival_validator(krilla::configure::Archival::A2_B)
+                .finish()
+                .unwrap(),
+            ..Default::default()
+        };
+        let mut pdf = krilla::Document::new_with(settings);
+        pdf.set_metadata(
+            krilla::metadata::Metadata::new()
+                .title("t".into())
+                .creation_date(krilla::metadata::DateTime::new(2026)),
+        );
+        {
+            let mut page = pdf.start_page();
+            let mut surface = page.surface();
+            let mut painter = PdfScene::new(&mut surface, &mut resources);
+            scene.replay(&mut painter, Affine::IDENTITY);
+            painter.finish();
+            surface.finish();
+            page.finish();
+        }
+        assert!(resources.outlined() > 0);
+        let bytes = pdf.finish().expect("PDF/A");
+        assert!(bytes.starts_with(b"%PDF-"));
+        // No font of its own was embedded.
+        assert!(!bytes.windows(9).any(|w| w == b"/FontFile"));
     }
 }

@@ -155,6 +155,8 @@ pub fn note(store: &Store, account: &Account, arrived: &[&Mail], listed: &[Mail]
     arrived.sort_by_key(|m| std::cmp::Reverse(m.date));
     let mut threads: Vec<(String, Vec<String>)> = Vec::new();
     let mut taken: HashSet<&str> = HashSet::new();
+    // Conversations split or merged by hand are summarized as shown.
+    let overrides = crate::manage::threading::ThreadOverrides::load(store);
     for m in arrived {
         if threads.len() >= NOTED {
             break;
@@ -162,7 +164,7 @@ pub fn note(store: &Store, account: &Account, arrived: &[&Mail], listed: &[Mail]
         if taken.contains(m.id.as_str()) {
             continue;
         }
-        let mut members: Vec<&Mail> = conversation(listed, m)
+        let mut members: Vec<&Mail> = conversation(listed, m, &overrides)
             .into_iter()
             .map(|i| &listed[i])
             .collect();

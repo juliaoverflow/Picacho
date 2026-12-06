@@ -840,3 +840,92 @@ fn graph_mail_with_attachments_is_read_ahead_without_them() -> Result<()> {
     let _ = std::fs::remove_dir_all(path);
     Ok(())
 }
+
+/// A shared mailbox set to keep its sent copies sends from that mailbox
+/// once the sign-in covers it; before, or where the mailbox can't be
+/// reached, from the account's own, saying where the copy is.
+#[test]
+fn shared_mailboxes_keep_their_sent_copies_where_allowed() -> Result<()> {
+    use crate::manage::model::{Delegation, Identity};
+    let mut fake = Fake::new();
+    fake.shared_refused.push("locked@example.com".into());
+    let (server, fake) = serve(fake);
+    let (mut b, mut a, path) = setup(server.port)?;
+    for (id, email) in [
+        ("sales", "sales@example.com"),
+        ("locked", "locked@example.com"),
+    ] {
+        a.identities.push(Identity {
+            id: id.into(),
+            email: email.into(),
+            delegation: Delegation::SendAs,
+            copy_to_mailbox: true,
+            ..Default::default()
+        });
+    }
+    b.store.save_account(&a)?;
+    let draft = |identity: &str| Draft {
+        id: format!("d-{identity}"),
+        account: a.id.clone(),
+        identity: identity.into(),
+        to: "ana@example.org".into(),
+        subject: "Quote".into(),
+        body: "Hello".into(),
+        ..Default::default()
+    };
+    // Not allowed yet: from the account, and said so.
+    let notes = b.send_noting(&a, &draft("sales"))?;
+    assert_eq!(fake.lock().unwrap().sent.len(), 1);
+    assert!(
+        notes.contains(&t!(
+            "manage-delegation-copy-not-allowed",
+            mailbox = "sales@example.com"
+        )),
+        "{notes:?}"
+    );
+    // Allowed: from the shared mailbox itself.
+    b.test_secret.as_mut().unwrap().extra_scopes = format!(
+        "{} {}",
+        crate::sync::oauth::GRAPH_SEND_SHARED,
+        crate::sync::oauth::GRAPH_MAIL_SHARED
+    );
+    b.send_noting(&a, &draft("sales"))?;
+    {
+        let f = fake.lock().unwrap();
+        assert_eq!(f.shared_sent.len(), 1);
+        assert_eq!(f.shared_sent[0].0, "sales@example.com");
+        assert!(String::from_utf8_lossy(&f.shared_sent[0].1).contains("<sales@example.com>"));
+        assert_eq!(f.sent.len(), 1);
+    }
+    // Scheduled: made and sent as a draft in the shared mailbox itself.
+    a.server_send_later = true;
+    b.store.save_account(&a)?;
+    let mut later = draft("sales");
+    later.id = "later".into();
+    later.send_at = Some(chrono::Utc::now().timestamp() + 3600);
+    b.store.save_draft(&later)?;
+    assert!(b.hand_to_server(&a, "later")?);
+    {
+        let f = fake.lock().unwrap();
+        assert_eq!(f.sent_drafts.len(), 1);
+        assert!(
+            f.shared_paths
+                .iter()
+                .any(|p| p.starts_with("POST sales@example.com/messages")),
+            "{:?}",
+            f.shared_paths
+        );
+    }
+    // Out of reach: from the account, once, and said so.
+    let notes = b.send_noting(&a, &draft("locked"))?;
+    assert_eq!(fake.lock().unwrap().sent.len(), 2);
+    assert!(
+        notes.contains(&t!(
+            "manage-delegation-copy-unreachable",
+            mailbox = "locked@example.com"
+        )),
+        "{notes:?}"
+    );
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}

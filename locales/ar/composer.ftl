@@ -306,3 +306,70 @@ composer-autocrypt-not-now = ليس الآن
 composer-autocrypt-discourages-encrypting = قد لا يستطيع بعض المستلمين قراءة البريد المشفّر: مفتاحهم قديم (جاء بريدهم بدونه منذ فترة) أو جاء من رسالة شخص آخر فقط.
 composer-autocrypt-no-key-yet = لا يُعرف مفتاح بعد لبعض المستلمين؛ ويبحث عنهم Picacho عند الإرسال، ويذكر من ليس لديه مفتاح.
 composer-autocrypt-discouraged-doubt = قد لا يستطيع بعض المستلمين قراءة البريد المشفّر: مفتاحهم قديم أو جاء من رسالة شخص آخر فقط (Autocrypt).
+
+composer-available-times = إدراج الأوقات المتاحة…
+composer-available-title = إدراج الأوقات المتاحة
+composer-available-close = إغلاق الأوقات المتاحة
+composer-available-explained = أوقات فراغك ضمن ساعات عملك، من التقويم، تُكتب حيث يوجد المؤشر.
+composer-available-length = مدة الاجتماع
+composer-available-minutes = { $minutes } د
+composer-available-within = خلال
+composer-available-days = { $days ->
+        [one] يوم واحد
+        [two] يومين
+        [few] { $days } أيام
+        [many] { $days } يومًا
+       *[other] { $days } يوم
+    }
+composer-available-also-in = عرض الأوقات أيضًا بتوقيت
+composer-available-zone-hint = مدينة الطرف الآخر أو منطقته (اختياري)
+composer-available-looking = جارٍ الاطلاع على تقويمك…
+composer-available-none = لا يوجد وقت فراغ ضمن ساعات عملك في تلك الفترة.
+composer-available-no-calendar = صِل تقويمًا لعرض أوقات فراغك.
+composer-available-insert = إدراج
+composer-slash-available = الأوقات المتاحة
+composer-slash-available-detail = أوقات فراغك من التقويم
+
+# Plus addressing (you+tag@domain) in From.
+composer-plus-tag = +وسم
+composer-plus-tag-make = الإرسال من عنوان +وسم مُنشأ للمستلم
+composer-plus-tag-another = إنشاء وسم آخر
+composer-plus-tag-remove = الإرسال من العنوان بلا وسم
+composer-plus-tag-placeholder = وسم
+composer-plus-tag-invalid = لا يمكن أن يكون «{ $tag }» وسمًا: استخدم الحروف والأرقام و«-» و«_» و«.» حتى 40.
+composer-assist = المساعدة في الكتابة
+composer-assist-menu-caption = تعمل على ما حدّدته، أو على كل ما كتبته.
+composer-assist-replies = اقتراح ردود
+composer-assist-expand = اكتبه كاملًا
+composer-assist-professional = اجعله احترافيًا
+composer-assist-friendly = اجعله ودودًا
+composer-assist-concise = اجعله موجزًا
+composer-assist-proofread = تدقيق لغوي
+composer-assist-slash-detail = المساعدة في الكتابة، على هذا الجهاز
+composer-assist-working = جارٍ الكتابة على هذا الجهاز…
+composer-assist-stop = إيقاف
+composer-assist-close = إغلاق
+composer-assist-try-again = حاول مرة أخرى
+composer-assist-replace = استبدال
+composer-assist-open-settings = فتح الإعدادات
+composer-assist-unchanged = لا حاجة إلى تصحيحات.
+composer-assist-ready = الاقتراح جاهز.
+composer-assist-replies-ready = { $count ->
+        [one] اقتُرح رد واحد.
+        [two] اقتُرح ردان.
+        [few] اقتُرحت { $count } ردود.
+        [many] اقتُرح { $count } ردًّا.
+       *[other] اقتُرح { $count } رد.
+    }
+composer-assist-changes = { $count ->
+        [one] تغيير واحد
+        [two] تغييران
+        [few] { $count } تغييرات
+        [many] { $count } تغييرًا
+       *[other] { $count } تغيير
+    }
+composer-assist-written-by = كتبه { $service }. راجعه قبل إرساله: فقد يخطئ.
+composer-assist-on-device = يعمل على هذا الجهاز. لا يُرسل شيء إلى أي مكان ولا يُحتفظ بشيء.
+composer-assist-not-in-html = تعمل المساعدة في الكتابة على نص الرسالة، لا على HTML المكتوب يدويًا.
+composer-assist-select-text = يحتوي هذا الجزء على صور أو جداول أو خطوط. حدّد النص المراد العمل عليه.
+composer-assist-changed = تغيّر النص منذ كتابة هذا. حاول مرة أخرى.

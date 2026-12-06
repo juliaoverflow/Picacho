@@ -3314,6 +3314,12 @@ pub fn from_jstask(v: &Value) -> Option<ical::Event> {
     let all_day = matches!(clock, TaskClock::Date);
     let due = v["due"].as_str().and_then(|d| clock.read(d));
     let progress = v["progress"].as_str().unwrap_or("needs-action");
+    // Waiting on others: still to do, as Picacho marks it (`WAITING_ON`).
+    let status = if progress == "needs-action" && v[WAITING_ON] == true {
+        ical::WAITING.to_owned()
+    } else {
+        progress.to_ascii_uppercase()
+    };
     Some(ical::Event {
         uid: v["uid"].as_str().unwrap_or_default().to_owned(),
         summary: v["title"].as_str().unwrap_or_default().to_owned(),
@@ -3325,7 +3331,7 @@ pub fn from_jstask(v: &Value) -> Option<ical::Event> {
         task: true,
         completed: progress == "completed",
         cancelled: progress == "cancelled",
-        status: progress.to_ascii_uppercase(),
+        status,
         tzid: if all_day {
             String::new()
         } else {
@@ -3650,14 +3656,37 @@ pub fn to_jstask(e: &ical::Event, current: Option<&Value>) -> Map<String, Value>
             p.insert("progress".into(), json!("completed"));
             p.insert("percentComplete".into(), json!(100));
         }
-    } else if current.is_some() && finished(was) {
-        // Open again; one under way (`in-process`) stays so.
-        p.insert("progress".into(), json!("needs-action"));
-        p.insert("percentComplete".into(), Value::Null);
+    } else {
+        // Open: under way (`in-process`), or to do (waiting on others
+        // too, which JSCalendar's progress doesn't say).
+        let open = if e.status == "IN-PROCESS" {
+            "in-process"
+        } else {
+            "needs-action"
+        };
+        if was != open && (current.is_some() || open != "needs-action") {
+            p.insert("progress".into(), json!(open));
+            if current.is_some() && finished(was) {
+                p.insert("percentComplete".into(), Value::Null);
+            }
+        }
+    }
+    // §3.3: a vendor property for what JSCalendar has no word for.
+    let waiting = !e.completed && e.status == ical::WAITING;
+    let was_waiting = current.is_some_and(|c| c[WAITING_ON] == true);
+    if waiting != was_waiting {
+        p.insert(
+            WAITING_ON.into(),
+            if waiting { json!(true) } else { Value::Null },
+        );
     }
     task_extras(e, current, &mut p);
     p
 }
+/// The vendor property (RFC 8984 §3.3) on a Task that waits on others
+/// (`ical::WAITING`): its progress stays `needs-action`, which other apps
+/// read as still to do.
+const WAITING_ON: &str = "pinal.tech:waiting";
 /// A repeating task's rule (`recurrenceRule`; RFC 8984's
 /// `recurrenceRules`, its first, from servers that keep that), where it
 /// has the start every repeating task must (§4.3).
@@ -4332,11 +4361,62 @@ mod tests {
         );
         let finished = json!({ "@type": "Task", "id": "T1", "uid": "taxes@x", "taskListIds": { "l1": true }, "progress": "completed", "percentComplete": 100 });
         edited.completed = false;
+        edited.status = "NEEDS-ACTION".into();
         let reopened = to_jstask(&edited, Some(&finished));
         assert_eq!(
             (&reopened["progress"], &reopened["percentComplete"]),
             (&json!("needs-action"), &Value::Null)
         );
+        // Opened again under way (moved on the Board from Completed).
+        edited.status = "IN-PROCESS".into();
+        let reopened = to_jstask(&edited, Some(&finished));
+        assert_eq!(
+            (&reopened["progress"], &reopened["percentComplete"]),
+            (&json!("in-process"), &Value::Null)
+        );
+        assert!(!reopened.contains_key(WAITING_ON));
+        // Waiting on others: still to do, with Picacho's vendor property
+        // (RFC 8984 §3.3), read back so; taken off when it's started.
+        edited.status = ical::WAITING.into();
+        let open = json!({ "@type": "Task", "id": "T1", "uid": "taxes@x", "taskListIds": { "l1": true }, "progress": "in-process" });
+        let waiting = to_jstask(&edited, Some(&open));
+        assert_eq!(
+            (&waiting["progress"], &waiting[WAITING_ON]),
+            (&json!("needs-action"), &json!(true))
+        );
+        let mut read = open.clone();
+        read["progress"] = json!("needs-action");
+        read[WAITING_ON] = json!(true);
+        let back = from_jstask(&read).unwrap();
+        assert_eq!(back.status, ical::WAITING);
+        assert!(!to_jstask(&back, Some(&read)).contains_key(WAITING_ON));
+        let started = to_jstask(
+            &ical::Event {
+                status: "IN-PROCESS".into(),
+                ..back.clone()
+            },
+            Some(&read),
+        );
+        assert_eq!(
+            (&started["progress"], &started[WAITING_ON]),
+            (&json!("in-process"), &Value::Null)
+        );
+        // Another app finished it: done, whatever the mark says.
+        read["progress"] = json!("completed");
+        assert!(from_jstask(&read).unwrap().completed);
+        // A new waiting task says so as it's made; a new plain one says
+        // nothing of its progress.
+        let made = to_jstask(&back, None);
+        assert_eq!(made[WAITING_ON], json!(true));
+        assert!(!made.contains_key("progress"));
+        let plain = to_jstask(
+            &ical::Event {
+                status: String::new(),
+                ..back
+            },
+            None,
+        );
+        assert!(!plain.contains_key("progress") && !plain.contains_key(WAITING_ON));
         // A due date removed with neither start nor any other time: the
         // zone and the alerts needing a time go too (§4.6, §5).
         let due_only = json!({ "@type": "Task", "id": "T4", "uid": "d@x", "taskListIds": { "l1": true }, "due": "2026-11-30T17:00:00",

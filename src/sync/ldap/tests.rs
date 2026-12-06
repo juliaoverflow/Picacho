@@ -580,6 +580,14 @@ fn connecting_signs_in_finds_the_base_and_refuses_bad_passwords() {
     assert_eq!(dir.base, BASE);
     assert_eq!(dir.scope, Scope::Sub);
     assert_eq!(dir.offline, DEFAULT_OFFLINE);
+    // The fixture's thread notes the unbind after `connect` has returned:
+    // waited for (under load it came after the check).
+    let waiting = std::time::Instant::now();
+    while f.seen.lock().unwrap().unbinds == 0
+        && waiting.elapsed() < std::time::Duration::from_secs(5)
+    {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     {
         let seen = f.seen.lock().unwrap();
         assert_eq!(seen.binds, [(READER.to_owned(), "pw".to_owned())]);

@@ -68,3 +68,64 @@ main-cannot-find-the-application-data-directory = Das Datenverzeichnis der Anwen
 main-picacho-is-already-running-but-isnt = Picacho läuft bereits, reagiert aber nicht. Beenden Sie es und öffnen Sie Picacho dann erneut.
 
 main-no-such-profile = Es gibt kein Profil namens „{ $name }“. Die Profile sind: { $profiles }.
+
+cli-see-help = Führen Sie „picacho help“ aus, um die Befehle und ihre Angaben zu sehen.
+cli-unknown-option = Hier gibt es keine Option „{ $option }“.
+cli-needs-value = „{ $option }“ braucht danach einen Wert.
+cli-not-a-number = „{ $value }“ ist keine Zahl, die „{ $option }“ annimmt.
+cli-search-needs-words = Geben Sie an, wonach gesucht werden soll.
+cli-unexpected = „{ $command }“ nimmt „{ $argument }“ nicht an.
+cli-body-unreadable = Der Text der Nachricht konnte nicht gelesen werden: { $error }
+cli-body-too-long = Der Text der Nachricht ist länger, als Picacho annimmt.
+cli-not-a-file = „{ $path }“ ist keine Datei, die angehängt werden kann.
+cli-no-answer = Picacho hat nicht rechtzeitig geantwortet.
+cli-other-version = Das laufende Picacho versteht diese Anfrage nicht. Beenden Sie es und öffnen Sie Picacho dann erneut.
+cli-bad-request = Picacho konnte die Anfrage nicht lesen: { $detail }
+cli-busy = Picacho ist mit anderen Anfragen beschäftigt. Versuchen Sie es gleich noch einmal.
+cli-unavailable = Picacho kann das gerade nicht tun.
+cli-locked = Picacho ist gesperrt. Entsperren Sie es und versuchen Sie es dann erneut.
+cli-scope = Unter Einstellungen → Datenschutz → Programme auf diesem Computer ist Programmen dies nicht erlaubt. Es braucht „{ $scope }“.
+cli-scope-folder = Unter Einstellungen → Datenschutz → Programme auf diesem Computer ist dieser Ordner vor Programmen ausgeblendet.
+cli-policy = Die Richtlinie Ihrer Organisation ({ $key }) erlaubt Programmen dies nicht.
+cli-paused = Der Agentenzugriff ist unter Einstellungen → Datenschutz pausiert. Schalten Sie „Agentenzugriff pausieren“ aus, damit Programme Picacho nach E-Mails fragen können.
+
+cli-cancelled = Die Anfrage wurde abgebrochen, bevor sie erledigt war.
+cli-lock-off = Die App-Sperre ist aus. Schalten Sie sie unter Einstellungen → Datenschutz ein.
+cli-no-such-account = Es gibt kein Konto „{ $account }“.
+
+cli-no-such-message = Es gibt keine Nachricht „{ $id }“, die Programme hier lesen können.
+cli-no-such-attachment = Die Nachricht hat keinen Anhang { $part }. Führen Sie „picacho attachment list“ aus, um ihre Anhänge zu sehen.
+cli-not-downloaded = Das ist nicht auf diesem Computer. Öffnen Sie die Nachricht in Picacho, um sie herunterzuladen, und versuchen Sie es dann erneut.
+cli-kept-in-memory = Diese Nachricht ist verschlüsselt oder liegt in einem Zero-Access-Postfach, daher gibt Picacho nie weiter, was sie enthält, an Programme.
+cli-too-large = „{ $name }“ ist größer, als Picacho hier erlaubt.
+cli-file-exists = „{ $path }“ gibt es bereits. Verwenden Sie --overwrite, um die Datei zu ersetzen.
+cli-path-refused = Picacho lässt Programme „{ $path }“ nicht verwenden ({ $reason }): Links, versteckte Dateien und Ordner, die Ordner des Systems und die eigenen Daten von Apps bleiben ihnen verwehrt.
+cli-needs-attention = Es braucht Ihre Aufmerksamkeit in Picacho, bevor es abgerufen werden kann.
+cli-throttled = Sein Server hat Picacho gebeten, mit dem nächsten Abruf zu warten.
+cli-not-checked = Es wurde nicht abgerufen, bevor Picacho beendet wurde.
+
+cli-see-command-help = Führen Sie „picacho help { $command }“ aus, um zu sehen, was er braucht.
+cli-unknown-format = Es gibt kein Format „{ $format }“. Verwenden Sie json, jsonl, markdown oder plain.
+cli-unknown-command = Es gibt keinen Befehl „{ $command }“.
+cli-input-source = „{ $value }“ sagt nicht, wo die Eingabe liegt. Verwenden Sie - für die Standardeingabe oder @DATEI für eine Datei.
+cli-stdin-twice = Nur eine der Optionen --input-json und --body-file kann die Standardeingabe lesen.
+cli-bad-idempotency-key = Ein Idempotenzschlüssel besteht aus 1 bis { $max } Buchstaben, Ziffern, Punkten, Doppelpunkten, Bindestrichen und Unterstrichen.
+cli-input-invalid = Die Eingabe ist keine Anfrage, die Picacho hier annimmt: { $error }
+cli-stdin-is-terminal = Die Standardeingabe ist ein Terminal, und --non-interactive wurde angegeben. Leiten Sie die Eingabe per Pipe weiter oder nennen Sie eine Datei.
+cli-input-unreadable = Die Eingabe konnte nicht gelesen werden: { $error }
+cli-input-too-long = Die Eingabe ist länger, als Picacho annimmt.
+cli-not-all-checked = Es konnten nicht alle Konten abgerufen werden.
+cli-key-reused = Dieser Idempotenzschlüssel wurde bereits für eine andere Anfrage verwendet.
+cli-in-progress = Die Anfrage, die zuerst mit diesem Idempotenzschlüssel gesendet wurde, wird noch beantwortet. Versuchen Sie es gleich noch einmal.
+cli-declined = Sie haben diese Änderung nicht erlaubt, daher wurde nichts getan.
+cli-confirmation-required = Diese Änderung braucht Ihre Bestätigung, und das anfragende Programm konnte Sie nicht danach fragen, daher wurde nichts getan. Sie können sie in Picacho vornehmen.
+cli-draft-in-use = { $reason ->
+    [open] Sie haben diesen Entwurf in Picacho geöffnet, daher können Programme ihn erst ändern oder löschen, wenn Sie ihn schließen.
+    [scheduled] Dieser Entwurf ist zum Senden geplant, daher können Programme ihn nicht ändern oder löschen.
+   *[other] Dieser Entwurf wird gerade gesendet, daher können Programme ihn nicht ändern oder löschen.
+}
+cli-shim-no-location = Es lässt sich nicht feststellen, wo dieses Programm liegt: { $error }
+cli-shim-not-found = Picacho liegt weder neben { $dir } noch einen Ordner höher. Installieren Sie Picacho erneut.
+cli-shim-cannot-start = Picacho ({ $program }) konnte nicht gestartet werden: { $error }
+cli-shim-lost = Picacho ({ $program }) ist nicht mehr erreichbar: { $error }
+cli-shim-started-by-itself = Dieses Programm wurde von einer anderen Kopie seiner selbst gestartet. Liegt eine Kopie davon dort, wo das eigene Programm von Picacho liegen sollte? Installieren Sie Picacho erneut.

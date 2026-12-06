@@ -1,0 +1,527 @@
+//! The reports mail servers send as mail, shown above the message's text
+//! as tables rather than left as attachments: delivery reports (DSN, RFC
+//! 3464, drawn in `reader.rs`), SMTP TLS reports (TLS-RPT, RFC 8460) and
+//! DMARC aggregate reports (RFC 7489). Each is read once per message from
+//! its downloaded source, off the UI thread (`Backend::reports`).
+use super::*;
+use crate::sync::dmarc_report::{DmarcReport, Outcome};
+
+/// The most rows a report's table shows; the rest are counted below it.
+const MOST_ROWS: usize = 50;
+/// The most failure details shown per policy of a TLS report.
+const MOST_FAILURES: usize = 20;
+
+/// One cell of a report's table: its text and, where it tells a result,
+/// its color.
+struct Cell {
+    text: String,
+    tone: Option<u32>,
+    mono: bool,
+}
+
+impl Cell {
+    fn text(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            tone: None,
+            mono: false,
+        }
+    }
+    fn mono(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            tone: None,
+            mono: true,
+        }
+    }
+    fn toned(text: impl Into<String>, tone: u32) -> Self {
+        Self {
+            text: text.into(),
+            tone: Some(tone),
+            mono: false,
+        }
+    }
+}
+
+/// A count as the tables write it, grouped by thousands the same way in
+/// every language (as Settings' diagnostics write numbers).
+fn count(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push('\u{202F}');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A day of a report's period, as the reader writes dates.
+fn day(at: i64) -> String {
+    use crate::i18n::dates::Local as _;
+    chrono::DateTime::from_timestamp(at, 0)
+        .map(|t| {
+            t.with_timezone(&chrono::Local)
+                .local(t!("dates-month-day-year"))
+        })
+        .unwrap_or_default()
+}
+
+impl MailApp {
+    /// Reads a downloaded message once for the reports it may carry
+    /// (delivery, TLS, DMARC), from its cached source: nothing is fetched
+    /// for it.
+    pub(super) fn check_delivery_report(&mut self, m: &Mail, cx: &mut Context<Self>) {
+        if self.delivery_reports.contains_key(&m.id) {
+            return;
+        }
+        // Until its source is downloaded there's nothing to read; it is
+        // looked at again once there is (asked of the index alone, cheaply).
+        if !self.backend.store.has_source(&m.id).unwrap_or(false) {
+            return;
+        }
+        if self.delivery_reports.len() >= super::READER_CACHE {
+            self.delivery_reports.clear();
+            self.tls_reports.clear();
+            self.dmarc_reports.clear();
+        }
+        // Read off the UI thread: its source is inflated (up to tens of
+        // megabytes) and parsed, once for every kind. Marked meanwhile, so
+        // it's read once.
+        self.delivery_reports.insert(m.id.clone(), None);
+        let (id, mail) = (m.id.clone(), m.clone());
+        self.task(
+            cx,
+            move |b| Ok(b.reports(&mail)),
+            move |this,
+                  result: anyhow::Result<Option<crate::manage::backend::MessageReports>>,
+                  cx| {
+                let Ok(Some(found)) = result else { return };
+                if let Some(report) = found.delivery {
+                    this.delivery_reports.insert(id.clone(), Some(report));
+                    cx.notify();
+                }
+                if let Some(report) = found.tls {
+                    this.tls_reports.insert(id.clone(), report);
+                    cx.notify();
+                }
+                if let Some(report) = found.dmarc {
+                    this.dmarc_reports.insert(id, report);
+                    cx.notify();
+                }
+            },
+        );
+    }
+
+    /// A report's table: a header row and `rows`, the first column taking
+    /// the room left, scrolling sideways where the reader is narrow.
+    fn report_table(
+        &self,
+        id: &str,
+        label: &str,
+        header: &[&str],
+        widths: &[f32],
+        rows: Vec<Vec<Cell>>,
+    ) -> Stateful<Div> {
+        let c = self.colors();
+        let mono = theme::mono_font().unwrap_or_else(|| "monospace".into());
+        let cell = |i: usize| {
+            let width = widths.get(i).copied().unwrap_or(80.);
+            let d = div().min_w_0().px(px(4.)).py(px(3.));
+            if i == 0 {
+                d.flex_1().min_w(px(width))
+            } else {
+                d.w(px(width)).flex_shrink_0()
+            }
+        };
+        let least: f32 = widths.iter().sum::<f32>() + 8. * widths.len() as f32;
+        let head = div()
+            .id(SharedString::from(format!("{id}-head")))
+            .flex()
+            .role(Role::Row)
+            .border_b_1()
+            .border_color(rgb(c.border))
+            .text_size(c.ts(11.))
+            .text_color(rgb(c.muted))
+            .font_weight(FontWeight::MEDIUM)
+            .children(header.iter().enumerate().map(|(i, name)| {
+                cell(i)
+                    .id(SharedString::from(format!("{id}-head-{i}")))
+                    .role(Role::ColumnHeader)
+                    .aria_label(SharedString::from((*name).to_owned()))
+                    .child((*name).to_owned())
+            }));
+        let body = rows.into_iter().enumerate().map(|(r, row)| {
+            div()
+                .id(SharedString::from(format!("{id}-row-{r}")))
+                .flex()
+                .role(Role::Row)
+                .text_size(c.ts(12.))
+                .when(r % 2 == 1, |d| d.bg(rgb(c.surface)))
+                .children(row.into_iter().enumerate().map(|(i, value)| {
+                    cell(i)
+                        .id(SharedString::from(format!("{id}-{r}-{i}")))
+                        .role(Role::Cell)
+                        .aria_label(SharedString::from(value.text.clone()))
+                        .when_some(value.tone, |d, tone| d.text_color(rgb(tone)))
+                        .when(value.mono, |d| d.font_family(mono.clone()))
+                        .child(value.text)
+                }))
+        });
+        let selector = id.to_owned();
+        div()
+            .id(SharedString::from(id.to_owned()))
+            .debug_selector(move || selector)
+            .w_full()
+            .overflow_x_scroll()
+            .child(
+                div()
+                    .id(SharedString::from(format!("{id}-table")))
+                    .role(Role::Table)
+                    .aria_label(SharedString::from(label.to_owned()))
+                    .min_w(px(least))
+                    .flex()
+                    .flex_col()
+                    .child(head)
+                    .children(body),
+            )
+    }
+
+    /// The card a report is drawn in.
+    fn report_frame(&self, id: &'static str, label: &'static str) -> Stateful<Div> {
+        let c = self.colors();
+        div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .role(Role::Region)
+            .aria_label(label)
+            .m_3()
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .rounded(px(radius_md()))
+            .border_1()
+            .border_color(rgb(c.border))
+            .bg(rgb(c.raised))
+    }
+
+    /// A pass or fail as the tables write and color it.
+    fn outcome_cell(&self, outcome: Outcome) -> Cell {
+        let c = self.colors();
+        match outcome {
+            Outcome::Pass => Cell::toned(t!("reader-report-pass"), c.success),
+            Outcome::Fail => Cell::toned(t!("reader-report-fail"), c.danger),
+            Outcome::Other => Cell::toned(t!("reader-report-neutral"), c.muted),
+        }
+    }
+
+    /// "N more" below a table that left rows out.
+    fn more_rows(&self, left: usize) -> Option<Div> {
+        (left > 0).then(|| {
+            div()
+                .text_size(self.colors().ts(11.))
+                .text_color(rgb(self.colors().muted))
+                .child(t!("reader-report-more", n = left))
+        })
+    }
+
+    /// What an SMTP TLS report (RFC 8460) says, above its text: who sent
+    /// it, the days, its totals, a table of each policy's successful and
+    /// failed sessions, and a table of why sessions failed.
+    pub(super) fn tls_report_card(&self, m: &Mail) -> Option<AnyElement> {
+        let report = self.tls_reports.get(&m.id)?;
+        let c = self.colors();
+        let day = |t: &str| t.split('T').next().unwrap_or(t).to_owned();
+        let heading = t!(
+            "reader-tls-report-from",
+            organization = if report.organization.is_empty() {
+                report.contact.clone()
+            } else {
+                report.organization.clone()
+            },
+            start = day(&report.start),
+            end = day(&report.end)
+        );
+        let (successes, failures) = report.totals();
+        let kind = |k: &str| -> String {
+            match k {
+                "sts" => "MTA-STS".into(),
+                "tlsa" => "DANE".into(),
+                _ => t!("reader-tls-report-no-policy").into(),
+            }
+        };
+        let policies: Vec<Vec<Cell>> = report
+            .policies
+            .iter()
+            .take(MOST_ROWS)
+            .map(|p| {
+                vec![
+                    Cell::text(p.domain.clone()),
+                    Cell::text(kind(&p.kind)),
+                    Cell::toned(
+                        count(p.successes),
+                        if p.successes > 0 { c.success } else { c.muted },
+                    ),
+                    Cell::toned(
+                        count(p.failures),
+                        if p.failures > 0 { c.danger } else { c.muted },
+                    ),
+                ]
+            })
+            .collect();
+        let failures_rows: Vec<Vec<Cell>> = report
+            .policies
+            .iter()
+            .flat_map(|p| p.failure_details.iter().take(MOST_FAILURES))
+            .take(MOST_ROWS)
+            .map(|f| {
+                let why = if f.reason.is_empty() {
+                    f.result.clone()
+                } else {
+                    format!("{} ({})", f.result, f.reason)
+                };
+                vec![
+                    Cell::toned(why, c.danger),
+                    Cell::mono(f.mx.clone()),
+                    Cell::mono(f.sending_ip.clone()),
+                    Cell::text(count(f.count)),
+                ]
+            })
+            .collect();
+        let shown_failures = failures_rows.len();
+        // Kinds of failure left out: those past each policy's kept ones,
+        // and past the table's rows.
+        let detail_count: usize = report
+            .policies
+            .iter()
+            .map(|p| p.detail_count.max(p.failure_details.len()))
+            .sum();
+        let mut card = self
+            .report_frame("tls-report", t!("reader-tls-report"))
+            .child(div().font_weight(FontWeight::MEDIUM).child(heading))
+            .child(
+                div()
+                    .text_size(c.ts(12.))
+                    .text_color(rgb(if failures > 0 { c.danger } else { c.success }))
+                    .child(t!(
+                        "reader-tls-report-sessions",
+                        successes = count(successes),
+                        failures = count(failures)
+                    )),
+            )
+            .child(self.report_table(
+                "tls-report-policies",
+                t!("reader-tls-report"),
+                &[
+                    t!("reader-report-domain"),
+                    t!("reader-report-policy"),
+                    t!("reader-report-successful"),
+                    t!("reader-report-failed"),
+                ],
+                &[160., 90., 90., 90.],
+                policies,
+            ))
+            .children(
+                self.more_rows(
+                    report
+                        .policy_count
+                        .max(report.policies.len())
+                        .saturating_sub(MOST_ROWS),
+                ),
+            );
+        if !failures_rows.is_empty() {
+            card = card
+                .child(self.report_table(
+                    "tls-report-failures",
+                    t!("reader-report-failures"),
+                    &[
+                        t!("reader-report-failure"),
+                        t!("reader-report-receiving-server"),
+                        t!("reader-report-sending-server"),
+                        t!("reader-report-sessions"),
+                    ],
+                    &[180., 170., 130., 70.],
+                    failures_rows,
+                ))
+                .children(self.more_rows(detail_count.saturating_sub(shown_failures)));
+        }
+        Some(card.into_any_element())
+    }
+
+    /// What a DMARC aggregate report (RFC 7489) says, above its text: who
+    /// sent it, for which domain and days, the policy it applied, totals
+    /// passed and failed, and a table of each sending server's messages
+    /// with DKIM, SPF and DMARC's results and what the receiver did.
+    pub(super) fn dmarc_report_card(&self, m: &Mail) -> Option<AnyElement> {
+        let report: &DmarcReport = self.dmarc_reports.get(&m.id)?;
+        let c = self.colors();
+        let organization = if report.organization.is_empty() {
+            report.contact.clone()
+        } else {
+            report.organization.clone()
+        };
+        let heading = t!(
+            "reader-dmarc-report-from",
+            organization = organization,
+            domain = report.published.domain.clone(),
+            start = report.begin.map(day).unwrap_or_default(),
+            end = report.end.map(day).unwrap_or_default()
+        );
+        let policy = |p: &str| -> String {
+            match p {
+                "reject" => t!("reader-report-rejected").into(),
+                "quarantine" => t!("reader-report-quarantined").into(),
+                "none" | "" => t!("reader-report-delivered").into(),
+                other => other.to_owned(),
+            }
+        };
+        let rows: Vec<Vec<Cell>> = report
+            .records
+            .iter()
+            .take(MOST_ROWS)
+            .map(|r| {
+                let applied = {
+                    let word = policy(&r.disposition);
+                    if r.reasons.is_empty() {
+                        word
+                    } else {
+                        format!("{word} ({})", r.reasons.join(", "))
+                    }
+                };
+                let applied_tone = match r.disposition.as_str() {
+                    "reject" => c.danger,
+                    "quarantine" => c.warning,
+                    _ => c.muted,
+                };
+                vec![
+                    Cell::mono(r.source_ip.clone()),
+                    Cell::text(count(r.count)),
+                    self.outcome_cell(if r.passed() {
+                        Outcome::Pass
+                    } else {
+                        Outcome::Fail
+                    }),
+                    self.outcome_cell(r.dkim),
+                    self.outcome_cell(r.spf),
+                    Cell::toned(applied, applied_tone),
+                    Cell::text(r.header_from.clone()),
+                ]
+            })
+            .collect();
+        let failed = report.failed();
+        let mut card = self
+            .report_frame("dmarc-report", t!("reader-dmarc-report"))
+            .child(div().font_weight(FontWeight::MEDIUM).child(heading))
+            .child(
+                div()
+                    .text_size(c.ts(12.))
+                    .text_color(rgb(if failed > 0 { c.danger } else { c.success }))
+                    .child(t!(
+                        "reader-dmarc-report-totals",
+                        messages = count(report.messages),
+                        passed = count(report.passed),
+                        failed = count(failed),
+                        quarantined = count(report.quarantined),
+                        rejected = count(report.rejected)
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(c.ts(12.))
+                    .text_color(rgb(c.muted))
+                    .child(t!(
+                        "reader-dmarc-report-policy",
+                        policy = policy(&report.published.policy),
+                        percent = report.published.percent.unwrap_or(100)
+                    )),
+            )
+            .child(self.report_table(
+                "dmarc-report-records",
+                t!("reader-dmarc-report"),
+                &[
+                    t!("reader-report-sending-server"),
+                    t!("reader-report-messages"),
+                    "DMARC",
+                    "DKIM",
+                    "SPF",
+                    t!("reader-report-applied"),
+                    t!("reader-report-from-domain"),
+                ],
+                &[150., 70., 64., 64., 64., 110., 140.],
+                rows,
+            ))
+            .children(self.more_rows(report.record_count.saturating_sub(MOST_ROWS)));
+        for error in &report.errors {
+            card = card.child(
+                div()
+                    .text_size(c.ts(11.))
+                    .text_color(rgb(c.muted))
+                    .child(error.clone()),
+            );
+        }
+        Some(card.into_any_element())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{act, frame, two_accounts};
+    use super::*;
+    use std::prelude::v1::test;
+
+    /// A message's TLS and DMARC reports show as tables above its text.
+    #[gpui::test]
+    fn reports_show_as_tables(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _store) = two_accounts(cx);
+        let m = view.read_with(cx, |this, _| this.messages[0].id.clone());
+        let dmarc = crate::sync::dmarc_report::report_from_xml(
+            br#"<feedback><report_metadata><org_name>acme.com</org_name><date_range><begin>1335571200</begin><end>1335657599</end></date_range></report_metadata><policy_published><domain>example.com</domain><p>reject</p></policy_published><record><row><source_ip>192.0.2.1</source_ip><count>3</count><policy_evaluated><disposition>reject</disposition><dkim>fail</dkim><spf>fail</spf></policy_evaluated></row><identifiers><header_from>example.com</header_from></identifiers></record></feedback>"#,
+        )
+        .unwrap();
+        let tls = crate::sync::tls_rpt::TlsReport {
+            organization: "Company-X".into(),
+            start: "2016-04-01T00:00:00Z".into(),
+            end: "2016-04-01T23:59:59Z".into(),
+            policies: vec![crate::sync::tls_rpt::PolicyResult {
+                kind: "sts".into(),
+                domain: "example.com".into(),
+                successes: 10,
+                failures: 2,
+                failure_details: vec![crate::sync::tls_rpt::FailureDetail {
+                    result: "certificate-expired".into(),
+                    mx: "mx1.example.com".into(),
+                    sending_ip: "192.0.2.9".into(),
+                    count: 2,
+                    reason: String::new(),
+                }],
+                detail_count: 1,
+            }],
+            policy_count: 1,
+            ..Default::default()
+        };
+        view.update(cx, |this, cx| {
+            this.delivery_reports.insert(m.clone(), None);
+            this.dmarc_reports.insert(m.clone(), dmarc);
+            this.tls_reports.insert(m.clone(), tls);
+            cx.notify();
+        });
+        act(&view, Action::Select(m), cx);
+        frame(cx);
+        for table in [
+            "dmarc-report-records",
+            "tls-report-policies",
+            "tls-report-failures",
+        ] {
+            assert!(cx.debug_bounds(table).is_some(), "{table}");
+        }
+    }
+
+    #[test]
+    fn counts_group_thousands() {
+        assert_eq!(count(7), "7");
+        assert_eq!(count(5326), "5\u{202F}326");
+        assert_eq!(count(1_234_567), "1\u{202F}234\u{202F}567");
+    }
+}

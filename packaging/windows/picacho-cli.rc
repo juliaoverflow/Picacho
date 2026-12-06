@@ -1,0 +1,37 @@
+// The console shim's resources (picacho-cli.exe, installed as
+// bin\picacho.exe; src/shim/main.rs): Picacho's icon and version
+// information, so Explorer and Task Manager name it. Compiled by build.rs
+// with picacho.rc's version header.
+#include <winver.h>
+#include "picacho_version.h"
+
+1 ICON "picacho.ico"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION PICACHO_VERSION_COMMAS
+PRODUCTVERSION PICACHO_VERSION_COMMAS
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEFLAGS 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "Pinal Tech"
+            VALUE "FileDescription", "Picacho command line"
+            VALUE "FileVersion", PICACHO_VERSION
+            VALUE "InternalName", "picacho-cli"
+            VALUE "LegalCopyright", "MIT License"
+            VALUE "OriginalFilename", "picacho-cli.exe"
+            VALUE "ProductName", "Picacho"
+            VALUE "ProductVersion", PICACHO_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

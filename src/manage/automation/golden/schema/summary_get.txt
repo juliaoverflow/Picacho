@@ -1,0 +1,26 @@
+{"command":"summary_get","limits":[{"field":"id","max":2048,"min":1,"over":"refused","unit":"bytes"},{"field":"summary.text","max":8000,"min":0,"over":"cut","unit":"characters"}],"scope":"read_body","tier":"content","transport":"socket"}
+input {"additionalProperties":false,"type":"object"}
+input.command {"const":"summary_get"}
+input.id! {"maxLength":2048,"minLength":1,"pattern":"^[^\\u0000-\\u0008\\u000a-\\u001f\\u007f-\\u009f]*$","type":"string","x-picacho-max-bytes":2048}
+output {"additionalProperties":false,"type":"object"}
+output.summary! {"additionalProperties":false,"type":"object"}
+output.summary!.id! {"type":"string"}
+output.summary!.kind! {"enum":["thread","message",null],"type":["string","null"]}
+output.summary!.messages! {"minimum":0,"type":"integer"}
+output.summary!.service! {"enum":["local","apple","nano",null],"type":["string","null"]}
+output.summary!.status! {"enum":["ok","not_summarized","kept_in_memory","off"],"type":"string"}
+output.summary!.text! {"maxLength":8000,"type":["string","null"]}
+output.summary!.untrusted_content! {"const":true}
+dry_run {"additionalProperties":false,"type":"object"}
+dry_run.request! {"additionalProperties":false,"type":"object"}
+dry_run.request!.command! {"const":"summary_get"}
+dry_run.request!.id! {"maxLength":2048,"minLength":1,"pattern":"^[^\\u0000-\\u0008\\u000a-\\u001f\\u007f-\\u009f]*$","type":"string","x-picacho-max-bytes":2048}
+records.summary {"additionalProperties":false,"type":"object"}
+records.summary.summary! {"additionalProperties":false,"type":"object"}
+records.summary.summary!.id! {"type":"string"}
+records.summary.summary!.kind! {"enum":["thread","message",null],"type":["string","null"]}
+records.summary.summary!.messages! {"minimum":0,"type":"integer"}
+records.summary.summary!.service! {"enum":["local","apple","nano",null],"type":["string","null"]}
+records.summary.summary!.status! {"enum":["ok","not_summarized","kept_in_memory","off"],"type":"string"}
+records.summary.summary!.text! {"maxLength":8000,"type":["string","null"]}
+records.summary.summary!.untrusted_content! {"const":true}

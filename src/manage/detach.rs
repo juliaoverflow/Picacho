@@ -32,7 +32,7 @@ use std::path::PathBuf;
 
 /// The largest message whose attachments can be removed: the largest
 /// downloaded whole, since the whole source is rewritten.
-const MOST: usize = large::MAX_DOWNLOAD;
+pub(super) const MOST: usize = large::MAX_DOWNLOAD;
 /// How much of a saved source `attachments_removable` reads.
 const HEAD: u64 = 256 * 1024;
 
@@ -390,6 +390,7 @@ impl Backend {
         row.answered = m.answered;
         row.forwarded = m.forwarded;
         row.mdn_sent = m.mdn_sent;
+        row.set_pinned(m.pinned());
         row.date = m.date;
         row.set_labels(m.labels().to_vec());
         row.set_thread_id(m.thread_id());
@@ -435,7 +436,11 @@ impl Backend {
             .filter_map(|(on, flag)| on.then_some(flag))
             .collect();
             if selected.keywords {
-                for (on, keyword) in [(m.forwarded, "$Forwarded"), (m.mdn_sent, "$MDNSent")] {
+                for (on, keyword) in [
+                    (m.forwarded, "$Forwarded"),
+                    (m.mdn_sent, "$MDNSent"),
+                    (m.pinned(), crate::sync::transport::PINNED_KEYWORD),
+                ] {
                     if on {
                         flags.push(Flag::Custom(keyword.into()));
                     }
@@ -732,7 +737,7 @@ impl Backend {
 }
 
 /// Whether `raw` has a line feed without a carriage return before it.
-fn bare_lf(raw: &[u8]) -> bool {
+pub(super) fn bare_lf(raw: &[u8]) -> bool {
     memchr::memchr_iter(b'\n', raw).any(|at| at == 0 || raw[at - 1] != b'\r')
 }
 
@@ -745,7 +750,7 @@ fn sealed(a: &Account, raw: &[u8]) -> bool {
 }
 
 /// The attachments to remove: `listed`, or where none are, all of `m`'s.
-fn chosen(m: &Mail, listed: &[Attachment]) -> Result<Vec<Attachment>> {
+pub(super) fn chosen(m: &Mail, listed: &[Attachment]) -> Result<Vec<Attachment>> {
     let all = if listed.is_empty() {
         m.attachments()
     } else {
@@ -762,7 +767,7 @@ fn chosen(m: &Mail, listed: &[Attachment]) -> Result<Vec<Attachment>> {
 /// it, perhaps before the message was read again): the same part with the
 /// same name, else the one attachment of that name. Never a guess between
 /// several of one name.
-fn same_attachment(m: &Mail, listed: &Attachment) -> Result<usize> {
+pub(super) fn same_attachment(m: &Mail, listed: &Attachment) -> Result<usize> {
     let all = m.attachments();
     if let Some(x) = all
         .iter()
@@ -779,7 +784,7 @@ fn same_attachment(m: &Mail, listed: &Attachment) -> Result<usize> {
 
 /// Checks that each of `parts`, numbered as in `plain` (what `raw` opens
 /// to), is the same part in `raw`: of the same type, holding the same.
-fn same_parts(raw: &[u8], plain: &[u8], parts: &[Removal]) -> Result<()> {
+pub(super) fn same_parts(raw: &[u8], plain: &[u8], parts: &[Removal]) -> Result<()> {
     let raw = mailparse::parse_mail(raw)?;
     let plain = mailparse::parse_mail(plain)?;
     let (mut in_raw, mut in_plain) = (Vec::new(), Vec::new());

@@ -238,3 +238,25 @@ local-folders-show-html = הצגת עיצוב
 local-folders-plain-text = טקסט פשוט
 local-folders-load-remote = טעינת תוכן מרוחק
 local-folders-save-attachment = שמירת { $name }
+
+## Kept in sync by another app (mbsync, isync, offlineimap)
+
+local-folders-synced = סנכרון בידי אפליקציה אחרת (mbsync, offlineimap)
+
+local-folders-synced-on = הקבצים של התיקיות המקומיות נשארים ללא הצפנה עבור האפליקציה שמסנכרנת אותם, ושינויים שהיא עושה מופיעים כאן תוך כדי.
+
+local-folders-synced-off = הקבצים של התיקיות המקומיות מוצפנים שוב כל עוד הנתונים של Picacho מוצפנים.
+
+local-folders-synced-needs-location = רק מיקום שבחרתם יכול להישמר מסונכרן על ידי אפליקציה אחרת.
+
+local-folders-layout-nested = תיקיות בתוך תיקיות (mbsync “Verbatim”)
+
+local-folders-layout-maildir-plus = Maildir++: תיבת הדואר הנכנס בראש, .Folder.Subfolder
+
+local-folders-layout-flat = שטוח: Folder.Subfolder (offlineimap)
+
+local-folders-name-dots-flat = שמות תיקיות אינם יכולים להכיל נקודה כאן: המיקום הזה מפריד בין תיקיות בנקודות.
+
+local-folders-inbox-is-the-root = במיקום Maildir++ תיבת הדואר הנכנס היא המיקום עצמו: אין בה תיקיות, ואסור לקרוא לתיקייה אחרת INBOX.
+
+local-folders-synced-zero-access = אי אפשר לשמור את ההצפנה של ההודעה הזו בתיקייה שאפליקציה אחרת מסנכרנת: היא הייתה מגיעה גלויה לשרת של אותה אפליקציה.

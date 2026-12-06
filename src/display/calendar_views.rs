@@ -3,7 +3,9 @@
 //! Week hour-by-hour time grids, its Multi-week and Month grids and Year of
 //! months beside its agenda, events dragged to another time or day (or
 //! their end dragged) on desktops, and a full custom repeat rule editor for
-//! Daily, Weekly, Monthly and Yearly events.
+//! Daily, Weekly, Monthly and Yearly events. Emails and tasks dropped on
+//! the grids block out focus time for them, and the time grid shows a
+//! second time zone beside its hours (`time_blocks.rs`).
 use super::*;
 use chrono::{Datelike, Duration as Days, Local, NaiveDate, TimeZone, Timelike};
 
@@ -186,14 +188,14 @@ fn start_day(e: &crate::sync::ical::Event) -> Option<NaiveDate> {
 }
 
 /// The time at `y` pixels down day `day`'s column of the time grid.
-fn time_at(day: NaiveDate, y: f32) -> i64 {
+pub(super) fn time_at(day: NaiveDate, y: f32) -> i64 {
     let from = day_start(day);
     let span = (day_start(day + Days::days(1)) - from).max(1) as f32;
     from + ((y / (24. * HOUR_HEIGHT)).clamp(0., 1.) * span) as i64
 }
 
 /// `ts` to the nearest `SNAP`.
-fn snapped(ts: i64) -> i64 {
+pub(super) fn snapped(ts: i64) -> i64 {
     (ts + SNAP / 2).div_euclid(SNAP) * SNAP
 }
 
@@ -444,6 +446,22 @@ pub(super) enum CalAction {
     /// Lists only one address book's people in Contacts (source, href),
     /// or every book's.
     ContactsBook(Option<(String, String)>),
+    /// Shows the planner (emails and tasks to block out time for) beside
+    /// the grids, or hides it.
+    Plan(bool),
+    /// Blocks out focus time for these emails and tasks, one after
+    /// another, from where they were dropped (`time_blocks.rs`).
+    Block(
+        Vec<super::time_blocks::BlockItem>,
+        super::time_blocks::BlockAt,
+    ),
+    /// Opens what a focus block links to: its email or its task.
+    OpenLinked(crate::manage::backend::scheduling::FocusLink),
+    /// Shows the second time zone's chooser, or hides it.
+    Zones(bool),
+    /// Shows this second time zone beside the time grid's hours (an IANA
+    /// name; `None`: the one typed), or none (`Some("")`).
+    SecondZone(Option<String>),
 }
 
 /// The preference keeping the calendars hidden in the Calendar view (a
@@ -502,6 +520,21 @@ pub(super) struct CalViews {
     pub(super) moving: Option<Moving>,
     /// The Day view's events in a column for each calendar shown.
     pub(super) split: bool,
+    /// The planner beside the grids, and what it lists (`time_blocks.rs`).
+    pub(super) plan: bool,
+    pub(super) planner: super::time_blocks::Planner,
+    /// Where something dragged onto the time grid would be blocked out.
+    pub(super) block_ghost: Option<super::time_blocks::BlockGhost>,
+    /// Focus blocks dropped on the grid, shown until they're saved.
+    pub(super) adding: Vec<crate::sync::ical::Event>,
+    /// The second time zone shown beside the time grid's hours.
+    pub(super) second_zone: Option<chrono_tz::Tz>,
+    /// Its chooser is open, and what's typed in it.
+    pub(super) zones_open: bool,
+    pub(super) zone_input: Entity<InputState>,
+    /// Whether a calendar takes focus blocks, as of a preferences revision
+    /// (`MailApp::can_block_time`).
+    pub(super) can_block: std::cell::Cell<Option<(u64, bool)>>,
 }
 impl CalViews {
     pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
@@ -532,6 +565,14 @@ impl CalViews {
             drag: None,
             moving: None,
             split: false,
+            plan: false,
+            planner: Default::default(),
+            block_ghost: None,
+            adding: Vec::new(),
+            second_zone: None,
+            zones_open: false,
+            zone_input: input(t!("calendar-views-second-zone-hint"), false, window, cx),
+            can_block: Default::default(),
         }
     }
 
@@ -542,6 +583,12 @@ impl CalViews {
             .and_then(|j| serde_json::from_str(&j).ok())
             .unwrap_or_default();
         self.split = store.preference(DAY_SPLIT).is_some_and(|v| v == "1");
+        self.plan = store
+            .preference(super::time_blocks::PLAN_OPEN)
+            .is_some_and(|v| v == "1");
+        self.second_zone = store
+            .preference(crate::manage::backend::scheduling::SECOND_ZONE)
+            .and_then(|z| z.parse().ok());
     }
 }
 
@@ -1157,6 +1204,9 @@ impl MailApp {
                 if view == AppView::Calendar && self.backend.calendar_server().is_some() {
                     self.handle(Action::SyncCalendar, w, cx);
                 }
+                if view == AppView::Calendar && self.cal.plan {
+                    self.load_planner(cx);
+                }
                 if view == AppView::Tasks {
                     self.sync_tasks_quietly(cx);
                 }
@@ -1192,6 +1242,16 @@ impl MailApp {
                 }
             }
             CalAction::ContactsBook(book) => self.cal.contacts_book = book,
+            CalAction::Plan(on) => self.set_plan(on, cx),
+            CalAction::Block(items, at) => self.block_time(items, at, cx),
+            CalAction::OpenLinked(link) => self.open_linked(link, w, cx),
+            CalAction::Zones(open) => {
+                self.cal.zones_open = open;
+                if open {
+                    self.cal.zone_input.read(cx).focus_handle(cx).focus(w, cx);
+                }
+            }
+            CalAction::SecondZone(zone) => self.set_second_zone(zone, w, cx),
             CalAction::View(v) => {
                 if matches!(v, CalendarView::Day | CalendarView::Week) && !self.cal.grid_scrolled {
                     self.cal.grid_scrolled = true;
@@ -1555,6 +1615,8 @@ impl MailApp {
                 e.end = m.end;
             }
         }
+        // Focus blocks dropped on the grid show there while they're saved.
+        events.extend(self.cal.adding.iter().cloned());
         // Each in its calendar's colour.
         let event_colors = self.event_colors();
         let color_of =
@@ -1639,15 +1701,18 @@ impl MailApp {
                 chip
             }
         };
-        // A day's cell takes an event dropped on it, moved by as many days.
+        // A day's cell takes an event dropped on it, moved by as many days,
+        // and an email or task, blocking out time for it that day.
         let day_target = |cell: Stateful<Div>, day: NaiveDate| {
             if phone {
                 return cell;
             }
-            cell.drag_over::<EventDrag>(move |s, _, _, _| s.bg(rgb(c.soft)))
+            let cell = cell
+                .drag_over::<EventDrag>(move |s, _, _, _| s.bg(rgb(c.soft)))
                 .on_drop(
                     cx.listener(move |this, d: &EventDrag, w, cx| this.drop_on_day(d, day, w, cx)),
-                )
+                );
+            self.block_day_target(cell, day, cx)
         };
         let grid = match view {
             CalendarView::Month | CalendarView::MultiWeek => {
@@ -1860,12 +1925,25 @@ impl MailApp {
                         _ => split_cals.first().is_some_and(|(s, _)| s == h),
                     },
                 };
+                // The second time zone's hours, beside this computer's:
+                // read on today, where it's shown, else the first day.
+                let ruler_day = cols
+                    .iter()
+                    .map(|col| col.0)
+                    .find(|d| *d == today)
+                    .unwrap_or(from);
+                let ruler = self.cal.second_zone.map(|z| (z, ruler_day));
+                let gutter_w = if ruler.is_some() {
+                    2. * GUTTER_WIDTH
+                } else {
+                    GUTTER_WIDTH
+                };
                 let mut day_headers = div()
                     .flex()
                     .bg(rgb(c.bg))
                     .border_b_1()
                     .border_color(rgb(c.border))
-                    .child(div().w(px(GUTTER_WIDTH)).flex_shrink_0());
+                    .child(self.zone_heads(ruler, from, days, GUTTER_WIDTH, cx));
                 let mut has_all_day = false;
                 let mut all_day_by_day: Vec<Vec<&crate::sync::ical::Event>> =
                     Vec::with_capacity(ncols);
@@ -1922,7 +2000,7 @@ impl MailApp {
                         .bg(rgb(c.surface))
                         .child(
                             div()
-                                .w(px(GUTTER_WIDTH))
+                                .w(px(gutter_w))
                                 .flex_shrink_0()
                                 .px_1()
                                 .py_1()
@@ -1972,7 +2050,11 @@ impl MailApp {
                     );
                 }
 
-                let mut columns = div().flex().h(px(total_h)).child(gutter);
+                let mut columns = div()
+                    .flex()
+                    .h(px(total_h))
+                    .children(ruler.map(|(z, d)| self.zone_ruler(z, d, GUTTER_WIDTH, total_h)))
+                    .child(gutter);
 
                 for (day, href, key, _) in &cols {
                     let day = *day;
@@ -1992,6 +2074,9 @@ impl MailApp {
                         .border_l_1()
                         .border_color(rgb(c.border));
                     if !phone {
+                        // An email or task dragged here: blocked out where
+                        // it's dropped.
+                        col = self.block_time_target(col, day, key.clone(), cx);
                         // Where the event dragged would go, as the pointer
                         // moves over the column; saved there when dropped.
                         col = col
@@ -2180,6 +2265,16 @@ impl MailApp {
                         );
                     }
 
+                    // An email or task dragged here, where it would go.
+                    if let Some(g) = self
+                        .cal
+                        .block_ghost
+                        .as_ref()
+                        .filter(|g| dragging && g.column == *key)
+                    {
+                        col = col.child(self.block_ghost_view(g, day, column_end));
+                    }
+
                     // Current time indicator on today's column.
                     if day == today {
                         col = col.child(
@@ -2225,7 +2320,7 @@ impl MailApp {
                     .rounded(px(radius_sm()))
                     .overflow_hidden()
                     .when(phone && ncols > 1, |d| {
-                        d.min_w(px(GUTTER_WIDTH + ncols as f32 * PHONE_DAY_WIDTH))
+                        d.min_w(px(gutter_w + ncols as f32 * PHONE_DAY_WIDTH))
                     })
                     .child(day_headers)
                     .children(all_day_row)
@@ -2649,6 +2744,35 @@ impl MailApp {
                     ))
                 },
             )
+            // Emails and tasks to block out time for, beside the grids.
+            .when(
+                !matches!(view, CalendarView::Agenda | CalendarView::Year),
+                |d| {
+                    let on = self.cal.plan;
+                    d.child(self.choice_chip(
+                        "calendar-plan".into(),
+                        t!("calendar-views-plan").into(),
+                        t!("calendar-views-plan-tip").into(),
+                        None,
+                        on,
+                        act(CalAction::Plan(!on)),
+                        cx,
+                    ))
+                },
+            )
+            // A second time zone beside the time grid's hours.
+            .when(
+                matches!(view, CalendarView::Day | CalendarView::Week),
+                |d| {
+                    d.child(self.icon_action(
+                        "calendar-zones-toggle",
+                        t!("calendar-views-time-zones"),
+                        "globe",
+                        act(CalAction::Zones(!self.cal.zones_open)),
+                        cx,
+                    ))
+                },
+            )
             // Phones and tablets print where the system does.
             .when(crate::display::html::print::printing_available(), |d| {
                 d.child(self.icon_action(
@@ -2684,6 +2808,10 @@ impl MailApp {
             .gap_3()
             .child(row)
             .children(below)
+            .when(
+                matches!(view, CalendarView::Day | CalendarView::Week),
+                |d| d.children(self.zone_chooser(cx)),
+            )
             .into_any_element()
     }
 
@@ -3053,11 +3181,16 @@ impl MailApp {
             .gap(px(1.))
             .mt_2()
             .when(collapsed, |d| d.items_center())
-            .child(item(
-                "open-calendar",
-                t!("calendar-views-calendar"),
-                "calendar",
-                AppView::Calendar,
+            // Mail and tasks dragged over it open the calendar, to drop
+            // them on (`time_blocks.rs`).
+            .child(self.calendar_spring(
+                item(
+                    "open-calendar",
+                    t!("calendar-views-calendar"),
+                    "calendar",
+                    AppView::Calendar,
+                ),
+                cx,
             ))
             .child(item(
                 "open-tasks",

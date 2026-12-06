@@ -65,3 +65,10 @@ security-keys-lock = 锁定
 security-keys-remove = 移除
 security-keys-message-needs-key = 这封邮件已加密给你的安全密钥。请输入其 PIN 以阅读。
 security-keys-on-key = 位于 { $name }
+security-keys-piv-pin-length = PIV PIN 为 6 到 8 个字符。它未被发送，因此没有消耗任何尝试次数。
+security-keys-piv-card-refused = PIV 卡拒绝了此操作（{ $code }）。
+security-keys-piv-unsupported-key = PIV 卡的密钥类型无法在此用于 S/MIME（可用 1024 到 4096 位的 RSA，或 EC P-256 或 P-384）。
+security-keys-piv-yubikey = YubiKey { $serial }
+security-keys-piv-card = PIV 卡 { $serial }
+
+security-keys-already-added = 已连接的安全密钥上的证书都已添加。若要添加其他密钥，请先连接它。

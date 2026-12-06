@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+                           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                           revision="1.0" schemaVersion="1.0"
+                           xmlns="http://schemas.microsoft.com/GroupPolicy/2006/07/PolicyDefinitions">
+  <displayName>Picacho</displayName>
+  <description>Policies for Picacho, the email and PIM client.</description>
+  <resources>
+    <stringTable>
+      <string id="Picacho">Picacho</string>
+      <string id="SUPPORTED_Picacho">Picacho after 0.2.0</string>
+      <string id="RequireDatabaseEncryption">Require an encrypted local database</string>
+      <string id="RequireDatabaseEncryption_Explain">Enabled: Picacho encrypts its local database (SQLCipher, with its key in Windows Credential Manager) when its window opens, and it can't be decrypted in Settings.
+
+Disabled or not configured: each person chooses in Settings → Privacy.</string>
+      <string id="AppLockRequired">Require the app lock</string>
+      <string id="AppLockRequired_Explain">Enabled: Picacho asks for a passcode to be chosen before it shows anything else, and the app lock can't be turned off.
+
+Disabled or not configured: each person chooses in Settings → Privacy.</string>
+      <string id="AppLockMaxTimeout">Longest time away before the app lock locks</string>
+      <string id="AppLockMaxTimeout_Explain">The longest Picacho may be away (none of its windows in front) before the app lock asks for the passcode again, in minutes (0: as soon as it's left; at most 1440). Longer choices aren't offered, and a longer one already chosen is cut to this.</string>
+      <string id="DisableExternalAI">Keep mail away from AI services outside the device</string>
+      <string id="DisableExternalAI_Explain">Enabled: translation and other AI services that run elsewhere (DeepL, LibreTranslate, even a server of the organization's own) aren't offered, and nothing is sent to them. The system's on-device translation and Picacho's own models still work.</string>
+      <string id="DisableCloudStorage">Turn off cloud storage for large attachments</string>
+      <string id="DisableCloudStorage_Explain">Enabled: large attachments are never shared as links from cloud storage (Nextcloud, WebDAV, Google Drive, OneDrive, Proton Drive, Dropbox, S3, iCloud Drive), and backups don't go there.</string>
+      <string id="AllowedCloudStorage">Cloud storages allowed for large attachments</string>
+      <string id="AllowedCloudStorage_Explain">Only the cloud storages listed are offered for large attachments and backups. Names: nextcloud, webdav, google_drive, onedrive, proton_drive, dropbox, s3, icloud_drive. An empty list allows none.</string>
+      <string id="DisableCliAutomation">Turn off the command line's access to mail</string>
+      <string id="DisableCliAutomation_Explain">Enabled: the command line (picacho unread, search, sync, compose) answers nothing about mail. picacho lock and picacho capabilities still work.</string>
+      <string id="DisableMcp">Turn off AI agents' access to mail</string>
+      <string id="DisableMcp_Explain">Enabled: Model Context Protocol servers (AI agents) that ask Picacho are answered nothing about mail. The command line keeps what Settings allows.</string>
+      <string id="AllowedAutomationScopes">What programs may be allowed to ask</string>
+      <string id="AllowedAutomationScopes_Explain">Only the tiers listed are offered in Settings, Privacy, Programs on This Computer: read_metadata, read_body, triage_and_drafts, pim_write (off always is). A tier chosen beyond them comes down to the highest listed below it. An empty list, or one with a name that isn't a tier, allows only off.</string>
+      <string id="Proxy">Proxy</string>
+      <string id="Proxy_Explain">How Picacho connects (Settings → Network). Locked: these settings replace each person's and accounts' own, and can't be changed in Settings. Not locked: they are the default until a person saves settings of their own. A proxy password can't be set by policy.
+
+Manual needs the server and port; Proxy auto-configuration needs the PAC file's address (https://, http:// or file://). Servers reached directly are separated by commas (example.com, .corp, 10.0.0.0/8, &lt;local&gt;).</string>
+      <string id="ProxyModeSystem">The system's proxy settings</string>
+      <string id="ProxyModeDirect">No proxy</string>
+      <string id="ProxyModeManual">A proxy given here</string>
+      <string id="ProxyModePac">Proxy auto-configuration (PAC)</string>
+      <string id="ProxyModeTor">Tor</string>
+      <string id="ProxyKindHttp">HTTP</string>
+      <string id="ProxyKindSocks5">SOCKS5</string>
+      <string id="Authorities">Certificate authorities trusted for connections</string>
+      <string id="Authorities_Explain">Certificate authorities Picacho trusts for its connections beside Windows' own, each a full path to a .pem, .crt, .cer or .p7b file, or the certificate itself in PEM. Shown in Settings → Network → Certificates; they can't be removed there. Expired certificates and certificates that aren't authorities are left out.</string>
+      <string id="SMIMEAuthorities">Certificate authorities trusted for S/MIME</string>
+      <string id="SMIMEAuthorities_Explain">Certificate authorities Picacho trusts for S/MIME signatures, each a full path to a certificate file, or the certificate itself in PEM.</string>
+      <string id="SingleSignOn">Single sign-on</string>
+      <string id="SingleSignOn_Explain">The organization's identity provider (OpenID Connect or OAuth 2.0) for addresses at its domains: setting up such an account signs in with it in the browser. Domains are separated by commas. The issuer is an https:// address. The client ID is the registration for Picacho (a public client, PKCE, redirect http://127.0.0.1); left empty, the provider registers Picacho itself where it allows that. The scope, left empty, is openid email offline_access.</string>
+    </stringTable>
+    <presentationTable>
+      <presentation id="AppLockMaxTimeout">
+        <decimalTextBox refId="MaxTimeoutMinutes" defaultValue="5">Minutes:</decimalTextBox>
+      </presentation>
+      <presentation id="AllowedCloudStorage">
+        <listBox refId="AllowedCloudStorageList">Storages:</listBox>
+      </presentation>
+      <presentation id="AllowedAutomationScopes">
+        <listBox refId="AllowedAutomationScopesList">Tiers:</listBox>
+      </presentation>
+      <presentation id="Proxy">
+        <dropdownList refId="ProxyMode" defaultItem="0">Mode:</dropdownList>
+        <dropdownList refId="ProxyKind" defaultItem="0">Kind (manual):</dropdownList>
+        <textBox refId="ProxyHost"><label>Server (manual):</label></textBox>
+        <decimalTextBox refId="ProxyPort" defaultValue="0">Port (manual):</decimalTextBox>
+        <textBox refId="ProxyUsername"><label>User name:</label></textBox>
+        <checkBox refId="ProxyRemoteDNS" defaultChecked="true">The SOCKS5 proxy looks names up</checkBox>
+        <textBox refId="ProxyPacUrl"><label>PAC file address:</label></textBox>
+        <textBox refId="ProxyBypass"><label>Servers reached directly:</label></textBox>
+        <textBox refId="ProxyTorHost"><label>Tor host:</label></textBox>
+        <decimalTextBox refId="ProxyTorPort" defaultValue="0">Tor port:</decimalTextBox>
+        <checkBox refId="ProxyMail" defaultChecked="true">Mail servers go through the proxy too</checkBox>
+        <checkBox refId="ProxyLocked" defaultChecked="true">Locked: people can't change these settings</checkBox>
+      </presentation>
+      <presentation id="Authorities">
+        <listBox refId="AuthoritiesList">Certificates:</listBox>
+      </presentation>
+      <presentation id="SMIMEAuthorities">
+        <listBox refId="SMIMEAuthoritiesList">Certificates:</listBox>
+      </presentation>
+      <presentation id="SingleSignOn">
+        <textBox refId="SsoDomains"><label>Domains:</label></textBox>
+        <textBox refId="SsoIssuer"><label>Issuer:</label></textBox>
+        <textBox refId="SsoClientId"><label>Client ID:</label></textBox>
+        <textBox refId="SsoScope"><label>Scope:</label></textBox>
+      </presentation>
+    </presentationTable>
+  </resources>
+</policyDefinitionResources>

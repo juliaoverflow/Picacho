@@ -1,5 +1,6 @@
 //! Settings view components.
 use super::*;
+use crate::manage::model::Delegation;
 
 /// A sending address being added or changed in Settings.
 #[derive(Clone, Debug, PartialEq)]
@@ -9,6 +10,11 @@ pub(super) struct IdentityEdit {
     pub(super) id: Option<String>,
     /// It goes through an outgoing server of its own.
     pub(super) own_server: bool,
+    /// Whose mailbox it is: yours, or a shared or another's.
+    pub(super) delegation: crate::manage::model::Delegation,
+    /// A shared or another's mailbox keeps the copy of what is sent as it
+    /// in its own Sent Items.
+    pub(super) copy_to_mailbox: bool,
     /// That server takes TLS from the start (true) or STARTTLS (false);
     /// `None` goes by its port.
     pub(super) tls: Option<bool>,
@@ -17,6 +23,15 @@ pub(super) struct IdentityEdit {
     pub(super) had_password: bool,
     pub(super) saving: bool,
     pub(super) error: Option<String>,
+}
+
+/// The shared mailboxes an Exchange account may open (Autodiscover), as
+/// Settings → account → Sending offers to add them.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct SharedMailboxes {
+    pub(super) account: String,
+    pub(super) loading: bool,
+    pub(super) found: Option<Result<Vec<crate::sync::ews::SharedMailbox>, String>>,
 }
 
 /// The rows of a settings group, in order.
@@ -224,7 +239,7 @@ impl MailApp {
     }
     /// Opens a dropdown's menu under it (from its leading edge), in the
     /// window it is in; choosing it again closes it.
-    fn open_dropdown(
+    pub(super) fn open_dropdown(
         &mut self,
         id: SharedString,
         b: Bounds<Pixels>,
@@ -496,7 +511,7 @@ impl MailApp {
             })
     }
     /// How much of the account's server storage is used, where it has a quota.
-    fn storage(&self, a: &Account) -> Stateful<Div> {
+    pub(super) fn storage(&self, a: &Account) -> Stateful<Div> {
         let c = self.colors();
         let size = |kib: u64| {
             let bytes = kib as f64 * 1024.0;
@@ -759,6 +774,13 @@ impl MailApp {
                 Page::Backup,
                 cx,
             ))
+            .child(self.settings_nav(
+                "settings-storage".into(),
+                t!("storage-title").into(),
+                icon_el("archive", 15., c.muted).into_any_element(),
+                Page::Storage,
+                cx,
+            ))
             .when(self.shows_shortcuts(), |nav| {
                 nav.child(self.settings_nav(
                     "settings-shortcuts".into(),
@@ -768,6 +790,14 @@ impl MailApp {
                     cx,
                 ))
             })
+            // For diagnosing servers' quirks, and bug reports.
+            .child(self.settings_nav(
+                "settings-diagnostics".into(),
+                t!("diagnostics-title").into(),
+                icon_el("monitor", 15., c.muted).into_any_element(),
+                Page::Diagnostics,
+                cx,
+            ))
             // Last of the options: for developers and bug reports.
             .child(self.settings_nav(
                 "settings-developer".into(),
@@ -1235,6 +1265,14 @@ impl MailApp {
                 cx,
             )
             .debug_selector(|| "clean-links".into());
+        let thread_tree = self
+            .switch(
+                "thread-tree".into(),
+                self.thread_tree,
+                Action::SetThreadTree(!self.thread_tree),
+                cx,
+            )
+            .debug_selector(|| "thread-tree".into());
         // Only with a proxy set for the system (or the setting already on):
         // through one, remote content isn't fetched unless the proxy refuses
         // the local network itself (`public_net::proxy_filters_egress`).
@@ -1293,6 +1331,20 @@ impl MailApp {
             .when(self.mobile.on, |d| {
                 d.child(self.settings_group(t!("settings-links"), self.link_warning_settings(cx)))
             })
+            // Senders who could pass for someone else (`impersonation`).
+            .child(self.settings_group(
+                t!("settings-senders"),
+                self.sender_warning_rows(Rows::new(), cx),
+            ))
+            .child(self.settings_group(
+                t!("settings-conversations"),
+                Rows::new().row(self.toggle_row(
+                    t!("settings-thread-tree"),
+                    t!("settings-thread-tree-explained"),
+                    thread_tree,
+                )),
+            ))
+            .child(self.settings_group(t!("read-aloud-settings"), self.read_aloud_settings(cx)))
             .into_any_element()
     }
     /// Warn before opening links, and the sites trusted not to (phones).
@@ -1348,7 +1400,7 @@ impl MailApp {
         let set = |change: &dyn Fn(&mut ComposeOptions)| {
             let mut next = o.clone();
             change(&mut next);
-            Action::SetComposeOptions(next)
+            Action::SetComposeOptions(Box::new(next))
         };
         let replies = self
             .segmented(
@@ -1506,6 +1558,20 @@ impl MailApp {
                 cx,
             )
             .max_w(px(420.));
+        let code_theme = self.dropdown(
+            "code-theme",
+            crate::manage::typeset::CodeTheme::ALL
+                .into_iter()
+                .map(|theme| {
+                    (
+                        theme.label().to_owned(),
+                        set(&|o| o.code_theme = theme),
+                        o.code_theme == theme,
+                    )
+                })
+                .collect(),
+            cx,
+        );
         let toggle = |id: &str, on: bool, change: &dyn Fn(&mut ComposeOptions)| {
             let id = id.to_string();
             let selector = id.clone();
@@ -1513,6 +1579,13 @@ impl MailApp {
                 .debug_selector(move || selector)
         };
         let row = |title: &str, control: Stateful<Div>| self.toggle_row(title, "", control);
+        let rules_use_organization = o.recipient_rules.iter().any(|r| {
+            matches!(
+                r.applies_to,
+                crate::manage::compose_rules::AppliesTo::Internal
+                    | crate::manage::compose_rules::AppliesTo::External
+            )
+        });
         self.settings_column()
             .child(
                 self.settings_group(
@@ -1561,6 +1634,29 @@ impl MailApp {
             )
             .child(
                 self.settings_group(
+                    t!("settings-code-and-math"),
+                    Rows::new()
+                        .row(self.toggle_row(
+                            t!("settings-highlight-code"),
+                            t!("settings-highlight-code-caption"),
+                            toggle("highlight-code", o.highlight_code, &|o| {
+                                o.highlight_code = !o.highlight_code
+                            }),
+                        ))
+                        .when(o.highlight_code, |rows| {
+                            rows.row(self.setting_row(t!("settings-code-colors"), "", code_theme))
+                        })
+                        .row(self.toggle_row(
+                            t!("settings-render-math"),
+                            t!("settings-render-math-caption"),
+                            toggle("render-math", o.render_math, &|o| {
+                                o.render_math = !o.render_math
+                            }),
+                        )),
+                ),
+            )
+            .child(
+                self.settings_group(
                     t!("settings-sending"),
                     Rows::new()
                         .row(self.setting_row(t!("settings-undo-send"), "", undo))
@@ -1582,24 +1678,29 @@ impl MailApp {
                                 o.warn_external_recipients = !o.warn_external_recipients
                             }),
                         ))
-                        .when(o.warn_external_recipients, |rows| {
-                            rows.row(
-                                self.setting_row(
-                                    t!("settings-organization-domains"),
-                                    t!("settings-organization-domains-caption"),
-                                    div()
-                                        .id("internal-domains")
-                                        .debug_selector(|| "internal-domains".into())
-                                        .w(px(300.))
-                                        .max_w_full()
-                                        .child(field(
-                                            Input::new(&self.internal_domains_input),
-                                            c,
-                                            false,
-                                        )),
-                                ),
-                            )
-                        })
+                        // Recipient rules for inside or outside the
+                        // organization need its domains too.
+                        .when(
+                            o.warn_external_recipients || rules_use_organization,
+                            |rows| {
+                                rows.row(
+                                    self.setting_row(
+                                        t!("settings-organization-domains"),
+                                        t!("settings-organization-domains-caption"),
+                                        div()
+                                            .id("internal-domains")
+                                            .debug_selector(|| "internal-domains".into())
+                                            .w(px(300.))
+                                            .max_w_full()
+                                            .child(field(
+                                                Input::new(&self.internal_domains_input),
+                                                c,
+                                                false,
+                                            )),
+                                    ),
+                                )
+                            },
+                        )
                         .row(self.setting_row(
                             t!("settings-confirm-large-replies"),
                             t!("settings-confirm-large-replies-caption"),
@@ -1661,6 +1762,10 @@ impl MailApp {
                         )),
                 ),
             )
+            .child(self.settings_group(
+                t!("recipient-rules-title"),
+                self.recipient_rules_settings(cx),
+            ))
             .child(self.settings_group(t!("templates-templates"), self.templates_settings(cx)))
             .child(self.settings_group(t!("templates-snippets"), self.snippets_settings(cx)))
             .into_any_element()
@@ -2353,6 +2458,7 @@ impl MailApp {
             .child(self.settings_group(t!("settings-delivery"), delivery))
             .child(self.settings_group(t!("settings-storage"), storage))
             .child(self.settings_group(t!("settings-filters-vacation"), filters))
+            .child(self.diagnostics_link(a, cx))
             .child(self.settings_group("", remove))
             .into_any_element()
     }
@@ -2483,6 +2589,13 @@ impl MailApp {
                 Some(s) => t!("settings-through", host = s.host),
                 None => t!("settings-through-s-server", email = a.email),
             };
+            let through = match identity.delegation {
+                Delegation::Own => through,
+                Delegation::SendAs => format!("{} · {through}", t!("settings-identity-send-as")),
+                Delegation::OnBehalf => {
+                    format!("{} · {through}", t!("settings-identity-on-behalf"))
+                }
+            };
             let caption = if identity.name.is_empty() {
                 through
             } else {
@@ -2548,6 +2661,7 @@ impl MailApp {
         if adding {
             list = list.child(self.identity_form(cx));
         }
+        let shared = a.ews().then(|| self.shared_mailboxes_offer(a, cx));
         div()
             .flex()
             .flex_col()
@@ -2572,6 +2686,108 @@ impl MailApp {
                 },
             ))
             .child(list)
+            .children(shared)
+    }
+
+    /// An Exchange account's shared mailboxes it may open (Autodiscover),
+    /// each offered to add as a sending address (Send As, to begin with):
+    /// Find asks Exchange; whether it may send as one, Exchange says when
+    /// it is tried.
+    fn shared_mailboxes_offer(&self, a: &Account, cx: &Context<Self>) -> Div {
+        let c = self.colors();
+        let state = self.shared_mailboxes.as_ref().filter(|s| s.account == a.id);
+        let loading = state.is_some_and(|s| s.loading);
+        let mut out = div().flex().flex_col().gap_2().child(
+            self.setting_row(
+                t!("settings-shared-mailboxes"),
+                t!("settings-shared-mailboxes-caption"),
+                self.button(
+                    format!("find-shared-mailboxes-{}", a.id),
+                    if loading {
+                        t!("settings-shared-mailboxes-looking")
+                    } else {
+                        t!("settings-shared-mailboxes-find")
+                    },
+                    "search",
+                    Action::FindSharedMailboxes(a.id.clone()),
+                    false,
+                    cx,
+                )
+                .border_1()
+                .border_color(rgb(c.border))
+                .when(loading, |d| d.opacity(0.6))
+                .into_any_element(),
+            ),
+        );
+        let muted = |text: String, danger: bool| {
+            div()
+                .text_size(c.ts(12.))
+                .text_color(rgb(if danger { c.danger } else { c.muted }))
+                .child(text)
+        };
+        match state.and_then(|s| s.found.as_ref()) {
+            None => {}
+            Some(Err(e)) => out = out.child(muted(e.clone(), true)),
+            Some(Ok(found)) => {
+                // Those added meanwhile drop out.
+                let left: Vec<_> = found
+                    .iter()
+                    .filter(|m| {
+                        !a.identities
+                            .iter()
+                            .any(|i| i.email.eq_ignore_ascii_case(&m.email))
+                    })
+                    .collect();
+                if left.is_empty() {
+                    out = out.child(muted(t!("settings-shared-mailboxes-none").into(), false));
+                }
+                for (i, m) in left.into_iter().enumerate() {
+                    let title = if m.name.is_empty() {
+                        m.email.clone()
+                    } else {
+                        format!("{} <{}>", m.name, m.email)
+                    };
+                    out = out.child(
+                        div()
+                            .id(SharedString::from(format!("shared-mailbox-{}-{i}", a.id)))
+                            .debug_selector(move || format!("shared-mailbox-{i}"))
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .px_3()
+                            .py_2()
+                            .rounded(px(radius_md()))
+                            .border_1()
+                            .border_color(rgb(c.border))
+                            .child(icon_el("people", 14., c.muted))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(c.ts(13.))
+                                    .child(title),
+                            )
+                            .child(
+                                self.button(
+                                    format!("add-shared-mailbox-{i}"),
+                                    t!("settings-shared-mailboxes-add"),
+                                    "plus",
+                                    Action::AddSharedMailbox(
+                                        a.id.clone(),
+                                        m.email.clone(),
+                                        m.name.clone(),
+                                    ),
+                                    false,
+                                    cx,
+                                )
+                                .h(px(30.)),
+                            ),
+                    );
+                }
+            }
+        }
+        out
     }
 
     /// The fields of the sending address being added or changed.
@@ -2631,6 +2847,46 @@ impl MailApp {
                         "identity-auto-bcc",
                     )),
             )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(c.ts(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(c.muted))
+                            .child(t!("settings-identity-whose-mailbox")),
+                    )
+                    .child(
+                        self.segmented(
+                            "identity-delegation",
+                            [
+                                (Delegation::Own, t!("settings-identity-own")),
+                                (Delegation::SendAs, t!("settings-identity-send-as")),
+                                (Delegation::OnBehalf, t!("settings-identity-on-behalf")),
+                            ]
+                            .into_iter()
+                            .map(|(d, label)| {
+                                (
+                                    label.to_owned(),
+                                    Action::SetIdentityDelegation(d),
+                                    edit.delegation == d,
+                                )
+                            })
+                            .collect(),
+                            cx,
+                        ),
+                    )
+                    .child(div().text_size(c.ts(12.)).text_color(rgb(c.muted)).child(
+                        match edit.delegation {
+                            Delegation::Own => t!("settings-identity-own-caption"),
+                            Delegation::SendAs => t!("settings-identity-send-as-caption"),
+                            Delegation::OnBehalf => t!("settings-identity-on-behalf-caption"),
+                        },
+                    )),
+            )
             .child(self.switch_setting(
                 t!("settings-use-its-own-outgoing-server"),
                 "",
@@ -2639,6 +2895,23 @@ impl MailApp {
                 Action::ToggleIdentityServer,
                 cx,
             ));
+        // A shared mailbox through Microsoft Graph or Exchange Web Services
+        // can keep the copy of what it sends in its own Sent Items.
+        let graph_or_ews = self
+            .accounts
+            .iter()
+            .find(|a| a.id == edit.account)
+            .is_some_and(|a| a.graph() || a.ews());
+        if edit.delegation != Delegation::Own && !edit.own_server && graph_or_ews {
+            form = form.child(self.switch_setting(
+                t!("settings-identity-copy-to-mailbox"),
+                t!("settings-identity-copy-to-mailbox-caption"),
+                "identity-copy-to-mailbox".into(),
+                edit.copy_to_mailbox,
+                Action::ToggleIdentityCopy,
+                cx,
+            ));
+        }
         if edit.own_server {
             form = form
                 .child(
@@ -3318,12 +3591,14 @@ impl MailApp {
             Page::Network => self.network_page(cx),
             Page::Translation => self.translation_page(cx),
             Page::Developer => self.developer_page(cx),
+            Page::Diagnostics => self.diagnostics_page(cx),
             Page::LocalAi => self.local_ai_page(cx),
             Page::Organizing => self.organizing_page(cx),
             Page::InboxControl => self.inbox_control_page(cx),
             Page::Workspaces => self.workspaces_page(cx),
             Page::Workspace(id) => self.workspace_page(id, cx),
             Page::Backup => self.migration_page(cx),
+            Page::Storage => self.storage_page(cx),
             Page::Shortcuts => self.shortcuts_page(cx),
             Page::About if self.mobile.on => self.mobile_about_page(cx),
             Page::About => self.general_page(cx),

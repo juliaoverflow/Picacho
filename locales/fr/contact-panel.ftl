@@ -31,3 +31,23 @@ contact-panel-browse-attachments = Parcourir toutes ses pièces jointes
 contact-panel-upcoming-events = Événements à venir
 
 contact-panel-no-events = Aucun événement à venir avec cette personne
+
+contact-panel-signature-found = Trouvé dans sa signature
+
+contact-panel-signature-newer = Plus récent dans sa signature
+
+contact-panel-signature-add = Ajouter le contact
+
+contact-panel-signature-update = Mettre à jour le contact
+
+contact-panel-signature-review = Examiner
+
+contact-panel-signature-dismiss = @Ignorer
+
+contact-panel-signature-added = { $name } a été ajouté aux contacts.
+
+contact-panel-signature-updated = { $name } a été mis à jour dans les contacts.
+
+contact-panel-signature-banner = Dans sa signature : { $details }
+
+contact-panel-signature-banner-newer = Plus récent dans sa signature : { $details }

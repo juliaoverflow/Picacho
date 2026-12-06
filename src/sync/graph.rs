@@ -32,9 +32,39 @@ const BATCH: usize = 20;
 const SELECT: &str = "id,conversationId,parentFolderId,subject,from,toRecipients,ccRecipients,bccRecipients,replyTo,receivedDateTime,isRead,flag,categories,hasAttachments,bodyPreview,internetMessageId,isDraft,inferenceClassification,importance";
 /// Its size (PR_MESSAGE_SIZE) and what was last done with it
 /// (PR_LAST_VERB_EXECUTED: replied, replied to all, forwarded).
-/// Its size, last verb (replied, forwarded) and message class (which tells
-/// out-of-office replies and reports).
-const EXPAND: &str = "singleValueExtendedProperties($filter=id eq 'Integer 0x0E08' or id eq 'Integer 0x1081' or id eq 'String 0x001A')";
+/// Its size, last verb (replied, forwarded), message class (which tells
+/// out-of-office replies and reports) and Exchange's pin (`PIN_PROPERTY`).
+const EXPAND: &str = "singleValueExtendedProperties($filter=id eq 'Integer 0x0E08' or id eq 'Integer 0x1081' or id eq 'String 0x001A' or id eq 'SystemTime 0x0F02')";
+/// Exchange's pin, as Outlook pins a message to the top of its folder:
+/// PR_RENEW_TIME (PidTagRenewTime) set far in the future (`PIN_TIME`),
+/// which Outlook sorts its lists by (PR_RECEIVED_OR_RENEW_TIME). EWS
+/// names the same property (`sync::ews`).
+pub const PIN_PROPERTY: &str = "SystemTime 0x0F02";
+/// The time Outlook pins with.
+pub const PIN_TIME: &str = "4500-09-01T00:00:00Z";
+/// Whether PR_RENEW_TIME's value (an ISO 8601 time) pins its message: a
+/// year from 4000 on, as only a pin sets it (Outlook's is 4500); an
+/// unpinned message's is its arrival, or none.
+pub fn pinned_time(value: &str) -> bool {
+    let value = value.trim();
+    value
+        .get(..4)
+        .filter(|year| year.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|year| year.parse::<u32>().ok())
+        .is_some_and(|year| year >= 4000)
+        && value.as_bytes().get(4) == Some(&b'-')
+}
+/// An extended property's id as Graph writes it (`Integer 0x1081`, or
+/// shortened, `Integer 0xe08`): its type, lowercase, and its tag.
+fn property_id(id: &str) -> Option<(String, u32)> {
+    let (kind, tag) = id.trim().split_once(' ')?;
+    let tag = tag.trim();
+    let hex = tag.strip_prefix("0x").or_else(|| tag.strip_prefix("0X"))?;
+    Some((
+        kind.to_ascii_lowercase(),
+        u32::from_str_radix(hex, 16).ok()?,
+    ))
+}
 /// The largest message read whole (`$value`): no answer is read past
 /// `rest::MOST`.
 pub const WHOLE_MOST: usize = super::rest::MOST as usize;
@@ -135,6 +165,8 @@ pub struct Message {
     pub size: u64,
     /// PR_LAST_VERB_EXECUTED: 102 replied, 103 replied to all, 104 forwarded.
     pub last_verb: Option<i64>,
+    /// Pinned to the top of its folder (`PIN_PROPERTY`).
+    pub pinned: bool,
     /// The Focused Inbox's sorting: "focused" or "other" (empty where the
     /// mailbox doesn't sort).
     pub classification: String,
@@ -149,25 +181,22 @@ impl Message {
         let mut size = 0;
         let mut last_verb = None;
         let mut item_class = String::new();
+        let mut pinned = false;
         for p in v["singleValueExtendedProperties"]
             .as_array()
             .into_iter()
             .flatten()
         {
-            let value = p["value"].as_str().and_then(|s| s.parse::<i64>().ok());
-            match p["id"]
-                .as_str()
-                .unwrap_or_default()
-                .to_ascii_lowercase()
-                .as_str()
-            {
-                "integer 0xe08" | "integer 0x0e08" => {
-                    size = value.unwrap_or_default().max(0) as u64
-                }
-                "integer 0x1081" => last_verb = value,
-                "string 0x1a" | "string 0x001a" => {
-                    item_class = p["value"].as_str().unwrap_or_default().to_owned()
-                }
+            let text = p["value"].as_str().unwrap_or_default();
+            let value = text.parse::<i64>().ok();
+            let Some((kind, tag)) = property_id(p["id"].as_str().unwrap_or_default()) else {
+                continue;
+            };
+            match (kind.as_str(), tag) {
+                ("integer", 0x0E08) => size = value.unwrap_or_default().max(0) as u64,
+                ("integer", 0x1081) => last_verb = value,
+                ("string", 0x001A) => item_class = text.to_owned(),
+                ("systemtime", 0x0F02) => pinned = pinned_time(text),
                 _ => {}
             }
         }
@@ -199,6 +228,7 @@ impl Message {
             draft: v["isDraft"].as_bool().unwrap_or(false),
             size,
             last_verb,
+            pinned,
             classification: text(&v["inferenceClassification"]),
             item_class,
             importance: text(&v["importance"]),
@@ -273,6 +303,15 @@ impl Session {
             folders: Mutex::new(Vec::new()),
         })
     }
+    /// Whose mailbox a path is under: the signed-in one's (`/me`), or a
+    /// shared or another's, by address (`/users/{address}`).
+    fn owner(mailbox: Option<&str>) -> String {
+        match mailbox.map(str::trim).filter(|m| !m.is_empty()) {
+            Some(m) => format!("/users/{}", escape(m)),
+            None => "/me".to_owned(),
+        }
+    }
+
     /// A path under the API's version (`/me/messages` → `/v1.0/me/messages`).
     fn p(path: &str) -> String {
         format!("{V}{path}")
@@ -788,23 +827,31 @@ impl Session {
     /// Bcc name and keeps it in Sent Items. One too large for a request
     /// goes as a draft whose files upload in pieces.
     pub fn send(&self, raw: &[u8]) -> Result<()> {
+        self.send_from(raw, None)
+    }
+    /// `send` from `mailbox` (a shared or another's mailbox, by address)
+    /// rather than the signed-in one, so its copy is kept in that
+    /// mailbox's Sent Items. Needs Mail.Send.Shared, and Mail.ReadWrite.Shared
+    /// for a message sent as a draft (`GRAPH_SHARED`).
+    pub fn send_from(&self, raw: &[u8], mailbox: Option<&str>) -> Result<()> {
         if raw.len() <= MIME_MOST {
             let body = base64::engine::general_purpose::STANDARD.encode(raw);
             self.rest.upload(
                 reqwest::Method::POST,
-                &Self::p("/me/sendMail"),
+                &Self::p(&format!("{}/sendMail", Self::owner(mailbox))),
                 "text/plain",
                 body.into_bytes(),
             )?;
             return Ok(());
         }
-        self.send_draft(raw, None)
+        self.send_draft(raw, None, mailbox)
     }
     /// Has Exchange send a message at `at` (Unix seconds), even with
     /// Picacho closed: a draft with a deferred delivery time
-    /// (PR_DEFERRED_SEND_TIME), sent now, which Exchange holds until then.
-    pub fn send_later(&self, raw: &[u8], at: i64) -> Result<()> {
-        self.send_draft(raw, Some(at))
+    /// (PR_DEFERRED_SEND_TIME), sent now, which Exchange holds until then;
+    /// from `mailbox` as `send_from` says.
+    pub fn send_later_from(&self, raw: &[u8], at: i64, mailbox: Option<&str>) -> Result<()> {
+        self.send_draft(raw, Some(at), mailbox)
     }
     /// Whether a message must be taken apart to be sent (too large for
     /// one request), and can't be: signed or encrypted.
@@ -821,7 +868,8 @@ impl Session {
     /// else its text as a draft, each file uploaded in pieces (an upload
     /// session). With `at`, Exchange holds it until then. A signed or
     /// encrypted message too large for one request can't be taken apart.
-    fn send_draft(&self, raw: &[u8], at: Option<i64>) -> Result<()> {
+    fn send_draft(&self, raw: &[u8], at: Option<i64>, mailbox: Option<&str>) -> Result<()> {
+        let me = Self::owner(mailbox);
         if Self::too_large_to_send(raw) {
             bail!(t!("sync-graph-signed-or-encrypted-mail-this-large"));
         }
@@ -830,31 +878,34 @@ impl Session {
         } else {
             split_attachments(raw, &mailparse::parse_mail(raw)?)?
         };
-        let draft = self.create_mime(&text, None)?;
+        let draft = self.create_mime_in(&text, None, &me)?;
         let result = (|| {
             for (name, kind, inline_id, bytes) in &files {
-                self.upload_attachment(&draft, name, kind, inline_id.as_deref(), bytes)?;
+                self.upload_attachment(&me, &draft, name, kind, inline_id.as_deref(), bytes)?;
             }
             if let Some(at) = at {
                 self.rest.patch(
-                    &Self::p(&format!("/me/messages/{}", escape(&draft))),
+                    &Self::p(&format!("{me}/messages/{}", escape(&draft))),
                     &json!({"singleValueExtendedProperties": [{"id": "SystemTime 0x3FEF", "value": graph_time(at)}]}),
                 )?;
             }
             self.rest.post(
-                &Self::p(&format!("/me/messages/{}/send", escape(&draft))),
+                &Self::p(&format!("{me}/messages/{}/send", escape(&draft))),
                 &Value::Null,
             )?;
             Ok(())
         })();
         if result.is_err() {
-            let _ = self.delete_message(&draft);
+            let _ = self
+                .rest
+                .delete(&Self::p(&format!("{me}/messages/{}", escape(&draft))));
         }
         result
     }
     /// Adds a file to a draft in 4 MB pieces (an upload session).
     fn upload_attachment(
         &self,
+        me: &str,
         draft: &str,
         name: &str,
         kind: &str,
@@ -868,7 +919,7 @@ impl Session {
         }
         let session = self.rest.post(
             &Self::p(&format!(
-                "/me/messages/{}/attachments/createUploadSession",
+                "{me}/messages/{}/attachments/createUploadSession",
                 escape(draft)
             )),
             &json!({"AttachmentItem": item}),
@@ -920,12 +971,16 @@ impl Session {
     /// Makes a message from MIME, in Drafts (or `folder`); its id. Graph
     /// makes it a draft wherever it goes.
     pub fn create_mime(&self, raw: &[u8], folder: Option<&str>) -> Result<String> {
+        self.create_mime_in(raw, folder, "/me")
+    }
+    /// `create_mime` in the mailbox `me` names (`Self::owner`).
+    fn create_mime_in(&self, raw: &[u8], folder: Option<&str>, me: &str) -> Result<String> {
         if raw.len() > MIME_MOST {
             bail!(t!("sync-graph-the-message-is-too-large-to"));
         }
         let path = match folder {
-            Some(f) => format!("/me/mailFolders/{}/messages", escape(f)),
-            None => "/me/messages".to_owned(),
+            Some(f) => format!("{me}/mailFolders/{}/messages", escape(f)),
+            None => format!("{me}/messages"),
         };
         let body = base64::engine::general_purpose::STANDARD.encode(raw);
         let v = self.rest.upload(
@@ -1057,7 +1112,7 @@ impl Session {
                     &attachment(f),
                 )?;
             } else {
-                self.upload_attachment(&id, &f.0, &f.1, f.2.as_deref(), &f.3)?;
+                self.upload_attachment("/me", &id, &f.0, &f.1, f.2.as_deref(), &f.3)?;
             }
         }
         Ok(id)

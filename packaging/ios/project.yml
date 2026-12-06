@@ -59,6 +59,9 @@ targets:
       # Apple's Foundation Models, for summarizing mail on the device
       # (src/manage/summarize/system.rs); shared with the macOS app.
       - path: ../apple/summarize.swift
+      # Reading messages and digests aloud with AVSpeechSynthesizer
+      # (src/manage/speech/engine/apple.rs); shared with the macOS app.
+      - path: ../apple/speech.swift
       - Assets.xcassets
       # The permission prompts' text (Info.plist's usage descriptions), by
       # language. The extensions' text is in their folders' Localizable.xcstrings.

@@ -11,3 +11,9 @@ recovery-trying = 嘗試中…
 recovery-try-again = 再試一次
 recovery-picacho-couldnt-open-its-local-database = Picacho 無法開啟其本機資料庫
 recovery-folder = 資料夾：{ $path }
+
+# src/display/recovery.rs: unlocking with a security key.
+
+recovery-keys-plug-in-a-security-key-set-up = 插入為此資料庫設定的安全金鑰並觸碰它（如有要求，請輸入 PIN）。如果一把都沒有，「重新開始」會把資料庫移到原位置旁邊（不會刪除任何內容），並用一個新的空資料庫開啟 Picacho。
+
+recovery-keys-unlock-picacho = 解鎖 Picacho

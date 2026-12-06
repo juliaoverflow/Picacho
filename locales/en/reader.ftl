@@ -159,6 +159,18 @@ reader-remote-images-are-blocked-so-senders = Remote images are blocked so sende
 
 reader-remote-images = Remote images
 
+reader-trackers-blocked = { $count ->
+        [one] Blocked { $shown } hidden tracking image that tells the sender when you open this
+       *[other] Blocked { $shown } hidden tracking images that tell the sender when you open this
+    }
+
+reader-trackers-blocked-from = { $count ->
+        [one] Blocked { $shown } tracker that tells the sender when you open this: { $providers }
+       *[other] Blocked { $shown } trackers that tell the sender when you open this: { $providers }
+    }
+
+reader-trackers-separator = { ", " }
+
 reader-view-headers = View headers
 
 reader-view-html = View HTML
@@ -257,3 +269,64 @@ reader-converted-a-server = A server
 reader-converted-another-form = another form
 
 reader-remote-content-for-this-sender = Remote content for this sender
+
+reader-thread-show-as-tree = Tree
+
+reader-thread-show-by-date = By date
+
+# The open message, where a conversation's tree lists it
+reader-thread-reading = Reading now
+
+# A hunk of a patch in a message, quoted alone in a reply to comment under it
+reader-quote-hunk = Quote in reply
+
+reader-copy-hunk = Copy hunk
+
+reader-hunk-copied = Hunk copied
+
+reader-hunk-too-large-to-copy = The hunk is too large for Android's clipboard
+
+reader-patch-more-lines = { $count ->
+        [one] { $count } more line of the patch
+       *[other] { $count } more lines of the patch
+    }
+
+# Bidirectional control characters ("Trojan Source") in a patch
+reader-patch-reordering = This patch has { $count ->
+        [one] a character
+       *[other] { $count } characters
+    } that reorder text, which can hide what a change does. They're shown as their codes.
+
+# A DMARC aggregate report (RFC 7489): what a receiver saw of mail sent as your domain.
+reader-dmarc-report = DMARC report
+# $organization: who sent the report; $domain: the domain it is about; $start, $end: dates
+reader-dmarc-report-from = DMARC report from { $organization } for { $domain }, { $start } to { $end }
+# $messages, $passed, $failed, $quarantined, $rejected: counts of messages
+reader-dmarc-report-totals = { $messages } messages: { $passed } passed DMARC, { $failed } failed ({ $quarantined } quarantined, { $rejected } rejected)
+# $policy: what the domain asks done with failing mail (as reader-report-delivered, -quarantined, -rejected); $percent: to how much of it
+reader-dmarc-report-policy = The domain's policy for mail that fails: { $policy }, for { $percent }% of it
+
+## Report tables (TLS and DMARC reports): column headings and cells
+
+reader-report-domain = Domain
+reader-report-policy = Policy
+reader-report-successful = Successful
+reader-report-failed = Failed
+reader-report-failures = Failures
+reader-report-failure = Failure
+reader-report-receiving-server = Receiving server
+reader-report-sending-server = Sending server
+reader-report-sessions = Sessions
+reader-report-messages = Messages
+# What the receiving server did with the mail
+reader-report-applied = Applied
+# The domain in the messages' From line
+reader-report-from-domain = From domain
+reader-report-pass = pass
+reader-report-fail = fail
+reader-report-neutral = neutral
+reader-report-delivered = delivered
+reader-report-quarantined = quarantined
+reader-report-rejected = rejected
+# $n: rows a report's table leaves out
+reader-report-more = { $n } more not shown

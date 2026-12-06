@@ -18,3 +18,9 @@ recovery-try-again = Erneut versuchen
 recovery-picacho-couldnt-open-its-local-database = Picacho konnte seine lokale Datenbank nicht öffnen
 
 recovery-folder = Ordner: { $path }
+
+# src/display/recovery.rs: unlocking with a security key.
+
+recovery-keys-plug-in-a-security-key-set-up = Stecken Sie einen für diese Datenbank eingerichteten Sicherheitsschlüssel ein und berühren Sie ihn (geben Sie seine PIN ein, wenn er danach fragt). Ohne einen davon legt „Neu beginnen“ die Datenbank neben ihrem Ort beiseite (nichts wird gelöscht) und öffnet Picacho mit einer neuen, leeren.
+
+recovery-keys-unlock-picacho = Picacho entsperren

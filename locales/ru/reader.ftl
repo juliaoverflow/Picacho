@@ -158,6 +158,22 @@ reader-remote-images-are-blocked-so-senders = Внешние изображен�
 
 reader-remote-images = Внешние изображения
 
+reader-trackers-blocked = { $count ->
+        [one] Заблокировано { $shown } скрытое следящее изображение, сообщающее отправителю, когда вы открываете письмо
+        [few] Заблокировано { $shown } скрытых следящих изображения, сообщающих отправителю, когда вы открываете письмо
+        [many] Заблокировано { $shown } скрытых следящих изображений, сообщающих отправителю, когда вы открываете письмо
+       *[other] Заблокировано { $shown } скрытого следящего изображения, сообщающих отправителю, когда вы открываете письмо
+    }
+
+reader-trackers-blocked-from = { $count ->
+        [one] Заблокирован { $shown } трекер, сообщающий отправителю, когда вы открываете письмо: { $providers }
+        [few] Заблокировано { $shown } трекера, сообщающих отправителю, когда вы открываете письмо: { $providers }
+        [many] Заблокировано { $shown } трекеров, сообщающих отправителю, когда вы открываете письмо: { $providers }
+       *[other] Заблокировано { $shown } трекера, сообщающих отправителю, когда вы открываете письмо: { $providers }
+    }
+
+reader-trackers-separator = { ", " }
+
 reader-view-headers = Показать заголовки
 
 reader-view-html = Показать HTML
@@ -256,3 +272,48 @@ reader-converted-a-server = Сервер
 reader-converted-another-form = другой вид
 
 reader-remote-content-for-this-sender = Внешнее содержимое для этого отправителя
+
+reader-thread-show-as-tree = Деревом
+
+reader-thread-show-by-date = По дате
+
+# The open message, where a conversation's tree lists it
+reader-thread-reading = Открыто сейчас
+
+# A hunk of a patch in a message, quoted alone in a reply to comment under it
+reader-quote-hunk = Процитировать в ответе
+
+reader-copy-hunk = Копировать фрагмент
+
+reader-hunk-copied = Фрагмент скопирован
+
+reader-hunk-too-large-to-copy = Фрагмент слишком велик для буфера обмена Android
+
+reader-patch-more-lines = Ещё строк патча: { $count }
+
+# Bidirectional control characters ("Trojan Source") in a patch
+reader-patch-reordering = В этом патче есть символы, меняющие порядок текста (их число: { $count }). Так можно скрыть, что на самом деле делает изменение. Они показаны своими кодами.
+
+reader-dmarc-report = Отчёт DMARC
+reader-dmarc-report-from = Отчёт DMARC от { $organization } о домене { $domain }, с { $start } по { $end }
+reader-dmarc-report-totals = Писем: { $messages }. Прошли DMARC: { $passed }, не прошли: { $failed } (в карантине: { $quarantined }, отклонено: { $rejected })
+reader-dmarc-report-policy = Политика домена для писем, не прошедших проверку: { $policy }, для { $percent }% из них
+reader-report-domain = Домен
+reader-report-policy = Политика
+reader-report-successful = Успешно
+reader-report-failed = Неудачно
+reader-report-failures = Сбои
+reader-report-failure = Сбой
+reader-report-receiving-server = Принимающий сервер
+reader-report-sending-server = Отправляющий сервер
+reader-report-sessions = Сеансы
+reader-report-messages = Письма
+reader-report-applied = Применено
+reader-report-from-domain = Домен отправителя
+reader-report-pass = прошло
+reader-report-fail = не прошло
+reader-report-neutral = нейтрально
+reader-report-delivered = доставлено
+reader-report-quarantined = в карантине
+reader-report-rejected = отклонено
+reader-report-more = Ещё не показано: { $n }

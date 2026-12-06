@@ -112,3 +112,50 @@ sync-ews-tasks-exchange-cant-repeat-so = O Exchange não consegue repetir uma ta
 sync-ews-tasks-a-repeating-task-needs-a-due-date = Uma tarefa recorrente precisa de uma data de vencimento.
 sync-ews-tasks-exchange-has-no-tasks-folder = O Exchange não informou onde esta caixa de correio guarda as tarefas.
 sync-ews-tasks-exchange-didnt-say-which-folder = O Exchange não informou qual pasta criou.
+
+tasks-status = Status
+tasks-status-not-started = Não iniciada
+tasks-status-in-progress = Em andamento
+tasks-status-waiting = Aguardando
+tasks-layout = Mostrar as tarefas como
+tasks-layout-list = Lista
+tasks-layout-board = Quadro
+tasks-board-group-by = Agrupar por
+tasks-board-by-status = Status
+tasks-board-no-priority = Sem prioridade
+tasks-board-drop-here = Solte tarefas aqui
+tasks-board-nothing-here = Nenhuma tarefa
+tasks-board-show-all = Mostrar todas as { $n }
+tasks-board-column = { $column }, { $n ->
+    [one] uma tarefa
+   *[other] { $n } tarefas
+}
+tasks-board-card-done = { $summary }, concluída
+tasks-subtask-of = Subtarefa de { $parent }
+tasks-subtasks = { $n ->
+    [one] Uma subtarefa
+   *[other] { $n } subtarefas
+}
+tasks-move-task = Mover “{ $summary }”
+tasks-moved = “{ $summary }” movida para { $column }
+tasks-put-back = “{ $summary }” voltou para onde estava
+tasks-board-still-saving = As últimas tarefas movidas ainda estão sendo salvas. Mova esta de novo em instantes.
+
+tasks-extract-action-items = Extrair itens de ação
+tasks-added-action-items = { $count ->
+    [one] Um item de ação adicionado às Tarefas
+   *[other] { $count } itens de ação adicionados às Tarefas
+}
+tasks-added-action-items-but = { $count ->
+    [one] Um item de ação adicionado às Tarefas; o restante não pôde ser adicionado: { $error }
+   *[other] { $count } itens de ação adicionados às Tarefas; o restante não pôde ser adicionado: { $error }
+}
+tasks-action-items-already-tasks = Os itens de ação desta conversa já estão nas Tarefas
+tasks-no-action-items-found = Nenhum prazo ou item de ação encontrado nesta conversa
+tasks-action-items-encrypted = Nenhum item de ação encontrado; as mensagens criptografadas foram deixadas de fora, para que o conteúdo delas fique fora das suas tarefas
+tasks-action-items-removed = { $count ->
+    [one] Tarefa removida
+   *[other] { $count } tarefas removidas
+}
+
+tasks-reading-action-items = Lendo esta conversa em busca de itens de ação…

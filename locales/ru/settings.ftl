@@ -467,6 +467,18 @@ settings-markdown-shortcuts = Сочетания Markdown
 
 settings-markdown-shortcuts-caption = Ввод "- ", "1. ", "> " или "## " начинает список, цитату или заголовок, а **полужирный**, *курсив*, `код` и ~~зачёркнутый~~ текст форматируются по мере ввода. Введите "/", чтобы увидеть больше.
 
+settings-code-and-math = Код и формулы
+
+settings-highlight-code = Подсветка блоков кода
+
+settings-highlight-code-caption = Блоки кода в форматированных письмах отправляются с подсветкой синтаксиса по языку. Укажите язык после ```, открывающих блок (```python), или Picacho определит его сам.
+
+settings-code-colors = Цвета кода
+
+settings-render-math = Отображать формулы LaTeX
+
+settings-render-math-caption = Формулы между $…$ или \(…\) в тексте, а также между $$…$$ или \[…\] на отдельных строках отправляются как изображения; LaTeX остаётся в текстовой версии и показывается, когда изображения заблокированы.
+
 settings-send-pictures-at = Отправлять изображения в размере
 
 settings-send-pictures-at-caption = Фотографии крупнее этого уменьшаются при отправке, без сведений о месте съёмки. Каждое сообщение может выбрать иначе.
@@ -474,3 +486,50 @@ settings-send-pictures-at-caption = Фотографии крупнее этог
 settings-large-attachments = Большие вложения
 
 settings-backup-sync = Резервное копирование и синхронизация
+
+# Settings → Reading's group about how conversations are shown
+settings-conversations = Переписка
+
+settings-thread-tree = Показывать переписку деревом
+
+settings-thread-tree-explained = Сдвигать каждый ответ под сообщение, на которое он отвечает, а не перечислять их от старых к новым.
+
+settings-senders = Отправители
+
+settings-warn-about-look-alike-senders = Предупреждать о подозрительно похожих отправителях
+
+settings-warn-about-look-alike-senders-caption = Указывать на почту, где использовано имя знакомого вам человека с другого адреса или которая пришла с домена, подделывающего тот, с которым вы переписываетесь.
+
+settings-trusted-senders = Доверенные отправители
+
+settings-trusted-senders-caption = Почта с этих адресов не вызывает сомнений.
+
+settings-identity-whose-mailbox = Чей ящик
+
+settings-identity-own = Мой
+
+settings-identity-send-as = Отправить как
+
+settings-identity-on-behalf = Отправить от имени
+
+settings-identity-own-caption = Один из ваших собственных адресов.
+
+settings-identity-send-as-caption = Общий или чужой ящик, для которого у вас есть разрешение «Отправить как» (Exchange, Microsoft 365). Получатели видят только этот ящик.
+
+settings-identity-on-behalf-caption = Чужой ящик, для которого у вас есть разрешение «Отправить от имени». Получатели видят «вы от имени» этого ящика; ответы идут на него, уведомления о недоставке — вам, а подписывает ваш собственный сертификат или ключ.
+
+settings-identity-copy-to-mailbox = Хранить отправленные копии в его «Отправленных»
+
+settings-identity-copy-to-mailbox-caption = То, что вы отправляете от имени этого ящика, хранится в «Отправленных» самого ящика, где это видят все, кто им пользуется, а не в ваших. Нужен доступ к самому ящику; Microsoft 365 спросит об этом один раз в браузере.
+
+settings-shared-mailboxes = Общие ящики
+
+settings-shared-mailboxes-caption = Те, которые Exchange позволяет вам открыть. Добавьте ящик, чтобы отправлять из него; разрешено ли это, Exchange сообщит при первой отправке.
+
+settings-shared-mailboxes-find = Найти
+
+settings-shared-mailboxes-looking = Поиск…
+
+settings-shared-mailboxes-none = Нет общих ящиков, которые можно добавить.
+
+settings-shared-mailboxes-add = Добавить

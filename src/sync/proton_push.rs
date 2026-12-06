@@ -462,7 +462,10 @@ fn start_with(
     }
     let config = firebase().with_context(|| t!("sync-proton-push-this-copy-of-picacho-has-no"))?;
     // Firebase's and Proton's connections are their own, around Tor.
-    crate::sync::proxy::ensure_routable(crate::sync::proxy::Unroutable::Proton)?;
+    crate::sync::proxy::ensure_routable_for(
+        &crate::sync::proxy::Route::default(),
+        crate::sync::proxy::Unroutable::ProtonPush,
+    )?;
     let runtime = super::proton::runtime();
     let _entered = runtime.enter();
     // Made (and kept) before anything registers, so the device key is the
@@ -511,7 +514,11 @@ fn start_with(
         c.sessions.clone(),
         c.keys.clone(),
         Arc::new(ApiConnectivity::new(
-            ApiClient::new(super::proton::deployment()).map_err(|e| anyhow!("{e}"))?,
+            super::proton::api_client_for(
+                super::proton::deployment(),
+                crate::sync::proxy::Route::default(),
+            )
+            .map_err(|e| anyhow!("{e}"))?,
         )),
         c.records.subscribe(),
         Some(Arc::new(Observer)),
@@ -579,7 +586,10 @@ pub fn relay_credentials() -> Result<RelayCredentials> {
     {
         return Ok(kept);
     }
-    crate::sync::proxy::ensure_routable(crate::sync::proxy::Unroutable::Proton)?;
+    crate::sync::proxy::ensure_routable_for(
+        &crate::sync::proxy::Route::default(),
+        crate::sync::proxy::Unroutable::ProtonPush,
+    )?;
     let mut fcm = fcm_receiver_rs::client::FcmClient::new(
         config.api_key.clone(),
         config.app_id.clone(),

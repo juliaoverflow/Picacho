@@ -193,3 +193,41 @@ shortcuts-reset-all-shortcuts = すべてのショートカットをリセット
 shortcuts-find-in-draft = メッセージ内を検索して置換
 
 shortcuts-redirect = リダイレクト
+
+shortcuts-presets = プリセット
+
+shortcuts-presets-explained = 使い慣れたアプリのショートカットから始めて、下で自由に変更できます。
+
+shortcuts-preset-picacho = Picacho の標準
+
+shortcuts-preset-picacho-about = メニューと同じ、Picacho 独自のショートカット
+
+shortcuts-preset-gmail = Gmail / Superhuman
+
+shortcuts-preset-gmail-about = E でアーカイブ、# で削除、G に続けて I で受信トレイへ
+
+shortcuts-preset-apple-mail = Apple Mail
+
+shortcuts-preset-apple-mail-about = ⌘R で返信、⌃⌘A でアーカイブ、⌘⌫ で削除
+
+shortcuts-preset-thunderbird = Thunderbird
+
+shortcuts-preset-thunderbird-about = Ctrl+L で転送、A でアーカイブ、M で既読にする
+
+shortcuts-preset-vim = Vim / Mutt
+
+shortcuts-preset-vim-about = J と K で移動、D で削除、/ で検索
+
+shortcuts-preset-replaces-changes = 変更した { $count } 個のショートカットは { $preset } のものに置き換えられます。
+
+shortcuts-keep-my-shortcuts = 自分のショートカットを残す
+
+shortcuts-use-preset = { $preset } を使う
+
+shortcuts-changed-from-preset = { $preset } から { $count } 個のショートカットを変更済み
+
+shortcuts-now-using-preset = { $preset } のショートカットを使用中
+
+shortcuts-every-shortcut-is-back-to-preset = すべてのショートカットを { $preset } のものに戻しました
+
+shortcuts-the-preset-isnt-known = ショートカットのプリセット「{ $preset }」は不明です。{ $default } を使います

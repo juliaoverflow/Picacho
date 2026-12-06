@@ -45,6 +45,14 @@ local-ai-delete-model-2 = 刪除模型
 local-ai-mb = { $mb } MB
 local-ai-sort-the-inbox = 分類收件匣
 local-ai-sort-the-inbox-caption = 規則無法確定時，由 { $size } 的模型閱讀每封郵件的寄件人、主旨和預覽，以選擇其收件匣類別，並從你移動的郵件中學習
+local-ai-semantic-search = 依語意搜尋
+local-ai-semantic-search-caption = { $size } 的模型會找出與你搜尋內容相關的郵件，而不只是含有那些字詞的郵件：搜尋「去年秋天的航班確認」，就能找到航空公司在十月寄來的訂位通知。每封郵件的主旨和文字只會在背景讀取一次
+local-ai-semantic-ready =
+    { $count ->
+        [one] { $shown } 封郵件可依語意搜尋。
+       *[other] 全部 { $shown } 封郵件都可依語意搜尋。
+    }
+local-ai-semantic-indexing = 正在讀取郵件以供語意搜尋：{ $done } / { $shown }…
 local-ai-picacho-learned-from-messages-you-moved = Picacho 已從你移到其他類別的 { $count } 封郵件中學習。
 local-ai-picacho-forgot-how-you-sorted = Picacho 已忘記從你移動的郵件中學到的內容。
 local-ai-translation = 翻譯
@@ -54,3 +62,16 @@ local-ai-ocr-read-text-in-pictures-caption = 圖片附件和掃描的 PDF 會由
 local-ai-ocr-looking = 正在尋找 Tesseract…
 local-ai-ocr-found = Tesseract { $version }，讀取 { $languages }。
 local-ai-ocr-not-found = 尚未安裝 Tesseract。請使用套件管理員（tesseract-ocr）、Homebrew（brew install tesseract）或其 Windows 安裝程式安裝，然後重新啟動 Picacho，或在 { $variable } 中指定程式。
+
+## 設定 → 本機 AI → 寫作協助（src/display/compose_assist.rs）
+
+local-ai-writing-help = 寫作協助
+local-ai-writing-help-me-write = 協助我寫作
+local-ai-writing-help-me-write-caption = 在撰寫視窗中建議回覆、把筆記寫成完整郵件、調整草稿的語氣並校對。在這部裝置上執行：你寫的內容不會傳送到任何地方，也不會被保留。在你要求之前不會執行任何動作。
+local-ai-writing-who = 由誰協助
+local-ai-writing-checking = 正在檢查這部裝置有什麼可用…
+local-ai-writing-ready = { $service } 可協助以{ $language }寫作。
+local-ai-writing-plan-download = 請在下方下載 { $model }，以取得{ $language }寫作協助。
+local-ai-writing-unavailable = 這部裝置上沒有可協助以{ $language }寫作的功能。
+local-ai-writing-replies-on-open = 開始回覆時建議回覆內容
+local-ai-writing-replies-on-open-caption = 當你回覆郵件但還沒寫任何內容時，建議幾個簡短的回覆。每次建議都會在這部裝置上執行模型。

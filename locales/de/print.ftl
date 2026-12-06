@@ -74,7 +74,7 @@ print-more-pages-not-shown = { $count ->
        *[other] { $count } weitere Seiten werden gedruckt, hier nicht angezeigt
     }
 
-print-too-many-pages = Zu viele Seiten: Was nicht auf 1.000 Seiten passt (oder 200 bei einer Nachricht), wird weggelassen.
+print-too-many-pages = Zu viele Seiten: Was nicht auf 5.000 Seiten passt (oder 500 bei einer Nachricht), wird weggelassen, und die Seiten sagen es.
 
 print-nothing-to-print = Es gibt nichts zu drucken.
 
@@ -109,3 +109,58 @@ print-saved-as-html = Als HTML gesichert
 print-saved-as-text = Als Text gesichert
 
 print-couldnt-save = Die Datei konnte nicht gesichert werden: { $e }
+
+print-conversation-title = { $subject } ({ $count ->
+        [one] { $count } Nachricht
+       *[other] { $count } Nachrichten
+    })
+
+print-print-conversation = Konversation drucken …
+
+print-save-conversation-as-pdf = Konversation als PDF sichern …
+
+print-message-id = Message-ID
+
+print-message-of = Nachricht { $number } von { $count }
+
+print-only-the-preview = Nur die Vorschau dieser Nachricht konnte gedruckt werden: Sie konnte nicht vollständig geladen werden.
+
+print-date-span = { $first } – { $last }
+
+print-people = Personen: { $people }
+
+print-people-and-more = Personen: { $people } und { $count ->
+        [one] { $count } weitere
+       *[other] { $count } weitere
+    }
+
+print-printed-on = Gedruckt am { $date }
+
+print-subject = Betreff
+
+print-page = Seite
+
+print-contents = Inhalt
+
+print-contents-page = Mit einer Inhaltsseite beginnen
+
+print-archival = Archiv-PDF (PDF/A-2b) beim Sichern
+
+print-message-cut-short = Diese Nachricht geht über die meisten Seiten hinaus, die für eine Nachricht gedruckt werden: Der Rest wird weggelassen.
+
+print-messages-left-out = { $count ->
+        [one] { $count } weitere Nachricht wurde nicht gedruckt: Ein Druck endet nach { $pages } Seiten.
+       *[other] { $count } weitere Nachrichten wurden nicht gedruckt: Ein Druck endet nach { $pages } Seiten.
+    }
+
+print-laying-out-messages = Nachricht { $done } von { $count } wird gesetzt …
+
+print-progress = Nachricht { $done } von { $count } wird vorbereitet …
+
+print-saved-not-archival = Als PDF gesichert; es konnte nicht als Archiv-PDF (PDF/A) angelegt werden und ist daher ein gewöhnliches PDF.
+
+print-finding-conversation = Rest der Konversation wird gesucht …
+
+print-conversation-not-completed = Der Server war nicht erreichbar: Nur die Nachrichten der Konversation auf diesem Gerät sind enthalten.
+
+print-saved-archival-outlined = Als Archiv-PDF (PDF/A) gesichert. Ein Teil des Textes ist als Formen gezeichnet und daher nicht durchsuchbar: Seine Schrift erlaubt kein Einbetten.

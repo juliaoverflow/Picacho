@@ -62,6 +62,12 @@ widgets-order = Заказ { $number }
 
 widgets-no-recent-receipts = Нет недавних чеков
 
+widgets-trips = Поездки
+
+widgets-trips-of = Поездки · { $account }
+
+widgets-no-upcoming-trips = Нет предстоящих поездок
+
 widgets-view-all = Показать все ({ $count })
 
 widgets-hide-when-nothing-is-unread = Скрывать в системном трее, когда нет непрочитанных
@@ -92,3 +98,7 @@ widgets-plasmoid-packages-about = Ваши недавно отслеживаем
 widgets-plasmoid-receipts = Picacho: Чеки
 
 widgets-plasmoid-receipts-about = Ваши последние чеки и возвраты из Picacho
+
+widgets-plasmoid-trips = Picacho: Поездки
+
+widgets-plasmoid-trips-about = Ваши предстоящие рейсы, поезда и проживание в отелях из Picacho

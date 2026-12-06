@@ -1,5 +1,7 @@
 //! Manage: domain types, persistent cache, encryption, and account coordination.
 //! Display calls Backend and Store; protocol details live in Sync.
+/// Deadlines and action items read from a conversation, for tasks.
+pub mod action_items;
 /// Instant notifications on iOS: Picacho's push relay as JMAP push's
 /// distributor, and pushes received by the Notification Service Extension.
 #[cfg(any(target_os = "ios", test))]
@@ -10,6 +12,10 @@ pub mod apns_push;
 pub mod app_group;
 /// The app lock's passcode, biometrics setting and wrong tries.
 pub mod applock;
+/// Files other programs name: those they attach to new messages, and
+/// where attachments they save go, with the rules both keep to.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+pub mod attachment_files;
 /// The text of attachments, for the local full-text index.
 pub mod attachment_text;
 /// Attachments across mail (the attachment browser) and what is shared
@@ -19,6 +25,12 @@ pub mod attachments;
 pub mod authoring;
 /// Automatic Cc and Bcc of each sending address.
 pub mod auto_copies;
+/// What the command line (`picacho unread`, `search`, `sync`, `lock`,
+/// `compose`) asks a running Picacho, and the answers that need only the
+/// store. Phones have no command line; only its new messages' requests
+/// are read there.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+pub mod automation;
 pub mod avatar;
 pub mod backend;
 /// Checking for new mail without a window (desktop background, Android's
@@ -33,6 +45,11 @@ pub mod categories;
 /// Cloud storage for large attachments beyond WebDAV and the mail
 /// accounts' own: S3-compatible buckets, Dropbox and iCloud Drive.
 pub mod cloud;
+/// Writing help in the composer on the device (suggested replies, drafts
+/// written out, tones, proofreading): the system's model or Qwen3.
+pub mod compose_assist;
+/// Format, signature and encryption chosen by recipient, domain and sender.
+pub mod compose_rules;
 pub mod composing;
 /// Which messages belong together in a conversation.
 pub mod conversation;
@@ -41,8 +58,17 @@ pub mod custom_headers;
 /// Time limits on work, kept by a thread that goes when the work is done.
 #[cfg_attr(not(any(target_os = "ios", target_os = "android")), allow(dead_code))]
 pub mod deadline;
+/// Sending as shared or others' mailboxes (Send As, Send on Behalf).
+pub mod delegation;
+/// Scheduled inbox delivery: new mail surfaces in batches at chosen times
+/// (and by hand), held back from the inbox, its counts and announcements
+/// meanwhile.
+pub mod delivery;
 /// Settings → Developer: the phone layout preview.
 pub mod developer;
+/// Settings → Diagnostics: each account's servers, their capabilities and
+/// TLS, recent syncs, security checks and the redacted diagnostic bundle.
+pub mod diagnostics;
 pub mod forwarding;
 /// The macOS App Group container Picacho shares with its widgets and Share
 /// extension.
@@ -50,6 +76,9 @@ pub mod forwarding;
 pub mod group_container;
 /// Security keys: OpenPGP cards and PKCS#11 tokens, and their PINs.
 pub mod hardware;
+/// Look-alike senders: display names borrowed from known people, and
+/// domains that could pass for familiar ones.
+pub mod impersonation;
 /// VIPs, the first-time sender Screener, and which new mail is announced
 /// when (quiet hours, per-category notifications).
 pub mod inbox_control;
@@ -68,9 +97,16 @@ pub mod list_columns;
 /// List-Id headers (RFC 2369, RFC 2919).
 pub mod list_headers;
 pub mod local_ai;
+/// Watching Local Folders' tree for changes other apps (mbsync, isync,
+/// offlineimap) make in it.
+pub mod local_watch;
 pub mod mail_kinds;
 /// Downloaded messages kept as Maildir files rather than in the database.
 pub mod maildir;
+/// Picacho as a Model Context Protocol server (`picacho mcp`): the
+/// registry's operations as tools, over standard input and output.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+pub mod mcp;
 /// Keeping memory small in the background (desktop).
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub mod memory;
@@ -88,12 +124,24 @@ pub mod organize;
 pub mod outgoing;
 /// Tracking numbers in mail, for the reader and each account's Summary.
 pub mod parcels;
+/// Pin to Top: a few messages kept above newer mail in each folder, apart
+/// from stars, kept by the server where it can (IMAP and JMAP keywords,
+/// Exchange's pin) and on this computer where it can't.
+/// Patches (unified diffs) in mail's text, for coloring and quoting hunks.
+pub mod patch;
 /// Picacho's folder on computers: its data, settings, models and logs.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub mod paths;
+pub mod pins;
+/// An organization's read-only policy (`/etc/picacho/policy.json`, MDM
+/// managed preferences, Group Policy).
+pub mod policy;
 /// Credentials inside Flatpak, through the Secret portal.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub mod portal_keyring;
+/// Attachments made ready for Picacho's own read-only preview: PDF pages
+/// drawn apart from the window, text, code, tables and documents' text.
+pub mod preview;
 /// Print options, and messages saved as HTML and plain text.
 pub mod printing;
 /// Profiles: separate data directories on one computer, and which starts.
@@ -110,6 +158,9 @@ pub mod rule_effects;
 /// Files beside the database kept encrypted while it is (drafts' attachments).
 pub mod sealed_files;
 pub mod search;
+/// Searching mail by meaning beside the full-text index (Local AI's
+/// search model), and the time a search names ("last autumn").
+pub mod semantic;
 /// Send-time guardrails: recipients outside the organization, and replies
 /// to many people.
 pub mod send_checks;
@@ -118,13 +169,23 @@ pub mod settings_file;
 /// What the macOS Share extension hands over: shares that start messages.
 #[cfg(any(target_os = "macos", test))]
 pub mod shares;
+/// Contacts found in senders' signatures: a suggestion to add them, or
+/// to update their card, in the reader's contact panel.
+pub mod signature_contact;
 pub mod smime;
 /// Notification sounds: the default one, accounts' own, and playing them.
 pub mod sounds;
+/// Reading messages and daily digests aloud with the system's own voices.
+pub mod speech;
 /// Spelling for the formatted composer.
 pub mod spelling;
+/// Open-tracking pixels the reader doesn't load (see `tracking` for links).
+pub mod spy_pixels;
 pub mod status;
 pub mod store;
+/// Plus addressing (`you+tag@domain`): replying from the plus address mail
+/// came to, and tags made in the composer.
+pub mod subaddress;
 pub mod subscriptions;
 /// Summarizing mail on the device: the system's model (Apple's Foundation
 /// Models, Gemini Nano) or Qwen3. Its preferences, who summarizes, what the
@@ -135,18 +196,28 @@ pub mod summarize;
 /// Mail in the system's search: Spotlight (macOS) and Windows Search.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub mod system_search;
+/// Conversations split or merged by hand, kept on this computer.
+pub mod threading;
 /// Which of a message's actions each toolbar shows, and in what order.
 pub mod toolbar;
 pub mod tracking;
 /// Translating mail into the reader's language: the system's, a configured
 /// service's or Picacho's own models.
 pub mod translate;
+/// Trips in mail: flights, trains, hotel stays and rental cars, gathered
+/// into trips for the Summary's Trips section, and as calendar events.
+pub mod trips;
+/// Code blocks colored by language and LaTeX math drawn as pictures, in
+/// formatted mail as it is sent.
+pub mod typeset;
 /// Instant notifications on Linux and the BSDs: JMAP push through the
 /// desktop's UnifiedPush distributor, over D-Bus.
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub mod unified_push;
 /// The optional encrypted database: its key and the keychain entry it's in.
 pub mod vault;
+/// The database's key wrapped by security keys (their hmac-secret).
+pub mod vault_keys;
 /// Home-screen widget snapshots and deep-link actions (Android and iOS).
 pub mod widgets;
 /// Workspaces: named sets of accounts and calendars shown together, which

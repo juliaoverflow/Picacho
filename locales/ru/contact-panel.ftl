@@ -30,3 +30,23 @@ contact-panel-browse-attachments = Все вложения этого конта
 contact-panel-upcoming-events = Ближайшие события
 
 contact-panel-no-events = Ближайших событий с этим контактом нет
+
+contact-panel-signature-found = Найдено в подписи
+
+contact-panel-signature-newer = Новее в подписи
+
+contact-panel-signature-add = Добавить контакт
+
+contact-panel-signature-update = Обновить контакт
+
+contact-panel-signature-review = Просмотреть
+
+contact-panel-signature-dismiss = @Скрыть
+
+contact-panel-signature-added = { $name } добавлен в «Контакты».
+
+contact-panel-signature-updated = { $name } обновлён в «Контактах».
+
+contact-panel-signature-banner = В его подписи: { $details }
+
+contact-panel-signature-banner-newer = Новее в его подписи: { $details }

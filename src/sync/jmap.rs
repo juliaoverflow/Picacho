@@ -612,6 +612,54 @@ pub struct SieveScript {
     pub is_active: bool,
 }
 
+/// Notes what a JMAP session document (`session`, from `at`) says the
+/// server can do, for Settings → Diagnostics: its capability URIs, and
+/// the core limits it sets (RFC 8620 §2), which decide how requests are
+/// split. Nothing of the accounts it names, nor the user name.
+fn note_session(at: &url::Url, session: &Value) {
+    let caps = &session["capabilities"];
+    let listed: Vec<&str> = caps
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(k, _)| k.as_str())
+        .collect();
+    let mut server = crate::sync::health::Server::new(
+        crate::sync::health::Protocol::Jmap,
+        at.host_str().unwrap_or_default(),
+        at.port_or_known_default().unwrap_or(443),
+        listed,
+        std::iter::empty::<&str>(),
+    );
+    let core = &caps[CORE];
+    for key in [
+        "maxSizeUpload",
+        "maxConcurrentUpload",
+        "maxSizeRequest",
+        "maxConcurrentRequests",
+        "maxCallsInRequest",
+        "maxObjectsInGet",
+        "maxObjectsInSet",
+    ] {
+        if let Some(n) = core[key].as_u64() {
+            server = server.detail(key, n.to_string());
+        }
+    }
+    let push = [
+        ("eventSourceUrl", session["eventSourceUrl"].is_string()),
+        ("WebSocket", caps.get(WEBSOCKET).is_some()),
+    ];
+    let offered: Vec<&str> = push
+        .iter()
+        .filter(|(_, offered)| *offered)
+        .map(|(name, _)| *name)
+        .collect();
+    if !offered.is_empty() {
+        server = server.detail("push", offered.join(", "));
+    }
+    crate::sync::health::note_server(server);
+}
+
 /// The session resource's address for a server.
 pub fn session_url(host: &str, port: u16) -> String {
     if port == 443 || port == 0 {
@@ -879,6 +927,7 @@ impl Session {
         let home = url::Url::parse(at)
             .with_context(|| t!("sync-jmap-the-jmap-sessions-isnt-an-address", key = "url"))?;
         let pinned = |parsed: &url::Url| session_redirect_allowed(&home, parsed);
+        note_session(&home, v);
         ensure!(
             caps.get(MAIL).is_some(),
             t!("sync-jmap-this-jmap-server-doesnt-offer-mail")

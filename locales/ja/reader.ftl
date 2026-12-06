@@ -151,6 +151,12 @@ reader-remote-images-are-blocked-so-senders = メールを開いたことが差�
 
 reader-remote-images = リモートの画像
 
+reader-trackers-blocked = メールを開いたことを差出人に知らせる隠れたトラッキング画像を { $shown } 件ブロックしました
+
+reader-trackers-blocked-from = メールを開いたことを差出人に知らせるトラッカーを { $shown } 件ブロックしました: { $providers }
+
+reader-trackers-separator = { "、" }
+
 reader-view-headers = ヘッダーを表示
 
 reader-view-html = HTML を表示
@@ -242,3 +248,48 @@ reader-converted-a-server = サーバー
 reader-converted-another-form = 別の形式
 
 reader-remote-content-for-this-sender = この差出人のリモートコンテンツ
+
+reader-thread-show-as-tree = ツリー
+
+reader-thread-show-by-date = 日付順
+
+# The open message, where a conversation's tree lists it
+reader-thread-reading = 表示中
+
+# A hunk of a patch in a message, quoted alone in a reply to comment under it
+reader-quote-hunk = 返信に引用
+
+reader-copy-hunk = ハンクをコピー
+
+reader-hunk-copied = ハンクをコピーしました
+
+reader-hunk-too-large-to-copy = ハンクが大きすぎて Android のクリップボードにコピーできません
+
+reader-patch-more-lines = パッチの残り { $count } 行
+
+# Bidirectional control characters ("Trojan Source") in a patch
+reader-patch-reordering = このパッチには、テキストの並び順を変える文字が { $count } 個含まれています。変更の内容を隠すために使われることがあるため、コードとして表示しています。
+
+reader-dmarc-report = DMARC レポート
+reader-dmarc-report-from = { $organization } からの { $domain } の DMARC レポート（{ $start }〜{ $end }）
+reader-dmarc-report-totals = { $messages } 件：DMARC 合格 { $passed } 件、不合格 { $failed } 件（隔離 { $quarantined } 件、拒否 { $rejected } 件）
+reader-dmarc-report-policy = 不合格メールに対するドメインのポリシー：{ $policy }（{ $percent }% に適用）
+reader-report-domain = ドメイン
+reader-report-policy = ポリシー
+reader-report-successful = 成功
+reader-report-failed = 失敗
+reader-report-failures = 失敗の内訳
+reader-report-failure = 失敗
+reader-report-receiving-server = 受信サーバー
+reader-report-sending-server = 送信サーバー
+reader-report-sessions = セッション
+reader-report-messages = メッセージ
+reader-report-applied = 適用
+reader-report-from-domain = 差出人ドメイン
+reader-report-pass = 合格
+reader-report-fail = 不合格
+reader-report-neutral = 中立
+reader-report-delivered = 配信
+reader-report-quarantined = 隔離
+reader-report-rejected = 拒否
+reader-report-more = ほか { $n } 件は非表示

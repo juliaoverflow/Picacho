@@ -67,3 +67,40 @@ local-ai-ocr-read-text-in-pictures-caption = קבצים מצורפים שהם ת
 local-ai-ocr-looking = מחפש את Tesseract…
 local-ai-ocr-found = Tesseract { $version }, קורא { $languages }.
 local-ai-ocr-not-found = Tesseract אינו מותקן. התקינו אותו באמצעות מנהל החבילות שלכם (tesseract-ocr), Homebrew (‏brew install tesseract) או תוכנית ההתקנה שלו ל-Windows, ואז הפעילו מחדש את Picacho, או ציינו את התוכנית ב-{ $variable }.
+
+local-ai-semantic-search = חיפוש לפי משמעות
+
+local-ai-semantic-search-caption = מודל של { $size } מוצא דואר על מה שאתם מחפשים, ולא רק דואר שיש בו את המילים האלה: “אישור טיסה מהסתיו שעבר” מוצא את ההזמנה של חברת התעופה מאוקטובר. הנושא והטקסט של כל הודעה נקראים פעם אחת, ברקע
+
+local-ai-semantic-ready = { $count ->
+        [one] אפשר למצוא הודעה { $shown } לפי משמעות.
+       *[other] אפשר למצוא את כל { $shown } ההודעות לפי משמעות.
+    }
+
+local-ai-semantic-indexing = { $count ->
+        [one] קורא הודעות לחיפוש לפי משמעות: { $done } מתוך { $shown }…
+       *[other] קורא הודעות לחיפוש לפי משמעות: { $done } מתוך { $shown }…
+    }
+
+# The group's heading
+local-ai-writing-help = עזרה בכתיבה
+
+local-ai-writing-help-me-write = עזרו לי לכתוב
+
+local-ai-writing-help-me-write-caption = במחבר ההודעות: הצעת תשובות, כתיבת הערות כהודעה שלמה, שינוי הטון של טיוטה והגהה שלה. פועלת במכשיר הזה: דבר ממה שאתם כותבים אינו נשלח לשום מקום או נשמר. דבר אינו פועל עד שתבקשו.
+
+local-ai-writing-who = מי עוזר
+
+local-ai-writing-checking = בודק מה יש במכשיר הזה…
+
+# $service: "Apple Foundation Models", "Gemini Nano", "Qwen3 1.7B"; $language: a language's name
+local-ai-writing-ready = { $service } עוזר לכתוב ב-{ $language }.
+
+# $model: "Qwen3 1.7B"; $language: a language's name
+local-ai-writing-plan-download = הורידו את { $model } למטה כדי לקבל עזרה בכתיבה ב-{ $language }.
+
+local-ai-writing-unavailable = שום דבר במכשיר הזה אינו עוזר לכתוב ב-{ $language }.
+
+local-ai-writing-replies-on-open = הצעת תשובות כשמתחילים תשובה
+
+local-ai-writing-replies-on-open-caption = כשאתם משיבים להודעה ועדיין לא כתבתם דבר, מוצעות כמה תשובות קצרות. כל הצעה מפעילה את המודל במכשיר הזה.

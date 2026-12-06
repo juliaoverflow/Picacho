@@ -17,12 +17,24 @@ use super::*;
 pub struct Moved {
     pub before: Mail,
     pub change: Change,
+    /// It was pinned on this computer (`manage::pins`) where it was: moved
+    /// back, it is pinned there again, as a pin its server kept
+    /// (`before.pinned()`) is.
+    pub pinned_here: bool,
 }
 
 impl Backend {
     /// Puts back messages a move took out of their mailboxes. Returns how
     /// many went back.
     pub fn undo_move(&self, a: &Account, moved: &[Moved]) -> Result<usize> {
+        self.undo_moves_which(a, moved).map(|back| back.len())
+    }
+
+    /// `undo_move`, returning which went back: each one's id as it was
+    /// before the move (`Moved::before`). Those already back where they
+    /// were, without a Message-ID to find them by, or no longer where the
+    /// move put them, aren't among them.
+    pub fn undo_moves_which(&self, a: &Account, moved: &[Moved]) -> Result<Vec<String>> {
         ensure!(
             moved
                 .iter()
@@ -30,13 +42,19 @@ impl Backend {
             t!("manage-undo-only-moves-of-this-accounts-mail")
         );
         if moved.is_empty() {
-            return Ok(0);
+            return Ok(Vec::new());
         }
         if a.provider == Provider::Pop3 {
             // Moves are only on this computer: put the rows back as they were.
             let before: Vec<Mail> = moved.iter().map(|m| m.before.clone()).collect();
             self.store.commit_changes(&before, false)?;
-            return Ok(before.len());
+            let pinned: Vec<Mail> = moved
+                .iter()
+                .filter(|m| m.pinned_here)
+                .map(|m| m.before.clone())
+                .collect();
+            self.store.set_local_pins(&pinned, true)?;
+            return Ok(before.into_iter().map(|m| m.id).collect());
         }
         if matches!(
             a.provider,
@@ -55,7 +73,7 @@ impl Backend {
             let all_mail = gmail
                 .then(|| resolve_in(&names, a.provider, Folder::Archive).ok())
                 .flatten();
-            let mut back = 0;
+            let mut back = Vec::new();
             for m in moved {
                 let id = m.before.message_id.trim();
                 if id.is_empty() {
@@ -91,21 +109,25 @@ impl Backend {
                     // Gmail: the label back; All Mail keeps it as it always does.
                     c.session
                         .run_command_and_check_ok(format!("UID COPY {set} {wire}"))?;
-                    back += 1;
+                    back.push(m.before.id.clone());
                     continue;
                 }
                 // COPY alone (above) leaves the mailbox as it is; moving
                 // out of it changes it.
                 c.require_writable(t!("manage-undo-move-messages-back"))?;
-                if c.extensions()?.moves {
-                    c.session
-                        .run_command_and_check_ok(format!("UID MOVE {set} {wire}"))?;
+                // Where it went back to (UIDPLUS's COPYUID), to pin it
+                // there again.
+                let heard = if c.extensions()?.moves {
+                    c.heard(&format!("UID MOVE {set} {wire}"))?
                 } else {
                     c.can_erase(&uids)?;
-                    c.session
-                        .run_command_and_check_ok(format!("UID COPY {set} {wire}"))?;
+                    let heard = c.heard(&format!("UID COPY {set} {wire}"))?;
                     c.erase(&uids)?;
-                }
+                    heard
+                };
+                let back_at = (m.before.pinned() || m.pinned_here)
+                    .then(|| crate::sync::transport::copy_uids(&heard))
+                    .flatten();
                 // The copies in the mailbox it went to are gone from there.
                 let prefix = format!("{}:{target}:{}:", a.id, selected.validity);
                 let gone: Vec<String> = uids.iter().map(|u| format!("{prefix}{u}")).collect();
@@ -127,16 +149,62 @@ impl Backend {
                     self.store
                         .save_mailbox_state(&a.id, &target, Some(&state))?;
                 }
-                back += 1;
+                if let Some((validity, pairs)) = back_at {
+                    self.repin_moved_back(c, a, m, &home, validity, &pairs)?;
+                }
+                back.push(m.before.id.clone());
             }
             Ok(back)
         })
     }
 
+    /// Pins `m` again in `home`, where its move was undone, under the UIDs
+    /// it has there now (`pairs`: old UID, new UID; COPYUID) in `home`'s
+    /// generation `validity`: by `$Pinned` where the mailbox keeps it, else
+    /// on this computer.
+    fn repin_moved_back(
+        &self,
+        c: &mut Connection,
+        a: &Account,
+        m: &Moved,
+        home: &str,
+        validity: u32,
+        pairs: &[(u32, u32)],
+    ) -> Result<()> {
+        let new: Vec<u32> = pairs.iter().map(|(_, new)| *new).collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        let selected = c.select(home)?;
+        if selected.validity != validity {
+            return Ok(());
+        }
+        let keeps = selected.keywords && !selected.read_only && c.has_rights(home, "w")?;
+        if m.before.pinned() && keeps {
+            // Its next listing shows it pinned; failing that, it's unpinned.
+            let _ = c.session.uid_store(
+                uid_ranges(&new),
+                format!("+FLAGS.SILENT ({})", crate::sync::transport::PINNED_KEYWORD),
+            );
+        } else {
+            let rows: Vec<Mail> = new
+                .iter()
+                .map(|uid| {
+                    let mut row = m.before.clone();
+                    row.uid = *uid;
+                    row.id = format!("{}:{home}:{validity}:{uid}", a.id);
+                    row
+                })
+                .collect();
+            self.store.set_local_pins(&rows, true)?;
+        }
+        Ok(())
+    }
+
     /// Proton and JMAP: each message keeps its id, so it moves back by it,
     /// to the folder it was in.
-    fn undo_by_id(&self, a: &Account, moved: &[Moved]) -> Result<usize> {
-        let mut back = 0;
+    fn undo_by_id(&self, a: &Account, moved: &[Moved]) -> Result<Vec<String>> {
+        let mut back = Vec::new();
         for m in moved {
             let home = if m.before.folder == Folder::Other {
                 Change::MoveTo(m.before.remote_folder.clone())
@@ -163,7 +231,23 @@ impl Backend {
             // Exactly where it was: an archive undone from elsewhere goes
             // back to the Archive folder itself, not to one by date.
             self.change_many_now(a, &[now], home)?;
-            back += 1;
+            back.push(m.before.id.clone());
+            // Pinned there again, as it was.
+            if m.before.pinned() || m.pinned_here {
+                let current = if a.ews() {
+                    self.ews_current(a, &m.before)
+                } else {
+                    self.store
+                        .message(&m.before.id)?
+                        .unwrap_or_else(|| m.before.clone())
+                };
+                if m.before.pinned() && crate::manage::pins::server_keeps(a) {
+                    self.change_many_now(a, std::slice::from_ref(&current), Change::Pin(true))?;
+                } else {
+                    self.store
+                        .set_local_pins(std::slice::from_ref(&current), true)?;
+                }
+            }
         }
         Ok(back)
     }

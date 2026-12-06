@@ -334,3 +334,80 @@ organize-favorites-empty = Выберите «Добавить в избранн
 organize-favorite-not-here = Не показана: её учётной записи или папки здесь нет либо она не в этой рабочей области
 
 organize-favorite-move-down = @Ниже
+
+organize-includes-mail-similar-in-meaning = Включая почту, похожую по смыслу
+
+organize-run-extension = Отправить расширению
+
+organize-no-extensions-yet = На этом компьютере ещё не установлено ни одного расширения: см. «Расширения» ниже.
+
+organize-extension-caption = Расширение получает отправителя, получателей, тему и дату сообщения, а также то, что ему позволяет читать его extension.json. Его ответ может только пометить, отметить звёздочкой, добавить метку или заметку, как разрешает его extension.json.
+
+organize-extension-not-installed-here = Его расширение не установлено на этом компьютере
+
+organize-extension-not-allowed-here = Его расширение не запускается на этом компьютере, пока вы не разрешите
+
+organize-extensions-title = Расширения
+
+# $path: the folder extensions are installed in
+organize-extensions-none = Расширений пока нет. Расширение — это папка в { $path } с файлом extension.json, где названы его программа и то, что она может читать и делать: приложение для заметок, трекер задач или CRM смогут получать сообщения от правил и из меню сообщения в виде типизированного JSON.
+
+# $path: the folder extensions are installed in
+organize-extensions-intro = Расширения — это папки в { $path }. Каждое запускается только после разрешения здесь и спрашивает снова, если его extension.json меняет то, что оно запускает или может делать.
+
+organize-extensions-confined = На этом компьютере расширение пишет только в свою папку и в те, что названы в его extension.json, и использует сеть, только если в его extension.json указано "network": true.
+
+organize-extensions-confined-files = На этом компьютере расширение пишет только в свою папку и в те, что названы в его extension.json; эта система не может запретить ему доступ к сети.
+
+organize-extensions-not-confined = Эта система не может ограничить расширение его папками или запретить ему сеть: оно работает с вашими правами, как любая установленная вами программа.
+
+organize-extensions-uses-network = Использует сеть.
+
+# $places: folders, as a list
+organize-extensions-writes-to = Пишет в: { $places }.
+
+organize-extensions-show-folder = Показать папку
+
+organize-extensions-not-allowed = Не разрешено на этом компьютере: правила и меню его не запускают.
+
+organize-extensions-reads-envelope = отправителя, получателей, тему и дату
+
+organize-extensions-reads-text = текст сообщения
+
+organize-extensions-reads-source = всё сообщение
+
+organize-extensions-writes-mark = помечать прочитанным или непрочитанным
+
+organize-extensions-writes-star = отмечать звёздочкой
+
+organize-extensions-writes-label = добавлять метки
+
+organize-extensions-writes-note = дописывать в заметку
+
+# $reads: what it gets, as a list; $writes: what it may do, as a list
+organize-extensions-permissions = Получает: { $reads }. Может: { $writes }.
+
+organize-extensions-permissions-read-only = Получает: { $reads }. Ничего не меняет.
+
+# $name: the extension's name
+organize-extensions-send-to = Отправить в { $name }
+
+organize-extensions-sending = Отправка в { $name }…
+
+# $log: what the extension said it did
+organize-extensions-answered = { $name }: { $log }
+
+# $count: how many messages
+organize-extensions-sent = { $count ->
+    [one] Отправлено в { $name }.
+    [few] Отправлено { $count } сообщения в { $name }.
+    [many] Отправлено { $count } сообщений в { $name }.
+   *[other] Отправлено { $count } сообщения в { $name }.
+}
+
+organize-extensions-refused = { $count ->
+    [one] Оно запросило одно недозволенное действие, которое было пропущено.
+    [few] Оно запросило { $count } недозволенных действия, которые были пропущены.
+    [many] Оно запросило { $count } недозволенных действий, которые были пропущены.
+   *[other] Оно запросило { $count } недозволенного действия, которые были пропущены.
+}

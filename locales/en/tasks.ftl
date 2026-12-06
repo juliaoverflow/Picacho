@@ -103,11 +103,58 @@ tasks-list-deleted = List deleted
 tasks-delete-list-title = Delete List
 tasks-delete-list-body = “{ $name }” and its tasks will be deleted on the service it's kept on. Exchange keeps them in Deleted Items.
 
+## The Board: tasks in columns by status or priority.
+
+tasks-status = Status
+tasks-status-not-started = Not started
+tasks-status-in-progress = In progress
+tasks-status-waiting = Waiting
+tasks-layout = Show tasks as
+tasks-layout-list = List
+tasks-layout-board = Board
+tasks-board-group-by = Group by
+tasks-board-by-status = Status
+tasks-board-no-priority = No priority
+tasks-board-drop-here = Drop tasks here
+tasks-board-nothing-here = No tasks
+tasks-board-show-all = Show all { $n }
+tasks-board-column = { $column }, { $n ->
+    [one] one task
+   *[other] { $n } tasks
+}
+tasks-board-card-done = { $summary }, done
+tasks-subtask-of = Subtask of { $parent }
+tasks-subtasks = { $n ->
+    [one] One subtask
+   *[other] { $n } subtasks
+}
+tasks-move-task = Move “{ $summary }”
+tasks-moved = Moved “{ $summary }” to { $column }
+tasks-put-back = “{ $summary }” is back where it was
+tasks-board-still-saving = Still saving the tasks moved last. Move this one again in a moment.
+
 ## Tasks made from email.
 
 tasks-add-to-tasks = Add to Tasks
 tasks-add-to-tasks-button = @Add to tasks
 tasks-add-selection-to-tasks = Add selection to Tasks
+tasks-extract-action-items = Extract Action Items
+tasks-added-action-items = { $count ->
+    [one] Added one action item to Tasks
+   *[other] Added { $count } action items to Tasks
+}
+tasks-added-action-items-but = { $count ->
+    [one] Added one action item to Tasks; the rest couldn't be added: { $error }
+   *[other] Added { $count } action items to Tasks; the rest couldn't be added: { $error }
+}
+tasks-action-items-already-tasks = This conversation's action items are in Tasks already
+tasks-reading-action-items = Reading this conversation for action items…
+tasks-no-action-items-found = No deadlines or action items found in this conversation
+tasks-action-items-encrypted = No action items found; encrypted messages were left out, so their words stay out of your tasks
+tasks-action-items-removed = { $count ->
+    [one] Task removed
+   *[other] { $count } tasks removed
+}
 
 ## Task services.
 

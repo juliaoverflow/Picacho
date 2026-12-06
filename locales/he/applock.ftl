@@ -85,3 +85,247 @@ applock-answer-desktop-search-while-encrypted = מענה לחיפוש בשולח
 applock-answer-desktop-search-while-encrypted-caption = כל תוכנית במפגש שולחן העבודה שלכם יכולה לפנות לחיפוש של Picacho. כשהאפשרות כבויה, חיפוש בשולחן העבודה לא מוצא דואר כל עוד מסד הנתונים מוצפן.
 applock-system-authentication-caption = מקבל את מה שהכניסה למחשב שלכם מקבלת, כמו סיסמת החשבון שלכם.
 applock-windows-hello-caption = מקבל את הפנים, טביעת האצבע או קוד ה-PIN של Windows Hello שלכם.
+
+# src/display/applock_keys.rs: security keys in the app lock and for the database.
+
+applock-keys-security-key-pin = קוד PIN של מפתח האבטחה
+
+applock-keys-that-key-doesnt-unlock = מפתח האבטחה הזה לא פותח את הנעילה של Picacho.
+
+applock-keys-security-key-n = מפתח אבטחה { $n }
+
+applock-keys-the-key-unlocks-picacho = מפתח האבטחה פותח עכשיו את הנעילה של Picacho
+
+applock-keys-the-key-opens-the-database = מפתח האבטחה פותח עכשיו את מסד הנתונים המקומי
+
+applock-keys-the-keychain-keeps-the-key-again = מחזיק המפתחות של המערכת שומר שוב את מפתח מסד הנתונים
+
+applock-keys-continue = המשך
+
+applock-keys-use-security-key = שימוש במפתח אבטחה
+
+applock-keys-remove = הסרה
+
+applock-keys-unlock-with-a-security-key = פתיחת הנעילה במפתח אבטחה
+
+applock-keys-unlock-caption = חברו מפתח אבטחה מסוג FIDO2 (YubiKey,‏ Nitrokey,‏ SoloKey,‏ Token2…) וגעו בו, והזינו את קוד ה-PIN שלו אם יש לו. נדרשת לו ההרחבה hmac-secret, שיש לרוב מפתחות FIDO2.
+
+applock-keys-require-a-security-key-to-open = דרישת מפתח אבטחה לפתיחת Picacho
+
+applock-keys-database-off-caption = שומר את מפתח מסד הנתונים רק כשהוא מוגן במפתח האבטחה שלכם, ולא במחזיק המפתחות של המערכת: Picacho נפתח כשמחברים מפתח ונוגעים בו. עד אז הדואר לא נבדק ברקע. הגדירו גם מפתח רזרבי: בלי אף מפתח, אי אפשר לקרוא את מסד הנתונים.
+
+applock-keys-database-on-caption = מפתח מסד הנתונים נשמר רק כשהוא מוגן במפתחות האלה. Picacho נפתח כשמחברים אחד מהם ונוגעים בו, ועד אז הדואר לא נבדק ברקע. הסרת המפתח האחרון מחזירה את מפתח מסד הנתונים למחזיק המפתחות של המערכת.
+
+applock-keys-add-security-key = הוספת מפתח אבטחה
+
+applock-keys-add-another-key = הוספת מפתח נוסף
+
+applock-keys-use-your-security-key-or = השתמשו במפתח האבטחה או הזינו את קוד הגישה.
+
+applock-required-by-organization = הארגון שלכם דורש את נעילת האפליקציה, ולכן אי אפשר לכבות אותה.
+
+applock-encryption-required-by-organization = הארגון שלכם דורש שמסד הנתונים המקומי יהיה מוצפן, ולכן אי אפשר לפענח אותו.
+
+applock-policy-encrypting = הארגון שלכם דורש שמסד הנתונים המקומי יהיה מוצפן: מצפין אותו עכשיו.
+
+applock-policy-encryption-failed = הארגון שלכם דורש שמסד הנתונים המקומי יהיה מוצפן, אך לא ניתן היה להצפין אותו: { $e }. Picacho ינסה שוב בפתיחה הבאה.
+
+applock-policy-choose-passcode = בחירת קוד גישה
+
+applock-policy-choose-passcode-caption = הארגון שלכם דורש קוד גישה של 4 תווים לפחות כדי לפתוח את Picacho.
+
+applock-policy-lock-after-caption = { $minutes ->
+        [0] הארגון שלכם דורש את קוד הגישה מיד כשעוזבים את Picacho.
+        [one] הארגון שלכם מתיר לכל היותר דקה אחת.
+        [two] הארגון שלכם מתיר לכל היותר שתי דקות.
+       *[other] הארגון שלכם מתיר לכל היותר { $minutes } דקות.
+    }
+
+applock-policy-title = בניהול הארגון שלכם
+
+applock-policy-explained = המדיניות של הארגון שלכם קובעת את אלה, ואי אפשר לשנות אותם כאן:
+
+applock-policy-read-from = נקרא מ-{ $sources }.
+
+applock-policy-sets-encryption = מסד הנתונים המקומי מוצפן.
+
+applock-policy-sets-lock = נעילת האפליקציה פועלת.
+
+applock-policy-sets-lock-after = { $minutes ->
+        [0] Picacho ננעל מיד כשעוזבים אותו.
+        [one] Picacho ננעל אחרי דקה אחת לכל היותר של היעדרות.
+        [two] Picacho ננעל אחרי שתי דקות לכל היותר של היעדרות.
+       *[other] Picacho ננעל אחרי { $minutes } דקות לכל היותר של היעדרות.
+    }
+
+applock-policy-sets-no-external-ai = דואר אינו נשלח לעולם לשירותי תרגום או בינה מלאכותית מחוץ למכשיר הזה.
+
+applock-policy-sets-no-cloud = קבצים מצורפים גדולים אינם משותפים מאחסון בענן.
+
+applock-policy-sets-cloud-only = קבצים מצורפים גדולים משותפים רק מ-{ $storages }.
+
+applock-policy-sets-proxy-locked = החיבורים עוברים כפי שהיא קובעת (הגדרות ← רשת).
+
+applock-policy-sets-proxy-default = החיבורים עוברים כפי שהיא מציעה עד שתבחרו אחרת (הגדרות ← רשת).
+
+applock-policy-sets-authorities = { $count ->
+        [one] רשות אישורים אחת מהימנה (הגדרות ← רשת).
+        [two] שתי רשויות אישורים מהימנות (הגדרות ← רשת).
+       *[other] { $count } רשויות אישורים מהימנות (הגדרות ← רשת).
+    }
+
+applock-policy-sets-sso = כתובות ב-{ $domains } נכנסות דרך { $issuer }.
+
+applock-policy-sets-no-cli-automation = תוכניות אינן יכולות לשאול את Picacho על דואר דרך שורת הפקודה שלו.
+
+applock-policy-sets-no-mcp = סוכני בינה מלאכותית (שרתי Model Context Protocol) אינם יכולים לשאול את Picacho על דואר.
+
+applock-policy-sets-no-automation = תוכניות אינן יכולות לשאול את Picacho על דואר.
+
+applock-policy-sets-automation-scopes = אפשר לתת לתוכניות רק: { $scopes }.
+
+applock-policy-unreadable = לא ניתן היה לקרוא את המדיניות ב-{ $source }: { $error }
+
+applock-policy-insecure = אפשר לשנות את { $path } גם בידי מי שאינם מנהלי המערכת, ולכן לא משתמשים בו.
+
+applock-policy-invalid = ההגדרה { $key } במדיניות אינה תקינה, ולכן לא משתמשים בה.
+
+applock-policy-invalid-restricting = ההגדרה { $key } במדיניות אינה תקינה, ולכן לתוכניות במחשב הזה לא מותר דבר ממה שהייתה יכולה להתיר.
+
+applock-policy-unknown = ההגדרה { $key } במדיניות אינה הגדרה ש-Picacho מכיר.
+
+applock-policy-certificate = התעודה { $entry } במדיניות אינה מהימנה: { $error }
+
+applock-policy-path-not-absolute = קובץ תעודה מצוין לפי הנתיב המלא שלו
+
+applock-policy-too-large = הוא גדול מדי
+
+applock-policy-not-an-object = הוא אינו אובייקט JSON
+
+applock-programs-title = תוכניות במחשב הזה
+
+applock-programs-pause = השהיית גישת סוכנים
+
+applock-programs-pause-caption = עוצר מיד סקריפטים וסוכני בינה מלאכותית מלקבל כל מידע על הדואר שלכם, יהיה אשר תתירו למטה. הבחירות שלכם נשמרות לשעה שתכבו את ההשהיה.
+
+applock-programs-pause-on-caption = גישת הסוכנים מושהית: תוכניות אינן מקבלות מידע על הדואר שלכם עד שתכבו את ההשהיה. הן עדיין יכולות לנעול את Picacho.
+
+applock-programs-scope = מה תוכניות יכולות לשאול
+
+applock-programs-scope-off = כלום
+
+applock-programs-scope-read-metadata = ספירות ושולחים
+
+applock-programs-scope-read-body = קריאת דואר
+
+applock-programs-scope-triage-and-drafts = קריאה וטיוטות
+
+applock-programs-scope-pim-write = קריאה, טיוטות ויומנים
+
+applock-programs-scope-off-caption = תוכניות שרצות בשמכם, כמו סקריפטים וסוכני בינה מלאכותית שמשתמשים ב-“picacho”, אינן מקבלות מידע על הדואר שלכם. הן עדיין יכולות לנעול את Picacho.
+
+applock-programs-scope-read-metadata-caption = תוכניות יכולות לספור דואר שלא נקרא, לבדוק אם הגיע דואר חדש ולחפש לפי שולח, נושא, תאריך, תיקייה וסימונים. הן לעולם אינן רואות מה כתוב בהודעה.
+
+applock-programs-scope-read-body-caption = תוכניות יכולות גם לחפש מה כתוב בהודעות ולראות את התצוגות המקדימות שלהן.
+
+applock-programs-scope-triage-and-drafts-caption = תוכניות יכולות גם לכתוב טיוטות, לשנות אותן ולמחוק אותן, ולפתוח הודעות חדשות כדי שתסיימו אותן. דבר אינו נשלח בלעדיכם.
+
+applock-programs-scope-pim-write-caption = תוכניות יכולות גם לשנות יומנים, אנשי קשר ומשימות, במקום ש-Picacho מאפשר להן.
+
+applock-programs-scopes-by-organization = הארגון שלכם בוחר אילו מאלה אפשר לתת לתוכניות.
+
+applock-programs-scope-not-allowed = הארגון שלכם אינו מתיר לתת זאת לתוכניות.
+
+applock-programs-cli-off-by-organization = הארגון שלכם אינו מתיר לתוכניות לשאול את Picacho על דואר דרך שורת הפקודה שלו.
+
+applock-programs-accounts = חשבונות שתוכניות רואות
+
+applock-programs-accounts-caption = תוכניות אינן יודעות דבר על חשבון שכובה כאן. חשבונות שתוסיפו בהמשך כבויים אם כיביתם אחד.
+
+applock-programs-choose-folders = בחירת תיקיות
+
+applock-programs-hide-folders = הסתרת תיקיות
+
+applock-programs-hide-codes = הסתרת קודי כניסה מתוכניות
+
+applock-programs-hide-codes-caption = קודים במה שתוכניות קוראות מוצגים כנקודות.
+
+applock-programs-hide-secrets = הסתרת סיסמאות ומפתחות מתוכניות
+
+applock-programs-hide-secrets-caption = סיסמאות, אסימונים ומפתחות במה שתוכניות קוראות מוסרים.
+
+applock-programs-allowed-folders = תיקיות מוסתרות שתוכנות יכולות להשתמש בהן
+
+applock-programs-allowed-folders-caption = תוכנות לא יכולות לצרף קבצים מתיקיות ששמן מתחיל בנקודה (כמו ‎.ssh או ‎.config), שבהן נשמרים מפתחות והגדרות, וגם לא לשמור בהן קבצים מצורפים. הוסיפו כאן תיקייה כדי לאפשר להן להשתמש בה בכל זאת; תיקיות מוסתרות בתוכה נשארות חסומות.
+
+applock-programs-add-allowed-folder = הוספת תיקייה…
+
+applock-programs-choose-allowed-folder = בחירת תיקייה שתוכנות יכולות להשתמש בה
+
+applock-programs-remove-allowed-folder = הסרה
+
+applock-programs-folder-refused = לא ניתן לתת לתוכנות את „{ $path }” ({ $reason }): זו תיקיית מערכת, הנתונים של אפליקציה או של Picacho עצמה.
+
+applock-programs-too-many-folders = אפשר לתת לתוכנות { $max } תיקיות לכל היותר.
+
+applock-programs-locked-and-encrypted = כש-Picacho נעול, תוכניות אינן רואות דואר. הן לעולם אינן רואות מה כתוב בדואר שמוצפן מקצה לקצה, ולא בדואר בתיבות Proton או בתיבות Pinal Mail עם גישת אפס.
+
+applock-activity-title = פעילות סוכנים
+
+applock-activity-log = בקשות מתוכניות
+
+applock-activity-caption = מה סקריפטים וסוכני בינה מלאכותית שאלו את Picacho במחשב הזה: מתי, מאיזה פרופיל, מה ביקשו, החשבון ואיך זה הסתיים. מה שכתוב בדואר ומה שחיפשו אינם נרשמים לעולם. נשמרות { $kept } הבקשות החדשות ביותר.
+
+applock-activity-refresh = רענון
+
+applock-activity-clear = ניקוי היומן
+
+applock-activity-show-more = הצגת עוד
+
+applock-activity-loading = טוען…
+
+applock-activity-empty = עדיין אף תוכנית לא שאלה את Picacho דבר.
+
+applock-activity-client-cli = שורת פקודה
+
+applock-activity-client-mcp = סוכן בינה מלאכותית (MCP)
+
+applock-activity-all-accounts = כל החשבונות
+
+applock-activity-in-profile = { $account } · פרופיל “{ $profile }”
+
+applock-activity-status-ok = נענתה
+
+applock-activity-status-partial = בוצעה חלקית
+
+applock-activity-status-dry-run = נבדקה, לא בוצעה
+
+applock-activity-status-paused = נדחתה: גישת הסוכנים מושהית
+
+applock-activity-status-scope = נדחתה: לא מותרת
+
+applock-activity-status-policy = נדחתה על ידי הארגון שלכם
+
+applock-activity-status-locked = נדחתה: Picacho היה נעול
+
+applock-activity-status-no-such-account = אין חשבון כזה
+
+applock-activity-status-no-such-message = אין הודעה כזו
+
+applock-activity-status-declined = לא בוצעה: לא התרתם אותה
+
+applock-activity-status-confirmation-required = לא בוצעה: נדרש אישור שלכם
+
+applock-activity-status-failed = נכשלה ({ $code })
+
+applock-activity-unknown-command = בקשה שלא ניתן לקרוא
+
+applock-activity-status-busy = נדחתה: יותר מדי בבת אחת
+
+applock-activity-status-cancelled = בוטלה
+
+applock-activity-status-unreadable = נדחתה: לא ניתן היה לקרוא אותה
+
+applock-programs-mcp-off-by-organization = הארגון שלכם אינו מתיר לסוכני בינה מלאכותית לשאול את Picacho על דואר דרך „picacho mcp”.
+
+applock-activity-client-other = תוכנית אחרת

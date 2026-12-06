@@ -15,3 +15,23 @@ contact-panel-no-attachments = לא שותפו קבצים מצורפים לאח�
 contact-panel-browse-attachments = עיון בכל הקבצים המצורפים שלהם
 contact-panel-upcoming-events = אירועים קרובים
 contact-panel-no-events = אין אירועים קרובים איתם
+
+contact-panel-signature-found = נמצא בחתימה שלהם
+
+contact-panel-signature-newer = חדש יותר בחתימה שלהם
+
+contact-panel-signature-add = הוספת איש קשר
+
+contact-panel-signature-update = עדכון איש הקשר
+
+contact-panel-signature-review = בדיקה
+
+contact-panel-signature-dismiss = @סגירה
+
+contact-panel-signature-added = { $name } נוסף לאנשי הקשר.
+
+contact-panel-signature-updated = { $name } עודכן באנשי הקשר.
+
+contact-panel-signature-banner = בחתימה שלו: { $details }
+
+contact-panel-signature-banner-newer = חדש יותר בחתימה שלו: { $details }

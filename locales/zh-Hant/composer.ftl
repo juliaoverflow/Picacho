@@ -257,3 +257,55 @@ composer-autocrypt-not-now = 暫時不要
 composer-autocrypt-discourages-encrypting = 部分收件人可能無法讀取加密郵件：他們的金鑰已過舊（他們寄來的郵件已有一段時間沒有附上金鑰），或只來自其他人的郵件。
 composer-autocrypt-no-key-yet = 部分收件人目前還沒有已知的金鑰；Picacho 會在寄出時尋找，並告訴你誰沒有金鑰。
 composer-autocrypt-discouraged-doubt = 部分收件人可能無法讀取加密郵件：他們的金鑰已過舊，或只來自其他人的郵件（Autocrypt）。
+
+composer-available-times = 插入空閒時間…
+composer-available-title = 插入空閒時間
+composer-available-close = 關閉空閒時間
+composer-available-explained = 根據日曆，在游標處寫入你工作時間內的空閒時間。
+composer-available-length = 會議時長
+composer-available-minutes = { $minutes } 分鐘
+composer-available-within = 時間範圍
+composer-available-days = { $days } 天
+composer-available-also-in = 同時顯示此時區的時間
+composer-available-zone-hint = 對方的城市或時區（選填）
+composer-available-looking = 正在查看你的日曆…
+composer-available-none = 這段時間內的工作時間沒有空閒。
+composer-available-no-calendar = 請連接日曆以提供你的空閒時間。
+composer-available-insert = 插入
+composer-slash-available = 空閒時間
+composer-slash-available-detail = 日曆中的空閒時間
+
+# Plus addressing (you+tag@domain) in From.
+composer-plus-tag = +標籤
+composer-plus-tag-make = 從為收件人建立的 +標籤 地址傳送
+composer-plus-tag-another = 建立另一個標籤
+composer-plus-tag-remove = 從不含標籤的地址傳送
+composer-plus-tag-placeholder = 標籤
+composer-plus-tag-invalid = 「{ $tag }」不能作為標籤：請使用字母、數字、「-」、「_」或「.」，最多 40 個。
+
+## 寫作協助（src/display/composer/assist.rs）
+
+composer-assist = 寫作協助
+composer-assist-menu-caption = 會處理你選取的內容，或你寫的全部內容。
+composer-assist-replies = 建議回覆
+composer-assist-expand = 寫成完整內容
+composer-assist-professional = 改為專業語氣
+composer-assist-friendly = 改為親切語氣
+composer-assist-concise = 精簡內容
+composer-assist-proofread = 校對
+composer-assist-slash-detail = 寫作協助，在這部裝置上執行
+composer-assist-working = 正在這部裝置上撰寫…
+composer-assist-stop = 停止
+composer-assist-close = 關閉
+composer-assist-try-again = 再試一次
+composer-assist-replace = 取代
+composer-assist-open-settings = 開啟設定
+composer-assist-unchanged = 不需要修正。
+composer-assist-ready = 建議已備妥。
+composer-assist-replies-ready = 已建議 { $count } 則回覆。
+composer-assist-changes = { $count } 處更動
+composer-assist-written-by = 由 { $service } 撰寫。寄出前請先檢查：內容可能有誤。
+composer-assist-on-device = 在這部裝置上執行。不會傳送到任何地方，也不會被保留。
+composer-assist-not-in-html = 寫作協助處理的是郵件的文字，不適用於手寫的 HTML。
+composer-assist-select-text = 這個部分有圖片、表格或線條。請選取要處理的文字。
+composer-assist-changed = 文字在撰寫之後已有變更。請再試一次。

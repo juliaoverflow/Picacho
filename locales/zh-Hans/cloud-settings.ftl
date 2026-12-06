@@ -53,3 +53,6 @@ cloud-settings-dropbox-links-expire-caption = 会失效的链接需要付费的 
 cloud-settings-icloud-explained = 文件会放在 iCloud Drive 中 Picacho 的文件夹内，上传完成后，iCloud 会产生一个链接，任何人都可以从中下载副本。链接的有效期限由 iCloud 决定。
 cloud-settings-no-proton-account = 请添加 Proton 账号（直接登录 Proton，而非透过 Bridge），以使用其 Proton Drive。
 cloud-settings-proton-account-caption = 使用账号本身的 Proton Drive，并透过账号的登录。文件会先在这部设备上加密再上传；链接的密码接在 # 之后。
+cloud-settings-not-allowed = 已设置 { $host }，但你的组织不允许使用它：大型附件会通过邮件发送。
+cloud-settings-turned-off-by-organization = 你的组织不允许通过云端存储共享大型附件。
+cloud-settings-limited-by-organization = 你的组织只允许使用此处列出的存储服务。

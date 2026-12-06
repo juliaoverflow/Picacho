@@ -3,6 +3,7 @@
 //! hovering links or scrolling never stalls the window.
 use super::accessible::{AccessibleTree, Rect, Sources};
 use super::document::{ContextTarget, EmailDocument, Scroller, Tone};
+use super::resources::BlockedTrackers;
 use crate::manage::model::InlineParts;
 use blitz_dom::Document;
 use blitz_traits::events::{
@@ -163,6 +164,9 @@ pub enum Output {
     AccessibleBounds(Vec<Rect>),
     /// The renderer failed on this email; nothing more will come.
     Failed,
+    /// The trackers the email asked for and didn't get so far, sent when
+    /// the count changes.
+    Trackers(BlockedTrackers),
     Thumbnail {
         revision: u64,
         /// Device pixels, padded (see `TILE`), and those the email fills.
@@ -234,9 +238,32 @@ impl Clicks {
 /// for a thumbnail: most email templates are designed for 600 pixels.
 const THUMBNAIL_LAYOUT: u32 = 640;
 
-/// Starts a document thread. Dropping the returned sender ends it, which
-/// drops the document and cancels its resource work.
+/// Starts a document thread for no account in particular (tests).
+#[cfg(test)]
 pub fn spawn(
+    html: String,
+    inline: Arc<InlineParts>,
+    blocked: bool,
+    tone: Tone,
+    generation: u64,
+    out: UnboundedSender<Update>,
+) -> mpsc::Sender<Command> {
+    spawn_for(
+        Default::default(),
+        html,
+        inline,
+        blocked,
+        tone,
+        generation,
+        out,
+    )
+}
+
+/// Starts a document thread, whose remote content goes by `route` (the
+/// message's account's network). Dropping the returned sender ends it,
+/// which drops the document and cancels its resource work.
+pub fn spawn_for(
+    route: crate::sync::proxy::Route,
     html: String,
     inline: Arc<InlineParts>,
     blocked: bool,
@@ -248,6 +275,8 @@ pub fn spawn(
     let _ = std::thread::Builder::new()
         .name("picacho-html".into())
         .spawn(move || {
+            // The document's resources take the route as they're made.
+            let _route = route.enter();
             // A renderer panic on some email must not leave its view waiting
             // forever: say so, and the reader offers the plain text.
             let failed = out.clone();
@@ -301,6 +330,10 @@ fn run(
     // its boxes are measured from.
     let mut accessible: Option<(AccessibleTree, Sources)> = None;
     let mut wants_accessible = false;
+    // The trackers' count last looked at (see `Output::Trackers`): its
+    // revision, `None` for a document not looked at yet.
+    let mut trackers_seen: Option<u64> = None;
+    let mut trackers_sent = BlockedTrackers::default();
     loop {
         // While resources are arriving, look every 40 ms for them; once
         // none are, sleep until a command comes rather than waking 25 times
@@ -485,6 +518,7 @@ fn run(
             {
                 let zoom = doc.text_zoom();
                 doc = EmailDocument::with_parts(&html, inline.clone(), blocked, Tone::InvertedDark);
+                trackers_seen = None;
                 doc.set_screen(screen.0, screen.1);
                 doc.set_text_zoom(zoom);
                 height = doc.layout(width);
@@ -494,6 +528,17 @@ fn run(
             height = doc.content_height();
         }
         let zoom = doc.zoom();
+        let revision_now = doc.trackers_revision();
+        if trackers_seen != Some(revision_now) {
+            trackers_seen = Some(revision_now);
+            let now = doc.blocked_trackers();
+            if now != trackers_sent {
+                trackers_sent = now.clone();
+                if !send(Output::Trackers(now)) {
+                    return;
+                }
+            }
+        }
         // For screen readers: the email's structure, built again by a layout
         // (a narrower one can show other content), its boxes measured again
         // by a restyle. Only what changed is sent.

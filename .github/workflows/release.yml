@@ -437,6 +437,7 @@ jobs:
             $target = (Get-PicachoArchitecture $env:ARCH).RustTarget
             New-Item -ItemType Directory -Force out\exe | Out-Null
             Copy-Item "target\$target\release\picacho.exe" out\exe\picacho.exe
+            Copy-Item "target\$target\release\picacho-cli.exe" out\exe\picacho-cli.exe
             Copy-Item -Recurse "target\widgets\$($env:ARCH)" out\widgets
             $digest = Get-PicachoTreeDigest out
             "digest_$($env:ARCH)=$digest" >> $env:GITHUB_OUTPUT
@@ -448,7 +449,7 @@ jobs:
           }
       - uses: actions/upload-artifact@v4
         with:
-          # A release's unsigned build (picacho.exe and the widgets), for
+          # A release's unsigned build (picacho.exe, picacho-cli.exe and the widgets), for
           # windows-sign alone; a pull request's unsigned MSI.
           name: ${{ needs.prepare.outputs.publish == 'true' && format('windows-build-{0}', matrix.arch) || format('windows-unsigned-{0}', matrix.arch) }}
           path: out/
@@ -499,10 +500,13 @@ jobs:
             foreach ($name in $missing) { Write-Host "::error::The windows-signing environment's variable $name is not set" }
             exit 1
           }
-          # Exactly what the build job made: picacho.exe alone in exe\, the
-          # widgets' build in widgets\, every file as it hashed them.
-          $exeFiles = @(Get-ChildItem -File -Recurse -Force build\windows\exe)
-          if ($exeFiles.Count -ne 1 -or $exeFiles[0].Name -ne "picacho.exe") { throw "Expected picacho.exe alone, got: $($exeFiles.Name -join ', ')" }
+          # Exactly what the build job made: picacho.exe and its console
+          # shim picacho-cli.exe alone in exe\, the widgets' build in
+          # widgets\, every file as it hashed them.
+          $exeFiles = @(Get-ChildItem -File -Recurse -Force build\windows\exe | ForEach-Object Name)
+          if ($exeFiles.Count -ne 2 -or $exeFiles -notcontains "picacho.exe" -or $exeFiles -notcontains "picacho-cli.exe") {
+            throw "Expected picacho.exe and picacho-cli.exe alone, got: $($exeFiles -join ', ')"
+          }
           $top = @(Get-ChildItem -Force build\windows | ForEach-Object Name | Sort-Object)
           if (($top -join ",") -ne "exe,widgets") { throw "Expected exe and widgets, got: $($top -join ', ')" }
           Import-Module scripts\windows\Widgets.psm1
@@ -530,7 +534,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
           LABEL: ${{ needs.prepare.outputs.label }}
         run: |
-          # Signs picacho.exe and PicachoWidgets.exe, makes and signs the
+          # Signs picacho.exe, picacho-cli.exe and PicachoWidgets.exe, makes and signs the
           # widgets' package, builds the MSIs around them, signs them, and
           # checks every signature (valid, timestamped, PICACHO_SIGN_SUBJECT's).
           & scripts\bundle-windows.ps1 release -Arch $env:ARCH -Stage package -ExeDir build\windows\exe -WidgetsDir build\windows\widgets
@@ -658,7 +662,9 @@ jobs:
           **Linux:** `flatpak install --from https://linux.repo.pinal.tech/tech.pinal.picacho.stable.flatpakref` (beta: `tech.pinal.picacho.beta.flatpakref`), or install a `.flatpak` bundle below. Without Flatpak: the `.deb` for Debian, Ubuntu and their relatives (`sudo apt install ./picacho-…-x86_64.deb`), the `.rpm` for Fedora, openSUSE and theirs (`sudo dnf install ./picacho-…-x86_64.rpm`), or the `.AppImage`, which runs on any of them without installing (`chmod +x`, then open it). They need a system from 2022 or later (glibc 2.35); `aarch64` is for 64-bit Arm. The `.deb` and `.rpm` add the KDE Plasma widgets (Inbox, Unread Mail, Calendar, Packages and Receipts), mail in GNOME'"'"'s and KDE'"'"'s searches, and unlocking with your computer'"'"'s sign-in.
 
           **Windows:** download the `.msi` below (`-x64` for most computers, `-arm64` for Windows on Arm), which installs for the current user without administrator rights and includes the Windows 11 widgets. The installer and the app are signed by Pinal Tech (see **Properties → Digital Signatures**). While a new release builds up reputation with SmartScreen, Windows may still ask before running it: choose **More info**, then **Run anyway**.'
-          assets="out/*.apk out/play/*.apk out/*.flatpak out/*.deb out/*.rpm out/*.AppImage out/*.AppImage.zsync out/*.msi"
+          # The Flatpak's command-line wrapper for the host, beside the bundles.
+          cp packaging/linux/picacho-flatpak out/picacho-flatpak
+          assets="out/*.apk out/play/*.apk out/*.flatpak out/picacho-flatpak out/*.deb out/*.rpm out/*.AppImage out/*.AppImage.zsync out/*.msi"
           if [ "${{ needs.prepare.outputs.channel }}" = beta ]; then
             # One rolling pre-release: replace the last beta and move its tag.
             {

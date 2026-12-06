@@ -65,7 +65,7 @@ fn head(text: &str, bytes: usize) -> &str {
 
 /// `text` without `<think>…</think>` blocks (any case), and without
 /// whatever follows an unclosed `<think>`.
-fn without_thinking(text: &str) -> String {
+pub(crate) fn without_thinking(text: &str) -> String {
     // ASCII lowercasing keeps every byte where it was.
     let lower = text.to_ascii_lowercase();
     let mut out = String::with_capacity(text.len());

@@ -60,6 +60,16 @@ pub enum Kind {
     Refund,
 }
 
+impl Kind {
+    /// Its name for other programs, in every language.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Purchase => "purchase",
+            Self::Refund => "refund",
+        }
+    }
+}
+
 /// Where a receipt was found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Source {
@@ -67,6 +77,16 @@ pub enum Source {
     Markup,
     /// The message's subject and text.
     Text,
+}
+
+impl Source {
+    /// Its name for other programs, in every language.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Markup => "markup",
+            Self::Text => "text",
+        }
+    }
 }
 
 /// What a line of a receipt is.
@@ -83,6 +103,22 @@ pub enum LineKind {
     /// amount below zero).
     Discount,
     Total,
+}
+
+impl LineKind {
+    /// Its name for other programs, in every language.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Item => "item",
+            Self::Subtotal => "subtotal",
+            Self::Shipping => "shipping",
+            Self::Fee => "fee",
+            Self::Tip => "tip",
+            Self::Tax => "tax",
+            Self::Discount => "discount",
+            Self::Total => "total",
+        }
+    }
 }
 
 /// A line of a receipt: an item, a tax, a discount, the total…

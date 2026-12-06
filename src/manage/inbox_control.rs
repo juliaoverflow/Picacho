@@ -16,6 +16,9 @@
 //! - **Notifications**: everything, only Primary's and VIPs', or only
 //!   VIPs'; categories kept silent; quiet hours (scheduled Do Not Disturb
 //!   windows, and a pause until a given time) that VIPs may break through.
+//! - **Delivery** (`delivery`): new mail surfacing in the inbox only at the
+//!   times chosen, or when delivered by hand, VIPs' straight away. Held
+//!   mail isn't announced until it's delivered.
 //!
 //! Every place new mail is announced (the window, the background monitor,
 //! Proton's pushes) asks `InboxControl::announces`. Saved as one Store
@@ -262,16 +265,22 @@ pub struct InboxControl {
     pub vips: Vec<String>,
     pub screener: Screener,
     pub notifications: Notifications,
+    /// When new mail surfaces in the inbox (`delivery`).
+    pub delivery: super::delivery::Delivery,
 }
 
 impl InboxControl {
     /// As saved; the first time, with the inbox categories' older "notify
     /// only for Primary" carried over.
     pub fn load(store: &Store) -> Self {
-        match store.preference(PREFERENCE) {
+        let mut control = match store.preference(PREFERENCE) {
             Some(json) => serde_json::from_str(&json).unwrap_or_default(),
             None => Self::from_categories(&Categorizing::load(store)),
-        }
+        };
+        // Shared with other computers (`settings_sync`): read as written
+        // there, perhaps by another version.
+        control.delivery.normalize();
+        control
     }
     /// The settings before any were saved: as the categories' older
     /// switch had them.
@@ -372,7 +381,7 @@ impl InboxControl {
         category: impl FnOnce() -> Category,
         now: &DateTime<Tz>,
     ) -> bool {
-        if screened {
+        if screened || self.holds(m, now) {
             return false;
         }
         if self.is_vip(&m.from) {
@@ -438,6 +447,10 @@ impl Gate {
             workspaces: super::workspaces::Workspaces::load(store),
         }
     }
+    /// Whether `m` waits for the next delivery now (`delivery`).
+    pub fn holds(&self, m: &Mail) -> bool {
+        self.control.holds(m, &Local::now())
+    }
     /// Whether `m` waits in the Screener.
     pub fn screens(&self, m: &Mail) -> bool {
         self.known
@@ -454,19 +467,34 @@ impl Gate {
         self.announces_with(m, false, content)
     }
     /// `announces`; `forced` for mail in a watched conversation
-    /// (`Organizing::forces`), announced as a VIP's is.
+    /// (`Organizing::forces`), announced as a VIP's is. Mail held for the
+    /// next delivery (`delivery`) isn't, watched or not: it's announced
+    /// when delivered.
     pub fn announces_with(
         &self,
         m: &Mail,
         forced: bool,
         content: impl FnOnce() -> super::categories::Content,
     ) -> bool {
+        self.announces_at(m, forced, content, &Local::now())
+    }
+    /// `announces_with`, as it would decide at `now`: for an announcement
+    /// scheduled ahead (iOS shows the next delivery's at its time,
+    /// `delivery::plan_next`).
+    pub fn announces_at(
+        &self,
+        m: &Mail,
+        forced: bool,
+        content: impl FnOnce() -> super::categories::Content,
+        now: &DateTime<Local>,
+    ) -> bool {
+        let now = *now;
         // Mail to an account the workspace on keeps quiet.
-        if !self.workspaces.announces_account(&m.account, &Local::now()) {
+        if !self.workspaces.announces_account(&m.account, &now) {
             return false;
         }
         if forced {
-            return self.control.announces_forced(&Local::now());
+            return !self.control.holds(m, &now) && self.control.announces_forced(&now);
         }
         let screened = self.screens(m);
         let categories = &self.categories;
@@ -482,7 +510,7 @@ impl Gate {
                 let known = known.as_ref().unwrap_or(&empty);
                 categories.fold(super::categories::decide(m, content(), categories, known))
             },
-            &Local::now(),
+            &now,
         )
     }
 }

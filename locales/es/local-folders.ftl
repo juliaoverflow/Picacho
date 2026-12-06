@@ -42,6 +42,28 @@ local-folders-location-overlaps = Carpetas locales no se puede guardar ahí: eli
 
 local-folders-location-not-empty = Elige una carpeta vacía o una que solo contenga carpetas Maildir: Carpetas locales trata como correo todas las carpetas que contiene.
 
+## Mantenidas sincronizadas por otra app (mbsync, isync, offlineimap)
+
+local-folders-synced = Mantener sincronizadas con otra app (mbsync, offlineimap)
+
+local-folders-synced-on = Los archivos de Carpetas locales quedan en claro para la app que los sincroniza, y los cambios que ella hace se ven aquí al instante.
+
+local-folders-synced-off = Los archivos de Carpetas locales vuelven a cifrarse mientras los datos de Picacho lo estén.
+
+local-folders-synced-needs-location = Solo una ubicación que hayas elegido puede mantenerse sincronizada por otra app.
+
+local-folders-layout-nested = Carpetas dentro de carpetas («Verbatim» de mbsync)
+
+local-folders-layout-maildir-plus = Maildir++: Recibidos arriba, .Carpeta.Subcarpeta
+
+local-folders-layout-flat = Plana: Carpeta.Subcarpeta (offlineimap)
+
+local-folders-name-dots-flat = Aquí los nombres de carpeta no pueden contener un punto: esta ubicación separa las carpetas con puntos.
+
+local-folders-inbox-is-the-root = En una ubicación Maildir++ la bandeja de entrada es la propia ubicación: no tiene carpetas dentro y ninguna otra carpeta puede llamarse INBOX.
+
+local-folders-synced-zero-access = El cifrado propio de este mensaje no se puede guardar en una carpeta que sincroniza otra app: llegaría legible al servidor de esa app.
+
 ## La página
 
 local-folders-title = Carpetas locales

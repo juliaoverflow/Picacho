@@ -1,13 +1,16 @@
 //! What can be done with an open message beyond reading it: finding text
 //! in it (⌘F / Ctrl+F), printing it (through the print preview, one
-//! message or several) or saving it as a vector PDF, an HTML page or plain
-//! text, and opening
+//! message, several, or its whole conversation) or saving it as a vector
+//! PDF, an HTML page or plain text (the same: one document for all of
+//! them, each message read whole only while it is laid out or written, on
+//! a thread of its own that says how far it got), and opening
 //! its attachments (from their saved file or one cached copy, with the system
 //! app, Quick Look on macOS, Open With… on Windows/macOS/Linux, and image
 //! previews in the reader).
 use super::*;
 use crate::display::open_with::OpenWithApp;
-use crate::manage::printing::{self, PrintItem, PrintOptions};
+use crate::manage::printing::{self, PrintItem, PrintOptions, PrintSource};
+use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum ToolAction {
@@ -20,9 +23,16 @@ pub(super) enum ToolAction {
     PrintPreview(Vec<String>),
     /// Shows the print preview for the messages selected in the list.
     PrintSelection,
-    /// Saves a message (its id) as a vector PDF with its formatting, images
-    /// and fonts.
-    SavePdf(String),
+    /// Prints the whole conversation of a message (its id), oldest first,
+    /// as one document: the print preview on the desktop, straight to the
+    /// system's dialog on a phone.
+    PrintConversation(String),
+    /// Saves messages (their ids) as one vector PDF with their formatting,
+    /// images and fonts.
+    SavePdf(Vec<String>),
+    /// Saves the whole conversation of a message (its id), oldest first,
+    /// as one PDF.
+    SaveConversationPdf(String),
     /// Saves messages (their ids) as one self-contained HTML page.
     SaveHtml(Vec<String>),
     /// Saves messages (their ids) as one plain-text file.
@@ -38,6 +48,9 @@ pub(super) enum ToolAction {
     RevealAttachment(usize),
     /// Shows an attached image in the reader, or hides it again.
     PreviewImage(usize),
+    /// Opens the open message's attachment (by index) in Picacho's own
+    /// read-only preview: a PDF, text, code, a table, a document's text.
+    PreviewDocument(usize),
     FindOpen,
     FindNext,
     FindPrevious,
@@ -75,6 +88,172 @@ impl SaveFormat {
             Self::Text => "txt",
         }
     }
+}
+
+/// What became of messages saved or printed together: a PDF asked to be
+/// archival that couldn't be, messages left out or cut short past the
+/// most pages, and how many couldn't be read whole.
+#[derive(Clone, Copy, Debug, Default)]
+struct Saved {
+    not_archival: bool,
+    /// Glyphs drawn as outlines to make the PDF archival: not searchable.
+    outlined: usize,
+    truncated: bool,
+    failed: usize,
+}
+
+/// The most bytes of messages read whole that `MessagesSource` keeps for
+/// laying out again (the print preview's changes of choice); past it,
+/// messages are read again from the cache as they're needed.
+const KEPT_WHOLE: usize = 64 * 1024 * 1024;
+
+/// Messages to print or save, as the list has them, each read whole from
+/// the backend (the cache, or the server for mail not downloaded) only
+/// when it is laid out or written, and let go of after (but for a few,
+/// kept within `KEPT_WHOLE` for the preview's next layout).
+pub(super) struct MessagesSource {
+    items: Vec<PrintItem>,
+    /// The account each is read whole from; `None` for those whole already.
+    accounts: Vec<Option<Account>>,
+    backend: Arc<Backend>,
+    /// Messages read whole kept, by index, and their bytes in all.
+    kept: std::sync::Mutex<(usize, HashMap<usize, PrintItem>)>,
+    /// Messages that couldn't be read whole.
+    failed: std::sync::Mutex<HashSet<usize>>,
+    /// What the document says first (`PrintSource::note`).
+    note: Option<String>,
+}
+impl MessagesSource {
+    fn new(
+        items: Vec<PrintItem>,
+        accounts: Vec<Option<Account>>,
+        backend: Arc<Backend>,
+        note: Option<String>,
+    ) -> Self {
+        Self {
+            items,
+            accounts,
+            backend,
+            kept: Default::default(),
+            failed: Default::default(),
+            note,
+        }
+    }
+}
+/// About how many bytes `item`'s content holds.
+fn item_bytes(item: &PrintItem) -> usize {
+    let m = &item.mail;
+    m.html.as_ref().map_or(0, String::len)
+        + m.body.as_ref().map_or(0, String::len)
+        + m.snippet.len()
+        + m.inline.bytes()
+}
+impl PrintSource for MessagesSource {
+    fn len(&self) -> usize {
+        self.items.len()
+    }
+    fn listed(&self, i: usize) -> Option<&PrintItem> {
+        self.items.get(i)
+    }
+    fn whole(&self, i: usize) -> Option<PrintItem> {
+        let listed = self.items.get(i)?;
+        let Some(account) = self.accounts.get(i).and_then(Option::as_ref) else {
+            return Some(listed.clone());
+        };
+        if let Some(kept) = self.kept.lock().ok().and_then(|k| k.1.get(&i).cloned()) {
+            return Some(kept);
+        }
+        match self.backend.read(account, &listed.mail) {
+            Ok(mail) => {
+                let item = PrintItem {
+                    mail,
+                    ..listed.clone()
+                };
+                let bytes = item_bytes(&item);
+                if let Ok(mut kept) = self.kept.lock()
+                    && kept.0.saturating_add(bytes) <= KEPT_WHOLE
+                {
+                    kept.0 += bytes;
+                    kept.1.insert(i, item.clone());
+                }
+                Some(item)
+            }
+            Err(_) => {
+                // What went wrong isn't logged: it may name the account.
+                eprintln!("[print] a message couldn't be read whole: its preview is printed");
+                if let Ok(mut failed) = self.failed.lock() {
+                    failed.insert(i);
+                }
+                Some(PrintItem {
+                    incomplete: true,
+                    ..listed.clone()
+                })
+            }
+        }
+    }
+    fn failed(&self) -> usize {
+        self.failed.lock().map_or(0, |f| f.len())
+    }
+    fn note(&self) -> Option<&str> {
+        self.note.as_deref()
+    }
+}
+
+/// A source whose messages read whole are counted in `progress`, for a
+/// job that says how far it got.
+struct Counted<'a> {
+    source: &'a dyn PrintSource,
+    progress: &'a AtomicUsize,
+}
+impl PrintSource for Counted<'_> {
+    fn len(&self) -> usize {
+        self.source.len()
+    }
+    fn listed(&self, i: usize) -> Option<&PrintItem> {
+        self.source.listed(i)
+    }
+    fn whole(&self, i: usize) -> Option<PrintItem> {
+        self.progress.store(i, AtomicOrdering::Relaxed);
+        self.source.whole(i)
+    }
+    fn failed(&self) -> usize {
+        self.source.failed()
+    }
+    fn note(&self) -> Option<&str> {
+        self.source.note()
+    }
+}
+
+/// Writes a file at `path` with `write`, all or nothing: into a new file
+/// beside it, put in its place only once whole, so a save that fails
+/// midway (a full disk, an error) never leaves half a file where the
+/// whole was asked for, nor touches a file already there.
+fn write_atomically(
+    path: &std::path::Path,
+    write: impl FnOnce(&mut dyn std::io::Write) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let partial = path.with_file_name(format!(".{name}.{}.part", uuid::Uuid::new_v4().simple()));
+    let result = (|| -> anyhow::Result<()> {
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&partial)?;
+        let mut out = std::io::BufWriter::with_capacity(256 * 1024, file);
+        write(&mut out)?;
+        let file = out.into_inner().map_err(|e| e.into_error())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&partial, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    result
 }
 
 /// Who a message is from, as printed: the sender's name and address.
@@ -704,22 +883,17 @@ impl MailApp {
         cx: &mut Context<Self>,
     ) {
         match action {
-            ToolAction::Print(id) => {
-                // A phone's sheet has no room for the preview.
-                if self.mobile.on {
-                    // Windows' print dialog belongs to the window Print came from.
-                    #[cfg(windows)]
-                    let owner = print_owner(w);
-                    let options = self.print_options;
-                    self.with_print_items(vec![id], cx, move |this, items, cx| {
-                        #[cfg(windows)]
-                        this.print_on_windows(owner, items, options, cx);
-                        #[cfg(not(windows))]
-                        this.print_as_pdf(items, options, cx);
-                    });
-                } else {
-                    self.open_print_preview(vec![id], w, cx);
-                }
+            ToolAction::Print(id) => self.print_ids(vec![id], PrintWindow::of(w), cx),
+            ToolAction::PrintConversation(id) => {
+                let window = PrintWindow::of(w);
+                self.with_whole_conversation(id, cx, move |this, ids, cx| {
+                    this.print_ids(ids, window, cx);
+                });
+            }
+            ToolAction::SaveConversationPdf(id) => {
+                self.with_whole_conversation(id, cx, |this, ids, cx| {
+                    this.save_messages(ids, SaveFormat::Pdf, cx);
+                });
             }
             ToolAction::PrintPreview(ids) => self.open_print_preview(ids, w, cx),
             ToolAction::PrintSelection => {
@@ -730,7 +904,7 @@ impl MailApp {
                     self.open_print_preview(ids, w, cx);
                 }
             }
-            ToolAction::SavePdf(id) => self.save_messages(vec![id], SaveFormat::Pdf, cx),
+            ToolAction::SavePdf(ids) => self.save_messages(ids, SaveFormat::Pdf, cx),
             ToolAction::SaveHtml(ids) => self.save_messages(ids, SaveFormat::Html, cx),
             ToolAction::SaveText(ids) => self.save_messages(ids, SaveFormat::Text, cx),
             ToolAction::OpenAttachment(i)
@@ -963,6 +1137,19 @@ impl MailApp {
                         Err(e) => this.notice(format!("{e:#}"), true, cx),
                     },
                 );
+            }
+            ToolAction::PreviewDocument(i) => {
+                let Some(m) = self.selected_mail() else {
+                    return;
+                };
+                if i >= m.attachments().len() {
+                    return;
+                }
+                let item = crate::manage::attachments::Item {
+                    mail: Arc::new(m),
+                    index: i,
+                };
+                self.open_attachment_preview(item, cx);
             }
             ToolAction::FindOpen => {
                 if self.selected.is_none() {
@@ -1203,48 +1390,220 @@ impl MailApp {
         );
     }
 
-    /// The messages `ids` that can be found (in the order given, at most
-    /// `printing::MAX_BATCH`), read whole (their HTML, text and inline
-    /// images), ready to print or save: who each is from and when, as the
-    /// reader says it, and whether its remote pictures are shown, as the
-    /// reader shows them. A message that can't be read whole (offline, say)
-    /// is printed from what the list has of it.
-    pub(super) fn with_print_items(
+    /// Prints the messages `ids` together: through the print preview on
+    /// the desktop; on a phone, whose sheet has no room for it, straight
+    /// to the system's print dialog.
+    fn print_ids(&mut self, ids: Vec<String>, window: PrintWindow, cx: &mut Context<Self>) {
+        if !self.mobile.on {
+            self.open_print_preview_in(ids, window, cx);
+            return;
+        }
+        let Some(source) = self.print_source(ids, cx) else {
+            return;
+        };
+        self.print_items_in(source, self.print_options, window, cx);
+    }
+
+    /// Completes message `id`'s conversation from its server first, where
+    /// the server keeps conversations (`Backend::server_conversation`:
+    /// JMAP threads, IMAP's THREADID or Gmail's thread ids, Gmail's,
+    /// Microsoft's and Exchange's own), as the reader does on opening it,
+    /// so what's printed has the messages filed elsewhere or not listed
+    /// yet; then calls `then` with the whole conversation
+    /// (`conversation_ids`). Asked once per conversation, as the reader's
+    /// own (`threads_completed`); a server that can't be reached leaves
+    /// the messages here, and says so.
+    fn with_whole_conversation(
+        &mut self,
+        id: String,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Vec<String>, &mut Context<Self>) + 'static,
+    ) {
+        let found = self
+            .messages
+            .iter()
+            .find(|m| m.id == id)
+            .cloned()
+            .or_else(|| self.selected_mail().filter(|m| m.id == id));
+        let asked = found.and_then(|m| {
+            let thread = m.thread_id().to_owned();
+            let a = self.accounts.iter().find(|a| a.id == m.account)?.clone();
+            (crate::manage::backend::server_thread::asks_server(&a, &thread)
+                && !self.threads_completed.contains(&thread))
+            .then_some((a, m, thread))
+        });
+        let Some((a, m, thread)) = asked else {
+            let ids = self.conversation_ids(&id);
+            then(self, ids, cx);
+            return;
+        };
+        self.notice(t!("print-finding-conversation"), false, cx);
+        self.task(
+            cx,
+            move |b| {
+                let found = b.server_conversation(&a, &m)?;
+                Ok(b.with_readable_previews(found))
+            },
+            move |this, result: anyhow::Result<Vec<Mail>>, cx| {
+                let completed = result.is_ok();
+                if let Ok(found) = result {
+                    this.threads_completed.insert(thread);
+                    let mut added = false;
+                    for m in found {
+                        if !this.messages.iter().any(|x| x.id == m.id) {
+                            this.thread_extras.insert(m.id.clone());
+                            this.messages.push(m);
+                            added = true;
+                        }
+                    }
+                    if added {
+                        this.list_revision += 1;
+                    }
+                    this.status.clear();
+                }
+                let ids = this.conversation_ids(&id);
+                // The document says so too (`print_source` takes it).
+                if !completed {
+                    this.print_note = Some(t!("print-conversation-not-completed").to_owned());
+                }
+                then(this, ids, cx);
+                this.print_note = None;
+                if !completed {
+                    // Said in the print preview where it opened (over the
+                    // window's notices), else as a notice.
+                    let note = t!("print-conversation-not-completed");
+                    match this.print_preview.clone() {
+                        Some(preview) if this.modal == Some(Modal::PrintPreview) => {
+                            preview.update(cx, |p, cx| p.set_note(note.to_owned(), cx));
+                        }
+                        _ => this.notice(note, true, cx),
+                    }
+                }
+            },
+        );
+    }
+
+    /// The whole conversation of message `id`, as the reader shows it
+    /// (every message of it loaded, other mailboxes' too), oldest first;
+    /// copies of one message (by Message-ID) once. Just `id` when it has
+    /// none.
+    pub(super) fn conversation_ids(&self, id: &str) -> Vec<String> {
+        let Some(m) = self
+            .messages
+            .iter()
+            .find(|m| m.id == id)
+            .cloned()
+            .or_else(|| self.selected_mail().filter(|m| m.id == id))
+        else {
+            return vec![id.to_owned()];
+        };
+        let rows = self.thread(&m);
+        let mut dated: Vec<(i64, &Mail)> = rows
+            .iter()
+            .filter_map(|i| self.messages.get(*i))
+            .filter(|x| !x.pending)
+            .map(|x| (x.date, x))
+            .collect();
+        if !dated.iter().any(|(_, x)| x.id == m.id) {
+            dated.push((m.date, &m));
+        }
+        // Oldest first; the conversation's own order where dates tie.
+        dated.sort_by_key(|(date, _)| *date);
+        let mut message_ids = HashSet::new();
+        dated
+            .into_iter()
+            .filter(|(_, x)| {
+                let key = x.message_id.trim();
+                key.is_empty() || message_ids.insert(key.to_ascii_lowercase())
+            })
+            .map(|(_, x)| x.id.clone())
+            .collect()
+    }
+
+    /// Whether message `m` has a conversation of more than itself to print.
+    /// The open message's comes from the reader's own; another's (a menu's)
+    /// is worked out once per list revision.
+    pub(super) fn has_conversation(&self, m: &Mail) -> bool {
+        if m.pending {
+            return false;
+        }
+        let open = self
+            .thread_cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|(id, revision, _)| id == &m.id && *revision == self.list_revision);
+        if open || self.selected.as_deref() == Some(m.id.as_str()) {
+            return self.thread(m).len() > 1;
+        }
+        if let Some((id, revision, size)) = &*self.conversation_size_cache.borrow()
+            && id == &m.id
+            && *revision == self.list_revision
+        {
+            return *size > 1;
+        }
+        let size = super::thread::conversation(&self.messages, m, self.org.threads()).len();
+        *self.conversation_size_cache.borrow_mut() = Some((m.id.clone(), self.list_revision, size));
+        size > 1
+    }
+
+    /// The messages `ids` that can be found, in the order given (each once,
+    /// at most `printing::MAX_BATCH`), to print or save: who each is from
+    /// and when, as the reader says it, and whether its remote pictures
+    /// are shown, as the reader shows them. Each is read whole only when
+    /// it is laid out or written (`MessagesSource`); one that can't be
+    /// (offline, say) is printed from what the list has of it, and says so.
+    pub(super) fn print_source(
         &mut self,
         ids: Vec<String>,
         cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Self, Vec<PrintItem>, &mut Context<Self>) + 'static,
-    ) {
+    ) -> Option<Arc<dyn PrintSource>> {
         let open = self.selected_mail();
+        let index: HashMap<&str, usize> = if ids.len() > 1 {
+            self.messages
+                .iter()
+                .enumerate()
+                .map(|(i, m)| (m.id.as_str(), i))
+                .collect()
+        } else {
+            HashMap::new()
+        };
         let mut seen = HashSet::new();
-        let mut found: Vec<(PrintItem, Option<Account>)> = Vec::new();
+        let mut items = Vec::new();
+        let mut accounts = Vec::new();
         let mut more = false;
         for id in ids {
             if !seen.insert(id.clone()) {
                 continue;
             }
-            if found.len() >= printing::MAX_BATCH {
+            if items.len() >= printing::MAX_BATCH {
                 more = true;
                 break;
             }
+            let listed = match index.get(id.as_str()) {
+                Some(i) => self.messages.get(*i),
+                None if index.is_empty() => self.messages.iter().find(|m| m.id == id),
+                None => None,
+            };
             let m = open
                 .as_ref()
                 .filter(|m| m.id == id && (m.body.is_some() || m.html.is_some()))
-                .cloned()
-                .or_else(|| self.messages.iter().find(|m| m.id == id).cloned());
+                .or(listed)
+                .filter(|m| !m.pending)
+                .cloned();
             let Some(m) = m else {
                 continue;
             };
             let whole = m.body.is_some() || m.html.is_some();
-            let account = if whole { None } else { self.account_of(&m) };
-            let item = PrintItem {
+            accounts.push(if whole { None } else { self.account_of(&m) });
+            items.push(PrintItem {
                 remote: !self.reading_options(&m).block_remote,
                 from: printed_from(&m),
                 date: date_full(m.date),
+                incomplete: false,
                 mail: m,
-            };
-            found.push((item, account));
+            });
         }
+        drop(index);
         if more {
             self.notice(
                 t!("print-only-the-first", count = printing::MAX_BATCH),
@@ -1252,42 +1611,15 @@ impl MailApp {
                 cx,
             );
         }
-        if found.is_empty() {
-            return;
+        if items.is_empty() {
+            return None;
         }
-        if found.iter().all(|(_, a)| a.is_none()) {
-            let items = found.into_iter().map(|(i, _)| i).collect();
-            then(self, items, cx);
-            return;
-        }
-        self.task(
-            cx,
-            move |b| {
-                let mut failed = 0usize;
-                let items: Vec<PrintItem> = found
-                    .into_iter()
-                    .map(|(mut item, account)| {
-                        if let Some(a) = account {
-                            match b.read(&a, &item.mail) {
-                                Ok(m) => item.mail = m,
-                                Err(_) => failed += 1,
-                            }
-                        }
-                        item
-                    })
-                    .collect();
-                Ok((items, failed))
-            },
-            move |this, result: anyhow::Result<(Vec<PrintItem>, usize)>, cx| match result {
-                Ok((items, failed)) => {
-                    if failed > 0 {
-                        this.notice(t!("print-some-couldnt-be-read", count = failed), true, cx);
-                    }
-                    then(this, items, cx);
-                }
-                Err(e) => this.notice(format!("{e:#}"), true, cx),
-            },
-        );
+        Some(Arc::new(MessagesSource::new(
+            items,
+            accounts,
+            self.backend.clone(),
+            self.print_note.take(),
+        )))
     }
 
     /// The messages selected in the list, in the list's order.
@@ -1299,55 +1631,67 @@ impl MailApp {
             .collect()
     }
 
-    /// Opens the print preview for the messages `ids`, once they are read.
+    /// Opens the print preview for the messages `ids`; each is read whole
+    /// as the preview lays it out.
     pub(super) fn open_print_preview(
         &mut self,
         ids: Vec<String>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_print_preview_in(ids, PrintWindow::of(w), cx);
+    }
+
+    /// `open_print_preview` for the window `window` describes.
+    fn open_print_preview_in(
+        &mut self,
+        ids: Vec<String>,
+        window: PrintWindow,
+        cx: &mut Context<Self>,
+    ) {
         // Windows' print dialog belongs to the window Print came from.
         #[cfg(windows)]
-        let owner = print_owner(w);
-        let scale = w.scale_factor();
-        self.with_print_items(ids, cx, move |this, items, cx| {
-            let options = this.print_options;
-            let colors = this.colors();
-            let preview =
-                cx.new(|cx| print_preview::PrintPreview::new(items, options, colors, scale, cx));
-            let subscription = cx.subscribe(
-                &preview,
-                move |this, preview, e: &print_preview::PreviewEvent, cx| {
-                    use print_preview::PreviewEvent;
-                    match e {
-                        PreviewEvent::Changed(o) => {
-                            this.print_options = *o;
-                            this.save_preference(printing::PREFERENCE, &o.to_json(), cx, |_, _| {});
-                        }
-                        PreviewEvent::Print(o) => {
-                            let items = preview.read(cx).items();
-                            this.close_print_preview(cx);
-                            #[cfg(windows)]
-                            this.print_on_windows(owner, items, *o, cx);
-                            #[cfg(not(windows))]
-                            this.print_as_pdf(items, *o, cx);
-                        }
-                        PreviewEvent::Save(format, o) => {
-                            let items = preview.read(cx).items();
-                            this.save_items(items, *o, *format, cx);
-                        }
-                        PreviewEvent::Cancel => this.close_print_preview(cx),
+        let owner = window.owner;
+        let scale = window.scale;
+        let Some(source) = self.print_source(ids, cx) else {
+            return;
+        };
+        let options = self.print_options;
+        let colors = self.colors();
+        let preview =
+            cx.new(|cx| print_preview::PrintPreview::new(source, options, colors, scale, cx));
+        let subscription = cx.subscribe(
+            &preview,
+            move |this, preview, e: &print_preview::PreviewEvent, cx| {
+                use print_preview::PreviewEvent;
+                match e {
+                    PreviewEvent::Changed(o) => {
+                        this.print_options = *o;
+                        this.save_preference(printing::PREFERENCE, &o.to_json(), cx, |_, _| {});
                     }
-                },
-            );
-            this.print_preview = Some(preview);
-            this.print_preview_subscription = Some(subscription);
-            this.status.clear();
-            this.error = false;
-            this.modal = Some(Modal::PrintPreview);
-            this.anim += 1;
-            cx.notify();
-        });
+                    PreviewEvent::Print(o) => {
+                        let source = preview.read(cx).source();
+                        this.close_print_preview(cx);
+                        #[cfg(windows)]
+                        this.print_on_windows(owner, source, *o, cx);
+                        #[cfg(not(windows))]
+                        this.print_as_pdf(source, *o, cx);
+                    }
+                    PreviewEvent::Save(format, o) => {
+                        let source = preview.read(cx).source();
+                        this.save_items(source, *o, *format, cx);
+                    }
+                    PreviewEvent::Cancel => this.close_print_preview(cx),
+                }
+            },
+        );
+        self.print_preview = Some(preview);
+        self.print_preview_subscription = Some(subscription);
+        self.status.clear();
+        self.error = false;
+        self.modal = Some(Modal::PrintPreview);
+        self.anim += 1;
+        cx.notify();
     }
 
     /// Closes the print preview, letting go of its pages.
@@ -1378,25 +1722,37 @@ impl MailApp {
             from: String::new(),
             date: String::new(),
             remote: false,
+            incomplete: false,
         };
-        self.print_items(vec![item], PrintOptions::default(), w, cx);
+        self.print_items(Arc::new(vec![item]), PrintOptions::default(), w, cx);
     }
 
-    /// Prints `items` laid out as `options` say, through the system's
-    /// print dialog (owned by `w` on Windows).
+    /// Prints the messages of `source` laid out as `options` say, through
+    /// the system's print dialog (owned by `w` on Windows).
     pub(super) fn print_items(
         &mut self,
-        items: Vec<PrintItem>,
+        source: Arc<dyn PrintSource>,
         options: PrintOptions,
         w: &Window,
         cx: &mut Context<Self>,
     ) {
+        self.print_items_in(source, options, PrintWindow::of(w), cx);
+    }
+
+    /// `print_items` for the window `window` describes.
+    fn print_items_in(
+        &mut self,
+        source: Arc<dyn PrintSource>,
+        options: PrintOptions,
+        window: PrintWindow,
+        cx: &mut Context<Self>,
+    ) {
         #[cfg(windows)]
-        self.print_on_windows(print_owner(w), items, options, cx);
+        self.print_on_windows(window.owner, source, options, cx);
         #[cfg(not(windows))]
         {
-            let _ = w;
-            self.print_as_pdf(items, options, cx);
+            let _ = window;
+            self.print_as_pdf(source, options, cx);
         }
     }
 
@@ -1404,24 +1760,25 @@ impl MailApp {
     /// laid out with the print options.
     fn save_messages(&mut self, ids: Vec<String>, format: SaveFormat, cx: &mut Context<Self>) {
         let options = self.print_options;
-        self.with_print_items(ids, cx, move |this, items, cx| {
-            this.save_items(items, options, format, cx);
-        });
+        if let Some(source) = self.print_source(ids, cx) {
+            self.save_items(source, options, format, cx);
+        }
     }
 
-    /// Asks where to save `items` as `format`, then writes them there,
-    /// laid out (for a PDF) or headed (for HTML and text) as `options` say.
+    /// Asks where to save the messages of `source` as `format`, then
+    /// writes them there as one file, laid out (for a PDF) or headed (for
+    /// HTML and text) as `options` say, on a thread of its own.
     pub(super) fn save_items(
         &mut self,
-        items: Vec<PrintItem>,
+        source: Arc<dyn PrintSource>,
         options: PrintOptions,
         format: SaveFormat,
         cx: &mut Context<Self>,
     ) {
-        if items.is_empty() {
+        if source.is_empty() {
             return;
         }
-        let name = printing::file_name(&items, format.extension());
+        let name = printing::file_name_of(source.as_ref(), format.extension());
         let start = self.save_start();
         self.ask_save_file(start, &name, cx, move |this, mut target, cx| {
             this.notice(
@@ -1432,48 +1789,194 @@ impl MailApp {
                 false,
                 cx,
             );
-            this.task(
+            let total = source.len();
+            this.export_job(
+                total,
                 cx,
-                move |_| {
-                    let bytes = match format {
-                        SaveFormat::Pdf => {
-                            crate::display::html::print::messages_pdf(&items, &options, None)?
-                        }
-                        SaveFormat::Html => printing::messages_html(&items, &options).into_bytes(),
-                        SaveFormat::Text => printing::messages_text(&items, &options).into_bytes(),
+                move |progress| {
+                    let counted = Counted {
+                        source: source.as_ref(),
+                        progress,
                     };
-                    std::fs::write(target.path(), bytes)?;
-                    target.commit()
+                    let mut archival = false;
+                    let mut outlined = 0;
+                    let mut truncated = false;
+                    write_atomically(target.path(), |out| match format {
+                        SaveFormat::Pdf => {
+                            let exported = crate::display::html::print::source_pdf(
+                                source.as_ref(),
+                                &options,
+                                None,
+                                crate::display::html::print::Control {
+                                    progress: Some(progress),
+                                    ..Default::default()
+                                },
+                            )?;
+                            archival = exported.archival;
+                            outlined = exported.outlined;
+                            truncated = exported.truncated;
+                            out.write_all(&exported.bytes)?;
+                            Ok(())
+                        }
+                        SaveFormat::Html => {
+                            Ok(printing::write_messages_html(&counted, &options, out)?)
+                        }
+                        SaveFormat::Text => {
+                            Ok(printing::write_messages_text(&counted, &options, out)?)
+                        }
+                    })?;
+                    target.commit()?;
+                    Ok(Saved {
+                        not_archival: options.archival && !archival,
+                        outlined,
+                        truncated,
+                        failed: source.failed(),
+                    })
                 },
-                move |this, result: anyhow::Result<()>, cx| match (result, format) {
-                    (Ok(()), SaveFormat::Pdf) => this.notice(t!("tools-saved-as-pdf"), false, cx),
-                    (Ok(()), SaveFormat::Html) => this.notice(t!("print-saved-as-html"), false, cx),
-                    (Ok(()), SaveFormat::Text) => this.notice(t!("print-saved-as-text"), false, cx),
-                    (Err(e), SaveFormat::Pdf) => this.notice(
-                        t!("tools-couldnt-save-the-pdf", e = format!("{:#}", e)),
-                        true,
-                        cx,
-                    ),
-                    (Err(e), _) => {
-                        this.notice(t!("print-couldnt-save", e = format!("{:#}", e)), true, cx)
+                move |this, result: anyhow::Result<Saved>, cx| {
+                    match (&result, format) {
+                        (Ok(saved), SaveFormat::Pdf) if saved.outlined > 0 => {
+                            this.notice(t!("print-saved-archival-outlined"), false, cx)
+                        }
+                        (Ok(saved), SaveFormat::Pdf) if saved.not_archival => {
+                            this.notice(t!("print-saved-not-archival"), false, cx)
+                        }
+                        (Ok(_), SaveFormat::Pdf) => {
+                            this.notice(t!("tools-saved-as-pdf"), false, cx)
+                        }
+                        (Ok(_), SaveFormat::Html) => {
+                            this.notice(t!("print-saved-as-html"), false, cx)
+                        }
+                        (Ok(_), SaveFormat::Text) => {
+                            this.notice(t!("print-saved-as-text"), false, cx)
+                        }
+                        (Err(e), SaveFormat::Pdf) => this.notice(
+                            t!("tools-couldnt-save-the-pdf", e = format!("{:#}", e)),
+                            true,
+                            cx,
+                        ),
+                        (Err(e), _) => {
+                            this.notice(t!("print-couldnt-save", e = format!("{:#}", e)), true, cx)
+                        }
+                    }
+                    if let Ok(saved) = result {
+                        this.report_saved(&saved, cx);
                     }
                 },
             );
         });
     }
 
-    /// Prints `items` as a PDF through the system's print dialog: AppKit's
-    /// on macOS (on this thread), the desktop portal's on Linux (or the PDF
-    /// viewer, without one), the print framework's on Android and
-    /// `UIPrintInteractionController`'s on iOS.
+    /// Says what of a save or print wasn't as asked: messages printed from
+    /// their previews, or left out or cut short past the most pages.
+    fn report_saved(&mut self, saved: &Saved, cx: &mut Context<Self>) {
+        if saved.failed > 0 {
+            self.notice(
+                t!("print-some-couldnt-be-read", count = saved.failed),
+                true,
+                cx,
+            );
+        } else if saved.truncated {
+            self.notice(t!("print-too-many-pages"), true, cx);
+        }
+    }
+
+    /// Runs `job` (laying out and writing many messages, which may take
+    /// minutes) on a thread of its own rather than the background pool,
+    /// showing how many of `total` messages it got through as it goes
+    /// (the count it sets), then calls `done` with what it returned.
+    fn export_job<T: Send + 'static>(
+        &mut self,
+        total: usize,
+        cx: &mut Context<Self>,
+        job: impl FnOnce(&AtomicUsize) -> anyhow::Result<T> + Send + 'static,
+        done: impl FnOnce(&mut Self, anyhow::Result<T>, &mut Context<Self>) + 'static,
+    ) {
+        let progress = Arc::new(AtomicUsize::new(0));
+        let (finished, mut result) = futures::channel::oneshot::channel();
+        let counter = progress.clone();
+        let started = std::thread::Builder::new()
+            .name("export".into())
+            .spawn(move || {
+                let outcome =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| job(&counter)))
+                        .unwrap_or_else(|_| {
+                            Err(anyhow::anyhow!(t!(
+                                "ui-something-went-wrong-while-doing-this"
+                            )))
+                        });
+                let _ = finished.send(outcome);
+            });
+        if let Err(e) = started {
+            done(self, Err(e.into()), cx);
+            return;
+        }
+        self.busy += 1;
+        let mut done = Some(done);
+        cx.spawn(async move |this, cx| {
+            let mut shown = 0usize;
+            loop {
+                let tick = Box::pin(cx.background_executor().timer(Duration::from_millis(500)));
+                match futures::future::select(&mut result, tick).await {
+                    futures::future::Either::Left((outcome, _)) => {
+                        let outcome = outcome.unwrap_or_else(|_| {
+                            Err(anyhow::anyhow!(t!(
+                                "ui-something-went-wrong-while-doing-this"
+                            )))
+                        });
+                        let _ = this.update(cx, |this, cx| {
+                            this.busy = this.busy.saturating_sub(1);
+                            if let Some(done) = done.take() {
+                                done(this, outcome, cx);
+                            }
+                            cx.notify();
+                        });
+                        break;
+                    }
+                    futures::future::Either::Right(_) => {
+                        let now = progress.load(AtomicOrdering::Relaxed).min(total);
+                        if total > 1 && now != shown {
+                            shown = now;
+                            let alive = this.update(cx, |this, cx| {
+                                this.progress_notice(
+                                    t!("print-progress", done = now, count = total),
+                                    cx,
+                                );
+                            });
+                            if alive.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Shows how far a long job got, without announcing each step (the
+    /// job's start and end are), and kept until the next notice.
+    fn progress_notice(&mut self, text: String, cx: &mut Context<Self>) {
+        self.status = text;
+        self.error = false;
+        self.undo = None;
+        self.notice_generation += 1;
+        cx.notify();
+    }
+
+    /// Prints the messages of `source` as a PDF through the system's
+    /// print dialog: AppKit's on macOS (on this thread), the desktop
+    /// portal's on Linux (or the PDF viewer, without one), the print
+    /// framework's on Android and `UIPrintInteractionController`'s on iOS.
+    /// Laid out on a thread of its own.
     #[cfg(not(windows))]
     fn print_as_pdf(
         &mut self,
-        items: Vec<PrintItem>,
+        source: Arc<dyn PrintSource>,
         options: PrintOptions,
         cx: &mut Context<Self>,
     ) {
-        if items.is_empty() {
+        if source.is_empty() {
             return;
         }
         // Print isn't offered then, but a keyboard's shortcut still asks.
@@ -1488,34 +1991,58 @@ impl MailApp {
             );
             return;
         }
-        let title = printing::title(&items);
+        let title = printing::title_of(source.as_ref());
         #[cfg(target_os = "macos")]
         let title_mac = title.clone();
         self.notice(t!("tools-preparing-to-print"), false, cx);
-        self.task(
+        // A printout isn't kept: no archival PDF.
+        let options = PrintOptions {
+            archival: false,
+            ..options
+        };
+        let total = source.len();
+        self.export_job(
+            total,
             cx,
-            move |_| {
-                let pdf = crate::display::html::print::messages_pdf(&items, &options, None)?;
+            move |progress| {
+                let exported = crate::display::html::print::source_pdf(
+                    source.as_ref(),
+                    &options,
+                    None,
+                    crate::display::html::print::Control {
+                        progress: Some(progress),
+                        ..Default::default()
+                    },
+                )?;
+                let saved = Saved {
+                    not_archival: false,
+                    outlined: 0,
+                    truncated: exported.truncated,
+                    failed: source.failed(),
+                };
                 // macOS shows its print dialog on the main thread, below.
                 #[cfg(target_os = "macos")]
-                return Ok((pdf, None));
+                return Ok((exported.bytes, None, saved));
                 #[cfg(not(target_os = "macos"))]
                 {
                     let page = crate::display::html::print::page_for(&options);
-                    let how = crate::display::html::print::print_pdf(&pdf, &title, page)?;
-                    Ok((Vec::new(), Some(how)))
+                    let how =
+                        crate::display::html::print::print_pdf(&exported.bytes, &title, page)?;
+                    Ok((Vec::new(), Some(how), saved))
                 }
             },
             move |this,
                   result: anyhow::Result<(
                 Vec<u8>,
                 Option<crate::display::html::print::Printed>,
+                Saved,
             )>,
                   cx| {
                 use crate::display::html::print::Printed;
                 match result {
                     #[cfg(target_os = "macos")]
-                    Ok((pdf, None)) => {
+                    Ok((pdf, None, saved)) => {
+                        this.report_saved(&saved, cx);
                         if let Err(e) =
                             crate::display::html::print::print_pdf_macos(&pdf, &title_mac)
                         {
@@ -1526,10 +2053,14 @@ impl MailApp {
                             );
                         }
                     }
-                    Ok((_, Some(Printed::Viewer))) => {
-                        this.notice(t!("tools-opened-the-message-as-a-pdf"), false, cx)
+                    Ok((_, how, saved)) => {
+                        if how == Some(Printed::Viewer) {
+                            this.notice(t!("tools-opened-the-message-as-a-pdf"), false, cx);
+                        } else {
+                            this.status.clear();
+                        }
+                        this.report_saved(&saved, cx);
                     }
-                    Ok(_) => {}
                     Err(e) => this.notice(
                         t!("tools-couldnt-print-the-message", e = format!("{:#}", e)),
                         true,
@@ -1540,15 +2071,16 @@ impl MailApp {
         );
     }
 
-    /// Prints `items` with Windows' print dialog, owned by window `owner`,
-    /// and Windows' print system (`html::print_windows`), on a thread of
-    /// its own: the dialog waits for the person printing, and laying the
-    /// messages out on the printer's paper and sending them take a moment.
+    /// Prints the messages of `source` with Windows' print dialog, owned
+    /// by window `owner`, and Windows' print system
+    /// (`html::print_windows`), on a thread of its own: the dialog waits
+    /// for the person printing, and laying the messages out on the
+    /// printer's paper and sending them take a moment.
     #[cfg(windows)]
     fn print_on_windows(
         &mut self,
         owner: Option<isize>,
-        items: Vec<PrintItem>,
+        source: Arc<dyn PrintSource>,
         options: PrintOptions,
         cx: &mut Context<Self>,
     ) {
@@ -1556,10 +2088,38 @@ impl MailApp {
         enum Event {
             /// The dialog closed with Print: the messages are being laid out.
             Preparing,
+            /// This many messages of how many are laid out.
+            Progress(usize, usize),
             /// Sent to this printer, or `None`: the dialog was closed.
-            Done(anyhow::Result<Option<String>>),
+            Done(anyhow::Result<Option<String>>, Saved),
         }
-        if items.is_empty() {
+        /// `source`, saying how far laying it out got as each message is
+        /// read whole.
+        struct Reporting<'a> {
+            source: &'a dyn PrintSource,
+            events: futures::channel::mpsc::UnboundedSender<Event>,
+        }
+        impl PrintSource for Reporting<'_> {
+            fn len(&self) -> usize {
+                self.source.len()
+            }
+            fn listed(&self, i: usize) -> Option<&PrintItem> {
+                self.source.listed(i)
+            }
+            fn whole(&self, i: usize) -> Option<PrintItem> {
+                let _ = self
+                    .events
+                    .unbounded_send(Event::Progress(i, self.source.len()));
+                self.source.whole(i)
+            }
+            fn failed(&self) -> usize {
+                self.source.failed()
+            }
+            fn note(&self) -> Option<&str> {
+                self.source.note()
+            }
+        }
+        if source.is_empty() {
             return;
         }
         let Some(owner) = owner else {
@@ -1573,17 +2133,36 @@ impl MailApp {
             );
             return;
         };
+        // A printout isn't kept: no archival PDF.
+        let options = PrintOptions {
+            archival: false,
+            ..options
+        };
         let (events, mut received) = futures::channel::mpsc::unbounded::<Event>();
-        let title = printing::title(&items);
+        let title = printing::title_of(source.as_ref());
         let started = std::thread::Builder::new()
             .name("print".into())
             .spawn(move || {
                 let progress = events.clone();
+                let reporting = Reporting {
+                    source: source.as_ref(),
+                    events: events.clone(),
+                };
+                let truncated = std::cell::Cell::new(false);
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     crate::display::html::print_windows::print_message(
                         owner,
                         &title,
-                        |paper| crate::display::html::print::messages_pdf(&items, &options, paper),
+                        |paper| {
+                            let exported = crate::display::html::print::source_pdf(
+                                &reporting,
+                                &options,
+                                paper,
+                                Default::default(),
+                            )?;
+                            truncated.set(exported.truncated);
+                            Ok(exported.bytes)
+                        },
                         move || {
                             let _ = progress.unbounded_send(Event::Preparing);
                         },
@@ -1594,7 +2173,13 @@ impl MailApp {
                         "ui-something-went-wrong-while-doing-this"
                     )))
                 });
-                let _ = events.unbounded_send(Event::Done(result));
+                let saved = Saved {
+                    not_archival: false,
+                    outlined: 0,
+                    truncated: truncated.get(),
+                    failed: source.failed(),
+                };
+                let _ = events.unbounded_send(Event::Done(result, saved));
             });
         if let Err(e) = started {
             self.notice(
@@ -1606,16 +2191,27 @@ impl MailApp {
         }
         cx.spawn(async move |this, cx| {
             while let Some(event) = received.next().await {
-                let done = matches!(event, Event::Done(_));
+                let done = matches!(event, Event::Done(..));
                 let _ = this.update(cx, |this, cx| match event {
                     Event::Preparing => this.notice(t!("tools-preparing-to-print"), false, cx),
-                    Event::Done(Ok(Some(printer))) => this.notice(
-                        t!("tools-sent-to-the-printer", printer = printer),
-                        false,
-                        cx,
-                    ),
-                    Event::Done(Ok(None)) => {}
-                    Event::Done(Err(e)) => this.notice(
+                    Event::Progress(done, count) => {
+                        if count > 1 {
+                            this.progress_notice(
+                                t!("print-progress", done = done, count = count),
+                                cx,
+                            );
+                        }
+                    }
+                    Event::Done(Ok(Some(printer)), saved) => {
+                        this.notice(
+                            t!("tools-sent-to-the-printer", printer = printer),
+                            false,
+                            cx,
+                        );
+                        this.report_saved(&saved, cx);
+                    }
+                    Event::Done(Ok(None), _) => {}
+                    Event::Done(Err(e), _) => this.notice(
                         t!("tools-couldnt-print-the-message", e = format!("{:#}", e)),
                         true,
                         cx,
@@ -1657,6 +2253,12 @@ impl MailApp {
                 // in the background, which started this window for it.
                 if let Ok(target) = serde_json::from_str(target) {
                     self.open_notified(target, w, cx);
+                }
+            } else if request.starts_with(crate::manage::automation::COMPOSE_REQUEST) {
+                // The command line's `picacho compose`, checked again: its
+                // files may have gone since.
+                if let Some(compose) = crate::manage::automation::Compose::from_request(&request) {
+                    self.compose_from_cli(compose, w, cx);
                 }
             } else if let Some(path) = request.strip_prefix("attach:") {
                 // Shared to Picacho from a phone's Share sheet; elsewhere
@@ -1835,6 +2437,48 @@ impl MailApp {
                 })
                 .detach();
             }
+            WidgetAction::Draft { account, id } => {
+                // A draft of that account kept here opens in a composer
+                // (`picacho open`, after a program wrote it); anything else
+                // opens the account's Drafts. Like a message's, the link
+                // may come from anywhere: it only ever shows what is here,
+                // and opening a draft sends nothing.
+                let backend = self.backend.clone();
+                let found = {
+                    let (id, account) = (id.clone(), account.clone());
+                    cx.background_spawn(async move {
+                        backend
+                            .store
+                            .draft(&id)
+                            .ok()
+                            .flatten()
+                            .filter(|d| d.account == account)
+                    })
+                };
+                cx.spawn_in(w, async move |this, cx| {
+                    let draft = found.await;
+                    let _ = this.update_in(cx, |this, w, cx| match draft {
+                        Some(d) => {
+                            if this.account.as_deref() != Some(d.account.as_str()) {
+                                this.open_mailbox(
+                                    Some(d.account.clone()),
+                                    Folder::Drafts.into(),
+                                    w,
+                                    cx,
+                                );
+                            }
+                            this.open_draft(d, w, cx);
+                        }
+                        None if this.accounts.iter().any(|a| a.id == account) => {
+                            this.open_mailbox(Some(account), Folder::Drafts.into(), w, cx);
+                        }
+                        None => {
+                            this.open_widget_action(WidgetAction::Inbox { account: None }, w, cx)
+                        }
+                    });
+                })
+                .detach();
+            }
             WidgetAction::Compose { account } => {
                 if let Some(id) = account
                     && self.accounts.iter().any(|a| a.id == id)
@@ -1882,6 +2526,24 @@ impl MailApp {
                     self.open_summary(id, w, cx);
                     self.summary_receipts = true;
                     self.summary_packages = false;
+                    self.summary_digest = false;
+                    if self.mobile.on {
+                        self.mobile.mailboxes = false;
+                        self.mobile_pushed(cx);
+                    }
+                }
+            }
+            WidgetAction::Trips { account } => {
+                let target_account = match account {
+                    Some(id) if self.accounts.iter().any(|a| a.id == id) => Some(id),
+                    _ if self.shows_all_mail() => Some(ALL_MAIL.to_owned()),
+                    _ => self.accounts.first().map(|a| a.id.clone()),
+                };
+                if let Some(id) = target_account {
+                    self.open_summary(id, w, cx);
+                    self.summary_trips = true;
+                    self.summary_packages = false;
+                    self.summary_receipts = false;
                     self.summary_digest = false;
                     if self.mobile.on {
                         self.mobile.mailboxes = false;
@@ -2004,6 +2666,20 @@ impl MailApp {
                     },
                     "image",
                     Action::Tools(ToolAction::PreviewImage(i)),
+                    false,
+                    cx,
+                )
+                .into_any_element(),
+            );
+        } else if super::attachment_preview::previewable(a).is_some() {
+            // PDFs, text, code, tables and documents: shown inside
+            // Picacho, read only, rather than opened in another app.
+            buttons.push(
+                self.button(
+                    format!("attachment-view-{i}"),
+                    t!("tools-preview"),
+                    "eye",
+                    Action::Tools(ToolAction::PreviewDocument(i)),
                     false,
                     cx,
                 )
@@ -2256,6 +2932,26 @@ fn open_with_windows(path: &std::path::Path) {
         .arg("shell32.dll,OpenAs_RunDLL")
         .arg(path)
         .spawn();
+}
+
+/// What printing needs of the window it was asked from, kept for when the
+/// messages are ready (a conversation completed from its server first).
+#[derive(Clone, Copy)]
+struct PrintWindow {
+    /// Its pixels per logical pixel, for the preview's pictures.
+    scale: f32,
+    /// Its HWND, to own Windows' print dialog.
+    #[cfg(windows)]
+    owner: Option<isize>,
+}
+impl PrintWindow {
+    fn of(w: &Window) -> Self {
+        Self {
+            scale: w.scale_factor(),
+            #[cfg(windows)]
+            owner: print_owner(w),
+        }
+    }
 }
 
 /// The window `w` as Windows knows it (its HWND), to own a print dialog.

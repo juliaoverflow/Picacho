@@ -82,3 +82,41 @@ inbox-control-resume = המשך
 inbox-control-pause-notifications = השהיית התראות
 inbox-control-for-an-hour = לשעה
 inbox-control-until-tomorrow = עד מחר בבוקר
+
+inbox-control-delivery = מסירה
+inbox-control-scheduled-delivery = מסירת דואר לפי לוח זמנים
+inbox-control-scheduled-delivery-caption = דואר חדש ממתין, בלי התראות ובלי להיספר, ומגיע לתיבת הדואר הנכנס יחד בשעות שלמטה. שום דבר לא משתנה בשרת, והחיפוש עדיין מוצא אותו.
+inbox-control-delivery-times = מסירה בשעות
+inbox-control-no-delivery-times = אין שעות מסירה: הדואר מגיע כשהוא מגיע
+inbox-control-delivery-placeholder = שעה, כמו 09:00
+inbox-control-add-delivery-time = הוספת שעה
+inbox-control-remove-delivery-time = הסרת { $time }
+inbox-control-delivery-days = ימי מסירה
+inbox-control-deliver-vips-at-once = מסירה מיידית של דואר מ-VIP
+inbox-control-deliver-vips-at-once-caption = דואר מ-VIP מגיע מיד, ומוכרז כרגיל
+inbox-control-next-delivery = המסירה הבאה ב-{ $time }
+inbox-control-no-delivery-scheduled = אין מסירה מתוזמנת: בחרו שעה ויום
+inbox-control-waiting-count =
+    { $count ->
+        [one] הודעה אחת ממתינה
+       *[other] { $count } הודעות ממתינות
+    }
+inbox-control-waiting-for-delivery =
+    { $count ->
+        [one] הודעה אחת ממתינה למסירה ב-{ $time }
+       *[other] { $count } הודעות ממתינות למסירה ב-{ $time }
+    }
+inbox-control-waiting-for-delivery-now =
+    { $count ->
+        [one] הודעה אחת ממתינה למסירה
+       *[other] { $count } הודעות ממתינות למסירה
+    }
+inbox-control-deliver-now = מסירה עכשיו
+inbox-control-deliver-mail-now = מסירת הדואר עכשיו
+inbox-control-delivered =
+    { $count ->
+        [one] נמסרה הודעה אחת
+       *[other] נמסרו { $count } הודעות
+    }
+inbox-control-enter-a-time-like = הזינו שעה כמו 09:00
+inbox-control-too-many-delivery-times = לכל היותר { $count } שעות מסירה

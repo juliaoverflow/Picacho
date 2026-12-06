@@ -93,6 +93,20 @@ local-ai-sort-the-inbox = Posteingang sortieren
 
 local-ai-sort-the-inbox-caption = Ein { $size } großes Modell liest Absender, Betreff und Vorschau jeder Nachricht, um ihre Posteingangskategorie zu wählen, wo die Regeln unsicher sind, und lernt aus den E-Mails, die Sie verschieben
 
+local-ai-semantic-search = Nach Bedeutung suchen
+
+local-ai-semantic-search-caption = Ein { $size } großes Modell findet E-Mails zu dem, wonach Sie suchen, nicht nur E-Mails mit denselben Wörtern: „Flugbestätigung vom letzten Herbst“ findet die Buchung der Fluggesellschaft vom Oktober. Betreff und Text jeder Nachricht werden einmal im Hintergrund gelesen
+
+local-ai-semantic-ready = { $count ->
+        [one] { $shown } Nachricht kann nach Bedeutung gefunden werden.
+       *[other] Alle { $shown } Nachrichten können nach Bedeutung gefunden werden.
+    }
+
+local-ai-semantic-indexing = { $count ->
+        [one] Nachrichten für die Suche nach Bedeutung werden gelesen: { $done } von { $shown } …
+       *[other] Nachrichten für die Suche nach Bedeutung werden gelesen: { $done } von { $shown } …
+    }
+
 local-ai-picacho-learned-from-messages-you-moved = { $count ->
         [one] Picacho hat aus { $count } Nachricht gelernt, die Sie in eine andere Kategorie verschoben haben.
        *[other] Picacho hat aus { $count } Nachrichten gelernt, die Sie in eine andere Kategorie verschoben haben.
@@ -113,3 +127,23 @@ local-ai-ocr-looking = Tesseract wird gesucht …
 local-ai-ocr-found = Tesseract { $version }, liest { $languages }.
 
 local-ai-ocr-not-found = Tesseract ist nicht installiert. Installieren Sie es mit Ihrem Paketmanager (tesseract-ocr), Homebrew (brew install tesseract) oder seinem Windows-Installationsprogramm und starten Sie Picacho dann neu, oder geben Sie das Programm in { $variable } an.
+
+local-ai-writing-help = Schreibhilfe
+
+local-ai-writing-help-me-write = Beim Schreiben helfen
+
+local-ai-writing-help-me-write-caption = Im Verfassen-Fenster Antworten vorschlagen, aus Notizen eine ganze Nachricht schreiben, den Ton eines Entwurfs ändern und ihn Korrektur lesen. Läuft auf diesem Gerät: Nichts, was Sie schreiben, wird irgendwohin gesendet oder gespeichert. Nichts läuft, bevor Sie darum bitten.
+
+local-ai-writing-who = Wer hilft
+
+local-ai-writing-checking = Es wird geprüft, was dieses Gerät kann …
+
+local-ai-writing-ready = { $service } hilft beim Schreiben auf { $language }.
+
+local-ai-writing-plan-download = Laden Sie unten { $model } herunter, um Schreibhilfe auf { $language } zu erhalten.
+
+local-ai-writing-unavailable = Nichts auf diesem Gerät hilft beim Schreiben auf { $language }.
+
+local-ai-writing-replies-on-open = Antworten vorschlagen, sobald Sie eine beginnen
+
+local-ai-writing-replies-on-open-caption = Wenn Sie auf eine Nachricht antworten und noch nichts geschrieben haben, werden ein paar kurze Antworten vorgeschlagen. Jeder Vorschlag lässt das Modell auf diesem Gerät laufen.

@@ -153,9 +153,71 @@ impl Runner {
         Ok(ids)
     }
 
+    /// The request's tokens for a turn of `parts`: the template around
+    /// `instructions` and each part in order, the untrusted ones with their
+    /// special tokens read as text. Unlike `prompt`, nothing is cut: a turn
+    /// that leaves no room for `max_tokens` within the context fails (the
+    /// person's draft is never shortened behind their back).
+    #[cfg(test)]
+    pub fn prompt_parts(
+        &mut self,
+        instructions: &str,
+        parts: &[Part],
+        max_tokens: usize,
+    ) -> Result<Vec<u32>> {
+        self.prompt_turns(instructions, &[], parts, max_tokens)
+    }
+
+    /// `prompt_parts`, with `examples` before the turn: each a user's turn
+    /// and the assistant's answer to it, of Picacho's own (small models
+    /// follow a task shown far better than one described).
+    pub fn prompt_turns(
+        &mut self,
+        instructions: &str,
+        examples: &[(&str, &str)],
+        parts: &[Part],
+        max_tokens: usize,
+    ) -> Result<Vec<u32>> {
+        let mut ids = self.encode(&format!("{SYSTEM}{instructions}"))?;
+        for (asked, answered) in examples {
+            ids.extend(self.encode(&format!("{USER}{asked}{ASSISTANT}{answered}"))?);
+        }
+        ids.extend(self.encode(USER)?);
+        for part in parts {
+            match part {
+                Part::Trusted(text) => ids.extend(self.encode(text)?),
+                Part::Untrusted(text) => {
+                    self.tokenizer.set_encode_special_tokens(true);
+                    let encoded = self.encode(text);
+                    self.tokenizer.set_encode_special_tokens(false);
+                    ids.extend(encoded?);
+                }
+            }
+        }
+        ids.extend(self.encode(ASSISTANT)?);
+        ensure!(
+            ids.len() + max_tokens <= CONTEXT_TOKENS,
+            t!("manage-compose-assist-too-long")
+        );
+        Ok(ids)
+    }
+
     /// The answer to `prompt`, at most `max_tokens`, as text. Stops with
     /// `Stopped` once `cancel` is raised.
     pub fn answer(&self, prompt: &[u32], max_tokens: usize, cancel: &AtomicBool) -> Result<String> {
+        self.answer_seeded(prompt, max_tokens, SEED, TEMPERATURE, cancel)
+    }
+
+    /// `answer`, sampling from `seed` at `temperature`: the same prompt and
+    /// seed give the same answer, another seed (Try Again) another.
+    pub fn answer_seeded(
+        &self,
+        prompt: &[u32],
+        max_tokens: usize,
+        seed: u64,
+        temperature: f32,
+        cancel: &AtomicBool,
+    ) -> Result<String> {
         ensure!(!prompt.is_empty(), "nothing to read");
         let mut cache = self.net.cache(prompt.len() + max_tokens);
         let mut logits = Vec::new();
@@ -165,7 +227,7 @@ impl Runner {
             }
             logits = self.net.forward(chunk, &mut cache)?;
         }
-        let mut sampler = Sampler::new(SEED);
+        let mut sampler = Sampler::with_temperature(seed, temperature);
         let mut out: Vec<u32> = Vec::with_capacity(max_tokens);
         while out.len() < max_tokens {
             if cancel.load(Ordering::Relaxed) {
@@ -196,14 +258,29 @@ impl Runner {
 /// penalty; its own small generator (SplitMix64), seeded.
 pub struct Sampler {
     state: u64,
+    temperature: f32,
     order: Vec<u32>,
     seen: Vec<u32>,
 }
 
 impl Sampler {
+    /// A sampler at Qwen's own temperature.
+    #[cfg(test)]
     pub fn new(seed: u64) -> Sampler {
+        Sampler::with_temperature(seed, TEMPERATURE)
+    }
+
+    /// A sampler at `temperature` (kept within 0.05 and 2: lower keeps to
+    /// the likeliest tokens, as proofreading wants).
+    pub fn with_temperature(seed: u64, temperature: f32) -> Sampler {
+        let temperature = if temperature.is_finite() {
+            temperature.clamp(0.05, 2.)
+        } else {
+            TEMPERATURE
+        };
         Sampler {
             state: seed,
+            temperature,
             order: Vec::new(),
             seen: Vec::new(),
         }
@@ -253,7 +330,7 @@ impl Sampler {
         let mut weights: Vec<f32> = self
             .order
             .iter()
-            .map(|&i| ((logits[i as usize] - top) / TEMPERATURE).exp())
+            .map(|&i| ((logits[i as usize] - top) / self.temperature).exp())
             .collect();
         let total: f32 = weights.iter().sum();
         let mut kept = 0;
@@ -367,6 +444,91 @@ pub fn unload() {
     drop(gone);
 }
 
+/// A piece of the user's turn (`generate_turn`): Picacho's own words, or
+/// text from elsewhere (mail, the person's draft) whose special tokens
+/// are read as text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part<'a> {
+    Trusted(&'a str),
+    Untrusted(&'a str),
+}
+
+/// The loaded model, once no other request holds it; `Stopped` once
+/// `cancel` is raised while waiting.
+fn take(
+    store: &Store,
+    cancel: &AtomicBool,
+    run: impl FnOnce(&mut Runner) -> Result<String>,
+) -> Result<String> {
+    let runner = runner(store)?;
+    let mut runner = loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Stopped.into());
+        }
+        match runner.try_lock() {
+            Ok(r) => break r,
+            Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => {
+                std::thread::sleep(Duration::from_millis(50))
+            }
+        }
+    };
+    let answer = run(&mut runner);
+    drop(runner);
+    if let Some(l) = lock(&LOADED).as_mut() {
+        l.used = Instant::now();
+    }
+    answer
+}
+
+/// Qwen3's answer to a turn of `parts` under `instructions`, at most
+/// `max_tokens`, sampled from `seed` at `temperature`. Fails where the turn
+/// doesn't fit the context, rather than cutting it. Waits for another
+/// request to end first. Blocks; run off the window's thread. `Stopped`
+/// once `cancel` is raised.
+pub fn generate_turn(
+    store: &Store,
+    instructions: &str,
+    parts: &[Part],
+    max_tokens: usize,
+    seed: u64,
+    temperature: f32,
+    cancel: &AtomicBool,
+) -> Result<String> {
+    generate_turns(
+        store,
+        instructions,
+        &[],
+        parts,
+        max_tokens,
+        seed,
+        temperature,
+        cancel,
+    )
+}
+
+/// `generate_turn`, with `examples` before the turn (`Runner::prompt_turns`):
+/// writing help (`compose_assist`).
+#[allow(clippy::too_many_arguments)]
+pub fn generate_turns(
+    store: &Store,
+    instructions: &str,
+    examples: &[(&str, &str)],
+    parts: &[Part],
+    max_tokens: usize,
+    seed: u64,
+    temperature: f32,
+    cancel: &AtomicBool,
+) -> Result<String> {
+    if max_tokens == 0 {
+        bail!("no room for an answer");
+    }
+    take(store, cancel, |runner| {
+        let prompt = runner.prompt_turns(instructions, examples, parts, max_tokens)?;
+        runner.answer_seeded(&prompt, max_tokens, seed, temperature, cancel)
+    })
+}
+
 /// Qwen3's answer to `instructions` about `mail`, at most `max_tokens`.
 /// Waits for a summary being written to end first. Blocks for seconds to
 /// minutes; run off the window's thread. `Stopped` once `cancel` is
@@ -381,26 +543,10 @@ pub fn generate(
     if max_tokens == 0 {
         bail!("no room for an answer");
     }
-    let runner = runner(store)?;
-    let mut runner = loop {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(Stopped.into());
-        }
-        match runner.try_lock() {
-            Ok(r) => break r,
-            Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
-            Err(std::sync::TryLockError::WouldBlock) => {
-                std::thread::sleep(Duration::from_millis(50))
-            }
-        }
-    };
-    let prompt = runner.prompt(instructions, mail, max_tokens)?;
-    let answer = runner.answer(&prompt, max_tokens, cancel);
-    drop(runner);
-    if let Some(l) = lock(&LOADED).as_mut() {
-        l.used = Instant::now();
-    }
-    answer
+    take(store, cancel, |runner| {
+        let prompt = runner.prompt(instructions, mail, max_tokens)?;
+        runner.answer(&prompt, max_tokens, cancel)
+    })
 }
 
 #[cfg(test)]

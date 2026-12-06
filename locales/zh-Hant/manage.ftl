@@ -34,6 +34,10 @@ manage-archive-skipped = { $count } 封郵件無法處理
 
 manage-archive-marked-deleted = 檔案中標示為已刪除的 { $count } 封郵件已保留
 
+# src/manage/automation/scopes.rs
+
+manage-automation-too-many-settings = 對程式隱藏的資料夾太多，無法儲存。請改為對程式隱藏它們所在的資料夾。
+
 ## src/manage/avatar.rs
 
 manage-avatar-this-image-could-not-be-read = 無法讀取此圖片。
@@ -321,6 +325,30 @@ manage-calendar-invited-you = { $who } 邀請您參加 { $event }。
 manage-calendar-someone-invited-you = 有人邀請您參加 { $event }。
 
 manage-calendar-was-cancelled = { $event } 已取消。
+
+# src/manage/compose_assist/mod.rs
+
+manage-compose-assist-turn-on-first = 請先開啟寫作協助。
+
+manage-compose-assist-unavailable = 這部裝置上沒有可協助以這個語言寫作的功能。
+
+manage-compose-assist-download-first = 請先下載寫作模型（設定 → 本機 AI → 寫作協助）。
+
+manage-compose-assist-nothing-written = 請先寫些內容，或選取要處理的文字。
+
+manage-compose-assist-no-message = 沒有可建議回覆的郵件。
+
+manage-compose-assist-too-long = 內容太長，無法一次處理。請選取其中一部分再試一次。
+
+manage-compose-assist-empty = { $service } 沒有寫出可用的內容。
+
+# src/manage/summarize/system.rs: writing help
+
+manage-compose-assist-system-failed = { $service } 無法協助處理這段文字。
+
+manage-compose-assist-system-refused = { $service } 拒絕協助處理這段文字。
+
+manage-compose-assist-system-too-long = 這段文字對 { $service } 來說太長。請選取其中一部分再試一次。
 
 ## src/manage/composing.rs
 
@@ -1285,6 +1313,8 @@ manage-widgets-refund = 退款
 
 manage-widgets-purchase = 購買
 
+manage-widgets-trip = 行程
+
 manage-widgets-no-title = （無標題）
 
 manage-widgets-picacho-open-to-sign-in = Picacho — 開啟以登入
@@ -1433,6 +1463,10 @@ manage-organize-choose-a-template = 請選擇用來回覆的範本
 manage-organize-commands-arent-run-here = 規則無法在這部裝置上執行命令
 
 manage-organize-the-command-isnt-valid = 命令不完整：請檢查引號
+
+manage-organize-run-extension = 傳送給擴充功能「{ $extension }」
+
+manage-organize-choose-an-extension = 請選擇要傳送給哪個擴充功能
 
 manage-organize-type-valid-addresses = 請輸入要寄送的位址，以逗號分隔
 
@@ -1645,3 +1679,53 @@ manage-cloud-icloud-upload-slow = iCloud 上傳檔案的時間過長。
 manage-cloud-icloud-no-link = iCloud 沒有建立檔案的連結：{ $reason }
 
 manage-cloud-proton-drive-upload-failed = Proton Drive 沒有接受這個檔案
+
+# src/manage/vault_keys.rs: the database key wrapped by security keys.
+
+manage-vault-keys-the-local-database-is-locked-with = Picacho 的本機資料庫已用安全金鑰鎖定。請插入為其設定的金鑰並觸碰它。
+
+manage-vault-keys-the-keychain-kept-its-copy = 系統鑰匙圈仍保留著資料庫金鑰的副本，因此它尚未僅由安全金鑰保護。請再試一次。
+
+manage-vault-keys-the-file-is-damaged = 由你的安全金鑰保護的資料庫金鑰檔案（mail.sqlite3.securitykeys）已損毀。
+
+manage-vault-keys-at-most = 最多可以設定 { $most } 個安全金鑰。
+
+manage-vault-keys-already-set-up = 此安全金鑰已經設定。
+
+manage-vault-keys-couldnt-wrap = 無法用安全金鑰加密資料庫金鑰。
+
+manage-vault-keys-didnt-unwrap = 此安全金鑰給出的機密與設定時不同（是否已重設，或新增或移除了 PIN？）。請使用為 Picacho 設定的其他金鑰。
+
+manage-vault-keys-couldnt-read = 無法讀取哪些安全金鑰保存著資料庫金鑰。
+
+manage-vault-keys-couldnt-save = 無法儲存由安全金鑰保護的資料庫金鑰。
+
+manage-vault-keys-couldnt-remove = 無法移除由你的安全金鑰保護的資料庫金鑰。
+
+manage-vault-keys-encrypt-first = 請先加密本機資料庫。
+
+manage-vault-keys-changed-meanwhile = 設定此金鑰期間，安全金鑰發生了變化。請再試一次。
+
+manage-outgoing-cloud-not-allowed = 你的組織不允許使用這個雲端儲存空間。
+
+manage-delegation-send-as-denied = { $account } 不能以 { $mailbox } 的身分寄信。請向其管理員索取該信箱的「以其身分寄出」權限，或者如果取得的是「代為寄出」權限，請在設定中改選「代為寄出」。
+
+manage-delegation-on-behalf-denied = { $account } 不能代表 { $mailbox } 寄信。請向其管理員索取該信箱的「代為寄出」權限，或者如果取得的是「以其身分寄出」權限，請在設定中改選「以其身分寄出」。
+
+manage-delegation-send-as-caption = 共用信箱 · 透過 { $email } 以其身分寄出
+
+manage-delegation-on-behalf-caption = 已委派 · { $name } 代表它
+
+manage-delegation-on-behalf-line = { $name } 代表 { $mailbox }
+
+manage-headless-drafts-couldnt-attach = 無法將「{ $name }」附加到草稿。
+
+manage-compose-assist-strayed = { $service } 寫出的內容與要求不符。請再試一次。
+
+manage-delegation-copy-not-allowed = 這封郵件的副本在你自己的寄件備份中：Microsoft 尚未允許 Picacho 在 { $mailbox } 的寄件備份中保留副本。請在設定中重新儲存該地址以允許。
+
+manage-delegation-copy-unreachable = 這封郵件的副本在你自己的寄件備份中：你的帳號無法開啟 { $mailbox } 的寄件備份。其管理員可以授予你存取該信箱的權限。
+
+manage-delegation-copy-access-declined = Microsoft 沒有授予 Picacho 從共用信箱寄出的權限，因此無法將它們的副本保留在各自的寄件備份中。
+
+manage-delegation-no-shared-list = 只有 Exchange 帳號才能列出你可以開啟的共用信箱。

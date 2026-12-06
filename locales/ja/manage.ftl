@@ -1210,6 +1210,8 @@ manage-widgets-refund = 返金
 
 manage-widgets-purchase = 購入
 
+manage-widgets-trip = 旅行
+
 manage-widgets-no-title = （タイトルなし）
 
 manage-widgets-picacho-open-to-sign-in = Picacho — 開いてサインイン
@@ -1558,3 +1560,79 @@ manage-cloud-icloud-upload-slow = iCloud でのファイルのアップロード
 manage-cloud-icloud-no-link = iCloud がファイルへのリンクを作成しませんでした: { $reason }
 
 manage-cloud-proton-drive-upload-failed = Proton Drive がファイルを受け付けませんでした
+
+# src/manage/vault_keys.rs: the database key wrapped by security keys.
+
+manage-vault-keys-the-local-database-is-locked-with = Picacho のローカルデータベースはセキュリティキーでロックされています。このために設定したキーを差し込んで触れてください。
+
+manage-vault-keys-the-keychain-kept-its-copy = システムのキーチェーンがデータベースの鍵のコピーを保持したままのため、まだセキュリティキーだけでは保護されていません。もう一度お試しください。
+
+manage-vault-keys-the-file-is-damaged = セキュリティキーで保護されたデータベースの鍵のファイル（mail.sqlite3.securitykeys）が破損しています。
+
+manage-vault-keys-at-most = 設定できるセキュリティキーは最大 { $most } 個です。
+
+manage-vault-keys-already-set-up = このセキュリティキーはすでに設定されています。
+
+manage-vault-keys-couldnt-wrap = セキュリティキーでデータベースの鍵を暗号化できませんでした。
+
+manage-vault-keys-didnt-unwrap = このセキュリティキーは、設定時と同じ秘密を返しませんでした（リセットされたか、PIN が追加・削除されましたか？）。Picacho 用に設定した別のキーを使ってください。
+
+manage-vault-keys-couldnt-read = どのセキュリティキーがデータベースの鍵を保持しているかを読み取れませんでした。
+
+manage-vault-keys-couldnt-save = セキュリティキーで保護したデータベースの鍵を保存できませんでした。
+
+manage-vault-keys-couldnt-remove = セキュリティキーで保護したデータベースの鍵を削除できませんでした。
+
+manage-vault-keys-encrypt-first = 先にローカルデータベースを暗号化してください。
+
+manage-vault-keys-changed-meanwhile = このキーの設定中にセキュリティキーが変更されました。もう一度お試しください。
+
+manage-automation-too-many-settings = プログラムに見せないフォルダーが多すぎて保存できません。代わりに、フォルダーを含む上位のフォルダーをプログラムに見せないようにしてください。
+
+manage-compose-assist-turn-on-first = 先に文章作成支援をオンにしてください。
+
+manage-compose-assist-unavailable = このデバイスには、この言語での文章作成を支援するものがありません。
+
+manage-compose-assist-download-first = 先に文章作成モデルをダウンロードしてください（設定 → ローカル AI → 文章作成支援）。
+
+manage-compose-assist-nothing-written = 先に何か書くか、対象のテキストを選択してください。
+
+manage-compose-assist-no-message = 返信を提案する対象のメッセージがありません。
+
+manage-compose-assist-too-long = 長すぎて一度に処理できません。一部を選択してもう一度試してください。
+
+manage-compose-assist-empty = { $service } は使えるテキストを作成しませんでした。
+
+manage-compose-assist-system-failed = { $service } はこのテキストを支援できませんでした。
+
+manage-compose-assist-system-refused = { $service } はこのテキストの支援を断りました。
+
+manage-compose-assist-system-too-long = このテキストは { $service } には長すぎます。一部を選択してもう一度試してください。
+
+manage-organize-run-extension = 拡張機能「{ $extension }」に送信
+
+manage-organize-choose-an-extension = 送信先の拡張機能を選択
+
+manage-outgoing-cloud-not-allowed = 組織は、このクラウドストレージを許可していません。
+
+manage-delegation-send-as-denied = { $account } には、{ $mailbox } として送信する権限がありません。そのメールボックスの「Send As」権限を管理者に依頼するか、「Send on Behalf」権限が付与されている場合は、設定でそちらを選択してください。
+
+manage-delegation-on-behalf-denied = { $account } には、{ $mailbox } の代理で送信する権限がありません。そのメールボックスの「Send on Behalf」権限を管理者に依頼するか、「Send As」の権限が付与されている場合は、設定でそちらを選択してください。
+
+manage-delegation-send-as-caption = 共有メールボックス · { $email } 経由でそのメールボックスとして送信
+
+manage-delegation-on-behalf-caption = 委任 · { $name } がそのメールボックスの代理で送信
+
+manage-delegation-on-behalf-line = { $name }（{ $mailbox } の代理）
+
+manage-headless-drafts-couldnt-attach = 「{ $name }」を下書きに添付できませんでした。
+
+manage-compose-assist-strayed = { $service } は、依頼とは異なる内容を書きました。もう一度お試しください。
+
+manage-delegation-copy-not-allowed = このメッセージのコピーはご自身の送信済みアイテムにあります。Microsoft が、{ $mailbox } の送信済みアイテムに Picacho がコピーを残すことをまだ許可していません。許可するには、設定でそのアドレスをもう一度保存してください。
+
+manage-delegation-copy-unreachable = このメッセージのコピーはご自身の送信済みアイテムにあります。お使いのアカウントでは { $mailbox } の送信済みアイテムを開けません。管理者がそのメールボックスへのアクセス権を付与できます。
+
+manage-delegation-copy-access-declined = Microsoft が Picacho に共有メールボックスから送信するアクセスを許可しなかったため、そのコピーを各メールボックスの送信済みアイテムに残せません。
+
+manage-delegation-no-shared-list = 開ける共有メールボックスを一覧表示できるのは Exchange アカウントだけです。

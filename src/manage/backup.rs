@@ -122,6 +122,8 @@ const NOT_BACKED_UP: &[&str] = &[
     "app_lock",
     // The commands rules may run here: a backup's rules ask again.
     "rule_commands",
+    // The extensions allowed here (each installed on this computer alone).
+    "rule_extensions",
     "hide_contents",
     // Where this computer keeps mail sources (`maildir`), and its Local
     // Folders (a path on this computer).

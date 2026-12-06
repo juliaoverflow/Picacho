@@ -210,3 +210,66 @@ sync-ews-tasks-a-repeating-task-needs-a-due-date = Повторяющейся з
 sync-ews-tasks-exchange-has-no-tasks-folder = Exchange не сообщил, где этот почтовый ящик хранит задачи.
 
 sync-ews-tasks-exchange-didnt-say-which-folder = Exchange не сообщил, какую папку он создал.
+
+tasks-status = Статус
+tasks-status-not-started = Не начата
+tasks-status-in-progress = В работе
+tasks-status-waiting = Ожидание
+tasks-layout = Показывать задачи как
+tasks-layout-list = Список
+tasks-layout-board = Доска
+tasks-board-group-by = Группировать по
+tasks-board-by-status = Статусу
+tasks-board-no-priority = Без приоритета
+tasks-board-drop-here = Перетащите задачи сюда
+tasks-board-nothing-here = Нет задач
+tasks-board-show-all = Показать все ({ $n })
+tasks-board-column = { $column }, { $n ->
+    [one] { $n } задача
+    [few] { $n } задачи
+    [many] { $n } задач
+   *[other] { $n } задачи
+}
+tasks-board-card-done = { $summary }, выполнена
+tasks-subtask-of = Подзадача «{ $parent }»
+tasks-subtasks = { $n ->
+    [one] { $n } подзадача
+    [few] { $n } подзадачи
+    [many] { $n } подзадач
+   *[other] { $n } подзадачи
+}
+tasks-move-task = Переместить «{ $summary }»
+tasks-moved = «{ $summary }» перемещена в «{ $column }»
+tasks-put-back = «{ $summary }» снова на прежнем месте
+tasks-board-still-saving = Последние перемещённые задачи ещё сохраняются. Переместите эту чуть позже.
+
+tasks-extract-action-items = Выделить пункты действий
+
+tasks-added-action-items = { $count ->
+    [one] В «Задачи» добавлен один пункт действий
+    [few] В «Задачи» добавлено { $count } пункта действий
+    [many] В «Задачи» добавлено { $count } пунктов действий
+   *[other] В «Задачи» добавлено { $count } пункта действий
+}
+
+tasks-added-action-items-but = { $count ->
+    [one] В «Задачи» добавлен один пункт действий; остальные добавить не удалось: { $error }
+    [few] В «Задачи» добавлено { $count } пункта действий; остальные добавить не удалось: { $error }
+    [many] В «Задачи» добавлено { $count } пунктов действий; остальные добавить не удалось: { $error }
+   *[other] В «Задачи» добавлено { $count } пункта действий; остальные добавить не удалось: { $error }
+}
+
+tasks-action-items-already-tasks = Пункты действий этой цепочки уже есть в «Задачах»
+
+tasks-no-action-items-found = В этой цепочке не найдено сроков или пунктов действий
+
+tasks-action-items-encrypted = Пункты действий не найдены; зашифрованные сообщения пропущены, чтобы их слова не попали в ваши задачи
+
+tasks-action-items-removed = { $count ->
+    [one] Задача удалена
+    [few] Удалено { $count } задачи
+    [many] Удалено { $count } задач
+   *[other] Удалено { $count } задачи
+}
+
+tasks-reading-action-items = Чтение этой цепочки в поисках пунктов действий…

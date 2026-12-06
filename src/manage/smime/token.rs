@@ -3,6 +3,11 @@
 //! token and kept; the private key stays on it, and signs and decrypts
 //! there with the token's PIN (`manage/hardware.rs`).
 //!
+//! No module needs choosing: `find` tries the standard OpenSC and Yubico
+//! ykcs11 modules installed here (`suggested_modules`), then PIV cards
+//! themselves over the smart card service (`piv.rs`), which needs no
+//! module at all. A wrong PIN stops there, so it costs one try only.
+//!
 //! Signing builds the SignedData here (as `sign_rsa` does) and asks the
 //! token only for the signature over the signed attributes. Decrypting
 //! takes the EnvelopedData or AuthEnvelopedData apart here: the token
@@ -54,13 +59,56 @@ impl TokenIdentity {
     }
 }
 
+/// The token refused the PIN, or has blocked it: nothing else is tried
+/// with that PIN, as each try counts toward blocking it.
+#[derive(Debug)]
+pub struct PinRefused(pub String);
+impl std::fmt::Display for PinRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for PinRefused {}
+
+/// A token was reached, but holds no S/MIME identity: a better answer
+/// than another place's "connect the token" when looking everywhere.
+#[derive(Debug)]
+pub struct NoIdentity;
+impl std::fmt::Display for NoIdentity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(t!("security-keys-no-identity-on-the-token"))
+    }
+}
+impl std::error::Error for NoIdentity {}
+
+/// Every token connected holds only identities added already.
+#[derive(Debug)]
+pub struct AlreadyAdded;
+impl std::fmt::Display for AlreadyAdded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(t!("security-keys-already-added"))
+    }
+}
+impl std::error::Error for AlreadyAdded {}
+
+/// The certificates of identities added already, by fingerprint
+/// (`smime::fingerprint`): tokens holding only these are passed over, and
+/// never sent the PIN.
+pub type Known = std::collections::HashSet<String>;
+
 /// How long `suggested_modules` keeps what it found: Settings → Encryption
 /// draws it with every frame, and looking costs a file system call per
 /// candidate, but a module installed meanwhile still shows up soon.
 const SUGGESTED_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// Most p11-kit module files read, and most bytes of each: they are a
+/// line or two each.
+const MAX_P11KIT_FILES: usize = 64;
+const MAX_P11KIT_FILE: u64 = 16 * 1024;
+
 /// Where PKCS#11 modules usually are, of those that exist here: OpenSC's
-/// and Yubico's ykcs11. None on phones and tablets, which load no modules.
+/// and Yubico's ykcs11, OpenSC's first (it reaches other cards too). None
+/// on phones and tablets, which load no modules.
 pub fn suggested_modules() -> Vec<String> {
     if cfg!(any(target_os = "android", target_os = "ios")) {
         return Vec::new();
@@ -80,39 +128,270 @@ pub fn suggested_modules() -> Vec<String> {
 
 /// The candidate modules that exist now.
 fn existing_modules() -> Vec<String> {
-    let candidates: &[&str] = if cfg!(target_os = "macos") {
-        &[
+    present(
+        candidate_modules(),
+        |p| p.is_file(),
+        |p| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_owned()),
+    )
+}
+
+/// Of `candidates`, those that `exists`, each library once however many
+/// paths lead to it (`canonical`: a distribution's symlinks), OpenSC's
+/// before ykcs11, in the order found otherwise.
+fn present(
+    candidates: Vec<std::path::PathBuf>,
+    exists: impl Fn(&std::path::Path) -> bool,
+    canonical: impl Fn(&std::path::Path) -> std::path::PathBuf,
+) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out: Vec<(u8, String)> = Vec::new();
+    for path in candidates {
+        let Some(rank) = piv_module_rank(&path) else {
+            continue;
+        };
+        if !exists(&path) || !seen.insert(canonical(&path)) {
+            continue;
+        }
+        out.push((rank, path.to_string_lossy().into_owned()));
+    }
+    out.sort_by_key(|(rank, _)| *rank);
+    out.into_iter().map(|(_, p)| p).collect()
+}
+
+/// Whether a library is one of the standard modules reaching PIV tokens,
+/// by its file name: OpenSC's (0) or Yubico's ykcs11 (1).
+fn piv_module_rank(path: &std::path::Path) -> Option<u8> {
+    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+    if name.starts_with("opensc-pkcs11.") {
+        Some(0)
+    } else if name.starts_with("libykcs11.") || name.starts_with("ykcs11.") {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+/// Debian's and Ubuntu's library directory for this computer's
+/// architecture (`/usr/lib/<triplet>`).
+fn multiarch() -> Option<&'static str> {
+    Some(match std::env::consts::ARCH {
+        "x86_64" => "x86_64-linux-gnu",
+        "aarch64" => "aarch64-linux-gnu",
+        "arm" => "arm-linux-gnueabihf",
+        "x86" => "i386-linux-gnu",
+        "riscv64" => "riscv64-linux-gnu",
+        "powerpc64" => "powerpc64le-linux-gnu",
+        "s390x" => "s390x-linux-gnu",
+        "loongarch64" => "loongarch64-linux-gnu",
+        _ => return None,
+    })
+}
+
+/// Where OpenSC's and Yubico's installers and the systems' packages put
+/// their modules, whether there or not.
+fn candidate_modules() -> Vec<std::path::PathBuf> {
+    use std::path::PathBuf;
+    if cfg!(target_os = "macos") {
+        return [
             "/Library/OpenSC/lib/opensc-pkcs11.so",
+            "/Library/OpenSC/lib/pkcs11/opensc-pkcs11.so",
             "/usr/local/lib/opensc-pkcs11.so",
             "/opt/homebrew/lib/opensc-pkcs11.so",
+            "/opt/local/lib/opensc-pkcs11.so",
             "/usr/local/lib/libykcs11.dylib",
+            "/usr/local/lib/libykcs11.2.dylib",
             "/opt/homebrew/lib/libykcs11.dylib",
+            "/opt/local/lib/libykcs11.dylib",
         ]
-    } else if cfg!(windows) {
-        &[
-            "C:\\Windows\\System32\\opensc-pkcs11.dll",
-            "C:\\Program Files\\OpenSC Project\\OpenSC\\pkcs11\\opensc-pkcs11.dll",
-            "C:\\Program Files\\Yubico\\Yubico PIV Tool\\bin\\libykcs11.dll",
-        ]
-    } else {
-        &[
-            "/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so",
-            "/usr/lib/aarch64-linux-gnu/opensc-pkcs11.so",
-            "/usr/lib64/opensc-pkcs11.so",
-            "/usr/lib/opensc-pkcs11.so",
-            "/usr/lib/pkcs11/opensc-pkcs11.so",
-            "/usr/lib/x86_64-linux-gnu/libykcs11.so.2",
-            "/usr/lib/x86_64-linux-gnu/libykcs11.so",
-            "/usr/lib64/libykcs11.so.2",
-            "/usr/lib/libykcs11.so",
-            "/usr/local/lib/libykcs11.so",
-        ]
-    };
-    candidates
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    }
+    if cfg!(windows) {
+        // The installers' folders, wherever Windows has Program Files; a
+        // 32-bit module (Program Files (x86)) can't load in Picacho.
+        let env = |name: &str, default: &str| {
+            std::env::var_os(name)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| PathBuf::from(default))
+        };
+        let windows = env("SystemRoot", "C:\\Windows");
+        let mut out = vec![windows.join("System32").join("opensc-pkcs11.dll")];
+        for programs in [
+            env("ProgramW6432", "C:\\Program Files"),
+            env("ProgramFiles", "C:\\Program Files"),
+        ] {
+            out.push(programs.join("OpenSC Project\\OpenSC\\pkcs11\\opensc-pkcs11.dll"));
+            out.push(programs.join("Yubico\\Yubico PIV Tool\\bin\\libykcs11.dll"));
+            out.push(programs.join("Yubico\\YubiKey Manager\\libykcs11.dll"));
+        }
+        return out;
+    }
+    // Linux and the BSDs: the distributions' library folders (multiarch,
+    // lib64, a pkcs11 folder), /usr/local, a Flatpak's own /app, NixOS's
+    // system and the user's profiles; then the modules p11-kit is told of.
+    let mut folders: Vec<PathBuf> = Vec::new();
+    if let Some(triplet) = multiarch() {
+        folders.push(PathBuf::from("/usr/lib").join(triplet));
+        folders.push(PathBuf::from("/usr/lib").join(triplet).join("pkcs11"));
+    }
+    for folder in [
+        "/usr/lib64",
+        "/usr/lib64/pkcs11",
+        "/usr/lib",
+        "/usr/lib/pkcs11",
+        "/usr/local/lib",
+        "/usr/local/lib/pkcs11",
+        "/usr/local/lib64",
+        "/app/lib",
+        "/run/current-system/sw/lib",
+    ] {
+        folders.push(PathBuf::from(folder));
+    }
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from)
+        && home.is_absolute()
+    {
+        folders.push(home.join(".nix-profile/lib"));
+    }
+    let mut out = Vec::new();
+    for folder in &folders {
+        for name in ["opensc-pkcs11.so", "libykcs11.so.2", "libykcs11.so"] {
+            out.push(folder.join(name));
+        }
+    }
+    // p11-kit's system-wide module files (never a user's own: a module is
+    // code Picacho runs). A relative path is in p11-kit's module folder.
+    let module_folders: Vec<PathBuf> = folders
         .iter()
-        .filter(|p| std::path::Path::new(p).is_file())
-        .map(|p| (*p).to_owned())
-        .collect()
+        .filter(|f| f.ends_with("pkcs11"))
+        .cloned()
+        .collect();
+    for config in ["/etc/pkcs11/modules", "/usr/share/p11-kit/modules"] {
+        let Ok(entries) = std::fs::read_dir(config) else {
+            continue;
+        };
+        for entry in entries.flatten().take(MAX_P11KIT_FILES) {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("module") {
+                continue;
+            }
+            let Some(text) = read_small(&path) else {
+                continue;
+            };
+            let Some(module) = p11kit_module(&text) else {
+                continue;
+            };
+            let module = PathBuf::from(module);
+            if module.is_absolute() {
+                out.push(module);
+            } else if module.components().count() == 1 {
+                out.extend(module_folders.iter().map(|f| f.join(&module)));
+            }
+        }
+    }
+    out
+}
+
+/// A small text file, read up to `MAX_P11KIT_FILE` bytes.
+fn read_small(path: &std::path::Path) -> Option<String> {
+    use std::io::Read as _;
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_P11KIT_FILE)
+        .read_to_string(&mut text)
+        .ok()?;
+    Some(text)
+}
+
+/// The library a p11-kit module file names (`module: opensc-pkcs11.so`).
+fn p11kit_module(text: &str) -> Option<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(key, _)| key.trim() == "module")
+        .map(|(_, value)| value.trim())
+        .rfind(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+/// The identities on whichever token can be reached: through `module` when
+/// one is named (a library's path, or `piv::MODULE`), else through each
+/// standard module found here and then PIV cards over the smart card
+/// service, the first that finds any. A refused PIN stops at once, so a
+/// wrong one costs a single try; otherwise the most telling failure is
+/// said (a token without identities over one with nothing connected).
+pub fn find(module: &str, pin: &str, known: &Known) -> Result<Vec<TokenIdentity>> {
+    let module = module.trim();
+    if module == super::piv::MODULE {
+        return super::piv::discover(pin, known);
+    }
+    if !module.is_empty() {
+        return discover(module, pin, known);
+    }
+    ensure!(!pin.trim().is_empty(), t!("security-keys-enter-the-pin"));
+    let mut ways: Vec<Way<'_>> = suggested_modules()
+        .into_iter()
+        .map(|m| Box::new(move || discover(&m, pin, known)) as Way<'_>)
+        .collect();
+    ways.push(Box::new(|| super::piv::discover(pin, known)));
+    find_with(ways)
+}
+
+/// One place `find` looks for identities.
+type Way<'a> = Box<dyn FnOnce() -> Result<Vec<TokenIdentity>> + 'a>;
+
+/// How much a failure to find identities tells: tokens with only added
+/// identities, then a token without any, then anything else (nothing
+/// connected, no module).
+fn telling(e: &anyhow::Error) -> u8 {
+    if e.downcast_ref::<AlreadyAdded>().is_some() {
+        2
+    } else if e.downcast_ref::<NoIdentity>().is_some() {
+        1
+    } else {
+        0
+    }
+}
+
+/// `find`'s order: each way in turn until one finds identities.
+fn find_with(ways: Vec<Way<'_>>) -> Result<Vec<TokenIdentity>> {
+    let mut failure: Option<anyhow::Error> = None;
+    for way in ways {
+        match way() {
+            Ok(found) if !found.is_empty() => return Ok(found),
+            Ok(_) => {}
+            Err(e) if e.downcast_ref::<PinRefused>().is_some() => return Err(e),
+            Err(e) => {
+                if failure.as_ref().is_none_or(|f| telling(&e) > telling(f)) {
+                    failure = Some(e);
+                }
+            }
+        }
+    }
+    Err(failure.unwrap_or_else(|| anyhow::anyhow!(t!("security-keys-insert-the-token"))))
+}
+
+/// Which of a module's tokens to sign in to, from the fingerprints of the
+/// certificates for an email address each shows before signing in: the
+/// first with one not added yet; else the first that shows none (its
+/// certificates may show only once signed in). Only one token is ever
+/// sent the PIN, so a PIN for one of two connected keys costs the other
+/// no try.
+pub(super) fn choose(tokens: &[Vec<String>], known: &Known) -> Result<usize> {
+    ensure!(!tokens.is_empty(), t!("security-keys-insert-the-token"));
+    if let Some(i) = tokens
+        .iter()
+        .position(|t| t.iter().any(|fp| !known.contains(fp)))
+    {
+        return Ok(i);
+    }
+    if let Some(i) = tokens.iter().position(Vec::is_empty) {
+        return Ok(i);
+    }
+    Err(AlreadyAdded.into())
 }
 
 /// What a token's private key does for S/MIME. Implemented for tokens
@@ -135,7 +414,7 @@ pub(super) enum Hash {
     Sha512,
 }
 impl Hash {
-    fn digest(self) -> openssl::hash::MessageDigest {
+    pub(super) fn digest(self) -> openssl::hash::MessageDigest {
         use openssl::hash::MessageDigest;
         match self {
             Hash::Sha1 => MessageDigest::sha1(),
@@ -190,7 +469,6 @@ fn unhex(text: &str) -> Vec<u8> {
 
 /// A session with the token `serial` behind `module`, signed in with `pin`.
 fn session(module_path: &str, serial: &str, pin: &str) -> Result<cryptoki::session::Session> {
-    use cryptoki::session::UserType;
     let pkcs11 = module(module_path)?;
     let slot = pkcs11
         .get_slots_with_token()
@@ -205,106 +483,146 @@ fn session(module_path: &str, serial: &str, pin: &str) -> Result<cryptoki::sessi
     let session = pkcs11
         .open_ro_session(slot)
         .map_err(|e| anyhow::anyhow!("{e}"))?;
+    login(&session, pin)?;
+    Ok(session)
+}
+
+/// Signs a session in with `pin`; a refused or blocked PIN is `PinRefused`.
+fn login(session: &cryptoki::session::Session, pin: &str) -> Result<()> {
+    use cryptoki::session::UserType;
     match session.login(
         UserType::User,
         Some(&cryptoki::types::AuthPin::new(pin.to_owned().into())),
     ) {
         Ok(())
         | Err(cryptoki::error::Error::Pkcs11(cryptoki::error::RvError::UserAlreadyLoggedIn, _)) => {
-            Ok(session)
+            Ok(())
         }
         Err(cryptoki::error::Error::Pkcs11(cryptoki::error::RvError::PinIncorrect, _)) => {
-            bail!(t!("security-keys-the-token-refused-the-pin"))
+            Err(PinRefused(t!("security-keys-the-token-refused-the-pin").into()).into())
         }
         Err(cryptoki::error::Error::Pkcs11(cryptoki::error::RvError::PinLocked, _)) => {
-            bail!(t!("security-keys-the-pin-is-blocked"))
+            Err(PinRefused(t!("security-keys-the-pin-is-blocked").into()).into())
         }
         Err(e) => bail!("{e}"),
     }
 }
 
-/// The identities on the tokens behind `module_path`: each certificate
-/// for an email address with a private key beside it (the same CKA_ID).
-/// Signing in with `pin` checks it, and it is kept for each token.
-pub fn discover(module_path: &str, pin: &str) -> Result<Vec<TokenIdentity>> {
+/// Most certificate objects read from one token: a PIV token has 24 slots,
+/// an HSM may list many, and each is read whole.
+const MAX_TOKEN_CERTIFICATES: usize = 256;
+
+/// The X.509 certificates a session shows, with their CKA_ID.
+fn certificates(session: &cryptoki::session::Session) -> Vec<(Vec<u8>, X509)> {
     use cryptoki::object::{Attribute, AttributeType, CertificateType, ObjectClass};
+    let Ok(handles) = session.find_objects(&[
+        Attribute::Class(ObjectClass::CERTIFICATE),
+        Attribute::CertificateType(CertificateType::X_509),
+    ]) else {
+        return Vec::new();
+    };
+    let mut all = Vec::new();
+    for handle in handles.into_iter().take(MAX_TOKEN_CERTIFICATES) {
+        let Ok(attributes) =
+            session.get_attributes(handle, &[AttributeType::Id, AttributeType::Value])
+        else {
+            continue;
+        };
+        let (mut id, mut value) = (Vec::new(), Vec::new());
+        for a in attributes {
+            match a {
+                Attribute::Id(v) => id = v,
+                Attribute::Value(v) => value = v,
+                _ => {}
+            }
+        }
+        if let Ok(cert) = X509::from_der(&value) {
+            all.push((id, cert));
+        }
+    }
+    all
+}
+
+/// The identities on a token behind `module_path`: each certificate for
+/// an email address with a private key beside it (the same CKA_ID). Of
+/// the tokens it reaches, only the one `choose` picks is signed in to
+/// with `pin` (which checks it, and it is kept); tokens holding only
+/// `known` identities are passed over.
+pub fn discover(module_path: &str, pin: &str, known: &Known) -> Result<Vec<TokenIdentity>> {
+    use cryptoki::object::{Attribute, ObjectClass};
     ensure!(!pin.trim().is_empty(), t!("security-keys-enter-the-pin"));
     let pkcs11 = module(module_path)?;
     let slots = pkcs11
         .get_slots_with_token()
         .map_err(|e| anyhow::anyhow!("{e}"))?;
-    ensure!(!slots.is_empty(), t!("security-keys-insert-the-token"));
-    let mut out = Vec::new();
+    // What each token shows before signing in.
+    let mut tokens = Vec::new();
     for slot in slots {
         let Ok(info) = pkcs11.get_token_info(slot) else {
             continue;
         };
-        let serial = info.serial_number().trim().to_owned();
-        let label = info.label().trim().to_owned();
-        let session = session(module_path, &serial, pin)?;
-        let certificates = session
-            .find_objects(&[
-                Attribute::Class(ObjectClass::CERTIFICATE),
-                Attribute::CertificateType(CertificateType::X_509),
-            ])
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        let mut all: Vec<(Vec<u8>, X509)> = Vec::new();
-        for handle in certificates {
-            let Ok(attributes) =
-                session.get_attributes(handle, &[AttributeType::Id, AttributeType::Value])
-            else {
-                continue;
-            };
-            let (mut id, mut value) = (Vec::new(), Vec::new());
-            for a in attributes {
-                match a {
-                    Attribute::Id(v) => id = v,
-                    Attribute::Value(v) => value = v,
-                    _ => {}
-                }
-            }
-            if let Ok(cert) = X509::from_der(&value) {
-                all.push((id, cert));
-            }
-        }
-        for (id, cert) in &all {
-            if super::emails(cert).is_empty() || id.is_empty() {
-                continue;
-            }
-            let keys = session
-                .find_objects(&[
-                    Attribute::Class(ObjectClass::PRIVATE_KEY),
-                    Attribute::Id(id.clone()),
-                ])
-                .unwrap_or_default();
-            if keys.is_empty() {
-                continue;
-            }
-            // The token's other certificates that issued this one.
-            let mut chain = String::from_utf8(cert.to_pem()?)?;
-            for (_, other) in &all {
-                if other.subject_name().to_der().ok() == cert.issuer_name().to_der().ok()
-                    && other.to_der().ok() != cert.to_der().ok()
-                {
-                    chain.push_str(&String::from_utf8(other.to_pem()?)?);
-                }
-            }
-            out.push(TokenIdentity {
-                module: module_path.to_owned(),
-                serial: serial.clone(),
-                label: if label.is_empty() {
-                    serial.clone()
-                } else {
-                    label.clone()
-                },
-                key_id: hex(id),
-                chain,
-            });
-        }
+        let shown: Vec<String> = pkcs11
+            .open_ro_session(slot)
+            .map(|s| certificates(&s))
+            .unwrap_or_default()
+            .iter()
+            .filter(|(_, c)| !super::emails(c).is_empty())
+            .map(|(_, c)| super::fingerprint(c))
+            .collect();
+        tokens.push((slot, info, shown));
     }
+    let shown: Vec<Vec<String>> = tokens.iter().map(|(_, _, s)| s.clone()).collect();
+    let (slot, info, _) = &tokens[choose(&shown, known)?];
+    let serial = info.serial_number().trim().to_owned();
+    let label = info.label().trim().to_owned();
+    let session = pkcs11
+        .open_ro_session(*slot)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    login(&session, pin)?;
+    let all = certificates(&session);
+    let mut out = Vec::new();
+    for (id, cert) in &all {
+        if super::emails(cert).is_empty() || id.is_empty() {
+            continue;
+        }
+        let keys = session
+            .find_objects(&[
+                Attribute::Class(ObjectClass::PRIVATE_KEY),
+                Attribute::Id(id.clone()),
+            ])
+            .unwrap_or_default();
+        if keys.is_empty() {
+            continue;
+        }
+        // The token's other certificates that issued this one.
+        let mut chain = String::from_utf8(cert.to_pem()?)?;
+        for (_, other) in &all {
+            if other.subject_name().to_der().ok() == cert.issuer_name().to_der().ok()
+                && other.to_der().ok() != cert.to_der().ok()
+            {
+                chain.push_str(&String::from_utf8(other.to_pem()?)?);
+            }
+        }
+        out.push(TokenIdentity {
+            module: module_path.to_owned(),
+            serial: serial.clone(),
+            label: if label.is_empty() {
+                serial.clone()
+            } else {
+                label.clone()
+            },
+            key_id: hex(id),
+            chain,
+        });
+    }
+    ensure!(!out.is_empty(), NoIdentity);
+    // A token whose certificates show only once signed in may hold only
+    // identities added already.
     ensure!(
-        !out.is_empty(),
-        t!("security-keys-no-identity-on-the-token")
+        out.iter().any(|i| i
+            .certificate()
+            .is_some_and(|c| !known.contains(&super::fingerprint(&c)))),
+        AlreadyAdded
     );
     for identity in &out {
         crate::manage::hardware::remember_pin(&identity.pin_id(), pin);
@@ -315,7 +633,12 @@ pub fn discover(module_path: &str, pin: &str) -> Result<Vec<TokenIdentity>> {
 /// Checks the token's PIN and keeps it.
 pub fn unlock(identity: &TokenIdentity, pin: &str) -> Result<()> {
     ensure!(!pin.trim().is_empty(), t!("security-keys-enter-the-pin"));
-    if let Err(e) = session(&identity.module, &identity.serial, pin) {
+    let checked = if identity.module == super::piv::MODULE {
+        super::piv::unlock(identity, pin)
+    } else {
+        session(&identity.module, &identity.serial, pin).map(drop)
+    };
+    if let Err(e) = checked {
         crate::manage::hardware::forget_pin(&identity.pin_id());
         return Err(e);
     }
@@ -344,12 +667,27 @@ impl<'a> TokenKey<'a> {
             .is_some_and(|k| k.rsa().is_ok());
         Ok(Self { identity, pin, rsa })
     }
+    /// The key on a PIV card reached without a module (`piv.rs`), if it
+    /// is on one.
+    fn card(&self) -> Option<super::piv::CardKey<'_>> {
+        (self.identity.module == super::piv::MODULE).then(|| super::piv::CardKey {
+            identity: self.identity,
+            pin: &self.pin,
+        })
+    }
     fn with_key<T>(
         &self,
         work: impl FnOnce(&cryptoki::session::Session, cryptoki::object::ObjectHandle) -> Result<T>,
     ) -> Result<T> {
         use cryptoki::object::{Attribute, ObjectClass};
-        let session = session(&self.identity.module, &self.identity.serial, &self.pin)?;
+        let session = session(&self.identity.module, &self.identity.serial, &self.pin)
+            .inspect_err(|e| {
+                // A kept PIN the token refuses (changed elsewhere) would
+                // cost a try at every message: forgotten, asked for again.
+                if e.downcast_ref::<PinRefused>().is_some() {
+                    crate::manage::hardware::forget_pin(&self.identity.pin_id());
+                }
+            })?;
         let key = session
             .find_objects(&[
                 Attribute::Class(ObjectClass::PRIVATE_KEY),
@@ -365,6 +703,9 @@ impl<'a> TokenKey<'a> {
 impl PrivateOps for TokenKey<'_> {
     fn sign(&self, data: &[u8]) -> Result<Vec<u8>> {
         use cryptoki::mechanism::Mechanism;
+        if let Some(card) = self.card() {
+            return card.sign(data);
+        }
         if self.rsa {
             return self.with_key(|s, key| {
                 s.sign(&Mechanism::Sha256RsaPkcs, key, data)
@@ -384,6 +725,9 @@ impl PrivateOps for TokenKey<'_> {
             Mechanism, MechanismType,
             rsa::{PkcsMgfType, PkcsOaepParams, PkcsOaepSource},
         };
+        if let Some(card) = self.card() {
+            return card.rsa_decrypt(encrypted, oaep);
+        }
         self.with_key(|s, key| {
             let mechanism = match oaep {
                 None => Mechanism::RsaPkcs,
@@ -407,6 +751,9 @@ impl PrivateOps for TokenKey<'_> {
             elliptic_curve::{EcKdf, Ecdh1DeriveParams},
         };
         use cryptoki::object::{Attribute, AttributeType, KeyType, ObjectClass};
+        if let Some(card) = self.card() {
+            return card.ecdh(point);
+        }
         let size = self
             .identity
             .certificate()
@@ -459,7 +806,7 @@ impl PrivateOps for TokenKey<'_> {
 
 /// An ECDSA signature as r‖s (PKCS#11, the same length each) written as
 /// RFC 3279's ECDSA-Sig-Value.
-fn ecdsa_der(raw: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn ecdsa_der(raw: &[u8]) -> Result<Vec<u8>> {
     ensure!(
         !raw.is_empty() && raw.len().is_multiple_of(2),
         "an ECDSA signature of odd length"
@@ -1046,6 +1393,146 @@ pub(super) mod tests {
             matches!(TokenKey::open(&identity), Err(e) if e.downcast_ref::<crate::manage::hardware::PinNeeded>().is_some())
         );
         assert_eq!(unhex("0aff"), [0x0a, 0xff]);
-        assert!(discover("/nonexistent/pkcs11.so", "1234").is_err());
+        let none = Known::new();
+        assert!(discover("/nonexistent/pkcs11.so", "1234", &none).is_err());
+        assert!(find("/nonexistent/pkcs11.so", "1234", &none).is_err());
+        assert!(find("", " ", &none).is_err(), "no PIN, nothing tried");
+    }
+
+    #[test]
+    fn standard_modules_are_found_once_opensc_first() {
+        use std::path::{Path, PathBuf};
+        let candidates: Vec<PathBuf> = [
+            "/usr/lib/libykcs11.so.2",
+            "/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so",
+            // The same library by its distribution's symlink.
+            "/usr/lib/x86_64-linux-gnu/pkcs11/opensc-pkcs11.so",
+            "/usr/lib/libykcs11.so",
+            // Not a PIV module, though installed.
+            "/usr/lib/pkcs11/p11-kit-trust.so",
+            "/usr/lib/missing/opensc-pkcs11.so",
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+        let found = present(
+            candidates,
+            |p| !p.starts_with("/usr/lib/missing"),
+            |p: &Path| {
+                if p.ends_with("opensc-pkcs11.so") {
+                    PathBuf::from("/opensc")
+                } else {
+                    PathBuf::from("/ykcs11")
+                }
+            },
+        );
+        assert_eq!(
+            found,
+            [
+                "/usr/lib/x86_64-linux-gnu/opensc-pkcs11.so",
+                "/usr/lib/libykcs11.so.2"
+            ]
+        );
+        assert_eq!(piv_module_rank(Path::new("/x/libykcs11.dylib")), Some(1));
+        assert_eq!(piv_module_rank(Path::new("/x/OpenSC-PKCS11.so")), Some(0));
+        assert_eq!(piv_module_rank(Path::new("/x/softhsm2.so")), None);
+        // Whatever this computer has, only PIV modules are offered.
+        assert!(
+            existing_modules()
+                .iter()
+                .all(|p| piv_module_rank(Path::new(p)).is_some())
+        );
+    }
+
+    #[test]
+    fn only_one_new_token_is_signed_in_to() {
+        let known: Known = ["A".to_owned(), "B".to_owned()].into_iter().collect();
+        let fps = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        // The first with a certificate not added yet.
+        assert_eq!(
+            choose(&[fps(&["A"]), fps(&[]), fps(&["B", "C"])], &known).unwrap(),
+            2
+        );
+        // None new: the first that shows nothing before signing in.
+        assert_eq!(
+            choose(&[fps(&["A"]), fps(&[]), fps(&[])], &known).unwrap(),
+            1
+        );
+        // Everything added already.
+        let e = choose(&[fps(&["A"]), fps(&["B"])], &known).unwrap_err();
+        assert!(e.downcast_ref::<AlreadyAdded>().is_some());
+        assert!(choose(&[], &known).is_err());
+        assert_eq!(choose(&[fps(&["Z"])], &Known::new()).unwrap(), 0);
+    }
+
+    #[test]
+    fn p11kit_module_files_name_their_library() {
+        assert_eq!(
+            p11kit_module("# OpenSC\nmodule: opensc-pkcs11.so\npriority: 1\n").as_deref(),
+            Some("opensc-pkcs11.so")
+        );
+        assert_eq!(
+            p11kit_module("module:/usr/lib64/libykcs11.so.2").as_deref(),
+            Some("/usr/lib64/libykcs11.so.2")
+        );
+        assert_eq!(p11kit_module("# module: x.so\nmodule:\n"), None);
+        assert_eq!(p11kit_module(""), None);
+    }
+
+    #[test]
+    fn finding_stops_at_a_refused_pin_and_says_the_most_telling_failure() {
+        let identity = || TokenIdentity {
+            module: "m".into(),
+            ..Default::default()
+        };
+        let tried = std::cell::Cell::new(0);
+        let way = |r: fn() -> Result<Vec<TokenIdentity>>| -> Way<'_> {
+            let tried = &tried;
+            Box::new(move || {
+                tried.set(tried.get() + 1);
+                r()
+            })
+        };
+        // The first that finds identities wins; later ones aren't tried.
+        let found = find_with(vec![
+            way(|| bail!(t!("security-keys-insert-the-token"))),
+            way(|| {
+                Ok(vec![TokenIdentity {
+                    module: "m".into(),
+                    ..Default::default()
+                }])
+            }),
+            way(|| panic!("not tried")),
+        ])
+        .unwrap();
+        assert_eq!(found, [identity()]);
+        assert_eq!(tried.get(), 2);
+        // A refused PIN stops at once: a wrong one costs one try only.
+        tried.set(0);
+        let e = find_with(vec![
+            way(|| Err(PinRefused("wrong".into()).into())),
+            way(|| panic!("not tried with a wrong PIN")),
+        ])
+        .unwrap_err();
+        assert!(e.downcast_ref::<PinRefused>().is_some());
+        assert_eq!(tried.get(), 1);
+        // A token without identities says more than nothing connected.
+        let e = find_with(vec![
+            way(|| bail!(t!("security-keys-insert-the-token"))),
+            way(|| Err(NoIdentity.into())),
+            way(|| bail!(t!("security-keys-insert-the-token"))),
+        ])
+        .unwrap_err();
+        assert!(e.downcast_ref::<NoIdentity>().is_some(), "{e}");
+        // Tokens with only added identities say more still.
+        let e = find_with(vec![
+            way(|| Err(NoIdentity.into())),
+            way(|| Err(AlreadyAdded.into())),
+            way(|| Err(NoIdentity.into())),
+        ])
+        .unwrap_err();
+        assert!(e.downcast_ref::<AlreadyAdded>().is_some(), "{e}");
+        let e = find_with(Vec::new()).unwrap_err();
+        assert_eq!(e.to_string(), t!("security-keys-insert-the-token"));
     }
 }

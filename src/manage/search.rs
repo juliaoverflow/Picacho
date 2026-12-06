@@ -55,6 +55,10 @@
 //!   `-(category:social OR category:promotions)`. A field before them
 //!   applies to each word inside: `from:(ana OR bo)`.
 //!
+//! With Local AI's search by meaning on (`semantic`), mail close in
+//! meaning to the search's words counts as holding them
+//! (`TextHits::add_similar`), as long as it matches the rest of the search.
+//!
 //! Matching ignores case. Anything not understood as a term (`http://x`,
 //! `from:` with nothing after it) is searched for as written. A search
 //! keeps its first `MAX_TERMS` terms, nested at most `MAX_DEPTH` deep;
@@ -607,7 +611,9 @@ impl Search {
         let Some(hits) = hits else {
             return self.matches(m);
         };
-        if hits.whole.contains(&m.id) && self.matches_besides_text(m) {
+        if (hits.whole.contains(&m.id) || hits.similar.contains(&m.id))
+            && self.matches_besides_text(m)
+        {
             return true;
         }
         self.test_by(&self.root, &|t| {
@@ -687,6 +693,18 @@ impl Search {
         let mut out = Vec::new();
         walk(&self.root, budget, &mut out);
         out
+    }
+    /// Whether it looks at what mail says, rather than only who wrote it,
+    /// to whom, when, where it is and its marks: words (matched in the
+    /// preview and the text), `body:`, attachments' names, and the kinds of
+    /// mail worked out from the text (`is:code`, `is:package`,
+    /// `is:receipt`). What programs given only messages' metadata can't ask
+    /// (`automation::Scope::ReadMetadata`), since whether a message matched
+    /// would tell them what it says.
+    pub fn reads_contents(&self) -> bool {
+        self.root.any_term(&|t| {
+            matches!(t.field, Field::Any | Field::Body | Field::Filename) || t.field.kind()
+        })
     }
     /// Whether the local full-text index is worth asking: some word to
     /// look up, two letters or more with those all of the search needs,
@@ -1004,6 +1022,8 @@ pub struct TextHits {
     in_body: HashMap<String, HashSet<String>>,
     /// Messages a server found for the search's words (`text_query`).
     whole: HashSet<String>,
+    /// Messages close in meaning to the search's words (`semantic`).
+    similar: HashSet<String>,
 }
 
 impl TextHits {
@@ -1019,9 +1039,31 @@ impl TextHits {
     fn in_text(&self, phrase: &str, id: &str) -> bool {
         self.in_body.get(phrase).is_some_and(|ids| ids.contains(id))
     }
+    /// The only messages that can match, where the search needs words of
+    /// its own (looked up, two letters or more): those whose text holds
+    /// them all, and those close in meaning to them. `None` where it needs
+    /// none, and any message may match.
+    pub fn candidates(&self) -> Option<HashSet<String>> {
+        (letters(&self.required) >= 2 && self.whole.is_empty())
+            .then(|| self.all.union(&self.similar).cloned().collect())
+    }
     /// Messages a server found for the search's words (`text_query`).
     pub fn add_found(&mut self, ids: impl IntoIterator<Item = String>) {
         self.whole.extend(ids);
+    }
+    /// Messages close in meaning to the search's words (`semantic::search`):
+    /// they match as those a server found do, the rest of the search
+    /// deciding.
+    pub fn add_similar(&mut self, ids: impl IntoIterator<Item = String>) {
+        self.similar.extend(ids);
+    }
+    /// The messages found by meaning, where the words alone didn't find
+    /// them, for the search's note.
+    pub fn similar_only(&self) -> usize {
+        self.similar
+            .iter()
+            .filter(|id| !self.all.contains(*id) && !self.whole.contains(*id))
+            .count()
     }
     /// What `earlier` found as well (the index is looked in again as more
     /// of it is filled in; what was found stays).
@@ -1031,6 +1073,7 @@ impl TextHits {
         }
         self.all.extend(earlier.all.iter().cloned());
         self.whole.extend(earlier.whole.iter().cloned());
+        self.similar.extend(earlier.similar.iter().cloned());
         for (word, ids) in &earlier.by_word {
             self.by_word
                 .entry(word.clone())
@@ -2791,6 +2834,31 @@ mod tests {
         other.sender = "Ana".into();
         assert!(!s.matches_with_text(&other, Some(&hits)));
         assert!(!s.matches_with_text(&mail(), None));
+    }
+
+    #[test]
+    fn mail_close_in_meaning_matches_where_the_rest_does() {
+        let s = Search::parse("flight confirmation from:shop");
+        // The words found nothing.
+        let mut hits = s
+            .look_up_text(&mut |_, _| Ok(Vec::new()), &mut |_| Ok(HashSet::new()))
+            .unwrap();
+        assert!(!s.matches_with_text(&mail(), Some(&hits)));
+        assert!(hits.candidates().is_some_and(|c| c.is_empty()));
+        hits.add_similar(["1".to_string()]);
+        assert!(s.matches_with_text(&mail(), Some(&hits)));
+        assert_eq!(hits.similar_only(), 1);
+        // The operators still decide.
+        let mut other = mail();
+        other.from = "ana@example.com".into();
+        other.sender = "Ana".into();
+        assert!(!s.matches_with_text(&other, Some(&hits)));
+        // Found by meaning, it can match as those holding the words can.
+        assert!(hits.candidates().is_some_and(|c| c.contains("1")));
+        // Kept when the index is looked in again.
+        let mut later = TextHits::default();
+        later.merge(&hits);
+        assert!(s.matches_with_text(&mail(), Some(&later)));
     }
 
     #[test]

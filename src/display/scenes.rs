@@ -341,9 +341,4 @@ mod tests {
         );
         assert_eq!(SceneLink::parse(&long), None);
     }
-
-    #[test]
-    fn computers_and_phones_have_no_scenes() {
-        assert!(cfg!(target_os = "ios") || !supported());
-    }
 }

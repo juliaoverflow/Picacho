@@ -45,6 +45,28 @@ local-folders-location-overlaps = Local Folders can't be kept there: choose a fo
 
 local-folders-location-not-empty = Choose an empty folder, or one that holds only Maildir folders: Local Folders treats every folder in it as mail.
 
+## Kept in sync by another app (mbsync, isync, offlineimap)
+
+local-folders-synced = Kept in Sync by Another App (mbsync, offlineimap)
+
+local-folders-synced-on = Local Folders' files stay plain for the app that syncs them, and changes it makes show here as they happen.
+
+local-folders-synced-off = Local Folders' files are encrypted again while Picacho's data is.
+
+local-folders-synced-needs-location = Only a location you chose can be kept in sync by another app.
+
+local-folders-layout-nested = Folders Inside Folders (mbsync “Verbatim”)
+
+local-folders-layout-maildir-plus = Maildir++: Inbox at the Top, .Folder.Subfolder
+
+local-folders-layout-flat = Flat: Folder.Subfolder (offlineimap)
+
+local-folders-name-dots-flat = Folder names can't hold a dot here: this location separates folders with dots.
+
+local-folders-inbox-is-the-root = In a Maildir++ location the inbox is the location itself: it has no folders inside it, and no other folder may be called INBOX.
+
+local-folders-synced-zero-access = This message's own encryption can't be kept in a folder another app syncs: it would reach that app's server readable.
+
 ## The page
 
 local-folders-title = Local Folders

@@ -45,7 +45,9 @@ use serde::{Deserialize, Serialize};
 pub use markup::from_markup;
 #[cfg(test)]
 pub(crate) use summary::summarize_at;
-pub use summary::{Event, Override, STAGES, Sighting, Tracked, apply_overrides, summarize};
+pub use summary::{
+    Event, OVERRIDES_PREFERENCE, Override, STAGES, Sighting, Tracked, apply_overrides, summarize,
+};
 #[cfg(test)]
 pub(crate) use text::candidates;
 pub use text::from_text;
@@ -128,6 +130,19 @@ pub enum Source {
     Order,
 }
 
+impl Source {
+    /// Its name for other programs (`markup`, `link`…), in every language.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Markup => "markup",
+            Self::Link => "link",
+            Self::Model => "model",
+            Self::Rule => "rule",
+            Self::Order => "order",
+        }
+    }
+}
+
 /// Where a parcel is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Status {
@@ -191,6 +206,32 @@ impl Status {
             Self::Problem => t!("manage-parcels-delayed-or-a-problem"),
             Self::Returned => t!("manage-parcels-returned"),
             Self::Cancelled => t!("manage-parcels-cancelled"),
+        }
+    }
+
+    /// Its name for other programs (`in_transit`…), in every language.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Processing => "processing",
+            Self::Shipped => "shipped",
+            Self::InTransit => "in_transit",
+            Self::OutForDelivery => "out_for_delivery",
+            Self::PickupAvailable => "pickup_available",
+            Self::Delivered => "delivered",
+            Self::Problem => "problem",
+            Self::Returned => "returned",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    /// The status `STAGES[stage]` stands for, where its emails name none.
+    pub fn at_stage(stage: usize) -> Self {
+        match stage {
+            0 => Self::Processing,
+            1 => Self::Shipped,
+            2 => Self::InTransit,
+            3 => Self::OutForDelivery,
+            _ => Self::Delivered,
         }
     }
 

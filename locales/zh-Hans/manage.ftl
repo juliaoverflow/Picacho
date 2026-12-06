@@ -1285,6 +1285,8 @@ manage-widgets-refund = 退款
 
 manage-widgets-purchase = 购买
 
+manage-widgets-trip = 行程
+
 manage-widgets-no-title = （无标题）
 
 manage-widgets-picacho-open-to-sign-in = Picacho — 打开以登录
@@ -1645,3 +1647,79 @@ manage-cloud-icloud-upload-slow = iCloud 上传文件的时间过长。
 manage-cloud-icloud-no-link = iCloud 没有创建文件的链接：{ $reason }
 
 manage-cloud-proton-drive-upload-failed = Proton Drive 没有接受这个文件
+
+# src/manage/vault_keys.rs: the database key wrapped by security keys.
+
+manage-vault-keys-the-local-database-is-locked-with = Picacho 的本机数据库已用安全密钥锁定。请插入为其设置的密钥并触碰它。
+
+manage-vault-keys-the-keychain-kept-its-copy = 系统钥匙圈仍保留着数据库密钥的副本，因此它尚未仅由安全密钥保护。请重试。
+
+manage-vault-keys-the-file-is-damaged = 由你的安全密钥保护的数据库密钥文件（mail.sqlite3.securitykeys）已损坏。
+
+manage-vault-keys-at-most = 最多可以设置 { $most } 个安全密钥。
+
+manage-vault-keys-already-set-up = 此安全密钥已经设置。
+
+manage-vault-keys-couldnt-wrap = 无法用安全密钥加密数据库密钥。
+
+manage-vault-keys-didnt-unwrap = 此安全密钥给出的机密与设置时不同（是否已重置，或添加或移除了 PIN？）。请使用为 Picacho 设置的其他密钥。
+
+manage-vault-keys-couldnt-read = 无法读取哪些安全密钥保存着数据库密钥。
+
+manage-vault-keys-couldnt-save = 无法保存由安全密钥保护的数据库密钥。
+
+manage-vault-keys-couldnt-remove = 无法移除由你的安全密钥保护的数据库密钥。
+
+manage-vault-keys-encrypt-first = 请先加密本机数据库。
+
+manage-vault-keys-changed-meanwhile = 设置此密钥期间，安全密钥发生了变化。请重试。
+
+manage-automation-too-many-settings = 对程序保留的文件夹太多，无法保存。请改为对程序保留其所在的上层文件夹。
+
+manage-compose-assist-turn-on-first = 请先打开写作协助。
+
+manage-compose-assist-unavailable = 这部设备上没有可协助以此语言写作的功能。
+
+manage-compose-assist-download-first = 请先下载写作模型（设置 → 本机 AI → 写作协助）。
+
+manage-compose-assist-nothing-written = 请先写点内容，或选取要处理的文字。
+
+manage-compose-assist-no-message = 没有可建议回复的邮件。
+
+manage-compose-assist-too-long = 内容太长，无法一次处理。请选取其中一部分再试一次。
+
+manage-compose-assist-empty = { $service } 没有写出可用的内容。
+
+manage-compose-assist-system-failed = { $service } 无法处理这段文字。
+
+manage-compose-assist-system-refused = { $service } 拒绝处理这段文字。
+
+manage-compose-assist-system-too-long = 这段文字对 { $service } 来说太长。请选取其中一部分再试一次。
+
+manage-organize-run-extension = 发送到扩展“{ $extension }”
+
+manage-organize-choose-an-extension = 请选择要发送到的扩展
+
+manage-outgoing-cloud-not-allowed = 你的组织不允许使用这个云端存储。
+
+manage-delegation-send-as-denied = { $account } 不能以 { $mailbox } 的身份发送。请向其管理员申请该邮箱的“Send As”权限；如果获得的是代表发送的权限，请在设置中为它选择“代表发送”。
+
+manage-delegation-on-behalf-denied = { $account } 不能代表 { $mailbox } 发送。请向其管理员申请该邮箱的“Send on Behalf”权限；如果获得的是以其身份发送的权限，请在设置中为它选择“以其身份发送”。
+
+manage-delegation-send-as-caption = 共享邮箱 · 通过 { $email } 以其身份发送
+
+manage-delegation-on-behalf-caption = 委派 · { $name } 代表它
+
+manage-delegation-on-behalf-line = { $name } 代表 { $mailbox }
+
+manage-headless-drafts-couldnt-attach = 无法将“{ $name }”附加到草稿。
+
+manage-compose-assist-strayed = { $service } 写出的内容与要求不符。请重试。
+
+manage-delegation-copy-not-allowed = 这封邮件的副本在你自己的已发送邮件中：Microsoft 尚未允许 Picacho 在 { $mailbox } 的已发送邮件中保存副本。请在设置中重新保存该地址以允许。
+
+manage-delegation-copy-unreachable = 这封邮件的副本在你自己的已发送邮件中：你的账户无法打开 { $mailbox } 的已发送邮件。其管理员可以授予你访问该邮箱的权限。
+
+manage-delegation-copy-access-declined = Microsoft 没有授予 Picacho 从共享邮箱发送的权限，因此无法将它们的副本保存在各自的已发送邮件中。
+
+manage-delegation-no-shared-list = 只有 Exchange 账户才能列出你可以打开的共享邮箱。

@@ -1,9 +1,11 @@
-//! The app lock's screen, Settings → Privacy (the app lock and the
-//! encrypted database), and when Picacho locks.
+//! The app lock's screen, Settings → Privacy (the app lock, the
+//! encrypted database and what programs may ask, `programs`), and when
+//! Picacho locks.
 //!
 //! Locked, the main window shows only the lock screen, and Picacho's other
 //! windows (messages, composers, Settings, the desktop widget) a cover
-//! (`cover`), until the passcode or the device's biometrics unlock it.
+//! (`cover`), until the passcode, the device's biometrics or a security
+//! key (`keys`) unlock it.
 //! Picacho locks as it opens, from Lock Now (the Picacho menu, Settings),
 //! and once it has been away (no window of it in front, or in the
 //! background on a phone) for the chosen time; "Immediately" locks as soon
@@ -12,6 +14,14 @@ use super::*;
 use crate::display::biometric::{self, Biometry, Failure};
 use crate::manage::applock::{self, Failures, LockSettings, PasscodeHash};
 use std::time::Instant;
+
+/// Security keys: unlocking with one, and setting them up.
+#[path = "applock_keys.rs"]
+pub(super) mod keys;
+
+/// What programs on this computer may ask Picacho (its command line).
+#[path = "applock_programs.rs"]
+pub(super) mod programs;
 
 /// What the lock's settings form is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +62,26 @@ pub(super) enum LockAction {
     SetWidgetDetailsWhenEncrypted(bool),
     /// Linux: answers the desktop's search though the database is encrypted.
     SetSearchWhenEncrypted(bool),
+    /// Programs on This Computer: what the command line may ask.
+    Programs(programs::ProgramsAction),
+    /// Unlock with a security key (its hmac-secret).
+    UseSecurityKey,
+    /// Sets up a security key that unlocks the app lock.
+    AddSecurityKey,
+    /// Stops the security key with this id unlocking the app lock.
+    RemoveSecurityKey(String),
+    /// Sets up a security key that keeps the database's key (the first
+    /// takes it out of the keychain).
+    AddDatabaseKey,
+    /// Stops the security key with this id keeping the database's key.
+    RemoveDatabaseKey(String),
+    /// Tries the security key's work again with the PIN typed.
+    SubmitKeyPin,
+    /// Stops waiting for a security key.
+    CancelSecurityKey,
+    /// Turns the lock on with the passcode chosen on the screen the
+    /// organization's policy shows until there is one.
+    SubmitRequired,
 }
 
 /// Whether Picacho's windows are covered by the lock.
@@ -165,6 +195,8 @@ pub(super) struct LockUi {
     widget_details_encrypted: bool,
     /// Linux: the desktop's search is answered though it is encrypted.
     search_when_encrypted: bool,
+    /// What programs may ask through the command line.
+    pub(super) programs: programs::ProgramsUi,
     /// A phone's screen is covered while Picacho isn't in front, so the
     /// app switcher's picture of it shows no mail.
     pub(super) obscured: bool,
@@ -174,6 +206,8 @@ pub(super) struct LockUi {
     /// on once unlocked, not behind the lock screen (a reply's composer
     /// is a window of its own; Archive and Delete change mail).
     pub(super) deferred: Vec<Deferred>,
+    /// Security keys' work, and the database's keys (`keys`).
+    keys: keys::KeyUi,
 }
 
 /// What a notification asked for while Picacho was locked.
@@ -185,7 +219,14 @@ pub(super) enum Deferred {
 impl LockUi {
     pub(super) fn new(store: &Store, window: &mut Window, cx: &mut App) -> Self {
         let settings = LockSettings::load(store);
-        let locked = settings.enabled();
+        // A security key that opened the database just now (`vault_keys`)
+        // counts: its touch isn't asked for again.
+        let locked = settings.enabled() && !crate::manage::vault::take_fresh_unlock(&store.path);
+        // The organization's policy wants the lock on and it has no
+        // passcode yet: the window shows only the screen that sets one
+        // (`lock_setup_screen`), as locked.
+        let locked =
+            locked || (!settings.enabled() && crate::manage::policy::current().app_lock_required);
         // Restarting doesn't give the fingerprint reader more tries. Only
         // ever raised here: another window opening in the same process
         // (or a test's) doesn't take back misses counted since.
@@ -231,8 +272,10 @@ impl LockUi {
             system_search: crate::manage::system_search::enabled(store),
             widget_details_encrypted: crate::manage::widgets::details_when_encrypted(store),
             search_when_encrypted: crate::manage::system_search::when_encrypted(store),
+            programs: programs::ProgramsUi::new(store),
             obscured: false,
             deferred: Vec::new(),
+            keys: keys::KeyUi::new(window, cx),
         }
     }
 
@@ -252,16 +295,40 @@ impl LockUi {
         for state in [&self.current, &self.new_code, &self.confirm] {
             out.push(cx.subscribe_in(state, window, |this, _, event, w, cx| {
                 if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.lock_action(LockAction::SubmitForm, w, cx);
+                    let action = if this.lock.setup_required() {
+                        LockAction::SubmitRequired
+                    } else {
+                        LockAction::SubmitForm
+                    };
+                    this.lock_action(action, w, cx);
                 }
             }));
         }
+        out.push(
+            cx.subscribe_in(&self.keys.pin, window, |this, _, event, w, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.lock_action(LockAction::SubmitKeyPin, w, cx);
+                }
+            }),
+        );
         out
     }
 
     /// The lock's text fields, for the phone's keyboard.
-    pub(super) fn fields(&self) -> [&Entity<InputState>; 4] {
-        [&self.passcode, &self.current, &self.new_code, &self.confirm]
+    pub(super) fn fields(&self) -> [&Entity<InputState>; 5] {
+        [
+            &self.passcode,
+            &self.current,
+            &self.new_code,
+            &self.confirm,
+            &self.keys.pin,
+        ]
+    }
+
+    /// Whether the organization's policy wants the lock on and it isn't
+    /// yet: the window asks for a passcode before anything else.
+    pub(super) fn setup_required(&self) -> bool {
+        !self.settings.enabled() && crate::manage::policy::current().app_lock_required
     }
 
     /// Biometrics unlock: on, for the kind this device has now.
@@ -295,6 +362,12 @@ impl MailApp {
                 self.notice(t!("applock-turn-on-the-app-lock-in"), false, cx)
             }
             LockAction::LockNow => self.lock_now(w, cx),
+            // The organization's policy keeps the lock on.
+            LockAction::Form(Some(LockForm::Disable))
+                if crate::manage::policy::current().app_lock_required =>
+            {
+                self.notice(t!("applock-required-by-organization"), true, cx)
+            }
             LockAction::Form(form) => {
                 self.lock.form = form;
                 self.lock.form_error = None;
@@ -323,14 +396,26 @@ impl MailApp {
             }
             LockAction::SetAfter(after) => {
                 let mut settings = self.lock.settings.clone();
-                settings.after = after;
+                // Never longer than the organization allows.
+                settings.after = crate::manage::policy::current().lock_after(after);
                 self.save_lock_settings(settings, cx);
+            }
+            // The organization's policy keeps the database encrypted.
+            LockAction::AskEncrypt(Some(false)) | LockAction::SetEncrypted(false)
+                if crate::manage::policy::current().require_database_encryption =>
+            {
+                self.lock.confirm_encrypt = None;
+                self.notice(t!("applock-encryption-required-by-organization"), true, cx)
             }
             LockAction::AskEncrypt(on) => {
                 self.lock.confirm_encrypt = on;
                 self.lock.encryption_error = None;
             }
             LockAction::SetEncrypted(on) => self.set_database_encrypted(on, cx),
+            LockAction::SubmitRequired => {
+                self.lock.form = Some(LockForm::Enable);
+                self.submit_lock_form(w, cx);
+            }
             LockAction::SetHideContents(on) => self.set_hide_contents(on, cx),
             LockAction::SetSystemSearch(on) => self.set_system_search(on, cx),
             LockAction::SetWidgetDetailsWhenEncrypted(on) => {
@@ -365,6 +450,14 @@ impl MailApp {
                 self.lock.search_when_encrypted = on;
                 cx.notify();
             }
+            LockAction::Programs(action) => self.programs_action(action, cx),
+            LockAction::UseSecurityKey
+            | LockAction::AddSecurityKey
+            | LockAction::RemoveSecurityKey(_)
+            | LockAction::AddDatabaseKey
+            | LockAction::RemoveDatabaseKey(_)
+            | LockAction::SubmitKeyPin
+            | LockAction::CancelSecurityKey => self.lock_key_action(action, w, cx),
             LockAction::OpenIndexingOptions => {
                 #[cfg(windows)]
                 if let Err(e) = std::process::Command::new("control.exe")
@@ -409,10 +502,14 @@ impl MailApp {
         crate::manage::hardware::forget_pins();
         // Nor are private keys kept parsed in memory behind it.
         crate::manage::openpgp::forget_parsed_secrets();
+        // Nor is mail read out from behind it.
+        self.stop_reading_aloud(cx);
         self.lock.away_since = None;
         self.lock.error = None;
         self.lock.checking = false;
         self.lock.form = None;
+        // A key being set up stops; the lock screen looks for one anew.
+        self.end_key_work(w, cx);
         self.menu = None;
         Self::set(&self.lock.passcode, "", w, cx);
         cx.set_global(Covered(true));
@@ -444,6 +541,10 @@ impl MailApp {
         if !self.lock.locked {
             return;
         }
+        if self.lock.setup_required() {
+            self.lock.new_code.read(cx).focus_handle(cx).focus(w, cx);
+            return;
+        }
         // A system prompt takes the front while it is up, and gives it
         // back as it ends: not a reason to ask again. An in-app prompt
         // (fprintd's) ends when the window leaves, so asks again on return.
@@ -455,6 +556,7 @@ impl MailApp {
         if self.lock.biometrics().is_some() && !self.lock.authenticating && !settling {
             self.unlock_with_biometrics(w, cx);
         }
+        self.auto_key_unlock(w, cx);
         // A phone's keyboard would cover the screen the prompt is asking over.
         if !self.mobile.on || self.lock.biometrics().is_none() {
             self.lock.passcode.read(cx).focus_handle(cx).focus(w, cx);
@@ -462,8 +564,10 @@ impl MailApp {
     }
 
     fn unlocked(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        // A fingerprint prompt still up releases the reader.
+        // A fingerprint prompt still up releases the reader; a security
+        // key still looked for is no longer.
         self.lock.end_prompt();
+        self.end_key_work(w, cx);
         self.lock.locked = false;
         crate::manage::applock::set_locked(false);
         self.lock.error = None;
@@ -812,7 +916,7 @@ impl MailApp {
                 {
                     return;
                 }
-                if this.lock.settings.after == 0 {
+                if this.lock.settings.effective_after() == 0 {
                     this.lock_now(w, cx);
                     return;
                 }
@@ -821,7 +925,7 @@ impl MailApp {
                 // Locks while still away once the time is up, whichever
                 // window comes back first (a phone's timers wait while it
                 // sleeps; coming back checks too).
-                let after = Duration::from_secs(this.lock.settings.after);
+                let after = Duration::from_secs(this.lock.settings.effective_after());
                 cx.spawn_in(w, async move |this, cx| {
                     cx.background_executor().timer(after).await;
                     let _ = this.update_in(cx, |this, w, cx| {
@@ -841,6 +945,10 @@ impl MailApp {
             return;
         };
         if self.lock.saving {
+            return;
+        }
+        if form == LockForm::Disable && crate::manage::policy::current().app_lock_required {
+            self.lock.form_error = Some(t!("applock-required-by-organization").into());
             return;
         }
         let current = zeroize::Zeroizing::new(Self::value(&self.lock.current, cx));
@@ -884,6 +992,7 @@ impl MailApp {
                     biometrics: biometry.is_some(),
                     biometry: biometry.map(|b| b.id().to_owned()),
                     after: before.after,
+                    ..LockSettings::default()
                 },
                 LockForm::Change => LockSettings {
                     passcode: Some(PasscodeHash::new(&new_code)?),
@@ -900,7 +1009,16 @@ impl MailApp {
                 this.lock.saving = false;
                 match result {
                     Ok(settings) => {
+                        // The passcode the organization's policy asked for:
+                        // the window opens.
+                        let required = this.lock.setup_required();
                         this.lock.settings = settings;
+                        if required && this.lock.locked {
+                            for state in [&this.lock.new_code, &this.lock.confirm] {
+                                Self::set(state, "", w, cx);
+                            }
+                            this.unlocked(w, cx);
+                        }
                         this.sync_platform_privacy();
                         // A lock that notifications and widgets give away
                         // locks little: they stop showing mail too (one
@@ -925,6 +1043,21 @@ impl MailApp {
             });
         })
         .detach();
+    }
+
+    /// Encrypts the database where the organization's policy wants it
+    /// encrypted and it isn't (as the window opens): it can't be decrypted
+    /// meanwhile, and a failure is said, and tried again at the next launch.
+    pub(super) fn enforce_database_encryption(&mut self, cx: &mut Context<Self>) {
+        if !crate::manage::policy::current().require_database_encryption
+            || self.lock.encrypted
+            || self.lock.encrypting
+            || self.retired
+        {
+            return;
+        }
+        self.notice(t!("applock-policy-encrypting"), false, cx);
+        self.set_database_encrypted(true, cx);
     }
 
     fn set_database_encrypted(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -963,6 +1096,8 @@ impl MailApp {
             let _ = this.update(cx, |this, cx| {
                 this.lock.encrypting = false;
                 this.lock.encrypted = this.backend.store.encrypted();
+                // Decrypting forgets the keys that kept its key.
+                this.refresh_database_keys(cx);
                 // The widgets' snapshot is a file outside the database.
                 if on && this.lock.encrypted && !this.lock.hide_contents {
                     this.set_hide_contents(true, cx);
@@ -977,7 +1112,17 @@ impl MailApp {
                         false,
                         cx,
                     ),
-                    Err(e) => this.lock.encryption_error = Some(format!("{e:#}")),
+                    Err(e) => {
+                        // Not left for Settings alone to say.
+                        if on && crate::manage::policy::current().require_database_encryption {
+                            this.notice(
+                                t!("applock-policy-encryption-failed", e = format!("{e:#}")),
+                                true,
+                                cx,
+                            );
+                        }
+                        this.lock.encryption_error = Some(format!("{e:#}"));
+                    }
                 }
                 cx.notify();
             });
@@ -1034,9 +1179,10 @@ impl MailApp {
                     .text_size(c.ts(13.))
                     .text_color(rgb(c.muted))
                     .text_center()
-                    .child(match biometrics {
-                        Some(b) => t!("applock-use-or-enter-your-passcode", label = b.label()),
-                        None => t!("applock-enter-your-passcode").into(),
+                    .child(match (biometrics, self.lock_offers_key()) {
+                        (Some(b), _) => t!("applock-use-or-enter-your-passcode", label = b.label()),
+                        (None, true) => t!("applock-keys-use-your-security-key-or").into(),
+                        (None, false) => t!("applock-enter-your-passcode").into(),
                     }),
             )
             // What the fingerprint reader wants, while it is reading.
@@ -1101,6 +1247,7 @@ impl MailApp {
                 .w_full()
                 .when(busy, |d| d.opacity(0.6)),
             );
+        column = self.lock_screen_key(column, cx);
         if let Some(b) = biometrics {
             column = column.child(
                 self.button(
@@ -1119,6 +1266,107 @@ impl MailApp {
         div()
             .id("lock-screen")
             .debug_selector(|| "lock-screen".into())
+            .key_context("Locked")
+            .track_focus(&self.focus)
+            .map(|d| super::window::window_frame(d, c, window))
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .bg(rgb(c.bg))
+            .text_color(rgb(c.text))
+            .font_family(theme::ui_font())
+            .text_size(c.ts(14.))
+            .when_some(insets, |d, i| {
+                d.pt(px(i.top))
+                    .pb(px(i.bottom.max(i.keyboard)))
+                    .pl(px(i.left))
+                    .pr(px(i.right))
+            })
+            .on_action(cx.listener(|this, _: &Quit, _, cx| this.quit_app(cx)))
+            .on_action(|_: &Minimize, w, _| w.minimize_window())
+            .child(column)
+    }
+
+    /// The screen the organization's policy shows in place of the window
+    /// until the lock has a passcode: choosing one is all it offers.
+    pub(super) fn lock_setup_screen(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let c = self.colors();
+        let insets = self.mobile.on.then(|| self.mobile_insets(window));
+        let column = div()
+            .w_full()
+            .max_w(px(320.))
+            .px_4()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_3()
+            .child(icon_el("lock", 44., c.accent))
+            .child(
+                div()
+                    .mt_2()
+                    .text_size(c.ts(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(c.text))
+                    .text_center()
+                    .child(t!("applock-policy-choose-passcode")),
+            )
+            .child(
+                div()
+                    .text_size(c.ts(13.))
+                    .text_color(rgb(c.muted))
+                    .text_center()
+                    .child(t!("applock-policy-choose-passcode-caption")),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .mt_2()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(field(Input::new(&self.lock.new_code), c, false))
+                    .child(field(Input::new(&self.lock.confirm), c, false)),
+            )
+            .when_some(self.lock.form_error.clone(), |d, error| {
+                d.child(
+                    div()
+                        .id("lock-setup-error")
+                        .debug_selector(|| "lock-setup-error".into())
+                        .role(Role::Label)
+                        .aria_value(error.clone())
+                        .aria_live(Live::Assertive)
+                        .aria_atomic(true)
+                        .text_size(c.ts(12.))
+                        .text_color(rgb(c.danger))
+                        .text_center()
+                        .child(error),
+                )
+            })
+            .child(
+                self.button(
+                    "lock-setup-submit",
+                    if self.lock.saving {
+                        t!("applock-saving")
+                    } else {
+                        t!("applock-turn-on")
+                    },
+                    "lock",
+                    Action::Lock(LockAction::SubmitRequired),
+                    true,
+                    cx,
+                )
+                .w_full()
+                .when(self.lock.saving, |d| d.opacity(0.6)),
+            );
+        div()
+            .id("lock-setup")
+            .debug_selector(|| "lock-setup".into())
             .key_context("Locked")
             .track_focus(&self.focus)
             .map(|d| super::window::window_frame(d, c, window))
@@ -1265,6 +1513,10 @@ impl MailApp {
             }))),
             cx,
         ));
+        let policy = crate::manage::policy::current();
+        if policy.app_lock_required {
+            app_lock = app_lock.row(caption(t!("applock-required-by-organization")));
+        }
         if matches!(lock.form, Some(LockForm::Enable | LockForm::Disable)) {
             app_lock = app_lock.row(self.lock_form(cx));
         }
@@ -1293,27 +1545,41 @@ impl MailApp {
             )) {
                 app_lock = app_lock.row(caption(t!("applock-set-up-touch-id-face-id")));
             }
+            app_lock = self.app_lock_key_rows(app_lock, cx);
+            // Only the times the organization's policy allows, and its
+            // longest where that isn't one of them.
+            let effective = lock.settings.effective_after();
+            let mut choices: Vec<(String, Action, bool)> = applock::AFTER_CHOICES
+                .iter()
+                .filter(|(after, _)| policy.app_lock_max_after.is_none_or(|max| *after <= max))
+                .map(|(after, label)| {
+                    (
+                        (*label).to_owned(),
+                        Action::Lock(LockAction::SetAfter(*after)),
+                        effective == *after,
+                    )
+                })
+                .collect();
+            if let Some(max) = policy.app_lock_max_after
+                && !applock::AFTER_CHOICES
+                    .iter()
+                    .any(|(after, _)| *after == max)
+            {
+                choices.push((
+                    t!("applock-minutes", minutes = max / 60),
+                    Action::Lock(LockAction::SetAfter(max)),
+                    effective == max,
+                ));
+            }
             app_lock = app_lock
-                .row(
-                    self.setting(
-                        t!("applock-require-the-passcode"),
-                        "",
-                        self.segmented(
-                            "app-lock-after",
-                            applock::AFTER_CHOICES
-                                .iter()
-                                .map(|(after, label)| {
-                                    (
-                                        (*label).to_owned(),
-                                        Action::Lock(LockAction::SetAfter(*after)),
-                                        lock.settings.after == *after,
-                                    )
-                                })
-                                .collect(),
-                            cx,
-                        ),
-                    ),
-                )
+                .row(self.setting(
+                    t!("applock-require-the-passcode"),
+                    &match policy.app_lock_max_after {
+                        Some(max) => t!("applock-policy-lock-after-caption", minutes = max / 60),
+                        None => String::new(),
+                    },
+                    self.segmented("app-lock-after", choices, cx),
+                ))
                 .row(
                     div()
                         .flex()
@@ -1368,6 +1634,9 @@ impl MailApp {
             Action::Lock(LockAction::AskEncrypt(Some(!encrypted))),
             cx,
         ));
+        if policy.require_database_encryption {
+            database = database.row(caption(t!("applock-encryption-required-by-organization")));
+        }
         // The widgets' snapshot is a file outside the encrypted database:
         // what mail says stays out of it unless asked for.
         if encrypted && !lock.hide_contents {
@@ -1381,6 +1650,7 @@ impl MailApp {
                 cx,
             ));
         }
+        database = self.database_key_rows(database, cx);
         if lock.encrypting {
             database = database.row(div().text_size(c.ts(12.)).text_color(rgb(c.accent)).child(
                 if encrypted {
@@ -1457,11 +1727,72 @@ impl MailApp {
             cx,
         ));
         self.settings_column()
+            .children(self.policy_group(&policy, cx))
             .child(self.settings_group(t!("applock-app-lock"), app_lock))
             .child(self.settings_group(t!("applock-notifications-widgets"), outside))
             .child(self.settings_group(t!("bimi-senders"), senders))
             .child(self.settings_group(t!("applock-local-database"), database))
+            .children(self.programs_group(&policy, cx))
+            .children(self.agent_activity_group(cx))
             .into_any_element()
+    }
+
+    /// What the organization's policy sets, where it was read and what was
+    /// wrong with it: shown only where there is a policy.
+    fn policy_group(
+        &self,
+        policy: &crate::manage::policy::Policy,
+        _cx: &Context<Self>,
+    ) -> Option<AnyElement> {
+        if !policy.sets_anything() && policy.problems.is_empty() {
+            return None;
+        }
+        let c = self.colors();
+        let line = |text: String, color: u32| {
+            div()
+                .text_size(c.ts(12.))
+                .text_color(rgb(color))
+                .child(text)
+        };
+        let mut rows = Rows::new().row(
+            div()
+                .id("policy-summary")
+                .debug_selector(|| "policy-summary".into())
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(line(t!("applock-policy-explained").to_owned(), c.text))
+                .children(
+                    policy
+                        .summary()
+                        .into_iter()
+                        .map(|s| line(format!("• {s}"), c.text)),
+                ),
+        );
+        if !policy.sources.is_empty() {
+            rows = rows.row(line(
+                t!(
+                    "applock-policy-read-from",
+                    sources = policy.sources.join(", ")
+                ),
+                c.muted,
+            ));
+        }
+        if !policy.problems.is_empty() {
+            rows = rows.row(
+                div()
+                    .id("policy-problems")
+                    .debug_selector(|| "policy-problems".into())
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .children(policy.problems.iter().map(|p| line(p.message(), c.danger))),
+            );
+        }
+        Some(
+            self.settings_group(t!("applock-policy-title"), rows)
+                .into_any_element(),
+        )
     }
 
     /// The form that turns the lock on or off, or changes its passcode.
@@ -1552,6 +1883,19 @@ impl MailApp {
     }
     pub(super) fn lock_form_error(&self) -> Option<&str> {
         self.lock.form_error.as_deref()
+    }
+    pub(super) fn lock_form_open(&self) -> Option<LockForm> {
+        self.lock.form
+    }
+    /// Whether the database is encrypted, whether that's under way, a
+    /// question waiting, and the last error.
+    pub(super) fn database_encryption(&self) -> (bool, bool, Option<bool>, Option<&str>) {
+        (
+            self.lock.encrypted,
+            self.lock.encrypting,
+            self.lock.confirm_encrypt,
+            self.lock.encryption_error.as_deref(),
+        )
     }
     /// As if Picacho had left the front `away` ago.
     pub(super) fn lock_away_for(&mut self, away: Duration) {

@@ -1,6 +1,7 @@
 // The Notification Service Extension links the same Rust library as the
 // app (libpicacho.a), which calls functions the app's Swift implements
-// (src/ios.rs, src/ios/keys.rs, src/manage/{translate,summarize}/system.rs).
+// (src/ios.rs, src/ios/keys.rs, src/manage/{translate,summarize}/system.rs,
+// src/manage/speech/engine/apple.rs).
 // None of them is reached while a push is handled; these stand in for them
 // here (weak, should the extension ever implement one itself). A test (src/manage/apns_push.rs,
 // `the_extension_has_every_host_function`) keeps this list complete: a
@@ -28,6 +29,12 @@ WEAK void picacho_ios_notification_categories(const uint8_t *json, size_t len) {
     (void)len;
 }
 WEAK void picacho_ios_set_background(bool on) { (void)on; }
+// NSEHost.swift schedules a delivery's announcement itself (strong, so
+// this stands in only should it ever be left out).
+WEAK void picacho_ios_schedule_notifications(const uint8_t *json, size_t len) {
+    (void)json;
+    (void)len;
+}
 // The extension sets the icon's count from its answer (`badge`) instead.
 WEAK void picacho_ios_set_badge(intptr_t count) { (void)count; }
 // No screen to speak for in an extension.
@@ -110,6 +117,28 @@ WEAK void picacho_summarize_request(const uint8_t *json, size_t len, PicachoAnsw
     (void)len;
     done(context, NULL, 0);
 }
+
+// src/manage/speech/engine/apple.rs: nothing is read aloud from an
+// extension; an utterance is never queued.
+typedef void (*PicachoSpeechCallback)(uint64_t id, int32_t kind, int64_t location,
+                                      int64_t length);
+WEAK bool picacho_speech_available(void) { return false; }
+WEAK bool picacho_speech_speak(uint64_t id, const uint8_t *text, size_t len,
+                               const uint8_t *language, size_t language_len, float rate,
+                               PicachoSpeechCallback callback) {
+    (void)id;
+    (void)text;
+    (void)len;
+    (void)language;
+    (void)language_len;
+    (void)rate;
+    (void)callback;
+    return false;
+}
+WEAK bool picacho_speech_pause(void) { return false; }
+WEAK bool picacho_speech_resume(void) { return false; }
+WEAK void picacho_speech_stop(void) {}
+WEAK void picacho_speech_idle(void) {}
 
 // src/ios/scenes.rs: the extension has no windows, let alone scenes.
 WEAK bool picacho_ios_supports_multiple_windows(void) { return false; }

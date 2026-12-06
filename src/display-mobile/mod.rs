@@ -596,7 +596,11 @@ impl MailApp {
         let edge = self.edge_listener(cx);
         div()
             .id("mail-app")
-            .key_context("Mail")
+            .key_context(if self.browsing() {
+                "Mail Browse"
+            } else {
+                "Mail"
+            })
             .track_focus(&self.focus)
             .size_full()
             .relative()
@@ -757,13 +761,17 @@ impl MailApp {
                 true
             }
             Screen::Summary
-                if self.summary_packages || self.summary_receipts || self.summary_digest =>
+                if self.summary_packages
+                    || self.summary_receipts
+                    || self.summary_digest
+                    || self.summary_trips =>
             {
-                // The Packages, Receipts and Daily digest pages go back to
-                // the Summary's widgets.
+                // The Packages, Receipts, Trips and Daily digest pages go
+                // back to the Summary's widgets.
                 self.summary_packages = false;
                 self.summary_receipts = false;
                 self.summary_digest = false;
+                self.summary_trips = false;
                 cx.notify();
                 true
             }

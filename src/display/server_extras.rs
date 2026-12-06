@@ -8,8 +8,10 @@
 //! on the open folder from the list's filter menu; the list sorted by
 //! sender or recipient in the server's order (SORT=DISPLAY, RFC 5957),
 //! mail waiting at a relay for a domain (ETRN, RFC 1985; ODMR, RFC 2645),
-//! and where the account's domain asks for TLS reports (TLS-RPT, RFC
-//! 8460). Each shows only where the server offers it.
+//! and the health of the account's own domain: SPF, DKIM, DMARC, MX,
+//! MTA-STS, DANE, TLS-RPT, BIMI and WKD, checked when asked
+//! (`diagnostics::checks::check_domain`). Each shows only where the server
+//! offers it, the domain's only for accounts at a domain of their own.
 use super::*;
 use crate::manage::backend::KeptSearch;
 use crate::manage::model::{Folder, Service};
@@ -69,9 +71,13 @@ pub(super) struct AccountExtras {
     pub folder_notes: Option<Result<Vec<(String, String)>, String>>,
     /// The filter run on Junk, once read.
     pub junk_filter: Option<Option<String>>,
-    /// Where the domain asks for TLS reports, once checked: the
-    /// addresses, none, or why it couldn't be checked.
-    pub tls_reports: Option<Result<Option<Vec<String>>, String>>,
+    /// The account's domain's health, once checked, or why it couldn't
+    /// be.
+    pub domain_health: Option<Result<crate::manage::diagnostics::checks::DomainCheck, String>>,
+    /// It is being checked.
+    pub domain_checking: bool,
+    /// When it was last checked (Unix seconds).
+    pub domain_checked_at: i64,
     /// The searches kept on the server (FILTERS), once read, or why they
     /// couldn't be.
     pub kept_searches: Option<Result<Vec<KeptSearch>, String>>,
@@ -102,8 +108,8 @@ pub(super) enum ExtraAction {
     SaveRelayDomains(String),
     AskRelay(String),
     TakeRelayed(String),
-    /// Looks up where the account's domain asks for TLS reports.
-    CheckTlsReports(String),
+    /// Checks the account's own domain's health.
+    CheckDomainHealth(String),
     /// The open message's note: edit, save as typed, remove, cancel.
     EditNote(String),
     SaveNote,
@@ -118,6 +124,59 @@ fn note_text(text: &str) -> Option<String> {
 }
 
 impl MailApp {
+    /// Checks account `id`'s own domain on a thread of its own (it waits
+    /// on DNS and the web for many seconds; the background executor's few
+    /// threads are left to the rest), going the account's network way.
+    fn check_domain_health(&mut self, id: &str, cx: &mut Context<Self>) {
+        use crate::manage::diagnostics::checks;
+        let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
+            return;
+        };
+        let Some(domain) = checks::email_domain(&a.email) else {
+            self.notice(t!("manage-extras-this-account-has-no-domain"), true, cx);
+            return;
+        };
+        let extras = self.account_extras.entry(a.id.clone()).or_default();
+        if extras.domain_checking {
+            return;
+        }
+        extras.domain_checking = true;
+        cx.notify();
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let backend = self.backend.clone();
+        let account = a.clone();
+        let spawned = std::thread::Builder::new()
+            .name("picacho-domain-health".into())
+            .spawn(move || {
+                let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let _route = crate::sync::proxy::scope(&account.id);
+                    let selectors = backend.dkim_selectors(&account, &domain);
+                    checks::check_domain(&domain, &account.email, &selectors)
+                }));
+                let _ = tx.send(checked.ok());
+            });
+        let key = a.id.clone();
+        if let Err(e) = spawned {
+            self.account_extras.entry(key).or_default().domain_checking = false;
+            self.notice(format!("{e:#}"), true, cx);
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let checked = rx.await.ok().flatten();
+            let _ = this.update(cx, |this, cx| {
+                let extras = this.account_extras.entry(key).or_default();
+                extras.domain_checking = false;
+                extras.domain_checked_at = chrono::Utc::now().timestamp();
+                extras.domain_health = Some(
+                    checked
+                        .ok_or_else(|| t!("ui-something-went-wrong-while-doing-this").to_owned()),
+                );
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// After the account's server notes arrived: what its page shows that
     /// needs asking, asked (the filter on Junk).
     pub(super) fn load_server_extras(&mut self, a: &Account, cx: &mut Context<Self>) {
@@ -632,35 +691,166 @@ impl MailApp {
                 .into_any_element(),
             );
         }
-        // Your own domain's: what servers delivering to it are asked.
+        // Your own domain's: what servers delivering to it, and checking
+        // mail from it, find.
         if a.service == Service::Other
-            && let Some((_, domain)) = a.email.rsplit_once('@')
+            && let Some(domain) = crate::manage::diagnostics::checks::email_domain(&a.email)
         {
-            let caption = match &extras.tls_reports {
-                None => t!("server-extras-tls-reports-caption").to_owned(),
-                Some(Ok(Some(to))) => t!("server-extras-tls-reports-go-to", to = to.join(", ")),
-                Some(Ok(None)) => t!("server-extras-no-tls-reports", domain = domain.to_owned()),
-                Some(Err(e)) => e.clone(),
-            };
-            rows.push(
-                div()
-                    .id(SharedString::from(format!("tls-reports-{}", a.id)))
-                    .child(self.setting_row(
-                        &t!("server-extras-tls-reports-for", domain = domain.to_owned()),
-                        &caption,
-                        self.button(
-                            format!("tls-reports-check-{}", a.id),
-                            t!("server-extras-check"),
-                            "shield",
-                            act(ExtraAction::CheckTlsReports(a.id.clone())),
-                            false,
-                            cx,
-                        ),
-                    ))
-                    .into_any_element(),
-            );
+            rows.push(self.domain_health_row(a, &domain, &extras, cx));
         }
         rows
+    }
+
+    /// Settings' row for the account's domain's health: a Check button,
+    /// then a table of each check, how it came out, and what was found.
+    fn domain_health_row(
+        &self,
+        a: &Account,
+        domain: &str,
+        extras: &AccountExtras,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let c = self.colors();
+        let caption = match &extras.domain_health {
+            Some(Err(e)) => e.clone(),
+            Some(Ok(_)) => t!(
+                "diagnostics-checked-at",
+                when = {
+                    use crate::i18n::dates::Local as _;
+                    chrono::DateTime::from_timestamp(extras.domain_checked_at, 0)
+                        .map(|t| t.with_timezone(&chrono::Local).local(t!("dates-full")))
+                        .unwrap_or_default()
+                }
+            ),
+            None => t!("server-extras-domain-health-caption").to_owned(),
+        };
+        let mut row = div()
+            .id(SharedString::from(format!("domain-health-{}", a.id)))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                self.setting_row(
+                    &t!(
+                        "server-extras-domain-health-for",
+                        domain = domain.to_owned()
+                    ),
+                    &caption,
+                    self.button(
+                        format!("domain-health-check-{}", a.id),
+                        if extras.domain_checking {
+                            t!("diagnostics-checking")
+                        } else {
+                            t!("server-extras-check")
+                        },
+                        "shield",
+                        Action::ServerExtras(ExtraAction::CheckDomainHealth(a.id.clone())),
+                        false,
+                        cx,
+                    )
+                    .when(extras.domain_checking, |d| d.opacity(0.6)),
+                ),
+            );
+        if let Some(Ok(found)) = &extras.domain_health {
+            let grade_word = |g: crate::manage::diagnostics::checks::Grade| {
+                use crate::manage::diagnostics::checks::Grade;
+                match g {
+                    Grade::Good => t!("server-extras-health-good"),
+                    Grade::Weak => t!("server-extras-health-weak"),
+                    Grade::Bad => t!("server-extras-health-bad"),
+                    Grade::Absent => t!("server-extras-health-absent"),
+                    Grade::Unknown => t!("server-extras-health-unknown"),
+                }
+            };
+            let header = div()
+                .flex()
+                .gap_2()
+                .text_size(c.ts(11.))
+                .text_color(rgb(c.muted))
+                .font_weight(FontWeight::MEDIUM)
+                .border_b_1()
+                .border_color(rgb(c.border))
+                .pb_1()
+                .child(
+                    div()
+                        .w(px(72.))
+                        .flex_shrink_0()
+                        .child(t!("server-extras-health-check")),
+                )
+                .child(
+                    div()
+                        .w(px(120.))
+                        .flex_shrink_0()
+                        .child(t!("server-extras-health-result")),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(t!("server-extras-health-details")),
+                );
+            let table = div()
+                .id(SharedString::from(format!("domain-health-table-{}", a.id)))
+                .debug_selector(|| "domain-health-table".into())
+                .role(Role::Table)
+                .aria_label(t!(
+                    "server-extras-domain-health-for",
+                    domain = domain.to_owned()
+                ))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(header)
+                .children(
+                    crate::manage::diagnostics::checks::health(found)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, r)| {
+                            let tone = self.grade_tone(r.grade);
+                            div()
+                                .id(SharedString::from(format!("domain-health-{i}")))
+                                .role(Role::Row)
+                                .aria_label(SharedString::from(format!(
+                                    "{}: {}. {}",
+                                    r.name,
+                                    grade_word(r.grade),
+                                    r.details.join(". ")
+                                )))
+                                .flex()
+                                .gap_2()
+                                .text_size(c.ts(12.))
+                                .child(
+                                    div()
+                                        .w(px(72.))
+                                        .flex_shrink_0()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(r.name),
+                                )
+                                .child(
+                                    div()
+                                        .w(px(120.))
+                                        .flex_shrink_0()
+                                        .text_color(rgb(tone))
+                                        .child(grade_word(r.grade)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .text_color(rgb(c.muted))
+                                        .children(
+                                            r.details
+                                                .into_iter()
+                                                .map(|line| div().whitespace_normal().child(line)),
+                                        ),
+                                )
+                        }),
+                );
+            row = row.child(table);
+        }
+        row.into_any_element()
     }
 
     /// Settings' row for the searches kept on the account's server: copy
@@ -1178,21 +1368,7 @@ impl MailApp {
                     },
                 );
             }
-            ExtraAction::CheckTlsReports(id) => {
-                let key = id.clone();
-                let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
-                    return;
-                };
-                self.task(
-                    cx,
-                    move |b| b.tls_reporting(&a),
-                    move |this, result, cx| {
-                        this.account_extras.entry(key).or_default().tls_reports =
-                            Some(result.map_err(|e| format!("{e:#}")));
-                        cx.notify();
-                    },
-                );
-            }
+            ExtraAction::CheckDomainHealth(id) => self.check_domain_health(&id, cx),
             ExtraAction::EditNote(id) => {
                 let text = match self.message_notes.get(&id) {
                     Some(NoteState::Loaded(n)) => n.clone().unwrap_or_default(),
@@ -1333,6 +1509,35 @@ mod tests {
         act(&view, Action::ServerExtras(ExtraAction::CancelNote), cx);
         frame(cx);
         assert!(cx.debug_bounds("message-note-save").is_none());
+    }
+
+    /// An account at a domain of its own offers a domain health check;
+    /// once checked, its table shows each check.
+    #[gpui::test]
+    fn domain_health_shows_as_a_table(cx: &mut gpui::TestAppContext) {
+        let (view, cx, _store) = two_accounts(cx);
+        let id = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+        act(&view, Action::Settings, cx);
+        act(&view, Action::SettingsPage(Page::Account(id.clone())), cx);
+        frame(cx);
+        let check: &'static str = format!("domain-health-check-{id}").leak();
+        assert!(cx.debug_bounds(check).is_some());
+        assert!(cx.debug_bounds("domain-health-table").is_none());
+        view.update(cx, |this, cx| {
+            this.account_extras.insert(
+                id.clone(),
+                AccountExtras {
+                    domain_health: Some(Ok(
+                        crate::manage::diagnostics::checks::sample_domain_check(),
+                    )),
+                    domain_checked_at: 1_700_000_000,
+                    ..Default::default()
+                },
+            );
+            cx.notify();
+        });
+        frame(cx);
+        assert!(cx.debug_bounds("domain-health-table").is_some());
     }
 
     /// Searches kept on the server: listed in Settings, offered in the

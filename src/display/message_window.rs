@@ -30,6 +30,11 @@ pub(super) struct MessageWindow {
     /// The plain text as shown (Markdown, quotes split off, codes hidden),
     /// made once for what it's shown with, as `shown_html`.
     shown_text: Option<(u64, SharedString, bool)>,
+    /// The patch in the plain text as shown, ready to draw, made with
+    /// `shown_text`.
+    shown_patch: Option<Rc<super::patch_view::PatchBody>>,
+    /// The patch is shown whole, not just its first lines.
+    patch_open: bool,
     /// Shown inside the main window (a phone's), not in a window of its
     /// own: only the message is drawn, and replies, links and closing go
     /// through the app, in that window.
@@ -132,6 +137,8 @@ impl MessageWindow {
             hovered: None,
             shown_html: None,
             shown_text: None,
+            shown_patch: None,
+            patch_open: false,
             embedded,
             _links: links,
             _reveals: reveals,
@@ -169,6 +176,153 @@ impl MessageWindow {
                 app.compose_reply(mode, Some(mail), Some(Placement::Window), w, cx)
             });
         });
+    }
+
+    /// The plain text's patch drawn as a diff (`patch_view`), its words as
+    /// `text_view` draws them; each hunk can be quoted in a reply (in a
+    /// window, as this window's replies open) or copied.
+    fn patch_body(
+        &self,
+        patch: &Rc<super::patch_view::PatchBody>,
+        id: &str,
+        text_view: &dyn Fn(SharedString, SharedString) -> AnyElement,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
+        let c = self.colors;
+        let prose = |block: usize, markdown: SharedString| {
+            text_view(SharedString::from(format!("{id}-{block}")), markdown)
+        };
+        let hunk_tools = |hunk: usize| -> Option<AnyElement> {
+            let tool = |name: &'static str, icon: &'static str, tip: &'static str, quote: bool| {
+                let patch = patch.clone();
+                div()
+                    .id((name, hunk))
+                    .debug_selector(move || format!("w-{name}-{hunk}"))
+                    .flex_shrink_0()
+                    .size(px(18.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(radius_sm()))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(rgb(c.border)))
+                    .child(icon_el(icon, 12., c.muted))
+                    .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        if quote {
+                            this.quote_hunk(&patch, hunk, cx);
+                        } else {
+                            let text = patch.hunk_text(hunk);
+                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        }
+                    }))
+            };
+            Some(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_1()
+                    .pr_1()
+                    .child(tool(
+                        "quote-hunk",
+                        "message-square-quote",
+                        t!("reader-quote-hunk"),
+                        true,
+                    ))
+                    .child(tool("copy-hunk", "copy", t!("reader-copy-hunk"), false))
+                    .into_any_element(),
+            )
+        };
+        let more = |left: usize| {
+            div()
+                .id("w-patch-more")
+                .debug_selector(|| "w-patch-more".into())
+                .mb_2()
+                .h(px(30.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius_md()))
+                .border_1()
+                .border_dashed()
+                .border_color(rgb(c.border))
+                .text_size(px(12.))
+                .text_color(rgb(c.muted))
+                .cursor_pointer()
+                .hover(move |s| s.bg(rgb(c.raised)).text_color(rgb(c.text)))
+                .child(t!("reader-patch-more-lines", count = left))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.patch_open = true;
+                    cx.notify();
+                }))
+                .into_any_element()
+        };
+        let phone = self.embedded || c.touch;
+        super::patch_view::draw(
+            patch,
+            &super::patch_view::Drawing {
+                colors: c,
+                mono: theme::mono_font().or_else(|| (!phone).then(|| "Menlo".into())),
+                id: format!("w-{id}"),
+                open: self.patch_open,
+                prose: &prose,
+                hunk_tools: &hunk_tools,
+                more: &more,
+            },
+        )
+    }
+
+    /// Answers the message quoting hunk `hunk` of its patch, in a compose
+    /// window as this window's replies are.
+    fn quote_hunk(
+        &self,
+        patch: &super::patch_view::PatchBody,
+        hunk: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let excerpt = super::compose::Excerpt {
+            plain: patch.patch.quote_plain(&patch.text, hunk),
+            markdown: patch.patch.quote_markdown(&patch.text, hunk),
+        };
+        let (app, mail) = (self.app.clone(), self.mail.clone());
+        let placement = (!self.embedded).then_some(Placement::Window);
+        let _ = self.main.update(cx, move |_, w, cx| {
+            let _ = app.update(cx, |app, cx| {
+                app.reply_quoting(mail, excerpt, placement, w, cx)
+            });
+        });
+    }
+
+    /// A shield and how many open-tracking pixels the email asked for and
+    /// didn't get (the services by name in its tooltip), when it asked for
+    /// any: quietly, as the reader shows them.
+    fn trackers_indicator(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let c = self.colors;
+        let trackers = self.html.read(cx).blocked_trackers();
+        if self.mail.html.is_none() || trackers.count == 0 {
+            return None;
+        }
+        let tip = SharedString::from(super::trackers_blocked_text(trackers));
+        Some(
+            div()
+                .id("w-trackers-blocked")
+                .debug_selector(|| "w-trackers-blocked".into())
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .role(Role::Status)
+                .aria_label(tip.clone())
+                .h(px(28.))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_size(px(12.))
+                .text_color(rgb(c.muted))
+                .child(icon_el("shield", 15., c.muted))
+                .child(super::fmt_count(trackers.count))
+                .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx)),
+        )
     }
 
     fn button(
@@ -239,6 +393,25 @@ impl Render for MessageWindow {
         };
         let to = super::thread::short_names(&unreversed(&m.to), &self.own);
         let cc = super::thread::short_names(&unreversed(m.cc()), &self.own);
+        // A sender who could pass for someone else, as the reader warns.
+        let (impersonation, stale) = self
+            .app
+            .upgrade()
+            .map(|app| {
+                let app = app.read(cx);
+                (
+                    app.sender_impersonation(m)
+                        .map(|found| super::impersonation::describe(&found)),
+                    app.sender_checks.stale(&app.control.vips),
+                )
+            })
+            .unwrap_or((None, false));
+        if stale {
+            let app = self.app.clone();
+            cx.defer(move |cx| {
+                let _ = app.update(cx, |app, cx| app.read_familiar(cx));
+            });
+        }
         let mut body = div().flex().flex_col();
         let mut has_quotes = false;
         if self.loading {
@@ -288,7 +461,7 @@ impl Render for MessageWindow {
             let blocked = self.options.block_remote;
             let clean = self.clean_links(cx);
             self.html.update(cx, |view, cx| {
-                view.set_content(&shown, &m.inline, blocked, dark, clean, cx)
+                view.set_content(&shown, &m.inline, &m.account, blocked, dark, clean, cx)
             });
             body = body.child(self.html.clone());
         } else {
@@ -315,25 +488,34 @@ impl Render for MessageWindow {
                 let shown = masked.as_deref().unwrap_or(shown);
                 let shown = crate::manage::local_ai::otp::mask(shown, &codes);
                 let shown = shown.as_ref();
-                let markdown = if clean {
-                    plain_markdown(&crate::manage::tracking::clean_text(shown))
+                let cleaned = if clean {
+                    crate::manage::tracking::clean_text(shown)
                 } else {
-                    plain_markdown(shown)
+                    shown.into()
                 };
+                let markdown = plain_markdown(&cleaned);
+                self.shown_patch = super::patch_view::prepare(&cleaned).map(Rc::new);
                 self.shown_text = Some((key, markdown.into(), quoted.is_some()));
             }
             let (_, markdown, quoted) = self.shown_text.as_ref().expect("made above");
             has_quotes = *quoted;
-            body = body.child(
-                gpui_component::text::TextView::markdown(
-                    SharedString::from(format!("window-body-{}-{}", m.id, self.quotes_open)),
-                    markdown.clone(),
-                )
-                .selectable(true)
-                .h_auto()
-                .text_size(px(14.))
-                .line_height(relative(1.8)),
-            );
+            let id = format!("window-body-{}-{}", m.id, self.quotes_open);
+            let text_view = |id: SharedString, markdown: SharedString| {
+                gpui_component::text::TextView::markdown(id, markdown)
+                    .selectable(true)
+                    .h_auto()
+                    .text_size(px(14.))
+                    .line_height(relative(1.8))
+                    .into_any_element()
+            };
+            match self.shown_patch.clone() {
+                Some(patch) => {
+                    body = body.children(self.patch_body(&patch, &id, &text_view, cx));
+                }
+                None => {
+                    body = body.child(text_view(id.into(), markdown.clone()));
+                }
+            }
         }
         if has_quotes {
             let open = self.quotes_open;
@@ -465,6 +647,22 @@ impl Render for MessageWindow {
                                 .child(date_full(m.date)),
                         ),
                 )
+                .children(impersonation.map(|text| {
+                    div()
+                        .id("message-window-impersonation")
+                        .debug_selector(|| "message-window-impersonation".into())
+                        .mb_4()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(radius_md()))
+                        .bg(rgb(c.soft))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_size(px(12.))
+                        .child(icon_el("warning", 15., c.accent))
+                        .child(div().flex_1().min_w_0().child(text))
+                }))
                 .child(body)
                 .children(attachments),
             &self.scroll,
@@ -486,6 +684,10 @@ impl Render for MessageWindow {
                 .text_color(rgb(c.text))
                 .font_family(theme::ui_font())
                 .text_size(px(14.))
+                .children(
+                    self.trackers_indicator(cx)
+                        .map(|indicator| div().flex().justify_end().px_4().pt_2().child(indicator)),
+                )
                 .child(content)
                 .into_any_element();
         }
@@ -543,7 +745,8 @@ impl Render for MessageWindow {
             ))
             .when(m.html.is_some(), |d| {
                 let blocked = self.options.block_remote;
-                d.child(self.button(
+                // The open-tracking pixels not loaded, as the reader shows them.
+                d.children(self.trackers_indicator(cx)).child(self.button(
                     "w-remote",
                     if blocked {
                         t!("message-window-load-images")

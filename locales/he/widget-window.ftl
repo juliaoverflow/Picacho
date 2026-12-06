@@ -22,6 +22,11 @@ widget-window-expected = צפויה { $expected }
 widget-window-package = חבילה
 widget-window-loading-receipts = טוען קבלות…
 widget-window-no-recent-receipts = אין קבלות אחרונות
+
+widget-window-loading-trips = טוען נסיעות…
+
+widget-window-no-upcoming-trips = אין נסיעות קרובות
+
 widget-window-order = הזמנה { $order }
 widget-window-refund = החזר
 widget-window-compose = כתיבה
@@ -30,6 +35,9 @@ widget-window-unread = לא נקרא
 widget-window-calendar = יומן
 widget-window-packages = חבילות
 widget-window-receipts = קבלות
+
+widget-window-trips = נסיעות
+
 widget-window-today = היום
 widget-window-all-day = { $day } · כל היום
 widget-window-tomorrow = מחר

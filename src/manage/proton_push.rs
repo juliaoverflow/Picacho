@@ -128,10 +128,30 @@ impl Backend {
                 }
             });
     }
+    /// Of the accounts that want pushes, those that may have them: not
+    /// those whose connections go through Tor (Settings → Network, the
+    /// profile's or their own), whose registration would tie them to
+    /// Firebase's connection, made around Tor; theirs is noted as failing.
+    fn may_have_proton_push(&self, wanted: Vec<Account>) -> Vec<Account> {
+        let (allowed, refused): (Vec<Account>, Vec<Account>) = wanted.into_iter().partition(|a| {
+            !crate::sync::proxy::tor_for(&crate::sync::proxy::Route::account(&a.id))
+        });
+        for a in &refused {
+            let why = crate::sync::proxy::ensure_routable_for(
+                &crate::sync::proxy::Route::account(&a.id),
+                crate::sync::proxy::Unroutable::ProtonPush,
+            )
+            .err()
+            .map(|e| format!("{e:#}"));
+            self.set_proton_push_failure(&a.id, why);
+        }
+        allowed
+    }
     fn reconcile_proton_push_now(self: &Arc<Self>) {
         let _reconciling = RECONCILING.lock().unwrap_or_else(|e| e.into_inner());
         let wanted = self.wants_proton_push();
         self.keep_proton_push_failures(&wanted);
+        let wanted = self.may_have_proton_push(wanted);
         if wanted.is_empty() {
             if proton_push::running() {
                 proton_push::stop();
@@ -199,6 +219,7 @@ impl Backend {
         }
         let wanted = self.wants_proton_push();
         self.keep_proton_push_failures(&wanted);
+        let wanted = self.may_have_proton_push(wanted);
         let sessions = self.proton.lock().unwrap();
         let list: Vec<proton_push::Registration> = wanted
             .iter()

@@ -11,3 +11,9 @@ recovery-trying = جارٍ المحاولة…
 recovery-try-again = حاول مرة أخرى
 recovery-picacho-couldnt-open-its-local-database = تعذّر على Picacho فتح قاعدة بياناته المحلية
 recovery-folder = المجلد: { $path }
+
+# src/display/recovery.rs: unlocking with a security key.
+
+recovery-keys-plug-in-a-security-key-set-up = وصّل مفتاح أمان مُعدًّا لقاعدة البيانات هذه والمسه (وأدخل رقم PIN إن طلبه). وبدون أي منها، ينقل «البدء من جديد» قاعدة البيانات جانبًا بجوار مكانها (دون حذف شيء) ويفتح Picacho بقاعدة جديدة فارغة.
+
+recovery-keys-unlock-picacho = فتح قفل Picacho

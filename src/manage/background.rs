@@ -41,6 +41,7 @@
 //! (`Backend::send_scheduled`). The thread then ends, dropping its
 //! share of the backend.
 use super::{
+    automation::{AccountSync, Cancel, OnAccount, SkipReason, SyncOutcome},
     backend::{Backend, outbox},
     local_ai::{self, otp},
     model::*,
@@ -93,6 +94,9 @@ const RECENT_SECONDS: i64 = 2 * 86400;
 /// After a send or a wake that failed in a way that may pass (offline, the
 /// server away), the next try waits this long, as the window's does.
 const RETRY: Duration = Duration::from_secs(5 * 60);
+/// How often a check asked for looks whether it was cancelled while it
+/// waits for the monitor (`Checker::check_reporting`).
+const CANCEL_EVERY: Duration = Duration::from_millis(100);
 /// Threads waiting to be summarized are looked at again this often even
 /// when nothing new arrived (a pass may have stopped, or a model come).
 const SUMMARIES_AGAIN: Duration = Duration::from_secs(5 * 60);
@@ -207,7 +211,112 @@ struct Shared {
 enum Wake {
     /// A watch heard of a change in this account's inbox.
     Pushed(String),
+    /// The command line asks for these accounts (all of them for `None`)
+    /// to be checked now, and what came of each (`Checker`), told of each
+    /// as it is done too where asked.
+    Check(CheckAsked),
+    /// A program wrote, changed or deleted one of this account's drafts
+    /// (`Checker::upload_drafts`): taken to its server with the next pass.
+    Drafts(String),
     Stop,
+}
+
+/// A check the command line asked for.
+struct CheckAsked {
+    /// Its accounts (all for `None`).
+    ids: Option<Vec<String>>,
+    /// Where to say what came of each.
+    done: mpsc::Sender<Vec<AccountSync>>,
+    /// Who hears of each as it's done.
+    each: Option<OnAccount>,
+    /// Once cancelled, its accounts aren't checked for it (those the
+    /// schedule has due still are), nor is it told or answered.
+    cancel: Cancel,
+}
+
+impl CheckAsked {
+    /// Whether it names account `id` and still waits for it.
+    fn wants(&self, id: &str) -> bool {
+        !self.cancel.is_cancelled()
+            && self
+                .ids
+                .as_ref()
+                .is_none_or(|ids| ids.iter().any(|i| i == id))
+    }
+}
+
+/// Asks the monitor to check accounts now (`picacho sync`, answered by the
+/// background process): their checks are the monitor's own, in turn with
+/// its others, so nothing is checked twice at once nor announced twice.
+#[derive(Clone)]
+pub struct Checker(mpsc::Sender<Wake>);
+
+impl Checker {
+    /// Checks the accounts `ids` (every account for `None`) with the
+    /// monitor's next pass, waiting up to `wait` for what came of each,
+    /// and telling `each` (it must not block: it's called on the
+    /// monitor's thread) of every account as the pass checks it. `None`
+    /// when the monitor stopped first, took longer, or `cancel` said so
+    /// first (its accounts not yet checked then aren't, for it).
+    pub fn check_reporting(
+        &self,
+        ids: Option<Vec<String>>,
+        wait: Duration,
+        each: Option<OnAccount>,
+        cancel: Cancel,
+    ) -> Option<Vec<AccountSync>> {
+        let (done, outcome) = mpsc::channel();
+        let asked = CheckAsked {
+            ids,
+            done,
+            each,
+            cancel: cancel.clone(),
+        };
+        self.0.send(Wake::Check(asked)).ok()?;
+        let deadline = Instant::now() + wait;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match outcome.recv_timeout(left.min(CANCEL_EVERY)) {
+                Ok(accounts) => return Some(accounts),
+                Err(mpsc::RecvTimeoutError::Timeout) if !left.is_zero() => {
+                    if cancel.is_cancelled() {
+                        return None;
+                    }
+                }
+                Err(_) => return None,
+            }
+        }
+    }
+}
+
+impl Checker {
+    /// Takes `account`'s drafts to its server's Drafts folder with the
+    /// monitor's next pass (now, unless it's checking), as the window would
+    /// after a program wrote one: once, never for an account that can't
+    /// sign in or whose server asked to wait. False once the monitor
+    /// stopped.
+    pub fn upload_drafts(&self, account: &str) -> bool {
+        self.0.send(Wake::Drafts(account.to_owned())).is_ok()
+    }
+}
+
+/// Takes `account`'s drafts to its server's Drafts folder now
+/// (`Backend::sync_drafts`, by the account's own network), where no
+/// monitor runs: after the command line, answering itself, wrote one.
+/// `None` when not tried: a POP3 account (no Drafts on the server), one
+/// whose server asked to wait, or one that's gone.
+pub fn upload_drafts(backend: &Backend, account: &str) -> Option<anyhow::Result<usize>> {
+    let a = backend
+        .store
+        .accounts()
+        .ok()?
+        .into_iter()
+        .find(|a| a.id == account)?;
+    if a.provider == Provider::Pop3 || backend.throttled_until(&a.id).is_some() {
+        return None;
+    }
+    let _route = crate::sync::proxy::scope(&a.id);
+    Some(backend.sync_drafts(&a))
 }
 
 impl Monitor {
@@ -252,6 +361,11 @@ impl Monitor {
             wake,
             done: Some(done),
         })
+    }
+
+    /// What asks it to check accounts now.
+    pub fn checker(&self) -> Checker {
+        Checker(self.wake.clone())
     }
 
     /// Stops the monitor and waits for its thread to finish what it was
@@ -362,6 +476,8 @@ pub fn check_once(backend: Arc<Backend>, announce: &Announce, cancel: Arc<Atomic
     }
     remind_follow_ups(&shared, &accounts, &mut later, &mut codes, announce);
     upkeep(&shared);
+    // Mail a delivery surfaced while Picacho slept, before the checks.
+    deliver(&shared, &mut codes, announce);
     let mut all = later.sends.is_empty() && later.wakes.is_empty();
     let mut checked = false;
     for a in &accounts {
@@ -501,6 +617,9 @@ fn arrived(
     // What's left is summarized ahead of time, announced or not; the
     // codes in what's announced are hidden below (`Codes`).
     let noted = ahead::note(store, a, &fresh, listed);
+    // Mail held for the next delivery is announced once delivered
+    // (`deliver`), whoever announces the account's mail meanwhile.
+    hold_for_delivery(backend, &mut fresh);
     if !a.sync.notify || (pushed && a.pushes_new_mail()) || shared.stopped() || fresh.is_empty() {
         return noted;
     }
@@ -536,6 +655,60 @@ fn arrived(
         });
     }
     noted
+}
+
+/// Takes the mail held for the next delivery (`delivery`) out of `fresh`,
+/// noting it to be announced when it's delivered (and, on iOS,
+/// scheduling that announcement: `delivery::reschedule`).
+fn hold_for_delivery(backend: &Backend, fresh: &mut Vec<&Mail>) {
+    if fresh.is_empty() {
+        return;
+    }
+    let store = &backend.store;
+    let control = super::inbox_control::InboxControl::load(store);
+    let now = chrono::Local::now();
+    let Some(holding) = control.holding(&now) else {
+        return;
+    };
+    let (held, rest): (Vec<&Mail>, Vec<&Mail>) = fresh
+        .drain(..)
+        .partition(|m| control.holds_with(&holding, m));
+    *fresh = rest;
+    if held.is_empty() {
+        return;
+    }
+    super::delivery::note_held(store, held, now.timestamp());
+    super::delivery::reschedule(backend);
+}
+
+/// Announces the mail a delivery surfaced since the last look
+/// (`delivery::deliver_due`), an announcement for each account, as new
+/// mail. Comes before a pass's checks, so mail arriving after the
+/// delivery is announced by them, once.
+fn deliver(shared: &Shared, codes: &mut Codes, announce: &Announce) {
+    if shared.stopped() {
+        return;
+    }
+    let store = &shared.backend.store;
+    for (a, mail) in super::delivery::deliver_due(&shared.backend, &chrono::Local::now()) {
+        let Some(latest) = mail.first() else {
+            continue;
+        };
+        let subject = codes.hide(store, &latest.subject, &latest.snippet);
+        let ids: Vec<&str> = mail.iter().map(|m| m.id.as_str()).collect();
+        announce(Announcement::NewMail {
+            account: &a.email,
+            account_id: &a.id,
+            message: &latest.id,
+            messages: &ids,
+            sender: &latest.sender,
+            subject: &subject,
+            count: mail.len(),
+        });
+    }
+    // What's left, or the schedule, may have changed: the next delivery's
+    // announcement follows (iOS).
+    super::delivery::reschedule(&shared.backend);
 }
 
 /// The monitor's summaries of arriving mail (`ahead::work`), on a thread
@@ -608,6 +781,14 @@ fn run(
     // When the summaries' thread was last told threads wait: at once, for
     // what waited from before.
     let mut summarized: Option<Instant> = None;
+    // Where scheduled delivery held mail from at the last look
+    // (`delivery`): when it moves, counts change though no mail did.
+    let mut held_from = super::delivery::held_from(store);
+    // Checks the command line asked for, answered once this pass is done.
+    let mut asked: Vec<CheckAsked> = Vec::new();
+    // Accounts whose drafts a program changed, taken to their servers
+    // after this pass's checks.
+    let mut drafts: HashSet<String> = HashSet::new();
     loop {
         // Hide mail outside Picacho, as set now, before anything is
         // announced: the background process, and a phone's service, show
@@ -648,6 +829,12 @@ fn run(
         }
         remind_follow_ups(shared, &accounts, &mut later, &mut codes, &announce);
         upkeep(shared);
+        // Mail a delivery surfaced, announced before the checks; the
+        // widgets' and the app icon's counts follow.
+        deliver(shared, &mut codes, &announce);
+        let now_held_from = super::delivery::held_from(store);
+        let delivered = now_held_from != held_from;
+        held_from = now_held_from;
         // A scheduled backup that's due, on a thread of its own (an
         // archive may take long); stopped with the monitor.
         super::backend::backup::schedule::start_if_due(
@@ -661,49 +848,88 @@ fn run(
         );
         // Accounts with mail back from snooze are checked now, so it lists.
         pushed.extend(later.returning.keys().cloned());
+        // And those the command line asked for (looked at as each comes:
+        // a check cancelled meanwhile no longer has its accounts checked).
         let now = Instant::now();
         let mut checked = false;
+        let mut outcomes: HashMap<String, SyncOutcome> = HashMap::new();
         for a in &accounts {
-            if refused.contains(&a.id) || backend.throttled_until(&a.id).is_some() {
-                continue;
-            }
-            let every = Duration::from_secs(u64::from(a.sync.refresh_minutes) * 60);
-            let due = pushed.remove(&a.id)
-                || (a.sync.refresh_minutes > 0
-                    && last_check
-                        .get(&a.id)
-                        .is_none_or(|t| now.duration_since(*t) >= every));
-            if !due {
-                continue;
-            }
-            if shared.stopped() {
-                return;
-            }
-            last_check.insert(a.id.clone(), Instant::now());
-            checked = true;
-            match backend.sync(a, Folder::Inbox, CHECK_LIMIT) {
-                Ok(messages) => {
-                    let first = !known.contains_key(&a.id);
-                    let mut fresh = fresh_mail(known.entry(a.id.clone()).or_default(), &messages);
-                    without_returning(&mut fresh, later.returning.remove(&a.id));
-                    // An account added since the monitor started: what it
-                    // has now was there before, like the window's first check.
-                    if first {
-                        continue;
+            // The checks asked for hear of the account once it's done.
+            'account: {
+                if refused.contains(&a.id) {
+                    outcomes.insert(a.id.clone(), skipped(SkipReason::NeedsAttention));
+                    break 'account;
+                }
+                if backend.throttled_until(&a.id).is_some() {
+                    outcomes.insert(a.id.clone(), skipped(SkipReason::Throttled));
+                    break 'account;
+                }
+                let every = Duration::from_secs(u64::from(a.sync.refresh_minutes) * 60);
+                let due = pushed.remove(&a.id)
+                    || asked.iter().any(|c| c.wants(&a.id))
+                    || (a.sync.refresh_minutes > 0
+                        && last_check
+                            .get(&a.id)
+                            .is_none_or(|t| now.duration_since(*t) >= every));
+                if !due {
+                    break 'account;
+                }
+                if shared.stopped() {
+                    return;
+                }
+                last_check.insert(a.id.clone(), Instant::now());
+                checked = true;
+                match backend.sync(a, Folder::Inbox, CHECK_LIMIT) {
+                    Ok(messages) => {
+                        let first = !known.contains_key(&a.id);
+                        let mut fresh =
+                            fresh_mail(known.entry(a.id.clone()).or_default(), &messages);
+                        without_returning(&mut fresh, later.returning.remove(&a.id));
+                        // An account added since the monitor started: what it
+                        // has now was there before, like the window's first check.
+                        if first {
+                            outcomes.insert(a.id.clone(), SyncOutcome::Checked { new: 0 });
+                            break 'account;
+                        }
+                        outcomes.insert(a.id.clone(), SyncOutcome::Checked { new: fresh.len() });
+                        // Proton's pushes announce mail for accounts that take them.
+                        if arrived(shared, a, &messages, fresh, true, &mut codes, &announce) > 0 {
+                            summarized = None;
+                        }
                     }
-                    // Proton's pushes announce mail for accounts that take them.
-                    if arrived(shared, a, &messages, fresh, true, &mut codes, &announce) > 0 {
-                        summarized = None;
+                    Err(e) if e.downcast_ref::<AccessFailure>().is_some() => {
+                        outcomes.insert(a.id.clone(), failed(&e));
+                        refused.insert(a.id.clone());
+                        let stopped = shared.stopped.lock().unwrap_or_else(|e| e.into_inner());
+                        if !*stopped {
+                            backend.stop_watching(&a.id);
+                        }
+                    }
+                    Err(e) => {
+                        outcomes.insert(a.id.clone(), failed(&e));
                     }
                 }
-                Err(e) if e.downcast_ref::<AccessFailure>().is_some() => {
-                    refused.insert(a.id.clone());
-                    let stopped = shared.stopped.lock().unwrap_or_else(|e| e.into_inner());
-                    if !*stopped {
-                        backend.stop_watching(&a.id);
-                    }
-                }
-                Err(_) => {}
+            }
+            tell_asked(&asked, a, &outcomes);
+        }
+        for c in asked.drain(..) {
+            if !c.cancel.is_cancelled() {
+                let _ = c
+                    .done
+                    .send(report(&accounts, c.ids.as_deref(), &mut outcomes));
+            }
+        }
+        // Each once: an account that can't sign in isn't tried (the window
+        // reports it), nor one gone; one that fails otherwise waits for
+        // the window's next draft sync.
+        for id in std::mem::take(&mut drafts) {
+            if refused.contains(&id) || shared.stopped() {
+                continue;
+            }
+            if let Some(Err(e)) = upload_drafts(backend, &id)
+                && e.downcast_ref::<AccessFailure>().is_some()
+            {
+                refused.insert(id);
             }
         }
         // A check parses and stores mail, then frees it all again; give that
@@ -711,6 +937,8 @@ fn run(
         if checked {
             super::widgets::publish(store);
             super::memory::release_unused();
+        } else if delivered {
+            super::widgets::publish(store);
         }
         if summarized.is_none_or(|t| t.elapsed() >= SUMMARIES_AGAIN) && ahead::waiting(store) {
             summarized = Some(Instant::now());
@@ -722,22 +950,149 @@ fn run(
             let _ = summarize.send(());
         }
         match woken.recv_timeout(TICK) {
-            Ok(Wake::Pushed(id)) => {
-                pushed.insert(id);
+            Ok(first) => {
                 // A burst of changes makes one check.
-                while let Ok(next) = woken.try_recv() {
-                    match next {
+                let mut next = Some(first);
+                while let Some(wake) = next {
+                    match wake {
                         Wake::Pushed(id) => {
                             pushed.insert(id);
                         }
+                        Wake::Check(c) => asked.push(c),
+                        Wake::Drafts(id) => {
+                            drafts.insert(id);
+                        }
                         Wake::Stop => return,
                     }
+                    next = woken.try_recv().ok();
                 }
             }
-            Ok(Wake::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
     }
+}
+
+/// Tells the checks `asked` for that name `a` what came of it, if it was
+/// looked at in this pass (`outcomes`).
+fn tell_asked(asked: &[CheckAsked], a: &Account, outcomes: &HashMap<String, SyncOutcome>) {
+    let Some(outcome) = outcomes.get(&a.id) else {
+        return;
+    };
+    for c in asked {
+        if let Some(each) = &c.each
+            && c.wants(&a.id)
+        {
+            each(AccountSync::new(a, outcome.clone()));
+        }
+    }
+}
+
+fn skipped(reason: SkipReason) -> SyncOutcome {
+    SyncOutcome::Skipped { reason }
+}
+
+fn failed(e: &anyhow::Error) -> SyncOutcome {
+    SyncOutcome::Failed {
+        error: super::automation::clean(&format!("{e:#}")),
+    }
+}
+
+/// What came of checking `accounts` (those `ids` names; all of them for
+/// `None`): their `outcomes`, taken.
+fn report(
+    accounts: &[Account],
+    ids: Option<&[String]>,
+    outcomes: &mut HashMap<String, SyncOutcome>,
+) -> Vec<AccountSync> {
+    accounts
+        .iter()
+        .filter(|a| ids.is_none_or(|ids| ids.contains(&a.id)))
+        .map(|a| {
+            let outcome = outcomes
+                .get(&a.id)
+                .cloned()
+                .unwrap_or(skipped(SkipReason::NotChecked));
+            AccountSync::new(a, outcome)
+        })
+        .collect()
+}
+
+/// Checks the accounts `ids` (every account for `None`) for new mail once,
+/// announcing what came with `announce`, where no monitor runs: the command
+/// line's `picacho sync` while Picacho isn't running. Each inbox is
+/// checked whatever its schedule; unread mail already in the cache isn't
+/// announced again. Accounts whose server asked to wait are left. `each`
+/// hears of every account as it is done; once `cancel` says so, those
+/// left aren't checked (`SkipReason::NotChecked`).
+pub fn check_now_reporting(
+    backend: Arc<Backend>,
+    ids: Option<&[String]>,
+    announce: &Announce,
+    each: Option<&OnAccount>,
+    cancel: Option<&Cancel>,
+) -> Vec<AccountSync> {
+    let shared = Shared {
+        backend,
+        stopped: Mutex::new(false),
+        cancel: Arc::default(),
+        light: false,
+    };
+    let backend = &shared.backend;
+    let store = &backend.store;
+    super::applock::load_hiding(store);
+    super::sounds::load(store);
+    crate::sync::proxy::load(store);
+    crate::sync::trust::load(store);
+    crate::sync::app_config::load(store);
+    let accounts: Vec<Account> = store
+        .accounts()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|a| ids.is_none_or(|ids| ids.contains(&a.id)))
+        .collect();
+    let mut codes = Codes::default();
+    deliver(&shared, &mut codes, announce);
+    let mut outcomes = HashMap::new();
+    let mut checked = false;
+    let tell = |a: &Account, outcome: &SyncOutcome| {
+        if let Some(each) = each {
+            each(AccountSync::new(a, outcome.clone()));
+        }
+    };
+    for a in &accounts {
+        if cancel.is_some_and(Cancel::is_cancelled) {
+            break;
+        }
+        if backend.throttled_until(&a.id).is_some() {
+            let outcome = skipped(SkipReason::Throttled);
+            tell(a, &outcome);
+            outcomes.insert(a.id.clone(), outcome);
+            continue;
+        }
+        // Unread inbox mail already here was seen (or announced) before.
+        let mut known: HashSet<String> = store
+            .unread_ids(&a.id, Folder::Inbox)
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        checked = true;
+        let outcome = match backend.sync(a, Folder::Inbox, CHECK_LIMIT) {
+            Ok(messages) => {
+                let fresh = fresh_mail(&mut known, &messages);
+                let new = fresh.len();
+                arrived(&shared, a, &messages, fresh, false, &mut codes, announce);
+                SyncOutcome::Checked { new }
+            }
+            Err(e) => failed(&e),
+        };
+        tell(a, &outcome);
+        outcomes.insert(a.id.clone(), outcome);
+    }
+    if checked {
+        super::widgets::publish(store);
+    }
+    report(&accounts, None, &mut outcomes)
 }
 
 /// The monitor was stopped mid-way.
@@ -806,6 +1161,8 @@ fn remind_follow_ups(
         if shared.stopped() {
             return;
         }
+        // By the account's own network.
+        let _route = crate::sync::proxy::scope(&a.id);
         // Shared with other computers now and then (a no-op otherwise).
         let _ = backend.sync_follow_ups(a, false);
         let _ = backend.share_message_notes(a, false);
@@ -947,6 +1304,8 @@ fn wake_snoozed(
     let now = chrono::Utc::now().timestamp();
     later.wakes.retain(|_, t| *t > Instant::now());
     for a in accounts {
+        // By the account's own network.
+        let _route = crate::sync::proxy::scope(&a.id);
         // What other computers snoozed or woke (a no-op until it's time).
         if a.provider != Provider::Pop3 && !refused.contains(&a.id) {
             let _ = backend.share_snoozed(a, false);
@@ -1158,6 +1517,115 @@ mod tests {
         assert!(known.contains("b") && known.contains("d") && !known.contains("c"));
         // The next check finds nothing new.
         assert!(fresh_mail(&mut known, &messages).is_empty());
+    }
+
+    /// The command line's checks (`picacho sync`) say what came of each
+    /// account they asked for: by the monitor's next pass where it runs,
+    /// or here where it doesn't; each account told as it is done too.
+    #[test]
+    fn checks_asked_for_say_what_came_of_each_account() {
+        let dir = std::env::temp_dir().join(format!("picacho-check-{}", uuid::Uuid::new_v4()));
+        let keys: Arc<crate::manage::vault::MemoryKeys> = Default::default();
+        let store = Arc::new(super::super::store::Store::open_with_keys(&dir, keys).unwrap());
+        let mut backend = Backend::new(store);
+        backend.set_test_secret(Secret {
+            password: "secret".into(),
+            ..Default::default()
+        });
+        // A server nothing answers for: the check fails, and says why.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut a = Account::new(Provider::Pop3);
+        a.email = "pop@example.com".into();
+        a.incoming_host = "127.0.0.1".into();
+        a.incoming_port = port;
+        a.sync.refresh_minutes = 0;
+        backend.store.save_account(&a).unwrap();
+        let mut other = Account::new(Provider::Pop3);
+        other.email = "other@example.com".into();
+        other.incoming_host = "127.0.0.1".into();
+        other.incoming_port = port;
+        other.sync.refresh_minutes = 0;
+        backend.store.save_account(&other).unwrap();
+        let backend = Arc::new(backend);
+        let quiet: Announce = Box::new(|_| {});
+        let told = Arc::new(Mutex::new(Vec::<AccountSync>::new()));
+        let each: OnAccount = {
+            let told = told.clone();
+            Arc::new(move |a| told.lock().unwrap().push(a))
+        };
+        let report = check_now_reporting(
+            backend.clone(),
+            Some(std::slice::from_ref(&a.id)),
+            &quiet,
+            Some(&each),
+            None,
+        );
+        assert_eq!(*told.lock().unwrap(), report);
+        // Cancelled first: nothing is checked, and each is said so.
+        let cancel = Cancel::new();
+        cancel.cancel();
+        let report_cancelled =
+            check_now_reporting(backend.clone(), None, &quiet, Some(&each), Some(&cancel));
+        assert_eq!(report_cancelled.len(), 2);
+        assert!(report_cancelled.iter().all(|r| r.outcome
+            == SyncOutcome::Skipped {
+                reason: SkipReason::NotChecked
+            }));
+        assert_eq!(told.lock().unwrap().len(), 1, "nothing more told");
+        told.lock().unwrap().clear();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0].email, "pop@example.com");
+        assert!(
+            matches!(report[0].outcome, SyncOutcome::Failed { .. }),
+            "{report:?}"
+        );
+        let monitor = Monitor::start(backend.clone(), Box::new(|_| {})).unwrap();
+        let checker = monitor.checker();
+        let report = checker
+            .check_reporting(None, Duration::from_secs(60), Some(each), Cancel::new())
+            .expect("the monitor answered");
+        assert_eq!(report.len(), 2, "{report:?}");
+        // Each told as the pass checked it, before the answer.
+        let mut told = std::mem::take(&mut *told.lock().unwrap());
+        told.sort_by(|x, y| x.id.cmp(&y.id));
+        let mut answered = report.clone();
+        answered.sort_by(|x, y| x.id.cmp(&y.id));
+        assert_eq!(told, answered);
+        assert!(report.iter().all(|r| !matches!(
+            r.outcome,
+            SyncOutcome::Checked { .. }
+                | SyncOutcome::Skipped {
+                    reason: SkipReason::NotChecked
+                }
+        )));
+        // Cancelled: no longer waited for, its accounts not checked for it.
+        let cancel = Cancel::new();
+        cancel.cancel();
+        let start = Instant::now();
+        assert!(
+            checker
+                .check_reporting(None, Duration::from_secs(60), None, cancel)
+                .is_none()
+        );
+        assert!(start.elapsed() < Duration::from_secs(5));
+        drop(monitor);
+        // Stopped, it answers nothing rather than leaving the asker waiting.
+        assert!(
+            checker
+                .check_reporting(None, Duration::from_secs(5), None, Cancel::new())
+                .is_none()
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Arc::strong_count(&backend) > 1 {
+            assert!(Instant::now() < deadline, "the monitor kept running");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(backend);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -1405,6 +1873,67 @@ mod tests {
             0
         );
         assert!(!ahead::waiting(store));
+        drop(shared);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Scheduled delivery: mail arriving between deliveries isn't
+    /// announced as it comes, but once, when it's delivered.
+    #[test]
+    fn held_mail_is_announced_once_when_delivered() {
+        let (shared, announce, said, dir) = quiet();
+        let store = &shared.backend.store;
+        let mut a = Account::new(Provider::Imap);
+        a.email = "me@example.com".into();
+        a.sync.notify = true;
+        store.save_account(&a).unwrap();
+        // One delivery a day, in two minutes (the last almost a day ago);
+        // delivered by hand an hour ago.
+        let local = chrono::Local::now();
+        let now = local.timestamp();
+        let minute = chrono::Timelike::hour(&local) * 60 + chrono::Timelike::minute(&local);
+        let mut control = super::super::inbox_control::InboxControl::default();
+        control.delivery.set_enabled(true, 0);
+        control.delivery.times = vec![((minute + 2) % (24 * 60)) as u16];
+        control.delivery.deliver_now(now - 3600);
+        control.save(store);
+        let listed = [Mail {
+            account: a.id.clone(),
+            folder: Folder::Inbox,
+            ..mail("held", true, 60)
+        }];
+        store.save_messages(&listed).unwrap();
+        let mut codes = Codes::default();
+        arrived(
+            &shared,
+            &a,
+            &listed,
+            listed.iter().collect(),
+            false,
+            &mut codes,
+            &announce,
+        );
+        assert!(said.lock().unwrap().is_empty(), "held: not announced yet");
+        assert!(
+            store
+                .preference(super::super::delivery::HELD_PREFERENCE)
+                .is_some()
+        );
+        deliver(&shared, &mut codes, &announce);
+        assert!(said.lock().unwrap().is_empty(), "not delivered yet");
+        // Delivered by hand: announced, once.
+        control.delivery.deliver_now(now);
+        control.save(store);
+        deliver(&shared, &mut codes, &announce);
+        deliver(&shared, &mut codes, &announce);
+        let said = said.lock().unwrap().clone();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("NewMail") && said[0].contains("\"held\""));
+        assert!(
+            store
+                .preference(super::super::delivery::HELD_PREFERENCE)
+                .is_none()
+        );
         drop(shared);
         let _ = std::fs::remove_dir_all(dir);
     }

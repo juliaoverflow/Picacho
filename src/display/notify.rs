@@ -506,6 +506,46 @@ pub fn new_mail(
     if !first_announcement(messages) {
         return;
     }
+    let note = new_mail_note(account, account_id, message, messages, latest, count);
+    show_with(
+        note.key,
+        note.title,
+        account.to_owned(),
+        note.body,
+        Some(note.target),
+        &note.buttons,
+    );
+}
+
+/// What a new-mail notification says, where it goes and its buttons
+/// (`new_mail`).
+pub struct MailNote {
+    /// One with the same key replaces it: one an account.
+    pub key: String,
+    pub title: String,
+    pub body: String,
+    pub target: Target,
+    pub buttons: Vec<(&'static str, &'static str)>,
+}
+
+impl MailNote {
+    /// Its buttons' category on iOS (`categories`).
+    #[cfg(any(target_os = "ios", test))]
+    pub fn category(&self) -> &'static str {
+        category(&self.buttons)
+    }
+}
+
+/// `new_mail`'s notification, made without showing it: also for one
+/// scheduled ahead (iOS's at a delivery time, `delivery::plan_next`).
+pub fn new_mail_note(
+    account: &str,
+    account_id: &str,
+    message: &str,
+    messages: &[&str],
+    latest: (&str, &str),
+    count: usize,
+) -> MailNote {
     // Settings → Privacy → Hide mail outside Picacho: how many, not who or what.
     let (title, body) = if crate::manage::applock::hiding() {
         (t!("notify-new-messages", count = count), String::new())
@@ -529,21 +569,20 @@ pub fn new_mail(
     // Hiding mail outside Picacho, or the app lock on: no buttons to
     // archive, delete or answer mail unseen, from a locked phone's lock
     // screen or a computer's notification center, past the app lock.
-    let buttons: &[(&str, &str)] = if !crate::manage::applock::quick_actions() {
-        &[]
+    let buttons: Vec<(&'static str, &'static str)> = if !crate::manage::applock::quick_actions() {
+        Vec::new()
     } else if messages.len() > 1 {
-        &quick_several()
+        quick_several().to_vec()
     } else {
-        &quick_one()
+        quick_one().to_vec()
     };
-    show_with(
-        format!("mail:{account}"),
+    MailNote {
+        key: format!("mail:{account}"),
         title,
-        account.to_owned(),
         body,
-        Some(target),
+        target,
         buttons,
-    );
+    }
 }
 
 /// Messages announced lately, oldest first (iOS).
@@ -1000,6 +1039,29 @@ mod xdg;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A new-mail notification made without showing it (iOS schedules a
+    /// delivery's ahead): one an account, naming every message, its
+    /// buttons those for several.
+    #[test]
+    fn new_mail_notes_are_made_without_showing_them() {
+        let note = new_mail_note(
+            "me@example.com",
+            "a",
+            "m2",
+            &["m2", "m1"],
+            ("Shop", "Sale"),
+            2,
+        );
+        assert_eq!(note.key, "mail:me@example.com");
+        assert_eq!(note.target.message.as_deref(), Some("m2"));
+        assert_eq!(note.target.messages, ["m2", "m1"]);
+        assert!(note.body.contains("Shop") || note.body.is_empty());
+        assert!(matches!(note.category(), "mail-several" | ""));
+        let one = new_mail_note("me@example.com", "a", "m1", &["m1"], ("Ana", "Hi"), 1);
+        assert!(one.target.messages.is_empty());
+        assert!(matches!(one.category(), "mail-one" | ""));
+    }
 
     #[test]
     fn targets_name_every_message_and_older_ones_still_read() {

@@ -156,8 +156,7 @@ fn fetch(domain: &str) -> Result<Policy> {
     // otherwise lead to this computer's network.
     // Kept while the trust settings stay the same (their authorities are
     // built in).
-    static CLIENT: std::sync::Mutex<Option<(u64, reqwest::blocking::Client)>> =
-        std::sync::Mutex::new(None);
+    static CLIENT: crate::sync::proxy::KeptClients = crate::sync::proxy::KeptClients::new();
     let client = &crate::sync::proxy::kept_client(&CLIENT, || {
         Ok(crate::sync::proxy::http_client()
             .min_tls_version(reqwest::tls::Version::TLS_1_2)

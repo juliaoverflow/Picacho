@@ -114,3 +114,66 @@ sync-ews-tasks-exchange-cant-repeat-so = لا يستطيع Exchange تكرار �
 sync-ews-tasks-a-repeating-task-needs-a-due-date = تحتاج المهمة المتكررة إلى موعد استحقاق.
 sync-ews-tasks-exchange-has-no-tasks-folder = لم يحدد Exchange أين يحتفظ صندوق البريد هذا بالمهام.
 sync-ews-tasks-exchange-didnt-say-which-folder = لم يحدد Exchange أي مجلد أنشأه.
+
+tasks-status = الحالة
+tasks-status-not-started = لم تبدأ
+tasks-status-in-progress = قيد التنفيذ
+tasks-status-waiting = في الانتظار
+tasks-layout = عرض المهام كـ
+tasks-layout-list = قائمة
+tasks-layout-board = لوحة
+tasks-board-group-by = التجميع حسب
+tasks-board-by-status = الحالة
+tasks-board-no-priority = بلا أولوية
+tasks-board-drop-here = أفلت المهام هنا
+tasks-board-nothing-here = لا مهام
+tasks-board-show-all = عرض الكل ({ $n })
+tasks-board-column = { $column }، { $n ->
+    [zero] لا مهام
+    [one] مهمة واحدة
+    [two] مهمتان
+    [few] { $n } مهام
+    [many] { $n } مهمة
+   *[other] { $n } مهمة
+}
+tasks-board-card-done = { $summary }، منجزة
+tasks-subtask-of = مهمة فرعية من «{ $parent }»
+tasks-subtasks = { $n ->
+    [zero] لا مهام فرعية
+    [one] مهمة فرعية واحدة
+    [two] مهمتان فرعيتان
+    [few] { $n } مهام فرعية
+    [many] { $n } مهمة فرعية
+   *[other] { $n } مهمة فرعية
+}
+tasks-move-task = نقل «{ $summary }»
+tasks-moved = نُقلت «{ $summary }» إلى { $column }
+tasks-put-back = عادت «{ $summary }» إلى مكانها
+tasks-board-still-saving = ما زالت آخر المهام المنقولة قيد الحفظ. انقل هذه مرة أخرى بعد قليل.
+tasks-extract-action-items = استخراج بنود العمل
+tasks-added-action-items = { $count ->
+        [one] أُضيف بند عمل واحد إلى المهام
+        [two] أُضيف بندا عمل إلى المهام
+        [few] أُضيفت { $count } بنود عمل إلى المهام
+        [many] أُضيف { $count } بند عمل إلى المهام
+       *[other] أُضيف { $count } بند عمل إلى المهام
+    }
+tasks-added-action-items-but = { $count ->
+        [one] أُضيف بند عمل واحد إلى المهام؛ وتعذّرت إضافة الباقي: { $error }
+        [two] أُضيف بندا عمل إلى المهام؛ وتعذّرت إضافة الباقي: { $error }
+        [few] أُضيفت { $count } بنود عمل إلى المهام؛ وتعذّرت إضافة الباقي: { $error }
+        [many] أُضيف { $count } بند عمل إلى المهام؛ وتعذّرت إضافة الباقي: { $error }
+       *[other] أُضيف { $count } بند عمل إلى المهام؛ وتعذّرت إضافة الباقي: { $error }
+    }
+tasks-action-items-already-tasks = بنود العمل في هذه المحادثة موجودة في المهام بالفعل
+tasks-no-action-items-found = لم يُعثر على مواعيد نهائية أو بنود عمل في هذه المحادثة
+tasks-action-items-encrypted = لم يُعثر على بنود عمل؛ تُركت الرسائل المشفّرة، لتبقى كلماتها خارج مهامك
+tasks-action-items-removed = { $count ->
+        [one] حُذفت المهمة
+        [two] حُذفت المهمتان
+        [few] حُذفت { $count } مهام
+        [many] حُذفت { $count } مهمة
+       *[other] حُذفت { $count } مهمة
+    }
+
+tasks-reading-action-items = جارٍ قراءة هذه المحادثة بحثًا عن بنود العمل…

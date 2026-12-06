@@ -82,6 +82,14 @@ overview-brief-spent = { $count ->
     [many] أنفقت { $amount } هذا الشهر، في { $count } إيصالًا.
    *[other] أنفقت { $amount } هذا الشهر، في { $count } إيصال.
 }
+
+overview-brief-trip-starts = تبدأ { $trip } { $when }.
+
+overview-brief-trip-under-way = بدأت { $trip }.
+
+overview-brief-trip-to = رحلتك إلى { $place }
+
+overview-brief-next-trip = رحلتك القادمة
 overview-brief-when-at = في { $time }
 overview-brief-when-today = اليوم
 overview-brief-when-tomorrow = غدًا

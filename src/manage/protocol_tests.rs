@@ -288,6 +288,37 @@ fn imap_tls_sync_read_flags_move_and_reconcile() -> Result<()> {
                 .to_string()
                 .contains("reset this mailbox")
         );
+        // What Settings → Diagnostics recorded: the syncs, how the
+        // connection was secured, and what the server said it can do.
+        let runs = b.store.sync_runs(&a.id, 50)?;
+        assert!(
+            runs.iter()
+                .any(|r| r.kind == "sync" && r.ok && r.protocol == "IMAP" && r.scope == "inbox")
+        );
+        let report =
+            crate::manage::diagnostics::reports(&b.store, std::slice::from_ref(&a)).remove(0);
+        let incoming = &report.endpoints[0];
+        assert_eq!(
+            (incoming.endpoint.host.as_str(), incoming.endpoint.port),
+            ("localhost", port)
+        );
+        let handshake = incoming.handshake.as_ref().expect("the handshake is noted");
+        assert!(handshake.version.is_some() && handshake.error.is_none());
+        assert!(handshake.certificate.is_some());
+        let said = incoming
+            .server
+            .as_ref()
+            .expect("the capabilities are noted");
+        assert_eq!(said.account, a.id);
+        assert!(said.capabilities.iter().any(|c| c == "MOVE"));
+        assert_eq!(
+            said.details
+                .iter()
+                .find(|(k, _)| k == "greeting")
+                .map(|(_, v)| v.as_str()),
+            Some("local IMAP ready")
+        );
+        assert!(report.stats.last_success.is_some());
         Ok(())
     })();
     if let Err(e) = &result {
@@ -763,7 +794,11 @@ fn imap_starttls_and_sync_window() -> Result<()> {
     let since = (chrono::Utc::now() - chrono::Duration::days(30))
         .format("%-d-%b-%Y")
         .to_string();
-    assert_eq!(search, &format!("UID SEARCH ALL SINCE {since}"));
+    // Pinned mail is kept whatever its age.
+    assert_eq!(
+        search,
+        &format!("UID SEARCH OR SINCE {since} KEYWORD $Pinned")
+    );
     let _ = std::fs::remove_dir_all(path);
     Ok(())
 }
@@ -1769,6 +1804,7 @@ fn undoing_a_move_puts_mail_back_where_it_was() -> Result<()> {
         let moved = [before, anonymous].map(|before| Moved {
             before,
             change: Change::Move(Folder::Archive),
+            pinned_here: false,
         });
         assert_eq!(b.undo_move(&a, &moved)?, 1);
         b.disconnect(&a.id);

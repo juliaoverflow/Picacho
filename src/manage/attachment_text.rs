@@ -191,6 +191,23 @@ pub fn readable(mime: &str, name: &str) -> bool {
     }
 }
 
+/// Whether an attachment is plain text as the index reads it (text files,
+/// CSV, Markdown, calendars, contacts, JSON, XML…).
+pub fn is_text(mime: &str, name: &str) -> bool {
+    kind(&mime.to_ascii_lowercase(), name) == Kind::Text
+}
+
+/// Whether an attachment is a document whose text `part_text` reads out of
+/// it: HTML, Rich Text, office documents (Word, Excel, PowerPoint, 97–2003
+/// and OpenDocument), and archives (the names of their files, and those
+/// files' text). Not plain text, PDFs, pictures or emails.
+pub fn is_document(mime: &str, name: &str) -> bool {
+    matches!(
+        kind(&mime.to_ascii_lowercase(), name),
+        Kind::Html | Kind::Rtf | Kind::Office(_) | Kind::Legacy(_) | Kind::Archive(_)
+    )
+}
+
 /// Whether an attachment listed as `mime` and `name` may hold what a
 /// reader before `READER` didn't read (a kind it didn't know, or an email
 /// or archive that may hold one), and whether it may be a picture or a

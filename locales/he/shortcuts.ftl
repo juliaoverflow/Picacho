@@ -98,3 +98,28 @@ shortcuts-edit-as-text = עריכה כטקסט
 shortcuts-reset-all-shortcuts = איפוס כל הקיצורים
 shortcuts-find-in-draft = חיפוש והחלפה בהודעה
 shortcuts-redirect = הפניה
+shortcuts-presets = ערכות מוכנות
+shortcuts-presets-explained = התחילו מקיצורי המקלדת של האפליקציה שאתם רגילים אליה, ואז שנו כל אחד מהם למטה.
+shortcuts-preset-picacho = ברירת המחדל של Picacho
+shortcuts-preset-picacho-about = קיצורי המקלדת של Picacho עצמה, כמו בתפריטים שלה
+shortcuts-preset-gmail = Gmail / Superhuman
+shortcuts-preset-gmail-about = E מעביר לארכיון, # מוחק, G ואז I עובר לדואר הנכנס
+shortcuts-preset-apple-mail = Apple Mail
+shortcuts-preset-apple-mail-about = ⌘R משיב, ⌃⌘A מעביר לארכיון, ⌘⌫ מוחק
+shortcuts-preset-thunderbird = Thunderbird
+shortcuts-preset-thunderbird-about = Ctrl+L מעביר הלאה, A מעביר לארכיון, M מסמן כנקרא
+shortcuts-preset-vim = Vim / Mutt
+shortcuts-preset-vim-about = J ו־K זזים, D מוחק, / מחפש
+shortcuts-preset-replaces-changes = { $count ->
+        [one] קיצור המקלדת ששיניתם יוחלף בזה של { $preset }.
+       *[other] { $count } קיצורי המקלדת ששיניתם יוחלפו באלה של { $preset }.
+    }
+shortcuts-keep-my-shortcuts = להשאיר את הקיצורים שלי
+shortcuts-use-preset = שימוש ב־{ $preset }
+shortcuts-changed-from-preset = { $count ->
+        [one] קיצור אחד שונה לעומת { $preset }
+       *[other] { $count } קיצורים שונו לעומת { $preset }
+    }
+shortcuts-now-using-preset = כעת בשימוש קיצורי { $preset }
+shortcuts-every-shortcut-is-back-to-preset = כל הקיצורים חזרו לאלה של { $preset }
+shortcuts-the-preset-isnt-known = ערכת הקיצורים „{ $preset }” אינה מוכרת; נעשה שימוש ב־{ $default }

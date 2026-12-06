@@ -209,6 +209,13 @@ const PLASMOIDS: &[Plasmoid] = plasmoids![
         "contents/ui/configGeneral.qml",
         "contents/ui/main.qml",
     ],
+    "trips" => [
+        "metadata.json",
+        "contents/config/main.xml",
+        "contents/config/config.qml",
+        "contents/ui/configGeneral.qml",
+        "contents/ui/main.qml",
+    ],
 ];
 
 /// Installs Picacho's KDE Plasma 6 desktop & panel widgets into
@@ -338,6 +345,12 @@ fn plasmoid_words(id: &str) -> Option<fn() -> (&'static str, &'static str)> {
             (
                 t!("widgets-plasmoid-receipts"),
                 t!("widgets-plasmoid-receipts-about"),
+            )
+        },
+        "tech.pinal.picacho.trips" => || {
+            (
+                t!("widgets-plasmoid-trips"),
+                t!("widgets-plasmoid-trips-about"),
             )
         },
         _ => return None,

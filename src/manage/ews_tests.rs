@@ -106,6 +106,7 @@ fn exchange_accounts_read_change_and_send_through_ews() -> Result<()> {
     let undo = vec![Moved {
         before: before.clone(),
         change: Change::MoveTo("Inbox/Projects".into()),
+        pinned_here: false,
     }];
     assert_eq!(b.undo_move(&a, &undo)?, 1);
     assert!(
@@ -928,6 +929,117 @@ fn exchange_mail_with_attachments_is_read_ahead_without_them() -> Result<()> {
         [&listed(&report), &listed(&memo), &listed(&large)],
         &counts,
     )?;
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+/// Programs triage Exchange mail (`automation::triage`), where each move
+/// gives an item a new id: the answers say it, a snooze's undo puts the
+/// mail back where it was and as it was (not woken, unread, into the
+/// inbox), and an archive's undo says which went back.
+#[test]
+fn programs_triage_exchange_mail_and_put_it_back() -> Result<()> {
+    use crate::manage::automation::{
+        self as auto, Asked, Host, MessagesRequest, Reply, Request, SnoozeRequest, Triaged,
+        UndoRequest,
+    };
+    struct Agent(Backend);
+    impl Host for Agent {
+        fn store(&self) -> &Store {
+            &self.0.store
+        }
+        fn answerer(&self) -> auto::Answerer {
+            auto::Answerer::CommandLine
+        }
+        fn lock(&self) -> Reply {
+            Reply::Locked { was_locked: false }
+        }
+        fn sync(&self, _: Option<Vec<String>>) -> Reply {
+            Reply::Synced { accounts: vec![] }
+        }
+        fn open(&self, _: String) -> bool {
+            false
+        }
+        fn backend(&self) -> Option<&Backend> {
+            Some(&self.0)
+        }
+    }
+    let mut fake = Fake::new("secret");
+    fake.add("Later please", "f-inbox", 5);
+    fake.add("Read already", "f-inbox", 10);
+    fake.add("Keep", "f-inbox", 15);
+    let (server, fake) = serve(fake);
+    let (b, a, path) = setup(server.port)?;
+    let mut settings = auto::AutomationSettings::load(&b.store);
+    settings.scope = Some(auto::Scope::TriageAndDrafts);
+    settings.save(&b.store)?;
+    let inbox = b.sync(&a, Folder::Inbox, 50)?;
+    let row = |subject: &str| inbox.iter().find(|m| m.subject == subject).unwrap().clone();
+    b.change_many(&a, &[row("Read already")], Change::Read(true))?;
+    let agent = Agent(b);
+    let ask = |r: Request| auto::answer(&agent, Asked::new(r));
+    let done = |reply: Reply| -> Triaged {
+        reply
+            .triaged()
+            .cloned()
+            .unwrap_or_else(|| panic!("triaged: {reply:?}"))
+    };
+    let item = |subject: &str| {
+        let f = fake.lock().unwrap();
+        let i = f.items.iter().find(|i| i.subject == subject).unwrap();
+        (i.folder.clone(), i.read)
+    };
+    let (later, read) = (row("Later please").id, row("Read already").id);
+
+    // Snoozed: each says its new id there.
+    let snoozed = done(ask(Request::MessageSnooze(SnoozeRequest {
+        ids: vec![later.clone(), read.clone()],
+        until: chrono::Utc::now().timestamp() + 3600,
+    })));
+    assert!(snoozed.failed.is_empty(), "{:?}", snoozed.failed);
+    assert_eq!(snoozed.affected.len(), 2);
+    for m in &snoozed.affected {
+        let new = m.new_id.as_deref().expect("a new id");
+        assert_ne!(new, m.id);
+        let now = agent.0.store.message(new)?.expect("its row there");
+        assert_eq!(now.remote_folder, "Picacho/Snoozed");
+    }
+    assert_ne!(item("Later please").0, "f-inbox");
+    assert_eq!(agent.0.snoozed(&a.id).len(), 2);
+
+    // Put back where they were, as they were: not woken unread.
+    let token = snoozed.undo.unwrap().token;
+    let back = done(ask(Request::MessageUndo(UndoRequest {
+        token: token.clone(),
+    })));
+    assert!(back.failed.is_empty(), "{:?}", back.failed);
+    assert_eq!(back.affected.len(), 2);
+    assert!(back.affected.iter().all(|m| m.new_id.is_some()));
+    assert_eq!(item("Later please"), ("f-inbox".to_owned(), false));
+    assert_eq!(item("Read already"), ("f-inbox".to_owned(), true));
+    assert!(agent.0.snoozed(&a.id).is_empty());
+    let later = back.affected[0].new_id.clone().unwrap();
+
+    // Archived; one brought back by hand meanwhile: the undo says only
+    // the other went back.
+    let archived = done(ask(Request::MessageArchive(MessagesRequest {
+        ids: vec![later.clone(), row("Keep").id],
+    })));
+    assert_eq!(archived.affected.len(), 2);
+    assert_eq!(item("Keep").0, "f-archive");
+    let kept = archived.affected[1].new_id.clone().expect("a new id");
+    let by_hand = agent.0.store.message(&kept)?.unwrap();
+    agent
+        .0
+        .change_many(&a, &[by_hand], Change::Move(Folder::Inbox))?;
+    let back = done(ask(Request::MessageUndo(UndoRequest {
+        token: archived.undo.unwrap().token,
+    })));
+    let ids: Vec<&str> = back.affected.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, [later.as_str()]);
+    assert_eq!(back.unchanged, [archived.affected[1].id.clone()]);
+    assert_eq!(item("Later please").0, "f-inbox");
+    drop(agent);
     let _ = std::fs::remove_dir_all(path);
     Ok(())
 }

@@ -68,14 +68,6 @@ server-extras-took-relayed-mail = { $n ->
        *[other] Во входящие принято { $n } сообщения.
     }
 
-server-extras-tls-reports-for = Отчёты TLS для { $domain }
-
-server-extras-tls-reports-caption = Запрашивается ли у почтовых серверов, доставляющих почту на ваш домен, отчёт о том, как прошло шифрование (TLS-RPT).
-
-server-extras-tls-reports-go-to = Почтовые серверы отправляют свои отчёты на { $to }.
-
-server-extras-no-tls-reports = { $domain } не запрашивает отчёты TLS. Чтобы получать их, опубликуйте запись TXT в _smtp._tls.{ $domain }, например «v=TLSRPTv1; rua=mailto:reports@{ $domain }».
-
 server-extras-add-note = Добавить заметку
 
 server-extras-note = Заметка
@@ -95,3 +87,14 @@ server-extras-shared-with-everyone = Доступно всем
 server-extras-the-server-kept-the-search = Сервер не удалил поиск.
 
 server-extras-search-removed-from-the-server = «{ $name }» удалён с сервера.
+
+server-extras-domain-health-for = Состояние домена { $domain }
+server-extras-domain-health-caption = Проверяет записи DNS, благодаря которым другие почтовые серверы доверяют письмам вашего домена и безопасно доставляют ему почту: SPF, DKIM, DMARC, MX, MTA-STS, DANE, TLS-RPT, BIMI и ваш каталог ключей (WKD).
+server-extras-health-check = Проверка
+server-extras-health-result = Результат
+server-extras-health-details = Подробности
+server-extras-health-good = Хорошо
+server-extras-health-weak = Можно усилить
+server-extras-health-bad = Требует внимания
+server-extras-health-absent = Не настроено
+server-extras-health-unknown = Не удалось проверить

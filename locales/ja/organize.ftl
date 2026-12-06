@@ -304,3 +304,63 @@ organize-favorites-empty = フォルダーのメニューで「お気に入り�
 organize-favorite-not-here = 非表示: アカウントまたはフォルダーがないか、このワークスペースに含まれていません
 
 organize-favorite-move-down = @下へ移動
+
+organize-includes-mail-similar-in-meaning = 意味が近いメールを含める
+
+organize-run-extension = 拡張機能に送信
+
+organize-no-extensions-yet = このコンピューターには拡張機能がまだインストールされていません。下の「拡張機能」を参照してください。
+
+organize-extension-caption = 拡張機能には、メッセージの差出人、宛先、件名、日付と、extension.json で読み取りを許可した内容が渡されます。拡張機能の応答でできるのは、extension.json で許可された範囲での、マークの設定、スターの付与、ラベルの追加、メモの追加だけです。
+
+organize-extension-not-installed-here = この拡張機能はこのコンピューターにインストールされていません
+
+organize-extension-not-allowed-here = この拡張機能は、許可するまでこのコンピューターでは実行されません
+
+organize-extensions-title = 拡張機能
+
+organize-extensions-none = 拡張機能はまだありません。拡張機能は { $path } 内のフォルダーで、プログラムと、読み取れる内容・できる操作を記した extension.json を含みます。ノートアプリ、課題管理ツール、CRM などが、ルールやメッセージのメニューから、型付き JSON としてメッセージを受け取れるようになります。
+
+organize-extensions-intro = 拡張機能は { $path } 内のフォルダーです。それぞれここで許可して初めて実行され、実行内容や操作できる範囲が extension.json で変更された場合は、あらためて確認します。
+
+organize-extensions-confined = このコンピューターでは、拡張機能は自身のフォルダーと extension.json で指定したフォルダーにのみ書き込み、extension.json に "network": true とある場合にのみネットワークを使用します。
+
+organize-extensions-confined-files = このコンピューターでは、拡張機能は自身のフォルダーと extension.json で指定したフォルダーにのみ書き込みます。このシステムでは、ネットワークへのアクセスは防げません。
+
+organize-extensions-not-confined = このシステムでは、拡張機能を自身のフォルダーに限定したり、ネットワークから切り離したりできません。インストールしたほかのプログラムと同様に、あなたの権限で実行されます。
+
+organize-extensions-uses-network = ネットワークを使用します。
+
+organize-extensions-writes-to = { $places } に書き込みます。
+
+organize-extensions-show-folder = フォルダーを表示
+
+organize-extensions-not-allowed = このコンピューターでは許可されていません。ルールやメニューからは実行されません。
+
+organize-extensions-reads-envelope = 差出人、宛先、件名、日付
+
+organize-extensions-reads-text = メッセージの本文
+
+organize-extensions-reads-source = メッセージ全体
+
+organize-extensions-writes-mark = 既読・未読の設定
+
+organize-extensions-writes-star = スターの付与
+
+organize-extensions-writes-label = ラベルの追加
+
+organize-extensions-writes-note = メモの追加
+
+organize-extensions-permissions = 受け取る内容: { $reads }。できる操作: { $writes }。
+
+organize-extensions-permissions-read-only = 受け取る内容: { $reads }。何も変更しません。
+
+organize-extensions-send-to = { $name } に送信
+
+organize-extensions-sending = { $name } に送信中…
+
+organize-extensions-answered = { $name }: { $log }
+
+organize-extensions-sent = { $name } に { $count } 件のメッセージを送信しました。
+
+organize-extensions-refused = 許可されていない操作が { $count } 件要求されたため、除外されました。

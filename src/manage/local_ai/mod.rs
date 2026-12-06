@@ -8,11 +8,16 @@
 //! see `when`), confirming tracking numbers found in mail (see `parcel`),
 //! suggesting replies to received mail in its own language (see
 //! `replies`), sorting the inbox into its categories (see
-//! `categories`), and summarizing mail where the system has no model of
-//! its own (`SUMMARIES`, see `manage::summarize`).
+//! `categories`), summarizing mail where the system has no model of
+//! its own (`SUMMARIES`, see `manage::summarize`), and searching mail by
+//! meaning beside the full-text index (`SEARCH`, see `manage::semantic`).
 pub mod categories;
 #[cfg(target_os = "macos")]
 mod coreml;
+/// multilingual-e5-small, run by Picacho, for searching mail by meaning
+/// (`manage::semantic`; the `semantic` feature).
+#[cfg(feature = "semantic")]
+pub mod embed;
 mod gguf;
 /// Picacho's own translation models (OPUS-MT), for translating mail
 /// (`manage::translate`). Kept apart from the other models: Local AI's
@@ -53,6 +58,8 @@ pub const CATEGORIES_PREFERENCE: &str = "local_ai_categories";
 /// Preference: what was learned from the mail the person moved to another
 /// category (JSON, `categories::Learned`).
 pub const CATEGORIES_LEARNED_PREFERENCE: &str = "local_ai_categories_learned";
+/// Preference: mail is searched by meaning too (`manage::semantic`).
+pub const SEMANTIC_PREFERENCE: &str = "local_ai_semantic";
 
 /// Where the models are published: Hugging Face. Picacho's own are its
 /// repositories in the pinaltech "Picacho Models" collection, one per model;
@@ -79,6 +86,22 @@ pub enum Kind {
     /// megabytes or more, so downloaded straight to disk, never held in
     /// memory.
     Generator,
+    /// Turns text into a vector of its meaning: a sentence embedding model
+    /// (GGUF, BERT), for searching by meaning. Over a hundred megabytes, so
+    /// downloaded straight to disk like `Generator`.
+    Embedder,
+}
+
+impl Kind {
+    /// Whether the model is a GGUF file too large to hold in memory while
+    /// it downloads, and the architecture its metadata must name.
+    fn gguf(self) -> Option<&'static str> {
+        match self {
+            Kind::Generator => Some(SUMMARIES_ARCHITECTURE),
+            Kind::Embedder => Some(SEARCH_ARCHITECTURE),
+            Kind::Scorer | Kind::Tagger | Kind::Translator => None,
+        }
+    }
 }
 
 /// A downloadable model: its file there and here, and what it must be.
@@ -266,7 +289,7 @@ pub const SUMMARIES: Model = SUMMARIES_LARGE;
 pub(crate) const SUMMARIES_SMALL: Model = Model {
     id: "summaries",
     label: "Summary model",
-    features: &["Summaries"],
+    features: &["Summaries", "Writing help"],
     repo: "unsloth/Qwen3-0.6B-GGUF",
     revision: "50968a4468ef4233ed78cd7c3de230dd1d61a56b",
     kind: Kind::Generator,
@@ -282,7 +305,7 @@ pub(crate) const SUMMARIES_SMALL: Model = Model {
 pub(crate) const SUMMARIES_LARGE: Model = Model {
     id: "summaries",
     label: "Summary model",
-    features: &["Summaries"],
+    features: &["Summaries", "Writing help", "Extract action items"],
     repo: "unsloth/Qwen3-1.7B-GGUF",
     revision: "d7f544eead698dbd1f15126ef60b45a1e1933222",
     kind: Kind::Generator,
@@ -298,8 +321,40 @@ pub(crate) const SUMMARIES_LARGE: Model = Model {
 /// The architecture the summary model's metadata must name.
 const SUMMARIES_ARCHITECTURE: &str = "qwen3";
 
+/// The search model (`manage::semantic`): Microsoft's multilingual-e5-small
+/// (MIT; 118M weights, 384 numbers a vector, about 100 languages) in 8 bits
+/// (Q8_0, within 0.0001 cosine of the original), the same file on every
+/// platform, from `cstr/multilingual-e5-small-GGUF` at the commit below
+/// (MIT, as the model is).
+pub const SEARCH: Model = Model {
+    id: "semantic",
+    label: "Search model",
+    features: &["Search by meaning"],
+    repo: "cstr/multilingual-e5-small-GGUF",
+    revision: "178420da727e544c2689e89b6648b205ad176eda",
+    kind: Kind::Embedder,
+    file: "multilingual-e5-small-q8_0.gguf",
+    local: false,
+    installed: "multilingual-e5-small-q8_0.gguf",
+    sha256: "0a34067a40f25d3149b36885faa62bee0e5284d0f9edc102acfc00e115d953e8",
+    size: 131_624_960,
+    dim: 0,
+    threshold: 0.,
+};
+
+/// The architecture the search model's metadata must name.
+const SEARCH_ARCHITECTURE: &str = "bert";
+
 /// Every model Local AI can download.
-pub const MODELS: [&Model; 6] = [&OTP, &WHEN, &PARCEL, &REPLIES, &CATEGORIES, &SUMMARIES];
+pub const MODELS: [&Model; 7] = [
+    &OTP,
+    &WHEN,
+    &PARCEL,
+    &REPLIES,
+    &CATEGORIES,
+    &SUMMARIES,
+    &SEARCH,
+];
 
 /// The model with this id.
 pub fn model(id: &str) -> Option<&'static Model> {
@@ -345,6 +400,13 @@ pub fn categories_learned(store: &Store) -> categories::Learned {
 /// Whether typed dates are understood (Local AI on, and the feature on).
 pub fn when_enabled(store: &Store) -> bool {
     enabled(store) && store.preference(WHEN_PREFERENCE).as_deref() == Some("true")
+}
+/// Whether mail is searched by meaning (Local AI on, the feature on, and
+/// built with it).
+pub fn semantic_enabled(store: &Store) -> bool {
+    cfg!(feature = "semantic")
+        && enabled(store)
+        && store.preference(SEMANTIC_PREFERENCE).as_deref() == Some("true")
 }
 
 /// Where an unpublished model is installed from: `PICACHO_LOCAL_MODELS`
@@ -402,7 +464,7 @@ impl Model {
         installed
     }
     fn install_now(&self, store: &Store, received: &AtomicU64) -> Result<()> {
-        if self.kind == Kind::Generator {
+        if self.kind.gguf().is_some() {
             return self.install_to_disk(store, received);
         }
         // Another server for every model (Settings → Developer → Config, or
@@ -443,7 +505,7 @@ impl Model {
             Kind::Scorer => self.load(store).map(drop),
             Kind::Tagger => self.load_tagger(store).map(drop),
             Kind::Translator => self.check_translator(&self.path(store)),
-            Kind::Generator => self.check_generator(&self.path(store)),
+            Kind::Generator | Kind::Embedder => self.check_gguf(&self.path(store)),
         };
         if loaded.is_err() {
             let path = self.path(store);
@@ -491,7 +553,7 @@ impl Model {
                 size == self.size && hex(&digest) == self.sha256,
                 t!("manage-local-ai-the-downloaded-model-isnt-the-published")
             );
-            self.check_generator(&partial)?;
+            self.check_gguf(&partial)?;
             std::fs::rename(&partial, &target)?;
             Ok(())
         })();
@@ -501,9 +563,10 @@ impl Model {
         installed
     }
 
-    /// Whether the language model at `path` is one Picacho runs: a GGUF
-    /// file of the expected architecture. Only its header is read.
-    fn check_generator(&self, path: &std::path::Path) -> Result<()> {
+    /// Whether the model at `path` is one Picacho runs: a GGUF file of the
+    /// architecture its kind expects (`Kind::gguf`). Only its header is
+    /// read.
+    fn check_gguf(&self, path: &std::path::Path) -> Result<()> {
         let mut file = std::io::BufReader::new(std::fs::File::open(path)?);
         let architecture = gguf::architecture(&mut file).with_context(|| {
             t!(
@@ -512,7 +575,7 @@ impl Model {
             )
         })?;
         ensure!(
-            architecture == SUMMARIES_ARCHITECTURE,
+            Some(architecture.as_str()) == self.kind.gguf(),
             t!(
                 "manage-local-ai-the-model-wont-load",
                 model = self.label.to_lowercase()
@@ -577,8 +640,8 @@ impl Model {
                 std::fs::rename(downloaded, target)?;
                 Ok(())
             }
-            Kind::Generator => {
-                self.check_generator(downloaded)?;
+            Kind::Generator | Kind::Embedder => {
+                self.check_gguf(downloaded)?;
                 std::fs::rename(downloaded, target)?;
                 Ok(())
             }
@@ -590,7 +653,7 @@ impl Model {
             Kind::Scorer => drop(runtime::NativeModel::load(downloaded)?),
             Kind::Tagger => drop(runtime::NativeTagger::load(downloaded)?),
             Kind::Translator => self.check_translator(downloaded)?,
-            Kind::Generator => self.check_generator(downloaded)?,
+            Kind::Generator | Kind::Embedder => self.check_gguf(downloaded)?,
         }
         std::fs::rename(downloaded, target)?;
         Ok(())
@@ -664,6 +727,10 @@ impl Model {
         if self.kind == Kind::Generator {
             summarize::unload();
         }
+        #[cfg(feature = "semantic")]
+        if self.kind == Kind::Embedder {
+            embed::unload();
+        }
         let path = self.path(store);
         if path.is_dir() {
             std::fs::remove_dir_all(&path)
@@ -703,6 +770,31 @@ pub fn category_ai(store: &Store) -> Result<categories::Ai> {
 /// The date and time reader, with the installed model.
 pub fn when_parser(store: &Store) -> Result<when::Parser> {
     Ok(when::Parser::new(WHEN.load_tagger(store)?))
+}
+
+/// The date and time reader for work off the window's thread (reading the
+/// time a search names, `semantic::period`), where Understand typed dates
+/// is on and its model loads: loaded once and kept (600 KB) until the
+/// model is installed or deleted again.
+#[cfg_attr(not(any(feature = "semantic", feature = "qwen3")), allow(dead_code))]
+pub fn when_labeller(store: &Store) -> Option<std::sync::Arc<when::Parser>> {
+    type Kept = (PathBuf, u64, std::sync::Arc<when::Parser>);
+    static KEPT: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
+    if !when_enabled(store) {
+        return None;
+    }
+    let path = WHEN.path(store);
+    let generation = DISK_CHANGES.load(std::sync::atomic::Ordering::Acquire);
+    let mut kept = lock(&KEPT);
+    if let Some((p, g, parser)) = kept.as_ref()
+        && *p == path
+        && *g == generation
+    {
+        return Some(parser.clone());
+    }
+    let parser = std::sync::Arc::new(when_parser(store).ok()?);
+    *kept = Some((path, generation, parser.clone()));
+    Some(parser)
 }
 
 /// Deletes what isn't a current model: one left from an earlier version
@@ -972,6 +1064,7 @@ mod tests {
             CATEGORIES,
             SUMMARIES_SMALL,
             SUMMARIES_LARGE,
+            SEARCH,
         ];
         for model in &all {
             let (owner, name) = model.repo.split_once('/').expect("owner/name");
@@ -997,6 +1090,8 @@ mod tests {
              d7f544eead698dbd1f15126ef60b45a1e1933222/Qwen3-1.7B-Q4_K_M.gguf"
         );
         assert!(!all.iter().any(|m| m.repo.contains("qwen3-gguf")));
+        // Envoy Translate's models exist only with its feature.
+        #[cfg(feature = "envoy")]
         assert!(super::marian::REPO.starts_with("pinaltech/"));
     }
 
@@ -1067,16 +1162,34 @@ mod tests {
         std::fs::create_dir_all(&dir)?;
         let file = dir.join("model.gguf");
         std::fs::write(&file, gguf_header("qwen3"))?;
-        SUMMARIES.check_generator(&file)?;
+        SUMMARIES.check_gguf(&file)?;
         std::fs::write(&file, gguf_header("llama"))?;
-        assert!(SUMMARIES.check_generator(&file).is_err());
+        assert!(SUMMARIES.check_gguf(&file).is_err());
         std::fs::write(&file, b"<html>Not found</html>")?;
-        assert!(SUMMARIES.check_generator(&file).is_err());
-        assert!(SUMMARIES.check_generator(&dir.join("missing")).is_err());
+        assert!(SUMMARIES.check_gguf(&file).is_err());
+        assert!(SUMMARIES.check_gguf(&dir.join("missing")).is_err());
         std::fs::remove_dir_all(dir)?;
         // Both sizes have the same id, so settings and plans name either.
         assert_eq!(SUMMARIES_SMALL.id, SUMMARIES_LARGE.id);
         assert_eq!(model("summaries").map(|m| m.file), Some(SUMMARIES.file));
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_bert_gguf_counts_as_the_search_model() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("model.gguf");
+        std::fs::write(&file, gguf_header("bert"))?;
+        SEARCH.check_gguf(&file)?;
+        // The summary model isn't the search model, nor the other way round.
+        assert!(SUMMARIES.check_gguf(&file).is_err());
+        std::fs::write(&file, gguf_header("qwen3"))?;
+        assert!(SEARCH.check_gguf(&file).is_err());
+        std::fs::remove_dir_all(dir)?;
+        assert_eq!(model("semantic").map(|m| m.file), Some(SEARCH.file));
+        assert_eq!(SEARCH.kind.gguf(), Some("bert"));
+        assert_eq!(Kind::Tagger.gguf(), None);
         Ok(())
     }
 

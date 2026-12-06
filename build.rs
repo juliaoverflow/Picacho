@@ -1,6 +1,7 @@
-//! Windows only: the icon and version resource, and the two system DLLs that
-//! not every Windows has, loaded only when used (see `display::windows`).
-//! Elsewhere this does nothing.
+//! The console shim's messages in every language (`shim_messages`), and,
+//! on Windows only, the icon and version resource, and the two system DLLs
+//! that not every Windows has, loaded only when used (see
+//! `display::windows`).
 
 use std::path::Path;
 
@@ -15,6 +16,7 @@ const WEBAUTHN: &[&str] = &[
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    shim_messages();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -22,13 +24,142 @@ fn main() {
     delay_load();
 }
 
+/// The file of `locales/<language>/` the console shim's messages are in.
+const SHIM_FILE: &str = "platform.ftl";
+
+/// The prefix of the console shim's message ids.
+const SHIM_PREFIX: &str = "cli-shim-";
+
+/// The console shim (`picacho-cli`, src/shim/main.rs) links none of
+/// Picacho's Fluent machinery: its few messages (`cli-shim-…` in each
+/// language's platform.ftl, used through the shim's own `t!`) are written
+/// to OUT_DIR/shim_messages.rs as a table, by language. Only plain text
+/// and `{ $name }` placeables are taken; a translated message with
+/// anything else is left out (English is shown), an English one fails the
+/// build.
+fn shim_messages() {
+    println!("cargo:rerun-if-changed=locales");
+    let mut languages: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    let mut dirs: Vec<_> = std::fs::read_dir("locales")
+        .expect("couldn't read locales/")
+        .flatten()
+        .filter(|e| e.path().join(SHIM_FILE).is_file())
+        .collect();
+    dirs.sort_by_key(|e| e.file_name());
+    for dir in dirs {
+        let language = dir.file_name().to_string_lossy().into_owned();
+        let path = dir.path().join(SHIM_FILE);
+        println!("cargo:rerun-if-changed={}", path.display());
+        let text = std::fs::read_to_string(&path).expect("couldn't read a locale file");
+        let mut messages = Vec::new();
+        for (id, value) in ftl_messages(&text) {
+            if !id.starts_with(SHIM_PREFIX) {
+                continue;
+            }
+            if plain_placeables(&value) {
+                messages.push((id, value));
+            } else if language == "en" {
+                panic!("locales/en/{SHIM_FILE}: {id} may hold only text and {{ $name }}");
+            }
+        }
+        languages.push((language, messages));
+    }
+    assert!(
+        languages.iter().any(|(l, m)| l == "en" && !m.is_empty()),
+        "locales/en/{SHIM_FILE} has no {SHIM_PREFIX} messages"
+    );
+    let mut out = String::from(
+        "/// The console shim's messages: (language, [(id, text)]).\n\
+         pub const MESSAGES: &[(&str, &[(&str, &str)])] = &[\n",
+    );
+    for (language, messages) in &languages {
+        out.push_str(&format!("    ({language:?}, &[\n"));
+        for (id, value) in messages {
+            out.push_str(&format!("        ({id:?}, {value:?}),\n"));
+        }
+        out.push_str("    ]),\n");
+    }
+    out.push_str("];\n");
+    let dest = Path::new(&std::env::var("OUT_DIR").unwrap()).join("shim_messages.rs");
+    std::fs::write(dest, out).expect("couldn't write shim_messages.rs");
+}
+
+/// The messages of a Fluent file, as `id = value` (attributes, terms and
+/// comments aside). A value continued on indented lines keeps its line
+/// breaks, as Fluent does, with the lines' indentation removed.
+fn ftl_messages(text: &str) -> Vec<(String, String)> {
+    let mut messages: Vec<(String, String)> = Vec::new();
+    let mut open = false;
+    for line in text.lines() {
+        let continued = line.starts_with([' ', '\t']) && !line.trim().is_empty();
+        if continued && open {
+            let piece = line.trim();
+            if piece.starts_with('.') {
+                // An attribute: not part of the value.
+                open = false;
+                continue;
+            }
+            let value = &mut messages.last_mut().unwrap().1;
+            if !value.is_empty() {
+                value.push('\n');
+            }
+            value.push_str(piece);
+            continue;
+        }
+        open = false;
+        let Some((id, value)) = line.split_once('=') else {
+            continue;
+        };
+        let id = id.trim_end();
+        if id.is_empty()
+            || !id.starts_with(|c: char| c.is_ascii_alphabetic())
+            || !id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            continue;
+        }
+        messages.push((id.to_owned(), value.trim().to_owned()));
+        open = true;
+    }
+    messages
+}
+
+/// Whether every `{ … }` in `value` is a variable, `{ $name }`.
+fn plain_placeables(value: &str) -> bool {
+    let mut rest = value;
+    while let Some(start) = rest.find(['{', '}']) {
+        if rest[start..].starts_with('}') {
+            return false;
+        }
+        let Some(end) = rest[start..].find('}') else {
+            return false;
+        };
+        let inner = rest[start + 1..start + end].trim();
+        let Some(name) = inner.strip_prefix('$') else {
+            return false;
+        };
+        if name.is_empty()
+            || !name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return false;
+        }
+        rest = &rest[start + end + 1..];
+    }
+    true
+}
+
 /// The icon (resource 1, which GPUI gives its windows) and version
 /// information, from packaging/windows/picacho.rc: windres for the GNU
 /// target, RC.EXE for MSVC. The version is written to a header in
 /// OUT_DIR, which both compilers search: a quoted string defined on the
 /// command line needs escaping that RC.EXE and windres read differently.
+/// The console shim (`picacho-cli`) gets its own, picacho-cli.rc.
 fn resources() {
     println!("cargo:rerun-if-changed=packaging/windows/picacho.rc");
+    println!("cargo:rerun-if-changed=packaging/windows/picacho-cli.rc");
     println!("cargo:rerun-if-changed=packaging/windows/picacho.ico");
     let version = std::env::var("CARGO_PKG_VERSION").unwrap();
     let mut parts: Vec<String> = version
@@ -47,6 +178,13 @@ fn resources() {
     embed_resource::compile_for(
         "packaging/windows/picacho.rc",
         ["picacho"],
+        embed_resource::NONE,
+    )
+    .manifest_optional()
+    .unwrap();
+    embed_resource::compile_for(
+        "packaging/windows/picacho-cli.rc",
+        ["picacho-cli"],
         embed_resource::NONE,
     )
     .manifest_optional()

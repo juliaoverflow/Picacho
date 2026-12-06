@@ -187,6 +187,37 @@ pub fn set_expiry(
     resign(key, lasts.map(validity).transpose()?, Supersede::Newer)
 }
 
+/// A key for `uid` (as `test_key` makes them) made ten days ago and set
+/// to have lasted a day: expired.
+#[cfg(test)]
+pub fn lapsed_test_key(uid: &str) -> SignedSecretKey {
+    use pgp::composed::{EncryptionCaps, KeyType, SecretKeyParamsBuilder, SubkeyParamsBuilder};
+    use pgp::crypto::ecc_curve::ECCCurve;
+    let made = Timestamp::from_secs(Timestamp::now().as_secs() - 10 * 86_400);
+    let mut sign = SubkeyParamsBuilder::default();
+    sign.key_type(KeyType::Ed25519Legacy)
+        .can_sign(true)
+        .created_at(made);
+    let mut encrypt = SubkeyParamsBuilder::default();
+    encrypt
+        .key_type(KeyType::ECDH(ECCCurve::Curve25519Legacy))
+        .can_encrypt(EncryptionCaps::All)
+        .created_at(made);
+    let mut params = SecretKeyParamsBuilder::default();
+    params
+        .key_type(KeyType::Ed25519Legacy)
+        .can_certify(true)
+        .created_at(made)
+        .primary_user_id(uid.into())
+        .subkeys(vec![sign.build().unwrap(), encrypt.build().unwrap()]);
+    let key = params
+        .build()
+        .unwrap()
+        .generate(rand08::thread_rng())
+        .unwrap();
+    set_expiry(&key, Some(std::time::Duration::from_secs(86_400))).unwrap()
+}
+
 /// Whether `resign` adds newer signatures after the old ones or replaces
 /// them (for a key just made, which no one else has yet).
 #[derive(Clone, Copy, PartialEq, Eq)]

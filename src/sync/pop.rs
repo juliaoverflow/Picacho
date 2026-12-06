@@ -1,6 +1,6 @@
 //! Bounded POP3 command and multiline response handling.
 use super::{
-    imap::tcp,
+    imap::tcp_for,
     sasl::{self, Mechanism},
     wire::Wire,
 };
@@ -132,6 +132,9 @@ pub struct PopSession<T: Read + Write> {
     /// The greeting's `<…@…>` timestamp, where it has one: APOP's
     /// challenge (RFC 1939 §7).
     apop: Option<String>,
+    /// The greeting's text, without that timestamp (for Settings →
+    /// Diagnostics).
+    greeting: String,
 }
 impl<T: Read + Write> PopSession<T> {
     pub(crate) fn new(stream: T) -> Result<Self> {
@@ -141,6 +144,7 @@ impl<T: Read + Write> PopSession<T> {
             pending_initial: None,
             utf8_on: false,
             apop: None,
+            greeting: String::new(),
         };
         let greeting = s.status()?;
         // `+OK POP3 ready <1896.697170952@dbc.mtview.ca.us>`
@@ -150,6 +154,14 @@ impl<T: Read + Write> PopSession<T> {
             .filter(|(a, b)| a < b)
             .map(|(a, b)| greeting[a..=b].to_owned())
             .filter(|t| t.contains('@') && !t.contains(char::is_whitespace));
+        let text = match &s.apop {
+            Some(stamp) => greeting.replace(stamp.as_str(), ""),
+            None => greeting.clone(),
+        };
+        s.greeting = super::health::clip(
+            text.strip_prefix("+OK").unwrap_or(&text),
+            super::health::MAX_TEXT,
+        );
         Ok(s)
     }
     fn status(&mut self) -> Result<String> {
@@ -572,7 +584,9 @@ pub(crate) fn header_identity(header: &[u8]) -> String {
 /// in the clear and upgrades with STLS (RFC 2595) before anything else: a
 /// server that doesn't offer or refuses it is left without signing in.
 fn pop_connect(a: &Account, tls: &native_tls::TlsConnector) -> Result<native_tls::TlsStream<Wire>> {
-    let tcp = tcp(
+    // The account's network (its own settings, if any).
+    let tcp = tcp_for(
+        &super::proxy::Route::account(&a.id),
         super::proxy::Service::Pop,
         &a.incoming_host,
         a.incoming_port,
@@ -633,6 +647,7 @@ impl<T: Read + Write> PopSession<T> {
             pending_initial: None,
             utf8_on: false,
             apop: None,
+            greeting: String::new(),
         }
     }
 }
@@ -641,6 +656,38 @@ pub(crate) fn pop_login(
     password: &str,
     tls: &native_tls::TlsConnector,
 ) -> Result<PopSession<native_tls::TlsStream<Wire>>> {
+    // The account's, for what is noted of the server too.
+    let _route = super::proxy::scope(&a.id);
+    let s = pop_login_inner(a, password, tls)?;
+    // What it can do once signed in, for Settings → Diagnostics.
+    let mechanisms: Vec<&str> = s
+        .caps
+        .iter()
+        .filter_map(|c| c.strip_prefix("SASL "))
+        .flat_map(str::split_ascii_whitespace)
+        .collect();
+    let mut server = super::health::Server::new(
+        super::health::Protocol::Pop3,
+        &a.incoming_host,
+        a.incoming_port,
+        &s.caps,
+        mechanisms,
+    )
+    .detail("greeting", &s.greeting);
+    if s.apop.is_some() {
+        server = server.detail("APOP", "offered");
+    }
+    super::health::note_server(server);
+    Ok(s)
+}
+fn pop_login_inner(
+    a: &Account,
+    password: &str,
+    tls: &native_tls::TlsConnector,
+) -> Result<PopSession<native_tls::TlsStream<Wire>>> {
+    // The account's network (its own settings, if any), for everything
+    // signing in asks for.
+    let _route = super::proxy::scope(&a.id);
     let stream = pop_connect(a, tls)?;
     let binding = super::sasl::binding(&stream);
     let mut s = if a.incoming_starttls {

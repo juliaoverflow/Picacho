@@ -136,3 +136,45 @@ inbox-control-pause-notifications = 暫停通知
 inbox-control-for-an-hour = 一小時
 
 inbox-control-until-tomorrow = 直到明天早上
+
+inbox-control-delivery = 遞送
+
+inbox-control-scheduled-delivery = 依時間表遞送郵件
+
+inbox-control-scheduled-delivery-caption = 新郵件會先等待，不通知也不計數，並在下方的時間一起送到收件匣。伺服器上不會有任何變化，搜尋仍能找到它們。
+
+inbox-control-delivery-times = 遞送時間
+
+inbox-control-no-delivery-times = 沒有遞送時間：郵件隨到隨顯示
+
+inbox-control-delivery-placeholder = 時間，例如 09:00
+
+inbox-control-add-delivery-time = 加入時間
+
+inbox-control-remove-delivery-time = 移除 { $time }
+
+inbox-control-delivery-days = 遞送日
+
+inbox-control-deliver-vips-at-once = 立即遞送 VIP 的郵件
+
+inbox-control-deliver-vips-at-once-caption = VIP 的郵件隨到隨顯示，並照常通知
+
+inbox-control-next-delivery = 下次遞送時間：{ $time }
+
+inbox-control-no-delivery-scheduled = 沒有排定遞送：請選擇時間和日期
+
+inbox-control-waiting-count = { $count } 封郵件正在等待
+
+inbox-control-waiting-for-delivery = { $count } 封郵件等待 { $time } 遞送
+
+inbox-control-waiting-for-delivery-now = { $count } 封郵件等待遞送
+
+inbox-control-deliver-now = 立即遞送
+
+inbox-control-deliver-mail-now = 立即遞送郵件
+
+inbox-control-delivered = 已遞送 { $count } 封郵件
+
+inbox-control-enter-a-time-like = 請輸入時間，例如 09:00
+
+inbox-control-too-many-delivery-times = 最多 { $count } 個遞送時間

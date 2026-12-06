@@ -97,6 +97,12 @@ pub(crate) struct Fake {
     /// Each folder's change key, counted up with each change of its
     /// permissions.
     pub folder_changes: u32,
+    /// Shared mailboxes the copy of a sent message was saved in.
+    pub shared_saves: Vec<String>,
+    /// Shared mailboxes the account can't open (their folders refused).
+    pub no_access: Vec<String>,
+    /// What Autodiscover's AlternateMailboxes lists: (type, address, name).
+    pub alternate: Vec<(String, String, String)>,
 }
 
 impl Fake {
@@ -125,6 +131,9 @@ impl Fake {
             attachment_reads: 0,
             permissions: Vec::new(),
             folder_changes: 0,
+            shared_saves: Vec::new(),
+            no_access: Vec::new(),
+            alternate: Vec::new(),
         };
         f.folders.push(FakeFolder {
             id: "root".into(),
@@ -586,6 +595,20 @@ impl Fake {
         if r.path.starts_with("/nopox/") && r.path.ends_with("/autodiscover.xml") {
             return (404, "text/plain".into(), Vec::new(), Vec::new());
         }
+        if r.path.ends_with("/autodiscover/autodiscover.svc") && text.contains("AlternateMailboxes")
+        {
+            let mailboxes: String = self
+                .alternate
+                .iter()
+                .map(|(kind, email, name)| format!("<AlternateMailbox><Type>{kind}</Type><DisplayName>{}</DisplayName><SmtpAddress>{}</SmtpAddress><OwnerSmtpAddress>{}</OwnerSmtpAddress></AlternateMailbox>", esc(name), esc(email), esc(email)))
+                .collect();
+            return xml(
+                200,
+                format!(
+                    r#"<?xml version="1.0"?><s:Envelope xmlns:s="{SOAP}"><s:Body><GetUserSettingsResponseMessage xmlns="http://schemas.microsoft.com/exchange/2010/Autodiscover"><Response><ErrorCode>NoError</ErrorCode><UserResponses><UserResponse><ErrorCode>NoError</ErrorCode><UserSettings><AlternateMailboxCollectionSetting><Name>AlternateMailboxes</Name><AlternateMailboxes>{mailboxes}</AlternateMailboxes></AlternateMailboxCollectionSetting></UserSettings></UserResponse></UserResponses></Response></GetUserSettingsResponseMessage></s:Body></s:Envelope>"#
+                ),
+            );
+        }
         if r.path.ends_with("/autodiscover/autodiscover.svc") {
             return xml(
                 200,
@@ -789,6 +812,20 @@ impl Fake {
         )
     }
     fn operation(&mut self, name: &str, op: Node) -> String {
+        // Saved in another mailbox's folder: which, and refused where the
+        // account can't open it (nothing is made or sent then).
+        let shared = (name == "CreateItem")
+            .then(|| child(op, "SavedItemFolderId"))
+            .flatten()
+            .and_then(|s| find(s, "EmailAddress"))
+            .and_then(|e| e.text())
+            .map(str::to_owned);
+        if let Some(mailbox) = &shared {
+            if self.no_access.contains(mailbox) {
+                return Self::error("CreateItem", "ErrorAccessDenied");
+            }
+            self.shared_saves.push(mailbox.clone());
+        }
         match name {
             "GetFolder" => child(op, "FolderIds")
                 .unwrap()
@@ -2343,4 +2380,122 @@ fn working_hours_are_read_in_the_mailboxs_own_zone() {
     // No zone given: nothing known.
     let doc = roxmltree::Document::parse("<WorkingHours/>").unwrap();
     assert!(working_hours_away(doc.root_element(), from, from + 86_400).is_empty());
+}
+
+/// Exchange's pin as EWS writes it: PR_RENEW_TIME set to Outlook's pin
+/// time, or removed; and read back from an item's extended properties.
+#[test]
+fn exchange_pins_are_written_and_read() {
+    let set = Update::Pinned(true).xml("Message").unwrap();
+    assert!(set.contains(r#"PropertyTag="0x0F02" PropertyType="SystemTime""#));
+    assert!(set.contains(&format!(
+        "<t:Value>{}</t:Value>",
+        crate::sync::graph::PIN_TIME
+    )));
+    assert!(set.contains("<t:Message>"));
+    let cleared = Update::Pinned(false).xml("MeetingRequest").unwrap();
+    assert!(cleared.starts_with("<t:DeleteItemField>") && cleared.contains("0x0F02"));
+    assert!(Update::Pinned(true).xml("Bad Kind").is_none());
+    let doc = roxmltree::Document::parse(
+        r#"<t:Message xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"><t:ItemId Id="i1"/><t:ExtendedProperty><t:ExtendedFieldURI PropertyTag="0xf02" PropertyType="SystemTime"/><t:Value>4500-09-01T00:00:00Z</t:Value></t:ExtendedProperty><t:ExtendedProperty><t:ExtendedFieldURI PropertyTag="0x1090" PropertyType="Integer"/><t:Value>2</t:Value></t:ExtendedProperty></t:Message>"#,
+    )
+    .unwrap();
+    let m = Message::of(doc.root_element());
+    assert!(m.pinned && m.flagged);
+}
+
+/// The server's version is read from an answer's SOAP header, for
+/// Settings → Diagnostics: its plain attributes only, each cut short.
+#[test]
+fn server_version_is_read_from_the_header() {
+    let answer = r#"<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Header><h:ServerVersionInfo MajorVersion="15" MinorVersion="2" MajorBuildNumber="1544" MinorBuildNumber="4" Version="V2017_07_11" xmlns:h="http://schemas.microsoft.com/exchange/services/2006/types" xmlns="http://schemas.microsoft.com/exchange/services/2006/types"/></s:Header><s:Body/></s:Envelope>"#;
+    let version = server_version(answer).unwrap();
+    assert_eq!(
+        version,
+        vec![
+            ("MajorVersion".to_owned(), "15".to_owned()),
+            ("MinorVersion".to_owned(), "2".to_owned()),
+            ("MajorBuildNumber".to_owned(), "1544".to_owned()),
+            ("MinorBuildNumber".to_owned(), "4".to_owned()),
+            ("Version".to_owned(), "V2017_07_11".to_owned()),
+        ]
+    );
+    assert_eq!(server_version("<s:Envelope><s:Body/></s:Envelope>"), None);
+    // Only the start of an answer is looked at.
+    let late = format!("{}<h:ServerVersionInfo Version=\"x\"/>", " ".repeat(10_000));
+    assert_eq!(server_version(&late), None);
+    // Unterminated or odd input reads as nothing, never panics.
+    assert_eq!(server_version("<h:ServerVersionInfo Version=\"15"), None);
+    assert_eq!(server_version("ServerVersionInfo é=\"1\">"), None);
+}
+
+/// A shared mailbox's sent copy is saved in its own Sent Items; where the
+/// account can't open it, the message goes saving the copy in its own,
+/// sent once.
+#[test]
+fn sent_copies_go_to_the_shared_mailbox_where_it_can_be_opened() -> Result<()> {
+    let mut fake = Fake::new("secret");
+    fake.no_access.push("locked@corp.example".into());
+    let (server, fake) = serve(fake);
+    let s = session(&server, "secret");
+    let raw = b"From: sales@corp.example\r\nTo: a@example.org\r\nSubject: Q\r\n\r\nHi\r\n";
+    assert!(s.send_saving(raw, None, Some("sales@corp.example"))?);
+    {
+        let f = fake.lock().unwrap();
+        assert_eq!(f.shared_saves, ["sales@corp.example"]);
+        assert_eq!(f.sent.len(), 1);
+    }
+    assert!(!s.send_saving(raw, None, Some("locked@corp.example"))?);
+    let f = fake.lock().unwrap();
+    assert_eq!(f.sent.len(), 2, "sent once, from the account's own");
+    assert_eq!(f.shared_saves, ["sales@corp.example"]);
+    assert!(shared_folder_id("sentitems", "a&b@corp.example").contains("a&amp;b@corp.example"));
+    Ok(())
+}
+
+/// Autodiscover's alternate mailboxes are the shared mailboxes offered:
+/// delegate and team mailboxes with an address, once each, never archives
+/// or the account itself.
+#[test]
+fn shared_mailboxes_come_from_autodiscover() -> Result<()> {
+    let mut fake = Fake::new("secret");
+    fake.alternate = vec![
+        (
+            "Delegate".into(),
+            "sales@corp.example".into(),
+            "Sales".into(),
+        ),
+        (
+            "Delegate".into(),
+            "SALES@corp.example".into(),
+            "Sales again".into(),
+        ),
+        (
+            "TeamMailbox".into(),
+            "team@corp.example".into(),
+            "Team".into(),
+        ),
+        (
+            "Archive".into(),
+            "archive@corp.example".into(),
+            "Archive".into(),
+        ),
+        ("Delegate".into(), "qa@corp.example".into(), "Me".into()),
+        ("Delegate".into(), "not an address".into(), "Bad".into()),
+    ];
+    let (server, _fake) = serve(fake);
+    let found = session(&server, "secret").shared_mailboxes()?;
+    let emails: Vec<&str> = found.iter().map(|m| m.email.as_str()).collect();
+    assert_eq!(emails, ["sales@corp.example", "team@corp.example"]);
+    assert_eq!(found[0].name, "Sales");
+    // Bounded, and nothing from what doesn't parse.
+    let many: String = (0..MAX_SHARED_MAILBOXES + 50)
+        .map(|i| format!("<AlternateMailbox><Type>Delegate</Type><SmtpAddress>m{i}@corp.example</SmtpAddress></AlternateMailbox>"))
+        .collect();
+    assert_eq!(
+        alternate_mailboxes(&format!("<r>{many}</r>"), "qa@corp.example").len(),
+        MAX_SHARED_MAILBOXES
+    );
+    assert!(alternate_mailboxes("<r><AlternateMailbox>", "qa@corp.example").is_empty());
+    Ok(())
 }

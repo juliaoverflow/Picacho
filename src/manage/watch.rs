@@ -246,6 +246,7 @@ impl Backend {
         changed: &(dyn Fn(Mailbox) + Send + Sync),
         watched: &mut bool,
     ) -> Result<()> {
+        let _route = crate::sync::proxy::scope(&a.id);
         let mut since = self.with_proton(a, |s| s.latest_event())?;
         *watched = true;
         // Notices already told, should a later event repeat one.
@@ -356,6 +357,7 @@ impl Backend {
     /// this process (`relay_push_live`), it waits for them instead, asking
     /// only every `relay_push::PUSHED_WATCH`.
     fn poll_signature(&self, a: &Account, stop: &AtomicBool, changed: &Changed, every: Duration) {
+        let _route = crate::sync::proxy::scope(&a.id);
         let mut last: Option<String> = None;
         let mut wait = every;
         let listening = jmap_push::Listening::new(&a.id);
@@ -532,6 +534,7 @@ impl Backend {
         changed: &(dyn Fn(Mailbox) + Send + Sync),
         watched: &mut bool,
     ) -> Result<()> {
+        let _route = crate::sync::proxy::scope(&a.id);
         let mut since = self.with_jmap(a, |s| s.state())?;
         *watched = true;
         // Says which mailboxes changed since `since`; returns whether any did.
@@ -759,6 +762,7 @@ impl Backend {
         changed: &(dyn Fn(Mailbox) + Send + Sync),
         watched: &mut bool,
     ) -> Result<Ended> {
+        let _route = crate::sync::proxy::scope(&a.id);
         let secret = self.credentials(a)?;
         let (session, interrupter, tap) =
             imap_login_interruptible(a, &secret, &self.tls_connector()?)?;

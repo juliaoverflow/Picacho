@@ -145,3 +145,57 @@ inbox-control-pause-notifications = Pausar notificações
 inbox-control-for-an-hour = Por uma hora
 
 inbox-control-until-tomorrow = Até amanhã de manhã
+
+inbox-control-delivery = Entrega
+
+inbox-control-scheduled-delivery = Entregar e-mails em horários definidos
+
+inbox-control-scheduled-delivery-caption = Os e-mails novos esperam, sem avisos nem contagem, e chegam juntos à caixa de entrada nos horários abaixo. Nada muda no servidor, e a busca continua encontrando-os.
+
+inbox-control-delivery-times = Entregar às
+
+inbox-control-no-delivery-times = Nenhum horário de entrega: os e-mails chegam assim que vêm
+
+inbox-control-delivery-placeholder = Horário, como 09:00
+
+inbox-control-add-delivery-time = Adicionar horário
+
+inbox-control-remove-delivery-time = Remover { $time }
+
+inbox-control-delivery-days = Dias de entrega
+
+inbox-control-deliver-vips-at-once = Entregar na hora os e-mails dos VIPs
+
+inbox-control-deliver-vips-at-once-caption = Os e-mails dos VIPs chegam assim que vêm e são avisados como sempre
+
+inbox-control-next-delivery = Próxima entrega às { $time }
+
+inbox-control-no-delivery-scheduled = Nenhuma entrega programada: escolha um horário e um dia
+
+inbox-control-waiting-count = { $count ->
+        [one] { $count } mensagem aguardando
+       *[other] { $count } mensagens aguardando
+    }
+
+inbox-control-waiting-for-delivery = { $count ->
+        [one] { $count } mensagem aguarda a entrega das { $time }
+       *[other] { $count } mensagens aguardam a entrega das { $time }
+    }
+
+inbox-control-waiting-for-delivery-now = { $count ->
+        [one] { $count } mensagem aguarda a entrega
+       *[other] { $count } mensagens aguardam a entrega
+    }
+
+inbox-control-deliver-now = Entregar agora
+
+inbox-control-deliver-mail-now = Entregar e-mails agora
+
+inbox-control-delivered = { $count ->
+        [one] { $count } mensagem entregue
+       *[other] { $count } mensagens entregues
+    }
+
+inbox-control-enter-a-time-like = Digite um horário como 09:00
+
+inbox-control-too-many-delivery-times = No máximo { $count } horários de entrega

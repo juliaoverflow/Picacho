@@ -77,6 +77,12 @@ reader-show-the-plain-text-version = 顯示純文字版本
 reader-remote-images-and-styles-load-from = 遠端圖片和樣式會從寄件人的伺服器載入
 reader-remote-images-are-blocked-so-senders = 遠端圖片已封鎖，寄件人無法得知你已開啟這封郵件
 reader-remote-images = 遠端圖片
+
+reader-trackers-blocked = 已封鎖 { $shown } 個會告訴寄件人你何時開啟這封郵件的隱藏追蹤圖片
+
+reader-trackers-blocked-from = 已封鎖 { $shown } 個會告訴寄件人你何時開啟這封郵件的追蹤器：{ $providers }
+
+reader-trackers-separator = { "、" }
 reader-view-headers = 檢視標頭
 reader-view-html = 檢視 HTML
 reader-view-raw = 檢視原始碼
@@ -129,3 +135,48 @@ reader-converted-by = { $known ->
 reader-converted-a-server = 某個伺服器
 reader-converted-another-form = 另一種形式
 reader-remote-content-for-this-sender = 此寄件人的遠端內容
+
+reader-thread-show-as-tree = 樹狀
+
+reader-thread-show-by-date = 依日期
+
+# The open message, where a conversation's tree lists it
+reader-thread-reading = 正在閱讀
+
+# A hunk of a patch in a message, quoted alone in a reply to comment under it
+reader-quote-hunk = 在回覆中引用
+
+reader-copy-hunk = 複製區塊
+
+reader-hunk-copied = 已複製區塊
+
+reader-hunk-too-large-to-copy = 區塊太大，無法放入 Android 剪貼簿
+
+reader-patch-more-lines = 修補程式還有 { $count } 行
+
+# Bidirectional control characters ("Trojan Source") in a patch
+reader-patch-reordering = 此修補程式含有 { $count } 個會重排文字順序的字元，可能藉此隱藏變更的實際內容。這些字元以代碼形式顯示。
+
+reader-dmarc-report = DMARC 報告
+reader-dmarc-report-from = { $organization } 寄來的 { $domain } DMARC 報告，{ $start } 至 { $end }
+reader-dmarc-report-totals = { $messages } 封郵件：{ $passed } 封通過 DMARC，{ $failed } 封未通過（{ $quarantined } 封遭隔離，{ $rejected } 封遭拒收）
+reader-dmarc-report-policy = 網域對未通過郵件的政策：{ $policy }，適用於其中 { $percent }%
+reader-report-domain = 網域
+reader-report-policy = 政策
+reader-report-successful = 成功
+reader-report-failed = 失敗
+reader-report-failures = 失敗明細
+reader-report-failure = 失敗原因
+reader-report-receiving-server = 接收伺服器
+reader-report-sending-server = 傳送伺服器
+reader-report-sessions = 工作階段
+reader-report-messages = 郵件
+reader-report-applied = 處理
+reader-report-from-domain = 寄件者網域
+reader-report-pass = 通過
+reader-report-fail = 未通過
+reader-report-neutral = 中立
+reader-report-delivered = 已投遞
+reader-report-quarantined = 已隔離
+reader-report-rejected = 已拒收
+reader-report-more = 另有 { $n } 項未顯示

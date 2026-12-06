@@ -11,18 +11,23 @@
 //! (`manage::rule_effects`): forwarding, redirecting, automatic replies,
 //! copies, deleting for good, sounds and commands.
 //!
-//! Saved as one Store preference, as `composing` is.
+//! Saved as one Store preference, as `composing` is. Pins and
+//! conversations split or merged by hand are the store's own
+//! (`manage::pins`, `manage::threading`), read with it (`Overlay`).
 use crate::manage::{
     backend::{Backend, Change},
     categories::Category,
     junk::JunkSet,
     list_columns::{Columns, ListView},
     model::{Account, Folder, Mail, Mailbox},
+    pins::LocalPins,
     sounds::Sound,
     store::Store,
+    threading::ThreadOverrides,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 pub const PREFERENCE: &str = "organizing";
 
@@ -598,6 +603,11 @@ pub enum RuleAction {
     /// its environment and its source on its input. Runs only once
     /// allowed on this computer (`rule_effects::commands`).
     RunCommand(String),
+    /// Hands the message to an extension (its id: its folder's name in
+    /// the data directory's `extensions/`), as typed JSON on its input,
+    /// and does what its answer may do (`rule_effects::extensions`). Runs
+    /// only once allowed on this computer.
+    RunExtension(String),
 }
 impl RuleAction {
     pub fn label(&self) -> String {
@@ -626,6 +636,7 @@ impl RuleAction {
                 };
                 t!("manage-organize-run-command", command = shown)
             }
+            Self::RunExtension(id) => t!("manage-organize-run-extension", extension = id.trim()),
         }
     }
     /// The change it makes on the server, if any.
@@ -661,6 +672,7 @@ impl RuleAction {
                 | Self::DeleteForever
                 | Self::PlaySound(_)
                 | Self::RunCommand(_)
+                | Self::RunExtension(_)
         )
     }
     /// Whether Apply Rules Now does it to mail already here: not answers
@@ -691,6 +703,12 @@ impl RuleAction {
                 Some(words) if !words.is_empty() && c.len() <= MAX_COMMAND_LEN => None,
                 _ => Some(t!("manage-organize-the-command-isnt-valid")),
             },
+            Self::RunExtension(_) if !crate::manage::rule_effects::extensions::AVAILABLE => {
+                Some(t!("manage-organize-commands-arent-run-here"))
+            }
+            Self::RunExtension(id) if !crate::manage::rule_effects::extensions::check_id(id) => {
+                Some(t!("manage-organize-choose-an-extension"))
+            }
             _ => None,
         }
     }
@@ -698,6 +716,13 @@ impl RuleAction {
     pub fn command(&self) -> Option<&str> {
         match self {
             Self::RunCommand(c) => Some(c),
+            _ => None,
+        }
+    }
+    /// The extension it runs (its id), if it runs one.
+    pub fn extension(&self) -> Option<&str> {
+        match self {
+            Self::RunExtension(id) => Some(id),
             _ => None,
         }
     }
@@ -922,6 +947,10 @@ impl Rule {
     pub fn commands(&self) -> impl Iterator<Item = &str> {
         self.actions.iter().filter_map(RuleAction::command)
     }
+    /// The extensions it runs (their ids).
+    pub fn extensions(&self) -> impl Iterator<Item = &str> {
+        self.actions.iter().filter_map(RuleAction::extension)
+    }
 }
 
 /// What rules do to one message: the server's changes, in order (marks
@@ -932,13 +961,52 @@ pub struct Plan {
     pub effects: Vec<RuleAction>,
 }
 
+/// What the store keeps beside the preference, read with it: pins kept on
+/// this computer and conversations split or merged by hand. Never saved
+/// with the preference, nor compared: two `Organizing`s are the same
+/// preference whatever these hold.
+#[derive(Clone, Default)]
+pub struct Overlay {
+    pub pins: Arc<LocalPins>,
+    pub threads: Arc<ThreadOverrides>,
+}
+impl Overlay {
+    pub fn load(store: &Store) -> Self {
+        Self {
+            pins: Arc::new(LocalPins::load(store)),
+            threads: Arc::new(ThreadOverrides::load(store)),
+        }
+    }
+}
+impl PartialEq for Overlay {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for Overlay {}
+impl std::fmt::Debug for Overlay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Overlay")
+            .field("pins", &!self.pins.is_empty())
+            .field("threads", &!self.threads.is_empty())
+            .finish()
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Organizing {
     /// The list shows a conversation as one row, its newest message.
     pub threaded: bool,
-    /// Pinned messages, by `mail_key`: listed first.
+    /// Pinned messages, by `mail_key`, as builds before per-folder pins
+    /// kept them: read only to become pins kept on this computer
+    /// (`Store::adopt_legacy_pins`), then left empty.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub pinned: BTreeSet<String>,
+    /// How many messages a folder keeps pinned on top, at most
+    /// (`pins::limit`); none: `pins::MOST_PER_FOLDER`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pin_limit: Option<usize>,
     /// Muted conversations, by `conversation_key`: new mail in them is
     /// marked read and not announced.
     pub muted: BTreeSet<String>,
@@ -964,20 +1032,50 @@ pub struct Organizing {
     pub view: ListView,
     /// The table's columns, in order, and their widths.
     pub columns: Columns,
+    /// Pins kept here and conversations split or merged by hand.
+    #[serde(skip)]
+    pub overlay: Overlay,
 }
 
 impl Organizing {
     pub fn load(store: &Store) -> Self {
-        store
+        let mut org = store
             .preference(PREFERENCE)
             .and_then(|s| serde_json::from_str::<Self>(&s).ok())
             .map(Self::bounded)
-            .unwrap_or_default()
+            .unwrap_or_default();
+        // Pins of builds before pins were kept per folder.
+        if !org.pinned.is_empty() {
+            let keys: Vec<String> = std::mem::take(&mut org.pinned).into_iter().collect();
+            match store.adopt_legacy_pins(&keys, org.pin_limit()) {
+                Ok(_) => org.save(store),
+                Err(e) => eprintln!("Picacho: couldn't keep earlier pins: {e:#}"),
+            }
+        }
+        org.overlay = Overlay::load(store);
+        org
+    }
+    /// How many messages a folder keeps pinned on top.
+    pub fn pin_limit(&self) -> usize {
+        crate::manage::pins::limit(
+            self.pin_limit
+                .unwrap_or(crate::manage::pins::MOST_PER_FOLDER),
+        )
+    }
+    /// Conversations split or merged by hand.
+    pub fn threads(&self) -> &ThreadOverrides {
+        &self.overlay.threads
+    }
+    /// `m`'s conversation's identity for muting and watching
+    /// (`conversation_key`), with conversations split or merged by hand.
+    pub fn conversation_key(&self, m: &Mail) -> String {
+        conversation_key(m, &self.overlay.threads)
     }
     /// Within the limits kept (`MAX_FAVORITES`, `MAX_SAVED_SEARCHES`,
     /// `MAX_SCOPE`): a preference edited by hand, or synced from elsewhere,
     /// never makes the sidebar draw thousands of rows.
     fn bounded(mut self) -> Self {
+        self.pin_limit = self.pin_limit.map(crate::manage::pins::limit);
         self.favorites = unique_refs(std::mem::take(&mut self.favorites), MAX_FAVORITES, |r| {
             !r.account.is_empty()
         });
@@ -1126,17 +1224,19 @@ impl Organizing {
             store.set_preference_soon(PREFERENCE, &json);
         }
     }
+    /// Whether `m` is pinned to the top of its folder: at its server
+    /// (`Mail::pinned`), or on this computer.
     pub fn is_pinned(&self, m: &Mail) -> bool {
-        !self.pinned.is_empty() && self.pinned.contains(&mail_key(m))
+        m.pinned() || self.overlay.pins.contains(m)
     }
     pub fn is_muted(&self, m: &Mail) -> bool {
         !self.muted.is_empty()
-            && (self.muted.contains(&conversation_key(m))
+            && (self.muted.contains(&self.conversation_key(m))
                 || referenced_keys(m).any(|k| self.muted.contains(&k)))
     }
     pub fn is_watched(&self, m: &Mail) -> bool {
         !self.watched.is_empty()
-            && (self.watched.contains(&conversation_key(m))
+            && (self.watched.contains(&self.conversation_key(m))
                 || referenced_keys(m).any(|k| self.watched.contains(&k)))
     }
     /// Whether new mail like `m` is announced whatever the notification
@@ -1148,24 +1248,26 @@ impl Organizing {
     /// Mutes `m`'s conversation, or unmutes it when muted. Muting stops
     /// watching it. Returns whether it is muted now.
     pub fn toggle_mute(&mut self, m: &Mail) -> bool {
+        let key = self.conversation_key(m);
         if self.is_muted(m) {
-            forget_conversation(&mut self.muted, m);
+            forget_conversation(&mut self.muted, m, &key);
             false
         } else {
-            forget_conversation(&mut self.watched, m);
-            self.muted.insert(conversation_key(m));
+            forget_conversation(&mut self.watched, m, &key);
+            self.muted.insert(key);
             true
         }
     }
     /// Watches `m`'s conversation, or stops watching it when watched.
     /// Watching unmutes it. Returns whether it is watched now.
     pub fn toggle_watch(&mut self, m: &Mail) -> bool {
+        let key = self.conversation_key(m);
         if self.is_watched(m) {
-            forget_conversation(&mut self.watched, m);
+            forget_conversation(&mut self.watched, m, &key);
             false
         } else {
-            forget_conversation(&mut self.muted, m);
-            self.watched.insert(conversation_key(m));
+            forget_conversation(&mut self.muted, m, &key);
+            self.watched.insert(key);
             true
         }
     }
@@ -1572,26 +1674,28 @@ fn referenced_keys(m: &Mail) -> impl Iterator<Item = String> + '_ {
         .map(|r| format!("m:{}", r.trim_matches(|c| c == '<' || c == '>')))
 }
 
-/// Removes `m`'s conversation from `set` (muted or watched): its own key,
-/// and the keys of the messages it refers to, in case it was marked from
-/// another message of it.
-fn forget_conversation(set: &mut BTreeSet<String>, m: &Mail) {
+/// Removes `m`'s conversation (`key`) from `set` (muted or watched): its
+/// own key, and the keys of the messages it refers to, in case it was
+/// marked from another message of it.
+fn forget_conversation(set: &mut BTreeSet<String>, m: &Mail, key: &str) {
     if set.is_empty() {
         return;
     }
-    set.remove(&conversation_key(m));
+    set.remove(key);
     for k in referenced_keys(m) {
         set.remove(&k);
     }
 }
 
 /// A conversation's identity for muting or watching it, worked out from one message
-/// alone (new mail is checked against it as it arrives): the server's
-/// thread id where it gave one, otherwise the first message the
-/// conversation refers to (its start), otherwise the message itself.
-pub fn conversation_key(m: &Mail) -> String {
-    if !m.thread_id().is_empty() {
-        return format!("t:{}:{}", m.account, m.thread_id());
+/// alone (new mail is checked against it as it arrives): the conversation
+/// it was split or merged into by hand (`threads`), or the server's thread
+/// id where it gave one, otherwise the first message the conversation
+/// refers to (its start), otherwise the message itself.
+pub fn conversation_key(m: &Mail, threads: &ThreadOverrides) -> String {
+    let thread = threads.thread_of(m);
+    if !thread.is_empty() {
+        return format!("t:{}:{}", m.account, thread);
     }
     if let Some(root) = m.references().split_whitespace().next() {
         return format!("m:{}", root.trim_matches(|c| c == '<' || c == '>'));
@@ -2034,7 +2138,7 @@ mod tests {
         };
         let mut m = mail("1", "news@shop.test", "Sale", "");
         m.unread = true;
-        o.muted.insert(conversation_key(&m));
+        o.muted.insert(o.conversation_key(&m));
         assert_eq!(
             o.arrival_changes(&m),
             vec![Change::Read(true), Change::Move(Folder::Archive)]
@@ -2392,6 +2496,41 @@ mod tests {
                 .count()
                 < 100
         );
+    }
+
+    #[test]
+    fn extensions_are_effects_named_by_their_id() {
+        let ext = RuleAction::RunExtension("logseq".into());
+        assert!(ext.is_effect());
+        assert!(ext.change().is_none());
+        assert!(!ext.moves());
+        assert!(ext.on_existing() && ext.after_sending());
+        assert_eq!(ext.extension(), Some("logseq"));
+        if crate::manage::rule_effects::extensions::AVAILABLE {
+            assert_eq!(ext.problem(), None);
+            for bad in ["", "../logseq", "Logseq", "a b"] {
+                assert!(
+                    RuleAction::RunExtension(bad.into()).problem().is_some(),
+                    "{bad:?}"
+                );
+            }
+        } else {
+            assert!(ext.problem().is_some());
+        }
+        let rule = Rule::simple(RuleField::Subject, "invoice", ext.clone());
+        assert_eq!(rule.extensions().collect::<Vec<_>>(), vec!["logseq"]);
+        let json = serde_json::to_string(&rule).unwrap();
+        assert!(json.contains(r#"{"run_extension":"logseq"}"#), "{json}");
+        assert_eq!(serde_json::from_str::<Rule>(&json).unwrap(), rule);
+        // Planned as an effect carried out here, not a server change.
+        let o = Organizing {
+            rules: vec![rule],
+            ..Organizing::default()
+        };
+        let m = mail("1", "billing@shop.test", "Invoice 42", "");
+        let plan = o.plan(&m, true, &Facts::default(), &JunkSet::default());
+        assert!(plan.changes.is_empty());
+        assert_eq!(plan.effects, vec![ext]);
     }
 
     #[test]

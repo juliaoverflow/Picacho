@@ -136,3 +136,45 @@ inbox-control-pause-notifications = 暂停通知
 inbox-control-for-an-hour = 一小时
 
 inbox-control-until-tomorrow = 直到明天早上
+
+inbox-control-delivery = 投递
+
+inbox-control-scheduled-delivery = 按时间表投递邮件
+
+inbox-control-scheduled-delivery-caption = 新邮件会先等待，不提醒也不计数，并在下面的时间一起送到收件箱。服务器上不会有任何变化，搜索仍能找到它们。
+
+inbox-control-delivery-times = 投递时间
+
+inbox-control-no-delivery-times = 没有投递时间：邮件随到随显示
+
+inbox-control-delivery-placeholder = 时间，如 09:00
+
+inbox-control-add-delivery-time = 添加时间
+
+inbox-control-remove-delivery-time = 移除 { $time }
+
+inbox-control-delivery-days = 投递日
+
+inbox-control-deliver-vips-at-once = 立即投递 VIP 的邮件
+
+inbox-control-deliver-vips-at-once-caption = VIP 的邮件随到随显示，并照常提醒
+
+inbox-control-next-delivery = 下次投递时间：{ $time }
+
+inbox-control-no-delivery-scheduled = 没有安排投递：请选择时间和日期
+
+inbox-control-waiting-count = { $count } 封邮件正在等待
+
+inbox-control-waiting-for-delivery = { $count } 封邮件等待 { $time } 投递
+
+inbox-control-waiting-for-delivery-now = { $count } 封邮件等待投递
+
+inbox-control-deliver-now = 立即投递
+
+inbox-control-deliver-mail-now = 立即投递邮件
+
+inbox-control-delivered = 已投递 { $count } 封邮件
+
+inbox-control-enter-a-time-like = 请输入时间，如 09:00
+
+inbox-control-too-many-delivery-times = 最多 { $count } 个投递时间

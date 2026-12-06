@@ -137,6 +137,7 @@ organize-rules-applied-to-messages = { $count ->
 organize-rules-couldnt-be-applied-everywhere = Rules couldn't be applied everywhere: { $e }
 
 organize-searching-message-text = Searching message text…
+organize-includes-mail-similar-in-meaning = Includes mail similar in meaning
 
 organize-asking-the-server-about-mail-not = Asking the server about mail not downloaded yet…
 
@@ -323,3 +324,77 @@ organize-favorites-empty = Choose Add to Favorites in a folder's menu to keep it
 organize-favorite-not-here = Not shown: its account or folder isn't here, or isn't in this workspace
 
 organize-favorite-move-down = @Move down
+
+## Rules that send mail to an extension, and Settings → Rules & Layout's
+## Extensions: programs handed a message as typed JSON (extension.json)
+
+organize-run-extension = Send to extension
+
+organize-no-extensions-yet = No extensions are installed on this computer yet: see Extensions below.
+
+organize-extension-caption = The extension gets the message's sender, recipients, subject and date, and what its extension.json lets it read. Its answer can only mark, star, label or add a note, as its extension.json allows.
+
+organize-extension-not-installed-here = Its extension isn't installed on this computer
+
+organize-extension-not-allowed-here = Its extension doesn't run on this computer until you allow it
+
+organize-extensions-title = Extensions
+
+# $path: the folder extensions are installed in
+organize-extensions-none = No extensions yet. An extension is a folder in { $path } holding an extension.json that names its program and what it may read and do: a note app, an issue tracker or a CRM can then get messages from rules and from a message's menu, as typed JSON.
+
+# $path: the folder extensions are installed in
+organize-extensions-intro = Extensions are folders in { $path }. Each runs only once allowed here, and asks again if its extension.json changes what it runs or may do.
+
+organize-extensions-confined = On this computer an extension writes only in its own folder and those its extension.json names, and uses the network only if its extension.json says "network": true.
+
+organize-extensions-confined-files = On this computer an extension writes only in its own folder and those its extension.json names; this system can't keep it off the network.
+
+organize-extensions-not-confined = This system can't keep an extension to its own folders or off the network: it runs with your rights, as any program you install does.
+
+organize-extensions-uses-network = Uses the network.
+
+# $places: folders, as a list
+organize-extensions-writes-to = Writes to { $places }.
+
+organize-extensions-show-folder = Show Folder
+
+organize-extensions-not-allowed = Not allowed on this computer: rules and menus don't run it.
+
+organize-extensions-reads-envelope = sender, recipients, subject and date
+
+organize-extensions-reads-text = the message's text
+
+organize-extensions-reads-source = the whole message
+
+organize-extensions-writes-mark = mark read or unread
+
+organize-extensions-writes-star = star
+
+organize-extensions-writes-label = add labels
+
+organize-extensions-writes-note = add to the note
+
+# $reads: what it gets, as a list; $writes: what it may do, as a list
+organize-extensions-permissions = Gets { $reads }. May { $writes }.
+
+organize-extensions-permissions-read-only = Gets { $reads }. Changes nothing.
+
+# $name: the extension's name
+organize-extensions-send-to = Send to { $name }
+
+organize-extensions-sending = Sending to { $name }…
+
+# $log: what the extension said it did
+organize-extensions-answered = { $name }: { $log }
+
+# $count: how many messages
+organize-extensions-sent = { $count ->
+    [one] Sent to { $name }.
+   *[other] Sent { $count } messages to { $name }.
+}
+
+organize-extensions-refused = { $count ->
+    [one] It asked for one thing it isn't allowed, which was left out.
+   *[other] It asked for { $count } things it isn't allowed, which were left out.
+}

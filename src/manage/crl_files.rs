@@ -216,6 +216,64 @@ impl Backend {
         ))
     }
     /// Removes the list with this id (see `CrlInfo::id`).
+    /// Of `emails`, those whose S/MIME certificate (the one encrypting
+    /// would use) a list already on this device says is revoked: one
+    /// fetched before and still current, or one added in Settings, signed
+    /// by the certificate's issuer. Nothing is fetched: asking the issuer
+    /// would tell it whom you're writing to. One whose issuer isn't here
+    /// can't be told, and isn't counted.
+    pub(crate) fn smime_revoked(&self, emails: &[String]) -> Vec<String> {
+        if emails.is_empty() {
+            return Vec::new();
+        }
+        self.smime_revoked_by(emails, &crate::manage::smime::mail_authorities())
+    }
+
+    /// `smime_revoked`, issuers looked for among the certificates kept and
+    /// `authorities`.
+    fn smime_revoked_by(
+        &self,
+        emails: &[String],
+        authorities: &[openssl::x509::X509],
+    ) -> Vec<String> {
+        use crate::manage::smime::revocation::{CrlCache, Status, status};
+        let certs = self.certificates();
+        let known = certs.known();
+        let cache = CrlCache {
+            folder: self.store.cache_path.join("crls-fetched"),
+        };
+        let added: Vec<X509Crl> = self
+            .crl_files()
+            .iter()
+            .filter_map(|p| std::fs::read(p).ok())
+            .flat_map(|data| parse(&data).unwrap_or_default())
+            .collect();
+        let now = chrono::Utc::now().timestamp();
+        emails
+            .iter()
+            .filter(|email| {
+                let Some(cert) = certs.encryption_certificate(email) else {
+                    return false;
+                };
+                let Some(issuer) = issuer_of(&cert, &known, authorities) else {
+                    return false;
+                };
+                if matches!(status(&cert, issuer, &cache, None, now), Status::Revoked) {
+                    return true;
+                }
+                let Ok(key) = issuer.public_key() else {
+                    return false;
+                };
+                added.iter().any(|crl| {
+                    crl.issuer_name().try_cmp(cert.issuer_name()).ok()
+                        == Some(std::cmp::Ordering::Equal)
+                        && crl.verify(&key).unwrap_or(false)
+                        && matches!(crl.get_by_cert(&cert), openssl::x509::CrlStatus::Revoked(_))
+                })
+            })
+            .cloned()
+            .collect()
+    }
     pub fn remove_crl_file(&self, id: &str) -> Result<()> {
         ensure!(
             !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit()),
@@ -388,6 +446,36 @@ mod tests {
         let id = b.crl_list()[0].id.clone();
         b.remove_crl_file(&id).unwrap();
         assert!(b.smime_crl_check().is_none() && b.smime_verdict("m").is_none());
+        std::fs::remove_dir_all(path).unwrap();
+    }
+
+    /// A recipient's certificate a list on this device revokes is told,
+    /// without anything fetched; others, and one whose issuer isn't here,
+    /// aren't.
+    #[test]
+    fn recipients_revoked_by_lists_here_are_told() {
+        let (b, path) = backend();
+        let mut certs = crate::manage::smime::Certificates::default();
+        for name in ["bo.pem", "ana.pem"] {
+            certs.import_certificate(&fixture(name)).unwrap();
+        }
+        b.set_certificates(certs).unwrap();
+        let to = vec!["Bo@example.se".to_owned(), "ana@example.org".to_owned()];
+        // The issuer isn't here: nothing can be told.
+        b.add_crl_file(&fixture("crl-bo-revoked.pem")).unwrap();
+        assert!(b.smime_revoked_by(&to, &[]).is_empty());
+        let ca = openssl::x509::X509::from_pem(&fixture("ca.pem")).unwrap();
+        assert_eq!(
+            b.smime_revoked_by(&to, std::slice::from_ref(&ca)),
+            ["Bo@example.se"]
+        );
+        // An empty list of the issuer's revokes nobody.
+        let (b2, path2) = backend();
+        b2.set_certificates(b.certificates().as_ref().clone())
+            .unwrap();
+        b2.add_crl_file(&fixture("crl-empty.pem")).unwrap();
+        assert!(b2.smime_revoked_by(&to, &[ca]).is_empty());
+        std::fs::remove_dir_all(path2).unwrap();
         std::fs::remove_dir_all(path).unwrap();
     }
 

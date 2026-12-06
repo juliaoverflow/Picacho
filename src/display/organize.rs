@@ -8,10 +8,12 @@ use crate::manage::junk::JunkSet;
 use crate::manage::list_columns::{ColumnKind, ListView};
 use crate::manage::organize::{
     Condition, Density, FolderRef, ReaderLayout, Rule, RuleAction, RuleField, RuleOp, RuleWhen,
-    SavedSearch, mail_key,
+    SavedSearch,
 };
-use crate::manage::rule_effects::commands;
+use crate::manage::pins::{FolderFull, LEAST_PER_FOLDER, MOST_PER_FOLDER, server_keeps};
+use crate::manage::rule_effects::{commands, extensions};
 use crate::manage::sounds::{Builtin, Sound};
+use crate::manage::threading::{Plan as ThreadPlan, mergeable, plan_merge, plan_split};
 
 /// Messages dragged from the list to a sidebar folder.
 #[derive(Clone)]
@@ -94,6 +96,7 @@ pub(super) enum RuleKind {
     DeleteForever,
     PlaySound,
     RunCommand,
+    RunExtension,
 }
 /// The field a kind of action is given its value in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,7 +108,7 @@ enum KindInput {
     Command,
 }
 impl RuleKind {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 16] = [
         Self::MarkRead,
         Self::Star,
         Self::Archive,
@@ -121,6 +124,7 @@ impl RuleKind {
         Self::DeleteForever,
         Self::PlaySound,
         Self::RunCommand,
+        Self::RunExtension,
     ];
     fn label(self) -> &'static str {
         match self {
@@ -139,6 +143,7 @@ impl RuleKind {
             Self::DeleteForever => t!("organize-delete-permanently"),
             Self::PlaySound => t!("organize-play-sound"),
             Self::RunCommand => t!("organize-run-command"),
+            Self::RunExtension => t!("organize-run-extension"),
         }
     }
     /// The field its value is typed in, if it has one.
@@ -151,19 +156,32 @@ impl RuleKind {
         }
     }
     /// Whether rules applied `when` offer it: after sending, nothing that
-    /// answers or only concerns arriving mail; commands only where they run.
+    /// answers or only concerns arriving mail; commands and extensions
+    /// only where they run.
     fn offered(self, when: RuleWhen) -> bool {
         let after_sending = !matches!(self, Self::AutoReply | Self::Silence | Self::Spam);
         (when == RuleWhen::Arriving || after_sending)
             && (self != Self::RunCommand || commands::AVAILABLE)
+            && (self != Self::RunExtension || extensions::AVAILABLE)
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum OrgAction {
     ToggleThreaded,
-    /// Pins or unpins a message (its id in the list).
+    /// Pins a message (its id in the list) to the top of its folder, or
+    /// unpins it; with the selection it's part of.
     TogglePin(String),
+    /// How many messages a folder keeps pinned on top.
+    SetPinLimit(usize),
+    /// Splits a message (its id in the list), and its replies, off its
+    /// conversation into one of their own.
+    SplitThread(String),
+    /// Merges the conversations of the selected messages into one.
+    MergeThreads,
+    /// Groups a conversation split or merged by hand (one of its
+    /// messages' id) as its headers and server say again.
+    RestoreThread(String),
     /// Mutes or unmutes a message's conversation (its id in the list).
     ToggleMute(String),
     /// Watches or stops watching a message's conversation (its id in the
@@ -233,7 +251,9 @@ pub(super) enum OrgAction {
     RuleTemplate(String),
     /// The sound a rule plays (heard as it is chosen).
     RuleSound(Builtin),
-    /// Allows a rule's commands on this computer.
+    /// The extension a rule sends mail to (its id).
+    RuleExtension(String),
+    /// Allows a rule's commands and extensions on this computer.
     AllowCommands(usize),
     /// Adds the condition typed to the rule being put together.
     AddCondition,
@@ -278,6 +298,8 @@ pub(super) struct OrgUi {
     pub(super) template: String,
     /// The sound chosen for Play Sound.
     pub(super) sound: Builtin,
+    /// The extension chosen for Send to Extension (its id).
+    pub(super) extension: String,
     /// The rule being put together: its conditions and actions so far.
     pub(super) draft: Rule,
     /// Where the rule being changed was, when one is.
@@ -317,6 +339,7 @@ impl OrgUi {
             kind: RuleKind::default(),
             template: String::new(),
             sound: Builtin::Chime,
+            extension: String::new(),
             draft: Rule {
                 enabled: true,
                 ..Rule::default()
@@ -337,26 +360,243 @@ impl MailApp {
         cx.notify();
     }
 
+    /// Pins `id` (with the selection it's part of) to the top of its
+    /// folder, or unpins it: shown at once, then kept at its server or on
+    /// this computer (`Backend::set_pinned`), and put back as it was if
+    /// that fails. A folder already holding its limit says so rather than
+    /// pinning.
+    fn toggle_pin(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(m) = self.messages.iter().find(|m| m.id == id) else {
+            return;
+        };
+        let pin = !self.org.is_pinned(m);
+        let ids: HashSet<String> = if self.selection.len() > 1 && self.selection.contains(id) {
+            self.selection.clone()
+        } else {
+            HashSet::from([id.to_owned()])
+        };
+        let chosen: Vec<Mail> = self
+            .messages
+            .iter()
+            .filter(|m| ids.contains(&m.id) && !m.pending && self.org.is_pinned(m) != pin)
+            .cloned()
+            .collect();
+        if chosen.is_empty() {
+            return;
+        }
+        let most = self.org.pin_limit();
+        if pin {
+            // What the list already shows pinned in each folder: past the
+            // limit, nothing is asked of the server. (It checks again,
+            // counting what isn't listed.)
+            let mut counts: HashMap<(String, String), usize> = HashMap::new();
+            for x in self
+                .messages
+                .iter()
+                .filter(|x| !x.pending && self.org.is_pinned(x))
+            {
+                *counts
+                    .entry((x.account.clone(), x.mailbox().key()))
+                    .or_default() += 1;
+            }
+            for x in &chosen {
+                let n = counts
+                    .entry((x.account.clone(), x.mailbox().key()))
+                    .or_default();
+                *n += 1;
+                if *n > most {
+                    self.notice(FolderFull { most }.to_string(), true, cx);
+                    return;
+                }
+            }
+        }
+        // Shown at once.
+        let chosen_ids: HashSet<&str> = chosen.iter().map(|m| m.id.as_str()).collect();
+        let keeps: HashMap<String, bool> = self
+            .accounts
+            .iter()
+            .map(|a| (a.id.clone(), server_keeps(a)))
+            .collect();
+        let pins = std::sync::Arc::make_mut(&mut self.org.overlay.pins);
+        for x in self
+            .messages
+            .iter_mut()
+            .filter(|x| chosen_ids.contains(x.id.as_str()))
+        {
+            if keeps.get(&x.account).copied().unwrap_or(false) {
+                x.set_pinned(pin);
+                if !pin {
+                    pins.set(x, false);
+                }
+            } else {
+                pins.set(x, pin);
+            }
+        }
+        self.filter(cx);
+        cx.notify();
+        let mut groups: Vec<(Account, Vec<Mail>)> = Vec::new();
+        for x in chosen {
+            let Some(a) = self.account_of(&x) else {
+                continue;
+            };
+            match groups.iter_mut().find(|(g, _)| g.id == a.id) {
+                Some((_, list)) => list.push(x),
+                None => groups.push((a, vec![x])),
+            }
+        }
+        for (a, before) in groups {
+            let generation = self.load_generation;
+            // Each message's server pin as it was, to put back on failure.
+            let previous: HashMap<String, bool> =
+                before.iter().map(|m| (m.id.clone(), m.pinned())).collect();
+            self.task(
+                cx,
+                move |b| {
+                    b.set_pinned(&a, &before, pin, most)?;
+                    Ok(crate::manage::pins::LocalPins::load(&b.store))
+                },
+                move |this, result, cx| match result {
+                    Ok(pins) => {
+                        this.org.overlay.pins = std::sync::Arc::new(pins);
+                        this.filter(cx);
+                    }
+                    Err(e) => {
+                        if generation == this.load_generation {
+                            for x in this.messages.iter_mut() {
+                                if let Some(&old) = previous.get(&x.id) {
+                                    x.set_pinned(old);
+                                }
+                            }
+                        }
+                        this.reload_pins(cx);
+                        this.notice(format!("{e:#}"), true, cx);
+                    }
+                },
+            );
+        }
+    }
+
+    /// Reads the pins kept on this computer from the store again, off the
+    /// window's thread.
+    pub(super) fn reload_pins(&mut self, cx: &mut Context<Self>) {
+        self.task(
+            cx,
+            |b| Ok(crate::manage::pins::LocalPins::load(&b.store)),
+            |this, result, cx| {
+                if let Ok(pins) = result {
+                    this.org.overlay.pins = std::sync::Arc::new(pins);
+                    this.filter(cx);
+                }
+            },
+        );
+    }
+
+    /// Keeps a split or merge (`plan`): the list regroups at once, the
+    /// store is written in the background, and a failure puts the
+    /// conversations back as the store has them.
+    fn save_thread_plan(&mut self, plan: ThreadPlan, done: &str, cx: &mut Context<Self>) {
+        std::sync::Arc::make_mut(&mut self.org.overlay.threads).apply(&plan);
+        self.selection.clear();
+        self.filter(cx);
+        self.notice(done.to_owned(), false, cx);
+        self.task(
+            cx,
+            move |b| plan.save(&b.store),
+            |this, result, cx| {
+                if let Err(e) = result {
+                    this.reload_threads(cx);
+                    this.notice(format!("{e:#}"), true, cx);
+                }
+            },
+        );
+    }
+
+    /// Groups the conversation `id` was split or merged into by hand as
+    /// its headers and server say again.
+    fn restore_thread(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(m) = self.messages.iter().find(|m| m.id == id) else {
+            return;
+        };
+        let Some(group) = self.org.threads().manual_of(m).map(str::to_owned) else {
+            return;
+        };
+        let account = m.account.clone();
+        std::sync::Arc::make_mut(&mut self.org.overlay.threads).forget(&account, &group);
+        self.filter(cx);
+        self.notice(t!("threading-grouped-automatically"), false, cx);
+        self.task(
+            cx,
+            move |b| b.store.forget_thread_group(&account, &group),
+            |this, result, cx| {
+                if let Err(e) = result {
+                    this.reload_threads(cx);
+                    this.notice(format!("{e:#}"), true, cx);
+                }
+            },
+        );
+    }
+
+    /// Reads conversations split or merged by hand from the store again,
+    /// off the window's thread.
+    fn reload_threads(&mut self, cx: &mut Context<Self>) {
+        self.task(
+            cx,
+            |b| Ok(crate::manage::threading::ThreadOverrides::load(&b.store)),
+            |this, result, cx| {
+                if let Ok(threads) = result {
+                    this.org.overlay.threads = std::sync::Arc::new(threads);
+                    this.filter(cx);
+                }
+            },
+        );
+    }
+
     /// The list's rows once filtered: grouped by conversation when asked
-    /// (outside Drafts), and pinned messages first.
+    /// (outside Drafts), as split or merged by hand, and pinned messages
+    /// (conversations holding one) first, anchored above newer mail. A
+    /// folder lifts no more than its limit (`Organizing::pin_limit`), the
+    /// first in the list's order; more pinned elsewhere stay in place,
+    /// marked.
     pub(super) fn organize_rows(&mut self) {
         self.thread_counts.clear();
-        if self.org.threaded && self.folder != Folder::Drafts && self.visible.len() > 1 {
-            let (kept, counts) = thread::group(&self.messages, &self.visible);
-            self.visible = kept;
-            self.thread_counts = counts;
+        let messages = &self.messages;
+        let org = &self.org;
+        let extras = &self.thread_extras;
+        // Mail of other folders brought in to complete a conversation
+        // isn't this list's to lift.
+        let pinned = |m: &Mail| !m.pending && org.is_pinned(m) && !extras.contains(&m.id);
+        let lifted: HashSet<usize> =
+            if org.threaded && self.folder != Folder::Drafts && self.visible.len() > 1 {
+                let grouped = thread::group(messages, &self.visible, org.threads(), pinned);
+                self.visible = grouped.kept;
+                self.thread_counts = grouped.counts;
+                grouped.marked
+            } else {
+                self.visible
+                    .iter()
+                    .copied()
+                    .filter(|&i| pinned(&messages[i]))
+                    .collect()
+            };
+        if lifted.is_empty() {
+            return;
         }
-        if !self.org.pinned.is_empty() {
-            let messages = &self.messages;
-            let org = &self.org;
-            // Stable: each part keeps the list's order.
-            let (pinned, rest): (Vec<usize>, Vec<usize>) = self
-                .visible
-                .iter()
-                .partition(|&&i| org.is_pinned(&messages[i]));
-            if !pinned.is_empty() {
-                self.visible = pinned.into_iter().chain(rest).collect();
+        let most = org.pin_limit();
+        let mut per_folder: HashMap<(&str, String), usize> = HashMap::new();
+        // Stable: each part keeps the list's order.
+        let (top, rest): (Vec<usize>, Vec<usize>) = self.visible.iter().partition(|&&i| {
+            if !lifted.contains(&i) {
+                return false;
             }
+            let m = &messages[i];
+            let n = per_folder
+                .entry((m.account.as_str(), m.mailbox().key()))
+                .or_default();
+            *n += 1;
+            *n <= most
+        });
+        if !top.is_empty() {
+            self.visible = top.into_iter().chain(rest).collect();
         }
     }
 
@@ -607,7 +847,17 @@ impl MailApp {
             .gap(px(4.))
             .flex_shrink_0()
             .when(self.org.is_pinned(m), |d| {
-                d.child(icon_el("pin", icon, c.accent))
+                let selector = format!("pin-mark-{}", m.id);
+                d.child(
+                    div()
+                        .id(SharedString::from(selector.clone()))
+                        .debug_selector(move || selector)
+                        .flex_shrink_0()
+                        .role(Role::Image)
+                        .aria_label(t!("pins-pinned"))
+                        .child(icon_el("pin", icon, c.accent))
+                        .tooltip(|w, cx| Tooltip::new(t!("pins-pinned")).build(w, cx)),
+                )
             })
             .when(self.org.is_muted(m), |d| {
                 d.child(icon_el("bell-off", icon, c.muted))
@@ -657,6 +907,9 @@ impl MailApp {
                 "pin",
                 Action::Organize(OrgAction::TogglePin(m.id.clone())),
             ),
+        ];
+        entries.extend(self.thread_entries(m));
+        entries.extend([
             entry(
                 if self.org.is_muted(m) {
                     t!("organize-unmute-conversation")
@@ -675,20 +928,45 @@ impl MailApp {
                 "bell-ring",
                 Action::Organize(OrgAction::ToggleWatch(m.id.clone())),
             ),
-        ];
+        ]);
+        // One of several selected: they print and save together.
+        let together = self.selection.len() > 1 && self.selection.contains(&m.id);
+        let conversation = !together && self.has_conversation(m);
         // A phone or tablet without the system's printing offers none.
         if crate::display::html::print::printing_available() {
             entries.push(entry(
                 t!("organize-print"),
                 "print",
-                // One of several selected: they print together.
-                if self.selection.len() > 1 && self.selection.contains(&m.id) && !self.mobile.on {
+                if together && !self.mobile.on {
                     Action::Tools(super::tools::ToolAction::PrintPreview(
                         self.selected_in_order(),
                     ))
                 } else {
                     Action::Tools(super::tools::ToolAction::Print(m.id.clone()))
                 },
+            ));
+            if conversation {
+                entries.push(entry(
+                    t!("print-print-conversation"),
+                    "print",
+                    Action::Tools(super::tools::ToolAction::PrintConversation(m.id.clone())),
+                ));
+            }
+        }
+        entries.push(entry(
+            t!("ui-save-as-pdf"),
+            "download",
+            Action::Tools(super::tools::ToolAction::SavePdf(if together {
+                self.selected_in_order()
+            } else {
+                vec![m.id.clone()]
+            })),
+        ));
+        if conversation {
+            entries.push(entry(
+                t!("print-save-conversation-as-pdf"),
+                "download",
+                Action::Tools(super::tools::ToolAction::SaveConversationPdf(m.id.clone())),
             ));
         }
         if !m.from.is_empty() {
@@ -707,6 +985,62 @@ impl MailApp {
             });
         }
         entries
+    }
+
+    /// The context menu's entries for splitting `m`'s conversation, merging
+    /// the selected messages' conversations, and undoing either: each only
+    /// where it would change something.
+    fn thread_entries(&self, m: &Mail) -> Vec<Entry> {
+        if m.pending {
+            return Vec::new();
+        }
+        let ov = self.org.threads();
+        let mut entries = Vec::new();
+        // Merging: the selection it's part of, where that's several
+        // conversations of one account (`threading::MOST_PICKS` messages at
+        // most).
+        let picked = self.thread_picks(&m.id);
+        if mergeable(&self.messages, &picked, ov) {
+            entries.push(entry(
+                t!("threading-merge-conversations"),
+                "merge",
+                Action::Organize(OrgAction::MergeThreads),
+            ));
+        }
+        if let Some(at) = self.messages.iter().position(|x| x.id == m.id)
+            && plan_split(&self.messages, at, ov).is_ok()
+        {
+            entries.push(entry(
+                t!("threading-split-from-conversation"),
+                "split",
+                Action::Organize(OrgAction::SplitThread(m.id.clone())),
+            ));
+        }
+        if ov.manual_of(m).is_some() {
+            entries.push(entry(
+                t!("threading-group-automatically"),
+                "rotate-ccw",
+                Action::Organize(OrgAction::RestoreThread(m.id.clone())),
+            ));
+        }
+        entries
+    }
+
+    /// The messages a merge from `id`'s menu takes: the selection, where
+    /// `id` is part of it.
+    fn thread_picks(&self, id: &str) -> Vec<usize> {
+        if self.selection.len() < 2 || !self.selection.contains(id) {
+            return Vec::new();
+        }
+        self.selection_picks()
+    }
+    /// The selected rows, as indexes into `messages`, in the list's order.
+    fn selection_picks(&self) -> Vec<usize> {
+        self.visible
+            .iter()
+            .copied()
+            .filter(|&i| self.selection.contains(&self.messages[i].id))
+            .collect()
     }
 
     /// The filter menu's organizing entries.
@@ -767,17 +1101,29 @@ impl MailApp {
                 self.save_org(cx);
                 self.filter(cx);
             }
-            OrgAction::TogglePin(id) => {
-                let Some(m) = self.messages.iter().find(|m| m.id == id) else {
-                    return;
-                };
-                let key = mail_key(m);
-                if !self.org.pinned.remove(&key) {
-                    self.org.pinned.insert(key);
-                }
+            OrgAction::TogglePin(id) => self.toggle_pin(&id, cx),
+            OrgAction::SetPinLimit(most) => {
+                self.org.pin_limit = Some(crate::manage::pins::limit(most));
                 self.save_org(cx);
                 self.filter(cx);
             }
+            OrgAction::SplitThread(id) => {
+                let Some(at) = self.messages.iter().position(|m| m.id == id) else {
+                    return;
+                };
+                match plan_split(&self.messages, at, self.org.threads()) {
+                    Ok(plan) => self.save_thread_plan(plan, t!("threading-split-done"), cx),
+                    Err(e) => self.notice(format!("{e:#}"), true, cx),
+                }
+            }
+            OrgAction::MergeThreads => {
+                let picked = self.selection_picks();
+                match plan_merge(&self.messages, &picked, self.org.threads()) {
+                    Ok(plan) => self.save_thread_plan(plan, t!("threading-merge-done"), cx),
+                    Err(e) => self.notice(format!("{e:#}"), true, cx),
+                }
+            }
+            OrgAction::RestoreThread(id) => self.restore_thread(&id, cx),
             OrgAction::ToggleMute(id) => {
                 let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
                     return;
@@ -787,11 +1133,12 @@ impl MailApp {
                     self.notice(t!("organize-conversation-unmuted"), false, cx);
                 } else {
                     // What's there now is read too.
-                    let ids: Vec<String> = thread::conversation(&self.messages, &m)
-                        .into_iter()
-                        .filter(|&i| self.messages[i].unread)
-                        .map(|i| self.messages[i].id.clone())
-                        .collect();
+                    let ids: Vec<String> =
+                        thread::conversation(&self.messages, &m, self.org.threads())
+                            .into_iter()
+                            .filter(|&i| self.messages[i].unread)
+                            .map(|i| self.messages[i].id.clone())
+                            .collect();
                     if !ids.is_empty() {
                         self.apply(ids, Change::Read(true), cx);
                     }
@@ -1005,6 +1352,10 @@ impl MailApp {
             }
             OrgAction::RuleKind(k) => {
                 self.org_ui.kind = k;
+                // What's installed now.
+                if k == RuleKind::RunExtension {
+                    self.load_extensions(cx);
+                }
                 // The first template, until another is chosen.
                 if k == RuleKind::AutoReply
                     && !self
@@ -1038,9 +1389,15 @@ impl MailApp {
                 crate::manage::sounds::play(&Sound::Builtin(sound), true);
                 cx.notify();
             }
+            OrgAction::RuleExtension(id) => {
+                self.org_ui.extension = id;
+                cx.notify();
+            }
             OrgAction::AllowCommands(i) => {
                 if let Some(r) = self.org.rules.get(i) {
                     commands::approve(&self.backend.store, r.commands());
+                    extensions::approve(&self.backend.store, r.extensions());
+                    self.load_extensions(cx);
                 }
                 cx.notify();
             }
@@ -1089,8 +1446,13 @@ impl MailApp {
                     self.notice(problem, true, cx);
                     return;
                 }
-                // Put together here: its commands are allowed here.
+                // Put together here: its commands are allowed here, and its
+                // extensions as installed here.
                 commands::approve(&self.backend.store, rule.commands());
+                extensions::approve(&self.backend.store, rule.extensions());
+                if rule.extensions().next().is_some() {
+                    self.load_extensions(cx);
+                }
                 match self.org_ui.editing.take() {
                     Some(i) if i < self.org.rules.len() => {
                         self.org.rules[i] = Rule {
@@ -1252,6 +1614,10 @@ impl MailApp {
             RuleKind::AutoReply => RuleAction::AutoReply(ui.template.clone()),
             RuleKind::PlaySound => RuleAction::PlaySound(Sound::Builtin(ui.sound)),
             RuleKind::RunCommand => RuleAction::RunCommand(text.clone()),
+            RuleKind::RunExtension if ui.extension.is_empty() => {
+                return Err(t!("manage-organize-choose-an-extension"));
+            }
+            RuleKind::RunExtension => RuleAction::RunExtension(ui.extension.clone()),
         };
         if let Some(problem) = action.problem() {
             return Err(problem);
@@ -1400,6 +1766,11 @@ impl MailApp {
         let saved = self.org.saved_searches.iter().any(|s| s.query == query);
         let everywhere = self.local_results.is_some();
         let searching_text = matches!(&self.body_matches, Some((q, None)) if *q == query);
+        // Mail found by meaning (Local AI's search model) besides the words.
+        let by_meaning = matches!(
+            &self.body_matches,
+            Some((q, Some(hits))) if *q == query && hits.similar_only() > 0
+        );
         let asking_servers = matches!(&self.undownloaded_search, Some((q, true)) if *q == query);
         Some(
             div()
@@ -1442,6 +1813,18 @@ impl MailApp {
                         Action::Organize(OrgAction::SearchEverywhere),
                         cx,
                     ))
+                })
+                .when(by_meaning && !searching_text, |d| {
+                    d.child(
+                        div()
+                            .id("search-by-meaning")
+                            .debug_selector(|| "search-by-meaning".into())
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(icon_el("sparkles", 11., c.muted))
+                            .child(t!("organize-includes-mail-similar-in-meaning")),
+                    )
                 })
                 // What is still being looked up goes after the links, in
                 // whatever room is left (basis 0, so it never wraps the row
@@ -1552,7 +1935,7 @@ impl MailApp {
 
     /// `search_texts_soon`; without `ask_servers`, the index is looked in
     /// again (more of it was filled in) and what servers found stays.
-    fn look_up_texts(&mut self, ask_servers: bool, cx: &mut Context<Self>) {
+    pub(super) fn look_up_texts(&mut self, ask_servers: bool, cx: &mut Context<Self>) {
         let typed = Self::value(&self.search, cx).trim().to_owned();
         // Not lowercased first: `OR` is an operator, `or` a word.
         let search = crate::manage::search::Search::parse(&typed);
@@ -1599,6 +1982,9 @@ impl MailApp {
                 }
                 this.body_matches = Some((typed.clone(), Some(Arc::new(hits))));
                 this.filter(cx);
+                // Then mail close in meaning, where searching by meaning
+                // is on (Local AI's search model), once typing pauses.
+                this.search_by_meaning_soon(typed.clone(), cx);
                 if ask_servers {
                     this.search_undownloaded_soon(typed, search.text_query(), cx);
                 }
@@ -1710,6 +2096,8 @@ impl MailApp {
     /// interface's thread. Called again as mail downloads; one pass runs
     /// at a time.
     pub(super) fn index_texts(&mut self, cx: &mut Context<Self>) {
+        // The vectors searching by meaning reads follow the same mail.
+        self.index_vectors(cx);
         if self.indexing {
             self.index_again = true;
             return;
@@ -1831,6 +2219,22 @@ impl MailApp {
                 cx,
             )
             .max_w(px(300.));
+        // How many messages a folder keeps pinned on top.
+        let pin_limit = self
+            .segmented(
+                "pin-limit",
+                (LEAST_PER_FOLDER..=MOST_PER_FOLDER)
+                    .map(|n| {
+                        (
+                            n.to_string(),
+                            act(OrgAction::SetPinLimit(n)),
+                            org.pin_limit() == n,
+                        )
+                    })
+                    .collect(),
+                cx,
+            )
+            .max_w(px(240.));
         let small = |t: String| div().text_size(c.ts(12.)).text_color(rgb(c.muted)).child(t);
         let row = |id: String, text: String, trailing: AnyElement| {
             div()
@@ -1868,6 +2272,11 @@ impl MailApp {
                 org.threaded,
                 act(OrgAction::ToggleThreaded),
                 cx,
+            ))
+            .row(self.setting_row(
+                t!("pins-per-folder"),
+                t!("pins-per-folder-detail"),
+                pin_limit,
             ));
         let saved = self.saved_search_rows(cx);
         let mut blocked = Rows::new();
@@ -1906,7 +2315,6 @@ impl MailApp {
                 )),
         );
         let mut rules = Rows::new();
-        let store = &self.backend.store;
         for (i, r) in org.rules.iter().enumerate() {
             let editing = self.org_ui.editing == Some(i);
             rules = rules.row(
@@ -1933,7 +2341,7 @@ impl MailApp {
                             })
                             .child(r.describe())
                             .when(r.stop, |d| d.child(small(t!("organize-then-stop").into())))
-                            .when(!r.commands().all(|c| commands::approved(store, c)), |d| {
+                            .when_some(self.rule_not_allowed(r), |d, (why, allow)| {
                                 d.child(
                                     div()
                                         .flex()
@@ -1944,13 +2352,9 @@ impl MailApp {
                                             div()
                                                 .text_size(c.ts(12.))
                                                 .text_color(rgb(c.danger))
-                                                .child(if commands::AVAILABLE {
-                                                    t!("organize-command-not-allowed-here")
-                                                } else {
-                                                    t!("manage-organize-commands-arent-run-here")
-                                                }),
+                                                .child(why),
                                         )
-                                        .when(commands::AVAILABLE, |d| {
+                                        .when(allow, |d| {
                                             d.child(self.button(
                                                 format!("allow-commands-{i}"),
                                                 t!("organize-allow-command"),
@@ -2019,6 +2423,7 @@ impl MailApp {
             .child(self.settings_group(t!("organize-blocked-senders"), blocked))
             .child(self.junk_settings(cx))
             .child(self.settings_group(t!("organize-rules"), rules))
+            .child(self.extension_settings(cx))
             // Last: a folder's Cleanup Rule… opens its editor at the bottom.
             .child(self.retention_settings(cx))
             .into_any_element()
@@ -2026,6 +2431,32 @@ impl MailApp {
 }
 
 impl MailApp {
+    /// Why rule `r` won't do all it says on this computer (a command not
+    /// allowed, an extension not installed or not allowed, as last read),
+    /// with whether allowing them here would do; `None` when it will.
+    fn rule_not_allowed(&self, r: &Rule) -> Option<(&'static str, bool)> {
+        let store = &self.backend.store;
+        let commands_blocked = !r.commands().all(|c| commands::approved(store, c));
+        let view = &self.ext_view;
+        let missing = view.loaded
+            && r.extensions()
+                .any(|id| !view.installed.iter().any(|e| e.id == id));
+        let blocked = view.loaded && !r.extensions().all(|id| view.allowed(id));
+        if !(commands_blocked || blocked) {
+            return None;
+        }
+        if !commands::AVAILABLE {
+            return Some((t!("manage-organize-commands-arent-run-here"), false));
+        }
+        Some(if commands_blocked {
+            (t!("organize-command-not-allowed-here"), true)
+        } else if missing {
+            (t!("organize-extension-not-installed-here"), false)
+        } else {
+            (t!("organize-extension-not-allowed-here"), true)
+        })
+    }
+
     /// Putting a rule together: its conditions (each added in turn), all
     /// or any of them, its actions in order, and whether later rules still
     /// apply.
@@ -2215,6 +2646,27 @@ impl MailApp {
                 )
                 .into_any_element(),
             ),
+            RuleKind::RunExtension if self.ext_view.installed.is_empty() => {
+                Some(small(t!("organize-no-extensions-yet").into()).into_any_element())
+            }
+            RuleKind::RunExtension => Some(
+                self.dropdown(
+                    "rule-extension",
+                    self.ext_view
+                        .installed
+                        .iter()
+                        .map(|e| {
+                            (
+                                e.name.clone(),
+                                act(OrgAction::RuleExtension(e.id.clone())),
+                                ui.extension == e.id,
+                            )
+                        })
+                        .collect(),
+                    cx,
+                )
+                .into_any_element(),
+            ),
             RuleKind::PlaySound => Some(
                 self.segmented(
                     "rule-sound",
@@ -2240,6 +2692,9 @@ impl MailApp {
             RuleKind::AutoReply if !templates.is_empty() => Some(t!("organize-reply-caption")),
             RuleKind::DeleteForever => Some(t!("organize-delete-caption")),
             RuleKind::RunCommand => Some(t!("organize-command-caption")),
+            RuleKind::RunExtension if !self.ext_view.installed.is_empty() => {
+                Some(t!("organize-extension-caption"))
+            }
             RuleKind::CopyTo => Some(t!("organize-copy-caption")),
             _ => None,
         };

@@ -63,6 +63,12 @@ widgets-order = Pedido { $number }
 
 widgets-no-recent-receipts = Nenhum recibo recente
 
+widgets-trips = Viagens
+
+widgets-trips-of = Viagens · { $account }
+
+widgets-no-upcoming-trips = Nenhuma viagem próxima
+
 widgets-view-all = { $count ->
         [one] Ver todos ({ $count })
        *[other] Ver todos ({ $count })
@@ -94,3 +100,7 @@ widgets-plasmoid-packages-about = Suas encomendas rastreadas recentes e o andame
 widgets-plasmoid-receipts = Recibos do Picacho
 
 widgets-plasmoid-receipts-about = Seus recibos e reembolsos recentes, do Picacho
+
+widgets-plasmoid-trips = Viagens do Picacho
+
+widgets-plasmoid-trips-about = Seus próximos voos, trens e estadias em hotéis, do Picacho

@@ -1,0 +1,42 @@
+#!/bin/sh
+# Picacho's command line on macOS: Picacho.app/Contents/Resources/bin/picacho
+# (scripts/bundle.sh). Put on PATH as a symbolic link (install-cli.sh beside
+# this folder makes one, as does a Homebrew cask's `binary` stanza), it
+# finds the app it's inside, wherever the link and the app are, and runs
+# the app's own program with the same arguments, standard input, output and
+# error, and exit status: `picacho unread`, `picacho mcp` for an AI agent.
+#
+# The program is started by its real path, not the link's: Picacho finds
+# its libraries (Contents/Frameworks) beside it. With no arguments, the app
+# is opened as the Finder would (`open`), not tied to this terminal
+# (PICACHO_CLI_NO_OPEN=1 runs its program here instead).
+#
+# Exit status 127 when the app's program isn't where it should be.
+
+self=$0
+# The links to this script, followed one at a time: macOS's readlink has
+# no -f before macOS 12.3. At most 40, as the system's own limit.
+hops=0
+while [ -L "$self" ]; do
+    hops=$((hops + 1))
+    if [ "$hops" -gt 40 ]; then
+        echo "picacho: too many symbolic links to $0" >&2
+        exit 127
+    fi
+    link=$(readlink -- "$self") || break
+    case $link in
+        /*) self=$link ;;
+        *) self=$(dirname -- "$self")/$link ;;
+    esac
+done
+# Contents/Resources/bin -> Contents.
+contents=$(cd -P -- "$(dirname -- "$self")/../.." 2>/dev/null && pwd -P) || contents=
+program=$contents/MacOS/picacho
+if [ -z "$contents" ] || [ ! -f "$program" ] || [ ! -x "$program" ]; then
+    echo "picacho: Picacho.app's program isn't beside $self (was the app moved or removed?)" >&2
+    exit 127
+fi
+if [ "$#" -eq 0 ] && [ -z "${PICACHO_CLI_NO_OPEN:-}" ]; then
+    exec open "$(dirname -- "$contents")"
+fi
+exec "$program" "$@"

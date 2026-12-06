@@ -1935,6 +1935,15 @@ fn newer_extensions_save_round_trips() -> Result<()> {
         Some(q) => assert_eq!((q.used_kib, q.limit_kib), (4, 0), "1 + 1 + 2 KiB"),
         None => assert!(!crate::sync::transport::reads_status_size()),
     }
+    // Settings → Storage's breakdown: each mailbox's size, largest first.
+    match b.server_folder_sizes(&a)? {
+        Some(folders) => {
+            let sizes: Vec<(&str, u64)> =
+                folders.iter().map(|f| (f.name.as_str(), f.bytes)).collect();
+            assert_eq!(sizes, [("Work", 2048), ("Drafts", 1024), ("INBOX", 1024)]);
+        }
+        None => assert!(!crate::sync::transport::reads_status_size()),
+    }
     // No Sent folder: one is made, marked for its use.
     let made = b.with_imap(&a, |c| c.standard_folder(a.provider, Folder::Sent))?;
     assert_eq!(made, "Sent");
@@ -2362,6 +2371,140 @@ fn mdn_sent_is_kept_locally_where_the_server_cannot() -> Result<()> {
     let again = b.sync(&a, Folder::Inbox, 300)?;
     assert!(again[0].mdn_sent);
     assert!(b.store.message(&m.id)?.unwrap().mdn_sent);
+    b.disconnect(&a.id);
+    let stores = server.join().unwrap();
+    assert!(stores.is_empty(), "{stores:?}");
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// A fake mailbox of one message (UID 7) whose PERMANENTFLAGS take new
+/// keywords where `keywords` says, keeping `$Pinned` as STOREs set it.
+/// Answers with the STOREs it was sent.
+fn pin_server(
+    listener: TcpListener,
+    acceptor: native_tls::TlsAcceptor,
+    keywords: bool,
+) -> std::thread::JoinHandle<Vec<String>> {
+    std::thread::spawn(move || {
+        let mut stores = Vec::new();
+        let mut pinned = false;
+        'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
+            while let Some((tag, command, _)) = p.command() {
+                let upper = command.to_ascii_uppercase();
+                let flags = if pinned {
+                    "\\Seen $Pinned Work"
+                } else {
+                    "\\Seen Work"
+                };
+                if upper.starts_with("LOGIN") {
+                } else if upper == "CAPABILITY" {
+                    p.send("* CAPABILITY IMAP4rev1\r\n");
+                } else if upper.starts_with("LIST") {
+                    p.send("* LIST () \"/\" INBOX\r\n");
+                } else if upper.starts_with("SELECT") {
+                    p.send(
+                        "* 1 EXISTS\r\n* OK [UIDVALIDITY 42] stable\r\n* OK [UIDNEXT 8] next\r\n",
+                    );
+                    if keywords {
+                        p.send("* OK [PERMANENTFLAGS (\\Seen \\Flagged \\*)] keywords\r\n");
+                    } else {
+                        p.send("* OK [PERMANENTFLAGS (\\Seen \\Flagged)] no keywords\r\n");
+                    }
+                } else if upper.starts_with("UID SEARCH") {
+                    p.send("* SEARCH 7\r\n");
+                } else if upper.starts_with("UID FETCH") {
+                    if upper.contains("HEADER") {
+                        let header = "From: Ana <ana@example.com>\r\nSubject: Keep on top\r\nDate: Sat, 24 Oct 2026 10:00:00 +0000\r\nMessage-ID: <top@example.com>\r\n\r\n";
+                        p.send(&format!(
+                            "* 1 FETCH (UID 7 FLAGS ({flags}) RFC822.SIZE 100 BODY[HEADER] {{{}}}\r\n{header})\r\n",
+                            header.len()
+                        ));
+                    } else {
+                        p.send(&format!("* 1 FETCH (UID 7 FLAGS ({flags}))\r\n"));
+                    }
+                } else if upper.starts_with("UID STORE") {
+                    if upper.contains("$PINNED") {
+                        pinned = upper.contains("+FLAGS");
+                    }
+                    stores.push(command);
+                } else if upper == "LOGOUT" {
+                    p.send(&format!("* BYE\r\n{tag} OK done\r\n"));
+                    break 'connections;
+                } else {
+                    panic!("Unexpected IMAP command: {command}");
+                }
+                p.ok(&tag);
+            }
+        }
+        stores
+    })
+}
+
+/// Pin to Top over IMAP: `$Pinned`, set and cleared with UID STORE, read
+/// back with the message's flags (and never shown as a label), apart from
+/// its star.
+#[test]
+fn pins_are_kept_as_an_imap_keyword() -> Result<()> {
+    let (cert, acceptor) = tls_fixture()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let server = pin_server(listener, acceptor, true);
+    let (b, mut a, path) = backend(&cert)?;
+    a.incoming_port = port;
+    let synced = b.sync(&a, Folder::Inbox, 300)?;
+    let m = synced[0].clone();
+    assert!(!m.pinned());
+    assert_eq!(m.labels(), ["Work"]);
+    b.set_pinned(&a, std::slice::from_ref(&m), true, 5)?;
+    let row = b.store.message(&m.id)?.unwrap();
+    assert!(row.pinned() && !row.starred);
+    // Read back from the server, as another mail app set it.
+    let again = b.sync(&a, Folder::Inbox, 300)?;
+    assert!(again[0].pinned());
+    assert_eq!(again[0].labels(), ["Work"], "$Pinned isn't a label");
+    assert_eq!(
+        b.store
+            .pinned_in_folder(&a.id, &Mailbox::Standard(Folder::Inbox).key(), 10)?,
+        std::slice::from_ref(&m.id)
+    );
+    b.set_pinned(&a, &again, false, 5)?;
+    assert!(!b.store.message(&m.id)?.unwrap().pinned());
+    b.disconnect(&a.id);
+    let stores = server.join().unwrap();
+    assert_eq!(
+        stores,
+        [
+            "UID STORE 7 +FLAGS.SILENT ($Pinned)",
+            "UID STORE 7 -FLAGS.SILENT ($Pinned)"
+        ]
+    );
+    assert!(crate::manage::pins::LocalPins::load(&b.store).is_empty());
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// Where a mailbox can't keep `$Pinned` (PERMANENTFLAGS without `\*`),
+/// the pin is kept on this computer, without a STORE, and survives the
+/// next check; unpinning forgets it.
+#[test]
+fn pins_are_kept_here_where_the_mailbox_cannot() -> Result<()> {
+    let (cert, acceptor) = tls_fixture()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let server = pin_server(listener, acceptor, false);
+    let (b, mut a, path) = backend(&cert)?;
+    a.incoming_port = port;
+    let m = b.sync(&a, Folder::Inbox, 300)?[0].clone();
+    b.set_pinned(&a, std::slice::from_ref(&m), true, 5)?;
+    let again = b.sync(&a, Folder::Inbox, 300)?;
+    assert!(!again[0].pinned(), "the server doesn't have it");
+    let org = crate::manage::organize::Organizing::load(&b.store);
+    assert!(org.is_pinned(&again[0]), "this computer does");
+    b.set_pinned(&a, &again, false, 5)?;
+    assert!(!crate::manage::organize::Organizing::load(&b.store).is_pinned(&again[0]));
     b.disconnect(&a.id);
     let stores = server.join().unwrap();
     assert!(stores.is_empty(), "{stores:?}");

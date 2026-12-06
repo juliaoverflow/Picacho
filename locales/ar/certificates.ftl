@@ -92,3 +92,6 @@ trust-valid = صالحة
 trust-valid-range = من { $from } إلى { $until }
 trust-serial = الرقم التسلسلي
 trust-and-more = ، و{ $n } أخرى
+trust-managed-connections = موثوق بها من مؤسستك للاتصالات
+trust-managed-smime = موثوق بها من مؤسستك لـ S/MIME
+trust-managed-both = موثوق بها من مؤسستك للاتصالات و S/MIME

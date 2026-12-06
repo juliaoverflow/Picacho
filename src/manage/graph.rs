@@ -11,7 +11,9 @@
 //! newest messages and asks only about cached ones that weren't listed,
 //! as for Proton.
 use super::*;
-use crate::sync::graph::{self, MailFolder, Message, Session, shown, well_known};
+use crate::sync::graph::{
+    self, MailFolder, Message, PIN_PROPERTY, PIN_TIME, Session, shown, well_known,
+};
 use crate::sync::rest::not_found;
 use serde_json::json;
 
@@ -158,6 +160,7 @@ impl Backend {
         Ok(session)
     }
     fn open_graph(&self, a: &Account, secret: &Secret) -> Result<Session> {
+        let _route = crate::sync::proxy::scope(&a.id);
         Session::open(
             &gmail::api_base(a, graph::BASE),
             &secret.access_token,
@@ -170,6 +173,7 @@ impl Backend {
         a: &Account,
         work: impl FnOnce(&Session) -> Result<T>,
     ) -> Result<T> {
+        let _route = crate::sync::proxy::scope(&a.id);
         let session = self.graph_session(a)?;
         let result = work(&session);
         if let Err(e) = &result {
@@ -182,6 +186,7 @@ impl Backend {
     }
     /// Signs in to check the account (adding or reconnecting it).
     pub(super) fn check_graph(&self, a: &Account, secret: &Secret) -> Result<()> {
+        let _route = crate::sync::proxy::scope(&a.id);
         let s = self.open_graph(a, secret)?;
         s.reload_folders()?;
         Ok(())
@@ -269,6 +274,7 @@ impl Backend {
         mail.remote_folder = remote;
         mail.unread = !m.read;
         mail.starred = m.flagged;
+        mail.set_pinned(m.pinned);
         mail.answered = matches!(m.last_verb, Some(102 | 103));
         mail.forwarded = m.last_verb == Some(104);
         if m.size > 0 {
@@ -544,13 +550,24 @@ impl Backend {
         if all.is_empty() {
             return Ok(());
         }
+        // A pin stays with its folder: pinned mail moved elsewhere is
+        // unpinned first (the property moves with the item).
+        let unpinning = if change.moves() {
+            unpin_patches(a, current.iter().filter(|m| m.pinned()))
+        } else {
+            Vec::new()
+        };
         self.with_graph(a, |s| match change {
             Change::Read(read) => s.update(&all, &json!({"isRead": read})),
             Change::Star(star) => s.update(
                 &all,
                 &json!({"flag": {"flagStatus": if *star { "flagged" } else { "notFlagged" }}}),
             ),
+            Change::Pin(true) => s.update(&all, &pin_patch(PIN_TIME)),
+            // Back to when it arrived, as Outlook leaves an unpinned message.
+            Change::Pin(false) => s.update_each(&unpin_patches(a, current.iter())),
             Change::Move(folder) => {
+                s.update_each(&unpinning)?;
                 let target = well_known_of(*folder).with_context(|| {
                     t!(
                         "manage-gmail-gmail-doesnt-move-mail-to",
@@ -566,6 +583,7 @@ impl Backend {
                     // Made elsewhere since the folders were read.
                     Err(_) => folder_id(&s.reload_folders()?, name)?,
                 };
+                s.update_each(&unpinning)?;
                 s.move_to(&all, &target)
             }
             Change::Label(name, on) => {
@@ -730,18 +748,49 @@ impl Backend {
     /// Items. Bcc recipients are named in it for Microsoft, which takes
     /// them out.
     /// With `hold_until`, Exchange keeps it and sends it then.
+    /// Sent as a shared mailbox whose copy is to be kept in its own Sent
+    /// Items (`delegation::copy_to`), it goes from that mailbox, where the
+    /// sign-in covers it and the mailbox can be reached; otherwise from
+    /// the account's, and the note returned says where its copy is.
     pub(super) fn send_graph(
         &self,
         a: &Account,
         d: &Draft,
         raw: &[u8],
         hold_until: Option<i64>,
-    ) -> Result<()> {
+    ) -> Result<Option<String>> {
+        use crate::manage::delegation;
         let raw = crate::sync::smtp::with_bcc(raw.to_vec(), d)?;
-        self.with_graph(a, |s| match hold_until {
-            Some(at) => s.send_later(&raw, at),
-            None => s.send(&raw),
-        })
+        let send = |from: Option<&str>| {
+            self.with_graph(a, |s| match hold_until {
+                Some(at) => s.send_later_from(&raw, at, from),
+                None => s.send_from(&raw, from),
+            })
+        };
+        let Some(mailbox) = delegation::copy_to(a, d) else {
+            return send(None).map(|()| None);
+        };
+        let granted = self
+            .credentials(a)
+            .is_ok_and(|s| delegation::graph_shared_granted(&s.extra_scopes));
+        if !granted {
+            send(None)?;
+            return Ok(Some(t!(
+                "manage-delegation-copy-not-allowed",
+                mailbox = mailbox.to_owned()
+            )));
+        }
+        match send(Some(mailbox)) {
+            Ok(()) => Ok(None),
+            Err(e) if delegation::shared_unreachable(&e) => {
+                send(None)?;
+                Ok(Some(t!(
+                    "manage-delegation-copy-unreachable",
+                    mailbox = mailbox.to_owned()
+                )))
+            }
+            Err(e) => Err(e),
+        }
     }
     /// Saves a copy of a message sent through another server in Sent Items,
     /// as a sent message (see `Session::import`).
@@ -896,6 +945,23 @@ impl Backend {
     }
 }
 
+/// Exchange's pin (`graph::PIN_PROPERTY`) set to `at`: `PIN_TIME` pins.
+fn pin_patch(at: &str) -> serde_json::Value {
+    json!({"singleValueExtendedProperties": [{"id": PIN_PROPERTY, "value": at}]})
+}
+/// The patches that unpin `mails`: each one's pin set back to when it
+/// arrived, which Graph can't remove (no extended property is deleted).
+fn unpin_patches<'a>(
+    a: &Account,
+    mails: impl Iterator<Item = &'a Mail>,
+) -> Vec<(String, serde_json::Value)> {
+    mails
+        .filter_map(|m| {
+            let id = graph_id(a, m)?.to_owned();
+            Some((id, pin_patch(&graph::graph_time(m.date.max(0)))))
+        })
+        .collect()
+}
 /// PR_LAST_VERB_EXECUTED set to `verb` (102 replied, 104 forwarded).
 fn last_verb(verb: i64) -> serde_json::Value {
     json!({"singleValueExtendedProperties": [{"id": "Integer 0x1081", "value": verb.to_string()}]})

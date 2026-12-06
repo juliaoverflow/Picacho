@@ -448,7 +448,9 @@ impl MailApp {
                     .find(|a| a.id == id)
                     .map(|a| a.email.clone())
             });
-            if saved.kind.available_here() {
+            if !crate::manage::policy::current().cloud_allowed(saved.kind) {
+                t!("cloud-settings-not-allowed", host = host)
+            } else if saved.kind.available_here() {
                 t!("cloud-settings-in-use", host = host)
             } else {
                 t!("cloud-settings-in-use-elsewhere", host = host)
@@ -456,14 +458,42 @@ impl MailApp {
         } else {
             t!("cloud-settings-not-set-up").to_owned()
         };
-        let mut rows = Rows::new()
-            .row(
+        let mut rows = Rows::new().row(
+            div()
+                .text_size(c.ts(12.))
+                .text_color(rgb(c.muted))
+                .child(t!("cloud-settings-explained")),
+        );
+        // The organization's policy may allow only some storages, or none.
+        let policy = crate::manage::policy::current();
+        if policy.limits_cloud_storage() {
+            let none = policy.disable_cloud_storage
+                || policy
+                    .allowed_cloud_storage
+                    .as_ref()
+                    .is_some_and(|a| a.iter().all(|k| !k.available_here()));
+            rows = rows.row(
                 div()
+                    .id("cloud-policy")
+                    .debug_selector(|| "cloud-policy".into())
                     .text_size(c.ts(12.))
                     .text_color(rgb(c.muted))
-                    .child(t!("cloud-settings-explained")),
-            )
-            .row(self.setting_row(t!("cloud-settings-kind"), "", kinds));
+                    .child(if none {
+                        t!("cloud-settings-turned-off-by-organization")
+                    } else {
+                        t!("cloud-settings-limited-by-organization")
+                    }),
+            );
+            if none {
+                return rows.row(
+                    div()
+                        .text_size(c.ts(12.))
+                        .text_color(rgb(c.muted))
+                        .child(state),
+                );
+            }
+        }
+        let mut rows = rows.row(self.setting_row(t!("cloud-settings-kind"), "", kinds));
         if ui.kind.uses_account() {
             let accounts = self.cloud_accounts(ui.kind);
             rows =

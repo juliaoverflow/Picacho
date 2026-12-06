@@ -42,11 +42,6 @@ server-extras-took-relayed-mail =
        *[other] { $n } הודעות נמשכו לדואר הנכנס.
     }
 
-server-extras-tls-reports-for = דוחות TLS עבור { $domain }
-server-extras-tls-reports-caption = האם שרתי דואר שמוסרים דואר לדומיין שלכם מתבקשים לדווח איך עברה ההצפנה (TLS-RPT).
-
-server-extras-tls-reports-go-to = שרתי דואר שולחים את הדוחות שלהם אל { $to }.
-server-extras-no-tls-reports = { $domain } אינו מבקש דוחות TLS. כדי לקבל אותם, פרסמו רשומת TXT ב-_smtp._tls.{ $domain } כמו “v=TLSRPTv1; rua=mailto:reports@{ $domain }”.
 server-extras-add-note = הוספת הערה
 server-extras-note = הערה
 server-extras-the-server-kept-no-note = השרת לא שמר את ההערה.
@@ -60,3 +55,14 @@ server-extras-shared-with-everyone = משותף עם כולם
 server-extras-the-server-kept-the-search = השרת לא הסיר את החיפוש.
 
 server-extras-search-removed-from-the-server = “{ $name }” הוסר מהשרת.
+
+server-extras-domain-health-for = תקינות הדומיין { $domain }
+server-extras-domain-health-caption = בודק את רשומות ה־DNS שמאפשרות לשרתי דואר אחרים לסמוך על דואר מהדומיין שלך ולמסור אליו בבטחה: SPF,‏ DKIM,‏ DMARC,‏ MX,‏ MTA-STS,‏ DANE,‏ TLS-RPT,‏ BIMI ומדריך מפתחות הרשת (WKD).
+server-extras-health-check = בדיקה
+server-extras-health-result = תוצאה
+server-extras-health-details = פרטים
+server-extras-health-good = תקין
+server-extras-health-weak = אפשר לחזק
+server-extras-health-bad = דורש טיפול
+server-extras-health-absent = לא מוגדר
+server-extras-health-unknown = לא ניתן לבדוק

@@ -90,3 +90,253 @@ applock-answer-desktop-search-while-encrypted = الإجابة عن بحث سط�
 applock-answer-desktop-search-while-encrypted-caption = يستطيع أي برنامج في جلسة سطح مكتبك أن يسأل بحث Picacho. وعند الإيقاف لا يجد بحث سطح المكتب أي بريد ما دامت قاعدة البيانات مشفّرة.
 applock-system-authentication-caption = يقبل ما يقبله تسجيل دخول حاسوبك، مثل كلمة مرور حسابك.
 applock-windows-hello-caption = يقبل وجهك أو بصمتك أو رقم PIN الخاص بـ Windows Hello.
+
+# src/display/applock_keys.rs: security keys in the app lock and for the database.
+
+applock-keys-security-key-pin = رقم PIN لمفتاح الأمان
+
+applock-keys-that-key-doesnt-unlock = لا يفتح مفتاح الأمان هذا قفل Picacho.
+
+applock-keys-security-key-n = مفتاح الأمان { $n }
+
+applock-keys-the-key-unlocks-picacho = صار مفتاح الأمان يفتح قفل Picacho
+
+applock-keys-the-key-opens-the-database = صار مفتاح الأمان يفتح قاعدة البيانات المحلية
+
+applock-keys-the-keychain-keeps-the-key-again = عادت سلسلة مفاتيح النظام تحفظ مفتاح قاعدة البيانات
+
+applock-keys-continue = متابعة
+
+applock-keys-use-security-key = استخدام مفتاح الأمان
+
+applock-keys-remove = إزالة
+
+applock-keys-unlock-with-a-security-key = فتح القفل بمفتاح أمان
+
+applock-keys-unlock-caption = وصّل مفتاح أمان FIDO2 (YubiKey أو Nitrokey أو SoloKey أو Token2…) والمسه، وأدخل رقم PIN إن كان له رقم. يلزمه امتداد hmac-secret الموجود في معظم مفاتيح FIDO2.
+
+applock-keys-require-a-security-key-to-open = طلب مفتاح أمان لفتح Picacho
+
+applock-keys-database-off-caption = يحفظ مفتاح قاعدة البيانات محميًا بمفتاح الأمان فقط، لا في سلسلة مفاتيح النظام: يُفتح Picacho عند توصيل مفتاح ولمسه. ولا يُتحقق من البريد في الخلفية حتى ذلك الحين. أعدّ مفتاحًا احتياطيًا أيضًا: فبدون أي مفتاح لا يمكن قراءة قاعدة البيانات.
+
+applock-keys-database-on-caption = لا يُحفظ مفتاح قاعدة البيانات إلا محميًا بهذه المفاتيح. يُفتح Picacho عند توصيل أحدها ولمسه، ولا يُتحقق من البريد في الخلفية حتى ذلك الحين. وإزالة آخر مفتاح تعيد مفتاح قاعدة البيانات إلى سلسلة مفاتيح النظام.
+
+applock-keys-add-security-key = إضافة مفتاح أمان
+
+applock-keys-add-another-key = إضافة مفتاح آخر
+
+applock-keys-use-your-security-key-or = استخدم مفتاح الأمان أو أدخل رمز المرور.
+
+applock-required-by-organization = تطلب مؤسستك قفل التطبيق، لذا لا يمكن إيقافه.
+
+applock-encryption-required-by-organization = تطلب مؤسستك تشفير قاعدة البيانات المحلية، لذا لا يمكن فك تشفيرها.
+
+applock-policy-encrypting = تطلب مؤسستك تشفير قاعدة البيانات المحلية: جارٍ تشفيرها الآن.
+
+applock-policy-encryption-failed = تطلب مؤسستك تشفير قاعدة البيانات المحلية، لكن تعذّر ذلك: { $e }. سيحاول Picacho مرة أخرى عند فتحه في المرة القادمة.
+
+applock-policy-choose-passcode = اختيار رمز مرور
+
+applock-policy-choose-passcode-caption = تطلب مؤسستك رمز مرور من 4 أحرف على الأقل لفتح Picacho.
+
+applock-policy-lock-after-caption = { $minutes ->
+        [0] تطلب مؤسستك رمز المرور فور مغادرة Picacho.
+        [one] تسمح مؤسستك بدقيقة واحدة على الأكثر.
+        [two] تسمح مؤسستك بدقيقتين على الأكثر.
+        [few] تسمح مؤسستك بـ { $minutes } دقائق على الأكثر.
+        [many] تسمح مؤسستك بـ { $minutes } دقيقة على الأكثر.
+       *[other] تسمح مؤسستك بـ { $minutes } دقيقة على الأكثر.
+    }
+
+applock-policy-title = تديرها مؤسستك
+
+applock-policy-explained = تحدد سياسة مؤسستك هذه الإعدادات، ولا يمكن تغييرها هنا:
+
+applock-policy-read-from = قُرئت من { $sources }.
+
+applock-policy-sets-encryption = قاعدة البيانات المحلية مشفّرة.
+
+applock-policy-sets-lock = قفل التطبيق قيد التشغيل.
+
+applock-policy-sets-lock-after = { $minutes ->
+        [0] يُقفل Picacho فور مغادرته.
+        [one] يُقفل Picacho بعد دقيقة واحدة على الأكثر من الابتعاد عنه.
+        [two] يُقفل Picacho بعد دقيقتين على الأكثر من الابتعاد عنه.
+        [few] يُقفل Picacho بعد { $minutes } دقائق على الأكثر من الابتعاد عنه.
+        [many] يُقفل Picacho بعد { $minutes } دقيقة على الأكثر من الابتعاد عنه.
+       *[other] يُقفل Picacho بعد { $minutes } دقيقة على الأكثر من الابتعاد عنه.
+    }
+
+applock-policy-sets-no-external-ai = لا يُرسل البريد أبدًا إلى خدمات ترجمة أو ذكاء اصطناعي خارج هذا الجهاز.
+
+applock-policy-sets-no-cloud = لا تُشارك المرفقات الكبيرة من التخزين السحابي.
+
+applock-policy-sets-cloud-only = لا تُشارك المرفقات الكبيرة إلا من { $storages }.
+
+applock-policy-sets-proxy-locked = تسير الاتصالات على النحو الذي تحدده (الإعدادات ← الشبكة).
+
+applock-policy-sets-proxy-default = تسير الاتصالات على النحو الذي تقترحه إلى أن تختار غيره (الإعدادات ← الشبكة).
+
+applock-policy-sets-authorities = { $count ->
+        [one] يُوثق بجهة إصدار شهادات واحدة (الإعدادات ← الشبكة).
+        [two] يُوثق بجهتي إصدار شهادات (الإعدادات ← الشبكة).
+        [few] يُوثق بـ { $count } جهات إصدار شهادات (الإعدادات ← الشبكة).
+        [many] يُوثق بـ { $count } جهة إصدار شهادات (الإعدادات ← الشبكة).
+       *[other] يُوثق بـ { $count } جهة إصدار شهادات (الإعدادات ← الشبكة).
+    }
+
+applock-policy-sets-sso = تسجّل العناوين في { $domains } الدخول عبر { $issuer }.
+
+applock-policy-sets-no-cli-automation = لا يمكن للبرامج أن تسأل Picacho عن البريد عبر سطر الأوامر.
+
+applock-policy-sets-no-mcp = لا يمكن لوكلاء الذكاء الاصطناعي (خوادم Model Context Protocol) أن يسألوا Picacho عن البريد.
+
+applock-policy-sets-no-automation = لا يمكن للبرامج أن تسأل Picacho عن البريد.
+
+applock-policy-sets-automation-scopes = لا يمكن منح البرامج إلا { $scopes }.
+
+applock-policy-unreadable = تعذّرت قراءة السياسة في { $source }: { $error }
+
+applock-policy-insecure = يمكن لغير مسؤولي النظام تغيير { $path }، لذا لا يُستخدم.
+
+applock-policy-invalid = قيمة { $key } في السياسة غير صالحة، لذا لا تُستخدم.
+
+applock-policy-invalid-restricting = قيمة { $key } في السياسة غير صالحة، لذا لا يُسمح للبرامج على هذا الكمبيوتر بأي شيء كان يمكن أن تسمح به.
+
+applock-policy-unknown = { $key } في السياسة ليس إعدادًا يعرفه Picacho.
+
+applock-policy-certificate = شهادة السياسة { $entry } غير موثوق بها: { $error }
+
+applock-policy-path-not-absolute = يُحدَّد ملف الشهادة بمساره الكامل
+
+applock-policy-too-large = إنه أكبر من اللازم
+
+applock-policy-not-an-object = إنه ليس كائن JSON
+
+applock-programs-title = البرامج على هذا الكمبيوتر
+
+applock-programs-pause = إيقاف وصول الوكلاء مؤقتًا
+
+applock-programs-pause-caption = يمنع السكربتات ووكلاء الذكاء الاصطناعي من الحصول على أي شيء عن بريدك فورًا، مهما سمحت به أدناه. تبقى اختياراتك محفوظة إلى أن توقف هذا الخيار.
+
+applock-programs-pause-on-caption = وصول الوكلاء متوقف مؤقتًا: لا تحصل البرامج على شيء عن بريدك إلى أن توقف هذا الخيار. ويمكنها مع ذلك قفل Picacho.
+
+applock-programs-scope = ما يمكن للبرامج أن تسأل عنه
+
+applock-programs-scope-off = لا شيء
+
+applock-programs-scope-read-metadata = الأعداد والمرسلون
+
+applock-programs-scope-read-body = قراءة البريد
+
+applock-programs-scope-triage-and-drafts = القراءة والمسودات
+
+applock-programs-scope-pim-write = القراءة والمسودات والتقويمات
+
+applock-programs-scope-off-caption = لا تحصل البرامج التي تعمل باسمك، مثل السكربتات ووكلاء الذكاء الاصطناعي التي تستخدم «picacho»، على أي شيء عن بريدك. ويمكنها مع ذلك قفل Picacho.
+
+applock-programs-scope-read-metadata-caption = يمكن للبرامج عدّ البريد غير المقروء، والتحقق من وصول بريد جديد، والبحث بالمرسل والموضوع والتاريخ والمجلد والعلامات. ولا ترى أبدًا ما تقوله الرسالة.
+
+applock-programs-scope-read-body-caption = ويمكن للبرامج أيضًا البحث فيما تقوله الرسائل ورؤية معاينتها.
+
+applock-programs-scope-triage-and-drafts-caption = ويمكن للبرامج أيضًا كتابة المسودات وتغييرها وحذفها وفتح رسائل جديدة لتكملها بنفسك. ولا يُرسل شيء بدونك.
+
+applock-programs-scope-pim-write-caption = ويمكن للبرامج أيضًا تغيير التقويمات وجهات الاتصال والمهام، حيث يسمح لها Picacho بذلك.
+
+applock-programs-scopes-by-organization = تختار مؤسستك أيًّا من هذه الخيارات يمكن منحه للبرامج.
+
+applock-programs-scope-not-allowed = لا تسمح مؤسستك بمنح البرامج هذا الخيار.
+
+applock-programs-cli-off-by-organization = لا تسمح مؤسستك للبرامج بأن تسأل Picacho عن البريد عبر سطر الأوامر.
+
+applock-programs-accounts = الحسابات التي تراها البرامج
+
+applock-programs-accounts-caption = لا تعرف البرامج شيئًا عن حساب أُوقف هنا. والحسابات التي تضيفها لاحقًا تكون متوقفة بمجرد إيقاف أحد الحسابات.
+
+applock-programs-choose-folders = اختيار المجلدات
+
+applock-programs-hide-folders = إخفاء المجلدات
+
+applock-programs-hide-codes = إخفاء رموز تسجيل الدخول عن البرامج
+
+applock-programs-hide-codes-caption = تُعرض الرموز في ما تقرؤه البرامج على شكل نقاط.
+
+applock-programs-hide-secrets = إخفاء كلمات المرور والمفاتيح عن البرامج
+
+applock-programs-hide-secrets-caption = تُحذف كلمات المرور والرموز المميزة والمفاتيح من ما تقرؤه البرامج.
+
+applock-programs-allowed-folders = المجلدات المخفية التي يمكن للبرامج استخدامها
+
+applock-programs-allowed-folders-caption = لا يمكن للبرامج إرفاق ملفات من مجلدات يبدأ اسمها بنقطة (مثل ‎.ssh أو ‎.config)، حيث تُحفظ المفاتيح والإعدادات، ولا حفظ المرفقات فيها. أضف مجلدًا هنا للسماح لها باستخدامه رغم ذلك؛ وتبقى المجلدات المخفية داخله ممنوعة.
+
+applock-programs-add-allowed-folder = إضافة مجلد…
+
+applock-programs-choose-allowed-folder = اختر مجلدًا يمكن للبرامج استخدامه
+
+applock-programs-remove-allowed-folder = إزالة
+
+applock-programs-folder-refused = لا يمكن منح البرامج «{ $path }» ({ $reason }): إنه أحد مجلدات النظام أو بيانات تطبيق خاصة به أو بيانات Picacho.
+
+applock-programs-too-many-folders = يمكن منح البرامج { $max } مجلدات على الأكثر.
+
+applock-programs-locked-and-encrypted = أثناء قفل Picacho، لا ترى البرامج أي بريد. ولا ترى أبدًا ما تقوله الرسائل المشفّرة من طرف إلى طرف، ولا البريد في صناديق Proton أو Pinal Mail ذات الوصول الصفري.
+
+applock-activity-title = نشاط الوكلاء
+
+applock-activity-log = طلبات من البرامج
+
+applock-activity-caption = ما سألت عنه السكربتات ووكلاء الذكاء الاصطناعي Picacho على هذا الكمبيوتر: متى، ومن أي ملف تعريف، وما طلبته، والحساب، وكيف انتهى الطلب. ولا يُسجَّل أبدًا ما تقوله الرسائل ولا ما بُحث عنه. يُحتفظ بأحدث { $kept } طلب.
+
+applock-activity-refresh = تحديث
+
+applock-activity-clear = مسح السجل
+
+applock-activity-show-more = عرض المزيد
+
+applock-activity-loading = جارٍ التحميل…
+
+applock-activity-empty = لم تسأل أي برامج Picacho عن شيء بعد.
+
+applock-activity-client-cli = سطر الأوامر
+
+applock-activity-client-mcp = وكيل ذكاء اصطناعي (MCP)
+
+applock-activity-all-accounts = كل الحسابات
+
+applock-activity-in-profile = { $account } · ملف التعريف «{ $profile }»
+
+applock-activity-status-ok = تمت الإجابة
+
+applock-activity-status-partial = تم جزئيًا
+
+applock-activity-status-dry-run = فُحص ولم يُنفَّذ
+
+applock-activity-status-paused = رُفض: وصول الوكلاء متوقف مؤقتًا
+
+applock-activity-status-scope = رُفض: غير مسموح
+
+applock-activity-status-policy = رفضته مؤسستك
+
+applock-activity-status-locked = رُفض: كان Picacho مقفلًا
+
+applock-activity-status-no-such-account = لا يوجد هذا الحساب
+
+applock-activity-status-no-such-message = لا توجد هذه الرسالة
+
+applock-activity-status-declined = لم يُنفَّذ: لم تسمح به
+
+applock-activity-status-confirmation-required = لم يُنفَّذ: احتاج إلى تأكيدك
+
+applock-activity-status-failed = فشل ({ $code })
+
+applock-activity-unknown-command = طلب غير مقروء
+
+applock-activity-status-busy = رُفض: طلبات كثيرة في وقت واحد
+
+applock-activity-status-cancelled = أُلغي
+
+applock-activity-status-unreadable = رُفض: تعذّرت قراءته
+
+applock-programs-mcp-off-by-organization = لا تسمح مؤسستك لوكلاء الذكاء الاصطناعي بأن يسألوا Picacho عن البريد عبر «picacho mcp».
+
+applock-activity-client-other = برنامج آخر

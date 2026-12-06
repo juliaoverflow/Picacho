@@ -1,6 +1,11 @@
 use super::*;
 use std::prelude::v1::test;
 
+/// No conversation split or merged by hand.
+fn none() -> ThreadOverrides {
+    ThreadOverrides::default()
+}
+
 fn mail(id: &str, subject: &str, message_id: &str, references: &str, date: i64) -> Mail {
     let mut m = Mail {
         id: id.into(),
@@ -76,12 +81,12 @@ fn a_conversation_gathers_replies_oldest_first() {
         mail("2-copy", "Re: Plans", "<b@x>", "<a@x>", 200),
         mail("lunch", "Lunch", "<l@x>", "", 250),
     ];
-    let rows = conversation(&messages, &messages[0]);
+    let rows = conversation(&messages, &messages[0], &none());
     let ids: Vec<&str> = rows.iter().map(|&i| messages[i].id.as_str()).collect();
     // A message with the subject joins a reply's conversation by subject
     // (one of the two is a reply), and copies count once.
     assert_eq!(ids, ["other", "1", "2", "3"]);
-    let rows = conversation(&messages, &messages[5]);
+    let rows = conversation(&messages, &messages[5], &none());
     assert_eq!(rows, [5]);
 }
 
@@ -93,5 +98,72 @@ fn server_thread_ids_settle_it() {
     b.set_thread_id("T2");
     let messages = [a, b];
     // Gmail's thread ids differ: other conversations, references aside.
-    assert_eq!(conversation(&messages, &messages[0]), [0]);
+    assert_eq!(conversation(&messages, &messages[0], &none()), [0]);
+}
+
+/// Replies are listed under what they answer, depth first, oldest first.
+#[test]
+fn a_conversation_is_arranged_by_replies() {
+    let messages = [
+        mail("root", "Plans", "<a@x>", "", 100),
+        mail("b", "Re: Plans", "<b@x>", "<a@x>", 200),
+        mail("c", "Re: Plans", "<c@x>", "<a@x>", 300),
+        // Answers b, though c came between.
+        mail("d", "Re: Plans", "<d@x>", "<a@x> <b@x>", 400),
+        // Its parent (<gone@x>) wasn't loaded: under the nearest that was.
+        mail("e", "Re: Plans", "<e@x>", "<a@x> <c@x> <gone@x>", 500),
+        // Joined by subject alone: a branch of its own.
+        mail("f", "Re: Plans", "<f@x>", "", 600),
+    ];
+    let rows: Vec<usize> = (0..messages.len()).collect();
+    let tree = reply_tree(&messages, &rows);
+    let shown: Vec<(&str, usize)> = tree
+        .iter()
+        .map(|r| (messages[r.index].id.as_str(), r.depth))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("root", 0),
+            ("b", 1),
+            ("d", 2),
+            ("c", 1),
+            ("e", 2),
+            ("f", 0)
+        ]
+    );
+    assert_eq!(tree[2].parent, Some(1));
+    assert_eq!(tree[0].parent, None);
+}
+
+/// References that loop list each message once; a deep chain doesn't
+/// recurse.
+#[test]
+fn looping_references_and_deep_chains() {
+    let messages = [
+        mail("a", "Loop", "<a@x>", "<b@x>", 1),
+        mail("b", "Re: Loop", "<b@x>", "<a@x>", 2),
+        mail("self", "Re: Loop", "<s@x>", "<s@x>", 3),
+    ];
+    let rows: Vec<usize> = (0..messages.len()).collect();
+    let tree = reply_tree(&messages, &rows);
+    let shown: Vec<(&str, usize)> = tree
+        .iter()
+        .map(|r| (messages[r.index].id.as_str(), r.depth))
+        .collect();
+    assert_eq!(shown, [("self", 0), ("a", 0), ("b", 1)]);
+    let chain: Vec<Mail> = (0..20_000)
+        .map(|i| {
+            let refs = if i == 0 {
+                String::new()
+            } else {
+                format!("<{}@x>", i - 1)
+            };
+            mail(&i.to_string(), "Chain", &format!("<{i}@x>"), &refs, i)
+        })
+        .collect();
+    let rows: Vec<usize> = (0..chain.len()).collect();
+    let tree = reply_tree(&chain, &rows);
+    assert_eq!(tree.len(), 20_000);
+    assert_eq!(tree.last().unwrap().depth, 19_999);
 }

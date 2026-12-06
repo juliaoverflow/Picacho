@@ -329,3 +329,23 @@ local-folders-plain-text = Texto simples
 local-folders-load-remote = Carregar conteúdo remoto
 
 local-folders-save-attachment = Salvar { $name }
+
+local-folders-synced = Mantidas em sincronia por outro app (mbsync, offlineimap)
+
+local-folders-synced-on = Os arquivos das Pastas locais permanecem em texto simples para o app que as sincroniza, e as alterações que ele faz aparecem aqui conforme acontecem.
+
+local-folders-synced-off = Os arquivos das Pastas locais voltam a ser criptografados enquanto os dados do Picacho forem.
+
+local-folders-synced-needs-location = Apenas um local que você escolheu pode ser mantido em sincronia por outro app.
+
+local-folders-layout-nested = Pastas dentro de pastas (“Verbatim” do mbsync)
+
+local-folders-layout-maildir-plus = Maildir++: Caixa de entrada no topo, .Pasta.Subpasta
+
+local-folders-layout-flat = Plano: Pasta.Subpasta (offlineimap)
+
+local-folders-name-dots-flat = Nomes de pastas não podem ter ponto aqui: este local separa as pastas com pontos.
+
+local-folders-inbox-is-the-root = Em um local Maildir++, a caixa de entrada é o próprio local: ela não tem pastas dentro e nenhuma outra pasta pode se chamar INBOX.
+
+local-folders-synced-zero-access = A criptografia própria desta mensagem não pode ser mantida em uma pasta que outro app sincroniza: ela chegaria legível ao servidor desse app.

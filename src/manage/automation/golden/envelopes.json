@@ -1,0 +1,2252 @@
+{
+  "done": {
+    "accounts": {
+      "command": "accounts",
+      "data": {
+        "accounts": [
+          {
+            "email": "ana@example.com",
+            "id": "a1",
+            "name": "Work",
+            "provider": "imap",
+            "shown": true,
+            "unread": null,
+            "zero_access": false
+          }
+        ],
+        "has_more": true,
+        "next_cursor": "eyJ2IjoxfQ",
+        "total": 3
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "action_items_extract": {
+      "command": "action_items_extract",
+      "data": {
+        "items": [
+          {
+            "date": 1699000000,
+            "due": {
+              "all_day": true,
+              "at": 1700000000,
+              "local": "2023-11-14"
+            },
+            "from": "Bo <bo@example.org>",
+            "id": "m1",
+            "message_id": "<m1@example.org>",
+            "sentence": "Please send the slides by Friday.",
+            "summary": "Send the slides",
+            "urgent": false
+          },
+          {
+            "date": 0,
+            "due": null,
+            "from": "",
+            "id": "",
+            "message_id": "",
+            "sentence": "[ ] book the room",
+            "summary": "Book the room",
+            "urgent": true
+          }
+        ],
+        "tasks": {
+          "added": [
+            {
+              "account": "ana@example.com",
+              "all_day": true,
+              "completed_at": null,
+              "content_status": "ok",
+              "due": 1700006400,
+              "due_local": "2023-11-15",
+              "list": "https://dav.example.org/cal/errands/",
+              "list_name": "Errands",
+              "notes": "Could you send it?\n\nFrom Bo",
+              "parent": "p1@example.org",
+              "priority": 1,
+              "repeats": false,
+              "status": "not_started",
+              "tags": [
+                "legal"
+              ],
+              "title": "Send the signed contract",
+              "uid": "t1@example.org",
+              "url": "mid:m1@example.org",
+              "writable": true
+            }
+          ],
+          "already": 1,
+          "failed": "The server didn't answer.",
+          "list": "https://dav.example.org/cal/errands/",
+          "list_name": "Errands",
+          "not_added": 0
+        },
+        "thread": {
+          "id": "m2",
+          "kept_in_memory": 0,
+          "not_downloaded": 1,
+          "read": 3,
+          "subject": "Launch",
+          "total": 3
+        },
+        "untrusted_content": true
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "attachment_list": {
+      "command": "attachment_list",
+      "data": {
+        "attachments": [
+          {
+            "file_name": "invoice.pdf",
+            "mime": "application/pdf",
+            "name": "invoice.pdf",
+            "part": 1,
+            "size": 8,
+            "status": "ok"
+          },
+          {
+            "file_name": "bashrc",
+            "mime": "text/plain",
+            "name": "../../.bashrc",
+            "part": 2,
+            "size": 23,
+            "status": "not_downloaded"
+          }
+        ],
+        "id": "m1",
+        "total": 2,
+        "untrusted_content": true
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "attachment_save": {
+      "command": "attachment_save",
+      "data": {
+        "saved": {
+          "id": "m1",
+          "mime": "application/pdf",
+          "name": "invoice.pdf",
+          "part": 1,
+          "path": "/home/ana/Downloads/invoice.pdf",
+          "replaced": false,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "size": 8
+        }
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "calendar_event_create": {
+      "command": "calendar_event_create",
+      "data": {
+        "event": {
+          "account": "ana@example.com",
+          "all_day": false,
+          "attendees": [
+            {
+              "email": "ana@example.com",
+              "name": "Ana",
+              "status": "accepted"
+            }
+          ],
+          "busy": true,
+          "calendar": "https://dav.example.org/cal/home/",
+          "calendar_name": "Home",
+          "categories": [
+            "Work"
+          ],
+          "content_status": "ok",
+          "description": "Daily.\nBring notes.",
+          "end": 1700011800,
+          "end_local": "2023-11-15T02:30",
+          "location": "Room 1",
+          "meeting": "https://meet.example.org/abc",
+          "occurrence": 1700010000,
+          "organizer": "bo@example.org",
+          "recurring": true,
+          "start": 1700010000,
+          "start_local": "2023-11-15T02:00",
+          "status": "confirmed",
+          "time_zone": "Europe/Berlin",
+          "title": "Standup",
+          "uid": "e1@example.org",
+          "url": "https://example.org/standup",
+          "writable": false
+        }
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "calendar_event_update": {
+      "command": "calendar_event_update",
+      "data": {
+        "event": {
+          "account": "ana@example.com",
+          "all_day": false,
+          "attendees": [
+            {
+              "email": "ana@example.com",
+              "name": "Ana",
+              "status": "accepted"
+            }
+          ],
+          "busy": true,
+          "calendar": "https://dav.example.org/cal/home/",
+          "calendar_name": "Home",
+          "categories": [
+            "Work"
+          ],
+          "content_status": "ok",
+          "description": "Daily.\nBring notes.",
+          "end": 1700011800,
+          "end_local": "2023-11-15T02:30",
+          "location": "Room 1",
+          "meeting": "https://meet.example.org/abc",
+          "occurrence": 1700010000,
+          "organizer": "bo@example.org",
+          "recurring": true,
+          "start": 1700010000,
+          "start_local": "2023-11-15T02:00",
+          "status": "confirmed",
+          "time_zone": "Europe/Berlin",
+          "title": "Standup",
+          "uid": "e1@example.org",
+          "url": "https://example.org/standup",
+          "writable": false
+        }
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "calendar_events": {
+      "command": "calendar_events",
+      "data": {
+        "events": [
+          {
+            "account": "ana@example.com",
+            "all_day": false,
+            "attendees": [
+              {
+                "email": "ana@example.com",
+                "name": "Ana",
+                "status": "accepted"
+              }
+            ],
+            "busy": true,
+            "calendar": "https://dav.example.org/cal/home/",
+            "calendar_name": "Home",
+            "categories": [
+              "Work"
+            ],
+            "content_status": "ok",
+            "description": "Daily.\nBring notes.",
+            "end": 1700011800,
+            "end_local": "2023-11-15T02:30",
+            "location": "Room 1",
+            "meeting": "https://meet.example.org/abc",
+            "occurrence": 1700010000,
+            "organizer": "bo@example.org",
+            "recurring": true,
+            "start": 1700010000,
+            "start_local": "2023-11-15T02:00",
+            "status": "confirmed",
+            "time_zone": "Europe/Berlin",
+            "title": "Standup",
+            "uid": "e1@example.org",
+            "url": "https://example.org/standup",
+            "writable": false
+          }
+        ],
+        "from": 1700000000,
+        "has_more": false,
+        "next_cursor": null,
+        "to": 1700604800,
+        "total": 1,
+        "untrusted_content": true
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "calendar_freebusy": {
+      "command": "calendar_freebusy",
+      "data": {
+        "attendees": [
+          {
+            "attendee": "bo@example.org",
+            "away": [],
+            "busy": [
+              {
+                "end": 1700011800,
+                "start": 1700010000
+              }
+            ]
+          }
+        ],
+        "attendees_error": "The server didn't answer.",
+        "busy": [
+          {
+            "end": 1700013600,
+            "start": 1700010000
+          }
+        ],
+        "free": [
+          {
+            "end": 1700020800,
+            "start": 1700013600
+          }
+        ],
+        "from": 1700000000,
+        "length_minutes": 30,
+        "to": 1700604800,
+        "working_hours": {
+          "days": [
+            "MO",
+            "TU"
+          ],
+          "from": "09:00",
+          "time_zone": "Europe/Berlin",
+          "until": "17:00"
+        }
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "calendar_list": {
+      "command": "calendar_list",
+      "data": {
+        "calendars": [
+          {
+            "account": "ana@example.com",
+            "color": "#3366ff",
+            "default": true,
+            "events": true,
+            "id": "https://dav.example.org/cal/home/",
+            "name": "Home",
+            "subscribed": false,
+            "tasks": false,
+            "writable": true,
+            "zero_access": false
+          }
+        ],
+        "has_more": true,
+        "next_cursor": "eyJ2IjoxfQ",
+        "total": 2
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "compose": {
+      "command": "compose",
+      "data": {
+        "waits_for_unlock": true
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "contacts_get": {
+      "command": "contacts_get",
+      "data": {
+        "contact": {
+          "account": "",
+          "address_book": "",
+          "addresses": [],
+          "anniversary": "",
+          "birthday": "",
+          "emails": [
+            "bo@example.org"
+          ],
+          "group": false,
+          "has_photo": true,
+          "id": "c1",
+          "impps": [],
+          "kind": "",
+          "members": [],
+          "name": "Bo Lee",
+          "nicknames": [],
+          "note": "Met at the conference.",
+          "org": "",
+          "phones": [],
+          "pronouns": [],
+          "related": [
+            {
+              "kind": "spouse",
+              "value": "Cy"
+            }
+          ],
+          "title": "",
+          "urls": []
+        }
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "contacts_search": {
+      "command": "contacts_search",
+      "data": {
+        "contacts": [
+          {
+            "account": "ana@example.com",
+            "address_book": "Contacts",
+            "emails": [
+              "bo@example.org"
+            ],
+            "group": false,
+            "id": "c1",
+            "name": "Bo Lee",
+            "nicknames": [
+              "Bobo"
+            ],
+            "org": "Example",
+            "phones": [
+              "+1 555 0100"
+            ],
+            "title": "Engineer"
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null,
+        "total": 1
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "digest_show": {
+      "command": "digest_show",
+      "data": {
+        "digest": {
+          "account_email": "ana@example.com",
+          "built": 1700000000,
+          "complete": true,
+          "counts": [
+            {
+              "category": "newsletters",
+              "count": 4
+            }
+          ],
+          "day": "2026-03-15",
+          "finance": [],
+          "left_out": 0,
+          "more_primary": 2,
+          "needs_you": [
+            {
+              "account": "a1",
+              "id": "m1",
+              "link": "picacho://message/a1/m1",
+              "text": "Bo asks: can you sign the contract?",
+              "vip": false,
+              "written": true
+            }
+          ],
+          "overview": "A quiet day.",
+          "period": "yesterday",
+          "primary": [
+            {
+              "account": "a1",
+              "id": "m1",
+              "link": "picacho://message/a1/m1",
+              "text": "Bo sent the contract.",
+              "vip": false,
+              "written": true
+            }
+          ],
+          "scope": "a1",
+          "transactions": [
+            {
+              "account": "a1",
+              "id": "m1",
+              "link": "picacho://message/a1/m1",
+              "text": "Shop: shipped",
+              "vip": false,
+              "written": true
+            }
+          ],
+          "travel": [],
+          "until": 1699990000,
+          "written_by": "local"
+        },
+        "kept": [
+          {
+            "account_email": "",
+            "available": true,
+            "built": 1700000000,
+            "day": "2026-03-15",
+            "period": "yesterday",
+            "scope": ""
+          }
+        ],
+        "untrusted_content": true
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "draft_create": {
+      "command": "draft_create",
+      "data": {
+        "draft": {
+          "account": "a1",
+          "account_email": "ana@example.com",
+          "attachments": [
+            "receipt.pdf"
+          ],
+          "bcc": "",
+          "body": "Thanks, paid.\n\nOn Monday, Bo wrote:\n> Invoice",
+          "body_status": "ok",
+          "body_truncated": true,
+          "cc": "",
+          "encrypt": false,
+          "forwarding": false,
+          "from": "ana@example.com",
+          "id": "d1",
+          "link": "picacho://widget/draft?account=a1&id=d1",
+          "preview": "Thanks, paid.",
+          "replying_to": "m1",
+          "send_at": null,
+          "state": "editable",
+          "subject": "Re: Invoice",
+          "to": "Bo <bo@example.org>",
+          "untrusted_content": true
+        }
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "draft_delete": {
+      "command": "draft_delete",
+      "data": {
+        "account": "a1",
+        "id": "d1"
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "draft_list": {
+      "command": "draft_list",
+      "data": {
+        "drafts": [
+          {
+            "account": "a1",
+            "account_email": "ana@example.com",
+            "attachments": [
+              "receipt.pdf"
+            ],
+            "bcc": "",
+            "body_status": "ok",
+            "cc": "",
+            "encrypt": false,
+            "forwarding": false,
+            "from": "ana@example.com",
+            "id": "d1",
+            "link": "picacho://widget/draft?account=a1&id=d1",
+            "preview": "Thanks, paid.",
+            "replying_to": "m1",
+            "send_at": null,
+            "state": "editable",
+            "subject": "Re: Invoice",
+            "to": "Bo <bo@example.org>",
+            "untrusted_content": true
+          }
+        ],
+        "has_more": true,
+        "next_cursor": "eyJ2IjoxfQ",
+        "total": 3
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "draft_update": {
+      "command": "draft_update",
+      "data": {
+        "draft": {
+          "account": "a1",
+          "account_email": "ana@example.com",
+          "attachments": [
+            "receipt.pdf"
+          ],
+          "bcc": "",
+          "body": "Thanks, paid.\n\nOn Monday, Bo wrote:\n> Invoice",
+          "body_status": "ok",
+          "body_truncated": true,
+          "cc": "",
+          "encrypt": false,
+          "forwarding": false,
+          "from": "ana@example.com",
+          "id": "d1",
+          "link": "picacho://widget/draft?account=a1&id=d1",
+          "preview": "Thanks, paid.",
+          "replying_to": "m1",
+          "send_at": null,
+          "state": "editable",
+          "subject": "Re: Invoice",
+          "to": "Bo <bo@example.org>",
+          "untrusted_content": true
+        }
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "folders": {
+      "command": "folders",
+      "data": {
+        "folders": [
+          {
+            "account": "a1",
+            "account_email": "ana@example.com",
+            "depth": 0,
+            "key": "starred",
+            "kind": "starred",
+            "name": "Starred",
+            "unread": null,
+            "virtual": true
+          },
+          {
+            "account": "a1",
+            "account_email": "ana@example.com",
+            "depth": 1,
+            "key": "remote:Projects/2024",
+            "kind": "folder",
+            "name": "2024",
+            "unread": 4,
+            "virtual": false
+          }
+        ],
+        "has_more": false,
+        "next_cursor": null,
+        "total": 2
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "lock": {
+      "command": "lock",
+      "data": {
+        "was_locked": false
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "message_archive": {
+      "command": "message_archive",
+      "data": {
+        "affected": [
+          {
+            "account": "a1",
+            "id": "m1",
+            "mailbox": "inbox",
+            "new_id": "m1-moved",
+            "starred": false,
+            "unread": true
+          }
+        ],
+        "failed": [
+          {
+            "account": "a2",
+            "error": "The server didn't answer.",
+            "ids": [
+              "m3"
+            ]
+          }
+        ],
+        "to": "archive",
+        "unchanged": [
+          "m2"
+        ],
+        "undo": {
+          "command": "message_undo",
+          "expires_at": 1700086400,
+          "token": "0123456789abcdef0123456789abcdef"
+        },
+        "until": 1800000000
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "message_get": {
+      "command": "message_get",
+      "data": {
+        "message": {
+          "account": "a1",
+          "account_email": "ana@example.com",
+          "attachments": [
+            "invoice.pdf"
+          ],
+          "body": "Hello Ana,\n\nThe invoice is attached.",
+          "body_format": "text",
+          "body_status": "ok",
+          "body_truncated": false,
+          "cc": "",
+          "date": 1700000000,
+          "from": "Bo <bo@example.org>",
+          "id": "m1",
+          "link": "picacho://message/a1/m1",
+          "mailbox": "inbox",
+          "message_id": "<m1@example.org>",
+          "provenance": {
+            "hidden_elements_removed": 2,
+            "invisible_characters_removed": 1,
+            "origin": "email",
+            "quotes_removed": true,
+            "remote_resources_fetched": false,
+            "remote_styles_not_loaded": 0,
+            "sanitized": true,
+            "untrusted_fields": [
+              "from",
+              "sender",
+              "to",
+              "cc",
+              "reply_to",
+              "subject",
+              "message_id",
+              "attachments",
+              "body"
+            ]
+          },
+          "reply_to": "",
+          "sender": "Bo",
+          "starred": false,
+          "subject": "Invoice",
+          "to": "ana@example.com",
+          "unread": true,
+          "untrusted_content": true
+        }
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "message_mark": {
+      "command": "message_mark",
+      "data": {
+        "affected": [
+          {
+            "account": "a1",
+            "id": "m1",
+            "mailbox": "inbox",
+            "new_id": "m1-moved",
+            "starred": false,
+            "unread": true
+          }
+        ],
+        "failed": [
+          {
+            "account": "a2",
+            "error": "The server didn't answer.",
+            "ids": [
+              "m3"
+            ]
+          }
+        ],
+        "to": "archive",
+        "unchanged": [
+          "m2"
+        ],
+        "undo": {
+          "command": "message_undo",
+          "expires_at": 1700086400,
+          "token": "0123456789abcdef0123456789abcdef"
+        },
+        "until": 1800000000
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "message_move": {
+      "command": "message_move",
+      "data": {
+        "affected": [
+          {
+            "account": "a1",
+            "id": "m1",
+            "mailbox": "inbox",
+            "new_id": "m1-moved",
+            "starred": false,
+            "unread": true
+          }
+        ],
+        "failed": [
+          {
+            "account": "a2",
+            "error": "The server didn't answer.",
+            "ids": [
+              "m3"
+            ]
+          }
+        ],
+        "to": "archive",
+        "unchanged": [
+          "m2"
+        ],
+        "undo": {
+          "command": "message_undo",
+          "expires_at": 1700086400,
+          "token": "0123456789abcdef0123456789abcdef"
+        },
+        "until": 1800000000
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "message_snooze": {
+      "command": "message_snooze",
+      "data": {
+        "affected": [
+          {
+            "account": "a1",
+            "id": "m1",
+            "mailbox": "inbox",
+            "new_id": "m1-moved",
+            "starred": false,
+            "unread": true
+          }
+        ],
+        "failed": [
+          {
+            "account": "a2",
+            "error": "The server didn't answer.",
+            "ids": [
+              "m3"
+            ]
+          }
+        ],
+        "to": "archive",
+        "unchanged": [
+          "m2"
+        ],
+        "undo": {
+          "command": "message_undo",
+          "expires_at": 1700086400,
+          "token": "0123456789abcdef0123456789abcdef"
+        },
+        "until": 1800000000
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "message_trash": {
+      "command": "message_trash",
+      "data": {
+        "affected": [
+          {
+            "account": "a1",
+            "id": "m1",
+            "mailbox": "inbox",
+            "new_id": "m1-moved",
+            "starred": false,
+            "unread": true
+          }
+        ],
+        "failed": [
+          {
+            "account": "a2",
+            "error": "The server didn't answer.",
+            "ids": [
+              "m3"
+            ]
+          }
+        ],
+        "to": "archive",
+        "unchanged": [
+          "m2"
+        ],
+        "undo": {
+          "command": "message_undo",
+          "expires_at": 1700086400,
+          "token": "0123456789abcdef0123456789abcdef"
+        },
+        "until": 1800000000
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "message_undo": {
+      "command": "message_undo",
+      "data": {
+        "affected": [
+          {
+            "account": "a1",
+            "id": "m1",
+            "mailbox": "inbox",
+            "new_id": "m1-moved",
+            "starred": false,
+            "unread": true
+          }
+        ],
+        "failed": [
+          {
+            "account": "a2",
+            "error": "The server didn't answer.",
+            "ids": [
+              "m3"
+            ]
+          }
+        ],
+        "to": "archive",
+        "unchanged": [
+          "m2"
+        ],
+        "undo": {
+          "command": "message_undo",
+          "expires_at": 1700086400,
+          "token": "0123456789abcdef0123456789abcdef"
+        },
+        "until": 1800000000
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "open": {
+      "command": "open",
+      "data": {
+        "waits_for_unlock": false
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "parcels_list": {
+      "command": "parcels_list",
+      "data": {
+        "has_more": true,
+        "next_cursor": "eyJ2IjoxfQ",
+        "parcels": [
+          {
+            "account": "a1",
+            "account_email": "ana@example.com",
+            "assumed_delivered": false,
+            "carrier": "UPS",
+            "contents": null,
+            "delivered": false,
+            "expected_arrival": "2026-03-16",
+            "from": "Shop",
+            "key": "1Z999AA10123456784",
+            "link": "picacho://message/a1/m2",
+            "manual": false,
+            "messages": [
+              "m1",
+              "m2"
+            ],
+            "order": "ORD-1",
+            "orders": [
+              "ORD-1"
+            ],
+            "products": [
+              "Travel case"
+            ],
+            "service": null,
+            "source": "markup",
+            "status": "in_transit",
+            "title": "1Z999AA10123456784",
+            "tracking_number": "1Z999AA10123456784",
+            "tracking_url": "https://www.ups.com/track?tracknum=1Z999AA10123456784",
+            "updated": 1700000000
+          }
+        ],
+        "total": 4,
+        "untrusted_content": true
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "receipts_list": {
+      "command": "receipts_list",
+      "data": {
+        "has_more": false,
+        "next_cursor": null,
+        "receipts": [
+          {
+            "account": "a1",
+            "account_email": "ana@example.com",
+            "date": 1700000000,
+            "key": "order:shop:ord-1",
+            "kind": "purchase",
+            "lines": [
+              {
+                "amount": {
+                  "cents": 5420,
+                  "currency": "USD",
+                  "display": "$54.20"
+                },
+                "kind": "item",
+                "label": "Travel case"
+              }
+            ],
+            "link": "picacho://message/a1/m3",
+            "merchant": "Shop",
+            "messages": [
+              "m3"
+            ],
+            "order": "ORD-1",
+            "source": "text",
+            "total": {
+              "cents": 5420,
+              "currency": "USD",
+              "display": "$54.20"
+            }
+          }
+        ],
+        "spent": [
+          {
+            "cents": 5420,
+            "currency": "USD",
+            "display": "$54.20"
+          }
+        ],
+        "total": 1,
+        "untrusted_content": true
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "search": {
+      "command": "search",
+      "data": {
+        "has_more": true,
+        "messages": [
+          {
+            "account": "a1",
+            "account_email": "ana@example.com",
+            "body": "Hello\n\nThe invoice is attached.",
+            "body_truncated": true,
+            "date": 1700000000,
+            "from": "bo@example.org",
+            "id": "m1",
+            "link": "picacho://widget/message?account=a1&id=m1",
+            "mailbox": "inbox",
+            "preview": "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+            "sender": "Bo",
+            "starred": false,
+            "subject": "Invoice",
+            "unread": true
+          }
+        ],
+        "next_cursor": "eyJ2IjoxfQ",
+        "total": 42
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "status": {
+      "command": "status",
+      "data": {
+        "accounts": 2,
+        "answered_by": "background",
+        "app_lock": true,
+        "blocked_by_policy": null,
+        "database_encrypted": true,
+        "locked": false,
+        "paused": false,
+        "protocol": 1,
+        "schema_version": 1,
+        "scope": "read_body",
+        "unread": 5,
+        "version": "1.2.3",
+        "workspace": "Work"
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "summary_get": {
+      "command": "summary_get",
+      "data": {
+        "summary": {
+          "id": "m2",
+          "kind": "thread",
+          "messages": 3,
+          "service": "local",
+          "status": "ok",
+          "text": "- Bo sent the invoice.\n- Ana pays by Friday.",
+          "untrusted_content": true
+        }
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "sync": {
+      "command": "sync",
+      "data": {
+        "accounts": [
+          {
+            "email": "ana@example.com",
+            "id": "a1",
+            "name": "Work",
+            "outcome": {
+              "new": 2,
+              "status": "checked"
+            }
+          },
+          {
+            "email": "ana@example.com",
+            "id": "a1",
+            "name": "Work",
+            "outcome": {
+              "error": "timed out",
+              "status": "failed"
+            }
+          },
+          {
+            "email": "ana@example.com",
+            "id": "a1",
+            "name": "Work",
+            "outcome": {
+              "reason": "needs_attention",
+              "status": "skipped"
+            }
+          }
+        ]
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "tasks_add": {
+      "command": "tasks_add",
+      "data": {
+        "task": {
+          "account": "ana@example.com",
+          "all_day": true,
+          "completed_at": null,
+          "content_status": "ok",
+          "due": 1700006400,
+          "due_local": "2023-11-15",
+          "list": "https://dav.example.org/cal/errands/",
+          "list_name": "Errands",
+          "notes": "Could you send it?\n\nFrom Bo",
+          "parent": "p1@example.org",
+          "priority": 1,
+          "repeats": false,
+          "status": "not_started",
+          "tags": [
+            "legal"
+          ],
+          "title": "Send the signed contract",
+          "uid": "t1@example.org",
+          "url": "mid:m1@example.org",
+          "writable": true
+        }
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "tasks_complete": {
+      "command": "tasks_complete",
+      "data": {
+        "already": false,
+        "task": {
+          "account": "ana@example.com",
+          "all_day": true,
+          "completed_at": 1700100000,
+          "content_status": "ok",
+          "due": 1700006400,
+          "due_local": "2023-11-15",
+          "list": "https://dav.example.org/cal/errands/",
+          "list_name": "Errands",
+          "notes": "Could you send it?\n\nFrom Bo",
+          "parent": "p1@example.org",
+          "priority": 1,
+          "repeats": false,
+          "status": "completed",
+          "tags": [
+            "legal"
+          ],
+          "title": "Send the signed contract",
+          "uid": "t1@example.org",
+          "url": "mid:m1@example.org",
+          "writable": true
+        }
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "tasks_list": {
+      "command": "tasks_list",
+      "data": {
+        "has_more": true,
+        "next_cursor": "eyJ2IjoxfQ",
+        "tasks": [
+          {
+            "account": "ana@example.com",
+            "all_day": true,
+            "completed_at": null,
+            "content_status": "ok",
+            "due": 1700006400,
+            "due_local": "2023-11-15",
+            "list": "https://dav.example.org/cal/errands/",
+            "list_name": "Errands",
+            "notes": "Could you send it?\n\nFrom Bo",
+            "parent": "p1@example.org",
+            "priority": 1,
+            "repeats": false,
+            "status": "not_started",
+            "tags": [
+              "legal"
+            ],
+            "title": "Send the signed contract",
+            "uid": "t1@example.org",
+            "url": "mid:m1@example.org",
+            "writable": true
+          }
+        ],
+        "total": 3,
+        "untrusted_content": true
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "thread_get": {
+      "command": "thread_get",
+      "data": {
+        "messages": [
+          {
+            "account": "a1",
+            "account_email": "ana@example.com",
+            "attachments": [
+              "invoice.pdf"
+            ],
+            "body": null,
+            "body_format": "text",
+            "body_status": "kept_in_memory",
+            "body_truncated": false,
+            "cc": "",
+            "date": 1700000000,
+            "from": "Bo <bo@example.org>",
+            "id": "m1",
+            "link": "picacho://message/a1/m1",
+            "mailbox": "inbox",
+            "message_id": "<m1@example.org>",
+            "provenance": {
+              "hidden_elements_removed": 2,
+              "invisible_characters_removed": 1,
+              "origin": "email",
+              "quotes_removed": true,
+              "remote_resources_fetched": false,
+              "remote_styles_not_loaded": 0,
+              "sanitized": true,
+              "untrusted_fields": [
+                "from",
+                "sender",
+                "to",
+                "cc",
+                "reply_to",
+                "subject",
+                "message_id",
+                "attachments",
+                "body"
+              ]
+            },
+            "reply_to": "",
+            "sender": "Bo",
+            "starred": false,
+            "subject": "Invoice",
+            "to": "ana@example.com",
+            "unread": true,
+            "untrusted_content": true
+          },
+          {
+            "account": "a1",
+            "account_email": "ana@example.com",
+            "attachments": [
+              "invoice.pdf"
+            ],
+            "body": "",
+            "body_format": "text",
+            "body_status": "ok",
+            "body_truncated": false,
+            "cc": "",
+            "date": 1700000000,
+            "from": "Bo <bo@example.org>",
+            "id": "m2",
+            "link": "picacho://message/a1/m1",
+            "mailbox": "inbox",
+            "message_id": "<m1@example.org>",
+            "provenance": {
+              "hidden_elements_removed": 2,
+              "invisible_characters_removed": 1,
+              "origin": "email",
+              "quotes_removed": true,
+              "remote_resources_fetched": false,
+              "remote_styles_not_loaded": 0,
+              "sanitized": true,
+              "untrusted_fields": [
+                "from",
+                "sender",
+                "to",
+                "cc",
+                "reply_to",
+                "subject",
+                "message_id",
+                "attachments",
+                "body"
+              ]
+            },
+            "reply_to": "",
+            "sender": "Bo",
+            "starred": false,
+            "subject": "Invoice",
+            "to": "ana@example.com",
+            "unread": true,
+            "untrusted_content": true
+          }
+        ],
+        "thread": {
+          "id": "m2",
+          "left_out": 1,
+          "subject": "Invoice",
+          "total": 3
+        },
+        "untrusted_content": true
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "trips_list": {
+      "command": "trips_list",
+      "data": {
+        "has_more": false,
+        "next_cursor": null,
+        "total": 1,
+        "trips": [
+          {
+            "account": "a1",
+            "account_email": "ana@example.com",
+            "cancelled": false,
+            "confirmations": [
+              "K7XQ2M"
+            ],
+            "destination": "New York",
+            "end": null,
+            "first_day": "2026-03-15",
+            "key": "flight:ua123:2026-03-15",
+            "last_day": "2026-03-15",
+            "link": "picacho://message/a1/m4",
+            "segments": [
+              {
+                "address": null,
+                "boarding": null,
+                "check_in": null,
+                "check_in_url": "https://united.com/checkin",
+                "confirmation": "K7XQ2M",
+                "end": {
+                  "at": 1700000000,
+                  "date_only": true,
+                  "local": "2026-03-15",
+                  "offset": null
+                },
+                "from": {
+                  "code": "SFO",
+                  "display": "San Francisco (SFO)",
+                  "name": null
+                },
+                "gate": "F12",
+                "key": "flight:ua123:2026-03-15",
+                "kind": "flight",
+                "messages": [
+                  "m4"
+                ],
+                "name": null,
+                "number": "UA 123",
+                "passenger": null,
+                "platform": null,
+                "provider": "United",
+                "seat": null,
+                "source": "text",
+                "start": {
+                  "at": 1700000000,
+                  "date_only": false,
+                  "local": "2026-03-15T08:30",
+                  "offset": -28800
+                },
+                "status": "confirmed",
+                "terminal": null,
+                "title": "UA 123 · SFO → JFK",
+                "to": null
+              }
+            ],
+            "start": 1700000000,
+            "title": "Trip to New York",
+            "upcoming": true
+          }
+        ],
+        "untrusted_content": true
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "unread": {
+      "command": "unread",
+      "data": {
+        "accounts": [
+          {
+            "email": "ana@example.com",
+            "id": "a1",
+            "name": "Work",
+            "shown": true,
+            "unread": 3
+          }
+        ],
+        "total": 3
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "workspaces": {
+      "command": "workspaces",
+      "data": {
+        "has_more": false,
+        "next_cursor": null,
+        "total": 1,
+        "workspaces": [
+          {
+            "accounts": [
+              "a1"
+            ],
+            "all_accounts": false,
+            "current": true,
+            "id": "ws-1",
+            "name": "Work",
+            "scheduled": true
+          }
+        ]
+      },
+      "ok": true,
+      "schema_version": 1
+    }
+  },
+  "dry_run": {
+    "accounts": {
+      "command": "accounts",
+      "data": {
+        "request": {
+          "command": "accounts",
+          "limit": 10,
+          "offset": 10
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "action_items_extract": {
+      "command": "action_items_extract",
+      "data": {
+        "request": {
+          "command": "action_items_extract",
+          "id": "m1"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "attachment_list": {
+      "command": "attachment_list",
+      "data": {
+        "request": {
+          "command": "attachment_list",
+          "id": "m1"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "attachment_save": {
+      "command": "attachment_save",
+      "data": {
+        "request": {
+          "command": "attachment_save",
+          "id": "m1",
+          "out": "/home/ana/Downloads",
+          "part": 1
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "calendar_event_create": {
+      "command": "calendar_event_create",
+      "data": {
+        "event": {
+          "account": "ana@example.com",
+          "all_day": false,
+          "attendees": [
+            {
+              "email": "ana@example.com",
+              "name": "Ana",
+              "status": "accepted"
+            }
+          ],
+          "busy": true,
+          "calendar": "https://dav.example.org/cal/home/",
+          "calendar_name": "Home",
+          "categories": [
+            "Work"
+          ],
+          "content_status": "ok",
+          "description": "Daily.\nBring notes.",
+          "end": 1700011800,
+          "end_local": "2023-11-15T02:30",
+          "location": "Room 1",
+          "meeting": "https://meet.example.org/abc",
+          "occurrence": 1700010000,
+          "organizer": "bo@example.org",
+          "recurring": true,
+          "start": 1700010000,
+          "start_local": "2023-11-15T02:00",
+          "status": "confirmed",
+          "time_zone": "Europe/Berlin",
+          "title": "Standup",
+          "uid": "e1@example.org",
+          "url": "https://example.org/standup",
+          "writable": false
+        },
+        "request": {
+          "busy": true,
+          "calendar": "Home",
+          "command": "calendar_event_create",
+          "description": "Bring the card.\nAnd the form.",
+          "duration_minutes": 45,
+          "location": "Main St 1",
+          "start": "2026-12-24T09:00",
+          "time_zone": "Europe/Berlin",
+          "title": "Dentist"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "calendar_event_update": {
+      "command": "calendar_event_update",
+      "data": {
+        "event": {
+          "account": "ana@example.com",
+          "all_day": false,
+          "attendees": [
+            {
+              "email": "ana@example.com",
+              "name": "Ana",
+              "status": "accepted"
+            }
+          ],
+          "busy": true,
+          "calendar": "https://dav.example.org/cal/home/",
+          "calendar_name": "Home",
+          "categories": [
+            "Work"
+          ],
+          "content_status": "ok",
+          "description": "Daily.\nBring notes.",
+          "end": 1700011800,
+          "end_local": "2023-11-15T02:30",
+          "location": "Room 1",
+          "meeting": "https://meet.example.org/abc",
+          "occurrence": 1700010000,
+          "organizer": "bo@example.org",
+          "recurring": true,
+          "start": 1700010000,
+          "start_local": "2023-11-15T02:00",
+          "status": "confirmed",
+          "time_zone": "Europe/Berlin",
+          "title": "Standup",
+          "uid": "e1@example.org",
+          "url": "https://example.org/standup",
+          "writable": false
+        },
+        "request": {
+          "busy": false,
+          "calendar": "Work",
+          "command": "calendar_event_update",
+          "description": "Moved.",
+          "end": "2026-12-25",
+          "location": "",
+          "start": "2026-12-24",
+          "time_zone": "Europe/Berlin",
+          "title": "Dentist",
+          "uid": "e1@example.org"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "calendar_events": {
+      "command": "calendar_events",
+      "data": {
+        "request": {
+          "calendar": "Work",
+          "command": "calendar_events",
+          "from": "2026-12-01",
+          "limit": 100,
+          "offset": 10,
+          "to": "2026-12-31T18:00"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "calendar_freebusy": {
+      "command": "calendar_freebusy",
+      "data": {
+        "request": {
+          "account": "work",
+          "attendees": [
+            "bo@example.org"
+          ],
+          "command": "calendar_freebusy",
+          "from": "2026-12-07",
+          "length_minutes": 60,
+          "to": "1796688000"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "calendar_list": {
+      "command": "calendar_list",
+      "data": {
+        "request": {
+          "command": "calendar_list",
+          "limit": 100,
+          "offset": 2
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "compose": {
+      "command": "compose",
+      "data": {
+        "request": {
+          "attachments": [],
+          "bcc": [],
+          "body": "Hi\n\nBo",
+          "cc": [],
+          "command": "compose",
+          "from": "work",
+          "subject": "Notes",
+          "to": [
+            "ana@example.com"
+          ]
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "contacts_get": {
+      "command": "contacts_get",
+      "data": {
+        "request": {
+          "command": "contacts_get",
+          "id": "c1"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "contacts_search": {
+      "command": "contacts_search",
+      "data": {
+        "request": {
+          "command": "contacts_search",
+          "limit": 100,
+          "offset": 5,
+          "query": "ana example"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "digest_show": {
+      "command": "digest_show",
+      "data": {
+        "request": {
+          "command": "digest_show"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "draft_create": {
+      "command": "draft_create",
+      "data": {
+        "request": {
+          "attachments": [],
+          "bcc": [],
+          "body": "Hi",
+          "cc": [],
+          "command": "draft_create",
+          "reply_all": true,
+          "reply_to": "m1",
+          "to": [
+            "ana@example.com"
+          ]
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "draft_delete": {
+      "command": "draft_delete",
+      "data": {
+        "request": {
+          "command": "draft_delete",
+          "id": "d1"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "draft_list": {
+      "command": "draft_list",
+      "data": {
+        "request": {
+          "account": "work",
+          "command": "draft_list",
+          "limit": 100
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "draft_update": {
+      "command": "draft_update",
+      "data": {
+        "request": {
+          "command": "draft_update",
+          "id": "d1",
+          "subject": "Notes"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "folders": {
+      "command": "folders",
+      "data": {
+        "request": {
+          "account": "work",
+          "command": "folders",
+          "limit": 100,
+          "offset": 5
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "lock": {
+      "command": "lock",
+      "data": {
+        "request": {
+          "command": "lock"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "message_archive": {
+      "command": "message_archive",
+      "data": {
+        "plan": {
+          "affected": [
+            {
+              "account": "a1",
+              "id": "m1",
+              "mailbox": "inbox",
+              "new_id": "m1-moved",
+              "starred": false,
+              "unread": true
+            }
+          ],
+          "failed": [
+            {
+              "account": "a2",
+              "error": "The server didn't answer.",
+              "ids": [
+                "m3"
+              ]
+            }
+          ],
+          "to": "archive",
+          "unchanged": [
+            "m2"
+          ],
+          "undo": null,
+          "until": 1800000000
+        },
+        "request": {
+          "command": "message_archive",
+          "ids": [
+            "m1"
+          ]
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "message_get": {
+      "command": "message_get",
+      "data": {
+        "request": {
+          "body_format": "text",
+          "command": "message_get",
+          "id": "m1"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "message_mark": {
+      "command": "message_mark",
+      "data": {
+        "plan": {
+          "affected": [
+            {
+              "account": "a1",
+              "id": "m1",
+              "mailbox": "inbox",
+              "new_id": "m1-moved",
+              "starred": false,
+              "unread": true
+            }
+          ],
+          "failed": [
+            {
+              "account": "a2",
+              "error": "The server didn't answer.",
+              "ids": [
+                "m3"
+              ]
+            }
+          ],
+          "to": "archive",
+          "unchanged": [
+            "m2"
+          ],
+          "undo": null,
+          "until": 1800000000
+        },
+        "request": {
+          "command": "message_mark",
+          "ids": [
+            "m1",
+            "m2"
+          ],
+          "read": true,
+          "starred": false
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "message_move": {
+      "command": "message_move",
+      "data": {
+        "plan": {
+          "affected": [
+            {
+              "account": "a1",
+              "id": "m1",
+              "mailbox": "inbox",
+              "new_id": "m1-moved",
+              "starred": false,
+              "unread": true
+            }
+          ],
+          "failed": [
+            {
+              "account": "a2",
+              "error": "The server didn't answer.",
+              "ids": [
+                "m3"
+              ]
+            }
+          ],
+          "to": "archive",
+          "unchanged": [
+            "m2"
+          ],
+          "undo": null,
+          "until": 1800000000
+        },
+        "request": {
+          "command": "message_move",
+          "ids": [
+            "m1"
+          ],
+          "to": "remote:Bills"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "message_snooze": {
+      "command": "message_snooze",
+      "data": {
+        "plan": {
+          "affected": [
+            {
+              "account": "a1",
+              "id": "m1",
+              "mailbox": "inbox",
+              "new_id": "m1-moved",
+              "starred": false,
+              "unread": true
+            }
+          ],
+          "failed": [
+            {
+              "account": "a2",
+              "error": "The server didn't answer.",
+              "ids": [
+                "m3"
+              ]
+            }
+          ],
+          "to": "archive",
+          "unchanged": [
+            "m2"
+          ],
+          "undo": null,
+          "until": 1800000000
+        },
+        "request": {
+          "command": "message_snooze",
+          "ids": [
+            "m1"
+          ],
+          "until": 1800000000
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "message_trash": {
+      "command": "message_trash",
+      "data": {
+        "plan": {
+          "affected": [
+            {
+              "account": "a1",
+              "id": "m1",
+              "mailbox": "inbox",
+              "new_id": "m1-moved",
+              "starred": false,
+              "unread": true
+            }
+          ],
+          "failed": [
+            {
+              "account": "a2",
+              "error": "The server didn't answer.",
+              "ids": [
+                "m3"
+              ]
+            }
+          ],
+          "to": "archive",
+          "unchanged": [
+            "m2"
+          ],
+          "undo": null,
+          "until": 1800000000
+        },
+        "request": {
+          "command": "message_trash",
+          "ids": [
+            "m1"
+          ]
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "message_undo": {
+      "command": "message_undo",
+      "data": {
+        "plan": {
+          "affected": [
+            {
+              "account": "a1",
+              "id": "m1",
+              "mailbox": "inbox",
+              "new_id": "m1-moved",
+              "starred": false,
+              "unread": true
+            }
+          ],
+          "failed": [
+            {
+              "account": "a2",
+              "error": "The server didn't answer.",
+              "ids": [
+                "m3"
+              ]
+            }
+          ],
+          "to": "archive",
+          "unchanged": [
+            "m2"
+          ],
+          "undo": null,
+          "until": 1800000000
+        },
+        "request": {
+          "command": "message_undo",
+          "token": "0123456789abcdef0123456789abcdef"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "open": {
+      "command": "open",
+      "data": {
+        "request": {
+          "command": "open",
+          "link": "picacho://widget/draft?account=a1&id=d1"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "parcels_list": {
+      "command": "parcels_list",
+      "data": {
+        "request": {
+          "account": "work",
+          "command": "parcels_list",
+          "limit": 100
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "receipts_list": {
+      "command": "receipts_list",
+      "data": {
+        "request": {
+          "command": "receipts_list",
+          "limit": 100,
+          "offset": 5
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "search": {
+      "command": "search",
+      "data": {
+        "request": {
+          "account": null,
+          "all_folders": true,
+          "command": "search",
+          "limit": 5,
+          "query": "from:ana invoice"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "status": {
+      "command": "status",
+      "data": {
+        "request": {
+          "command": "status"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "summary_get": {
+      "command": "summary_get",
+      "data": {
+        "request": {
+          "command": "summary_get",
+          "id": "m1"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "sync": {
+      "command": "sync",
+      "data": {
+        "request": {
+          "account": null,
+          "command": "sync"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "tasks_add": {
+      "command": "tasks_add",
+      "data": {
+        "request": {
+          "command": "tasks_add",
+          "due": "2026-12-24",
+          "list": "Errands",
+          "notes": "Signed.\nBoth copies.",
+          "parent": "t1@example.org",
+          "priority": 1,
+          "tags": [
+            "legal"
+          ],
+          "title": "Send the contract"
+        },
+        "task": {
+          "account": "ana@example.com",
+          "all_day": true,
+          "completed_at": null,
+          "content_status": "ok",
+          "due": 1700006400,
+          "due_local": "2023-11-15",
+          "list": "https://dav.example.org/cal/errands/",
+          "list_name": "Errands",
+          "notes": "Could you send it?\n\nFrom Bo",
+          "parent": "p1@example.org",
+          "priority": 1,
+          "repeats": false,
+          "status": "not_started",
+          "tags": [
+            "legal"
+          ],
+          "title": "Send the signed contract",
+          "uid": "",
+          "url": "mid:m1@example.org",
+          "writable": true
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "tasks_complete": {
+      "command": "tasks_complete",
+      "data": {
+        "request": {
+          "command": "tasks_complete",
+          "uid": "t1@example.org"
+        },
+        "task": {
+          "account": "ana@example.com",
+          "all_day": true,
+          "completed_at": null,
+          "content_status": "ok",
+          "due": 1700006400,
+          "due_local": "2023-11-15",
+          "list": "https://dav.example.org/cal/errands/",
+          "list_name": "Errands",
+          "notes": "Could you send it?\n\nFrom Bo",
+          "parent": "p1@example.org",
+          "priority": 1,
+          "repeats": false,
+          "status": "not_started",
+          "tags": [
+            "legal"
+          ],
+          "title": "Send the signed contract",
+          "uid": "",
+          "url": "mid:m1@example.org",
+          "writable": true
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "tasks_list": {
+      "command": "tasks_list",
+      "data": {
+        "request": {
+          "command": "tasks_list",
+          "due": "today",
+          "limit": 100,
+          "list": "Errands",
+          "offset": 5
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "thread_get": {
+      "command": "thread_get",
+      "data": {
+        "request": {
+          "body_format": "markdown",
+          "command": "thread_get",
+          "id": "m1"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "trips_list": {
+      "command": "trips_list",
+      "data": {
+        "request": {
+          "command": "trips_list",
+          "limit": 100,
+          "upcoming": true
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "unread": {
+      "command": "unread",
+      "data": {
+        "request": {
+          "account": "work",
+          "command": "unread"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "workspaces": {
+      "command": "workspaces",
+      "data": {
+        "request": {
+          "command": "workspaces",
+          "limit": 100,
+          "offset": 1
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    }
+  }
+}

@@ -1,12 +1,13 @@
 //! Built-in desktop widget window for macOS, Linux and Windows: a compact,
-//! glanceable window showing Inbox messages, Unread count, and Upcoming
-//! Calendar events with live updates. Clicking any item opens it directly in
-//! Picacho's main window.
+//! glanceable window showing Inbox messages, Unread count, Upcoming
+//! Calendar events, Packages, Receipts and upcoming Trips with live
+//! updates. Clicking any item opens it directly in Picacho's main window.
 #![cfg(not(any(target_os = "android", target_os = "ios")))]
 
 use super::*;
 use crate::manage::widgets::{
     self, Snapshot, WidgetAction, WidgetEvent, WidgetMessage, WidgetPackage, WidgetReceipt,
+    WidgetTrip,
 };
 use chrono::{Datelike, Local, TimeZone, Utc};
 
@@ -17,6 +18,7 @@ enum WidgetTab {
     Calendar,
     Packages,
     Receipts,
+    Trips,
 }
 
 pub(super) struct DesktopWidgetWindow {
@@ -39,6 +41,8 @@ pub(super) struct DesktopWidgetWindow {
 const PACKAGE_ROW: f32 = 60.;
 /// A Receipts row's height.
 const RECEIPT_ROW: f32 = 46.;
+/// A Trips row's height.
+const TRIP_ROW: f32 = 60.;
 /// The space between rows, and around the list.
 const ROW_GAP: f32 = 4.;
 const LIST_PAD: f32 = 4.;
@@ -170,7 +174,7 @@ impl DesktopWidgetWindow {
             return self.snapshot.workspace.clone();
         }
         match self.tab {
-            WidgetTab::Packages | WidgetTab::Receipts => {
+            WidgetTab::Packages | WidgetTab::Receipts | WidgetTab::Trips => {
                 t!("widget-window-all-accounts").to_owned()
             }
             _ => t!("widget-window-all-inboxes").to_owned(),
@@ -931,6 +935,159 @@ impl DesktopWidgetWindow {
     }
 }
 
+impl DesktopWidgetWindow {
+    fn render_trips(&self, c: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let account = self.account.clone();
+        let all = widgets::filtered_trips(&self.snapshot, self.account.as_deref(), usize::MAX);
+        if all.is_empty() {
+            let empty = if self.loading {
+                t!("widget-window-loading-trips")
+            } else {
+                t!("widget-window-no-upcoming-trips")
+            };
+            return div()
+                .id("desktop-widget-trip-empty")
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_6()
+                .cursor_pointer()
+                .text_sm()
+                .text_color(rgb(c.muted))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.dispatch_action(
+                        WidgetAction::Trips {
+                            account: account.clone(),
+                        },
+                        cx,
+                    );
+                }))
+                .child(empty)
+                .into_any_element();
+        }
+        let total = self.snapshot.trip_total(self.account.as_deref());
+        let (fit, measure) = self.fitting(TRIP_ROW);
+        let rows = all
+            .into_iter()
+            .take(fit)
+            .enumerate()
+            .map(|(i, t)| self.trip_row(i, t, c, cx))
+            .collect();
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(self.view_all_bar(
+                "desktop-widget-trip-all",
+                total,
+                WidgetAction::Trips { account },
+                c,
+                cx,
+            ))
+            .child(Self::fitted_list("desktop-widget-trip-list", rows, measure))
+            .into_any_element()
+    }
+
+    /// A trip: where it goes and when, and its next booking; clicking it
+    /// opens that booking's email.
+    fn trip_row(&self, i: usize, t: &WidgetTrip, c: Colors, cx: &mut Context<Self>) -> AnyElement {
+        let account_id = t.account_id.clone();
+        let fallback_account = self.account.clone();
+        let mail_id = t.mail_id.clone();
+        let mut detail = vec![t.dates.clone()];
+        if self.account.is_none() && self.snapshot.accounts.len() > 1 && !t.account_label.is_empty()
+        {
+            detail.push(t.account_label.clone());
+        }
+        let mut next: Vec<String> = Vec::new();
+        if !t.next_title.is_empty() {
+            next.push(t.next_title.clone());
+        }
+        if !t.next_when.is_empty() {
+            next.push(t.next_when.clone());
+        }
+        if !t.next_detail.is_empty() {
+            next.push(t.next_detail.clone());
+        }
+        let icon = match t.next_kind.as_str() {
+            "train" => "train-front",
+            "bus" => "bus",
+            "hotel" => "bed-double",
+            "car" => "car",
+            _ => "plane",
+        };
+        div()
+            .id(SharedString::from(format!("desktop-widget-trip-{i}")))
+            .h(px(TRIP_ROW))
+            .flex_shrink_0()
+            .overflow_hidden()
+            .px_2()
+            .py(px(7.))
+            .rounded(px(radius_sm()))
+            .cursor_pointer()
+            .hover(move |s| s.bg(rgb(c.raised)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !account_id.is_empty() && !mail_id.is_empty() {
+                    this.dispatch_action(
+                        WidgetAction::Message {
+                            account: account_id.clone(),
+                            id: mail_id.clone(),
+                        },
+                        cx,
+                    );
+                } else {
+                    this.dispatch_action(
+                        WidgetAction::Trips {
+                            account: fallback_account.clone(),
+                        },
+                        cx,
+                    );
+                }
+            }))
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(icon_el(icon, 15., c.accent))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(c.text))
+                            .child(t.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .text_color(rgb(c.muted))
+                            .child(detail.join(" · ")),
+                    )
+                    .when(!next.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .truncate()
+                                .text_xs()
+                                .text_color(rgb(c.text))
+                                .child(next.join(" · ")),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+}
+
 impl Render for DesktopWidgetWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = self.colors(cx);
@@ -957,6 +1114,9 @@ impl Render for DesktopWidgetWindow {
                                     account: inbox_account.clone(),
                                 },
                                 WidgetTab::Receipts => WidgetAction::Receipts {
+                                    account: inbox_account.clone(),
+                                },
+                                WidgetTab::Trips => WidgetAction::Trips {
                                     account: inbox_account.clone(),
                                 },
                                 _ => WidgetAction::Inbox {
@@ -1095,6 +1255,12 @@ impl Render for DesktopWidgetWindow {
                 WidgetTab::Receipts,
                 self.tab == WidgetTab::Receipts,
             ))
+            .child(tab_btn(
+                "widget-tab-trips",
+                t!("widget-window-trips"),
+                WidgetTab::Trips,
+                self.tab == WidgetTab::Trips,
+            ))
             .child(div().flex_1())
             .when(
                 self.tab != WidgetTab::Calendar && self.snapshot.accounts.len() > 1,
@@ -1124,6 +1290,7 @@ impl Render for DesktopWidgetWindow {
             WidgetTab::Calendar => self.render_calendar(c, cx),
             WidgetTab::Packages => self.render_packages(c, cx),
             WidgetTab::Receipts => self.render_receipts(c, cx),
+            WidgetTab::Trips => self.render_trips(c, cx),
         };
 
         window::window_frame(

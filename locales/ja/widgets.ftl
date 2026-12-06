@@ -62,6 +62,12 @@ widgets-order = 注文 { $number }
 
 widgets-no-recent-receipts = 最近の領収書はありません
 
+widgets-trips = 旅行
+
+widgets-trips-of = 旅行 · { $account }
+
+widgets-no-upcoming-trips = 今後の旅行はありません
+
 widgets-view-all = { $count } 件をすべて表示
 
 widgets-hide-when-nothing-is-unread = 未読がないときはシステムトレイに隠す
@@ -87,3 +93,7 @@ widgets-plasmoid-packages-about = Picacho で追跡している最近の荷物�
 widgets-plasmoid-receipts = Picacho 領収書
 
 widgets-plasmoid-receipts-about = Picacho の最近の領収書と返金
+
+widgets-plasmoid-trips = Picacho 旅行
+
+widgets-plasmoid-trips-about = Picacho の今後のフライト、列車、ホテル滞在

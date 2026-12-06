@@ -103,3 +103,9 @@ cloud-settings-icloud-explained = Les fichiers sont déposés dans le dossier de
 cloud-settings-no-proton-account = Ajoutez un compte Proton (connecté directement à Proton, et non via Bridge) pour utiliser son Proton Drive.
 
 cloud-settings-proton-account-caption = Son propre Proton Drive, via la connexion du compte. Les fichiers sont chiffrés sur cet appareil avant d'être téléversés ; les liens portent leur mot de passe après le #.
+
+cloud-settings-not-allowed = { $host } est configuré, mais votre organisation ne l'autorise pas : les grosses pièces jointes sont envoyées par courrier.
+
+cloud-settings-turned-off-by-organization = Votre organisation n'autorise pas le partage de grosses pièces jointes depuis un stockage cloud.
+
+cloud-settings-limited-by-organization = Votre organisation n'autorise que les stockages listés ici.

@@ -6,9 +6,10 @@
 //! message by message. Shipping mail known only by its headers is
 //! downloaded so its tracking numbers can be read. The reader also shows
 //! the tracking numbers of the open message. Its Receipts section (see
-//! `receipts`) lists what the mail says was paid. Its Daily digest (see
-//! `digest`), while summaries are on, shows the inbox's latest digest and
-//! sets when the inbox's digests are written.
+//! `receipts`) lists what the mail says was paid, and its Trips section (see
+//! `trips`) the flights, trains, hotels and cars it says are booked. Its
+//! Daily digest (see `digest`), while summaries are on, shows the inbox's
+//! latest digest and sets when the inbox's digests are written.
 use super::*;
 use crate::manage::local_ai::parcel::Confirmer;
 use crate::manage::parcels::{self, Event, Override, Parcel, STAGES, Source, Status, Tracked};
@@ -26,7 +27,7 @@ const DOWNLOAD_BATCH: usize = 150;
 /// Packages page.
 const WIDGET_PACKAGES: usize = 5;
 /// The preference holding statuses set by hand on parcels (`Override`s).
-const OVERRIDES: &str = "parcel_statuses";
+const OVERRIDES: &str = crate::manage::parcels::OVERRIDES_PREFERENCE;
 /// Statuses set by hand kept at most; the oldest go first.
 const MAX_OVERRIDES: usize = 2000;
 /// A parcel not shipped yet with no news for this long was likely sent
@@ -59,6 +60,8 @@ impl MailApp {
         self.summary_packages = false;
         self.summary_receipts = false;
         self.summary_digest = false;
+        self.summary_trips = false;
+        self.trips_past_shown = 0;
         if self.summary_search {
             self.search_parcels(false, w, cx);
         }
@@ -68,6 +71,8 @@ impl MailApp {
         if !same {
             self.summary.clear();
             self.receipts.clear();
+            self.trips.clear();
+            self.trips_in_calendar.clear();
             self.summary_expanded.clear();
             self.forget_parcel_texts();
             self.summary_downloads = None;
@@ -132,10 +137,22 @@ impl MailApp {
                 let model: Option<Confirmer> = use_model
                     .then(|| crate::manage::local_ai::parcel_confirmer(&b.store).ok())
                     .flatten();
-                let parcels = b.store.parcels(&accounts, model.as_ref())?;
-                let receipts = b.store.receipts(&accounts)?;
+                // Each account's messages listed once for all three.
+                let crate::manage::store::SummaryScan {
+                    parcels,
+                    receipts,
+                    trips,
+                } = b.store.summary_scan(&accounts, model.as_ref())?;
+                // Which bookings are in the calendar already.
+                let in_calendar: HashSet<String> = b
+                    .calendar_events()
+                    .into_iter()
+                    .map(|s| s.event.uid)
+                    .filter(|uid| uid.starts_with("trip-"))
+                    .collect();
+                let calendar = b.default_calendar().is_some();
                 let overview = super::overview::read(&b, &accounts, chrono::Utc::now().timestamp());
-                Ok((parcels, receipts, overview))
+                Ok((parcels, receipts, trips, (in_calendar, calendar), overview))
             },
             move |this, result, cx| {
                 if generation != this.summary_generation {
@@ -146,16 +163,22 @@ impl MailApp {
                     return;
                 }
                 match result {
-                    Ok((scan, mut receipts, overview)) => {
+                    Ok((scan, mut receipts, trips, (in_calendar, calendar), overview)) => {
                         this.summary_overview = overview;
                         this.receipts = std::mem::take(&mut receipts.listed);
                         this.receipts_scanned = receipts.scanned;
                         this.apply_hidden_receipts();
+                        this.trips = trips.trips;
+                        this.trips_scanned = trips.scanned;
+                        this.trips_in_calendar = in_calendar;
+                        this.trips_calendar = calendar;
+                        this.apply_hidden_trips();
                         this.summary = scan.tracked;
                         this.apply_parcel_overrides();
                         this.summary_scanned = scan.scanned;
                         this.summary_read = Some(read);
-                        // Shipping mail first, then receipts, each once.
+                        // Shipping mail first, then receipts, then bookings,
+                        // each once.
                         let mut waiting = scan.to_download;
                         let mut queued: HashSet<String> =
                             waiting.iter().map(|(_, id)| id.clone()).collect();
@@ -163,6 +186,7 @@ impl MailApp {
                             receipts
                                 .to_download
                                 .into_iter()
+                                .chain(trips.to_download)
                                 .filter(|(_, id)| queued.insert(id.clone())),
                         );
                         this.download_shipping(waiting, cx);
@@ -402,6 +426,7 @@ impl MailApp {
         self.summary_packages = true;
         self.summary_receipts = false;
         self.summary_digest = false;
+        self.summary_trips = false;
         // A hidden parcel being edited stays in sight.
         if t.hidden {
             self.summary_show_hidden = true;
@@ -500,6 +525,7 @@ impl MailApp {
             self.summary_packages = true;
             self.summary_receipts = false;
             self.summary_digest = false;
+            self.summary_trips = false;
             self.parcel_search.update(cx, |s, cx| s.focus(w, cx));
             self.load_parcel_texts(cx);
         } else {
@@ -750,12 +776,18 @@ impl MailApp {
                 .and_then(|id| self.account_name(id))
                 .unwrap_or_default()
         };
-        let page = self.summary_packages || self.summary_receipts || self.summary_digest;
+        let page = self.summary_packages
+            || self.summary_receipts
+            || self.summary_digest
+            || self.summary_trips;
         // The pages are lists that scroll themselves (see `summary_list`);
-        // the widgets, few, and the Daily digest page scroll as a whole.
-        let scrolls = !page || self.summary_digest;
+        // the widgets, few, and the Daily digest and Trips pages scroll as
+        // a whole.
+        let scrolls = !page || self.summary_digest || self.summary_trips;
         let body = if self.summary_digest {
             self.digest_page(cx)
+        } else if self.summary_trips {
+            self.trips_page(cx)
         } else if self.summary_receipts {
             self.receipts_page(cx)
         } else if page {
@@ -802,6 +834,8 @@ impl MailApp {
                                 .on_click(cx.listener(|this, _, w, cx| {
                                     let back = if this.summary_digest {
                                         Action::SummaryDigest(false)
+                                    } else if this.summary_trips {
+                                        Action::SummaryTrips(false)
                                     } else if this.summary_receipts {
                                         Action::SummaryReceipts(false)
                                     } else {
@@ -826,6 +860,8 @@ impl MailApp {
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(if self.summary_digest {
                                             t!("summarize-digest")
+                                        } else if self.summary_trips {
+                                            t!("trips-trips")
                                         } else if self.summary_receipts {
                                             t!("summary-receipts")
                                         } else {

@@ -411,6 +411,7 @@ impl Backend {
         mail.uid = u32::try_from(l.uid).unwrap_or(0);
         mail.unread = !flags.has("\\Seen");
         mail.starred = flags.has("\\Flagged");
+        mail.set_pinned(flags.has(crate::sync::transport::PINNED_KEYWORD));
         mail.answered = flags.has("\\Answered");
         mail.forwarded = flags.has("$Forwarded");
         mail.mdn_sent = flags.has("$MDNSent");
@@ -771,6 +772,7 @@ impl Backend {
             .map(|mut next| {
                 next.set_labels(m.labels().to_vec());
                 next.set_thread_id(m.thread_id().to_owned());
+                next.set_pinned(m.pinned());
                 next
             });
             saving.push(&m.id, raw, row)?;
@@ -874,7 +876,17 @@ impl Backend {
                 if row.mailbox == mb.id {
                     continue;
                 }
-                s.api.patch(id, None, Some(&mb.id))?;
+                // A pin stays with its folder: unpinned as it moves.
+                let mut flags = Flags::parse(&row.flags);
+                let unpinned = flags.has(crate::sync::transport::PINNED_KEYWORD);
+                if unpinned {
+                    flags.set(crate::sync::transport::PINNED_KEYWORD, false);
+                }
+                s.api
+                    .patch(id, unpinned.then_some(&flags.0), Some(&mb.id))?;
+                if unpinned {
+                    row.flags = flags.joined();
+                }
                 // Its UID there is the server's to say (the next listing).
                 row.mailbox = mb.id.clone();
                 row.uid = 0;
@@ -883,6 +895,7 @@ impl Backend {
                 match change {
                     Change::Read(read) => flags.set("\\Seen", *read),
                     Change::Star(star) => flags.set("\\Flagged", *star),
+                    Change::Pin(pin) => flags.set(crate::sync::transport::PINNED_KEYWORD, *pin),
                     Change::Label(label, add) => flags.set(label, *add),
                     Change::Mark(Mark::Answered) => flags.set("\\Answered", true),
                     Change::Mark(Mark::Forwarded) => flags.set("$Forwarded", true),

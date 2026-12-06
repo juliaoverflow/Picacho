@@ -46,6 +46,28 @@ local-folders-location-overlaps = Les dossiers locaux ne peuvent pas être conse
 
 local-folders-location-not-empty = Choisissez un dossier vide, ou qui ne contient que des dossiers Maildir : les dossiers locaux considèrent chaque dossier qu'il contient comme du courrier.
 
+## Synchronisés par une autre app (mbsync, isync, offlineimap)
+
+local-folders-synced = Synchronisés par une autre app (mbsync, offlineimap)
+
+local-folders-synced-on = Les fichiers des dossiers locaux restent en clair pour l'app qui les synchronise, et les changements qu'elle y fait apparaissent ici au fur et à mesure.
+
+local-folders-synced-off = Les fichiers des dossiers locaux sont de nouveau chiffrés tant que les données de Picacho le sont.
+
+local-folders-synced-needs-location = Seul un emplacement que vous avez choisi peut être synchronisé par une autre app.
+
+local-folders-layout-nested = Dossiers dans des dossiers (« Verbatim » de mbsync)
+
+local-folders-layout-maildir-plus = Maildir++ : boîte de réception en haut, .Dossier.Sous-dossier
+
+local-folders-layout-flat = À plat : Dossier.Sous-dossier (offlineimap)
+
+local-folders-name-dots-flat = Les noms de dossier ne peuvent pas contenir de point ici : cet emplacement sépare les dossiers par des points.
+
+local-folders-inbox-is-the-root = Dans un emplacement Maildir++, la boîte de réception est l'emplacement lui-même : elle ne contient aucun dossier, et aucun autre dossier ne peut s'appeler INBOX.
+
+local-folders-synced-zero-access = Le chiffrement propre à ce message ne peut pas être conservé dans un dossier qu'une autre app synchronise : il arriverait lisible sur le serveur de cette app.
+
 ## La page
 
 local-folders-title = Dossiers locaux

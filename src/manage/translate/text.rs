@@ -338,7 +338,14 @@ pub struct Element<'a> {
     attrs: &'a [html5ever::Attribute],
 }
 
-impl Element<'_> {
+impl<'a> Element<'a> {
+    /// `node`, an element named `name` with `attrs`, as a walk of its own
+    /// sees it (`summarize::text::sanitize_html`), for the same `visit`
+    /// functions `html_text` takes.
+    pub(crate) fn new(node: &'a Handle, name: &'a str, attrs: &'a [html5ever::Attribute]) -> Self {
+        Self { node, name, attrs }
+    }
+
     /// Its local name, lowercase ("div").
     pub fn name(&self) -> &str {
         self.name

@@ -551,3 +551,289 @@ fn watched_conversations_are_marked_and_always_announced(cx: &mut TestAppContext
         assert!(this.org.is_watched(m) && !this.org.is_muted(m));
     });
 }
+
+/// Delivery on, once a day two minutes from now (so the last was almost a
+/// day ago), and delivered by hand at `delivered_at`: what came since waits.
+fn deliver_daily(this: &mut MailApp, delivered_at: i64) {
+    let local = chrono::Local::now();
+    let minute = chrono::Timelike::hour(&local) * 60 + chrono::Timelike::minute(&local);
+    let d = &mut this.control.delivery;
+    d.set_enabled(true, 0);
+    d.times = vec![((minute + 2) % (24 * 60)) as u16];
+    d.days = crate::manage::inbox_control::EVERY_DAY;
+    d.delivered_at = delivered_at;
+}
+
+#[gpui::test]
+fn scheduled_delivery_holds_new_mail_until_it_is_delivered(cx: &mut TestAppContext) {
+    let (store, id) = inbox();
+    let (view, cx) = open(store.clone(), cx);
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    act(
+        &view,
+        Action::OpenMailbox(id.clone(), Folder::Inbox.into()),
+        cx,
+    );
+    let everyone = view.read_with(cx, |this, _| listed(this).len());
+    // In front: what's delivered is seen, not announced.
+    view.update(cx, |this, _| this.active = true);
+    let now = chrono::Utc::now().timestamp();
+    // The sample mail is an hour apart: what came in the last two and a
+    // half hours waits.
+    let since = now - 9000;
+    view.update(cx, |this, cx| {
+        deliver_daily(this, since);
+        this.control.save(&this.backend.store);
+        assert!(this.delivery_tick(cx), "delivery turned on");
+        assert!(!this.delivery_tick(cx), "nothing more till its time");
+    });
+    // The counts' refresh it asked for, after any already running.
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+    }
+    frame(cx);
+    let held: Vec<(String, String)> = view.read_with(cx, |this, _| {
+        let held: Vec<&Mail> = this
+            .messages
+            .iter()
+            .filter(|m| m.folder == Folder::Inbox && m.date > since)
+            .collect();
+        assert!(!held.is_empty());
+        assert_eq!(this.held_waiting, held.len());
+        assert_eq!(listed(this).len(), everyone - held.len());
+        for m in &held {
+            assert!(this.held(m), "{}", m.sender);
+            assert!(!this.announces(m), "held mail isn't announced");
+            assert!(!this.visible.iter().any(|&i| this.messages[i].id == m.id));
+        }
+        // Nor counted as unread.
+        let unread = this
+            .messages
+            .iter()
+            .filter(|m| m.unread && !this.held(m))
+            .count();
+        assert_eq!(this.mailbox_unread(), unread);
+        held.iter()
+            .map(|m| (m.id.clone(), m.from.clone()))
+            .collect()
+    });
+    assert!(cx.debug_bounds("delivery-waiting").is_some());
+    assert!(cx.debug_bounds("deliver-now").is_some());
+    // A VIP's mail comes straight through.
+    let (vip_id, vip_from) = held[0].clone();
+    let from_vip = held.iter().filter(|(_, f)| *f == vip_from).count();
+    act(
+        &view,
+        Action::Control(ControlAction::ToggleVip(vip_id.clone())),
+        cx,
+    );
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.held_waiting, held.len() - from_vip);
+        assert!(this.visible.iter().any(|&i| this.messages[i].id == vip_id));
+    });
+    // Mail arriving now waits, and is noted to be announced when delivered.
+    let fresh = Mail {
+        id: format!("{id}:fresh"),
+        account: id.clone(),
+        from: "deals@shop.example".into(),
+        sender: "Shop".into(),
+        folder: Folder::Inbox,
+        unread: true,
+        date: chrono::Utc::now().timestamp(),
+        ..Mail::default()
+    };
+    view.update(cx, |this, cx| {
+        assert!(this.held(&fresh));
+        this.hold_arrivals(std::slice::from_ref(&fresh), cx);
+    });
+    cx.run_until_parked();
+    let record = store
+        .preference(crate::manage::delivery::HELD_PREFERENCE)
+        .unwrap_or_default();
+    assert!(record.contains(&fresh.id), "{record}");
+    // Marking the inbox read leaves what waits unread: it wasn't seen.
+    view.update_in(cx, |this, w, cx| {
+        let waiting: Vec<String> = this
+            .messages
+            .iter()
+            .filter(|m| m.unread && this.held(m))
+            .map(|m| m.id.clone())
+            .collect();
+        assert!(!waiting.is_empty(), "some held mail is unread");
+        this.handle(Action::MarkAllRead(id.clone(), Folder::Inbox.into()), w, cx);
+        for m in this.messages.iter().filter(|m| m.folder == Folder::Inbox) {
+            assert_eq!(m.unread, waiting.contains(&m.id), "{}", m.sender);
+        }
+    });
+    cx.run_until_parked();
+    // Deliver now: everything surfaces.
+    act(&view, Action::Control(ControlAction::DeliverNow), cx);
+    frame(cx);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.held_waiting, 0);
+        assert_eq!(listed(this).len(), everyone);
+        assert!(!this.held(&fresh));
+    });
+    assert!(cx.debug_bounds("delivery-waiting").is_none());
+    let saved = crate::manage::inbox_control::InboxControl::load(&store);
+    assert!(saved.delivery.delivered_at >= now);
+    // The delivered mail was taken from the record (seen, in front).
+    assert!(
+        store
+            .preference(crate::manage::delivery::HELD_PREFERENCE)
+            .is_none()
+    );
+    // Searching finds held mail: it was asked for.
+    view.update(cx, |this, cx| {
+        deliver_daily(this, since);
+        this.control.save(&this.backend.store);
+        this.delivery_tick(cx);
+        this.keep_lens(true);
+        assert!(this.held_waiting > 0);
+    });
+    // Off: nothing waits.
+    act(&view, Action::Control(ControlAction::ToggleDelivery), cx);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.held_waiting, 0);
+        assert_eq!(listed(this).len(), everyone);
+    });
+}
+
+#[gpui::test]
+fn settings_schedule_deliveries(cx: &mut TestAppContext) {
+    let (store, _) = inbox();
+    let (view, cx) = open(store.clone(), cx);
+    cx.simulate_resize(size(px(1440.), px(1400.)));
+    act(&view, Action::Settings, cx);
+    act(&view, Action::SettingsPage(Page::InboxControl), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("delivery-on").is_some());
+    assert!(cx.debug_bounds("add-delivery-time").is_none(), "off");
+    act(&view, Action::Control(ControlAction::ToggleDelivery), cx);
+    frame(cx);
+    for s in [
+        "add-delivery-time",
+        "delivery-time-540",
+        "delivery-time-780",
+        "delivery-time-1020",
+        "delivery-days-row",
+        "delivery-day-0",
+        "delivery-vips",
+        "settings-deliver-now",
+    ] {
+        assert!(cx.debug_bounds(s).is_some(), "{s}");
+    }
+    let started = view.read_with(cx, |this, _| {
+        let d = &this.control.delivery;
+        assert!(d.enabled && d.active());
+        assert_eq!(d.times, [9 * 60, 13 * 60, 17 * 60]);
+        assert!(d.since > 0, "only what arrives from now waits");
+        d.since
+    });
+    // Times are added (as typed any way a time is) and taken away.
+    type_in(&view, |this| &this.control_ui.delivery_time, "11:30am", cx);
+    act(&view, Action::Control(ControlAction::AddDeliveryTime), cx);
+    type_in(&view, |this| &this.control_ui.delivery_time, "13:00", cx);
+    act(&view, Action::Control(ControlAction::AddDeliveryTime), cx);
+    type_in(&view, |this| &this.control_ui.delivery_time, "teatime", cx);
+    act(&view, Action::Control(ControlAction::AddDeliveryTime), cx);
+    act(
+        &view,
+        Action::Control(ControlAction::RemoveDeliveryTime(9 * 60)),
+        cx,
+    );
+    // Days: weekdays, then Friday off.
+    act(
+        &view,
+        Action::Control(ControlAction::DeliveryDays(
+            crate::manage::inbox_control::WEEKDAYS,
+        )),
+        cx,
+    );
+    act(
+        &view,
+        Action::Control(ControlAction::ToggleDeliveryDay(4)),
+        cx,
+    );
+    act(
+        &view,
+        Action::Control(ControlAction::ToggleDeliveryVips),
+        cx,
+    );
+    frame(cx);
+    assert!(cx.debug_bounds("delivery-time-690").is_some());
+    assert!(cx.debug_bounds("delivery-time-540").is_none());
+    view.read_with(cx, |this, cx| {
+        let d = &this.control.delivery;
+        assert_eq!(d.times, [11 * 60 + 30, 13 * 60, 17 * 60], "each once");
+        assert_eq!(d.days, crate::manage::inbox_control::WEEKDAYS & !(1 << 4));
+        assert!(!d.vips_immediate);
+        assert_eq!(
+            MailApp::value(&this.control_ui.delivery_time, cx),
+            "teatime",
+            "what isn't a time stays to be put right"
+        );
+    });
+    // Saved for the background and the next launch; turning it off and on
+    // again holds from then.
+    let saved = crate::manage::inbox_control::InboxControl::load(&store);
+    assert_eq!(saved.delivery.times, [11 * 60 + 30, 13 * 60, 17 * 60]);
+    act(&view, Action::Control(ControlAction::ToggleDelivery), cx);
+    view.read_with(cx, |this, _| {
+        assert!(!this.control.delivery.enabled);
+        assert_eq!(this.control.delivery.since, started);
+    });
+}
+
+#[gpui::test]
+fn waiting_mail_is_left_out_of_all_mail_and_starred_too(cx: &mut TestAppContext) {
+    let (store, id) = inbox();
+    let (view, cx) = open(store.clone(), cx);
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    view.update(cx, |this, _| this.active = true);
+    let since = chrono::Utc::now().timestamp() - 9000;
+    // Star everything, so Starred lists the waiting mail too.
+    let starred: Vec<Mail> = store
+        .messages(&id, Folder::Inbox, 100)
+        .unwrap()
+        .into_iter()
+        .map(|m| Mail { starred: true, ..m })
+        .collect();
+    store.save_messages(&starred).unwrap();
+    for folder in [Folder::All, Folder::Starred] {
+        act(&view, Action::OpenMailbox(id.clone(), folder.into()), cx);
+        let everyone = view.read_with(cx, |this, _| listed(this).len());
+        view.update(cx, |this, cx| {
+            deliver_daily(this, since);
+            this.control.save(&this.backend.store);
+            this.delivery_tick(cx);
+        });
+        cx.run_until_parked();
+        frame(cx);
+        view.read_with(cx, |this, _| {
+            let waiting = this
+                .messages
+                .iter()
+                .filter(|m| m.folder == Folder::Inbox && m.date > since)
+                .count();
+            assert!(waiting > 0);
+            assert_eq!(this.held_waiting, waiting, "{folder:?}");
+            assert_eq!(listed(this).len(), everyone - waiting, "{folder:?}");
+            assert!(this.visible.iter().all(|&i| !this.held(&this.messages[i])));
+            assert!(this.hides_held(false) && !this.hides_held(true));
+        });
+        assert!(cx.debug_bounds("delivery-waiting").is_some(), "{folder:?}");
+        // A search typed finds it.
+        view.update(cx, |this, _| {
+            this.visible = (0..this.messages.len()).collect();
+            this.keep_lens(true);
+            assert_eq!(this.held_waiting, 0);
+        });
+        act(&view, Action::Control(ControlAction::DeliverNow), cx);
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.held_waiting, 0);
+            assert_eq!(listed(this).len(), everyone, "{folder:?}");
+        });
+    }
+}

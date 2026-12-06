@@ -30,3 +30,23 @@ contact-panel-browse-attachments = この人の添付ファイルをすべて閲
 contact-panel-upcoming-events = 今後の予定
 
 contact-panel-no-events = この人との今後の予定はありません
+
+contact-panel-signature-found = 署名で見つかりました
+
+contact-panel-signature-newer = 署名に新しい情報があります
+
+contact-panel-signature-add = 連絡先を追加
+
+contact-panel-signature-update = 連絡先を更新
+
+contact-panel-signature-review = 確認
+
+contact-panel-signature-dismiss = @閉じる
+
+contact-panel-signature-added = { $name } を連絡先に追加しました。
+
+contact-panel-signature-updated = 連絡先の { $name } を更新しました。
+
+contact-panel-signature-banner = 署名内: { $details }
+
+contact-panel-signature-banner-newer = 署名内の新しい情報: { $details }

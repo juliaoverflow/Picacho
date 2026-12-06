@@ -149,3 +149,57 @@ inbox-control-pause-notifications = Suspendre les notifications
 inbox-control-for-an-hour = Pendant une heure
 
 inbox-control-until-tomorrow = Jusqu'à demain matin
+
+inbox-control-delivery = Distribution
+
+inbox-control-scheduled-delivery = Distribuer le courrier à heures fixes
+
+inbox-control-scheduled-delivery-caption = Le nouveau courrier attend, sans notification ni décompte, et arrive ensemble dans votre boîte de réception aux heures ci-dessous. Rien ne change sur le serveur, et la recherche le trouve toujours.
+
+inbox-control-delivery-times = Distribuer à
+
+inbox-control-no-delivery-times = Aucune heure de distribution : le courrier arrive au fil de l’eau
+
+inbox-control-delivery-placeholder = Heure, comme 09:00
+
+inbox-control-add-delivery-time = Ajouter une heure
+
+inbox-control-remove-delivery-time = Retirer { $time }
+
+inbox-control-delivery-days = Jours de distribution
+
+inbox-control-deliver-vips-at-once = Distribuer aussitôt le courrier des VIP
+
+inbox-control-deliver-vips-at-once-caption = Le courrier des VIP arrive au fil de l’eau et est annoncé comme d’habitude
+
+inbox-control-next-delivery = Prochaine distribution à { $time }
+
+inbox-control-no-delivery-scheduled = Aucune distribution prévue : choisissez une heure et un jour
+
+inbox-control-waiting-count = { $count ->
+        [one] { $count } message en attente
+       *[other] { $count } messages en attente
+    }
+
+inbox-control-waiting-for-delivery = { $count ->
+        [one] { $count } message attend la distribution de { $time }
+       *[other] { $count } messages attendent la distribution de { $time }
+    }
+
+inbox-control-waiting-for-delivery-now = { $count ->
+        [one] { $count } message attend la distribution
+       *[other] { $count } messages attendent la distribution
+    }
+
+inbox-control-deliver-now = Distribuer maintenant
+
+inbox-control-deliver-mail-now = Distribuer le courrier maintenant
+
+inbox-control-delivered = { $count ->
+        [one] { $count } message distribué
+       *[other] { $count } messages distribués
+    }
+
+inbox-control-enter-a-time-like = Saisissez une heure comme 09:00
+
+inbox-control-too-many-delivery-times = Au plus { $count } heures de distribution

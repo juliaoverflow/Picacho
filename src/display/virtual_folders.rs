@@ -23,6 +23,12 @@ pub(super) fn count_unread(
     scopes: Vec<Vec<FolderRef>>,
 ) -> HashMap<Vec<FolderRef>, usize> {
     let mut out = HashMap::with_capacity(scopes.len());
+    // Inbox mail waiting for its delivery (`manage::delivery`) isn't
+    // counted where the scope takes in the inbox (or All Mail), as it
+    // isn't listed there.
+    let control = crate::manage::inbox_control::InboxControl::load(store);
+    let now = chrono::Local::now();
+    let holding = control.delivery.active();
     'scopes: for scope in scopes {
         let mut total = 0usize;
         let mut accounts: Vec<&str> = Vec::new();
@@ -37,8 +43,19 @@ pub(super) fn count_unread(
                 .filter(|f| f.account == account)
                 .map(|f| f.mailbox.clone())
                 .collect();
+            let inbox = holding
+                && mailboxes
+                    .iter()
+                    .any(|m| matches!(m, Mailbox::Standard(Folder::Inbox | Folder::All)));
             match store.unread_in(account, &mailboxes) {
-                Ok(n) => total = total.saturating_add(n),
+                Ok(n) => {
+                    let held = if inbox && n > 0 {
+                        crate::manage::delivery::held_unread(store, &control, account, &now)
+                    } else {
+                        0
+                    };
+                    total = total.saturating_add(n.saturating_sub(held));
+                }
                 // Shown without a count rather than a wrong one.
                 Err(_) => continue 'scopes,
             }

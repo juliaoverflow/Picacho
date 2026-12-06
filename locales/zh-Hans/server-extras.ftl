@@ -33,10 +33,6 @@ server-extras-took-relayed-mail = { $n ->
         [0] 没有等候中的邮件。
        *[other] 已将 { $n } 封邮件接收到收件箱。
     }
-server-extras-tls-reports-for = { $domain } 的 TLS 报告
-server-extras-tls-reports-caption = 是否要求发信到您域名的邮件服务器回报加密的情况（TLS-RPT）。
-server-extras-tls-reports-go-to = 邮件服务器会将报告发送到 { $to }。
-server-extras-no-tls-reports = { $domain } 未要求 TLS 报告。若要取得报告，请在 _smtp._tls.{ $domain } 发布 TXT 记录，例如“v=TLSRPTv1; rua=mailto:reports@{ $domain }”。
 server-extras-add-note = 添加备注
 server-extras-note = 备注
 server-extras-the-server-kept-no-note = 服务器未保存此备注。
@@ -47,3 +43,14 @@ server-extras-shared-search-in-menu = 服务器上的共用搜索：{ $name }
 server-extras-shared-with-everyone = 与所有人共用
 server-extras-the-server-kept-the-search = 服务器未移除此搜索。
 server-extras-search-removed-from-the-server = 已从服务器移除“{ $name }”。
+
+server-extras-domain-health-for = { $domain } 的域名状况
+server-extras-domain-health-caption = 检查让其他邮件服务器信任你域名的邮件并安全地向其投递的 DNS 记录：SPF、DKIM、DMARC、MX、MTA-STS、DANE、TLS-RPT、BIMI 和你的 Web 密钥目录（WKD）。
+server-extras-health-check = 检查项
+server-extras-health-result = 结果
+server-extras-health-details = 详情
+server-extras-health-good = 良好
+server-extras-health-weak = 可以更强
+server-extras-health-bad = 需要处理
+server-extras-health-absent = 未设置
+server-extras-health-unknown = 无法检查

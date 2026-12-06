@@ -23,6 +23,11 @@
 //    "max_tokens": 256, …}
 //       → {"summary": "…"} or {"error": "too-long" | "refused" |
 //         "language" | "unavailable" | "busy" | "failed"}
+//   {"op": "write", "language": "de", "instructions": "…", "text": "…",
+//    "max_tokens": 1024}
+//       → the same, for writing help (src/manage/compose_assist): the text
+//         is the person's draft, and any mail it answers, fenced apart; the
+//         answer may be longer (`longestWriting`)
 // The instructions are Picacho's (the session's); the text is the mail,
 // fenced off as untrusted data, as the prompt. Each request has a session
 // of its own, so nothing of one thread's mail reaches another's summary,
@@ -56,6 +61,10 @@ private let longestSummary = 512
 
 /// The shortest summary asked for, in tokens.
 private let shortestSummary = 16
+
+/// The longest answer writing help asks for, in tokens, whatever the
+/// request says (src/manage/summarize/system.rs's `WRITING_TOKENS`).
+private let longestWriting = 1536
 
 /// Whether `language` is a base language as Picacho sends it: two or three
 /// lowercase ASCII letters.
@@ -146,6 +155,17 @@ private func answer(_ data: Data) async -> String? {
                 instructions: instructions,
                 text: text,
                 maxTokens: min(max(request.max_tokens ?? 256, shortestSummary), longestSummary)
+            )
+        case "write":
+            guard let language = request.language, wellFormed(language),
+                  let instructions = request.instructions, let text = request.text else {
+                return nil
+            }
+            return await summarize(
+                language: language,
+                instructions: instructions,
+                text: text,
+                maxTokens: min(max(request.max_tokens ?? 512, shortestSummary), longestWriting)
             )
         default:
             return nil

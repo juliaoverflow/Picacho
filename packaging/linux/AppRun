@@ -5,4 +5,11 @@
 # libraries inside find each other through their RUNPATH, so the programs
 # Picacho opens (a browser, a file's app) run with the system's own.
 here=${APPDIR:-$(dirname "$(readlink -f "$0")")}
+# The AppImage's own options: putting Picacho's command line on PATH as a
+# wrapper that runs this AppImage (packaging/linux/appimage-cli.sh).
+case ${1:-} in
+    --install-cli | --uninstall-cli)
+        exec /bin/sh "$here/usr/share/picacho/cli/appimage-cli.sh" "$@"
+        ;;
+esac
 exec "$here/usr/bin/picacho" "$@"

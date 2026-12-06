@@ -1434,7 +1434,8 @@ impl MailApp {
     /// Reads again what Settings Sync took from another computer since the
     /// window last looked (here or in the background process), so the
     /// window shows it and never writes its older copy back over it.
-    /// Appearance and Reading & Privacy apply at the next launch, as ever.
+    /// Appearance and Reading & Privacy apply at the next launch, as ever
+    /// (but how fast mail is read aloud, at once).
     pub(super) fn adopt_synced_settings(&mut self, cx: &mut Context<Self>) {
         let now = settings_sync::applied_at(&self.backend.store);
         if now == self.migration.applied {
@@ -1448,7 +1449,12 @@ impl MailApp {
         let store = self.backend.store.clone();
         for group in changed {
             match group {
-                Group::Appearance | Group::Reading => {}
+                // Read aloud's speed applies at once; the rest at the next
+                // launch.
+                Group::Reading => {
+                    self.read_aloud.settings = crate::manage::speech::Settings::load(&store);
+                }
+                Group::Appearance => {}
                 Group::Organizing => {
                     self.org = crate::manage::organize::Organizing::load(&store);
                     self.org.adopt_accounts(&self.accounts);

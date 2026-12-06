@@ -22,10 +22,17 @@
 //! The work runs off the window's thread through `MailApp::task`; long
 //! work (copying from a server, restoring, importing, exporting) is one
 //! `Job` at a time, which Stop ends between messages.
+//!
+//! Once read, the tree is watched (`manage::local_watch`): what another
+//! app changes in it (mbsync or offlineimap syncing a Maildir tree chosen
+//! as the location, mutt marking mail) is read again while the page shows
+//! (`local_watch_tick`). The location menu says whether such an app keeps
+//! the tree in sync (`LocalAction::ToggleSynced`).
 use super::*;
 use crate::manage::backend::local_folders::{
     self as local, Deleted, FolderPath, LocalFolder, LocalMessage, LocalOutcome,
 };
+use crate::manage::local_watch::TreeWatch;
 
 /// A message row's height; the list draws only the rows in view.
 const ROW: f32 = 54.;
@@ -135,6 +142,18 @@ pub(super) struct LocalView {
     root_chosen: bool,
     /// Files are still to follow the database's encryption.
     seal_pending: bool,
+    /// Another app keeps the tree in sync (`Backend::local_synced`).
+    synced: bool,
+    /// How its folders are laid out (`Backend::local_layout`).
+    layout: local::Layout,
+    /// The tree watched for other apps' changes, once read; the root a
+    /// watch is being started for; whether the loop looking at it runs.
+    watch: Option<Arc<TreeWatch>>,
+    watch_starting: Option<std::path::PathBuf>,
+    watch_loop: bool,
+    /// When the tree was last polled, and whether a poll runs.
+    polled: std::time::Instant,
+    polling: bool,
     /// The preview's HTML, and whether it's shown (`None`: as Settings →
     /// Reading says) and its remote content allowed (for this message).
     html: Entity<HtmlView>,
@@ -171,6 +190,13 @@ impl LocalView {
             root: std::path::PathBuf::new(),
             root_chosen: false,
             seal_pending: false,
+            synced: false,
+            layout: local::Layout::Nested,
+            watch: None,
+            watch_starting: None,
+            watch_loop: false,
+            polled: std::time::Instant::now(),
+            polling: false,
             html: cx.new(HtmlView::new),
             html_choice: None,
             remote: false,
@@ -265,6 +291,11 @@ pub(super) enum LocalAction {
     LocationMenu,
     ChooseLocation,
     DefaultLocation,
+    /// Says whether another app (mbsync, offlineimap) keeps the chosen
+    /// location in sync, or not.
+    ToggleSynced,
+    /// How the chosen location's folders are laid out.
+    SetLayout(local::Layout),
     /// Previews a message (by unique name), or closes the preview.
     Focus(String),
     Unfocus,
@@ -285,6 +316,13 @@ pub(super) enum LocalAction {
     AllowRemote,
     /// Saves an attachment of the previewed message (its part).
     SaveAttachment(usize),
+    /// Asks before deleting (or, with `true`, detaching: each saved where
+    /// chosen next) attachments of a message in a folder: one by its part
+    /// (as the preview lists it), or all of them.
+    AskRemoveAttachments(FolderPath, String, Option<usize>, bool),
+    /// Confirmed: takes these attachments (none: all) out of the message's
+    /// file, saving each first with `true`.
+    RemoveAttachments(FolderPath, String, Vec<Attachment>, bool),
     /// The folders messages can move (or, with `true`, be copied) into.
     TransferMenu(Vec<String>, bool),
     Transfer(Vec<String>, FolderPath, bool),
@@ -482,6 +520,12 @@ impl MailApp {
                 self.local_show_html(cx);
             }
             LocalAction::SaveAttachment(part) => self.save_local_attachment(part, cx),
+            LocalAction::AskRemoveAttachments(folder, unique, part, detach) => {
+                self.ask_remove_local_attachments(folder, unique, part, detach, w, cx)
+            }
+            LocalAction::RemoveAttachments(folder, unique, attachments, detach) => {
+                self.remove_local_attachments(folder, unique, attachments, detach, cx)
+            }
             LocalAction::MoveFolderMenu(path) => {
                 let entries = self.local_move_folder_entries(&path);
                 self.open_menu_here(entries, w, cx);
@@ -493,7 +537,8 @@ impl MailApp {
             LocalAction::Reveal(path) => {
                 let root = &self.local_view.root;
                 if !root.as_os_str().is_empty() {
-                    let dir = path.map_or(root.clone(), |p| p.dir(root));
+                    let tree = local::Tree::new(root.clone(), self.local_view.layout);
+                    let dir = path.map_or(root.clone(), |p| tree.dir(&p));
                     cx.reveal_path(&dir);
                 }
             }
@@ -504,6 +549,48 @@ impl MailApp {
             }
             LocalAction::ChooseLocation => self.choose_local_location(cx),
             LocalAction::DefaultLocation => self.set_local_location(None, cx),
+            LocalAction::SetLayout(layout) => {
+                self.task(
+                    cx,
+                    move |b| b.set_local_layout(layout),
+                    |this, result, cx| match result {
+                        Ok(()) => {
+                            this.local_view.open = None;
+                            this.local_view.messages.clear();
+                            this.local_view.shown.clear();
+                            this.local_view.picked.clear();
+                            this.local_view.collapsed.clear();
+                            this.local_unfocus();
+                            this.load_local(cx);
+                        }
+                        Err(e) => this.notice(format!("{e:#}"), true, cx),
+                    },
+                );
+            }
+            LocalAction::ToggleSynced => {
+                let on = !self.local_view.synced;
+                self.task(
+                    cx,
+                    move |b| b.set_local_synced(on),
+                    move |this, result, cx| match result {
+                        Ok(()) => {
+                            this.local_view.synced = on;
+                            this.notice(
+                                if on {
+                                    t!("local-folders-synced-on")
+                                } else {
+                                    t!("local-folders-synced-off")
+                                },
+                                false,
+                                cx,
+                            );
+                            // Files follow (`local_seal_pending`).
+                            this.load_local(cx);
+                        }
+                        Err(e) => this.notice(format!("{e:#}"), true, cx),
+                    },
+                );
+            }
             LocalAction::Focus(unique) => self.local_focus(unique, cx),
             LocalAction::Unfocus => self.local_unfocus(),
             LocalAction::OpenWindow(unique) => self.open_local_window(unique, w, cx),
@@ -618,10 +705,19 @@ impl MailApp {
         self.local_view.generation += 1;
         let generation = self.local_view.generation;
         self.local_view.loading = true;
+        // What changed so far is read now.
+        if let Some(watch) = &self.local_view.watch {
+            watch.forget();
+        }
         self.task(
             cx,
             |b| {
-                let root = (b.local_root(), b.local_root_chosen());
+                let root = (
+                    b.local_root(),
+                    b.local_root_chosen(),
+                    b.local_synced(),
+                    b.local_layout(),
+                );
                 Ok((b.local_folders(), root, b.local_seal_pending()))
             },
             move |this, result, cx| {
@@ -631,11 +727,13 @@ impl MailApp {
                 let view = &mut this.local_view;
                 view.loading = false;
                 view.loaded = true;
-                let Ok((folders, (root, chosen), pending)) = result else {
+                let Ok((folders, (root, chosen, synced, layout), pending)) = result else {
                     return;
                 };
                 view.root = root;
                 view.root_chosen = chosen;
+                view.synced = synced;
+                view.layout = layout;
                 view.seal_pending = pending;
                 match folders {
                     Ok(folders) => {
@@ -658,6 +756,7 @@ impl MailApp {
                 if view.seal_pending && view.problem.is_none() {
                     this.convert_local(cx);
                 }
+                this.local_watch_ensure(cx);
                 match open_kept {
                     Some(true) => this.list_local(cx),
                     Some(false) => {
@@ -671,6 +770,91 @@ impl MailApp {
                 }
             },
         );
+    }
+
+    /// Watches the tree just read (`manage::local_watch`), unless it is
+    /// watched already or couldn't be read; a tree no longer the location
+    /// stops being watched. The watch starts off the window's thread (the
+    /// system's watching walks the tree), and with it the loop looking at
+    /// it each second (`local_watch_tick`).
+    fn local_watch_ensure(&mut self, cx: &mut Context<Self>) {
+        let view = &mut self.local_view;
+        let root = view.root.clone();
+        if root.as_os_str().is_empty() || view.problem.is_some() {
+            view.watch = None;
+            view.watch_starting = None;
+            return;
+        }
+        if view.watch.as_ref().is_some_and(|w| w.root() == root)
+            || view.watch_starting.as_ref() == Some(&root)
+        {
+            return;
+        }
+        view.watch = None;
+        view.watch_starting = Some(root.clone());
+        let started = cx
+            .background_executor()
+            .spawn(async move { TreeWatch::start(&root) });
+        cx.spawn(async move |this, cx| {
+            let watch = started.await;
+            let _ = this.update(cx, |this, cx| {
+                let view = &mut this.local_view;
+                if view.watch_starting.as_deref() != Some(watch.root()) {
+                    return;
+                }
+                view.watch_starting = None;
+                view.watch = Some(Arc::new(watch));
+                view.polled = std::time::Instant::now();
+                if !view.watch_loop {
+                    view.watch_loop = true;
+                    cx.spawn(async move |this, cx| {
+                        loop {
+                            cx.background_executor().timer(Duration::from_secs(1)).await;
+                            let going = this.update(cx, |this, cx| {
+                                if this.retired {
+                                    return false;
+                                }
+                                this.local_watch_tick(cx);
+                                true
+                            });
+                            if !going.unwrap_or(false) {
+                                break;
+                            }
+                        }
+                    })
+                    .detach();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Reads the folders again once the watched tree changed and settled,
+    /// while the page shows and no job writes to it (opening the page
+    /// reads them anyway, and a job reads them when it ends); and polls
+    /// the tree, off the window's thread, when it's time
+    /// (`TreeWatch::poll_every`).
+    pub(super) fn local_watch_tick(&mut self, cx: &mut Context<Self>) {
+        let Some(watch) = self.local_view.watch.clone() else {
+            return;
+        };
+        if self.app_view != Some(calendar_views::AppView::LocalFolders) {
+            return;
+        }
+        if self.local_view.job.is_none() && !self.local_view.loading && watch.take_settled() {
+            self.load_local(cx);
+            return;
+        }
+        if !self.local_view.polling && self.local_view.polled.elapsed() >= watch.poll_every() {
+            self.local_view.polling = true;
+            self.local_view.polled = std::time::Instant::now();
+            let polled = cx.background_executor().spawn(async move { watch.poll() });
+            cx.spawn(async move |this, cx| {
+                polled.await;
+                let _ = this.update(cx, |this, _| this.local_view.polling = false);
+            })
+            .detach();
+        }
     }
 
     /// Reads the open folder's messages.
@@ -797,11 +981,12 @@ impl MailApp {
             Preview::Shown(_, m) if self.local_html_on() && m.html.is_some() => {
                 let source = Rc::new(m.html.clone().unwrap_or_default());
                 let inline = m.inline.clone();
+                let account = m.account.clone();
                 let blocked = options.block_remote && !view.remote;
                 let dark = self.email_dark(options);
                 let clean = self.clean_links;
                 view.html.update(cx, |v, cx| {
-                    v.set_content(&source, &inline, blocked, dark, clean, cx)
+                    v.set_content(&source, &inline, &account, blocked, dark, clean, cx)
                 });
             }
             _ => view.html.update(cx, |v, cx| v.clear(cx)),
@@ -1422,6 +1607,173 @@ impl MailApp {
         });
     }
 
+    /// The attachments of a message as its preview lists them, where the
+    /// preview shows it; none where it doesn't (all of them, then).
+    fn previewed_attachments(&self, folder: &FolderPath, unique: &str) -> Vec<Attachment> {
+        match &self.local_view.preview {
+            Preview::Shown(key, m)
+                if key == unique && self.local_view.open.as_ref() == Some(folder) =>
+            {
+                m.attachments().to_vec()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Asks before deleting (or detaching) a local message's attachments:
+    /// the one at `part`, or all of them.
+    fn ask_remove_local_attachments(
+        &mut self,
+        folder: FolderPath,
+        unique: String,
+        part: Option<usize>,
+        detach: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = self.previewed_attachments(&folder, &unique);
+        let chosen: Vec<Attachment> = match part {
+            Some(part) => match shown.into_iter().find(|a| a.part == part) {
+                Some(a) => vec![a],
+                None => return,
+            },
+            None => shown,
+        };
+        let count = chosen.len();
+        let names = attachment_names(&chosen);
+        let action = Action::Local(LocalAction::RemoveAttachments(
+            folder, unique, chosen, detach,
+        ));
+        let ask = if detach {
+            Self::ask(
+                &t!(
+                    "ui-detach-attachments-title",
+                    count = count,
+                    shown = fmt_count(count)
+                ),
+                t!("storage-local-detach-body", names = names),
+                t!("ui-detach-attachments-button"),
+                action,
+            )
+        } else {
+            Self::ask(
+                &t!(
+                    "ui-delete-attachments-title",
+                    count = count,
+                    shown = fmt_count(count)
+                ),
+                t!("storage-local-delete-body", names = names),
+                t!("ui-delete-attachments-button"),
+                action,
+            )
+        };
+        self.handle(ask, w, cx);
+    }
+
+    /// Takes `attachments` (none: all) out of a local message's file, once
+    /// asked; detaching asks where they are saved first, a file for one, a
+    /// folder for several.
+    fn remove_local_attachments(
+        &mut self,
+        folder: FolderPath,
+        unique: String,
+        attachments: Vec<Attachment>,
+        detach: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !detach {
+            self.run_remove_local_attachments(folder, unique, attachments, None, cx);
+            return;
+        }
+        match attachments.as_slice() {
+            [one] => {
+                let name = safe_file_name(&one.name);
+                let start = self.save_start();
+                self.ask_save_file(start, &name, cx, move |this, target, cx| {
+                    let to = DetachDest::File(target);
+                    this.run_remove_local_attachments(folder, unique, attachments, Some(to), cx);
+                });
+            }
+            _ => {
+                self.ask_save_folder(t!("ui-detach-here").into(), cx, move |this, target, cx| {
+                    let to = DetachDest::Folder(target);
+                    this.run_remove_local_attachments(folder, unique, attachments, Some(to), cx);
+                });
+            }
+        }
+    }
+
+    /// `remove_local_attachments`' work, off the window's thread; the
+    /// folder's list and the preview read again after.
+    fn run_remove_local_attachments(
+        &mut self,
+        folder: FolderPath,
+        unique: String,
+        attachments: Vec<Attachment>,
+        to: Option<DetachDest>,
+        cx: &mut Context<Self>,
+    ) {
+        self.notice(t!("ui-removing-attachments"), false, cx);
+        let (from, key) = (folder.clone(), unique.clone());
+        self.task(
+            cx,
+            move |b| match to {
+                Some(mut dest) => {
+                    let target = dest.to();
+                    let done = b.detach_local_attachments_then(
+                        &folder,
+                        &unique,
+                        &attachments,
+                        &target,
+                        &mut |saved| dest.publish(saved),
+                    )?;
+                    Ok((done, dest.place()))
+                }
+                None => Ok((
+                    b.delete_local_attachments(&folder, &unique, &attachments)?,
+                    String::new(),
+                )),
+            },
+            move |this, result, cx| {
+                match result {
+                    Ok((done, place)) => {
+                        let count = done.names.len();
+                        let text = if done.saved.is_empty() {
+                            deleted_text(count, done.freed)
+                        } else {
+                            t!(
+                                "ui-attachments-detached",
+                                count = count,
+                                shown = fmt_count(count),
+                                place = place
+                            )
+                        };
+                        let text = if done.unsigned {
+                            format!("{text} {}", t!("ui-attachments-signature-removed"))
+                        } else {
+                            text
+                        };
+                        this.notice(text, false, cx);
+                    }
+                    Err(e) => this.notice(
+                        t!("ui-couldnt-remove-attachments", e = format!("{e:#}")),
+                        true,
+                        cx,
+                    ),
+                }
+                // The file as it is now: listed and previewed again.
+                if this.local_view.open.as_ref() == Some(&from) {
+                    if this.local_view.preview.key() == Some(key.as_str()) {
+                        this.local_view.preview = Preview::None;
+                        this.local_focus(key, cx);
+                    }
+                    this.list_local(cx);
+                }
+                this.storage_changed(cx);
+            },
+        );
+    }
+
     fn transfer_local(
         &mut self,
         uniques: Vec<String>,
@@ -1498,7 +1850,7 @@ impl MailApp {
     }
 
     /// The listed messages of `ids`, by account, placeholders aside.
-    fn mail_by_account(&self, ids: &[String]) -> Vec<(Account, Vec<Mail>)> {
+    pub(super) fn mail_by_account(&self, ids: &[String]) -> Vec<(Account, Vec<Mail>)> {
         let chosen: HashSet<&String> = ids.iter().collect();
         let mut groups: Vec<(Account, Vec<Mail>)> = Vec::new();
         for m in self
@@ -1866,6 +2218,24 @@ impl MailApp {
                     "hard-drive",
                     Action::Local(LocalAction::DefaultLocation),
                 ));
+                entries.push(checked(
+                    t!("local-folders-synced"),
+                    self.local_view.synced,
+                    Action::Local(LocalAction::ToggleSynced),
+                ));
+                entries.push(Entry::Separator);
+                for layout in local::Layout::ALL {
+                    let label = match layout {
+                        local::Layout::Nested => t!("local-folders-layout-nested"),
+                        local::Layout::MaildirPlus => t!("local-folders-layout-maildir-plus"),
+                        local::Layout::Flat => t!("local-folders-layout-flat"),
+                    };
+                    entries.push(checked(
+                        label,
+                        self.local_view.layout == layout,
+                        Action::Local(LocalAction::SetLayout(layout)),
+                    ));
+                }
             }
         }
         entries
@@ -1894,6 +2264,34 @@ impl MailApp {
                 t!("local-folders-save-file"),
                 "save",
                 act(LocalAction::SaveFile(unique.to_owned())),
+            ));
+            entries.push(Entry::Separator);
+        }
+        // Its attachments taken out of the file, one message at a time.
+        if n == 1
+            && let Some(folder) = self.local_view.open.clone()
+            && (rows.iter().any(|m| m.summary.attachments)
+                || !self.previewed_attachments(&folder, unique).is_empty())
+        {
+            entries.push(entry(
+                t!("ui-detach-attachments"),
+                "download",
+                act(LocalAction::AskRemoveAttachments(
+                    folder.clone(),
+                    unique.to_owned(),
+                    None,
+                    true,
+                )),
+            ));
+            entries.push(entry(
+                t!("ui-delete-attachments"),
+                "trash",
+                act(LocalAction::AskRemoveAttachments(
+                    folder,
+                    unique.to_owned(),
+                    None,
+                    false,
+                )),
             ));
             entries.push(Entry::Separator);
         }
@@ -3056,6 +3454,14 @@ impl MailApp {
         } else {
             m.subject.clone()
         };
+        // The folder and file of the message shown, for taking its
+        // attachments out.
+        let place = match (&self.local_view.open, self.local_view.preview.key()) {
+            (Some(folder), Some(unique)) if m.id == local::mail_id(folder, unique) => {
+                Some((folder.clone(), unique.to_owned()))
+            }
+            _ => None,
+        };
         div()
             .id("local-preview-mail")
             .debug_selector(|| "local-preview-mail".into())
@@ -3091,7 +3497,41 @@ impl MailApp {
                         .children(m.attachments().iter().map(|a| {
                             let part = a.part;
                             let label = format!("{} · {}", a.name, human_size(a.size as u64));
-                            div()
+                            // Detach and Delete, for the message previewed.
+                            let remove = |detach: bool| {
+                                let (folder, unique) = place.clone()?;
+                                let (key, icon, words) = if detach {
+                                    ("detach", "download", t!("ui-detach-attachments"))
+                                } else {
+                                    ("delete", "trash", t!("ui-delete-attachments"))
+                                };
+                                let action = Action::Local(LocalAction::AskRemoveAttachments(
+                                    folder,
+                                    unique,
+                                    Some(part),
+                                    detach,
+                                ));
+                                Some(
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "local-attachment-{key}-{part}"
+                                        )))
+                                        .debug_selector(move || {
+                                            format!("local-attachment-{key}-{part}")
+                                        })
+                                        .role(Role::Button)
+                                        .aria_label(format!("{words} {}", a.name))
+                                        .p_1()
+                                        .rounded(px(radius_sm()))
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(rgb(c.soft)))
+                                        .child(icon_el(icon, 12., c.muted))
+                                        .on_click(cx.listener(move |this, _, w, cx| {
+                                            this.handle(action.clone(), w, cx)
+                                        })),
+                                )
+                            };
+                            let chip = div()
                                 .id(SharedString::from(format!("local-attachment-{part}")))
                                 .debug_selector(move || format!("local-attachment-{part}"))
                                 .role(Role::Button)
@@ -3118,7 +3558,14 @@ impl MailApp {
                                         w,
                                         cx,
                                     )
-                                }))
+                                }));
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(2.))
+                                .child(chip)
+                                .children(remove(true))
+                                .children(remove(false))
                         })),
                 )
             })

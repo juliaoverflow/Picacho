@@ -28,6 +28,19 @@ local-folders-location-not-a-folder = 這不是資料夾。
 local-folders-location-overlaps = 本機資料夾無法存放在那裡：請選擇 Picacho 資料以外的資料夾，且不能是整個磁碟。
 local-folders-location-not-empty = 請選擇空資料夾，或只包含 Maildir 資料夾的資料夾：本機資料夾會把其中的每個資料夾都視為郵件。
 
+## 由其他應用程式保持同步（mbsync、isync、offlineimap）
+
+local-folders-synced = 由其他應用程式保持同步（mbsync、offlineimap）
+local-folders-synced-on = 本機資料夾的檔案會維持純文字，供負責同步的應用程式使用，它所做的變更會即時顯示在這裡。
+local-folders-synced-off = Picacho 的資料加密時，本機資料夾的檔案也會再次加密。
+local-folders-synced-needs-location = 只有你選擇的位置才能由其他應用程式保持同步。
+local-folders-layout-nested = 資料夾內含資料夾（mbsync「Verbatim」）
+local-folders-layout-maildir-plus = Maildir++：收件匣在最上層，.Folder.Subfolder
+local-folders-layout-flat = 扁平：Folder.Subfolder（offlineimap）
+local-folders-name-dots-flat = 資料夾名稱在這裡不能含有句點：這個位置以句點分隔資料夾。
+local-folders-inbox-is-the-root = 在 Maildir++ 位置中，收件匣就是該位置本身：其中沒有資料夾，也不能有其他資料夾名為 INBOX。
+local-folders-synced-zero-access = 這封郵件本身的加密無法保留在由其他應用程式同步的資料夾中：它會以可讀取的形式送到該應用程式的伺服器。
+
 ## 頁面
 
 local-folders-title = 本機資料夾

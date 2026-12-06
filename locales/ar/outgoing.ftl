@@ -41,3 +41,5 @@ outgoing-this-only-says-the-message-was = يفيد هذا فقط بأن الرس
 outgoing-cloud-shared-as-links = ملفات مُشارَكة كروابط:
 
 outgoing-redirect-attached = الرسالة المُعاد توجيهها مرفقة.
+
+outgoing-available-times = هذه أوقات تناسبني ({ $zone }):

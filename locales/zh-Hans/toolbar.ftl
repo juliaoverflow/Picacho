@@ -23,6 +23,8 @@ toolbar-tool-star = 加上星标
 toolbar-tool-print = 打印
 toolbar-tool-open-window = 在新窗口中打开
 toolbar-tool-show-original = 显示原始邮件
+
+toolbar-tool-read-aloud = 朗读
 toolbar-tool-more = 更多
 toolbar-tool-spacer = 弹性空白
 toolbar-tool-separator = 分隔线

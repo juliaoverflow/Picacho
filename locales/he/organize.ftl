@@ -177,3 +177,81 @@ organize-favorites-2 = תיקיות מועדפות
 organize-favorites-empty = בחרו "הוספה למועדפים" בתפריט של תיקייה כדי לשמור אותה בראש סרגל הצד.
 organize-favorite-not-here = לא מוצג: החשבון או התיקייה שלו אינם כאן, או שאינם בסביבת העבודה הזו
 organize-favorite-move-down = @הזזה למטה
+
+organize-includes-mail-similar-in-meaning = כולל דואר דומה במשמעות
+
+## Rules that send mail to an extension, and Settings → Rules & Layout's
+## Extensions: programs handed a message as typed JSON (extension.json)
+
+organize-run-extension = שליחה להרחבה
+
+organize-no-extensions-yet = עדיין לא הותקנו הרחבות במחשב הזה: ראו "הרחבות" למטה.
+
+organize-extension-caption = ההרחבה מקבלת את השולח, הנמענים, הנושא והתאריך של ההודעה, ואת מה ש-extension.json שלה מתיר לה לקרוא. התשובה שלה יכולה רק לסמן, לסמן בכוכב, לתייג או להוסיף הערה, כפי ש-extension.json שלה מתיר.
+
+organize-extension-not-installed-here = ההרחבה שלו אינה מותקנת במחשב הזה
+
+organize-extension-not-allowed-here = ההרחבה שלו אינה רצה במחשב הזה עד שתתירו אותה
+
+organize-extensions-title = הרחבות
+
+# $path: the folder extensions are installed in
+organize-extensions-none = עדיין אין הרחבות. הרחבה היא תיקייה ב-{ $path } ובה extension.json שמציין את התוכנית שלה ומה היא רשאית לקרוא ולעשות: אפליקציית הערות, מערכת מעקב תקלות או CRM יכולים אז לקבל הודעות מכללים ומהתפריט של הודעה, כ-JSON מוגדר.
+
+# $path: the folder extensions are installed in
+organize-extensions-intro = הרחבות הן תיקיות ב-{ $path }. כל אחת רצה רק אחרי שהתרתם אותה כאן, ושואלת שוב אם extension.json שלה משנה מה היא מריצה או מה מותר לה.
+
+organize-extensions-confined = במחשב הזה הרחבה כותבת רק בתיקייה שלה ובאלה ש-extension.json שלה מציין, ומשתמשת ברשת רק אם ב-extension.json שלה כתוב "network": true.
+
+organize-extensions-confined-files = במחשב הזה הרחבה כותבת רק בתיקייה שלה ובאלה ש-extension.json שלה מציין; המערכת הזו אינה יכולה למנוע ממנה גישה לרשת.
+
+organize-extensions-not-confined = המערכת הזו אינה יכולה להגביל הרחבה לתיקיות שלה או למנוע ממנה גישה לרשת: היא רצה עם ההרשאות שלכם, כמו כל תוכנית שאתם מתקינים.
+
+organize-extensions-uses-network = משתמשת ברשת.
+
+# $places: folders, as a list
+organize-extensions-writes-to = כותבת אל { $places }.
+
+organize-extensions-show-folder = הצגת התיקייה
+
+organize-extensions-not-allowed = לא מותרת במחשב הזה: כללים ותפריטים אינם מריצים אותה.
+
+organize-extensions-reads-envelope = השולח, הנמענים, הנושא והתאריך
+
+organize-extensions-reads-text = הטקסט של ההודעה
+
+organize-extensions-reads-source = ההודעה כולה
+
+organize-extensions-writes-mark = לסמן כנקרא או כלא נקרא
+
+organize-extensions-writes-star = לסמן בכוכב
+
+organize-extensions-writes-label = להוסיף תוויות
+
+organize-extensions-writes-note = להוסיף להערה
+
+# $reads: what it gets, as a list; $writes: what it may do, as a list
+organize-extensions-permissions = מקבלת: { $reads }. רשאית { $writes }.
+
+organize-extensions-permissions-read-only = מקבלת: { $reads }. אינה משנה דבר.
+
+# $name: the extension's name
+organize-extensions-send-to = שליחה אל { $name }
+
+organize-extensions-sending = שולח אל { $name }…
+
+# $log: what the extension said it did
+organize-extensions-answered = { $name }: { $log }
+
+# $count: how many messages
+organize-extensions-sent = { $count ->
+    [one] ההודעה נשלחה אל { $name }.
+    [two] שתי הודעות נשלחו אל { $name }.
+   *[other] { $count } הודעות נשלחו אל { $name }.
+}
+
+organize-extensions-refused = { $count ->
+    [one] היא ביקשה דבר אחד שאינו מותר לה, והוא הושמט.
+    [two] היא ביקשה שני דברים שאינם מותרים לה, והם הושמטו.
+   *[other] היא ביקשה { $count } דברים שאינם מותרים לה, והם הושמטו.
+}

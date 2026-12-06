@@ -9,6 +9,16 @@ use crate::display::scenes::{self, SceneLink};
 use std::prelude::v1::test;
 
 /// A store with one POP3 account and one message, read, in its inbox.
+/// Scenes are remembered process-wide by window id (`scenes::WINDOWS`),
+/// and each test's app numbers its windows from the start: run in
+/// parallel, one test's windows were taken for another's. These tests
+/// take turns.
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn take_turn() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn store_with_message() -> (Arc<Store>, Mail) {
     let store = store();
     let mut a = Account::new(Provider::Pop3);
@@ -44,6 +54,7 @@ fn windows(cx: &mut VisualTestContext) -> Vec<AnyWindowHandle> {
 
 #[gpui::test]
 fn restored_scenes_get_their_messages_back(cx: &mut TestAppContext) {
+    let _turn = take_turn();
     let (store, mail) = store_with_message();
     let (view, cx) = open(store, cx);
     let before = windows(cx);
@@ -83,6 +94,7 @@ fn restored_scenes_get_their_messages_back(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_window_of_its_own_is_remembered_only_for_a_scene(cx: &mut TestAppContext) {
+    let _turn = take_turn();
     let (store, mail) = store_with_message();
     let (view, cx) = open(store, cx);
     // On a computer a message window is no scene: nothing is kept.
@@ -118,6 +130,7 @@ fn a_window_of_its_own_is_remembered_only_for_a_scene(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn phones_have_no_windows_of_their_own(cx: &mut TestAppContext) {
+    let _turn = take_turn();
     let (store, mail) = store_with_message();
     let (view, cx) = open(store, cx);
     view.update(cx, |this, _| {
@@ -148,6 +161,7 @@ fn phones_have_no_windows_of_their_own(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn restored_scenes_get_their_drafts_back(cx: &mut TestAppContext) {
+    let _turn = take_turn();
     let (store, mail) = store_with_message();
     let draft = Draft {
         id: "draft-1".into(),

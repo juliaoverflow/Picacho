@@ -400,3 +400,69 @@ fn panes_follow_the_room_and_the_screen() {
     // A phone has no room (`Mobile::pane_room`).
     assert_eq!(panes(0., true), Panes::One);
 }
+
+/// A Maildir tree mbsync keeps, chosen as the location: taken as kept in
+/// sync (the location menu says so, and turns it off), watched once read,
+/// and what mbsync delivers there shows on the page once the tree settles.
+#[gpui::test]
+fn changes_another_app_makes_show_on_the_page(cx: &mut TestAppContext) {
+    let (view, cx, store, _) = seeded(cx);
+    let mail = store.path.join("Mail");
+    for sub in ["cur", "new", "tmp"] {
+        std::fs::create_dir_all(mail.join("INBOX").join(sub)).unwrap();
+    }
+    std::fs::write(mail.join("INBOX/.uidvalidity"), "1\n1\n").unwrap();
+    std::fs::write(mail.join("INBOX/cur/1700000000.R1.host,U=1:2,S"), ONE).unwrap();
+    let chosen = mail.clone();
+    view.update(cx, |this, cx| this.set_local_location(Some(chosen), cx));
+    cx.run_until_parked();
+    act(
+        &view,
+        Action::Calendar(calendar_views::CalAction::Open(
+            calendar_views::AppView::LocalFolders,
+        )),
+        cx,
+    );
+    let inbox = FolderPath::new(&["INBOX"]).unwrap();
+    act(&view, Action::Local(LocalAction::OpenFolder(inbox)), cx);
+    view.read_with(cx, |this, _| {
+        let v = &this.local_view;
+        assert!(v.synced && v.root_chosen);
+        assert_eq!(v.messages.len(), 1);
+        let watch = v.watch.as_ref().expect("watched once read");
+        assert_eq!(watch.root(), std::fs::canonicalize(&mail).unwrap());
+        let menu = this.local_location_entries();
+        assert!(
+            menu.iter().any(|e| matches!(
+                e,
+                Entry::Item { label, checked: true, .. }
+                    if label.as_ref() == t!("local-folders-synced")
+            )),
+            "said in the location menu"
+        );
+    });
+
+    // mbsync delivers: noticed (by the system, else by polling), and read
+    // again once the tree has been quiet a moment.
+    std::fs::write(mail.join("INBOX/new/1700000100.R2.host,U=2"), TWO).unwrap();
+    let watch = view.read_with(cx, |this, _| this.local_view.watch.clone().unwrap());
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !watch.poll() && !watch.pending() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(crate::manage::local_watch::QUIET + Duration::from_millis(200));
+    view.update(cx, |this, cx| this.local_watch_tick(cx));
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.local_view.messages.len(), 2, "read again");
+        assert!(this.local_view.messages.iter().any(|m| !m.read));
+    });
+
+    // Turned off from the menu.
+    act(&view, Action::Local(LocalAction::ToggleSynced), cx);
+    let backend = view.read_with(cx, |this, _| {
+        assert!(!this.local_view.synced);
+        this.backend.clone()
+    });
+    assert!(!backend.local_synced());
+}

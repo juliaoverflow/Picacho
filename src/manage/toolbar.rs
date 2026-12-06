@@ -67,6 +67,7 @@ impl Bar {
                 Print,
                 OpenWindow,
                 ShowOriginal,
+                ReadAloud,
                 More,
                 Spacer,
                 Separator,
@@ -91,6 +92,7 @@ impl Bar {
                 // Shown where the system prints (src/display-mobile/reader.rs).
                 Print,
                 ShowOriginal,
+                ReadAloud,
                 More,
             ],
         }
@@ -137,6 +139,8 @@ pub enum Tool {
     OpenWindow,
     /// The message's source.
     ShowOriginal,
+    /// The message read aloud by the system's voices (`speech`).
+    ReadAloud,
     /// The message's whole menu.
     More,
     /// Room that pushes what follows to the far end.
@@ -169,6 +173,7 @@ impl Tool {
             Self::Print => t!("toolbar-tool-print"),
             Self::OpenWindow => t!("toolbar-tool-open-window"),
             Self::ShowOriginal => t!("toolbar-tool-show-original"),
+            Self::ReadAloud => t!("toolbar-tool-read-aloud"),
             Self::More => t!("toolbar-tool-more"),
             Self::Spacer => t!("toolbar-tool-spacer"),
             Self::Separator => t!("toolbar-tool-separator"),
@@ -196,6 +201,7 @@ impl Tool {
             Self::Print => "print",
             Self::OpenWindow => "popout",
             Self::ShowOriginal => "code",
+            Self::ReadAloud => "volume-2",
             Self::More => "ellipsis",
             Self::Spacer => "move-horizontal",
             Self::Separator => "separator-vertical",

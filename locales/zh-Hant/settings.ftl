@@ -65,6 +65,11 @@ settings-take-campaign-and-click-identifiers-such = 移除追蹤參數和已知�
 settings-warn-before-opening-links = 開啟連結前警告
 settings-trusted-sites = 信任的網站
 settings-links-to-sites-you-trust-open = 可從連結的警告中信任網站。
+settings-senders = 寄件人
+settings-warn-about-look-alike-senders = 警示外觀相似的寄件人
+settings-warn-about-look-alike-senders-caption = 指出以你認識的人的名字、卻從另一個地址寄來的郵件，或來自仿冒你有往來網域的郵件。
+settings-trusted-senders = 信任的寄件人
+settings-trusted-senders-caption = 來自這些地址的郵件不會被質疑。
 settings-remove = 移除
 settings-below-the-message = 在郵件下方
 settings-in-a-compose-window = 在撰寫視窗中
@@ -184,6 +189,13 @@ settings-this-copy-of-picacho-was-built = 此版本無法使用。
 settings-turn-on-notifications-to-receive-protons = 請先開啟通知。
 settings-through = 透過 { $host }
 settings-through-s-server = 透過 { $email } 的伺服器
+settings-identity-whose-mailbox = 誰的信箱
+settings-identity-own = 我的
+settings-identity-send-as = 以其身分寄出
+settings-identity-on-behalf = 代為寄出
+settings-identity-own-caption = 你自己的其中一個地址。
+settings-identity-send-as-caption = 你擁有「以其身分寄出」權限的共用信箱或他人信箱（Exchange、Microsoft 365）。收件人只會看到該信箱。
+settings-identity-on-behalf-caption = 你擁有「代為寄出」權限的他人信箱。收件人會看到「你代表」該信箱；回覆會寄到該信箱，退信會寄給你，並使用你自己的憑證或金鑰簽章。
 settings-edit = 編輯
 settings-remove-address = @移除地址
 settings-other-addresses = 其他地址
@@ -235,7 +247,36 @@ settings-inbox-control = 收件匣控制
 settings-workspaces = 工作區
 settings-markdown-shortcuts = Markdown 快速鍵
 settings-markdown-shortcuts-caption = 輸入「- 」、「1. 」、「> 」或「## 」會開始清單、引用或標題，而 **粗體**、*斜體*、`程式碼` 和 ~~刪除線~~ 文字會在輸入時套用格式。輸入「/」可查看更多。
+settings-code-and-math = 程式碼與數學公式
+settings-highlight-code = 程式碼區塊語法醒目提示
+settings-highlight-code-caption = 格式化郵件中的程式碼區塊會依程式語言上色後傳送。在區塊開頭的 ``` 後寫上語言名稱（```python），或由 Picacho 自動辨識。
+settings-code-colors = 程式碼配色
+settings-render-math = 呈現 LaTeX 公式
+settings-render-math-caption = 內文中 $…$ 或 \(…\) 之間，以及獨立成行的 $$…$$ 或 \[…\] 之間的公式會以圖片傳送；LaTeX 原文會保留在純文字版本中，並在圖片遭封鎖時顯示。
 settings-send-pictures-at = 寄送圖片時的大小
 settings-send-pictures-at-caption = 大於此大小的相片在寄出時會縮小，且不含拍攝地點。每封郵件也可以另行選擇。
 settings-large-attachments = 大型附件
 settings-backup-sync = 備份與同步
+
+# Settings → Reading's group about how conversations are shown
+settings-conversations = 對話
+
+settings-thread-tree = 以樹狀顯示對話
+
+settings-thread-tree-explained = 將每則回覆縮排顯示在其所回覆的郵件下方，而不是依時間由舊到新排列。
+
+settings-identity-copy-to-mailbox = 將寄出的副本保留在其寄件備份中
+
+settings-identity-copy-to-mailbox-caption = 以該信箱身分寄出的郵件會保留在該信箱自己的寄件備份中，共用它的所有人都看得到，而不是保留在你的寄件備份中。需要存取信箱本身；Microsoft 365 會在瀏覽器中詢問一次。
+
+settings-shared-mailboxes = 共用信箱
+
+settings-shared-mailboxes-caption = Exchange 允許你開啟的信箱。加入一個即可從中寄出；是否允許寄出，Exchange 會在你第一次寄出時告知。
+
+settings-shared-mailboxes-find = 尋找
+
+settings-shared-mailboxes-looking = 尋找中…
+
+settings-shared-mailboxes-none = 沒有可加入的共用信箱。
+
+settings-shared-mailboxes-add = 加入

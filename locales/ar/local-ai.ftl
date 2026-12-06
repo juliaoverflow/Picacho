@@ -72,3 +72,29 @@ local-ai-ocr-read-text-in-pictures-caption = تقرأ Tesseract على هذا ا
 local-ai-ocr-looking = جارٍ البحث عن Tesseract…
 local-ai-ocr-found = Tesseract { $version }، يقرأ { $languages }.
 local-ai-ocr-not-found = Tesseract غير مثبّت. ثبّته بمدير الحزم لديك (tesseract-ocr)، أو Homebrew (brew install tesseract)، أو مثبّته لنظام Windows، ثم أعد تشغيل Picacho، أو سمِّ البرنامج في { $variable }.
+local-ai-semantic-search = البحث بالمعنى
+local-ai-semantic-search-caption = يجد نموذج بحجم { $size } البريد المتعلق بما تبحث عنه، لا البريد الذي يحتوي على كلماته فقط: فعبارة «تأكيد رحلة جوية من الخريف الماضي» تجد حجز شركة الطيران في أكتوبر. يُقرأ موضوع كل رسالة ونصها مرة واحدة، في الخلفية.
+local-ai-semantic-ready = { $count ->
+        [one] يمكن العثور على رسالة واحدة بالمعنى.
+        [two] يمكن العثور على الرسالتين بالمعنى.
+        [few] يمكن العثور على جميع الرسائل، وعددها { $shown }، بالمعنى.
+        [many] يمكن العثور على جميع الرسائل، وعددها { $shown }، بالمعنى.
+       *[other] يمكن العثور على جميع الرسائل، وعددها { $shown }، بالمعنى.
+    }
+local-ai-semantic-indexing = { $count ->
+        [one] جارٍ قراءة الرسائل للبحث بالمعنى: { $done } من { $shown }…
+        [two] جارٍ قراءة الرسائل للبحث بالمعنى: { $done } من { $shown }…
+        [few] جارٍ قراءة الرسائل للبحث بالمعنى: { $done } من { $shown }…
+        [many] جارٍ قراءة الرسائل للبحث بالمعنى: { $done } من { $shown }…
+       *[other] جارٍ قراءة الرسائل للبحث بالمعنى: { $done } من { $shown }…
+    }
+local-ai-writing-help = المساعدة في الكتابة
+local-ai-writing-help-me-write = ساعدني في الكتابة
+local-ai-writing-help-me-write-caption = في نافذة الكتابة، يقترح ردودًا، ويحوّل الملاحظات إلى رسالة كاملة، ويغيّر نبرة المسودة ويدققها لغويًا. يعمل على هذا الجهاز: لا يُرسل ما تكتبه إلى أي مكان ولا يُحتفظ به. ولا يعمل شيء حتى تطلب ذلك.
+local-ai-writing-who = من يساعد
+local-ai-writing-checking = جارٍ فحص ما على هذا الجهاز…
+local-ai-writing-ready = يساعد { $service } في الكتابة بـ{ $language }.
+local-ai-writing-plan-download = نزّل { $model } أدناه للحصول على مساعدة في الكتابة بـ{ $language }.
+local-ai-writing-unavailable = لا شيء على هذا الجهاز يساعد في الكتابة بـ{ $language }.
+local-ai-writing-replies-on-open = اقتراح ردود عند البدء بالرد
+local-ai-writing-replies-on-open-caption = عندما ترد على رسالة ولم تكتب شيئًا بعد، يُقترح بضعة ردود قصيرة. ويشغّل كل اقتراح النموذج على هذا الجهاز.

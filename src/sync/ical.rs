@@ -229,6 +229,27 @@ pub struct Event {
     pub completed_at: i64,
 }
 
+/// A task that waits on someone else (`Event::status`): Exchange's and
+/// Microsoft To Do's "waiting on others". RFC 5545 has no such STATUS, so
+/// a VTODO says it as NEEDS-ACTION with `TASK_STATUS` beside it, which
+/// other apps read as still to do.
+pub const WAITING: &str = "WAITING-ON-OTHERS";
+/// The property a waiting VTODO carries (`X-PICACHO-TASK-STATUS:WAITING`).
+const TASK_STATUS: &str = "X-PICACHO-TASK-STATUS";
+
+/// An open task's STATUS lines (RFC 5545 §3.8.1.11): IN-PROCESS kept,
+/// one waiting on others marked as `TASK_STATUS` says, else NEEDS-ACTION.
+fn open_task_status(e: &Event) -> Vec<String> {
+    match e.status.as_str() {
+        "IN-PROCESS" => vec!["STATUS:IN-PROCESS".to_owned()],
+        WAITING => vec![
+            "STATUS:NEEDS-ACTION".to_owned(),
+            format!("{TASK_STATUS}:WAITING"),
+        ],
+        _ => vec!["STATUS:NEEDS-ACTION".to_owned()],
+    }
+}
+
 fn is_zero_u8(n: &u8) -> bool {
     *n == 0
 }
@@ -506,8 +527,9 @@ impl Event {
 /// RELATED-TO is too, where it names the parent (`names_parent`). URL is
 /// read (`Event::url`) but kept as it came, with its parameters, unless
 /// it was changed (`url_kept`).
-const MODELLED: [&str; 31] = [
+const MODELLED: [&str; 32] = [
     "COMMENT",
+    TASK_STATUS,
     "BEGIN",
     "END",
     "UID",
@@ -1772,10 +1794,14 @@ pub fn update_task(e: &Event) -> String {
         "LAST-MODIFIED",
         "PRIORITY",
         "CATEGORIES",
+        TASK_STATUS,
     ];
     // The link as it came, unless it changed.
     let url_kept = url_kept(&own_source_lines(&e.source), &e.url);
     let lines = unfold(&e.source);
+    // How far along it was (PERCENT-COMPLETE, RFC 5545 §3.8.1.8), kept
+    // while it's still under way.
+    let percent = in_process_percent(&lines);
     let mut out = Vec::new();
     let mut nested = 0;
     for line in &lines {
@@ -1823,8 +1849,13 @@ pub fn update_task(e: &Event) -> String {
                 out.push("STATUS:COMPLETED".to_owned());
                 out.push(format!("COMPLETED:{}", stamp(done_at(e))));
                 out.push("PERCENT-COMPLETE:100".to_owned());
+            } else if e.cancelled {
+                out.push("STATUS:CANCELLED".to_owned());
             } else {
-                out.push("STATUS:NEEDS-ACTION".to_owned());
+                out.extend(open_task_status(e));
+                if let Some(p) = percent.filter(|_| e.status == "IN-PROCESS") {
+                    out.push(format!("PERCENT-COMPLETE:{p}"));
+                }
             }
             out.extend(task_lines(e, url_kept));
             if !e.categories.is_empty() {
@@ -1841,6 +1872,30 @@ pub fn update_task(e: &Event) -> String {
     }
     out.push("END:VTODO".to_owned());
     out.iter().map(|l| fold(l)).collect()
+}
+
+/// A VTODO's PERCENT-COMPLETE (its own, not a sub-component's), where it
+/// says the task is under way: 1 to 99.
+fn in_process_percent(lines: &[String]) -> Option<u8> {
+    let mut nested = 0;
+    for line in lines {
+        let upper = line.to_ascii_uppercase();
+        if upper.starts_with("BEGIN:") && upper != "BEGIN:VTODO" {
+            nested += 1;
+        } else if upper.starts_with("END:") && upper != "END:VTODO" {
+            nested -= 1;
+        } else if nested == 0
+            && let Some((name, _, value)) = split_line(line)
+            && name == "PERCENT-COMPLETE"
+        {
+            return value
+                .trim()
+                .parse::<u8>()
+                .ok()
+                .filter(|p| (1..100).contains(p));
+        }
+    }
+    None
 }
 
 /// A task as a whole calendar object for its server.
@@ -1877,6 +1932,8 @@ fn parse_lines(lines: Vec<String>) -> Calendar {
     let mut triggers: Vec<Trigger> = Vec::new();
     // Where the current alarm's lines start in `source`.
     let mut alarm_at = 0;
+    // The component says it waits on others (`TASK_STATUS`).
+    let mut waiting = false;
     for line in &lines {
         let Some((name, params, value)) = split_line(line) else {
             continue;
@@ -1894,6 +1951,7 @@ fn parse_lines(lines: Vec<String>) -> Calendar {
                     source.clear();
                     end_duration = None;
                     triggers.clear();
+                    waiting = false;
                 }
                 // A reminder: when, relative to the start.
                 if kind == "VALARM" {
@@ -1934,6 +1992,16 @@ fn parse_lines(lines: Vec<String>) -> Calendar {
                     source.push(line.clone());
                     e.source = source.join("\r\n") + "\r\n";
                     e.kept = kept_lines(&source);
+                    // Waiting only while still to do: another app that
+                    // starts or finishes it changes STATUS, which wins.
+                    if e.task
+                        && waiting
+                        && !e.completed
+                        && !e.cancelled
+                        && matches!(e.status.as_str(), "" | "NEEDS-ACTION")
+                    {
+                        e.status = WAITING.to_owned();
+                    }
                     // RFC 9073 §6.5: a formatted description stands where
                     // there is no plain one.
                     if e.description.is_empty()
@@ -2071,6 +2139,7 @@ fn parse_lines(lines: Vec<String>) -> Calendar {
                     e.completed_at = parse_time(&value, &params).map_or(0, |(t, _)| t);
                 }
                 "PRIORITY" => e.priority = value.trim().parse::<u8>().unwrap_or(0).min(9),
+                TASK_STATUS => waiting = value.trim().eq_ignore_ascii_case("WAITING"),
                 "URL" => e.url = value.trim().to_owned(),
                 "RELATED-TO" if e.parent.is_empty() && names_parent(&params) => {
                     e.parent = value.trim().to_owned();
@@ -3415,16 +3484,9 @@ pub fn write_event(e: &Event) -> String {
             lines.push("STATUS:COMPLETED".to_owned());
             lines.push(format!("COMPLETED:{}", stamp(done_at(e))));
         } else if !e.cancelled {
-            // RFC 5545 §3.8.1.11: a task's other open state (IN-PROCESS) stays.
-            let open = matches!(e.status.as_str(), "IN-PROCESS" | "NEEDS-ACTION");
-            lines.push(format!(
-                "STATUS:{}",
-                if open {
-                    e.status.as_str()
-                } else {
-                    "NEEDS-ACTION"
-                }
-            ));
+            // RFC 5545 §3.8.1.11: a task's other open state (IN-PROCESS)
+            // stays, and one waiting on others says so.
+            lines.extend(open_task_status(e));
         }
     } else {
         lines.push(at("DTSTART", e.start));
@@ -4591,6 +4653,86 @@ mod tests {
         let text = task_to_store(&new);
         assert!(text.contains("TRIGGER;RELATED=END:-PT30M"), "{text}");
         assert_eq!(parse_tasks(&text).pop().unwrap().alarms, [1800]);
+    }
+
+    /// A task's status: under way (IN-PROCESS, with how far along it is)
+    /// stays when it's edited; waiting on others, which RFC 5545 has no
+    /// STATUS for, is NEEDS-ACTION with Picacho's mark, read back so and
+    /// not kept twice; another app starting or finishing it wins.
+    #[test]
+    fn tasks_keep_whether_theyre_under_way_or_waiting() {
+        let text = "BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:t\r\nSUMMARY:Report\r\nSTATUS:IN-PROCESS\r\nPERCENT-COMPLETE:40\r\nX-OTHER:kept\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+        let t = parse_tasks(text).pop().unwrap();
+        assert_eq!(t.status, "IN-PROCESS");
+        // Renamed: still under way, and as far along.
+        let renamed = update_task(&Event {
+            summary: "Report Q1".into(),
+            ..t.clone()
+        });
+        assert!(renamed.contains("STATUS:IN-PROCESS"), "{renamed}");
+        assert!(renamed.contains("PERCENT-COMPLETE:40"), "{renamed}");
+        assert!(renamed.contains("X-OTHER:kept"), "{renamed}");
+        assert!(!renamed.contains("NEEDS-ACTION"), "{renamed}");
+        // Waiting: to do for other apps, waiting when read here.
+        let waiting = Event {
+            status: WAITING.into(),
+            ..t.clone()
+        };
+        let stored = task_to_store(&waiting);
+        assert!(stored.contains("STATUS:NEEDS-ACTION"), "{stored}");
+        assert!(stored.contains("X-PICACHO-TASK-STATUS:WAITING"), "{stored}");
+        assert!(!stored.contains("PERCENT-COMPLETE"), "{stored}");
+        let back = parse_tasks(&stored).pop().unwrap();
+        assert_eq!(back.status, WAITING);
+        assert!(
+            !back.kept.contains("X-PICACHO-TASK-STATUS"),
+            "{}",
+            back.kept
+        );
+        // Edited again: the mark once, then gone when it's started.
+        let again = update_task(&back);
+        assert_eq!(again.matches("X-PICACHO-TASK-STATUS").count(), 1, "{again}");
+        let started = update_task(&Event {
+            status: "IN-PROCESS".into(),
+            ..back.clone()
+        });
+        assert!(!started.contains("X-PICACHO-TASK-STATUS"), "{started}");
+        assert!(started.contains("STATUS:IN-PROCESS"), "{started}");
+        // Written from its fields (a new task), the same.
+        let new = write_event(&Event {
+            uid: "n".into(),
+            task: true,
+            status: WAITING.into(),
+            ..Default::default()
+        });
+        assert!(new.contains("STATUS:NEEDS-ACTION"), "{new}");
+        assert!(new.contains("X-PICACHO-TASK-STATUS:WAITING"), "{new}");
+        // Another app started it (its STATUS), leaving the mark: under way.
+        let other = stored.replace("STATUS:NEEDS-ACTION", "STATUS:IN-PROCESS");
+        assert_eq!(parse_tasks(&other).pop().unwrap().status, "IN-PROCESS");
+        // Or finished it: done.
+        let finished = stored.replace("STATUS:NEEDS-ACTION", "STATUS:COMPLETED");
+        assert!(parse_tasks(&finished).pop().unwrap().completed);
+        // A cancelled task stays cancelled when edited.
+        let cancelled = parse_tasks(&text.replace("STATUS:IN-PROCESS", "STATUS:CANCELLED"))
+            .pop()
+            .unwrap();
+        let edited = update_task(&Event {
+            summary: "Renamed".into(),
+            ..cancelled
+        });
+        assert!(edited.contains("STATUS:CANCELLED"), "{edited}");
+        // Not under way any more: its progress isn't kept.
+        let plain = update_task(&Event {
+            status: "NEEDS-ACTION".into(),
+            ..t
+        });
+        assert!(!plain.contains("PERCENT-COMPLETE"), "{plain}");
+        // A mark on an event (not a task) means nothing.
+        let event = parse(
+            "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:e\r\nDTSTART:20261130T090000Z\r\nX-PICACHO-TASK-STATUS:WAITING\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+        );
+        assert_eq!(event.events[0].status, "");
     }
 
     /// A task's priority, tags, parent (a subtask) and link are read and

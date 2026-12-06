@@ -1,0 +1,30 @@
+#!/bin/sh
+# picacho-appimage-cli: Picacho's command line for its AppImage, written to
+# ~/.local/bin/picacho by `Picacho.AppImage --install-cli`
+# (packaging/linux/appimage-cli.sh), which fills in the AppImage's path as
+# `installed` below. It runs that AppImage with this command's
+# arguments, standard input, output and error, and exit status:
+# `picacho unread`, `picacho mcp` for an AI agent.
+#
+# PICACHO_APPIMAGE names another AppImage. Exit status 127 when the
+# AppImage isn't there (moved, or deleted after an update): run the new
+# one with --install-cli again.
+
+installed=
+appimage=${PICACHO_APPIMAGE:-$installed}
+if [ -z "$appimage" ]; then
+    echo "picacho: no AppImage is named; run Picacho's AppImage with --install-cli, or set PICACHO_APPIMAGE" >&2
+    exit 127
+fi
+case $appimage in
+    /*) ;;
+    *)
+        echo "picacho: the AppImage must be named by its full path, not $appimage" >&2
+        exit 127
+        ;;
+esac
+if [ ! -f "$appimage" ] || [ ! -x "$appimage" ]; then
+    echo "picacho: $appimage isn't there any more; run Picacho's AppImage with --install-cli again" >&2
+    exit 127
+fi
+exec "$appimage" "$@"

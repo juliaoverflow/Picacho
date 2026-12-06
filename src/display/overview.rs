@@ -289,17 +289,31 @@ impl MailApp {
         let activity = self.activity_widget();
         let packages = self.packages_widget(true, all, cx);
         let receipts = self.receipts_widget(true, all, cx);
-        // Left the digest and what's coming and waited on; right the
-        // inbox's activity and what it found. A column left short (nothing
-        // coming, nothing waited on) takes from the other's top, so neither
-        // stands empty beside a long one.
-        let mut left: Vec<AnyElement> = [digest, coming, waiting].into_iter().flatten().collect();
+        let trips = self.trips_widget(true, all, cx);
+        // Left the digest, what's coming (trips among it, while one is
+        // ahead) and waited on; right the inbox's activity and what it
+        // found. A column left short (nothing coming, nothing waited on)
+        // takes from the other's top, so neither stands empty beside a long
+        // one. With no trip ahead, the Trips widget goes last, under the
+        // shorter column.
+        let ahead = self.upcoming_trips(false).next().is_some();
+        let mut left: Vec<AnyElement> = [digest, coming].into_iter().flatten().collect();
+        let mut trips = Some(trips);
+        if ahead {
+            left.extend(trips.take());
+        }
+        left.extend(waiting);
         let mut right: Vec<AnyElement> = activity.into_iter().collect();
         right.push(packages);
         right.push(receipts);
         let widgets = if two {
             while left.len() + 1 < right.len() {
                 left.push(right.remove(0));
+            }
+            if left.len() <= right.len() {
+                left.extend(trips);
+            } else {
+                right.extend(trips);
             }
             div()
                 .flex()
@@ -308,7 +322,7 @@ impl MailApp {
                 .child(column().children(left))
                 .child(column().children(right))
         } else {
-            column().children(left).children(right)
+            column().children(left).children(right).children(trips)
         };
         div()
             .id("summary-overview")
@@ -356,12 +370,20 @@ impl MailApp {
             .collect();
         let snoozed = self.overview_snoozed();
         let next_event = self.summary_overview.agenda.first();
+        // The next trip, when it starts within a fortnight (or is under way).
+        let today = chrono::Local::now().date_naive();
+        let trip_soon = self.upcoming_trips(false).next().and_then(|trip| {
+            let (first, _) = trip.days();
+            let first = first.filter(|d| (*d - today).num_days() <= 14)?;
+            Some((trip, first))
+        });
         let quiet = unread == 0
             && needs == 0
             && waiting == 0
             && on_way.is_empty()
             && snoozed.is_empty()
-            && next_event.is_none();
+            && next_event.is_none()
+            && trip_soon.is_none();
 
         // The inbox, and what needs you.
         let unread_link = (
@@ -484,6 +506,26 @@ impl MailApp {
                     vec![link],
                 ),
             }
+        }
+        // The next trip.
+        if let Some((trip, first)) = trip_soon {
+            let link = match trip.destination() {
+                Some(place) => t!("overview-brief-trip-to", place = place),
+                None => t!("overview-brief-next-trip").to_owned(),
+            };
+            let template = if first <= today {
+                t!("overview-brief-trip-under-way", trip = mark(0))
+            } else {
+                t!(
+                    "overview-brief-trip-starts",
+                    trip = mark(0),
+                    when = day_phrase(first, today)
+                )
+            };
+            brief.sentence(
+                template,
+                vec![(link, Action::SummaryTrips(true), Tone::Plain)],
+            );
         }
         // Mail snoozed, coming back.
         if let Some((account, first)) = snoozed.first() {

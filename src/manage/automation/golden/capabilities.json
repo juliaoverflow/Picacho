@@ -1,0 +1,2302 @@
+{
+  "baseline": [
+    "operation.unread",
+    "operation.search",
+    "operation.sync",
+    "operation.lock",
+    "operation.compose",
+    "option.dry_run",
+    "option.idempotency_key",
+    "option.non_interactive"
+  ],
+  "capabilities": [
+    "operation.unread",
+    "operation.search",
+    "operation.sync",
+    "operation.lock",
+    "operation.compose",
+    "operation.hello",
+    "operation.status",
+    "operation.accounts",
+    "operation.folders",
+    "operation.workspaces",
+    "operation.message_get",
+    "operation.thread_get",
+    "operation.attachment_list",
+    "operation.attachment_save",
+    "operation.summary_get",
+    "operation.digest_show",
+    "operation.action_items_extract",
+    "operation.parcels_list",
+    "operation.receipts_list",
+    "operation.trips_list",
+    "operation.draft_create",
+    "operation.draft_list",
+    "operation.draft_update",
+    "operation.draft_delete",
+    "operation.open",
+    "operation.message_mark",
+    "operation.message_move",
+    "operation.message_archive",
+    "operation.message_trash",
+    "operation.message_snooze",
+    "operation.message_undo",
+    "operation.calendar_list",
+    "operation.calendar_events",
+    "operation.calendar_freebusy",
+    "operation.calendar_event_create",
+    "operation.calendar_event_update",
+    "operation.contacts_search",
+    "operation.contacts_get",
+    "operation.tasks_list",
+    "operation.tasks_add",
+    "operation.tasks_complete",
+    "search.paging",
+    "search.body",
+    "action_items_extract.add_tasks",
+    "option.dry_run",
+    "option.idempotency_key",
+    "option.non_interactive",
+    "protocol.requires",
+    "protocol.scopes",
+    "protocol.client",
+    "protocol.session",
+    "protocol.confirmation",
+    "protocol.fingerprint",
+    "protocol.cancel"
+  ],
+  "exit_statuses": [],
+  "failures": [
+    "bad_request",
+    "unsupported",
+    "busy",
+    "unavailable",
+    "locked",
+    "lock_off",
+    "no_such_account",
+    "not_a_file",
+    "internal",
+    "key_reused",
+    "in_progress",
+    "scope",
+    "policy",
+    "paused",
+    "no_such_message",
+    "no_such_attachment",
+    "not_downloaded",
+    "kept_in_memory",
+    "too_large",
+    "file_exists",
+    "path_refused",
+    "draft_in_use",
+    "no_such_calendar",
+    "no_such_event",
+    "no_such_contact",
+    "read_only",
+    "no_such_task",
+    "no_such_task_list",
+    "declined",
+    "confirmation_required",
+    "cancelled"
+  ],
+  "formats": [],
+  "instance": null,
+  "limits": [
+    {
+      "field": "idempotency_key",
+      "max": 128,
+      "min": 0,
+      "over": "refused",
+      "unit": "bytes"
+    },
+    {
+      "field": "requires",
+      "max": 32,
+      "min": 0,
+      "over": "refused",
+      "unit": "items"
+    },
+    {
+      "field": "requires[]",
+      "max": 64,
+      "min": 0,
+      "over": "refused",
+      "unit": "bytes"
+    }
+  ],
+  "operations": [
+    {
+      "capability": "operation.status",
+      "changes_something": false,
+      "command": "status",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [],
+      "pages": false,
+      "scope": "off",
+      "summary": "How Picacho is now, and what programs may ask",
+      "tier": "metadata",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.unread",
+      "changes_something": false,
+      "command": "unread",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "account",
+          "max": 320,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        }
+      ],
+      "pages": false,
+      "scope": "read_metadata",
+      "summary": "How many unread messages the inboxes have",
+      "tier": "metadata",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.search",
+      "changes_something": false,
+      "command": "search",
+      "compact_fields": [
+        "id",
+        "date",
+        "from",
+        "subject",
+        "unread"
+      ],
+      "dry_run": true,
+      "fields": [
+        "id",
+        "account",
+        "account_email",
+        "mailbox",
+        "date",
+        "from",
+        "sender",
+        "subject",
+        "preview",
+        "unread",
+        "starred",
+        "link",
+        "body",
+        "body_truncated"
+      ],
+      "limits": [
+        {
+          "field": "query",
+          "max": 1024,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "limit",
+          "max": 1000,
+          "min": 1,
+          "over": "clamped",
+          "unit": "items"
+        },
+        {
+          "field": "account",
+          "max": 320,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "cursor",
+          "max": 4096,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "offset",
+          "max": 5000,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "max_body_chars",
+          "max": 100000,
+          "min": 1,
+          "over": "clamped",
+          "unit": "characters"
+        },
+        {
+          "field": "messages[].preview",
+          "max": 200,
+          "min": 0,
+          "over": "cut",
+          "unit": "characters"
+        },
+        {
+          "field": "messages[].body",
+          "max": 100000,
+          "min": 0,
+          "over": "cut",
+          "unit": "characters"
+        }
+      ],
+      "pages": true,
+      "scope": "read_metadata",
+      "summary": "The newest messages matching a search",
+      "tier": "content",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.accounts",
+      "changes_something": false,
+      "command": "accounts",
+      "compact_fields": [
+        "id",
+        "email",
+        "name"
+      ],
+      "dry_run": true,
+      "fields": [
+        "id",
+        "email",
+        "name",
+        "provider",
+        "shown",
+        "unread",
+        "zero_access"
+      ],
+      "limits": [
+        {
+          "field": "limit",
+          "max": 1000,
+          "min": 1,
+          "over": "clamped",
+          "unit": "items"
+        },
+        {
+          "field": "cursor",
+          "max": 4096,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "offset",
+          "max": 5000,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        }
+      ],
+      "pages": true,
+      "scope": "read_metadata",
+      "summary": "The accounts programs see",
+      "tier": "metadata",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.folders",
+      "changes_something": false,
+      "command": "folders",
+      "compact_fields": [
+        "account",
+        "key",
+        "name",
+        "unread"
+      ],
+      "dry_run": true,
+      "fields": [
+        "account",
+        "account_email",
+        "key",
+        "name",
+        "kind",
+        "depth",
+        "virtual",
+        "unread"
+      ],
+      "limits": [
+        {
+          "field": "account",
+          "max": 320,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "limit",
+          "max": 1000,
+          "min": 1,
+          "over": "clamped",
+          "unit": "items"
+        },
+        {
+          "field": "cursor",
+          "max": 4096,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "offset",
+          "max": 5000,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        }
+      ],
+      "pages": true,
+      "scope": "read_metadata",
+      "summary": "The folders programs may look in",
+      "tier": "metadata",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.workspaces",
+      "changes_something": false,
+      "command": "workspaces",
+      "compact_fields": [
+        "id",
+        "name",
+        "current"
+      ],
+      "dry_run": true,
+      "fields": [
+        "id",
+        "name",
+        "current",
+        "all_accounts",
+        "accounts",
+        "scheduled"
+      ],
+      "limits": [
+        {
+          "field": "limit",
+          "max": 1000,
+          "min": 1,
+          "over": "clamped",
+          "unit": "items"
+        },
+        {
+          "field": "cursor",
+          "max": 4096,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "offset",
+          "max": 5000,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        }
+      ],
+      "pages": true,
+      "scope": "read_metadata",
+      "summary": "The workspaces, and which is on",
+      "tier": "metadata",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.message_get",
+      "changes_something": false,
+      "command": "message_get",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "id",
+          "max": 2048,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "max_body_chars",
+          "max": 1000000,
+          "min": 1,
+          "over": "clamped",
+          "unit": "characters"
+        },
+        {
+          "field": "message.body",
+          "max": 1000000,
+          "min": 0,
+          "over": "cut",
+          "unit": "characters"
+        },
+        {
+          "field": "message.attachments",
+          "max": 64,
+          "min": 0,
+          "over": "cut",
+          "unit": "items"
+        }
+      ],
+      "pages": false,
+      "scope": "read_body",
+      "summary": "One message, its text cleaned of what a reader doesn't see",
+      "tier": "content",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.thread_get",
+      "changes_something": false,
+      "command": "thread_get",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "id",
+          "max": 2048,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "max_body_chars",
+          "max": 1000000,
+          "min": 1,
+          "over": "clamped",
+          "unit": "characters"
+        },
+        {
+          "field": "messages",
+          "max": 100,
+          "min": 1,
+          "over": "cut",
+          "unit": "items"
+        },
+        {
+          "field": "messages[].body",
+          "max": 1000000,
+          "min": 0,
+          "over": "cut",
+          "unit": "characters"
+        }
+      ],
+      "pages": false,
+      "scope": "read_body",
+      "summary": "The conversation a message is in, each message's text cleaned",
+      "tier": "content",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.attachment_list",
+      "changes_something": false,
+      "command": "attachment_list",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "id",
+          "max": 2048,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "attachments",
+          "max": 1024,
+          "min": 0,
+          "over": "cut",
+          "unit": "items"
+        },
+        {
+          "field": "attachments[].name",
+          "max": 255,
+          "min": 0,
+          "over": "cut",
+          "unit": "characters"
+        }
+      ],
+      "pages": false,
+      "scope": "read_body",
+      "summary": "A message's attachments, and whether each can be saved now",
+      "tier": "content",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.attachment_save",
+      "changes_something": true,
+      "command": "attachment_save",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "id",
+          "max": 2048,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "part",
+          "max": 4095,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "out",
+          "max": 4096,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "max_bytes",
+          "max": 209715200,
+          "min": 1,
+          "over": "clamped",
+          "unit": "bytes"
+        }
+      ],
+      "pages": false,
+      "scope": "read_body",
+      "summary": "Saves one of a message's attachments as a file",
+      "tier": "action",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.summary_get",
+      "changes_something": false,
+      "command": "summary_get",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "id",
+          "max": 2048,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "summary.text",
+          "max": 8000,
+          "min": 0,
+          "over": "cut",
+          "unit": "characters"
+        }
+      ],
+      "pages": false,
+      "scope": "read_body",
+      "summary": "The summary kept of the conversation a message is in",
+      "tier": "content",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.digest_show",
+      "changes_something": false,
+      "command": "digest_show",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "account",
+          "max": 320,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "day",
+          "max": 10,
+          "min": 10,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "digest.primary[].text",
+          "max": 500,
+          "min": 0,
+          "over": "cut",
+          "unit": "characters"
+        }
+      ],
+      "pages": false,
+      "scope": "read_body",
+      "summary": "A daily digest kept, its lines leading to their messages",
+      "tier": "content",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.action_items_extract",
+      "changes_something": false,
+      "command": "action_items_extract",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "id",
+          "max": 2048,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "list",
+          "max": 2048,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "items",
+          "max": 15,
+          "min": 0,
+          "over": "cut",
+          "unit": "items"
+        },
+        {
+          "field": "items[].sentence",
+          "max": 500,
+          "min": 0,
+          "over": "cut",
+          "unit": "characters"
+        }
+      ],
+      "pages": false,
+      "scope": "read_body",
+      "summary": "The deadlines and action items in the conversation a message is in, added as tasks if asked",
+      "tier": "content",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.parcels_list",
+      "changes_something": false,
+      "command": "parcels_list",
+      "compact_fields": [
+        "key",
+        "title",
+        "status",
+        "expected_arrival",
+        "updated"
+      ],
+      "dry_run": true,
+      "fields": [
+        "key",
+        "title",
+        "tracking_number",
+        "order",
+        "orders",
+        "carrier",
+        "service",
+        "from",
+        "status",
+        "delivered",
+        "assumed_delivered",
+        "manual",
+        "expected_arrival",
+        "tracking_url",
+        "contents",
+        "products",
+        "updated",
+        "source",
+        "account",
+        "account_email",
+        "messages",
+        "link"
+      ],
+      "limits": [
+        {
+          "field": "account",
+          "max": 320,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "limit",
+          "max": 1000,
+          "min": 1,
+          "over": "clamped",
+          "unit": "items"
+        },
+        {
+          "field": "cursor",
+          "max": 4096,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "offset",
+          "max": 5000,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        }
+      ],
+      "pages": true,
+      "scope": "read_body",
+      "summary": "The parcels mail tells of, and where each is",
+      "tier": "content",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.receipts_list",
+      "changes_something": false,
+      "command": "receipts_list",
+      "compact_fields": [
+        "key",
+        "merchant",
+        "date",
+        "kind",
+        "total"
+      ],
+      "dry_run": true,
+      "fields": [
+        "key",
+        "merchant",
+        "date",
+        "kind",
+        "total",
+        "order",
+        "source",
+        "lines",
+        "account",
+        "account_email",
+        "messages",
+        "link"
+      ],
+      "limits": [
+        {
+          "field": "account",
+          "max": 320,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "limit",
+          "max": 1000,
+          "min": 1,
+          "over": "clamped",
+          "unit": "items"
+        },
+        {
+          "field": "cursor",
+          "max": 4096,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "offset",
+          "max": 5000,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        }
+      ],
+      "pages": true,
+      "scope": "read_body",
+      "summary": "The receipts in mail, and what was spent",
+      "tier": "content",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.trips_list",
+      "changes_something": false,
+      "command": "trips_list",
+      "compact_fields": [
+        "key",
+        "title",
+        "first_day",
+        "last_day",
+        "upcoming"
+      ],
+      "dry_run": true,
+      "fields": [
+        "key",
+        "title",
+        "destination",
+        "start",
+        "end",
+        "first_day",
+        "last_day",
+        "upcoming",
+        "cancelled",
+        "confirmations",
+        "segments",
+        "account",
+        "account_email",
+        "link"
+      ],
+      "limits": [
+        {
+          "field": "account",
+          "max": 320,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "limit",
+          "max": 1000,
+          "min": 1,
+          "over": "clamped",
+          "unit": "items"
+        },
+        {
+          "field": "cursor",
+          "max": 4096,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "offset",
+          "max": 5000,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        }
+      ],
+      "pages": true,
+      "scope": "read_body",
+      "summary": "The trips mail tells of, each booking's details",
+      "tier": "content",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.draft_list",
+      "changes_something": false,
+      "command": "draft_list",
+      "compact_fields": [
+        "id",
+        "to",
+        "subject",
+        "state"
+      ],
+      "dry_run": true,
+      "fields": [
+        "id",
+        "account",
+        "account_email",
+        "from",
+        "to",
+        "cc",
+        "bcc",
+        "subject",
+        "preview",
+        "body",
+        "body_truncated",
+        "body_status",
+        "attachments",
+        "replying_to",
+        "forwarding",
+        "encrypt",
+        "send_at",
+        "state",
+        "untrusted_content",
+        "link"
+      ],
+      "limits": [
+        {
+          "field": "account",
+          "max": 320,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "limit",
+          "max": 1000,
+          "min": 1,
+          "over": "clamped",
+          "unit": "items"
+        },
+        {
+          "field": "cursor",
+          "max": 4096,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "offset",
+          "max": 5000,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "drafts[].preview",
+          "max": 200,
+          "min": 0,
+          "over": "cut",
+          "unit": "characters"
+        },
+        {
+          "field": "drafts[].body",
+          "max": 1000000,
+          "min": 0,
+          "over": "cut",
+          "unit": "characters"
+        }
+      ],
+      "pages": true,
+      "scope": "triage_and_drafts",
+      "summary": "The drafts programs see, newest first, and which the person has open",
+      "tier": "content",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.draft_create",
+      "changes_something": true,
+      "command": "draft_create",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "from",
+          "max": 320,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "to",
+          "max": 100,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "cc",
+          "max": 100,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "bcc",
+          "max": 100,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "to[]",
+          "max": 998,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "cc[]",
+          "max": 998,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "bcc[]",
+          "max": 998,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "subject",
+          "max": 2048,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "body",
+          "max": 262144,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "attachments",
+          "max": 64,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "attachments[]",
+          "max": 4096,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "reply_to",
+          "max": 2048,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "draft.body",
+          "max": 1000000,
+          "min": 0,
+          "over": "cut",
+          "unit": "characters"
+        }
+      ],
+      "pages": false,
+      "scope": "triage_and_drafts",
+      "summary": "Saves a new draft, or a reply to a message, in Drafts; nothing is sent",
+      "tier": "action",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.draft_update",
+      "changes_something": true,
+      "command": "draft_update",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "id",
+          "max": 2048,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "to",
+          "max": 100,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "cc",
+          "max": 100,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "bcc",
+          "max": 100,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "to[]",
+          "max": 998,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "cc[]",
+          "max": 998,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "bcc[]",
+          "max": 998,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "subject",
+          "max": 2048,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "body",
+          "max": 1048576,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "attachments",
+          "max": 64,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "attachments[]",
+          "max": 4096,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "draft.body",
+          "max": 1000000,
+          "min": 0,
+          "over": "cut",
+          "unit": "characters"
+        }
+      ],
+      "pages": false,
+      "scope": "triage_and_drafts",
+      "summary": "Changes a draft's recipients, subject, text or files; nothing is sent",
+      "tier": "action",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.draft_delete",
+      "changes_something": true,
+      "command": "draft_delete",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "id",
+          "max": 2048,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        }
+      ],
+      "pages": false,
+      "scope": "triage_and_drafts",
+      "summary": "Deletes a draft, here and from its server's Drafts",
+      "tier": "action",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.message_mark",
+      "changes_something": true,
+      "command": "message_mark",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "ids",
+          "max": 500,
+          "min": 1,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "ids[]",
+          "max": 2048,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        }
+      ],
+      "pages": false,
+      "scope": "triage_and_drafts",
+      "summary": "Marks messages read or unread, starred or unstarred; can be undone",
+      "tier": "action",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.message_move",
+      "changes_something": true,
+      "command": "message_move",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "ids",
+          "max": 500,
+          "min": 1,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "ids[]",
+          "max": 2048,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "to",
+          "max": 1024,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        }
+      ],
+      "pages": false,
+      "scope": "triage_and_drafts",
+      "summary": "Moves messages to another folder; can be undone",
+      "tier": "action",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.message_archive",
+      "changes_something": true,
+      "command": "message_archive",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "ids",
+          "max": 500,
+          "min": 1,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "ids[]",
+          "max": 2048,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        }
+      ],
+      "pages": false,
+      "scope": "triage_and_drafts",
+      "summary": "Archives messages; can be undone",
+      "tier": "action",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.message_trash",
+      "changes_something": true,
+      "command": "message_trash",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "ids",
+          "max": 500,
+          "min": 1,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "ids[]",
+          "max": 2048,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        }
+      ],
+      "pages": false,
+      "scope": "triage_and_drafts",
+      "summary": "Moves messages to Trash, never deleting them for good; can be undone",
+      "tier": "action",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.message_snooze",
+      "changes_something": true,
+      "command": "message_snooze",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "ids",
+          "max": 500,
+          "min": 1,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "ids[]",
+          "max": 2048,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        }
+      ],
+      "pages": false,
+      "scope": "triage_and_drafts",
+      "summary": "Snoozes messages until a time, when they come back to the inbox; can be undone",
+      "tier": "action",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.message_undo",
+      "changes_something": true,
+      "command": "message_undo",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "token",
+          "max": 64,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        }
+      ],
+      "pages": false,
+      "scope": "triage_and_drafts",
+      "summary": "Puts back what a triage command did, by the undo token it gave",
+      "tier": "action",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.calendar_list",
+      "changes_something": false,
+      "command": "calendar_list",
+      "compact_fields": [
+        "id",
+        "name",
+        "account",
+        "writable"
+      ],
+      "dry_run": true,
+      "fields": [
+        "id",
+        "name",
+        "color",
+        "account",
+        "writable",
+        "events",
+        "tasks",
+        "default",
+        "subscribed",
+        "zero_access"
+      ],
+      "limits": [
+        {
+          "field": "limit",
+          "max": 1000,
+          "min": 1,
+          "over": "clamped",
+          "unit": "items"
+        },
+        {
+          "field": "cursor",
+          "max": 4096,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "offset",
+          "max": 5000,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        }
+      ],
+      "pages": true,
+      "scope": "read_metadata",
+      "summary": "The calendars programs see, and which they may write",
+      "tier": "metadata",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.calendar_events",
+      "changes_something": false,
+      "command": "calendar_events",
+      "compact_fields": [
+        "uid",
+        "start",
+        "start_local",
+        "end_local",
+        "title"
+      ],
+      "dry_run": true,
+      "fields": [
+        "uid",
+        "calendar",
+        "calendar_name",
+        "account",
+        "title",
+        "location",
+        "description",
+        "start",
+        "end",
+        "all_day",
+        "start_local",
+        "end_local",
+        "time_zone",
+        "status",
+        "busy",
+        "recurring",
+        "occurrence",
+        "organizer",
+        "attendees",
+        "url",
+        "meeting",
+        "categories",
+        "writable",
+        "content_status"
+      ],
+      "limits": [
+        {
+          "field": "from",
+          "max": 64,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "to",
+          "max": 64,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "calendar",
+          "max": 2048,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "limit",
+          "max": 1000,
+          "min": 1,
+          "over": "clamped",
+          "unit": "items"
+        },
+        {
+          "field": "cursor",
+          "max": 4096,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "offset",
+          "max": 5000,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "events",
+          "max": 100000,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "events[].description",
+          "max": 8000,
+          "min": 0,
+          "over": "cut",
+          "unit": "characters"
+        },
+        {
+          "field": "events[].attendees",
+          "max": 100,
+          "min": 0,
+          "over": "cut",
+          "unit": "items"
+        }
+      ],
+      "pages": true,
+      "scope": "read_body",
+      "summary": "The events between two times, each repeat on its own",
+      "tier": "content",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.calendar_freebusy",
+      "changes_something": false,
+      "command": "calendar_freebusy",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "from",
+          "max": 64,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "to",
+          "max": 64,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "attendees",
+          "max": 20,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "attendees[]",
+          "max": 998,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "account",
+          "max": 320,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "length_minutes",
+          "max": 720,
+          "min": 15,
+          "over": "clamped",
+          "unit": "items"
+        },
+        {
+          "field": "free",
+          "max": 60,
+          "min": 0,
+          "over": "cut",
+          "unit": "items"
+        }
+      ],
+      "pages": false,
+      "scope": "read_metadata",
+      "summary": "When you're busy and free between two times, and others as the calendar server says",
+      "tier": "content",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.calendar_event_create",
+      "changes_something": true,
+      "command": "calendar_event_create",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "calendar",
+          "max": 2048,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "title",
+          "max": 1024,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "start",
+          "max": 64,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "end",
+          "max": 64,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "duration_minutes",
+          "max": 527040,
+          "min": 1,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "time_zone",
+          "max": 64,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "location",
+          "max": 1024,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "description",
+          "max": 65536,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        }
+      ],
+      "pages": false,
+      "scope": "pim_write",
+      "summary": "Adds an event without guests to a calendar; nothing is sent",
+      "tier": "action",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.calendar_event_update",
+      "changes_something": true,
+      "command": "calendar_event_update",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "uid",
+          "max": 1024,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "calendar",
+          "max": 2048,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "title",
+          "max": 1024,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "start",
+          "max": 64,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "end",
+          "max": 64,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "duration_minutes",
+          "max": 527040,
+          "min": 1,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "time_zone",
+          "max": 64,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "location",
+          "max": 1024,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "description",
+          "max": 65536,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        }
+      ],
+      "pages": false,
+      "scope": "pim_write",
+      "summary": "Changes an event of yours without guests; nothing is sent",
+      "tier": "action",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.contacts_search",
+      "changes_something": false,
+      "command": "contacts_search",
+      "compact_fields": [
+        "id",
+        "name",
+        "emails"
+      ],
+      "dry_run": true,
+      "fields": [
+        "id",
+        "name",
+        "emails",
+        "phones",
+        "org",
+        "title",
+        "nicknames",
+        "group",
+        "address_book",
+        "account"
+      ],
+      "limits": [
+        {
+          "field": "query",
+          "max": 256,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "limit",
+          "max": 1000,
+          "min": 1,
+          "over": "clamped",
+          "unit": "items"
+        },
+        {
+          "field": "cursor",
+          "max": 4096,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "offset",
+          "max": 5000,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "contacts[].emails",
+          "max": 50,
+          "min": 0,
+          "over": "cut",
+          "unit": "items"
+        }
+      ],
+      "pages": true,
+      "scope": "read_body",
+      "summary": "The contacts whose name, address or number has the words given",
+      "tier": "content",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.contacts_get",
+      "changes_something": false,
+      "command": "contacts_get",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "id",
+          "max": 1024,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "contact.note",
+          "max": 8000,
+          "min": 0,
+          "over": "cut",
+          "unit": "characters"
+        }
+      ],
+      "pages": false,
+      "scope": "read_body",
+      "summary": "One contact: its addresses, numbers, birthday, note and more",
+      "tier": "content",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.tasks_list",
+      "changes_something": false,
+      "command": "tasks_list",
+      "compact_fields": [
+        "uid",
+        "due_local",
+        "title",
+        "status"
+      ],
+      "dry_run": true,
+      "fields": [
+        "uid",
+        "list",
+        "list_name",
+        "account",
+        "title",
+        "notes",
+        "due",
+        "due_local",
+        "all_day",
+        "priority",
+        "tags",
+        "parent",
+        "url",
+        "status",
+        "completed_at",
+        "repeats",
+        "writable",
+        "content_status"
+      ],
+      "limits": [
+        {
+          "field": "list",
+          "max": 2048,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "limit",
+          "max": 1000,
+          "min": 1,
+          "over": "clamped",
+          "unit": "items"
+        },
+        {
+          "field": "cursor",
+          "max": 4096,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "offset",
+          "max": 5000,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "tasks[].notes",
+          "max": 8000,
+          "min": 0,
+          "over": "cut",
+          "unit": "characters"
+        }
+      ],
+      "pages": true,
+      "scope": "read_body",
+      "summary": "The tasks still to do, or done lately, in the lists programs see",
+      "tier": "content",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.tasks_add",
+      "changes_something": true,
+      "command": "tasks_add",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "title",
+          "max": 1024,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "notes",
+          "max": 65536,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "due",
+          "max": 64,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "list",
+          "max": 2048,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "priority",
+          "max": 9,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "tags",
+          "max": 20,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "tags[]",
+          "max": 255,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "parent",
+          "max": 1024,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        }
+      ],
+      "pages": false,
+      "scope": "pim_write",
+      "summary": "Adds a task to a task list",
+      "tier": "action",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.tasks_complete",
+      "changes_something": true,
+      "command": "tasks_complete",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "uid",
+          "max": 1024,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        }
+      ],
+      "pages": false,
+      "scope": "pim_write",
+      "summary": "Marks a task done; a repeating one comes back for its next time",
+      "tier": "action",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.sync",
+      "changes_something": true,
+      "command": "sync",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "account",
+          "max": 320,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        }
+      ],
+      "pages": false,
+      "scope": "read_metadata",
+      "summary": "Checks the inboxes for new mail now",
+      "tier": "action",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.lock",
+      "changes_something": true,
+      "command": "lock",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [],
+      "pages": false,
+      "scope": "off",
+      "summary": "Locks Picacho, when its app lock is on",
+      "tier": "action",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.compose",
+      "changes_something": true,
+      "command": "compose",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "from",
+          "max": 320,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "to",
+          "max": 100,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "cc",
+          "max": 100,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "bcc",
+          "max": 100,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "to[]",
+          "max": 998,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "cc[]",
+          "max": 998,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "bcc[]",
+          "max": 998,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "subject",
+          "max": 2048,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "body",
+          "max": 262144,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "attachments",
+          "max": 64,
+          "min": 0,
+          "over": "refused",
+          "unit": "items"
+        },
+        {
+          "field": "attachments[]",
+          "max": 4096,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        }
+      ],
+      "pages": false,
+      "scope": "triage_and_drafts",
+      "summary": "Opens a new message in Picacho's window",
+      "tier": "interactive",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.open",
+      "changes_something": true,
+      "command": "open",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "link",
+          "max": 4096,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        }
+      ],
+      "pages": false,
+      "scope": "triage_and_drafts",
+      "summary": "Opens a draft in Picacho's window for the person to review and send",
+      "tier": "interactive",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": null,
+      "changes_something": false,
+      "command": "session",
+      "compact_fields": [],
+      "dry_run": false,
+      "fields": [],
+      "limits": [],
+      "pages": false,
+      "scope": "off",
+      "summary": "Many requests over one connection, answered as each is done",
+      "tier": "introspect",
+      "transport": "local",
+      "typed": true
+    },
+    {
+      "capability": null,
+      "changes_something": false,
+      "command": "mcp",
+      "compact_fields": [],
+      "dry_run": false,
+      "fields": [],
+      "limits": [],
+      "pages": false,
+      "scope": "off",
+      "summary": "A Model Context Protocol server for AI agents, its tools these commands",
+      "tier": "introspect",
+      "transport": "local",
+      "typed": true
+    },
+    {
+      "capability": "operation.hello",
+      "changes_something": false,
+      "command": "hello",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [],
+      "pages": false,
+      "scope": "off",
+      "summary": "What the running Picacho is and can do",
+      "tier": "introspect",
+      "transport": "socket",
+      "typed": false
+    },
+    {
+      "capability": null,
+      "changes_something": false,
+      "command": "capabilities",
+      "compact_fields": [],
+      "dry_run": false,
+      "fields": [],
+      "limits": [],
+      "pages": false,
+      "scope": "off",
+      "summary": "What this command line and the running Picacho can do",
+      "tier": "introspect",
+      "transport": "local",
+      "typed": true
+    },
+    {
+      "capability": null,
+      "changes_something": false,
+      "command": "schema",
+      "compact_fields": [],
+      "dry_run": false,
+      "fields": [],
+      "limits": [],
+      "pages": false,
+      "scope": "off",
+      "summary": "The JSON Schema of each command's input and output",
+      "tier": "introspect",
+      "transport": "local",
+      "typed": true
+    },
+    {
+      "capability": null,
+      "changes_something": false,
+      "command": "version",
+      "compact_fields": [],
+      "dry_run": false,
+      "fields": [],
+      "limits": [],
+      "pages": false,
+      "scope": "off",
+      "summary": "Picacho's version",
+      "tier": "introspect",
+      "transport": "local",
+      "typed": true
+    }
+  ],
+  "options": [
+    {
+      "capability": "option.dry_run",
+      "flag": "--dry-run",
+      "name": "dry_run",
+      "summary": "Checks the request (accounts, files, the lock) without doing it"
+    },
+    {
+      "capability": "option.idempotency_key",
+      "flag": "--idempotency-key",
+      "name": "idempotency_key",
+      "summary": "A change asked again with the same key is answered as the first time"
+    },
+    {
+      "capability": "option.non_interactive",
+      "flag": "--non-interactive",
+      "name": "non_interactive",
+      "summary": "Refused rather than left waiting for a person"
+    }
+  ],
+  "protocol": 1,
+  "schema_version": 1,
+  "version": "<version>"
+}

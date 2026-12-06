@@ -83,6 +83,18 @@ overview-brief-spent = { $count ->
    *[other] You've spent { $amount } this month, over { $count } receipts.
 }
 
+# "Your trip to New York starts tomorrow." ($when: "today", "tomorrow",
+# a weekday or a date, as overview-brief-on-the-way-due has it)
+overview-brief-trip-starts = { $trip } starts { $when }.
+
+# "Your trip to New York is under way."
+overview-brief-trip-under-way = { $trip } is under way.
+
+# The link in those sentences
+overview-brief-trip-to = Your trip to { $place }
+
+overview-brief-next-trip = Your next trip
+
 # When things are: "at 3:00 PM", "tomorrow", "on Thursday"
 overview-brief-when-at = at { $time }
 overview-brief-when-today = today

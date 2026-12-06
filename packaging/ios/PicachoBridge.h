@@ -32,6 +32,10 @@ void picacho_ios_became_active(void);
 bool picacho_ios_background_enabled(void);
 void picacho_ios_background_refresh(PicachoDone done, void *context);
 void picacho_ios_background_expire(void);
+// Picacho is leaving the screen: the next delivery of held mail's
+// announcement is scheduled as things are now (src/ios.rs). Off the main
+// thread: it reads the store.
+void picacho_ios_left_screen(void);
 
 // An answer to a request Rust is waiting on (src/ios/requests.rs); a null
 // `value` says there is nothing more.

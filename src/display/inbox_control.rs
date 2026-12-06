@@ -1,8 +1,10 @@
 //! Inbox control in the window (see `manage::inbox_control`): the VIP mark
 //! beside a sender, the inbox's VIPs and Screener views (`Lens`) with the
 //! Screener's Approve / Block / Category decisions, their sidebar links,
-//! the message menu's entries, which new mail is announced, and Settings →
-//! Inbox Control (VIPs, the Screener, notifications and quiet hours).
+//! the message menu's entries, which new mail is announced, scheduled
+//! delivery (mail held from the inbox until its time, `manage::delivery`,
+//! with Deliver now above the list), and Settings → Inbox Control (VIPs,
+//! the Screener, notifications, quiet hours and delivery).
 use super::*;
 use crate::manage::categories::Category;
 use crate::manage::inbox_control::{EVERY_DAY, NotifyMode, QuietWindow, WEEKDAYS, WEEKEND};
@@ -65,6 +67,20 @@ pub(super) enum ControlAction {
     ChooseSoundFile(Option<String>),
     /// Plays the sound an account, or every notification, makes.
     PreviewSound(Option<String>),
+    /// Turns scheduled delivery on or off.
+    ToggleDelivery,
+    /// Adds the delivery time typed in Settings.
+    AddDeliveryTime,
+    /// Takes a delivery time (minutes after midnight) away.
+    RemoveDeliveryTime(u16),
+    /// Turns deliveries on a day (0 = Monday) on or off.
+    ToggleDeliveryDay(u32),
+    /// Delivers on these days.
+    DeliveryDays(u8),
+    /// Lets VIPs' mail through at once, or holds it too.
+    ToggleDeliveryVips,
+    /// Delivers what waits now.
+    DeliverNow,
 }
 
 /// Settings' fields for inbox control.
@@ -73,16 +89,20 @@ pub(super) struct ControlUi {
     pub(super) quiet_start: Entity<InputState>,
     pub(super) quiet_end: Entity<InputState>,
     pub(super) new_days: u8,
+    /// A delivery time to add.
+    pub(super) delivery_time: Entity<InputState>,
 }
 impl ControlUi {
     pub(super) fn new(window: &mut Window, cx: &mut App) -> Self {
         let quiet_start = input(t!("inbox-control-starts-placeholder"), false, window, cx);
         let quiet_end = input(t!("inbox-control-ends-placeholder"), false, window, cx);
+        let delivery_time = input(t!("inbox-control-delivery-placeholder"), false, window, cx);
         Self {
             vip: input(t!("inbox-control-vip-placeholder"), false, window, cx),
             quiet_start,
             quiet_end,
             new_days: EVERY_DAY,
+            delivery_time,
         }
     }
 }
@@ -122,8 +142,112 @@ pub(super) fn days_text(days: u8) -> String {
 impl MailApp {
     fn save_control(&mut self, cx: &mut Context<Self>) {
         self.control.save(&self.backend.store);
-        self.filter(cx);
+        // A change to delivery may deliver mail, which filters the list.
+        if !self.delivery_tick(cx) {
+            self.filter(cx);
+        }
+        // The next delivery may be at another time now (iOS schedules its
+        // announcement ahead).
+        if cfg!(target_os = "ios") {
+            let backend = self.backend.clone();
+            cx.background_executor()
+                .spawn(async move { crate::manage::delivery::reschedule(&backend) })
+                .detach();
+        }
         cx.notify();
+    }
+
+    /// Whether `m` waits for its delivery (`manage::delivery`): left out
+    /// of the inbox, and not announced until it's delivered. Lists work it
+    /// out once for all their rows (`InboxControl::holding`).
+    #[cfg(test)]
+    pub(super) fn held(&self, m: &Mail) -> bool {
+        self.control.holds(m, &chrono::Local::now())
+    }
+
+    /// Notes the new inbox mail delivery holds among `arrived`, to be
+    /// announced when it's delivered; off the window's thread.
+    pub(super) fn hold_arrivals(&mut self, arrived: &[Mail], cx: &mut Context<Self>) {
+        let now = chrono::Local::now();
+        let Some(holding) = self.control.holding(&now) else {
+            return;
+        };
+        let held: Vec<Mail> = arrived
+            .iter()
+            .filter(|m| self.control.holds_with(&holding, m))
+            .map(|m| Mail {
+                body: None,
+                html: None,
+                ..m.clone()
+            })
+            .collect();
+        if held.is_empty() {
+            return;
+        }
+        let backend = self.backend.clone();
+        let at = now.timestamp();
+        cx.background_executor()
+            .spawn(async move {
+                crate::manage::delivery::note_held(&backend.store, &held, at);
+                crate::manage::delivery::reschedule(&backend);
+            })
+            .detach();
+    }
+
+    /// Looks for a delivery that came (or delivery turned on or off, or
+    /// mail delivered by hand): the list and the counts change, and what
+    /// was held is announced while Picacho isn't in front. Returns whether
+    /// anything changed (the list is filtered then).
+    pub(super) fn delivery_tick(&mut self, cx: &mut Context<Self>) -> bool {
+        let from = self.control.holding(&chrono::Local::now()).map(|h| h.after);
+        if from == self.delivery_from {
+            return false;
+        }
+        self.delivery_from = from;
+        self.filter(cx);
+        self.refresh_counts(cx);
+        cx.notify();
+        // Once the window retires, the background monitor announces.
+        if self.retired {
+            return true;
+        }
+        let backend = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let delivered = cx
+                .background_executor()
+                .spawn(async move {
+                    let delivered =
+                        crate::manage::delivery::deliver_due(&backend, &chrono::Local::now());
+                    crate::manage::delivery::reschedule(&backend);
+                    delivered
+                })
+                .await;
+            let _ = this.update(cx, |this, _| {
+                // In front, it's seen as it surfaces.
+                if this.active || this.retired {
+                    return;
+                }
+                for (a, mail) in delivered {
+                    let fresh: Vec<&Mail> = mail.iter().collect();
+                    this.announce_new_mail(&a, &fresh);
+                }
+            });
+        })
+        .detach();
+        true
+    }
+
+    /// The next delivery's time, as `13:00`, or `Mon 09:00` when it's on
+    /// another day; `None` while delivery is off.
+    pub(super) fn next_delivery_text(&self) -> Option<String> {
+        let now = chrono::Local::now();
+        let next = self.control.delivery.next_scheduled(&now)?;
+        let time = next.format("%H:%M").to_string();
+        if next.date_naive() == now.date_naive() {
+            return Some(time);
+        }
+        let day = chrono::Datelike::weekday(&next).num_days_from_monday() as usize;
+        Some(format!("{} {time}", day_names()[day]))
     }
 
     /// Whether `m` waits in the Screener. Nothing does until who is known
@@ -150,12 +274,45 @@ impl MailApp {
     /// Screener's), or leaves out the Screener's from the inbox.
     pub(super) fn keep_lens(&mut self, searching: bool) {
         self.screened_waiting = 0;
+        self.held_waiting = 0;
+        // Mail waiting for its delivery, worked out once for the whole
+        // list: out of every list but a search typed (`hides_held`).
+        let holding = self
+            .control
+            .holding(&chrono::Local::now())
+            .filter(|_| self.hides_held(searching));
         if !self.lens_applies() {
+            if holding.is_some() {
+                let control = &self.control;
+                let messages = &self.messages;
+                let held =
+                    |i: &usize| holding.is_some_and(|h| control.holds_with(&h, &messages[*i]));
+                self.held_waiting = self.visible.iter().filter(|i| held(i)).count();
+                if self.held_waiting > 0 {
+                    self.visible.retain(|i| !held(i));
+                }
+            }
             return;
+        }
+        // The inbox: out of its lenses unless searched (below), counted
+        // for the bar above it either way.
+        let holding = self.control.holding(&chrono::Local::now());
+        let control = &self.control;
+        let held = |m: &Mail| holding.is_some_and(|h| control.holds_with(&h, m));
+        if holding.is_some() {
+            self.held_waiting = self
+                .messages
+                .iter()
+                .filter(|m| held(m) && self.scope.admits(m))
+                .count();
         }
         let screening = self.control.screener.enabled && self.sorting.known_ready();
         if screening {
-            self.screened_waiting = self.messages.iter().filter(|m| self.screened(m)).count();
+            self.screened_waiting = self
+                .messages
+                .iter()
+                .filter(|m| !held(m) && self.screened(m))
+                .count();
         }
         if searching {
             return;
@@ -163,6 +320,9 @@ impl MailApp {
         let messages = &self.messages;
         let lens = self.lens;
         let mut visible = std::mem::take(&mut self.visible);
+        if holding.is_some() {
+            visible.retain(|&i| !held(&messages[i]));
+        }
         match lens {
             Lens::Vips => visible.retain(|&i| self.control.is_vip(&messages[i].from)),
             Lens::Screener => visible.retain(|&i| self.screened(&messages[i])),
@@ -170,6 +330,24 @@ impl MailApp {
             Lens::Inbox => {}
         }
         self.visible = visible;
+    }
+
+    /// Whether the open list leaves out mail waiting for its delivery:
+    /// the inbox, All Mail and Starred (unless searched), and saved
+    /// searches and virtual folders, which list as their folders would.
+    /// A search typed (in a folder, or every account's mail) finds it: it
+    /// was asked for. Subscriptions, summaries and Waiting For list other
+    /// things.
+    pub(super) fn hides_held(&self, searching: bool) -> bool {
+        if self.subs_open || self.summary_open || self.waiting_open {
+            return false;
+        }
+        match &self.local_results {
+            Some(results) => results.saved.is_some(),
+            None => {
+                !searching && matches!(self.folder, Folder::Inbox | Folder::All | Folder::Starred)
+            }
+        }
     }
 
     /// The tab new mail like `m` shows under, as far as announcing it
@@ -204,7 +382,9 @@ impl MailApp {
             return false;
         }
         if self.org.forces(m) {
-            return self.control.announces_forced(&chrono::Local::now());
+            // Unless it waits for its delivery: announced then.
+            let now = chrono::Local::now();
+            return !self.control.holds(m, &now) && self.control.announces_forced(&now);
         }
         let category = |m: &Mail| self.announced_tab(m);
         let facts = crate::manage::organize::Facts {
@@ -596,6 +776,74 @@ impl MailApp {
                     .for_account(account.as_deref());
                 crate::manage::sounds::play(&sound, true);
             }
+            ControlAction::ToggleDelivery => {
+                let d = &mut self.control.delivery;
+                d.set_enabled(!d.enabled, now);
+                self.save_control(cx);
+            }
+            ControlAction::AddDeliveryTime => {
+                let typed = Self::value(&self.control_ui.delivery_time, cx);
+                let Some(minute) = QuietWindow::parse_clock(&typed) else {
+                    self.notice(t!("inbox-control-enter-a-time-like"), true, cx);
+                    return;
+                };
+                let d = &mut self.control.delivery;
+                let minute = minute % (24 * 60);
+                if !d.times.contains(&minute) && !d.add_time(minute) {
+                    self.notice(
+                        t!(
+                            "inbox-control-too-many-delivery-times",
+                            count = crate::manage::delivery::MAX_TIMES
+                        ),
+                        true,
+                        cx,
+                    );
+                    return;
+                }
+                Self::set(&self.control_ui.delivery_time, "", w, cx);
+                self.save_control(cx);
+            }
+            ControlAction::RemoveDeliveryTime(minute) => {
+                self.control.delivery.remove_time(minute);
+                self.save_control(cx);
+            }
+            ControlAction::ToggleDeliveryDay(day) => {
+                if day < 7 {
+                    self.control.delivery.days ^= 1 << day;
+                    self.save_control(cx);
+                }
+            }
+            ControlAction::DeliveryDays(days) => {
+                self.control.delivery.days = days & EVERY_DAY;
+                self.save_control(cx);
+            }
+            ControlAction::ToggleDeliveryVips => {
+                let d = &mut self.control.delivery;
+                d.vips_immediate = !d.vips_immediate;
+                self.save_control(cx);
+            }
+            ControlAction::DeliverNow => {
+                if !self.control.delivery.active() {
+                    return;
+                }
+                let waiting = self.held_waiting;
+                // Everything shown waiting, though dated a little ahead of
+                // this computer's clock; what arrives later waits.
+                let holding = self.control.holding(&chrono::Local::now());
+                let control = &self.control;
+                let latest = self
+                    .messages
+                    .iter()
+                    .filter(|m| holding.is_some_and(|h| control.holds_with(&h, m)))
+                    .map(|m| m.date)
+                    .max()
+                    .unwrap_or(now);
+                self.control.delivery.deliver_now(now.max(latest));
+                if waiting > 0 {
+                    self.notice(t!("inbox-control-delivered", count = waiting), false, cx);
+                }
+                self.save_control(cx);
+            }
         }
     }
 
@@ -865,7 +1113,12 @@ impl MailApp {
     /// the Screener's decision about the sender it shows, or how many new
     /// senders wait there.
     pub(super) fn lens_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        if !self.lens_applies() || !Self::value(&self.search, cx).trim().is_empty() {
+        // All Mail, Starred and saved searches: only what waits for its
+        // delivery, where they leave it out (`keep_lens`).
+        if !self.lens_applies() {
+            return self.delivery_bar(cx);
+        }
+        if !Self::value(&self.search, cx).trim().is_empty() {
             return None;
         }
         let c = self.colors();
@@ -897,24 +1150,35 @@ impl MailApp {
             cx,
         ));
         match self.lens {
-            Lens::Inbox if self.screened_waiting > 0 => Some(
-                bar("screener-waiting")
-                    .child(icon_el("screener", 14., c.accent))
-                    .child(div().flex_1().min_w_0().text_color(rgb(c.text)).child(t!(
-                        "inbox-control-waiting-in-screener",
-                        count = self.screened_waiting
-                    )))
-                    .child(small(self.button(
-                        "screener-review",
-                        t!("inbox-control-review"),
-                        "",
-                        act(ControlAction::Lens(Lens::Screener)),
-                        true,
-                        cx,
-                    )))
-                    .into_any_element(),
-            ),
-            Lens::Inbox => None,
+            Lens::Inbox => {
+                let mut bars: Vec<AnyElement> = Vec::new();
+                // Mail waiting for its delivery, and the way to have it now.
+                bars.extend(self.delivery_bar(cx));
+                if self.screened_waiting > 0 {
+                    bars.push(
+                        bar("screener-waiting")
+                            .child(icon_el("screener", 14., c.accent))
+                            .child(div().flex_1().min_w_0().text_color(rgb(c.text)).child(t!(
+                                "inbox-control-waiting-in-screener",
+                                count = self.screened_waiting
+                            )))
+                            .child(small(self.button(
+                                "screener-review",
+                                t!("inbox-control-review"),
+                                "",
+                                act(ControlAction::Lens(Lens::Screener)),
+                                true,
+                                cx,
+                            )))
+                            .into_any_element(),
+                    );
+                }
+                match bars.len() {
+                    0 => None,
+                    1 => bars.pop(),
+                    _ => Some(div().flex().flex_col().children(bars).into_any_element()),
+                }
+            }
             Lens::Vips => Some(
                 bar("vips-bar")
                     .child(icon_el("vip", 14., c.accent))
@@ -1004,6 +1268,60 @@ impl MailApp {
                 Some(b.child(back).into_any_element())
             }
         }
+    }
+
+    /// The bar saying how much of the list waits for its delivery, and
+    /// until when, with Deliver now; `None` while nothing is left out.
+    fn delivery_bar(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        if self.held_waiting == 0 {
+            return None;
+        }
+        let c = self.colors();
+        let text = match self.next_delivery_text() {
+            Some(time) => t!(
+                "inbox-control-waiting-for-delivery",
+                count = self.held_waiting,
+                time = time
+            ),
+            None => t!(
+                "inbox-control-waiting-for-delivery-now",
+                count = self.held_waiting
+            ),
+        };
+        Some(
+            div()
+                .id("delivery-waiting")
+                .debug_selector(|| "delivery-waiting".into())
+                .role(Role::Status)
+                .mt_2()
+                .px_3()
+                .py_2()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .rounded(px(radius_md()))
+                .border_1()
+                .border_color(rgb(c.border))
+                .bg(rgb(c.raised))
+                .text_size(c.ts(12.))
+                .child(icon_el("clock", 14., c.accent))
+                .child(div().flex_1().min_w_0().text_color(rgb(c.text)).child(text))
+                .child(
+                    self.button(
+                        "deliver-now",
+                        t!("inbox-control-deliver-now"),
+                        "mail",
+                        Action::Control(ControlAction::DeliverNow),
+                        true,
+                        cx,
+                    )
+                    .h(px(28.))
+                    .px_2()
+                    .text_size(c.ts(12.)),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Settings → Inbox Control.
@@ -1161,33 +1479,13 @@ impl MailApp {
             cx,
         ));
         if quiet.enabled {
-            let names = day_names();
             for (i, window) in quiet.windows.iter().enumerate() {
-                let days = div().flex().gap_1().children((0..7u32).map(|d| {
-                    let on = window.on(d);
-                    let selector = format!("quiet-{i}-day-{d}");
-                    div()
-                        .id(SharedString::from(selector.clone()))
-                        .debug_selector(move || selector)
-                        .role(Role::CheckBox)
-                        .aria_label(names[d as usize])
-                        .aria_toggled(if on { Toggled::True } else { Toggled::False })
-                        .size(px(24.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .cursor_pointer()
-                        .text_size(c.ts(11.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .bg(rgb(if on { c.accent } else { c.surface }))
-                        .text_color(rgb(if on { c.on_accent } else { c.muted }))
-                        .child(names[d as usize].chars().next().unwrap_or(' ').to_string())
-                        .tooltip(move |w, cx| Tooltip::new(names[d as usize]).build(w, cx))
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            this.handle(Action::Control(ControlAction::ToggleDay(i, d)), w, cx)
-                        }))
-                }));
+                let days = self.day_picker(
+                    &format!("quiet-{i}"),
+                    |d| window.on(d),
+                    move |d| act(ControlAction::ToggleDay(i, d)),
+                    cx,
+                );
                 let selector = format!("quiet-row-{i}");
                 hours = hours.row(
                     div()
@@ -1346,7 +1644,224 @@ impl MailApp {
             .child(self.settings_group(t!("inbox-control-screener"), screener))
             .child(self.settings_group(t!("inbox-control-notifications"), notifications))
             .child(self.settings_group(t!("inbox-control-quiet-hours"), hours))
+            .child(self.settings_group(t!("inbox-control-delivery"), self.delivery_rows(cx)))
             .into_any_element()
+    }
+
+    /// A button for each day of the week, Monday first, each on or off as
+    /// `on` says, `toggle` turning it; their selectors `{prefix}-day-{d}`.
+    fn day_picker(
+        &self,
+        prefix: &str,
+        on: impl Fn(u32) -> bool,
+        toggle: impl Fn(u32) -> Action,
+        cx: &Context<Self>,
+    ) -> Div {
+        let c = self.colors();
+        let names = day_names();
+        div().flex().gap_1().children((0..7u32).map(|d| {
+            let on = on(d);
+            let selector = format!("{prefix}-day-{d}");
+            let action = toggle(d);
+            div()
+                .id(SharedString::from(selector.clone()))
+                .debug_selector(move || selector)
+                .role(Role::CheckBox)
+                .aria_label(names[d as usize])
+                .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                .size(px(24.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .text_size(c.ts(11.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .bg(rgb(if on { c.accent } else { c.surface }))
+                .text_color(rgb(if on { c.on_accent } else { c.muted }))
+                .child(names[d as usize].chars().next().unwrap_or(' ').to_string())
+                .tooltip(move |w, cx| Tooltip::new(names[d as usize]).build(w, cx))
+                .on_click(cx.listener(move |this, _, w, cx| this.handle(action.clone(), w, cx)))
+        }))
+    }
+
+    /// Settings → Inbox Control → Delivery: on or off, its times and
+    /// days, VIPs, and the next delivery with Deliver now.
+    fn delivery_rows(&self, cx: &Context<Self>) -> Rows {
+        let c = self.colors();
+        let delivery = &self.control.delivery;
+        let act = |a: ControlAction| Action::Control(a);
+        let small = |t: String| div().text_size(c.ts(12.)).text_color(rgb(c.muted)).child(t);
+        let mut rows = Rows::new().row(self.switch_setting(
+            t!("inbox-control-scheduled-delivery"),
+            t!("inbox-control-scheduled-delivery-caption"),
+            "delivery-on".into(),
+            delivery.enabled,
+            act(ControlAction::ToggleDelivery),
+            cx,
+        ));
+        if !delivery.enabled {
+            return rows;
+        }
+        // The times, each with the way to take it away.
+        let times = div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .children(delivery.times.iter().map(|&t| {
+                let clock = QuietWindow::clock(t);
+                let selector = format!("delivery-time-{t}");
+                let remove = SharedString::from(t!(
+                    "inbox-control-remove-delivery-time",
+                    time = clock.clone()
+                ));
+                div()
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector)
+                    .role(Role::Button)
+                    .aria_label(remove.clone())
+                    .h(px(28.))
+                    .pl_3()
+                    .pr_2()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .border_1()
+                    .border_color(rgb(c.border))
+                    .bg(rgb(c.surface))
+                    .hover(move |s| s.bg(rgb(c.soft)))
+                    .text_size(c.ts(13.))
+                    .child(clock)
+                    .child(icon_el("x", 12., c.muted))
+                    .tooltip(move |w, cx| Tooltip::new(remove.clone()).build(w, cx))
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.handle(act(ControlAction::RemoveDeliveryTime(t)), w, cx)
+                    }))
+            }));
+        rows = rows.row(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(small(t!("inbox-control-delivery-times").into()))
+                .when(delivery.times.is_empty(), |d| {
+                    d.child(small(t!("inbox-control-no-delivery-times").into()))
+                })
+                .child(times)
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .items_center()
+                        .child(div().w(px(110.)).child(field(
+                            Input::new(&self.control_ui.delivery_time),
+                            c,
+                            false,
+                        )))
+                        .child(self.button(
+                            "add-delivery-time",
+                            t!("inbox-control-add-delivery-time"),
+                            "plus",
+                            act(ControlAction::AddDeliveryTime),
+                            true,
+                            cx,
+                        )),
+                ),
+        );
+        // The days.
+        let presets = self
+            .segmented(
+                "delivery-days",
+                [
+                    (t!("inbox-control-every-day"), EVERY_DAY),
+                    (t!("inbox-control-weekdays"), WEEKDAYS),
+                ]
+                .into_iter()
+                .map(|(label, days)| {
+                    (
+                        label.to_owned(),
+                        act(ControlAction::DeliveryDays(days)),
+                        delivery.days == days,
+                    )
+                })
+                .collect(),
+                cx,
+            )
+            .max_w(px(260.));
+        rows = rows.row(
+            div()
+                .id("delivery-days-row")
+                .debug_selector(|| "delivery-days-row".into())
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(160.))
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_size(c.ts(13.))
+                                .child(t!("inbox-control-delivery-days")),
+                        )
+                        .child(small(days_text(delivery.days))),
+                )
+                .child(self.day_picker(
+                    "delivery",
+                    |d| delivery.on(d),
+                    move |d| act(ControlAction::ToggleDeliveryDay(d)),
+                    cx,
+                ))
+                .child(presets),
+        );
+        rows = rows.row(self.switch_setting(
+            t!("inbox-control-deliver-vips-at-once"),
+            t!("inbox-control-deliver-vips-at-once-caption"),
+            "delivery-vips".into(),
+            delivery.vips_immediate,
+            act(ControlAction::ToggleDeliveryVips),
+            cx,
+        ));
+        // When the next one is, and the way to have it now.
+        let next = match self.next_delivery_text() {
+            Some(time) => t!("inbox-control-next-delivery", time = time),
+            None => t!("inbox-control-no-delivery-scheduled").to_owned(),
+        };
+        rows.row(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().text_size(c.ts(13.)).child(next))
+                        .when(self.held_waiting > 0, |d| {
+                            d.child(small(t!(
+                                "inbox-control-waiting-count",
+                                count = self.held_waiting
+                            )))
+                        }),
+                )
+                .child(self.button(
+                    "settings-deliver-now",
+                    t!("inbox-control-deliver-now"),
+                    "mail",
+                    act(ControlAction::DeliverNow),
+                    false,
+                    cx,
+                )),
+        )
     }
 }
 

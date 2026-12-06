@@ -145,3 +145,37 @@ calendar-views-event-moved-and-told = { $n ->
         [one] Evento movido, y se avisó a 1 invitado
        *[other] Evento movido, y se avisó a { $n } invitados
     }
+
+calendar-views-focus-on = Enfoque: { $title }
+calendar-views-focus-from-email = Tiempo de enfoque para un correo de { $from }, { $when }.
+calendar-views-focus-for-task = Tiempo de enfoque para la tarea «{ $task }».
+calendar-views-focus-too-far = Solo se puede reservar tiempo de enfoque dentro de los próximos cinco años.
+calendar-views-focus-added = { $count ->
+        [one] Tiempo de enfoque reservado, { $when }
+       *[other] { $count } bloques de enfoque reservados, desde { $when }
+    }
+calendar-views-focus-gone = Ese correo o esa tarea ya no está aquí.
+calendar-views-no-free-time = No hay tiempo libre en tu horario laboral en las próximas dos semanas.
+calendar-views-no-calendar-for-focus = Conecta un calendario en el que puedas añadir eventos para reservar tiempo.
+calendar-views-task-gone = Esa tarea está hecha o ya no existe.
+calendar-views-open-task = Abrir tarea
+calendar-views-block-time = Reservar tiempo para esto
+calendar-views-block-time-for = Reservar tiempo para { $title }
+calendar-views-blocked = Reservado: { $when }
+calendar-views-plan = Planificar
+calendar-views-plan-tip = Correos y tareas para los que reservar tiempo
+calendar-views-to-schedule = Por planificar
+calendar-views-plan-mail = Destacados y no leídos
+calendar-views-plan-hint = Arrastra un correo o una tarea al calendario para reservar tiempo de enfoque.
+calendar-views-plan-hint-touch = Toca el calendario junto a un correo o una tarea para reservar tiempo de enfoque.
+calendar-views-plan-empty = Nada que planificar: destaca un correo o añade una tarea.
+calendar-views-refresh-planner = Actualizar
+calendar-views-hide-planner = Ocultar el planificador
+calendar-views-time-zones = Zonas horarias
+calendar-views-second-zone = Segunda zona horaria
+calendar-views-second-zone-hint = Una ciudad o una zona, como Tokyo o Europe/Berlin
+calendar-views-second-zone-unknown = No se conoce esa zona horaria. Escribe una ciudad como Tokyo o una zona como Asia/Tokyo.
+calendar-views-second-zone-shown = Se muestra { $zone } junto a tus horas.
+calendar-views-show-zone = Mostrar
+calendar-views-remove-zone = Quitar
+calendar-views-zone-changes = La diferencia horaria cambia el { $day }; las horas mostradas son las del { $shown }.

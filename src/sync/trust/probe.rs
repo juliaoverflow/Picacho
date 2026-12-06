@@ -116,6 +116,10 @@ pub struct Probe {
     pub problems: Vec<Problem>,
     /// Whether a connection now would be accepted, and why; or why not.
     pub acceptance: Result<Acceptance, String>,
+    /// The protocol version ("TLS 1.3") and cipher suite (OpenSSL's name
+    /// for it) the look's own handshake settled on.
+    pub version: Option<String>,
+    pub cipher: Option<String>,
 }
 
 impl Probe {
@@ -156,7 +160,11 @@ pub(super) fn probe_with(
         starttls(&mut wire, upgrade)?;
         Ok(wire)
     };
-    let chain = fetch_chain(&host, open()?)?;
+    let Fetched {
+        chain,
+        version,
+        cipher,
+    } = fetch_chain(&host, open()?)?;
     let problems = diagnose(active, &host, &chain);
     let acceptance = match open() {
         // Not noted as a problem: it is being looked at.
@@ -186,11 +194,21 @@ pub(super) fn probe_with(
         chain,
         problems,
         acceptance,
+        version,
+        cipher,
     })
 }
 
-/// The certificates the server shows, without verifying them.
-fn fetch_chain<S>(host: &str, stream: S) -> Result<Vec<(Vec<u8>, CertInfo)>>
+/// What `fetch_chain` saw.
+struct Fetched {
+    chain: Vec<(Vec<u8>, CertInfo)>,
+    version: Option<String>,
+    cipher: Option<String>,
+}
+
+/// The certificates the server shows, without verifying them, and the
+/// version and cipher suite the handshake settled on.
+fn fetch_chain<S>(host: &str, stream: S) -> Result<Fetched>
 where
     S: Read + Write + std::fmt::Debug,
 {
@@ -207,6 +225,21 @@ where
         .connect(host, stream)
         .map_err(|e| anyhow::anyhow!(t!("trust-handshake-failed", error = e.to_string())))?;
     let ssl = secured.ssl();
+    let version = ssl.version2().map(|v| {
+        match v {
+            SslVersion::TLS1_3 => "TLS 1.3",
+            SslVersion::TLS1_2 => "TLS 1.2",
+            SslVersion::TLS1_1 => "TLS 1.1",
+            SslVersion::TLS1 => "TLS 1.0",
+            SslVersion::SSL3 => "SSL 3.0",
+            _ => "TLS",
+        }
+        .to_owned()
+    });
+    let cipher = ssl
+        .current_cipher()
+        .map(|c| crate::sync::health::clip(c.name(), 96))
+        .filter(|c| !c.is_empty() && c != "(NONE)");
     let leaf = ssl
         .peer_certificate()
         .context(t!("trust-no-certificate"))?
@@ -226,7 +259,11 @@ where
             }
         }
     }
-    Ok(chain)
+    Ok(Fetched {
+        chain,
+        version,
+        cipher,
+    })
 }
 
 /// The system's roots, as OpenSSL takes them. Read once.
@@ -272,7 +309,7 @@ fn chain_problem(active: &Active, chain: &[(Vec<u8>, CertInfo)]) -> Option<Probl
         for root in system_roots() {
             let _ = builder.add_cert(root.clone());
         }
-        for a in active.settings.authorities.iter().filter(|a| a.connections) {
+        for a in active.connection_authorities() {
             let _ = builder.add_cert(X509::from_der(&a.der)?);
         }
         builder.set_flags(X509VerifyFlags::NO_CHECK_TIME)?;
@@ -627,6 +664,8 @@ pub(super) mod probe_tests {
             chain: vec![(vec![1], info(false))],
             problems: Vec::new(),
             acceptance: Ok(Acceptance::Verified),
+            version: None,
+            cipher: None,
         };
         assert!(probe.authority().is_none());
         probe.chain.push((vec![2], info(true)));

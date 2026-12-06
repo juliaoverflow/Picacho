@@ -18,6 +18,16 @@ name = "picacho"
 path = "src/mobile.rs"
 crate-type = ["cdylib"]
 
+# The command line as a console program (src/shim/main.rs). Release builds
+# of picacho.exe are Windows GUI programs, which shells don't wait for and
+# which can't share a console; the Windows installer puts this as
+# bin\picacho.exe on the user's PATH, and it starts the app beside it,
+# waiting for its status. Elsewhere it starts the `picacho` beside it.
+# std and windows-sys alone, so it stays small.
+[[bin]]
+name = "picacho-cli"
+path = "src/shim/main.rs"
+
 [dependencies]
 aes-gcm = "0.11"
 anyhow = "1"
@@ -55,6 +65,12 @@ peniko = "0.6"
 # display/html/document.rs); blitz's `system-fonts` already builds its backends.
 fontique = { version = "0.13", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "tga", "pnm", "qoi", "hdr"] }
+# Previewing PDF attachments in Picacho's own preview pane
+# (manage/preview/pdf.rs): a pure-Rust rasterizer that forbids unsafe code,
+# by krilla's author, drawn with vello_cpu. Its embedded fonts and CMaps
+# (the default features) mean a PDF's missing fonts are never looked up on
+# the computer: the renderer reads nothing but the PDF.
+hayro = "0.9"
 # Previewing SVG attachments in the reader (display/tools.rs).
 resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts"] }
 bytemuck = "1"
@@ -117,6 +133,16 @@ hickory-resolver = { version = "=0.26.4", features = ["dnssec-ring"] }
 # 0.17 and later limit MIME nesting; deeply nested parts used to overflow the stack.
 mailparse = "0.19"
 markdown = "1.0.0"
+# Code blocks in formatted mail colored by language as they are sent
+# (manage/typeset/code.rs): Sublime Text's grammars and themes, built in
+# (some 400 KB), matched with pure-Rust regular expressions rather than
+# Oniguruma's C build.
+syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
+# LaTeX math in formatted mail (manage/typeset/math.rs), drawn as pictures
+# as it is sent: pure Rust, its glyphs outlines from the STIX Two Math font
+# it builds in (OFL), so nothing is looked up on the computer; the SVG it
+# writes is rasterized with resvg (below). No chemistry (`chem`).
+mathra = { version = "1.12", default-features = false }
 # Pasting with formatting: copied HTML becomes the composer's Markdown.
 htmd = "0.6"
 # The formatted composer's document read from HTML (manage/richtext): drafts
@@ -277,7 +303,13 @@ envoy = ["dep:candle-core", "dep:candle-nn"]
 # downloaded when asked for. Without it, summaries come from the system's
 # model only (Apple's Foundation Models, Gemini Nano).
 qwen3 = ["dep:candle-core", "dep:candle-nn", "dep:tokenizers"]
-default = ["pinal", "envoy", "qwen3"]
+# Searching mail by meaning (Settings → Local AI → Search by meaning):
+# multilingual-e5-small, a quantized sentence embedding model, run on the
+# device beside the full-text index (manage/local_ai/embed,
+# manage/semantic), downloaded when asked for. Without it, search is by
+# words and operators alone.
+semantic = ["dep:candle-core", "dep:candle-nn", "dep:tokenizers"]
+default = ["pinal", "envoy", "qwen3", "semantic"]
 
 [profile.release]
 lto = "thin"
@@ -378,6 +410,35 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.app_units]
 opt-level = 3
+# Code colored and math drawn as formatted mail is sent (manage/typeset):
+# regular expressions, typesetting and rasterizing, ~20x slower unoptimized.
+[profile.dev.package.syntect]
+opt-level = 3
+[profile.dev.package.fancy-regex]
+opt-level = 3
+[profile.dev.package.mathra]
+opt-level = 3
+[profile.dev.package."tiny-skia"]
+opt-level = 3
+[profile.dev.package.resvg]
+opt-level = 3
+# The on-device models (Qwen3, Envoy Translate, the search model) run with
+# candle: unoptimized, a summary or a search model's pass over a mailbox
+# takes ~30x longer.
+[profile.dev.package.candle-core]
+opt-level = 3
+[profile.dev.package.candle-nn]
+opt-level = 3
+[profile.dev.package.gemm]
+opt-level = 3
+[profile.dev.package.gemm-common]
+opt-level = 3
+[profile.dev.package.gemm-f32]
+opt-level = 3
+[profile.dev.package.gemm-f16]
+opt-level = 3
+[profile.dev.package.pulp]
+opt-level = 3
 
 # build.rs: Windows' icon and version resource (windres or RC.EXE). The
 # version GPUI uses for its manifest. Build dependencies follow the host,
@@ -403,6 +464,8 @@ arboard = { version = "3.7", default-features = false, features = ["wayland-data
 # Notification sounds Picacho plays itself (manage/sounds.rs): its built-in
 # tones and chosen sound files. Already built for Proton's push receiver,
 # with these formats; phones leave notification sounds to the system.
+# Windows' read-aloud voices are played with it too (WAVs, synthesized by
+# WinRT: manage/speech/engine/windows.rs).
 rodio = { version = "0.21", default-features = false, features = ["playback", "wav", "vorbis", "mp3", "flac", "mp4"] }
 
 # Kerberos sign-in (sync/gss.rs) loads the system's GSS-API library with
@@ -413,6 +476,13 @@ rodio = { version = "0.21", default-features = false, features = ["playback", "w
 # Spelling in the formatted composer on Linux and the BSDs (manage/spelling.rs):
 # the Hunspell dictionaries desktop apps install. macOS and Windows use the
 # system's spellchecker.
+# Changes other apps (mbsync, isync, offlineimap) make in Local Folders'
+# tree, told by the system (inotify on Linux and Android, FSEvents,
+# ReadDirectoryChangesW; manage/local_watch.rs). The version gpui-component
+# already builds; iOS polls instead.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+notify = "8.2"
+
 [target.'cfg(all(unix, not(any(target_os = "android", target_os = "ios", target_os = "macos"))))'.dependencies]
 spellbook = "0.4"
 
@@ -527,6 +597,14 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security_Authorization",
     # Standard error into the log file (manage/paths.rs).
     "Win32_System_Console",
+    # How many hard links a file programs attach has
+    # (manage/attachment_files.rs).
+    "Win32_Storage_FileSystem",
+    # The attachment preview's PDF renderer's process held to a job of its
+    # own: no processes of its own, its memory and priority limited
+    # (manage/preview/pdf.rs).
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
     # Copied sign-in codes cleared if still on the clipboard
     # (display/secret_clipboard.rs).
     "Win32_System_DataExchange",
@@ -535,6 +613,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
     # High contrast's state (display/motion.rs, prefers-contrast in emails).
     "Win32_UI_Accessibility",
+    # Which program a command line's connection comes from: its owner in
+    # the TCP table (display/instance_peer.rs).
+    "Win32_NetworkManagement_IpHelper",
 ] }
 # The app lock's Windows Hello prompt (display/biometric/windows_hello.rs)
 # waits on WinRT operations; the version `windows` already uses.
@@ -576,6 +657,10 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
     "Data_Pdf",
     "Foundation",
+    # Reading mail aloud (manage/speech/engine/windows.rs): the speech
+    # synthesizer, and the word boundaries in what it synthesizes.
+    "Media_Core",
+    "Media_SpeechSynthesis",
     # The app lock's Windows Hello (display/biometric/windows_hello.rs):
     # UserConsentVerifier, and its window-owned prompt (Win32_System_WinRT).
     "Security_Credentials_UI",
@@ -684,6 +769,27 @@ gpui-pre-windows = { path = "../Picacho-Patches/gpui-pre-windows/crate" }
 # rather than a thread blocked on each until it's clicked or dismissed,
 # with at most `MAX_HANDLERS` kept (its patch 0001; display/notify/macos.rs).
 mac-notification-sys = { path = "../Picacho-Patches/mac-notification-sys/crate" }
+# Security keys' `hmac-secret` extension (CTAP 2.1 §12.5) on makeCredential
+# and getAssertion, for unlocking the app lock and the encrypted database's
+# key with a security key (sync/fido_secret.rs; its patch 0001).
+webauthn-authenticator-rs = { path = "../Picacho-Patches/webauthn-authenticator-rs/crate" }
+# The attachment preview's PDF renderer (manage/preview/pdf.rs), held to
+# limits a PDF from mail can't talk it out of: each stream's decoded size
+# and each image's pixels (`hayro_syntax::limits`, set by Picacho), checked
+# before anything is allocated for them; and its caches of soft masks,
+# glyphs and outlines, each kept to a number of entries (their patch 0001).
+hayro-syntax = { path = "../Picacho-Patches/hayro-syntax/crate" }
+hayro-interpret = { path = "../Picacho-Patches/hayro-interpret/crate" }
+hayro = { path = "../Picacho-Patches/hayro/crate" }
+# The TLS version and cipher suite each connection's handshake settled on
+# (`negotiated_protocol`, `negotiated_cipher`), for Settings → Diagnostics
+# (sync/health.rs); on Windows through schannel's own patch 0001.
+native-tls = { path = "../Picacho-Patches/native-tls/crate" }
+schannel = { path = "../Picacho-Patches/schannel/crate" }
+# The same for web connections (JMAP, Exchange, CalDAV, CardDAV): its
+# `TlsInfo` says the version (`version`, which native-tls left unset) and
+# the cipher suite (`cipher`) each connection settled on.
+reqwest = { path = "../Picacho-Patches/reqwest/crate" }
 
 # Proton push notifications: Android messaging tokens registered against
 # their Firebase installation (see the folder's README). A [patch] only
@@ -692,3 +798,10 @@ mac-notification-sys = { path = "../Picacho-Patches/mac-notification-sys/crate" 
 
 [patch."https://github.com/agusibrahim/fcm_receiver.rs"]
 fcm_receiver_rs = { path = "../Picacho-Patches/fcm_receiver_rs/crate" }
+
+# Proton accounts through the proxy (or Tor) Settings → Network gives them,
+# the profile's or their own: the API client takes a proxy
+# (`ClientOptions::proxy`), and Drive's storage client the same one (see
+# the folder's README). Upstream's followed only the system's proxy.
+[patch."https://github.com/pinaltech/Protected-Email-Bridge"]
+protected_email_bridge = { path = "../Picacho-Patches/protected_email_bridge/crate" }

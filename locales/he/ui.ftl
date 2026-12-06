@@ -477,7 +477,6 @@ ui-dismiss-notification = @סגירת ההתראה
 ui-kb = { $kb } KB
 ui-mb = { $mb } MB
 ui-sent-as = נשלחה בתור { $alias }
-ui-detached = נותק
 ui-beta-build = גרסת בטא
 ui-version = גרסה { $version }
 ui-settings-2 = הגדרות…

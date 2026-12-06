@@ -302,6 +302,7 @@ impl MailApp {
         self.start_parcels(cx);
         self.start_replies(cx);
         self.start_sort_ai(cx);
+        self.start_semantic(cx);
         // Who summarizes, for Settings (asked off the window's thread).
         self.plan_summaries(cx);
         self.start_attachment_ocr(cx);
@@ -698,6 +699,7 @@ impl MailApp {
                             || this.parcel_busy
                             || this.replies_busy
                             || this.sorting.ai_busy
+                            || this.semantic.busy
                             || this.summarizing.downloading
                     })
                     .unwrap_or(false);
@@ -859,6 +861,8 @@ impl MailApp {
             self.sorting.ai_busy
         } else if model.id == local_ai::SUMMARIES.id {
             self.summarizing.downloading
+        } else if model.id == local_ai::SEARCH.id {
+            self.semantic.busy
         } else {
             self.model_busy
         }
@@ -876,6 +880,8 @@ impl MailApp {
             &self.sorting.ai_progress
         } else if model.id == local_ai::SUMMARIES.id {
             &self.summarizing.received
+        } else if model.id == local_ai::SEARCH.id {
+            &self.semantic.progress
         } else {
             &self.model_progress
         };
@@ -917,6 +923,9 @@ impl MailApp {
         if model.id == local_ai::CATEGORIES.id {
             self.set_sort_ai(false, cx);
         }
+        if model.id == local_ai::SEARCH.id {
+            self.set_semantic_search(false, cx);
+        }
         match model.remove(&self.backend.store) {
             Ok(()) => self.notice(
                 t!(
@@ -944,12 +953,16 @@ impl MailApp {
             self.set_find_parcels(false, cx);
             self.set_suggest_replies(false, cx);
             self.set_sort_ai(false, cx);
+            self.set_semantic_search(false, cx);
+            self.stop_extracting();
             self.set_summaries(false, cx);
+            self.set_writing_help(false, cx);
             self.model_error = None;
             self.when_error = None;
             self.parcel_error = None;
             self.replies_error = None;
             self.sorting.ai_error = None;
+            self.semantic.error = None;
             if let Err(e) = local_ai::remove_all(&self.backend.store) {
                 self.notice(format!("{e:#}"), true, cx);
             }
@@ -1107,6 +1120,7 @@ impl MailApp {
                 self.sorting.ai_error.clone(),
                 Action::SetSortAi(true),
             ))
+            .when_some(self.semantic_rows(cx), |rows, row| rows.row(row))
             .when(self.sort_lessons() > 0, |rows| {
                 let lessons = self.sort_lessons();
                 rows.row(
@@ -1176,6 +1190,7 @@ impl MailApp {
                 ))
             })
             .child(self.settings_group(t!("summarize-summaries"), self.summaries_group(cx)))
+            .child(self.settings_group(t!("local-ai-writing-help"), self.writing_group(cx)))
             // Picacho's own translation models run here too; Translation
             // keeps and manages them (Local AI's switch leaves them).
             .child(self.settings_group(

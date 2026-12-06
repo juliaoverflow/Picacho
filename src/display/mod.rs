@@ -25,6 +25,12 @@ pub(crate) mod appimage;
 /// Starting Picacho in the background when the person signs in.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod autostart;
+/// The command line: `picacho unread`, `search`, `sync`, `lock`, `compose`.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod cli;
+/// Windows: started by the console shim (`picacho-cli`), which waits.
+#[cfg(windows)]
+pub mod console_shim;
 /// One Picacho per data directory: later launches show its window.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod instance;

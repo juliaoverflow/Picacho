@@ -90,6 +90,20 @@ local-ai-sort-the-inbox = Clasificar la bandeja de entrada
 
 local-ai-sort-the-inbox-caption = Un modelo de { $size } lee el remitente, el asunto y la vista previa de cada mensaje para elegir su categoría cuando las reglas no están seguras, y aprende del correo que mueves
 
+local-ai-semantic-search = Buscar por significado
+
+local-ai-semantic-search-caption = Un modelo de { $size } encuentra correo sobre lo que buscas, y no solo correo con esas palabras: «confirmación de vuelo del otoño pasado» encuentra la reserva de la aerolínea de octubre. El asunto y el texto de cada mensaje se leen una sola vez, en segundo plano
+
+local-ai-semantic-ready = { $count ->
+        [one] Se puede encontrar por significado { $shown } mensaje.
+       *[other] Se pueden encontrar por significado los { $shown } mensajes.
+    }
+
+local-ai-semantic-indexing = { $count ->
+        [one] Leyendo mensajes para la búsqueda por significado: { $done } de { $shown }…
+       *[other] Leyendo mensajes para la búsqueda por significado: { $done } de { $shown }…
+    }
+
 local-ai-picacho-learned-from-messages-you-moved = { $count ->
         [one] Picacho aprendió de { $count } mensaje que moviste a otra categoría.
        *[other] Picacho aprendió de { $count } mensajes que moviste a otra categoría.
@@ -110,3 +124,23 @@ local-ai-ocr-looking = Buscando Tesseract…
 local-ai-ocr-found = Tesseract { $version }, leyendo { $languages }.
 
 local-ai-ocr-not-found = Tesseract no está instalado. Instálalo con tu gestor de paquetes (tesseract-ocr), Homebrew (brew install tesseract) o su instalador para Windows y reinicia Picacho, o indica el programa en { $variable }.
+
+local-ai-writing-help = Ayuda para escribir
+
+local-ai-writing-help-me-write = Ayúdame a escribir
+
+local-ai-writing-help-me-write-caption = En el editor, sugiere respuestas, convierte notas en un mensaje completo, cambia el tono de un borrador y lo revisa. Se ejecuta en este dispositivo: nada de lo que escribes se envía ni se guarda. Nada se ejecuta hasta que lo pides.
+
+local-ai-writing-who = Quién ayuda
+
+local-ai-writing-checking = Comprobando qué hay en este dispositivo…
+
+local-ai-writing-ready = { $service } ayuda a escribir en { $language }.
+
+local-ai-writing-plan-download = Descarga { $model } abajo para recibir ayuda para escribir en { $language }.
+
+local-ai-writing-unavailable = Nada en este dispositivo ayuda a escribir en { $language }.
+
+local-ai-writing-replies-on-open = Sugerir respuestas al empezar una
+
+local-ai-writing-replies-on-open-caption = Cuando respondes a un mensaje y aún no has escrito nada, sugiere unas cuantas respuestas breves. Cada sugerencia ejecuta el modelo en este dispositivo.

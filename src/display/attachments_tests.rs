@@ -409,6 +409,203 @@ fn the_contact_panel_shows_the_person_their_mail_files_and_card(cx: &mut TestApp
     assert_eq!(store.preference("contact_panel").as_deref(), Some("0"));
 }
 
+/// What a sender's signature says is offered in the panel: Add Contact
+/// saves it at once (and then nothing is offered), Review opens it in the
+/// editor, and Dismiss hides it.
+#[gpui::test]
+fn the_contact_panel_offers_the_contact_in_a_signature(cx: &mut TestAppContext) {
+    let (view, cx, store, first, _) = seeded(cx);
+    let now = chrono::Utc::now().timestamp();
+    let signed = |id: &str, from: &str, body: &str| Mail {
+        has_attachments: false,
+        body: Some(body.into()),
+        ..with_files(&first, id, from, now - 10, vec![])
+    };
+    store
+        .save_messages(&[
+            signed(
+                "signed",
+                "ana@example.com",
+                "See you then.\n\n-- \nAna Silva\nHead of Research\nT: +1 555 010 0199\n",
+            ),
+            signed(
+                "bo-signed",
+                "bo@example.com",
+                "Thanks,\nBo Berg\nCFO, Example Corp\n",
+            ),
+        ])
+        .unwrap();
+    view.update_in(cx, |this, w, cx| {
+        this.open_mailbox(Some(first.clone()), Folder::Inbox.into(), w, cx)
+    });
+    cx.run_until_parked();
+    // Drawn, then read once the message has stayed selected a moment.
+    let read = |cx: &mut VisualTestContext| {
+        frame(cx);
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.run_until_parked();
+        frame(cx);
+    };
+    act(&view, Action::Select(format!("{first}:signed")), cx);
+    act(&view, Action::ContactPanel(PanelAction::Toggle), cx);
+    read(cx);
+    view.read_with(cx, |this, _| {
+        let p = this.contact_panel_person().expect("Ana, read");
+        let s = p.suggestion.as_ref().expect("her signature");
+        assert!(!s.updates());
+        assert_eq!(s.title.as_deref(), Some("Head of Research"));
+        assert_eq!(s.phones, ["+1 555 010 0199"]);
+    });
+    view.read_with(cx, |this, _| {
+        // Read with its text: not again.
+        assert!(!this.contact_panel_stale(&format!("{first}:signed"), true));
+    });
+    assert!(cx.debug_bounds("contact-panel-signature").is_some());
+    assert!(
+        cx.debug_bounds("contact-panel-card").is_none(),
+        "Review stands for an empty Add to Contacts"
+    );
+    // Review: the editor, filled in.
+    act(
+        &view,
+        Action::ContactPanel(PanelAction::ReviewSignature),
+        cx,
+    );
+    view.update_in(cx, |this, _, cx| {
+        assert_eq!(this.contact_editing.as_deref(), Some(""), "a new card");
+        assert_eq!(
+            this.contact_title.read(cx).value().as_ref(),
+            "Head of Research"
+        );
+        assert_eq!(this.contact_name.read(cx).value().as_ref(), "Ana Silva");
+        this.contact_editing = None;
+    });
+    read(cx);
+    // Add Contact: saved at once, then nothing more to offer.
+    act(&view, Action::ContactPanel(PanelAction::ApplySignature), cx);
+    cx.run_until_parked();
+    read(cx);
+    view.read_with(cx, |this, _| {
+        let cards = this.backend.contacts();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].name, "Ana Silva");
+        assert_eq!(cards[0].emails, ["ana@example.com"]);
+        assert_eq!(cards[0].title, "Head of Research");
+        assert_eq!(cards[0].phones, ["+1 555 010 0199"]);
+        let p = this.contact_panel_person().expect("Ana, read again");
+        assert!(p.card.is_some());
+        assert!(p.suggestion.is_none(), "{:?}", p.suggestion);
+    });
+    assert!(cx.debug_bounds("contact-panel-signature").is_none());
+    // Bo's, dismissed.
+    act(&view, Action::Select(format!("{first}:bo-signed")), cx);
+    read(cx);
+    assert!(cx.debug_bounds("contact-panel-signature").is_some());
+    act(
+        &view,
+        Action::ContactPanel(PanelAction::DismissSignature),
+        cx,
+    );
+    frame(cx);
+    assert!(cx.debug_bounds("contact-panel-signature").is_none());
+}
+
+/// Ana's message with her signature, in the first account, for the
+/// banner's tests.
+fn with_signature(cx: &mut TestAppContext) -> (Entity<MailApp>, &mut VisualTestContext, String) {
+    let (view, cx, store, first, _) = seeded(cx);
+    let now = chrono::Utc::now().timestamp();
+    store
+        .save_messages(&[Mail {
+            has_attachments: false,
+            body: Some(
+                "See you then.\n\n-- \nAna Silva\nHead of Research\nT: +1 555 010 0199\n".into(),
+            ),
+            ..with_files(&first, "signed", "ana@example.com", now - 10, vec![])
+        }])
+        .unwrap();
+    view.update_in(cx, |this, w, cx| {
+        this.open_mailbox(Some(first.clone()), Folder::Inbox.into(), w, cx)
+    });
+    cx.run_until_parked();
+    (view, cx, first)
+}
+
+/// Drawn, then read once the message has stayed selected a moment.
+fn settled(cx: &mut VisualTestContext) {
+    for _ in 0..2 {
+        frame(cx);
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+    }
+    frame(cx);
+}
+
+/// A phone has no contact panel: the signature's suggestion is a banner
+/// over the email, whose buttons take a fingertip, and Add Contact saves.
+#[gpui::test]
+fn a_phone_shows_the_signature_as_a_banner(cx: &mut TestAppContext) {
+    let (view, cx, first) = with_signature(cx);
+    view.update(cx, |this, cx| {
+        this.mobile.on = true;
+        cx.notify();
+    });
+    cx.simulate_resize(size(px(390.), px(844.)));
+    act(&view, Action::Select(format!("{first}:signed")), cx);
+    settled(cx);
+    assert!(cx.debug_bounds("contact-panel").is_none(), "no panel");
+    let apply = cx
+        .debug_bounds("signature-banner-apply")
+        .expect("the banner's Add Contact");
+    assert!(cx.debug_bounds("signature-banner").is_some());
+    assert!(
+        apply.size.height >= px(super::mobile::TOUCH - 0.5),
+        "{apply:?}"
+    );
+    act(&view, Action::ContactPanel(PanelAction::ApplySignature), cx);
+    settled(cx);
+    view.read_with(cx, |this, _| {
+        let cards = this.backend.contacts();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].title, "Head of Research");
+    });
+    assert!(
+        cx.debug_bounds("signature-banner").is_none(),
+        "nothing more"
+    );
+}
+
+/// On a desktop the panel shows the suggestion; with the reader alone in a
+/// narrow window, the panel has no room and the banner shows it instead.
+#[gpui::test]
+fn a_narrow_window_shows_the_signature_as_a_banner(cx: &mut TestAppContext) {
+    let (view, cx, first) = with_signature(cx);
+    act(&view, Action::Select(format!("{first}:signed")), cx);
+    act(&view, Action::ContactPanel(PanelAction::Toggle), cx);
+    settled(cx);
+    assert!(cx.debug_bounds("contact-panel-signature").is_some());
+    assert!(cx.debug_bounds("signature-banner").is_none(), "the panel's");
+    cx.simulate_resize(size(px(640.), px(600.)));
+    settled(cx);
+    assert!(cx.debug_bounds("contact-panel").is_none());
+    assert!(cx.debug_bounds("signature-banner").is_some());
+    // Dismissed: gone from both.
+    act(
+        &view,
+        Action::ContactPanel(PanelAction::DismissSignature),
+        cx,
+    );
+    settled(cx);
+    assert!(cx.debug_bounds("signature-banner").is_none());
+    // The panel closed by choice: no banner either.
+    act(&view, Action::ContactPanel(PanelAction::Toggle), cx);
+    view.update(cx, |this, _| this.contact_panel_undismiss());
+    settled(cx);
+    assert!(cx.debug_bounds("signature-banner").is_none());
+}
+
 /// The panel stays inside the reader at every desktop size: beside the
 /// email where there's room, over its right edge where there isn't, and
 /// not at all where the reader is alone in the window. The browser fits

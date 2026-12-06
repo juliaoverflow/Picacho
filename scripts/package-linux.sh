@@ -19,7 +19,9 @@
 # copies of those in ~/.local/share alone (src/display/desktop.rs). The
 # AppImage holds Picacho, the libraries it needs (scripts/release/appdir.py)
 # and its desktop entry; it installs the Plasma widgets and KRunner's
-# plugin for the user when it starts, as a build from source does.
+# plugin for the user when it starts, as a build from source does, and
+# `picacho-<label>-<arch>.AppImage --install-cli` puts a `picacho` command
+# that runs it in ~/.local/bin (packaging/linux/appimage-cli.sh).
 #
 # Build on the oldest system the packages are for: Picacho needs its C
 # library or a later one (the releases are built on Ubuntu 22.04). What it
@@ -406,6 +408,16 @@ build_appimage() {
     fi
     python3 -c 'import json, sys; json.load(open(sys.argv[1]))' "$work/smoke.json" \
         || die "$file started, but didn't print its widget snapshot"
+    # Its command line on PATH (AppRun's --install-cli) runs it too.
+    if ! env -i PATH=/usr/bin:/bin HOME="$home" APPIMAGE_EXTRACT_AND_RUN=1 TMPDIR="$work" \
+        "$file" --install-cli "$home/bin" >/dev/null \
+        || ! env -i PATH=/usr/bin:/bin HOME="$home" XDG_DATA_HOME="$home/data" XDG_CONFIG_HOME="$home/config" \
+            XDG_CACHE_HOME="$home/cache" XDG_STATE_HOME="$home/state" APPIMAGE_EXTRACT_AND_RUN=1 TMPDIR="$work" \
+            "$home/bin/picacho" --widget-json >"$work/smoke-cli.json"; then
+        die "$file --install-cli didn't write a command line that runs it"
+    fi
+    python3 -c 'import json, sys; json.load(open(sys.argv[1]))' "$work/smoke-cli.json" \
+        || die "$file's command line didn't print its widget snapshot"
     echo "Built $file"
 }
 

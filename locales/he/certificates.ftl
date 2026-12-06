@@ -87,3 +87,9 @@ trust-valid = תקפה
 trust-valid-range = מ-{ $from } עד { $until }
 trust-serial = מספר סידורי
 trust-and-more = , ועוד { $n }
+
+trust-managed-connections = מהימנה על ידי הארגון שלכם לחיבורים
+
+trust-managed-smime = מהימנה על ידי הארגון שלכם ל-S/MIME
+
+trust-managed-both = מהימנה על ידי הארגון שלכם לחיבורים ול-S/MIME

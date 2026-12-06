@@ -6,14 +6,24 @@ use super::rich_editor::{Look, Mark, RichEditor, RichEvent};
 use super::*;
 use crate::manage::composing::{ComposeOptions, mentions_attachment};
 use crate::manage::richtext::{self as rt, ListKind, html as rhtml};
+use crate::manage::subaddress;
 use gpui_component::input::RopeExt as _;
 
+#[path = "composer/assist.rs"]
+mod assist;
 #[path = "composer/authoring.rs"]
 mod authoring;
 #[path = "composer/autocrypt.rs"]
 mod autocrypt;
+#[path = "composer/available_times.rs"]
+mod available_times;
 #[path = "composer/message_options.rs"]
 mod message_options;
+#[path = "composer/preview.rs"]
+mod preview;
+#[path = "composer/rules.rs"]
+mod rules;
+pub(super) use rules::RulesState;
 #[path = "composer/spelling.rs"]
 mod spelling;
 pub(super) use spelling::{IgnoreSpelling, LearnSpelling, UseSpelling};
@@ -70,6 +80,8 @@ pub(super) enum ComposerEvent {
     SaveTemplate(crate::manage::composing::Template),
     /// Keep this as a snippet (Settings → Composing lists them).
     SaveSnippet(crate::manage::composing::Snippet),
+    /// Open Settings → Local AI, where writing help's model is downloaded.
+    AssistSettings,
     /// Send these messages, one after another: a mail merge's, one per
     /// row of its spreadsheet. The draft goes once they're all sent.
     Merge(Vec<Draft>),
@@ -178,6 +190,10 @@ pub(super) struct Composer {
     from_closed: Option<std::time::Instant>,
     /// Narrows a long From menu.
     from_filter: Entity<InputState>,
+    /// The plus-addressing tag From gets (`Draft::plus_tag`), as typed.
+    plus_tag: Entity<InputState>,
+    /// The tag's field shows, though empty: a tag was asked for.
+    plus_tag_open: bool,
     /// Send Later's menu is open.
     later_open: bool,
     /// The templates menu is open.
@@ -233,6 +249,8 @@ pub(super) struct Composer {
     more_open: bool,
     /// Mail merge's panel, while open.
     merge: Option<authoring::MergePanel>,
+    /// Insert Available Times' panel, while open.
+    available: Option<available_times::AvailablePanel>,
     /// A mail merge being sent: how many went, of how many.
     pub(super) merge_progress: Option<(usize, usize)>,
     /// The custom headers' editor, while open.
@@ -243,9 +261,23 @@ pub(super) struct Composer {
     /// The preview of hand-written HTML, made once for each version of it
     /// (`message_options::source_preview`): a hash of the HTML, and it.
     source_preview: std::cell::RefCell<(u64, SharedString)>,
+    /// The formatted message's preview with its equations drawn, made off
+    /// the UI thread (`preview::typeset_preview`).
+    typeset_preview: std::cell::RefCell<preview::TypesetPreview>,
+    /// The preview's code highlighter and the code colors it uses.
+    preview_highlighter: std::cell::RefCell<
+        Option<(
+            crate::manage::typeset::CodeTheme,
+            std::sync::Arc<preview::PreviewHighlighter>,
+        )>,
+    >,
     /// Autocrypt's encryption recommendation for the draft (Autocrypt 1.1
     /// §2.3), as last worked out.
     autocrypt: autocrypt::AutocryptHint,
+    /// The recipient rules as applied to the draft (`rules`).
+    pub(super) rules: rules::RulesState,
+    /// Writing help (`assist`): whether it's on, its menu and its task.
+    pub(super) assist: assist::Assist,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -269,6 +301,7 @@ impl Composer {
         let subject = self.draft.subject.clone();
         self.subject
             .update(cx, |s, cx| s.set_text(subject, window, cx));
+        self.show_plus_tag(window, cx);
         // Hand-written HTML is edited as text, in the body's field.
         let body = if self.editing_source() {
             self.draft.html.clone()
@@ -319,6 +352,8 @@ impl Composer {
                 .autocapitalize(Autocapitalize::Sentences)
         });
         let from_filter = field(t!("composer-find-an-address"), window, cx);
+        let plus_tag = field(t!("composer-plus-tag-placeholder"), window, cx);
+        plus_tag.update(cx, |s, cx| s.set_text(draft.plus_tag.clone(), window, cx));
         let body = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder(t!("composer-write-your-message"))
@@ -380,6 +415,9 @@ impl Composer {
                     InputEvent::Change => {
                         this.suggest(i, cx);
                         this.look_up(i, cx);
+                        if i != REPLY_TO {
+                            this.schedule_rules(w, cx);
+                        }
                         this.changed(cx);
                     }
                     InputEvent::PressEnter { .. } => this.accept_suggestion(0, w, cx),
@@ -407,6 +445,24 @@ impl Composer {
         subscriptions.push(cx.subscribe(&from_filter, |_, _, e, cx| {
             if matches!(e, InputEvent::Change) {
                 cx.notify();
+            }
+        }));
+        subscriptions.push(cx.subscribe_in(&plus_tag, window, |this, state, e, w, cx| {
+            match e {
+                InputEvent::Change => {
+                    let typed = state.read(cx).value().trim().to_owned();
+                    if typed != this.draft.plus_tag {
+                        this.draft.plus_tag = typed;
+                        this.changed(cx);
+                    }
+                }
+                // Left empty: the field goes, From is the address itself.
+                InputEvent::Blur if this.draft.plus_tag.is_empty() => {
+                    this.plus_tag_open = false;
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => this.focus_first(w, cx),
+                _ => {}
             }
         }));
         subscriptions.push(cx.subscribe(&subject, |this, _, e, cx| {
@@ -459,6 +515,8 @@ impl Composer {
             from_open: false,
             from_closed: None,
             from_filter,
+            plus_tag,
+            plus_tag_open: false,
             later_open: false,
             templates_open: false,
             follow_up_open: false,
@@ -490,11 +548,16 @@ impl Composer {
             table_open: None,
             more_open: false,
             merge: None,
+            available: None,
             merge_progress: None,
             headers: None,
             source_files,
             source_preview: Default::default(),
+            typeset_preview: Default::default(),
+            preview_highlighter: Default::default(),
             autocrypt: Default::default(),
+            rules: Default::default(),
+            assist: Default::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -546,7 +609,7 @@ impl Composer {
         let mut out: Vec<_> = self
             .recipients
             .iter()
-            .chain([&self.from_filter])
+            .chain([&self.from_filter, &self.plus_tag])
             .map(|s| (s.read(cx).focus_handle(cx), super::mobile::Keys::Email))
             .collect();
         out.push((
@@ -892,6 +955,50 @@ impl Composer {
         };
         self.edit(at..at, &with, text.len(), window, cx);
         self.put_cursor(at + text.len(), window, cx);
+    }
+
+    /// Writes `excerpt` (part of the message answered, quoted) in where
+    /// the writer writes, after what's written already, with a line to
+    /// comment on under it: quoting hunk after hunk of a patch answers
+    /// each in turn.
+    pub(super) fn insert_excerpt(
+        &mut self,
+        excerpt: &super::compose::Excerpt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.editing_source() {
+            let doc = rhtml::from_markdown(&excerpt.markdown, "");
+            return self.type_at_caret(&rhtml::to_html(&doc), window, cx);
+        }
+        if self.draft.formatted {
+            let mut fragment = rhtml::from_markdown(&excerpt.markdown, "");
+            fragment
+                .blocks
+                .push(Rc::new(rt::Block::paragraph("div", "")));
+            self.rich.update(cx, |r, cx| {
+                let at = r.doc.writing_block();
+                r.insert_at_block(at, &fragment, Some(window), cx);
+                r.focus(window, cx);
+            });
+            return;
+        }
+        let body = self.body.read(cx).value().to_string();
+        let range = crate::manage::composing::written_range_signed(&body, &self.draft.signature);
+        // After what's written: at its end, past trailing blank lines.
+        let written = &body[range.clone()];
+        let end = range.start + written.trim_end().len();
+        let before = if end == range.start { "" } else { "\n\n" };
+        let text = format!("{before}{}\n", excerpt.plain.trim_end());
+        let cursor = end + text.len();
+        // A blank line between the comment and what follows it.
+        let after = if body[end..].trim().is_empty() || body[end..].starts_with("\n\n") {
+            ""
+        } else {
+            "\n"
+        };
+        self.edit(end..end, &format!("{text}{after}"), cursor, window, cx);
+        self.put_cursor(cursor, window, cx);
     }
 
     /// Focuses the body with the cursor at byte `offset` of its text.
@@ -1430,6 +1537,14 @@ impl Composer {
             cx.notify();
             return;
         }
+        // A tag that can't go in From: said before sending.
+        if let Some(problem) = self.plus_tag_problem() {
+            self.error = Some(problem);
+            self.plus_tag_open = true;
+            self.plus_tag.update(cx, |s, cx| s.focus(window, cx));
+            cx.notify();
+            return;
+        }
         let d = self.snapshot(cx);
         let any = [&d.to, &d.cc, &d.bcc].iter().any(|f| !f.trim().is_empty());
         if !any {
@@ -1462,6 +1577,12 @@ impl Composer {
                 return;
             }
         }
+        // The recipient rules, applied now (not when typing settles), and
+        // encryption they require checked: never sent otherwise.
+        if !self.rules_allow_send(at, window, cx) {
+            return;
+        }
+        let d = self.snapshot(cx);
         // RFC 9788 §6.1: an answer to encrypted mail, about to go
         // unencrypted, mustn't carry the original's text or hidden subject.
         // Asked first; sent, those are left out (see `send_in_clear`).
@@ -1499,7 +1620,8 @@ impl Composer {
             None => ComposerEvent::Send,
         };
         let d = self.snapshot(cx);
-        let doubts = self.send_doubts(&d);
+        let mut doubts = self.send_doubts(&d);
+        doubts.extend(self.rules_doubts(&d, at));
         if doubts.is_empty() {
             cx.emit(event());
             return;
@@ -1783,8 +1905,7 @@ impl Composer {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|t, _, w, cx| {
                 cx.stop_propagation();
-                let on = !t.draft.formatted;
-                t.set_formatted(on, w, cx)
+                t.toggle_formatted(w, cx)
             }))
     }
 
@@ -2227,12 +2348,19 @@ impl Composer {
         }
     }
 
+    /// Opens the From menu, as clicking From would (tests).
+    #[cfg(test)]
+    pub(super) fn open_from_menu(&mut self) {
+        self.from_open = true;
+    }
+
     /// Fills the recipient and subject fields, as typing would (tests).
     #[cfg(test)]
     pub(super) fn fill(&mut self, to: &str, subject: &str, w: &mut Window, cx: &mut Context<Self>) {
         let (to, subject) = (to.to_string(), subject.to_string());
         self.recipients[TO].update(cx, |s, cx| s.set_text(to, w, cx));
         self.subject.update(cx, |s, cx| s.set_text(subject, w, cx));
+        self.schedule_rules(w, cx);
     }
 
     fn attach(&mut self, cx: &mut Context<Self>) {
@@ -2674,6 +2802,71 @@ impl Composer {
             .identity(&self.draft.identity)
     }
 
+    /// The address a plus tag goes on (`manage::subaddress`): the account's
+    /// own or the other address the draft is sent as; `None` sent as an
+    /// alias, or from an address that can't take one.
+    pub(super) fn plus_tag_base(&self) -> Option<String> {
+        if !self.draft.send_as.trim().is_empty() || self.needs_alias() {
+            return None;
+        }
+        if !self.draft.identity.is_empty() && self.send_identity().is_none() {
+            return None;
+        }
+        let base = self.from_address();
+        subaddress::taggable(&base).then_some(base)
+    }
+
+    /// The plus address From names, with the draft's tag; `None` without
+    /// a tag, or with one that can't be used (`plus_tag_problem`).
+    pub(super) fn plus_address(&self) -> Option<String> {
+        let tag = self.draft.plus_tag.trim();
+        if tag.is_empty() {
+            return None;
+        }
+        subaddress::tagged(&self.plus_tag_base()?, tag)
+    }
+
+    /// What is wrong with the draft's tag, if it has one that can't go.
+    fn plus_tag_problem(&self) -> Option<String> {
+        let tag = self.draft.plus_tag.trim();
+        if tag.is_empty() || self.plus_tag_base().is_none() || self.plus_address().is_some() {
+            return None;
+        }
+        Some(t!("composer-plus-tag-invalid", tag = tag))
+    }
+
+    /// Shows the draft's tag in its field.
+    fn show_plus_tag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tag = self.draft.plus_tag.clone();
+        if self.plus_tag.read(cx).value() != tag.as_str() {
+            self.plus_tag
+                .update(cx, |s, cx| s.set_text(tag, window, cx));
+        }
+    }
+
+    /// One click: a tag for whom the message is to (`subaddress::suggest`),
+    /// or, asked again, another one, ready to change in its field.
+    pub(super) fn generate_plus_tag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(base) = self.plus_tag_base() else {
+            return;
+        };
+        let to = self.recipients[TO].read(cx).value().to_string();
+        let tag = subaddress::suggest(&to, &base, &self.draft.plus_tag);
+        self.draft.plus_tag = tag;
+        self.plus_tag_open = true;
+        self.from_open = false;
+        self.show_plus_tag(window, cx);
+        self.changed(cx);
+    }
+
+    /// From is the address itself again, without its tag.
+    pub(super) fn clear_plus_tag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.draft.plus_tag.clear();
+        self.plus_tag_open = false;
+        self.show_plus_tag(window, cx);
+        self.changed(cx);
+    }
+
     /// Sends as the mailbox again, after the alias in From went away.
     pub(super) fn reset_sender(&mut self, cx: &mut Context<Self>) {
         self.draft.send_as.clear();
@@ -2771,8 +2964,17 @@ impl Composer {
         self.draft.send_as = alias.unwrap_or_default();
         self.draft.identity = identity.unwrap_or_default();
         self.from_open = false;
-        self.swap_signature(before, window, cx);
+        // The tag goes with the new address, where it can take one; an
+        // alias is an address of its own.
+        if self.plus_tag_base().is_none() && !self.draft.plus_tag.is_empty() {
+            self.draft.plus_tag.clear();
+            self.plus_tag_open = false;
+            self.show_plus_tag(window, cx);
+        }
         self.swap_auto_copies(window, cx);
+        // The new sender's signature, format and encryption, as the
+        // recipient rules have them for it (some are for one sender).
+        self.apply_rules(Some(before), window, cx);
         self.changed(cx);
     }
 
@@ -2826,15 +3028,11 @@ impl Composer {
             .unwrap_or_default()
     }
 
-    /// The signature the draft's sender gets; none for replies and
-    /// forwards when they get none.
+    /// The signature the draft's sender gets, as the recipient rules have
+    /// it (`signature_under`); none for replies and forwards when they get
+    /// none.
     fn signature(&self) -> crate::manage::composing::Signature {
-        let answering = self.answering();
-        if answering && !self.options.signature_on_replies {
-            return Default::default();
-        }
-        self.options
-            .signature(&self.draft.account, &self.from_address())
+        self.signature_under(&self.rules.outcome)
     }
 
     /// The formatted document of plain `text`, the draft's signature in it
@@ -2881,12 +3079,23 @@ impl Composer {
         }
         let body = self.body.read(cx).value().to_string();
         let delimited = self.options.signature_delimiter;
+        let below = self.signs_below_quote();
+        // As put in, after a blank line; else as lines of their own, as
+        // text made from a formatted draft has it.
         let Some(swapped) = crate::manage::composing::swap_signature(
             &body,
             &before.block(delimited),
             &after.block(delimited),
-            self.signs_below_quote(),
-        ) else {
+            below,
+        )
+        .or_else(|| {
+            crate::manage::composing::swap_signature_lines(
+                &body,
+                &before.part(delimited),
+                &after.part(delimited),
+                below,
+            )
+        }) else {
             return;
         };
         self.draft.body = swapped.clone();
@@ -2959,6 +3168,9 @@ impl Composer {
             || self.needs_alias();
         let blocked = alias.is_none() && !missing && self.needs_alias();
         let missing = missing || gone;
+        // From names the plus address, with the draft's tag.
+        let plus = self.plus_address();
+        let shown = |email: &str| plus.clone().unwrap_or_else(|| email.to_owned());
         let (label, tip) = match alias {
             None if gone => (
                 t!("composer-removed-address").to_owned(),
@@ -2967,6 +3179,20 @@ impl Composer {
                     email = current.email
                 ),
             ),
+            None if identity.is_some_and(|i| i.delegated()) => {
+                let i = identity.unwrap();
+                let through = match &i.smtp {
+                    Some(s) => t!("composer-sent-through", host = s.host),
+                    None => t!("composer-sent-through-s-server", email = current.email),
+                };
+                (
+                    crate::manage::delegation::from_line(current, i, &shown(&i.email)),
+                    format!(
+                        "{} · {through}",
+                        crate::manage::delegation::caption(current, i)
+                    ),
+                )
+            }
             None if identity.is_some() => {
                 let i = identity.unwrap();
                 let through = match &i.smtp {
@@ -2980,9 +3206,9 @@ impl Composer {
                 };
                 (
                     if name.is_empty() || name == i.email {
-                        i.email.clone()
+                        shown(&i.email)
                     } else {
-                        format!("{name} <{}>", i.email)
+                        format!("{name} <{}>", shown(&i.email))
                     },
                     through,
                 )
@@ -3011,11 +3237,11 @@ impl Composer {
                 ),
             ),
             None if current.name.is_empty() || current.name == current.email => {
-                (current.email.clone(), current.email.clone())
+                (shown(&current.email), shown(&current.email))
             }
             None => (
-                format!("{} <{}>", current.name, current.email),
-                current.email.clone(),
+                format!("{} <{}>", current.name, shown(&current.email)),
+                shown(&current.email),
             ),
         };
         let mut picker = div()
@@ -3038,6 +3264,17 @@ impl Composer {
             .when(missing || blocked, |d| {
                 d.child(icon_el("warning", 13., c.danger))
             })
+            .when(
+                alias.is_none() && identity.is_some_and(|i| i.delegated()),
+                |d| {
+                    d.child(
+                        div()
+                            .id("compose-from-delegated")
+                            .debug_selector(|| "compose-from-delegated".into())
+                            .child(icon_el("people", 13., c.muted)),
+                    )
+                },
+            )
             .when_some(alias, |d, a| d.child(service_badge(a.service, c)))
             .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx));
         if several {
@@ -3056,12 +3293,131 @@ impl Composer {
             .gap_1()
             .min_w_0()
             .child(picker)
+            .children(self.plus_tag_controls(cx))
             .children(self.new_alias_button(("compose-new-alias", 0), current, cx));
         let mut row = self.row(t!("composer-from"), field).relative();
         if self.from_open && several {
             row = row.child(deferred(self.sender_menu(current, cx)).with_priority(2));
         }
         Some(row)
+    }
+
+    /// Plus addressing in the From row, for an address that can take a tag:
+    /// the tag's field (once there is one, or one was asked for), a button
+    /// making one in a click (another, once there is one), and one taking
+    /// it off again.
+    fn plus_tag_controls(&self, cx: &Context<Self>) -> Option<Div> {
+        self.plus_tag_base()?;
+        let c = self.colors;
+        let tagged = !self.draft.plus_tag.is_empty();
+        let problem = self.plus_tag_problem();
+        let button = |id: &'static str, icon: &'static str, tip: &'static str| {
+            div()
+                .id(id)
+                .debug_selector(move || id.into())
+                .role(Role::Button)
+                .aria_label(tip)
+                .size(px(if self.mobile { 36. } else { 24. }))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius_xs()))
+                .cursor_pointer()
+                .hover(move |s| s.bg(rgb(c.soft)))
+                .child(icon_el(icon, 14., c.muted))
+                .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        };
+        let generate = div()
+            .id("compose-plus-tag")
+            .debug_selector(|| "compose-plus-tag".into())
+            .role(Role::Button)
+            .aria_label(if tagged {
+                t!("composer-plus-tag-another")
+            } else {
+                t!("composer-plus-tag-make")
+            })
+            .h(px(if self.mobile { 36. } else { 24. }))
+            .px_1()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .rounded(px(radius_xs()))
+            .cursor_pointer()
+            .text_size(px(12.))
+            .text_color(rgb(c.muted))
+            .hover(move |s| s.bg(rgb(c.soft)).text_color(rgb(c.text)))
+            .child(if tagged {
+                icon_el("refresh", 14., c.muted).into_any_element()
+            } else {
+                t!("composer-plus-tag").into_any_element()
+            })
+            .tooltip(move |w, cx| {
+                Tooltip::new(if tagged {
+                    t!("composer-plus-tag-another")
+                } else {
+                    t!("composer-plus-tag-make")
+                })
+                .build(w, cx)
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, w, cx| {
+                cx.stop_propagation();
+                this.generate_plus_tag(w, cx);
+            }));
+        let open = tagged || self.plus_tag_open;
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .flex_shrink_0()
+                .when(open, |d| {
+                    d.child(
+                        div()
+                            .id("compose-plus-tag-field")
+                            .debug_selector(|| "compose-plus-tag-field".into())
+                            .flex()
+                            .items_center()
+                            .w(px(if self.mobile { 96. } else { 120. }))
+                            .px_1()
+                            .rounded(px(radius_xs()))
+                            .border_1()
+                            .border_color(rgb(if problem.is_some() {
+                                c.danger
+                            } else {
+                                c.border
+                            }))
+                            .child(div().text_size(px(13.)).text_color(rgb(c.muted)).child("+"))
+                            .child(div().flex_1().min_w_0().child(self.input(&self.plus_tag)))
+                            .when_some(problem, |d, why| {
+                                d.child(
+                                    div()
+                                        .id("compose-plus-tag-problem")
+                                        .child(icon_el("warning", 13., c.danger))
+                                        .tooltip(move |w, cx| {
+                                            Tooltip::new(why.clone()).build(w, cx)
+                                        }),
+                                )
+                            }),
+                    )
+                })
+                .child(generate)
+                .when(open, |d| {
+                    d.child(
+                        button(
+                            "compose-plus-tag-clear",
+                            "close",
+                            t!("composer-plus-tag-remove"),
+                        )
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            cx.stop_propagation();
+                            this.clear_plus_tag(w, cx);
+                        })),
+                    )
+                }),
+        )
     }
 
     /// Accounts, then each service's aliases, filtered when the list is long.
@@ -3160,14 +3516,30 @@ impl Composer {
                 )),
             );
             shown += 1;
-            // The account's other addresses, under it.
-            for ident in &a.identities {
+            // The account's other addresses, under it: its own, then the
+            // shared and others' mailboxes it sends as or on behalf of,
+            // each saying whose it is.
+            let ordered = a
+                .identities
+                .iter()
+                .filter(|i| !i.delegated())
+                .chain(a.identities.iter().filter(|i| i.delegated()));
+            for ident in ordered {
                 if !matches(&[&ident.email, &ident.name]) {
                     continue;
                 }
+                let delegated = ident.delegated();
                 let through = match &ident.smtp {
                     Some(s) => t!("composer-through", host = s.host),
+                    None if delegated => crate::manage::delegation::caption(a, ident),
                     None => t!("composer-through-2", email = a.email),
+                };
+                let through = match &ident.smtp {
+                    Some(_) if delegated => format!(
+                        "{} · {through}",
+                        crate::manage::delegation::caption(a, ident)
+                    ),
+                    _ => through,
                 };
                 let caption = if ident.name.is_empty() {
                     through
@@ -3184,7 +3556,11 @@ impl Composer {
                         None,
                         Some(ident.id.clone()),
                     )
-                    .pl(px(22.)),
+                    .pl(px(22.))
+                    .when(delegated, |d| {
+                        d.child(icon_el("people", 13., c.muted))
+                            .debug_selector(move || format!("from-delegated-{other}"))
+                    }),
                 );
                 other += 1;
                 shown += 1;
@@ -3657,11 +4033,15 @@ impl Composer {
         let c = self.colors;
         let inline = self.placement == Placement::Inline;
         if self.preview && self.draft.formatted {
+            // Hand-written HTML as written; the formatted editor's as it
+            // will be sent: its equations drawn, its code colored.
             let html: SharedString = if self.editing_source() {
                 self.source_preview(cx)
             } else {
-                self.rich.read(cx).html().into()
+                self.typeset_preview(cx)
             };
+            let highlighter = (!self.editing_source() && self.options.highlight_code)
+                .then(|| self.preview_highlighter());
             return div()
                 .id("compose-preview")
                 .debug_selector(|| "compose-preview".into())
@@ -3670,12 +4050,16 @@ impl Composer {
                 .overflow_y_scroll()
                 .px_4()
                 .py_3()
-                .child(
-                    gpui_component::text::TextView::html("compose-preview-text", html)
-                        .selectable(true)
-                        .h_auto()
-                        .text_size(px(14.)),
-                )
+                .child({
+                    let view = gpui_base::TextView::html("compose-preview-text", html);
+                    match highlighter {
+                        Some(h) => view.shared_code_block_highlighter(h),
+                        None => view,
+                    }
+                    .selectable(true)
+                    .h_auto()
+                    .text_size(px(14.))
+                })
                 .into_any_element();
         }
         let body = div()
@@ -3991,10 +4375,7 @@ impl Composer {
                             },
                             self.draft.formatted,
                             cx,
-                            |t, w, cx| {
-                                let on = !t.draft.formatted;
-                                t.set_formatted(on, w, cx)
-                            },
+                            |t, w, cx| t.toggle_formatted(w, cx),
                         )
                     })
                     // Signing and encrypting, once there's a key or certificate of
@@ -4068,8 +4449,7 @@ impl Composer {
                             self.draft.encrypt,
                             cx,
                             |t, _, cx| {
-                                t.draft.encrypt = !t.draft.encrypt;
-                                t.changed(cx);
+                                t.toggle_encrypt(cx);
                                 cx.notify();
                             },
                         ))
@@ -4131,19 +4511,19 @@ impl Composer {
                                     smime,
                                     cx,
                                     |t, _, cx| {
-                                        t.draft.smime = !t.draft.smime;
-                                        t.changed(cx);
+                                        t.toggle_protection_kind(cx);
                                         cx.notify();
                                     },
                                 ))
                             },
                         )
                     })
+                    .children(self.assist_button(cx))
                     .child(self.icon_button(
                         "more",
                         "ellipsis",
                         t!("composer-more"),
-                        self.more_open || self.merge.is_some(),
+                        self.more_open || self.merge.is_some() || self.available.is_some(),
                         cx,
                         |t, _, cx| {
                             t.more_open = !t.more_open;
@@ -4167,6 +4547,7 @@ impl Composer {
             .when(self.more_open, |d| {
                 d.child(deferred(self.more_menu(cx)).with_priority(2))
             })
+            .children(self.assist_menu(cx).map(|m| deferred(m).with_priority(2)))
             .child(
                 div()
                     .flex_1()
@@ -4264,6 +4645,8 @@ impl Render for Composer {
         }
         self.sync_spelling(cx);
         self.refresh_autocrypt(cx);
+        self.reapply_rules_if_changed(window, cx);
+        self.refresh_rules_readiness(cx);
         root = root.children(self.schedule_banner(cx));
         root = root.children(self.follow_up_banner(cx));
         root = root.children(self.sender_row(cx));
@@ -4280,6 +4663,7 @@ impl Render for Composer {
         if !inline {
             root = root.child(self.row(t!("composer-subject"), self.input(&self.subject)));
         }
+        root = root.children(self.rules_banner());
         root = root.children(self.autocrypt_banner(cx));
         if self.draft.formatted {
             let (look, sending, files) = (
@@ -4305,10 +4689,14 @@ impl Render for Composer {
         root = root.children(self.headers_bar(cx));
         root = root.children(self.find_bar(cx));
         let merge = self.merge_panel(cx);
+        let available = self.available_panel(cx);
+        let assist = self.assist_panel(cx);
         root.child(self.body_view(cx))
             .children(self.attachments(cx))
             .child(self.footer(cx))
             .children(merge.map(|m| deferred(m).with_priority(2)))
+            .children(available.map(|m| deferred(m).with_priority(2)))
+            .children(assist.map(|m| deferred(m).with_priority(2)))
             // A phone shows Send Later as a page over the message.
             .when(self.mobile && self.later_open, |d| {
                 d.child(self.later_page(cx))

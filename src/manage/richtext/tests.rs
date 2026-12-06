@@ -434,3 +434,44 @@ fn plain_signatures_are_found_by_their_text() {
     assert_eq!(end.signature_lines("Sam"), Some((5..6, false)));
     assert_eq!(end.signature_lines(""), None);
 }
+
+#[test]
+fn text_stretches_go_around_pictures_rules_and_cells() {
+    let doc = html::parse(
+        "<div>a <img src=\"https://example.org/x.png\" alt=\"x\"> b</div><hr>\
+         <div>c</div><table><tr><td>d</td><td>e</td></tr></table><div></div>",
+        false,
+    );
+    let stretches = doc.text_stretches(Pos::new(0, 0), doc.end());
+    let texts: Vec<String> = stretches
+        .iter()
+        .map(|&(a, b)| doc.text_between(a, b))
+        .collect();
+    assert_eq!(texts, ["a ", " b", "c", "d", "e"]);
+    // None holds a picture.
+    for (a, b) in stretches {
+        assert!(!doc.text_between(a, b).contains('['));
+    }
+    // A picture opening a line ends the stretch with the line before.
+    let doc = html::parse(
+        "<div>one</div><div><img src=\"https://example.org/x.png\" alt=\"x\">two</div>",
+        false,
+    );
+    let texts: Vec<String> = doc
+        .text_stretches(Pos::new(0, 0), doc.end())
+        .iter()
+        .map(|&(a, b)| doc.text_between(a, b))
+        .collect();
+    assert_eq!(texts, ["one", "two"]);
+    // Plain blocks in a row are one stretch.
+    let doc = Doc::from_text("one\ntwo\n\nthree");
+    let stretches = doc.text_stretches(Pos::new(0, 0), doc.end());
+    assert_eq!(stretches.len(), 1);
+    assert_eq!(
+        doc.text_between(stretches[0].0, stretches[0].1),
+        "one\ntwo\n\nthree"
+    );
+    // Nothing but white space: none.
+    let doc = Doc::from_text("  ");
+    assert!(doc.text_stretches(Pos::new(0, 0), doc.end()).is_empty());
+}

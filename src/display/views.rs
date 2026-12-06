@@ -2636,6 +2636,104 @@ mod tests {
         assert!(cx.debug_bounds("reader-sent-alias").is_some());
     }
 
+    /// Mail that came to a plus address of yours is answered from it, and
+    /// the composer shows it, takes it off, and makes one in a click.
+    #[gpui::test]
+    fn replies_go_from_the_plus_address_and_tags_are_made_in_a_click(cx: &mut TestAppContext) {
+        let (view, cx, work) = setup(cx);
+        let id = view.update(cx, |this, _| {
+            let m = Mail {
+                id: format!("{work}:tagged"),
+                account: work.clone(),
+                folder: Folder::Inbox,
+                remote_folder: "INBOX".into(),
+                from: "orders@shop.example".into(),
+                sender: "Shop".into(),
+                to: "Work <work+shop@example.com>".into(),
+                subject: "Your order".into(),
+                date: 1_900_000_000,
+                ..Mail::default()
+            };
+            this.backend
+                .store
+                .save_messages(std::slice::from_ref(&m))
+                .unwrap();
+            m.id
+        });
+        view.update_in(cx, |this, w, cx| {
+            this.open_mailbox(Some(work.clone()), Folder::Inbox.into(), w, cx)
+        });
+        cx.run_until_parked();
+        act(&view, Action::Select(id), cx);
+        act(&view, Action::Reply(true), cx);
+        let composer = view.read_with(cx, |this, cx| {
+            let composer = this.composers.last().unwrap().clone();
+            let draft = &composer.read(cx).draft;
+            assert_eq!(draft.plus_tag, "shop");
+            assert!(draft.identity.is_empty() && draft.send_as.is_empty());
+            assert_eq!(draft.to, "Shop <orders@shop.example>");
+            assert!(draft.cc.is_empty(), "never to your plus address");
+            composer
+        });
+        frame(cx);
+        assert!(cx.debug_bounds("compose-plus-tag-field").is_some());
+        composer.read_with(cx, |c, _| {
+            assert_eq!(c.plus_address().as_deref(), Some("work+shop@example.com"));
+        });
+        // Taken off: From is the address itself.
+        composer.update_in(cx, |c, w, cx| c.clear_plus_tag(w, cx));
+        frame(cx);
+        assert!(cx.debug_bounds("compose-plus-tag-field").is_none());
+        composer.read_with(cx, |c, _| assert!(c.draft.plus_tag.is_empty()));
+        // A new message: one click makes a tag for whom it is to, and
+        // another click another one.
+        act(&view, Action::Compose, cx);
+        let composer = view.read_with(cx, |this, cx| {
+            let composer = this.composers.last().unwrap().clone();
+            assert!(composer.read(cx).draft.plus_tag.is_empty());
+            composer
+        });
+        composer.update_in(cx, |c, w, cx| c.fill("news@bank.example", "Hi", w, cx));
+        frame(cx);
+        let at = cx
+            .debug_bounds("compose-plus-tag")
+            .expect("the +tag button is drawn")
+            .center();
+        cx.simulate_click(at, Modifiers::none());
+        frame(cx);
+        composer.read_with(cx, |c, _| assert_eq!(c.draft.plus_tag, "bank"));
+        assert!(cx.debug_bounds("compose-plus-tag-field").is_some());
+        let at = cx.debug_bounds("compose-plus-tag").unwrap().center();
+        cx.simulate_click(at, Modifiers::none());
+        frame(cx);
+        composer.read_with(cx, |c, _| {
+            let tag = &c.draft.plus_tag;
+            assert!(
+                tag != "bank" && crate::manage::subaddress::valid_tag(tag),
+                "{tag}"
+            );
+        });
+        // A tag that can't go is said before sending.
+        composer.update_in(cx, |c, w, cx| {
+            c.draft.plus_tag = "a b".into();
+            c.request_send(w, cx);
+        });
+        composer.read_with(cx, |c, _| {
+            assert!(!c.sending);
+            assert!(c.error.as_deref().is_some_and(|e| e.contains("a b")));
+        });
+        // Sent as an alias: no tag, and nothing offering one.
+        composer.update_in(cx, |c, w, cx| {
+            c.draft.plus_tag = "bank".into();
+            c.choose_sender(work.clone(), Some("shop@sl.io".into()), None, w, cx);
+        });
+        frame(cx);
+        composer.read_with(cx, |c, _| {
+            assert!(c.draft.plus_tag.is_empty());
+            assert!(c.plus_tag_base().is_none(), "nothing offers one");
+        });
+    }
+
     #[gpui::test]
     fn subscription_opens_its_mail_and_comes_back_to_it(cx: &mut TestAppContext) {
         let (view, cx, work) = setup(cx);

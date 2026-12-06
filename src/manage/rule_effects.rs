@@ -13,7 +13,8 @@
 //! automatic reply goes to a sender once a week at most (RFC 3834).
 //!
 //! The order for each check: marks; copies; mail sent and commands (from
-//! the message where it is); moves; deleting for good; sounds.
+//! the message where it is); extensions, and what their answers do (marks,
+//! labels, notes); moves; deleting for good; sounds.
 //!
 //! After sending, the rules see the message as sent: forwarding,
 //! redirecting, commands and sounds happen at once; what they do to the
@@ -30,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
 pub mod commands;
+pub mod extensions;
 
 /// The most mail rules send on their own from one account in an hour.
 pub const MAX_SENT_PER_HOUR: u64 = 100;
@@ -134,6 +136,7 @@ pub fn carry_out(
             }
         }
     }
+    failures.note(extensions_for(backend, a, &effects));
     failures.note(organize::apply_changes(backend, a, without_deleted(moves)));
     let doomed: Vec<Mail> = effects
         .iter()
@@ -359,6 +362,78 @@ fn command_for(
     started
 }
 
+/// The extension `id` installed and allowed on this computer, as its
+/// manifest says now.
+fn allowed_extension(backend: &Backend, id: &str) -> Result<extensions::Extension> {
+    ensure!(
+        extensions::AVAILABLE,
+        t!("manage-organize-commands-arent-run-here")
+    );
+    let e = extensions::find(&extensions::dir_for(&backend.store), id)?;
+    ensure!(
+        extensions::approved(&backend.store, &e),
+        t!("rule-effects-extension-not-allowed", name = e.name.clone())
+    );
+    Ok(e)
+}
+
+/// Runs the extensions `effects` ask for (each once per message and
+/// action), several at a time, and does what each answer may do. A run
+/// that couldn't start is given back, to be tried with the next check;
+/// one that ran keeps its claim even when it failed, so an extension that
+/// did its work but then failed (an issue filed, then an error) isn't
+/// started again for the same message.
+fn extensions_for(
+    backend: &Backend,
+    a: &Account,
+    effects: &[(Mail, Vec<RuleAction>)],
+) -> Result<()> {
+    let store = &backend.store;
+    let mut failures = Failures::default();
+    let mut runs: Vec<extensions::Run<'_>> = Vec::new();
+    for (m, actions) in effects {
+        for action in actions {
+            let RuleAction::RunExtension(id) = action else {
+                continue;
+            };
+            let e = match allowed_extension(backend, id) {
+                Ok(e) => e,
+                Err(e) => {
+                    failures.note(Err(e));
+                    continue;
+                }
+            };
+            let key = effect_key("ext", &a.id, action, &mail_key(m));
+            match store.claim_rule_effect(&key, now(), None) {
+                Ok(true) => runs.push(extensions::Run {
+                    mail: m,
+                    extension: e,
+                    rule: None,
+                    key,
+                }),
+                Ok(false) => {}
+                Err(e) => failures.note(Err(e)),
+            }
+        }
+    }
+    if runs.is_empty() {
+        return failures.result();
+    }
+    let answers = extensions::invoke_all(backend, a, &runs, extensions::Trigger::Rule);
+    for (run, answer) in runs.iter().zip(answers) {
+        match answer {
+            Ok(reply) => failures.note(extensions::apply(backend, a, run.mail, &reply)),
+            Err(e) => {
+                if e.downcast_ref::<extensions::NotStarted>().is_some() {
+                    let _ = store.release_rule_effect(&run.key);
+                }
+                failures.note(Err(e));
+            }
+        }
+    }
+    failures.result()
+}
+
 /// What after-sending rules do to the copy in Sent, kept until it is
 /// listed here.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -370,10 +445,13 @@ pub struct SentWork {
     pub copies: Vec<String>,
     /// It is deleted for good (rather than moved).
     pub delete: bool,
+    /// Notes extensions' answers add to it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 impl SentWork {
     fn is_empty(&self) -> bool {
-        self.changes.is_empty() && self.copies.is_empty() && !self.delete
+        self.changes.is_empty() && self.copies.is_empty() && !self.delete && self.notes.is_empty()
     }
     /// Does it to `m`, the copy in Sent: marks, copies, then the move or
     /// deletion. Every step is tried; the first failure is returned.
@@ -385,6 +463,9 @@ impl SentWork {
         }
         for name in &self.copies {
             failures.note(backend.copy_to_folder(a, one, name));
+        }
+        if !self.delete {
+            failures.note(extensions::add_notes(backend, a, m, &self.notes));
         }
         if self.delete {
             failures.note(backend.delete_by_rule(a, one));
@@ -437,6 +518,9 @@ pub fn after_sending(backend: &Backend, a: &Account, d: &Draft, raw: &[u8]) -> V
     } else {
         message_id.clone()
     };
+    // What extensions' answers do to the copy in Sent.
+    let mut answered_changes: Vec<Change> = Vec::new();
+    let mut answered_notes: Vec<String> = Vec::new();
     for action in &plan.effects {
         match action {
             RuleAction::Forward(to) | RuleAction::Redirect(to) => {
@@ -458,12 +542,47 @@ pub fn after_sending(backend: &Backend, a: &Account, d: &Draft, raw: &[u8]) -> V
                     input,
                 )?)
             })()),
+            RuleAction::RunExtension(ext) => note((|| {
+                let e = allowed_extension(backend, ext)?;
+                let key = effect_key("ext", &a.id, action, &message);
+                if !backend.store.claim_rule_effect(&key, now(), None)? {
+                    return Ok(());
+                }
+                let reply = extensions::invoke(
+                    backend,
+                    &e,
+                    a,
+                    &sent,
+                    extensions::Trigger::Rule,
+                    "sent",
+                    None,
+                    Some(raw),
+                )?;
+                if let Some(log) = &reply.log {
+                    eprintln!("Picacho: an extension: {log}");
+                }
+                answered_changes.extend(reply.changes());
+                answered_notes.extend(reply.notes());
+                Ok(())
+            })()),
             RuleAction::PlaySound(sound) => crate::manage::sounds::play(sound, false),
             _ => {}
         }
     }
+    let mut changes = plan.changes;
+    // Marks and labels answered, before the rule's move.
+    for change in answered_changes {
+        if !changes.contains(&change) {
+            let at = changes
+                .iter()
+                .position(Change::moves)
+                .unwrap_or(changes.len());
+            changes.insert(at, change);
+        }
+    }
     let work = SentWork {
-        changes: plan.changes,
+        changes,
+        notes: answered_notes,
         copies: plan
             .effects
             .iter()
@@ -869,10 +988,22 @@ mod tests {
             ],
             copies: vec!["Archive/2026".into()],
             delete: false,
+            notes: vec!["Filed as #42".into()],
         };
         let json = serde_json::to_string(&work).unwrap();
         assert_eq!(serde_json::from_str::<SentWork>(&json).unwrap(), work);
         assert!(!work.is_empty());
         assert!(SentWork::default().is_empty());
+        // Kept before extensions' notes were: read as none.
+        let earlier: SentWork =
+            serde_json::from_str(r#"{"changes":[],"copies":[],"delete":true}"#).unwrap();
+        assert!(earlier.notes.is_empty() && earlier.delete);
+        assert!(
+            !SentWork {
+                notes: vec!["x".into()],
+                ..SentWork::default()
+            }
+            .is_empty()
+        );
     }
 }

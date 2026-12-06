@@ -41,6 +41,8 @@ toolbar-tool-open-window = Open in new window
 
 toolbar-tool-show-original = Show original
 
+toolbar-tool-read-aloud = Read aloud
+
 toolbar-tool-more = More
 
 toolbar-tool-spacer = Flexible space

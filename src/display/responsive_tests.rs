@@ -428,6 +428,55 @@ fn setup_offers_an_organizations_single_sign_on(cx: &mut TestAppContext) {
     });
 }
 
+/// An organization's policy names the single sign-on for its domains: the
+/// setup form takes it over what the domain's configuration found.
+#[gpui::test]
+fn setup_takes_the_organizations_single_sign_on_from_its_policy(cx: &mut TestAppContext) {
+    use crate::manage::policy::{Policy, Sso, testing};
+    let _policy = testing::set(Policy {
+        sso: Some(Sso {
+            domains: vec!["example.edu".into()],
+            issuer: "https://login.example.edu/realms/mail".into(),
+            client_id: "picacho-desktop".into(),
+            scope: "openid email offline_access".into(),
+        }),
+        ..Policy::default()
+    });
+    let (view, cx) = open(store(), cx);
+    let found = crate::sync::discover::Settings {
+        incoming_host: "imap.example.edu".into(),
+        smtp_host: "smtp.example.edu".into(),
+        ..Default::default()
+    };
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.form[EMAIL], "ana@Example.edu", w, cx);
+        this.apply_settings(&found, w, cx);
+    });
+    view.read_with(cx, |this, cx| {
+        assert!(this.setup_sso);
+        assert_eq!(
+            MailApp::value(&this.form[SSO_ISSUER], cx),
+            "https://login.example.edu/realms/mail"
+        );
+        assert_eq!(
+            MailApp::value(&this.form[SSO_CLIENT], cx),
+            "picacho-desktop"
+        );
+        let a = this.setup_account(cx);
+        assert!(a.oauth);
+        assert_eq!(a.client_id, "picacho-desktop");
+        assert_eq!(a.sso.as_ref().unwrap().scope, "openid email offline_access");
+    });
+    // Another domain is left as found.
+    view.update_in(cx, |this, w, cx| {
+        this.setup_sso = false;
+        MailApp::set(&this.form[SSO_ISSUER], "", w, cx);
+        MailApp::set(&this.form[EMAIL], "ana@other.example", w, cx);
+        this.apply_settings(&found, w, cx);
+    });
+    view.read_with(cx, |this, _| assert!(!this.setup_sso));
+}
+
 /// Exchange Server with hybrid modern authentication: Microsoft Entra signs
 /// in for the server, with Picacho's own registration unless one is given.
 #[gpui::test]

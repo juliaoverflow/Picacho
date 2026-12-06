@@ -352,6 +352,8 @@ pub(super) struct EmailDocument {
     pub(super) changed: Arc<AtomicBool>,
     /// Remote fetches in flight (see `Resources::pending`).
     pending: Arc<std::sync::atomic::AtomicUsize>,
+    /// Trackers not loaded (see `Resources::trackers`).
+    trackers: Arc<resources::Tally>,
     /// Links clicked since last taken (see `take_clicked`).
     clicked: Arc<Mutex<Vec<String>>>,
     /// The animation clock (see `SETTLE`).
@@ -403,6 +405,11 @@ impl EmailDocument {
             pending.clone(),
         );
         let pixels = resources.pixels();
+        let trackers = resources.trackers();
+        // Its remote requests wait until its images' sizes can be read for
+        // tracking pixels (`beacon_sources`).
+        resources.hold();
+        let resources = Arc::new(resources);
         let links = resources::Links::default();
         let clicked = links.clicked.clone();
         let doc = HtmlDocument::from_html(
@@ -411,7 +418,7 @@ impl EmailDocument {
                 // Relative resources have no implicit sender-controlled origin.
                 base_url: Some("about:blank".into()),
                 font_ctx: Some(fonts()),
-                net_provider: Some(Arc::new(resources)),
+                net_provider: Some(resources.clone()),
                 navigation_provider: Some(Arc::new(links)),
                 ua_stylesheets: [
                     Some(UserAgentStylesheet::default_sheet()),
@@ -435,6 +442,7 @@ impl EmailDocument {
             cancelled,
             changed,
             pending,
+            trackers,
             clicked,
             clock: 0.,
             width: 0,
@@ -446,6 +454,7 @@ impl EmailDocument {
         };
         // Before the first layout, which hands `<svg>` elements to usvg.
         email.remove_svg_file_images(&pixels);
+        resources.release(email.beacon_sources());
         if blocked {
             email.prepare_blocked_images();
         }
@@ -511,6 +520,69 @@ impl EmailDocument {
                 .mutate()
                 .set_attribute(body, attr_name("dir"), "rtl");
         }
+    }
+    /// The trackers not loaded so far, and the count's revision: a new one
+    /// with each tracker.
+    pub(super) fn trackers_revision(&self) -> u64 {
+        self.trackers.revision()
+    }
+    pub(super) fn blocked_trackers(&self) -> resources::BlockedTrackers {
+        self.trackers.report()
+    }
+    /// The addresses of the email's remote images made to go unseen, as
+    /// Blitz resolves them: open-tracking pixels, whatever service sends
+    /// them. An image is one when no size it is given is more than a
+    /// pixel (and it is given one: `width="1" height="1"`, `width: 0`), or
+    /// when it is given no larger size and is hidden for good: by its own
+    /// inline style (`display: none`, `visibility: hidden`) or `hidden`
+    /// attribute, or a container's, where neither has a `class` or `id`
+    /// that a stylesheet's media query could show it by (a newsletter's
+    /// mobile-only images are hidden that way until a narrow screen
+    /// shows them).
+    fn beacon_sources(&self) -> std::collections::HashSet<String> {
+        /// The most addresses kept: an email's images are bounded only by
+        /// its size.
+        const MAX_BEACONS: usize = 4096;
+        let mut beacons = std::collections::HashSet::new();
+        let Ok(base) = url::Url::parse("about:blank") else {
+            return beacons;
+        };
+        let mut stack = vec![(self.doc.root_node().id, false)];
+        while let Some((id, hidden_above)) = stack.pop() {
+            let Some(node) = self.doc.get_node(id) else {
+                continue;
+            };
+            let mut hidden = hidden_above;
+            if let Some(element) = node.element_data() {
+                let attr = |name: &str| element.attr(LocalName::from(name));
+                let style = attr("style").map(inline_dimensions).unwrap_or_default();
+                let named = attr("class").is_some_and(|c| !c.trim().is_empty())
+                    || attr("id").is_some_and(|i| !i.trim().is_empty());
+                hidden |= (style.2 || attr("hidden").is_some()) && !named;
+                if &*element.name.local == "img"
+                    && &*element.name.ns == "http://www.w3.org/1999/xhtml"
+                    && beacons.len() < MAX_BEACONS
+                    && let Some(src) = attr("src").map(str::trim).filter(|s| !s.is_empty())
+                    && let Ok(url) = base.join(src)
+                    && resources::remote_url(&url)
+                {
+                    let sizes = [
+                        attr("width").and_then(parse_dimension).or(style.0),
+                        attr("height").and_then(parse_dimension).or(style.1),
+                    ];
+                    let given = sizes.iter().flatten().count();
+                    let larger = sizes
+                        .iter()
+                        .flatten()
+                        .any(|d| !matches!(d, Dimension::Px(px) if *px <= 1.));
+                    if !larger && (given > 0 || hidden) {
+                        beacons.insert(url.into());
+                    }
+                }
+            }
+            stack.extend(node.children.iter().map(|&c| (c, hidden)));
+        }
+        beacons
     }
     /// Whether nothing but a command can change the document now: no
     /// fetch in flight, and no change waiting to be laid out.

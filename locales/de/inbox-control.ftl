@@ -144,3 +144,57 @@ inbox-control-pause-notifications = Benachrichtigungen pausieren
 inbox-control-for-an-hour = Für eine Stunde
 
 inbox-control-until-tomorrow = Bis morgen früh
+
+inbox-control-delivery = Zustellung
+
+inbox-control-scheduled-delivery = E-Mails nach Zeitplan zustellen
+
+inbox-control-scheduled-delivery-caption = Neue E-Mails warten, ohne Meldung und ohne gezählt zu werden, und kommen zu den Zeiten unten gesammelt in deinem Posteingang an. Auf dem Server ändert sich nichts, und die Suche findet sie weiterhin.
+
+inbox-control-delivery-times = Zustellen um
+
+inbox-control-no-delivery-times = Keine Zustellzeiten: E-Mails kommen an, sobald sie eintreffen
+
+inbox-control-delivery-placeholder = Uhrzeit, z. B. 09:00
+
+inbox-control-add-delivery-time = Uhrzeit hinzufügen
+
+inbox-control-remove-delivery-time = { $time } entfernen
+
+inbox-control-delivery-days = Zustelltage
+
+inbox-control-deliver-vips-at-once = E-Mails von VIPs sofort zustellen
+
+inbox-control-deliver-vips-at-once-caption = E-Mails von VIPs kommen sofort an und werden wie gewohnt gemeldet
+
+inbox-control-next-delivery = Nächste Zustellung um { $time }
+
+inbox-control-no-delivery-scheduled = Keine Zustellung geplant: Wähle eine Uhrzeit und einen Tag
+
+inbox-control-waiting-count = { $count ->
+        [one] { $count } Nachricht wartet
+       *[other] { $count } Nachrichten warten
+    }
+
+inbox-control-waiting-for-delivery = { $count ->
+        [one] { $count } Nachricht wartet auf die Zustellung um { $time }
+       *[other] { $count } Nachrichten warten auf die Zustellung um { $time }
+    }
+
+inbox-control-waiting-for-delivery-now = { $count ->
+        [one] { $count } Nachricht wartet auf die Zustellung
+       *[other] { $count } Nachrichten warten auf die Zustellung
+    }
+
+inbox-control-deliver-now = Jetzt zustellen
+
+inbox-control-deliver-mail-now = E-Mails jetzt zustellen
+
+inbox-control-delivered = { $count ->
+        [one] { $count } Nachricht zugestellt
+       *[other] { $count } Nachrichten zugestellt
+    }
+
+inbox-control-enter-a-time-like = Gib eine Uhrzeit wie 09:00 ein
+
+inbox-control-too-many-delivery-times = Höchstens { $count } Zustellzeiten

@@ -1,0 +1,6 @@
+{"command":"version","limits":[],"scope":"off","tier":"introspect","transport":"local"}
+input {"additionalProperties":false,"type":"object"}
+output {"additionalProperties":false,"type":"object"}
+output.version! {"type":"string"}
+records.summary {"additionalProperties":false,"type":"object"}
+records.summary.version! {"type":"string"}

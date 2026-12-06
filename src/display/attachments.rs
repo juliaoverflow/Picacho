@@ -185,6 +185,8 @@ pub(super) enum LibAction {
     OpenFile(Item),
     Reveal(Item),
     ShowMessage(Item),
+    /// Opens it in Picacho's own preview (`attachment_preview`).
+    View(Item),
     /// Every person's attachments again, or every mailbox's.
     ClearPerson,
     ClearMailbox,
@@ -273,6 +275,7 @@ impl MailApp {
             LibAction::DeletePickedNow => self.library_delete_picked(cx),
             LibAction::Save(item) => self.library_save(item, cx),
             LibAction::OpenFile(item) => self.library_open_file(item, false, cx),
+            LibAction::View(item) => self.open_attachment_preview(item, cx),
             LibAction::Reveal(item) => self.library_open_file(item, true, cx),
             LibAction::ShowMessage(item) => {
                 // Its mailbox may be the one open under the browser, which
@@ -621,7 +624,7 @@ impl MailApp {
         );
     }
 
-    fn library_save(&mut self, item: Item, cx: &mut Context<Self>) {
+    pub(super) fn library_save(&mut self, item: Item, cx: &mut Context<Self>) {
         let Some(account) = self
             .accounts
             .iter()
@@ -1587,6 +1590,16 @@ impl MailApp {
                             .flex()
                             .flex_wrap()
                             .gap_1()
+                            .when(super::attachment_preview::previewable(a).is_some(), |d| {
+                                d.child(self.button(
+                                    "attachment-preview-view",
+                                    t!("preview-view"),
+                                    "eye",
+                                    act(LibAction::View(item.clone())),
+                                    true,
+                                    cx,
+                                ))
+                            })
                             .child(
                                 self.button(
                                     "attachment-preview-open",

@@ -467,9 +467,68 @@ settings-markdown-shortcuts = Markdown のショートカット
 
 settings-markdown-shortcuts-caption = 「- 」「1. 」「> 」「## 」と入力するとリスト、引用、見出しが始まり、**太字**、*斜体*、`コード`、~~取り消し線~~ は入力したとおりに書式設定されます。「/」と入力するとさらに表示されます。
 
+settings-code-and-math = コードと数式
+
+settings-highlight-code = コードブロックを色分け
+
+settings-highlight-code-caption = 書式付きメッセージのコードブロックは、言語に応じて色分けして送信されます。ブロックを始める ``` の後に言語名を書くか（```python）、Picacho に判別させます。
+
+settings-code-colors = コードの配色
+
+settings-render-math = LaTeX の数式を表示
+
+settings-render-math-caption = 本文中の $…$ や \(…\)、独立した行の $$…$$ や \[…\] で囲んだ数式は画像として送信されます。LaTeX はプレーンテキスト版に残り、画像がブロックされている場合に表示されます。
+
 settings-send-pictures-at = 画像の送信サイズ
 
 settings-send-pictures-at-caption = これより大きい写真は送信時に縮小され、撮影場所の情報は削除されます。メッセージごとに変更できます。
 
 settings-large-attachments = 大きな添付ファイル
 settings-backup-sync = バックアップと同期
+
+# Settings → Reading's group about how conversations are shown
+settings-conversations = 会話
+
+settings-thread-tree = 会話をツリー表示
+
+settings-thread-tree-explained = 古い順に並べる代わりに、各返信を返信先のメッセージの下に字下げして表示します。
+
+settings-senders = 差出人
+
+settings-warn-about-look-alike-senders = 紛らわしい差出人について警告
+
+settings-warn-about-look-alike-senders-caption = 知っている人の名前を別のアドレスから使っているメールや、やり取りのあるドメインに似せたドメインから届いたメールを知らせます。
+
+settings-trusted-senders = 信頼する差出人
+
+settings-trusted-senders-caption = これらのアドレスからのメールは、確認の対象になりません。
+
+settings-identity-whose-mailbox = メールボックスの持ち主
+
+settings-identity-own = 自分
+
+settings-identity-send-as = Send As
+
+settings-identity-on-behalf = Send on Behalf
+
+settings-identity-own-caption = 自分のアドレスの 1 つ。
+
+settings-identity-send-as-caption = Send As 権限を持っている共有メールボックスまたは他の人のメールボックス（Exchange、Microsoft 365）。受信者にはそのメールボックスだけが表示されます。
+
+settings-identity-on-behalf-caption = Send on Behalf 権限を持っている他の人のメールボックス。受信者には「あなた（そのメールボックスの代理）」と表示されます。返信はそのメールボックスに届き、バウンスはあなたに届き、あなた自身の証明書または鍵で署名されます。
+
+settings-identity-copy-to-mailbox = 送信したコピーをそのメールボックスの送信済みアイテムに残す
+
+settings-identity-copy-to-mailbox-caption = そのメールボックスとして送信したメッセージは、ご自身のものではなく、そのメールボックス自体の送信済みアイテムに残り、共有している全員に表示されます。メールボックス自体へのアクセスが必要です。Microsoft 365 ではブラウザーで一度確認されます。
+
+settings-shared-mailboxes = 共有メールボックス
+
+settings-shared-mailboxes-caption = Exchange で開くことを許可されているものです。追加すると、そこから送信できます。送信できるかどうかは、最初に送信するときに Exchange が判断します。
+
+settings-shared-mailboxes-find = 検索
+
+settings-shared-mailboxes-looking = 検索中…
+
+settings-shared-mailboxes-none = 追加できる共有メールボックスはありません。
+
+settings-shared-mailboxes-add = 追加

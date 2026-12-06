@@ -60,14 +60,6 @@ server-extras-took-relayed-mail = { $n ->
        *[other] { $n } 件のメッセージを受信トレイに取り込みました。
     }
 
-server-extras-tls-reports-for = { $domain } の TLS レポート
-
-server-extras-tls-reports-caption = ドメインにメールを配信するメールサーバーに、暗号化の状況の報告（TLS-RPT）を求めるかどうかです。
-
-server-extras-tls-reports-go-to = メールサーバーは { $to } にレポートを送信します。
-
-server-extras-no-tls-reports = { $domain } は TLS レポートを求めていません。受け取るには、_smtp._tls.{ $domain } に「v=TLSRPTv1; rua=mailto:reports@{ $domain }」のような TXT レコードを公開してください。
-
 server-extras-add-note = メモを追加
 
 server-extras-note = メモ
@@ -87,3 +79,14 @@ server-extras-shared-with-everyone = 全員と共有
 server-extras-the-server-kept-the-search = サーバーは検索を削除しませんでした。
 
 server-extras-search-removed-from-the-server = 「{ $name }」をサーバーから削除しました。
+
+server-extras-domain-health-for = { $domain } のドメインの状態
+server-extras-domain-health-caption = 他のメールサーバーがあなたのドメインのメールを信頼し、安全に配信するための DNS レコードを確認します：SPF、DKIM、DMARC、MX、MTA-STS、DANE、TLS-RPT、BIMI、Web Key Directory（WKD）。
+server-extras-health-check = 項目
+server-extras-health-result = 結果
+server-extras-health-details = 詳細
+server-extras-health-good = 良好
+server-extras-health-weak = 強化の余地あり
+server-extras-health-bad = 要対応
+server-extras-health-absent = 未設定
+server-extras-health-unknown = 確認できません

@@ -16,3 +16,17 @@ rule-effects-too-many-commands = 実行待ちのコマンドが多すぎるた�
 rule-effects-command-didnt-start = { $program } を開始できませんでした
 
 rule-effects-command-took-too-long = { $program } の実行に時間がかかりすぎたため、停止しました
+
+rule-effects-extension-not-installed = 拡張機能「{ $id }」はこのコンピューターにインストールされていません
+
+rule-effects-extension-manifest = 拡張機能「{ $id }」は使用できません。extension.json が正しくありません（{ $why }）
+
+rule-effects-extension-not-allowed = 拡張機能「{ $name }」はこのコンピューターで許可されていないか、許可後に変更されています。設定 → ルールとレイアウト で許可してください
+
+rule-effects-extension-didnt-start = 拡張機能「{ $name }」を開始できませんでした
+
+rule-effects-extension-took-too-long = 拡張機能「{ $name }」の実行に時間がかかりすぎたため、停止されました
+
+rule-effects-extension-bad-answer = 拡張機能「{ $name }」が Picacho の理解できない応答を返しました
+
+rule-effects-extension-failed = 拡張機能「{ $name }」が失敗しました: { $detail }

@@ -183,14 +183,22 @@ impl Backend {
     }
 
     /// Whether new files are sealed (unless their mail asks for it): while
-    /// the database is encrypted.
+    /// the database is encrypted, unless another app keeps the tree in sync
+    /// (it would upload sealed files as they are).
     pub(super) fn local_seals(&self) -> bool {
-        self.store.encrypted()
+        self.store.encrypted() && !self.local_synced()
     }
 
     /// `raw` as written to a file: sealed while the database is encrypted
-    /// or `zero_access` says it must be, else as it is.
+    /// or `zero_access` says it must be, else as it is. Mail that must be
+    /// sealed is refused in a tree another app keeps in sync: sealed, that
+    /// app would upload what no one can read; plain, its plaintext would
+    /// be on disk and on a server.
     pub(super) fn local_bytes(&self, raw: &[u8], zero_access: bool) -> Result<Vec<u8>> {
+        ensure!(
+            !zero_access || !self.local_synced(),
+            t!("local-folders-synced-zero-access")
+        );
         if !zero_access && !self.local_seals() {
             return Ok(raw.to_vec());
         }
@@ -280,7 +288,7 @@ impl Backend {
         }
         let mut converted = 0;
         let mut first_error = None;
-        for dir in tree_dirs(&root) {
+        for dir in Tree::new(root, self.local_layout()).real_dirs() {
             for f in files(&dir) {
                 if stop() || converted >= budget {
                     return Ok(true);
@@ -358,23 +366,6 @@ impl Backend {
         }
         Ok(())
     }
-}
-
-/// Every folder directory of the tree at `root`, at most `MAX_FOLDERS`.
-fn tree_dirs(root: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut stack: Vec<(PathBuf, usize)> =
-        children(root).into_iter().map(|(_, d)| (d, 1)).collect();
-    while let Some((dir, depth)) = stack.pop() {
-        if out.len() >= MAX_FOLDERS {
-            break;
-        }
-        if depth < MAX_DEPTH {
-            stack.extend(children(&dir).into_iter().map(|(_, d)| (d, depth + 1)));
-        }
-        out.push(dir);
-    }
-    out
 }
 
 #[cfg(test)]

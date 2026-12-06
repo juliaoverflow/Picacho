@@ -106,6 +106,29 @@ tasks-add-to-tasks = Añadir a Tareas
 tasks-add-to-tasks-button = @Añadir a tareas
 tasks-add-selection-to-tasks = Añadir la selección a Tareas
 
+tasks-extract-action-items = Extraer acciones pendientes
+
+tasks-added-action-items = { $count ->
+    [one] Se añadió una acción pendiente a Tareas
+   *[other] Se añadieron { $count } acciones pendientes a Tareas
+}
+
+tasks-added-action-items-but = { $count ->
+    [one] Se añadió una acción pendiente a Tareas; el resto no se pudo añadir: { $error }
+   *[other] Se añadieron { $count } acciones pendientes a Tareas; el resto no se pudo añadir: { $error }
+}
+
+tasks-action-items-already-tasks = Las acciones pendientes de esta conversación ya están en Tareas
+
+tasks-no-action-items-found = No se encontraron plazos ni acciones pendientes en esta conversación
+
+tasks-action-items-encrypted = No se encontraron acciones pendientes; los mensajes cifrados se omitieron para que sus palabras no pasen a tus tareas
+
+tasks-action-items-removed = { $count ->
+    [one] Tarea eliminada
+   *[other] { $count } tareas eliminadas
+}
+
 ## Servicios de tareas.
 
 sync-todo-steps-have-no-steps = Microsoft To Do solo guarda pasos dentro de tareas, no dentro de otros pasos.
@@ -116,3 +139,33 @@ sync-ews-tasks-exchange-cant-repeat-so = Exchange no puede repetir una tarea as�
 sync-ews-tasks-a-repeating-task-needs-a-due-date = Una tarea periódica necesita fecha de vencimiento.
 sync-ews-tasks-exchange-has-no-tasks-folder = Exchange no indicó dónde guarda las tareas este buzón.
 sync-ews-tasks-exchange-didnt-say-which-folder = Exchange no indicó qué carpeta creó.
+
+tasks-status = Estado
+tasks-status-not-started = Sin empezar
+tasks-status-in-progress = En curso
+tasks-status-waiting = En espera
+tasks-layout = Mostrar las tareas como
+tasks-layout-list = Lista
+tasks-layout-board = Tablero
+tasks-board-group-by = Agrupar por
+tasks-board-by-status = Estado
+tasks-board-no-priority = Sin prioridad
+tasks-board-drop-here = Suelta tareas aquí
+tasks-board-nothing-here = Sin tareas
+tasks-board-show-all = Mostrar las { $n }
+tasks-board-column = { $column }, { $n ->
+    [one] una tarea
+   *[other] { $n } tareas
+}
+tasks-board-card-done = { $summary }, hecha
+tasks-subtask-of = Subtarea de { $parent }
+tasks-subtasks = { $n ->
+    [one] Una subtarea
+   *[other] { $n } subtareas
+}
+tasks-move-task = Mover «{ $summary }»
+tasks-moved = «{ $summary }» movida a { $column }
+tasks-put-back = «{ $summary }» vuelve a estar donde estaba
+tasks-board-still-saving = Aún se están guardando las últimas tareas movidas. Vuelve a mover esta en un momento.
+
+tasks-reading-action-items = Leyendo esta conversación en busca de acciones pendientes…

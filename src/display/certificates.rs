@@ -46,6 +46,8 @@ pub(super) struct CertificatesUi {
     status: Option<(bool, String)>,
     /// The authority whose details are open.
     details: Option<[u8; 32]>,
+    /// The organization's authorities (its policy's), shown read only.
+    managed: Vec<trust::Authority>,
 }
 
 impl CertificatesUi {
@@ -60,6 +62,7 @@ impl CertificatesUi {
             probe: None,
             status: None,
             details: None,
+            managed: trust::managed_authorities(),
         }
     }
 
@@ -427,8 +430,52 @@ impl MailApp {
         let busy = ui.saving;
         let now = chrono::Utc::now().timestamp();
         let mut rows = Rows::new().row(self.caption(t!("trust-authorities-explained")));
-        if ui.trust.authorities.is_empty() {
+        if ui.trust.authorities.is_empty() && ui.managed.is_empty() {
             rows = rows.row(self.caption(t!("trust-no-authorities")));
+        }
+        // The organization's, which its policy keeps: shown, never changed.
+        for (i, a) in ui.managed.iter().enumerate() {
+            let fp = a.info.sha256;
+            let caption = t!(
+                "trust-authority-caption",
+                issuer = a.info.issuer.as_str(),
+                until = day(a.info.not_after),
+                fingerprint = short_fingerprint(&a.info)
+            );
+            let purpose = match (a.connections, a.smime) {
+                (true, true) => t!("trust-managed-both"),
+                (false, true) => t!("trust-managed-smime"),
+                _ => t!("trust-managed-connections"),
+            };
+            let mut entry = div().flex().flex_col().gap_2().child(
+                div()
+                    .id(SharedString::from(format!("trust-managed-{i}")))
+                    .debug_selector(move || format!("trust-managed-{i}"))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x_4()
+                    .gap_y_2()
+                    .child(self.certificate_line(a.info.subject.clone(), caption))
+                    .child(self.caption(purpose))
+                    .child(self.button(
+                        format!("trust-managed-details-{i}"),
+                        if ui.details == Some(fp) {
+                            t!("trust-hide-details")
+                        } else {
+                            t!("trust-show-details")
+                        },
+                        "",
+                        act(CertificatesAction::Details(fp)),
+                        false,
+                        cx,
+                    )),
+            );
+            if ui.details == Some(fp) {
+                entry = entry
+                    .child(self.certificate_details(format!("trust-managed-cert-{i}"), &a.info));
+            }
+            rows = rows.row(entry);
         }
         for (i, a) in ui.trust.authorities.iter().enumerate() {
             let fp = a.info.sha256;

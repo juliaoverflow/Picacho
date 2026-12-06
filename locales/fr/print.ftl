@@ -79,7 +79,7 @@ print-more-pages-not-shown =
        *[other] { $count } pages de plus seront imprimées, non affichées ici
     }
 
-print-too-many-pages = Trop de pages : ce qui ne tient pas dans 1 000 pages (ou 200 pour un seul message) est omis.
+print-too-many-pages = Trop de pages : ce qui ne tient pas dans 5 000 pages (ou 500 pour un seul message) est omis, et les pages l’indiquent.
 
 print-nothing-to-print = Il n'y a rien à imprimer.
 
@@ -116,3 +116,58 @@ print-saved-as-html = Enregistré en HTML
 print-saved-as-text = Enregistré en texte
 
 print-couldnt-save = Impossible d'enregistrer le fichier : { $e }
+
+print-conversation-title = { $subject } ({ $count ->
+        [one] { $count } message
+       *[other] { $count } messages
+    })
+
+print-print-conversation = Imprimer la conversation…
+
+print-save-conversation-as-pdf = Enregistrer la conversation en PDF…
+
+print-message-id = Message-ID
+
+print-message-of = Message { $number } sur { $count }
+
+print-only-the-preview = Seul l’aperçu de ce message a pu être imprimé : il n’a pas pu être téléchargé en entier.
+
+print-date-span = { $first } – { $last }
+
+print-people = Personnes : { $people }
+
+print-people-and-more = Personnes : { $people } et { $count ->
+        [one] { $count } autre
+       *[other] { $count } autres
+    }
+
+print-printed-on = Imprimé le { $date }
+
+print-subject = Objet
+
+print-page = Page
+
+print-contents = Sommaire
+
+print-contents-page = Commencer par une page de sommaire
+
+print-archival = PDF d’archivage (PDF/A-2b) à l’enregistrement
+
+print-message-cut-short = Ce message dépasse le nombre maximal de pages imprimées pour un message : la suite est omise.
+
+print-messages-left-out = { $count ->
+        [one] { $count } message de plus n’a pas été imprimé : une impression s’arrête à { $pages } pages.
+       *[other] { $count } messages de plus n’ont pas été imprimés : une impression s’arrête à { $pages } pages.
+    }
+
+print-laying-out-messages = Mise en page du message { $done } sur { $count }…
+
+print-progress = Préparation du message { $done } sur { $count }…
+
+print-saved-not-archival = Enregistré en PDF ; il n’a pas pu être rendu archivable (PDF/A), c’est donc un PDF ordinaire.
+
+print-finding-conversation = Recherche du reste de la conversation…
+
+print-conversation-not-completed = Le serveur est injoignable : seuls les messages de la conversation présents sur cet appareil sont inclus.
+
+print-saved-archival-outlined = Enregistré en PDF d’archivage (PDF/A). Une partie du texte est dessinée sous forme de tracés et ne peut pas être recherchée : sa police n’autorise pas l’incorporation.

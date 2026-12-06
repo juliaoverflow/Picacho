@@ -1,0 +1,250 @@
+[
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "bad_request",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "unsupported",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "busy",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "unavailable",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "locked",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "lock_off",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "no_such_account",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "not_a_file",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "internal",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "key_reused",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "in_progress",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "scope",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "policy",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "paused",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "no_such_message",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "no_such_attachment",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "not_downloaded",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "kept_in_memory",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "too_large",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "file_exists",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "path_refused",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "draft_in_use",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "no_such_calendar",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "no_such_event",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "no_such_contact",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "read_only",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "no_such_task",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "no_such_task_list",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "declined",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "confirmation_required",
+      "reply": "failed"
+    },
+    "v": 1
+  },
+  {
+    "reply": {
+      "detail": "detail",
+      "error": "cancelled",
+      "reply": "failed"
+    },
+    "v": 1
+  }
+]

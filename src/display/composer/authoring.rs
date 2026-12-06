@@ -1092,7 +1092,7 @@ impl Composer {
     // The slash menu.
 
     /// What the slash menu offers besides its blocks: the templates.
-    pub(super) fn slash_items(&self) -> Vec<SlashItem> {
+    pub(in crate::display::ui) fn slash_items(&self) -> Vec<SlashItem> {
         let snippets = self
             .options
             .snippets
@@ -1124,7 +1124,10 @@ impl Composer {
                 icon: "template",
                 words: format!("template {}", t.subject),
             });
-        snippets.chain(templates).collect()
+        snippets
+            .chain(templates)
+            .chain(self.assist_slash_items())
+            .collect()
     }
 
     /// Puts snippet `i` where the caret is, its placeholders filled in:
@@ -1196,7 +1199,7 @@ impl Composer {
     }
 
     /// Carries out the composer's part of a slash command, at the caret.
-    pub(super) fn on_slash(
+    pub(in crate::display::ui) fn on_slash(
         &mut self,
         command: &SlashCommand,
         window: &mut Window,
@@ -1218,6 +1221,12 @@ impl Composer {
                 self.type_at_caret(&text, window, cx);
             }
             SlashCommand::Snippet(i) => self.insert_snippet(*i, window, cx),
+            SlashCommand::AvailableTimes => {
+                if self.available.is_none() {
+                    self.toggle_available(window, cx);
+                }
+            }
+            SlashCommand::Assist(task) => self.start_assist(*task, window, cx),
             SlashCommand::Template(i) => {
                 let Some(t) = self.options.templates.get(*i).cloned() else {
                     return;
@@ -1792,6 +1801,19 @@ impl Composer {
             .on_click(cx.listener(|t, _, _, cx| {
                 t.more_open = false;
                 t.toggle_merge(cx);
+            })),
+        )
+        .child(
+            row(
+                "more-available",
+                "calendar",
+                t!("composer-available-times").to_owned(),
+            )
+            .on_click(cx.listener(|t, _, w, cx| {
+                t.more_open = false;
+                if t.available.is_none() {
+                    t.toggle_available(w, cx);
+                }
             })),
         )
         .child(

@@ -69,6 +69,14 @@ overview-brief-spent = { $count ->
    *[other] Este mes has gastado { $amount }, en { $count } recibos.
 }
 
+overview-brief-trip-starts = { $trip } empieza { $when }.
+
+overview-brief-trip-under-way = { $trip } ya ha empezado.
+
+overview-brief-trip-to = Tu viaje a { $place }
+
+overview-brief-next-trip = Tu próximo viaje
+
 overview-brief-when-at = a las { $time }
 overview-brief-when-today = hoy
 overview-brief-when-tomorrow = mañana

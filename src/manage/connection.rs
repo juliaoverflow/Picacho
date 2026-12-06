@@ -448,6 +448,17 @@ impl Connection {
     /// The space every mailbox takes, from STATUS=SIZE (RFC 8438), in KiB:
     /// storage used where the server has no QUOTA to say.
     pub(super) fn total_size_kib(&mut self) -> Result<Option<u64>> {
+        Ok(self.folder_sizes(usize::MAX)?.map(|sizes| {
+            sizes
+                .iter()
+                .fold(0u64, |total, (_, bytes)| total.saturating_add(*bytes))
+                .div_ceil(1024)
+        }))
+    }
+    /// Each mailbox's size in bytes, from STATUS=SIZE (RFC 8438), as the
+    /// cache names them: at most `most` mailboxes asked (one round trip
+    /// each), the rest left out. `None` where the server can't say.
+    pub(super) fn folder_sizes(&mut self, most: usize) -> Result<Option<Vec<(String, u64)>>> {
         if !self.extensions()?.status_size || !crate::sync::transport::reads_status_size() {
             return Ok(None);
         }
@@ -456,14 +467,15 @@ impl Connection {
             .iter()
             .filter(|n| !n.has("Noselect") && !n.has("NonExistent"))
             .map(|n| n.name.clone())
+            .take(most)
             .collect();
-        let mut total: u64 = 0;
+        let mut sizes = Vec::with_capacity(names.len());
         for name in names {
             let wire = self.mailbox(&name)?;
             let heard = self.heard(&format!("STATUS {wire} (SIZE)"))?;
-            total += status_size(&heard).unwrap_or(0);
+            sizes.push((name, status_size(&heard).unwrap_or(0)));
         }
-        Ok(Some(total.div_ceil(1024)))
+        Ok(Some(sizes))
     }
     /// A new session, with QRESYNC, UTF8=ACCEPT and UIDONLY turned on
     /// where the server has them (ENABLE comes before any SELECT).
@@ -608,8 +620,29 @@ impl Connection {
     /// `mailbox` on servers that say (ACL's MYRIGHTS). Elsewhere the server
     /// has its say when the command is sent.
     pub(super) fn require_rights(&mut self, mailbox: &str, needed: &str, what: &str) -> Result<()> {
+        if let Some((rights, missing)) = self.missing_right(mailbox, needed)? {
+            let label = crate::sync::transport::decode_name(mailbox);
+            bail!(t!(
+                "manage-connection-this-account-doesnt-have-permission-to",
+                what = what,
+                label = label,
+                rights = rights,
+                missing = missing
+            ));
+        }
+        Ok(())
+    }
+    /// Whether this sign-in may do what `needed` names in `mailbox`, as far
+    /// as the server says (ACL's MYRIGHTS; where it doesn't, it may). Fails
+    /// only when the server couldn't be asked.
+    pub(super) fn has_rights(&mut self, mailbox: &str, needed: &str) -> Result<bool> {
+        Ok(self.missing_right(mailbox, needed)?.is_none())
+    }
+    /// The sign-in's rights in `mailbox` and the first of `needed` they
+    /// lack, where the server says (ACL) and one is lacking.
+    fn missing_right(&mut self, mailbox: &str, needed: &str) -> Result<Option<(String, char)>> {
         if !self.extensions()?.acl {
-            return Ok(());
+            return Ok(None);
         }
         // RFC 8440: every folder's rights in one LIST, rather than a
         // MYRIGHTS for each folder asked about.
@@ -641,19 +674,9 @@ impl Connection {
             }
         };
         let Some(rights) = rights else {
-            return Ok(());
+            return Ok(None);
         };
-        if let Some(missing) = crate::sync::transport::lacks_rights(&rights, needed) {
-            let label = crate::sync::transport::decode_name(mailbox);
-            bail!(t!(
-                "manage-connection-this-account-doesnt-have-permission-to",
-                what = what,
-                label = label,
-                rights = rights,
-                missing = missing
-            ));
-        }
-        Ok(())
+        Ok(crate::sync::transport::lacks_rights(&rights, needed).map(|missing| (rights, missing)))
     }
     /// Refuses, before sending anything, to change the selected mailbox
     /// where the server opened it read-only (`[READ-ONLY]` on SELECT, RFC
@@ -821,6 +844,7 @@ impl Backend {
         a: &Account,
         work: impl FnOnce(&mut Connection) -> Result<T>,
     ) -> Result<T> {
+        let _route = crate::sync::proxy::scope(&a.id);
         // An account that uses its provider's API never signs in over IMAP
         // (its organization may have turned IMAP off).
         ensure!(

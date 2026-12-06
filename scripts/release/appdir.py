@@ -9,7 +9,9 @@ STAGE holds usr/bin/picacho and usr/share/… as the .deb and .rpm install
 them. APPDIR is made anew with:
 
 - usr/bin/picacho, its desktop entry, icons and metainfo; the desktop
-  entry and icon again at the top, and AppRun (packaging/linux/AppRun).
+  entry and icon again at the top, and AppRun (packaging/linux/AppRun),
+  with what its --install-cli writes (usr/share/picacho/cli:
+  packaging/linux/appimage-cli.sh and the picacho-appimage wrapper).
   Not the polkit action, GNOME's search provider, KRunner's plugin or the
   Plasma widgets: an AppImage can't install those in the system's folders,
   and Picacho installs the last two in the user's when it starts
@@ -224,6 +226,9 @@ def stage_files(stage, appdir):
     shutil.copyfile(svg, appdir / f"{APP_ID}.svg")
     shutil.copyfile(png, appdir / ".DirIcon")
     copy_file(ROOT / "packaging/linux/AppRun", appdir / "AppRun", 0o755)
+    # The command line on PATH: `Picacho.AppImage --install-cli`.
+    for name in ("appimage-cli.sh", "picacho-appimage"):
+        copy_file(ROOT / "packaging/linux" / name, usr / "share/picacho/cli" / name, 0o755)
 
 
 def webkit(appdir, libraries):

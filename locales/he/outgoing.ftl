@@ -38,3 +38,5 @@ outgoing-this-only-says-the-message-was = זה רק מעיד שההודעה הו
 outgoing-cloud-shared-as-links = קבצים ששותפו כקישורים:
 
 outgoing-redirect-attached = ההודעה שהופנתה מצורפת.
+
+outgoing-available-times = אלה זמנים שמתאימים לי ({ $zone }):

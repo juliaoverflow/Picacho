@@ -1238,6 +1238,8 @@ manage-widgets-refund = Reembolso
 
 manage-widgets-purchase = Compra
 
+manage-widgets-trip = Viagem
+
 manage-widgets-no-title = (Sem título)
 
 manage-widgets-picacho-open-to-sign-in = Picacho — abra para entrar
@@ -1598,3 +1600,79 @@ manage-cloud-icloud-upload-slow = O iCloud está demorando demais para enviar o 
 manage-cloud-icloud-no-link = O iCloud não criou um link para o arquivo: { $reason }
 
 manage-cloud-proton-drive-upload-failed = O Proton Drive não aceitou o arquivo
+
+# src/manage/vault_keys.rs: the database key wrapped by security keys.
+
+manage-vault-keys-the-local-database-is-locked-with = O banco de dados local do Picacho está bloqueado com uma chave de segurança. Conecte uma configurada para ele e toque nela.
+
+manage-vault-keys-the-keychain-kept-its-copy = O chaveiro do sistema manteve a cópia da chave do banco de dados, então ela ainda não está protegida só pela chave de segurança. Tente de novo.
+
+manage-vault-keys-the-file-is-damaged = O arquivo com a chave do banco de dados protegida pelas suas chaves de segurança (mail.sqlite3.securitykeys) está danificado.
+
+manage-vault-keys-at-most = É possível configurar no máximo { $most } chaves de segurança.
+
+manage-vault-keys-already-set-up = Esta chave de segurança já está configurada.
+
+manage-vault-keys-couldnt-wrap = Não foi possível criptografar a chave do banco de dados com a chave de segurança.
+
+manage-vault-keys-didnt-unwrap = Esta chave de segurança não deu o segredo que deu quando foi configurada (ela foi redefinida, ou o PIN foi adicionado ou removido?). Use outra chave configurada para o Picacho.
+
+manage-vault-keys-couldnt-read = Não foi possível ler quais chaves de segurança guardam a chave do banco de dados.
+
+manage-vault-keys-couldnt-save = Não foi possível salvar a chave do banco de dados protegida pela chave de segurança.
+
+manage-vault-keys-couldnt-remove = Não foi possível remover a chave do banco de dados protegida pelas suas chaves de segurança.
+
+manage-vault-keys-encrypt-first = Criptografe o banco de dados local primeiro.
+
+manage-vault-keys-changed-meanwhile = As chaves de segurança mudaram enquanto esta era configurada. Tente de novo.
+
+manage-automation-too-many-settings = Há pastas demais ocultas dos programas para salvar. Em vez disso, oculte dos programas uma pasta que contenha essas.
+
+manage-compose-assist-turn-on-first = Ative primeiro a Ajuda para escrever.
+
+manage-compose-assist-unavailable = Nada neste dispositivo ajuda a escrever neste idioma.
+
+manage-compose-assist-download-first = Baixe primeiro o modelo de escrita (Ajustes → IA local → Ajuda para escrever).
+
+manage-compose-assist-nothing-written = Escreva algo primeiro ou selecione o texto em que atuar.
+
+manage-compose-assist-no-message = Não há mensagem para sugerir respostas.
+
+manage-compose-assist-too-long = Isto é longo demais para tratar de uma vez. Selecione uma parte e tente de novo.
+
+manage-compose-assist-empty = { $service } não escreveu nada utilizável.
+
+manage-compose-assist-system-failed = { $service } não conseguiu ajudar com este texto.
+
+manage-compose-assist-system-refused = { $service } se recusou a ajudar com este texto.
+
+manage-compose-assist-system-too-long = Este texto é longo demais para { $service }. Selecione uma parte e tente de novo.
+
+manage-organize-run-extension = Enviar à extensão “{ $extension }”
+
+manage-organize-choose-an-extension = Escolha a extensão para a qual enviar
+
+manage-outgoing-cloud-not-allowed = Sua organização não permite este armazenamento na nuvem.
+
+manage-delegation-send-as-denied = { $account } não pode enviar como { $mailbox }. Peça ao administrador dela a permissão Enviar como nessa caixa de correio, ou escolha Enviar em nome de para ela nos Ajustes, se foi isso o que foi concedido.
+
+manage-delegation-on-behalf-denied = { $account } não pode enviar em nome de { $mailbox }. Peça ao administrador dela a permissão Enviar em nome de nessa caixa de correio, ou escolha Enviar como para ela nos Ajustes, se foi isso o que foi concedido.
+
+manage-delegation-send-as-caption = Caixa de correio compartilhada · enviado como ela por { $email }
+
+manage-delegation-on-behalf-caption = Delegada · { $name } em nome dela
+
+manage-delegation-on-behalf-line = { $name } em nome de { $mailbox }
+
+manage-headless-drafts-couldnt-attach = Não foi possível anexar “{ $name }” ao rascunho.
+
+manage-compose-assist-strayed = { $service } escreveu algo diferente do que foi pedido. Tente novamente.
+
+manage-delegation-copy-not-allowed = A cópia desta mensagem está nos seus próprios Enviados: a Microsoft ainda não permitiu que o Picacho guarde cópias nos de { $mailbox }. Salve esse endereço novamente em Configurações para permitir.
+
+manage-delegation-copy-unreachable = A cópia desta mensagem está nos seus próprios Enviados: sua conta não consegue abrir os Enviados de { $mailbox }. O administrador pode dar a você acesso a essa caixa de correio.
+
+manage-delegation-copy-access-declined = A Microsoft não deu ao Picacho acesso para enviar de caixas de correio compartilhadas, então as cópias delas não podem ser guardadas nos próprios Enviados.
+
+manage-delegation-no-shared-list = Somente contas do Exchange podem listar as caixas de correio compartilhadas que você pode abrir.

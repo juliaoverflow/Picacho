@@ -197,6 +197,23 @@ tasks-add-to-tasks-button = @Zu Aufgaben hinzufügen
 
 tasks-add-selection-to-tasks = Auswahl zu Aufgaben hinzufügen
 
+tasks-extract-action-items = Aufgaben erkennen
+tasks-added-action-items = { $count ->
+    [one] Eine Aufgabe zu Aufgaben hinzugefügt
+   *[other] { $count } Aufgaben zu Aufgaben hinzugefügt
+}
+tasks-added-action-items-but = { $count ->
+    [one] Eine Aufgabe zu Aufgaben hinzugefügt; der Rest konnte nicht hinzugefügt werden: { $error }
+   *[other] { $count } Aufgaben zu Aufgaben hinzugefügt; der Rest konnte nicht hinzugefügt werden: { $error }
+}
+tasks-action-items-already-tasks = Die Aufgaben dieser Unterhaltung sind bereits in Aufgaben
+tasks-no-action-items-found = In dieser Unterhaltung wurden keine Fristen oder Aufgaben gefunden
+tasks-action-items-encrypted = Keine Aufgaben gefunden; verschlüsselte Nachrichten wurden ausgelassen, damit ihre Worte nicht in Ihre Aufgaben gelangen
+tasks-action-items-removed = { $count ->
+    [one] Aufgabe entfernt
+   *[other] { $count } Aufgaben entfernt
+}
+
 sync-todo-steps-have-no-steps = Microsoft To Do speichert Schritte nur unter Aufgaben, nicht unter anderen Schritten.
 
 sync-ews-tasks-exchange-cant-repeat-so = Exchange kann eine Aufgabe nicht so wiederholen. Es wiederholt Aufgaben täglich, wöchentlich an gewählten Tagen, monatlich oder jährlich an einem Tag des Monats oder einem Wochentag („der zweite Dienstag“), bis zu einem Datum oder eine Anzahl von Malen.
@@ -206,3 +223,33 @@ sync-ews-tasks-a-repeating-task-needs-a-due-date = Eine wiederkehrende Aufgabe b
 sync-ews-tasks-exchange-has-no-tasks-folder = Exchange hat nicht angegeben, wo dieses Postfach Aufgaben speichert.
 
 sync-ews-tasks-exchange-didnt-say-which-folder = Exchange hat nicht angegeben, welchen Ordner es erstellt hat.
+
+tasks-status = Status
+tasks-status-not-started = Nicht begonnen
+tasks-status-in-progress = In Bearbeitung
+tasks-status-waiting = Wartend
+tasks-layout = Aufgaben zeigen als
+tasks-layout-list = Liste
+tasks-layout-board = Board
+tasks-board-group-by = Gruppieren nach
+tasks-board-by-status = Status
+tasks-board-no-priority = Keine Priorität
+tasks-board-drop-here = Aufgaben hierher ziehen
+tasks-board-nothing-here = Keine Aufgaben
+tasks-board-show-all = Alle { $n } zeigen
+tasks-board-column = { $column }, { $n ->
+    [one] eine Aufgabe
+   *[other] { $n } Aufgaben
+}
+tasks-board-card-done = { $summary }, erledigt
+tasks-subtask-of = Unteraufgabe von { $parent }
+tasks-subtasks = { $n ->
+    [one] Eine Unteraufgabe
+   *[other] { $n } Unteraufgaben
+}
+tasks-move-task = „{ $summary }“ verschieben
+tasks-moved = „{ $summary }“ nach { $column } verschoben
+tasks-put-back = „{ $summary }“ ist wieder, wo es war
+tasks-board-still-saving = Die zuletzt verschobenen Aufgaben werden noch gespeichert. Verschieben Sie diese gleich noch einmal.
+
+tasks-reading-action-items = Diese Unterhaltung wird nach Aufgaben durchsucht …

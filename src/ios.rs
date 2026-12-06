@@ -197,6 +197,10 @@ unsafe extern "C" {
     /// Notifications.swift: the number on Picacho's Home Screen icon (0:
     /// none).
     fn picacho_ios_set_badge(count: isize);
+    /// Notifications.swift: the notifications scheduled for the next
+    /// delivery, by JSON (see `schedule_delivery`): those scheduled before
+    /// under its prefix are taken away first.
+    fn picacho_ios_schedule_notifications(json: *const u8, len: usize);
     /// Accessibility.swift: says the `len` bytes of UTF-8 at `text` to
     /// VoiceOver (copied before it returns), ahead of what it is saying if
     /// `assertive`.
@@ -337,6 +341,72 @@ pub fn notify(key: &str, title: &str, subtitle: &str, body: &str, target: &str, 
     }
     // Safety: `json` is valid for the call; Swift copies what it keeps.
     unsafe { picacho_ios_notify(json.as_ptr(), json.len()) };
+}
+
+/// Schedules the next delivery's announcement (`delivery::plan_next`)
+/// with iOS, one notification an account at the delivery's time, worded
+/// as new mail is (`notify::new_mail_note`); `None` takes any scheduled
+/// before away. iOS shows them whether Picacho runs then or not: it wakes
+/// Picacho when it chooses, not at a delivery. Handed over whole each
+/// time, replacing what any process (the app, the Notification Service
+/// Extension) scheduled before.
+pub fn schedule_delivery(store: &Store, plan: Option<manage::delivery::Planned>) {
+    let hide_codes = manage::local_ai::otp_enabled(store);
+    let notes: Vec<serde_json::Value> = plan
+        .iter()
+        .flat_map(|p| p.mail.iter().map(move |(a, mail)| (p.at, a, mail)))
+        .filter_map(|(at, a, mail)| {
+            let latest = mail.first()?;
+            // A code in a subject never shows on the lock screen: told by
+            // its shape, as no model is loaded for this.
+            let subject = if hide_codes {
+                let codes = manage::local_ai::otp::codes_to_hide(None, &latest.subject, "");
+                manage::local_ai::otp::mask(&latest.subject, &codes).into_owned()
+            } else {
+                latest.subject.clone()
+            };
+            let ids: Vec<&str> = mail.iter().map(|m| m.id.as_str()).collect();
+            let note = display::notify::new_mail_note(
+                &a.email,
+                &a.id,
+                &latest.id,
+                &ids,
+                (&latest.sender, &subject),
+                mail.len(),
+            );
+            Some(serde_json::json!({
+                "id": format!("{DELIVERY_PREFIX}{}", a.id),
+                "title": note.title,
+                "subtitle": a.email,
+                "body": note.body,
+                "target": serde_json::to_string(&note.target).ok()?,
+                "category": note.category(),
+                "thread": a.email,
+                "at": at,
+            }))
+        })
+        .collect();
+    let json = serde_json::json!({ "prefix": DELIVERY_PREFIX, "notes": notes }).to_string();
+    // Safety: `json` is valid for the call; Swift copies what it keeps.
+    unsafe { picacho_ios_schedule_notifications(json.as_ptr(), json.len()) };
+}
+
+/// The ids of scheduled delivery announcements begin with this; one an
+/// account. Notifications.swift keeps them from showing while Picacho is
+/// in front, where the delivered mail shows in the list.
+const DELIVERY_PREFIX: &str = "picacho-delivery:";
+
+/// Picacho is leaving the screen (BackgroundRefresh.swift's `schedule`,
+/// off the main thread): the next delivery's announcement is scheduled
+/// with iOS as things are now, since Picacho may not run again by then.
+#[unsafe(no_mangle)]
+pub extern "C" fn picacho_ios_left_screen() {
+    guarded("picacho_ios_left_screen", (), move || {
+        init();
+        if let Ok(backend) = backend() {
+            manage::delivery::reschedule(&backend);
+        }
+    })
 }
 
 /// Tells the Swift side which buttons each category of notification has

@@ -347,6 +347,36 @@ impl MailApp {
                     false,
                     Action::ShowOriginal,
                 )),
+                // Read Aloud, or Pause and Resume while this message is read.
+                Tool::ReadAloud => {
+                    let (label, icon) = self.read_aloud_tool(&m.id);
+                    let show_text = match labels {
+                        Labels::IconsAndText => true,
+                        Labels::IconsOnly | Labels::Auto => false,
+                    };
+                    let shown = if show_text {
+                        label.to_owned()
+                    } else {
+                        shortcuts::tip(
+                            &format!("@{}", label.trim_start_matches('@')),
+                            "read-aloud",
+                            cx,
+                        )
+                    };
+                    Some(
+                        self.button(
+                            "read-aloud",
+                            &shown,
+                            icon,
+                            Action::ReadAloud(super::read_aloud::ReadAloudAction::Message(
+                                m.id.clone(),
+                            )),
+                            false,
+                            cx,
+                        )
+                        .into_any_element(),
+                    )
+                }
                 Tool::More => Some(button(
                     "reader-more",
                     tool,

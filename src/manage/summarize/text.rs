@@ -424,10 +424,59 @@ pub fn html_new_text(html: &str) -> String {
     plain_new_text(&text)
 }
 
+/// An HTML message's text as `html_new_text` reads it (no quoted message),
+/// but with the signature clients mark kept, and that signature's text
+/// alone (empty without one): for contacts found in signatures
+/// (`manage::signature_contact`). Both are read once each, bounded as
+/// `html_new_text` is.
+pub fn html_with_signature(html: &str) -> (String, String) {
+    let html = head(html, SOURCE_BYTES);
+    let with = html_text(html, SOURCE_BYTES, |e| markup(e, true));
+    let without = html_text(html, SOURCE_BYTES, quote_markup);
+    // The signature is what one has and the other hasn't: between their
+    // common start and end (on character boundaries).
+    let prefix = with
+        .char_indices()
+        .zip(without.chars())
+        .find(|((_, a), b)| a != b)
+        .map_or(with.len().min(without.len()), |((i, _), _)| i);
+    let rest_with = &with[prefix..];
+    let rest_without = &without[prefix.min(without.len())..];
+    let suffix: usize = rest_with
+        .chars()
+        .rev()
+        .zip(rest_without.chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum();
+    let signature = rest_with[..rest_with.len() - suffix].trim().to_owned();
+    (with, signature)
+}
+
+/// `text` (plain, or HTML's as `html_text` gives it) before the quote it
+/// carries (as `plain_new_text` cuts it), without quoted lines and the
+/// lines introducing them, but with the signature: what its writer wrote.
+pub fn before_quote(text: &str) -> String {
+    let text = head(text, SOURCE_BYTES)
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    let body = &text[..cut(&text)];
+    let lines: Vec<&str> = body
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('>') && !introduces_quote(l))
+        .collect();
+    clean(&lines.join("\n"))
+}
+
 /// What `html_new_text` does with an element: a quoted message or a
 /// signature is left out (Outlook's header for a reply's original, and
 /// everything after it), unless what it quotes was forwarded.
 fn quote_markup(element: &Element) -> Visit {
+    markup(element, false)
+}
+
+/// `quote_markup`, keeping the signature where `signatures`.
+fn markup(element: &Element, signatures: bool) -> Visit {
     let attr = |name: &str| element.attr(name).map(|v| v.to_ascii_lowercase());
     let classes = attr("class").unwrap_or_default();
     let class = |names: &[&str]| {
@@ -438,13 +487,14 @@ fn quote_markup(element: &Element) -> Visit {
     let id = attr("id").unwrap_or_default();
     let id = id.trim_start_matches("x_");
     // Signatures.
-    if class(&[
-        "gmail_signature",
-        "moz-signature",
-        "protonmail_signature_block",
-        "ms-outlook-mobile-signature",
-    ]) || matches!(id, "signature" | "applemailsignature")
-        || attr("data-smartmail").as_deref() == Some("gmail_signature")
+    if !signatures
+        && (class(&[
+            "gmail_signature",
+            "moz-signature",
+            "protonmail_signature_block",
+            "ms-outlook-mobile-signature",
+        ]) || matches!(id, "signature" | "applemailsignature")
+            || attr("data-smartmail").as_deref() == Some("gmail_signature"))
     {
         return Visit::Skip;
     }
@@ -668,7 +718,7 @@ fn field(line: &str) -> bool {
 
 /// Whether `line` is a phone's signature ("Sent from my iPhone", "Get
 /// Outlook for Android").
-fn phone_signature(line: &str) -> bool {
+pub(crate) fn phone_signature(line: &str) -> bool {
     let lower = line.trim().to_lowercase();
     const STARTS: &[&str] = &[
         "sent from my ",
@@ -828,6 +878,375 @@ pub fn cut_to_tokens(text: &str, tokens: usize) -> String {
         .rfind(char::is_whitespace)
         .filter(|&i| i >= end - end / 4);
     head[..at_space.unwrap_or(end)].trim_end().to_owned()
+}
+
+// ---------------------------------------------------------------------
+// Mail as other programs read it (`automation::message_get`): untrusted
+// text, with everything a reader wouldn't see taken out.
+// ---------------------------------------------------------------------
+
+/// How deep sanitized HTML nests at most: deeper elements give their text
+/// alone, so what converts it (htmd recurses) can't exhaust the stack.
+const MAX_DEPTH: usize = 48;
+/// Elements whose content is never read: what isn't drawn as text, and
+/// everything that would load something (pictures, frames, media, style
+/// sheets), which a sanitized message never carries.
+const NEVER_READ: &[&str] = &[
+    "script", "style", "head", "title", "template", "noscript", "svg", "math", "textarea",
+    "select", "option", "datalist", "object", "iframe", "frame", "frameset", "img", "image",
+    "picture", "source", "video", "audio", "track", "embed", "link", "meta", "base", "input",
+    "canvas", "map", "area", "applet", "param", "dialog", "portal",
+];
+
+/// What becomes of untrusted mail read for other programs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// Plain text, as a reader sees it.
+    Text,
+    /// Markdown (htmd): headings, lists, emphasis, tables and links kept;
+    /// never a picture.
+    Markdown,
+}
+
+/// A message's text as other programs read it (`untrusted_body`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Untrusted {
+    pub text: String,
+    /// Elements and runs of text left out because a reader wouldn't see
+    /// them (hidden by style, the same colour as what's behind them, too
+    /// small to read, moved off the page): what mail hides instructions
+    /// for machines in.
+    pub hidden: usize,
+    /// Characters left out that aren't drawn or reorder text (zero-width
+    /// spaces and joiners, bidirectional overrides, Unicode tags…).
+    pub invisible: usize,
+    /// Style sheets on the web the message names (`<link>`, `@import`):
+    /// never loaded, so what they hide couldn't be left out.
+    pub remote_styles: usize,
+    /// The HTML or text was longer than is read (`SOURCE_BYTES`).
+    pub cut: bool,
+}
+
+/// What `mail` says, for another program: its HTML read as a reader sees
+/// it (`sanitize_html`: no scripts, styles, pictures or anything hidden),
+/// else its plain text; without the quoted message and signature unless
+/// `quotes`; cleaned of invisible characters (`clean`), as `shape`. Never
+/// loads anything: what would (pictures, style sheets, frames) is left out
+/// before the text is read, and links stay text.
+pub fn untrusted_body(mail: &Mail, shape: Shape, quotes: bool) -> Untrusted {
+    match mail.html.as_deref().filter(|h| !h.trim().is_empty()) {
+        Some(html) => {
+            let sanitized = sanitize_html(html, quotes);
+            let read = match shape {
+                Shape::Text => html_text(&sanitized.html, SOURCE_BYTES, |_| Visit::Read),
+                Shape::Markdown => markdown_of(&sanitized.html),
+            };
+            Untrusted {
+                invisible: invisible_characters(&read),
+                text: if quotes {
+                    clean(&read)
+                } else {
+                    plain_new_text(&read)
+                },
+                hidden: sanitized.hidden,
+                remote_styles: sanitized.remote_styles,
+                cut: sanitized.cut,
+            }
+        }
+        None => {
+            let body = mail.body.as_deref().unwrap_or_default();
+            let read = head(body, SOURCE_BYTES);
+            let text = if quotes {
+                clean(read)
+            } else {
+                plain_new_text(read)
+            };
+            Untrusted {
+                invisible: invisible_characters(read),
+                text: match shape {
+                    Shape::Text => text,
+                    Shape::Markdown => escape_markdown(&text),
+                },
+                hidden: 0,
+                remote_styles: 0,
+                cut: body.len() > SOURCE_BYTES,
+            }
+        }
+    }
+}
+
+/// How many characters in `text` `clean` leaves out as invisible (line
+/// breaks and carriage returns aside).
+pub fn invisible_characters(text: &str) -> usize {
+    text.chars()
+        .filter(|&c| invisible(c) && !matches!(c, '\n' | '\r'))
+        .count()
+}
+
+/// Plain text as Markdown that shows it as written: what would start
+/// emphasis, code, a link, a picture or HTML escaped, and a quote or a
+/// heading at a line's start.
+pub fn escape_markdown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + text.len() / 16);
+    for (i, line) in text.split('\n').enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        let lead = line.len() - line.trim_start().len();
+        out.push_str(&line[..lead]);
+        let rest = &line[lead..];
+        if rest.starts_with('>') || rest.starts_with('#') {
+            out.push('\\');
+        }
+        for c in rest.chars() {
+            if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<') {
+                out.push('\\');
+            }
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Sanitized HTML (`sanitize_html`) as Markdown, by htmd: dashes for
+/// bullets, a backslash for a line break. Sanitized HTML holds no picture,
+/// so neither does the Markdown, and htmd escapes text that would make one.
+fn markdown_of(html: &str) -> String {
+    use htmd::options::{BrStyle, BulletListMarker, HrStyle, Options};
+    htmd::HtmlToMarkdown::builder()
+        .options(Options {
+            bullet_list_marker: BulletListMarker::Dash,
+            ul_bullet_spacing: 1,
+            ol_number_spacing: 1,
+            br_style: BrStyle::Backslash,
+            hr_style: HrStyle::Dashes,
+            ..Options::default()
+        })
+        // Sanitized HTML has none of these; said again so a change there
+        // can't bring a picture in.
+        .skip_tags(NEVER_READ.to_vec())
+        .build()
+        .convert(html)
+        .unwrap_or_default()
+}
+
+/// What `sanitize_html` made of a message's HTML.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sanitized {
+    /// Text and structure alone: paragraphs, headings, lists, tables,
+    /// emphasis and web and mail links; no attributes but a link's
+    /// address, no styles, scripts, pictures or anything else that loads.
+    pub html: String,
+    /// Elements and runs of text left out as hidden (`Untrusted::hidden`).
+    pub hidden: usize,
+    /// Style sheets on the web it names, never loaded (`Untrusted::
+    /// remote_styles`).
+    pub remote_styles: usize,
+    /// The HTML was longer than is read (`SOURCE_BYTES`).
+    pub cut: bool,
+}
+
+/// Whether an element's attributes hide it: `aria-hidden` (what assistive
+/// technology is told not to read isn't read here either). `hidden` is
+/// the browser's `display: none`, which a style may undo (`css`).
+fn hidden_by_attribute(attrs: &[html5ever::Attribute]) -> bool {
+    attrs
+        .iter()
+        .any(|a| &*a.name.local == "aria-hidden" && a.value.trim().eq_ignore_ascii_case("true"))
+}
+
+/// What an element becomes in sanitized HTML: the same structure in fewer
+/// elements, or `None` for one whose text alone is kept (`span`, `font`).
+fn kept_tag(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "p" => "p",
+        "h1" => "h1",
+        "h2" => "h2",
+        "h3" => "h3",
+        "h4" => "h4",
+        "h5" => "h5",
+        "h6" => "h6",
+        "blockquote" => "blockquote",
+        "pre" => "pre",
+        "ul" => "ul",
+        "ol" => "ol",
+        "li" => "li",
+        "dl" => "dl",
+        "dt" => "dt",
+        "dd" => "dd",
+        "table" => "table",
+        "thead" => "thead",
+        "tbody" => "tbody",
+        "tfoot" => "tfoot",
+        "tr" => "tr",
+        "td" => "td",
+        "th" => "th",
+        "hr" => "hr",
+        "br" => "br",
+        "b" | "strong" => "strong",
+        "i" | "em" | "cite" => "em",
+        "code" | "kbd" | "samp" | "tt" | "var" => "code",
+        "s" | "del" | "strike" => "del",
+        "a" => "a",
+        "div" | "section" | "article" | "header" | "footer" | "aside" | "nav" | "main"
+        | "address" | "center" | "caption" | "details" | "summary" | "form" | "fieldset"
+        | "legend" | "figure" | "figcaption" | "body" => "div",
+        _ => return None,
+    })
+}
+
+/// A link's address, where it is a web or mail address (`http:`, `https:`,
+/// `mailto:`): anything else (`javascript:`, `data:`, `cid:`, relative)
+/// leaves the link's text alone.
+fn safe_href(attrs: &[html5ever::Attribute]) -> Option<String> {
+    let href = attrs.iter().find(|a| &*a.name.local == "href")?;
+    let href: String = href
+        .value
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    let lower = href.to_ascii_lowercase();
+    let safe = ["http://", "https://", "mailto:"]
+        .iter()
+        .any(|s| lower.starts_with(s));
+    (safe && href.len() <= 4096).then_some(href)
+}
+
+/// `text` escaped as HTML text (`&`, `<`, `>`) or, `attribute`, as a
+/// double-quoted attribute's value.
+fn escape_html(out: &mut String, text: &str, attribute: bool) {
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' if attribute => out.push_str("&quot;"),
+            c => out.push(c),
+        }
+    }
+}
+
+/// `html` (at most `SOURCE_BYTES` of it) as what a reader sees of it, in
+/// plain HTML (`Sanitized::html`): text and structure alone. Left out:
+/// scripts, styles, pictures, frames, forms' fields and anything else that
+/// would load or isn't drawn as text (`NEVER_READ`); elements hidden by
+/// `aria-hidden`, or by `hidden`, inline styles and the message's own
+/// style sheets as a mail client applies them (`css::Styles`: on a phone
+/// and on a computer alike); and text no reader would see (too small,
+/// transparent, invisible, of the colour behind it). The quoted message
+/// and signature clients mark go too, unless `quotes` (`quote_markup`).
+/// Links keep their address only when it is a web or mail address.
+/// Walked without recursion; what's written nests at most `MAX_DEPTH`
+/// deep.
+pub fn sanitize_html(html: &str, quotes: bool) -> Sanitized {
+    use super::css;
+    use html5ever::tendril::TendrilSink as _;
+    use markup5ever_rcdom::{Handle, NodeData, RcDom};
+    enum Step {
+        /// A node, and where the ink it's drawn in is (`inks`).
+        Enter(Handle, usize),
+        Leave(Option<&'static str>),
+    }
+    let mut cut = html.len() > SOURCE_BYTES;
+    let html = head(html, SOURCE_BYTES);
+    let dom = html5ever::parse_document(RcDom::default(), Default::default()).one(html);
+    let mut styles = css::Styles::of(&dom.document);
+    // The ink of the elements around the node being read, outermost first:
+    // a node at `slot` is drawn in `inks[slot]`, and its children in what
+    // it pushes after it (what was there belonged to an earlier sibling).
+    let mut inks: Vec<[css::Ink; css::ENVS]> = vec![styles.root()];
+    let mut out = String::with_capacity(html.len() / 2);
+    let mut hidden = 0;
+    let mut open = 0usize;
+    let mut steps = vec![Step::Enter(dom.document.clone(), 0)];
+    'walk: while let Some(step) = steps.pop() {
+        // Escaping can make text longer than its source: bounded too.
+        if out.len() > 2 * SOURCE_BYTES {
+            cut = true;
+            break;
+        }
+        let (node, slot) = match step {
+            Step::Leave(Some(tag)) => {
+                out.push_str("</");
+                out.push_str(tag);
+                out.push('>');
+                open -= 1;
+                continue;
+            }
+            Step::Leave(None) => continue,
+            Step::Enter(node, slot) => (node, slot),
+        };
+        let mut children_slot = slot;
+        match &node.data {
+            NodeData::Text { contents } => {
+                let text = contents.borrow();
+                if css::text_hidden_everywhere(&inks[slot]) {
+                    hidden += usize::from(!text.trim().is_empty());
+                } else {
+                    escape_html(&mut out, &text, false);
+                }
+                continue;
+            }
+            NodeData::Element { name, attrs, .. } => {
+                let local: &str = &name.local;
+                if NEVER_READ.contains(&local) {
+                    continue;
+                }
+                let attrs = attrs.borrow();
+                if hidden_by_attribute(&attrs) {
+                    hidden += 1;
+                    continue;
+                }
+                let ink = styles.element(&node, local, &attrs, &inks[slot]);
+                if css::gone_everywhere(&ink) {
+                    hidden += 1;
+                    continue;
+                }
+                if !quotes {
+                    match quote_markup(&Element::new(&node, local, &attrs)) {
+                        Visit::Read => {}
+                        Visit::Skip => continue,
+                        Visit::Stop => break 'walk,
+                    }
+                }
+                inks.truncate(slot + 1);
+                inks.push(ink);
+                children_slot = slot + 1;
+                let href = (local == "a").then(|| safe_href(&attrs)).flatten();
+                let tag = kept_tag(local)
+                    .filter(|t| *t != "a" || href.is_some())
+                    .filter(|_| open < MAX_DEPTH);
+                let mut close = None;
+                if let Some(tag) = tag {
+                    out.push('<');
+                    out.push_str(tag);
+                    if let Some(href) = &href {
+                        out.push_str(" href=\"");
+                        escape_html(&mut out, href, true);
+                        out.push('"');
+                    }
+                    out.push('>');
+                    if !matches!(tag, "br" | "hr") {
+                        close = Some(tag);
+                        open += 1;
+                    }
+                }
+                steps.push(Step::Leave(close));
+            }
+            NodeData::Document => {}
+            _ => continue,
+        }
+        for child in node.children.borrow().iter().rev() {
+            steps.push(Step::Enter(child.clone(), children_slot));
+        }
+    }
+    Sanitized {
+        html: out,
+        hidden,
+        remote_styles: styles.remote(),
+        cut,
+    }
 }
 
 /// The start of `text`, at most `bytes`, ended at a character's boundary.

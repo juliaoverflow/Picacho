@@ -171,3 +171,9 @@ trust-valid-range = с { $from } по { $until }
 trust-serial = Серийный номер
 
 trust-and-more = , и ещё { $n }
+
+trust-managed-connections = Доверенный вашей организацией для подключений
+
+trust-managed-smime = Доверенный вашей организацией для S/MIME
+
+trust-managed-both = Доверенный вашей организацией для подключений и S/MIME

@@ -315,6 +315,52 @@ pub fn retry_after(value: Option<&str>, now: i64) -> u64 {
     seconds.unwrap_or(DEFAULT).clamp(1, 86_400)
 }
 
+/// The compliance classes in an answer's `DAV:` headers, lowercase, each
+/// once (at most 64).
+fn compliance_classes(headers: &reqwest::header::HeaderMap) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for class in headers
+        .get_all("DAV")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(|c| c.trim().to_ascii_lowercase())
+        .filter(|c| !c.is_empty())
+    {
+        if out.len() >= 64 {
+            break;
+        }
+        if !out.contains(&class) {
+            out.push(class);
+        }
+    }
+    out
+}
+
+/// Notes the compliance classes an answer from `url`'s server names, and
+/// the software it says it is (`Server`), for Settings → Diagnostics.
+fn note_server(url: &url::Url, response: &reqwest::blocking::Response) {
+    let classes = compliance_classes(response.headers());
+    if classes.is_empty() {
+        return;
+    }
+    let software = response
+        .headers()
+        .get(reqwest::header::SERVER)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    crate::sync::health::note_server(
+        crate::sync::health::Server::new(
+            crate::sync::health::dav_protocol(&classes),
+            url.host_str().unwrap_or_default(),
+            url.port_or_known_default().unwrap_or(443),
+            &classes,
+            std::iter::empty::<&str>(),
+        )
+        .detail("server", software),
+    );
+}
+
 pub struct Client {
     http: reqwest::blocking::Client,
     user: String,
@@ -836,6 +882,7 @@ impl Client {
             }
             response = again;
         }
+        note_server(url, &response);
         let status = response.status();
         if status == reqwest::StatusCode::TOO_MANY_REQUESTS
             || status == reqwest::StatusCode::SERVICE_UNAVAILABLE
@@ -1335,15 +1382,7 @@ impl Client {
     /// (RFC 6638 §2).
     pub fn compliance(&self, url: &url::Url) -> Result<Vec<String>> {
         let response = self.send("OPTIONS", url, &[], String::new())?;
-        Ok(response
-            .headers()
-            .get_all("DAV")
-            .iter()
-            .filter_map(|v| v.to_str().ok())
-            .flat_map(|v| v.split(','))
-            .map(|c| c.trim().to_ascii_lowercase())
-            .filter(|c| !c.is_empty())
-            .collect())
+        Ok(compliance_classes(response.headers()))
     }
     /// The account's scheduling outbox (`schedule-outbox-URL`, RFC 6638).
     pub fn outbox(&self, given: &str) -> Result<url::Url> {

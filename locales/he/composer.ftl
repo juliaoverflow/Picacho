@@ -293,3 +293,95 @@ composer-autocrypt-not-now = לא עכשיו
 composer-autocrypt-discourages-encrypting = ייתכן שחלק מהנמענים לא יוכלו לקרוא דואר מוצפן: המפתח שלהם ישן (הדואר שלהם הגיע בלעדיו זמן מה) או שהגיע רק מהודעה של מישהו אחר.
 composer-autocrypt-no-key-yet = עדיין אין מפתח ידוע עבור חלק מהנמענים; Picacho מחפש אותם בעת השליחה, ואומר למי אין.
 composer-autocrypt-discouraged-doubt = ייתכן שחלק מהנמענים לא יוכלו לקרוא דואר מוצפן: המפתח שלהם ישן או שהגיע רק מהודעה של מישהו אחר (Autocrypt).
+
+composer-available-times = הוספת זמנים פנויים…
+composer-available-title = הוספת זמנים פנויים
+composer-available-close = סגירת הזמנים הפנויים
+composer-available-explained = הזמנים הפנויים שלך בשעות העבודה, מלוח השנה, נכתבים במקום הסמן.
+composer-available-length = משך הפגישה
+composer-available-minutes = { $minutes } דק׳
+composer-available-within = בטווח של
+composer-available-days = { $days ->
+        [one] יום אחד
+        [two] יומיים
+       *[other] { $days } ימים
+    }
+composer-available-also-in = להציג את הזמנים גם לפי
+composer-available-zone-hint = העיר או האזור שלהם (לא חובה)
+composer-available-looking = בודקים את לוח השנה שלך…
+composer-available-none = אין זמן פנוי בשעות העבודה שלך בטווח הזה.
+composer-available-no-calendar = כדי להציע זמנים פנויים, חברו לוח שנה.
+composer-available-insert = הוספה
+composer-slash-available = זמנים פנויים
+composer-slash-available-detail = הזמנים הפנויים שלך מלוח השנה
+
+# Plus addressing (you+tag@domain) in From.
+composer-plus-tag = +תגית
+composer-plus-tag-make = שליחה מכתובת +תגית שנוצרה עבור הנמען
+composer-plus-tag-another = יצירת תגית אחרת
+composer-plus-tag-remove = שליחה מהכתובת בלי תגית
+composer-plus-tag-placeholder = תגית
+composer-plus-tag-invalid = „{ $tag }” לא יכולה להיות תגית: יש להשתמש באותיות, ספרות, „-”, „_” או „.”, עד 40.
+
+## Writing help (src/display/composer/assist.rs)
+
+# The footer's button and its menu's name
+composer-assist = עזרה בכתיבה
+
+composer-assist-menu-caption = פועלת על מה שבחרתם, או על כל מה שכתבתם.
+
+# Tasks, in the menu, the slash menu and the panel's heading
+composer-assist-replies = הצעת תשובות
+
+composer-assist-expand = כתיבה מלאה
+
+composer-assist-professional = ניסוח מקצועי
+
+composer-assist-friendly = ניסוח ידידותי
+
+composer-assist-concise = ניסוח תמציתי
+
+composer-assist-proofread = הגהה
+
+# Under each task in the slash menu
+composer-assist-slash-detail = עזרה בכתיבה, במכשיר הזה
+
+composer-assist-working = כותב במכשיר הזה…
+
+composer-assist-stop = עצירה
+
+composer-assist-close = סגירה
+
+composer-assist-try-again = ניסיון חוזר
+
+composer-assist-replace = החלפה
+
+composer-assist-open-settings = פתיחת ההגדרות
+
+composer-assist-unchanged = אין צורך בתיקונים.
+
+composer-assist-ready = הצעה מוכנה.
+
+composer-assist-replies-ready = { $count ->
+        [one] הוצעה תשובה אחת.
+        [two] הוצעו שתי תשובות.
+       *[other] הוצעו { $count } תשובות.
+    }
+
+# Above a proofreading's changes, struck through and written in
+composer-assist-changes = { $count ->
+        [one] שינוי אחד
+        [two] שני שינויים
+       *[other] { $count } שינויים
+    }
+
+# $service: "Qwen3 1.7B", "Apple Foundation Models", "Gemini Nano"
+composer-assist-written-by = נכתב על ידי { $service }. בדקו אותו לפני השליחה: הוא עלול לטעות.
+
+composer-assist-on-device = פועלת במכשיר הזה. דבר אינו נשלח לשום מקום או נשמר.
+
+composer-assist-not-in-html = העזרה בכתיבה פועלת על הטקסט של ההודעה, לא על HTML שנכתב ביד.
+
+composer-assist-select-text = בחלק הזה יש תמונות, טבלאות או קווים. בחרו את הטקסט לעבוד עליו.
+
+composer-assist-changed = הטקסט השתנה מאז שנכתב. נסו שוב.

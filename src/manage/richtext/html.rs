@@ -1211,8 +1211,16 @@ pub fn from_markdown(markdown: &str, signature_html: &str) -> Doc {
 
 /// Shorthand: a document's HTML after `change` (pictures' addresses
 /// rewritten for sending).
+#[cfg(test)]
 pub fn rewrite_images(html: &str, change: &dyn Fn(&Image) -> Option<Image>) -> String {
     let mut doc = parse(html, true);
+    rewrite_doc_images(&mut doc, change);
+    to_html(&doc)
+}
+
+/// `doc`'s pictures changed as `change` says: each kept, given another
+/// address, or (`None`) replaced by its description.
+pub fn rewrite_doc_images(doc: &mut Doc, change: &dyn Fn(&Image) -> Option<Image>) {
     for i in 0..doc.blocks.len() {
         let has = doc.blocks[i].runs.iter().any(|r| r.image.is_some());
         if !has {
@@ -1239,5 +1247,4 @@ pub fn rewrite_images(html: &str, change: &dyn Fn(&Image) -> Option<Image>) -> S
         b.runs = runs;
         b.normalize();
     }
-    to_html(&doc)
 }

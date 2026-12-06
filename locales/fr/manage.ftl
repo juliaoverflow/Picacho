@@ -50,6 +50,8 @@ manage-archive-marked-deleted =
        *[other] { $count } marqués comme supprimés dans le fichier ont été conservés
     }
 
+manage-automation-too-many-settings = Trop de dossiers sont gardés hors de portée des programmes pour pouvoir l'enregistrer. Gardez plutôt hors de portée un dossier qui les contient.
+
 manage-avatar-this-image-could-not-be-read = Cette image n'a pas pu être lue.
 
 manage-backend-the-server-didnt-allow-this-account = Le serveur n'a pas autorisé ce compte à { $what } : { $why }
@@ -342,6 +344,26 @@ manage-calendar-invited-you = { $who } vous a invité à { $event }.
 manage-calendar-someone-invited-you = Quelqu'un vous a invité à { $event }.
 
 manage-calendar-was-cancelled = { $event } a été annulé.
+
+manage-compose-assist-turn-on-first = Activez d'abord l'aide à la rédaction.
+
+manage-compose-assist-unavailable = Rien sur cet appareil n'aide à écrire dans cette langue.
+
+manage-compose-assist-download-first = Téléchargez d'abord le modèle de rédaction (Réglages → IA locale → Aide à la rédaction).
+
+manage-compose-assist-nothing-written = Écrivez d'abord quelque chose, ou sélectionnez le texte à traiter.
+
+manage-compose-assist-no-message = Il n'y a aucun message auquel suggérer des réponses.
+
+manage-compose-assist-too-long = Ce texte est trop long pour être traité d'un coup. Sélectionnez-en une partie et réessayez.
+
+manage-compose-assist-empty = { $service } n'a rien écrit d'utilisable.
+
+manage-compose-assist-system-failed = { $service } n'a pas pu aider avec ce texte.
+
+manage-compose-assist-system-refused = { $service } a refusé d'aider avec ce texte.
+
+manage-compose-assist-system-too-long = Ce texte est trop long pour { $service }. Sélectionnez-en une partie et réessayez.
 
 manage-composing-later-today = Plus tard aujourd'hui
 
@@ -1251,6 +1273,8 @@ manage-widgets-refund = Remboursement
 
 manage-widgets-purchase = Achat
 
+manage-widgets-trip = Voyage
+
 manage-widgets-no-title = (Sans titre)
 
 manage-widgets-picacho-open-to-sign-in = Picacho — ouvrir pour se connecter
@@ -1400,6 +1424,10 @@ manage-organize-choose-a-template = Choisissez le modèle avec lequel répondre
 manage-organize-commands-arent-run-here = Les règles ne peuvent pas exécuter de commandes sur cet appareil
 
 manage-organize-the-command-isnt-valid = La commande n'est pas complète : vérifiez ses guillemets
+
+manage-organize-run-extension = Envoyer à l'extension « { $extension } »
+
+manage-organize-choose-an-extension = Choisissez l'extension à laquelle l'envoyer
 
 manage-organize-type-valid-addresses = Saisissez les adresses auxquelles envoyer, séparées par des virgules
 
@@ -1632,3 +1660,53 @@ manage-cloud-icloud-upload-slow = iCloud met trop de temps à téléverser le fi
 manage-cloud-icloud-no-link = iCloud n'a pas créé de lien vers le fichier : { $reason }
 
 manage-cloud-proton-drive-upload-failed = Proton Drive n'a pas accepté le fichier
+
+# src/manage/vault_keys.rs: the database key wrapped by security keys.
+
+manage-vault-keys-the-local-database-is-locked-with = La base de données locale de Picacho est verrouillée par une clé de sécurité. Branchez-en une configurée pour elle, puis touchez-la.
+
+manage-vault-keys-the-keychain-kept-its-copy = Le trousseau du système a gardé sa copie de la clé de la base de données ; elle n'est donc pas encore protégée par la seule clé de sécurité. Réessayez.
+
+manage-vault-keys-the-file-is-damaged = Le fichier contenant la clé de la base de données protégée par vos clés de sécurité (mail.sqlite3.securitykeys) est endommagé.
+
+manage-vault-keys-at-most = Au plus { $most } clés de sécurité peuvent être configurées.
+
+manage-vault-keys-already-set-up = Cette clé de sécurité est déjà configurée.
+
+manage-vault-keys-couldnt-wrap = Impossible de chiffrer la clé de la base de données avec la clé de sécurité.
+
+manage-vault-keys-didnt-unwrap = Cette clé de sécurité n'a pas donné le secret qu'elle avait donné à sa configuration (a-t-elle été réinitialisée, ou son code PIN ajouté ou retiré ?). Utilisez une autre clé configurée pour Picacho.
+
+manage-vault-keys-couldnt-read = Impossible de lire quelles clés de sécurité gardent la clé de la base de données.
+
+manage-vault-keys-couldnt-save = Impossible d'enregistrer la clé de la base de données protégée par la clé de sécurité.
+
+manage-vault-keys-couldnt-remove = Impossible de supprimer la clé de la base de données protégée par vos clés de sécurité.
+
+manage-vault-keys-encrypt-first = Chiffrez d'abord la base de données locale.
+
+manage-vault-keys-changed-meanwhile = Les clés de sécurité ont changé pendant la configuration de celle-ci. Réessayez.
+
+manage-outgoing-cloud-not-allowed = Votre organisation n'autorise pas ce stockage cloud.
+
+manage-delegation-send-as-denied = { $account } n'a pas le droit d'envoyer en tant que { $mailbox }. Demandez à son administrateur l'autorisation « Envoyer en tant que » sur cette boîte, ou choisissez « Envoyer de la part de » pour elle dans les réglages si c'est ce qui vous a été accordé.
+
+manage-delegation-on-behalf-denied = { $account } n'a pas le droit d'envoyer de la part de { $mailbox }. Demandez à son administrateur l'autorisation « Envoyer de la part de » sur cette boîte, ou choisissez « Envoyer en tant que » pour elle dans les réglages si c'est ce qui vous a été accordé.
+
+manage-delegation-send-as-caption = Boîte partagée · envoyé en son nom via { $email }
+
+manage-delegation-on-behalf-caption = Déléguée · { $name } de la part de celle-ci
+
+manage-delegation-on-behalf-line = { $name } de la part de { $mailbox }
+
+manage-headless-drafts-couldnt-attach = « { $name } » n’a pas pu être joint au brouillon.
+
+manage-compose-assist-strayed = { $service } a écrit autre chose que ce qui était demandé. Réessayez.
+
+manage-delegation-copy-not-allowed = La copie de ce message est dans vos propres éléments envoyés : Microsoft n'a pas encore autorisé Picacho à conserver des copies dans ceux de { $mailbox }. Enregistrez à nouveau cette adresse dans les réglages pour l'autoriser.
+
+manage-delegation-copy-unreachable = La copie de ce message est dans vos propres éléments envoyés : votre compte ne peut pas ouvrir les éléments envoyés de { $mailbox }. Son administrateur peut vous donner accès à cette boîte.
+
+manage-delegation-copy-access-declined = Microsoft n'a pas donné à Picacho l'accès pour envoyer depuis des boîtes partagées ; leurs copies ne peuvent donc pas être conservées dans leurs propres éléments envoyés.
+
+manage-delegation-no-shared-list = Seuls les comptes Exchange peuvent lister les boîtes partagées que vous pouvez ouvrir.

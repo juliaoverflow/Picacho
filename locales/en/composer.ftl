@@ -529,3 +529,98 @@ composer-autocrypt-discourages-encrypting = Some recipients may not be able to r
 composer-autocrypt-no-key-yet = No key is known yet for some recipients; Picacho looks for them when sending, and says who has none.
 
 composer-autocrypt-discouraged-doubt = Some recipients may not be able to read encrypted mail: their key is old or came only from someone else’s message (Autocrypt).
+
+## Insert Available Times: free times from the calendar, written into the
+## message.
+
+# The More menu's entry
+composer-available-times = Insert available times…
+composer-available-title = Insert Available Times
+composer-available-close = Close available times
+composer-available-explained = Your free times within your working hours, from the calendar, written where the cursor is.
+composer-available-length = Meeting length
+# $minutes: a number of minutes
+composer-available-minutes = { $minutes } min
+composer-available-within = Within
+# $days: a number of days (3, 7 or 14)
+composer-available-days = { $days ->
+        [one] 1 day
+       *[other] { $days } days
+    }
+composer-available-also-in = Also show times in
+composer-available-zone-hint = Their city or zone (optional)
+composer-available-looking = Looking at your calendar…
+composer-available-none = No free time in your working hours then.
+composer-available-no-calendar = Connect a calendar to offer your free times.
+composer-available-insert = Insert
+composer-slash-available = Available times
+composer-slash-available-detail = Your free times from the calendar
+
+# Plus addressing (you+tag@domain) in From.
+composer-plus-tag = +tag
+composer-plus-tag-make = Send from a +tag address, made for whom this is to
+composer-plus-tag-another = Make another tag
+composer-plus-tag-remove = Send from the address without a tag
+composer-plus-tag-placeholder = tag
+composer-plus-tag-invalid = “{ $tag }” can't be a tag: use letters, digits, “-”, “_” or “.”, up to 40.
+
+## Writing help (src/display/composer/assist.rs)
+
+# The footer's button and its menu's name
+composer-assist = Writing help
+
+composer-assist-menu-caption = Works on what you selected, or on everything you wrote.
+
+# Tasks, in the menu, the slash menu and the panel's heading
+composer-assist-replies = Suggest replies
+
+composer-assist-expand = Write it out
+
+composer-assist-professional = Make it professional
+
+composer-assist-friendly = Make it friendly
+
+composer-assist-concise = Make it concise
+
+composer-assist-proofread = Proofread
+
+# Under each task in the slash menu
+composer-assist-slash-detail = Writing help, on this device
+
+composer-assist-working = Writing on this device…
+
+composer-assist-stop = Stop
+
+composer-assist-close = Close
+
+composer-assist-try-again = Try again
+
+composer-assist-replace = Replace
+
+composer-assist-open-settings = Open Settings
+
+composer-assist-unchanged = No corrections needed.
+
+composer-assist-ready = A suggestion is ready.
+
+composer-assist-replies-ready = { $count ->
+        [one] { $count } reply suggested.
+       *[other] { $count } replies suggested.
+    }
+
+# Above a proofreading's changes, struck through and written in
+composer-assist-changes = { $count ->
+        [one] { $count } change
+       *[other] { $count } changes
+    }
+
+# $service: "Qwen3 1.7B", "Apple Foundation Models", "Gemini Nano"
+composer-assist-written-by = Written by { $service }. Check it before you send it: it can get things wrong.
+
+composer-assist-on-device = Runs on this device. Nothing is sent anywhere or kept.
+
+composer-assist-not-in-html = Writing help works on the message’s text, not on hand-written HTML.
+
+composer-assist-select-text = This part has pictures, tables or lines. Select the text to work on.
+
+composer-assist-changed = The text changed since this was written. Try again.

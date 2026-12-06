@@ -17,3 +17,9 @@ recovery-try-again = Try Again
 recovery-picacho-couldnt-open-its-local-database = Picacho couldn't open its local database
 
 recovery-folder = Folder: { $path }
+
+# src/display/recovery.rs: unlocking with a security key.
+
+recovery-keys-plug-in-a-security-key-set-up = Plug in a security key set up for this database and touch it (enter its PIN if it asks). Without any of them, Start Over moves the database aside, next to where it was (nothing is deleted), and opens Picacho with a new, empty one.
+
+recovery-keys-unlock-picacho = Unlock Picacho

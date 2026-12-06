@@ -12,17 +12,27 @@ pub(crate) mod client_tls;
 /// CTAP2 over NFC, for security keys held to a phone.
 #[cfg(any(target_os = "android", target_os = "ios", test))]
 pub(crate) mod ctap_nfc;
+/// DANE (RFC 6698, 7671, 7672): a server's TLSA records, validated with
+/// DNSSEC, matched against the certificates it shows.
+pub(crate) mod dane;
 pub mod dav;
 pub mod discover;
+pub(crate) mod dmarc_report;
+pub(crate) mod domain_audit;
 pub(crate) mod dsn;
 pub(crate) mod ews;
 pub(crate) mod feed;
 pub(crate) mod fido;
+/// Security keys' hmac-secret, for unlocking the app lock and the database.
+pub(crate) mod fido_secret;
 pub mod forwarding;
 pub(crate) mod gmail;
 pub(crate) mod google;
 pub(crate) mod graph;
 pub(crate) mod gss;
+/// What connections learn of servers (TLS handshakes, capabilities), for
+/// Settings → Diagnostics.
+pub mod health;
 pub mod ical;
 mod imap;
 mod imap_ext;

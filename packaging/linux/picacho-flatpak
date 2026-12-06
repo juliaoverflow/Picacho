@@ -1,0 +1,64 @@
+#!/bin/sh
+# Picacho's command line for its Flatpak: `picacho unread`, `picacho mcp`
+# for an AI agent, run inside the Flatpak's sandbox (its own data folder,
+# the Picacho running there), with this command's arguments, standard
+# input, output and error, and exit status. The Flatpak carries it as
+# /app/share/picacho/cli/picacho-flatpak; to put it on PATH:
+#
+#   flatpak run --command=cat tech.pinal.picacho /app/share/picacho/cli/picacho-flatpak \
+#       > ~/.local/bin/picacho && chmod +x ~/.local/bin/picacho
+#
+# It is also published as https://linux.repo.pinal.tech/picacho-flatpak,
+# signed (picacho-flatpak.asc) by the Flatpak repository's key
+# (scripts/release/publish-flatpak.sh), and with each GitHub release.
+#
+# Settings (environment):
+#   PICACHO_FLATPAK_ID            the application (tech.pinal.picacho)
+#   PICACHO_FLATPAK_BRANCH        its branch, where both are installed
+#                                 (stable or beta)
+#   PICACHO_FLATPAK_INSTALLATION  user or system, where both have it
+#
+# The sandbox ends with this command (--die-with-parent), so an agent
+# stopping its MCP server stops Picacho's too. Exit status 127 when
+# Flatpak isn't installed, 2 when a setting isn't valid.
+
+# Each setting must be a plain name: nothing Flatpak would read as an option.
+plain() {
+    case $1 in
+        '' | -* | *[!A-Za-z0-9._-]*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
+
+app=${PICACHO_FLATPAK_ID:-tech.pinal.picacho}
+if ! plain "$app"; then
+    echo "picacho: PICACHO_FLATPAK_ID must be an application ID" >&2
+    exit 2
+fi
+if ! command -v flatpak >/dev/null 2>&1; then
+    echo "picacho: Flatpak isn't installed (this runs Picacho's Flatpak)" >&2
+    exit 127
+fi
+
+# Flatpak's options, then the app and Picacho's own arguments, which
+# Flatpak passes on untouched (it reads no options after the app).
+options=--die-with-parent
+case ${PICACHO_FLATPAK_INSTALLATION:-} in
+    '') ;;
+    user) options="$options --user" ;;
+    system) options="$options --system" ;;
+    *)
+        echo "picacho: PICACHO_FLATPAK_INSTALLATION must be user or system" >&2
+        exit 2
+        ;;
+esac
+if [ -n "${PICACHO_FLATPAK_BRANCH:-}" ]; then
+    if ! plain "$PICACHO_FLATPAK_BRANCH"; then
+        echo "picacho: PICACHO_FLATPAK_BRANCH must be a branch name (stable, beta)" >&2
+        exit 2
+    fi
+    options="$options --branch=$PICACHO_FLATPAK_BRANCH"
+fi
+# $options is split on spaces on purpose; every word in it was checked.
+# shellcheck disable=SC2086
+exec flatpak run $options --command=picacho "$app" "$@"

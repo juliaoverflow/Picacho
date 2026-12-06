@@ -20,6 +20,11 @@ widget-window-expected = 預計 { $expected }
 widget-window-package = 包裹
 widget-window-loading-receipts = 正在載入收據…
 widget-window-no-recent-receipts = 最近沒有收據
+
+widget-window-loading-trips = 正在載入行程…
+
+widget-window-no-upcoming-trips = 沒有即將開始的行程
+
 widget-window-order = 訂單 { $order }
 widget-window-refund = 退款
 widget-window-compose = 撰寫
@@ -28,6 +33,9 @@ widget-window-unread = 未讀
 widget-window-calendar = 行事曆
 widget-window-packages = 包裹
 widget-window-receipts = 收據
+
+widget-window-trips = 行程
+
 widget-window-today = 今天
 widget-window-all-day = { $day } · 全天
 widget-window-tomorrow = 明天

@@ -1,0 +1,14 @@
+{"command":"draft_delete","limits":[{"field":"id","max":2048,"min":1,"over":"refused","unit":"bytes"}],"scope":"triage_and_drafts","tier":"action","transport":"socket"}
+input {"additionalProperties":false,"type":"object"}
+input.command {"const":"draft_delete"}
+input.id! {"maxLength":2048,"minLength":1,"pattern":"^[^\\u0000-\\u0008\\u000a-\\u001f\\u007f-\\u009f]*$","type":"string","x-picacho-max-bytes":2048}
+output {"additionalProperties":false,"type":"object"}
+output.account! {"type":"string"}
+output.id! {"type":"string"}
+dry_run {"additionalProperties":false,"type":"object"}
+dry_run.request! {"additionalProperties":false,"type":"object"}
+dry_run.request!.command! {"const":"draft_delete"}
+dry_run.request!.id! {"maxLength":2048,"minLength":1,"pattern":"^[^\\u0000-\\u0008\\u000a-\\u001f\\u007f-\\u009f]*$","type":"string","x-picacho-max-bytes":2048}
+records.summary {"additionalProperties":false,"type":"object"}
+records.summary.account! {"type":"string"}
+records.summary.id! {"type":"string"}

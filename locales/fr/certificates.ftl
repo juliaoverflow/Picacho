@@ -180,3 +180,9 @@ trust-valid-range = du { $from } au { $until }
 trust-serial = Numéro de série
 
 trust-and-more = , et { $n } autres
+
+trust-managed-connections = Approuvé par votre organisation pour les connexions
+
+trust-managed-smime = Approuvé par votre organisation pour S/MIME
+
+trust-managed-both = Approuvé par votre organisation pour les connexions et S/MIME

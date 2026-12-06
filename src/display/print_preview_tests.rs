@@ -62,10 +62,11 @@ fn print_opens_the_preview_with_pages_and_keeps_its_choices(cx: &mut TestAppCont
     assert!(!drawing);
     assert!(total >= 1 && drawn == total.min(print_preview::PREVIEW_PAGES));
     shown.read_with(cx, |p, _| {
-        let items = p.items();
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].mail.subject, "Report 1");
-        assert_eq!(items[0].from, "Ana <ana@example.org>");
+        let source = p.source();
+        assert_eq!(source.len(), 1);
+        let first = source.listed(0).expect("a message");
+        assert_eq!(first.mail.subject, "Report 1");
+        assert_eq!(first.from, "Ana <ana@example.org>");
     });
     frame(cx);
     assert!(cx.debug_bounds("print-preview").is_some());
@@ -134,7 +135,10 @@ fn the_selection_prints_together_in_the_lists_order(cx: &mut TestAppContext) {
     let shown = preview(&view, cx);
     cx.run_until_parked();
     shown.read_with(cx, |p, _| {
-        let subjects: Vec<String> = p.items().iter().map(|i| i.mail.subject.clone()).collect();
+        let source = p.source();
+        let subjects: Vec<String> = crate::manage::printing::listed(source.as_ref())
+            .map(|i| i.mail.subject.clone())
+            .collect();
         assert_eq!(subjects, ["Report 1", "Report 3"]);
     });
     let together = shown.read_with(cx, |p, _| p.state().0);
@@ -161,5 +165,141 @@ fn the_selection_prints_together_in_the_lists_order(cx: &mut TestAppContext) {
         cx,
     );
     let shown = preview(&view, cx);
-    assert_eq!(shown.read_with(cx, |p, _| p.items().len()), 1);
+    assert_eq!(shown.read_with(cx, |p, _| p.source().len()), 1);
+}
+
+/// A conversation prints whole, oldest first, a copy of a message once,
+/// from any of its messages; a message alone has none to print.
+#[gpui::test]
+fn a_conversation_prints_whole_from_any_of_its_messages(cx: &mut TestAppContext) {
+    let store = store();
+    let mut a = Account::new(Provider::Imap);
+    a.name = "Work".into();
+    a.email = "work@example.com".into();
+    store.save_account(&a).unwrap();
+    let (view, cx) = open(store, cx);
+    let now = chrono::Utc::now().timestamp();
+    let mail = |uid: u32, folder: Folder, remote: &str, subject: &str, mid: &str, age: i64| Mail {
+        id: format!("{}:{remote}:1:{uid}", a.id),
+        account: a.id.clone(),
+        folder,
+        remote_folder: remote.into(),
+        uid,
+        from: "ana@example.org".into(),
+        to: "work@example.com".into(),
+        subject: subject.into(),
+        message_id: mid.into(),
+        body: Some(format!("{subject} body.")),
+        date: now - age,
+        ..Mail::default()
+    };
+    let messages = vec![
+        mail(3, Folder::Inbox, "INBOX", "Re: Audit", "<c@x>", 1000),
+        mail(1, Folder::Inbox, "INBOX", "Audit", "<a@x>", 3000),
+        mail(2, Folder::Inbox, "INBOX", "Re: Audit", "<b@x>", 2000),
+        // The same reply filed again elsewhere: printed once.
+        mail(9, Folder::Archive, "Archive", "Re: Audit", "<b@x>", 2000),
+        mail(4, Folder::Inbox, "INBOX", "Lunch", "<d@x>", 500),
+    ];
+    let ids: Vec<String> = messages.iter().map(|m| m.id.clone()).collect();
+    view.update_in(cx, |this, _, cx| {
+        this.messages = messages;
+        this.list_revision += 1;
+        cx.notify();
+    });
+    view.read_with(cx, |this, _| {
+        let whole = this.conversation_ids(&ids[2]);
+        assert_eq!(whole, [ids[1].clone(), ids[2].clone(), ids[0].clone()]);
+        assert!(this.has_conversation(&this.messages[0]));
+        assert!(!this.has_conversation(&this.messages[4]));
+        assert_eq!(this.conversation_ids(&ids[4]), [ids[4].clone()]);
+    });
+    act(
+        &view,
+        Action::Tools(tools::ToolAction::PrintConversation(ids[2].clone())),
+        cx,
+    );
+    let shown = preview(&view, cx);
+    cx.run_until_parked();
+    shown.read_with(cx, |p, _| {
+        let source = p.source();
+        let subjects: Vec<String> = crate::manage::printing::listed(source.as_ref())
+            .map(|i| i.mail.subject.clone())
+            .collect();
+        assert_eq!(subjects, ["Audit", "Re: Audit", "Re: Audit"]);
+        assert_eq!(
+            crate::manage::printing::title_of(source.as_ref()),
+            t!("print-conversation-title", subject = "Audit", count = 3)
+        );
+    });
+    let (total, drawn, drawing) = shown.read_with(cx, |p, _| p.state());
+    assert!(!drawing);
+    // A contents page, then the messages.
+    assert!(total >= 2 && drawn == total.min(print_preview::PREVIEW_PAGES));
+    frame(cx);
+    assert!(cx.debug_bounds("print-contents").is_some());
+    assert!(cx.debug_bounds("print-archival").is_some());
+    assert!(cx.debug_bounds("print-field-message-id").is_some());
+}
+
+/// Printing a conversation asks its server for the rest of it first; a
+/// server that can't be reached leaves the messages here, said so.
+#[gpui::test]
+fn a_conversation_the_server_cant_complete_prints_what_is_here(cx: &mut TestAppContext) {
+    let store = store();
+    let mut a = Account::new(Provider::Imap);
+    a.email = "work@example.com".into();
+    // Nothing listens there: refused at once.
+    a.incoming_host = "127.0.0.1".into();
+    a.incoming_port = 1;
+    store.save_account(&a).unwrap();
+    let (view, cx) = open(store, cx);
+    let now = chrono::Utc::now().timestamp();
+    let messages: Vec<Mail> = (1..=2u32)
+        .map(|i| {
+            let mut m = Mail {
+                id: format!("{}:INBOX:1:{i}", a.id),
+                account: a.id.clone(),
+                folder: Folder::Inbox,
+                remote_folder: "INBOX".into(),
+                uid: i,
+                from: "ana@example.org".into(),
+                subject: if i == 1 {
+                    "Plan".into()
+                } else {
+                    "Re: Plan".into()
+                },
+                message_id: format!("<p{i}@x>"),
+                body: Some("Text.".into()),
+                date: now - (10 - i as i64) * 60,
+                ..Mail::default()
+            };
+            m.set_thread_id("oid:T42");
+            m
+        })
+        .collect();
+    let first = messages[0].id.clone();
+    view.update_in(cx, |this, _, cx| {
+        this.accounts = vec![a.clone()];
+        this.messages = messages;
+        this.list_revision += 1;
+        cx.notify();
+    });
+    act(
+        &view,
+        Action::Tools(tools::ToolAction::PrintConversation(first)),
+        cx,
+    );
+    cx.run_until_parked();
+    let shown = preview(&view, cx);
+    shown.read_with(cx, |p, _| {
+        assert_eq!(p.source().len(), 2);
+        assert_eq!(p.note(), Some(t!("print-conversation-not-completed")));
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("print-preview-note").is_some());
+    // Asked again next time: the server may answer then.
+    view.read_with(cx, |this, _| {
+        assert!(!this.threads_completed.contains("oid:T42"));
+    });
 }

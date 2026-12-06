@@ -74,6 +74,7 @@ impl MailApp {
             Page::Network => t!("settings-network").into(),
             Page::Translation => t!("translate-translation").into(),
             Page::Developer => t!("developer-title").into(),
+            Page::Diagnostics => t!("diagnostics-title").into(),
             Page::LocalAi => t!("settings-local-ai").into(),
             Page::Organizing => t!("settings-rules-layout").into(),
             Page::InboxControl => t!("settings-inbox-control").into(),
@@ -85,6 +86,7 @@ impl MailApp {
                 .unwrap_or_else(|| t!("settings-workspaces").into()),
             Page::Shortcuts => t!("settings-keyboard-shortcuts").into(),
             Page::Backup => t!("settings-backup-sync").into(),
+            Page::Storage => t!("storage-title").into(),
             Page::About => t!("settings-about-picacho").into(),
             Page::Account(id) => self
                 .accounts
@@ -205,6 +207,7 @@ impl MailApp {
                         row("mobile-settings-inbox-control", "vip", Page::InboxControl),
                         row("mobile-settings-workspaces", "workspace", Page::Workspaces),
                         row("mobile-settings-backup", "cloud", Page::Backup),
+                        row("mobile-settings-storage", "archive", Page::Storage),
                     ]
                     .into_iter()
                     // A tablet with a keyboard has shortcuts to change.
@@ -212,7 +215,10 @@ impl MailApp {
                         self.shows_shortcuts()
                             .then(|| row("mobile-settings-shortcuts", "keyboard", Page::Shortcuts)),
                     )
-                    .chain([row("mobile-settings-developer", "code", Page::Developer)])
+                    .chain([
+                        row("mobile-settings-diagnostics", "monitor", Page::Diagnostics),
+                        row("mobile-settings-developer", "code", Page::Developer),
+                    ])
                     .collect(),
                 ),
             )

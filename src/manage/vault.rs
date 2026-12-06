@@ -15,8 +15,19 @@
 //! directory still finds it. Whether the database is encrypted is read from
 //! the file itself: a plain SQLite file starts with its format's name, an
 //! encrypted one with random bytes.
+//!
+//! On a computer, the key can instead be kept only wrapped by security keys
+//! (`vault_keys`): it is then in no keychain, and opening the database
+//! needs one of those keys, touched, which `remember_unlocked` keeps the
+//! key from for this process.
 use anyhow::{Context, Result, bail};
-use std::{collections::HashMap, io::Read, path::Path, sync::Mutex};
+use std::{
+    collections::HashMap,
+    io::Read,
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
+};
 use zeroize::Zeroizing;
 
 /// The database file inside the data directory.
@@ -52,6 +63,92 @@ impl std::fmt::Display for KeyProblem {
 
 impl std::error::Error for KeyProblem {}
 
+/// The database's key is kept only wrapped by security keys
+/// (`vault_keys`), and none has unwrapped it in this process yet: one,
+/// touched, opens it (`vault_keys::open`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SecurityKeyNeeded;
+
+impl std::fmt::Display for SecurityKeyNeeded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(t!("manage-vault-keys-the-local-database-is-locked-with"))
+    }
+}
+
+impl std::error::Error for SecurityKeyNeeded {}
+
+/// Whether opening failed because a security key must unwrap the key.
+pub fn security_key_needed(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<SecurityKeyNeeded>().is_some()
+        || error
+            .chain()
+            .any(|e| e.downcast_ref::<SecurityKeyNeeded>().is_some())
+}
+
+/// A key a security key unwrapped, kept for this process.
+struct Unlocked {
+    key: DatabaseKey,
+    at: Instant,
+    /// Not yet counted as the app lock's unlocking (`take_fresh_unlock`).
+    fresh: bool,
+}
+
+/// Database keys unwrapped by security keys in this process, by data
+/// directory: each connection the store opens finds its key here.
+static UNLOCKED: LazyLock<Mutex<HashMap<PathBuf, Unlocked>>> = LazyLock::new(Default::default);
+
+/// How long after a security key opened the database the app lock counts
+/// it as unlocking too (`take_fresh_unlock`).
+const FRESH: Duration = Duration::from_secs(120);
+
+fn unlocked_entries() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Unlocked>> {
+    UNLOCKED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The same directory, however it was named.
+fn directory_id(dir: &Path) -> PathBuf {
+    dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf())
+}
+
+/// Keeps `key`, which a security key unwrapped (`touched`) or which the
+/// store already had, as the key of the database in `dir` for this process.
+pub fn remember_unlocked(dir: &Path, key: &DatabaseKey, touched: bool) {
+    unlocked_entries().insert(
+        directory_id(dir),
+        Unlocked {
+            key: key.clone(),
+            at: Instant::now(),
+            fresh: touched,
+        },
+    );
+}
+
+/// The key a security key unwrapped for the database in `dir`, if one did.
+fn unlocked_key(dir: &Path) -> Option<DatabaseKey> {
+    unlocked_entries()
+        .get(&directory_id(dir))
+        .map(|u| u.key.clone())
+}
+
+/// Forgets the unwrapped key of the database in `dir`.
+pub fn forget_unlocked(dir: &Path) {
+    unlocked_entries().remove(&directory_id(dir));
+}
+
+/// Whether a security key opened the database in `dir` just now, in this
+/// process: answered once, so the app lock (which would ask for the same
+/// touch again) starts unlocked only the first time.
+pub fn take_fresh_unlock(dir: &Path) -> bool {
+    let mut entries = unlocked_entries();
+    match entries.get_mut(&directory_id(dir)) {
+        Some(u) if u.fresh => {
+            u.fresh = false;
+            u.at.elapsed() < FRESH
+        }
+        _ => false,
+    }
+}
+
 /// The `KeyProblem` behind `error`, if that's why opening failed.
 pub fn key_problem(error: &anyhow::Error) -> Option<KeyProblem> {
     // A context (`.context(KeyProblem::Wrong)`) is found by the error's
@@ -86,6 +183,14 @@ pub fn move_aside(dir: &Path) -> Result<std::path::PathBuf> {
         to.push(".keychain");
         std::fs::rename(&name, std::path::PathBuf::from(to))?;
     }
+    // The key wrapped by security keys goes with it: they still open it.
+    let wrapped = dir.join(super::vault_keys::FILE);
+    if wrapped.exists() {
+        let mut to = aside.clone().into_os_string();
+        to.push(".securitykeys");
+        std::fs::rename(&wrapped, std::path::PathBuf::from(to))?;
+    }
+    forget_unlocked(dir);
     Ok(aside)
 }
 
@@ -119,6 +224,17 @@ impl DatabaseKey {
                 .map_err(|_| anyhow::Error::new(KeyProblem::Wrong))?;
         }
         Ok(Self(key))
+    }
+
+    /// The key's 32 bytes, for wrapping it (`vault_keys`).
+    pub(super) fn raw(&self) -> &Zeroizing<[u8; 32]> {
+        &self.0
+    }
+
+    /// A key from its 32 bytes, as unwrapped (`vault_keys`).
+    pub(super) fn from_raw(bytes: &[u8]) -> Result<Self> {
+        let bytes: [u8; 32] = bytes.try_into().map_err(|_| KeyProblem::Wrong)?;
+        Ok(Self(Zeroizing::new(bytes)))
     }
 
     /// The key for the files kept encrypted beside the database while it
@@ -240,6 +356,17 @@ pub fn key_name_or_new(dir: &Path) -> Result<String> {
 
 /// The key of the encrypted database in `dir`.
 pub fn load_key(dir: &Path, keys: &dyn KeyStore) -> Result<DatabaseKey> {
+    // Kept wrapped by security keys: one must have unwrapped it.
+    if super::vault_keys::is_on(dir) {
+        // Read, so a damaged file says so rather than asking for a key.
+        let cleared = super::vault_keys::check_file(dir)?;
+        let key = unlocked_key(dir).ok_or(SecurityKeyNeeded)?;
+        // A keychain copy that a switch cut short left behind goes now.
+        if !cleared && let Err(e) = super::vault_keys::clear_keychain(dir, keys) {
+            eprintln!("Picacho: couldn't remove the database key from the keychain: {e:#}");
+        }
+        return Ok(key);
+    }
     let name = key_name(dir)?.ok_or(KeyProblem::Missing)?;
     let hex = keys
         .load(&name)
@@ -248,7 +375,8 @@ pub fn load_key(dir: &Path, keys: &dyn KeyStore) -> Result<DatabaseKey> {
     DatabaseKey::from_hex(&hex)
 }
 
-/// Saves `key` as the key of the database in `dir`.
+/// Saves `key` as the key of the database in `dir`, in the keychain: a
+/// key wrapped by security keys before (`vault_keys`) no longer is.
 pub fn save_key(dir: &Path, keys: &dyn KeyStore, key: &DatabaseKey) -> Result<()> {
     let name = key_name_or_new(dir)?;
     keys.save(&name, &key.to_hex())
@@ -259,14 +387,35 @@ pub fn save_key(dir: &Path, keys: &dyn KeyStore, key: &DatabaseKey) -> Result<()
     if back.as_deref().map(|s| s.as_str()) != Some(key.to_hex().as_str()) {
         bail!(t!("manage-vault-the-system-keychain-didnt-keep-the"));
     }
+    // Only once the keychain has it: the wrapped copy was the only one.
+    super::vault_keys::discard(dir)?;
+    forget_unlocked(dir);
     Ok(())
 }
 
-/// Forgets the key of the database in `dir` (once it is no longer encrypted).
+/// Removes the keychain's copy of the key of the database in `dir`, once
+/// security keys keep it wrapped (`vault_keys`). The entry's name stays,
+/// for when it is kept there again.
+pub fn forget_keychain_copy(dir: &Path, keys: &dyn KeyStore) -> Result<()> {
+    if let Some(name) = key_name(dir)?
+        && keys.load(&name)?.is_some()
+    {
+        keys.delete(&name)?;
+        if keys.load(&name)?.is_some() {
+            bail!(t!("manage-vault-keys-the-keychain-kept-its-copy"));
+        }
+    }
+    Ok(())
+}
+
+/// Forgets the key of the database in `dir` (once it is no longer
+/// encrypted), wherever it was kept.
 pub fn forget_key(dir: &Path, keys: &dyn KeyStore) -> Result<()> {
     if let Some(name) = key_name(dir)? {
         keys.delete(&name)?;
     }
+    super::vault_keys::discard(dir)?;
+    forget_unlocked(dir);
     Ok(())
 }
 

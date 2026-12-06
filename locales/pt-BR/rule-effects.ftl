@@ -17,3 +17,17 @@ rule-effects-too-many-commands = Há comandos demais aguardando execução: este
 rule-effects-command-didnt-start = Não foi possível iniciar { $program }
 
 rule-effects-command-took-too-long = { $program } demorou demais e foi interrompido
+
+rule-effects-extension-not-installed = A extensão “{ $id }” não está instalada neste computador
+
+rule-effects-extension-manifest = A extensão “{ $id }” não pode ser usada: o extension.json dela não está correto ({ $why })
+
+rule-effects-extension-not-allowed = A extensão “{ $name }” não foi permitida neste computador, ou mudou desde então: permita-a em Ajustes → Regras e layout
+
+rule-effects-extension-didnt-start = Não foi possível iniciar a extensão “{ $name }”
+
+rule-effects-extension-took-too-long = A extensão “{ $name }” demorou demais e foi interrompida
+
+rule-effects-extension-bad-answer = A extensão “{ $name }” respondeu algo que o Picacho não entende
+
+rule-effects-extension-failed = A extensão “{ $name }” falhou: { $detail }

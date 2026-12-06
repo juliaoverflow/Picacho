@@ -302,3 +302,23 @@ local-folders-plain-text = Простой текст
 local-folders-load-remote = Загрузить внешнее содержимое
 
 local-folders-save-attachment = Сохранить { $name }
+
+local-folders-synced = Синхронизируется другим приложением (mbsync, offlineimap)
+
+local-folders-synced-on = Файлы локальных папок остаются обычными для приложения, которое их синхронизирует, а его изменения появляются здесь сразу.
+
+local-folders-synced-off = Файлы локальных папок снова шифруются, пока шифруются данные Picacho.
+
+local-folders-synced-needs-location = Другое приложение может синхронизировать только выбранное вами расположение.
+
+local-folders-layout-nested = Папки внутри папок («Verbatim» в mbsync)
+
+local-folders-layout-maildir-plus = Maildir++: «Входящие» наверху, .Папка.Вложенная
+
+local-folders-layout-flat = Плоско: Папка.Вложенная (offlineimap)
+
+local-folders-name-dots-flat = В именах папок здесь нельзя использовать точку: в этом расположении папки разделяются точками.
+
+local-folders-inbox-is-the-root = В расположении Maildir++ «Входящие» — это само расположение: внутри нет папок, и никакая другая папка не может называться INBOX.
+
+local-folders-synced-zero-access = Собственное шифрование этого сообщения нельзя хранить в папке, которую синхронизирует другое приложение: оно попало бы на сервер этого приложения в читаемом виде.

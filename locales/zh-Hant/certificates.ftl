@@ -105,3 +105,6 @@ trust-valid = 有效期間
 trust-valid-range = { $from } 至 { $until }
 trust-serial = 序號
 trust-and-more = ，另有 { $n } 個
+trust-managed-connections = 你的組織已將其設為連線可信任
+trust-managed-smime = 你的組織已將其設為 S/MIME 可信任
+trust-managed-both = 你的組織已將其設為連線和 S/MIME 可信任

@@ -201,6 +201,68 @@ pub fn lookup(email: &str, tls: native_tls::TlsConnector) -> Result<Option<(Vec<
     }
 }
 
+/// How a domain's Web Key Directory is set up (draft-koch-openpgp-webkey-
+/// service §3.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WkdMethod {
+    /// At `openpgpkey.<domain>`, its policy file there.
+    Advanced,
+    /// At the domain itself.
+    Direct,
+}
+
+/// What a domain's Web Key Directory serves for one address.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WkdProbe {
+    /// The method whose policy file is served, where one is (advanced
+    /// first: where it is set up, the direct one isn't asked).
+    pub method: Option<WkdMethod>,
+    /// What it serves for the address, and by which method.
+    pub key: Option<(WkdMethod, Vec<u8>)>,
+}
+
+/// Asks `email`'s domain's Web Key Directory for its policy file and the
+/// address's key, as a correspondent's lookup would (`lookup`): for the
+/// domain's owner to check what others find.
+pub fn wkd_probe(email: &str, tls: native_tls::TlsConnector) -> Result<WkdProbe> {
+    let urls = wkd_urls(email).with_context(|| t!("manage-extras-this-account-has-no-domain"))?;
+    let (_, domain) = email.trim().rsplit_once('@').unwrap_or_default();
+    let domain = domain.to_ascii_lowercase();
+    let client = http(tls)?;
+    let served = |url: &str| get(&client, url).filter(|r| r.status().is_success());
+    let mut probe = WkdProbe::default();
+    let advanced = served(&format!(
+        "https://openpgpkey.{domain}/.well-known/openpgpkey/{domain}/policy"
+    ))
+    .is_some();
+    let methods = if advanced {
+        probe.method = Some(WkdMethod::Advanced);
+        &[WkdMethod::Advanced][..]
+    } else {
+        if served(&format!("https://{domain}/.well-known/openpgpkey/policy")).is_some() {
+            probe.method = Some(WkdMethod::Direct);
+        }
+        // A domain without a policy file may still serve keys directly
+        // (the policy file is a should): asked both ways.
+        &[WkdMethod::Advanced, WkdMethod::Direct][..]
+    };
+    for method in methods {
+        let url = match method {
+            WkdMethod::Advanced => &urls[0],
+            WkdMethod::Direct => &urls[1],
+        };
+        if let Some(response) = served(url) {
+            let bytes = limited(response)?;
+            if !bytes.is_empty() {
+                probe.method.get_or_insert(*method);
+                probe.key = Some((*method, bytes));
+                break;
+            }
+        }
+    }
+    Ok(probe)
+}
+
 /// Normalizes an HKP keyserver address (such as `keyserver.ubuntu.com`,
 /// `hkps://keys.mailvelope.com`, or `https://pgp.example.org`) to its
 /// HTTPS `/pks/add` endpoint. Plain HTTP is refused.

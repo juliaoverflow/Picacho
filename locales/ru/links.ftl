@@ -22,3 +22,15 @@ links-links-to-open-without-asking = Ссылки на { $site } открыва�
 links-link-copied = Ссылка скопирована
 
 links-its-text-shows-but-it-goes-to = В тексте ссылки указано { $shown }, но она ведёт на { $site }.
+
+links-sender-borrows-a-name = В сообщении указано имя { $name }, но оно пришло с адреса { $address }, а не { $usual }, по которому вы знаете этого человека.
+
+links-sender-domain-look-alike-letters = Это сообщение пришло с { $domain }: там использованы похожие символы, чтобы выдать его за { $like }, домен, с которым вы переписываетесь.
+
+links-sender-domain-spelled-almost-like = Это сообщение пришло с { $domain }: он пишется почти как { $like }, домен, с которым вы переписываетесь, но это другой домен.
+
+links-sender-domain-adds-to = Это сообщение пришло с { $domain }: он добавляет слова к { $like }, домену, с которым вы переписываетесь, но это другой домен.
+
+links-trust-sender = Доверять отправителю
+
+links-mail-from-address-wont-be-questioned = Почта с { $address } больше не будет вызывать сомнений

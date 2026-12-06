@@ -41,6 +41,10 @@ widget-window-loading-receipts = Carregando recibos…
 
 widget-window-no-recent-receipts = Nenhum recibo recente
 
+widget-window-loading-trips = Carregando viagens…
+
+widget-window-no-upcoming-trips = Nenhuma viagem próxima
+
 widget-window-order = Pedido { $order }
 
 widget-window-refund = Reembolso
@@ -56,6 +60,8 @@ widget-window-calendar = Agenda
 widget-window-packages = Encomendas
 
 widget-window-receipts = Recibos
+
+widget-window-trips = Viagens
 
 widget-window-today = Hoje
 

@@ -95,6 +95,20 @@ local-ai-sort-the-inbox = Sort the inbox
 
 local-ai-sort-the-inbox-caption = A { $size } model reads each message's sender, subject and preview to choose its inbox category where the rules aren't sure, and learns from the mail you move
 
+local-ai-semantic-search = Search by meaning
+
+local-ai-semantic-search-caption = A { $size } model finds mail about what you search for, not only mail with its words: “flight confirmation from last autumn” finds the airline's booking from October. Each message's subject and text is read once, in the background
+
+local-ai-semantic-ready = { $count ->
+        [one] { $shown } message can be found by meaning.
+       *[other] All { $shown } messages can be found by meaning.
+    }
+
+local-ai-semantic-indexing = { $count ->
+        [one] Reading messages for search by meaning: { $done } of { $shown }…
+       *[other] Reading messages for search by meaning: { $done } of { $shown }…
+    }
+
 local-ai-picacho-learned-from-messages-you-moved = { $count ->
         [one] Picacho learned from { $count } message you moved to another category.
        *[other] Picacho learned from { $count } messages you moved to another category.
@@ -115,3 +129,28 @@ local-ai-ocr-looking = Looking for Tesseract…
 local-ai-ocr-found = Tesseract { $version }, reading { $languages }.
 
 local-ai-ocr-not-found = Tesseract isn't installed. Install it with your package manager (tesseract-ocr), Homebrew (brew install tesseract) or its Windows installer, then restart Picacho, or name the program in { $variable }.
+
+## Settings → Local AI → Writing help (src/display/compose_assist.rs)
+
+# The group's heading
+local-ai-writing-help = Writing help
+
+local-ai-writing-help-me-write = Help me write
+
+local-ai-writing-help-me-write-caption = In the composer, suggest replies, write out notes as a whole message, change a draft’s tone and proofread it. Runs on this device: nothing you write is sent anywhere or kept. Nothing runs until you ask.
+
+local-ai-writing-who = Who helps
+
+local-ai-writing-checking = Checking what this device has…
+
+# $service: "Apple Foundation Models", "Gemini Nano", "Qwen3 1.7B"; $language: a language's name
+local-ai-writing-ready = { $service } helps write in { $language }.
+
+# $model: "Qwen3 1.7B"; $language: a language's name
+local-ai-writing-plan-download = Download { $model } below to get help writing in { $language }.
+
+local-ai-writing-unavailable = Nothing on this device helps write in { $language }.
+
+local-ai-writing-replies-on-open = Suggest replies as you start one
+
+local-ai-writing-replies-on-open-caption = When you reply to a message and haven’t written anything yet, suggest a few short replies. Each suggestion runs the model on this device.

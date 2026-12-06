@@ -56,11 +56,15 @@ enum PicachoBackground {
 
     /// Asks to be woken, if checking in the background is on (and stops
     /// asking if it's off). Called as Picacho leaves the screen: off the
-    /// main thread, as reading the setting may open the store (an
+    /// main thread, as reading the setting (and scheduling the next
+    /// delivery's announcement) may open the store (an
     /// encrypted one's key from the Keychain), with a little background
     /// time asked for so it finishes before Picacho is suspended.
     static func schedule() {
         let work = {
+            // The next delivery of held mail is announced at its time,
+            // whether iOS wakes Picacho then or not (src/ios.rs).
+            picacho_ios_left_screen()
             if picacho_ios_background_enabled() {
                 submit()
             } else {

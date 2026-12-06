@@ -297,6 +297,9 @@ impl Backend {
             &chrono::Local::now().to_rfc2822(),
             &message_id,
         )?;
+        // Sent on as it came: unencrypted, never to someone a recipient
+        // rule requires encrypting mail to (`compose_rules`).
+        self.refuse_cleartext(a, &a.email, to, Some(&resent))?;
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         let s = self.credentials(a)?;

@@ -15,11 +15,27 @@ mod manage;
 mod sync;
 
 fn main() -> anyhow::Result<()> {
+    // Started by the console shim (`picacho-cli`, `bin\picacho.exe`),
+    // which waits for Picacho in a console or with pipes: joins its console
+    // for Ctrl+C, and lets it go below if this is a window. First, as it
+    // changes the environment.
+    #[cfg(windows)]
+    let shim = display::console_shim::take();
+    #[cfg(windows)]
+    if let Some(shim) = &shim {
+        shim.attach();
+    }
+    // A command (`picacho unread`, `search`, `sync`, `lock`, `compose`,
+    // `mcp`…) rather than a launch: see `display::cli`. `picacho mcp`'s
+    // standard output carries its protocol alone: `display::cli` points the
+    // process's own at standard error before serving.
+    let command = display::cli::parse(&std::env::args_os().skip(1).collect::<Vec<_>>());
     // Before any other thread starts. The background process (see below)
-    // keeps fewer of the allocator's arenas than the window's.
-    let background = std::env::args_os()
-        .nth(1)
-        .is_some_and(|a| a == display::resident::FLAG || a == display::resident::PUSHED_FLAG);
+    // and commands keep fewer of the allocator's arenas than the window's.
+    let background = command.is_some()
+        || std::env::args_os()
+            .nth(1)
+            .is_some_and(|a| a == display::resident::FLAG || a == display::resident::PUSHED_FLAG);
     manage::memory::configure(!background);
     // Before any window, tray icon or notification.
     #[cfg(windows)]
@@ -33,18 +49,34 @@ fn main() -> anyhow::Result<()> {
         sync::proxy::pac_worker();
         return Ok(());
     }
+    // Started by the attachment preview to draw a PDF's pages in a process
+    // of its own, held to limits (`manage::preview::pdf`).
+    if first.as_deref() == Some(std::ffi::OsStr::new(manage::preview::pdf::FLAG)) {
+        manage::preview::pdf::worker_main();
+        return Ok(());
+    }
     if first.as_deref() == Some(std::ffi::OsStr::new(sync::proton::VERIFY_FLAG)) {
-        // On standard input, not in the arguments (see `proton::verify_human`).
-        let mut url = String::new();
-        let _ = std::io::BufRead::read_line(&mut std::io::stdin().lock(), &mut url);
-        display::verify::run(url.trim());
+        // On standard input, not in the arguments (see `proton::verify_human`):
+        // the address, then the proxy to go through (or an empty line).
+        let (mut url, mut proxy) = (String::new(), String::new());
+        let mut input = std::io::stdin().lock();
+        let _ = std::io::BufRead::read_line(&mut input, &mut url);
+        let _ = std::io::BufRead::read_line(&mut input, &mut proxy);
+        drop(input);
+        display::verify::run(url.trim(), proxy.trim());
     }
     // Started by the window's process as it quits, to check mail in the
     // background with a small process of its own (`display::resident`).
+    // Or by a command line told `--ensure-background`, which follows.
     if first.as_deref() == Some(std::ffi::OsStr::new(display::resident::FLAG)) {
         if let Some(dir) = args.next() {
             manage::paths::start_log("background");
-            return display::resident::run(std::path::Path::new(&dir));
+            let dir = std::path::Path::new(&dir);
+            if args.next().as_deref() == Some(std::ffi::OsStr::new(display::resident::ENSURE_FLAG))
+            {
+                return display::resident::run_ensured(dir);
+            }
+            return display::resident::run(dir);
         }
         return Ok(());
     }
@@ -85,6 +117,39 @@ fn main() -> anyhow::Result<()> {
         }
         return Ok(());
     }
+    // Commands print what Picacho answers, or what went wrong, and exit
+    // with a status that says which: never to the log, nor opening a window
+    // but for a new message.
+    match command {
+        Some(Ok(invocation)) => std::process::exit(display::cli::run(invocation)),
+        Some(Err(usage)) => std::process::exit(display::cli::usage_error(&usage)),
+        None => {}
+    }
+    // A window. The shim waits until one is shown (`release`), so what
+    // stops Picacho before it (no such profile, a Picacho running but not
+    // answering) reaches the shim's standard error and exit status.
+    #[cfg(windows)]
+    let mut shim = shim;
+    #[cfg(windows)]
+    let mut release = || {
+        if let Some(shim) = shim.take() {
+            shim.release();
+        }
+    };
+    #[cfg(not(windows))]
+    let mut release = || {};
+    let opened = open(&mut release);
+    #[cfg(windows)]
+    if let (Err(error), Some(shim)) = (&opened, &shim) {
+        shim.report(&format!("{error:#}"));
+    }
+    opened
+}
+
+/// Picacho's window (or the Profile Manager's, or the recovery window's),
+/// or the Picacho already running shown. `release` lets the console shim
+/// go, right before a window is shown.
+fn open(release: &mut dyn FnMut()) -> anyhow::Result<()> {
     // Picacho's folder (`~/.picacho` on Linux; see `manage::paths`), with
     // what earlier versions kept elsewhere moved into it.
     manage::paths::prepare();
@@ -117,6 +182,7 @@ fn main() -> anyhow::Result<()> {
                 }
                 Some(chosen) if asked.manager || chosen.ask_at_start => {
                     if let Some(registry) = registry.take() {
+                        release();
                         display::run_profile_manager(registry, requests);
                     }
                     return Ok(());
@@ -150,12 +216,16 @@ fn main() -> anyhow::Result<()> {
         display::launch::push(r);
     }
     match manage::store::Store::open(&path) {
-        Ok(store) => display::run(std::sync::Arc::new(store), listener),
+        Ok(store) => {
+            release();
+            display::run(std::sync::Arc::new(store), listener)
+        }
         // An encrypted database whose key is gone, a keychain that refused:
         // a window says so and offers what can be done, rather than the
         // app quitting with a message nobody sees.
         Err(e) => {
             eprintln!("Picacho: {e:#}");
+            release();
             display::run_recovery(path, e, listener);
         }
     }

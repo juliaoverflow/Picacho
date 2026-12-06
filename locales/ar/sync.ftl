@@ -1170,3 +1170,15 @@ sync-ews-share-not-an-address = اكتب عنوان الشخص المراد ال
 sync-oauth-dropbox-port-busy = تطبيق آخر يستخدم المنفذ { $port }، حيث يعيد Dropbox تسجيل الدخول. أغلقه وحاول مرة أخرى.
 sync-oauth-dropbox-not-registered = ليس في هذا الإصدار من Picacho مفتاح تطبيق Dropbox (PICACHO_DROPBOX_APP_KEY في الإعدادات ← المطوّر ← الضبط).
 sync-proton-drive-no-access = لا يمنح Proton الجلسة التي سجّل Picacho الدخول بها ({ $app }) أي صلاحية وصول إلى Proton Drive. نطاقاتها: { $scopes }.
+
+# src/sync/fido_secret.rs: security keys' hmac-secret.
+
+fido-secret-this-security-key-isnt-set-up = لم يُعدّ مفتاح الأمان هذا لهذا الغرض. استخدم مفتاحًا آخر، أو أعدّ هذا المفتاح في الإعدادات ← الخصوصية.
+
+fido-secret-this-security-key-has-no-hmac-secret = لا يستطيع مفتاح الأمان هذا الاحتفاظ بسرّ لـ Picacho (ينقصه امتداد hmac-secret في FIDO2). معظم مفاتيح FIDO2 تدعمه، أما مفاتيح U2F القديمة فلا.
+
+fido-secret-this-security-key-no-longer-verifies = أُعدّ مفتاح الأمان هذا مع رقم PIN الخاص به، لكنه بلا رقم الآن (هل أُعيد ضبطه؟). عيّن له رقم PIN من جديد، أو استخدم مفتاحًا آخر.
+
+fido-secret-the-security-key-didnt-answer = لم يستجب مفتاح الأمان. حاول مرة أخرى.
+
+sync-smtp-the-plus-address-tag-isnt-valid = لا يمكن أن يكون «{ $tag }» وسمًا لعنوان بعلامة +: استخدم الحروف والأرقام و«-» و«_» و«.» حتى 40، على عنوان ليس فيه «+».

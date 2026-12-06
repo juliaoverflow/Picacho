@@ -26,10 +26,19 @@
   has no Widgets Board, registering does nothing, and what it did is in
   %TEMP%\Picacho\widgets-registration.log.
 
+  The command line: picacho.exe is a GUI program (no console window when
+  opened), which shells don't wait for. The console shim built beside it,
+  picacho-cli.exe (src/shim/main.rs), is installed as
+  INSTALLDIR\bin\picacho.exe, and that folder is added to the user's PATH
+  (and taken off again on uninstall): `picacho unread` in a terminal, or
+  `picacho mcp` as an AI agent's MCP server, runs the shim, which starts
+  INSTALLDIR\picacho.exe and waits for it. INSTALLDIR itself stays off
+  PATH, so `picacho` always finds the shim.
+
   Variables (-d on the command line):
     Version         the MSI's version, major.minor.patch (Cargo.toml's)
-    ExeDir          the folder with picacho.exe and, for GNU builds,
-                    WebView2Loader.dll (MSVC builds link it in)
+    ExeDir          the folder with picacho.exe, picacho-cli.exe and, for
+                    GNU builds, WebView2Loader.dll (MSVC builds link it in)
     WebView2Loader  "yes" to install WebView2Loader.dll
     Widgets         "yes" to install the widgets (with their fragment)
     WidgetsDir      the staged widgets' folder, which the fragment names
@@ -94,6 +103,7 @@
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="ProgramsFolder" Name="Programs">
         <Directory Id="INSTALLDIR" Name="Picacho">
+          <Directory Id="BINDIR" Name="bin" />
           <?if $(var.Widgets) = "yes" ?>
           <Directory Id="WIDGETSDIR" Name="Widgets" />
           <?endif?>
@@ -117,6 +127,19 @@
                        Name="WebView2Loader" Type="integer" Value="1" KeyPath="yes" />
       </Component>
       <?endif?>
+    </DirectoryRef>
+
+    <!-- The command line: the console shim as bin\picacho.exe, its folder
+         at the end of the user's PATH while Picacho is installed. -->
+    <DirectoryRef Id="BINDIR">
+      <Component Id="CommandLine" Guid="D4A7E2C9-1B6F-4E38-9C05-7F2A8B3D6E91">
+        <File Id="PicachoCliFile" Source="$(var.ExeDir)\picacho-cli.exe" Name="picacho.exe" KeyPath="no" />
+        <Environment Id="PathBin" Name="PATH" Value="[BINDIR]" Part="last"
+                     Action="set" System="no" Permanent="no" />
+        <RegistryValue Root="HKCU" Key="Software\Pinal Tech\Picacho"
+                       Name="CommandLine" Type="integer" Value="1" KeyPath="yes" />
+        <RemoveFolder Id="RemoveBinDir" On="uninstall" />
+      </Component>
     </DirectoryRef>
 
     <!-- Picacho in Windows' Default apps: the mailto: protocol, .eml and
@@ -173,6 +196,7 @@
       <ComponentRef Id="PicachoExe" />
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DefaultApp" />
+      <ComponentRef Id="CommandLine" />
       <?if $(var.WebView2Loader) = "yes" ?>
       <ComponentRef Id="WebView2Loader" />
       <?endif?>

@@ -33,6 +33,15 @@ fn forwards(mode: u8) -> bool {
     matches!(mode, 3 | 4)
 }
 
+/// Part of a message quoted on its own in a reply (a hunk of a patch, to
+/// comment under it): as plain text, each line behind `>`, and as
+/// Markdown for a formatted reply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Excerpt {
+    pub(super) plain: String,
+    pub(super) markdown: String,
+}
+
 impl MailApp {
     /// Starts a new message (mode 0), a reply (1), a reply to all (2), a
     /// forward (3, with the original's attachments), a forward as an
@@ -108,6 +117,61 @@ impl MailApp {
         }
     }
 
+    /// Answers `original` quoting just `excerpt` (rather than the whole
+    /// message), the writer writing under it: a reply (to everyone, if
+    /// Reply does that) in `placement`, or where replies open. A reply already open to the
+    /// message gets the excerpt where its writer writes, so several hunks
+    /// can be quoted and answered in turn.
+    pub(super) fn reply_quoting(
+        &mut self,
+        original: Mail,
+        excerpt: Excerpt,
+        placement: Option<Placement>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.onboarding {
+            return;
+        }
+        if let Some(open) = self.open_answer(&original, false, cx) {
+            open.update(cx, |c, cx| {
+                c.minimized = false;
+                cx.notify();
+            });
+            match open.read(cx).window {
+                Some(handle) => {
+                    let _ = handle.update(cx, |_, w, cx| {
+                        open.update(cx, |c, cx| c.insert_excerpt(&excerpt, w, cx));
+                        w.activate_window();
+                    });
+                }
+                None => {
+                    open.update(cx, |c, cx| c.insert_excerpt(&excerpt, w, cx));
+                    if open.read(cx).placement == Placement::Inline {
+                        self.scroll_reader_to_end(w);
+                    }
+                }
+            }
+            cx.notify();
+            return;
+        }
+        let mode = if self.compose_options.default_reply_all {
+            2
+        } else {
+            1
+        };
+        self.compose_answer(
+            mode,
+            Some(original),
+            placement,
+            None,
+            None,
+            Some(excerpt),
+            w,
+            cx,
+        );
+    }
+
     /// A new message to `to` (an address list), sent from the account of
     /// the open message, as from a reader's address menu.
     pub(super) fn compose_to(&mut self, to: String, w: &mut Window, cx: &mut Context<Self>) {
@@ -177,6 +241,23 @@ impl MailApp {
         placement: Option<Placement>,
         to: Option<String>,
         intro: Option<String>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.compose_answer(mode, original, placement, to, intro, None, w, cx);
+    }
+
+    /// `compose_with`, a reply quoting only `excerpt` where one is given
+    /// (`reply_quoting`).
+    #[allow(clippy::too_many_arguments)]
+    fn compose_answer(
+        &mut self,
+        mode: u8,
+        original: Option<Mail>,
+        placement: Option<Placement>,
+        to: Option<String>,
+        intro: Option<String>,
+        excerpt: Option<Excerpt>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -309,6 +390,16 @@ impl MailApp {
                 {
                     draft.identity = i.id.clone();
                 }
+                // Sent to a plus address of the account's, or of one of its
+                // other addresses (you+tag@domain): answer from it.
+                if draft.send_as.is_empty()
+                    && let Some((identity, tag)) = account
+                        .as_ref()
+                        .and_then(|a| crate::manage::subaddress::reply_tag(m, a))
+                {
+                    draft.identity = identity;
+                    draft.plus_tag = tag;
+                }
                 // A mailbox kept to its aliases answers its own sent mail as
                 // the alias it went out as.
                 let mask = self.mask_for(m);
@@ -336,10 +427,15 @@ impl MailApp {
                     if let Some(a) = &account {
                         mine.extend(a.identities.iter().map(|i| i.email.as_str()));
                     }
+                    // Nor do their plus addresses (you+tag@domain).
+                    let mut mailboxes = vec![own.as_str()];
+                    if let Some(a) = &account {
+                        mailboxes.extend(a.identities.iter().map(|i| i.email.as_str()));
+                    }
                     let (to, cc) = match &list_post {
                         // Only the list: its members get it from there.
                         Some(list) => (list.clone(), String::new()),
-                        None => reply_recipients(m, mode == 2, &mine),
+                        None => reply_recipients(m, mode == 2, &mine, &mailboxes),
                     };
                     // Reverse aliases show as the contacts they stand for;
                     // sending routes them through the alias again.
@@ -358,7 +454,18 @@ impl MailApp {
                         .to_string();
                 }
                 let quoted = masked(&m.body.clone().unwrap_or_default());
-                let quote = if mode == 4 {
+                let quote = if let Some(excerpt) = excerpt.as_ref().filter(|_| !forward) {
+                    // Only the part quoted, under the usual attribution.
+                    let intro = crate::i18n::in_outgoing(|| {
+                        t!("outgoing-wrote", date = date_full(m.date), name = sender)
+                    });
+                    let part = if draft.formatted {
+                        &excerpt.markdown
+                    } else {
+                        &excerpt.plain
+                    };
+                    format!("{intro}\n{}", masked(part.trim_end()))
+                } else if mode == 4 {
                     // The message itself goes as an attachment.
                     String::new()
                 } else if forward {
@@ -405,13 +512,25 @@ impl MailApp {
             }
         };
         // `intro` (a suggested reply) is written in where the writer writes.
-        let parts = composing::arrange(
-            &options,
-            intro.unwrap_or_default(),
-            quote,
-            !signature.text.is_empty(),
-            forward,
-        );
+        let parts = if excerpt.is_some() && !forward && !quote.is_empty() {
+            // A quoted excerpt is answered under it, as a review is.
+            let mut parts = vec![
+                composing::Part::Quote(quote),
+                composing::Part::Written(intro.unwrap_or_default()),
+            ];
+            if !signature.text.is_empty() {
+                parts.push(composing::Part::Signature);
+            }
+            parts
+        } else {
+            composing::arrange(
+                &options,
+                intro.unwrap_or_default(),
+                quote,
+                !signature.text.is_empty(),
+                forward,
+            )
+        };
         let delimited = options.signature_delimiter;
         draft.body = composing::render_parts(&parts, &signature, delimited);
         if draft.formatted {
@@ -431,6 +550,10 @@ impl MailApp {
                 fwd::default_alias(&self.forwarding, &self.accounts, &draft.account)
         {
             draft.send_as = alias;
+        }
+        // An alias is an address of its own: no plus tag goes with it.
+        if !draft.send_as.is_empty() {
+            draft.plus_tag.clear();
         }
         // The sender's automatic Cc and Bcc, in their fields to be seen.
         let (cc, bcc) = crate::manage::auto_copies::of_sender(account.as_ref(), &draft);
@@ -542,6 +665,7 @@ impl MailApp {
         let from = as_new_from(m, account, &aliases);
         draft.identity = from.identity;
         draft.send_as = from.send_as;
+        draft.plus_tag = from.plus_tag;
         let mask = self.mask_for(m);
         if let Some(k) = &mask {
             // A mailbox kept to its aliases sends its own mail again as
@@ -575,6 +699,10 @@ impl MailApp {
                 fwd::default_alias(&self.forwarding, &self.accounts, &draft.account)
         {
             draft.send_as = alias;
+        }
+        // An alias is an address of its own: no plus tag goes with it.
+        if !draft.send_as.is_empty() {
+            draft.plus_tag.clear();
         }
         // The sender's automatic Cc and Bcc, in their fields to be seen.
         let (cc, bcc) = crate::manage::auto_copies::of_sender(Some(account), &draft);
@@ -666,6 +794,25 @@ impl MailApp {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<Composer>> {
+        self.open_composer_with(draft, placement, answers, None, w, cx)
+    }
+
+    /// `open_composer`, the recipient rules' state carried from the
+    /// composer the draft was in (`rules`, when moved to another place).
+    /// A new draft gets every rule; one written before, only the
+    /// encryption they require (`Composer::start_rules`).
+    fn open_composer_with(
+        &mut self,
+        draft: Draft,
+        placement: Placement,
+        answers: Option<String>,
+        rules: Option<super::composer::RulesState>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<Composer>> {
+        // Kept before (a saved draft), its format and signature were
+        // settled as it was written.
+        let fresh = rules.is_none() && !matches!(self.backend.store.draft(&draft.id), Ok(Some(_)));
         // A phone has one window: every composer covers it. An iPad opens
         // one in a window of its own (a scene) where asked to.
         let placement = match placement {
@@ -703,6 +850,10 @@ impl MailApp {
                         });
                         composer.update(cx, |c, cx| {
                             c.window = Some(window.window_handle());
+                            if let Some(rules) = rules {
+                                c.rules = rules;
+                            }
+                            c.start_rules(fresh, window, cx);
                             c.focus_first(window, cx);
                         });
                         window::detached_opened(window);
@@ -750,6 +901,10 @@ impl MailApp {
             composer.update(cx, |c, cx| {
                 c.answers = answers.clone();
                 c.mobile = mobile;
+                if let Some(rules) = rules {
+                    c.rules = rules;
+                }
+                c.start_rules(fresh, w, cx);
                 c.focus_first(w, cx);
             });
             composer
@@ -767,6 +922,15 @@ impl MailApp {
             c.when = when;
             c.directories = directories;
             c.set_forwarding(fwd::sendable(&self.forwarding), services, alias_only)
+        });
+        // Writing help as Settings says; replies suggested as a new reply
+        // opens, where asked for.
+        let (assist, replies) = (self.writing.on, self.writing.replies_on_open);
+        composer.update(cx, |c, cx| {
+            c.set_assist(assist, replies, cx);
+            if fresh {
+                c.suggest_replies_on_open(cx);
+            }
         });
         // The From menu should not offer aliases deleted elsewhere.
         self.refresh_aliases_due(super::views::ALIAS_REFRESH_SOON, cx);
@@ -830,6 +994,10 @@ impl MailApp {
             ComposerEvent::SaveTemplate(t) => self.save_template(t.clone(), cx),
             ComposerEvent::Merge(drafts) => self.merge_send(composer, drafts.clone(), cx),
             ComposerEvent::SaveSnippet(snippet) => self.save_snippet(snippet.clone(), cx),
+            ComposerEvent::AssistSettings => {
+                self.handle(Action::Settings, w, cx);
+                self.handle(Action::SettingsPage(Page::LocalAi), w, cx);
+            }
         }
         cx.notify();
     }
@@ -862,6 +1030,7 @@ impl MailApp {
         for composer in &self.composers {
             composer.update(cx, |c, cx| {
                 c.options = options.clone();
+                c.compose_options_changed();
                 cx.notify();
             });
         }
@@ -944,9 +1113,9 @@ impl MailApp {
             });
             return;
         }
-        let draft = composer.update(cx, |c, cx| c.snapshot(cx));
+        let (draft, rules) = composer.update(cx, |c, cx| (c.snapshot(cx), c.rules.carried()));
         self.close_composer(&composer, cx);
-        self.open_composer(draft, placement, None, w, cx);
+        self.open_composer_with(draft, placement, None, Some(rules), w, cx);
     }
 
     /// Removes a composer from view, closing its window if it has one.
@@ -1684,6 +1853,8 @@ impl MailApp {
                 ComposerEvent::SaveTemplate(t) => this.save_template(t.clone(), cx),
                 ComposerEvent::Merge(drafts) => this.merge_send(composer, drafts.clone(), cx),
                 ComposerEvent::SaveSnippet(snippet) => this.save_snippet(snippet.clone(), cx),
+                // Opening Settings needs the window; the next render does it.
+                ComposerEvent::AssistSettings => this.pending_assist_settings = true,
             }
             cx.notify();
         });
@@ -1942,76 +2113,9 @@ fn clamp_origin(o: Point<Pixels>, w: f32, h: f32, vw: f32, vh: f32) -> (f32, f32
     (x, y)
 }
 
-/// "Re: …" or "Fwd: …", without stacking prefixes.
-pub(super) fn reply_subject(subject: &str, forward: bool) -> String {
-    let lower = subject.trim_start().to_lowercase();
-    if forward {
-        if lower.starts_with("fwd:") || lower.starts_with("fw:") {
-            subject.to_string()
-        } else {
-            format!("Fwd: {subject}")
-        }
-    } else if lower.starts_with("re:") {
-        subject.to_string()
-    } else {
-        format!("Re: {subject}")
-    }
-}
-
-/// To and Cc for a reply: the sender (or where they asked replies to go);
-/// for Reply All also everyone else on To and Cc, never yourself. `own`
-/// holds your addresses: the account's first, then the alias it was sent
-/// to. Only the account's marks mail as your own sent message: addy.io
-/// forwards mail as if it came from the alias.
-pub(super) fn reply_recipients(m: &Mail, all: bool, own: &[&str]) -> (String, String) {
-    let own: Vec<&str> = own.iter().copied().filter(|o| !o.is_empty()).collect();
-    let mut seen: HashSet<String> = own.iter().map(|o| o.to_lowercase()).collect();
-    let format = |name: Option<String>, email: &str| match name {
-        Some(n) if !n.is_empty() && n != email => {
-            if n.contains([',', '"']) {
-                format!("\"{}\" <{email}>", n.replace('"', ""))
-            } else {
-                format!("{n} <{email}>")
-            }
-        }
-        _ => email.to_string(),
-    };
-    let mut to = vec![];
-    // Replying to your own sent message answers its recipients.
-    if own.first().is_some_and(|o| m.from.eq_ignore_ascii_case(o)) {
-        for (name, email) in crate::sync::smtp::recipients(&m.to).unwrap_or_default() {
-            if seen.insert(email.to_lowercase()) {
-                to.push(format(name, &email));
-            }
-        }
-    } else {
-        // Alias services and mailing lists name their reply address in
-        // Reply-To; the sender is then left out, as mail clients do.
-        let reply_to = crate::sync::smtp::recipients(&m.reply_to).unwrap_or_default();
-        if !reply_to.is_empty() {
-            seen.insert(m.from.to_lowercase());
-            for (name, email) in reply_to {
-                if seen.insert(email.to_lowercase()) {
-                    to.push(format(name, &email));
-                }
-            }
-        } else if !m.from.is_empty() {
-            seen.insert(m.from.to_lowercase());
-            to.push(format(Some(m.sender.clone()), &m.from));
-        }
-    }
-    let mut cc = vec![];
-    if all {
-        for list in [m.to.as_str(), m.cc()] {
-            for (name, email) in crate::sync::smtp::recipients(list).unwrap_or_default() {
-                if seen.insert(email.to_lowercase()) {
-                    cc.push(format(name, &email));
-                }
-            }
-        }
-    }
-    (to.join(", "), cc.join(", "))
-}
+pub(super) use crate::manage::composing::{
+    alias_addressed, identity_addressed, reply_recipients, reply_subject,
+};
 
 /// Who Edit as New sends a message again as.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -2020,6 +2124,8 @@ pub(super) struct AsNewFrom {
     pub identity: String,
     /// An alias it sends as (`Draft::send_as`).
     pub send_as: String,
+    /// The plus-addressing tag it goes from (`Draft::plus_tag`).
+    pub plus_tag: String,
     /// The message is your own: it came from one of your addresses.
     pub own: bool,
 }
@@ -2036,6 +2142,13 @@ pub(super) fn as_new_from(m: &Mail, a: &Account, aliases: &[fwd::SendAlias]) -> 
         return out;
     }
     if from.eq_ignore_ascii_case(a.email.trim()) {
+        out.own = true;
+        return out;
+    }
+    // Your own, from a plus address of yours: from it again.
+    if let Some((identity, tag)) = crate::manage::subaddress::sender_tag(from, a) {
+        out.identity = identity;
+        out.plus_tag = tag;
         out.own = true;
         return out;
     }
@@ -2057,47 +2170,15 @@ pub(super) fn as_new_from(m: &Mail, a: &Account, aliases: &[fwd::SendAlias]) -> 
     }
     if let Some(alias) = alias_addressed(m, aliases) {
         out.send_as = alias.email.clone();
-    } else if let Some(i) = identity_addressed(m, a) {
+        return out;
+    }
+    if let Some(i) = identity_addressed(m, a) {
         out.identity = i.id.clone();
     }
-    out
-}
-
-/// The sendable alias a message was addressed to, if any.
-pub(super) fn alias_addressed<'a>(
-    m: &Mail,
-    aliases: &'a [fwd::SendAlias],
-) -> Option<&'a fwd::SendAlias> {
-    aliases
-        .iter()
-        .find(|a| addressed(m).contains(&a.email.to_lowercase()))
-}
-
-/// The account's other address a message was sent to (To or Cc), if any.
-pub(super) fn identity_addressed<'a>(
-    m: &Mail,
-    a: &'a Account,
-) -> Option<&'a crate::manage::model::Identity> {
-    if a.identities.is_empty() {
-        return None;
-    }
-    let addressed = addressed(m);
-    a.identities
-        .iter()
-        .find(|i| addressed.contains(&i.email.to_lowercase()))
-}
-
-/// The addresses a message was sent to, lowercase: To and Cc, then the one
-/// it was delivered to (Delivered-To, RFC 9228), which names the person's
-/// own address also when they got it by Bcc or through a list.
-fn addressed(m: &Mail) -> Vec<String> {
-    let mut out: Vec<String> = [m.to.as_str(), m.cc()]
-        .into_iter()
-        .flat_map(|list| crate::sync::smtp::recipients(list).unwrap_or_default())
-        .map(|(_, email)| email.to_lowercase())
-        .collect();
-    if !m.delivered_to().is_empty() {
-        out.push(m.delivered_to().to_owned());
+    // Sent to a plus address of yours: from it, as a reply would be.
+    if let Some((identity, tag)) = crate::manage::subaddress::reply_tag(m, a) {
+        out.identity = identity;
+        out.plus_tag = tag;
     }
     out
 }
@@ -2215,10 +2296,10 @@ mod tests {
         };
         m.set_cc("cy@example.com, ana@example.com");
         assert_eq!(
-            reply_recipients(&m, false, &["me@example.com"]),
+            reply_recipients(&m, false, &["me@example.com"], &[]),
             ("Ana <ana@example.com>".into(), String::new())
         );
-        let (to, cc) = reply_recipients(&m, true, &["ME@example.com"]);
+        let (to, cc) = reply_recipients(&m, true, &["ME@example.com"], &[]);
         assert_eq!(to, "Ana <ana@example.com>");
         assert_eq!(cc, "Bo <bo@example.com>, cy@example.com");
         // Replying to your own sent message goes to its recipients.
@@ -2228,9 +2309,39 @@ mod tests {
             ..Mail::default()
         };
         assert_eq!(
-            reply_recipients(&sent, false, &["me@example.com"]).0,
+            reply_recipients(&sent, false, &["me@example.com"], &[]).0,
             "bo@example.com"
         );
+    }
+
+    /// Your plus addresses are you: never answered, and your own mail
+    /// from one is answered to its recipients.
+    #[test]
+    fn replies_never_go_to_your_plus_addresses() {
+        let mut m = Mail {
+            from: "ana@example.org".into(),
+            sender: "Ana".into(),
+            to: "Me <ME+shop@example.com>, bo@example.org, desk+x@shop.example".into(),
+            ..Mail::default()
+        };
+        m.set_cc("me+other@example.com, cy@example.org");
+        let mailboxes = ["me@example.com", "desk@shop.example"];
+        let (to, cc) = reply_recipients(&m, true, &["me@example.com"], &mailboxes);
+        assert_eq!(to, "Ana <ana@example.org>");
+        assert_eq!(cc, "bo@example.org, cy@example.org");
+        // Others' plus addresses are theirs.
+        m.to = "you+shop@example.com".into();
+        m.set_cc("");
+        let (_, cc) = reply_recipients(&m, true, &["me@example.com"], &mailboxes);
+        assert_eq!(cc, "you+shop@example.com");
+        // Sent from a plus address of yours: to its recipients.
+        let sent = Mail {
+            from: "me+shop@example.com".into(),
+            to: "orders@shop.example, me+shop@example.com".into(),
+            ..Mail::default()
+        };
+        let (to, _) = reply_recipients(&sent, false, &["me@example.com"], &mailboxes);
+        assert_eq!(to, "orders@shop.example");
     }
 
     #[test]
@@ -2244,7 +2355,7 @@ mod tests {
             ..Mail::default()
         };
         let own = ["me@example.com", "shop@me.anonaddy.com"];
-        let (to, cc) = reply_recipients(&m, true, &own);
+        let (to, cc) = reply_recipients(&m, true, &own, &[]);
         assert_eq!(to, "shop+ana=example.org@me.anonaddy.com");
         assert_eq!(cc, "bo@example.com");
         let aliases = [fwd::SendAlias {
@@ -2347,6 +2458,32 @@ mod tests {
                 &aliases
             ),
             AsNewFrom::default()
+        );
+        // Your own from a plus address, and others' mail to one: from it.
+        let tagged = as_new_from(
+            &mail(Folder::Sent, "me+shop@example.com", "ana@example.org"),
+            &a,
+            &aliases,
+        );
+        assert_eq!(
+            tagged,
+            AsNewFrom {
+                plus_tag: "shop".into(),
+                own: true,
+                ..Default::default()
+            }
+        );
+        assert_eq!(
+            as_new_from(
+                &mail(Folder::Inbox, "rae@example.org", "me+news@work.example"),
+                &a,
+                &aliases
+            ),
+            AsNewFrom {
+                identity: "work".into(),
+                plus_tag: "news".into(),
+                ..Default::default()
+            }
         );
     }
 }

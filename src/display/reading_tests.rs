@@ -1052,6 +1052,52 @@ fn remote_content_loads_for_allowed_senders_and_domains(cx: &mut TestAppContext)
     restarted.read_with(cx, |this, _| assert!(this.remote_senders.is_empty()));
 }
 
+/// The reader shows quietly how many open-tracking pixels the email asked
+/// for and didn't get, the services by name in its label; an email with
+/// none shows nothing.
+#[gpui::test]
+fn the_reader_shows_how_many_trackers_were_blocked(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    view.update_in(cx, |this, _, cx| {
+        this.messages[0].html = Some(
+            "<p>Hi <img src='https://example.com/logo.png' width='200'>\
+             <img src='https://us1.list-manage.com/track/open.php?u=1&id=2'>\
+             <img src='https://pixel.example.net/o.gif' width='1' height='1'></p>"
+                .into(),
+        );
+        this.messages[1].html =
+            Some("<p>No trackers <img src='https://example.com/a.png'></p>".into());
+        this.selected = Some(this.messages[0].id.clone());
+        cx.notify();
+    });
+    let mut shown = false;
+    for _ in 0..250 {
+        frame(cx);
+        cx.run_until_parked();
+        if cx.debug_bounds("email-trackers-blocked").is_some() {
+            shown = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(shown, "the tracker indicator never showed");
+    view.read_with(cx, |this, cx| {
+        let trackers = this.html_view.read(cx).blocked_trackers().clone();
+        assert_eq!(trackers.count, 2);
+        assert_eq!(trackers.providers, ["Mailchimp"]);
+        assert!(super::trackers_blocked_text(&trackers).contains("Mailchimp"));
+    });
+    view.update_in(cx, |this, _, cx| {
+        this.selected = Some(this.messages[1].id.clone());
+        cx.notify();
+    });
+    for _ in 0..10 {
+        frame(cx);
+        cx.run_until_parked();
+    }
+    assert!(cx.debug_bounds("email-trackers-blocked").is_none());
+}
+
 /// A message labelled in one encoding but written in another is read
 /// again in the one chosen from its menu, and as labelled once that's
 /// undone; the choice is kept per message.

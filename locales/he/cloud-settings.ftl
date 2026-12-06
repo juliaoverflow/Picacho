@@ -51,3 +51,9 @@ cloud-settings-dropbox-links-expire-caption = קישורים שפוקעים דו
 cloud-settings-icloud-explained = הקבצים נכנסים לתיקייה של Picacho ב-iCloud Drive, ו-iCloud יוצר קישור שכל אחד יכול להוריד ממנו עותק לאחר שהעלה אותם. iCloud קובע כמה זמן הקישורים עובדים.
 cloud-settings-no-proton-account = הוסיפו חשבון Proton (שנכנסו אליו ישירות ל-Proton, לא דרך Bridge) כדי להשתמש ב-Proton Drive שלו.
 cloud-settings-proton-account-caption = ה-Proton Drive שלו עצמו, דרך הכניסה של החשבון. הקבצים מוצפנים במכשיר הזה לפני שהם מועלים; הקישורים נושאים את הסיסמה שלהם אחרי ה-#.
+
+cloud-settings-not-allowed = { $host } מוגדר, אך הארגון שלכם אינו מתיר אותו: קבצים מצורפים גדולים נשלחים בדואר.
+
+cloud-settings-turned-off-by-organization = הארגון שלכם אינו מתיר לשתף קבצים מצורפים גדולים מאחסון בענן.
+
+cloud-settings-limited-by-organization = הארגון שלכם מתיר רק את האחסונים הרשומים כאן.
