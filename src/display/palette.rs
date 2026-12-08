@@ -1374,7 +1374,7 @@ fn command_icon(name: &str) -> &'static str {
 }
 
 /// A character as matching sees it: lowercase, without accents.
-fn fold(c: char) -> char {
+pub(super) fn fold(c: char) -> char {
     let base = std::iter::once(c).nfd().next().unwrap_or(c);
     base.to_lowercase().next().unwrap_or(base)
 }

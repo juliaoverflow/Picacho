@@ -220,8 +220,18 @@ final class UnifiedPush {
     public static final class Receiver extends BroadcastReceiver {
         @Override
         public void onReceive(Context context, Intent intent) {
+            if (intent == null) {
+                return;
+            }
             String action = intent.getAction();
-            String token = intent.getStringExtra("token");
+            String token;
+            try {
+                // The first extra read unparcels them all: any app can send
+                // one this app has no class for, which throws.
+                token = intent.getStringExtra("token");
+            } catch (RuntimeException e) {
+                return;
+            }
             if (action == null || token == null || !handled(action)) {
                 return;
             }

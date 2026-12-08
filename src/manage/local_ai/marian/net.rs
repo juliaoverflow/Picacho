@@ -12,6 +12,7 @@ use candle_core::{DType, Device, Module, Result, Tensor};
 use candle_nn::{Activation, Embedding, LayerNorm};
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::io::{Read, Seek};
 use std::sync::Arc;
 
 /// What of Hugging Face's config.json the network needs.
@@ -115,12 +116,11 @@ struct Weights {
 }
 
 impl Weights {
-    fn read(gguf: &[u8], device: &Device) -> Result<Self> {
-        let mut reader = std::io::Cursor::new(gguf);
-        let content = gguf_file::Content::read(&mut reader)?;
+    fn read<R: Read + Seek>(reader: &mut R, device: &Device) -> Result<Self> {
+        let content = gguf_file::Content::read(reader)?;
         let mut tensors = HashMap::new();
         for name in content.tensor_infos.keys() {
-            let t = content.tensor(&mut reader, name, device)?;
+            let t = content.tensor(reader, name, device)?;
             tensors.insert(name.clone(), Arc::new(t));
         }
         Ok(Self {
@@ -376,7 +376,10 @@ impl DecoderLayer {
 pub struct Network {
     cfg: Config,
     device: Device,
-    embed: Embedding,
+    /// The shared embedding, kept quantized: rows are dequantized as
+    /// they're looked up, not the whole table up front (some 125 MB in
+    /// f32 for a 60k-word vocabulary).
+    embed: Arc<QTensor>,
     positions: Positions,
     encoder: Vec<EncoderLayer>,
     decoder: Vec<DecoderLayer>,
@@ -386,13 +389,29 @@ pub struct Network {
 }
 
 impl Network {
-    /// The network from `config` and its GGUF weights.
+    /// The network from `config` and its GGUF weights (for
+    /// `models/translation/tool`, which holds them in memory).
+    #[allow(dead_code)]
     pub fn load(cfg: Config, gguf: &[u8]) -> Result<Self> {
+        Self::read(cfg, &mut std::io::Cursor::new(gguf))
+    }
+
+    /// The network from `config` and its GGUF weights, read from `reader`
+    /// (a file's, say, without holding all of it in memory first).
+    pub fn read<R: Read + Seek>(cfg: Config, reader: &mut R) -> Result<Self> {
         cfg.check().map_err(candle_core::Error::Msg)?;
         let device = Device::Cpu;
-        let w = Weights::read(gguf, &device)?;
+        let w = Weights::read(reader, &device)?;
         let shared = w.q("model.shared.weight")?;
-        let embed = Embedding::new(shared.dequantize(&device)?, cfg.d_model);
+        match shared.shape().dims() {
+            [_, d] if *d == cfg.d_model && d.is_multiple_of(shared.dtype().block_size()) => {}
+            _ => {
+                return Err(candle_core::Error::Msg(
+                    "the shared embedding's shape is wrong".into(),
+                ));
+            }
+        }
+        let embed = shared.clone();
         let encoder = (0..cfg.encoder_layers)
             .map(|i| EncoderLayer::new(&w, &cfg, &format!("model.encoder.layers.{i}")))
             .collect::<Result<_>>()?;
@@ -427,7 +446,7 @@ impl Network {
     }
 
     fn embedded(&self, ids: &Tensor, past: usize) -> Result<Tensor> {
-        let mut xs = ids.apply(&self.embed)?;
+        let mut xs = self.embed.embedding(ids)?;
         if let Some(s) = self.scale {
             xs = (xs * s)?;
         }

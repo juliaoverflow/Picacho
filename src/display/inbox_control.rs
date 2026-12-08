@@ -1455,18 +1455,31 @@ impl MailApp {
                 }
             }
         }
-        if control.notifications.mode == NotifyMode::Everything && self.sorting.prefs().sorting() {
-            for category in self.sorting.prefs().tabs() {
-                notifications = notifications.row(self.switch_setting(
-                    &t!("inbox-control-alert-category", category = category.label()),
-                    "",
-                    format!("notify-category-{}", category.key()),
-                    !control.notifications.silent.contains(&category),
-                    act(ControlAction::ToggleSilent(category)),
-                    cx,
-                ));
-            }
-        }
+        let sorting = self.sorting.prefs().sorting();
+        let parent = if sorting {
+            t!("inbox-control-alert-for")
+        } else {
+            t!("categories-sort-the-inbox")
+        };
+        let everything = control.notifications.mode == NotifyMode::Everything;
+        notifications = self.shown_with(
+            notifications,
+            everything && sorting,
+            parent,
+            |mut notifications| {
+                for category in self.sorting.prefs().tabs() {
+                    notifications = notifications.row(self.switch_setting(
+                        &t!("inbox-control-alert-category", category = category.label()),
+                        "",
+                        format!("notify-category-{}", category.key()),
+                        !control.notifications.silent.contains(&category),
+                        act(ControlAction::ToggleSilent(category)),
+                        cx,
+                    ));
+                }
+                notifications
+            },
+        );
 
         // Quiet hours.
         let quiet = &control.notifications.quiet;
@@ -1478,110 +1491,116 @@ impl MailApp {
             act(ControlAction::ToggleQuiet),
             cx,
         ));
-        if quiet.enabled {
-            for (i, window) in quiet.windows.iter().enumerate() {
-                let days = self.day_picker(
-                    &format!("quiet-{i}"),
-                    |d| window.on(d),
-                    move |d| act(ControlAction::ToggleDay(i, d)),
-                    cx,
-                );
-                let selector = format!("quiet-row-{i}");
-                hours = hours.row(
-                    div()
-                        .id(SharedString::from(selector.clone()))
-                        .debug_selector(move || selector)
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w(px(160.))
-                                .flex()
-                                .flex_col()
-                                .child(div().text_size(c.ts(13.)).child(t!(
-                                    "inbox-control-window",
-                                    start = QuietWindow::clock(window.start),
-                                    end = QuietWindow::clock(window.end)
-                                )))
-                                .child(small(days_text(window.days))),
-                        )
-                        .child(days)
-                        .child(self.button(
-                            format!("remove-quiet-{i}"),
-                            t!("inbox-control-remove"),
-                            "",
-                            act(ControlAction::RemoveWindow(i)),
-                            false,
-                            cx,
-                        )),
-                );
-            }
-            let presets = self
-                .segmented(
-                    "quiet-new-days",
-                    [
-                        (t!("inbox-control-every-day"), EVERY_DAY),
-                        (t!("inbox-control-weekdays"), WEEKDAYS),
-                        (t!("inbox-control-weekends"), WEEKEND),
-                    ]
-                    .into_iter()
-                    .map(|(label, days)| {
-                        (
-                            label.to_owned(),
-                            act(ControlAction::NewDays(days)),
-                            self.control_ui.new_days == days,
-                        )
-                    })
-                    .collect(),
-                    cx,
-                )
-                .max_w(px(360.));
-            hours = hours.row(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(small(t!("inbox-control-add-quiet-time").into()))
-                    .child(
+        hours = self.shown_with(
+            hours,
+            quiet.enabled,
+            t!("inbox-control-quiet-hours"),
+            |mut hours| {
+                for (i, window) in quiet.windows.iter().enumerate() {
+                    let days = self.day_picker(
+                        &format!("quiet-{i}"),
+                        |d| window.on(d),
+                        move |d| act(ControlAction::ToggleDay(i, d)),
+                        cx,
+                    );
+                    let selector = format!("quiet-row-{i}");
+                    hours = hours.row(
                         div()
+                            .id(SharedString::from(selector.clone()))
+                            .debug_selector(move || selector)
                             .flex()
                             .flex_wrap()
-                            .gap_2()
                             .items_center()
-                            .child(div().w(px(110.)).child(field(
-                                Input::new(&self.control_ui.quiet_start),
-                                c,
-                                false,
-                            )))
-                            .child(small("–".into()))
-                            .child(div().w(px(110.)).child(field(
-                                Input::new(&self.control_ui.quiet_end),
-                                c,
-                                false,
-                            )))
-                            .child(presets)
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(160.))
+                                    .flex()
+                                    .flex_col()
+                                    .child(div().text_size(c.ts(13.)).child(t!(
+                                        "inbox-control-window",
+                                        start = QuietWindow::clock(window.start),
+                                        end = QuietWindow::clock(window.end)
+                                    )))
+                                    .child(small(days_text(window.days))),
+                            )
+                            .child(days)
                             .child(self.button(
-                                "add-quiet",
-                                t!("inbox-control-add"),
-                                "plus",
-                                act(ControlAction::AddWindow),
-                                true,
+                                format!("remove-quiet-{i}"),
+                                t!("inbox-control-remove"),
+                                "",
+                                act(ControlAction::RemoveWindow(i)),
+                                false,
                                 cx,
                             )),
-                    ),
-            );
-            hours = hours.row(self.switch_setting(
-                t!("inbox-control-vips-break-through"),
-                t!("inbox-control-vips-break-through-caption"),
-                "quiet-vips".into(),
-                quiet.vips_break_through,
-                act(ControlAction::ToggleVipsBreak),
-                cx,
-            ));
-        }
+                    );
+                }
+                let presets = self
+                    .segmented(
+                        "quiet-new-days",
+                        [
+                            (t!("inbox-control-every-day"), EVERY_DAY),
+                            (t!("inbox-control-weekdays"), WEEKDAYS),
+                            (t!("inbox-control-weekends"), WEEKEND),
+                        ]
+                        .into_iter()
+                        .map(|(label, days)| {
+                            (
+                                label.to_owned(),
+                                act(ControlAction::NewDays(days)),
+                                self.control_ui.new_days == days,
+                            )
+                        })
+                        .collect(),
+                        cx,
+                    )
+                    .max_w(px(360.));
+                hours = hours.row(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(small(t!("inbox-control-add-quiet-time").into()))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .items_center()
+                                .child(div().w(px(110.)).child(field(
+                                    Input::new(&self.control_ui.quiet_start),
+                                    c,
+                                    false,
+                                )))
+                                .child(small("–".into()))
+                                .child(div().w(px(110.)).child(field(
+                                    Input::new(&self.control_ui.quiet_end),
+                                    c,
+                                    false,
+                                )))
+                                .child(presets)
+                                .child(self.button(
+                                    "add-quiet",
+                                    t!("inbox-control-add"),
+                                    "plus",
+                                    act(ControlAction::AddWindow),
+                                    true,
+                                    cx,
+                                )),
+                        ),
+                );
+                hours = hours.row(self.switch_setting(
+                    t!("inbox-control-vips-break-through"),
+                    t!("inbox-control-vips-break-through-caption"),
+                    "quiet-vips".into(),
+                    quiet.vips_break_through,
+                    act(ControlAction::ToggleVipsBreak),
+                    cx,
+                ));
+                hours
+            },
+        );
         let now = chrono::Utc::now().timestamp();
         let pause = if quiet.paused(now) {
             let at = chrono::DateTime::from_timestamp(quiet.paused_until, 0)
@@ -1692,7 +1711,7 @@ impl MailApp {
         let delivery = &self.control.delivery;
         let act = |a: ControlAction| Action::Control(a);
         let small = |t: String| div().text_size(c.ts(12.)).text_color(rgb(c.muted)).child(t);
-        let mut rows = Rows::new().row(self.switch_setting(
+        let rows = Rows::new().row(self.switch_setting(
             t!("inbox-control-scheduled-delivery"),
             t!("inbox-control-scheduled-delivery-caption"),
             "delivery-on".into(),
@@ -1700,167 +1719,171 @@ impl MailApp {
             act(ControlAction::ToggleDelivery),
             cx,
         ));
-        if !delivery.enabled {
-            return rows;
-        }
-        // The times, each with the way to take it away.
-        let times = div()
-            .flex()
-            .flex_wrap()
-            .gap_2()
-            .children(delivery.times.iter().map(|&t| {
-                let clock = QuietWindow::clock(t);
-                let selector = format!("delivery-time-{t}");
-                let remove = SharedString::from(t!(
-                    "inbox-control-remove-delivery-time",
-                    time = clock.clone()
-                ));
-                div()
-                    .id(SharedString::from(selector.clone()))
-                    .debug_selector(move || selector)
-                    .role(Role::Button)
-                    .aria_label(remove.clone())
-                    .h(px(28.))
-                    .pl_3()
-                    .pr_2()
+        self.shown_with(
+            rows,
+            delivery.enabled,
+            t!("inbox-control-scheduled-delivery"),
+            |mut rows| {
+                // The times, each with the way to take it away.
+                let times = div()
                     .flex()
-                    .items_center()
-                    .gap_1()
-                    .rounded_full()
-                    .cursor_pointer()
-                    .border_1()
-                    .border_color(rgb(c.border))
-                    .bg(rgb(c.surface))
-                    .hover(move |s| s.bg(rgb(c.soft)))
-                    .text_size(c.ts(13.))
-                    .child(clock)
-                    .child(icon_el("x", 12., c.muted))
-                    .tooltip(move |w, cx| Tooltip::new(remove.clone()).build(w, cx))
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        this.handle(act(ControlAction::RemoveDeliveryTime(t)), w, cx)
-                    }))
-            }));
-        rows = rows.row(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(small(t!("inbox-control-delivery-times").into()))
-                .when(delivery.times.is_empty(), |d| {
-                    d.child(small(t!("inbox-control-no-delivery-times").into()))
-                })
-                .child(times)
-                .child(
+                    .flex_wrap()
+                    .gap_2()
+                    .children(delivery.times.iter().map(|&t| {
+                        let clock = QuietWindow::clock(t);
+                        let selector = format!("delivery-time-{t}");
+                        let remove = SharedString::from(t!(
+                            "inbox-control-remove-delivery-time",
+                            time = clock.clone()
+                        ));
+                        div()
+                            .id(SharedString::from(selector.clone()))
+                            .debug_selector(move || selector)
+                            .role(Role::Button)
+                            .aria_label(remove.clone())
+                            .h(px(28.))
+                            .pl_3()
+                            .pr_2()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .rounded_full()
+                            .cursor_pointer()
+                            .border_1()
+                            .border_color(rgb(c.border))
+                            .bg(rgb(c.surface))
+                            .hover(move |s| s.bg(rgb(c.soft)))
+                            .text_size(c.ts(13.))
+                            .child(clock)
+                            .child(icon_el("close", 12., c.muted))
+                            .tooltip(move |w, cx| Tooltip::new(remove.clone()).build(w, cx))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.handle(act(ControlAction::RemoveDeliveryTime(t)), w, cx)
+                            }))
+                    }));
+                rows = rows.row(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(small(t!("inbox-control-delivery-times").into()))
+                        .when(delivery.times.is_empty(), |d| {
+                            d.child(small(t!("inbox-control-no-delivery-times").into()))
+                        })
+                        .child(times)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .items_center()
+                                .child(div().w(px(110.)).child(field(
+                                    Input::new(&self.control_ui.delivery_time),
+                                    c,
+                                    false,
+                                )))
+                                .child(self.button(
+                                    "add-delivery-time",
+                                    t!("inbox-control-add-delivery-time"),
+                                    "plus",
+                                    act(ControlAction::AddDeliveryTime),
+                                    true,
+                                    cx,
+                                )),
+                        ),
+                );
+                // The days.
+                let presets = self
+                    .segmented(
+                        "delivery-days",
+                        [
+                            (t!("inbox-control-every-day"), EVERY_DAY),
+                            (t!("inbox-control-weekdays"), WEEKDAYS),
+                        ]
+                        .into_iter()
+                        .map(|(label, days)| {
+                            (
+                                label.to_owned(),
+                                act(ControlAction::DeliveryDays(days)),
+                                delivery.days == days,
+                            )
+                        })
+                        .collect(),
+                        cx,
+                    )
+                    .max_w(px(260.));
+                rows = rows.row(
+                    div()
+                        .id("delivery-days-row")
+                        .debug_selector(|| "delivery-days-row".into())
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(160.))
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .text_size(c.ts(13.))
+                                        .child(t!("inbox-control-delivery-days")),
+                                )
+                                .child(small(days_text(delivery.days))),
+                        )
+                        .child(self.day_picker(
+                            "delivery",
+                            |d| delivery.on(d),
+                            move |d| act(ControlAction::ToggleDeliveryDay(d)),
+                            cx,
+                        ))
+                        .child(presets),
+                );
+                rows = rows.row(self.switch_setting(
+                    t!("inbox-control-deliver-vips-at-once"),
+                    t!("inbox-control-deliver-vips-at-once-caption"),
+                    "delivery-vips".into(),
+                    delivery.vips_immediate,
+                    act(ControlAction::ToggleDeliveryVips),
+                    cx,
+                ));
+                // When the next one is, and the way to have it now.
+                let next = match self.next_delivery_text() {
+                    Some(time) => t!("inbox-control-next-delivery", time = time),
+                    None => t!("inbox-control-no-delivery-scheduled").to_owned(),
+                };
+                rows.row(
                     div()
                         .flex()
                         .flex_wrap()
-                        .gap_2()
                         .items_center()
-                        .child(div().w(px(110.)).child(field(
-                            Input::new(&self.control_ui.delivery_time),
-                            c,
-                            false,
-                        )))
-                        .child(self.button(
-                            "add-delivery-time",
-                            t!("inbox-control-add-delivery-time"),
-                            "plus",
-                            act(ControlAction::AddDeliveryTime),
-                            true,
-                            cx,
-                        )),
-                ),
-        );
-        // The days.
-        let presets = self
-            .segmented(
-                "delivery-days",
-                [
-                    (t!("inbox-control-every-day"), EVERY_DAY),
-                    (t!("inbox-control-weekdays"), WEEKDAYS),
-                ]
-                .into_iter()
-                .map(|(label, days)| {
-                    (
-                        label.to_owned(),
-                        act(ControlAction::DeliveryDays(days)),
-                        delivery.days == days,
-                    )
-                })
-                .collect(),
-                cx,
-            )
-            .max_w(px(260.));
-        rows = rows.row(
-            div()
-                .id("delivery-days-row")
-                .debug_selector(|| "delivery-days-row".into())
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_3()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(160.))
-                        .flex()
-                        .flex_col()
+                        .gap_2()
                         .child(
                             div()
-                                .text_size(c.ts(13.))
-                                .child(t!("inbox-control-delivery-days")),
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(div().text_size(c.ts(13.)).child(next))
+                                .when(self.held_waiting > 0, |d| {
+                                    d.child(small(t!(
+                                        "inbox-control-waiting-count",
+                                        count = self.held_waiting
+                                    )))
+                                }),
                         )
-                        .child(small(days_text(delivery.days))),
+                        .child(self.button(
+                            "settings-deliver-now",
+                            t!("inbox-control-deliver-now"),
+                            "mail",
+                            act(ControlAction::DeliverNow),
+                            false,
+                            cx,
+                        )),
                 )
-                .child(self.day_picker(
-                    "delivery",
-                    |d| delivery.on(d),
-                    move |d| act(ControlAction::ToggleDeliveryDay(d)),
-                    cx,
-                ))
-                .child(presets),
-        );
-        rows = rows.row(self.switch_setting(
-            t!("inbox-control-deliver-vips-at-once"),
-            t!("inbox-control-deliver-vips-at-once-caption"),
-            "delivery-vips".into(),
-            delivery.vips_immediate,
-            act(ControlAction::ToggleDeliveryVips),
-            cx,
-        ));
-        // When the next one is, and the way to have it now.
-        let next = match self.next_delivery_text() {
-            Some(time) => t!("inbox-control-next-delivery", time = time),
-            None => t!("inbox-control-no-delivery-scheduled").to_owned(),
-        };
-        rows.row(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(div().text_size(c.ts(13.)).child(next))
-                        .when(self.held_waiting > 0, |d| {
-                            d.child(small(t!(
-                                "inbox-control-waiting-count",
-                                count = self.held_waiting
-                            )))
-                        }),
-                )
-                .child(self.button(
-                    "settings-deliver-now",
-                    t!("inbox-control-deliver-now"),
-                    "mail",
-                    act(ControlAction::DeliverNow),
-                    false,
-                    cx,
-                )),
+            },
         )
     }
 }

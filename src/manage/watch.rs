@@ -249,8 +249,11 @@ impl Backend {
         let _route = crate::sync::proxy::scope(&a.id);
         let mut since = self.with_proton(a, |s| s.latest_event())?;
         *watched = true;
-        // Notices already told, should a later event repeat one.
-        let mut told = std::collections::HashSet::<String>::new();
+        // Notices already told, should a later event repeat one: the
+        // latest `TOLD` of them, as hashes (a notice without an id is
+        // known by its whole text), so a watch running for months
+        // doesn't keep every notice it ever heard.
+        let mut told = Told::default();
         loop {
             // As often as the account says, and up to a quarter more, so
             // the requests don't settle into lockstep with anything else.
@@ -270,10 +273,15 @@ impl Backend {
             since = latest;
             let hear = self.proton_notice.lock().unwrap().clone();
             for n in notices {
-                let key = if n.id.is_empty() {
-                    format!("{}\n{}\n{}", n.time, n.payload.title, n.payload.body)
-                } else {
-                    n.id.clone()
+                let key = {
+                    use std::hash::{Hash as _, Hasher as _};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    if n.id.is_empty() {
+                        (1u8, n.time, &n.payload.title, &n.payload.body).hash(&mut h);
+                    } else {
+                        (0u8, &n.id).hash(&mut h);
+                    }
+                    h.finish()
                 };
                 if !told.insert(key) {
                     continue;
@@ -310,7 +318,12 @@ impl Backend {
                     }
                 }
                 // Where it was before: a deleted or moved message.
-                if let Ok(Some(old)) = self.store.message(&super::proton::row_id(a, &e.id)) {
+                // (Its row alone, not its text.)
+                if let Ok(old) = self
+                    .store
+                    .summaries_by_ids(&[super::proton::row_id(a, &e.id)])
+                    && let Some(old) = old.first()
+                {
                     affected.push(old.mailbox());
                 }
                 for b in affected {
@@ -903,9 +916,48 @@ fn reports_change(heard: &[u8]) -> bool {
     })
 }
 
+/// How many notices a Proton watch remembers having told (`Told`).
+const TOLD: usize = 256;
+
+/// The notices a watch has told, by hash: the latest `TOLD`.
+#[derive(Default)]
+struct Told {
+    set: std::collections::HashSet<u64>,
+    order: std::collections::VecDeque<u64>,
+}
+
+impl Told {
+    /// Notes `key`; false when it was noted already.
+    fn insert(&mut self, key: u64) -> bool {
+        if !self.set.insert(key) {
+            return false;
+        }
+        self.order.push_back(key);
+        if self.order.len() > TOLD
+            && let Some(old) = self.order.pop_front()
+        {
+            self.set.remove(&old);
+        }
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::reports_change;
+    use super::{TOLD, Told, reports_change};
+
+    /// A notice told is told once; the set keeps only the latest.
+    #[test]
+    fn notices_told_are_remembered_boundedly() {
+        let mut told = Told::default();
+        assert!(told.insert(1));
+        assert!(!told.insert(1));
+        for k in 2..=(TOLD as u64 + 1) {
+            assert!(told.insert(k));
+        }
+        assert_eq!(told.set.len(), TOLD);
+        assert!(told.insert(1), "the oldest was let go");
+    }
 
     #[test]
     fn keepalives_are_not_new_mail() {

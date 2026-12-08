@@ -340,3 +340,11 @@ applock-activity-status-unreadable = رُفض: تعذّرت قراءته
 applock-programs-mcp-off-by-organization = لا تسمح مؤسستك لوكلاء الذكاء الاصطناعي بأن يسألوا Picacho عن البريد عبر «picacho mcp».
 
 applock-activity-client-other = برنامج آخر
+
+applock-keys-name = الاسم
+
+applock-keys-name-it = أعطِ مفتاح الأمان اسمًا.
+
+applock-keys-save = حفظ
+
+applock-keys-rename = إعادة تسمية

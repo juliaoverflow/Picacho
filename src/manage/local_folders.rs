@@ -35,7 +35,7 @@
 //! like any other (made when first needed); deleting there, or emptying
 //! it, is for good. Archiving a mailbox lists it whole on its server first
 //! (`list_whole_mailbox`), not only the mail Picacho had listed.
-use super::archive::{Imported, MboxMessage, crlf, read_mail_path, write_mbox_message};
+use super::archive::{Imported, MboxMessage, into_crlf, read_mail_path, write_mbox_message};
 use super::mail_files::maildir_status;
 use super::*;
 use crate::manage::maildir;
@@ -1532,10 +1532,7 @@ impl Backend {
         let reader = reader_account();
         // OpenPGP and S/MIME mail opens with your own keys, which belong
         // to no account (signatures checked too).
-        let raw = self
-            .plaintext_of(&reader, None, &raw)
-            .map(|(_, readable)| readable)
-            .unwrap_or(raw);
+        let raw = self.plaintext_or_raw(&reader, raw);
         let mut m = crate::sync::mime::parse_message(
             &raw,
             &reader,
@@ -1574,10 +1571,7 @@ impl Backend {
         part: usize,
     ) -> Result<Vec<u8>> {
         let raw = self.local_source(folder, unique)?;
-        let raw = self
-            .plaintext_of(&reader_account(), None, &raw)
-            .map(|(_, readable)| readable)
-            .unwrap_or(raw);
+        let raw = self.plaintext_or_raw(&reader_account(), raw);
         let parsed = mailparse::parse_mail(&raw)?;
         let mut leaves = Vec::new();
         crate::sync::mime::collect_leaves(&parsed, &mut leaves);
@@ -2122,12 +2116,30 @@ impl Backend {
         mailbox: &Mailbox,
         before: Option<i64>,
     ) -> Result<Vec<Mail>> {
-        Ok(self
-            .store
-            .summaries(&a.id, mailbox.clone())?
-            .into_iter()
-            .filter(|m| !m.pending && before.is_none_or(|b| m.date < b))
-            .collect())
+        let mut out = Vec::new();
+        self.each_cached_before(a, mailbox, before, |m| out.push(m))?;
+        Ok(out)
+    }
+
+    /// `cached_before`, each given to `each` as it's read: a page of a
+    /// mailbox at a time, rather than all of it (`summaries`) before
+    /// any is filtered.
+    fn each_cached_before(
+        &self,
+        a: &Account,
+        mailbox: &Mailbox,
+        before: Option<i64>,
+        mut each: impl FnMut(Mail),
+    ) -> Result<()> {
+        self.store
+            .each_summary_batch(&a.id, mailbox.clone(), PAGE, |page| {
+                for m in page {
+                    if !m.pending && before.is_none_or(|b| m.date < b) {
+                        each(m);
+                    }
+                }
+                Ok(())
+            })
     }
 
     /// Every message of `mailbox` on its server dated before `before`
@@ -2145,9 +2157,8 @@ impl Backend {
         before: Option<i64>,
         cancel: &AtomicBool,
     ) -> Result<(Vec<Mail>, usize)> {
-        let cached = self.cached_before(a, mailbox, before)?;
         if a.provider == Provider::Pop3 || mailbox.folder() == Folder::Drafts {
-            return Ok((cached, 0));
+            return Ok((self.cached_before(a, mailbox, before)?, 0));
         }
         let day = |ts: i64| {
             use chrono::TimeZone as _;
@@ -2189,9 +2200,14 @@ impl Backend {
             until = next;
         }
         let unlisted = total.unwrap_or(0).saturating_sub(found.len());
-        for m in cached {
-            found.entry(m.id.clone()).or_insert(m);
-        }
+        // What's listed here joins a page at a time, after the server's:
+        // the mailbox's summaries are never held a second time beside
+        // what the server listed.
+        self.each_cached_before(a, mailbox, before, |m| {
+            if !found.contains_key(&m.id) {
+                found.insert(m.id.clone(), m);
+            }
+        })?;
         let mails = found
             .into_values()
             .filter(|m| !m.pending && before.is_none_or(|b| m.date < b))
@@ -2239,7 +2255,7 @@ impl Backend {
                 .local_read(&f.path, super::archive::MAX_IMPORT as u64)
                 .and_then(|(raw, _)| {
                     let item = Imported::from(MboxMessage {
-                        raw: crlf(&raw),
+                        raw: into_crlf(raw),
                         received: None,
                         status: Some(status),
                     });
@@ -2501,7 +2517,7 @@ impl Backend {
                 .map(|(raw, _)| raw);
             match raw {
                 Ok(raw) => {
-                    write_mbox_message(&mut out, &crlf(&raw), &m.summary.from, m.date)?;
+                    write_mbox_message(&mut out, &into_crlf(raw), &m.summary.from, m.date)?;
                     outcome.done += 1;
                 }
                 Err(_) => outcome.skipped += 1,

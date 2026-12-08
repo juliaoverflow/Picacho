@@ -112,11 +112,12 @@ pub(super) fn zip_index<R: Read + std::io::Seek>(
     })
 }
 
-/// The most a gzipped tar may inflate to, for each byte of it: Takeout's
+/// The most a gzipped tar (or a ZIP's entry) may inflate to, for each
+/// byte of it: Takeout's
 /// mail, contacts and calendars compress a few times over, pictures not
 /// at all; a gzip bomb, a thousand times and more.
 const MAX_GZ_RATIO: u64 = 100;
-/// What any gzipped tar may inflate to, however small.
+/// What any gzipped tar (or a ZIP's entry) may inflate to, however small.
 const MIN_GZ_INFLATED: u64 = 1 << 30;
 
 /// Reads `inner` up to `left` bytes, then fails: an archive inflating past
@@ -204,14 +205,20 @@ impl Packed {
                 let mut archive = open_zip(file)?;
                 let index = zip_index(&archive, entry)
                     .context(t!("manage-importers-archive-entry-gone"))?;
-                let mut found = archive.by_index(index).map_err(|e| {
+                let found = archive.by_index(index).map_err(|e| {
                     anyhow::anyhow!(t!(
                         "manage-importers-archive-unreadable",
                         error = e.to_string()
                     ))
                 })?;
                 ensure!(!found.encrypted(), t!("manage-importers-archive-encrypted"));
-                read(&mut found)
+                // Inflating to no more than a gzipped tar may: a small
+                // entry can otherwise inflate a thousand times over.
+                let most = found
+                    .compressed_size()
+                    .saturating_mul(MAX_GZ_RATIO)
+                    .max(MIN_GZ_INFLATED);
+                read(&mut Bounded::new(found, most))
             }
             Self::Tar { file, entry } => {
                 let gz = kind_of(file) == Some(Kind::TarGz);
@@ -251,15 +258,44 @@ impl Packed {
 const MAX_KEPT: usize = 96 * 1024 * 1024;
 const MAX_KEPT_ENTRY: usize = 16 * 1024 * 1024;
 
+/// How long kept entries stay once nothing reads or keeps any: they're
+/// for importing what was just looked at, and hold its contacts and
+/// calendars in the clear.
+const KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
 /// A tar archive (by its path, size and time) and an entry's name.
 type KeptKey = (PathBuf, u64, Option<std::time::SystemTime>, String);
 
 /// Small entries of tar archives, as they were read while looked at: a tar
 /// (a Takeout's `.tgz`) can only be read from its start, so reading each
 /// of its entries again to import it inflated the archive up to it each
-/// time. Oldest first.
-static KEPT: std::sync::Mutex<std::collections::VecDeque<(KeptKey, Arc<Vec<u8>>)>> =
-    std::sync::Mutex::new(std::collections::VecDeque::new());
+/// time. Oldest first, with when they were last used.
+struct Kept {
+    entries: std::collections::VecDeque<(KeptKey, Arc<Vec<u8>>)>,
+    used: Option<std::time::Instant>,
+}
+static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(Kept {
+    entries: std::collections::VecDeque::new(),
+    used: None,
+});
+
+/// Lets go of the entries kept: all of them, or (`idle_only`) only once
+/// none was used for `KEPT_FOR`.
+/// Returns whether any are still kept.
+pub(super) fn forget_kept(idle_only: bool) -> bool {
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if idle_only && kept.used.is_some_and(|at| at.elapsed() < KEPT_FOR) {
+        return !kept.entries.is_empty();
+    }
+    kept.entries = std::collections::VecDeque::new();
+    kept.used = None;
+    false
+}
+
+/// Whether something used now is idle (`KEPT_FOR` unused) at `used`.
+pub(super) fn idle(used: std::time::Instant) -> bool {
+    used.elapsed() >= KEPT_FOR
+}
 
 fn kept_key(source: &Packed) -> Option<KeptKey> {
     let Packed::Tar { file, entry } = source else {
@@ -283,7 +319,12 @@ pub(super) fn keep(source: &Packed, bytes: &[u8]) {
     let Some(key) = kept_key(source) else {
         return;
     };
-    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    // Let go once idle in whichever process keeps them (the window's
+    // imports too, which the background check's upkeep doesn't reach).
+    super::watch_kept();
+    let mut guard = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    guard.used = Some(std::time::Instant::now());
+    let kept = &mut guard.entries;
     kept.retain(|(k, _)| *k != key);
     kept.push_back((key, Arc::new(bytes.to_vec())));
     let mut total: usize = kept.iter().map(|(_, b)| b.len()).sum();
@@ -297,11 +338,16 @@ pub(super) fn keep(source: &Packed, bytes: &[u8]) {
 
 fn kept(source: &Packed) -> Option<Arc<Vec<u8>>> {
     let key = kept_key(source)?;
-    KEPT.lock()
-        .unwrap_or_else(|e| e.into_inner())
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let found = kept
+        .entries
         .iter()
         .find(|(k, _)| *k == key)
-        .map(|(_, b)| b.clone())
+        .map(|(_, b)| b.clone());
+    if found.is_some() {
+        kept.used = Some(std::time::Instant::now());
+    }
+    found
 }
 
 /// All of `r`, refused when it's more than `most` bytes.

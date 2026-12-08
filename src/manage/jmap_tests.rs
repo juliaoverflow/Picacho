@@ -74,6 +74,9 @@ struct Server {
     /// Where /.well-known/jmap redirects (a 307), if anywhere; the session
     /// is then at /jmap/session.
     session_redirect: Option<String>,
+    /// Where the session says downloads are, if not this server's name
+    /// (another domain, as Fastmail's are).
+    download_base: Option<String>,
     /// Where downloads redirect, by blob id: the address a 302 names.
     blob_redirects: HashMap<String, String>,
     /// The Authorization header each /cdn/ request came with.
@@ -1746,7 +1749,8 @@ impl Server {
                     "primaryAccounts": { "urn:ietf:params:jmap:mail": "u1" },
                     "username": "qa@example.com",
                     "apiUrl": format!("{base}/api"),
-                    "downloadUrl": format!("{base}/download/{{accountId}}/{{blobId}}/{{name}}?type={{type}}"),
+                    "downloadUrl": format!("{}/download/{{accountId}}/{{blobId}}/{{name}}?type={{type}}",
+                        self.download_base.as_deref().unwrap_or(&base)),
                     "uploadUrl": format!("{base}/upload/{{accountId}}/"),
                     "state": self.state_name(),
                 })
@@ -3723,6 +3727,27 @@ fn jmap_session_redirects_are_followed_and_kept() -> Result<()> {
         error.contains("127.0.0.1") && error.contains("enter that as the server"),
         "{error}"
     );
+    Ok(())
+}
+
+/// The session may put its endpoints on another domain than its own
+/// (Fastmail's downloads are under `fastmailusercontent.com`): sign-in
+/// takes them, and downloads go there with the credentials.
+#[test]
+fn jmap_session_endpoints_may_be_on_another_domain() -> Result<()> {
+    let mut fixture = Server::default();
+    fixture.blobs.insert("B-1".into(), MESSAGE.to_vec());
+    let (cert, port, server, _running) = start(fixture)?;
+    server.lock().unwrap().download_base = Some(format!("https://127.0.0.1:{port}"));
+    let (b, mut a, path) = backend(&cert)?;
+    let _cleanup = Cleanup(path);
+    a.provider = Provider::Jmap;
+    a.incoming_port = port;
+    let bytes = b.with_jmap(&a, |s| {
+        s.download("B-1", "m.eml", "message/rfc822", 1 << 20)
+    })?;
+    assert_eq!(bytes, MESSAGE);
+    assert_eq!(server.lock().unwrap().downloads, ["B-1"]);
     Ok(())
 }
 

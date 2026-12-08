@@ -17,9 +17,15 @@
 //! A focus block is an ordinary event in the calendar new events go to:
 //! `Focus: <subject>`, with a `mid:` link (RFC 2392) to the email as its
 //! URL, or for a task its UID in a `RELATED-TO;RELTYPE=SIBLING` line, and
-//! `X-PICACHO-FOCUS` saying which. `focus_link` reads either back, so the
-//! event editor can open the email or the task again (any event's `mid:`
-//! URL, so it survives servers that keep only what they model).
+//! `X-PICACHO-FOCUS` saying which; and, since Google and Microsoft keep
+//! neither URL nor other apps' properties, the same link as the last line
+//! of its notes (the `mid:` address, or `picacho-task:` and the task's UID,
+//! percent-encoded), which every service keeps. `focus_link` reads any of
+//! these back, so the event editor can open the email or the task again.
+//!
+//! Free time is worked out from the calendars as read here; a calendar
+//! source not read for `STALE` is read again first
+//! (`refresh_stale_calendars`), so the times aren't those of an hour ago.
 //!
 //! Everything here is bounded: at most `MOST_DAYS` days are looked at, at
 //! most `MOST_WINDOWS` free times listed, at most `MOST_BLOCKS` blocks made
@@ -60,6 +66,13 @@ pub const MOST_LENGTH: i64 = 12 * 3600;
 const MOST_TITLE: usize = 160;
 /// How far from now a focus block may be put (about five years).
 const MOST_AHEAD: i64 = 5 * 366 * 86_400;
+/// How long since a calendar source was read before free time is looked
+/// for in it, after which it's read again first.
+pub const STALE: i64 = 10 * 60;
+/// What a task's link in a focus block's notes starts with.
+pub const TASK_LINK: &str = "picacho-task:";
+/// The longest link line read from notes.
+const MOST_LINK: usize = 1024;
 
 // Time zones.
 
@@ -609,10 +622,17 @@ pub fn focus_event(item: &FocusItem, start: i64, end: i64) -> Event {
                     from = one_line(from),
                     when = when
                 );
+                if !e.url.is_empty() {
+                    e.description = format!("{}\n\n{}", e.description, e.url);
+                }
                 kept.push(format!("{FOCUS}:MAIL"));
             }
             FocusItem::Task { uid, .. } => {
-                e.description = t!("calendar-views-focus-for-task", task = title);
+                e.description = format!(
+                    "{}\n\n{}",
+                    t!("calendar-views-focus-for-task", task = title),
+                    task_link(uid)
+                );
                 if let Some(uid) = safe_uid(uid) {
                     kept.push(format!("RELATED-TO;RELTYPE=SIBLING:{uid}"));
                 }
@@ -624,8 +644,45 @@ pub fn focus_event(item: &FocusItem, start: i64, end: i64) -> Event {
     })
 }
 
+/// A task's link, as a focus block's notes end with it.
+pub fn task_link(uid: &str) -> String {
+    format!(
+        "{TASK_LINK}{}",
+        percent_encoding::utf8_percent_encode(uid.trim(), percent_encoding::NON_ALPHANUMERIC)
+    )
+}
+
+/// The link the last lines of `notes` end with: an email's `mid:` address
+/// or a task's `picacho-task:` link, alone on its line.
+fn link_in_notes(notes: &str) -> Option<FocusLink> {
+    notes
+        .lines()
+        .rev()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .take(3)
+        .filter(|l| l.len() <= MOST_LINK && !l.contains(char::is_whitespace))
+        .find_map(|line| {
+            let lower = line.to_ascii_lowercase();
+            if lower.starts_with("mid:") && line.len() > 4 {
+                return Some(FocusLink::Mail(line.to_owned()));
+            }
+            let uid = lower
+                .starts_with(TASK_LINK)
+                .then(|| &line[TASK_LINK.len()..])?;
+            let uid = percent_encoding::percent_decode_str(uid)
+                .decode_utf8()
+                .ok()?
+                .trim()
+                .to_owned();
+            (!uid.is_empty() && uid.len() <= 255 && !uid.chars().any(char::is_control))
+                .then_some(FocusLink::Task(uid))
+        })
+}
+
 /// What focus block `e` links to: its email (a `mid:` URL) or its task
-/// (the sibling it names, where it says it's a task's).
+/// (the sibling it names, where it says it's a task's), else the link its
+/// notes end with (all a server that keeps only title and notes leaves).
 pub fn focus_link(e: &Event) -> Option<FocusLink> {
     let mut kind = None;
     let mut sibling = None;
@@ -654,15 +711,43 @@ pub fn focus_link(e: &Event) -> Option<FocusLink> {
         .get(..4)
         .is_some_and(|p| p.eq_ignore_ascii_case("mid:"));
     match kind.as_deref() {
-        Some("TASK") => sibling.filter(|s| !s.is_empty()).map(FocusLink::Task),
+        Some("TASK") if sibling.as_deref().is_some_and(|s| !s.is_empty()) => {
+            sibling.map(FocusLink::Task)
+        }
         // An email's link is its URL, which servers that drop other apps'
         // properties (X-…) keep: any event linking to an email opens it.
         _ if mail => Some(FocusLink::Mail(e.url.clone())),
-        _ => None,
+        _ => link_in_notes(&e.description),
     }
 }
 
 impl Backend {
+    /// Reads again each calendar source not read for `older_than` seconds
+    /// (or never), so free time is worked out from what the calendars say
+    /// now. One out of reach keeps what was read before. Returns how many
+    /// were read. Network work: off the window's thread.
+    pub fn refresh_stale_calendars(&self, older_than: i64) -> usize {
+        let now = chrono::Utc::now().timestamp();
+        let mut read = 0;
+        for id in self.calendar_source_ids() {
+            let fresh = self
+                .in_calendar_source(&id, || {
+                    self.calendar_server()
+                        .map(|_| self.calendar_synced().is_some_and(|t| now - t < older_than))
+                })
+                // No server in this source: nothing to read.
+                .unwrap_or(true);
+            if !fresh
+                && self
+                    .in_calendar_source(&id, || self.sync_calendar())
+                    .is_ok()
+            {
+                read += 1;
+            }
+        }
+        read
+    }
+
     /// The working hours, as free time is worked out within them: those
     /// kept, else the usual ones.
     pub fn work_hours(&self) -> WorkHours {
@@ -1024,8 +1109,21 @@ mod tests {
                 focus_link(&back),
                 Some(FocusLink::Task("task-1@picacho".into()))
             );
-            // A UID that could break the line isn't written.
+            // A UID that could break a property line isn't written in
+            // one; the notes' link, percent-encoded, still names it.
             let odd = focus_event(
+                &FocusItem::Task {
+                    uid: "a;b\r\nX:1".into(),
+                    summary: "x".into(),
+                },
+                0,
+                60,
+            );
+            assert!(!odd.kept.contains("RELATED-TO"));
+            assert!(odd.description.ends_with("picacho-task:a%3Bb%0D%0AX%3A1"));
+            // Read back, a UID with line breaks isn't taken.
+            assert_eq!(focus_link(&odd), None);
+            let semicolon = focus_event(
                 &FocusItem::Task {
                     uid: "a;b".into(),
                     summary: "x".into(),
@@ -1033,7 +1131,59 @@ mod tests {
                 0,
                 60,
             );
-            assert_eq!(focus_link(&odd), None);
+            assert_eq!(focus_link(&semicolon), Some(FocusLink::Task("a;b".into())));
+
+            // A server that keeps only the title and notes (Google,
+            // Microsoft 365): the notes' link still says what it's for.
+            let stripped = |e: &Event| Event {
+                summary: e.summary.clone(),
+                description: e.description.clone(),
+                start: e.start,
+                end: e.end,
+                ..Default::default()
+            };
+            let mail_block = focus_event(&mail, 3600, 7200);
+            assert_eq!(
+                focus_link(&stripped(&mail_block)),
+                Some(FocusLink::Mail("mid:q1%2F2@example.org".into()))
+            );
+            let task_block = focus_event(&task, 3600, 7200);
+            assert_eq!(
+                focus_link(&stripped(&task_block)),
+                Some(FocusLink::Task("task-1@picacho".into()))
+            );
+            // Through Google's JSON and back.
+            let mut json = crate::sync::google::event_json(
+                &Event {
+                    uid: "t@x".into(),
+                    utc: true,
+                    ..task_block.clone()
+                },
+                false,
+            );
+            json["id"] = "g1".into();
+            let google = crate::sync::google::event_of(&json, &[]).expect("read back");
+            assert_eq!(
+                focus_link(&google),
+                Some(FocusLink::Task("task-1@picacho".into()))
+            );
+            // Through Microsoft Graph's JSON and back.
+            let graph = crate::sync::graph::dav::event_of(&crate::sync::graph::dav::event_json(
+                &mail_block,
+                true,
+            ));
+            assert_eq!(
+                focus_link(&graph),
+                Some(FocusLink::Mail("mid:q1%2F2@example.org".into()))
+            );
+            // A link in the middle of someone's notes isn't one.
+            assert_eq!(
+                focus_link(&Event {
+                    description: "see mid:a@b for more\nthanks".into(),
+                    ..Default::default()
+                }),
+                None
+            );
             // Ordinary events link to nothing; any linking to an email (a
             // server kept the URL alone) to it.
             assert_eq!(focus_link(&Event::default()), None);
@@ -1158,6 +1308,30 @@ mod tests {
         );
         assert!(b.add_focus_block(&item, ten, ten).is_err());
         assert!(b.add_focus_block(&item, 0, 60).is_err());
+        let _ = std::fs::remove_dir_all(path);
+    }
+
+    #[test]
+    fn calendars_are_read_again_before_free_time_only_when_stale() {
+        let (port, server) = crate::sync::dav::test_server(1, |_, _, _| {
+            ("500 Internal Server Error", String::new())
+        });
+        let (b, _, path) = backend_with_standup(port, next_monday());
+        let now = chrono::Utc::now().timestamp();
+        // Read a minute ago: not read again.
+        b.store
+            .set_preference("calendar_synced", &(now - 60).to_string())
+            .unwrap();
+        assert_eq!(b.refresh_stale_calendars(STALE), 0);
+        assert!(!server.is_finished(), "nothing was asked of the server");
+        // Read an hour ago: read again (the server failing, what was read
+        // before stays).
+        b.store
+            .set_preference("calendar_synced", &(now - 3600).to_string())
+            .unwrap();
+        assert_eq!(b.refresh_stale_calendars(STALE), 0);
+        assert_eq!(server.join().unwrap().len(), 1);
+        assert!(b.stored_event("standup").is_some());
         let _ = std::fs::remove_dir_all(path);
     }
 

@@ -1636,3 +1636,5 @@ manage-delegation-copy-unreachable = このメッセージのコピーはご自�
 manage-delegation-copy-access-declined = Microsoft が Picacho に共有メールボックスから送信するアクセスを許可しなかったため、そのコピーを各メールボックスの送信済みアイテムに残せません。
 
 manage-delegation-no-shared-list = 開ける共有メールボックスを一覧表示できるのは Exchange アカウントだけです。
+
+manage-subaddress-refused = 送信サーバーがプラスアドレス { $address } からの送信を拒否しました。

@@ -36,3 +36,8 @@ redirect-sent-as-attachment = { $count ->
 redirect-canceled = Redirecionamento cancelado
 
 redirect-failed = Não foi possível redirecionar: { $error }
+
+redirect-sent-encrypted = { $count ->
+        [1] Enviado para { $to } anexado a uma mensagem criptografada, como uma regra por destinatário exige
+       *[other] Enviado para { $count } endereços anexado a uma mensagem criptografada, como uma regra por destinatário exige: { $to }
+    }

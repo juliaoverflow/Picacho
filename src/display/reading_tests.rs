@@ -1098,6 +1098,78 @@ fn the_reader_shows_how_many_trackers_were_blocked(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("email-trackers-blocked").is_none());
 }
 
+/// A picture carrying the account's own address counts as a tracker; a
+/// site blocked from an image's menu is blocked from then on, in the open
+/// message too, listed in Settings → Reading, and kept across a restart;
+/// unblocked, it loads again. Every view shares one policy until those
+/// change.
+#[gpui::test]
+fn sites_blocked_as_trackers_are_kept_and_shown_again(cx: &mut TestAppContext) {
+    use crate::manage::spy_pixels::BLOCKED_PREFERENCE;
+    let (view, cx, store) = two_accounts(cx);
+    let me = view.read_with(cx, |this, _| this.accounts[0].email.clone());
+    view.update_in(cx, |this, _, cx| {
+        this.messages[0].html = Some(format!(
+            "<p><img src='https://img.shop.example/b.png?e={me}' width='600'>\
+             <img src='https://pixels.example.net/a.png' width='300'></p>"
+        ));
+        this.selected = Some(this.messages[0].id.clone());
+        cx.notify();
+    });
+    let wait = |cx: &mut VisualTestContext,
+                done: &dyn Fn(&crate::display::html::BlockedTrackers) -> bool| {
+        for _ in 0..250 {
+            frame(cx);
+            cx.run_until_parked();
+            let now = view.read_with(cx, |this, cx| {
+                this.html_view.read(cx).blocked_trackers().clone()
+            });
+            if done(&now) {
+                return now;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("the trackers never came to what was expected");
+    };
+    let first = wait(cx, &|t| t.count == 1);
+    assert!(first.identifying && !first.listed, "{first:?}");
+    view.read_with(cx, |this, _| {
+        assert!(Arc::ptr_eq(&this.tracker_policy(), &this.tracker_policy()))
+    });
+    act(
+        &view,
+        Action::BlockTrackers("pixels.example.net".into()),
+        cx,
+    );
+    let after = wait(cx, &|t| t.count == 2);
+    assert!(after.listed && after.identifying, "{after:?}");
+    assert!(super::trackers_blocked_text(&after).contains(t!("reader-trackers-sites-you-blocked")));
+    assert!(
+        store
+            .preference(BLOCKED_PREFERENCE)
+            .unwrap()
+            .contains("pixels.example.net")
+    );
+    act(&view, Action::Settings, cx);
+    act(&view, Action::SettingsPage(Page::Reading), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("blocked-trackers-setting").is_some());
+    assert!(cx.debug_bounds("blocked-tracker-remove-0").is_some());
+    let (restarted, cx) = open(store.clone(), cx);
+    restarted.read_with(cx, |this, _| {
+        assert!(this.tracker_list.contains("pixels.example.net"))
+    });
+    act(
+        &restarted,
+        Action::UnblockTrackers("pixels.example.net".into()),
+        cx,
+    );
+    restarted.read_with(cx, |this, _| {
+        assert!(!this.tracker_list.contains("pixels.example.net"))
+    });
+    assert_eq!(store.preference(BLOCKED_PREFERENCE).as_deref(), Some("[]"));
+}
+
 /// A message labelled in one encoding but written in another is read
 /// again in the one chosen from its menu, and as labelled once that's
 /// undone; the choice is kept per message.

@@ -535,3 +535,26 @@ settings-conversations = Conversations
 settings-thread-tree = Show conversations as a tree
 
 settings-thread-tree-explained = Indent each reply under the message it answers, rather than listing them oldest first.
+
+# Settings' search field, above the list of pages
+settings-search-placeholder = Search Settings
+
+# Above what Settings' search found, in place of a page
+settings-search-results =
+    { $count ->
+        [one] One result
+       *[other] { $count } results
+    }
+
+# Settings' search found nothing; $query is what was typed
+settings-search-nothing = Nothing in Settings matches “{ $query }”.
+
+# Under a result of Settings' search that is a whole page, not one setting
+settings-search-a-page = Settings page
+
+# Under a result of Settings' search that shows only once another setting
+# is changed; $parent is that setting's name
+settings-search-under = Under “{ $parent }”
+
+# Said after opening such a result; $parent shows $setting once changed
+settings-search-change-to-show = Change “{ $parent }” to show “{ $setting }”.

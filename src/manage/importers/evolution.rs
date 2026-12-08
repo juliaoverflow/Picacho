@@ -713,7 +713,7 @@ pub(crate) fn read_cache_folder(
             .or_else(|| flags.get(&name))
             .map(|f| camel_status(*f));
         add(Some(MboxMessage {
-            raw: archive::crlf(&raw),
+            raw: archive::into_crlf(raw),
             received: None,
             status,
         }))?;

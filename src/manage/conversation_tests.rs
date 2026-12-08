@@ -25,6 +25,26 @@ fn conversation_subjects_ignore_prefixes() {
     assert_eq!(conversation_subject("AW: Plans"), "plans");
     assert_eq!(conversation_subject("Re[2]: Plans"), "plans");
     assert_eq!(conversation_subject("Reading list"), "reading list");
+    assert_eq!(conversation_subject("RÉF : x"), "réf : x");
+    assert_eq!(conversation_subject("RÉF: Équipe"), "équipe");
+    assert_eq!(conversation_subject("Re (3): Plans "), "plans");
+    assert_eq!(
+        conversation_subject("Re[2] no colon here at all"),
+        "re[2] no colon here at all"
+    );
+}
+
+/// The stem borrows the subject as written; replies are told by a prefix
+/// taken off; subjects compare in any case.
+#[test]
+fn subject_stems_compare_in_any_case() {
+    assert_eq!(subject_stem("  Re: FWD: Plans B "), "Plans B");
+    assert!(has_reply_prefix("Re: Plans"));
+    assert!(!has_reply_prefix(" Plans "));
+    assert!(same_subject("Plans B", "plans b"));
+    assert!(same_subject("ÉQUIPE", "équipe"));
+    assert!(!same_subject("Plans", "Plans B"));
+    assert!(may_be_conversation("Re: Équipe", "ÉQUIPE"));
 }
 
 /// The quick check never rules out a subject that matches.

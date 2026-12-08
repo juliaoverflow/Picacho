@@ -13,7 +13,7 @@
 //! keys and opened content keys are zeroized when dropped.
 use aes_gcm::{
     Aes256Gcm, KeyInit, Nonce,
-    aead::{Aead, Payload},
+    aead::{Aead, AeadInOut, Payload},
 };
 use anyhow::{Context, Result, anyhow, ensure};
 use base64::Engine as _;
@@ -272,11 +272,22 @@ pub fn encrypt_file(content_key: &[u8; 32], part: &str, plaintext: &[u8]) -> Vec
     let count = plaintext.len().div_ceil(CHUNK).max(1);
     let mut out = Vec::with_capacity(HEADER + plaintext.len() + count * TAG);
     out.extend_from_slice(&header);
+    // The key expanded once, and each chunk sealed where it's written.
+    let cipher = Aes256Gcm::new_from_slice(&key[..]).expect("32-byte key");
     for i in 0..count {
         let piece =
             &plaintext[(i * CHUNK).min(plaintext.len())..((i + 1) * CHUNK).min(plaintext.len())];
         let nonce = file_nonce(&prefix, i, i + 1 == count).expect("chunk index within u32");
-        out.extend(gcm_seal(&key, &nonce, piece, &header));
+        let at = out.len();
+        out.extend_from_slice(piece);
+        let tag = cipher
+            .encrypt_inout_detached(
+                &Nonce::try_from(&nonce[..]).expect("12 bytes"),
+                &header,
+                (&mut out[at..]).into(),
+            )
+            .expect("AES-GCM seals any length this side of 64 GiB");
+        out.extend_from_slice(&tag);
     }
     out
 }
@@ -298,10 +309,23 @@ pub fn decrypt_file(content_key: &[u8; 32], part: &str, data: &[u8]) -> Result<V
     let body = &data[HEADER..];
     let count = body.len().div_ceil(chunk + TAG).max(1);
     let mut out = Vec::with_capacity(body.len().saturating_sub(count * TAG));
+    // The key expanded once, and each chunk opened where it's written.
+    let cipher = Aes256Gcm::new_from_slice(&key[..]).expect("32-byte key");
     for (i, sealed) in body.chunks(chunk + TAG).enumerate() {
         ensure!(sealed.len() >= TAG, Unopenable);
         let nonce = file_nonce(&data[5..12], i, i + 1 == count)?;
-        out.extend(gcm_open(&key, &nonce, sealed, header)?);
+        let (text, tag) = sealed.split_at(sealed.len() - TAG);
+        let tag = aes_gcm::Tag::try_from(tag).map_err(|_| anyhow!(Unopenable))?;
+        let at = out.len();
+        out.extend_from_slice(text);
+        cipher
+            .decrypt_inout_detached(
+                &Nonce::try_from(&nonce[..]).map_err(|_| anyhow!("bad nonce"))?,
+                header,
+                (&mut out[at..]).into(),
+                &tag,
+            )
+            .map_err(|_| anyhow!(Unopenable))?;
     }
     Ok(out)
 }

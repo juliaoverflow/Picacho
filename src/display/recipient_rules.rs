@@ -32,6 +32,9 @@ pub(super) enum RuleAction {
     Signature(SignatureChoice),
     Encryption(EncryptionChoice),
     Method(Method),
+    /// Turns over whether S/MIME waits for certificates' revocation to be
+    /// checked (`ComposeRule::check_revocation`).
+    CheckRevocation,
 }
 
 pub(super) struct RulesUi {
@@ -140,6 +143,7 @@ impl MailApp {
             RuleAction::Signature(s) => ui.rule.signature = s,
             RuleAction::Encryption(e) => ui.rule.encryption = e,
             RuleAction::Method(m) => ui.rule.method = m,
+            RuleAction::CheckRevocation => ui.rule.check_revocation = !ui.rule.check_revocation,
         }
         cx.notify();
     }
@@ -181,6 +185,10 @@ impl MailApp {
         } else {
             Vec::new()
         };
+        rule.check_revocation &= matches!(
+            rule.encryption,
+            EncryptionChoice::Require | EncryptionChoice::Unknown
+        ) && rule.method != Method::OpenPgp;
         rule.signature_text = if rule.signature == SignatureChoice::Custom {
             self.recipient_rules.signature.read(cx).value().to_string()
         } else {
@@ -269,6 +277,9 @@ impl MailApp {
                 kind = rule.method.label()
             )),
             EncryptionChoice::Usual => {}
+        }
+        if rule.check_revocation && rule.encryption != EncryptionChoice::Usual {
+            out.push(t!("recipient-rules-effect-revocation").into());
         }
         if !rule.sender.is_empty() {
             out.push(t!(
@@ -610,6 +621,22 @@ impl MailApp {
             .when(r.encryption != EncryptionChoice::Usual, |d| {
                 d.child(self.setting_row(t!("recipient-rules-method"), "", method))
             })
+            .when(
+                matches!(
+                    r.encryption,
+                    EncryptionChoice::Require | EncryptionChoice::Unknown
+                ) && r.method != Method::OpenPgp,
+                |d| {
+                    d.child(self.switch_setting(
+                        t!("recipient-rules-check-revocation"),
+                        t!("recipient-rules-check-revocation-caption"),
+                        "recipient-rule-check-revocation".into(),
+                        r.check_revocation,
+                        act(RuleAction::CheckRevocation),
+                        cx,
+                    ))
+                },
+            )
             .when_some(ui.problem.clone(), |d, problem| {
                 d.child(
                     div()

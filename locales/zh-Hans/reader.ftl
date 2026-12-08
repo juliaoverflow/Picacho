@@ -83,6 +83,10 @@ reader-trackers-blocked = 已拦截 { $shown } 个会告诉发件人你何时打
 reader-trackers-blocked-from = 已拦截 { $shown } 个会告诉发件人你何时打开此邮件的跟踪器：{ $providers }
 
 reader-trackers-separator = { "、" }
+
+reader-trackers-sites-you-blocked = 你拦截的网站
+
+reader-trackers-your-address = 带有你的电子邮件地址的图片
 reader-view-headers = 查看标头
 reader-view-html = 查看 HTML
 reader-view-raw = 查看源代码

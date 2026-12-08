@@ -489,6 +489,20 @@ impl MailApp {
         cx.notify();
     }
 
+    /// Lets the browser's attachments (and the picture previewed) go as it
+    /// closes: opening it again always reads them anew (`load_library`).
+    /// What it was showing (filters, sort, picks) stays.
+    pub(super) fn leave_library(&mut self) {
+        self.library_unfocus();
+        // A listing still being read is dropped when it comes.
+        self.library.generation += 1;
+        self.library.loading = false;
+        self.library.items = Vec::new();
+        self.library.shown = Vec::new();
+        self.library.kinds = Vec::new();
+        self.library.shown_size = 0;
+    }
+
     fn library_unfocus(&mut self) {
         self.library.focused = None;
         self.library_set_preview(Preview::None);

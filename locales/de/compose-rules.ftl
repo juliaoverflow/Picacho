@@ -37,8 +37,6 @@ compose-rules-blocked = Nicht gesendet: Die Regel „{ $rule }“ verlangt Versc
 
 compose-rules-blocked-conflict = Die Regel „{ $openpgp_rule }“ verlangt OpenPGP für { $openpgp_address } und die Regel „{ $smime_rule }“ verlangt S/MIME für { $smime_address }: Eine Nachricht kann nicht beides sein. Schicke ihnen getrennte Nachrichten.
 
-compose-rules-refused-cleartext = Nicht gesendet: Die Regel „{ $rule }“ verlangt verschlüsselte Mail für { $who }, und dies lässt sich nur unverschlüsselt senden.
-
 composer-rules-encryption-required = Die Verschlüsselung bleibt an: Die Regel „{ $rule }“ verlangt sie für { $who }.
 
 composer-rules-kind-required = Die Regel „{ $rule }“ verlangt Verschlüsselung mit { $kind }.
@@ -148,3 +146,15 @@ recipient-rules-effect-prefers = Wenn möglich mit { $kind } verschlüsselt
 recipient-rules-effect-requires = Immer mit { $kind } verschlüsselt
 
 recipient-rules-effect-from = Von { $sender }
+
+compose-rules-revocation-unchecked = das S/MIME-Zertifikat von { $address } konnte nicht mit der Sperrliste seines Ausstellers geprüft werden ({ $why })
+
+composer-rules-revocation-checked-when-sent = Das S/MIME-Zertifikat von { $address } wird beim Senden mit der Sperrliste seines Ausstellers geprüft: Die Nachricht geht nicht raus, wenn das nicht möglich ist.
+
+composer-rules-revocation-unknown = Hier deckt noch keine Sperrliste das S/MIME-Zertifikat von { $address } ab ({ $why }): Die Liste seines Ausstellers wird beim Senden abgerufen.
+
+recipient-rules-check-revocation = Nur wenn der Widerruf geprüft werden kann
+
+recipient-rules-check-revocation-caption = Mit S/MIME: erst gesendet, wenn die aktuelle Sperrliste des Ausstellers bestätigt, dass das Zertifikat jedes Empfängers nicht widerrufen ist.
+
+recipient-rules-effect-revocation = Widerruf geprüft

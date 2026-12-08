@@ -45,3 +45,5 @@ compose-merge-resuming = { $count ->
 compose-saved-to-drafts = حُفظت في المسودات
 compose-this-message-cant-be-edited-as-new = حساب هذه الرسالة غير مُعدّ هنا، لذا لا يمكن تحريرها كرسالة جديدة.
 compose-the-message-couldnt-be-opened-as-new = تعذّر فتح الرسالة كرسالة جديدة: { $e }
+
+compose-plus-tag-refused = { $error } عاد المرسل إلى { $from }: أرسل مجددًا للإرسال منه. الردود من { $from } تُرسل الآن منه بدلًا من عناوينه بعلامة +، إلى أن يُرسل أحدها بنجاح.

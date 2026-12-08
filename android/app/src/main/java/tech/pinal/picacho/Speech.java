@@ -3,13 +3,17 @@ package tech.pinal.picacho;
 import android.content.Context;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
+import android.media.AudioFormat;
 import android.media.AudioManager;
+import android.media.AudioTrack;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
+import java.io.File;
+import java.util.ArrayList;
 import java.util.Locale;
 import java.util.MissingResourceException;
 import java.util.Set;
@@ -21,8 +25,16 @@ import java.util.Set;
  *
  * <p>Rust speaks one utterance at a time, each with an id; what happens to
  * it comes back through {@link Native#speechEvent}: started (1), a word's
- * range in UTF-16 code units (2), finished (3), interrupted by another
- * app taking the sound (5), failed (6), no voice on the device (7).
+ * range in UTF-16 code units (2), finished (3), interrupted by another app
+ * taking the sound (5), failed (6), no voice on the device (7).
+ *
+ * <p>Each utterance is synthesized into memory first, not to the speaker:
+ * {@code synthesizeToFile} into {@code /dev/null} (nothing of the mail is
+ * written anywhere), its sound collected from {@code onAudioAvailable} and
+ * the frame each word starts at from {@code onRangeStart}. It is then
+ * played with an {@link AudioTrack}, which pauses and goes on where it
+ * was ({@link #pause}, {@link #resume}); the playing position, read every
+ * {@code TICK_MS}, says which word is heard and when it ends.
  *
  * <p>The engine starts when first asked (asynchronously: an utterance asked
  * for meanwhile waits for it) and is shut down by {@link #release} when
@@ -43,6 +55,15 @@ final class Speech {
     private static final int STARTING = 1;
     private static final int READY = 2;
 
+    /** The most sound one utterance may make, in bytes (minutes of it). */
+    private static final int MAX_AUDIO = 32 * 1024 * 1024;
+    /** The most word boundaries kept for one utterance. */
+    private static final int MAX_WORDS = 4096;
+    /** How often the playing position is read, in milliseconds. */
+    private static final long TICK_MS = 50;
+    /** Where synthesis is written: nowhere; its sound is collected in memory. */
+    private static final File NOWHERE = new File("/dev/null");
+
     private static final AudioAttributes ATTRIBUTES =
             new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -50,6 +71,7 @@ final class Speech {
                     .build();
 
     private static final Object LOCK = new Object();
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     /** The engine, once started; guarded by {@code LOCK}, as is the rest. */
     private static TextToSpeech tts;
@@ -58,13 +80,18 @@ final class Speech {
     private static int generation;
     /** The utterance waiting for the engine to start. */
     private static Pending pending;
-    /** The utterance being spoken; 0 for none. */
+    /** The utterance being synthesized or played; 0 for none. */
     private static long current;
+    /** Its synthesis, while it lasts. */
+    private static Synthesis synthesis;
+    /** Its playing. */
+    private static Playing playing;
     /** The language whose voice is set ("" for the phone's own). */
     private static String voiceFor;
     private static AudioManager audio;
     private static AudioFocusRequest focus;
     private static boolean focused;
+    private static Context app;
 
     private Speech() {}
 
@@ -79,6 +106,46 @@ final class Speech {
             this.text = text;
             this.language = language;
             this.rate = rate;
+        }
+    }
+
+    /** An utterance's sound and word boundaries, as they are synthesized. */
+    private static final class Synthesis {
+        final long id;
+        /**
+         * The sound, as it came: a list of pieces rather than a growing
+         * buffer, which doubled as it grew and was copied again whole to be
+         * played (a long utterance's 32 MB held four times over at once).
+         */
+        final ArrayList<byte[]> sound = new ArrayList<>();
+        /** Bytes of sound in {@code sound}. */
+        int size;
+        /** Each word's frame, start and end, in order. */
+        final ArrayList<int[]> words = new ArrayList<>();
+        int sampleRate;
+        int encoding = AudioFormat.ENCODING_PCM_16BIT;
+        int channels = 1;
+        boolean tooLong;
+
+        Synthesis(long id) {
+            this.id = id;
+        }
+    }
+
+    /** An utterance being played. */
+    private static final class Playing {
+        final long id;
+        final AudioTrack track;
+        final int frames;
+        final ArrayList<int[]> words;
+        int next;
+        boolean paused;
+
+        Playing(long id, AudioTrack track, int frames, ArrayList<int[]> words) {
+            this.id = id;
+            this.track = track;
+            this.frames = frames;
+            this.words = words;
         }
     }
 
@@ -98,46 +165,99 @@ final class Speech {
         }
     }
 
+    /** The synthesis of {@code utterance}, with {@code LOCK} held; null if stale. */
+    private static Synthesis synthesisOf(String utterance) {
+        long id = idOf(utterance);
+        return synthesis != null && synthesis.id == id ? synthesis : null;
+    }
+
     private static final UtteranceProgressListener PROGRESS =
             new UtteranceProgressListener() {
                 @Override
-                public void onStart(String utterance) {
-                    report(idOf(utterance), STARTED);
+                public void onStart(String utterance) {}
+
+                @Override
+                public void onBeginSynthesis(
+                        String utterance, int sampleRate, int audioFormat, int channelCount) {
+                    synchronized (LOCK) {
+                        Synthesis s = synthesisOf(utterance);
+                        if (s != null) {
+                            s.sampleRate = sampleRate;
+                            s.encoding = audioFormat;
+                            s.channels = channelCount;
+                        }
+                    }
+                }
+
+                @Override
+                public void onAudioAvailable(String utterance, byte[] chunk) {
+                    synchronized (LOCK) {
+                        Synthesis s = synthesisOf(utterance);
+                        if (s == null || chunk == null || s.tooLong) {
+                            return;
+                        }
+                        if (s.size + chunk.length > MAX_AUDIO) {
+                            s.tooLong = true;
+                            s.sound.clear();
+                            return;
+                        }
+                        // The engine may use its array again.
+                        s.sound.add(chunk.clone());
+                        s.size += chunk.length;
+                    }
+                }
+
+                @Override
+                public void onRangeStart(String utterance, int start, int end, int frame) {
+                    synchronized (LOCK) {
+                        Synthesis s = synthesisOf(utterance);
+                        if (s != null && s.words.size() < MAX_WORDS) {
+                            s.words.add(new int[] {frame, start, end});
+                        }
+                    }
                 }
 
                 @Override
                 public void onDone(String utterance) {
-                    long id = idOf(utterance);
                     synchronized (LOCK) {
-                        if (current == id) {
-                            current = 0;
+                        Synthesis s = synthesisOf(utterance);
+                        if (s == null) {
+                            return;
                         }
+                        synthesis = null;
+                        play(s);
                     }
-                    report(id, FINISHED);
                 }
 
                 @Override
                 @Deprecated
                 public void onError(String utterance) {
-                    report(idOf(utterance), FAILED);
+                    failed(utterance);
                 }
 
                 @Override
                 public void onError(String utterance, int errorCode) {
-                    report(idOf(utterance), FAILED);
+                    failed(utterance);
                 }
 
                 @Override
                 public void onStop(String utterance, boolean interrupted) {
-                    // Stopped by Rust (or by losing the sound, reported
-                    // there): Rust no longer waits for it.
-                }
-
-                @Override
-                public void onRangeStart(String utterance, int start, int end, int frame) {
-                    report(idOf(utterance), WORD, start, end);
+                    // Stopped by Rust: it no longer waits for it.
                 }
             };
+
+    private static void failed(String utterance) {
+        long id;
+        synchronized (LOCK) {
+            Synthesis s = synthesisOf(utterance);
+            if (s == null) {
+                return;
+            }
+            synthesis = null;
+            id = s.id;
+        }
+        report(id, FAILED);
+    }
 
     /**
      * Starts speaking {@code text} in {@code language} (a BCP 47 tag, or ""
@@ -150,14 +270,16 @@ final class Speech {
         }
         Pending utterance = new Pending(id, text, language == null ? "" : language, rate);
         synchronized (LOCK) {
+            app = context.getApplicationContext();
+            stopLocked();
             current = id;
             if (state == READY && tts != null) {
-                say(context, utterance);
+                synthesize(utterance);
                 return true;
             }
             pending = utterance;
             if (state == NONE) {
-                start(context.getApplicationContext());
+                start(app);
             }
             return true;
         }
@@ -167,21 +289,19 @@ final class Speech {
     private static void start(Context app) {
         state = STARTING;
         final int startedIn = generation;
-        new Handler(Looper.getMainLooper())
-                .post(
-                        () -> {
-                            synchronized (LOCK) {
-                                if (generation != startedIn || state != STARTING) {
-                                    return;
-                                }
-                                // onInit comes later on this thread, after
-                                // `tts` is set.
-                                tts = new TextToSpeech(app, status -> started(app, startedIn, status));
-                            }
-                        });
+        MAIN.post(
+                () -> {
+                    synchronized (LOCK) {
+                        if (generation != startedIn || state != STARTING) {
+                            return;
+                        }
+                        // onInit comes later on this thread, after `tts` is set.
+                        tts = new TextToSpeech(app, status -> started(startedIn, status));
+                    }
+                });
     }
 
-    private static void started(Context app, int startedIn, int status) {
+    private static void started(int startedIn, int status) {
         synchronized (LOCK) {
             if (generation != startedIn || tts == null) {
                 return;
@@ -199,20 +319,18 @@ final class Speech {
             }
             state = READY;
             tts.setOnUtteranceProgressListener(PROGRESS);
-            tts.setAudioAttributes(ATTRIBUTES);
             if (waiting != null && waiting.id == current) {
-                say(app, waiting);
+                synthesize(waiting);
             }
         }
     }
 
-    /** Speaks {@code utterance}, with {@code LOCK} held and the engine ready. */
-    private static void say(Context context, Pending utterance) {
+    /** Synthesizes {@code utterance} into memory, with {@code LOCK} held. */
+    private static void synthesize(Pending utterance) {
         if (!chooseVoice(utterance.language)) {
             report(utterance.id, NO_VOICE);
             return;
         }
-        requestFocus(context);
         tts.setSpeechRate(Math.max(0.25f, Math.min(4f, utterance.rate)));
         String text = utterance.text;
         int most = TextToSpeech.getMaxSpeechInputLength();
@@ -223,10 +341,162 @@ final class Speech {
             }
             text = text.substring(0, end);
         }
+        synthesis = new Synthesis(utterance.id);
         int result =
-                tts.speak(text, TextToSpeech.QUEUE_FLUSH, new Bundle(), Long.toString(utterance.id));
+                tts.synthesizeToFile(text, new Bundle(), NOWHERE, Long.toString(utterance.id));
         if (result != TextToSpeech.SUCCESS) {
+            synthesis = null;
             report(utterance.id, FAILED);
+        }
+    }
+
+    /** Bytes in one frame of {@code s}'s sound. */
+    private static int frameBytes(Synthesis s) {
+        int sample;
+        switch (s.encoding) {
+            case AudioFormat.ENCODING_PCM_8BIT:
+                sample = 1;
+                break;
+            case AudioFormat.ENCODING_PCM_FLOAT:
+                sample = 4;
+                break;
+            default:
+                sample = 2;
+        }
+        return sample * Math.max(1, s.channels);
+    }
+
+    /** Plays what {@code s} synthesized, with {@code LOCK} held. */
+    private static void play(Synthesis s) {
+        if (s.id != current) {
+            return;
+        }
+        if (s.tooLong || s.sampleRate <= 0) {
+            s.sound.clear();
+            report(s.id, FAILED);
+            return;
+        }
+        int frame = frameBytes(s);
+        int frames = s.size / frame;
+        // One array the track's size (a static track is written at once),
+        // each piece let go of as it's copied in.
+        byte[] sound = new byte[frames * frame];
+        int at = 0;
+        for (int i = 0; i < s.sound.size(); i++) {
+            byte[] piece = s.sound.get(i);
+            s.sound.set(i, null);
+            int n = Math.min(piece.length, sound.length - at);
+            System.arraycopy(piece, 0, sound, at, n);
+            at += n;
+        }
+        s.sound.clear();
+        if (frames == 0) {
+            // Nothing to hear (only punctuation): done at once.
+            report(s.id, STARTED);
+            report(s.id, FINISHED);
+            current = 0;
+            return;
+        }
+        AudioTrack track;
+        try {
+            track =
+                    new AudioTrack.Builder()
+                            .setAudioAttributes(ATTRIBUTES)
+                            .setAudioFormat(
+                                    new AudioFormat.Builder()
+                                            .setEncoding(s.encoding)
+                                            .setSampleRate(s.sampleRate)
+                                            .setChannelMask(
+                                                    s.channels >= 2
+                                                            ? AudioFormat.CHANNEL_OUT_STEREO
+                                                            : AudioFormat.CHANNEL_OUT_MONO)
+                                            .build())
+                            .setTransferMode(AudioTrack.MODE_STATIC)
+                            .setBufferSizeInBytes(frames * frame)
+                            .build();
+            track.write(sound, 0, frames * frame);
+        } catch (RuntimeException e) {
+            report(s.id, FAILED);
+            return;
+        }
+        requestFocus();
+        playing = new Playing(s.id, track, frames, s.words);
+        track.play();
+        report(s.id, STARTED);
+        MAIN.postDelayed(Speech::tick, TICK_MS);
+    }
+
+    /** Reads where the playing got to: the word heard, and its end. */
+    private static void tick() {
+        long id;
+        int[] word = null;
+        boolean done = false;
+        synchronized (LOCK) {
+            Playing p = playing;
+            if (p == null) {
+                return;
+            }
+            id = p.id;
+            int head;
+            try {
+                head = p.track.getPlaybackHeadPosition();
+            } catch (IllegalStateException e) {
+                head = p.frames;
+            }
+            while (p.next < p.words.size() && p.words.get(p.next)[0] <= head) {
+                word = p.words.get(p.next);
+                p.next++;
+            }
+            if (head >= p.frames) {
+                done = true;
+                p.track.release();
+                playing = null;
+                current = 0;
+            } else if (!p.paused) {
+                MAIN.postDelayed(Speech::tick, TICK_MS);
+            }
+        }
+        if (word != null) {
+            report(id, WORD, word[1], word[2]);
+        }
+        if (done) {
+            report(id, FINISHED);
+        }
+    }
+
+    /** Pauses where it is; false when nothing is being played. From any thread. */
+    static boolean pause() {
+        synchronized (LOCK) {
+            Playing p = playing;
+            if (p == null || p.paused) {
+                return false;
+            }
+            try {
+                p.track.pause();
+            } catch (IllegalStateException e) {
+                return false;
+            }
+            p.paused = true;
+            return true;
+        }
+    }
+
+    /** Goes on from where it paused; false when nothing is paused. From any thread. */
+    static boolean resume() {
+        synchronized (LOCK) {
+            Playing p = playing;
+            if (p == null || !p.paused) {
+                return false;
+            }
+            requestFocus();
+            try {
+                p.track.play();
+            } catch (IllegalStateException e) {
+                return false;
+            }
+            p.paused = false;
+            MAIN.postDelayed(Speech::tick, TICK_MS);
+            return true;
         }
     }
 
@@ -305,12 +575,12 @@ final class Speech {
         return best;
     }
 
-    private static void requestFocus(Context context) {
-        if (focused) {
+    private static void requestFocus() {
+        if (focused || app == null) {
             return;
         }
         if (audio == null) {
-            audio = context.getApplicationContext().getSystemService(AudioManager.class);
+            audio = app.getSystemService(AudioManager.class);
         }
         if (audio == null) {
             return;
@@ -319,7 +589,7 @@ final class Speech {
             focus =
                     new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                             .setAudioAttributes(ATTRIBUTES)
-                            .setOnAudioFocusChangeListener(Speech::focusChanged)
+                            .setOnAudioFocusChangeListener(Speech::focusChanged, MAIN)
                             .build();
         }
         focused = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
@@ -332,7 +602,7 @@ final class Speech {
         focused = false;
     }
 
-    /** Another app took the sound: stop, and tell Rust (which pauses). */
+    /** Another app took the sound: pause there, and tell Rust. */
     private static void focusChanged(int change) {
         if (change != AudioManager.AUDIOFOCUS_LOSS
                 && change != AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
@@ -341,12 +611,8 @@ final class Speech {
         long id;
         synchronized (LOCK) {
             id = current;
-            current = 0;
             if (change == AudioManager.AUDIOFOCUS_LOSS) {
                 abandonFocus();
-            }
-            if (tts != null && state == READY) {
-                tts.stop();
             }
         }
         if (id != 0) {
@@ -354,22 +620,36 @@ final class Speech {
         }
     }
 
+    /** Stops what is synthesized or played, with {@code LOCK} held. */
+    private static void stopLocked() {
+        current = 0;
+        pending = null;
+        synthesis = null;
+        if (playing != null) {
+            try {
+                playing.track.stop();
+            } catch (IllegalStateException e) {
+                // Not playing: nothing to stop.
+            }
+            playing.track.release();
+            playing = null;
+        }
+        if (tts != null && state == READY) {
+            tts.stop();
+        }
+    }
+
     /** Stops speaking. From any thread. */
     static void stop() {
         synchronized (LOCK) {
-            current = 0;
-            pending = null;
-            if (tts != null && state == READY) {
-                tts.stop();
-            }
+            stopLocked();
         }
     }
 
     /** Nothing more to read for now: the sound is given back. */
     static void idle() {
         synchronized (LOCK) {
-            current = 0;
-            pending = null;
+            stopLocked();
             abandonFocus();
         }
     }
@@ -378,8 +658,7 @@ final class Speech {
     static void release() {
         synchronized (LOCK) {
             generation++;
-            current = 0;
-            pending = null;
+            stopLocked();
             voiceFor = null;
             abandonFocus();
             if (tts != null) {

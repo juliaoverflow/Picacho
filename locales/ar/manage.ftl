@@ -950,3 +950,5 @@ manage-delegation-copy-unreachable = نسخة هذه الرسالة موجودة
 manage-delegation-copy-access-declined = لم تمنح Microsoft تطبيق Picacho حق الإرسال من الصناديق المشتركة، لذلك لا يمكن حفظ نسخها في المرسلة الخاصة بها.
 
 manage-delegation-no-shared-list = حسابات Exchange وحدها يمكنها سرد الصناديق المشتركة التي يمكنك فتحها.
+
+manage-subaddress-refused = رفض خادم البريد الصادر الإرسال من العنوان بعلامة + { $address }.

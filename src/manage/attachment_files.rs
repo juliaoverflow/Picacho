@@ -35,14 +35,15 @@
 //!   follows a link), readable only by you, and marked as from the
 //!   internet where the system does that.
 //!
-//! What was checked is what's used: on Linux, Android, macOS and FreeBSD
-//! files are opened and written through the folder they're in, opened a
-//! folder at a time from the root without following any link
-//! (`at::open_folder`), so a folder swapped for a link after the check
-//! makes the open fail rather than lead elsewhere. A file a program
+//! What was checked is what's used: on Linux, Android, macOS, iOS and
+//! FreeBSD files are opened and written through the folder they're in,
+//! opened a folder at a time from the root without following any link
+//! (`at::Folder`), so a folder swapped for a link after the check makes
+//! the open fail rather than lead elsewhere. On Windows each folder of the
+//! path is opened as itself (a link or junction refused) and held open so
+//! none can be renamed, moved or deleted until the file is written. A file a program
 //! attaches is copied among the draft's own files from what was opened
 //! (`copy_checked`), so changing it later changes nothing that is sent.
-#![cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 use crate::manage::backend::opened::safe_file_name;
 use sha2::Digest as _;
 use std::io::Write as _;
@@ -797,6 +798,7 @@ impl Rules {
     target_os = "linux",
     target_os = "android",
     target_os = "macos",
+    target_os = "ios",
     target_os = "freebsd"
 ))]
 mod at {
@@ -927,14 +929,19 @@ mod at {
     }
 }
 
-/// `at` where the system has no way to open files through a folder
-/// without following links (Windows, iOS): by path, the folder looked at
-/// as it's opened, a link at the file itself opened as itself (Windows'
-/// reparse points) so it's told and refused.
+/// `at` on Windows: every folder of the path, from the drive (or share)
+/// down, opened as itself (`FILE_FLAG_OPEN_REPARSE_POINT`, so a symbolic
+/// link or junction is opened, told and refused, never followed) and held
+/// open without `FILE_SHARE_DELETE` for as long as the `Folder` lives, so
+/// none can be renamed, moved or deleted (and so swapped for a link)
+/// meanwhile: what's opened by path inside it is what was checked.
+/// Elsewhere (no such system), by path, the folder looked at as it's
+/// opened.
 #[cfg(not(any(
     target_os = "linux",
     target_os = "android",
     target_os = "macos",
+    target_os = "ios",
     target_os = "freebsd"
 )))]
 mod at {
@@ -946,16 +953,74 @@ mod at {
     /// Opens what a link at the name is, not where it leads.
     #[cfg(windows)]
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    /// Lets a folder be opened as a file is.
+    #[cfg(windows)]
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    #[cfg(windows)]
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+    #[cfg(windows)]
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    /// Reading a folder's attributes: all opening one needs.
+    #[cfg(windows)]
+    const FILE_READ_ATTRIBUTES: u32 = 0x80;
+    #[cfg(windows)]
+    const FILE_SHARE_READ: u32 = 0x1;
+    #[cfg(windows)]
+    const FILE_SHARE_WRITE: u32 = 0x2;
 
-    pub struct Folder(PathBuf);
+    /// A folder, by path, with (Windows) each folder of the path held
+    /// open so none of them can be renamed, moved or deleted.
+    pub struct Folder {
+        path: PathBuf,
+        #[cfg(windows)]
+        _held: Vec<File>,
+    }
 
     impl Folder {
+        #[cfg(windows)]
+        pub fn open(path: &Path) -> io::Result<Self> {
+            use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
+            use std::path::Component;
+            let mut at = PathBuf::new();
+            let mut held = Vec::new();
+            for c in path.components() {
+                at.push(c.as_os_str());
+                // The drive or share itself can't be renamed: held from
+                // its first folder.
+                if !matches!(c, Component::Normal(_)) {
+                    if matches!(c, Component::CurDir | Component::ParentDir) {
+                        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+                    }
+                    continue;
+                }
+                let folder = std::fs::OpenOptions::new()
+                    .access_mode(FILE_READ_ATTRIBUTES)
+                    .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                    .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+                    .open(&at)?;
+                let attributes = folder.metadata()?.file_attributes();
+                if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+                    || attributes & FILE_ATTRIBUTE_DIRECTORY == 0
+                {
+                    return Err(io::Error::from(io::ErrorKind::InvalidInput));
+                }
+                held.push(folder);
+            }
+            Ok(Self {
+                path: path.to_owned(),
+                _held: held,
+            })
+        }
+
+        #[cfg(not(windows))]
         pub fn open(path: &Path) -> io::Result<Self> {
             let meta = std::fs::symlink_metadata(path)?;
             if !meta.is_dir() || meta.file_type().is_symlink() {
                 return Err(io::Error::from(io::ErrorKind::InvalidInput));
             }
-            Ok(Self(path.to_owned()))
+            Ok(Self {
+                path: path.to_owned(),
+            })
         }
 
         fn options() -> std::fs::OpenOptions {
@@ -969,6 +1034,15 @@ mod at {
             options
         }
 
+        fn at(&self, file: &OsStr) -> io::Result<PathBuf> {
+            let named = Path::new(file);
+            let mut parts = named.components();
+            match (parts.next(), parts.next()) {
+                (Some(std::path::Component::Normal(_)), None) => Ok(self.path.join(file)),
+                _ => Err(io::Error::from(io::ErrorKind::InvalidInput)),
+            }
+        }
+
         pub fn create_new(&self, file: &OsStr) -> io::Result<File> {
             let mut options = Self::options();
             options.write(true).create_new(true);
@@ -977,23 +1051,23 @@ mod at {
                 use std::os::unix::fs::OpenOptionsExt as _;
                 options.mode(0o600);
             }
-            options.open(self.0.join(file))
+            options.open(self.at(file)?)
         }
 
         pub fn open_read(&self, file: &OsStr) -> io::Result<File> {
-            Self::options().read(true).open(self.0.join(file))
+            Self::options().read(true).open(self.at(file)?)
         }
 
         pub fn is_regular(&self, file: &OsStr) -> io::Result<bool> {
-            Ok(std::fs::symlink_metadata(self.0.join(file))?.is_file())
+            Ok(std::fs::symlink_metadata(self.at(file)?)?.is_file())
         }
 
         pub fn rename(&self, from: &OsStr, to: &OsStr) -> io::Result<()> {
-            std::fs::rename(self.0.join(from), self.0.join(to))
+            std::fs::rename(self.at(from)?, self.at(to)?)
         }
 
         pub fn remove(&self, file: &OsStr) -> io::Result<()> {
-            std::fs::remove_file(self.0.join(file))
+            std::fs::remove_file(self.at(file)?)
         }
     }
 }

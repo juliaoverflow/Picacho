@@ -1,10 +1,17 @@
-//! Settings → Diagnostics: each account's servers, what they say they can
+//! Settings → Developer → Sync Diagnostics: each account's servers, what they say they can
 //! do (and the RFCs that says), how Picacho's connections to them were
 //! secured, its recent syncs (how long each took, and each error), and on
 //! request, checks of their TLS, DANE and MTA-STS (`checks`). A redacted
 //! bundle of it all can be exported for a bug report (`bundle`), with
 //! credentials, tokens and personal details scrubbed (`redact`) and no mail
 //! in it at all.
+//!
+//! Nothing is recorded until it is turned on (Settings → Developer →
+//! Sync Diagnostics, the `PREFERENCE`): `refresh` mirrors the preference
+//! into `sync::health` (whose notes return at once while it is off) as the
+//! backend starts and before each sync and send, so the background process
+//! follows the window; `record` checks it for each run; turning it off
+//! forgets everything recorded (`set_enabled`).
 //!
 //! What connections learn is noted by Sync as it goes (`sync::health`);
 //! the coordinator records each sync and send (`record`), saving what was
@@ -22,6 +29,39 @@ pub mod redact;
 
 /// How many of an account's runs a report shows.
 pub const RUNS_SHOWN: usize = 30;
+/// The preference that turns recording on ("1"); off without it.
+pub const PREFERENCE: &str = "sync_diagnostics";
+/// What runs of calendar and contacts sources that use no mail account
+/// (CalDAV, CardDAV, a feed, a directory) are recorded under.
+pub const PIM: &str = ":pim";
+
+/// Whether recording is on (`PREFERENCE`).
+pub fn enabled(store: &Store) -> bool {
+    store.preference(PREFERENCE).as_deref() == Some("1")
+}
+
+/// Mirrors `PREFERENCE` into `sync::health` (whose notes go nowhere while
+/// it's off), returning it. In tests the notes stay on: tests share the
+/// process, and their stores never turn recording on.
+pub fn refresh(store: &Store) -> bool {
+    let on = enabled(store);
+    if !cfg!(test) {
+        health::set_enabled(on);
+    }
+    on
+}
+
+/// Turns recording on, or off and forgets everything recorded.
+pub fn set_enabled(store: &Store, on: bool) -> anyhow::Result<()> {
+    store.set_preference(PREFERENCE, if on { "1" } else { "0" })?;
+    if !on {
+        store.clear_diagnostics()?;
+    }
+    if !cfg!(test) {
+        health::set_enabled(on);
+    }
+    Ok(())
+}
 
 /// What a server is to an account.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -240,7 +280,7 @@ impl RunStats {
             if run.ok {
                 counting = false;
                 stats.last_success = stats.last_success.or(Some(run.started));
-                if run.kind == "sync" {
+                if run.kind != "send" {
                     durations.push(run.millis);
                 }
             } else {
@@ -260,7 +300,7 @@ impl RunStats {
     }
 }
 
-/// Everything Settings → Diagnostics shows of an account, but checks.
+/// Everything Settings → Developer → Sync Diagnostics shows of an account, but checks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AccountReport {
     pub account: String,
@@ -277,6 +317,9 @@ pub struct AccountReport {
 /// kept for the next try.
 pub fn save_noted(store: &Store) {
     let (handshakes, servers) = health::take_changes();
+    if !enabled(store) {
+        return;
+    }
     if let Err(e) = store.save_observations(&handshakes, &servers) {
         health::restore_changes(&handshakes, &servers);
         eprintln!("Picacho: couldn't save what connections learned of servers: {e:#}");
@@ -285,8 +328,10 @@ pub fn save_noted(store: &Store) {
 
 /// What a sync or send was, for `record`.
 pub struct Run<'a> {
+    /// `sync`, `send`, `drafts`, `calendar` or `contacts`.
     pub kind: &'static str,
-    pub protocol: Protocol,
+    /// The protocol or API it went over, as shown.
+    pub protocol: &'a str,
     pub scope: &'a str,
     /// When it started (Unix seconds), and how long it took.
     pub started: i64,
@@ -294,20 +339,26 @@ pub struct Run<'a> {
     pub retried: bool,
 }
 
-/// Records a sync or send of `a` that ended with `outcome` (how many
-/// messages, where known), with what connections noted meanwhile. Never
-/// fails the work it records: a record that can't be saved is told to
-/// standard error, and the notes are kept for the next.
+/// Records a sync or send of account `account` (or `PIM`) that ended with
+/// `outcome` (how many items, where known), with what connections noted
+/// meanwhile; nothing while recording is off. Never fails the work it
+/// records: a record that can't be saved is told to standard error, and
+/// the notes are kept for the next.
 pub fn record(
     store: &Store,
-    a: &Account,
+    account: &str,
     run: Run<'_>,
     outcome: Result<Option<u64>, &anyhow::Error>,
 ) {
+    if !enabled(store) {
+        // What was noted before it was turned off goes too.
+        let _ = health::take_changes();
+        return;
+    }
     let row = SyncRun {
-        account: a.id.clone(),
+        account: account.to_owned(),
         kind: run.kind.to_owned(),
-        protocol: run.protocol.label().to_owned(),
+        protocol: run.protocol.to_owned(),
         scope: run.scope.to_owned(),
         started: run.started,
         millis: u64::try_from(run.took.as_millis()).unwrap_or(u64::MAX),
@@ -319,7 +370,202 @@ pub fn record(
     let (handshakes, servers) = health::take_changes();
     if let Err(e) = store.record_sync_run(&row, &handshakes, &servers) {
         health::restore_changes(&handshakes, &servers);
-        eprintln!("Picacho: couldn't record a sync for Settings → Diagnostics: {e:#}");
+        eprintln!(
+            "Picacho: couldn't record a sync for Settings → Developer → Sync Diagnostics: {e:#}"
+        );
+    }
+}
+
+/// A calendar or contacts source, as Sync Diagnostics records it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PimSource {
+    /// The mail account it uses (its runs are that account's); `None`: a
+    /// server of its own (its runs are `PIM`'s).
+    pub owner: Option<String>,
+    /// What it goes over, as shown.
+    pub protocol: &'static str,
+    /// Its name as Settings shows it, else its server's.
+    pub label: String,
+    /// Its server, where it is one of its own.
+    pub endpoint: Option<Endpoint>,
+}
+
+impl PimSource {
+    /// What runs are recorded under.
+    pub fn bucket(&self) -> &str {
+        self.owner.as_deref().unwrap_or(PIM)
+    }
+}
+
+/// A source's server, from its address (`webcal:` is HTTPS; `ldap:` is
+/// upgraded with StartTLS).
+fn source_endpoint(url: &str, protocol: Protocol) -> Option<Endpoint> {
+    let parsed = url::Url::parse(url.trim()).ok()?;
+    let host = parsed.host_str()?;
+    let (port, upgrade) = match parsed.scheme() {
+        "webcal" | "webcals" => (parsed.port().unwrap_or(443), Upgrade::None),
+        "ldap" => (parsed.port().unwrap_or(389), Upgrade::Ldap),
+        "ldaps" => (parsed.port().unwrap_or(636), Upgrade::None),
+        _ => (parsed.port_or_known_default()?, Upgrade::None),
+    };
+    Some(Endpoint::new(Role::Other, protocol, host, port, upgrade))
+}
+
+fn source_label(label: &str, url: &str) -> String {
+    let label = label.trim();
+    if !label.is_empty() {
+        return health::clip(label, 128);
+    }
+    url::Url::parse(url.trim())
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+/// A calendar source, by its server's settings.
+pub fn calendar_source(server: &crate::sync::caldav::Server) -> PimSource {
+    let (protocol, kind) = if server.feed {
+        ("iCalendar feed", Some(Protocol::Feed))
+    } else if !server.google_account.is_empty() {
+        ("Google Calendar API", None)
+    } else if !server.proton_account.is_empty() {
+        ("Proton API", None)
+    } else if !server.pinal_account.is_empty() {
+        ("Pinal Mail API", None)
+    } else if !server.jmap_account.is_empty() {
+        ("JMAP", None)
+    } else if !server.graph_account.is_empty() {
+        ("Microsoft Graph", None)
+    } else if !server.ews_account.is_empty() {
+        ("Exchange Web Services", None)
+    } else {
+        ("CalDAV", Some(Protocol::CalDav))
+    };
+    let owner = server.account().map(str::to_owned);
+    PimSource {
+        endpoint: kind
+            .filter(|_| owner.is_none())
+            .and_then(|p| source_endpoint(&server.url, p)),
+        owner,
+        protocol,
+        label: source_label(&server.label, &server.url),
+    }
+}
+
+/// A contacts source, by its server's settings.
+pub fn contacts_source(server: &crate::sync::carddav::Server) -> PimSource {
+    let (protocol, kind) = if server.ldap.is_some() {
+        ("LDAP", Some(Protocol::Ldap))
+    } else if !server.google_account.is_empty() {
+        ("Google People API", None)
+    } else if !server.proton_account.is_empty() {
+        ("Proton API", None)
+    } else if !server.pinal_account.is_empty() {
+        ("Pinal Mail API", None)
+    } else if !server.jmap_account.is_empty() {
+        ("JMAP", None)
+    } else if !server.graph_account.is_empty() {
+        ("Microsoft Graph", None)
+    } else if !server.ews_account.is_empty() {
+        ("Exchange Web Services", None)
+    } else {
+        ("CardDAV", Some(Protocol::CardDav))
+    };
+    let owner = server.account().map(str::to_owned);
+    PimSource {
+        endpoint: kind
+            .filter(|_| owner.is_none())
+            .and_then(|p| source_endpoint(&server.url, p)),
+        owner,
+        protocol,
+        label: source_label("", &server.url),
+    }
+}
+
+/// Runs one source's sync (`work`) of `kind` (`calendar` or `contacts`),
+/// recording it.
+pub fn record_pim(
+    store: &Store,
+    kind: &'static str,
+    source: &PimSource,
+    work: impl FnOnce() -> anyhow::Result<usize>,
+) -> anyhow::Result<usize> {
+    refresh(store);
+    let started = chrono::Utc::now().timestamp();
+    let clock = std::time::Instant::now();
+    let result = work();
+    record(
+        store,
+        source.bucket(),
+        Run {
+            kind,
+            protocol: source.protocol,
+            scope: &format!("source:{}", source.label),
+            started,
+            took: clock.elapsed(),
+            retried: false,
+        },
+        result.as_ref().map(|n| Some(*n as u64)),
+    );
+    result
+}
+
+/// The servers of the calendar and contacts sources that use no mail
+/// account, each once: `PIM`'s endpoints.
+pub fn pim_endpoints(backend: &crate::manage::backend::Backend) -> Vec<Endpoint> {
+    let mut out: Vec<Endpoint> = Vec::new();
+    let mut add = |e: Option<Endpoint>| {
+        if let Some(e) = e
+            && !out
+                .iter()
+                .any(|o| o.host == e.host && o.port == e.port && o.protocol == e.protocol)
+        {
+            out.push(e);
+        }
+    };
+    for id in backend.calendar_source_ids() {
+        if let Some(server) = backend.in_calendar_source(&id, || backend.calendar_server()) {
+            add(calendar_source(&server).endpoint);
+        }
+    }
+    for id in backend.contacts_source_ids() {
+        if let Some(server) = backend.in_contacts_source(&id, || backend.contacts_server()) {
+            add(contacts_source(&server).endpoint);
+        }
+    }
+    out
+}
+
+/// `PIM`'s report: its sources' servers, and what was heard of them.
+pub fn pim_report(store: &Store, endpoints: Vec<Endpoint>) -> AccountReport {
+    let (handshakes, servers) = known(store);
+    let runs = store.sync_runs(PIM, RUNS_SHOWN).unwrap_or_default();
+    let rejections = crate::sync::trust::recent();
+    let endpoints = endpoints
+        .into_iter()
+        .map(|endpoint| EndpointReport {
+            handshake: handshakes
+                .iter()
+                .find(|h| h.host == endpoint.host && h.port == endpoint.port)
+                .cloned(),
+            server: server_for(&servers, &endpoint, PIM).cloned(),
+            endpoint,
+        })
+        .collect::<Vec<_>>();
+    let rejections = rejections
+        .into_iter()
+        .filter(|r| {
+            endpoints
+                .iter()
+                .any(|e| e.endpoint.host == r.host && e.endpoint.port == r.port)
+        })
+        .collect();
+    AccountReport {
+        account: PIM.to_owned(),
+        stats: RunStats::of(&runs),
+        endpoints,
+        runs,
+        rejections,
     }
 }
 
@@ -549,7 +795,8 @@ mod tests {
             certificate: None,
             exception: false,
             client_certificate: false,
-            millis: 30,
+            pinned: false,
+            millis: Some(30),
             error: None,
             at: 10,
         };
@@ -586,6 +833,130 @@ mod tests {
         assert_eq!(report.endpoints[2].endpoint.protocol, Protocol::ManageSieve);
         assert_eq!(report.endpoints[2].endpoint.upgrade, Upgrade::Sieve);
         assert_eq!(report.endpoints[2].endpoint.role, Role::Other);
+    }
+
+    fn store() -> (Store, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("picacho-diag-{}", uuid::Uuid::new_v4()));
+        (Store::open(&dir).unwrap(), dir)
+    }
+
+    fn a_run(scope: &str) -> Run<'_> {
+        Run {
+            kind: "sync",
+            protocol: "IMAP",
+            scope,
+            started: 1,
+            took: std::time::Duration::from_millis(5),
+            retried: false,
+        }
+    }
+
+    /// Off (the default), nothing is recorded; turned off, what was
+    /// recorded is forgotten.
+    #[test]
+    fn nothing_is_recorded_until_turned_on() {
+        let (store, dir) = store();
+        assert!(!enabled(&store));
+        record(&store, "a1", a_run("inbox"), Ok(Some(1)));
+        assert!(store.sync_runs("a1", 10).unwrap().is_empty());
+        set_enabled(&store, true).unwrap();
+        assert!(enabled(&store) && refresh(&store));
+        record(&store, "a1", a_run("inbox"), Ok(Some(1)));
+        let error = anyhow::anyhow!("no route to host");
+        record(&store, "a1", a_run("inbox"), Err(&error));
+        let runs = store.sync_runs("a1", 10).unwrap();
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].error.as_deref(), Some("no route to host"));
+        let mut server = Server::new(
+            Protocol::Imap,
+            "imap.example.com",
+            993,
+            ["IMAP4rev1"],
+            ["PLAIN"],
+        );
+        server.account = "a1".into();
+        store.save_observations(&[], &[server]).unwrap();
+        set_enabled(&store, false).unwrap();
+        assert!(!enabled(&store));
+        assert!(store.sync_runs("a1", 10).unwrap().is_empty());
+        assert!(store.observations().unwrap().1.is_empty());
+        record(&store, "a1", a_run("inbox"), Ok(None));
+        assert!(store.sync_runs("a1", 10).unwrap().is_empty());
+        drop(store);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Calendar and contacts sources: one using a mail account is that
+    /// account's; one of its own is `PIM`'s, its server among `PIM`'s.
+    #[test]
+    fn calendar_and_contacts_sources_are_told_apart() {
+        let mut own = crate::sync::caldav::Server {
+            url: "https://dav.example.com/cal/".into(),
+            label: "Family".into(),
+            ..Default::default()
+        };
+        let source = calendar_source(&own);
+        assert_eq!((source.bucket(), source.protocol), (PIM, "CalDAV"));
+        assert_eq!(source.label, "Family");
+        let endpoint = source.endpoint.unwrap();
+        assert_eq!(
+            (endpoint.host.as_str(), endpoint.port),
+            ("dav.example.com", 443)
+        );
+        assert_eq!(endpoint.protocol, Protocol::CalDav);
+        own.feed = true;
+        own.url = "webcal://example.org/holidays.ics".into();
+        own.label = String::new();
+        let feed = calendar_source(&own);
+        assert_eq!(
+            (feed.protocol, feed.label.as_str()),
+            ("iCalendar feed", "example.org")
+        );
+        assert_eq!(feed.endpoint.unwrap().protocol, Protocol::Feed);
+        let google = crate::sync::caldav::Server {
+            google_account: "a1".into(),
+            ..Default::default()
+        };
+        let source = calendar_source(&google);
+        assert_eq!(
+            (source.bucket(), source.protocol),
+            ("a1", "Google Calendar API")
+        );
+        assert!(source.endpoint.is_none());
+        let ldap = crate::sync::carddav::Server {
+            url: "ldap://directory.example.com".into(),
+            ldap: Some(Default::default()),
+            ..Default::default()
+        };
+        let source = contacts_source(&ldap);
+        let endpoint = source.endpoint.clone().unwrap();
+        assert_eq!((source.bucket(), source.protocol), (PIM, "LDAP"));
+        assert_eq!((endpoint.port, endpoint.upgrade), (389, Upgrade::Ldap));
+
+        let (store, dir) = store();
+        set_enabled(&store, true).unwrap();
+        let synced = record_pim(&store, "calendar", &calendar_source(&own), || Ok(4)).unwrap();
+        assert_eq!(synced, 4);
+        let failed = record_pim(&store, "contacts", &calendar_source(&google), || {
+            anyhow::bail!("token expired")
+        });
+        assert!(failed.is_err());
+        let pim = store.sync_runs(PIM, 10).unwrap();
+        assert_eq!(pim.len(), 1);
+        assert_eq!(
+            (pim[0].kind.as_str(), pim[0].scope.as_str()),
+            ("calendar", "source:example.org")
+        );
+        assert_eq!(pim[0].count, Some(4));
+        let mine = store.sync_runs("a1", 10).unwrap();
+        assert_eq!(mine.len(), 1);
+        assert!(!mine[0].ok && mine[0].protocol == "Google Calendar API");
+        let report = pim_report(&store, vec![calendar_source(&own).endpoint.unwrap()]);
+        assert_eq!(report.account, PIM);
+        assert_eq!(report.runs.len(), 1);
+        assert_eq!(report.endpoints.len(), 1);
+        drop(store);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

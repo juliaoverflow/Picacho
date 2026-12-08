@@ -208,6 +208,9 @@ impl MailApp {
                 let mut changed = false;
                 for a in &accounts {
                     changed |= b.share_message_notes(a, false).unwrap_or(false);
+                    // Pins Picacho keeps, shared the same way; the window
+                    // reads them again when they changed (`pins_revision`).
+                    let _ = b.share_pins(a, false);
                 }
                 let read = b.sync_notes_due().unwrap_or(false);
                 Ok((changed, read))
@@ -216,6 +219,9 @@ impl MailApp {
                 if let Ok((changed, read)) = result {
                     if changed {
                         this.reread_message_notes();
+                    }
+                    if this.org.overlay.pins.stale() {
+                        this.reload_pins(cx);
                     }
                     if changed || read {
                         cx.notify();
@@ -563,6 +569,20 @@ impl MailApp {
                 )
                 .when(busy, |d| d.opacity(0.6)),
             )
+            // Beside the page's other actions, as Contacts' and Tasks' are.
+            .child(
+                self.icon_action(
+                    "notes-new-notebook",
+                    t!("notes-new-notebook"),
+                    "book-plus",
+                    act(NoteAction::NewNotebook),
+                    cx,
+                )
+                .when(
+                    matches!(self.notes.naming, Some(NotebookNaming::New(_))),
+                    |d| d.bg(rgb(c.soft)),
+                ),
+            )
             .child(self.button(
                 "notes-new",
                 t!("notes-new-note"),
@@ -619,12 +639,6 @@ impl MailApp {
                 NoteAction::Notebook(Some(nb.id.clone())),
             ));
         }
-        chips = chips.child(chip(
-            "notes-new-notebook".into(),
-            format!("+ {}", t!("notes-new-notebook")),
-            matches!(self.notes.naming, Some(NotebookNaming::New(_))),
-            NoteAction::NewNotebook,
-        ));
         // The notebook shown: made the default, renamed, deleted.
         let mut tools: Vec<Stateful<Div>> = Vec::new();
         if let Some(nb) = &shown {

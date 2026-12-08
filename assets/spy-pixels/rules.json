@@ -1,0 +1,249 @@
+{
+  "_about": "Open-tracking endpoints Picacho's reader never loads (src/manage/spy_pixels.rs). Each rule: provider; host (a domain, matching it and the names under it, or * for any) or numbered_host (t.<name><digits>.<tld>); optionally path (exact) or path_prefix, and param (a query parameter the address must have), all compared ignoring ASCII case; and example, an address it must match (the tests check). Only tracking endpoints, never a service's image hosting.",
+  "rules": [
+    {
+      "provider": "HubSpot",
+      "note": "Marketing mail's open pixels on HubSpot's tracking domains and its customers' (/e2t/), and its sales extension (formerly Sidekick) on numbered domains (/e1t/).",
+      "host": "hubspotemail.net",
+      "example": "https://t.hubspotemail.net/e2t/to/VWhjVg2S5yZ1W3"
+    },
+    {
+      "provider": "HubSpot",
+      "host": "hubspotlinks.com",
+      "example": "https://d2v8tf04.na1.hubspotlinks.com/Ctc/abc"
+    },
+    {
+      "provider": "HubSpot",
+      "host": "hubspotlinksfree.com",
+      "example": "https://d1.hubspotlinksfree.com/e2t/to/abc"
+    },
+    {
+      "provider": "HubSpot",
+      "host": "track.hubspot.com",
+      "example": "https://track.hubspot.com/__ptq.gif?a=1"
+    },
+    {
+      "provider": "HubSpot",
+      "numbered_host": "sidekickopen",
+      "example": "https://t.sidekickopen87.com/e1t/o/5/f18dQhb0S7lC8"
+    },
+    {
+      "provider": "HubSpot",
+      "numbered_host": "sigopn",
+      "example": "https://t.SIGOPN03.com/e1t/o/5/x"
+    },
+    {
+      "provider": "HubSpot",
+      "numbered_host": "signaux",
+      "example": "https://t.signaux12.com/e1t/o/5/x"
+    },
+    {
+      "provider": "HubSpot",
+      "numbered_host": "senal",
+      "example": "https://t.senal4.com/e1t/o/5/x"
+    },
+    {
+      "provider": "HubSpot",
+      "host": "*",
+      "path_prefix": "/e1t/o/",
+      "example": "https://news.example.com/e1t/o/5/abc"
+    },
+    {
+      "provider": "HubSpot",
+      "host": "*",
+      "path_prefix": "/e2t/o/",
+      "example": "https://news.example.com/e2t/o/abc"
+    },
+    {
+      "provider": "HubSpot",
+      "host": "*",
+      "path_prefix": "/e2t/to/",
+      "example": "https://news.example.com/e2t/to/abc"
+    },
+    {
+      "provider": "Mailchimp",
+      "note": "Mailchimp, and Mandrill (its transactional mail). Not mcusercontent.com or gallery.mailchimp.com, where its customers' pictures are.",
+      "host": "list-manage.com",
+      "path_prefix": "/track/open",
+      "example": "https://example.us12.list-manage.com/track/open.php?u=1&id=2&e=3"
+    },
+    {
+      "provider": "Mailchimp",
+      "host": "mandrillapp.com",
+      "path_prefix": "/track/open",
+      "example": "https://mandrillapp.com/track/open.php?u=1&id=2"
+    },
+    {
+      "provider": "Mailchimp",
+      "host": "*",
+      "path": "/track/open.php",
+      "example": "http://93.184.215.14/track/open.php?u=1"
+    },
+    {
+      "provider": "SendGrid",
+      "note": "Its click and open domain, and the open path on the branded link domains its customers set up.",
+      "host": "ct.sendgrid.net",
+      "example": "https://u123.ct.sendgrid.net/wf/open?upn=abc"
+    },
+    {
+      "provider": "SendGrid",
+      "host": "*",
+      "path_prefix": "/wf/open",
+      "param": "upn",
+      "example": "https://links.shop.example/wf/open?upn=abc"
+    },
+    {
+      "provider": "Salesforce",
+      "note": "Marketing Cloud's open pixel (on click. and view. subdomains of the sender's own), Account Engagement (Pardot), and Sales Cloud's tracked mail (an ImageServer address with an email status id; without one it's a stored picture).",
+      "host": "cl.exct.net",
+      "example": "https://cl.exct.net/open.aspx?x=1"
+    },
+    {
+      "provider": "Salesforce",
+      "host": "*",
+      "path": "/open.aspx",
+      "example": "https://click.e.shop.example/open.aspx?ffcb10-fec5"
+    },
+    {
+      "provider": "Salesforce",
+      "host": "pi.pardot.com",
+      "example": "https://pi.pardot.com/analytics?ver=3"
+    },
+    {
+      "provider": "Salesforce",
+      "host": "*",
+      "path_prefix": "/servlet/servlet.imageserver",
+      "param": "esid",
+      "example": "https://na1.salesforce.com/servlet/servlet.ImageServer?oid=00D&esid=018"
+    },
+    {
+      "provider": "Mixmax",
+      "host": "track.mixmax.com",
+      "example": "https://track.mixmax.com/api/track/v2/abc"
+    },
+    {
+      "provider": "Mixmax",
+      "host": "email-tracking.mixmax.com",
+      "example": "https://email-tracking.mixmax.com/abc.gif"
+    },
+    {
+      "provider": "Mixmax",
+      "host": "trk.mixmax.com",
+      "example": "https://trk.mixmax.com/abc"
+    },
+    {
+      "provider": "Mixmax",
+      "host": "mixmax.com",
+      "path_prefix": "/api/track",
+      "example": "https://app.mixmax.com/api/track/v2/abc"
+    },
+    {
+      "provider": "Mixmax",
+      "host": "mixmax.com",
+      "path_prefix": "/e/o/",
+      "example": "https://app.mixmax.com/e/o/abc"
+    },
+    {
+      "provider": "Amazon SES",
+      "note": "Other mail services' open pixels.",
+      "host": "awstrack.me",
+      "path_prefix": "/I0/",
+      "example": "https://abc.r.us-east-1.awstrack.me/I0/0100/xyz"
+    },
+    {
+      "provider": "Mailjet",
+      "host": "mjt.lu",
+      "path_prefix": "/oo/",
+      "example": "https://x.mjt.lu/oo/BAAAA/abc.gif"
+    },
+    {
+      "provider": "Brevo",
+      "host": "*",
+      "path_prefix": "/tr/op/",
+      "example": "https://r.news.example.com/tr/op/abc"
+    },
+    {
+      "provider": "Constant Contact",
+      "host": "rs6.net",
+      "path_prefix": "/on.jsp",
+      "example": "https://r20.rs6.net/on.jsp?ca=1&a=2"
+    },
+    {
+      "provider": "Oracle Eloqua",
+      "host": "t.eloqua.com",
+      "example": "https://s123.t.eloqua.com/e/FooterImages/FooterImage1"
+    },
+    {
+      "provider": "Marketo",
+      "host": "*",
+      "path": "/trk",
+      "param": "mid",
+      "example": "https://app-ab12.marketo.com/trk?t=1&mid=MTIz"
+    },
+    {
+      "provider": "Customer.io",
+      "host": "track.customer.io",
+      "path_prefix": "/e/o/",
+      "example": "https://track.customer.io/e/o/abc"
+    },
+    {
+      "provider": "Klaviyo",
+      "host": "klclick.com",
+      "example": "https://trk.klclick.com/o/abc"
+    },
+    {
+      "provider": "Litmus",
+      "host": "emltrk.com",
+      "example": "https://abc.emltrk.com/abc?d=x"
+    },
+    {
+      "provider": "Mailtrack",
+      "note": "Mail trackers people add to the mail they send.",
+      "host": "mailtrack.io",
+      "path_prefix": "/trace",
+      "example": "https://mailtrack.io/trace/mail/abc.png"
+    },
+    {
+      "provider": "Mailtrack",
+      "host": "mltrk.io",
+      "example": "https://mltrk.io/abc.png"
+    },
+    {
+      "provider": "Yesware",
+      "host": "t.yesware.com",
+      "example": "https://t.yesware.com/t/abc/o.gif"
+    },
+    {
+      "provider": "Streak",
+      "host": "mailfoogae.appspot.com",
+      "example": "https://mailfoogae.appspot.com/t?sender=x"
+    },
+    {
+      "provider": "Superhuman",
+      "host": "r.superhuman.com",
+      "example": "https://r.superhuman.com/abc.png"
+    },
+    {
+      "provider": "Bananatag",
+      "host": "bl-1.com",
+      "example": "https://bl-1.com/abc.gif"
+    },
+    {
+      "provider": "Google Analytics",
+      "note": "Web analytics beacons written into mail.",
+      "host": "google-analytics.com",
+      "example": "https://www.google-analytics.com/collect?v=1&t=event"
+    },
+    {
+      "provider": "Google",
+      "host": "doubleclick.net",
+      "example": "https://ad.doubleclick.net/ddm/ad/abc"
+    },
+    {
+      "provider": "Meta",
+      "host": "facebook.com",
+      "path": "/tr",
+      "example": "https://www.facebook.com/tr?id=1&ev=PageView"
+    }
+  ]
+}

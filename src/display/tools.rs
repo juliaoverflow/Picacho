@@ -616,17 +616,38 @@ pub(super) fn decode_image_preview(
     if is_svg(mime, name, Some(&bytes)) {
         // An SVG from mail loads nothing it names: no file (usvg's default
         // reads any path an `<image>` names, even with no resources folder)
-        // and nothing remote; only images inside it (data: URLs). Its text
-        // is set in the system's fonts, read once.
-        static FONTS: std::sync::OnceLock<std::sync::Arc<resvg::usvg::fontdb::Database>> =
-            std::sync::OnceLock::new();
-        let fontdb = FONTS
-            .get_or_init(|| {
-                let mut db = resvg::usvg::fontdb::Database::new();
-                db.load_system_fonts();
-                std::sync::Arc::new(db)
-            })
-            .clone();
+        // and nothing remote; only images inside it (data: URLs).
+        //
+        // Inflated here if SVGZ (usvg inflates to the end, however large),
+        // and refused if it names a picture outside itself (`svg_guard`).
+        let bytes = crate::display::html::svg_guard::attachment(&bytes).ok_or_else(|| {
+            anyhow::anyhow!(t!(
+                "tools-couldnt-read-svg-image",
+                error = "it is too large, or holds pictures too large to show"
+            ))
+        })?;
+        // Its text is set in the system's fonts, read only for an SVG with
+        // text, and shared by the previews drawn at the same time but not
+        // kept after them: the database of every font on the system (some
+        // MB) stayed for the session once one SVG had been previewed.
+        static FONTS: std::sync::Mutex<std::sync::Weak<resvg::usvg::fontdb::Database>> =
+            std::sync::Mutex::new(std::sync::Weak::new());
+        let has_text = bytes.windows(4).any(|w| w == b"text");
+        let fontdb = if has_text {
+            let mut fonts = FONTS.lock().unwrap_or_else(|e| e.into_inner());
+            match fonts.upgrade() {
+                Some(db) => db,
+                None => {
+                    let mut db = resvg::usvg::fontdb::Database::new();
+                    db.load_system_fonts();
+                    let db = std::sync::Arc::new(db);
+                    *fonts = std::sync::Arc::downgrade(&db);
+                    db
+                }
+            }
+        } else {
+            std::sync::Arc::new(resvg::usvg::fontdb::Database::new())
+        };
         let opt = resvg::usvg::Options {
             resources_dir: None,
             fontdb,
@@ -648,14 +669,6 @@ pub(super) fn decode_image_preview(
             },
             ..Default::default()
         };
-        // Inflated here if SVGZ (usvg inflates to the end, however large),
-        // and refused if it names a picture outside itself (`svg_guard`).
-        let bytes = crate::display::html::svg_guard::attachment(&bytes).ok_or_else(|| {
-            anyhow::anyhow!(t!(
-                "tools-couldnt-read-svg-image",
-                error = "it is too large, or holds pictures too large to show"
-            ))
-        })?;
         let tree = resvg::usvg::Tree::from_data(&bytes, &opt).map_err(|e| {
             anyhow::anyhow!(t!("tools-couldnt-read-svg-image", error = e.to_string()))
         })?;
@@ -1128,10 +1141,18 @@ impl MailApp {
                     },
                     move |this, result: anyhow::Result<(ImageFormat, Vec<u8>)>, cx| match result {
                         Ok((format, bytes)) => {
-                            this.image_previews.insert(
+                            // Its message left meanwhile: not kept (nothing
+                            // would take it out of the window's atlas).
+                            if this.selected.as_deref() != Some(key.0.as_str()) {
+                                return;
+                            }
+                            // One asked for twice: the first goes properly.
+                            if let Some(old) = this.image_previews.insert(
                                 key.clone(),
                                 Arc::new(gpui::Image::from_bytes(format, bytes)),
-                            );
+                            ) {
+                                crate::display::textures::retire_image(old);
+                            }
                             cx.notify();
                         }
                         Err(e) => this.notice(format!("{e:#}"), true, cx),
@@ -1597,6 +1618,7 @@ impl MailApp {
             accounts.push(if whole { None } else { self.account_of(&m) });
             items.push(PrintItem {
                 remote: !self.reading_options(&m).block_remote,
+                trackers: self.tracker_policy(),
                 from: printed_from(&m),
                 date: date_full(m.date),
                 incomplete: false,
@@ -1722,6 +1744,7 @@ impl MailApp {
             from: String::new(),
             date: String::new(),
             remote: false,
+            trackers: self.tracker_policy(),
             incomplete: false,
         };
         self.print_items(Arc::new(vec![item]), PrintOptions::default(), w, cx);

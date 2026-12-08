@@ -155,7 +155,13 @@ impl<'a> Shower<'a> {
             .flat_map(str::chars)
             .take(PREVIEW_CHARS + HIDE_MARGIN)
             .collect();
-        let (subject, preview) = self.guard.hide(&d.subject, if kept { "" } else { &reach });
+        // Nor its subject: an encrypted message's is hidden as it's sent,
+        // and an answer's is the original's, decrypted here.
+        let (subject, preview) = if kept {
+            (String::new(), String::new())
+        } else {
+            self.guard.hide(&d.subject, &reach)
+        };
         let preview: String = preview.trim_end().chars().take(PREVIEW_CHARS).collect();
         let (body, body_truncated) = match room {
             Some(room) if !kept => {

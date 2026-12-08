@@ -605,3 +605,5 @@ composer-assist-not-in-html = La ayuda para escribir trabaja sobre el texto del 
 composer-assist-select-text = Esta parte tiene imágenes, tablas o líneas. Selecciona el texto sobre el que trabajar.
 
 composer-assist-changed = El texto cambió desde que se escribió esto. Inténtalo de nuevo.
+
+composer-plus-tag-refused-before = El servidor de esta dirección ya rechazó sus direcciones con +

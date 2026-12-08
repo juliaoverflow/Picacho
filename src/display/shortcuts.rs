@@ -158,8 +158,8 @@ pub(super) struct Bindable {
 pub(super) fn bindable() -> Vec<Bindable> {
     use Group::*;
     use composer::{
-        Bold, Bullets, FindInDraft, Heading, InlineCode, InsertLink, Italic, Numbers, QuoteLines,
-        SaveDraft, SendDraft, Strike, TogglePreview, Underline,
+        Bold, Bullets, Dictate, FindInDraft, Heading, InlineCode, InsertLink, Italic, Numbers,
+        QuoteLines, SaveDraft, SendDraft, Strike, TogglePreview, Underline,
     };
     fn b(
         group: Group,
@@ -585,6 +585,12 @@ pub(super) fn bindable() -> Vec<Bindable> {
             t!("shortcuts-find-in-draft"),
             "secondary-f",
             FindInDraft,
+        ),
+        composing(
+            "dictate",
+            t!("dictation-shortcut"),
+            "secondary-alt-d",
+            Dictate,
         ),
         b(
             Writing,

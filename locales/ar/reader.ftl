@@ -111,6 +111,10 @@ reader-trackers-blocked-from = { $count ->
     }
 
 reader-trackers-separator = { "، " }
+
+reader-trackers-sites-you-blocked = مواقع حظرتها
+
+reader-trackers-your-address = صور تحمل عنوان بريدك الإلكتروني
 reader-view-headers = عرض الترويسات
 reader-view-html = عرض HTML
 reader-view-raw = عرض المصدر الخام

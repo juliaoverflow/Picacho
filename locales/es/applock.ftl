@@ -398,3 +398,11 @@ applock-activity-status-unreadable = Rechazada: no se pudo leer
 applock-programs-mcp-off-by-organization = Tu organización no permite que los agentes de IA pregunten a Picacho por el correo mediante «picacho mcp».
 
 applock-activity-client-other = Otro programa
+
+applock-keys-name = Nombre
+
+applock-keys-name-it = Ponle un nombre a la llave de seguridad.
+
+applock-keys-save = Guardar
+
+applock-keys-rename = Cambiar nombre

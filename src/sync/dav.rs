@@ -341,8 +341,11 @@ fn compliance_classes(headers: &reqwest::header::HeaderMap) -> Vec<String> {
 }
 
 /// Notes the compliance classes an answer from `url`'s server names, and
-/// the software it says it is (`Server`), for Settings → Diagnostics.
+/// the software it says it is (`Server`), for Settings → Developer → Sync Diagnostics.
 fn note_server(url: &url::Url, response: &reqwest::blocking::Response) {
+    if !crate::sync::health::enabled() {
+        return;
+    }
     let classes = compliance_classes(response.headers());
     if classes.is_empty() {
         return;
@@ -2215,14 +2218,15 @@ pub enum AttachmentChange<'a> {
     Add {
         name: &'a str,
         content_type: &'a str,
-        data: Vec<u8>,
+        /// The file (shared with the request sending it, not copied).
+        data: bytes::Bytes,
     },
     /// Replaces the file with MANAGED-ID `managed_id`.
     Update {
         managed_id: &'a str,
         name: &'a str,
         content_type: &'a str,
-        data: Vec<u8>,
+        data: bytes::Bytes,
     },
     Remove {
         managed_id: &'a str,

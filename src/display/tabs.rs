@@ -49,6 +49,10 @@ pub(super) struct TabPlace {
     /// looked at: kept this session only.
     #[serde(skip)]
     pub view: Option<(quick_filter::Criteria, categories::Tab, inbox_control::Lens)>,
+    /// The view open in place of the mail (Calendar, Notes…): the tab is
+    /// named for it, and opens it again when chosen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<calendar_views::AppView>,
 }
 impl TabPlace {
     fn blank() -> Self {
@@ -67,6 +71,7 @@ impl TabPlace {
             server_found: None,
             local: None,
             view: None,
+            app: None,
         }
     }
 }
@@ -311,6 +316,7 @@ impl MailApp {
             query,
             selected: self.selected.clone().filter(|_| plain),
             view: Some((self.quick.criteria.clone(), self.sorting.tab, self.lens)),
+            app: self.app_view,
         }
     }
 
@@ -490,6 +496,20 @@ impl MailApp {
     /// its folder deleted) gives way to its account's Inbox, else the first
     /// account's.
     fn open_tab_place(&mut self, tab: TabPlace, w: &mut Window, cx: &mut Context<Self>) {
+        let app = tab.app;
+        self.open_tab_mail(tab, w, cx);
+        // The view the tab showed in place of the mail, or the mail.
+        if self.app_view != app {
+            let action = match app {
+                Some(view) => calendar_views::CalAction::Open(view),
+                None => calendar_views::CalAction::Close,
+            };
+            self.handle(Action::Calendar(action), w, cx);
+        }
+    }
+
+    /// `open_tab_place`'s mail: the mailbox, search or results it showed.
+    fn open_tab_mail(&mut self, tab: TabPlace, w: &mut Window, cx: &mut Context<Self>) {
         self.tabs.pending = None;
         // Search All Mail on This Computer's results: every account's mail,
         // as that search lists it (All Accounts whether or not the sidebar
@@ -751,7 +771,15 @@ impl MailApp {
 
     /// A tab's label, its tooltip and its icon. `accounts`: the tabs show
     /// more than one account, so each names its own.
-    fn tab_title(&self, tab: &TabPlace, accounts: bool) -> (String, String, &'static str) {
+    pub(super) fn tab_title(
+        &self,
+        tab: &TabPlace,
+        accounts: bool,
+    ) -> (String, String, &'static str) {
+        if let Some(view) = tab.app {
+            let label = view.label().to_owned();
+            return (label.clone(), label, view.icon());
+        }
         let mailbox = self.tab_mailbox_label(tab);
         let query = tab.query.trim();
         if tab.local.is_some() && !query.is_empty() {
@@ -921,7 +949,8 @@ impl MailApp {
         let c = self.colors();
         let active = i == self.tabs.active;
         let (label, tooltip, icon) = self.tab_title(tab, accounts);
-        let unread = if tab.query.trim().is_empty()
+        let unread = if tab.app.is_none()
+            && tab.query.trim().is_empty()
             && tab.local.is_none()
             && !tab.place.subscriptions
             && !tab.place.waiting

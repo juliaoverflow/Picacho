@@ -1795,3 +1795,5 @@ manage-delegation-copy-unreachable = The copy of this message is in your own Sen
 manage-delegation-copy-access-declined = Microsoft didn't give Picacho access to send from shared mailboxes, so their copies can't be kept in their own Sent Items.
 
 manage-delegation-no-shared-list = Only Exchange accounts can list the shared mailboxes you may open.
+
+manage-subaddress-refused = The outgoing server wouldn't send from the plus address { $address }.

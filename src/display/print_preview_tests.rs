@@ -32,7 +32,7 @@ fn listed(cx: &mut TestAppContext) -> (Entity<MailApp>, &mut VisualTestContext, 
         .collect();
     let ids = messages.iter().map(|m| m.id.clone()).collect();
     view.update_in(cx, |this, _, cx| {
-        this.messages = messages;
+        this.messages = messages.into();
         cx.notify();
     });
     (view, cx, ids)
@@ -203,7 +203,7 @@ fn a_conversation_prints_whole_from_any_of_its_messages(cx: &mut TestAppContext)
     ];
     let ids: Vec<String> = messages.iter().map(|m| m.id.clone()).collect();
     view.update_in(cx, |this, _, cx| {
-        this.messages = messages;
+        this.messages = messages.into();
         this.list_revision += 1;
         cx.notify();
     });
@@ -281,7 +281,7 @@ fn a_conversation_the_server_cant_complete_prints_what_is_here(cx: &mut TestAppC
     let first = messages[0].id.clone();
     view.update_in(cx, |this, _, cx| {
         this.accounts = vec![a.clone()];
-        this.messages = messages;
+        this.messages = messages.into();
         this.list_revision += 1;
         cx.notify();
     });

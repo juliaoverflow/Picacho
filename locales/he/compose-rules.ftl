@@ -36,8 +36,6 @@ compose-rules-blocked = לא נשלח: הכלל „{ $rule }” מחייב הצ�
 
 compose-rules-blocked-conflict = הכלל „{ $openpgp_rule }” מחייב OpenPGP עבור { $openpgp_address } והכלל „{ $smime_rule }” מחייב S/MIME עבור { $smime_address }: הודעה אחת לא יכולה להיות שניהם. יש לשלוח להם הודעות נפרדות.
 
-compose-rules-refused-cleartext = לא נשלח: הכלל „{ $rule }” מחייב דואר מוצפן עבור { $who }, ואת זה אפשר לשלוח רק ללא הצפנה.
-
 composer-rules-encryption-required = ההצפנה נשארת מופעלת: הכלל „{ $rule }” מחייב אותה עבור { $who }.
 
 composer-rules-kind-required = הכלל „{ $rule }” מחייב הצפנת { $kind }.
@@ -147,3 +145,15 @@ recipient-rules-effect-prefers = מוצפנת ב-{ $kind } כשאפשר
 recipient-rules-effect-requires = תמיד מוצפנת ב-{ $kind }
 
 recipient-rules-effect-from = מאת { $sender }
+
+compose-rules-revocation-unchecked = לא ניתן היה לבדוק את תעודת ה-S/MIME של { $address } מול רשימת הביטולים של המנפיק שלה ({ $why })
+
+composer-rules-revocation-checked-when-sent = תעודת ה-S/MIME של { $address } נבדקת מול רשימת הביטולים של המנפיק שלה בעת השליחה: ההודעה לא תישלח אם אי אפשר לבדוק.
+
+composer-rules-revocation-unknown = עדיין אין כאן רשימת ביטולים שמכסה את תעודת ה-S/MIME של { $address } ({ $why }): הרשימה של המנפיק נטענת בעת השליחה.
+
+recipient-rules-check-revocation = רק כשאפשר לבדוק ביטול
+
+recipient-rules-check-revocation-caption = עם S/MIME: נשלחת רק אחרי שרשימת הביטולים העדכנית של המנפיק מאשרת שהתעודה של כל נמען לא בוטלה.
+
+recipient-rules-effect-revocation = ביטול נבדק

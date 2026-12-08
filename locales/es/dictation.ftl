@@ -1,0 +1,12 @@
+dictation-start = Dictar
+dictation-stop = Dejar de dictar
+dictation-shortcut = Dictar
+dictation-listening = Escuchando…
+dictation-hearing = Escuchando: { $words }
+dictation-denied = Picacho no tiene permiso para usar el micrófono o el reconocimiento de voz. Permítelo en los ajustes de privacidad de tu sistema.
+dictation-language = Tu dispositivo no puede reconocer la voz en este idioma por sí solo. Elige otro idioma o añade este en los ajustes de tu sistema.
+dictation-microphone = No se ha podido usar ningún micrófono.
+dictation-privacy = El dictado necesita el reconocimiento de voz en línea, en Configuración de Windows → Privacidad y seguridad → Voz.
+dictation-busy = El reconocimiento de voz está ocupado con otra aplicación.
+dictation-failed = El dictado se ha detenido: ha fallado el reconocimiento de voz de tu sistema.
+dictation-unavailable = El dictado no está disponible en este dispositivo.

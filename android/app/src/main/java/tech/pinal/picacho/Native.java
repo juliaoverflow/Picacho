@@ -107,4 +107,10 @@ final class Native {
      * event's kind, and for a word its range in UTF-16 code units.
      */
     static native void speechEvent(long id, int kind, int start, int end);
+
+    /**
+     * What a dictation session heard ({@link Dictation}): its id, the
+     * event's kind, and its text (or why it failed).
+     */
+    static native void dictationEvent(long id, int kind, String text);
 }

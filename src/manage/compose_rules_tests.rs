@@ -3,9 +3,7 @@
 //! loopback SMTP fixture that shows exactly what left.
 use super::smtp_tests::{SmtpFixture, keyring_for, no_script, opens, smtp_account};
 use super::*;
-use crate::manage::compose_rules::{
-    AppliesTo, ComposeRule, EncryptionChoice, FormatChoice, Method,
-};
+use crate::manage::compose_rules::{ComposeRule, EncryptionChoice, FormatChoice, Method};
 
 /// Settings → Composing with these recipient rules.
 fn with_rules(b: &Backend, rules: Vec<ComposeRule>) -> Result<()> {
@@ -185,43 +183,73 @@ fn rules_that_dont_require_encryption_change_nothing_sent() -> Result<()> {
     Ok(())
 }
 
-/// Mail sent as it is (invitations, redirects, read receipts) isn't sent
-/// unencrypted to someone a rule requires encrypting to; a redirected
-/// message that is itself encrypted may go.
+/// Mail sent as it is (an invitation, its answer, a read receipt) to
+/// someone a rule requires encrypting to goes encrypted to them, opening
+/// only with their key; without one, it doesn't go; to others, and when
+/// encrypted already, it goes as it is.
 #[test]
-fn cleartext_sent_as_it_is_is_refused_for_required_recipients() -> Result<()> {
+fn mail_sent_as_it_is_is_encrypted_for_required_recipients() -> Result<()> {
     let (b, a, path) = super::protocol_tests::backend(b"")?;
-    with_rules(
-        &b,
-        vec![
-            requiring(&["legal@partner.example"], Method::Any),
-            ComposeRule {
-                applies_to: AppliesTo::Everyone,
-                sender: "another-account".into(),
-                encryption: EncryptionChoice::Require,
-                ..ComposeRule::new()
-            },
-        ],
-    )?;
+    with_rules(&b, vec![requiring(&["legal@partner.example"], Method::Any)])?;
     let to = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-    let refused = b
-        .refuse_cleartext(&a, "", &to(&["x@y.example", "LEGAL@partner.example"]), None)
+    let invitation = b"From: QA <qa@example.com>\r\nTo: legal@partner.example\r\nSubject: Invitation: Board meeting\r\nMIME-Version: 1.0\r\nContent-Type: text/calendar; method=REQUEST; charset=utf-8\r\n\r\nBEGIN:VCALENDAR\r\nSUMMARY:Board meeting\r\nEND:VCALENDAR\r\n";
+    // No key for Legal: refused, nothing to send.
+    let error = b
+        .protect_raw_for_rules(&a, "", &to(&["LEGAL@partner.example"]), invitation)
         .unwrap_err();
-    assert!(format!("{refused:#}").contains("only be sent unencrypted"));
     assert!(
-        b.refuse_cleartext(&a, "", &to(&["x@y.example"]), None)
-            .is_ok()
+        format!("{error:#}").contains("legal@partner.example"),
+        "{error:#}"
     );
-    let encrypted = b"From: a@x\r\nContent-Type: application/pkcs7-mime; smime-type=enveloped-data\r\n\r\nMIAG\r\n";
     assert!(
-        b.refuse_cleartext(&a, "", &to(&["legal@partner.example"]), Some(encrypted))
-            .is_ok()
-    );
-    let clear = b"From: a@x\r\nContent-Type: text/plain\r\n\r\nHi\r\n";
-    assert!(
-        b.refuse_cleartext(&a, "", &to(&["legal@partner.example"]), Some(clear))
+        b.check_rules_sendable(&a, "", &to(&["x@y.example", "legal@partner.example"]))
             .is_err()
     );
+    let (ring, keys) = keyring_for(&["Legal <legal@partner.example>"])?;
+    b.set_keyring(ring)?;
+    let sealed = b.protect_raw_for_rules(&a, "", &to(&["legal@partner.example"]), invitation)?;
+    let text = String::from_utf8_lossy(&sealed);
+    assert!(text.contains("multipart/encrypted"), "{text}");
+    assert!(
+        !text.contains("Board meeting\r\nEND"),
+        "the calendar is inside"
+    );
+    assert!(opens(&sealed, &keys[0]));
+    // Others: as it is. Encrypted already: as it is.
+    let plain = b.protect_raw_for_rules(&a, "", &to(&["x@y.example"]), invitation)?;
+    assert_eq!(plain.as_ref(), invitation.as_slice());
+    let again = b.protect_raw_for_rules(&a, "", &to(&["legal@partner.example"]), &sealed)?;
+    assert_eq!(again.as_ref(), sealed.as_ref());
+    assert!(
+        b.check_rules_sendable(&a, "", &to(&["x@y.example", "legal@partner.example"]))
+            .is_ok()
+    );
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// A message redirected to someone a rule requires encrypting to goes
+/// attached to an encrypted message rather than resent in the clear.
+#[test]
+fn redirects_to_required_recipients_go_encrypted() -> Result<()> {
+    let fixture = SmtpFixture::start("250-fixture\r\n250 AUTH PLAIN\r\n", no_script())?;
+    let (b, a, path) = smtp_account(&fixture)?;
+    let (ring, keys) = keyring_for(&["Legal <legal@partner.example>"])?;
+    b.set_keyring(ring)?;
+    with_rules(&b, vec![requiring(&["partner.example"], Method::OpenPgp)])?;
+    let original = b"From: Ana <ana@example.org>\r\nTo: qa@example.com\r\nSubject: Terms\r\nMessage-ID: <terms@example.org>\r\n\r\nThe confidential terms.\r\n";
+    assert!(b.redirect_source(&a, original, "Terms", &["legal@partner.example".into()])?);
+    let seen = fixture.finish();
+    assert_eq!(seen.transactions.len(), 1, "{seen:?}");
+    let t = &seen.transactions[0];
+    assert!(
+        t.headers().contains("multipart/encrypted"),
+        "{}",
+        t.headers()
+    );
+    assert!(!t.text().contains("confidential terms"));
+    assert!(opens(&t.message, &keys[0]));
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())

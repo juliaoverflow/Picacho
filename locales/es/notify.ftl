@@ -77,3 +77,7 @@ notify-an-outbox-message-wasnt-sent = No se pudo enviar un mensaje de la Bandeja
 notify-its-in-the-outbox = Espera en la Bandeja de salida.
 
 notify-its-in-the-outbox-2 = { $subject }: { $error } Espera en la Bandeja de salida.
+
+notify-picacho-is-locked-with-a-security-key = Picacho está bloqueado con una llave de seguridad
+
+notify-open-picacho-and-unlock-it = No se revisa el correo hasta que abras Picacho y lo desbloquees con tu llave de seguridad.

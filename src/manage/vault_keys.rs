@@ -1,6 +1,6 @@
 //! The encrypted database's key kept wrapped by security keys
-//! (Settings → Privacy → Local database), for computers without a keychain
-//! worth trusting alone, or a fingerprint reader to guard it.
+//! (Settings → Privacy → Local database), for devices whose keychain opens
+//! with the session (or that have no fingerprint reader to guard it).
 //!
 //! Each key set up adds an entry beside the database (`FILE`): its
 //! credential (`fido_secret`), and the database key encrypted
@@ -203,7 +203,7 @@ impl WrappedKeys {
             .map_err(|_| anyhow::anyhow!(t!("manage-vault-keys-couldnt-wrap")))?;
         self.keys.push(WrappedKey {
             id,
-            name: name.chars().take(MOST_NAME).collect(),
+            name: clean_name(name).unwrap_or_default(),
             credential,
             uv: enrolled.user_verified,
             nonce: B64.encode(nonce),
@@ -240,6 +240,22 @@ impl WrappedKeys {
         );
         DatabaseKey::from_raw(&plain)
     }
+}
+
+/// A security key's name as typed, made fit to keep: trimmed, without
+/// control characters, at most `MOST_NAME` characters; `None` if nothing
+/// is left.
+pub fn clean_name(name: &str) -> Option<String> {
+    let cleaned: String = name
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(MOST_NAME)
+        .collect();
+    let cleaned = cleaned.trim_end().to_owned();
+    (!cleaned.is_empty()).then_some(cleaned)
 }
 
 /// Whether the database in `dir` has its key wrapped by security keys.
@@ -378,6 +394,21 @@ pub fn add(
     Ok(back.list())
 }
 
+/// Names the security key `id` of the database in `dir` `name`. Returns
+/// the keys set up.
+pub fn rename(dir: &Path, id: &str, name: &str) -> Result<Vec<KeyInfo>> {
+    let name = clean_name(name).with_context(|| t!("applock-keys-name-it"))?;
+    let mut wrapped = load(dir)?.ok_or_else(damaged)?;
+    let key = wrapped
+        .keys
+        .iter_mut()
+        .find(|k| k.id == id)
+        .with_context(|| t!("fido-secret-this-security-key-isnt-set-up"))?;
+    key.name = name;
+    save(dir, &wrapped)?;
+    Ok(wrapped.list())
+}
+
 /// Removes the security key `id` from the database in `dir`, whose key is
 /// `key`; the last one puts the key back in the keychain (`keys`) first.
 /// Returns the keys left.
@@ -495,6 +526,28 @@ mod tests {
         assert_eq!(**vault::load_key(&dir, &keys).unwrap().raw(), **key.raw());
         assert!(keys.load(&name).unwrap().is_none());
         assert!(load(&dir).unwrap().unwrap().keychain_cleared);
+        vault::forget_unlocked(&dir);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keys_are_named_within_bounds() {
+        assert_eq!(clean_name("  Blue\u{7}key \n").as_deref(), Some("Bluekey"));
+        assert_eq!(clean_name(" \t "), None);
+        assert_eq!(
+            clean_name(&"é".repeat(100)).map(|n| n.chars().count()),
+            Some(MOST_NAME)
+        );
+        let keys = MemoryKeys::default();
+        let (dir, key) = encrypted_dir(&keys);
+        let salt = salt_for_new_key(&dir).unwrap();
+        let a = SoftKey::new(1).enroll(&salt, None).unwrap();
+        let listed = add(&dir, &keys, &key, &salt, &a, "A").unwrap();
+        let renamed = rename(&dir, &listed[0].id, "  Keyring key ").unwrap();
+        assert_eq!(renamed[0].name, "Keyring key");
+        assert_eq!(list(&dir).unwrap()[0].name, "Keyring key");
+        assert!(rename(&dir, &listed[0].id, "   ").is_err());
+        assert!(rename(&dir, "nobody", "B").is_err());
         vault::forget_unlocked(&dir);
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -104,7 +104,7 @@ impl Backend {
                 self.import_one(
                     a,
                     &target,
-                    &Imported::of_mail(m, archive::crlf(&raw), false),
+                    &Imported::of_mail(m, archive::into_crlf(raw), false),
                 )
             });
             if let Err(e) = copied {
@@ -270,7 +270,12 @@ impl Backend {
         if crate::manage::rule_effects::resent_by(&raw, &own) {
             return Ok(false);
         }
-        if a.api_sending() {
+        // To someone a recipient rule requires encrypting mail to, a
+        // message that isn't itself encrypted goes attached to one that is
+        // (`send` encrypts it), rather than resent as it came.
+        let protect = !super::rules_enforcement::encrypted_already(&raw)
+            && self.rules_require_encryption_to(a, &a.email, to);
+        if a.api_sending() || protect {
             let id = uuid::Uuid::new_v4().to_string();
             let files = DraftFiles(self.draft_files(&id));
             std::fs::create_dir_all(&files.0)?;
@@ -297,9 +302,6 @@ impl Backend {
             &chrono::Local::now().to_rfc2822(),
             &message_id,
         )?;
-        // Sent on as it came: unencrypted, never to someone a recipient
-        // rule requires encrypting mail to (`compose_rules`).
-        self.refuse_cleartext(a, &a.email, to, Some(&resent))?;
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         let s = self.credentials(a)?;

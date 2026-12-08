@@ -36,3 +36,16 @@ preview-pdf-page-size-invalid = 此頁面的尺寸無效。
 preview-pdf-page-unreadable = 無法繪製此頁面。
 preview-pdf-too-slow = 繪製此頁面耗時過長，已停止。
 preview-pdf-renderer-stopped = 無法繪製 PDF 的頁面：繪製已停止，可能是因為檔案需要的記憶體過多。
+
+preview-document = 文件
+preview-summary-word = 文件 · { $blocks } 段
+preview-summary-sheets = { $sheets } 個工作表
+preview-sheet-number = 工作表 { $n }
+preview-pdf-encrypted-ask = 此 PDF 受密碼保護。輸入密碼以顯示其頁面和文字。
+preview-pdf-password = 密碼
+preview-pdf-unlock = 開啟
+preview-pdf-wrong-password = 此密碼無法開啟該 PDF。
+preview-pdf-password-kept = 密碼僅用於在此開啟該 PDF，關閉預覽後即被遺忘。
+preview-pdf-unsupported-encryption = 此 PDF 的加密方式 Picacho 無法讀取。
+preview-pdf-text-progress = 正在讀取 PDF 的文字：第 { $page } 頁，共 { $count } 頁…
+preview-pdf-no-text = 此 PDF 沒有可讀取的文字：其頁面可能是圖片（掃描檔）。

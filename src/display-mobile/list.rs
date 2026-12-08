@@ -505,6 +505,7 @@ impl MailApp {
             // over a colored label's stripe.
             .children(self.label_stripe(m))
             .children(self.watch_stripe(m))
+            .children(self.list_tree_lead(index, cx))
             .child(
                 div()
                     .relative()

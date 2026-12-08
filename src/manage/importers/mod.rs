@@ -535,6 +535,78 @@ pub fn standard_folder(name: &str) -> Option<Folder> {
     })
 }
 
+/// Lets go of the archive entries kept for importing what was looked at
+/// (contacts, calendars, in the clear): all of them (the app locked), or
+/// (`idle_only`) once none was used for a while.
+pub fn forget_kept_archives(idle_only: bool) {
+    forget_kept(idle_only);
+}
+
+/// `forget_kept_archives`, returning whether anything is still kept.
+fn forget_kept(idle_only: bool) -> bool {
+    let entries = packed::forget_kept(idle_only);
+    let index = olm::forget_index(idle_only);
+    entries || index
+}
+
+/// Lets what archives kept go once idle (`forget_kept_archives(true)`), from
+/// a thread of its own that ends when nothing is left.
+fn watch_kept() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static WATCHING: AtomicBool = AtomicBool::new(false);
+    if WATCHING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("import-kept".into())
+        .spawn(|| {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                if !forget_kept(true) {
+                    WATCHING.store(false, Ordering::Release);
+                    crate::manage::memory::release_unused();
+                    return;
+                }
+            }
+        });
+    if spawned.is_err() {
+        WATCHING.store(false, Ordering::Release);
+    }
+}
+
+/// The largest signature file read.
+const MAX_SIGNATURE_FILE: u64 = 64 * 1024;
+
+/// The text of the signature file a profile names at `path`, put in the
+/// account's signature, and so in every message it sends. A profile can
+/// be anyone's (a folder chosen), and name any file: only a regular file,
+/// never a link, of at most `MAX_SIGNATURE_FILE` bytes, inside the
+/// profile's folder `inside`, or elsewhere where programs may attach
+/// files (`attachment_files::Rules`: nothing hidden, such as `~/.ssh`,
+/// nothing of the system's, apps' data or Picacho's own).
+fn signature_file(path: &Path, inside: &Path) -> Option<String> {
+    use std::io::Read as _;
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_file() || meta.len() > MAX_SIGNATURE_FILE {
+        return None;
+    }
+    let resolved = std::fs::canonicalize(path).ok()?;
+    let in_profile = std::fs::canonicalize(inside).is_ok_and(|d| resolved.starts_with(d));
+    let file = if in_profile {
+        std::fs::File::open(&resolved).ok()?
+    } else {
+        crate::manage::attachment_files::Rules::here()
+            .open_attachable(path)
+            .ok()?
+            .0
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_SIGNATURE_FILE + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= MAX_SIGNATURE_FILE).then(|| String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Runs `read` on a file from anywhere: a panic in reading it (a damaged
 /// or crafted file) is the error `message` says, not the end of Picacho.
 fn guarded<T>(read: impl FnOnce() -> Result<T>, message: impl FnOnce() -> String) -> Result<T> {
@@ -1528,6 +1600,33 @@ pub fn found_rules_for(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A profile's signature file is read inside it, but never through a
+    /// link, nor from where secrets are kept, nor past its size.
+    #[test]
+    fn signature_files_are_read_only_where_signatures_are() {
+        let root = std::env::temp_dir().join(format!("picacho-sig-{}", uuid::Uuid::new_v4()));
+        let profile = root.join("profile");
+        let secrets = root.join(".ssh");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::create_dir_all(&secrets).unwrap();
+        std::fs::write(profile.join("sig.txt"), "-- \nAna").unwrap();
+        std::fs::write(secrets.join("id_ed25519"), "PRIVATE KEY").unwrap();
+        std::fs::write(profile.join("big.txt"), vec![b'x'; 65 * 1024]).unwrap();
+        assert_eq!(
+            signature_file(&profile.join("sig.txt"), &profile).as_deref(),
+            Some("-- \nAna")
+        );
+        assert_eq!(signature_file(&secrets.join("id_ed25519"), &profile), None);
+        assert_eq!(signature_file(&profile.join("big.txt"), &profile), None);
+        #[cfg(unix)]
+        {
+            let link = profile.join("link.txt");
+            std::os::unix::fs::symlink(secrets.join("id_ed25519"), &link).unwrap();
+            assert_eq!(signature_file(&link, &profile), None);
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn mailbox_names_say_their_standard_folders() {

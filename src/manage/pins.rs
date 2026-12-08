@@ -13,20 +13,28 @@
 //!   pins (PR_RENEW_TIME in 4500, `sync::graph::PIN_PROPERTY`), so pins
 //!   made in Outlook show here and the other way.
 //! - Pinal's zero-access mail: its flags' `$Pinned`.
-//! - POP3, the Gmail API and Proton, which have nowhere to keep one: the
-//!   store's `message_pins`, on this computer only.
+//! - The Gmail API and Proton, which have no keywords, and IMAP mailboxes
+//!   that refuse them: Picacho keeps the pin, by the message's Message-ID
+//!   and folder (`store_pins.rs`'s `shared_pins`), and shares the list with
+//!   the account's other computers through its server (`PINS_LIST`, as
+//!   notes on messages are: a private METADATA entry on IMAP, else a note
+//!   in Picacho's folder), so they show the same pins. POP3 has no server
+//!   to share through: its pins stay on this computer.
 //!
 //! A folder holds `MOST_PER_FOLDER` pins at most; how many is a setting
 //! (`Organizing::pin_limit`, from `LEAST_PER_FOLDER`). Pinning past it is
-//! refused (`FolderFull`), and a folder pinned past it elsewhere shows only
-//! that many on top (`display::organize`). Moving a message unpins it
+//! refused (`FolderFull`), counting the pins the server has where it can
+//! be asked (IMAP, JMAP: `Backend::server_pinned_ids`, so pins not cached
+//! here count too) and the cache's elsewhere; a folder pinned past it on
+//! two computers at once shows only that many on top (`display::organize`). Moving a message unpins it
 //! (`Change::apply`, and each server's move); pinned mail stays in the
 //! cache past the account's sync window (`backend::search`).
+use crate::manage::backend::shared::{GONE_FOR_MS, Gone, ListKind, SYNC_EVERY, Stampable, Stamped};
 use crate::manage::backend::{Backend, Change};
 use crate::manage::model::{Account, Mail, Provider};
-use crate::manage::store::Store;
+use crate::manage::store::{MOST_FOLDER_BYTES, MOST_KEY_BYTES, MOST_LOCAL_PINS, PINS_GUARD, Store};
 use anyhow::{Result, ensure};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The fewest pins a folder may be set to hold.
 pub const LEAST_PER_FOLDER: usize = 2;
@@ -132,9 +140,17 @@ impl Backend {
                 by_folder.entry(m.mailbox().key()).or_default().push(m);
             }
             for (folder, adding) in by_folder {
-                let pinned =
-                    self.store
-                        .pinned_in_folder(&a.id, &folder, most + adding.len() + 1)?;
+                let mut pinned: HashSet<String> = self
+                    .store
+                    .pinned_in_folder(&a.id, &folder, most + adding.len() + 1)?
+                    .into_iter()
+                    .collect();
+                // The server's own count, with pins not cached here.
+                if server_keeps(a)
+                    && let Some(there) = self.server_pinned_ids(a, &adding, most + adding.len())?
+                {
+                    pinned.extend(there);
+                }
                 let new = adding.iter().filter(|m| !pinned.contains(&m.id)).count();
                 if pinned.len() + new > most {
                     return Err(FolderFull { most }.into());
@@ -152,6 +168,128 @@ impl Backend {
         } else {
             self.store.set_local_pins(&mails, pin)
         }
+    }
+}
+
+/// A pin kept by Picacho, as shared with the account's other computers:
+/// its folder (`Mailbox::key`) and the message's Message-ID, joined by a
+/// line break, and when it was pinned.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SharedPin {
+    /// `folder` and the Message-ID with a line break between; named as
+    /// shared lists name their keys.
+    pub message_id: String,
+    #[serde(default)]
+    pub changed: i64,
+}
+impl Stampable for SharedPin {
+    fn key(&self) -> &str {
+        &self.message_id
+    }
+    fn changed(&self) -> i64 {
+        self.changed
+    }
+}
+fn join(folder: &str, message_id: &str) -> String {
+    format!("{folder}\n{message_id}")
+}
+/// A shared key as (folder, Message-ID), where it can be kept.
+fn split(key: &str) -> Option<(&str, &str)> {
+    let (folder, message_id) = key.split_once('\n')?;
+    (!folder.is_empty()
+        && folder.len() <= MOST_FOLDER_BYTES
+        && !message_id.trim().is_empty()
+        && message_id.len() <= MOST_KEY_BYTES
+        && !message_id.contains('\n'))
+    .then_some((folder, message_id))
+}
+fn state_key(account: &str) -> String {
+    format!("pins_synced:{account}")
+}
+fn load_list(b: &Backend, account: &str) -> Stamped<SharedPin> {
+    let (entries, gone) = b.store.shared_pins(account).unwrap_or_default();
+    let mut list = Stamped {
+        entries: entries
+            .into_iter()
+            .map(|(f, m, changed)| SharedPin {
+                message_id: join(&f, &m),
+                changed,
+            })
+            .collect(),
+        gone: gone
+            .into_iter()
+            .map(|(f, m, at)| Gone {
+                message_id: join(&f, &m),
+                at,
+            })
+            .collect(),
+    };
+    list.normalize();
+    list
+}
+fn store_list(b: &Backend, account: &str, list: &Stamped<SharedPin>) -> Result<()> {
+    let entries: Vec<(String, String, i64)> = list
+        .entries
+        .iter()
+        .filter_map(|p| {
+            let (f, m) = split(&p.message_id)?;
+            Some((f.to_owned(), m.to_owned(), p.changed))
+        })
+        .collect();
+    let forget_before = crate::manage::backend::shared::now_ms() - GONE_FOR_MS;
+    let gone: Vec<(String, String, i64)> = list
+        .gone
+        .iter()
+        .filter(|g| g.at >= forget_before)
+        .filter_map(|g| {
+            let (f, m) = split(&g.message_id)?;
+            Some((f.to_owned(), m.to_owned(), g.at))
+        })
+        .collect();
+    b.store.replace_shared_pins(account, &entries, &gone)
+}
+/// Refuses a list from another computer that's no list of pins.
+fn check_list(_: &Backend, list: &Stamped<SharedPin>) -> Result<()> {
+    ensure!(
+        list.entries.len() <= MOST_LOCAL_PINS
+            && list.gone.len() <= MOST_LOCAL_PINS
+            && list.entries.iter().all(|p| split(&p.message_id).is_some()),
+        t!("pins-shared-unreadable")
+    );
+    Ok(())
+}
+
+/// The pins Picacho keeps of an account's messages, as they're shared
+/// (`backend::shared`).
+pub(crate) static PINS_LIST: ListKind<SharedPin> = ListKind {
+    note: "pins",
+    entry: "/private/vendor/tech.pinal.picacho/pins",
+    gone_entry: None,
+    state_key,
+    load: load_list,
+    store: store_list,
+    guard: &PINS_GUARD,
+    always_lock: false,
+    codec: None,
+    check: Some(check_list),
+    every: SYNC_EVERY,
+};
+
+impl Backend {
+    /// Whether `a`'s pins kept by Picacho are shared with its other
+    /// computers: where its server can't keep pins, or an IMAP mailbox of
+    /// it may refuse them; not POP3, which has no server to share through.
+    pub fn shares_pins(a: &Account) -> bool {
+        Self::shares_lists(a) && (!server_keeps(a) || a.imap())
+    }
+    /// Shares the pins Picacho keeps of `a`'s messages with its server,
+    /// merging in what other computers changed there: when it's time, or
+    /// now with `force`. Returns whether the pins here changed.
+    pub fn share_pins(&self, a: &Account, force: bool) -> Result<bool> {
+        if !Self::shares_pins(a) {
+            return Ok(false);
+        }
+        self.sync_list(a, &PINS_LIST, force)
     }
 }
 
@@ -201,6 +339,7 @@ mod tests {
                 account: "p".into(),
                 folder: Folder::Inbox,
                 remote_folder: "INBOX".into(),
+                message_id: format!("<{i}@x>"),
                 date: i,
                 ..Mail::default()
             })
@@ -219,6 +358,43 @@ mod tests {
         let pins = LocalPins::load(&b.store);
         assert!(!pins.contains(&rows[0]));
         assert!(pins.contains(&rows[1]) && pins.contains(&rows[2]));
+        // Shared by Message-ID and folder; another computer's list merged
+        // in pins here what it pinned (a row cached here with that
+        // Message-ID), and its unpinning unpins here.
+        let ours = load_list(&b, "p");
+        assert_eq!(ours.entries.len(), 2);
+        assert!(ours.entries.iter().all(|e| split(&e.message_id).is_some()));
+        let later = crate::manage::backend::shared::now_ms() + 1000;
+        let inbox = crate::manage::model::Mailbox::Standard(Folder::Inbox).key();
+        let theirs = Stamped {
+            entries: vec![SharedPin {
+                message_id: join(&inbox, &rows[3].message_id),
+                changed: later,
+            }],
+            gone: vec![Gone {
+                message_id: join(&inbox, &rows[1].message_id),
+                at: later,
+            }],
+        };
+        check_list(&b, &theirs).unwrap();
+        let merged = ours.merge(theirs, later);
+        store_list(&b, "p", &merged).unwrap();
+        let pins = LocalPins::load(&b.store);
+        assert!(pins.contains(&rows[3]) && pins.contains(&rows[2]));
+        assert!(!pins.contains(&rows[1]));
+        let bad = Stamped {
+            entries: vec![SharedPin {
+                message_id: "no folder".into(),
+                changed: 1,
+            }],
+            gone: Vec::new(),
+        };
+        assert!(check_list(&b, &bad).is_err());
+        // Moved elsewhere: no longer pinned where it is now.
+        let mut moved = rows[3].clone();
+        moved.folder = Folder::Archive;
+        b.store.save_messages(std::slice::from_ref(&moved)).unwrap();
+        assert!(!LocalPins::load(&b.store).contains(&moved));
         // Another account's mail isn't this one's to pin.
         let mut other = rows[3].clone();
         other.account = "q".into();

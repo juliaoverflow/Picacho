@@ -401,9 +401,13 @@ impl Known {
     fn read(backend: &super::backend::Backend, accounts: &[super::model::Account]) -> Self {
         let ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
         let mut people = backend.store.correspondents(&ids).unwrap_or_default();
-        for card in backend.contacts() {
-            people.extend(card.emails.iter().map(|e| e.trim().to_lowercase()));
-        }
+        // The addresses alone: the cards' photos and vCards aren't read.
+        people.extend(
+            backend
+                .contact_emails()
+                .iter()
+                .map(|e| e.trim().to_lowercase()),
+        );
         let own: HashSet<String> = accounts
             .iter()
             .flat_map(|a| {

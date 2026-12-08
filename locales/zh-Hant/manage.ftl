@@ -1729,3 +1729,5 @@ manage-delegation-copy-unreachable = 這封郵件的副本在你自己的寄件�
 manage-delegation-copy-access-declined = Microsoft 沒有授予 Picacho 從共用信箱寄出的權限，因此無法將它們的副本保留在各自的寄件備份中。
 
 manage-delegation-no-shared-list = 只有 Exchange 帳號才能列出你可以開啟的共用信箱。
+
+manage-subaddress-refused = 寄件伺服器拒絕從加號地址 { $address } 傳送。

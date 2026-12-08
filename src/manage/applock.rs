@@ -79,6 +79,10 @@ static UNLOCKED: AtomicBool = AtomicBool::new(false);
 /// Records the window's lock as locked or not (the display's lock screen).
 pub fn set_locked(locked: bool) {
     UNLOCKED.store(!locked, Ordering::Release);
+    if locked {
+        // What an import kept of an archive (contacts, calendars) goes.
+        crate::manage::backend::importers::forget_kept_archives(false);
+    }
 }
 
 /// Whether what's behind the lock must stay there now: the lock is on and
@@ -307,12 +311,25 @@ impl LockSettings {
         next.key_salt = Some(B64.encode(salt));
         next.security_keys.push(UnlockKey {
             id: uuid::Uuid::new_v4().to_string(),
-            name: name.chars().take(64).collect(),
+            name: super::vault_keys::clean_name(name).unwrap_or_default(),
             credential,
             uv: enrolled.user_verified,
             check: B64.encode(&key_check(&enrolled.output)[..]),
             added: now,
         });
+        Ok(next)
+    }
+
+    /// These settings with the security key `id` named `name`.
+    pub fn with_key_name(&self, id: &str, name: &str) -> Result<Self> {
+        let Some(name) = super::vault_keys::clean_name(name) else {
+            bail!(t!("applock-keys-name-it"));
+        };
+        let mut next = self.clone();
+        let Some(key) = next.security_keys.iter_mut().find(|k| k.id == id) else {
+            bail!(t!("fido-secret-this-security-key-isnt-set-up"));
+        };
+        key.name = name;
         Ok(next)
     }
 
@@ -575,6 +592,12 @@ mod tests {
         let back: LockSettings =
             serde_json::from_str(&serde_json::to_string(&lock).unwrap()).unwrap();
         assert_eq!(back, lock);
+        // Named again, it still unlocks.
+        let id = lock.security_keys[1].id.clone();
+        let lock = lock.with_key_name(&id, " Spare ").unwrap();
+        assert_eq!(lock.security_keys[1].name, "Spare");
+        assert!(lock.with_key_name(&id, "").is_err());
+        assert!(lock.verify_key(&green.derive(&salt, &candidates, None).unwrap()));
         // Removed, it no longer unlocks; the last takes the salt with it.
         let id = lock.security_keys[0].id.clone();
         let lock = lock.without_key(&id);

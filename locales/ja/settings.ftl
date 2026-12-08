@@ -532,3 +532,15 @@ settings-shared-mailboxes-looking = 検索中…
 settings-shared-mailboxes-none = 追加できる共有メールボックスはありません。
 
 settings-shared-mailboxes-add = 追加
+
+settings-search-placeholder = 設定を検索
+
+settings-search-results = { $count } 件の結果
+
+settings-search-nothing = 「{ $query }」に一致する設定はありません。
+
+settings-search-a-page = 設定のページ
+
+settings-search-under = 「{ $parent }」の下
+
+settings-search-change-to-show = 「{ $setting }」を表示するには「{ $parent }」を変更してください。

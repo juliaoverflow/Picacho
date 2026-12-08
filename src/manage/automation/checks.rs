@@ -21,6 +21,25 @@ impl Request {
             || matches!(self, Request::ActionItemsExtract(r) if r.add_tasks)
     }
 
+    /// Whether it may be answered with a fingerprint alone
+    /// (`Asked::fingerprint`), which isn't recorded: only what a watched
+    /// resource reads (`mcp::resources`), named by what it is, never by
+    /// words looked for, which would make an unrecorded search of whether
+    /// mail says something.
+    pub fn fingerprintable(&self) -> bool {
+        matches!(
+            self,
+            Request::Status {}
+                | Request::Unread { .. }
+                | Request::Accounts(_)
+                | Request::Folders(_)
+                | Request::MessageGet(_)
+                | Request::ThreadGet(_)
+                | Request::CalendarEvents(_)
+                | Request::DigestShow(_)
+        )
+    }
+
     /// The request, if it keeps to every limit; otherwise the reply that
     /// says which it breaks. Paths to attach keep to the rules for paths
     /// programs name (`attachable_files`), and are resolved (the links of

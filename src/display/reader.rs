@@ -743,7 +743,15 @@ impl MailApp {
                     .then(|| self.carried_certificates_card(m, cx))
                     .flatten(),
             );
-        if !locked && !self.invitations.contains_key(&m.id) {
+        // Before its text is here, once (not each frame the spinner turns,
+        // copying the message and asking the store whether its source
+        // had come); again with its text.
+        let unloaded_asked = m.body.is_none()
+            && self.reader_asked_unloaded.borrow().as_deref() == Some(m.id.as_str());
+        if !locked && !unloaded_asked && !self.invitations.contains_key(&m.id) {
+            if m.body.is_none() {
+                *self.reader_asked_unloaded.borrow_mut() = Some(m.id.clone());
+            }
             let m = m.clone();
             let view = cx.entity().downgrade();
             cx.defer(move |cx| {
@@ -839,7 +847,9 @@ impl MailApp {
                     }
                 };
                 has_quotes = quotes;
+                let policy = self.tracker_policy();
                 self.html_view.update(cx, |view, cx| {
+                    view.set_tracker_policy(&policy, cx);
                     view.set_content(
                         &shown,
                         &m.inline,
@@ -883,13 +893,22 @@ impl MailApp {
                         shown
                     }
                     None => {
-                        let marked = Rc::new(self.find_marked(text, true, cx).unwrap_or_default());
+                        // A patch keeps its diff's colors while searched.
+                        let marked = match super::patch_view::prepare(text) {
+                            Some(patch) => {
+                                self.find_marked(&super::patch_view::to_html(&patch), false, cx)
+                            }
+                            None => self.find_marked(text, true, cx),
+                        };
+                        let marked = Rc::new(marked.unwrap_or_default());
                         *self.prepared_html.borrow_mut() =
                             Some((key, marked.clone(), false, true, self.find.count.get()));
                         marked
                     }
                 };
+                let policy = self.tracker_policy();
                 self.html_view.update(cx, |view, cx| {
+                    view.set_tracker_policy(&policy, cx);
                     view.set_content(
                         &marked,
                         &m.inline,

@@ -533,3 +533,20 @@ settings-shared-mailboxes-looking = Поиск…
 settings-shared-mailboxes-none = Нет общих ящиков, которые можно добавить.
 
 settings-shared-mailboxes-add = Добавить
+
+settings-search-placeholder = Поиск в настройках
+
+settings-search-results = { $count ->
+        [one] { $count } результат
+        [few] { $count } результата
+        [many] { $count } результатов
+       *[other] { $count } результата
+    }
+
+settings-search-nothing = В настройках нет ничего по запросу «{ $query }».
+
+settings-search-a-page = Страница настроек
+
+settings-search-under = В разделе «{ $parent }»
+
+settings-search-change-to-show = Измените «{ $parent }», чтобы появилось «{ $setting }».

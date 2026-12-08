@@ -253,14 +253,23 @@ pub fn style_attr(declarations: &[(String, String)]) -> String {
 /// CSS text as it is read, for looking into: comments taken out, escapes
 /// (`\75 rl(`, `\:`) decoded, then without whitespace or control
 /// characters, lowercase. Written another way, `url(` or `expression(` is
-/// still what CSS reads.
+/// still what CSS reads. A `/*` inside a quoted string is the string's, as
+/// CSS reads it, not a comment hiding what follows.
 pub fn normalized(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let chars: Vec<char> = value.chars().collect();
+    // The quote of the string being read, if any.
+    let mut quote: Option<char> = None;
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
-        if c == '/' && chars.get(i + 1) == Some(&'*') {
+        match quote {
+            // A string ends at its quote, or (unclosed) at a line's end.
+            Some(q) if c == q || c == '\n' => quote = None,
+            None if c == '"' || c == '\'' => quote = Some(c),
+            _ => {}
+        }
+        if quote.is_none() && c == '/' && chars.get(i + 1) == Some(&'*') {
             // To the comment's end, or the text's.
             i += 2;
             while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
@@ -355,5 +364,24 @@ mod tests {
         assert_eq!(d[1], ("color".into(), "red".into()));
         assert_eq!(d[2], ("background".into(), "url(a;b)".into()));
         assert!(unsafe_value("url(java\nscript:alert(1))"));
+    }
+
+    /// `/*` in a string is the string's: what follows it isn't hidden as a
+    /// comment, as CSS doesn't hide it. Comments are still taken out.
+    #[test]
+    fn comments_open_only_outside_strings() {
+        let n = normalized(
+            "background-image: url('data:image/gif,/*'), url(https://t.example/px), url('data:image/gif,*/')",
+        );
+        assert!(n.contains("url(https://t.example/px)"), "{n}");
+        assert!(unsafe_value(
+            r#"content:"/*"; x: expression(alert(1)); y:"*/""#
+        ));
+        assert!(unsafe_value("a: \"/*\"; b: javascript:x"));
+        assert_eq!(normalized("u/* \" */rl(x)"), "url(x)");
+        assert_eq!(
+            normalized("a:'it\\'s /* still' /* gone */"),
+            "a:'it's/*still'"
+        );
     }
 }

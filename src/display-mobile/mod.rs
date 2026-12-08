@@ -1125,6 +1125,12 @@ impl MailApp {
         match view {
             calendar_views::AppView::Attachments => self.attachments_back(),
             calendar_views::AppView::LocalFolders => self.local_folders_back(),
+            // Calendar's and Contacts' settings go back to the view.
+            calendar_views::AppView::Calendar | calendar_views::AppView::Contacts
+                if self.cal.manage =>
+            {
+                Some(Action::Calendar(calendar_views::CalAction::Manage(false)))
+            }
             calendar_views::AppView::Calendar
             | calendar_views::AppView::Contacts
             | calendar_views::AppView::Tasks
@@ -1296,6 +1302,7 @@ impl MailApp {
             );
         }
         add(&self.search, Keys::Search);
+        add(&self.settings_find.input, Keys::Search);
         add(&self.login_input, Keys::Email);
         add(&self.reply_to_input, Keys::Email);
         add(&self.auto_cc_input, Keys::Email);
@@ -1449,6 +1456,14 @@ impl MailApp {
         }
         for composer in &self.composers {
             out.extend(composer.read(cx).keyboard_fields(cx));
+        }
+        // A password-protected attachment's password.
+        if let Some(focus) = self
+            .attachment_preview
+            .as_ref()
+            .and_then(|p| p.read(cx).password_focus(cx))
+        {
+            out.push((focus, Keys::Password));
         }
         out
     }

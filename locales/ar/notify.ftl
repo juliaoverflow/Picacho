@@ -45,3 +45,7 @@ notify-outbox-message-sent = أُرسلت رسالة من صندوق الصاد�
 notify-an-outbox-message-wasnt-sent = تعذّر إرسال رسالة في صندوق الصادر
 notify-its-in-the-outbox = وهي بانتظار الإرسال في صندوق الصادر.
 notify-its-in-the-outbox-2 = { $subject }: { $error } وهي بانتظار الإرسال في صندوق الصادر.
+
+notify-picacho-is-locked-with-a-security-key = Picacho مقفل بمفتاح أمان
+
+notify-open-picacho-and-unlock-it = لن يُتحقق من البريد حتى تفتح Picacho وتفتح قفله بمفتاح الأمان.

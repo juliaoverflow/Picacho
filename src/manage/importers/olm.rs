@@ -641,23 +641,17 @@ fn folder_index(
     file: &Path,
     zip: &zip::ZipArchive<std::io::BufReader<std::fs::File>>,
 ) -> Arc<FolderIndex> {
-    type Kept = (
-        PathBuf,
-        u64,
-        Option<std::time::SystemTime>,
-        Arc<FolderIndex>,
-    );
-    static LAST: std::sync::Mutex<Option<Kept>> = std::sync::Mutex::new(None);
     let meta = std::fs::metadata(file).ok();
     let len = meta.as_ref().map(|m| m.len()).unwrap_or(0);
     let modified = meta.and_then(|m| m.modified().ok());
     {
-        let last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((path, l, m, index)) = last.as_ref()
+        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((path, l, m, index, used)) = last.as_mut()
             && path == file
             && *l == len
             && *m == modified
         {
+            *used = std::time::Instant::now();
             return index.clone();
         }
     }
@@ -681,9 +675,37 @@ fn folder_index(
         })
         .collect();
     let index = Arc::new(index);
-    *LAST.lock().unwrap_or_else(|e| e.into_inner()) =
-        Some((file.to_owned(), len, modified, index.clone()));
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some((
+        file.to_owned(),
+        len,
+        modified,
+        index.clone(),
+        std::time::Instant::now(),
+    ));
+    super::watch_kept();
     index
+}
+
+/// The last archive's folder index (`folder_index`), with when it was
+/// last used.
+type KeptIndex = (
+    PathBuf,
+    u64,
+    Option<std::time::SystemTime>,
+    Arc<FolderIndex>,
+    std::time::Instant,
+);
+static LAST: std::sync::Mutex<Option<KeptIndex>> = std::sync::Mutex::new(None);
+
+/// Lets go of the last archive's folder index: now, or (`idle_only`) once
+/// unused for a while. Returns whether it is still kept.
+pub(super) fn forget_index(idle_only: bool) -> bool {
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if idle_only && last.as_ref().is_some_and(|k| !packed::idle(k.4)) {
+        return true;
+    }
+    *last = None;
+    false
 }
 
 /// The message an `<email>` element of the file `name` holds, with its

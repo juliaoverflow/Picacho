@@ -744,6 +744,7 @@ fn remote_resources_load_side_by_side_and_say_what_they_accept() {
     });
     let resources = super::resources::Resources::new(
         false,
+        crate::manage::spy_pixels::built_in(),
         Default::default(),
         Arc::default(),
         Arc::default(),

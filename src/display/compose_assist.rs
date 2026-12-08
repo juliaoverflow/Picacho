@@ -163,7 +163,7 @@ impl MailApp {
     pub(super) fn writing_group(&self, cx: &Context<Self>) -> Rows {
         let c = self.colors();
         let w = &self.writing;
-        let mut rows = Rows::new().row(div().when(!self.local_ai, |d| d.opacity(0.5)).child(
+        let rows = Rows::new().row(div().when(!self.local_ai, |d| d.opacity(0.5)).child(
             self.switch_setting(
                 t!("local-ai-writing-help-me-write"),
                 t!("local-ai-writing-help-me-write-caption"),
@@ -174,107 +174,113 @@ impl MailApp {
                 cx,
             ),
         ));
-        if !w.on {
-            return rows;
-        }
-        let who = match &w.planned {
-            None => t!("local-ai-writing-checking").to_owned(),
-            Some((plan, language)) => {
-                let language = detect::name(language);
-                match plan {
-                    Plan::Ready(service) => t!(
-                        "local-ai-writing-ready",
-                        service = service.label(),
-                        language = language
-                    ),
-                    Plan::Download(_) => t!(
-                        "local-ai-writing-plan-download",
-                        model = Service::Local.label(),
-                        language = language
-                    ),
-                    Plan::Unavailable => t!("local-ai-writing-unavailable", language = language),
+        self.shown_with(
+            rows,
+            w.on,
+            t!("local-ai-writing-help-me-write"),
+            |mut rows| {
+                let who = match &w.planned {
+                    None => t!("local-ai-writing-checking").to_owned(),
+                    Some((plan, language)) => {
+                        let language = detect::name(language);
+                        match plan {
+                            Plan::Ready(service) => t!(
+                                "local-ai-writing-ready",
+                                service = service.label(),
+                                language = language
+                            ),
+                            Plan::Download(_) => t!(
+                                "local-ai-writing-plan-download",
+                                model = Service::Local.label(),
+                                language = language
+                            ),
+                            Plan::Unavailable => {
+                                t!("local-ai-writing-unavailable", language = language)
+                            }
+                        }
+                    }
+                };
+                rows = rows.row(
+                    div()
+                        .id("writing-help-who")
+                        .debug_selector(|| "writing-help-who".into())
+                        .child(self.setting_label(t!("local-ai-writing-who"), &who)),
+                );
+                if cfg!(feature = "qwen3") {
+                    let store = &self.backend.store;
+                    let disk = local_ai::on_disk(store);
+                    let model = &local_ai::SUMMARIES;
+                    let installed = disk.has(model);
+                    let downloading = self.summarizing.downloading;
+                    let size = super::ai::mb(model.size);
+                    let status = if downloading {
+                        t!(
+                            "summarize-local-downloading",
+                            percent = format!("{:.0}", self.model_fraction(model) * 100.),
+                            size = size
+                        )
+                    } else if installed {
+                        t!(
+                            "summarize-local-downloaded",
+                            size = super::ai::mb(disk.size(model))
+                        )
+                    } else {
+                        t!("summarize-local-not-downloaded", size = size)
+                    };
+                    let control: AnyElement = if downloading {
+                        div()
+                            .id("writing-help-local-progress")
+                            .debug_selector(|| "writing-help-local-progress".into())
+                            .relative()
+                            .size(px(22.))
+                            .child(
+                                ring(self.model_fraction(model), c.border, c.accent)
+                                    .absolute()
+                                    .inset_0(),
+                            )
+                            .into_any_element()
+                    } else if installed {
+                        self.button(
+                            "writing-help-local-delete",
+                            t!("summarize-delete"),
+                            "trash",
+                            Action::Writing(WritingAction::Delete),
+                            false,
+                            cx,
+                        )
+                        .into_any_element()
+                    } else {
+                        self.button(
+                            "writing-help-local-download",
+                            t!("summarize-download"),
+                            "download",
+                            Action::Writing(WritingAction::Download),
+                            false,
+                            cx,
+                        )
+                        .into_any_element()
+                    };
+                    let credit = Service::Local.credit().unwrap_or_default();
+                    rows = rows.row(
+                        div()
+                            .id("writing-help-local")
+                            .debug_selector(|| "writing-help-local".into())
+                            .child(self.setting_row(
+                                Service::Local.label(),
+                                &format!("{status} · {credit}"),
+                                control,
+                            )),
+                    );
                 }
-            }
-        };
-        rows = rows.row(
-            div()
-                .id("writing-help-who")
-                .debug_selector(|| "writing-help-who".into())
-                .child(self.setting_label(t!("local-ai-writing-who"), &who)),
-        );
-        if cfg!(feature = "qwen3") {
-            let store = &self.backend.store;
-            let disk = local_ai::on_disk(store);
-            let model = &local_ai::SUMMARIES;
-            let installed = disk.has(model);
-            let downloading = self.summarizing.downloading;
-            let size = super::ai::mb(model.size);
-            let status = if downloading {
-                t!(
-                    "summarize-local-downloading",
-                    percent = format!("{:.0}", self.model_fraction(model) * 100.),
-                    size = size
-                )
-            } else if installed {
-                t!(
-                    "summarize-local-downloaded",
-                    size = super::ai::mb(disk.size(model))
-                )
-            } else {
-                t!("summarize-local-not-downloaded", size = size)
-            };
-            let control: AnyElement = if downloading {
-                div()
-                    .id("writing-help-local-progress")
-                    .debug_selector(|| "writing-help-local-progress".into())
-                    .relative()
-                    .size(px(22.))
-                    .child(
-                        ring(self.model_fraction(model), c.border, c.accent)
-                            .absolute()
-                            .inset_0(),
-                    )
-                    .into_any_element()
-            } else if installed {
-                self.button(
-                    "writing-help-local-delete",
-                    t!("summarize-delete"),
-                    "trash",
-                    Action::Writing(WritingAction::Delete),
-                    false,
+                rows.row(self.switch_setting(
+                    t!("local-ai-writing-replies-on-open"),
+                    t!("local-ai-writing-replies-on-open-caption"),
+                    "writing-help-replies".into(),
+                    w.replies_on_open,
+                    Action::Writing(WritingAction::SetRepliesOnOpen(!w.replies_on_open)),
                     cx,
-                )
-                .into_any_element()
-            } else {
-                self.button(
-                    "writing-help-local-download",
-                    t!("summarize-download"),
-                    "download",
-                    Action::Writing(WritingAction::Download),
-                    false,
-                    cx,
-                )
-                .into_any_element()
-            };
-            let credit = Service::Local.credit().unwrap_or_default();
-            rows = rows.row(
-                div()
-                    .id("writing-help-local")
-                    .debug_selector(|| "writing-help-local".into())
-                    .child(self.setting_row(
-                        Service::Local.label(),
-                        &format!("{status} · {credit}"),
-                        control,
-                    )),
-            );
-        }
-        rows.row(self.switch_setting(
-            t!("local-ai-writing-replies-on-open"),
-            t!("local-ai-writing-replies-on-open-caption"),
-            "writing-help-replies".into(),
-            w.replies_on_open,
-            Action::Writing(WritingAction::SetRepliesOnOpen(!w.replies_on_open)),
-            cx,
-        ))
+                ))
+            },
+        )
     }
 }

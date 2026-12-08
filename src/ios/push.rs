@@ -223,8 +223,6 @@ pub(super) fn capture(json: &str) -> bool {
     }
 }
 
-/// The extension's backend, on the store the app shares with it.
-static NSE_BACKEND: Mutex<Option<Arc<Backend>>> = Mutex::new(None);
 /// One push at a time: what each announces is told apart.
 static NSE_TURN: Mutex<()> = Mutex::new(());
 /// The push being handled can be cut short (`picacho_nse_expire`).
@@ -232,11 +230,11 @@ static NSE_CANCEL: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 /// iOS gives the extension about 30 seconds; the check stops before.
 const NSE_TIME: Duration = Duration::from_secs(24);
 
+/// The extension's backend, on the store the app shares with it: opened
+/// for each push and let go once it's handled. Kept between pushes, its
+/// connections, caches and a Proton account's session stayed in the
+/// extension's memory (24 MB in all) while iOS kept it alive.
 fn nse_backend() -> anyhow::Result<Arc<Backend>> {
-    let mut opened = NSE_BACKEND.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(backend) = &*opened {
-        return Ok(backend.clone());
-    }
     let container = SHARED
         .get()
         .and_then(|s| s.container.as_deref())
@@ -244,9 +242,7 @@ fn nse_backend() -> anyhow::Result<Arc<Backend>> {
     let dir = app_group::shared_store(&app_group::data_dir_in(container))
         .ok_or_else(|| anyhow::anyhow!("the store isn't in the App Group container"))?;
     let store = Arc::new(Store::open_secondary(&dir)?);
-    let backend = display::new_backend(store);
-    *opened = Some(backend.clone());
-    Ok(backend)
+    Ok(display::new_backend(store))
 }
 
 /// What the extension is told: the notifications to show, what the push
@@ -348,6 +344,7 @@ pub unsafe extern "C" fn picacho_nse_receive(
                     {
                         badge = Some(manage::widgets::inbox_unread(&backend.store));
                     }
+                    drop(backend);
                     received
                 }));
                 let shown = CAPTURED

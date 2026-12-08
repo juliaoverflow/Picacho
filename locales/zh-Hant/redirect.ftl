@@ -24,3 +24,8 @@ redirect-sent-as-attachment = { $count ->
     }
 redirect-canceled = 已取消改寄
 redirect-failed = 無法改寄：{ $error }
+
+redirect-sent-encrypted = { $count ->
+        [1] 依照收件人規則的要求，已作為加密郵件的附件寄給 { $to }
+       *[other] 依照收件人規則的要求，已作為加密郵件的附件寄給 { $count } 個地址：{ $to }
+    }

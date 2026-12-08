@@ -985,29 +985,35 @@ impl MailApp {
             act(CatAction::ToggleEnabled),
             cx,
         ));
-        if prefs.enabled {
-            rows = rows.row(self.switch_setting(
-                t!("categories-all-mail-first"),
-                t!("categories-all-mail-first-caption"),
-                "categories-all-mail-first".into(),
-                prefs.all_mail_first,
-                act(CatAction::ToggleAllMailFirst),
-                cx,
-            ));
-            for category in Category::ALL
-                .into_iter()
-                .filter(|c| *c != Category::Primary)
-            {
+        rows = self.shown_with(
+            rows,
+            prefs.enabled,
+            t!("categories-sort-the-inbox"),
+            |mut rows| {
                 rows = rows.row(self.switch_setting(
-                    category.label(),
-                    category.about(),
-                    format!("category-shown-{}", category.key()),
-                    !prefs.hidden.contains(&category),
-                    act(CatAction::ToggleTab(category)),
+                    t!("categories-all-mail-first"),
+                    t!("categories-all-mail-first-caption"),
+                    "categories-all-mail-first".into(),
+                    prefs.all_mail_first,
+                    act(CatAction::ToggleAllMailFirst),
                     cx,
                 ));
-            }
-        }
+                for category in Category::ALL
+                    .into_iter()
+                    .filter(|c| *c != Category::Primary)
+                {
+                    rows = rows.row(self.switch_setting(
+                        category.label(),
+                        category.about(),
+                        format!("category-shown-{}", category.key()),
+                        !prefs.hidden.contains(&category),
+                        act(CatAction::ToggleTab(category)),
+                        cx,
+                    ));
+                }
+                rows
+            },
+        );
         let mut senders = Rows::new();
         if prefs.enabled {
             if prefs.senders.is_empty() {

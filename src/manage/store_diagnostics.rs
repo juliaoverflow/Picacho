@@ -1,4 +1,4 @@
-//! The store's side of Settings → Diagnostics (`manage::diagnostics`):
+//! The store's side of Settings → Developer → Sync Diagnostics (`manage::diagnostics`):
 //!
 //! - `sync_runs`: each account's recent syncs and sends, a row each: what
 //!   was synced (`kind`, `scope`), over which protocol, when, how long it
@@ -314,7 +314,8 @@ mod tests {
             certificate: None,
             exception: false,
             client_certificate: false,
-            millis: 10,
+            pinned: false,
+            millis: Some(10),
             error: None,
             at,
         };

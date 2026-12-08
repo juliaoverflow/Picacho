@@ -142,34 +142,49 @@ fn parse_message_with(
             continue;
         }
         // Parts with a Content-ID can be shown in the HTML (`cid:` images),
-        // also when listed as attachments.
-        if with_inline
-            && let Some(content_id) = part.headers.get_first_value("Content-ID")
-            && !part.ctype.mimetype.starts_with("text/")
-            && let Ok(bytes) = part.get_body_raw()
-        {
-            inline.insert(&content_id, bytes);
-        }
-        // MHTML (RFC 2557): a part named by the address the HTML uses;
-        // relative ones against the message's base.
-        if with_inline
-            && let Some(location) = part.headers.get_first_value("Content-Location")
-            && !part.ctype.mimetype.starts_with("text/html")
-            && let Ok(bytes) = part.get_body_raw()
-        {
+        // also when listed as attachments. MHTML (RFC 2557): a part named
+        // by the address the HTML uses; relative ones against the message's
+        // base.
+        let content_id = part
+            .headers
+            .get_first_value("Content-ID")
+            .filter(|_| with_inline && !part.ctype.mimetype.starts_with("text/"));
+        let location = part
+            .headers
+            .get_first_value("Content-Location")
+            .filter(|_| with_inline && !part.ctype.mimetype.starts_with("text/html"));
+        let absolute = location.and_then(|location| {
             let base = p
                 .headers
                 .get_first_value("Content-Base")
                 .or_else(|| p.headers.get_first_value("Content-Location"))
                 .and_then(|b| url::Url::parse(b.trim()).ok());
-            let absolute = match url::Url::parse(location.trim()) {
+            match url::Url::parse(location.trim()) {
                 Ok(u) => Some(u.to_string()),
                 Err(_) => base
                     .and_then(|b| b.join(location.trim()).ok())
                     .map(|u| u.to_string()),
-            };
-            if let Some(absolute) = absolute {
-                inline.insert_location(&absolute, bytes);
+            }
+        });
+        // Decoded once for both, and only where it can fit in what's kept
+        // (judged by its encoded size: base64 decodes to about 3/4 of it,
+        // quoted-printable to at least a third).
+        if (content_id.is_some() || absolute.is_some())
+            && inline.bytes().saturating_add(least_decoded(part)) <= InlineParts::MAX_BYTES
+            && let Ok(bytes) = part.get_body_raw()
+        {
+            match (content_id, absolute) {
+                (Some(content_id), Some(absolute)) => {
+                    inline.insert(&content_id, bytes.clone());
+                    inline.insert_location(&absolute, bytes);
+                }
+                (Some(content_id), None) => {
+                    inline.insert(&content_id, bytes);
+                }
+                (None, Some(absolute)) => {
+                    inline.insert_location(&absolute, bytes);
+                }
+                (None, None) => {}
             }
         }
         let disposition = part.get_content_disposition();
@@ -1002,6 +1017,19 @@ pub(crate) fn thread_references(references: &str, in_reply_to: &str) -> String {
                 format!("{references} <{parent}>")
             }
         }
+    }
+}
+
+/// The fewest bytes `part`'s body decodes to, by its encoded size: base64
+/// (line breaks aside) about three quarters, quoted-printable at least a
+/// third, anything else what it is.
+fn least_decoded(part: &mailparse::ParsedMail<'_>) -> usize {
+    use mailparse::body::Body;
+    match part.get_body_encoded() {
+        Body::Base64(b) => b.get_raw().len() / 10 * 7,
+        Body::QuotedPrintable(b) => b.get_raw().len() / 3,
+        Body::SevenBit(b) | Body::EightBit(b) => b.get_raw().len(),
+        Body::Binary(b) => b.get_raw().len(),
     }
 }
 

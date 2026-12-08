@@ -364,3 +364,8 @@ organize-extensions-answered = { $name }: { $log }
 organize-extensions-sent = { $name } に { $count } 件のメッセージを送信しました。
 
 organize-extensions-refused = 許可されていない操作が { $count } 件要求されたため、除外されました。
+
+# A conversation's row in the message list, shown as a tree of its replies
+organize-open-conversation = 会話を開く
+
+organize-close-conversation = 会話を閉じる

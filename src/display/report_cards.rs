@@ -82,9 +82,10 @@ impl MailApp {
             return;
         }
         if self.delivery_reports.len() >= super::READER_CACHE {
-            self.delivery_reports.clear();
-            self.tls_reports.clear();
-            self.dmarc_reports.clear();
+            // New maps, not `clear`: that keeps the full ones' buckets.
+            self.delivery_reports = HashMap::new();
+            self.tls_reports = HashMap::new();
+            self.dmarc_reports = HashMap::new();
         }
         // Read off the UI thread: its source is inflated (up to tens of
         // megabytes) and parsed, once for every kind. Marked meanwhile, so

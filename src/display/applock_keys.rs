@@ -55,6 +55,11 @@ pub(super) struct KeyUi {
     saving: bool,
     /// Whether this system can reach a security key for this.
     available: bool,
+    /// The key being named: in the database's list (true) or the lock's,
+    /// and its id.
+    renaming: Option<(bool, String)>,
+    /// Its name, as typed.
+    pub(super) rename: Entity<InputState>,
 }
 
 impl KeyUi {
@@ -68,6 +73,8 @@ impl KeyUi {
             database: Vec::new(),
             saving: false,
             available: fido_secret::available(),
+            renaming: None,
+            rename: input(t!("applock-keys-name"), false, window, cx),
         }
     }
 
@@ -110,10 +117,19 @@ pub(in super::super) fn wait_text(wait: &KeyWait) -> &'static str {
     }
 }
 
-/// Whether the database's key can be kept by security keys here: on a
-/// computer (a phone's keychain is the hardware's own, and its background
-/// checks need the database without anyone there).
-const DATABASE_KEYS: bool = cfg!(not(any(target_os = "android", target_os = "ios")));
+/// Whether the lock screen looks for a key without being asked: on a
+/// computer, where a key is only plugged in; not where looking puts up a
+/// system sheet or dialog (a phone's NFC, Windows Hello's).
+fn searches_unasked() -> bool {
+    #[cfg(windows)]
+    {
+        !crate::display::windows::has_windows_hello()
+    }
+    #[cfg(not(windows))]
+    {
+        cfg!(not(any(target_os = "android", target_os = "ios")))
+    }
+}
 
 impl MailApp {
     /// Whether the lock screen offers a security key.
@@ -125,7 +141,7 @@ impl MailApp {
     /// for a security key, so plugging one in and touching it unlocks.
     pub(super) fn auto_key_unlock(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let keys = &self.lock.keys;
-        if cfg!(any(target_os = "android", target_os = "ios"))
+        if !searches_unasked()
             || !self.lock_offers_key()
             || keys.task.is_some()
             || keys.pin_for.is_some()
@@ -178,6 +194,28 @@ impl MailApp {
                 }
             }
             LockAction::CancelSecurityKey => self.end_key_work(w, cx),
+            LockAction::RenameSecurityKey { database, id } => {
+                let name = if database {
+                    self.lock
+                        .keys
+                        .database
+                        .iter()
+                        .find(|k| k.id == id)
+                        .map(|k| k.name.clone())
+                } else {
+                    self.lock
+                        .settings
+                        .security_keys
+                        .iter()
+                        .find(|k| k.id == id)
+                        .map(|k| k.name.clone())
+                };
+                if let Some(name) = name {
+                    self.begin_rename(database, id, name, w, cx);
+                }
+            }
+            LockAction::SaveKeyName => self.save_key_name(cx),
+            LockAction::CancelKeyName => self.lock.keys.renaming = None,
             _ => {}
         }
         cx.notify();
@@ -265,8 +303,16 @@ impl MailApp {
                         });
                         match next {
                             Ok(settings) => {
+                                // Named as it is added, starting from its number.
+                                let added = settings
+                                    .security_keys
+                                    .last()
+                                    .map(|k| (k.id.clone(), k.name.clone()));
                                 this.save_lock_settings(settings, cx);
                                 this.notice(t!("applock-keys-the-key-unlocks-picacho"), false, cx);
+                                if let Some((id, name)) = added {
+                                    this.begin_rename(false, id, name, w, cx);
+                                }
                             }
                             Err(e) => this.key_failed(task, e, w, cx),
                         }
@@ -362,8 +408,12 @@ impl MailApp {
                 };
                 match saved {
                     Ok(list) => {
+                        let added = list.last().map(|k| (k.id.clone(), k.name.clone()));
                         this.lock.keys.database = list;
                         this.notice(t!("applock-keys-the-key-opens-the-database"), false, cx);
+                        if let Some((id, name)) = added {
+                            this.begin_rename(true, id, name, w, cx);
+                        }
                     }
                     Err(e) => this.key_failed(task, e, w, cx),
                 }
@@ -374,7 +424,7 @@ impl MailApp {
     }
 
     fn add_database_key(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if !DATABASE_KEYS || !self.lock.encrypted || self.lock.encrypting || self.lock.locked {
+        if !self.lock.encrypted || self.lock.encrypting || self.lock.locked {
             return;
         }
         self.start_key(KeyPurpose::AddDatabaseKey, false, w, cx);
@@ -421,9 +471,6 @@ impl MailApp {
 
     /// Reads which security keys keep the database's key, off this thread.
     pub(in super::super) fn refresh_database_keys(&mut self, cx: &mut Context<Self>) {
-        if !DATABASE_KEYS {
-            return;
-        }
         let dir = self.backend.store.path.clone();
         let read = cx.background_spawn(async move { vault_keys::list(&dir) });
         cx.spawn(async move |this, cx| {
@@ -629,15 +676,75 @@ impl MailApp {
             .child(self.key_status(KeyPurpose::Unlock, cx))
     }
 
-    /// A list of security keys set up, each with its Remove button.
+    /// Starts naming the key `id` (in the database's list, or the lock's),
+    /// its field holding `name`.
+    fn begin_rename(
+        &mut self,
+        database: bool,
+        id: String,
+        name: String,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.lock.keys.renaming = Some((database, id));
+        let field = self.lock.keys.rename.clone();
+        Self::set(&field, name, w, cx);
+        field.read(cx).focus_handle(cx).focus(w, cx);
+        cx.notify();
+    }
+
+    /// Keeps the name typed for the key being named.
+    fn save_key_name(&mut self, cx: &mut Context<Self>) {
+        let Some((database, id)) = self.lock.keys.renaming.clone() else {
+            return;
+        };
+        let typed = Self::value(&self.lock.keys.rename, cx);
+        let purpose = if database {
+            KeyPurpose::AddDatabaseKey
+        } else {
+            KeyPurpose::AddLockKey
+        };
+        if vault_keys::clean_name(&typed).is_none() {
+            self.lock.keys.error = Some((purpose, t!("applock-keys-name-it").to_owned()));
+            return;
+        }
+        self.lock.keys.renaming = None;
+        self.lock.keys.error = None;
+        if !database {
+            match self.lock.settings.with_key_name(&id, &typed) {
+                Ok(settings) => self.save_lock_settings(settings, cx),
+                Err(e) => self.lock.keys.error = Some((purpose, format!("{e:#}"))),
+            }
+            return;
+        }
+        let dir = self.backend.store.path.clone();
+        let work = cx.background_spawn(async move { vault_keys::rename(&dir, &id, &typed) });
+        cx.spawn(async move |this, cx| {
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(list) => this.lock.keys.database = list,
+                    Err(e) => this.lock.keys.error = Some((purpose, format!("{e:#}"))),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// A list of security keys set up (in the database's list, or the
+    /// lock's), each with its Rename and Remove buttons; the one being
+    /// named shows its field.
     fn key_list(
         &self,
         id: &'static str,
+        database: bool,
         keys: Vec<(String, String)>,
         remove: fn(String) -> LockAction,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let c = self.colors();
+        let renaming = self.lock.keys.renaming.as_ref();
         div()
             .id(id)
             .debug_selector(move || id.into())
@@ -645,12 +752,54 @@ impl MailApp {
             .flex_col()
             .gap_2()
             .children(keys.into_iter().enumerate().map(|(i, (key, name))| {
-                div()
+                let row = div()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(icon_el("shield", 14., c.muted))
-                    .child(div().flex_1().min_w_0().text_size(c.ts(13.)).child(name))
+                    .child(icon_el("shield", 14., c.muted));
+                if renaming.is_some_and(|(d, k)| *d == database && *k == key) {
+                    return row
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("{id}-name-{i}")))
+                                .debug_selector(move || format!("{id}-name"))
+                                .flex_1()
+                                .min_w_0()
+                                .child(field(Input::new(&self.lock.keys.rename), c, false)),
+                        )
+                        .child(self.button(
+                            SharedString::from(format!("{id}-save-{i}")),
+                            t!("applock-keys-save"),
+                            "",
+                            Action::Lock(LockAction::SaveKeyName),
+                            true,
+                            cx,
+                        ))
+                        .child(self.button(
+                            SharedString::from(format!("{id}-cancel-{i}")),
+                            t!("applock-cancel"),
+                            "",
+                            Action::Lock(LockAction::CancelKeyName),
+                            false,
+                            cx,
+                        ));
+                }
+                row.child(div().flex_1().min_w_0().text_size(c.ts(13.)).child(name))
+                    .child(
+                        self.button(
+                            SharedString::from(format!("{id}-rename-{i}")),
+                            t!("applock-keys-rename"),
+                            "",
+                            Action::Lock(LockAction::RenameSecurityKey {
+                                database,
+                                id: key.clone(),
+                            }),
+                            false,
+                            cx,
+                        )
+                        .border_1()
+                        .border_color(rgb(c.border)),
+                    )
                     .child(
                         self.button(
                             SharedString::from(format!("{id}-remove-{i}")),
@@ -668,7 +817,8 @@ impl MailApp {
 
     /// Settings → Privacy → App Lock: the security keys that unlock it.
     pub(super) fn app_lock_key_rows(&self, rows: Rows, cx: &Context<Self>) -> Rows {
-        if !self.lock.keys.available || !self.lock.settings.enabled() {
+        // Within the app lock's rows (`privacy_page`), while it's on.
+        if !self.lock.keys.available {
             return rows;
         }
         let c = self.colors();
@@ -691,7 +841,13 @@ impl MailApp {
                     t!("applock-keys-unlock-caption"),
                 ))
                 .when(!keys.is_empty(), |d| {
-                    d.child(self.key_list("app-lock-keys", keys, LockAction::RemoveSecurityKey, cx))
+                    d.child(self.key_list(
+                        "app-lock-keys",
+                        false,
+                        keys,
+                        LockAction::RemoveSecurityKey,
+                        cx,
+                    ))
                 })
                 .when(!full, |d| {
                     d.child(
@@ -717,9 +873,18 @@ impl MailApp {
     /// Settings → Privacy → Local database: the security keys that keep
     /// its key, while it is encrypted.
     pub(super) fn database_key_rows(&self, rows: Rows, cx: &Context<Self>) -> Rows {
-        if !DATABASE_KEYS || !self.lock.keys.available || !self.lock.encrypted {
+        if !self.lock.keys.available {
             return rows;
         }
+        self.shown_with(
+            rows,
+            self.lock.encrypted,
+            t!("applock-encrypt-the-local-database"),
+            |rows| self.database_key_row(rows, cx),
+        )
+    }
+
+    fn database_key_row(&self, rows: Rows, cx: &Context<Self>) -> Rows {
         let c = self.colors();
         let keys: Vec<(String, String)> = self
             .lock
@@ -745,7 +910,13 @@ impl MailApp {
                     },
                 ))
                 .when(on, |d| {
-                    d.child(self.key_list("database-keys", keys, LockAction::RemoveDatabaseKey, cx))
+                    d.child(self.key_list(
+                        "database-keys",
+                        true,
+                        keys,
+                        LockAction::RemoveDatabaseKey,
+                        cx,
+                    ))
                 })
                 .when(!full, |d| {
                     d.child(
@@ -788,6 +959,9 @@ impl MailApp {
     }
     pub(in super::super) fn key_pin_field(&self) -> &Entity<InputState> {
         &self.lock.keys.pin
+    }
+    pub(in super::super) fn key_rename_field(&self) -> &Entity<InputState> {
+        &self.lock.keys.rename
     }
     pub(in super::super) fn database_keys(&self) -> &[vault_keys::KeyInfo] {
         &self.lock.keys.database

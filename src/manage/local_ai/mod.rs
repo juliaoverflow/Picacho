@@ -464,7 +464,7 @@ impl Model {
         installed
     }
     fn install_now(&self, store: &Store, received: &AtomicU64) -> Result<()> {
-        if self.kind.gguf().is_some() {
+        if self.kind.gguf().is_some() || self.kind == Kind::Translator {
             return self.install_to_disk(store, received);
         }
         // Another server for every model (Settings → Developer → Config, or
@@ -514,7 +514,8 @@ impl Model {
         loaded
     }
 
-    /// `install_now` for a model too large to hold in memory: written to a
+    /// `install_now` for a model too large to hold in memory (a GGUF
+    /// model, or a translation model of some 80 MB): written to a
     /// `.partial` file as it arrives (or is copied from `local_dir`), hashed
     /// on the way, and kept only once it is exactly the published file and
     /// its header reads.
@@ -553,7 +554,10 @@ impl Model {
                 size == self.size && hex(&digest) == self.sha256,
                 t!("manage-local-ai-the-downloaded-model-isnt-the-published")
             );
-            self.check_gguf(&partial)?;
+            match self.kind {
+                Kind::Translator => self.check_translator(&partial)?,
+                _ => self.check_gguf(&partial)?,
+            }
             std::fs::rename(&partial, &target)?;
             Ok(())
         })();
@@ -688,8 +692,7 @@ impl Model {
     fn check_translator(&self, path: &std::path::Path) -> Result<()> {
         #[cfg(feature = "envoy")]
         {
-            let bytes = std::fs::read(path)?;
-            let package = marian::Package::parse(&bytes)
+            let package = marian::Package::open(path)
                 .with_context(|| t!("manage-translate-model-wont-load", model = self.id))?;
             drop(package);
             Ok(())
@@ -831,9 +834,26 @@ pub fn remove_stale(store: &Store) -> Result<()> {
     Ok(())
 }
 
+/// Lets every loaded model go (Picacho locked, left the front on a phone,
+/// or its models were deleted). Work under way keeps its model until it
+/// ends.
+pub fn unload_all() {
+    #[cfg(feature = "envoy")]
+    marian::unload_all();
+    #[cfg(feature = "qwen3")]
+    summarize::unload();
+    #[cfg(feature = "semantic")]
+    embed::unload();
+}
+
 /// Deletes every installed model.
 pub fn remove_all(store: &Store) -> Result<()> {
     changed_on_disk();
+    // Translation's stay installed, and may stay loaded.
+    #[cfg(feature = "qwen3")]
+    summarize::unload();
+    #[cfg(feature = "semantic")]
+    embed::unload();
     let dir = models_dir(store);
     if !dir.exists() {
         return Ok(());

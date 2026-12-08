@@ -1,0 +1,5 @@
+[env]
+# Always build AWS-LC from source. aws-lc-sys otherwise adopts a system install
+# (e.g. Arch's libcrypto-awslc) and links `-lcrypto`, which resolves to
+# OpenSSL's libcrypto and fails with undefined EVP_aead_*/CBS_* symbols.
+AWS_LC_SYS_USE_SYSTEM = "0"

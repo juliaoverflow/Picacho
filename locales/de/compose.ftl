@@ -59,3 +59,5 @@ compose-saved-to-drafts = In Entwürfen gespeichert
 compose-this-message-cant-be-edited-as-new = Das Konto dieser Nachricht ist hier nicht eingerichtet, daher kann sie nicht als neue Nachricht bearbeitet werden.
 
 compose-the-message-couldnt-be-opened-as-new = Die Nachricht konnte nicht als neue Nachricht geöffnet werden: { $e }
+
+compose-plus-tag-refused = { $error } „Von“ ist wieder { $from }: erneut senden, um von dort zu senden. Antworten von { $from } gehen nun von dieser Adresse statt von ihren Plus-Adressen, bis eine Plus-Adresse davon gesendet wird.

@@ -392,6 +392,27 @@ impl MailApp {
     }
 
     pub(super) fn developer_page(&self, cx: &Context<Self>) -> AnyElement {
+        let shown = self.developer_tab();
+        // The other subtabs, for Settings' search.
+        if super::settings_search::gathering() {
+            use super::diagnostics::DevTab;
+            for tab in [DevTab::General, DevTab::Config, DevTab::Logs, DevTab::Sync] {
+                if tab != shown {
+                    super::settings_search::noting_tab(tab, || {
+                        drop(self.developer_tab_page(tab, cx))
+                    });
+                }
+            }
+        }
+        self.developer_tab_page(shown, cx)
+    }
+
+    /// One of Developer's subtabs.
+    fn developer_tab_page(
+        &self,
+        tab: super::diagnostics::DevTab,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let c = self.colors();
         let ui = &self.configuration;
         let caption = |text: &str| {
@@ -400,18 +421,30 @@ impl MailApp {
                 .text_color(rgb(c.muted))
                 .child(text.to_owned())
         };
-        if self.developer_tab() == super::diagnostics::DevTab::Logs {
+        if tab == super::diagnostics::DevTab::Sync {
+            return self
+                .settings_column()
+                .child(self.developer_tabs(cx))
+                .children(self.sync_diagnostics_tab(cx))
+                .into_any_element();
+        }
+        if tab == super::diagnostics::DevTab::Logs {
             return self
                 .settings_column()
                 .child(self.developer_tabs(cx))
                 .child(self.logs_group(cx))
                 .into_any_element();
         }
+        if tab == super::diagnostics::DevTab::General {
+            return self
+                .settings_column()
+                .child(self.developer_tabs(cx))
+                .children(self.developer_tools(cx))
+                .into_any_element();
+        }
         let mut column = self
             .settings_column()
             .child(self.developer_tabs(cx))
-            .children(self.developer_tools(cx))
-            .child(self.section(t!("app-config-title")))
             .children(self.outside_warning(cx))
             .child(
                 self.settings_group(
@@ -512,6 +545,23 @@ mod tests {
         act(&view, Action::Settings, cx);
         act(&view, Action::SettingsPage(Page::Developer), cx);
         frame(cx);
+        // Diagnostics and the phone preview are on General, Config on its
+        // own subtab.
+        cx.run_until_parked();
+        frame(cx);
+        assert!(cx.debug_bounds("developer-copy-diagnostics").is_some());
+        assert!(cx.debug_bounds("developer-open-data").is_some());
+        assert!(cx.debug_bounds("developer-preview-top").is_some());
+        assert!(cx.debug_bounds("app-config-save").is_none());
+        act(
+            &view,
+            Action::Developer(super::super::diagnostics::DevAction::Tab(
+                super::super::diagnostics::DevTab::Config,
+            )),
+            cx,
+        );
+        frame(cx);
+        assert!(cx.debug_bounds("developer-copy-diagnostics").is_none());
         for key in app_config::KEYS {
             let id = format!("app-config-{}", key.name);
             assert!(
@@ -521,13 +571,7 @@ mod tests {
             );
         }
         assert!(cx.debug_bounds("app-config-save").is_some());
-        // Diagnostics and the phone preview are above Config.
-        cx.run_until_parked();
-        frame(cx);
-        assert!(cx.debug_bounds("developer-copy-diagnostics").is_some());
-        assert!(cx.debug_bounds("developer-open-data").is_some());
-        assert!(cx.debug_bounds("developer-preview-top").is_some());
-        // The logs only on their own subtab, and Config only on General.
+        // The logs only on their own subtab.
         assert!(cx.debug_bounds("developer-log-picacho").is_none());
         act(
             &view,
@@ -540,6 +584,47 @@ mod tests {
         frame(cx);
         assert!(cx.debug_bounds("developer-log-picacho").is_some());
         assert!(cx.debug_bounds("app-config-save").is_none());
+        // Sync Diagnostics is a subtab here, not a page of its own, and off
+        // until turned on: only its switch, nothing recorded to show.
+        assert!(cx.debug_bounds("settings-diagnostics").is_none());
+        act(
+            &view,
+            Action::Developer(super::super::diagnostics::DevAction::Tab(
+                super::super::diagnostics::DevTab::Sync,
+            )),
+            cx,
+        );
+        cx.run_until_parked();
+        frame(cx);
+        assert!(cx.debug_bounds("diagnostics-record").is_some());
+        assert!(cx.debug_bounds("diagnostics-refresh").is_none());
+        assert!(cx.debug_bounds("diagnostics-export").is_none());
+        act(
+            &view,
+            Action::Diagnostics(super::super::account_diagnostics::DiagAction::SetEnabled(
+                true,
+            )),
+            cx,
+        );
+        cx.run_until_parked();
+        frame(cx);
+        assert!(cx.debug_bounds("diagnostics-export").is_some());
+        view.update(cx, |this, _| {
+            assert!(crate::manage::diagnostics::enabled(&this.backend.store));
+        });
+        act(
+            &view,
+            Action::Diagnostics(super::super::account_diagnostics::DiagAction::SetEnabled(
+                false,
+            )),
+            cx,
+        );
+        cx.run_until_parked();
+        frame(cx);
+        assert!(cx.debug_bounds("diagnostics-export").is_none());
+        view.update(cx, |this, _| {
+            assert!(!crate::manage::diagnostics::enabled(&this.backend.store));
+        });
         // Developer is the last of the options.
         let developer = cx.debug_bounds("settings-developer").unwrap();
         let shortcuts = cx.debug_bounds("settings-shortcuts").unwrap();
@@ -547,7 +632,7 @@ mod tests {
         act(
             &view,
             Action::Developer(super::super::diagnostics::DevAction::Tab(
-                super::super::diagnostics::DevTab::General,
+                super::super::diagnostics::DevTab::Config,
             )),
             cx,
         );

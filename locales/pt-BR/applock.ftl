@@ -399,3 +399,11 @@ applock-activity-status-unreadable = Recusada: não pôde ser lida
 applock-programs-mcp-off-by-organization = Sua organização não permite que agentes de IA consultem o Picacho sobre e-mails por “picacho mcp”.
 
 applock-activity-client-other = Outro programa
+
+applock-keys-name = Nome
+
+applock-keys-name-it = Dê um nome à chave de segurança.
+
+applock-keys-save = Salvar
+
+applock-keys-rename = Renomear

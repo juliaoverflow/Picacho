@@ -1282,9 +1282,10 @@ impl MailApp {
         // The workspace's lists' tasks.
         let open: Vec<Stored> = self
             .backend
-            .calendar_tasks()
-            .into_iter()
+            .cached_tasks()
+            .iter()
             .filter(|t| self.shows_calendar(&t.calendar))
+            .cloned()
             .collect();
         let lists = self.backend.task_list_choices();
         // Each list's name, read once for the page.
@@ -1301,7 +1302,8 @@ impl MailApp {
         let list_name = |href: &str| names.get(href).cloned().unwrap_or_default();
         // The Completed history, read once for the page: its count, and
         // the list or the Board's last column.
-        let done_all = self.backend.completed_tasks();
+        // Shared, not copied: only the views listing it take a copy.
+        let done_all = self.backend.cached_completed_tasks();
         let completed = done_all.len();
         let counts = TaskFilter::ALL.map(|f| match f {
             TaskFilter::Completed => completed,
@@ -1594,6 +1596,21 @@ impl MailApp {
                 )
                 .when(busy, |d| d.opacity(0.6)),
             )
+            // Beside the page's other actions, as Notes' New Notebook is.
+            .when(makes_lists, |d| {
+                d.child(
+                    self.icon_action(
+                        "tasks-new-list",
+                        t!("tasks-new-list"),
+                        "list-plus",
+                        act(TaskAction::NewList),
+                        cx,
+                    )
+                    .when(matches!(self.tasks.naming, Some(ListNaming::New(_))), |d| {
+                        d.bg(rgb(c.soft))
+                    }),
+                )
+            })
             .child(self.button(
                 "tasks-new",
                 t!("tasks-new-task"),
@@ -1762,14 +1779,6 @@ impl MailApp {
                     ));
                 }
             }
-            if makes_lists {
-                chips = chips.child(chip(
-                    "tasks-new-list".into(),
-                    format!("+ {}", t!("tasks-new-list")),
-                    matches!(self.tasks.naming, Some(ListNaming::New(_))),
-                    TaskAction::NewList,
-                ));
-            }
             let tools = std::mem::take(&mut list_tools);
             let has_tools = !tools.is_empty();
             let chips = chips.children(tools);
@@ -1815,9 +1824,14 @@ impl MailApp {
                 main = main.child(quick);
             }
             main = if self.tasks.filter == TaskFilter::Completed {
-                main.child(self.completed_list(done_all, &list_name, cx))
+                main.child(self.completed_list(&done_all, &list_name, cx))
             } else if self.tasks.board_shown() && !nowhere {
-                main.child(self.task_board(open, done_all, today, &list_name, cx))
+                let done = if self.tasks.grouping == BoardGrouping::Status {
+                    done_all.as_ref().clone()
+                } else {
+                    Vec::new()
+                };
+                main.child(self.task_board(open, done, today, &list_name, cx))
             } else {
                 main.child(self.open_task_list(open, today, &list_name, cx))
             };
@@ -1943,17 +1957,6 @@ impl MailApp {
                     self.tasks.list.as_deref() == Some(href.as_str()) && !services,
                     false,
                     TaskAction::List(Some(href.clone())),
-                ));
-            }
-            if makes_lists {
-                group = group.child(item(
-                    "tasks-new-list".into(),
-                    "plus",
-                    t!("tasks-new-list").into(),
-                    None,
-                    matches!(self.tasks.naming, Some(ListNaming::New(_))),
-                    false,
-                    TaskAction::NewList,
                 ));
             }
             side = side.child(
@@ -3070,13 +3073,13 @@ impl MailApp {
     /// The tasks done lately, each to open again.
     fn completed_list(
         &self,
-        done: Vec<Stored>,
+        done: &[Stored],
         list_name: &dyn Fn(&str) -> String,
         cx: &Context<Self>,
     ) -> AnyElement {
         let c = self.colors();
-        let done: Vec<Stored> = done
-            .into_iter()
+        let done: Vec<&Stored> = done
+            .iter()
             .filter(|t| self.shows_calendar(&t.calendar))
             .filter(|t| self.tasks.list.as_ref().is_none_or(|l| &t.calendar == l))
             .collect();

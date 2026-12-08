@@ -196,13 +196,13 @@ fn coloring_is_bounded() {
     let syntax = code::language(Some("rust"), "").unwrap();
     let mut budget = code::Budget::default();
     let huge = "let x = 1;\n".repeat(code::MAX_BLOCK / 10);
-    assert!(code::color(&huge, syntax, CodeTheme::Github, &mut budget).is_none());
+    assert!(code::color(&huge, &syntax, CodeTheme::Github, &mut budget).is_none());
     // A line too long: what's before it is colored, not it or after.
     let long = format!(
         "fn a() {{}}\nlet s = \"{}\";\nfn b() {{}}\n",
         "x".repeat(code::MAX_LINE)
     );
-    let c = code::color(&long, syntax, CodeTheme::Github, &mut budget).unwrap();
+    let c = code::color(&long, &syntax, CodeTheme::Github, &mut budget).unwrap();
     let first_line = long.find('\n').unwrap();
     assert!(!c.spans.is_empty());
     assert!(c.spans.iter().all(|(r, _)| r.end <= first_line + 1));
@@ -211,7 +211,7 @@ fn coloring_is_bounded() {
     let mut budget = code::Budget::default();
     let mut colored = 0;
     for _ in 0..10 {
-        if code::color(&block, syntax, CodeTheme::Github, &mut budget).is_some() {
+        if code::color(&block, &syntax, CodeTheme::Github, &mut budget).is_some() {
             colored += 1;
         }
     }

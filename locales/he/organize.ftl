@@ -255,3 +255,8 @@ organize-extensions-refused = { $count ->
     [two] היא ביקשה שני דברים שאינם מותרים לה, והם הושמטו.
    *[other] היא ביקשה { $count } דברים שאינם מותרים לה, והם הושמטו.
 }
+
+# A conversation's row in the message list, shown as a tree of its replies
+organize-open-conversation = פתיחת השיחה
+
+organize-close-conversation = סגירת השיחה

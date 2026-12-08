@@ -7,6 +7,10 @@ use super::*;
 use crate::manage::backend::Layout;
 use crate::manage::organize::FolderRef;
 
+/// The most aliases whose contacts are remembered as fetched this session
+/// (`MailApp::contacts_fetched`).
+const CONTACTS_FETCHED_KEPT: usize = 1024;
+
 /// Where the person was: the open mailbox (an account's, All Accounts' or an
 /// alias's), and whether its subscriptions (and one sender's mail) were
 /// shown. Saved as it changes and opened again at launch.
@@ -408,6 +412,12 @@ impl MailApp {
             else {
                 continue;
             };
+            // Bounded: past this many, aliases are fetched again as read.
+            if self.contacts_fetched.len() >= CONTACTS_FETCHED_KEPT
+                && !self.contacts_fetched.contains(&alias)
+            {
+                self.contacts_fetched = HashSet::new();
+            }
             if !self.contacts_fetched.insert(alias) {
                 continue;
             }
@@ -559,7 +569,7 @@ impl MailApp {
         }
         let kept = self.list_place();
         let changed: HashSet<&str> = parts.iter().map(|(id, ..)| id.as_str()).collect();
-        let others: Vec<Mail> = std::mem::take(&mut self.messages)
+        let others: Vec<Mail> = std::mem::take(&mut *self.messages)
             .into_iter()
             .filter(|m| !changed.contains(m.account.as_str()))
             .collect();
@@ -629,11 +639,13 @@ impl MailApp {
             self.task(
                 cx,
                 move |b| {
+                    // The unread alone (from the `unread` index), not the
+                    // whole mailbox read to find them.
                     let unread: Vec<Mail> = b
                         .store
-                        .summaries(&a.id, mailbox)?
+                        .unread_summaries(&a.id, mailbox)?
                         .into_iter()
-                        .filter(|m| m.unread && scope.admits(m))
+                        .filter(|m| scope.admits(m))
                         .collect();
                     if unread.is_empty() {
                         return Ok(());
@@ -2731,6 +2743,91 @@ mod tests {
         composer.read_with(cx, |c, _| {
             assert!(c.draft.plus_tag.is_empty());
             assert!(c.plus_tag_base().is_none(), "nothing offers one");
+        });
+    }
+
+    /// The server refuses the plus address: the composer comes back with
+    /// From the address itself and the server's answer, so sending again
+    /// sends from it; replies from that address then go without a tag,
+    /// and making one says its server refused them before.
+    #[gpui::test]
+    fn a_refused_plus_address_falls_back_to_the_address(cx: &mut TestAppContext) {
+        let (view, cx, work) = setup(cx);
+        let id = view.update(cx, |this, _| {
+            let m = Mail {
+                id: format!("{work}:tagged"),
+                account: work.clone(),
+                folder: Folder::Inbox,
+                remote_folder: "INBOX".into(),
+                from: "orders@shop.example".into(),
+                to: "work+shop@example.com".into(),
+                subject: "Your order".into(),
+                date: 1_900_000_000,
+                ..Mail::default()
+            };
+            this.backend
+                .store
+                .save_messages(std::slice::from_ref(&m))
+                .unwrap();
+            m.id
+        });
+        view.update_in(cx, |this, w, cx| {
+            this.open_mailbox(Some(work.clone()), Folder::Inbox.into(), w, cx)
+        });
+        cx.run_until_parked();
+        act(&view, Action::Select(id.clone()), cx);
+        act(&view, Action::Reply(false), cx);
+        let composer = view.read_with(cx, |this, _| this.composers.last().unwrap().clone());
+        composer.update_in(cx, |c, w, cx| {
+            assert_eq!(c.draft.plus_tag, "shop");
+            c.request_send(w, cx);
+        });
+        cx.run_until_parked();
+        // The server's answer, as the backend has it (and has noted it).
+        view.update(cx, |this, cx| {
+            crate::manage::subaddress::note_refusal(&this.backend.store, "work@example.com", true)
+                .unwrap();
+            let sending = this.outbox.last().expect("it is being sent").id;
+            this.plus_tag_refused(
+                sending,
+                crate::manage::subaddress::Refused {
+                    address: "work+shop@example.com".into(),
+                    mailbox: "work@example.com".into(),
+                },
+                "554 5.2.252 SendAsDenied".into(),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |this, cx| {
+            assert!(this.outbox.is_empty());
+            assert!(
+                this.composers.iter().any(|c| c == &composer),
+                "it came back"
+            );
+            let c = composer.read(cx);
+            assert!(!c.sending);
+            assert!(c.draft.plus_tag.is_empty(), "From is the address itself");
+            let error = c.error.clone().unwrap_or_default();
+            assert!(
+                error.contains("5.2.252") && error.contains("work@example.com"),
+                "{error}"
+            );
+            assert!(c.plus_refused_before(), "making one again says so");
+            assert!(
+                this.account_issues
+                    .get(&work)
+                    .is_none_or(|issues| !issues.contains_key(&IssueSource::Send)),
+                "a refused tag is not a mailbox problem"
+            );
+        });
+        // Replies from that address now go without a tag.
+        view.update(cx, |this, cx| this.close_composer(&composer, cx));
+        cx.run_until_parked();
+        act(&view, Action::Reply(true), cx);
+        view.read_with(cx, |this, cx| {
+            let draft = &this.composers.last().unwrap().read(cx).draft;
+            assert!(draft.plus_tag.is_empty());
         });
     }
 

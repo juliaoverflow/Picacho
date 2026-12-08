@@ -114,7 +114,7 @@ impl DnsCache for Cache {
 }
 
 struct Checker {
-    runtime: tokio::runtime::Runtime,
+    runtime: &'static tokio::runtime::Runtime,
     authenticator: MessageAuthenticator,
     cache: Cache,
 }
@@ -151,12 +151,7 @@ fn checker() -> Option<&'static Checker> {
             // Each check blocks its own caller's thread; the workers drive
             // DNS, so several messages' checks run at once rather than
             // queueing behind one another's timeouts.
-            let runtime = tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
-                .thread_name("picacho-dns")
-                .enable_all()
-                .build()
-                .ok()?;
+            let runtime = crate::sync::shared_runtime()?;
             let authenticator = runtime.block_on(async {
                 let (config, mut options) = system_conf()?;
                 // A slow server delays only the details panel, briefly.

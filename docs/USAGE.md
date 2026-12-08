@@ -44,7 +44,7 @@ Each page is a reference for one area. Read only the one you need.
 | [Sync, providers and servers](usage/sync.md) | POP3, IMAP, JMAP, Gmail API, Graph, Exchange, Sieve, push, aliases, diagnostics |
 | [Folders, list, search and organizing](usage/mailbox.md) | Sidebar, filters, search, conversations, junk, archiving, Local Folders, notes, snooze |
 | [Reading, printing and attachments](usage/reading.md) | Reader, HTML, tracking protection, printing, attachments, accessibility, Read Aloud |
-| [Composing and sending](usage/composing.md) | Composer, send options, signatures, replies, forwards, reminders |
+| [Composing and sending](usage/composing.md) | Composer, dictation, send options, signatures, replies, forwards, reminders |
 | [OpenPGP, S/MIME and security keys](usage/encryption.md) | Keys, certificates, signing and encrypting |
 | [Local AI, translation, summaries](usage/ai.md) | On-device models, daily digest, writing help, suggested replies, search by meaning |
 | [Inbox control, categories, workspaces](usage/inbox-control.md) | VIPs, Screener, quiet hours, scheduled delivery, workspaces |

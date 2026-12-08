@@ -278,6 +278,11 @@ fn run_round(store: &Store) -> Result<()> {
     // unavailable), which Settings should say.
     platform::prepare()?;
     follow_index(store)?;
+    // Mail its mailbox keeps encrypted (Proton's, zero-access Pinal's) stays
+    // in memory, never in the system's index; anything given of it before
+    // comes back out.
+    let kept = kept_out(store)?;
+    store.system_search_requeue_accounts(&kept)?;
     let waiting = store.system_search_waiting()?;
     set_status(|s| s.waiting = waiting);
     if waiting == 0 {
@@ -297,7 +302,7 @@ fn run_round(store: &Store) -> Result<()> {
             .map(|item| {
                 let entry = item
                     .now
-                    .filter(|m| listed_mailbox(&m.mailbox))
+                    .filter(|m| listed_mailbox(&m.mailbox) && !kept.contains(&m.account))
                     .map(|m| Entry {
                         link: link(&m.account, &item.id),
                         id: item.id.clone(),
@@ -345,6 +350,19 @@ fn follow_index(store: &Store) -> Result<()> {
         store.system_search_unlist(&evicted)?;
     }
     Ok(())
+}
+
+/// The accounts whose mail never goes to the system's search: those whose
+/// mailbox keeps it encrypted (Proton, zero-access Pinal Mail), whose
+/// decrypted mail stays in memory.
+pub fn kept_out(store: &Store) -> Result<Vec<String>> {
+    use crate::manage::model::Provider;
+    Ok(store
+        .accounts()?
+        .into_iter()
+        .filter(|a| a.provider == Provider::Proton || a.zero_access())
+        .map(|a| a.id)
+        .collect())
 }
 
 /// Whether mail in this mailbox (its key) goes to the system's search: not

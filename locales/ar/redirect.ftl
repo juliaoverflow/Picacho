@@ -24,3 +24,8 @@ redirect-sent-as-attachment = { $count ->
     }
 redirect-canceled = أُلغيت إعادة التوجيه
 redirect-failed = تعذّرت إعادة التوجيه: { $error }
+
+redirect-sent-encrypted = { $count ->
+        [1] أُرسلت إلى { $to } مرفقة برسالة مشفّرة، كما تشترط قاعدة مستلمين
+       *[other] أُرسلت إلى { $count } عنوانًا مرفقة برسالة مشفّرة، كما تشترط قاعدة مستلمين: { $to }
+    }

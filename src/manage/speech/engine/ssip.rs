@@ -10,8 +10,11 @@
 //! word breaks, so text written without spaces has them too), named after
 //! the word's byte offset and length: the index mark events say which
 //! word is being spoken, for highlighting it and for going on from it
-//! after a pause or a change of speed (Speech Dispatcher's own PAUSE waits
-//! for a mark some modules never send, so a pause is a CANCEL here).
+//! after a change of speed. Pausing is Speech Dispatcher's own PAUSE, which
+//! stops at the next mark (the next word) and says so (event 704), RESUME
+//! going on from there; a module that sends no marks would only pause at
+//! the message's end, so a pause not made within `PAUSE_WAIT` is cancelled
+//! instead, and the player speaks the sentence again from the word reached.
 //!
 //! The socket is `$SPEECHD_ADDRESS`'s (a Unix socket, or TCP to this
 //! computer only: mail is never sent across the network to be read), else
@@ -35,6 +38,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+/// How long a PAUSE may take to stop at the next word before it is given
+/// up for a CANCEL.
+const PAUSE_WAIT: Duration = Duration::from_millis(400);
 /// How long a command's reply may take.
 const REPLY_WAIT: Duration = Duration::from_secs(3);
 /// How long a write to the socket may block.
@@ -168,6 +174,11 @@ impl Shared {
 pub(in crate::manage::speech) struct Ssip {
     conn: Conn,
     replies: mpsc::Receiver<Reply>,
+    /// Pause events (704: true) and resume events (705: false).
+    pauses: mpsc::Receiver<bool>,
+    /// PAUSE was sent (and not yet RESUME): the client holds its messages
+    /// until it is.
+    paused: bool,
     shared: Arc<Mutex<Shared>>,
     /// The language and rate last set, so each is set only when it changes.
     language: Option<String>,
@@ -188,14 +199,17 @@ impl Ssip {
         conn.set_write_timeout(WRITE_WAIT)?;
         let reader = conn.try_clone()?;
         let (sender, replies) = mpsc::sync_channel(WAITING_REPLIES);
+        let (paused, pauses) = mpsc::sync_channel(WAITING_REPLIES);
         let shared = Arc::new(Mutex::new(Shared::default()));
         let theirs = shared.clone();
         std::thread::Builder::new()
             .name("speech-dispatcher".into())
-            .spawn(move || read_loop(reader, &sender, &theirs, &events))?;
+            .spawn(move || read_loop(reader, &sender, &paused, &theirs, &events))?;
         let mut ssip = Self {
             conn,
             replies,
+            pauses,
+            paused: false,
             shared,
             language: None,
             rate: None,
@@ -267,6 +281,7 @@ impl Engine for Ssip {
         language: Option<&str>,
         rate: Rate,
     ) -> anyhow::Result<()> {
+        self.unpause();
         let language = language.and_then(super::super::script::language_tag);
         if language.is_some() && language != self.language {
             if let Some(tag) = &language {
@@ -316,6 +331,52 @@ impl Engine for Ssip {
         if !self.broken && self.command("CANCEL self").is_err() {
             self.broken = true;
         }
+        self.unpause();
+    }
+
+    fn pause(&mut self) -> bool {
+        if self.broken {
+            return false;
+        }
+        while self.pauses.try_recv().is_ok() {}
+        if !self.command("PAUSE self").is_ok_and(|r| r.ok()) {
+            return false;
+        }
+        self.paused = true;
+        let deadline = Instant::now() + PAUSE_WAIT;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.pauses.recv_timeout(left) {
+                Ok(true) => return true,
+                Ok(false) => {}
+                Err(_) => break,
+            }
+        }
+        // Not paused at a word (a module without marks): the player
+        // cancels it, and this client is let go of its pause.
+        false
+    }
+
+    fn resume(&mut self) -> bool {
+        if self.broken || !self.paused {
+            return false;
+        }
+        let resumed = self.command("RESUME self").is_ok_and(|r| r.ok());
+        self.paused = !resumed;
+        resumed
+    }
+}
+
+impl Ssip {
+    /// Lets the client go of a pause, so the messages it is sent next are
+    /// spoken.
+    fn unpause(&mut self) {
+        if self.paused && !self.broken {
+            if self.command("RESUME self").is_err() {
+                self.broken = true;
+            }
+            self.paused = false;
+        }
     }
 }
 
@@ -331,6 +392,7 @@ impl Drop for Ssip {
 fn read_loop(
     conn: Conn,
     replies: &mpsc::SyncSender<Reply>,
+    pauses: &mpsc::SyncSender<bool>,
     shared: &Mutex<Shared>,
     events: &Events,
 ) {
@@ -351,6 +413,20 @@ fn read_loop(
         reply.last = text.to_owned();
         let done = std::mem::take(&mut reply);
         let mut shared = shared.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(done.code, 704 | 705) {
+            // Paused or resumed: for the engine, waiting on PAUSE. A pause
+            // nobody waits for any more is dropped (the queue is full).
+            let ours = done
+                .data
+                .first()
+                .and_then(|m| m.trim().parse::<u64>().ok())
+                .is_some_and(|m| shared.messages.contains_key(&m));
+            drop(shared);
+            if ours {
+                let _ = pauses.try_send(done.code == 704);
+            }
+            continue;
+        }
         if (700..800).contains(&done.code) {
             if let Some(event) = event(&done, &mut shared) {
                 drop(shared);

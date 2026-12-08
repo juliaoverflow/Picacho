@@ -122,6 +122,12 @@ fn proton_and_encrypted_pinal_mailboxes_are_zero_access() {
     let (b, p) = backend();
     assert!(zero_access(&b, &Account::new(Provider::Proton)));
     assert!(!zero_access(&b, &Account::new(Provider::Imap)));
+    // A zero-access Pinal Mail account (read through its REST API), whose
+    // keys aren't a mail bundle.
+    let mut za = Account::new(Provider::Imap);
+    za.service = crate::manage::model::Service::Pinal;
+    za.zero_access = Some(crate::manage::model::ZeroAccess::default());
+    assert!(zero_access(&b, &za));
     drop(b);
     let _ = std::fs::remove_dir_all(p);
 }

@@ -158,16 +158,27 @@ them are kept slightly dimmed, text on a surface that stays light keeps its
 dark color, and images, SVG images included, are untouched.
 
 Open-tracking pixels are never loaded, remote content allowed or not
-(`html/resources.rs`, `manage/spy_pixels.rs`): known services' open-tracking
-endpoints (HubSpot, Mailchimp and Mandrill, SendGrid, Salesforce Marketing
+(`html/resources.rs`, `manage/spy_pixels.rs`'s `TrackerPolicy`, which the
+app makes once from its settings and hands every `HtmlView` with
+`set_tracker_policy`, and print items with theirs): the person's blocked
+sites (`TrackerList`, the `blocked_trackers` preference), anything whose
+address carries one of the accounts' addresses (as written, percent-encoded
+once or twice, in base64 at any alignment and either alphabet, or as an
+MD5, SHA-1 or SHA-256 hex digest, found with one Aho-Corasick pass),
+and known services' open-tracking
+endpoints (`assets/spy-pixels/rules.json`, each rule with an example the
+tests check: HubSpot, Mailchimp and Mandrill, SendGrid, Salesforce Marketing
 Cloud, Pardot and Sales Cloud, Mixmax, Amazon SES, Mailjet, Brevo, Eloqua,
 Marketo, Klaviyo, Mailtrack, Yesware, Streak, Superhuman, Google Analytics
 and others, never their image hosting), whether named by an `<img>`, a CSS
-background or a redirect (not followed), and images made to go unseen: no
+background or a redirect (followed by hand, each hop checked against the
+email's policy and `Proxies::admits`, since the HTTP client is shared by
+every email), and images made to go unseen: no
 size given larger than a pixel (`width="1" height="1"`, `width: 0`), or no
 larger size and hidden by an inline `display: none`, `visibility: hidden` or
 `hidden` on the image or a container with no `class` or `id` a media query
-could show it by. Blitz asks for each `<img>` as it parses it, so the
+could show it by. A withheld image that isn't one keeps a dashed outline
+(`data-picacho-withheld`). Blitz asks for each `<img>` as it parses it, so the
 document's remote requests are held until its markup has been looked over.
 Each tracker address is counted once, and the reader's control row (and a
 message window's toolbar) shows a muted shield with the count, the services
@@ -404,7 +415,12 @@ References in the conversation; loops are broken; the walk keeps its own
 stack) and listed whole above the message, indented by depth (six levels
 at most), the open message marked (`thread-current`); `thread::fold_tree`
 folds a conversation of more than ten messages around it. The tree is
-cached beside the thread (`tree_cache`).
+cached beside the thread (`tree_cache`). In a grouped list,
+`organize_rows` lists each conversation opened (`open_threads`, a
+`thread::OpenThreads` kept in the `open_threads` preference, not synced,
+`Action::ToggleListThread`) whole in reply order (`thread::tree_rows`,
+from `thread::group`'s members), and `list_tree_lead` draws each row's
+indent and its head's chevron (`thread-toggle-<id>`).
 
 ## Patches
 
@@ -412,13 +428,19 @@ A plain body holding a unified diff is drawn by `patch_view.rs` from
 `manage::patch`'s reading of the shown text (made with the plain body's
 Markdown, `patch_cache`, keyed as `plain_cache`): prose blocks as the
 reader's Markdown text, diff blocks as rows (`patch-block`, `patch-file`)
-of sanitized lines (`preview::text::sanitize`) with line numbers, each
+of sanitized lines (`preview::text::sanitize`) drawn as
+`gpui_base::SelectableText` (selectable with the window's selection, line
+numbers left out), replaced lines' changed words marked
+(`patch::replaced_pairs`, `patch::changed_words`, within
+`WORD_DIFF_BUDGET`), with line numbers, each
 hunk's first row carrying Quote in Reply and Copy (`quote-hunk-N`,
 `copy-hunk-N`; `Action::QuoteHunk`, `Action::CopyHunk`). Quoting opens
 `compose::reply_quoting`, a reply whose quote is only the excerpt
 (`compose::Excerpt`, plain and Markdown), or adds it to the open reply
 (`Composer::insert_excerpt`). At most `FOLDED_LINES` rows are drawn until
-`patch-more` (`Action::ExpandPatch`), never more than `MAX_DRAWN`. The
+`patch-more` (`Action::ExpandPatch`), never more than `MAX_DRAWN`. Find
+in Message shows `patch_view::to_html` (escaped text, fixed styles) for
+the email view to mark. The
 message window draws patches the same way. The tests are
 `patch_view_tests.rs` and `manage/patch_tests.rs`.
 

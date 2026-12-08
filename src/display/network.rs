@@ -638,123 +638,147 @@ impl MailApp {
         }
         rows = rows.row(self.setting(t!("network-proxy"), "", modes));
         let mode = if inherit { None } else { Some(draft.mode) };
-        match mode {
-            None => {
-                let name = shown.map(Self::network_account_name).unwrap_or_default();
-                rows = rows.row(
-                    div()
-                        .id("network-follows")
-                        .debug_selector(|| "network-follows".into())
-                        .child(caption(t!(
-                            "network-account-follows",
-                            account = name.as_str(),
-                            mode = Self::network_mode_name(ui.profile.mode)
-                        ))),
-                );
-            }
-            Some(Mode::System) => {
-                let (web, mail) = &ui.system;
-                rows = rows
-                    .row(caption(match web {
-                        Some(proxy) => t!("network-system-web", proxy = proxy.as_str()),
-                        None => t!("network-system-web-none").into(),
-                    }))
-                    .row(caption(match mail {
-                        Some(proxy) => t!("network-system-mail", proxy = proxy.as_str()),
-                        None => t!("network-system-mail-none").into(),
-                    }))
-                    .row(mail_switch());
-            }
-            Some(Mode::Direct) => {
-                rows = rows.row(caption(t!("network-direct-explained").into()));
-            }
-            Some(Mode::Manual) => {
-                let kinds = self
-                    .segmented(
-                        "network-kind",
-                        [("HTTP", Kind::Http), ("SOCKS5", Kind::Socks5)]
-                            .into_iter()
-                            .map(|(label, kind)| {
-                                (
-                                    label.to_owned(),
-                                    act(NetworkAction::Kind(kind)),
-                                    draft.kind == kind,
-                                )
-                            })
-                            .collect(),
-                        cx,
-                    )
-                    .max_w(px(260.));
-                rows = rows
-                    .row(self.setting_row(t!("network-kind"), "", kinds))
-                    .row(self.setting_row(
-                        t!("network-host"),
-                        "",
-                        text_field("network-host", &ui.host, 300.),
-                    ))
-                    .row(self.setting_row(
-                        t!("network-port"),
-                        "",
-                        text_field("network-port", &ui.port, 120.),
-                    ));
-                rows = credentials(rows);
-                if draft.kind == Kind::Socks5 {
-                    rows = rows.row(
-                        self.toggle_row(
-                            t!("network-remote-dns"),
-                            t!("network-remote-dns-caption"),
-                            self.switch(
-                                "network-remote-dns".into(),
-                                draft.remote_dns,
-                                act(NetworkAction::RemoteDns(!draft.remote_dns)),
-                                cx,
-                            )
-                            .debug_selector(|| "network-remote-dns".into()),
-                        ),
-                    );
-                }
-                rows = bypass(rows).row(mail_switch());
-            }
-            Some(Mode::Tor) => {
-                rows = rows
-                    .row(caption(t!("network-tor-explained").into()))
-                    .row(self.setting_row(
-                        t!("network-tor-host"),
-                        "",
-                        text_field("network-tor-host", &ui.tor_host, 300.),
-                    ))
-                    .row(self.setting_row(
-                        t!("network-tor-port"),
-                        t!("network-tor-port-caption"),
-                        text_field("network-tor-port", &ui.tor_port, 120.),
-                    ))
-                    .row(caption(t!("network-tor-privacy").into()));
-            }
-            Some(Mode::Pac) => {
-                rows = rows
-                    .row(self.setting(
-                        t!("network-pac-url"),
-                        t!("network-pac-url-caption"),
-                        text_field("network-pac-url", &ui.pac_url, 460.),
-                    ))
-                    .row(caption(t!("network-pac-credentials").into()));
-                rows = bypass(credentials(rows)).row(mail_switch());
-                let error = match shown {
-                    None => proxy::pac_error(),
-                    Some(a) if ui.own.contains_key(&a.id) => proxy::pac_error_for(&a.id),
-                    Some(_) => None,
-                };
-                if ui.saved.mode == Mode::Pac
-                    && let Some(error) = error
-                {
+        // What each choice of proxy offers below it.
+        let offered = |mut rows: Rows, mode: Option<Mode>| -> Rows {
+            match mode {
+                None => {
+                    let name = shown.map(Self::network_account_name).unwrap_or_default();
                     rows = rows.row(
                         div()
-                            .id("network-pac-error")
-                            .text_size(c.ts(12.))
-                            .text_color(rgb(c.danger))
-                            .child(t!("network-pac-last-error", error = error)),
+                            .id("network-follows")
+                            .debug_selector(|| "network-follows".into())
+                            .child(caption(t!(
+                                "network-account-follows",
+                                account = name.as_str(),
+                                mode = Self::network_mode_name(ui.profile.mode)
+                            ))),
                     );
                 }
+                Some(Mode::System) => {
+                    let (web, mail) = &ui.system;
+                    rows = rows
+                        .row(caption(match web {
+                            Some(proxy) => t!("network-system-web", proxy = proxy.as_str()),
+                            None => t!("network-system-web-none").into(),
+                        }))
+                        .row(caption(match mail {
+                            Some(proxy) => t!("network-system-mail", proxy = proxy.as_str()),
+                            None => t!("network-system-mail-none").into(),
+                        }))
+                        .row(mail_switch());
+                }
+                Some(Mode::Direct) => {
+                    rows = rows.row(caption(t!("network-direct-explained").into()));
+                }
+                Some(Mode::Manual) => {
+                    let kinds = self
+                        .segmented(
+                            "network-kind",
+                            [("HTTP", Kind::Http), ("SOCKS5", Kind::Socks5)]
+                                .into_iter()
+                                .map(|(label, kind)| {
+                                    (
+                                        label.to_owned(),
+                                        act(NetworkAction::Kind(kind)),
+                                        draft.kind == kind,
+                                    )
+                                })
+                                .collect(),
+                            cx,
+                        )
+                        .max_w(px(260.));
+                    rows = rows
+                        .row(self.setting_row(t!("network-kind"), "", kinds))
+                        .row(self.setting_row(
+                            t!("network-host"),
+                            "",
+                            text_field("network-host", &ui.host, 300.),
+                        ))
+                        .row(self.setting_row(
+                            t!("network-port"),
+                            "",
+                            text_field("network-port", &ui.port, 120.),
+                        ));
+                    rows = credentials(rows);
+                    rows = self.shown_with(
+                        rows,
+                        draft.kind == Kind::Socks5,
+                        t!("network-kind"),
+                        |rows| {
+                            rows.row(
+                                self.toggle_row(
+                                    t!("network-remote-dns"),
+                                    t!("network-remote-dns-caption"),
+                                    self.switch(
+                                        "network-remote-dns".into(),
+                                        draft.remote_dns,
+                                        act(NetworkAction::RemoteDns(!draft.remote_dns)),
+                                        cx,
+                                    )
+                                    .debug_selector(|| "network-remote-dns".into()),
+                                ),
+                            )
+                        },
+                    );
+                    rows = bypass(rows).row(mail_switch());
+                }
+                Some(Mode::Tor) => {
+                    rows = rows
+                        .row(caption(t!("network-tor-explained").into()))
+                        .row(self.setting_row(
+                            t!("network-tor-host"),
+                            "",
+                            text_field("network-tor-host", &ui.tor_host, 300.),
+                        ))
+                        .row(self.setting_row(
+                            t!("network-tor-port"),
+                            t!("network-tor-port-caption"),
+                            text_field("network-tor-port", &ui.tor_port, 120.),
+                        ))
+                        .row(caption(t!("network-tor-privacy").into()));
+                }
+                Some(Mode::Pac) => {
+                    rows = rows
+                        .row(self.setting(
+                            t!("network-pac-url"),
+                            t!("network-pac-url-caption"),
+                            text_field("network-pac-url", &ui.pac_url, 460.),
+                        ))
+                        .row(caption(t!("network-pac-credentials").into()));
+                    rows = bypass(credentials(rows)).row(mail_switch());
+                    let error = match shown {
+                        None => proxy::pac_error(),
+                        Some(a) if ui.own.contains_key(&a.id) => proxy::pac_error_for(&a.id),
+                        Some(_) => None,
+                    };
+                    if ui.saved.mode == Mode::Pac
+                        && let Some(error) = error
+                    {
+                        rows = rows.row(
+                            div()
+                                .id("network-pac-error")
+                                .text_size(c.ts(12.))
+                                .text_color(rgb(c.danger))
+                                .child(t!("network-pac-last-error", error = error)),
+                        );
+                    }
+                }
+            }
+            rows
+        };
+        rows = offered(rows, mode);
+        // The other choices' rows, for Settings' search.
+        for other in [
+            Mode::System,
+            Mode::Direct,
+            Mode::Manual,
+            Mode::Tor,
+            Mode::Pac,
+        ] {
+            if mode != Some(other) {
+                rows = self.shown_with(rows, false, t!("network-proxy"), |rows| {
+                    offered(rows, Some(other))
+                });
             }
         }
         // The accounts these settings are for: the one shown, or those

@@ -266,7 +266,7 @@ const CLIENT_ID: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     "\" \"vendor\" \"Pinal\")"
 );
-/// What the server said before signing in, for Settings → Diagnostics.
+/// What the server said before signing in, for Settings → Developer → Sync Diagnostics.
 struct Heard<'a> {
     host: &'a str,
     port: u16,
@@ -278,7 +278,7 @@ struct Heard<'a> {
 /// After signing in: says who is connecting where the server asks (ID),
 /// and compresses the session where it can (COMPRESS=DEFLATE). Neither is
 /// required; a server that refuses one is used without it. What it can do
-/// once signed in is noted for Settings → Diagnostics (`health`), with the
+/// once signed in is noted for Settings → Developer → Sync Diagnostics (`health`), with the
 /// SASL mechanisms it offered before.
 fn prepare(
     session: &mut ImapSession,
@@ -288,36 +288,20 @@ fn prepare(
     let caps = session.capabilities()?;
     let (id, deflate) = (caps.has_str("ID"), caps.has_str("COMPRESS=DEFLATE"));
     let (language, comparator) = (caps.has_str("LANGUAGE"), caps.has_str("I18NLEVEL=2"));
-    let listed: Vec<String> = caps
-        .iter()
-        .map(|c| match c {
-            imap_proto::Capability::Imap4rev1 => "IMAP4rev1".to_owned(),
-            imap_proto::Capability::Auth(m) => format!("AUTH={m}"),
-            imap_proto::Capability::Atom(a) => (*a).to_owned(),
-        })
-        .collect();
+    // Only while Settings → Developer → Sync Diagnostics records.
+    let listed: Option<Vec<String>> = super::health::enabled().then(|| {
+        caps.iter()
+            .map(|c| match c {
+                imap_proto::Capability::Imap4rev1 => "IMAP4rev1".to_owned(),
+                imap_proto::Capability::Auth(m) => format!("AUTH={m}"),
+                imap_proto::Capability::Atom(a) => (*a).to_owned(),
+            })
+            .collect()
+    });
     drop(caps);
-    let mut server = super::health::Server::new(
-        super::health::Protocol::Imap,
-        heard.host,
-        heard.port,
-        &listed,
-        auth_mechanisms(heard.before_login),
-    );
-    if let Some(greeting) = heard.greeting {
-        server = server.detail("greeting", greeting);
+    if let Some(listed) = listed {
+        note_imap(heard, &listed);
     }
-    // What it listed only before signing in (STARTTLS, LOGINDISABLED…).
-    let only_before: Vec<&str> = heard
-        .before_login
-        .iter()
-        .filter(|c| !c.starts_with("AUTH=") && !listed.iter().any(|l| l.eq_ignore_ascii_case(c)))
-        .map(String::as_str)
-        .collect();
-    if !only_before.is_empty() {
-        server = server.detail("before sign-in", only_before.join(" "));
-    }
-    super::health::note_server(server);
     if id {
         optional(session.run_command_and_check_ok(CLIENT_ID))?;
     }
@@ -335,6 +319,31 @@ fn prepare(
         compressing.store(true, std::sync::atomic::Ordering::Release);
     }
     Ok(())
+}
+/// Notes what an IMAP server says it can do once signed in (`listed`),
+/// with what it said before (`heard`), for Settings → Developer → Sync Diagnostics.
+fn note_imap(heard: &Heard<'_>, listed: &[String]) {
+    let mut server = super::health::Server::new(
+        super::health::Protocol::Imap,
+        heard.host,
+        heard.port,
+        listed,
+        auth_mechanisms(heard.before_login),
+    );
+    if let Some(greeting) = heard.greeting {
+        server = server.detail("greeting", greeting);
+    }
+    // What it listed only before signing in (STARTTLS, LOGINDISABLED…).
+    let only_before: Vec<&str> = heard
+        .before_login
+        .iter()
+        .filter(|c| !c.starts_with("AUTH=") && !listed.iter().any(|l| l.eq_ignore_ascii_case(c)))
+        .map(String::as_str)
+        .collect();
+    if !only_before.is_empty() {
+        server = server.detail("before sign-in", only_before.join(" "));
+    }
+    super::health::note_server(server);
 }
 /// An optional command's result: whether the server accepted it. A refusal
 /// is no error; a broken connection is.

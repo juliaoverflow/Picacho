@@ -61,40 +61,7 @@ impl MailApp {
     }
 
     fn page_title(&self, page: &Page) -> String {
-        match page {
-            Page::General => t!("settings-general").into(),
-            Page::Appearance => t!("settings-appearance").into(),
-            Page::Reading => t!("settings-reading").into(),
-            Page::Composing => t!("settings-composing").into(),
-            Page::Forwarding => t!("settings-forwarding").into(),
-            Page::Contacts => t!("settings-contacts").into(),
-            Page::Calendar => t!("settings-calendar").into(),
-            Page::Encryption => t!("settings-encryption").into(),
-            Page::Privacy => t!("settings-privacy").into(),
-            Page::Network => t!("settings-network").into(),
-            Page::Translation => t!("translate-translation").into(),
-            Page::Developer => t!("developer-title").into(),
-            Page::Diagnostics => t!("diagnostics-title").into(),
-            Page::LocalAi => t!("settings-local-ai").into(),
-            Page::Organizing => t!("settings-rules-layout").into(),
-            Page::InboxControl => t!("settings-inbox-control").into(),
-            Page::Workspaces => t!("settings-workspaces").into(),
-            Page::Workspace(id) => self
-                .workspaces
-                .get(id)
-                .map(|w| w.name.clone())
-                .unwrap_or_else(|| t!("settings-workspaces").into()),
-            Page::Shortcuts => t!("settings-keyboard-shortcuts").into(),
-            Page::Backup => t!("settings-backup-sync").into(),
-            Page::Storage => t!("storage-title").into(),
-            Page::About => t!("settings-about-picacho").into(),
-            Page::Account(id) => self
-                .accounts
-                .iter()
-                .find(|a| &a.id == id)
-                .map(|a| a.label().to_owned())
-                .unwrap_or_else(|| t!("mobile-settings-mailbox").into()),
-        }
+        self.settings_page_title(page)
     }
 
     fn open_page(page: Page) -> Tap {
@@ -171,17 +138,7 @@ impl MailApp {
             )
             .into_any_element(),
         );
-        let body = div()
-            .id("mobile-settings-list")
-            .debug_selector(|| "mobile-settings-list".into())
-            .track_scroll(&self.mobile.settings_scroll)
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .restrict_scroll_to_axis()
-            .pl(px(insets.left + GUTTER))
-            .pr(px(insets.right + GUTTER))
-            .pb(px(insets.below() + 24.))
+        let list = div()
             .flex()
             .flex_col()
             .child(
@@ -215,10 +172,7 @@ impl MailApp {
                         self.shows_shortcuts()
                             .then(|| row("mobile-settings-shortcuts", "keyboard", Page::Shortcuts)),
                     )
-                    .chain([
-                        row("mobile-settings-diagnostics", "monitor", Page::Diagnostics),
-                        row("mobile-settings-developer", "code", Page::Developer),
-                    ])
+                    .chain([row("mobile-settings-developer", "code", Page::Developer)])
                     .collect(),
                 ),
             )
@@ -244,6 +198,26 @@ impl MailApp {
                 .child(div().h_6())
             })
             .child(self.group(vec![row("mobile-settings-about", "info", Page::About)]));
+        // Typing in the field shows what it finds in place of the pages.
+        let searching = self.settings_find.searching(cx);
+        let body = div()
+            .id("mobile-settings-list")
+            .debug_selector(|| "mobile-settings-list".into())
+            .track_scroll(&self.mobile.settings_scroll)
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .restrict_scroll_to_axis()
+            .pl(px(insets.left + GUTTER))
+            .pr(px(insets.right + GUTTER))
+            .pb(px(insets.below() + 24.))
+            .flex()
+            .flex_col()
+            .child(div().pt_2().pb_1().child(self.settings_search_field(cx)))
+            .when(searching, |d| {
+                d.child(div().pt_2().child(self.settings_results(cx)))
+            })
+            .when(!searching, |d| d.child(list));
         div()
             .size_full()
             .flex()

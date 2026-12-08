@@ -443,6 +443,9 @@ fn program_path(dir: &Path, word: &str) -> Result<PathBuf> {
     if path.is_absolute() {
         return Ok(path.to_path_buf());
     }
+    // Never an option's look: it would be taken as one by what runs it
+    // (`sandbox-exec`'s `-p` replacing its profile).
+    ensure!(!word.starts_with('-'), "{word} isn't a program");
     let relative = word.contains('/') || word.contains(std::path::MAIN_SEPARATOR);
     if !relative {
         return Ok(path.to_path_buf());
@@ -886,8 +889,11 @@ fn run_raw(e: &Extension, input: Vec<u8>, timeout: Duration) -> Result<Vec<u8>> 
     #[cfg(target_os = "macos")]
     let mut command = if confine::available().files {
         let mut c = Command::new(confine::seatbelt::SANDBOX_EXEC);
+        // `--`: the program, whatever its name, isn't one of
+        // `sandbox-exec`'s options (another `-p` would replace the profile).
         c.arg("-p")
             .arg(confine::seatbelt::profile(&writable, e.network))
+            .arg("--")
             .arg(&e.program);
         c
     } else {
@@ -911,7 +917,12 @@ fn run_raw(e: &Extension, input: Vec<u8>, timeout: Duration) -> Result<Vec<u8>> 
     // Landlock's rules, made here; the child restricts itself to them
     // (held until it has started).
     #[cfg(target_os = "linux")]
-    let ruleset = confine::landlock::ruleset(&writable, e.network);
+    let ruleset = confine::landlock::ruleset(&writable, e.network).with_context(|| {
+        NotStarted(t!(
+            "rule-effects-extension-didnt-start",
+            name = e.name.clone()
+        ))
+    })?;
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt as _;

@@ -143,7 +143,7 @@ pub(super) struct Answers {
     prompt: Arc<Mutex<Prompt>>,
 }
 impl Answers {
-    fn new(pin: Option<String>, prompt: Arc<Mutex<Prompt>>) -> Self {
+    pub(super) fn new(pin: Option<String>, prompt: Arc<Mutex<Prompt>>) -> Self {
         Self {
             pin: pin.filter(|p| !p.is_empty()).map(Zeroizing::new),
             pin_asked: AtomicBool::new(false),
@@ -544,7 +544,7 @@ async fn cancelled(cancel: &AtomicBool) {
     }
 }
 
-const WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+pub(super) const WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Why no security key was found: inside a Flatpak that sees no hidraw
 /// device (the manifest leaves them out, see
@@ -628,23 +628,25 @@ async fn phone(
 }
 
 /// Windows Hello, on a thread of its own (its call blocks until the dialog
-/// closes), so the sign-in can be cancelled. webauthn.dll can cancel its
-/// dialog (WebAuthNCancelCurrentOperation, with the id passed in the
-/// options' pCancellationId), but webauthn-authenticator-rs 0.6.2 passes
-/// no id, so a cancelled sign-in stops waiting at once and leaves the
-/// dialog to its own Cancel button or its timeout (`WAIT`); its answer is
-/// then dropped unread. The thread owns everything it uses.
+/// closes), so the sign-in can be cancelled: cancelling closes the dialog
+/// (`Win10::cancellable`, webauthn.dll's WebAuthNCancelCurrentOperation)
+/// and stops waiting at once. The thread owns everything it uses.
 #[cfg(windows)]
 async fn windows(options: PublicKeyCredentialRequestOptions, cancel: &AtomicBool) -> Signed {
     use webauthn_authenticator_rs::{AuthenticatorBackend, win10::Win10};
     let origin = url::Url::parse(&format!("https://{}", options.rp_id))
         .map_err(|_| anyhow!(t!("sync-fido-proton-named-itself-oddly-for-the")))?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopper = stop.clone();
     let hello = tokio::task::spawn_blocking(move || {
-        Win10::default().perform_auth(origin, options, WAIT.as_millis() as u32)
+        Win10::cancellable(stopper).perform_auth(origin, options, WAIT.as_millis() as u32)
     });
     let signed = tokio::select! {
         done = hello => done.map_err(|e| anyhow!(t!("sync-fido-windows-hello-stopped-unexpectedly", error = e.to_string())))??,
-        () = cancelled(cancel) => return Err(WebauthnCError::Cancelled.into()),
+        () = cancelled(cancel) => {
+            stop.store(true, Ordering::Relaxed);
+            return Err(WebauthnCError::Cancelled.into());
+        }
     };
     let client_data = signed.response.client_data_json.clone();
     Ok((signed, Some(client_data)))

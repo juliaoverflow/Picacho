@@ -35,3 +35,8 @@ redirect-sent-as-attachment = { $count ->
 redirect-canceled = Umleiten abgebrochen
 
 redirect-failed = Umleiten fehlgeschlagen: { $error }
+
+redirect-sent-encrypted = { $count ->
+        [1] An { $to } als Anhang einer verschlüsselten Nachricht gesendet, wie eine Empfängerregel es verlangt
+       *[other] An { $count } Adressen als Anhang einer verschlüsselten Nachricht gesendet, wie eine Empfängerregel es verlangt: { $to }
+    }

@@ -259,6 +259,9 @@ pub struct PrintItem {
     pub from: String,
     pub date: String,
     pub remote: bool,
+    /// What isn't loaded as a tracker (the reader's), whether remote
+    /// pictures are shown or not.
+    pub trackers: std::sync::Arc<crate::manage::spy_pixels::TrackerPolicy>,
     /// It couldn't be read whole (offline, say): what the list has of it
     /// is printed, and its headers say so.
     pub incomplete: bool,
@@ -1333,6 +1336,7 @@ mod tests {
             from: "Ana <ana@example.org>".into(),
             date: "Nov 24, 2026".into(),
             remote,
+            trackers: crate::manage::spy_pixels::built_in(),
             incomplete: false,
         }
     }
@@ -1483,6 +1487,7 @@ mod tests {
             from: from.into(),
             date: format!("Nov {date}, 2026"),
             remote: false,
+            trackers: crate::manage::spy_pixels::built_in(),
             incomplete: false,
         }
     }

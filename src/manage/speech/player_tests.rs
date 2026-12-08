@@ -481,3 +481,66 @@ fn languages_are_handed_to_the_engine() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn the_systems_media_controls_drive_the_player() {
+    use crate::manage::speech::engine::Control;
+    let rig = rig(true);
+    rig.player
+        .play(script(&["One.", "Two.", "Three."]), 0, Rate::NORMAL);
+    rig.spoken(0);
+    rig.emit(Event::Remote(Control::Pause));
+    rig.status(|s| s.state == State::Paused);
+    rig.emit(Event::Remote(Control::Play));
+    rig.status(|s| s.state == State::Playing);
+    // Play while playing changes nothing.
+    rig.emit(Event::Remote(Control::Play));
+    rig.emit(Event::Remote(Control::Toggle));
+    rig.status(|s| s.state == State::Paused);
+    rig.emit(Event::Remote(Control::Toggle));
+    rig.status(|s| s.state == State::Playing);
+    rig.emit(Event::Remote(Control::Next));
+    rig.status(|s| s.index == 1);
+    rig.emit(Event::Remote(Control::Previous));
+    rig.status(|s| s.index == 0);
+    assert_eq!(
+        rig.calls()
+            .iter()
+            .filter(|c| matches!(c, Call::Pause))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn the_engine_is_told_what_is_read_once_a_run() {
+    #[derive(Default)]
+    struct Titles(Vec<String>);
+    struct Titled(Arc<Mutex<Titles>>);
+    impl Engine for Titled {
+        fn speak(&mut self, _: u64, _: &str, _: Option<&str>, _: Rate) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn stop(&mut self) {}
+        fn now_playing(&mut self, title: &str) {
+            self.0.lock().unwrap().0.push(title.to_owned());
+        }
+    }
+    let titles = Arc::new(Mutex::new(Titles::default()));
+    let theirs = titles.clone();
+    let player = Player::with_engine(
+        Box::new(move |_| Ok(Box::new(Titled(theirs.clone())) as Box<dyn Engine>)),
+        || {},
+    );
+    player.play(script(&["One.", "Two."]), 0, Rate::NORMAL);
+    player.skip(1);
+    let mut other = script(&["Else."]);
+    other.title = "Dinner".into();
+    player.play(other, 0, Rate::NORMAL);
+    let started = Instant::now();
+    while titles.lock().unwrap().0.len() < 2 {
+        assert!(started.elapsed() < WAIT);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(titles.lock().unwrap().0, ["Lunch", "Dinner"]);
+}

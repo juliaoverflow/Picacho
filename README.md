@@ -303,8 +303,11 @@ Beyond reading, writing and organizing mail, Picacho has:
   and TSV tables, Word, Excel, PowerPoint, OpenDocument and Rich Text
   documents, HTML files and archives open in a read-only preview rather
   than in another app: a PDF's pages (zoomed, drawn a few at a time) and
-  its text, code coloured, a table, a document's text, an HTML file's text
-  and source, an archive's file names. Nothing in a file is run or loaded.
+  its text (password-protected ones once the password is typed), Word and
+  OpenDocument documents with their headings, lists and tables, Excel and
+  OpenDocument spreadsheets' sheets as tables, code coloured, a CSV's
+  table, an HTML file's text and source, other documents' text and an
+  archive's file names. Nothing in a file is run or loaded.
   PDF pages are drawn by a renderer written in Rust that forbids unsafe
   code, in a process of its own held to memory, time and file limits (on
   phones, on a thread of its own held to the same time and limits), and

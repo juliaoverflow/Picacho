@@ -2605,10 +2605,11 @@ fn dates(rule: &Rule, start: NaiveDate, to: NaiveDate, limit: usize) -> Vec<Naiv
                 None => break,
             },
             _ => {
-                let Some(year) = start
-                    .with_day(1)
-                    .and_then(|d| d.checked_add_months(chrono::Months::new(step * 12)))
-                else {
+                let Some(year) = step.checked_mul(12).and_then(|months| {
+                    start
+                        .with_day(1)
+                        .and_then(|d| d.checked_add_months(chrono::Months::new(months)))
+                }) else {
                     break;
                 };
                 if rule.by_month.is_empty()
@@ -2633,7 +2634,21 @@ fn dates(rule: &Rule, start: NaiveDate, to: NaiveDate, limit: usize) -> Vec<Naiv
                 }
             }
         };
-        step += interval;
+        // A huge INTERVAL's next period is past every date there is.
+        let Some(next) = step.checked_add(interval) else {
+            for d in candidates {
+                if d >= start
+                    && in_month(&d)
+                    && d <= to
+                    && out.len() < limit
+                    && rule.count.is_none_or(|c| (out.len() as u32) < c)
+                {
+                    out.push(d);
+                }
+            }
+            break;
+        };
+        step = next;
         for d in candidates {
             if d < start || !in_month(&d) {
                 continue;
@@ -2687,33 +2702,43 @@ pub fn occurrences(series: &Event, overrides: &[Event], from: i64, to: i64) -> V
     // gigabytes of copies. A long description is cut to fit a budget
     // shared by the copies.
     const COPIES_BUDGET: usize = 32 * 1024 * 1024;
-    let mut description = series.description.clone();
     let room = (COPIES_BUDGET / starts.len().max(1)).max(1024);
-    if description.len() > room {
-        let mut cut = room;
-        while !description.is_char_boundary(cut) {
-            cut -= 1;
+    // An event as it's copied for each repeat. THISANDFUTURE changes are
+    // copied for each repeat after them, so they're made bare too.
+    let bare_of = |e: &Event| {
+        let mut description = e.description.clone();
+        if description.len() > room {
+            let mut cut = room;
+            while !description.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            description.truncate(cut);
+            description.push('…');
         }
-        description.truncate(cut);
-        description.push('…');
-    }
-    let bare = Event {
-        source: String::new(),
-        kept: String::new(),
-        exdates: Vec::new(),
-        rdates: Vec::new(),
-        images: series
-            .images
-            .iter()
-            .filter(|i| {
-                let uri = i.uri.trim_start().to_ascii_lowercase();
-                uri.starts_with("http:") || uri.starts_with("https:")
-            })
-            .cloned()
-            .collect(),
-        description,
-        ..series.clone()
+        Event {
+            source: String::new(),
+            kept: String::new(),
+            exdates: Vec::new(),
+            rdates: Vec::new(),
+            images: e
+                .images
+                .iter()
+                .filter(|i| {
+                    let uri = i.uri.trim_start().to_ascii_lowercase();
+                    uri.starts_with("http:") || uri.starts_with("https:")
+                })
+                .cloned()
+                .collect(),
+            description,
+            ..e.clone()
+        }
     };
+    let bare = bare_of(series);
+    let futures: Vec<Event> = overrides
+        .iter()
+        .filter(|o| o.this_and_future)
+        .map(&bare_of)
+        .collect();
     let exdates: std::collections::HashSet<i64> = series.exdates.iter().copied().collect();
     let mut out = Vec::new();
     for start in starts {
@@ -2722,9 +2747,9 @@ pub fn occurrences(series: &Event, overrides: &[Event], from: i64, to: i64) -> V
         }
         // The latest THISANDFUTURE change at or before this one applies
         // to it: its fields, its time moved by as much as that one's.
-        let future = overrides
+        let future = futures
             .iter()
-            .filter(|o| o.this_and_future && o.recurrence_id.is_some_and(|r| r <= start))
+            .filter(|o| o.recurrence_id.is_some_and(|r| r <= start))
             .max_by_key(|o| o.recurrence_id);
         let occurrence = match overrides.iter().find(|o| o.recurrence_id == Some(start)) {
             Some(changed) if changed.cancelled => continue,

@@ -357,6 +357,7 @@ gpui_component_assets::icon_assets!(
         ArrowUpDown,
         AtSign,
         BedDouble,
+        BookPlus,
         Building,
         Bus,
         Cake,
@@ -372,6 +373,12 @@ gpui_component_assets::icon_assets!(
         Copy,
         CornerDownRight,
         CornerUpRight,
+        FileArchive,
+        FileImage,
+        FileMusic,
+        FilePenLine,
+        FileSpreadsheet,
+        FileVideoCamera,
         FolderInput,
         FolderPlus,
         FolderSearch,
@@ -383,11 +390,16 @@ gpui_component_assets::icon_assets!(
         Landmark,
         Languages,
         ListFilter,
+        ListPlus,
+        LockOpen,
         ListTree,
         ListChecks,
         Luggage,
         MapPin,
         Merge,
+        MoveHorizontal,
+        Mic,
+        MicOff,
         MessageSquareQuote,
         Music,
         NotebookPen,
@@ -399,6 +411,7 @@ gpui_component_assets::icon_assets!(
         RotateCcw,
         SaveAll,
         ScrollText,
+        SeparatorVertical,
         Share2,
         ShieldCheck,
         SkipBack,
@@ -608,9 +621,26 @@ mod tests {
         sources(&root.join("display"), &mut files);
         sources(&root.join("display-mobile"), &mut files);
         let quoted = regex::Regex::new(r#""([a-z][a-z0-9-]*)""#).unwrap();
+        // And the icons `manage`'s types name for the interface (an
+        // attachment's kind, a toolbar tool…), in their `icon` functions.
+        let mut manage = Vec::new();
+        sources(&root.join("manage"), &mut manage);
         let mut missing = BTreeSet::new();
-        for file in files {
-            let text = std::fs::read_to_string(&file).unwrap();
+        let texts = files
+            .into_iter()
+            .map(|f| {
+                let text = std::fs::read_to_string(&f).unwrap();
+                (f, text)
+            })
+            .chain(manage.into_iter().flat_map(|f| {
+                let text = std::fs::read_to_string(&f).unwrap();
+                text.split("fn icon(")
+                    .skip(1)
+                    .map(|body| body.split("\n    }\n").next().unwrap_or(body).to_owned())
+                    .map(|body| (f.clone(), body))
+                    .collect::<Vec<_>>()
+            }));
+        for (file, text) in texts {
             for name in quoted.captures_iter(&text).map(|c| c[1].to_owned()) {
                 if !catalog.contains(&name) || NOT_ICONS.contains(&name.as_str()) {
                     continue;

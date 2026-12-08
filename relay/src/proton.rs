@@ -60,6 +60,18 @@ struct Entry {
     token: String,
     expires: u64,
     stop: Arc<AtomicBool>,
+    /// Its connection's task, ended at once by `halt` (not left waiting up
+    /// to a heartbeat, `HEARTBEAT`, with its socket open, to see `stop`).
+    task: Option<tokio::task::AbortHandle>,
+}
+impl Entry {
+    /// Stops its connection now.
+    fn halt(&self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(task) = &self.task {
+            task.abort();
+        }
+    }
 }
 
 /// What's written of an entry (encrypted).
@@ -69,6 +81,18 @@ struct Kept {
     security_token: u64,
     token: String,
     expires: u64,
+}
+
+/// What came of a registration (`Proton::add`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Added {
+    /// Kept (or renewed).
+    Kept,
+    /// No room for another device.
+    Full,
+    /// The device is registered with other credentials, which these don't
+    /// replace.
+    Taken,
 }
 
 /// The relay's Proton connections.
@@ -184,7 +208,15 @@ impl<D: Deliver> Proton<D> {
                     android_id: k.android_id,
                     security_token: k.security_token,
                 };
-                proton.start(credentials, k.token, registration, topic, k.expires);
+                let mut entries = proton.entries.lock().unwrap_or_else(|e| e.into_inner());
+                proton.start(
+                    &mut entries,
+                    credentials,
+                    k.token,
+                    registration,
+                    topic,
+                    k.expires,
+                );
             }
         }
         Ok(proton)
@@ -219,35 +251,44 @@ impl<D: Deliver> Proton<D> {
     }
 
     /// Keeps (or renews) a device's registration until `LIFETIME` from now,
-    /// and connects for it. `false` when there's no room for another.
+    /// and connects for it. Only with the device's own credentials: another
+    /// security token for its Android ID is refused, never let replace it.
+    /// Checked and kept under one lock, so registrations at once can't pass
+    /// the limit or leave a connection no entry stops.
     pub fn add(
         self: &Arc<Self>,
         credentials: Credentials,
         token: String,
         registration: Registration,
         topic: Option<String>,
-    ) -> bool {
+    ) -> Added {
         let id = id_of(credentials.android_id);
         let expires = now_unix() + LIFETIME;
-        {
-            let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(e) = entries.get_mut(&id) {
-                if e.credentials == credentials && e.token == token {
-                    e.expires = expires;
-                    self.dirty.store(true, Ordering::Release);
-                    return true;
-                }
-                // Other credentials or another way to the device: started
-                // afresh.
-                e.stop.store(true, Ordering::Release);
-                entries.remove(&id);
-            } else if entries.len() >= self.most {
-                return false;
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let full = entries.len() >= self.most;
+        match entries.get_mut(&id) {
+            Some(e) if e.credentials != credentials => return Added::Taken,
+            Some(e) if e.token == token => {
+                e.expires = expires;
+                self.dirty.store(true, Ordering::Release);
+                return Added::Kept;
             }
+            // Another way to the device: started afresh (`start` stops the
+            // connection it replaces).
+            Some(_) => {}
+            None if full => return Added::Full,
+            None => {}
         }
-        self.start(credentials, token, registration, topic, expires);
+        self.start(
+            &mut entries,
+            credentials,
+            token,
+            registration,
+            topic,
+            expires,
+        );
         self.dirty.store(true, Ordering::Release);
-        true
+        Added::Kept
     }
 
     /// Drops a device's registration, if `credentials` are its own.
@@ -256,7 +297,7 @@ impl<D: Deliver> Proton<D> {
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         match entries.get(&id) {
             Some(e) if e.credentials == credentials => {
-                e.stop.store(true, Ordering::Release);
+                e.halt();
                 entries.remove(&id);
                 self.dirty.store(true, Ordering::Release);
                 true
@@ -282,8 +323,11 @@ impl<D: Deliver> Proton<D> {
         self.len() == 0
     }
 
+    /// Keeps the entry in `entries` (held locked by the caller) and starts
+    /// its connection; the one it replaces, if any, is stopped.
     fn start(
         self: &Arc<Self>,
+        entries: &mut HashMap<Id, Entry>,
         credentials: Credentials,
         token: String,
         registration: Registration,
@@ -292,20 +336,25 @@ impl<D: Deliver> Proton<D> {
     ) {
         let id = id_of(credentials.android_id);
         let stop = Arc::new(AtomicBool::new(false));
-        self.entries
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(
-                id,
-                Entry {
-                    credentials,
-                    token,
-                    expires,
-                    stop: stop.clone(),
-                },
-            );
+        let replaced = entries.insert(
+            id,
+            Entry {
+                credentials,
+                token,
+                expires,
+                stop: stop.clone(),
+                task: None,
+            },
+        );
+        if let Some(old) = replaced {
+            old.halt();
+        }
         let me = self.clone();
-        tokio::spawn(async move { me.run(id, credentials, registration, topic, stop).await });
+        let task =
+            tokio::spawn(async move { me.run(id, credentials, registration, topic, stop).await });
+        if let Some(e) = entries.get_mut(&id) {
+            e.task = Some(task.abort_handle());
+        }
     }
 
     async fn run(
@@ -489,7 +538,7 @@ impl<D: Deliver> Proton<D> {
             entries.retain(|_, e| {
                 let live = e.expires > now;
                 if !live {
-                    e.stop.store(true, Ordering::Release);
+                    e.halt();
                 }
                 live
             });
@@ -499,18 +548,19 @@ impl<D: Deliver> Proton<D> {
             if !self.dirty.swap(false, Ordering::AcqRel) {
                 return Ok(());
             }
+            // Copied under the lock, sealed without it: registrations
+            // don't wait for the encryption.
             entries
                 .values()
-                .filter_map(|e| {
-                    self.seal(&Kept {
-                        android_id: e.credentials.android_id,
-                        security_token: e.credentials.security_token,
-                        token: e.token.clone(),
-                        expires: e.expires,
-                    })
+                .map(|e| Kept {
+                    android_id: e.credentials.android_id,
+                    security_token: e.credentials.security_token,
+                    token: e.token.clone(),
+                    expires: e.expires,
                 })
                 .collect::<Vec<_>>()
         };
+        let blobs: Vec<String> = blobs.into_iter().filter_map(|k| self.seal(&k)).collect();
         let json = serde_json::to_string(&blobs).expect("JSON of strings");
         let temporary = self.path.with_extension("json.new");
         let written = (|| {
@@ -688,7 +738,25 @@ mod tests {
             security_token: 77,
         };
         let token = sealer.seal(&registration()).unwrap();
-        assert!(proton.add(credentials, token.clone(), registration(), None));
+        assert_eq!(
+            proton.add(credentials, token.clone(), registration(), None),
+            Added::Kept
+        );
+        // Another security token for the device's Android ID replaces
+        // nothing.
+        assert_eq!(
+            proton.add(
+                Credentials {
+                    android_id: 0xabc,
+                    security_token: 1,
+                },
+                token.clone(),
+                registration(),
+                None
+            ),
+            Added::Taken
+        );
+        assert_eq!(proton.len(), 1);
         let (login, ack) = served.await.unwrap();
         assert!(String::from_utf8_lossy(&login).contains("android-abc"));
         assert_eq!(ack[0], 7, "an IQ stanza: the stream ack");

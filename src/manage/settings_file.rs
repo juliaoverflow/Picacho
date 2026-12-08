@@ -31,6 +31,7 @@ pub(crate) const SETTINGS: &[&str] = &[
     "sort",
     "all_mail",
     "clean_links",
+    "thread_tree",
     "link_warnings",
     "bimi_auto",
     "tray_icon",

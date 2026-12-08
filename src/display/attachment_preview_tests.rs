@@ -67,7 +67,31 @@ fn seeded(cx: &mut TestAppContext) -> (Entity<MailApp>, &mut VisualTestContext, 
     store.save_raw(&id, &raw).unwrap();
     view.update(cx, |this, cx| {
         this.load_generation += 1;
-        this.messages = vec![m.clone()];
+        this.messages = vec![m.clone()].into();
+        this.filter(cx);
+        this.selected = Some(id.clone());
+        cx.notify();
+    });
+    (view, cx, m)
+}
+
+/// The work account's message with only `files` attached, shown.
+fn seeded_with<'a>(
+    cx: &'a mut TestAppContext,
+    files: &[(&str, &str, Vec<u8>)],
+) -> (Entity<MailApp>, &'a mut VisualTestContext, Mail) {
+    let (view, cx, store) = two_accounts(cx);
+    let account = view.read_with(cx, |this, _| this.accounts[0].clone());
+    let raw = raw_with(files);
+    let id = format!("{}:INBOX:1:10", account.id);
+    let m =
+        crate::sync::mime::parse_message(&raw, &account, &id, Folder::Inbox, "INBOX", 0).unwrap();
+    assert_eq!(m.attachments().len(), files.len());
+    store.save_messages(std::slice::from_ref(&m)).unwrap();
+    store.save_raw(&id, &raw).unwrap();
+    view.update(cx, |this, cx| {
+        this.load_generation += 1;
+        this.messages = vec![m.clone()].into();
         this.filter(cx);
         this.selected = Some(id.clone());
         cx.notify();
@@ -292,4 +316,114 @@ fn an_attachment_too_large_isnt_downloaded(cx: &mut TestAppContext) {
         assert!(this.attachment_preview.is_none());
         assert!(this.error);
     });
+}
+
+/// A PDF that needs a password asks for it in the preview; a wrong one
+/// says so, the right one shows its pages and its text (read in the
+/// renderer's sandbox).
+#[gpui::test]
+fn a_password_protected_pdf_opens_with_its_password(cx: &mut TestAppContext) {
+    let pdf = crate::manage::preview::pdf::tests::text_pdf(&["Confidential"], Some("secret"));
+    let (view, cx, m) = seeded_with(cx, &[("locked.pdf", "application/pdf", pdf)]);
+    act(
+        &view,
+        Action::Tools(tools::ToolAction::PreviewDocument(index_of(
+            &m,
+            "locked.pdf",
+        ))),
+        cx,
+    );
+    let shown = preview(&view, cx);
+    wait_for(cx, &shown, |p| !p.state().1);
+    assert_eq!(
+        shown.read_with(cx, |p, _| p.password_state()),
+        (true, false)
+    );
+    assert!(cx.debug_bounds("preview-password").is_some());
+    assert!(cx.debug_bounds("preview-wrong-password").is_none());
+    // The text view asks too: nothing can be read without it.
+    shown.update(cx, |p, cx| p.set_view(View::Text, cx));
+    frame(cx);
+    assert!(cx.debug_bounds("preview-password").is_some());
+
+    shown.update_in(cx, |p, w, cx| p.try_password("wrong", w, cx));
+    wait_for(cx, &shown, |p| !p.password_state().1);
+    assert!(cx.debug_bounds("preview-wrong-password").is_some());
+
+    shown.update_in(cx, |p, w, cx| p.try_password("secret", w, cx));
+    wait_for(cx, &shown, |p| p.password_state() == (false, false));
+    // Its text, read page by page by the renderer.
+    wait_for(cx, &shown, |p| p.shown().is_some());
+    assert_eq!(
+        shown.read_with(cx, |p, _| p.shown()).as_deref(),
+        Some("Confidential")
+    );
+    shown.update(cx, |p, cx| p.set_view(View::Pages, cx));
+    wait_for(cx, &shown, |p| p.drawn().0 >= 1);
+    assert!(cx.debug_bounds("preview-password").is_none());
+}
+
+/// Word documents show their headings, lists and tables; workbooks their
+/// sheets as tables, one at a time.
+#[gpui::test]
+fn word_documents_and_workbooks_keep_their_structure(cx: &mut TestAppContext) {
+    let (view, cx, m) = seeded_with(
+        cx,
+        &[
+            (
+                "report.docx",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                crate::manage::preview::office::tests::sample_docx(),
+            ),
+            (
+                "q3.xlsx",
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                crate::manage::preview::office::tests::sample_xlsx(),
+            ),
+        ],
+    );
+    act(
+        &view,
+        Action::Attachments(LibAction::View(item(&m, "report.docx"))),
+        cx,
+    );
+    let shown = preview(&view, cx);
+    cx.run_until_parked();
+    assert_eq!(
+        shown.read_with(cx, |p, _| p.state()),
+        (View::Formatted, false)
+    );
+    assert!(shown.read_with(cx, |p, _| p.block_count()) > 5);
+    frame(cx);
+    assert!(cx.debug_bounds("preview-document").is_some());
+    assert!(cx.debug_bounds("preview-view-document").is_some());
+    shown.update(cx, |p, cx| p.set_view(View::Text, cx));
+    assert!(
+        shown
+            .read_with(cx, |p, _| p.shown())
+            .unwrap()
+            .starts_with("Quarterly report")
+    );
+    act(&view, Action::Close, cx);
+
+    act(
+        &view,
+        Action::Tools(tools::ToolAction::PreviewDocument(index_of(&m, "q3.xlsx"))),
+        cx,
+    );
+    let shown = preview(&view, cx);
+    cx.run_until_parked();
+    assert_eq!(shown.read_with(cx, |p, _| p.state()), (View::Table, false));
+    assert_eq!(
+        shown.read_with(cx, |p, _| p.cell(1, 0)).as_deref(),
+        Some("Patagonia")
+    );
+    frame(cx);
+    assert!(cx.debug_bounds("preview-table").is_some());
+    assert!(cx.debug_bounds("preview-sheet-1").is_some());
+    shown.update(cx, |p, cx| p.set_sheet(1, cx));
+    assert_eq!(
+        shown.read_with(cx, |p, _| p.cell(0, 0)).as_deref(),
+        Some("ok")
+    );
 }

@@ -55,15 +55,16 @@ impl<K: PartialEq + Clone, V> Inferred<K, V> {
         }
         self.running.remove(id);
         if self.found.len() >= FOUND_CACHE {
-            self.found.clear();
+            // A new map, not `clear`: that keeps the full one's buckets.
+            self.found = Default::default();
         }
         self.found.insert(id.to_owned(), (key, Rc::new(value)));
         true
     }
     /// Forgets what was found, and what is still being worked out.
     pub(super) fn clear(&mut self) {
-        self.found.clear();
-        self.running.clear();
+        self.found = Default::default();
+        self.running = Default::default();
     }
 }
 
@@ -107,7 +108,8 @@ impl MailApp {
         });
         let mut found = self.otp_found.borrow_mut();
         if found.len() >= FOUND_CACHE {
-            found.clear();
+            // A new map, not `clear`: that keeps the full one's buckets.
+            *found = HashMap::new();
         }
         found.insert(m.id.clone(), (key, codes.clone()));
         codes
@@ -165,7 +167,7 @@ impl MailApp {
             let codes = Rc::new(detector.codes(text, ""));
             let mut found = self.otp_found.borrow_mut();
             if found.len() >= FOUND_CACHE {
-                found.clear();
+                *found = HashMap::new();
             }
             found.insert(id, (key, codes.clone()));
             codes
@@ -651,7 +653,7 @@ impl MailApp {
                 self.model_error = Some(format!("{e:#}"));
             }
         }
-        self.otp_found.borrow_mut().clear();
+        self.otp_found.take();
         cx.notify();
     }
     fn install_otp(&mut self, cx: &mut Context<Self>) {
@@ -979,7 +981,7 @@ impl MailApp {
             self.start_otp(cx);
         } else {
             self.otp = None;
-            self.otp_found.borrow_mut().clear();
+            self.otp_found.take();
             self.codes_shown.clear();
             if let Err(e) = local_ai::OTP.remove(&self.backend.store) {
                 self.notice(format!("{e:#}"), true, cx);

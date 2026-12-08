@@ -280,3 +280,22 @@ settings-shared-mailboxes-looking = جارٍ البحث…
 settings-shared-mailboxes-none = لا يوجد صندوق مشترك يمكنك إضافته.
 
 settings-shared-mailboxes-add = إضافة
+
+settings-search-placeholder = البحث في الإعدادات
+
+settings-search-results = { $count ->
+        [zero] لا نتائج
+        [one] نتيجة واحدة
+        [two] نتيجتان
+        [few] { $count } نتائج
+        [many] { $count } نتيجة
+       *[other] { $count } نتيجة
+    }
+
+settings-search-nothing = لا شيء في الإعدادات يطابق «{ $query }».
+
+settings-search-a-page = صفحة في الإعدادات
+
+settings-search-under = ضمن «{ $parent }»
+
+settings-search-change-to-show = غيّر «{ $parent }» لإظهار «{ $setting }».

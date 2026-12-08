@@ -83,6 +83,10 @@ reader-trackers-blocked = 已封鎖 { $shown } 個會告訴寄件人你何時開
 reader-trackers-blocked-from = 已封鎖 { $shown } 個會告訴寄件人你何時開啟這封郵件的追蹤器：{ $providers }
 
 reader-trackers-separator = { "、" }
+
+reader-trackers-sites-you-blocked = 你封鎖的網站
+
+reader-trackers-your-address = 帶有你的電子郵件地址的圖片
 reader-view-headers = 檢視標頭
 reader-view-html = 檢視 HTML
 reader-view-raw = 檢視原始碼

@@ -63,6 +63,9 @@ impl MailApp {
         cx: &Context<Self>,
     ) -> Div {
         let c = self.colors();
+        for (label, _, _) in &options {
+            settings_search::chosen(label);
+        }
         let phone = self.mobile.on;
         let track = div()
             .id(SharedString::from(format!("{id}-track")))
@@ -160,6 +163,9 @@ impl MailApp {
         cx: &Context<Self>,
     ) -> Div {
         let c = self.colors();
+        for (label, _, _) in &options {
+            settings_search::chosen(label);
+        }
         let phone = self.mobile.on;
         let id: SharedString = id.to_owned().into();
         let label = options
@@ -405,10 +411,24 @@ impl MailApp {
         let c = self.colors();
         // A phone's pages read at its size, as the list of pages does.
         let (title_size, caption_size) = (self.ts(13.), self.ts(12.));
+        settings_search::noted(title, caption);
+        // The setting a search result opened, shown where it is.
+        let marked = self.marks_setting(title);
         div()
             .flex()
             .flex_col()
             .gap(px(2.))
+            .when(marked, |d| {
+                d.relative()
+                    .mx(px(-8.))
+                    .my(px(-4.))
+                    .px_2()
+                    .py_1()
+                    .rounded(px(radius_sm()))
+                    .bg(rgba((c.accent << 8) | 0x26))
+                    .debug_selector(|| "settings-marked".into())
+                    .child(self.settings_mark_anchor())
+            })
             .child(
                 div()
                     .text_size(title_size)
@@ -449,6 +469,7 @@ impl MailApp {
     /// without any.
     pub(super) fn settings_group(&self, title: &str, rows: Rows) -> Div {
         let c = self.colors();
+        settings_search::grouped(title);
         if rows.0.is_empty() {
             return div();
         }
@@ -483,6 +504,42 @@ impl MailApp {
     /// readable width.
     pub(super) fn settings_column(&self) -> Div {
         div().w_full().max_w(px(720.)).flex().flex_col().gap_6()
+    }
+    /// A view's settings opened from its gear (Calendar's, Contacts'): a
+    /// page of their own in the view, laid out as a Settings page opened
+    /// from another is (Workspaces' each), with the way back above its
+    /// title. A phone's bar has its own Back (`mobile_app_view_back`).
+    pub(super) fn view_settings_page(
+        &self,
+        back: (&'static str, &str, Action),
+        heading: (&'static str, &str),
+        body: AnyElement,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let c = self.colors();
+        let (back_id, back_label, back_action) = back;
+        let (heading_id, title) = heading;
+        let mut column = self.settings_column();
+        if !self.mobile.on {
+            column = column.child(div().flex().child(self.link(
+                back_id,
+                &format!("‹ {back_label}"),
+                back_action,
+                cx,
+            )));
+        }
+        column
+            .child(
+                div()
+                    .id(heading_id)
+                    .debug_selector(move || heading_id.into())
+                    .role(Role::Heading)
+                    .text_size(c.ts(22.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title.to_owned()),
+            )
+            .child(body)
+            .into_any_element()
     }
     /// A setting turned on and off with a switch beside its description.
     pub(super) fn switch_setting(
@@ -638,9 +695,8 @@ impl MailApp {
             .role(Role::TabList)
             .aria_label(t!("settings-settings"))
             .debug_selector(|| "settings-nav".into())
-            .w(px(210.))
-            .flex_shrink_0()
-            .h_full()
+            .w_full()
+            .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .p_3()
@@ -648,7 +704,7 @@ impl MailApp {
             .flex_col()
             .gap(px(2.))
             .when(narrow, |d| {
-                d.w_full()
+                d.flex_none()
                     .h(px(56.))
                     .min_w_0()
                     .flex_row()
@@ -656,12 +712,7 @@ impl MailApp {
                     .gap_2()
                     .overflow_y_hidden()
                     .overflow_x_scroll()
-                    .border_r_0()
-                    .border_b_1()
             })
-            .bg(rgb(c.bg))
-            .border_r_1()
-            .border_color(rgb(c.border))
             .child(self.settings_nav(
                 "settings-general".into(),
                 t!("settings-general").into(),
@@ -790,14 +841,6 @@ impl MailApp {
                     cx,
                 ))
             })
-            // For diagnosing servers' quirks, and bug reports.
-            .child(self.settings_nav(
-                "settings-diagnostics".into(),
-                t!("diagnostics-title").into(),
-                icon_el("monitor", 15., c.muted).into_any_element(),
-                Page::Diagnostics,
-                cx,
-            ))
             // Last of the options: for developers and bug reports.
             .child(self.settings_nav(
                 "settings-developer".into(),
@@ -851,7 +894,13 @@ impl MailApp {
         let sub = matches!(self.page, Page::Forwarding)
             .then(|| self.reverse_page(cx))
             .flatten();
-        let page = if let Some(sub) = sub {
+        let page = if self.settings_find.searching(cx) {
+            (
+                self.settings_results(cx),
+                &self.settings_scroll,
+                "settings-search-page",
+            )
+        } else if let Some(sub) = sub {
             (sub, &self.fwd_reverse_scroll, "reverse-page")
         } else {
             (
@@ -861,6 +910,26 @@ impl MailApp {
             )
         };
         let (page, scroll, page_id) = page;
+        // The search field stays above the pages as they scroll.
+        let nav = div()
+            .w(px(210.))
+            .flex_shrink_0()
+            .h_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(rgb(c.bg))
+            .border_r_1()
+            .border_color(rgb(c.border))
+            .when(narrow, |d| d.w_full().h_auto().border_r_0().border_b_1())
+            .child(
+                div()
+                    .px_3()
+                    .pt_3()
+                    .when(narrow, |d| d.pb_0())
+                    .child(self.settings_search_field(cx)),
+            )
+            .child(nav);
         div()
             .size_full()
             .min_h_0()
@@ -1301,9 +1370,12 @@ impl MailApp {
                 remote,
             ));
         // Whose mail loads it anyway, while it's blocked.
-        if options.block_remote || !self.remote_senders.is_empty() {
-            rows = rows.row(self.remote_sender_setting(cx));
-        }
+        rows = self.shown_with(
+            rows,
+            options.block_remote || !self.remote_senders.is_empty(),
+            t!("settings-block-remote-content"),
+            |rows| rows.row(self.remote_sender_setting(cx)),
+        );
         if let Some(proxy) = proxy {
             rows = rows.row(self.toggle_row(
                 t!("settings-proxy-blocks-local-network"),
@@ -1331,6 +1403,11 @@ impl MailApp {
             .when(self.mobile.on, |d| {
                 d.child(self.settings_group(t!("settings-links"), self.link_warning_settings(cx)))
             })
+            // What never loads, remote content allowed or not.
+            .child(self.settings_group(
+                t!("reading-choices-trackers"),
+                Rows::new().row(self.tracker_setting(cx)),
+            ))
             // Senders who could pass for someone else (`impersonation`).
             .child(self.settings_group(
                 t!("settings-senders"),
@@ -1361,37 +1438,40 @@ impl MailApp {
         let trusted = &self.links.trusted;
         Rows::new()
             .row(self.toggle_row(t!("settings-warn-before-opening-links"), "", warn))
-            .when(self.links.warn, |d| {
-                d.row(
-                    self.setting(
-                        t!("settings-trusted-sites"),
-                        if trusted.is_empty() {
-                            t!("settings-links-to-sites-you-trust-open")
-                        } else {
-                            ""
-                        },
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .children(trusted.iter().enumerate().map(|(i, site)| {
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_3()
-                                    .child(icon_el("shield", 16., c.muted))
-                                    .child(div().flex_1().min_w_0().truncate().child(site.clone()))
-                                    .child(self.button(
-                                        format!("untrust-site-{i}"),
-                                        t!("settings-remove"),
-                                        "",
-                                        Action::UntrustSite(site.clone()),
-                                        false,
-                                        cx,
-                                    ))
-                            })),
-                    ),
-                )
+            .map(|rows| {
+                let parent = t!("settings-warn-before-opening-links");
+                self.shown_with(rows, self.links.warn, parent, |d| {
+                    d.row(
+                        self.setting(
+                            t!("settings-trusted-sites"),
+                            if trusted.is_empty() {
+                                t!("settings-links-to-sites-you-trust-open")
+                            } else {
+                                ""
+                            },
+                            div().flex().flex_col().gap_2().children(
+                                trusted.iter().enumerate().map(|(i, site)| {
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_3()
+                                        .child(icon_el("shield", 16., c.muted))
+                                        .child(
+                                            div().flex_1().min_w_0().truncate().child(site.clone()),
+                                        )
+                                        .child(self.button(
+                                            format!("untrust-site-{i}"),
+                                            t!("settings-remove"),
+                                            "",
+                                            Action::UntrustSite(site.clone()),
+                                            false,
+                                            cx,
+                                        ))
+                                }),
+                            ),
+                        ),
+                    )
+                })
             })
     }
     pub(super) fn composing_page(&self, cx: &Context<Self>) -> AnyElement {
@@ -1643,8 +1723,15 @@ impl MailApp {
                                 o.highlight_code = !o.highlight_code
                             }),
                         ))
-                        .when(o.highlight_code, |rows| {
-                            rows.row(self.setting_row(t!("settings-code-colors"), "", code_theme))
+                        .map(|rows| {
+                            let parent = t!("settings-highlight-code");
+                            self.shown_with(rows, o.highlight_code, parent, |rows| {
+                                rows.row(self.setting_row(
+                                    t!("settings-code-colors"),
+                                    "",
+                                    code_theme,
+                                ))
+                            })
                         })
                         .row(self.toggle_row(
                             t!("settings-render-math"),
@@ -1680,9 +1767,10 @@ impl MailApp {
                         ))
                         // Recipient rules for inside or outside the
                         // organization need its domains too.
-                        .when(
-                            o.warn_external_recipients || rules_use_organization,
-                            |rows| {
+                        .map(|rows| {
+                            let shown = o.warn_external_recipients || rules_use_organization;
+                            let parent = t!("settings-external-recipients-warning");
+                            self.shown_with(rows, shown, parent, |rows| {
                                 rows.row(
                                     self.setting_row(
                                         t!("settings-organization-domains"),
@@ -1699,8 +1787,8 @@ impl MailApp {
                                             )),
                                     ),
                                 )
-                            },
-                        )
+                            })
+                        })
                         .row(self.setting_row(
                             t!("settings-confirm-large-replies"),
                             t!("settings-confirm-large-replies-caption"),
@@ -2082,23 +2170,28 @@ impl MailApp {
                 )
                 // Attachments download when a message is opened, unless
                 // asked for ahead of time with the rest.
-                .when(sync.offline_days != OFFLINE_WHEN_OPENED, |rows| {
-                    rows.row(self.switch_setting(
-                        t!("settings-download-attachments-for-offline"),
-                        t!("settings-download-attachments-for-offline-help"),
-                        format!("offline-attachments-{}", a.id),
-                        sync.offline_attachments,
-                        set(SyncSettings {
-                            offline_attachments: !sync.offline_attachments,
-                            ..sync
-                        }),
-                        cx,
-                    ))
+                .map(|rows| {
+                    let shown = sync.offline_days != OFFLINE_WHEN_OPENED;
+                    let parent = t!("settings-download-for-offline-reading");
+                    self.shown_with(rows, shown, parent, |rows| {
+                        rows.row(self.switch_setting(
+                            t!("settings-download-attachments-for-offline"),
+                            t!("settings-download-attachments-for-offline-help"),
+                            format!("offline-attachments-{}", a.id),
+                            sync.offline_attachments,
+                            set(SyncSettings {
+                                offline_attachments: !sync.offline_attachments,
+                                ..sync
+                            }),
+                            cx,
+                        ))
+                    })
                 })
                 // A range of days can let go of what falls out of it.
-                .when(
-                    !matches!(sync.offline_days, 0 | OFFLINE_WHEN_OPENED),
-                    |rows| {
+                .map(|rows| {
+                    let shown = !matches!(sync.offline_days, 0 | OFFLINE_WHEN_OPENED);
+                    let parent = t!("settings-download-for-offline-reading");
+                    self.shown_with(rows, shown, parent, |rows| {
                         rows.row(self.switch_setting(
                             t!("offline-policy-free-older"),
                             t!("offline-policy-free-older-help"),
@@ -2110,8 +2203,8 @@ impl MailApp {
                             }),
                             cx,
                         ))
-                    },
-                )
+                    })
+                })
                 // Folders keeping more, or less, than the account does.
                 .rows(self.offline_folder_rows(a, cx));
         }
@@ -2197,13 +2290,15 @@ impl MailApp {
             ))
             // Its own notification sound (phones leave it to the system).
             .when(
-                sync.notify && !cfg!(any(target_os = "android", target_os = "ios")),
+                !cfg!(any(target_os = "android", target_os = "ios")),
                 |rows| {
-                    rows.row(self.setting_row(
-                        t!("sounds-account-sound"),
-                        "",
-                        self.sound_picker(Some(&a.id), cx),
-                    ))
+                    self.shown_with(rows, sync.notify, t!("settings-notifications"), |rows| {
+                        rows.row(self.setting_row(
+                            t!("sounds-account-sound"),
+                            "",
+                            self.sound_picker(Some(&a.id), cx),
+                        ))
+                    })
                 },
             )
             .when(a.provider == Provider::Proton, |rows| {
@@ -2280,51 +2375,54 @@ impl MailApp {
                     ))
                     // RFC 3461 §4.1, §4.3: which reports, and how much of
                     // the message a failure report returns.
-                    .when(a.delivery_receipts, |d| {
-                        let dsn = a.dsn;
-                        let toggle = |title: &str, key: &str, on: bool, change: DsnChange| {
-                            self.switch_setting(
-                                title,
-                                "",
-                                format!("dsn-{key}-{}", a.id),
-                                on,
-                                Action::SetDsn(a.id.clone(), change),
-                                cx,
+                    .map(|d| {
+                        let parent = t!("settings-ask-for-delivery-receipts");
+                        self.shown_with(d, a.delivery_receipts, parent, |d| {
+                            let dsn = a.dsn;
+                            let toggle = |title: &str, key: &str, on: bool, change: DsnChange| {
+                                self.switch_setting(
+                                    title,
+                                    "",
+                                    format!("dsn-{key}-{}", a.id),
+                                    on,
+                                    Action::SetDsn(a.id.clone(), change),
+                                    cx,
+                                )
+                            };
+                            d.child(
+                                div()
+                                    .pl_4()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_3()
+                                    .border_l_2()
+                                    .border_color(rgb(c.border))
+                                    .child(toggle(
+                                        t!("settings-report-delivery"),
+                                        "success",
+                                        dsn.success,
+                                        DsnChange::Success,
+                                    ))
+                                    .child(toggle(
+                                        t!("settings-report-failure"),
+                                        "failure",
+                                        dsn.failure,
+                                        DsnChange::Failure,
+                                    ))
+                                    .child(toggle(
+                                        t!("settings-report-delays"),
+                                        "delay",
+                                        dsn.delay,
+                                        DsnChange::Delay,
+                                    ))
+                                    .child(toggle(
+                                        t!("settings-return-the-full-message"),
+                                        "full",
+                                        dsn.return_full,
+                                        DsnChange::ReturnFull,
+                                    )),
                             )
-                        };
-                        d.child(
-                            div()
-                                .pl_4()
-                                .flex()
-                                .flex_col()
-                                .gap_3()
-                                .border_l_2()
-                                .border_color(rgb(c.border))
-                                .child(toggle(
-                                    t!("settings-report-delivery"),
-                                    "success",
-                                    dsn.success,
-                                    DsnChange::Success,
-                                ))
-                                .child(toggle(
-                                    t!("settings-report-failure"),
-                                    "failure",
-                                    dsn.failure,
-                                    DsnChange::Failure,
-                                ))
-                                .child(toggle(
-                                    t!("settings-report-delays"),
-                                    "delay",
-                                    dsn.delay,
-                                    DsnChange::Delay,
-                                ))
-                                .child(toggle(
-                                    t!("settings-return-the-full-message"),
-                                    "full",
-                                    dsn.return_full,
-                                    DsnChange::ReturnFull,
-                                )),
-                        )
+                        })
                     }),
             );
 
@@ -2458,7 +2556,6 @@ impl MailApp {
             .child(self.settings_group(t!("settings-delivery"), delivery))
             .child(self.settings_group(t!("settings-storage"), storage))
             .child(self.settings_group(t!("settings-filters-vacation"), filters))
-            .child(self.diagnostics_link(a, cx))
             .child(self.settings_group("", remove))
             .into_any_element()
     }
@@ -3574,7 +3671,12 @@ impl Render for SettingsWindow {
 impl MailApp {
     /// The open settings page.
     pub(super) fn settings_body(&self, cx: &Context<Self>) -> AnyElement {
-        match &self.page {
+        self.page_body(&self.page, cx)
+    }
+
+    /// A settings page (also built, not drawn, for Settings' search).
+    pub(super) fn page_body(&self, page: &Page, cx: &Context<Self>) -> AnyElement {
+        match page {
             Page::Account(id) => match self.accounts.iter().position(|a| &a.id == id) {
                 Some(i) => self.account_page(i, cx),
                 None => self.general_page(cx),
@@ -3591,7 +3693,6 @@ impl MailApp {
             Page::Network => self.network_page(cx),
             Page::Translation => self.translation_page(cx),
             Page::Developer => self.developer_page(cx),
-            Page::Diagnostics => self.diagnostics_page(cx),
             Page::LocalAi => self.local_ai_page(cx),
             Page::Organizing => self.organizing_page(cx),
             Page::InboxControl => self.inbox_control_page(cx),

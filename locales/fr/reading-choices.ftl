@@ -49,3 +49,17 @@ reading-choices-chinese-simplified = Chinois simplifié ({ $encoding })
 reading-choices-chinese-traditional = Chinois traditionnel ({ $encoding })
 
 reading-choices-korean = Coréen ({ $encoding })
+
+reading-choices-trackers = Traceurs
+
+reading-choices-blocked-trackers = Traceurs bloqués
+
+reading-choices-blocked-trackers-about = Les images, styles et polices de ces sites ne se chargent jamais dans les messages, même ceux des expéditeurs dont vous autorisez le contenu distant. Les services de suivi connus, les pixels de suivi cachés et les adresses contenant votre adresse e-mail sont toujours bloqués.
+
+reading-choices-site = Site, comme track.example.com
+
+reading-choices-content-from-wont-load = Le contenu de { $site } ne se chargera pas dans les messages
+
+reading-choices-thats-not-a-site = Ce n'est pas un site
+
+reading-choices-block-content-from = Bloquer le contenu de { $site }

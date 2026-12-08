@@ -585,3 +585,5 @@ composer-assist-on-device = Läuft auf diesem Gerät. Nichts wird irgendwohin ge
 composer-assist-not-in-html = Die Schreibhilfe arbeitet mit dem Text der Nachricht, nicht mit von Hand geschriebenem HTML.
 composer-assist-select-text = Dieser Teil enthält Bilder, Tabellen oder Linien. Markieren Sie den Text, an dem gearbeitet werden soll.
 composer-assist-changed = Der Text hat sich geändert, seit dies geschrieben wurde. Versuchen Sie es erneut.
+
+composer-plus-tag-refused-before = Der Server dieser Adresse hat ihre Plus-Adressen schon einmal abgelehnt

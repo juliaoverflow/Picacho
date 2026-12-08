@@ -1710,3 +1710,5 @@ manage-delegation-copy-unreachable = La copie de ce message est dans vos propres
 manage-delegation-copy-access-declined = Microsoft n'a pas donné à Picacho l'accès pour envoyer depuis des boîtes partagées ; leurs copies ne peuvent donc pas être conservées dans leurs propres éléments envoyés.
 
 manage-delegation-no-shared-list = Seuls les comptes Exchange peuvent lister les boîtes partagées que vous pouvez ouvrir.
+
+manage-subaddress-refused = Le serveur d’envoi a refusé d’envoyer depuis l’adresse plus { $address }.

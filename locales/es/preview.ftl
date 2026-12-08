@@ -50,3 +50,22 @@ preview-pdf-page-size-invalid = El tamaño de esta página no es válido.
 preview-pdf-page-unreadable = No se pudo dibujar esta página.
 preview-pdf-too-slow = Esta página tardó demasiado en dibujarse, así que se detuvo.
 preview-pdf-renderer-stopped = No se pudieron dibujar las páginas del PDF: el dibujo se detuvo, quizá porque el archivo necesita demasiada memoria.
+
+preview-document = Documento
+preview-summary-word = { $blocks ->
+        [one] Documento · { $blocks } párrafo
+       *[other] Documento · { $blocks } párrafos
+    }
+preview-summary-sheets = { $sheets ->
+        [one] { $sheets } hoja
+       *[other] { $sheets } hojas
+    }
+preview-sheet-number = Hoja { $n }
+preview-pdf-encrypted-ask = Este PDF está protegido con una contraseña. Escríbela para mostrar sus páginas y su texto.
+preview-pdf-password = Contraseña
+preview-pdf-unlock = Abrir
+preview-pdf-wrong-password = Esa contraseña no abre este PDF.
+preview-pdf-password-kept = La contraseña solo se usa para abrir este PDF aquí, y se olvida al cerrar la vista previa.
+preview-pdf-unsupported-encryption = Este PDF está cifrado de una forma que Picacho no puede leer.
+preview-pdf-text-progress = Leyendo el texto del PDF: página { $page } de { $count }…
+preview-pdf-no-text = Este PDF no tiene texto que se pueda leer: sus páginas pueden ser imágenes (un escaneo).

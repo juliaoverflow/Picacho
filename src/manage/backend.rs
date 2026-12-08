@@ -695,6 +695,9 @@ impl Backend {
         self.test_secret = Some(secret);
     }
     pub fn new(store: Arc<Store>) -> Self {
+        // Whether Settings → Developer → Sync Diagnostics records, before
+        // anything connects.
+        crate::manage::diagnostics::refresh(&store);
         Self {
             store,
             operations: Mutex::new(HashMap::new()),
@@ -1667,6 +1670,19 @@ impl Backend {
             .map(|s| !s.mail_bundle.is_empty())
             .unwrap_or(false)
     }
+    /// `encrypted`, but a keychain that can't be read counts as encrypted:
+    /// for what must stay in memory if it is.
+    pub fn maybe_encrypted(&self, a: &Account) -> bool {
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        #[cfg(test)]
+        if let Some(secret) = &self.test_secret {
+            return !secret.mail_bundle.is_empty();
+        }
+        self.saved_credentials(&a.id)
+            .map(|s| !s.mail_bundle.is_empty())
+            .unwrap_or(true)
+    }
     /// Opens the key bundle with the Pinal password (or the recovery key) and
     /// keeps the mail key in the keychain, so later launches need no password.
     pub fn unlock(&self, a: &Account, secret: &str) -> Result<()> {
@@ -1703,6 +1719,11 @@ impl Backend {
             .lock()
             .unwrap()
             .retain(|_, m| m.account != a.id);
+        let mine = format!("{}:", a.id);
+        self.readable_order
+            .lock()
+            .unwrap()
+            .retain(|m| !m.starts_with(&mine));
         let mut s = self.saved_credentials(&a.id)?;
         s.mail_key.zeroize();
         s.mail_key.clear();
@@ -2044,6 +2065,13 @@ impl Backend {
                 .unwrap_or_default();
             let learned = crate::manage::smime::learn(&mut next, signer, &verdict.signature, &from)
                 .unwrap_or(false);
+            // Its issuer, as the message carried it, for revocation checks
+            // before writing to them (`smime_revocation`).
+            let learned = (next
+                .encryption_certificate(&from)
+                .is_some_and(|c| c.to_der().ok() == signer.to_der().ok())
+                && next.learn_issuer(signer, &verdict.carried))
+                || learned;
             // RFC 8551 §2.7.1: and what they can decrypt, for writing back.
             if crate::manage::smime::learn_capabilities(&mut next, &verdict) || learned {
                 let _ = self.set_certificates(next);
@@ -2085,36 +2113,67 @@ impl Backend {
         Some((protection, readable))
     }
     /// The readable message: decrypted here when Pinal stored it encrypted.
-    fn plaintext(
+    /// A source given by value comes back as it is where nothing opens it
+    /// (most mail), rather than copied: one may be hundreds of MB.
+    fn plaintext<'r>(
         &self,
         a: &Account,
-        raw: &[u8],
+        raw: impl Into<std::borrow::Cow<'r, [u8]>>,
     ) -> Result<(crate::manage::crypto::Protection, Vec<u8>)> {
         self.plaintext_of(a, None, raw)
     }
+    /// `plaintext` where it can't fail: what's readable, or `raw` as it is
+    /// where it can't be opened here (a message encrypted to a key this
+    /// device hasn't). Given whole and with nothing to decrypt, it isn't
+    /// copied.
+    pub(super) fn plaintext_or_raw(&self, a: &Account, raw: Vec<u8>) -> Vec<u8> {
+        if crate::manage::crypto::encrypted_part(&raw).is_none() {
+            return self.open_unencrypted(None, raw.into()).1;
+        }
+        self.plaintext(a, &raw)
+            .map(|(_, plain)| plain)
+            .unwrap_or(raw)
+    }
+    /// A message with no encrypted part: signed mail opened to what it
+    /// signed (its signature checked), else `raw` as it is.
+    fn open_unencrypted(
+        &self,
+        id: Option<&str>,
+        raw: std::borrow::Cow<'_, [u8]>,
+    ) -> (crate::manage::crypto::Protection, Vec<u8>) {
+        use crate::manage::crypto::Protection;
+        if let Some(opened) = self.open_openpgp(id, &raw) {
+            return opened;
+        }
+        if let Some(opened) = self.open_smime(id, &raw) {
+            return opened;
+        }
+        // Nothing to decrypt (as `crypto::open_message` says).
+        let p = if crate::manage::crypto::sender_encrypted(&raw) {
+            Protection::Foreign
+        } else {
+            Protection::None
+        };
+        (p, raw.into_owned())
+    }
     /// `plaintext`, noting what OpenPGP found for message `id`.
-    pub(super) fn plaintext_of(
+    pub(super) fn plaintext_of<'r>(
         &self,
         a: &Account,
         id: Option<&str>,
-        raw: &[u8],
+        raw: impl Into<std::borrow::Cow<'r, [u8]>>,
     ) -> Result<(crate::manage::crypto::Protection, Vec<u8>)> {
-        if crate::manage::crypto::encrypted_part(raw).is_none() {
-            // Signed mail is shown with its signature checked.
-            if let Some(opened) = self.open_openpgp(id, raw) {
-                return Ok(opened);
-            }
-            if let Some(opened) = self.open_smime(id, raw) {
-                return Ok(opened);
-            }
-            return crate::manage::crypto::open_message(raw, &[]);
+        use crate::manage::crypto::Protection;
+        let raw = raw.into();
+        if crate::manage::crypto::encrypted_part(&raw).is_none() {
+            return Ok(self.open_unencrypted(id, raw));
         }
         // Not a Pinal account's: your own keys may open it.
         if a.service != Service::Pinal {
-            if let Some(opened) = self.open_openpgp(id, raw) {
+            if let Some(opened) = self.open_openpgp(id, &raw) {
                 return Ok(opened);
             }
-            return Ok((crate::manage::crypto::Protection::Foreign, raw.to_vec()));
+            return Ok((Protection::Foreign, raw.into_owned()));
         }
         let Some(keys) = self.keys(a)? else {
             // Accounts added before encryption existed have no key bundle.
@@ -2124,7 +2183,7 @@ impl Backend {
             );
             return Err(crate::manage::crypto::Locked.into());
         };
-        crate::manage::crypto::open_message(raw, &keys)
+        crate::manage::crypto::open_message(&raw, &keys)
     }
     pub fn sync(
         &self,
@@ -2140,6 +2199,8 @@ impl Backend {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         drop(waiting);
+        // Recording turned on or off since (perhaps by another process).
+        crate::manage::diagnostics::refresh(&self.store);
         // Timed from here, not while waiting for the account's other work.
         let started = chrono::Utc::now().timestamp();
         let clock = std::time::Instant::now();
@@ -2156,10 +2217,10 @@ impl Backend {
         drop(_operation);
         crate::manage::diagnostics::record(
             &self.store,
-            a,
+            &a.id,
             crate::manage::diagnostics::Run {
                 kind: "sync",
-                protocol: crate::manage::diagnostics::incoming_protocol(a),
+                protocol: crate::manage::diagnostics::incoming_protocol(a).label(),
                 scope: &mailbox.key(),
                 started,
                 took: clock.elapsed(),
@@ -4004,7 +4065,7 @@ impl Backend {
         // download can hold for a while.
         if let Some(raw) = self.store.raw(&m.id)? {
             let latest = self.store.message(&m.id)?.unwrap_or_else(|| m.clone());
-            let (next, kept) = self.parse_read(a, &latest, &raw)?;
+            let (next, kept) = self.parse_read(a, &latest, raw)?;
             // Flags, labels or a move may have been committed meanwhile;
             // those stay. The body comes from `next`: zero-access mail keeps
             // none in the cache.
@@ -4096,7 +4157,7 @@ impl Backend {
             if a.provider == Provider::Pop3 {
                 // Listed by its headers (TOP): download it whole now.
                 let raw = self.download_pop(a, m)?;
-                let (next, kept) = self.parse_read(a, m, &raw)?;
+                let (next, kept) = self.parse_read(a, m, raw)?;
                 self.store.save_messages(&[kept])?;
                 return Ok(next);
             }
@@ -4144,7 +4205,7 @@ impl Backend {
             self.store.save_raw(&m.id, &raw)?;
             raw
         };
-        let (next, kept) = self.parse_read(a, m, &raw)?;
+        let (next, kept) = self.parse_read(a, m, raw)?;
         self.store.save_messages(&[kept])?;
         Ok(next)
     }
@@ -4158,22 +4219,38 @@ impl Backend {
             .preference(&crate::manage::reading::charset_key(&m.account, &m.id))
             .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()))
     }
-    fn parse_read(&self, a: &Account, m: &Mail, raw: &[u8]) -> Result<(Mail, Mail)> {
-        self.learn_autocrypt(raw);
+    /// `raw` is taken, not copied, where nothing decrypts it: the source
+    /// and its readable copy aren't held at once.
+    fn parse_read(&self, a: &Account, m: &Mail, raw: Vec<u8>) -> Result<(Mail, Mail)> {
+        self.learn_autocrypt(&raw);
+        let encrypted = crate::manage::crypto::encrypted_part(&raw).is_some();
+        // The envelope's subject and reply address, for what's kept of
+        // decrypted mail (below), read before the source is handed over.
+        let outer = encrypted
+            .then(|| mailparse::parse_headers(&raw).ok())
+            .flatten()
+            .map(|(outer, _)| {
+                use mailparse::MailHeaderMap;
+                (
+                    outer.get_first_value("Subject").unwrap_or_default(),
+                    outer.get_first_value("Reply-To").unwrap_or_default(),
+                )
+            });
         let (protection, plain) = self.plaintext_of(a, Some(&m.id), raw)?;
         // Keys the sender passed along inside the encryption for the
         // other recipients (Autocrypt-Gossip), only where OpenPGP
-        // decrypted it (Autocrypt 1.1 §2.4): signed mail unwraps too
-        // (`plain` differs from `raw`), but its headers inside are anyone's,
-        // even under a forged or bad signature.
-        let decrypted = crate::manage::crypto::encrypted_part(raw).is_some()
+        // decrypted it (Autocrypt 1.1 §2.4): signed mail unwraps too, but
+        // its headers inside are anyone's, even under a forged or bad
+        // signature. Decrypted, `plain` isn't the source.
+        let decrypted = encrypted
+            && protection == crate::manage::crypto::Protection::Pinal
             && self
                 .verdicts
                 .lock()
                 .unwrap()
                 .get(&m.id)
                 .is_some_and(|v| v.decrypted);
-        if decrypted && plain != raw {
+        if decrypted {
             let recipients: Vec<String> =
                 crate::sync::smtp::recipients(&format!("{}, {}", m.to, m.cc()))
                     .unwrap_or_default()
@@ -4235,10 +4312,9 @@ impl Backend {
             // decrypted ones were kept on disk, and snoozing sent the
             // subject to the server in the clear. `with_readable` puts the
             // decrypted ones back while the message is in memory.
-            if let Ok((outer, _)) = mailparse::parse_headers(raw) {
-                use mailparse::MailHeaderMap;
-                kept.subject = outer.get_first_value("Subject").unwrap_or_default();
-                kept.reply_to = outer.get_first_value("Reply-To").unwrap_or_default();
+            if let Some((subject, reply_to)) = outer {
+                kept.subject = subject;
+                kept.reply_to = reply_to;
             }
             self.keep_readable(next.clone());
             Ok((next, kept))
@@ -4266,9 +4342,7 @@ impl Backend {
         readable.insert(mail.id.clone(), mail);
         while order.len() > READABLE_BODIES {
             if let Some(old) = order.pop_front().and_then(|id| readable.get_mut(&id)) {
-                old.body = None;
-                old.html = None;
-                old.inline = crate::manage::model::InlineParts::none();
+                *old = readable_preview(old);
             }
         }
     }
@@ -4845,6 +4919,9 @@ impl Backend {
         }
         Ok(())
     }
+    /// How many of a mailbox's messages work through it a message at a
+    /// time holds at once (`Store::each_summary_batch`).
+    pub(super) const SUMMARY_BATCH: usize = 500;
     /// Deletes everything in Trash or Spam for good. Returns how many
     /// messages were removed. Offline, the messages kept here go at once
     /// and from the server with the next connection (just those: mail
@@ -4855,10 +4932,16 @@ impl Backend {
             t!("manage-backend-only-trash-and-spam-can-be")
         );
         if a.provider == Provider::Pop3 {
-            // Deleted by id: their text needn't be read.
-            let mails = self.store.summaries(&a.id, folder)?;
-            self.delete_forever(a, &mails)?;
-            return Ok(mails.len());
+            // Deleted by id: their text needn't be read, nor all of them
+            // held at once.
+            let mut removed = 0;
+            self.store
+                .each_summary_batch(&a.id, folder, Self::SUMMARY_BATCH, |mails| {
+                    self.delete_forever(a, &mails)?;
+                    removed += mails.len();
+                    Ok(())
+                })?;
+            return Ok(removed);
         }
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
@@ -4869,9 +4952,14 @@ impl Backend {
         );
         match result {
             Err(e) if crate::sync::retry::later(&e) => {
-                let mails = self.store.summaries(&a.id, folder)?;
-                self.delete_forever_offline(a, &mails)?;
-                Ok(mails.len())
+                let mut removed = 0;
+                self.store
+                    .each_summary_batch(&a.id, folder, Self::SUMMARY_BATCH, |mails| {
+                        self.delete_forever_offline(a, &mails)?;
+                        removed += mails.len();
+                        Ok(())
+                    })?;
+                Ok(removed)
             }
             other => other,
         }
@@ -5127,8 +5215,70 @@ impl Backend {
         }
         Ok(undone)
     }
-    /// `change_many`, archives going to the Archive folder itself.
+    /// `change_many`, archives going to the Archive folder itself. A pin
+    /// kept here belongs to the folder a moved message leaves: it goes once
+    /// the move is done (or waits offline to be).
     fn change_many_now(&self, a: &Account, mails: &[Mail], change: Change) -> Result<()> {
+        let moves = change.moves();
+        self.change_many_sent(a, mails, change)?;
+        if moves {
+            self.store.set_local_pins(mails, false)?;
+        }
+        Ok(())
+    }
+    /// The ids of rows pinned at the server in the folder `mails` are in
+    /// (all of one folder), including those not cached here: IMAP's `UID
+    /// SEARCH KEYWORD $Pinned`, JMAP's `hasKeyword: $pinned`, Graph's and
+    /// EWS's filters on Exchange's pin. `None` where the server isn't asked (other kinds
+    /// of account) or doesn't answer: the cache alone then counts.
+    pub(crate) fn server_pinned_ids(
+        &self,
+        a: &Account,
+        mails: &[&Mail],
+        most: usize,
+    ) -> Result<Option<HashSet<String>>> {
+        let Some(first) = mails.first() else {
+            return Ok(None);
+        };
+        let asked = if a.imap() && first.uid != 0 {
+            let lock = self.account_lock(&a.id);
+            let _operation = lock.lock().unwrap();
+            self.with_imap(a, |c| {
+                let selected = c.select_for(first)?;
+                let uids = c.uid_search(&format!("KEYWORD {PINNED_KEYWORD}"))?;
+                Ok(uids
+                    .into_iter()
+                    .map(|uid| {
+                        format!(
+                            "{}:{}:{}:{uid}",
+                            a.id, first.remote_folder, selected.validity
+                        )
+                    })
+                    .collect())
+            })
+        } else if a.provider == Provider::Jmap {
+            self.jmap_pinned_ids(a, first, most)
+        } else if a.graph() {
+            self.graph_pinned_ids(a, first, most)
+        } else if a.ews() {
+            self.ews_pinned_ids(a, first, most)
+        } else {
+            return Ok(None);
+        };
+        // Only a guard: a server that can't be reached, or refuses the
+        // question, leaves the cache to count, and the change itself says
+        // what's wrong with the account.
+        match asked {
+            Ok(ids) => Ok(Some(ids)),
+            Err(e) => {
+                if !crate::sync::retry::later(&e) {
+                    eprintln!("Picacho: couldn't count the server's pinned mail: {e:#}");
+                }
+                Ok(None)
+            }
+        }
+    }
+    fn change_many_sent(&self, a: &Account, mails: &[Mail], change: Change) -> Result<()> {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         let mut current = Vec::new();
@@ -5981,17 +6131,18 @@ impl Backend {
     /// picture size, and, with cloud storage set up, its largest files
     /// shared as links when it would be too large (or, sent, the server
     /// said it was, before taking it).
-    /// `send_held_unrecorded`, recorded for Settings → Diagnostics.
+    /// `send_held_unrecorded`, recorded for Settings → Developer → Sync Diagnostics.
     fn send_held(&self, a: &Account, d: &Draft, hold_until: Option<i64>) -> Result<Vec<String>> {
+        crate::manage::diagnostics::refresh(&self.store);
         let started = chrono::Utc::now().timestamp();
         let clock = std::time::Instant::now();
         let result = self.send_held_unrecorded(a, d, hold_until);
         crate::manage::diagnostics::record(
             &self.store,
-            a,
+            &a.id,
             crate::manage::diagnostics::Run {
                 kind: "send",
-                protocol: crate::manage::diagnostics::outgoing_protocol(a),
+                protocol: crate::manage::diagnostics::outgoing_protocol(a).label(),
                 scope: "",
                 started,
                 took: clock.elapsed(),
@@ -6057,6 +6208,11 @@ impl Backend {
         }
         // A server refusing a shared or another's mailbox says which
         // permission to ask for (`delegation::explain`).
+        // A server refusing the plus address in From says so, and replies
+        // from that address stop going from plus addresses
+        // (`subaddress::after_sending`).
+        let result =
+            crate::manage::subaddress::after_sending(&self.store, a, &prepared.draft, result);
         let mut notes =
             result.map_err(|e| crate::manage::delegation::explain(a, &prepared.draft, e))?;
         if !prepared.shared.is_empty() {
@@ -6458,6 +6614,8 @@ impl Backend {
                     && !d.formatted
                     && !(d.smime || !ring.has_own())
                 {
+                    // The whole-message form goes before the inline one is made.
+                    drop(std::mem::take(&mut raw));
                     raw = crate::sync::smtp::protected(
                         &message,
                         &Draft {
@@ -6598,21 +6756,23 @@ impl Backend {
                 || graph_copy
                 || ews_copy)
         {
-            let raw = sent_raw.clone();
+            // Borrowed: a copy was a whole second message (attachments
+            // and all) held while the copy was filed.
+            let raw = sent_raw.as_slice();
             let saved = if za_copy {
-                self.file_sent_copy_za(a, &raw)
+                self.file_sent_copy_za(a, raw)
             } else if proton_copy {
-                self.file_sent_copy_proton(a, &raw)
+                self.file_sent_copy_proton(a, raw)
             } else if jmap_copy {
-                self.file_sent_copy_jmap(a, &raw)
+                self.file_sent_copy_jmap(a, raw)
             } else if gmail_copy {
-                self.file_sent_copy_gmail(a, &raw)
+                self.file_sent_copy_gmail(a, raw)
             } else if graph_copy {
-                self.file_sent_copy_graph(a, &raw)
+                self.file_sent_copy_graph(a, raw)
             } else if ews_copy {
-                self.file_sent_copy_ews(a, &raw)
+                self.file_sent_copy_ews(a, raw)
             } else {
-                self.with_imap(a, |c| self.file_sent_copy(c, a, &raw))
+                self.with_imap(a, |c| self.file_sent_copy(c, a, raw))
             };
             match saved {
                 Ok(()) => {}
@@ -6623,7 +6783,7 @@ impl Backend {
                         error = format!("{:#}", e)
                     ));
                 }
-                Err(e) => match self.queue_sent_copy(&a.id, &raw) {
+                Err(e) => match self.queue_sent_copy(&a.id, raw) {
                     Ok(()) => notes.push(t!(
                         "manage-backend-a-copy-couldnt-be-saved-in",
                         error = format!("{:#}", e)
@@ -6757,8 +6917,8 @@ impl Backend {
             return None;
         }
         let built = crate::sync::smtp::build(a, d, false)
-            .and_then(|message| Ok((crate::sync::smtp::protected(&message, d, keys)?, message)));
-        let (raw, message) = match built {
+            .and_then(|message| crate::sync::smtp::protected_alone(message, d, keys));
+        let (raw, envelope) = match built {
             Ok(b) => b,
             Err(e) => return Some(Err(e)),
         };
@@ -6817,11 +6977,13 @@ impl Backend {
             remove();
             return None;
         };
+        // Given the bytes, not a copy: they come back with what was
+        // delivered, for the copy in Sent.
         let delivered = crate::sync::smtp::deliver_bytes(
             a,
             d,
-            &message,
-            raw.clone(),
+            &envelope,
+            raw,
             endpoint,
             secret,
             tls,
@@ -6829,9 +6991,9 @@ impl Backend {
             Some(crate::sync::smtp::Burl { url: &url }),
         );
         match &delivered {
-            Ok(_) => {
+            Ok(delivered) => {
                 let id = format!("{}:{sent}:{validity}:{uid}", a.id);
-                if let Ok(mut m) = parse_message(&raw, a, &id, Folder::Sent, &sent, uid) {
+                if let Ok(mut m) = parse_message(&delivered.raw, a, &id, Folder::Sent, &sent, uid) {
                     m.unread = false;
                     let _ = self.store.save_messages(&[m]);
                 }
@@ -7049,7 +7211,7 @@ impl Backend {
         let sealed;
         let d = match required {
             None if !d.encrypt => {
-                return Ok(Some(crate::sync::smtp::build(a, d, true)?.formatted()));
+                return Ok(Some(crate::sync::smtp::build(a, d, true)?.formatted()?));
             }
             None => d,
             Some(method) => {
@@ -7070,7 +7232,7 @@ impl Backend {
         let Some((me, smime)) = self.draft_seal(a, d)? else {
             return Ok(None);
         };
-        let raw = crate::sync::smtp::build(a, d, true)?.formatted();
+        let raw = crate::sync::smtp::build(a, d, true)?.formatted()?;
         if smime {
             // Sealed to your own certificate, as S/MIME drafts are.
             let certs = self.certificates();
@@ -7234,6 +7396,29 @@ impl Backend {
         }
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
+        // Recorded for Settings → Developer → Sync Diagnostics, timed once
+        // the account's other work let it start.
+        crate::manage::diagnostics::refresh(&self.store);
+        let started = chrono::Utc::now().timestamp();
+        let clock = std::time::Instant::now();
+        let result = self.sync_drafts_locked(a);
+        crate::manage::diagnostics::record(
+            &self.store,
+            &a.id,
+            crate::manage::diagnostics::Run {
+                kind: "drafts",
+                protocol: crate::manage::diagnostics::incoming_protocol(a).label(),
+                scope: "drafts",
+                started,
+                took: clock.elapsed(),
+                retried: false,
+            },
+            result.as_ref().map(|n| Some(*n as u64)),
+        );
+        result
+    }
+    /// `sync_drafts`, with the account's lock held.
+    fn sync_drafts_locked(&self, a: &Account) -> Result<usize> {
         if a.provider == Provider::Proton {
             return self.sync_drafts_proton(a);
         }
@@ -7537,6 +7722,7 @@ impl Backend {
             let options = header(crate::sync::smtp::OPTIONS_HEADER);
             let (read, delivery, names) = crate::sync::smtp::read_draft_options(&options);
             d.spell_language = crate::sync::smtp::read_draft_spelling(&options);
+            d.rules = crate::sync::smtp::read_draft_rules(&options);
             d.read_receipt = read;
             d.delivery_receipt = delivery;
             // Written from a plus address of the account's, or of one of
@@ -7659,16 +7845,7 @@ impl Backend {
                 self.fetch_attachment(c, m, &attachment)
             });
         }
-        let raw = self
-            .store
-            .raw(&m.id)?
-            .with_context(|| t!("manage-backend-open-this-message-first"))?;
-        // Decrypting may read the account's keys: briefly, under its lock.
-        let (_, raw) = {
-            let lock = self.account_lock(&a.id);
-            let _operation = lock.lock().unwrap();
-            self.plaintext(a, &raw)?
-        };
+        let raw = self.cached_readable_source(a, m)?;
         let parsed = mailparse::parse_mail(&raw)?;
         let mut leaves = Vec::new();
         collect_leaves(&parsed, &mut leaves);
@@ -7678,6 +7855,56 @@ impl Backend {
             .get_body_raw()
             .map_err(Into::into)
     }
+    /// `attachment` of a message downloaded whole, written to `out` as it
+    /// is decoded rather than held decoded: the source alone is in memory.
+    pub(crate) fn cached_attachment_into(
+        &self,
+        a: &Account,
+        m: &Mail,
+        part: usize,
+        out: &mut dyn std::io::Write,
+    ) -> Result<u64> {
+        let raw = self.cached_readable_source(a, m)?;
+        let parsed = mailparse::parse_mail(&raw)?;
+        let mut leaves = Vec::new();
+        collect_leaves(&parsed, &mut leaves);
+        let leaf = leaves
+            .get(part)
+            .with_context(|| t!("manage-backend-attachment-not-found"))?;
+        large::write_body(leaf, out)
+    }
+    /// Message `m`'s downloaded source, decrypted where it must be: one
+    /// copy of it, not the cached one and the readable one both.
+    fn cached_readable_source(&self, a: &Account, m: &Mail) -> Result<Vec<u8>> {
+        let raw = self
+            .store
+            .raw(&m.id)?
+            .with_context(|| t!("manage-backend-open-this-message-first"))?;
+        // Decrypting may read the account's keys: briefly, under its lock.
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        Ok(self.plaintext(a, raw)?.1)
+    }
+}
+
+/// What `Backend::readable` keeps of a decrypted message past the latest
+/// `READABLE_BODIES`: what lists show of it (`with_readable_previews`,
+/// `real_subject`) and whose and where it is, not its text nor the rest of
+/// its headers. Kept as long as the message is (an encrypted mailbox read
+/// through over a long session adds one for each).
+fn readable_preview(m: &mut Mail) -> Mail {
+    let mut kept = Mail {
+        id: std::mem::take(&mut m.id),
+        account: std::mem::take(&mut m.account),
+        remote_folder: std::mem::take(&mut m.remote_folder),
+        subject: std::mem::take(&mut m.subject),
+        reply_to: std::mem::take(&mut m.reply_to),
+        snippet: std::mem::take(&mut m.snippet),
+        has_attachments: m.has_attachments,
+        ..Mail::default()
+    };
+    kept.set_attachments(m.attachments().to_vec());
+    kept
 }
 
 /// A draft's HTML as the formatted composer keeps it, and its text: what
@@ -7775,6 +8002,9 @@ fn draft_folder(id: &str) -> String {
 /// (`Store::messages_by_ids`): the rows a sync builds from a listing
 /// (`proton_mail`, `gmail_mail`…) start from the cached row, read one by one
 /// before, bodies and all, a query each, while holding the account's lock.
+/// How many rows a `Prefetched` reads at once where a listing is long
+/// (each is read with its text).
+pub(super) const PREFETCH_PAGE: usize = 200;
 pub(super) struct Prefetched(std::cell::RefCell<HashMap<String, Mail>>);
 impl Prefetched {
     pub(super) fn new(store: &Store, ids: Vec<String>) -> Result<Self> {

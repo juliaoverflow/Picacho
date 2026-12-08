@@ -38,8 +38,6 @@ compose-rules-blocked = 未发送：规则“{ $rule }”要求加密发给 { $w
 
 compose-rules-blocked-conflict = 规则“{ $openpgp_rule }”要求对 { $openpgp_address } 使用 OpenPGP，规则“{ $smime_rule }”要求对 { $smime_address } 使用 S/MIME：一封邮件不能同时两者兼顾。请分别发送。
 
-compose-rules-refused-cleartext = 未发送：规则“{ $rule }”要求发给 { $who } 的邮件必须加密，而这只能以未加密形式发送。
-
 composer-rules-encryption-required = 加密保持开启：规则“{ $rule }”要求对 { $who } 加密。
 
 composer-rules-kind-required = 规则“{ $rule }”要求使用 { $kind } 加密。
@@ -149,3 +147,15 @@ recipient-rules-effect-prefers = 尽可能使用 { $kind } 加密
 recipient-rules-effect-requires = 始终使用 { $kind } 加密
 
 recipient-rules-effect-from = 发件人：{ $sender }
+
+compose-rules-revocation-unchecked = 无法用颁发者的吊销列表检查 { $address } 的 S/MIME 凭证（{ $why }）
+
+composer-rules-revocation-checked-when-sent = 发送时会用颁发者的吊销列表检查 { $address } 的 S/MIME 凭证：若无法检查，邮件就不会发出。
+
+composer-rules-revocation-unknown = 这里还没有涵盖 { $address } 的 S/MIME 凭证的吊销列表（{ $why }）：发送时会获取其颁发者的列表。
+
+recipient-rules-check-revocation = 仅在可以检查吊销时
+
+recipient-rules-check-revocation-caption = 使用 S/MIME 时：只有在颁发者当前的吊销列表确认每位收件人的凭证未被吊销后才发送。
+
+recipient-rules-effect-revocation = 已检查吊销

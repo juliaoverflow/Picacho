@@ -9,6 +9,7 @@ use super::{Availability, Rate};
 pub(crate) mod android;
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple;
+
 #[cfg(all(
     unix,
     not(any(target_os = "android", target_os = "ios", target_os = "macos"))
@@ -20,7 +21,10 @@ mod windows;
 /// What an engine says about the utterance it was given. (Windows' engine
 /// fails by its `speak`'s answer, and nothing interrupts it.)
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(
+    any(windows, not(any(target_os = "ios", target_os = "macos"))),
+    allow(dead_code)
+)]
 pub(crate) enum Event {
     /// It started to be heard.
     Started(u64),
@@ -38,6 +42,23 @@ pub(crate) enum Event {
     Interrupted(u64),
     /// It couldn't be spoken, and why.
     Failed(u64, String),
+    /// The system's media controls (the lock screen's, headphones'),
+    /// about whatever is being read rather than one utterance.
+    Remote(Control),
+}
+
+/// What the system's media controls ask for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(target_os = "ios", target_os = "macos", test)),
+    allow(dead_code)
+)]
+pub(crate) enum Control {
+    Toggle,
+    Play,
+    Pause,
+    Next,
+    Previous,
 }
 
 impl Event {
@@ -48,6 +69,7 @@ impl Event {
             | Self::Done(id)
             | Self::Interrupted(id)
             | Self::Failed(id, _) => *id,
+            Self::Remote(_) => 0,
         }
     }
 }
@@ -85,6 +107,8 @@ pub(super) trait Engine {
     /// Nothing more to read for now: what it holds while reading (the
     /// sound, an audio session) can go.
     fn idle(&mut self) {}
+    /// What is being read, for the system's Now Playing (iOS's lock screen).
+    fn now_playing(&mut self, _title: &str) {}
 }
 
 /// Opens this system's engine.

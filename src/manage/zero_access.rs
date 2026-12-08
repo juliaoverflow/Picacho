@@ -1381,9 +1381,8 @@ impl Backend {
                 Ok(())
             })?;
         }
-        // Deleted by id: their bodies needn't be read.
-        let cached = self.store.summaries(&a.id, mailbox)?;
-        self.store.commit_changes(&cached, true)?;
+        // Deleted where they are, without reading them.
+        self.store.delete_mailbox(&a.id, mailbox)?;
         Ok(count)
     }
 
@@ -1575,7 +1574,7 @@ impl Backend {
                 }
                 continue;
             }
-            let raw = crate::sync::smtp::build(a, d, true)?.formatted();
+            let raw = crate::sync::smtp::build(a, d, true)?.formatted()?;
             let id = self.append_za(
                 &s,
                 &drafts_box,
@@ -1670,10 +1669,8 @@ impl Backend {
         s.reload();
         let folders = remote_folders(&s.boxes()?);
         self.store.save_folders(&a.id, &folders)?;
-        let rows = self
-            .store
-            .summaries(&a.id, Mailbox::Remote(name.to_owned()))?;
-        self.store.commit_changes(&rows, true)?;
+        self.store
+            .delete_mailbox(&a.id, Mailbox::Remote(name.to_owned()))?;
         Ok(folders)
     }
 

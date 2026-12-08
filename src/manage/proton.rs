@@ -1079,9 +1079,8 @@ impl Backend {
             }
             Ok(count)
         })?;
-        // Deleted by id: their bodies needn't be read.
-        let cached = self.store.summaries(&a.id, mailbox)?;
-        self.store.commit_changes(&cached, true)?;
+        // Deleted where they are, without reading them.
+        self.store.delete_mailbox(&a.id, mailbox)?;
         Ok(count)
     }
 
@@ -1104,16 +1103,18 @@ impl Backend {
             let label = label_for(&folders, mailbox)?;
             let mut out = ServerResults::default();
             let listed = s.list_all(&label, SEARCH_MOST)?;
-            let pre = Prefetched::new(
-                &self.store,
-                listed.iter().map(|m| row_id(a, &m.id)).collect(),
-            )?;
-            for m in listed {
-                let row = self.proton_mail(a, &folders, s, &m, Some(&pre))?;
-                if search.matches(&row) {
-                    out.total += 1;
-                    if out.mails.len() < limit {
-                        out.mails.push(row);
+            // A page of cached rows (with their text, which the search
+            // reads) at a time, not every listed one's at once.
+            for page in listed.chunks(PREFETCH_PAGE) {
+                let pre =
+                    Prefetched::new(&self.store, page.iter().map(|m| row_id(a, &m.id)).collect())?;
+                for m in page {
+                    let row = self.proton_mail(a, &folders, s, m, Some(&pre))?;
+                    if search.matches(&row) {
+                        out.total += 1;
+                        if out.mails.len() < limit {
+                            out.mails.push(row);
+                        }
                     }
                 }
             }
@@ -1283,7 +1284,7 @@ impl Backend {
                     }
                     continue;
                 }
-                let raw = crate::sync::smtp::build(a, d, true)?.formatted();
+                let raw = crate::sync::smtp::build(a, d, true)?.formatted()?;
                 let id = s.save_draft(&raw)?;
                 if let Some(old) = d.remote.as_ref().and_then(proton_draft) {
                     let _ = s.delete(&[old.to_owned()]);
@@ -1394,10 +1395,8 @@ impl Backend {
         })?;
         self.store.save_folders(&a.id, &folders)?;
         // Proton moves what was in it to the inbox; the next check finds it there.
-        let rows = self
-            .store
-            .summaries(&a.id, Mailbox::Remote(name.to_owned()))?;
-        self.store.commit_changes(&rows, true)?;
+        self.store
+            .delete_mailbox(&a.id, Mailbox::Remote(name.to_owned()))?;
         Ok(folders)
     }
 }

@@ -52,6 +52,10 @@ pub(super) fn read_social(line: &str) -> Option<(String, String)> {
     }
 }
 
+/// Every contacts source's cards, each with its source's id, as the view
+/// shows them: without their vCards (see `MailApp::contact_cards`).
+pub(super) type SourcedCards = std::rc::Rc<Vec<(String, crate::sync::carddav::Card)>>;
+
 impl MailApp {
     /// The Contacts view: who's in the address book, found by typing, and
     /// the one being added or edited, beside the list on a wide window and
@@ -68,37 +72,21 @@ impl MailApp {
                 .child(text.to_owned())
         };
         if self.cal.manage {
-            return div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap_6()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(heading(t!("contacts-contacts-settings"))),
-                        )
-                        .child(self.button(
-                            "contacts-manage-done",
-                            t!("calendar-views-done"),
-                            "check",
-                            Action::Calendar(super::calendar_views::CalAction::Manage(false)),
-                            false,
-                            cx,
-                        )),
-                )
-                .child(self.contacts_settings_page(cx))
-                .into_any_element();
+            return self.view_settings_page(
+                (
+                    "contacts-manage-done",
+                    t!("contacts-contacts"),
+                    Action::Calendar(super::calendar_views::CalAction::Manage(false)),
+                ),
+                ("contacts-heading", t!("contacts-contacts-settings")),
+                self.contacts_settings_page(cx),
+                cx,
+            );
         }
         // The workspace's address books, or the one chosen.
-        let (cards, labels, filter) = self.contacts_by_book(cx);
-        let count = crate::manage::backend::contacts::people(&cards).len();
+        let all = self.contact_cards();
+        let (cards, labels, filter) = self.contacts_by_book(&all, cx);
+        let count = crate::manage::backend::contacts::people(cards.iter().copied()).len();
         let header = div()
             .flex()
             .flex_wrap()
@@ -176,7 +164,12 @@ impl MailApp {
     /// Contacts view's gear.
     pub(super) fn contacts_settings_page(&self, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
-        let cards = self.workspace_contacts();
+        // The cards as drawn (cached), not read again from the store.
+        let workspace = self.workspace().filter(|w| w.contacts.is_some());
+        let local_cards = self.contact_cards().iter().any(|(source, card)| {
+            workspace.is_none_or(|w| w.shows_contacts(source))
+                && !crate::manage::backend::contacts::from_server(card)
+        });
         let server = self.backend.primary_contacts_server();
         let first = server.is_some();
         let busy = self.contacts_busy;
@@ -402,21 +395,16 @@ impl MailApp {
                         false,
                         cx,
                     ))
-                    .when(
-                        cards
-                            .iter()
-                            .any(|c| !crate::manage::backend::contacts::from_server(c)),
-                        |d| {
-                            d.child(self.button(
-                                "contacts-clear",
-                                t!("contacts-remove-those-on-this-computer"),
-                                "trash",
-                                Action::ClearImportedContacts,
-                                false,
-                                cx,
-                            ))
-                        },
-                    ),
+                    .when(local_cards, |d| {
+                        d.child(self.button(
+                            "contacts-clear",
+                            t!("contacts-remove-those-on-this-computer"),
+                            "trash",
+                            Action::ClearImportedContacts,
+                            false,
+                            cx,
+                        ))
+                    }),
             ),
         );
         self.settings_column()
@@ -1501,18 +1489,22 @@ impl MailApp {
     /// The cards Contacts lists: the workspace's, of the address book
     /// chosen if one is; with each card's book's name (by uid) and the
     /// choice of book, where there's more than one.
-    fn contacts_by_book(
+    fn contacts_by_book<'a>(
         &self,
+        all: &'a [(String, crate::sync::carddav::Card)],
         cx: &Context<Self>,
     ) -> (
-        Vec<crate::sync::carddav::Card>,
+        Vec<&'a crate::sync::carddav::Card>,
         HashMap<String, String>,
         Option<AnyElement>,
     ) {
         use crate::manage::backend::Backend;
         let workspace = self.workspace().filter(|w| w.contacts.is_some());
         let shows = |id: &str| workspace.is_none_or(|w| w.shows_contacts(id));
-        let all = self.backend.contacts_by_source(shows);
+        // Borrowed from the cached cards: the view draws often, and cards
+        // carry their vCards and photos.
+        let all: Vec<&'a (String, crate::sync::carddav::Card)> =
+            all.iter().filter(|(source, _)| shows(source)).collect();
         let mut books: Vec<crate::manage::backend::contacts::AddressBook> = Vec::new();
         for b in self.backend.address_book_list() {
             if !shows(&b.source) {
@@ -1564,7 +1556,7 @@ impl MailApp {
         let mut labels = HashMap::new();
         let mut cards = Vec::new();
         for (source, card) in all {
-            let book = Backend::book_of(&books, &source, &card);
+            let book = Backend::book_of(&books, source, card);
             if let Some((s, h)) = &chosen
                 && book.is_none_or(|b| &b.source != s || &b.href != h)
             {
@@ -1713,7 +1705,7 @@ impl MailApp {
     /// the first letter of their names, each opening for editing.
     fn people_list(
         &self,
-        cards: &[crate::sync::carddav::Card],
+        cards: &[&crate::sync::carddav::Card],
         books: &HashMap<String, String>,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -1722,6 +1714,7 @@ impl MailApp {
         let filter = self.contact_filter.read(cx).value().trim().to_lowercase();
         let mut shown: Vec<&crate::sync::carddav::Card> = cards
             .iter()
+            .copied()
             .filter(|card| {
                 filter.is_empty()
                     || card.name.to_lowercase().contains(&filter)
@@ -1897,7 +1890,7 @@ impl MailApp {
                 let more = card.emails.len().saturating_sub(1);
                 let uid = card.uid.clone();
                 let on = self.contact_editing.as_deref() == Some(card.uid.as_str());
-                let mark = match card.photo_bytes().and_then(|b| photo_image(&b)) {
+                let mark = match self.contact_photo(card, cx) {
                     Some(image) => img(image).size(px(34.)).rounded_full().into_any_element(),
                     None if card.group => div()
                         .size(px(34.))
@@ -2004,18 +1997,146 @@ impl MailApp {
     }
 }
 
-/// A contact's embedded photo as an image to draw, where it decodes.
-fn photo_image(bytes: &[u8]) -> Option<std::sync::Arc<gpui::Image>> {
-    let format = match bytes {
-        [0x89, b'P', b'N', b'G', ..] => gpui::ImageFormat::Png,
-        [0xFF, 0xD8, ..] => gpui::ImageFormat::Jpeg,
-        [b'G', b'I', b'F', ..] => gpui::ImageFormat::Gif,
-        _ => return None,
-    };
-    Some(std::sync::Arc::new(gpui::Image::from_bytes(
-        format,
-        bytes.to_vec(),
-    )))
+/// The side of a contact's picture as kept: twice the list's 34-point
+/// avatar, for a 2× screen.
+const PHOTO_SIDE: u32 = 68;
+/// The most contacts' pictures kept (the list shows 200 at most).
+const PHOTOS_KEPT: usize = 400;
+
+/// The contacts' pictures as the list draws them: decoded once, off the
+/// window's thread, and made avatar-sized. Decoded from the card on each
+/// frame at their own size (a 1000-pixel photo is 4 MB), they filled GPUI's
+/// image cache and the window's atlas, and stayed there.
+#[derive(Default)]
+pub(super) struct ContactPhotos {
+    /// By card UID: which picture (`photo_key`), and it drawn (None while
+    /// it's decoded, or where it doesn't decode).
+    shown: HashMap<String, (u64, Option<Arc<RenderImage>>)>,
+}
+
+impl ContactPhotos {
+    /// Lets every picture go, out of the windows' atlases too.
+    fn forget(&mut self) {
+        for (_, (_, image)) in self.shown.drain() {
+            if let Some(image) = image {
+                crate::display::textures::retire_rendered(image);
+            }
+        }
+    }
+}
+
+/// Which picture `photo` is, told apart cheaply on each frame: its length
+/// and its ends (a picture changed changes them).
+fn photo_key(photo: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let bytes = photo.as_bytes();
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.len().hash(&mut h);
+    bytes[..bytes.len().min(256)].hash(&mut h);
+    bytes[bytes.len().saturating_sub(256)..].hash(&mut h);
+    h.finish()
+}
+
+/// A contact's embedded photo (a `data:` URI) as a square avatar to draw,
+/// where it decodes.
+fn photo_avatar(photo: &str) -> Option<Arc<RenderImage>> {
+    let bytes = crate::sync::carddav::photo_data(photo)?;
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .ok()?;
+    reader.limits(super::tools::preview_limits());
+    let image = reader.decode().ok()?;
+    drop(bytes);
+    let image = image.resize_to_fill(
+        PHOTO_SIDE,
+        PHOTO_SIDE,
+        image::imageops::FilterType::Triangle,
+    );
+    let mut rgba = image.to_rgba8();
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(rgba)])))
+}
+
+impl MailApp {
+    /// `card`'s picture, avatar-sized, once decoded: asked for here (off
+    /// the window's thread) the first time it's drawn.
+    fn contact_photo(
+        &self,
+        card: &crate::sync::carddav::Card,
+        cx: &Context<Self>,
+    ) -> Option<Arc<RenderImage>> {
+        if card.photo.is_empty() {
+            return None;
+        }
+        let key = photo_key(&card.photo);
+        let mut photos = self.contact_photos.borrow_mut();
+        if let Some((kept, image)) = photos.shown.get(&card.uid)
+            && *kept == key
+        {
+            return image.clone();
+        }
+        if photos.shown.len() >= PHOTOS_KEPT {
+            photos.forget();
+        }
+        if let Some((_, Some(old))) = photos.shown.insert(card.uid.clone(), (key, None)) {
+            crate::display::textures::retire_rendered(old);
+        }
+        drop(photos);
+        let uid = card.uid.clone();
+        let photo = card.photo.clone();
+        cx.spawn(async move |this, cx| {
+            let decoding = cx
+                .background_executor()
+                .spawn(async move { photo_avatar(&photo) });
+            let Some(image) = decoding.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                let mut photos = this.contact_photos.borrow_mut();
+                match photos.shown.get_mut(&uid) {
+                    Some((kept, slot)) if *kept == key && slot.is_none() => {
+                        *slot = Some(image);
+                        cx.notify();
+                    }
+                    _ => crate::display::textures::retire_rendered(image),
+                }
+            });
+        })
+        .detach();
+        None
+    }
+
+    /// The Contacts view closed: its pictures go.
+    pub(super) fn forget_contact_photos(&mut self) {
+        self.contact_photos.get_mut().forget();
+        self.contact_cards.get_mut().take();
+    }
+
+    /// Every contacts source's cards (source id, card), read from the store
+    /// only when its preferences changed since last time: the view asks as
+    /// it draws. Only changes to the cards or the sources count, not the
+    /// other preferences written as mail syncs.
+    fn contact_cards(&self) -> SourcedCards {
+        let revision = self.backend.store.records_revision();
+        if let Some((seen, cards)) = &*self.contact_cards.borrow()
+            && *seen == revision
+        {
+            return cards.clone();
+        }
+        // Kept for as long as the window is open: without the server's
+        // vCard and the photo as first read, which the view doesn't show
+        // and which repeat the photo (editing reads the card again).
+        let mut cards = self.backend.contacts_by_source(|_| true);
+        for (_, card) in &mut cards {
+            card.vcard = String::new();
+            card.photo_read = String::new();
+        }
+        let cards = std::rc::Rc::new(cards);
+        *self.contact_cards.borrow_mut() = Some((revision, cards.clone()));
+        cards
+    }
 }
 
 #[cfg(test)]

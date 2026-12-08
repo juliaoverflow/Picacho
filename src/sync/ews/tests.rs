@@ -103,6 +103,8 @@ pub(crate) struct Fake {
     pub no_access: Vec<String>,
     /// What Autodiscover's AlternateMailboxes lists: (type, address, name).
     pub alternate: Vec<(String, String, String)>,
+    /// The EWS address POX Autodiscover answers, other than this server's.
+    pub ews_url: Option<String>,
 }
 
 impl Fake {
@@ -134,6 +136,7 @@ impl Fake {
             shared_saves: Vec::new(),
             no_access: Vec::new(),
             alternate: Vec::new(),
+            ews_url: None,
         };
         f.folders.push(FakeFolder {
             id: "root".into(),
@@ -590,7 +593,8 @@ impl Fake {
         }
         self.signed_in += 1;
         let text = String::from_utf8_lossy(&r.body).into_owned();
-        let url = format!("http://127.0.0.1:{}/EWS/Exchange.asmx", self.port());
+        let ours = format!("http://127.0.0.1:{}/EWS/Exchange.asmx", self.port());
+        let url = self.ews_url.clone().unwrap_or(ours);
         // A server with POX turned off: SOAP Autodiscover only.
         if r.path.starts_with("/nopox/") && r.path.ends_with("/autodiscover.xml") {
             return (404, "text/plain".into(), Vec::new(), Vec::new());
@@ -1963,6 +1967,30 @@ fn autodiscover_keeps_the_password_in_the_domain() -> Result<()> {
     Ok(())
 }
 
+/// An EWS address outside the address's domain isn't taken (and so isn't
+/// signed in to): whoever answers at the domain may be a website's host.
+#[test]
+fn autodiscover_takes_no_ews_address_outside_the_domain() -> Result<()> {
+    let mut fake = Fake::new("secret");
+    fake.ews_url = Some("https://attacker.example/EWS/Exchange.asmx".into());
+    let (server, fake) = serve(fake);
+    let base = server.base.clone();
+    let well_known = move |_: &str| vec![format!("{base}/autodiscover/autodiscover.xml")];
+    let auth = Auth::Ntlm(ntlm::Identity::new("CORP\\qa", "secret"));
+    let found = autodiscover_with(
+        "ana@old.example",
+        &auth,
+        tls(),
+        &Places {
+            well_known: &well_known,
+            fallbacks: &|_, _| Vec::new(),
+        },
+    )?;
+    assert_eq!(found, None);
+    drop(fake);
+    Ok(())
+}
+
 #[test]
 fn autodiscover_signs_in_nowhere_at_the_bare_domain() -> Result<()> {
     assert!(
@@ -2127,7 +2155,7 @@ fn basic_sign_in_is_never_a_silent_fallback() -> Result<()> {
             &url,
             &chosen,
             "text/xml",
-            b"",
+            bytes::Bytes::new(),
             &binding,
             Reach::Autodiscover
         )
@@ -2405,7 +2433,7 @@ fn exchange_pins_are_written_and_read() {
 }
 
 /// The server's version is read from an answer's SOAP header, for
-/// Settings → Diagnostics: its plain attributes only, each cut short.
+/// Settings → Developer → Sync Diagnostics: its plain attributes only, each cut short.
 #[test]
 fn server_version_is_read_from_the_header() {
     let answer = r#"<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Header><h:ServerVersionInfo MajorVersion="15" MinorVersion="2" MajorBuildNumber="1544" MinorBuildNumber="4" Version="V2017_07_11" xmlns:h="http://schemas.microsoft.com/exchange/services/2006/types" xmlns="http://schemas.microsoft.com/exchange/services/2006/types"/></s:Header><s:Body/></s:Envelope>"#;
@@ -2498,4 +2526,26 @@ fn shared_mailboxes_come_from_autodiscover() -> Result<()> {
     );
     assert!(alternate_mailboxes("<r><AlternateMailbox>", "qa@corp.example").is_empty());
     Ok(())
+}
+
+/// Base64 wrapped in lines, as Exchange sends it, decodes a piece at a time
+/// to what it was, past a piece's length and with padding at the end; a
+/// MIME body is encoded into the request in place.
+#[test]
+fn base64_reads_and_writes_without_copies_of_its_own() {
+    use base64::Engine as _;
+    for len in [0, 1, 2, 3, 12_287, 12_288, 12_289, 100_001] {
+        let bytes: Vec<u8> = (0..len).map(|i| (i * 7 % 251) as u8).collect();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let wrapped: String = encoded
+            .as_bytes()
+            .chunks(76)
+            .map(|line| format!("{}\r\n ", std::str::from_utf8(line).unwrap()))
+            .collect();
+        assert_eq!(unb64(&wrapped).unwrap(), bytes, "{len}");
+        let mut out = b"<a>".to_vec();
+        b64_into(&mut out, &bytes);
+        assert_eq!(out, format!("<a>{encoded}").into_bytes(), "{len}");
+    }
+    assert!(unb64("not base64!").is_err());
 }

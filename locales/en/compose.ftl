@@ -56,3 +56,5 @@ compose-merge-resuming = { $count ->
 compose-saved-to-drafts = Saved to Drafts
 compose-this-message-cant-be-edited-as-new = This message's account isn't set up here, so it can't be edited as a new message.
 compose-the-message-couldnt-be-opened-as-new = The message couldn't be opened as a new message: { $e }
+
+compose-plus-tag-refused = { $error } From is { $from } again: send again to send from it. Replies from { $from } now go from it rather than from its plus addresses, until a plus address of it goes.

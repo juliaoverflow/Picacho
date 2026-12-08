@@ -534,6 +534,45 @@ mod tests {
         assert!(bos.list()[0].revoked && !bos.list()[0].secret);
     }
 
+    /// A lookup's newer copy of a key kept (its owner revoked it, or
+    /// renewed it) is merged into it: revoked, it's no longer encrypted
+    /// to, and its encryption state says so; renewed, an expired key is
+    /// encrypted to again. Keys not kept aren't added.
+    #[test]
+    fn refreshed_keys_take_their_owners_revocations_and_renewals() {
+        let ana = test_key("Ana <ana@example.org>", "");
+        let mut bos = Keyring::default();
+        let public = |k: &SignedSecretKey| {
+            SignedPublicKey::from(k.clone())
+                .to_armored_string(ArmorOptions::default())
+                .unwrap()
+        };
+        bos.import(&public(&ana), "").unwrap();
+        assert!(bos.has_public_for("ANA@example.org"));
+        assert!(bos.encryption_state("ana@example.org").usable());
+        // The same copy changes nothing; a stranger's key isn't added.
+        assert!(!bos.refresh_from(public(&ana).as_bytes()));
+        let cy = test_key("Cy <cy@example.net>", "");
+        assert!(!bos.refresh_from(public(&cy).as_bytes()));
+        assert!(!bos.has_public_for("cy@example.net"));
+        // Garbage changes nothing.
+        assert!(!bos.refresh_from(b"not a key"));
+        let revoked = revocation_certificate(&ana, RevocationReason::Compromised, "").unwrap();
+        assert!(bos.refresh_from(revoked.as_bytes()));
+        assert_eq!(
+            bos.encryption_state("ana@example.org"),
+            crate::manage::compose_rules::KeyState::Revoked
+        );
+        // An expired key, renewed by its owner since.
+        let lapsed = super::lapsed_test_key("Di <di@example.org>");
+        let mut eds = Keyring::default();
+        eds.import(&public(&lapsed), "").unwrap();
+        assert!(!eds.encryption_state("di@example.org").usable());
+        let renewed = set_expiry(&lapsed, None).unwrap();
+        assert!(eds.refresh_from(public(&renewed).as_bytes()));
+        assert!(eds.encryption_state("di@example.org").usable());
+    }
+
     /// A key as `test_key` makes them, but made `days` ago.
     fn key_made_days_ago(uid: &str, days: u32) -> SignedSecretKey {
         use pgp::composed::{EncryptionCaps, KeyType, SecretKeyParamsBuilder, SubkeyParamsBuilder};

@@ -213,17 +213,9 @@ fn identities(config: &Path) -> (Vec<Identity>, String) {
         let get = |k: &str| file.text(group, k);
         let signature = match get("Signature Type").to_ascii_lowercase().as_str() {
             "inline" => get("Inline Signature"),
-            "file" => {
-                let path = resource_path(&get("Signature File"));
-                path.and_then(|p| {
-                    std::fs::metadata(&p)
-                        .ok()
-                        .filter(|m| m.is_file() && m.len() <= 64 * 1024)
-                        .and_then(|_| std::fs::read(&p).ok())
-                })
-                .map(|b| String::from_utf8_lossy(&b).into_owned())
-                .unwrap_or_default()
-            }
+            "file" => resource_path(&get("Signature File"))
+                .and_then(|p| super::signature_file(&p, config))
+                .unwrap_or_default(),
             // A command's output isn't run for; none.
             _ => String::new(),
         };
@@ -971,7 +963,7 @@ pub(super) mod akonadi {
             }
             let status = flags.get(&item).map(|f| status_of(f));
             add(Some(MboxMessage {
-                raw: archive::crlf(&raw),
+                raw: archive::into_crlf(raw),
                 received: None,
                 status,
             }))?;

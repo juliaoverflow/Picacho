@@ -533,3 +533,19 @@ settings-shared-mailboxes-looking = Procurando…
 settings-shared-mailboxes-none = Nenhuma caixa de correio compartilhada que você possa adicionar.
 
 settings-shared-mailboxes-add = Adicionar
+
+settings-search-placeholder = Buscar nos Ajustes
+
+settings-search-results =
+    { $count ->
+        [one] Um resultado
+       *[other] { $count } resultados
+    }
+
+settings-search-nothing = Nada nos Ajustes corresponde a “{ $query }”.
+
+settings-search-a-page = Página dos Ajustes
+
+settings-search-under = Em “{ $parent }”
+
+settings-search-change-to-show = Altere “{ $parent }” para mostrar “{ $setting }”.

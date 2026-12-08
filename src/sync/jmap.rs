@@ -619,10 +619,13 @@ pub struct SieveScript {
 }
 
 /// Notes what a JMAP session document (`session`, from `at`) says the
-/// server can do, for Settings → Diagnostics: its capability URIs, and
+/// server can do, for Settings → Developer → Sync Diagnostics: its capability URIs, and
 /// the core limits it sets (RFC 8620 §2), which decide how requests are
 /// split. Nothing of the accounts it names, nor the user name.
 fn note_session(at: &url::Url, session: &Value) {
+    if !crate::sync::health::enabled() {
+        return;
+    }
     let caps = &session["capabilities"];
     let listed: Vec<&str> = caps
         .as_object()
@@ -929,13 +932,17 @@ impl Session {
         at: &str,
     ) -> Result<Self> {
         let caps = &v["capabilities"];
-        // The session's endpoints get the credentials with every request:
-        // only within the session resource's own registrable domain, as
-        // its redirects are (`session_redirect_allowed`). A session
-        // document naming any other host would send them there.
+        // The session's endpoints get the credentials with every request,
+        // and may be on another domain than the session resource: Fastmail's
+        // downloads are at a data centre's host under
+        // `fastmailusercontent.com`. They're taken as the session document
+        // names them (RFC 8620 §2), over https: it came from the server
+        // that was just given the credentials, reached over verified TLS
+        // through redirects kept within the entered domain
+        // (`session_redirect_allowed`), so naming another host grants it
+        // nothing it doesn't already have.
         let home = url::Url::parse(at)
             .with_context(|| t!("sync-jmap-the-jmap-sessions-isnt-an-address", key = "url"))?;
-        let pinned = |parsed: &url::Url| session_redirect_allowed(&home, parsed);
         note_session(&home, v);
         ensure!(
             caps.get(MAIL).is_some(),
@@ -1031,7 +1038,6 @@ impl Session {
                 parsed.scheme() == "https" || cfg!(test),
                 t!("sync-jmap-the-jmap-servers-doesnt-use-https", key = key)
             );
-            pinned(&parsed)?;
             Ok(u.to_owned())
         };
         Ok(Self {
@@ -1071,13 +1077,7 @@ impl Session {
             websocket_url: caps[WEBSOCKET]["url"]
                 .as_str()
                 .filter(|u| u.starts_with("wss://") || cfg!(test))
-                .filter(|u| {
-                    // Its host checked as an https one's would be.
-                    let as_http = u
-                        .replacen("wss://", "https://", 1)
-                        .replacen("ws://", "http://", 1);
-                    url::Url::parse(&as_http).is_ok_and(|parsed| pinned(&parsed).is_ok())
-                })
+                .filter(|u| url::Url::parse(u).is_ok())
                 .filter(|_| caps[WEBSOCKET]["supportsPush"].as_bool() != Some(false))
                 .unwrap_or_default()
                 .to_owned(),
@@ -1414,8 +1414,11 @@ impl Session {
         if !status.is_success() {
             return Err(problem(status, &text));
         }
-        let v: Value = serde_json::from_str(&text)
+        let mut v: Value = serde_json::from_str(&text)
             .with_context(|| t!("sync-jmap-the-jmap-servers-reply-isnt-json"))?;
+        // Parsed: the text (up to `REPLY_LIMIT`) goes before the answers
+        // are taken out of the value.
+        drop(text);
         if let Some(state) = v["sessionState"].as_str()
             && !self.session_state.is_empty()
             && state != self.session_state
@@ -1425,10 +1428,11 @@ impl Session {
         if let (Some(ids), Some(back)) = (created.as_mut(), v["createdIds"].as_object()) {
             ids.extend(back.clone());
         }
-        let responses = v["methodResponses"]
-            .as_array()
+        let responses = v
+            .get_mut("methodResponses")
+            .and_then(Value::as_array_mut)
             .with_context(|| t!("sync-jmap-the-jmap-servers-reply-has-no"))?;
-        Ok(answers(calls, responses))
+        Ok(answers(calls, std::mem::take(responses)))
     }
     /// One method call's response arguments.
     fn one(&self, name: &str, args: Value) -> Result<Value> {
@@ -4656,7 +4660,7 @@ impl Answer {
 /// Each call's answer, in the calls' order, from a reply's method responses:
 /// matched by call id (RFC 8620 §3.4), as a server may answer in another
 /// order or add implied responses with the same id.
-fn answers(calls: &[(&str, Value)], responses: &[Value]) -> Vec<Answer> {
+fn answers(calls: &[(&str, Value)], responses: Vec<Value>) -> Vec<Answer> {
     let mut out: Vec<Answer> = calls
         .iter()
         .map(|(name, _)| Answer {
@@ -4665,7 +4669,8 @@ fn answers(calls: &[(&str, Value)], responses: &[Value]) -> Vec<Answer> {
             error: None,
         })
         .collect();
-    for r in responses {
+    // Each response's arguments moved into its answer, not copied.
+    for mut r in responses {
         let Some(i) = r[2]
             .as_str()
             .and_then(|id| id.strip_prefix('c'))
@@ -4683,7 +4688,8 @@ fn answers(calls: &[(&str, Value)], responses: &[Value]) -> Vec<Answer> {
                 answer.error = Some(MethodError::from_response(answer.method.clone(), &r[1]));
             }
         } else {
-            answer.responses.push((name.to_owned(), r[1].clone()));
+            let name = name.to_owned();
+            answer.responses.push((name, r[1].take()));
         }
     }
     out
@@ -4908,7 +4914,7 @@ mod tests {
             json!(["Email/get", { "list": [] }, "c9"]),
             json!(["Email/get", { "list": [] }, "c01"]),
         ];
-        let out = answers(&calls, &responses);
+        let out = answers(&calls, responses.to_vec());
         assert_eq!(out.len(), 3);
         assert_eq!(out[0].value().unwrap()["created"]["m"]["id"], "M1");
         assert_eq!(out[1].value().unwrap()["created"]["s"]["id"], "S1");
@@ -4921,13 +4927,13 @@ mod tests {
         // Other refusals stay MethodErrors, naming their method.
         let out = answers(
             &calls[..1],
-            &[json!(["error", { "type": "invalidArguments" }, "c0"])],
+            vec![json!(["error", { "type": "invalidArguments" }, "c0"])],
         );
         let e = out[0].value().unwrap_err();
         assert!(!must_resync(&e));
         assert!(e.to_string().contains("refused Email/import"), "{e}");
         // A call the server didn't answer.
-        let out = answers(&calls[..1], &[]);
+        let out = answers(&calls[..1], Vec::new());
         assert!(out[0].value().is_err());
     }
 

@@ -65,3 +65,26 @@ preview-pdf-page-size-invalid = Размер этой страницы недо�
 preview-pdf-page-unreadable = Не удалось нарисовать эту страницу.
 preview-pdf-too-slow = Эта страница рисовалась слишком долго, поэтому рисование остановлено.
 preview-pdf-renderer-stopped = Не удалось нарисовать страницы PDF: рисование остановилось, возможно, потому что файлу нужно слишком много памяти.
+
+preview-document = Документ
+preview-summary-word = { $blocks ->
+        [one] Документ · { $blocks } абзац
+        [few] Документ · { $blocks } абзаца
+        [many] Документ · { $blocks } абзацев
+       *[other] Документ · { $blocks } абзаца
+    }
+preview-summary-sheets = { $sheets ->
+        [one] { $sheets } лист
+        [few] { $sheets } листа
+        [many] { $sheets } листов
+       *[other] { $sheets } листа
+    }
+preview-sheet-number = Лист { $n }
+preview-pdf-encrypted-ask = Этот PDF защищён паролем. Введите его, чтобы показать страницы и текст.
+preview-pdf-password = Пароль
+preview-pdf-unlock = Открыть
+preview-pdf-wrong-password = Этот пароль не открывает этот PDF.
+preview-pdf-password-kept = Пароль используется только чтобы открыть этот PDF здесь и забывается, когда просмотр закрывается.
+preview-pdf-unsupported-encryption = Этот PDF зашифрован способом, который Picacho не может прочитать.
+preview-pdf-text-progress = Чтение текста PDF: страница { $page } из { $count }…
+preview-pdf-no-text = В этом PDF нет текста, который можно прочитать: его страницы, возможно, изображения (скан).

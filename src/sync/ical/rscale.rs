@@ -89,7 +89,15 @@ fn parse_rule(text: &str) -> Option<ScaleRule> {
         match k.trim().to_ascii_uppercase().as_str() {
             "RSCALE" => scale = Some(kind_of(v)?),
             "FREQ" => rule.freq = v.trim().to_ascii_uppercase(),
-            "INTERVAL" => rule.interval = v.trim().parse().ok().filter(|n| *n > 0)?,
+            // A step each period may take, one month or day at a time:
+            // bounded, so a rule can't ask billions of them.
+            "INTERVAL" => {
+                rule.interval = v
+                    .trim()
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=MAX_INTERVAL).contains(n))?
+            }
             "COUNT" => rule.count = v.trim().parse().ok(),
             "UNTIL" => rule.until = parse_time(v, &[]).map(|(t, _)| t),
             "BYMONTH" => {
@@ -128,6 +136,35 @@ fn parse_rule(text: &str) -> Option<ScaleRule> {
             _ => {}
         }
     }
+    // Each list once per value, within what the calendar has: each is
+    // gone through for every period.
+    fn tidy<T: Ord>(list: &mut Vec<T>, keep: impl Fn(&T) -> bool, most: usize) {
+        list.retain(|v| keep(v));
+        list.sort();
+        list.dedup();
+        list.truncate(most);
+    }
+    tidy(&mut rule.by_month, |(m, _)| (1..=14).contains(m), 28);
+    tidy(
+        &mut rule.by_month_day,
+        |d| *d != 0 && (-31..=31).contains(d),
+        62,
+    );
+    tidy(
+        &mut rule.by_year_day,
+        |d| *d != 0 && (-390..=390).contains(d),
+        780,
+    );
+    tidy(
+        &mut rule.by_set_pos,
+        |d| *d != 0 && (-390..=390).contains(d),
+        780,
+    );
+    rule.by_day.retain(|(n, _)| (-53..=53).contains(n));
+    rule.by_day
+        .sort_by_key(|(n, w)| (*n, w.num_days_from_monday()));
+    rule.by_day.dedup();
+    rule.by_day.truncate(7 * 107);
     rule.scale = scale?;
     matches!(
         rule.freq.as_str(),
@@ -135,6 +172,10 @@ fn parse_rule(text: &str) -> Option<ScaleRule> {
     )
     .then_some(rule)
 }
+
+/// The longest INTERVAL taken: a thousand years of months, weeks or
+/// days, or ten thousand years.
+const MAX_INTERVAL: u32 = 12_000;
 
 type CalDate<'a> = Date<Ref<'a, AnyCalendar>>;
 
@@ -336,7 +377,12 @@ pub(super) fn rscale_starts(series: &Event, from: i64, to: i64) -> Option<Vec<i6
     match rule.freq.as_str() {
         "YEARLY" => {
             for i in 0..PERIODS {
-                let year = year0 + (i as i32) * rule.interval as i32;
+                let Some(year) = (i as i32)
+                    .checked_mul(rule.interval as i32)
+                    .and_then(|n| n.checked_add(year0))
+                else {
+                    break;
+                };
                 let mut period: Vec<CalDate> = Vec::new();
                 if !rule.by_year_day.is_empty() {
                     let Some(first) = scale.first_of(year, Month::new(1)) else {
@@ -377,6 +423,10 @@ pub(super) fn rscale_starts(series: &Event, from: i64, to: i64) -> Option<Vec<i6
                 if i > 0 {
                     for _ in 0..rule.interval {
                         first = scale.plus(&first, i64::from(first.days_in_month()));
+                        // Past the end already: no need to step further.
+                        if scale.naive(&first).is_some_and(|n| n > last_day) {
+                            break;
+                        }
                     }
                 }
                 let m = first.month().to_input();
@@ -575,6 +625,20 @@ mod tests {
             ),
             ["20120229", "20130228", "20140228"]
         );
+    }
+
+    /// An interval of billions isn't stepped through a month at a time:
+    /// refused, and the longest taken ends at once.
+    #[test]
+    fn huge_intervals_cost_nothing() {
+        let started = std::time::Instant::now();
+        let huge = series("20130210", "RSCALE=HEBREW;FREQ=MONTHLY;INTERVAL=4294967295");
+        assert!(rscale_starts(&huge, huge.start, huge.start + 400 * 86_400).is_none());
+        let long = series("20130210", "RSCALE=HEBREW;FREQ=MONTHLY;INTERVAL=12000");
+        assert_eq!(first(&long, 3), ["20130210"]);
+        let yearly = series("20130210", "RSCALE=CHINESE;FREQ=YEARLY;INTERVAL=12000");
+        assert_eq!(first(&yearly, 3), ["20130210"]);
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
 
     #[test]

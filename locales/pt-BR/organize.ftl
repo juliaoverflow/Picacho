@@ -389,3 +389,8 @@ organize-extensions-refused = { $count ->
     [one] Ela pediu uma coisa que não é permitida, e isso foi deixado de fora.
    *[other] Ela pediu { $count } coisas que não são permitidas, e isso foi deixado de fora.
 }
+
+# A conversation's row in the message list, shown as a tree of its replies
+organize-open-conversation = Abrir conversa
+
+organize-close-conversation = Fechar conversa

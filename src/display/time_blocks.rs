@@ -279,6 +279,10 @@ impl MailApp {
                     .collect();
                 anyhow::ensure!(!found.is_empty(), t!("calendar-views-focus-gone"));
                 let total: i64 = found.iter().map(FocusItem::length).sum();
+                // Free time as the calendars say it now, not as last read.
+                if !matches!(at, BlockAt::Time(_)) {
+                    b.refresh_stale_calendars(sched::STALE);
+                }
                 let start = match at {
                     BlockAt::Time(t) => t,
                     BlockAt::Day(day) => {

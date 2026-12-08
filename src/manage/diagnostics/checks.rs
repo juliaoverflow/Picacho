@@ -1,4 +1,4 @@
-//! The checks Settings → Diagnostics runs when asked (never on its own):
+//! The checks Settings → Developer → Sync Diagnostics runs when asked (never on its own):
 //!
 //! - each of an account's servers: a TLS handshake of its own (through
 //!   STARTTLS where the account uses it), saying the version and cipher
@@ -230,6 +230,37 @@ pub struct Checks {
 /// looked up under `selectors`. Blocks: many network round trips, several
 /// at once on threads of their own.
 pub fn run(a: &Account, endpoints: &[Endpoint], selectors: &[String]) -> Checks {
+    let (endpoints, domain) = std::thread::scope(|scope| {
+        let domain = scope.spawn(|| {
+            let _route = crate::sync::proxy::scope(&a.id);
+            email_domain(&a.email).map(|d| check_domain(&d, &a.email, selectors))
+        });
+        let endpoints = check_endpoints(Some(&a.id), endpoints);
+        (endpoints, domain.join().ok().flatten())
+    });
+    Checks {
+        account: a.id.clone(),
+        at: chrono::Utc::now().timestamp(),
+        endpoints,
+        domain,
+    }
+}
+
+/// Checks servers alone (`endpoints`), recorded as `id`'s: the calendar
+/// and contacts sources that use no mail account (`diagnostics::PIM`), by
+/// the network of no account in particular.
+pub fn run_servers(id: &str, endpoints: &[Endpoint]) -> Checks {
+    Checks {
+        account: id.to_owned(),
+        at: chrono::Utc::now().timestamp(),
+        endpoints: check_endpoints(None, endpoints),
+        domain: None,
+    }
+}
+
+/// Each server's TLS and DANE, `AT_ONCE` at a time, by account `route`'s
+/// network where one is given.
+fn check_endpoints(route: Option<&str>, endpoints: &[Endpoint]) -> Vec<EndpointCheck> {
     let mut unique: Vec<&Endpoint> = Vec::new();
     for e in endpoints {
         if unique.len() < MOST_ENDPOINTS
@@ -245,11 +276,11 @@ pub fn run(a: &Account, endpoints: &[Endpoint], selectors: &[String]) -> Checks 
     let next = std::sync::atomic::AtomicUsize::new(0);
     let found: Vec<std::sync::Mutex<Option<EndpointCheck>>> =
         unique.iter().map(|_| std::sync::Mutex::new(None)).collect();
-    let domain = std::thread::scope(|scope| {
+    std::thread::scope(|scope| {
         for _ in 0..AT_ONCE.min(unique.len()) {
             scope.spawn(|| {
                 // The account's network, on this thread too.
-                let _route = crate::sync::proxy::scope(&a.id);
+                let _route = route.map(crate::sync::proxy::scope);
                 loop {
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some(endpoint) = unique.get(i) else { break };
@@ -265,21 +296,11 @@ pub fn run(a: &Account, endpoints: &[Endpoint], selectors: &[String]) -> Checks 
                 }
             });
         }
-        let domain = scope.spawn(|| {
-            let _route = crate::sync::proxy::scope(&a.id);
-            email_domain(&a.email).map(|d| check_domain(&d, &a.email, selectors))
-        });
-        domain.join().ok().flatten()
     });
-    Checks {
-        account: a.id.clone(),
-        at: chrono::Utc::now().timestamp(),
-        endpoints: found
-            .into_iter()
-            .filter_map(|m| m.into_inner().unwrap_or_else(|e| e.into_inner()))
-            .collect(),
-        domain,
-    }
+    found
+        .into_iter()
+        .filter_map(|m| m.into_inner().unwrap_or_else(|e| e.into_inner()))
+        .collect()
 }
 
 /// An address's domain, in its ASCII form, where it is a domain name that

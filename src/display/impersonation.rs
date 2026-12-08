@@ -295,9 +295,10 @@ impl MailApp {
             t!("settings-warn-about-look-alike-senders-caption"),
             warn,
         ))
-        .when(checks.warn && !checks.trusted.is_empty(), |d| {
-            d.row(
-                self.setting(
+        .when(!checks.trusted.is_empty(), |d| {
+            let parent = t!("settings-warn-about-look-alike-senders");
+            self.shown_with(d, checks.warn, parent, |d| {
+                d.row(self.setting(
                     t!("settings-trusted-senders"),
                     t!("settings-trusted-senders-caption"),
                     div().flex().flex_col().gap_2().children(
@@ -318,8 +319,8 @@ impl MailApp {
                                 ))
                         }),
                     ),
-                ),
-            )
+                ))
+            })
         })
     }
 }

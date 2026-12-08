@@ -777,7 +777,7 @@ fn deleting_an_attachment_asks_then_shows_the_message_without_it(cx: &mut TestAp
     let (view, cx) = super::tests::open(store.clone(), cx);
     view.update(cx, |this, cx| {
         this.load_generation += 1;
-        this.messages = vec![m.clone(), draft.clone()];
+        this.messages = vec![m.clone(), draft.clone()].into();
         this.filter(cx);
     });
     view.read_with(cx, |this, _| {

@@ -20,11 +20,16 @@ const CAN_OPEN: bool = !cfg!(any(target_os = "android", target_os = "ios"));
 /// Developer's subtabs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum DevTab {
-    /// Diagnostics, data locations, the phone preview and Config.
+    /// Diagnostics, data locations and the phone preview.
     #[default]
     General,
+    /// Config: the values builds take from .env, set in the app.
+    Config,
     /// The logs' last lines.
     Logs,
+    /// Sync Diagnostics (`account_diagnostics`): off until turned on;
+    /// then each account's servers, connections, syncs and checks.
+    Sync,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -204,6 +209,9 @@ impl MailApp {
                 if tab == DevTab::Logs {
                     self.dev_action(DevAction::RefreshLogs, w, cx);
                 }
+                if tab == DevTab::Sync {
+                    self.load_diagnostics(cx);
+                }
             }
             DevAction::CopyDiagnostics => {
                 cx.write_to_clipboard(ClipboardItem::new_string(diagnostics()));
@@ -294,7 +302,9 @@ impl MailApp {
             "developer-tabs",
             [
                 (t!("developer-tab-general"), DevTab::General),
+                (t!("app-config-title"), DevTab::Config),
                 (t!("developer-tab-logs"), DevTab::Logs),
+                (t!("diagnostics-tab"), DevTab::Sync),
             ]
             .into_iter()
             .map(|(label, t)| {
@@ -307,7 +317,7 @@ impl MailApp {
             .collect(),
             cx,
         )
-        .max_w(px(320.))
+        .max_w(px(480.))
     }
 
     /// The subtab shown.
@@ -315,7 +325,7 @@ impl MailApp {
         self.developer.tab
     }
 
-    /// Developer's General sections above Config.
+    /// Developer's General sections.
     pub(super) fn developer_tools(&self, cx: &Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![
             self.diagnostics_group(cx).into_any_element(),

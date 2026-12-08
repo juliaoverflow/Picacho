@@ -8,7 +8,7 @@
 //! chosen by hand stays, with a question before sending.
 use super::*;
 use crate::manage::compose_rules::{
-    self, Level, Matcher, Method, Outcome, Readiness, Sender, SignatureOutcome,
+    self, DraftRules, Level, Matcher, Method, Outcome, Readiness, Sender, SignatureOutcome,
 };
 use crate::manage::composing::Signature;
 use crate::manage::openpgp::Keyring;
@@ -53,15 +53,6 @@ pub(in crate::display::ui) struct RulesState {
     key: Option<RulesKey>,
     /// What the rules decide for the draft as it is now.
     pub(super) outcome: Outcome,
-    /// The format before a rule changed it, to go back to once none asks.
-    format_before: Option<bool>,
-    /// The format was chosen by hand: rules leave it.
-    format_by_hand: bool,
-    /// Encryption (on, with S/MIME) before a rule turned it on, to go back
-    /// to once none asks.
-    encryption_before: Option<(bool, bool)>,
-    /// Encryption was turned on or off, or its kind switched, by hand.
-    encryption_by_hand: bool,
     /// Edits since the last change to the recipients, so only the latest
     /// waits out `SETTLE`.
     pending: u64,
@@ -86,10 +77,6 @@ impl RulesState {
             matcher: self.matcher.take(),
             key: self.key.take(),
             outcome: std::mem::take(&mut self.outcome),
-            format_before: self.format_before,
-            format_by_hand: self.format_by_hand,
-            encryption_before: self.encryption_before,
-            encryption_by_hand: self.encryption_by_hand,
             ..Self::default()
         }
     }
@@ -186,28 +173,48 @@ impl Composer {
         .detach();
     }
 
-    /// The rules applied as a composer opens: all of them to a new
-    /// message; to a draft written before, only the encryption they
-    /// require (its format and signature were settled as it was written:
-    /// they follow the rules again once its sender or recipients change).
+    /// The rules applied as a composer opens. A draft keeps what was
+    /// chosen by hand and what the rules changed (`Draft::rules`), so a
+    /// saved one is reopened as it was left, the rules applied again to
+    /// what wasn't chosen by hand; one never under rules (from before
+    /// them, or another app) keeps its format, as if chosen by hand. The
+    /// signature in its body is its own (`Draft::signature`), swapped for
+    /// the rules' where it is there unchanged.
     pub(in crate::display::ui) fn start_rules(
         &mut self,
         fresh: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if fresh || self.rules.key.is_some() {
+        // Moved from another composer, its state with it.
+        if self.rules.key.is_some() {
             self.apply_rules(None, window, cx);
             return;
         }
-        let Some((key, outcome)) = self.resolve_rules(cx) else {
+        if fresh {
+            self.draft.rules.get_or_insert_with(Default::default);
+            self.apply_rules(None, window, cx);
             return;
-        };
-        self.rules.key = Some(key);
-        self.rules.outcome = outcome;
-        if self.apply_rules_encryption() {
-            self.changed(cx);
         }
+        self.draft.rules.get_or_insert(DraftRules {
+            format_by_hand: true,
+            ..Default::default()
+        });
+        let before = Signature {
+            text: self.draft.signature.clone(),
+            html: self.draft.signature_html.clone(),
+        };
+        self.apply_rules(Some(before), window, cx);
+    }
+
+    /// What the draft keeps of the rules, made where it had none.
+    fn draft_rules(&mut self) -> &mut DraftRules {
+        self.draft.rules.get_or_insert_with(Default::default)
+    }
+
+    /// `draft_rules`, read.
+    fn kept_rules(&self) -> DraftRules {
+        self.draft.rules.unwrap_or_default()
     }
 
     /// What the rules decide for the draft's sender and recipients now;
@@ -260,17 +267,18 @@ impl Composer {
         let mut changed = false;
         // The format first: the signature is then swapped in the format
         // it will be sent in, as the rule wrote it.
-        if !self.rules.format_by_hand {
+        if !self.kept_rules().format_by_hand {
             match self.rules.outcome.format.as_ref().map(|d| d.value) {
                 Some(formatted) => {
-                    self.rules.format_before.get_or_insert(self.draft.formatted);
+                    let now = self.draft.formatted;
+                    self.draft_rules().format_before.get_or_insert(now);
                     if self.draft.formatted != formatted && !self.editing_source() {
                         self.set_formatted(formatted, window, cx);
                         changed = true;
                     }
                 }
                 None => {
-                    if let Some(was) = self.rules.format_before.take()
+                    if let Some(was) = self.draft_rules().format_before.take()
                         && self.draft.formatted != was
                     {
                         self.set_formatted(was, window, cx);
@@ -295,18 +303,21 @@ impl Composer {
     /// it, or back as it was once none does. Returns whether it changed.
     fn apply_rules_encryption(&mut self) -> bool {
         let now = (self.draft.encrypt, self.draft.smime);
-        let e = &self.rules.outcome.encryption;
-        if e.required() {
-            self.rules.encryption_before.get_or_insert(now);
+        let (required, level, method) = {
+            let e = &self.rules.outcome.encryption;
+            (e.required(), e.level, e.method)
+        };
+        if required {
+            self.draft_rules().encryption_before.get_or_insert(now);
             self.draft.encrypt = true;
-            match e.method {
+            match method {
                 Method::OpenPgp => self.draft.smime = false,
                 Method::Smime => self.draft.smime = true,
                 _ => {}
             }
-        } else if e.level != Level::Prefer
-            && let Some((encrypt, smime)) = self.rules.encryption_before.take()
-            && !self.rules.encryption_by_hand
+        } else if level != Level::Prefer
+            && !self.kept_rules().encryption_by_hand
+            && let Some((encrypt, smime)) = self.draft_rules().encryption_before.take()
         {
             self.draft.encrypt = encrypt;
             self.draft.smime = smime;
@@ -351,7 +362,7 @@ impl Composer {
                 .background_executor()
                 .spawn(async move {
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        backend.rules_readiness(&recipients)
+                        backend.rules_readiness(&recipients, false)
                     }))
                     .ok()
                 })
@@ -381,7 +392,7 @@ impl Composer {
     /// is allowed, and encryption turned on where a rule prefers it and
     /// every recipient can be encrypted to. Not where chosen by hand.
     fn apply_readiness(&mut self) -> bool {
-        if self.rules.encryption_by_hand {
+        if self.kept_rules().encryption_by_hand {
             return false;
         }
         let Some(ready) = self.rules_readiness().cloned() else {
@@ -395,7 +406,7 @@ impl Composer {
                 self.draft.smime = method == Method::Smime;
             }
             Level::Prefer if !self.draft.encrypt && ready.ready(method) => {
-                self.rules.encryption_before.get_or_insert(now);
+                self.draft_rules().encryption_before.get_or_insert(now);
                 self.draft.encrypt = true;
                 self.draft.smime = method == Method::Smime;
             }
@@ -417,7 +428,7 @@ impl Composer {
             return;
         }
         self.draft.encrypt = !self.draft.encrypt;
-        self.rules.encryption_by_hand = true;
+        self.draft_rules().encryption_by_hand = true;
         self.changed(cx);
     }
 
@@ -439,7 +450,7 @@ impl Composer {
             return;
         }
         self.draft.smime = !self.draft.smime;
-        self.rules.encryption_by_hand = true;
+        self.draft_rules().encryption_by_hand = true;
         self.changed(cx);
     }
 
@@ -449,8 +460,9 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.rules.format_by_hand = true;
-        self.rules.format_before = None;
+        let kept = self.draft_rules();
+        kept.format_by_hand = true;
+        kept.format_before = None;
         let on = !self.draft.formatted;
         self.set_formatted(on, window, cx);
     }
@@ -477,10 +489,14 @@ impl Composer {
         // The keys as checked in the background, when that was for these
         // recipients and this keyring; else checked now.
         let ask = self.rules_ready_ask();
-        let ready = match &self.rules.readiness {
+        let mut ready = match &self.rules.readiness {
             Some((asked, ready)) if ask.as_ref() == Some(asked) => ready.clone(),
-            _ => self.backend.rules_readiness(&recipients),
+            _ => self.backend.rules_readiness(&recipients, false),
         };
+        // Revocation is checked as it is sent, with the lists fetched then
+        // (`Backend::enforce_rules`): only lists on this device were read
+        // here, so what they couldn't tell doesn't stop it yet.
+        ready.smime_unchecked.clear();
         let method = ready.choose(e.method, self.draft.smime);
         let Some(why) = compose_rules::blocked(&e, &ready, method) else {
             self.draft.smime = method == Method::Smime;
@@ -624,6 +640,26 @@ impl Composer {
                             e.method.label()
                         }
                     ),
+                ));
+            }
+            if let Some(ready) = ready.filter(|_| method == Method::Smime)
+                && let Some((address, why)) = ready.smime_unchecked.first()
+            {
+                lines.push((
+                    "warning",
+                    c.warning,
+                    if e.check_revocation {
+                        t!(
+                            "composer-rules-revocation-checked-when-sent",
+                            address = address
+                        )
+                    } else {
+                        t!(
+                            "composer-rules-revocation-unknown",
+                            address = address,
+                            why = why
+                        )
+                    },
                 ));
             }
             if let (Some(at), Some(ready)) = (self.draft.send_at, ready)

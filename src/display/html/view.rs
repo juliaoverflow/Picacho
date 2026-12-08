@@ -85,6 +85,8 @@ pub struct HtmlView {
     inline: Arc<InlineParts>,
     /// Whose network remote content is fetched by: the message's account's.
     route: crate::sync::proxy::Route,
+    /// What isn't loaded as a tracker (`set_tracker_policy`).
+    policy: Arc<crate::manage::spy_pixels::TrackerPolicy>,
     blocked: bool,
     /// Tracking is taken out of the links (see `manage::tracking`).
     clean_links: bool,
@@ -135,6 +137,23 @@ pub struct HtmlView {
     /// The trackers the email asked for and didn't get.
     trackers: super::BlockedTrackers,
 }
+/// A view dropped (a message window closed, on a phone its view goes with
+/// it) has no window to take its strips out of the atlas with: they're
+/// retired, for the main window to release as it draws. Otherwise they
+/// stayed in video memory for the session (tens of MB a message).
+impl Drop for HtmlView {
+    fn drop(&mut self) {
+        for (_, tile) in self.tiles.drain() {
+            crate::display::textures::retire_rendered(tile.image);
+        }
+        if let Some(thumbnail) = self.thumbnail.take() {
+            crate::display::textures::retire_rendered(thumbnail.image);
+        }
+        for image in self.retired.drain(..) {
+            crate::display::textures::retire_rendered(image);
+        }
+    }
+}
 impl EventEmitter<HtmlContextMenu> for HtmlView {}
 impl EventEmitter<HtmlLink> for HtmlView {}
 impl EventEmitter<HtmlReveal> for HtmlView {}
@@ -167,6 +186,7 @@ impl HtmlView {
             failed: false,
             inline: Default::default(),
             route: Default::default(),
+            policy: crate::manage::spy_pixels::built_in(),
             blocked: true,
             clean_links: false,
             dark: false,
@@ -228,7 +248,7 @@ impl HtmlView {
     pub fn started(&self, html: &std::rc::Rc<String>) -> (u64, bool) {
         (self.generation, std::rc::Rc::ptr_eq(&self.source, html))
     }
-    #[cfg(test)]
+    /// Whether an email is set (its worker running).
     pub fn has_document(&self) -> bool {
         self.worker.is_some()
     }
@@ -271,6 +291,23 @@ impl HtmlView {
         self.hover(None, cx);
         if had_document {
             cx.notify();
+        }
+    }
+    /// Withholds what `policy` says are trackers (the person's blocked
+    /// sites, their addresses) from now on: an email shown under another
+    /// policy is shown again by the next `set_content`.
+    pub fn set_tracker_policy(
+        &mut self,
+        policy: &Arc<crate::manage::spy_pixels::TrackerPolicy>,
+        cx: &mut Context<Self>,
+    ) {
+        if Arc::ptr_eq(&self.policy, policy) {
+            return;
+        }
+        let changed = *self.policy != **policy;
+        self.policy = policy.clone();
+        if changed && self.worker.is_some() {
+            self.clear(cx);
         }
     }
     /// Shows `html`, with remote content `blocked` or not, in light or `dark`
@@ -322,14 +359,12 @@ impl HtmlView {
         self.tone = tone;
         self.page = page_color(tone);
         self.height = 1.;
-        let shown = if clean_links {
-            crate::manage::tracking::clean_html_links(html)
-        } else {
-            html.into()
-        };
+        // Its links cleaned on the document's thread, not this one.
         self.worker = Some(worker::spawn_for(
             route,
-            shown.into_owned(),
+            self.policy.clone(),
+            html.to_owned(),
+            clean_links,
             inline.clone(),
             blocked,
             tone,
@@ -350,6 +385,19 @@ impl HtmlView {
         for image in self.retired.drain(..) {
             let _ = window.drop_image(image);
         }
+    }
+    /// Lets go of every painted strip and the thumbnail, in memory and on
+    /// the graphics card, while nothing shows them (the app gone to the
+    /// background): painted again, from the document kept, when next shown.
+    #[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
+    pub fn drop_strips(&mut self, window: &mut Window) {
+        self.retired
+            .extend(self.tiles.drain().map(|(_, tile)| tile.image));
+        self.retired
+            .extend(self.thumbnail.take().map(|thumbnail| thumbnail.image));
+        self.thumbnail_requested = None;
+        self.requested = HashMap::new();
+        self.release(window);
     }
     /// Brings the element with this id into view, once laid out (Find in
     /// Message): the view emits `HtmlReveal` for its owner to scroll.
@@ -581,6 +629,12 @@ impl HtmlView {
         window: &mut Window,
     ) -> Vec<(Bounds<Pixels>, Arc<RenderImage>)> {
         self.release(window);
+        // Shown whole now, not as a thumbnail (the reader's collapsed
+        // strip): its thumbnail goes from the atlas.
+        if let Some(thumbnail) = self.thumbnail.take() {
+            self.retired.push(thumbnail.image);
+            self.thumbnail_requested = None;
+        }
         self.bounds = bounds;
         self.a11y.borrow_mut().place(bounds, window.scale_factor());
         if self.worker.is_none() {
@@ -637,8 +691,10 @@ impl HtmlView {
                 ));
             }
         }
-        // Keep a few strips around the viewport; drop the rest.
-        let keep = first.saturating_sub(2)..=last + 2;
+        // Keep a strip either side of those drawn (`last` is already one
+        // past the bottom); drop the rest. Each is some 4 MiB, in memory and
+        // on the graphics card, at twice the scale.
+        let keep = first.saturating_sub(1)..=last + 1;
         let far: Vec<u32> = self
             .tiles
             .keys()
@@ -683,6 +739,13 @@ impl HtmlView {
         window: &mut Window,
     ) -> Option<(Bounds<Pixels>, Arc<RenderImage>)> {
         self.release(window);
+        // Shown as a thumbnail now: the strips of it shown whole go (asked
+        // for again when it is).
+        if !self.tiles.is_empty() {
+            self.retired
+                .extend(self.tiles.drain().map(|(_, tile)| tile.image));
+            self.requested.clear();
+        }
         self.worker.as_ref()?;
         let scale = window.scale_factor();
         let width = f32::from(bounds.size.width);

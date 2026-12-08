@@ -292,3 +292,15 @@ settings-shared-mailboxes-looking = 正在查找…
 settings-shared-mailboxes-none = 没有可添加的共享邮箱。
 
 settings-shared-mailboxes-add = 添加
+
+settings-search-placeholder = 搜索设置
+
+settings-search-results = { $count } 个结果
+
+settings-search-nothing = 没有与“{ $query }”匹配的设置。
+
+settings-search-a-page = 设置页面
+
+settings-search-under = 位于“{ $parent }”下
+
+settings-search-change-to-show = 更改“{ $parent }”即可显示“{ $setting }”。

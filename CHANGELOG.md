@@ -13,6 +13,13 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Search Settings.** A field above Settings' pages finds any setting by
+  its name or description, and any button, choice or note on a page, on
+  every page and every mailbox's page. Settings that appear only once
+  another is turned on are found too, with the one to turn on marked.
+  Choose a result, or press Return for the first, to open its page with
+  it highlighted and scrolled into view.
+
 - **Calendars, task lists and address books shared with you, over JMAP.**
   What others share with you on a JMAP server (such as Picacho Server) now
   shows up next to your own, named with the owner's name: their events,
@@ -467,7 +474,10 @@ same version in `Cargo.toml`.
   message is to (`shop` for `orders@mail.shop.co.uk`) or a random one,
   changed or taken off in place. From names the plus address while the
   envelope keeps the mailbox's own, so servers' sender checks, signing
-  keys and bounces work as before.
+  keys and bounces work as before. If a server refuses the plus address,
+  the message comes back with From set to the address itself, ready to
+  send again, and replies from that address stop using plus addresses
+  until one goes through.
 
 - **Recipient rules: format, signature and encryption by recipient,
   domain and sender.** Settings → Composing → **Recipient rules** chooses
@@ -481,15 +491,20 @@ same version in `Cargo.toml`.
   applies them as recipients and the sender change and says what they did.
   **Always** fails closed: encryption stays on, and a message to someone
   it covers isn't sent while their key is missing, expired or revoked
-  (OpenPGP keys are looked up first), whatever made it: scheduled mail
-  whose key expired meanwhile, the Outbox, automatic replies; invitations,
-  redirects and read receipts aren't sent them unencrypted, and their
-  drafts reach the server only sealed.
+  (OpenPGP keys are looked up, and refreshed for revocations and
+  renewals, first; S/MIME certificates are checked against their issuers'
+  revocation lists, and a rule can require that check), whatever made it:
+  scheduled mail whose key expired meanwhile, the Outbox, automatic
+  replies. Invitations, their answers and read receipts go encrypted to
+  them, redirects go as encrypted attachments, and their drafts reach the
+  server only sealed. Drafts remember what was chosen by hand, so reopened
+  ones follow the rules for the rest.
 
 - **A command line for launchers, scripts and window managers.**
   `picacho unread` prints the unread count (`--by-account` for each
   account's), `picacho search` the newest messages matching a search as the
-  message list takes it, with the link that opens each, `picacho sync`
+  message list takes it (a word anywhere in a subject, a sender or a
+  preview: `voice` finds "invoice"), with the link that opens each, `picacho sync`
   checks for new mail now and waits until it's done, `picacho lock` locks
   Picacho, and `picacho compose --to … --subject … --attach …` opens a new
   message with its files (nothing is sent). Each asks the Picacho that's
@@ -497,7 +512,9 @@ same version in `Cargo.toml`.
   answered), or answers by itself when none runs; `--json` prints the whole
   answer, and the exit status says what went wrong. Commands that touch
   mail answer only once Settings → Privacy → **Programs on This Computer**
-  lets programs in, and wait behind the app lock.
+  lets programs in, and wait behind the app lock. Picacho starting in the
+  background (at sign-in, or for a push) while a command answers by itself
+  waits for it to finish, rather than not starting.
 
 - **The command line speaks to other programs and agents in one shape.**
   `--format json` (or `--json`) prints every answer and every error,
@@ -550,7 +567,13 @@ same version in `Cargo.toml`.
   wasn't downloaded hangs from the nearest ancestor that was), replies to
   one message oldest first, the open message marked. A long conversation
   shows the way from its first message to the open one and the open one's
-  replies, folding the rest. **By date** goes back to oldest first.
+  replies, folding the rest. **By date** goes back to oldest first. With
+  **Group by Conversation**, the message list shows conversations as trees
+  too: a chevron on a conversation's row opens it into its messages in
+  reply order, each indented under the one it answers, and closes it again
+  (desktop rows, the table and phones); conversations left open are still
+  open the next time Picacho starts. **Show conversations as a tree** is
+  shared by Settings Sync with the other reading settings.
   References that loop are broken, and a message whose References doesn't
   name the message In-Reply-To answers now names it last.
 
@@ -559,7 +582,14 @@ same version in `Cargo.toml`.
   a colored diff: each file under its path with how many lines it adds and
   removes, added lines on green and removed ones on red with their line
   numbers, hunk headers and diffstats colored, and the message's own words
-  around it as before. A hunk holds exactly the lines its header counts, so
+  around it as before. In a line replaced by another, the words that
+  changed are marked on a stronger tint. Merges' combined diffs (`diff
+  --cc`, `@@@ … @@@`) are read by their column of signs per parent, and a
+  line one side removed has its changed words marked against what was
+  added over that side. Diff
+  lines can be selected and copied like the message's words (without
+  their line numbers), and Find in Message keeps the diff's colors while it
+  searches. A hunk holds exactly the lines its header counts, so
   the "-- " and Git version after a patch, or a list after it, aren't
   colored. Reviews' quoted hunks (`> +added`, `> -removed`), trimmed and
   with comments between, are colored inside their quote. Each hunk has
@@ -572,16 +602,20 @@ same version in `Cargo.toml`.
   past 5,000 lines the rest is plain text. The attachment preview colors
   `.patch` and `.diff` files the same way.
 
-- **Sync Diagnostics.** Settings → Sync Diagnostics (and **Open
-  Diagnostics** on each account's page) shows, for each account, its
-  servers and what they say they can do (IMAP, POP3, SMTP and ManageSieve
-  capabilities, a JMAP session's, Exchange's version, a CalDAV or CardDAV
-  server's compliance classes), each with the RFC that defines it; how
-  Picacho's last connection to each was secured (TLS version, cipher suite,
-  certificate, verified or by an exception, a client certificate presented,
-  how long it took, or why it failed), for web connections as for mail
-  protocols; and its recent syncs and sends, how long each took and each
-  error, with the typical and slowest times and failures in a row. **Run
+- **Sync Diagnostics.** Settings → Developer → Sync Diagnostics, off until
+  you turn on **Record Sync Diagnostics** (nothing is recorded before, and
+  turning it off forgets it all), shows, for each account, its servers and
+  what they say they can do (IMAP, POP3, SMTP and ManageSieve capabilities,
+  a JMAP session's, Exchange's version, a CalDAV or CardDAV server's
+  compliance classes), each with the RFC that defines it; how Picacho's
+  last connection to each was secured (TLS version, cipher suite,
+  certificate, verified, pinned or by an exception, a client certificate
+  presented, how long it took, or why it failed), for web connections and
+  Proton's API and Drive as for mail protocols; and its recent syncs, draft
+  syncs, calendar and contacts syncs and sends, how long each took and each
+  error, with the typical and slowest times and failures in a row.
+  Calendars and contacts that use no mail account (CalDAV, CardDAV,
+  subscribed calendars, directories) have an entry of their own. **Run
   Checks** looks at each server's TLS and certificate chain and its DANE
   (TLSA) records, validated with DNSSEC and matched against what it shows,
   and at the email domain's MX records, MTA-STS policy (and the MX hosts it
@@ -589,7 +623,8 @@ same version in `Cargo.toml`.
   Bundle** saves a ZIP for a bug report, with passwords, tokens, keys, your
   addresses, names and folders' names scrubbed and no mail at all; **Copy
   Summary** copies the account's part, redacted the same way. The background
-  process's syncs are recorded too; **Clear** forgets it all.
+  process's syncs are recorded too, and follow the switch; **Clear** forgets
+  it all.
 
 - **Read Aloud.** Listen to a message or the Daily digest with your
   system's own voices, without running a screen reader: from a message's
@@ -603,6 +638,17 @@ same version in `Cargo.toml`.
   out unless you choose otherwise. It uses AVSpeechSynthesizer on macOS and
   iOS, Windows' speech voices, Android's text-to-speech (only voices on the
   device) and Speech Dispatcher on Linux, which the Flatpak can now reach.
+  Pausing stops at the word being read and resumes from it, and on iPhone
+  and iPad reading goes on in the background and with the screen locked,
+  with play, pause and next and previous sentence on the lock screen and
+  in Control Center.
+
+- **Dictate messages.** The composer's microphone button (⌘⌥D, Ctrl+Alt+D)
+  types what you say with your system's speech recognition: macOS's own
+  Dictation on a Mac, and on iPhone, iPad, Android and Windows a
+  "Listening…" line with the words as they're recognized, each phrase typed
+  at the cursor when you pause. iOS keeps recognition on the device, and
+  Android uses its on-device recognizer where it has one.
 
 - **Keyboard shortcut presets.** Settings → Keyboard Shortcuts starts every
   shortcut from the mail app you're used to in one click: Picacho Default,
@@ -670,8 +716,11 @@ same version in `Cargo.toml`.
   Outlook's own pin for Microsoft 365, Outlook.com and Exchange (pins made
   in Outlook show here too), and Pinal Mail's zero-access flags. POP3,
   Gmail through its API, Proton and IMAP mailboxes that refuse new keywords
-  keep pins on this computer. A folder keeps up to five pinned
-  (Settings → Rules & Layout → **Pinned messages per folder**, 2 to 5);
+  have Picacho keep the pin, shared with your other computers and phones
+  through the account's server as notes on messages are; POP3's stay on
+  this computer. A folder keeps up to five pinned, counting what the server
+  has pinned there (Settings → Rules & Layout → **Pinned messages per
+  folder**, 2 to 5);
   in a list grouped by conversation the whole conversation is anchored.
   A pin belongs to its folder: moving the message unpins it, and Undo pins
   it again. Pinned mail stays on this computer past the sync window. Pins
@@ -704,13 +753,18 @@ same version in `Cargo.toml`.
   file, source code, CSV or TSV, Word, Excel, PowerPoint, OpenDocument,
   Rich Text or HTML file or an archive (and **View** in the attachment
   browser) shows it in Picacho's own read-only preview instead of another
-  app: a PDF's pages, zoomed, and its text; code coloured; a table; a
-  document's text; an HTML file's text and source, with nothing in it
-  loaded or run; an archive's file names. **Copy Text**, **Open in Another
-  App** and **Save…** are at its foot. PDF pages are drawn by a renderer
-  written in Rust that forbids unsafe code (hayro), in a separate process
-  that can't open files or connections and is stopped past its memory or
-  time limits, so a hostile PDF can't harm Picacho. Characters that would
+  app: a PDF's pages, zoomed, and its text; a Word or OpenDocument
+  document with its headings, bold and italic text, lists and tables; an
+  Excel or OpenDocument spreadsheet's sheets as tables; code coloured; a
+  CSV's table; an HTML file's text and source, with nothing in it loaded
+  or run; other documents' text and an archive's file names. A PDF that
+  needs a password asks for it, and forgets it when the preview closes.
+  **Copy Text**, **Open in Another App** and **Save…** are at its foot.
+  PDF pages and text are read by a renderer written in Rust that forbids
+  unsafe code (hayro), in a separate process held to memory and time
+  limits that can't open files or connections (Linux, macOS, FreeBSD) or
+  write the person's files, start programs or use the clipboard
+  (Windows), so a hostile PDF can't harm Picacho. Characters that would
   disguise text or a file's name ("Trojan Source") are shown as their codes.
 - **Unlock with a security key.** Settings → Privacy → App Lock →
   **Unlock with a security key** sets up FIDO2 security keys (YubiKey,
@@ -719,13 +773,15 @@ same version in `Cargo.toml`.
   for one as it appears, so plugging it in and touching it unlocks. It uses
   the keys' `hmac-secret` extension, so Picacho keeps nothing that unlocks
   without the key itself. For Linux desktops without a fingerprint reader
-  especially; also over NFC on phones.
+  especially; also on Windows (through Windows' security key dialog, on
+  Windows 10 21H2 and later), and over NFC on phones. Keys are named as
+  they're added, and can be renamed.
 - **A security key for the encrypted database.** With the local database
   encrypted, **Require a security key to open Picacho** keeps its key only
   wrapped by your security keys instead of in the system keychain: Picacho
   opens once one is plugged in and touched (and the app lock doesn't ask
-  again). Mail isn't checked in the background until then; set up a spare
-  key. On computers.
+  again). Mail isn't checked in the background until then, and a
+  notification says so; set up a spare key.
 
 - **Network settings per account.** Settings → Network → **Settings for**
   gives one account settings of its own instead of the profile's: a personal
@@ -745,8 +801,12 @@ same version in `Cargo.toml`.
   Mailchimp's, SendGrid's, Salesforce's, Mixmax's and other mail services'
   tracking addresses (in images, CSS backgrounds or redirects), and hidden
   1×1 tracking images from anyone. The pictures those services host still
-  show. A small shield beside **Remote images** shows how many trackers were
-  blocked, naming the services in its tooltip.
+  show. Neither do pictures whose address carries your own email address
+  (as written, encoded, or hashed), whatever their size or site, nor sites
+  you block yourself: **Block content from…** on an image's menu, or
+  **Settings → Reading → Blocked trackers** (synced with your other reading
+  settings). A small shield beside **Remote images** shows how many
+  trackers were blocked, naming the services in its tooltip.
 - **Find a Time.** The event editor's **Find a Time** shows a grid of the
   event's day, in the event's time zone, with a row for you and each guest:
   everyone's busy time, the time outside their working hours shaded, and
@@ -1889,6 +1949,20 @@ same version in `Cargo.toml`.
 
 ### Changed
 
+- **New notebooks and task lists are made from a button at the top of
+  the page,** beside Read Now and New Note (or New Task), instead of a
+  “+ New notebook” or “+ New list” chip or sidebar row.
+- **Calendar's and Contacts' settings open as a page of their own.** The
+  gear opens them in a column laid out like a Settings page, with
+  “‹ Calendar” or “‹ Contacts” above the title to go back (Back on a
+  phone), instead of a full-width page with a Done button. Connecting a
+  first calendar is laid out the same way.
+
+- **Config has its own subtab in Developer settings.** Settings →
+  Developer → Config holds the sign-in registrations, servers and keys
+  that used to sit below General's diagnostics. Developer opens on it
+  when the config was changed outside Picacho.
+
 - **Choices from a list that grows are dropdowns**: the language and
   outgoing language, Sync Settings Through, where imported mail, events
   and tasks go, the account for cloud storage and Proton forwarding, the
@@ -1986,6 +2060,34 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **A tab shows Calendar, Tasks, Notes, Contacts, Attachments or Local
+  Folders while it's open,** with its name and icon, instead of the
+  mailbox behind it. Each tab keeps the view it showed, and switching back
+  to it opens that view again.
+
+- **Links in plain-text mail open the right address.** A link such as
+  `https://addons.mozilla.org/…` was shown and opened with a backslash
+  before each dot.
+
+- **Storage settings measure an encrypted database.** Settings → Storage
+  said "Couldn't measure storage: Invalid column type Text at index 0,
+  name: cipher_page_size" when the local database was encrypted.
+
+- **The Attachments tab's kinds have icons again.** Images, Documents,
+  Spreadsheets, Archives, Audio and Video showed no icon, and the
+  toolbar editor's Space and Separator didn't either.
+
+- **Always Translate's languages lose the empty space on their right.**
+  Each language's remove button (and a delivery time's, in Inbox
+  Control) drew no ×; it now does.
+
+- **Fastmail accounts can be added over JMAP.** Adding one stopped with
+  "The JMAP server sent Picacho on to phl1-www.fastmailusercontent.com",
+  because Fastmail keeps downloads on another domain. Picacho now uses the
+  addresses a JMAP server's session names, over https.
+
+- **Cancelling a Proton sign-in closes Windows Hello's dialog.** It used
+  to stay open until it was closed or timed out.
 - Find a Time no longer shows you busy for events in CalDAV calendars you
   marked as not counting for free/busy (transparent, RFC 6638 §9.1).
 
@@ -2090,6 +2192,67 @@ same version in `Cargo.toml`.
 
 ### Security
 
+- **Exchange setup signs in only where your address's domain says.** An
+  Autodiscover answer naming an EWS server outside your domain (or
+  Microsoft's cloud) is no longer taken, so a website on your domain's
+  name can't have Picacho send your sign-in elsewhere; such a server can
+  still be entered by hand.
+- **Rule extensions never run unconfined by mistake.** On Linux, where
+  Landlock is there but an extension's confinement can't be set up (a
+  folder it writes to is gone), it doesn't start, rather than running
+  without it. On macOS, an extension's program can't be named like an
+  option and so replace its sandbox.
+- **Zero-access Pinal Mail stays out of caches and the system's search.**
+  Summaries and daily digests of zero-access Pinal Mail are kept in
+  memory only, as Proton's are, and neither account's mail goes to
+  Spotlight, Windows Search, Android's search or the desktop's search;
+  what was given before is taken back out.
+- **Links can't add options to Picacho on Windows.** A `mailto:` or
+  `picacho:` link with quotes in it could add options such as
+  `--data-dir` when Windows started Picacho for it. Picacho now registers
+  itself so that a link is read as one link and nothing after it, and an
+  `.eml` or `.msg` file as a file.
+- **Pictures in an email's `<svg>` are checked under any prefix.** One
+  named through another XLink prefix (`x:href`) skipped the size checks
+  remote content and pictures inside the email keep to.
+- **Restoring a backup doesn't let programs in.** What programs on this
+  computer may do (Programs on This Computer) is no longer taken from a
+  backup, as the app lock and allowed rule commands already weren't.
+- **Relay: a Proton device's registration can't be replaced without its
+  credentials**, and registrations at once can't pass the relay's limit or
+  leave a connection running that nothing stops.
+- **Pasted styles can't hide remote pictures behind a string.** A `/*`
+  inside a quoted string in CSS no longer hides what follows from the
+  checks for remote content and unsafe styles.
+- **An unchecked key can't vouch for a protected sender.** An encrypted
+  message whose protected From differs from its outer From warns unless a
+  key you have checked (not one that came in mail) signed it.
+- **Send in clear leaves out a forward on the first line.** An answer to
+  encrypted mail sent unencrypted left the forwarded message in when its
+  header was the first line.
+- **Programs see no subject of drafts kept in memory**, those to be sent
+  encrypted or written in zero-access mailboxes, and fingerprints (which
+  aren't listed in Agent Activity) are given only for what MCP resources
+  watch, never for a search.
+- **Imported signatures come only from where signatures are.** A
+  Thunderbird or KMail profile's signature file is read inside the
+  profile or where programs may attach files, never through a link or
+  from a hidden folder such as `~/.ssh`, and a profile's mail folders stay
+  inside it.
+- **Encryption rules aren't satisfied by a pasted encrypted block.** A
+  message counts as encrypted already only when all of it is: an
+  armored block beside an HTML version or an unencrypted file is
+  encrypted as the rule says.
+- **Join Meeting waits for the app lock.** A reminder has no Join Meeting
+  button while the app lock is on, and one pressed after the lock came on
+  opens the event in Picacho once it's unlocked.
+- **Trust changes apply at once.** A certificate authority removed is no
+  longer trusted for up to an hour by connections verified before, nor
+  for remote pictures until Picacho restarts, and a server exception's
+  certificate that OpenSSL would take as an authority doesn't stand as one
+  for other servers.
+- **Android: another app can't crash Picacho through UnifiedPush.**
+
 - **AI agents never see text hidden in HTML mail in search results.**
   Previews and texts of search results (`picacho search`, the MCP server's
   `search` tool) are now read as `message get` reads mail: what the HTML
@@ -2120,10 +2283,12 @@ same version in `Cargo.toml`.
   **Hidden folders programs may use** lets programs use a hidden folder
   you choose (not the hidden folders inside it). Files you attach in the
   window are as before.
-- **Attachments programs save can't be steered through a link.** On
-  Linux, macOS and FreeBSD, `picacho attachment save` writes through its
-  folder opened without following links, so a folder swapped for a link
+- **Attachments programs save can't be steered through a link.**
+  `picacho attachment save` writes through its folder opened without
+  following links (on Windows, every folder of the path held open so none
+  can be renamed or swapped meanwhile), so a folder swapped for a link
   after it was checked makes the save fail instead of writing elsewhere.
+  Files programs attach are opened the same way.
 
 - **Copied sign-in codes stay out of clipboard histories on every system**:
   Copy Code now marks the code sensitive on macOS, iPhone and iPad, Windows
@@ -2214,6 +2379,114 @@ same version in `Cargo.toml`.
 
 ### Performance
 
+- **Less memory while the window is open, and when you switch away.**
+  Newsletter photos far wider than the reader can show are scaled down
+  before they're loaded, so a long newsletter takes a fraction of the
+  memory it did, and looks the same. Scrolling an email keeps fewer
+  painted pieces of it around and uses less memory while it paints. An
+  unencrypted database uses much smaller caches of its own, relying on
+  the system's, and extra database connections open only when needed and
+  close again. Switching away from Picacho gives back database caches,
+  and on a phone the email's painted pieces too. Code-coloring grammars
+  are let go a couple of minutes after the last code block, and DNS
+  checks and Proton share background threads.
+- **Picacho holds much less memory in many places.** A small
+  spreadsheet attachment can no longer swell to gigabytes when previewed.
+  Proton server search and a full Gmail resync read cached mail a page at
+  a time, not the whole mailbox at once. Summaries and search models are
+  let go when Picacho locks or a phone puts it in the background, like
+  translation models already were. The search model also stays unloaded
+  when no message needs indexing. Other languages' text is no longer kept
+  loaded for the whole session. Leaving the Attachments view, opening
+  another mailbox, or replacing a print or attachment preview now frees
+  their pictures and pages. Contacts, Tasks and Calendar stop re-reading
+  their data on every frame. The background mail check uses smaller
+  database caches and returns them between checks. Emptying Trash or
+  Spam no longer reads every message first. Printing a very large page
+  on Windows now prints at a lower resolution instead of running out of
+  memory.
+- **Less memory as mail arrives, as you read, and in Contacts.** New
+  mail no longer makes the widgets list a whole account's messages at
+  once to look for parcels, receipts and trips: they go through it a page
+  at a time, and load the parcel model only when something needs
+  reading again. Saving an attachment from a downloaded message writes it
+  as it is decoded, and reading or saving no longer copies a message that
+  isn't encrypted: saving a large attachment takes about a third of the
+  memory it did, reading a large message about half. Contacts, Calendar and Tasks keep what they read while mail syncs,
+  rather than reading it again after every setting saved, and Contacts
+  holds each card's photo once. Tasks no longer copies the whole
+  Completed history to count it. Encrypted mail read over a long session
+  keeps only what lists show of each message. Mark All Read in a view
+  reads only the unread mail.
+- **Envoy Translate gives its memory back.** Translation models are let
+  go after two minutes unused, when Picacho locks, and when a phone puts
+  it in the background, rather than staying loaded (about half a gigabyte
+  through English) until Picacho quits. Each loaded model takes about
+  125 MB less, and installing or loading one no longer holds its whole
+  file in memory as well.
+- **iOS notifications for new mail are far less likely to be cut off.**
+  Handling a push reads only your contacts' addresses (not their photos
+  and vCards), opens fewer database connections, lists fewer messages, and
+  lets go of everything once it's done.
+- **Exchange (EWS) attachments and messages use a fraction of the
+  memory.** A large attachment or message is no longer copied four or five
+  times while it is downloaded or sent, and address books and calendars
+  are read a batch at a time.
+- **Closed messages give back their memory.** A message opened from a file
+  on a phone, or previewed in Local Folders, no longer keeps its pictures
+  in video memory (and its document in memory) after it is closed.
+- **Contacts' photos are drawn at avatar size.** The Contacts list decodes
+  each photo once, small, off the window's thread, and lets them go when
+  it closes, rather than decoding every photo at full size on every frame.
+- **Phones keep less in memory for previews, printing and pictures.**
+  PDF pages kept for scrolling, pictures inside PDFs, what printing lays
+  out and how large a picture may be to be made smaller before sending
+  are all held to lower limits on phones; a picture already small enough,
+  or over 50 MB (25 MB on a phone), isn't read whole to be made smaller.
+- **Translated messages, package and receipt searches, undo and CSV
+  previews use less memory.** Translations kept are held to about 24 MB;
+  the emails' text a package or receipt search reads is kept as its
+  distinct words; a draft's undo history is held to about 16 MB; a CSV
+  file's cells take about a third of the memory they did.
+- **Reading aloud on Android holds a long passage's sound about half as
+  many times over.**
+- **Saving one contact or event no longer writes the whole address book or
+  calendar out as one piece of text first.** Exporting or emptying a
+  large mailbox goes through it a few hundred messages at a time.
+- Summaries' and search by meaning's models give their memory back to the
+  system on Linux once let go; the fonts read to preview an SVG are let go
+  after it, and only read for one with text.
+
+- **A small spreadsheet can't use up memory in its preview.** A value
+  repeated over many rows and columns (or a shared string used in many
+  cells) is kept once, cut to what a cell shows.
+- **Invitations with huge repeat intervals, or THISANDFUTURE changes with
+  long descriptions or attachments, don't stall the calendar or use up
+  memory.**
+- With Maildir storage on, the background check no longer reads the whole
+  sources table every 20 seconds once everything has moved.
+- An account's labels, and how many messages have search vectors, are
+  read from indexes; mail kinds list each account's messages once.
+- Opening an HTML message in dark mode reads it once, not twice, on the
+  window's thread, and its links are cleaned on the document's own
+  thread; whether a sent message can be tracked is asked off the window's
+  thread.
+- Takeout imports inflate ZIP entries only as far as `.tgz` ones may, and
+  import at most 16 labels at once; ManageSieve answers are bounded.
+- A full archive lets go of mail downloaded for it every 64 MiB, rather
+  than after each whole mailbox.
+- Signed and encrypted OpenPGP mail is decrypted once, not twice, unless
+  an unchecked key could have signed it.
+- Relay: registrations are written to disk off the threads serving
+  requests, and without holding them up.
+- What an import read of a Takeout archive is let go of once it's no
+  longer used, or when Picacho locks.
+
+- **Large files programs attach aren't held in memory while the database
+  is encrypted.** They're encrypted into the message's own files a piece
+  at a time as they're copied, and cloud storage uploads read them back
+  the same way.
+
 - The Summary lists each account's messages once to look for packages,
   receipts and trips, rather than once for each.
 
@@ -2246,6 +2519,24 @@ same version in `Cargo.toml`.
   for each import.
 - KDE Plasma's widgets ask Picacho for a snapshot once, not every few
   seconds while there is none.
+- **Searching and filtering a large mailbox with conversations on is
+  faster and churns far less memory.** What grouping into conversations
+  looks messages up by is worked out once for the list and kept until the
+  list changes, instead of being rebuilt, with copies of every message's
+  subject, Message-ID and references, on each keystroke or refresh.
+- **Backups, archives and sending hold less at their peak.** A settings
+  backup is written to its file as it's made, sealed a piece at a time,
+  with your address books and calendars read an item at a time, so they
+  are never held whole for it; restoring reads it the same way. Archiving
+  a whole mailbox (by hand or on a backup schedule) no longer holds its
+  cached messages twice. Large attachments are encoded straight from disk
+  into the message as it's sent or uploaded as a draft, rather than read
+  whole and held encoded twice, and the copy kept for Sent is no longer
+  duplicated.
+  Exporting, moving, importing and copying messages as drafts no longer
+  copies each message that needs no change. The phone's and the
+  background check's database caches are given back after each pass, and
+  a Proton account's watch remembers only its latest notices.
 
 ## [0.2.0] - 2026-11-28
 

@@ -48,3 +48,5 @@ compose-merge-resuming = Picacho の停止時に残っていた、差し込み�
 compose-saved-to-drafts = 下書きに保存しました
 compose-this-message-cant-be-edited-as-new = このメッセージのアカウントがここで設定されていないため、新規メッセージとして編集できません。
 compose-the-message-couldnt-be-opened-as-new = メッセージを新規メッセージとして開けませんでした: { $e }
+
+compose-plus-tag-refused = { $error } 差出人は { $from } に戻りました。もう一度送信するとこのアドレスから送られます。{ $from } からの返信は、そのプラスアドレスの送信が通るまで、プラスアドレスではなくこのアドレスから送られます。

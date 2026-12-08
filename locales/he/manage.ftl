@@ -995,3 +995,5 @@ manage-delegation-copy-unreachable = העותק של ההודעה הזו נמצ�
 manage-delegation-copy-access-declined = מיקרוסופט לא נתנה ל-Picacho גישה לשליחה מתיבות משותפות, ולכן אי אפשר לשמור את העותקים שלהן בפריטים שנשלחו שלהן.
 
 manage-delegation-no-shared-list = רק חשבונות Exchange יכולים להציג רשימה של התיבות המשותפות שמותר לכם לפתוח.
+
+manage-subaddress-refused = שרת הדואר היוצא סירב לשלוח מכתובת הפלוס { $address }.

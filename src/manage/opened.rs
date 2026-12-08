@@ -166,6 +166,10 @@ impl Backend {
                     self.fetch_attachment_into(c, m, &attachment, &mut out)
                 });
             }
+            // Downloaded whole: decoded as it's written, not held decoded.
+            if self.store.has_raw(&m.id)? {
+                return self.cached_attachment_into(a, m, part, &mut out);
+            }
             let bytes = self.attachment(a, m, part)?;
             out.write_all(&bytes)?;
             Ok(bytes.len() as u64)

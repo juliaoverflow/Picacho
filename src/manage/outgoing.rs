@@ -167,18 +167,60 @@ pub fn prepare(
 /// photo larger than that: JPEG and WebP pictures, and PNGs over a
 /// megabyte (screenshots smaller than that stay sharp). `None` when it
 /// stays as it is (smaller already, not a picture, or not smaller made so).
+///
+/// A file over `MOST_PICTURE` is left as it is (it isn't read into memory
+/// to be decoded), and one whose header says it's small enough already is
+/// read no further.
 pub fn smaller_picture(path: &Path, max: u32) -> Option<Vec<u8>> {
+    use std::io::Read as _;
     let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
     if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp") {
         return None;
     }
     let len = crate::manage::sealed_files::len(path).ok()?;
-    if ext == "png" && len < 1024 * 1024 {
+    if (ext == "png" && len < 1024 * 1024) || len > MOST_PICTURE {
         return None;
     }
-    let bytes = crate::manage::sealed_files::read(path).ok()?;
+    let (reader, _) = crate::manage::sealed_files::reader(path).ok()?;
+    let mut reader = reader.take(MOST_PICTURE);
+    // The header first (a JPEG's EXIF thumbnail comes before its size).
+    let mut bytes = Vec::new();
+    (&mut reader)
+        .take(PICTURE_HEAD)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let size = image::ImageReader::new(std::io::Cursor::new(&bytes))
+        .with_guessed_format()
+        .ok()
+        .and_then(|r| r.into_dimensions().ok());
+    if size.is_some_and(|(w, h)| w.max(h) <= max) {
+        return None;
+    }
+    bytes.reserve(
+        usize::try_from(len)
+            .unwrap_or(0)
+            .saturating_sub(bytes.len()),
+    );
+    reader.read_to_end(&mut bytes).ok()?;
     downscale(&bytes, max)
 }
+
+/// The largest picture `smaller_picture` reads to make smaller: one larger
+/// goes as it is (or as a link, past the provider's limit).
+const MOST_PICTURE: u64 = if cfg!(any(target_os = "android", target_os = "ios")) {
+    25 << 20
+} else {
+    50 << 20
+};
+/// How much of a picture is read for its size before the rest.
+const PICTURE_HEAD: u64 = 256 << 10;
+/// The most memory a picture is decoded into to be made smaller (it's
+/// briefly there twice, turned and resized): less on a phone.
+const DOWNSCALE_ALLOC: u64 = if cfg!(any(target_os = "android", target_os = "ios")) {
+    128 << 20
+} else {
+    512 << 20
+};
 
 /// `bytes` (a JPEG, PNG or WebP) made at most `max` pixels a side, in the
 /// same format, its orientation applied; `None` if it is that small
@@ -189,7 +231,7 @@ pub fn downscale(bytes: &[u8], max: u32) -> Option<Vec<u8>> {
         let mut l = image::Limits::default();
         l.max_image_width = Some(20_000);
         l.max_image_height = Some(20_000);
-        l.max_alloc = Some(512 * 1024 * 1024);
+        l.max_alloc = Some(DOWNSCALE_ALLOC);
         l
     };
     let mut reader = ImageReader::new(std::io::Cursor::new(bytes))

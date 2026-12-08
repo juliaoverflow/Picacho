@@ -1,7 +1,7 @@
 // The Notification Service Extension links the same Rust library as the
 // app (libpicacho.a), which calls functions the app's Swift implements
 // (src/ios.rs, src/ios/keys.rs, src/manage/{translate,summarize}/system.rs,
-// src/manage/speech/engine/apple.rs).
+// src/manage/speech/engine/apple.rs, src/manage/speech/dictation/apple.rs).
 // None of them is reached while a push is handled; these stand in for them
 // here (weak, should the extension ever implement one itself). A test (src/manage/apns_push.rs,
 // `the_extension_has_every_host_function`) keeps this list complete: a
@@ -139,6 +139,24 @@ WEAK bool picacho_speech_pause(void) { return false; }
 WEAK bool picacho_speech_resume(void) { return false; }
 WEAK void picacho_speech_stop(void) {}
 WEAK void picacho_speech_idle(void) {}
+WEAK void picacho_speech_now_playing(const uint8_t *title, size_t len) {
+    (void)title;
+    (void)len;
+}
+
+// src/manage/speech/dictation/apple.rs: no dictation in an extension.
+typedef void (*PicachoDictationCallback)(uint64_t id, int32_t kind, const uint8_t *text,
+                                         size_t len);
+WEAK bool picacho_dictation_available(void) { return false; }
+WEAK bool picacho_dictation_start(uint64_t id, const uint8_t *language, size_t len,
+                                  PicachoDictationCallback callback) {
+    (void)id;
+    (void)language;
+    (void)len;
+    (void)callback;
+    return false;
+}
+WEAK void picacho_dictation_stop(uint64_t id) { (void)id; }
 
 // src/ios/scenes.rs: the extension has no windows, let alone scenes.
 WEAK bool picacho_ios_supports_multiple_windows(void) { return false; }

@@ -4,12 +4,12 @@
 //! Java's side starts the engine when first asked (its start is
 //! asynchronous: an utterance asked for meanwhile waits for it), picks a
 //! voice for the language that runs on the device (mail is never handed to
-//! a network voice), asks for the sound (audio focus, given back by
-//! `idle`) and reports each utterance's start, each word's range (Android
-//! 8's `onRangeStart`, in UTF-16 code units, turned into bytes here), its
-//! end, and its interruption when another app takes the sound. Android's
-//! engine has no pause: the player stops it and speaks the utterance again
-//! from the word it had got to.
+//! a network voice), synthesizes each utterance into memory and plays it
+//! with an `AudioTrack` (so it pauses and goes on where it was), asks for
+//! the sound (audio focus, given back by `idle`) and reports each
+//! utterance's start, each word as it is heard (from `onRangeStart`'s
+//! frames, in UTF-16 code units, turned into bytes here), its end, and its
+//! interruption when another app takes the sound.
 use super::{Engine, Event, utf16_range};
 use crate::manage::speech::Rate;
 use crate::manage::speech::player::Events;
@@ -115,6 +115,14 @@ impl Engine for AndroidTts {
             listener.current = None;
         }
         crate::android::speech_stop();
+    }
+
+    fn pause(&mut self) -> bool {
+        crate::android::speech_pause()
+    }
+
+    fn resume(&mut self) -> bool {
+        crate::android::speech_resume()
     }
 
     fn idle(&mut self) {

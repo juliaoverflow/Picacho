@@ -38,8 +38,6 @@ compose-rules-blocked = 未寄出：規則「{ $rule }」要求加密寄給 { $w
 
 compose-rules-blocked-conflict = 規則「{ $openpgp_rule }」要求對 { $openpgp_address } 使用 OpenPGP，規則「{ $smime_rule }」要求對 { $smime_address } 使用 S/MIME：一封郵件無法同時兩者兼顧。請分別寄送。
 
-compose-rules-refused-cleartext = 未寄出：規則「{ $rule }」要求寄給 { $who } 的郵件必須加密，而這只能以未加密形式寄出。
-
 composer-rules-encryption-required = 加密保持開啟：規則「{ $rule }」要求對 { $who } 加密。
 
 composer-rules-kind-required = 規則「{ $rule }」要求使用 { $kind } 加密。
@@ -149,3 +147,15 @@ recipient-rules-effect-prefers = 盡可能使用 { $kind } 加密
 recipient-rules-effect-requires = 一律使用 { $kind } 加密
 
 recipient-rules-effect-from = 寄件人：{ $sender }
+
+compose-rules-revocation-unchecked = 無法用簽發者的撤銷清單檢查 { $address } 的 S/MIME 憑證（{ $why }）
+
+composer-rules-revocation-checked-when-sent = 寄出時會用簽發者的撤銷清單檢查 { $address } 的 S/MIME 憑證：若無法檢查，郵件就不會寄出。
+
+composer-rules-revocation-unknown = 這裡還沒有涵蓋 { $address } 的 S/MIME 憑證的撤銷清單（{ $why }）：寄出時會取得其簽發者的清單。
+
+recipient-rules-check-revocation = 僅在可以檢查撤銷時
+
+recipient-rules-check-revocation-caption = 使用 S/MIME 時：只有在簽發者目前的撤銷清單確認每位收件人的憑證未被撤銷後才寄出。
+
+recipient-rules-effect-revocation = 已檢查撤銷

@@ -1723,3 +1723,5 @@ manage-delegation-copy-unreachable = 这封邮件的副本在你自己的已发�
 manage-delegation-copy-access-declined = Microsoft 没有授予 Picacho 从共享邮箱发送的权限，因此无法将它们的副本保存在各自的已发送邮件中。
 
 manage-delegation-no-shared-list = 只有 Exchange 账户才能列出你可以打开的共享邮箱。
+
+manage-subaddress-refused = 发件服务器拒绝从加号地址 { $address } 发送。

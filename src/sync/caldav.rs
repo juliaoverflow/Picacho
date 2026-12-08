@@ -1230,7 +1230,7 @@ pub fn attach(
             t!("sync-caldav-this-event-has-as-many-attachments", most = n)
         );
     }
-    let data = std::fs::read(path)?;
+    let data = bytes::Bytes::from(std::fs::read(path)?);
     let name = path
         .file_name()
         .and_then(|n| n.to_str())

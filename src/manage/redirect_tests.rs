@@ -45,6 +45,7 @@ fn a_redirect_goes_on_unchanged_with_resent_fields() -> Result<()> {
         Redirected {
             to: vec!["bo@example.org".into(), "cy@example.org".into()],
             attached: false,
+            encrypted: false,
         }
     );
     let seen = fixture.finish();

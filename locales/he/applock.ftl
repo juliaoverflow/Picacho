@@ -329,3 +329,11 @@ applock-activity-status-unreadable = נדחתה: לא ניתן היה לקרוא
 applock-programs-mcp-off-by-organization = הארגון שלכם אינו מתיר לסוכני בינה מלאכותית לשאול את Picacho על דואר דרך „picacho mcp”.
 
 applock-activity-client-other = תוכנית אחרת
+
+applock-keys-name = שם
+
+applock-keys-name-it = תנו שם למפתח האבטחה.
+
+applock-keys-save = שמירה
+
+applock-keys-rename = שינוי שם

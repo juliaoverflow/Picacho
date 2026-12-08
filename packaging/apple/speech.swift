@@ -1,8 +1,7 @@
-// AVSpeechSynthesizer, for reading messages and daily digests aloud
-// (src/manage/speech/engine/apple.rs). Linked into the iOS app
-// (packaging/ios/project.yml) and, on macOS, built by scripts/bundle.sh into
-// Picacho.app/Contents/Frameworks/libpicacho_speech.dylib, which Picacho
-// loads when it is there.
+// AVSpeechSynthesizer, for reading messages and daily digests aloud on iOS
+// (src/manage/speech/engine/apple.rs), linked into the app
+// (packaging/ios/project.yml). macOS drives AVSpeechSynthesizer from Rust
+// (src/manage/speech/engine/macos.rs) and has no need of this.
 //
 // One synthesizer speaks one utterance at a time, used on the main queue
 // only. Rust gives each utterance an id; the callback it passes is called
@@ -12,11 +11,16 @@
 // interrupted it (5: a call, Siri, another app's audio) and when it
 // couldn't be spoken (6). Pausing and going on happen at a word boundary.
 //
-// On iOS the audio session is the playback category's spoken-audio mode
-// while reading (other apps' spoken audio pauses for it), given back with
-// `picacho_speech_idle` once there is nothing more to read.
+// The audio session is the playback category's spoken-audio mode while
+// reading (other apps' spoken audio pauses for it, and with the app's
+// `audio` background mode reading goes on with Picacho in the background or
+// the screen locked), given back with `picacho_speech_idle` once there is
+// nothing more to read. Meanwhile the lock screen and Control Center show
+// what is read (`picacho_speech_now_playing`), and their play, pause, next
+// and previous buttons (and headphones') come back as kinds 7 to 11.
 import AVFoundation
 import Foundation
+import MediaPlayer
 
 public typealias PicachoSpeechCallback = @convention(c) (UInt64, Int32, Int64, Int64) -> Void
 
@@ -27,12 +31,19 @@ private enum Kind: Int32 {
     case cancelled = 4
     case interrupted = 5
     case failed = 6
+    case remoteToggle = 7
+    case remoteNext = 8
+    case remotePrevious = 9
+    case remotePlay = 10
+    case remotePause = 11
 }
 
 /// The longest text or language accepted, in bytes; Rust's utterances are a
 /// few hundred characters (`script::UTTERANCE_CHARS`).
 private let longestText = 64 * 1024
 private let longestLanguage = 32
+/// The longest Now Playing title accepted, in bytes.
+private let longestTitle = 4 * 1024
 /// How long pausing and going on are waited for on the main queue.
 private let mainWait: Double = 1.0
 
@@ -46,6 +57,8 @@ private final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     private var current: UInt64 = 0
     #if os(iOS)
     private var sessionActive = false
+    private var title = ""
+    private var remoteTargets: [(MPRemoteCommand, Any)] = []
     #endif
 
     override init() {
@@ -60,6 +73,58 @@ private final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         )
         #endif
     }
+
+    #if os(iOS)
+    /// The lock screen's and Control Center's buttons, while reading.
+    private func addRemoteCommands() {
+        guard remoteTargets.isEmpty else {
+            return
+        }
+        let center = MPRemoteCommandCenter.shared()
+        func on(_ command: MPRemoteCommand, _ kind: Kind) {
+            command.isEnabled = true
+            let target = command.addTarget { [weak self] _ in
+                guard let self, self.callback != nil else {
+                    return .noActionableNowPlayingItem
+                }
+                self.report(0, kind)
+                return .success
+            }
+            remoteTargets.append((command, target))
+        }
+        on(center.togglePlayPauseCommand, .remoteToggle)
+        on(center.playCommand, .remotePlay)
+        on(center.pauseCommand, .remotePause)
+        on(center.nextTrackCommand, .remoteNext)
+        on(center.previousTrackCommand, .remotePrevious)
+    }
+
+    private func removeRemoteCommands() {
+        for (command, target) in remoteTargets {
+            command.removeTarget(target)
+            command.isEnabled = false
+        }
+        remoteTargets.removeAll()
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    private func showNowPlaying(playing: Bool) {
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: title,
+            MPMediaItemPropertyArtist: "Picacho",
+            MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0,
+        ]
+        info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    func nowPlaying(_ title: String) {
+        self.title = title
+        if sessionActive {
+            showNowPlaying(playing: synthesizer.isSpeaking && !synthesizer.isPaused)
+        }
+    }
+    #endif
 
     private func report(_ id: UInt64, _ kind: Kind, _ location: Int = 0, _ length: Int = 0) {
         callback?(id, kind.rawValue, Int64(location), Int64(length))
@@ -85,7 +150,9 @@ private final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
                 report(id, .failed)
                 return
             }
+            addRemoteCommands()
         }
+        showNowPlaying(playing: true)
         #endif
         let utterance = AVSpeechUtterance(string: text)
         if !language.isEmpty, let voice = AVSpeechSynthesisVoice(language: language) {
@@ -98,11 +165,24 @@ private final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     func pause() -> Bool {
-        synthesizer.isSpeaking && !synthesizer.isPaused && synthesizer.pauseSpeaking(at: .word)
+        let paused =
+            synthesizer.isSpeaking && !synthesizer.isPaused && synthesizer.pauseSpeaking(at: .word)
+        #if os(iOS)
+        if paused, sessionActive {
+            showNowPlaying(playing: false)
+        }
+        #endif
+        return paused
     }
 
     func resume() -> Bool {
-        synthesizer.isPaused && synthesizer.continueSpeaking()
+        let resumed = synthesizer.isPaused && synthesizer.continueSpeaking()
+        #if os(iOS)
+        if resumed, sessionActive {
+            showNowPlaying(playing: true)
+        }
+        #endif
+        return resumed
     }
 
     func stop() {
@@ -115,6 +195,7 @@ private final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     func idle() {
         stop()
         #if os(iOS)
+        removeRemoteCommands()
         if sessionActive {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             sessionActive = false
@@ -132,8 +213,9 @@ private final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
         }
         let id = current
         // The session is the system's now; it is asked for again on the
-        // next utterance.
+        // next utterance. The lock screen's play button stays, to go on.
         sessionActive = false
+        showNowPlaying(playing: false)
         report(id, .interrupted)
     }
     #endif
@@ -262,5 +344,19 @@ public func picachoSpeechStop() {
 public func picachoSpeechIdle() {
     DispatchQueue.main.async {
         Speaker.shared.idle()
+    }
+}
+
+/// What is being read (`len` bytes of UTF-8, copied before returning), for
+/// the lock screen's Now Playing while reading.
+@_cdecl("picacho_speech_now_playing")
+public func picachoSpeechNowPlaying(_ title: UnsafePointer<UInt8>?, _ len: Int) {
+    guard let title = string(title, len, most: longestTitle) else {
+        return
+    }
+    DispatchQueue.main.async {
+        #if os(iOS)
+        Speaker.shared.nowPlaying(title)
+        #endif
     }
 }

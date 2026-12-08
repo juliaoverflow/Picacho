@@ -137,6 +137,10 @@ struct Catalog {
     /// Text without variables, kept for the process's life (one per
     /// message shown, per language chosen).
     kept: Mutex<HashMap<&'static str, &'static str>>,
+    /// Loaded for one `in_language` alone, and dropped after it (not in
+    /// `LOADED`): its texts are kept in `INTERNED`, once each, rather than
+    /// anew each time it is loaded.
+    transient: bool,
 }
 
 static CURRENT: LazyLock<RwLock<Arc<Catalog>>> =
@@ -164,6 +168,27 @@ fn loaded(language: &'static str) -> Arc<Catalog> {
     all.insert(language, catalog.clone());
     catalog
 }
+
+/// `language`'s catalog: the one loaded, if it is, else one loaded for the
+/// caller alone and dropped with it. A language read once (each language's
+/// desktop entry, the reply lines `composing` reads back) doesn't keep its
+/// whole catalog parsed for the process's life.
+fn loaded_or_transient(language: &'static str) -> Arc<Catalog> {
+    let all = LOADED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(catalog) = all.get(language) {
+        return catalog.clone();
+    }
+    drop(all);
+    let english = (language != catalog::SOURCE).then(|| loaded(catalog::SOURCE));
+    let mut catalog = Catalog::load(language, english);
+    catalog.transient = true;
+    Arc::new(catalog)
+}
+
+/// Texts of transient catalogs (`Catalog::transient`), each kept once, with
+/// the message each was (for `reword`).
+static INTERNED: LazyLock<Mutex<HashMap<&'static str, &'static str>>> =
+    LazyLock::new(Mutex::default);
 
 thread_local! {
     /// The language this thread shows instead of the chosen one, inside
@@ -193,7 +218,7 @@ pub fn in_source<R>(f: impl FnOnce() -> R) -> R {
 /// codes; English where it lacks one): for text the system shows in its
 /// reader's language, like the desktop entry's.
 pub fn in_language<R>(language: &'static str, f: impl FnOnce() -> R) -> R {
-    with_catalog(loaded(language), f)
+    with_catalog(loaded_or_transient(language), f)
 }
 
 /// `f`'s result in each language Picacho has, English first: for reading
@@ -211,7 +236,8 @@ pub fn in_every_language<R>(f: impl Fn() -> R) -> Vec<R> {
 pub fn in_outgoing<R>(f: impl FnOnce() -> R) -> R {
     let chosen = *OUTGOING.read().unwrap_or_else(|e| e.into_inner());
     match chosen {
-        Some(language) => in_language(language, f),
+        // Kept loaded: mail is written in it again and again.
+        Some(language) => with_catalog(loaded(language), f),
         None => plainly(f),
     }
 }
@@ -505,6 +531,7 @@ impl Catalog {
             bundle: bundle(language),
             english,
             kept: Mutex::default(),
+            transient: false,
         }
     }
 
@@ -554,14 +581,51 @@ fn bundle(language: &'static str) -> FluentBundle<FluentResource> {
     bundle
 }
 
+thread_local! {
+    /// Hears every message shown on this thread, while set (`listen`).
+    static LISTENER: std::cell::Cell<Option<fn(&str)>> = const { std::cell::Cell::new(None) };
+}
+
+/// Has `listener` hear every message shown on this thread (as shown, with
+/// its variables), until set to None: Settings' search gathers the text of
+/// its pages this way.
+pub fn listen(listener: Option<fn(&str)>) {
+    LISTENER.set(listener);
+}
+
+fn heard(text: &str) {
+    if let Some(listener) = LISTENER.get() {
+        listener(text);
+    }
+}
+
 /// Message `id`'s text, without variables.
 pub fn text(id: &'static str) -> &'static str {
+    let text = kept_text(id);
+    heard(text);
+    text
+}
+
+fn kept_text(id: &'static str) -> &'static str {
     let catalog = current();
     let mut kept = catalog.kept.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(text) = kept.get(id) {
         return text;
     }
-    let text: &'static str = Box::leak(catalog.format(id, None).into_boxed_str());
+    let formatted = catalog.format(id, None);
+    let text: &'static str = if catalog.transient {
+        let mut interned = INTERNED.lock().unwrap_or_else(|e| e.into_inner());
+        match interned.get_key_value(formatted.as_str()) {
+            Some((text, _)) => text,
+            None => {
+                let text: &'static str = Box::leak(formatted.into_boxed_str());
+                interned.insert(text, id);
+                text
+            }
+        }
+    } else {
+        Box::leak(formatted.into_boxed_str())
+    };
     kept.insert(id, text);
     text
 }
@@ -577,12 +641,22 @@ pub fn reword(text: &str) -> Option<&'static str> {
         .values()
         .cloned()
         .collect();
-    let id = catalogs.iter().find_map(|catalog| {
-        let kept = catalog.kept.lock().unwrap_or_else(|e| e.into_inner());
-        kept.iter()
-            .find(|(_, shown)| **shown == text)
-            .map(|(id, _)| *id)
-    })?;
+    let id = catalogs
+        .iter()
+        .find_map(|catalog| {
+            let kept = catalog.kept.lock().unwrap_or_else(|e| e.into_inner());
+            kept.iter()
+                .find(|(_, shown)| **shown == text)
+                .map(|(id, _)| *id)
+        })
+        // Or shown in a language loaded for a moment (`in_language`).
+        .or_else(|| {
+            INTERNED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(text)
+                .copied()
+        })?;
     Some(self::text(id))
 }
 
@@ -607,7 +681,9 @@ pub fn format(id: &'static str, args: &[(&'static str, FluentValue<'static>)]) -
     for (name, value) in args {
         fluent.set(*name, value.clone());
     }
-    current().format(id, Some(&fluent))
+    let text = current().format(id, Some(&fluent));
+    heard(&text);
+    text
 }
 
 /// What a message's variable can be: text or a number. Text is copied,

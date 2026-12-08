@@ -38,3 +38,7 @@ notify-outbox-message-sent = 发件箱中的邮件已发送
 notify-an-outbox-message-wasnt-sent = 发件箱中有一封邮件无法发送
 notify-its-in-the-outbox = 它正在发件箱中等待。
 notify-its-in-the-outbox-2 = { $subject }：{ $error } 它正在发件箱中等待。
+
+notify-picacho-is-locked-with-a-security-key = Picacho 已用安全密钥锁定
+
+notify-open-picacho-and-unlock-it = 在你打开 Picacho 并用安全密钥解锁之前，不会检查邮件。

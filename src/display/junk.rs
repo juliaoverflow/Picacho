@@ -251,26 +251,31 @@ impl MailApp {
             act(JunkAction::ToggleEnabled),
             cx,
         ));
-        if s.enabled {
-            let levels = Sensitivity::ALL
-                .into_iter()
-                .map(|l| {
-                    (
-                        l.label().to_owned(),
-                        act(JunkAction::SetSensitivity(l)),
-                        s.sensitivity == l,
-                    )
-                })
-                .collect();
-            rows = rows.row(
-                self.setting_row(
-                    t!("junk-sensitivity"),
-                    t!("junk-sensitivity-caption"),
-                    self.segmented("junk-sensitivity", levels, cx)
-                        .max_w(px(320.)),
-                ),
-            );
-        }
+        rows = self.shown_with(
+            rows,
+            s.enabled,
+            t!("junk-filter-on-this-computer"),
+            |rows| {
+                let levels = Sensitivity::ALL
+                    .into_iter()
+                    .map(|l| {
+                        (
+                            l.label().to_owned(),
+                            act(JunkAction::SetSensitivity(l)),
+                            s.sensitivity == l,
+                        )
+                    })
+                    .collect();
+                rows.row(
+                    self.setting_row(
+                        t!("junk-sensitivity"),
+                        t!("junk-sensitivity-caption"),
+                        self.segmented("junk-sensitivity", levels, cx)
+                            .max_w(px(320.)),
+                    ),
+                )
+            },
+        );
         rows = rows
             .row(self.switch_setting(
                 t!("junk-spare-known"),
@@ -364,17 +369,25 @@ impl MailApp {
 
         // The accounts it judges.
         let mut accounts = Rows::new();
-        if s.enabled && self.accounts.len() > 1 {
-            for a in &self.accounts {
-                accounts = accounts.row(self.switch_setting(
-                    &a.email,
-                    "",
-                    format!("junk-account-{}", a.id),
-                    !s.off_for.contains(&a.id),
-                    act(JunkAction::ToggleAccount(a.id.clone())),
-                    cx,
-                ));
-            }
+        if self.accounts.len() > 1 {
+            accounts = self.shown_with(
+                accounts,
+                s.enabled,
+                t!("junk-filter-on-this-computer"),
+                |mut accounts| {
+                    for a in &self.accounts {
+                        accounts = accounts.row(self.switch_setting(
+                            &a.email,
+                            "",
+                            format!("junk-account-{}", a.id),
+                            !s.off_for.contains(&a.id),
+                            act(JunkAction::ToggleAccount(a.id.clone())),
+                            cx,
+                        ));
+                    }
+                    accounts
+                },
+            );
         }
 
         // Servers' spam headers.

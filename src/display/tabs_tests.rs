@@ -424,3 +424,50 @@ fn ends_of_the_tab_row_with_more_tabs_fade(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("tabs-earlier").is_none());
     assert!(cx.debug_bounds("tabs-later").is_some());
 }
+
+/// A view opened in place of the mail (Calendar, Notes…) is what the open
+/// tab shows and is named for, not the mailbox behind it; each tab keeps
+/// its own.
+#[gpui::test]
+fn a_tab_shows_the_view_open_in_place_of_the_mail(cx: &mut TestAppContext) {
+    use super::calendar_views::{AppView, CalAction};
+    let (view, cx, _store) = two_accounts(cx);
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    let work = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+    act(&view, Action::OpenMailbox(work, Folder::Inbox.into()), cx);
+    act(&view, tab(TabAction::New(None)), cx);
+    cx.run_until_parked();
+    let shown = |view: &Entity<MailApp>, cx: &mut VisualTestContext| {
+        view.update(cx, |this, cx| {
+            let snapshot = this.tab_snapshot(cx, false);
+            (snapshot.app, this.tab_title(&snapshot, false))
+        })
+    };
+    for opened in [AppView::Calendar, AppView::Notes, AppView::LocalFolders] {
+        act(&view, Action::Calendar(CalAction::Open(opened)), cx);
+        cx.run_until_parked();
+        let (app, (label, _, icon)) = shown(&view, cx);
+        assert_eq!(app, Some(opened));
+        assert_eq!(label, opened.label());
+        assert_eq!(icon, opened.icon());
+    }
+    frame(cx);
+    assert!(cx.debug_bounds("tab-1").is_some());
+    // The other tab shows its mail; back in this one, its view again.
+    act(&view, tab(TabAction::Switch(0)), cx);
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.app_view, None);
+        assert_eq!(this.folder, Folder::Inbox);
+    });
+    assert_eq!(shown(&view, cx).0, None);
+    assert_eq!(
+        view.read_with(cx, |this, _| this.tabs.list[1].app),
+        Some(AppView::LocalFolders)
+    );
+    act(&view, tab(TabAction::Switch(1)), cx);
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.app_view, Some(AppView::LocalFolders));
+    });
+}

@@ -493,6 +493,13 @@ fn the_database_key_is_kept_by_security_keys(cx: &mut TestAppContext) {
     });
     assert!(vault_keys::is_on(&dir));
     assert!(keys.load(&name).unwrap().is_none(), "out of the keychain");
+    // Named as it is added.
+    type_in(&view, |this| this.key_rename_field(), "Spare", cx);
+    act(&view, Action::Lock(LockAction::SaveKeyName), cx);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.database_keys()[0].name, "Spare")
+    });
+    assert_eq!(vault_keys::list(&dir).unwrap()[0].name, "Spare");
     frame(cx);
     assert!(cx.debug_bounds("database-keys").is_some());
     // The same key isn't set up twice.
@@ -881,4 +888,53 @@ fn pause_agent_access_and_agent_activity(cx: &mut TestAppContext) {
     });
     assert!(store.audit_entries(10).unwrap().is_empty());
     assert!(cx.debug_bounds("agent-activity-empty").is_some());
+}
+
+/// A key just set up is named at once; Rename names it again, and a name
+/// left empty is refused.
+#[gpui::test]
+fn security_keys_are_named(cx: &mut TestAppContext) {
+    use crate::sync::fido_secret::testing::{SoftKey, plug_in};
+    let store = locked_store(60);
+    with_an_account(&store);
+    let (view, cx) = open(store, cx);
+    type_in(&view, |this| &this.lock.passcode, "2468", cx);
+    act(&view, Action::Lock(LockAction::Unlock), cx);
+    act(&view, Action::Settings, cx);
+    act(&view, Action::SettingsPage(Page::Privacy), cx);
+    plug_in(Some(SoftKey::new(4)));
+    act(&view, Action::Lock(LockAction::AddSecurityKey), cx);
+    plug_in(None);
+    frame(cx);
+    assert!(
+        cx.debug_bounds("app-lock-keys-name").is_some(),
+        "named as it is added"
+    );
+    type_in(&view, |this| this.key_rename_field(), "  ", cx);
+    act(&view, Action::Lock(LockAction::SaveKeyName), cx);
+    view.read_with(cx, |this, _| assert!(this.key_error().is_some()));
+    type_in(&view, |this| this.key_rename_field(), "Desk key", cx);
+    act(&view, Action::Lock(LockAction::SaveKeyName), cx);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.key_error(), None);
+        let saved = LockSettings::load(&this.backend.store);
+        assert_eq!(saved.security_keys[0].name, "Desk key");
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("app-lock-keys-name").is_none());
+    let id = view.read_with(cx, |this, _| this.lock.settings.security_keys[0].id.clone());
+    act(
+        &view,
+        Action::Lock(LockAction::RenameSecurityKey {
+            database: false,
+            id,
+        }),
+        cx,
+    );
+    view.read_with(cx, |this, cx| {
+        assert_eq!(MailApp::value(this.key_rename_field(), cx), "Desk key")
+    });
+    act(&view, Action::Lock(LockAction::CancelKeyName), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("app-lock-keys-name").is_none());
 }

@@ -6,3 +6,4 @@ pins-too-many-kept = このコンピュータでピン留めされているメ�
 pins-per-folder = フォルダごとのピン留め数
 pins-per-folder-detail = 先頭にピン留めすると、各フォルダでこの件数までのメッセージが新しいメールより上に表示されます（スターとは別です）。IMAP、JMAP、Exchange ではピン留めがサーバーに保存され、その他のアカウントではこのコンピュータに保存されます。
 pins-pinned = フォルダの先頭にピン留め
+pins-shared-unreadable = 別のコンピュータが共有したピン留めメッセージを読み込めません。

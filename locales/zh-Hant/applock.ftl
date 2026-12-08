@@ -234,3 +234,11 @@ applock-activity-status-unreadable = 已拒絕：無法讀取
 applock-programs-mcp-off-by-organization = 你的組織不允許 AI 代理程式透過「picacho mcp」向 Picacho 查詢郵件。
 
 applock-activity-client-other = 其他程式
+
+applock-keys-name = 名稱
+
+applock-keys-name-it = 請為安全金鑰命名。
+
+applock-keys-save = 儲存
+
+applock-keys-rename = 重新命名

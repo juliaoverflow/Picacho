@@ -279,19 +279,38 @@ impl MailApp {
     }
 
     /// Whether `m` (or, for a delivery report, the message it names by
-    /// `envid`) was sent with tracking; asked once per message.
-    pub(super) fn is_trackable(&self, m: &Mail, envid: Option<&str>) -> bool {
+    /// `envid`) was sent with tracking; asked once per message, off the
+    /// window's thread (it reads the database while drawing otherwise):
+    /// not until it's known, then drawn again if it is.
+    pub(super) fn is_trackable(&self, m: &Mail, envid: Option<&str>, cx: &Context<Self>) -> bool {
         let key = (m.id.clone(), envid.unwrap_or_default().to_owned());
         if let Some(known) = self.trackable.borrow().get(&key) {
-            return *known;
+            return known.unwrap_or(false);
         }
-        let known = self.backend.trackable(m, envid);
-        let mut cache = self.trackable.borrow_mut();
-        if cache.len() > 2_000 {
-            cache.clear();
+        {
+            let mut cache = self.trackable.borrow_mut();
+            if cache.len() > 2_000 {
+                cache.clear();
+            }
+            // Being asked.
+            cache.insert(key.clone(), None);
         }
-        cache.insert(key, known);
-        known
+        let backend = self.backend.clone();
+        let (m, envid) = (m.clone(), envid.map(str::to_owned));
+        cx.spawn(async move |this, cx| {
+            let known = cx
+                .background_executor()
+                .spawn(async move { backend.trackable(&m, envid.as_deref()) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.trackable.borrow_mut().insert(key, Some(known));
+                if known {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        false
     }
 
     /// A Track Delivery button for a message sent with tracking (RFC
@@ -302,7 +321,7 @@ impl MailApp {
         envid: Option<&str>,
         cx: &Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.is_trackable(m, envid) {
+        if !self.is_trackable(m, envid, cx) {
             return None;
         }
         let c = self.colors();
@@ -447,7 +466,7 @@ impl MailApp {
                 let text = result.unwrap_or_else(|e| format!("{e:#}"));
                 let previews = std::rc::Rc::make_mut(&mut this.attached_previews);
                 if previews.len() >= super::READER_CACHE {
-                    previews.clear();
+                    *previews = HashMap::new();
                 }
                 previews.insert(key.clone(), text);
                 cx.notify();

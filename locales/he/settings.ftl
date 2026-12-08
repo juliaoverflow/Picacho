@@ -292,3 +292,19 @@ settings-shared-mailboxes-looking = מחפש…
 settings-shared-mailboxes-none = אין תיבה משותפת שאפשר להוסיף.
 
 settings-shared-mailboxes-add = הוספה
+
+settings-search-placeholder = חיפוש בהגדרות
+
+settings-search-results =
+    { $count ->
+        [one] תוצאה אחת
+       *[other] { $count } תוצאות
+    }
+
+settings-search-nothing = אין בהגדרות דבר שתואם ל„{ $query }”.
+
+settings-search-a-page = עמוד בהגדרות
+
+settings-search-under = תחת „{ $parent }”
+
+settings-search-change-to-show = יש לשנות את „{ $parent }” כדי להציג את „{ $setting }”.

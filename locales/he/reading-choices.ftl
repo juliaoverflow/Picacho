@@ -24,3 +24,17 @@ reading-choices-japanese = יפני ({ $encoding })
 reading-choices-chinese-simplified = סיני, מפושט ({ $encoding })
 reading-choices-chinese-traditional = סיני, מסורתי ({ $encoding })
 reading-choices-korean = קוריאני ({ $encoding })
+
+reading-choices-trackers = רכיבי מעקב
+
+reading-choices-blocked-trackers = רכיבי מעקב חסומים
+
+reading-choices-blocked-trackers-about = תמונות, סגנונות וגופנים מהאתרים האלה לעולם לא נטענים בדואר, גם משולחים שאפשרתם להם תוכן מרוחק. שירותי מעקב מוכרים, פיקסלי מעקב נסתרים וכתובות שמכילות את כתובת הדוא״ל שלכם תמיד נחסמים.
+
+reading-choices-site = אתר, למשל track.example.com
+
+reading-choices-content-from-wont-load = תוכן מ־{ $site } לא ייטען בדואר
+
+reading-choices-thats-not-a-site = זה לא אתר
+
+reading-choices-block-content-from = חסימת תוכן מ־{ $site }

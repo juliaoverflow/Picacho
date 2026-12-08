@@ -38,8 +38,6 @@ compose-rules-blocked = لم تُرسل: القاعدة «{ $rule }» تشترط
 
 compose-rules-blocked-conflict = القاعدة «{ $openpgp_rule }» تشترط OpenPGP لـ { $openpgp_address } والقاعدة «{ $smime_rule }» تشترط S/MIME لـ { $smime_address }: لا يمكن أن تكون رسالة واحدة الاثنين معًا. أرسل إليهم رسائل منفصلة.
 
-compose-rules-refused-cleartext = لم تُرسل: القاعدة «{ $rule }» تشترط بريدًا مشفّرًا لـ { $who }، وهذا لا يمكن إرساله إلا دون تشفير.
-
 composer-rules-encryption-required = يبقى التشفير مفعّلًا: القاعدة «{ $rule }» تشترطه لـ { $who }.
 
 composer-rules-kind-required = القاعدة «{ $rule }» تشترط التشفير بـ { $kind }.
@@ -149,3 +147,15 @@ recipient-rules-effect-prefers = مشفّرة بـ { $kind } عند الإمكا
 recipient-rules-effect-requires = مشفّرة دائمًا بـ { $kind }
 
 recipient-rules-effect-from = من { $sender }
+
+compose-rules-revocation-unchecked = تعذّر التحقق من شهادة S/MIME الخاصة بـ { $address } في قائمة إبطال جهة إصدارها ({ $why })
+
+composer-rules-revocation-checked-when-sent = يُتحقق من شهادة S/MIME الخاصة بـ { $address } في قائمة إبطال جهة إصدارها عند الإرسال: لن تُرسل الرسالة إن تعذّر ذلك.
+
+composer-rules-revocation-unknown = لا توجد هنا بعد قائمة إبطال تشمل شهادة S/MIME الخاصة بـ { $address } ({ $why }): تُجلب قائمة جهة إصدارها عند الإرسال.
+
+recipient-rules-check-revocation = فقط عند إمكان التحقق من الإبطال
+
+recipient-rules-check-revocation-caption = مع S/MIME: لا تُرسل إلا بعد أن تؤكد قائمة الإبطال الحالية لجهة الإصدار أن شهادة كل مستلم غير مُبطلة.
+
+recipient-rules-effect-revocation = مع التحقق من الإبطال

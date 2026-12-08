@@ -68,7 +68,12 @@ pub const MAX_TOTAL_PAGES: usize = 5000;
 /// The most bytes the recorded pages may hold while laying out (each
 /// picture counted once, however often drawn); past it, the messages left
 /// are left out, and the pages say so.
-const MAX_RECORDED: usize = 512 * 1024 * 1024;
+/// Less on a phone, whose system ends the app for memory well before.
+const MAX_RECORDED: usize = if cfg!(any(target_os = "android", target_os = "ios")) {
+    128 * 1024 * 1024
+} else {
+    512 * 1024 * 1024
+};
 /// The footer's height and the space above it, in PDF points.
 const FOOTER_PT: f32 = 12.;
 const FOOTER_GAP: f32 = 8.;
@@ -444,7 +449,7 @@ struct Put {
     scale: f32,
 }
 
-/// How much the recorded pages hold, roughly, in bytes; each picture
+/// How much the recorded pages hold, roughly, in bytes; each picture and font
 /// counted once (by its data's identity), however often it's drawn.
 #[derive(Default)]
 struct Budget {
@@ -489,8 +494,18 @@ fn scene_bytes(scene: &anyrender::Scene, pictures: &mut HashSet<u64>) -> usize {
         bytes += size_of::<RenderCommand>();
         bytes += match cmd {
             RenderCommand::GlyphRun(run) => {
+                // The font it's set in, kept alive by the recording (a
+                // message's web fonts too, once its document is gone):
+                // once, like a picture.
+                let font = &run.font_data.data;
+                let font = if pictures.insert(font.id()) {
+                    font.len()
+                } else {
+                    0
+                };
                 run.glyphs.len() * size_of::<anyrender::Glyph>()
                     + run.normalized_coords.len() * 2
+                    + font
                     + paint_bytes(&run.brush, pictures)
             }
             RenderCommand::Fill(fill) => {
@@ -868,7 +883,13 @@ impl Laid {
             let pictures_of_its_own = crate::manage::model::InlineParts::wanted_by(&body_html);
             // Remote pictures by the message's account's network.
             let route = crate::sync::proxy::scope(&m.account);
-            let mut doc = EmailDocument::with_parts(&body_html, inline, !item.remote, Tone::Light);
+            let mut doc = EmailDocument::with_policy(
+                &body_html,
+                inline,
+                !item.remote,
+                Tone::Light,
+                item.trackers.clone(),
+            );
             drop(route);
             drop(body_html);
             doc.set_screen(screen, 1.);
@@ -1276,10 +1297,14 @@ impl Laid {
             }
             pdf.set_outline(outline);
         }
+        // The images and fonts converted for the pages go before the PDF
+        // is written out.
+        let outlined = resources.outlined();
+        drop(resources);
         let bytes = pdf.finish().map_err(|e| {
             anyhow::anyhow!(t!("html-print-couldnt-build-pdf", e = format!("{:?}", e)))
         })?;
-        Ok((bytes, resources.outlined()))
+        Ok((bytes, outlined))
     }
 
     /// Page `index` drawn as a picture `px_per_pt` pixels per PDF point:
@@ -1407,6 +1432,7 @@ pub fn message_pdf_on(
         from: from.to_owned(),
         date: date.to_owned(),
         remote,
+        trackers: crate::manage::spy_pixels::built_in(),
         incomplete: false,
     };
     messages_pdf(&[item], &PrintOptions::default(), Some(paper))
@@ -1847,6 +1873,7 @@ mod tests {
             from: "ana@example.org".into(),
             date: "Nov 24, 2026".into(),
             remote: false,
+            trackers: crate::manage::spy_pixels::built_in(),
             incomplete: false,
         }
     }
@@ -2103,6 +2130,7 @@ mod tests {
             from: format!("Person {n} <p{n}@example.org>"),
             date: format!("Sep {n}, 2026"),
             remote: false,
+            trackers: crate::manage::spy_pixels::built_in(),
             incomplete: false,
         }
     }
@@ -2348,6 +2376,7 @@ mod tests {
             from: "ana@example.org".into(),
             date: "Nov 24, 2026".into(),
             remote: false,
+            trackers: crate::manage::spy_pixels::built_in(),
             incomplete: false,
         };
         let laid = Laid::new(&[item], &PrintOptions::default(), None, None)?;

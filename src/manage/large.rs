@@ -470,6 +470,53 @@ fn download_in_memory(c: &mut Connection, m: &Mail) -> Result<Vec<u8>> {
     Ok(whole)
 }
 
+/// Writes `leaf`, a part of a message held whole (a downloaded source),
+/// to `out` decoded as `ParsedMail::get_body_raw` gives it, a piece at a
+/// time: that makes a copy of base64 without its line breaks, then the
+/// decoded file, each whole (a large attachment's hundreds of MB).
+pub(crate) fn write_body(
+    leaf: &mailparse::ParsedMail,
+    out: &mut dyn std::io::Write,
+) -> Result<u64> {
+    use mailparse::body::Body;
+    const PIECE: usize = 1024 * 1024;
+    match leaf.get_body_encoded() {
+        Body::Base64(body) => {
+            let mut stream = Base64Stream::default();
+            let mut written = 0;
+            for piece in body.get_raw().chunks(PIECE) {
+                stream.feed(piece)?;
+                written += stream.out.len() as u64;
+                out.write_all(&stream.out)?;
+                stream.out.clear();
+            }
+            let rest = stream.finish()?;
+            out.write_all(&rest)?;
+            Ok(written + rest.len() as u64)
+        }
+        Body::QuotedPrintable(body) => {
+            let mut stream = QpStream::default();
+            let mut written = 0;
+            for piece in body.get_raw().chunks(PIECE) {
+                let decoded = stream.feed(piece)?;
+                written += decoded.len() as u64;
+                out.write_all(&decoded)?;
+            }
+            let rest = stream.finish()?;
+            out.write_all(&rest)?;
+            Ok(written + rest.len() as u64)
+        }
+        Body::SevenBit(body) | Body::EightBit(body) => {
+            out.write_all(body.get_raw())?;
+            Ok(body.get_raw().len() as u64)
+        }
+        Body::Binary(body) => {
+            out.write_all(body.get_raw())?;
+            Ok(body.get_raw().len() as u64)
+        }
+    }
+}
+
 /// Base64 decoded as it arrives, in pieces: whitespace is passed over, and
 /// what doesn't yet make a whole group of four is kept for the next piece.
 /// As lenient as decoding a part whole (`decode_part`): padding may be left
@@ -597,6 +644,39 @@ pub(super) fn decode_text(bytes: &[u8], leaf: &Leaf) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A part of a source held whole is written decoded as
+    /// `get_body_raw` gives it, in each transfer encoding (base64 across
+    /// more than one piece).
+    #[test]
+    fn a_held_part_is_written_as_get_body_raw_gives_it() -> Result<()> {
+        use base64::Engine as _;
+        let data: Vec<u8> = (0..3_000_000u32).map(|i| (i * 7 % 251) as u8).collect();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&data);
+        let lines: Vec<&str> = encoded
+            .as_bytes()
+            .chunks(76)
+            .map(|l| std::str::from_utf8(l).unwrap())
+            .collect();
+        let source = format!(
+            "From: a@example.org\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n\
+             --b\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nCaf=C3=A9 =\r\nau lait=21\r\n\
+             --b\r\nContent-Type: text/plain\r\n\r\nplain text\r\n\
+             --b\r\nContent-Type: application/octet-stream\r\nContent-Transfer-Encoding: base64\r\n\r\n{}\r\n--b--\r\n",
+            lines.join("\r\n")
+        );
+        let parsed = mailparse::parse_mail(source.as_bytes())?;
+        for leaf in &parsed.subparts {
+            let mut out = Vec::new();
+            let written = write_body(leaf, &mut out)?;
+            assert_eq!(out, leaf.get_body_raw()?);
+            assert_eq!(written, out.len() as u64);
+        }
+        let mut out = Vec::new();
+        write_body(&parsed.subparts[2], &mut out)?;
+        assert_eq!(out, data);
+        Ok(())
+    }
 
     /// Quoted-printable decoded in pieces split anywhere (inside escapes,
     /// soft line breaks and line breaks) comes out as decoding it whole.

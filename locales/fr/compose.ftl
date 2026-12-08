@@ -63,3 +63,5 @@ compose-saved-to-drafts = Enregistré dans les brouillons
 compose-this-message-cant-be-edited-as-new = Le compte de ce message n'est pas configuré ici ; il ne peut donc pas être modifié comme nouveau message.
 
 compose-the-message-couldnt-be-opened-as-new = Le message n'a pas pu être ouvert comme nouveau message : { $e }
+
+compose-plus-tag-refused = { $error } L’expéditeur est de nouveau { $from } : envoyez à nouveau pour envoyer depuis cette adresse. Les réponses depuis { $from } partent désormais de celle-ci plutôt que de ses adresses plus, jusqu’à ce qu’une de ses adresses plus passe.

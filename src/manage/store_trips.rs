@@ -17,7 +17,7 @@ use crate::manage::trips::{self, Segment, Trip};
 /// differently, or the Summary keeps the old findings.
 pub(super) const TRIP_SCAN: i64 = 1;
 /// The most JSON one row's findings are read from.
-const TRIP_ROW_BYTES: usize = 256 * 1024;
+pub(super) const TRIP_ROW_BYTES: usize = 256 * 1024;
 
 /// What a look through mail for trips found.
 pub struct TripScan {
@@ -66,8 +66,9 @@ impl Store {
     pub fn trips(&self, accounts: &[String]) -> Result<TripScan> {
         let mut out = TripsFound::default();
         for account in accounts {
-            let listed = self.scan_rows(account)?;
-            self.trips_in(account, &listed, &mut out)?;
+            self.scan_account(account, false, &["trip_scan"], |page| {
+                self.trips_in(account, page, &mut out)
+            })?;
         }
         Ok(out.scan())
     }
@@ -80,28 +81,14 @@ impl Store {
         out: &mut TripsFound,
     ) -> Result<()> {
         let download_since = chrono::Utc::now().timestamp() - PARCEL_DOWNLOAD_DAYS * 86_400;
-        // What was found before, without the text of the many messages
-        // where nothing was ("[]").
-        let cached: HashMap<String, (bool, i64, Option<String>)> = {
-            let db = self.read();
-            let mut q = db.prepare_cached(
-                "SELECT id, state, version, data FROM trip_scan WHERE account=?1",
-            )?;
-            q.query_map([account], |r| {
-                let data: String = r.get(3)?;
-                let data = (data != "[]" && data.len() <= TRIP_ROW_BYTES).then_some(data);
-                Ok((
-                    r.get::<_, String>(0)?,
-                    (r.get::<_, i64>(1)? != 0, r.get(2)?, data),
-                ))
-            })?
-            .collect::<rusqlite::Result<_>>()?
-        };
+        // What was found before comes with each row (`ScanRow::trip`,
+        // without the text of the many messages where nothing was); what's
+        // found now, by the row's place in `listed`.
         let mut fresh: Vec<(String, bool, Vec<Segment>)> = Vec::new();
-        let mut results: HashMap<String, Vec<Segment>> = HashMap::new();
-        let mut unread: Vec<&ScanRow> = Vec::new();
-        for row in listed {
-            if row.pending || matches!(row.folder(), Folder::Sent | Folder::Drafts | Folder::Junk) {
+        let mut results: Vec<Vec<Segment>> = vec![Vec::new(); listed.len()];
+        let mut unread: HashMap<&str, usize> = HashMap::new();
+        for (i, row) in listed.iter().enumerate() {
+            if !row.looked_through() {
                 continue;
             }
             out.scanned += 1;
@@ -113,21 +100,21 @@ impl Store {
                 out.to_download
                     .push((row.date, account.to_owned(), row.id.clone()));
             }
-            match cached.get(&row.id) {
+            match &row.trip {
                 Some((state, v, data)) if *state == row.content && *v == TRIP_SCAN => {
-                    let list: Vec<Segment> = data
+                    results[i] = data
                         .as_deref()
                         .and_then(|d| serde_json::from_str(d).ok())
                         .unwrap_or_default();
-                    results.insert(row.id.clone(), list);
                 }
                 // Nothing in its subject or sender is about a trip: not
                 // worth reading whole.
                 _ if !trips::worth_reading(&row.subject, &from) => {
                     fresh.push((row.id.clone(), row.content, Vec::new()));
-                    results.insert(row.id.clone(), Vec::new());
                 }
-                _ if row.content => unread.push(row),
+                _ if row.content => {
+                    unread.insert(row.id.as_str(), i);
+                }
                 _ => {
                     let list = trips::find(&trips::MailText {
                         subject: &row.subject,
@@ -137,13 +124,18 @@ impl Store {
                         sent: row.date,
                     });
                     fresh.push((row.id.clone(), false, list.clone()));
-                    results.insert(row.id.clone(), list);
+                    results[i] = list;
                 }
             }
         }
         // In batches, so other work gets the cache in between; each batch's
         // sources inflated, parsed and read on several threads.
-        self.source_batches(unread.iter().map(|r| r.id.as_str()), PARCEL_BATCH, |rows| {
+        let order: Vec<&str> = listed
+            .iter()
+            .map(|r| r.id.as_str())
+            .filter(|id| unread.contains_key(id))
+            .collect();
+        self.source_batches(order, PARCEL_BATCH, |rows| {
             let read = parallel_map(rows, |(id, data, raw, source)| {
                 let raw = unpack_scan(raw, source);
                 let list = serde_json::from_str::<Mail>(&data)
@@ -165,17 +157,15 @@ impl Store {
             });
             for (id, list) in read {
                 fresh.push((id.clone(), true, list.clone()));
-                results.insert(id, list);
+                if let Some(&i) = unread.get(id.as_str()) {
+                    results[i] = list;
+                }
             }
             Ok(())
         })?;
-        // What was found in mail that is gone goes too, by its id.
-        let present: HashSet<&str> = listed.iter().map(|r| r.id.as_str()).collect();
-        let gone: Vec<&String> = cached
-            .keys()
-            .filter(|id| !present.contains(id.as_str()))
-            .collect();
-        if !fresh.is_empty() || !gone.is_empty() {
+        // What was found in mail that is gone goes once the account was
+        // looked through (`Store::forget_gone_scans`).
+        if !fresh.is_empty() {
             let mut db = self.write();
             let tx = db.transaction()?;
             {
@@ -191,18 +181,10 @@ impl Store {
                         serde_json::to_string(list)?
                     ])?;
                 }
-                let mut forget =
-                    tx.prepare_cached("DELETE FROM trip_scan WHERE id=?1 AND account=?2")?;
-                for id in gone {
-                    forget.execute(params![id, account])?;
-                }
             }
             tx.commit()?;
         }
-        for row in listed {
-            let Some(list) = results.remove(&row.id) else {
-                continue;
-            };
+        for (row, list) in listed.iter().zip(results) {
             for segment in list {
                 out.found.push((
                     segment,

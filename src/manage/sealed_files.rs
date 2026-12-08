@@ -6,7 +6,14 @@
 //!
 //! A sealed file is `MAGIC`, a 12-byte nonce, and the contents encrypted
 //! with AES-256-GCM under a key derived (HKDF-SHA256) from the database's
-//! key, so it lasts exactly as long as the database's encryption. Its name
+//! key, so it lasts exactly as long as the database's encryption. A file
+//! copied in from elsewhere (`copy_file_into`: one a program attaches, up
+//! to a gigabyte) is sealed as it's read instead, never held whole:
+//! `STREAM_MAGIC`, a random 7-byte prefix, then the contents in pieces of
+//! `CHUNK` bytes, each sealed under the nonce prefix, piece number (4
+//! bytes, big-endian) and whether it's the last (1 byte), the STREAM
+//! construction: pieces can't be reordered, dropped or cut off unnoticed.
+//! `reader` opens such a file as it's read, too. Its name
 //! stays the attachment's, which the composer shows and the sent message
 //! names. Everything that reads a draft's files reads them through `read`,
 //! which opens a sealed file and passes a plain one through.
@@ -32,6 +39,14 @@ use zeroize::Zeroizing;
 const MAGIC: &[u8; 16] = b"PICACHO-SEALED1\n";
 const NONCE: usize = 12;
 const TAG: usize = 16;
+/// What a file sealed in pieces (`seal_stream`) starts with.
+const STREAM_MAGIC: &[u8; 16] = b"PICACHO-SEALED2\n";
+/// The random part of each piece's nonce.
+const PREFIX: usize = 7;
+/// The contents in each piece but the last.
+const CHUNK: usize = 64 * 1024;
+/// What comes before the pieces.
+const STREAM_HEADER: usize = STREAM_MAGIC.len() + PREFIX;
 /// The key's label in its derivation from the database's key.
 pub(crate) const KEY_INFO: &str = "picacho draft files v1";
 /// The drafts' files, inside the data directory.
@@ -122,6 +137,13 @@ fn seal(key: &[u8; 32], plain: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn open(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>> {
+    if data.starts_with(STREAM_MAGIC) {
+        use std::io::Read as _;
+        let mut reader = StreamReader::new(key, std::io::Cursor::new(data), data.len() as u64)?;
+        let mut plain = Vec::new();
+        reader.read_to_end(&mut plain)?;
+        return Ok(plain);
+    }
     ensure!(
         data.len() >= MAGIC.len() + NONCE + TAG,
         t!("manage-sealed-files-an-encrypted-file-is-damaged")
@@ -140,7 +162,170 @@ fn open(key: &[u8; 32], data: &[u8]) -> Result<Vec<u8>> {
 }
 
 fn is_sealed(data: &[u8]) -> bool {
-    data.starts_with(MAGIC)
+    data.starts_with(MAGIC) || data.starts_with(STREAM_MAGIC)
+}
+
+/// The nonce of piece `number` of a file sealed in pieces.
+fn stream_nonce(prefix: &[u8; PREFIX], number: u32, last: bool) -> [u8; NONCE] {
+    let mut nonce = [0u8; NONCE];
+    nonce[..PREFIX].copy_from_slice(prefix);
+    nonce[PREFIX..PREFIX + 4].copy_from_slice(&number.to_be_bytes());
+    nonce[NONCE - 1] = u8::from(last);
+    nonce
+}
+
+/// Reads into `buf` until it's full or `from` ends: how much was read.
+fn read_full(from: &mut impl std::io::Read, buf: &mut [u8]) -> std::io::Result<usize> {
+    let mut got = 0;
+    while got < buf.len() {
+        match from.read(&mut buf[got..]) {
+            Ok(0) => break,
+            Ok(n) => got += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(got)
+}
+
+/// Seals what `from` gives into `out` in pieces (`STREAM_MAGIC`), holding
+/// at most two pieces at a time. Returns the contents' size.
+fn seal_stream(
+    key: &[u8; 32],
+    from: &mut impl std::io::Read,
+    out: &mut impl std::io::Write,
+) -> Result<u64> {
+    let prefix: [u8; PREFIX] = rand::random();
+    let cipher = Aes256Gcm::new_from_slice(key).expect("32-byte key");
+    out.write_all(STREAM_MAGIC)?;
+    out.write_all(&prefix)?;
+    let mut current = Zeroizing::new(vec![0u8; CHUNK]);
+    let mut next = Zeroizing::new(vec![0u8; CHUNK]);
+    let mut have = read_full(from, &mut current)?;
+    let mut number: u32 = 0;
+    let mut size = 0u64;
+    loop {
+        // A piece is the last when nothing follows it (a full one too).
+        let following = if have == CHUNK {
+            read_full(from, &mut next)?
+        } else {
+            0
+        };
+        let last = following == 0;
+        let sealed = cipher
+            .encrypt(
+                &Nonce::try_from(&stream_nonce(&prefix, number, last)[..]).expect("12 bytes"),
+                Payload {
+                    msg: &current[..have],
+                    aad: STREAM_MAGIC,
+                },
+            )
+            .map_err(|_| anyhow::anyhow!(t!("manage-sealed-files-couldnt-encrypt-a-file")))?;
+        out.write_all(&sealed)?;
+        size += have as u64;
+        if last {
+            return Ok(size);
+        }
+        std::mem::swap(&mut current, &mut next);
+        have = following;
+        number = number
+            .checked_add(1)
+            .context(t!("manage-sealed-files-couldnt-encrypt-a-file"))?;
+    }
+}
+
+/// A file sealed in pieces (`seal_stream`), opened as it's read: a piece
+/// at a time, each checked before any of it is given.
+struct StreamReader<R> {
+    from: R,
+    cipher: Aes256Gcm,
+    prefix: [u8; PREFIX],
+    number: u32,
+    /// What's left of the file to read, past the pieces read.
+    left: u64,
+    piece: Zeroizing<Vec<u8>>,
+    at: usize,
+    done: bool,
+}
+
+impl<R: std::io::Read> StreamReader<R> {
+    /// `from` (the whole file, `size` bytes, positioned at its start) with
+    /// `key`, its first piece opened now: an error for another key.
+    fn new(key: &[u8; 32], mut from: R, size: u64) -> Result<Self> {
+        let damaged = || anyhow::anyhow!(t!("manage-sealed-files-an-encrypted-file-is-damaged"));
+        ensure!(
+            size >= (STREAM_HEADER + TAG) as u64,
+            t!("manage-sealed-files-an-encrypted-file-is-damaged")
+        );
+        let mut header = [0u8; STREAM_HEADER];
+        from.read_exact(&mut header)?;
+        if &header[..STREAM_MAGIC.len()] != STREAM_MAGIC {
+            return Err(damaged());
+        }
+        let mut reader = Self {
+            from,
+            cipher: Aes256Gcm::new_from_slice(key).expect("32-byte key"),
+            prefix: header[STREAM_MAGIC.len()..].try_into().expect("prefix"),
+            number: 0,
+            left: size - STREAM_HEADER as u64,
+            piece: Zeroizing::new(Vec::new()),
+            at: 0,
+            done: false,
+        };
+        reader.next_piece().map_err(|_| damaged())?;
+        Ok(reader)
+    }
+
+    /// Reads and opens the next piece.
+    fn next_piece(&mut self) -> std::io::Result<()> {
+        let damaged = || std::io::Error::new(std::io::ErrorKind::InvalidData, "damaged");
+        let take = self.left.min((CHUNK + TAG) as u64) as usize;
+        if take < TAG {
+            return Err(damaged());
+        }
+        let mut sealed = vec![0u8; take];
+        self.from.read_exact(&mut sealed)?;
+        self.left -= take as u64;
+        let last = self.left == 0;
+        let opened = self
+            .cipher
+            .decrypt(
+                &Nonce::try_from(&stream_nonce(&self.prefix, self.number, last)[..])
+                    .expect("12 bytes"),
+                Payload {
+                    msg: &sealed,
+                    aad: STREAM_MAGIC,
+                },
+            )
+            .map_err(|_| damaged())?;
+        self.piece = Zeroizing::new(opened);
+        self.at = 0;
+        self.done = last;
+        self.number = self.number.checked_add(1).ok_or_else(damaged)?;
+        Ok(())
+    }
+}
+
+impl<R: std::io::Read> std::io::Read for StreamReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        while self.at == self.piece.len() {
+            if self.done {
+                return Ok(0);
+            }
+            self.next_piece()?;
+        }
+        let n = buf.len().min(self.piece.len() - self.at);
+        buf[..n].copy_from_slice(&self.piece[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+
+/// The contents' size of a file sealed in pieces `size` bytes long.
+fn stream_len(size: u64) -> u64 {
+    let body = size.saturating_sub(STREAM_HEADER as u64);
+    let pieces = body.div_ceil((CHUNK + TAG) as u64).max(1);
+    body.saturating_sub(pieces * TAG as u64)
 }
 
 /// Writes `bytes` to `path`: sealed while the database of the store whose
@@ -155,9 +340,10 @@ pub fn write(path: &Path, bytes: &[u8]) -> Result<()> {
 }
 
 /// Copies the file `from` (open) to `to`, a new file (never one already
-/// there, never through a link), readable only by this user: sealed while
-/// the database of the store whose directory holds `to` is encrypted (read
-/// whole to be sealed, as `write` takes it), else copied as it is read. At
+/// there, never through a link), readable only by this user: sealed in
+/// pieces as it's read while the database of the store whose directory
+/// holds `to` is encrypted (`seal_stream`, never held whole), else copied
+/// as it is read. At
 /// most `limit` bytes: a file longer than that (grown since it was looked
 /// at) isn't copied. A copy that fails is removed. Returns its contents'
 /// size.
@@ -177,11 +363,10 @@ pub fn copy_file_into(from: std::fs::File, to: &Path, limit: u64) -> Result<u64>
         let mut from = from.take(limit.saturating_add(1));
         let size = match &key {
             Some(key) => {
-                let mut plain = Zeroizing::new(Vec::new());
-                from.read_to_end(&mut plain)?;
-                ensure!(plain.len() as u64 <= limit, "longer than {limit} bytes");
-                out.write_all(&seal(key, &plain)?)?;
-                plain.len() as u64
+                let mut sealed = std::io::BufWriter::new(&mut out);
+                let size = seal_stream(key, &mut from, &mut sealed)?;
+                sealed.flush()?;
+                size
             }
             None => std::io::copy(&mut from, &mut out)?,
         };
@@ -234,6 +419,23 @@ pub fn reader(path: &Path) -> Result<(Box<dyn std::io::Read + Send>, u64)> {
             n => got += n,
         }
     }
+    if got == head.len() && &head == STREAM_MAGIC {
+        // Opened a piece at a time as it's read, with the key that opens
+        // its first.
+        let size = file.metadata()?.len();
+        let reader = with_keys(path, |keys| -> Result<_> {
+            let keys =
+                keys.with_context(|| t!("manage-sealed-files-this-file-is-encrypted-with-a-key"))?;
+            for key in keys.current.iter().chain(&keys.retained) {
+                let from = std::io::BufReader::new(std::fs::File::open(path)?);
+                if let Ok(reader) = StreamReader::new(key, from, size) {
+                    return Ok(reader);
+                }
+            }
+            bail!(t!("manage-sealed-files-an-encrypted-file-is-damaged"))
+        })?;
+        return Ok((Box::new(reader), stream_len(size)));
+    }
     if got == head.len() && is_sealed(&head) {
         let plain = read(path)?;
         let len = plain.len() as u64;
@@ -254,10 +456,12 @@ pub fn len(path: &Path) -> std::io::Result<u64> {
         .and_then(|mut f| f.read_exact(&mut head))
         .is_ok()
         && is_sealed(&head);
-    Ok(if sealed {
-        size.saturating_sub((MAGIC.len() + NONCE + TAG) as u64)
-    } else {
+    Ok(if !sealed {
         size
+    } else if &head == STREAM_MAGIC {
+        stream_len(size)
+    } else {
+        size.saturating_sub((MAGIC.len() + NONCE + TAG) as u64)
     })
 }
 
@@ -954,6 +1158,81 @@ mod tests {
         assert!(!root.join(SCRATCH).exists());
         set_key(&root, None);
         std::fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    /// Files copied in are sealed in pieces as they're read, read back
+    /// whole or as a stream, their size told from their length, and no
+    /// piece can be dropped, moved or cut off unnoticed.
+    #[test]
+    fn copies_are_sealed_in_pieces_as_theyre_read() -> Result<()> {
+        use std::io::Read as _;
+        let root = temp_root("stream");
+        let dir = root.join(DIR).join("d");
+        std::fs::create_dir_all(&dir)?;
+        let db_key = DatabaseKey::random();
+        set_key(&root, Some(db_key.file_key()));
+        for (i, size) in [0, 1, CHUNK - 1, CHUNK, CHUNK + 1, 2 * CHUNK + 5]
+            .into_iter()
+            .enumerate()
+        {
+            let plain: Vec<u8> = (0..size).map(|b| (b % 251) as u8).collect();
+            let source = dir.join(format!("source-{i}"));
+            std::fs::write(&source, &plain)?;
+            let copy = dir.join(format!("copy-{i}"));
+            let copied = copy_file_into(std::fs::File::open(&source)?, &copy, size as u64)?;
+            assert_eq!(copied, size as u64);
+            let on_disk = std::fs::read(&copy)?;
+            assert!(on_disk.starts_with(STREAM_MAGIC) && is_sealed(&on_disk));
+            assert_eq!(len(&copy)?, size as u64, "{size}");
+            assert_eq!(read(&copy)?, plain, "{size}");
+            let (mut stream, told) = reader(&copy)?;
+            assert_eq!(told, size as u64);
+            let mut streamed = Vec::new();
+            stream.read_to_end(&mut streamed)?;
+            assert_eq!(streamed, plain);
+        }
+        // Three pieces: the last dropped, two swapped, one byte changed.
+        let whole = std::fs::read(dir.join("copy-5"))?;
+        let piece = CHUNK + TAG;
+        let cut = &whole[..STREAM_HEADER + 2 * piece];
+        std::fs::write(dir.join("cut"), cut)?;
+        assert!(read(&dir.join("cut")).is_err(), "cut off");
+        let mut swapped = whole[..STREAM_HEADER].to_vec();
+        swapped.extend_from_slice(&whole[STREAM_HEADER + piece..STREAM_HEADER + 2 * piece]);
+        swapped.extend_from_slice(&whole[STREAM_HEADER..STREAM_HEADER + piece]);
+        swapped.extend_from_slice(&whole[STREAM_HEADER + 2 * piece..]);
+        std::fs::write(dir.join("swapped"), &swapped)?;
+        assert!(read(&dir.join("swapped")).is_err(), "reordered");
+        let mut changed = whole.clone();
+        changed[STREAM_HEADER + piece + 3] ^= 1;
+        std::fs::write(dir.join("changed"), &changed)?;
+        let (mut stream, _) = reader(&dir.join("changed"))?;
+        assert!(stream.read_to_end(&mut Vec::new()).is_err(), "changed");
+        // Longer than allowed: nothing kept.
+        std::fs::write(dir.join("long"), vec![1u8; 10])?;
+        assert!(
+            copy_file_into(
+                std::fs::File::open(dir.join("long"))?,
+                &dir.join("short"),
+                9
+            )
+            .is_err()
+        );
+        assert!(!dir.join("short").exists());
+        // Another key doesn't open it; turning encryption off converts it.
+        set_key(&root, Some(DatabaseKey::random().file_key()));
+        assert!(read(&dir.join("copy-4")).is_err());
+        set_key(&root, Some(db_key.file_key()));
+        convert(
+            &dir.join("copy-4"),
+            &root.join(SCRATCH),
+            &[&db_key.file_key()],
+            None,
+        )?;
+        assert_eq!(std::fs::read(dir.join("copy-4"))?.len(), CHUNK + 1);
+        set_key(&root, None);
+        let _ = std::fs::remove_dir_all(&root);
         Ok(())
     }
 }

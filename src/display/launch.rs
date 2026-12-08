@@ -100,10 +100,24 @@ pub struct Args {
     pub requests: Vec<String>,
 }
 
+/// Ends the options: every argument after it is something to open, never
+/// a flag (a file's association passes its path after it).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub const END_OF_OPTIONS: &str = "--";
+
+/// Opens the one link that follows (a `mailto:` or `picacho:` link, never
+/// a file), and reads nothing after it: what Windows' link associations
+/// run, as Windows puts a link in their command without escaping its
+/// quotes, so the link could otherwise end and arguments of its own (a
+/// `--data-dir`) follow.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub const LINK_FLAG: &str = "--link";
+
 /// Parses OS command-line arguments (after argv[0]), extracting an optional
 /// `--data-dir <dir>` and `--profile <name>` without feeding the flags or
 /// their values into [`request`], and safely skipping non-UTF-8 arguments
-/// instead of panicking.
+/// instead of panicking. After `--` only requests are read; after
+/// `--link <link>` nothing more.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub fn parse_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Args {
     use crate::manage::profiles::{MANAGER_FLAG, PROFILE_FLAG};
@@ -112,6 +126,20 @@ pub fn parse_args(args: impl IntoIterator<Item = std::ffi::OsString>) -> Args {
     let mut requests = Vec::new();
     let mut iter = args.into_iter().peekable();
     while let Some(arg) = iter.next() {
+        if arg == std::ffi::OsStr::new(END_OF_OPTIONS) {
+            requests.extend(iter.filter_map(|a| a.to_str().and_then(request)));
+            break;
+        }
+        if arg == std::ffi::OsStr::new(LINK_FLAG) {
+            if let Some(link) = iter
+                .next()
+                .and_then(|a| a.to_str().and_then(request))
+                .filter(|r| !r.starts_with("file:"))
+            {
+                requests.push(link);
+            }
+            break;
+        }
         if arg == std::ffi::OsStr::new(super::resident::DATA_DIR_FLAG) {
             if let Some(dir) = iter.next() {
                 data_dir = Some(PathBuf::from(dir));
@@ -487,6 +515,47 @@ mod tests {
         assert_eq!(reqs[0], "mailto:bo@example.com");
         assert!(reqs[1].starts_with("file:") && reqs[1].ends_with("sample.msg"));
         assert_eq!(reqs[2], "picacho://widget/panel");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What a link association's command gets when the link had quotes in
+    /// it (Windows doesn't escape them): no flag of the link's own is read.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn links_and_files_after_their_markers_bring_no_flags() {
+        let os = |v: &[&str]| v.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
+        let parsed = parse_args(os(&[
+            LINK_FLAG,
+            "mailto:bo@example.com",
+            "--data-dir",
+            r"\\attacker\share",
+            "--profile",
+            "Work",
+            "mailto:other@example.com",
+        ]));
+        assert_eq!(parsed.data_dir, None);
+        assert_eq!(parsed.profiles.profile, None);
+        assert_eq!(parsed.requests, vec!["mailto:bo@example.com".to_owned()]);
+        let parsed = parse_args(os(&[
+            END_OF_OPTIONS,
+            "mailto:bo@example.com",
+            "--data-dir",
+            "/tmp",
+            "--widget",
+            "-P",
+        ]));
+        assert_eq!(parsed.data_dir, None);
+        assert!(!parsed.profiles.manager);
+        assert_eq!(parsed.requests, vec!["mailto:bo@example.com".to_owned()]);
+        // A link's place takes no file.
+        let dir = std::env::temp_dir().join(format!("picacho-link-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let eml = dir.join("a.eml");
+        std::fs::write(&eml, "Subject: A\r\n\r\nBody").unwrap();
+        let parsed = parse_args(vec![LINK_FLAG.into(), eml.as_os_str().to_owned()]);
+        assert!(parsed.requests.is_empty());
+        let parsed = parse_args(vec![END_OF_OPTIONS.into(), eml.as_os_str().to_owned()]);
+        assert_eq!(parsed.requests.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

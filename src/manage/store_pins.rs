@@ -3,12 +3,21 @@
 //!
 //! - Pins a server keeps are in each message's row (`Mail::pinned`, the
 //!   JSON's `pinned`), found by the partial index `pinned`.
-//! - `message_pins`: pins kept on this computer only, for mail whose server
-//!   can't keep them (POP3, the Gmail API, Proton, an IMAP mailbox that
-//!   refuses new keywords): by account, the folder the message was pinned
-//!   in (`Mailbox::key`) and its row's id. A pin belongs to its folder:
-//!   triggers drop it when its row goes or leaves that folder, and folder
-//!   renames carry it along (`carry_pins_renamed`).
+//! - `shared_pins`: pins kept by Picacho rather than the server, for mail
+//!   whose server can't keep them (POP3, the Gmail API, Proton, an IMAP
+//!   mailbox that refuses new keywords): by account, the folder the message
+//!   was pinned in (`Mailbox::key`) and its Message-ID, so they're the same
+//!   on every computer of the account and shared through its server as a
+//!   list (`pins::PINS_LIST`), with `shared_pins_gone`, the ones unpinned
+//!   lately. Each resolves to the rows cached in that folder with that
+//!   Message-ID as it's read (`local_pins`, by the `message_id` index).
+//! - `message_pins`: pins of messages without a Message-ID, which can't be
+//!   shared: by account, folder and row id; triggers drop one when its row
+//!   goes or leaves that folder.
+//!
+//! A pin belongs to its folder: moving a message unpins it
+//! (`Backend::change_many`), and folder renames carry pins along
+//! (`carry_pins_renamed`, `carry_pins_moved`).
 //! - `thread_overrides`: conversations split or merged by hand, by account
 //!   and the message's key (its Message-ID, else its row's id), each naming
 //!   the manual conversation it belongs to (`threading::MANUAL`). Kept only
@@ -32,7 +41,18 @@ pub const MOST_THREAD_OVERRIDES: usize = 20_000;
 const MOST_OVERRIDES_READ: usize = 100_000;
 /// The longest key or conversation name kept: a Message-ID is at most a
 /// header line (RFC 5322 §2.1.1's 998 characters).
-const MOST_KEY_BYTES: usize = 998;
+pub const MOST_KEY_BYTES: usize = 998;
+/// The longest folder key a pin is kept under.
+pub const MOST_FOLDER_BYTES: usize = 2048;
+
+/// Held while pins kept here are changed, and while the shared list of
+/// them is read, merged and written back (`pins::PINS_LIST`), so neither
+/// writes over the other.
+pub static PINS_GUARD: Mutex<()> = Mutex::new(());
+
+/// Pins kept here, and unpinned lately, of one account: (folder,
+/// Message-ID, when in milliseconds since the epoch).
+pub type SharedPinRows = Vec<(String, String, i64)>;
 
 /// Bumped by every change made to `message_pins` here, so what was read of
 /// it is known to be current without reading it again (one counter for
@@ -73,6 +93,8 @@ impl Store {
                WHEN old.id IS NOT new.id OR old.folder IS NOT new.folder BEGIN
                DELETE FROM message_pins WHERE id=old.id AND folder=old.folder;
              END;
+             CREATE TABLE IF NOT EXISTS shared_pins (account TEXT NOT NULL, folder TEXT NOT NULL, message_id TEXT NOT NULL, changed INTEGER NOT NULL, PRIMARY KEY (account, folder, message_id)) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS shared_pins_gone (account TEXT NOT NULL, folder TEXT NOT NULL, message_id TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (account, folder, message_id)) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS thread_overrides (account TEXT NOT NULL, kind INTEGER NOT NULL, key TEXT NOT NULL, grp TEXT NOT NULL, made INTEGER NOT NULL, PRIMARY KEY (account, kind, key)) WITHOUT ROWID;
              CREATE INDEX IF NOT EXISTS thread_overrides_group ON thread_overrides(account, grp);",
         )?;
@@ -86,8 +108,12 @@ impl Store {
     /// folder; at most `MOST_LOCAL_PINS`.
     pub fn local_pins(&self) -> Result<HashMap<String, String>> {
         let db = self.read();
+        // Each shared pin's rows found by the `message_id` index.
         let mut q = db.prepare_cached(
-            "SELECT p.id, p.folder FROM message_pins p JOIN messages m ON m.id=p.id AND m.folder=p.folder LIMIT ?1",
+            "SELECT p.id, p.folder FROM message_pins p JOIN messages m ON m.id=p.id AND m.folder=p.folder
+             UNION ALL
+             SELECT m.id, p.folder FROM shared_pins p JOIN messages m ON json_extract(m.data,'$.message_id')=p.message_id AND m.account=p.account AND m.folder=p.folder
+             LIMIT ?1",
         )?;
         let rows = q.query_map([MOST_LOCAL_PINS as i64], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
@@ -96,33 +122,142 @@ impl Store {
     }
     /// Pins (`on`) or unpins `mails` on this computer only, each in the
     /// folder it's in now. Pinning past `MOST_LOCAL_PINS` is refused.
+    /// A message is pinned by its Message-ID (shared with the account's
+    /// other computers), or by its row where it has none.
     pub fn set_local_pins(&self, mails: &[Mail], on: bool) -> Result<()> {
         if mails.is_empty() {
             return Ok(());
         }
-        let now = chrono::Utc::now().timestamp();
+        let _held = PINS_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let now = crate::manage::backend::shared::now_ms();
+        let forget_before = now - crate::manage::backend::shared::GONE_FOR_MS;
         let mut db = self.write();
         let tx = db.transaction()?;
+        let mut changed = 0;
         {
-            let mut pin = tx.prepare_cached(
+            let mut pin_row = tx.prepare_cached(
                 "INSERT INTO message_pins(account, folder, id, pinned) VALUES (?1,?2,?3,?4) ON CONFLICT DO NOTHING",
             )?;
-            let mut unpin =
+            let mut unpin_row =
                 tx.prepare_cached("DELETE FROM message_pins WHERE account=?1 AND id=?2")?;
+            let mut pin = tx.prepare_cached(
+                "INSERT INTO shared_pins(account, folder, message_id, changed) VALUES (?1,?2,?3,?4) ON CONFLICT DO NOTHING",
+            )?;
+            let mut unpin = tx.prepare_cached(
+                "DELETE FROM shared_pins WHERE account=?1 AND folder=?2 AND message_id=?3",
+            )?;
+            let mut not_gone = tx.prepare_cached(
+                "DELETE FROM shared_pins_gone WHERE account=?1 AND folder=?2 AND message_id=?3",
+            )?;
+            let mut gone = tx.prepare_cached(
+                "INSERT INTO shared_pins_gone(account, folder, message_id, at) VALUES (?1,?2,?3,?4)
+                 ON CONFLICT(account, folder, message_id) DO UPDATE SET at=excluded.at",
+            )?;
             for m in mails {
-                if on {
-                    pin.execute(params![m.account, m.mailbox().key(), m.id, now])?;
-                } else {
-                    unpin.execute(params![m.account, m.id])?;
+                let folder = m.mailbox().key();
+                let message_id = m.message_id.as_str();
+                let shared = !message_id.trim().is_empty()
+                    && message_id.len() <= MOST_KEY_BYTES
+                    && folder.len() <= MOST_FOLDER_BYTES;
+                match (on, shared) {
+                    (true, true) => {
+                        changed += pin.execute(params![m.account, folder, message_id, now])?;
+                        not_gone.execute(params![m.account, folder, message_id])?;
+                    }
+                    (true, false) => {
+                        changed += pin_row.execute(params![m.account, folder, m.id, now / 1000])?;
+                    }
+                    (false, _) => {
+                        changed += unpin_row.execute(params![m.account, m.id])?;
+                        if shared {
+                            let had = unpin.execute(params![m.account, folder, message_id])?;
+                            if had > 0 {
+                                gone.execute(params![m.account, folder, message_id, now])?;
+                            }
+                            changed += had;
+                        }
+                    }
                 }
             }
         }
+        if changed == 0 {
+            return Ok(());
+        }
         if on {
-            let kept: i64 = tx.query_row("SELECT COUNT(*) FROM message_pins", [], |r| r.get(0))?;
+            let kept: i64 = tx.query_row(
+                "SELECT (SELECT COUNT(*) FROM message_pins) + (SELECT COUNT(*) FROM shared_pins)",
+                [],
+                |r| r.get(0),
+            )?;
             ensure!(
                 usize::try_from(kept).unwrap_or(usize::MAX) <= MOST_LOCAL_PINS,
                 t!("pins-too-many-kept")
             );
+        }
+        tx.execute(
+            "DELETE FROM shared_pins_gone WHERE at < ?1",
+            [forget_before],
+        )?;
+        tx.commit()?;
+        pins_changed();
+        Ok(())
+    }
+    /// `account`'s pins kept here by Message-ID, and those unpinned lately,
+    /// at most `MOST_LOCAL_PINS` of each: what's shared.
+    pub fn shared_pins(&self, account: &str) -> Result<(SharedPinRows, SharedPinRows)> {
+        let db = self.read();
+        let read = |sql: &str| -> Result<SharedPinRows> {
+            let mut q = db.prepare_cached(sql)?;
+            let rows = q.query_map(params![account, MOST_LOCAL_PINS as i64], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        };
+        Ok((
+            read("SELECT folder, message_id, changed FROM shared_pins WHERE account=?1 LIMIT ?2")?,
+            read("SELECT folder, message_id, at FROM shared_pins_gone WHERE account=?1 LIMIT ?2")?,
+        ))
+    }
+    /// Makes `account`'s pins kept here by Message-ID, and those unpinned
+    /// lately, `entries` and `gone` (the list merged with another
+    /// computer's). The caller holds `PINS_GUARD`.
+    pub fn replace_shared_pins(
+        &self,
+        account: &str,
+        entries: &[(String, String, i64)],
+        gone: &[(String, String, i64)],
+    ) -> Result<()> {
+        let (before, gone_before) = self.shared_pins(account)?;
+        if before.len() == entries.len()
+            && gone_before.len() == gone.len()
+            && {
+                let a: HashSet<&(String, String, i64)> = before.iter().collect();
+                entries.iter().all(|e| a.contains(e))
+            }
+            && {
+                let a: HashSet<&(String, String, i64)> = gone_before.iter().collect();
+                gone.iter().all(|e| a.contains(e))
+            }
+        {
+            return Ok(());
+        }
+        let mut db = self.write();
+        let tx = db.transaction()?;
+        tx.execute("DELETE FROM shared_pins WHERE account=?1", [account])?;
+        tx.execute("DELETE FROM shared_pins_gone WHERE account=?1", [account])?;
+        {
+            let mut put = tx.prepare_cached(
+                "INSERT OR REPLACE INTO shared_pins(account, folder, message_id, changed) VALUES (?1,?2,?3,?4)",
+            )?;
+            for (folder, message_id, changed) in entries.iter().take(MOST_LOCAL_PINS) {
+                put.execute(params![account, folder, message_id, changed])?;
+            }
+            let mut put = tx.prepare_cached(
+                "INSERT OR REPLACE INTO shared_pins_gone(account, folder, message_id, at) VALUES (?1,?2,?3,?4)",
+            )?;
+            for (folder, message_id, at) in gone.iter().take(MOST_LOCAL_PINS) {
+                put.execute(params![account, folder, message_id, at])?;
+            }
         }
         tx.commit()?;
         pins_changed();
@@ -143,6 +278,8 @@ impl Store {
             "SELECT id FROM messages WHERE account=?1 AND folder=?2 AND json_extract(data,'$.pinned')
              UNION
              SELECT p.id FROM message_pins p JOIN messages m ON m.id=p.id AND m.folder=p.folder WHERE p.account=?1 AND p.folder=?2
+             UNION
+             SELECT m.id FROM shared_pins p JOIN messages m ON json_extract(m.data,'$.message_id')=p.message_id AND m.account=p.account AND m.folder=p.folder WHERE p.account=?1 AND p.folder=?2
              LIMIT ?3",
         )?;
         let rows = q.query_map(params![account, folder, most as i64], |r| r.get(0))?;
@@ -154,20 +291,21 @@ impl Store {
     /// such a message, at most `per_folder` in a folder (counting those
     /// already pinned there). How many were pinned.
     pub fn adopt_legacy_pins(&self, keys: &[String], per_folder: usize) -> Result<usize> {
-        let mut found: Vec<(String, String, String)> = Vec::new();
+        let mut found: Vec<(String, String, String, String)> = Vec::new();
         {
             let db = self.read();
             let mut by_message_id = db.prepare_cached(
-                "SELECT id, account, folder FROM messages WHERE json_extract(data,'$.message_id')=?1 LIMIT ?2",
+                "SELECT id, account, folder, json_extract(data,'$.message_id') FROM messages WHERE json_extract(data,'$.message_id')=?1 LIMIT ?2",
             )?;
-            let mut by_id =
-                db.prepare_cached("SELECT id, account, folder FROM messages WHERE id=?1")?;
+            let mut by_id = db.prepare_cached(
+                "SELECT id, account, folder, coalesce(json_extract(data,'$.message_id'),'') FROM messages WHERE id=?1",
+            )?;
             for key in keys.iter().take(MOST_LEGACY_PINS) {
                 if key.is_empty() || key.len() > MOST_KEY_BYTES {
                     continue;
                 }
-                let read = |r: &rusqlite::Row<'_>| Ok((r.get(0)?, r.get(1)?, r.get(2)?));
-                let mut rows: Vec<(String, String, String)> = by_message_id
+                let read = |r: &rusqlite::Row<'_>| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?));
+                let mut rows: Vec<(String, String, String, String)> = by_message_id
                     .query_map(params![key, MOST_COPIES as i64], read)?
                     .collect::<rusqlite::Result<_>>()?;
                 if rows.is_empty() {
@@ -178,10 +316,9 @@ impl Store {
                 found.extend(rows);
             }
         }
-        let mut pinned = 0;
+        let mut adopted: Vec<Mail> = Vec::new();
         let mut counts: HashMap<(String, String), usize> = HashMap::new();
-        let now = chrono::Utc::now().timestamp();
-        for (id, account, folder) in found {
+        for (id, account, folder, message_id) in found {
             let count = match counts.entry((account.clone(), folder.clone())) {
                 std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
                 std::collections::hash_map::Entry::Vacant(e) => {
@@ -192,18 +329,22 @@ impl Store {
             if *count >= per_folder {
                 continue;
             }
-            let added = self.write().execute(
-                "INSERT INTO message_pins(account, folder, id, pinned) VALUES (?1,?2,?3,?4) ON CONFLICT DO NOTHING",
-                params![account, folder, id, now],
-            )?;
-            if added > 0 {
-                *count += 1;
-                pinned += 1;
+            let Some(m) = self.message(&id)? else {
+                continue;
+            };
+            // Copies of one message in one folder are pinned once.
+            if adopted.iter().any(|x| {
+                x.account == account
+                    && x.mailbox() == m.mailbox()
+                    && (x.id == m.id || (!message_id.is_empty() && x.message_id == message_id))
+            }) {
+                continue;
             }
+            *count += 1;
+            adopted.push(m);
         }
-        if pinned > 0 {
-            pins_changed();
-        }
+        let pinned = adopted.len();
+        self.set_local_pins(&adopted, true)?;
         Ok(pinned)
     }
 
@@ -308,6 +449,14 @@ pub(super) fn carry_pins_renamed(
             Mailbox::Remote(new.to_owned()).key()
         ],
     )?;
+    tx.execute(
+        "UPDATE OR REPLACE shared_pins SET folder=?3 WHERE account=?1 AND folder=?2",
+        params![
+            account,
+            Mailbox::Remote(old.to_owned()).key(),
+            Mailbox::Remote(new.to_owned()).key()
+        ],
+    )?;
     pins_changed();
     Ok(())
 }
@@ -323,6 +472,14 @@ pub(super) fn carry_pins_moved(
 ) -> Result<()> {
     tx.execute(
         "UPDATE OR REPLACE message_pins SET folder=?3 WHERE account=?1 AND folder=?2",
+        params![
+            account,
+            Mailbox::Remote(old.to_owned()).key(),
+            Mailbox::Remote(new.to_owned()).key()
+        ],
+    )?;
+    tx.execute(
+        "UPDATE OR REPLACE shared_pins SET folder=?3 WHERE account=?1 AND folder=?2",
         params![
             account,
             Mailbox::Remote(old.to_owned()).key(),

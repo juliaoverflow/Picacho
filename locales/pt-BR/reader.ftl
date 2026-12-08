@@ -172,6 +172,10 @@ reader-trackers-blocked-from = { $count ->
 
 reader-trackers-separator = { ", " }
 
+reader-trackers-sites-you-blocked = sites que você bloqueou
+
+reader-trackers-your-address = imagens com seu endereço de e-mail
+
 reader-view-headers = Ver cabeçalhos
 
 reader-view-html = Ver HTML

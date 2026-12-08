@@ -280,3 +280,15 @@ settings-shared-mailboxes-looking = 尋找中…
 settings-shared-mailboxes-none = 沒有可加入的共用信箱。
 
 settings-shared-mailboxes-add = 加入
+
+settings-search-placeholder = 搜尋設定
+
+settings-search-results = { $count } 個結果
+
+settings-search-nothing = 沒有符合「{ $query }」的設定。
+
+settings-search-a-page = 設定頁面
+
+settings-search-under = 位於「{ $parent }」下
+
+settings-search-change-to-show = 變更「{ $parent }」即可顯示「{ $setting }」。

@@ -144,10 +144,11 @@ pub(super) const HIDE_MARGIN: usize = 64;
 /// (`SearchRequest::start`: the first, after an offset, or after the
 /// message a cursor names), with the cursor for the next.
 ///
-/// Words are looked up in the local full-text index (whose matches start
-/// with each word), and only the messages it finds are read. A search of
-/// `field:` terms alone reads every message, a batch at a time. Either
-/// way no more than four times the results looked at (those an offset
+/// Words match as in the message list: anywhere in a subject, a sender or
+/// a preview, or at a word's start in the text (the local full-text
+/// index). What the index finds is read first; then every other message
+/// is looked through a batch at a time, those whose stored JSON can't hold
+/// the words passed over unparsed. Either way no more than four times the results looked at (those an offset
 /// skips, the page and one more) and a batch are kept in memory: twice as
 /// many are kept to the end, so those left out there (encrypted, by their
 /// saved source) leave enough. A cursor costs nothing more however deep
@@ -248,43 +249,63 @@ pub fn search(store: &Store, gate: &Gate, asked: &SearchRequest) -> Result<Reply
     // Matches were left out to keep within bounds: there are more than
     // those kept.
     let mut cut = false;
-    match hits.as_ref().and_then(|h| h.candidates()) {
-        // Every match holds the words all of the search needs.
-        Some(candidates) => {
-            let ids: Vec<String> = candidates.iter().cloned().collect();
-            // As many as the index is asked for: more may match.
-            tally.unknown |= ids.len() >= MAX_CANDIDATES;
-            for chunk in ids.chunks(500) {
-                for m in store.summaries_by_ids(chunk).map_err(internal)? {
-                    if keeps(&m) {
-                        tally.count(&m);
-                        place(m, after, &mut kept, &mut tally);
-                    }
-                }
-                if kept.len() > 4 * window {
-                    cut |= newest(&mut kept, 2 * window);
+    // Those the index (or the search model) found: every match holds the
+    // words all of the search needs, at a word's start in its text.
+    let candidates = hits.as_ref().and_then(|h| h.candidates());
+    if let Some(candidates) = &candidates {
+        let ids: Vec<String> = candidates.iter().cloned().collect();
+        // As many as the index is asked for: more may match.
+        tally.unknown |= ids.len() >= MAX_CANDIDATES;
+        for chunk in ids.chunks(500) {
+            for m in store.summaries_by_ids(chunk).map_err(internal)? {
+                if keeps(&m) {
+                    tally.count(&m);
+                    place(m, after, &mut kept, &mut tally);
                 }
             }
-        }
-        None => {
-            let mut from = 0;
-            loop {
-                let (batch, next) = store.summaries_batch(from, SCAN_BATCH).map_err(internal)?;
-                if batch.is_empty() {
-                    break;
-                }
-                for m in batch {
-                    if keeps(&m) {
-                        tally.count(&m);
-                        place(m, after, &mut kept, &mut tally);
-                    }
-                }
-                if kept.len() > 4 * window {
-                    cut |= newest(&mut kept, 2 * window);
-                }
-                from = next;
+            if kept.len() > 4 * window {
+                cut |= newest(&mut kept, 2 * window);
             }
         }
+    }
+    // Then every other message, as the message list matches: a word
+    // anywhere in a subject, a sender or a preview ("voice" finds
+    // "invoice"), which the index (whole words, by their start) doesn't
+    // find. Rows are passed over unparsed unless their account and folder
+    // are asked for and their stored JSON holds each word all of the
+    // search needs (`Search::words_in_json`).
+    let words = search.words_in_json();
+    let (junk, trash, drafts) = (
+        Folder::Junk.key(),
+        Folder::Trash.key(),
+        Folder::Drafts.key(),
+    );
+    let mut worth_reading = |id: &str, account: &str, folder: &str, data: &str| {
+        wanted.contains(account)
+            && (any_folder || (folder != junk && folder != trash && folder != drafts))
+            && candidates.as_ref().is_none_or(|c| !c.contains(id))
+            && words
+                .iter()
+                .all(|w| crate::manage::search::holds_text(data, w))
+    };
+    let mut from = 0;
+    loop {
+        let (batch, next) = store
+            .summaries_batch(from, SCAN_BATCH, &mut worth_reading)
+            .map_err(internal)?;
+        if next == from {
+            break;
+        }
+        for m in batch {
+            if keeps(&m) {
+                tally.count(&m);
+                place(m, after, &mut kept, &mut tally);
+            }
+        }
+        if kept.len() > 4 * window {
+            cut |= newest(&mut kept, 2 * window);
+        }
+        from = next;
     }
     newest(&mut kept, usize::MAX);
     if !tally.before.is_empty() {

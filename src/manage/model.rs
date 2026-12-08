@@ -1519,8 +1519,12 @@ struct MailRecordRef<'a> {
     unread: bool,
     starred: bool,
     size: u32,
-    body: Option<&'a str>,
-    html: Option<&'a str>,
+    // `None` leaves the key out (`Mail::metadata_json`, the store's rows,
+    // which keep the text elsewhere); `Some(None)` writes `null`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body: Option<Option<&'a str>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    html: Option<Option<&'a str>>,
     attachments: &'a [Attachment],
     message_id: &'a str,
     #[serde(skip_serializing_if = "no_text")]
@@ -1636,6 +1640,17 @@ impl From<MailRecord> for Mail {
 }
 impl Serialize for Mail {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.record(true).serialize(serializer)
+    }
+}
+impl Mail {
+    /// The message as JSON without its text and HTML (no `body` or `html`
+    /// keys): what the store's `messages.data` keeps, written without
+    /// copying a long text into the JSON only for it to be removed again.
+    pub fn metadata_json(&self) -> serde_json::Result<String> {
+        serde_json::to_string(&self.record(false))
+    }
+    fn record(&self, with_text: bool) -> MailRecordRef<'_> {
         MailRecordRef {
             id: &self.id,
             account: &self.account,
@@ -1654,8 +1669,8 @@ impl Serialize for Mail {
             unread: self.unread,
             starred: self.starred,
             size: self.size,
-            body: self.body.as_deref(),
-            html: self.html.as_deref(),
+            body: with_text.then_some(self.body.as_deref()),
+            html: with_text.then_some(self.html.as_deref()),
             attachments: self.attachments(),
             message_id: &self.message_id,
             references: self.references(),
@@ -1682,7 +1697,6 @@ impl Serialize for Mail {
             priority: self.priority(),
             pinned: self.pinned(),
         }
-        .serialize(serializer)
     }
 }
 impl<'de> Deserialize<'de> for Mail {
@@ -2101,6 +2115,11 @@ pub struct Draft {
     /// the system's). Only the composer reads it.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub spell_language: String,
+    /// What the recipient rules applied to it keep (`compose_rules`): its
+    /// format and encryption chosen by hand, and what a rule changed. None
+    /// for drafts never under rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<crate::manage::compose_rules::DraftRules>,
     /// Set only while sending (`outgoing::prepare`, from Settings →
     /// Composing): how a formatted message's code blocks and math are
     /// drawn in the HTML sent. The default leaves them as written, as a
@@ -2606,6 +2625,29 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&Mail::default()).unwrap(),
             r#"{"id":"","account":"","folder":"Inbox","remote_folder":"","uid":0,"from":"","sender":"","to":"","cc":"","subject":"","snippet":"","date":0,"unread":false,"starred":false,"size":0,"body":null,"html":null,"attachments":[],"message_id":"","has_attachments":false}"#
+        );
+    }
+
+    /// What the store's rows keep: the message as JSON without its text,
+    /// as `json_remove(…,'$.body','$.html')` left it.
+    #[test]
+    fn metadata_json_leaves_the_text_out() {
+        let m = Mail {
+            subject: "Hi".into(),
+            body: Some("a long text".into()),
+            html: Some("<p>a long text</p>".into()),
+            ..Mail::default()
+        };
+        let mut whole: serde_json::Value = serde_json::to_value(&m).unwrap();
+        let object = whole.as_object_mut().unwrap();
+        object.remove("body");
+        object.remove("html");
+        let meta: serde_json::Value = serde_json::from_str(&m.metadata_json().unwrap()).unwrap();
+        assert_eq!(meta, whole);
+        let back: Mail = serde_json::from_str(&m.metadata_json().unwrap()).unwrap();
+        assert_eq!(
+            (back.subject.as_str(), back.body, back.html),
+            ("Hi", None, None)
         );
     }
 

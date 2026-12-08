@@ -1,6 +1,7 @@
 //! Every subresource, including CSS imports/fonts/backgrounds, crosses this boundary.
 //! No cookie jar, mailbox credentials, referrer, filesystem access or script runtime.
 use crate::manage::model::InlineParts;
+use crate::manage::spy_pixels::{Tracker, TrackerPolicy};
 use blitz_traits::{
     navigation::{NavigationOptions, NavigationProvider},
     net::{Bytes, NetHandler, NetProvider, Request},
@@ -21,6 +22,8 @@ const MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// images or more), and bytes in all.
 const MAX_REQUESTS: usize = 400;
 const MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
+/// The most redirects one fetch follows.
+const MAX_REDIRECTS: usize = 5;
 /// Resources fetched at once, as browsers fetch about six from a server:
 /// one at a time, a newsletter's images came in one by one, each slow
 /// server holding up all the rest.
@@ -52,24 +55,93 @@ fn admit<'a>(bytes: &'a [u8], used: &AtomicU64) -> Option<std::borrow::Cow<'a, [
         return None;
     }
     let bytes = super::svg_guard::resource(bytes, used)?;
-    let Some((width, height)) = image::ImageReader::new(std::io::Cursor::new(&bytes))
-        .with_guessed_format()
-        .ok()
-        .filter(|r| r.format().is_some())
-        .and_then(|r| r.into_dimensions().ok())
-    else {
+    let Some((format, width, height)) = raster_size(&bytes) else {
         return Some(bytes);
     };
     let pixels = u64::from(width) * u64::from(height);
     if pixels > MAX_IMAGE_PIXELS {
         return None;
     }
+    // Counted as handed over: a picture scaled down takes only its share.
+    let (bytes, pixels) = match scaled_down(&bytes, format, width, height) {
+        Some((smaller, w, h)) => (smaller.into(), u64::from(w) * u64::from(h)),
+        None => (bytes, pixels),
+    };
     let before = used.fetch_add(pixels, Ordering::AcqRel);
     if before + pixels > MAX_TOTAL_PIXELS {
         used.fetch_sub(pixels, Ordering::AcqRel);
         return None;
     }
     Some(bytes)
+}
+
+/// A raster image's format and size, from its header alone.
+fn raster_size(bytes: &[u8]) -> Option<(image::ImageFormat, u32, u32)> {
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let format = reader.format()?;
+    let (width, height) = reader.into_dimensions().ok()?;
+    Some((format, width, height))
+}
+
+/// The widest a raster image is handed over, in pixels: about twice the
+/// widest the reader shows an email on this kind of device, at its scale.
+/// Blitz decodes and keeps every image whole (4 bytes a pixel) while the
+/// email is open; a newsletter's 6000-pixel-wide photo, shown a few hundred
+/// pixels wide, held a hundred megabytes. A wider one is scaled down to
+/// this first, its proportions kept: shown at the reader's width as before
+/// (`max-width: 100%`), with no detail the screen could show lost.
+const MAX_IMAGE_WIDTH: u32 = if cfg!(any(target_os = "android", target_os = "ios")) {
+    1600
+} else {
+    2560
+};
+
+/// `bytes`, an image of `format` `width` by `height`, scaled down to
+/// `MAX_IMAGE_WIDTH` wide and encoded again (JPEG stays JPEG; anything
+/// else becomes PNG, keeping its transparency), with its new size; `None`
+/// when it is no wider, can't be decoded, or is a GIF (which may move).
+fn scaled_down(
+    bytes: &[u8],
+    format: image::ImageFormat,
+    width: u32,
+    height: u32,
+) -> Option<(Vec<u8>, u32, u32)> {
+    if width <= MAX_IMAGE_WIDTH || format == image::ImageFormat::Gif {
+        return None;
+    }
+    let h =
+        ((u64::from(height) * u64::from(MAX_IMAGE_WIDTH)).div_ceil(u64::from(width))).max(1) as u32;
+    let decoded = image::load_from_memory_with_format(bytes, format).ok()?;
+    let smaller = decoded.resize_exact(MAX_IMAGE_WIDTH, h, image::imageops::FilterType::Triangle);
+    drop(decoded);
+    let mut out = Vec::new();
+    let mut cursor = std::io::Cursor::new(&mut out);
+    if format == image::ImageFormat::Jpeg {
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut cursor, 90)
+            .encode_image(&smaller.into_rgb8())
+            .ok()?;
+    } else {
+        let encoder = image::codecs::png::PngEncoder::new_with_quality(
+            &mut cursor,
+            image::codecs::png::CompressionType::Fast,
+            image::codecs::png::FilterType::Adaptive,
+        );
+        smaller.write_with_encoder(encoder).ok()?;
+    }
+    Some((out, MAX_IMAGE_WIDTH, h))
+}
+
+/// `bytes` as `admit` hands them over once more, its pixels counted the
+/// first time: the same picture scaled down the same way, if it was.
+fn readmit(bytes: &[u8]) -> Option<Vec<u8>> {
+    let bytes = super::svg_guard::resource(bytes, &AtomicU64::new(0))?;
+    Some(
+        raster_size(&bytes)
+            .and_then(|(format, w, h)| scaled_down(&bytes, format, w, h))
+            .map_or_else(|| bytes.into_owned(), |(smaller, _, _)| smaller),
+    )
 }
 
 /// The most a web font may say it inflates to (all its tables).
@@ -137,8 +209,13 @@ pub struct BlockedTrackers {
     /// Distinct tracker addresses not loaded.
     pub count: usize,
     /// The known services among them (`manage::spy_pixels`), by name,
-    /// sorted; the rest are pixels made to go unseen.
+    /// sorted; the rest are pixels made to go unseen, sites the person
+    /// blocked (`listed`) or addresses naming them (`identifying`).
     pub providers: Vec<&'static str>,
+    /// Whether any was on a site the person blocked.
+    pub listed: bool,
+    /// Whether any carried one of the person's own addresses.
+    pub identifying: bool,
 }
 
 /// The trackers not loaded for one email, counted once per address, from
@@ -156,11 +233,13 @@ struct TallyInner {
     /// Counted past `MAX_DISTINCT_TRACKERS`.
     overflow: usize,
     providers: std::collections::BTreeSet<&'static str>,
+    listed: bool,
+    identifying: bool,
 }
 impl Tally {
-    /// Counts `url`, a tracker of `provider`'s (`None`: an unseen pixel's),
-    /// unless it was counted already.
-    pub fn add(&self, url: &str, provider: Option<&'static str>) {
+    /// Counts `url`, a tracker for `why` (`None`: an unseen pixel), unless
+    /// it was counted already.
+    pub fn add(&self, url: &str, why: Option<Tracker>) {
         use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
         let hash = BuildHasherDefault::<DefaultHasher>::default().hash_one(url);
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -172,8 +251,13 @@ impl Tally {
         } else {
             inner.overflow = inner.overflow.saturating_add(1);
         }
-        if let Some(provider) = provider {
-            inner.providers.insert(provider);
+        match why {
+            Some(Tracker::Known(provider)) => {
+                inner.providers.insert(provider);
+            }
+            Some(Tracker::Listed) => inner.listed = true,
+            Some(Tracker::Identifying) => inner.identifying = true,
+            None => {}
         }
         drop(inner);
         self.revision.fetch_add(1, Ordering::AcqRel);
@@ -186,12 +270,17 @@ impl Tally {
         BlockedTrackers {
             count: inner.seen.len().saturating_add(inner.overflow),
             providers: inner.providers.iter().copied().collect(),
+            listed: inner.listed,
+            identifying: inner.identifying,
         }
     }
 }
 
 pub struct Resources {
     blocked: bool,
+    /// What isn't loaded, remote content allowed or not (the known
+    /// services, the person's list, addresses naming them).
+    policy: Arc<TrackerPolicy>,
     /// Open-tracking pixels asked for and not loaded, whether remote
     /// content is allowed or not.
     trackers: Arc<Tally>,
@@ -261,11 +350,11 @@ impl Resources {
             self.remote(request, handler);
         }
     }
-    /// Whether `url` is a tracker: a known service's (`Some(Some(name))`)
-    /// or one of the email's unseen pixels (`Some(None)`).
-    fn tracker(&self, url: &url::Url) -> Option<Option<&'static str>> {
-        if let Some(provider) = crate::manage::spy_pixels::tracker(url) {
-            return Some(Some(provider));
+    /// Whether `url` is a tracker: for the policy's reason
+    /// (`Some(Some(why))`) or one of the email's unseen pixels (`Some(None)`).
+    fn tracker(&self, url: &url::Url) -> Option<Option<Tracker>> {
+        if let Some(why) = self.policy.classify(url) {
+            return Some(Some(why));
         }
         self.beacons
             .get()
@@ -296,9 +385,9 @@ impl Resources {
         };
         let url = request.url.to_string();
         if remote_url(&request.url)
-            && let Some(provider) = self.tracker(&request.url)
+            && let Some(why) = self.tracker(&request.url)
         {
-            self.trackers.add(&url, provider);
+            self.trackers.add(&url, why);
             handler.bytes(url, Bytes::new());
         } else if !self.blocked
             && fetchable(&request.url)
@@ -316,6 +405,7 @@ impl Resources {
     }
     pub fn new(
         blocked: bool,
+        policy: Arc<TrackerPolicy>,
         inline: Arc<InlineParts>,
         changed: Arc<AtomicBool>,
         cancelled: Arc<AtomicBool>,
@@ -323,6 +413,7 @@ impl Resources {
     ) -> Self {
         Self {
             blocked,
+            policy,
             trackers: Arc::default(),
             held: Mutex::new(None),
             beacons: OnceLock::new(),
@@ -349,9 +440,7 @@ impl Resources {
         match served.get(&hash) {
             // Let through before (its pixels counted then): as handed over then.
             // Its pixels were counted then: not again.
-            Some(true) => super::svg_guard::resource(bytes, &AtomicU64::new(0))
-                .map(|b| b.into_owned())
-                .unwrap_or_default(),
+            Some(true) => readmit(bytes).unwrap_or_default(),
             Some(false) => Vec::new(),
             None => {
                 // Each local one counts towards `MAX_REQUESTS` as remote
@@ -385,6 +474,7 @@ impl Resources {
                     pending: self.pending.clone(),
                     pixels: self.pixels.clone(),
                     trackers: self.trackers.clone(),
+                    policy: self.policy.clone(),
                 };
                 let _ = std::thread::Builder::new()
                     .name("picacho-fetch".into())
@@ -407,12 +497,17 @@ fn shared_client(
 ) -> (Arc<Proxies>, Option<reqwest::blocking::Client>) {
     type Kept = (
         crate::sync::proxy::Route,
+        u64,
         Arc<Proxies>,
         Option<reqwest::blocking::Client>,
     );
     static SHARED: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
+    // Made again once the trust settings change: a client trusts the
+    // authorities trusted when it was built.
+    let generation = crate::sync::trust::generation();
     let mut shared = SHARED.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, proxies, client)) = shared.iter().find(|(r, ..)| r == route) {
+    shared.retain(|(_, built, ..)| *built == generation);
+    if let Some((_, _, proxies, client)) = shared.iter().find(|(r, ..)| r == route) {
         return (proxies.clone(), client.clone());
     }
     let proxies = Arc::new(Proxies::live(route.clone()));
@@ -420,11 +515,10 @@ fn shared_client(
     if shared.len() >= MAX_SHARED_CLIENTS {
         shared.remove(0);
     }
-    shared.push((route.clone(), proxies.clone(), client.clone()));
+    shared.push((route.clone(), generation, proxies.clone(), client.clone()));
     (proxies, client)
 }
 fn client(proxies: &Arc<Proxies>) -> Option<reqwest::blocking::Client> {
-    let redirects = proxies.clone();
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(
         reqwest::header::ACCEPT,
@@ -438,17 +532,10 @@ fn client(proxies: &Arc<Proxies>) -> Option<reqwest::blocking::Client> {
         .timeout(Duration::from_secs(8))
         // Names that lead to this computer or its network aren't fetched.
         .dns_resolver(Arc::new(PublicOnly(proxies.clone())))
-        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-            // A redirect to a tracker isn't followed (see `fetch_all`).
-            if attempt.previous().len() >= 5
-                || !redirects.admits(attempt.url())
-                || crate::manage::spy_pixels::tracker(attempt.url()).is_some()
-            {
-                attempt.stop()
-            } else {
-                attempt.follow()
-            }
-        }))
+        // Redirects are followed by `fetch`, which checks each against the
+        // email's own tracker policy as well as `Proxies::admits`: the
+        // client is shared by every email (and their policies).
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .ok()
 }
@@ -460,6 +547,41 @@ struct Shared {
     pending: Arc<AtomicUsize>,
     pixels: Arc<AtomicU64>,
     trackers: Arc<Tally>,
+    policy: Arc<TrackerPolicy>,
+}
+/// `url`, following up to `MAX_REDIRECTS` redirects: one leading to a
+/// tracker (counted) or past `Proxies::admits` ends it with nothing, as
+/// does one without a place to go.
+fn fetch(
+    client: &reqwest::blocking::Client,
+    proxies: &Proxies,
+    shared: &Shared,
+    url: &url::Url,
+) -> Option<reqwest::blocking::Response> {
+    let mut url = url.clone();
+    for _ in 0..=MAX_REDIRECTS {
+        let response = client.get(url.clone()).send().ok()?;
+        if !response.status().is_redirection() {
+            return Some(response);
+        }
+        // Its body is no image, whatever happens next.
+        let target = response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|l| l.to_str().ok())
+            .and_then(|l| url.join(l).ok())?;
+        if remote_url(&target)
+            && let Some(why) = shared.policy.classify(&target)
+        {
+            shared.trackers.add(target.as_str(), Some(why));
+            return None;
+        }
+        if !proxies.admits(&target) {
+            return None;
+        }
+        url = target;
+    }
+    None
 }
 /// Fetches what the document asks for until it is dropped or cancelled.
 fn fetch_all(
@@ -474,7 +596,7 @@ fn fetch_all(
         fetched,
         pending,
         pixels,
-        trackers,
+        ..
     } = shared;
     loop {
         // One waits on the queue at a time; the others are fetching.
@@ -494,23 +616,9 @@ fn fetch_all(
                 let limit = reserve(fetched)?;
                 let mut used = 0;
                 let result = (|| {
-                    let response = client.get(request.url.clone()).send().ok()?;
-                    // A redirect not followed (`client`): to a tracker,
-                    // counted as one; past the limit or inside the network,
-                    // nothing. Its body is no image either way.
-                    if response.status().is_redirection() {
-                        if let Some(target) = response
-                            .headers()
-                            .get(reqwest::header::LOCATION)
-                            .and_then(|l| l.to_str().ok())
-                            .and_then(|l| response.url().join(l).ok())
-                            && let Some(provider) = crate::manage::spy_pixels::tracker(&target)
-                        {
-                            trackers.add(target.as_str(), Some(provider));
-                        }
-                        return None;
-                    }
-                    let mut response = response.error_for_status().ok()?;
+                    let mut response = fetch(client, proxies, shared, &request.url)?
+                        .error_for_status()
+                        .ok()?;
                     if response.content_length().is_some_and(|n| n > limit) {
                         return None;
                     }
@@ -859,6 +967,55 @@ mod tests {
         assert_eq!(used.load(Ordering::Relaxed), MAX_TOTAL_PIXELS - 100);
     }
 
+    /// A picture wider than the reader could show is handed over scaled
+    /// down, its proportions kept and only its new pixels counted; a
+    /// narrower one as it came. Asked for again, it's the same.
+    #[test]
+    fn wide_images_are_scaled_down() {
+        let wide = MAX_IMAGE_WIDTH * 2;
+        let mut photo = Vec::new();
+        image::RgbImage::from_pixel(wide, 300, image::Rgb([200, 100, 50]))
+            .write_to(
+                &mut std::io::Cursor::new(&mut photo),
+                image::ImageFormat::Jpeg,
+            )
+            .unwrap();
+        let used = AtomicU64::new(0);
+        let handed = admit(&photo, &used).unwrap();
+        let (format, w, h) = raster_size(&handed).unwrap();
+        assert_eq!(
+            (format, w, h),
+            (image::ImageFormat::Jpeg, MAX_IMAGE_WIDTH, 150)
+        );
+        assert_eq!(
+            used.load(Ordering::Relaxed),
+            u64::from(MAX_IMAGE_WIDTH) * 150
+        );
+        assert_eq!(readmit(&photo).unwrap(), handed.into_owned());
+
+        let mut logo = Vec::new();
+        image::RgbaImage::new(wide, 10)
+            .write_to(
+                &mut std::io::Cursor::new(&mut logo),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let (format, w, _) = raster_size(&admit(&logo, &used).unwrap()).unwrap();
+        assert_eq!((format, w), (image::ImageFormat::Png, MAX_IMAGE_WIDTH));
+
+        let mut small = Vec::new();
+        image::RgbaImage::new(600, 400)
+            .write_to(
+                &mut std::io::Cursor::new(&mut small),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        assert!(matches!(
+            admit(&small, &used),
+            Some(std::borrow::Cow::Borrowed(_))
+        ));
+    }
+
     /// Names are looked up through `PublicOnly`, from the client's runtime.
     #[test]
     fn names_resolve_through_the_filter() {
@@ -954,6 +1111,7 @@ mod tests {
         let make = |blocked| {
             Resources::new(
                 blocked,
+                crate::manage::spy_pixels::built_in(),
                 Default::default(),
                 Arc::default(),
                 Arc::default(),

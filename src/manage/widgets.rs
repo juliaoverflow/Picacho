@@ -668,11 +668,14 @@ pub fn snapshot(store: &Store, now: i64) -> Snapshot {
     } = if account_ids.is_empty() {
         Default::default()
     } else {
-        let model = local_ai::parcel_enabled(store)
-            .then(|| local_ai::parcel_confirmer(store).ok())
-            .flatten();
+        // The parcel model is loaded (from disk) only if an account must
+        // be looked through again. One not on this computer reads as
+        // none, rather than as one that failed to load each time.
+        let with_model = local_ai::parcel_enabled(store) && local_ai::PARCEL.is_installed(store);
         store
-            .widget_scans(&account_ids, model.as_ref())
+            .widget_scans(&account_ids, with_model, || {
+                local_ai::parcel_confirmer(store).ok()
+            })
             .unwrap_or_else(|e| {
                 eprintln!(
                     "Picacho: could not scan packages, receipts and trips for widgets: {e:#}"

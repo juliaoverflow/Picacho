@@ -18,6 +18,9 @@ pub(super) type PreviewHighlighter = dyn Fn(&gpui_base::text::CodeBlock) -> Vec<
 pub(super) struct TypesetPreview {
     key: u64,
     html: Option<SharedString>,
+    /// The editor's HTML, by the editor and its revision: written out
+    /// once a change, not each frame the preview is drawn.
+    written: Option<((gpui::EntityId, u64), SharedString)>,
 }
 
 impl Composer {
@@ -25,7 +28,22 @@ impl Composer {
     /// once made; until then (and with math off) as written.
     pub(super) fn typeset_preview(&self, cx: &mut Context<Self>) -> SharedString {
         use std::hash::{Hash as _, Hasher as _};
-        let html: SharedString = self.rich.read(cx).html().into();
+        let at = (self.rich.entity_id(), self.rich.read(cx).revision);
+        let written = self
+            .typeset_preview
+            .borrow()
+            .written
+            .as_ref()
+            .filter(|(seen, _)| *seen == at)
+            .map(|(_, html)| html.clone());
+        let html: SharedString = match written {
+            Some(html) => html,
+            None => {
+                let html: SharedString = self.rich.read(cx).html().into();
+                self.typeset_preview.borrow_mut().written = Some((at, html.clone()));
+                html
+            }
+        };
         let options = self.options.typeset();
         if !options.math {
             return html;
@@ -39,7 +57,8 @@ impl Composer {
             return cached.html.clone().unwrap_or(html);
         }
         // Made off this thread: drawing equations takes a moment each.
-        *cached = TypesetPreview { key, html: None };
+        cached.key = key;
+        cached.html = None;
         let source = html.to_string();
         let made = cx
             .background_executor()

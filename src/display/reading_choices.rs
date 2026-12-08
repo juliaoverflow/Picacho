@@ -6,6 +6,11 @@
 //!   beside the reader's remote images switch, and listed, added and
 //!   removed in Settings → Reading. A message's own switch still wins for
 //!   that message.
+//! - The sites whose content never loads in mail, remote content allowed
+//!   or not, as trackers (`manage::spy_pixels::TrackerList`): blocked
+//!   from an image's menu in the reader, and listed, added and removed in
+//!   Settings → Reading. With the known services and the accounts' own
+//!   addresses, they make the reader's `TrackerPolicy`.
 //! - The text encoding a message is read in, where its sender labelled it
 //!   wrongly (or not at all) and it shows as mojibake: chosen from the
 //!   message's menus, kept per message, and applied each time its source
@@ -14,6 +19,7 @@ use super::*;
 use crate::manage::reading::{
     CHARSETS, CharsetScript, REMOTE_SENDERS_PREFERENCE, RemoteSenders, charset_key, sender_entries,
 };
+use crate::manage::spy_pixels::{BLOCKED_PREFERENCE, TrackerList, TrackerPolicy};
 
 impl MailApp {
     /// Saves whose mail loads remote content, and shows the open message
@@ -29,6 +35,110 @@ impl MailApp {
         self.options_cache.borrow_mut().take();
         self.html_view.update(cx, |view, cx| view.clear(cx));
         cx.notify();
+    }
+
+    /// Saves the sites whose content never loads, and shows the open
+    /// message again under them.
+    pub(super) fn set_tracker_list(&mut self, next: TrackerList, cx: &mut Context<Self>) {
+        let before = std::mem::replace(&mut self.tracker_list, next);
+        let json = self.tracker_list.to_json();
+        self.save_preference(BLOCKED_PREFERENCE, &json, cx, move |this, cx| {
+            this.tracker_list = before;
+            cx.notify();
+        });
+        // The views take the new policy as they're shown next.
+        cx.notify();
+    }
+
+    /// What the reader doesn't load as a tracker: the known services, the
+    /// sites blocked, and anything carrying one of the accounts' own
+    /// addresses. Made again only when one of those changes, so every
+    /// view showing mail shares it (and keeps its document).
+    pub(super) fn tracker_policy(&self) -> Arc<TrackerPolicy> {
+        use std::hash::{Hash, Hasher};
+        // Each account's address and its other sending addresses.
+        let addresses: Vec<String> = self
+            .accounts
+            .iter()
+            .flat_map(|a| {
+                std::iter::once(a.email.as_str())
+                    .chain(a.identities.iter().map(|i| i.email.as_str()))
+            })
+            .map(|e| e.trim().to_lowercase())
+            .filter(|e| !e.is_empty())
+            .collect();
+        let key = {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (&addresses, self.tracker_list.iter().collect::<Vec<_>>()).hash(&mut h);
+            h.finish()
+        };
+        let mut cached = self.tracker_policy.borrow_mut();
+        if let Some((made_for, policy)) = cached.as_ref()
+            && *made_for == key
+        {
+            return policy.clone();
+        }
+        let policy = Arc::new(TrackerPolicy::new(
+            &self.tracker_list,
+            addresses.iter().map(String::as_str),
+        ));
+        *cached = Some((key, policy.clone()));
+        policy
+    }
+
+    /// Settings → Reading: the sites blocked as trackers, each with
+    /// Remove, and a field to add one.
+    pub(super) fn tracker_setting(&self, cx: &Context<Self>) -> Div {
+        let c = self.colors();
+        let listed = self.tracker_list.iter().enumerate().map(|(i, site)| {
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(icon_el("shield", 16., c.muted))
+                .child(div().flex_1().min_w_0().truncate().child(site.clone()))
+                .child(self.button(
+                    format!("blocked-tracker-remove-{i}"),
+                    t!("settings-remove"),
+                    "",
+                    Action::UnblockTrackers(site.clone()),
+                    false,
+                    cx,
+                ))
+        });
+        self.setting(
+            t!("reading-choices-blocked-trackers"),
+            t!("reading-choices-blocked-trackers-about"),
+            div()
+                .id("blocked-trackers-setting")
+                .debug_selector(|| "blocked-trackers-setting".into())
+                .flex()
+                .flex_col()
+                .gap_2()
+                .max_w(px(460.))
+                .children(listed)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .id("blocked-tracker-input")
+                                .flex_1()
+                                .min_w_0()
+                                .child(field(Input::new(&self.tracker_input), c, false)),
+                        )
+                        .child(self.button(
+                            "blocked-tracker-add",
+                            t!("reading-choices-add"),
+                            "plus",
+                            Action::AddBlockedTrackers,
+                            false,
+                            cx,
+                        )),
+                ),
+        )
     }
 
     /// The menu beside the remote images switch: load remote content for

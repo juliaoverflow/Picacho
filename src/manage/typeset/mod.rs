@@ -718,7 +718,7 @@ pub fn typeset_doc(doc: &mut Doc, ts: &mut Typesetter) {
             });
             if !colored_by_hand {
                 let colored = code::language(language.as_deref(), &text)
-                    .and_then(|s| code::color(&text, s, ts.options.theme, &mut ts.budget));
+                    .and_then(|s| code::color(&text, &s, ts.options.theme, &mut ts.budget));
                 let mut base = 0;
                 for k in i..=end {
                     let len = doc.blocks[k].len();
@@ -1319,7 +1319,7 @@ pub fn preview_spans(
     theme: CodeTheme,
 ) -> Vec<(Range<usize>, code::TokenStyle)> {
     code::language(language, code)
-        .and_then(|syntax| code::color(code, syntax, theme, &mut code::Budget::default()))
+        .and_then(|syntax| code::color(code, &syntax, theme, &mut code::Budget::default()))
         .map(|c| c.spans)
         .unwrap_or_default()
 }

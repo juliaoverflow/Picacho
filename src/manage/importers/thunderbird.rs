@@ -298,12 +298,9 @@ pub(super) fn scan_profile_dir(dir: &Path, name: &str) -> Option<FoundProfile> {
                 == Some(&Pref::Flag(true));
             let file = id("sig_file");
             if html.is_empty() && attached && !file.is_empty() {
-                // A signature file of its own, if small enough to be one.
-                std::fs::metadata(&file)
-                    .ok()
-                    .filter(|m| m.is_file() && m.len() <= 64 * 1024)
-                    .and_then(|_| std::fs::read_to_string(&file).ok())
-                    .unwrap_or_default()
+                // A signature file of its own, if small enough to be one
+                // and not somewhere secrets are kept.
+                super::signature_file(Path::new(&file), dir).unwrap_or_default()
             } else {
                 html
             }
@@ -343,8 +340,15 @@ fn server_dir(profile: &Path, prefs: &HashMap<String, Pref>, server: &str) -> Op
         .map(Pref::text)
         .unwrap_or_default();
     if let Some(inside) = rel.strip_prefix("[ProfD]") {
+        // Inside the profile: never up out of it.
         let path = profile.join(inside);
-        if path.is_dir() {
+        let within = Path::new(inside).components().all(|c| {
+            matches!(
+                c,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        });
+        if within && path.is_dir() {
             return Some(path);
         }
     }

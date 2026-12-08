@@ -5,15 +5,16 @@
 //!
 //! The voices are each system's, on the device:
 //!
-//! - macOS and iOS: `AVSpeechSynthesizer`, through the Swift in
-//!   `packaging/apple/speech.swift` (linked into the iOS app; on macOS built
-//!   by scripts/bundle.sh into `Contents/Frameworks/libpicacho_speech.dylib`
-//!   and loaded when first used), `engine/apple.rs`.
+//! - macOS and iOS: `AVSpeechSynthesizer` (`engine/apple.rs`): driven from
+//!   Rust on macOS (`engine/macos.rs`), through the app's Swift on iOS
+//!   (`packaging/apple/speech.swift`), which also reads on in the
+//!   background with the lock screen's controls.
 //! - Windows: WinRT's `SpeechSynthesizer`, each sentence synthesized to a
 //!   WAV in memory with its word boundaries and played with rodio
 //!   (`engine/windows.rs`).
 //! - Android: `TextToSpeech` (`Speech.java`), with a voice on the device
-//!   only: mail is never handed to a network voice (`engine/android.rs`).
+//!   only: mail is never handed to a network voice (`engine/android.rs`);
+//!   each sentence synthesized into memory and played with an `AudioTrack`.
 //! - Linux and the BSDs: Speech Dispatcher, spoken to over its socket in
 //!   its own protocol, SSIP (`engine/ssip.rs`; the Flatpak sees its socket
 //!   read only), started as libspeechd would where it isn't running.
@@ -28,13 +29,18 @@
 //! nothing waits on the window's thread, which only sends it commands and
 //! reads its `Status` when woken.
 //!
-//! Where a system can't pause in the middle of a sentence (Android, Speech
-//! Dispatcher), or the speed changes while speaking (none takes a new speed
-//! mid-sentence), the sentence is spoken again from the word it had got to,
-//! as its engine reported it.
+//! Every engine pauses at a word and goes on from it. Where one can't (a
+//! Speech Dispatcher module without word marks), or the speed changes
+//! while speaking (none takes a new speed mid-sentence), the sentence is
+//! spoken again from the word it had got to, as its engine reported it.
+//!
+//! Dictation (`dictation`), the other way round, gives the composer the
+//! system's speech recognition.
 use super::store::Store;
 use serde::{Deserialize, Serialize};
 
+/// Dictating a message with the system's speech recognition.
+pub mod dictation;
 mod engine;
 mod player;
 pub mod script;

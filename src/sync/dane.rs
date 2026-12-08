@@ -1,5 +1,5 @@
 //! DANE (RFC 6698, with RFC 7671's updates): what a server's TLSA records
-//! say of the certificates it shows, for Settings → Diagnostics.
+//! say of the certificates it shows, for Settings → Developer → Sync Diagnostics.
 //!
 //! A server's TLSA records (`_<port>._tcp.<host>`) name the certificate or
 //! public key it should show (DANE-EE, PKIX-EE) or the authority that

@@ -68,3 +68,7 @@ notify-an-outbox-message-wasnt-sent = 送信トレイのメッセージを送信
 notify-its-in-the-outbox = 送信トレイで待機しています。
 
 notify-its-in-the-outbox-2 = { $subject }: { $error } 送信トレイで待機しています。
+
+notify-picacho-is-locked-with-a-security-key = Picacho はセキュリティキーでロックされています
+
+notify-open-picacho-and-unlock-it = Picacho を開いてセキュリティキーでロックを解除するまで、メールは確認されません。

@@ -10,7 +10,7 @@
 //! connection, Android's engine), or at once when it fails, so the next
 //! play opens it anew (Speech Dispatcher started meanwhile).
 use super::Rate;
-use super::engine::{Engine, Event};
+use super::engine::{Control, Engine, Event};
 use super::script::{Script, word_at};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -85,7 +85,14 @@ impl Events {
     }
 }
 
-#[cfg(test)]
+// Used by the Speech Dispatcher engine's tests only.
+#[cfg(all(
+    test,
+    all(
+        unix,
+        not(any(target_os = "android", target_os = "ios", target_os = "macos"))
+    )
+))]
 impl Events {
     /// Events, and where they arrive: for engines' tests.
     pub(super) fn for_tests() -> (Self, mpsc::Receiver<Input>) {
@@ -94,7 +101,14 @@ impl Events {
     }
 }
 
-#[cfg(test)]
+// Used by the Speech Dispatcher engine's tests only.
+#[cfg(all(
+    test,
+    all(
+        unix,
+        not(any(target_os = "android", target_os = "ios", target_os = "macos"))
+    )
+))]
 impl Input {
     /// The event this is, if it is one.
     pub(super) fn into_event(self) -> Option<Event> {
@@ -180,6 +194,7 @@ impl Player {
                     native_pause: false,
                     next_id: 0,
                     last_tick: Instant::now(),
+                    titled: 0,
                 }
                 .run(received)
             });
@@ -262,6 +277,8 @@ struct Driver {
     native_pause: bool,
     next_id: u64,
     last_tick: Instant,
+    /// The run whose title the engine was told (Now Playing).
+    titled: u64,
 }
 
 impl Driver {
@@ -282,6 +299,7 @@ impl Driver {
                         // Nothing read for a while: let the engine go.
                         if self.speaking == 0 {
                             self.engine = None;
+                            self.titled = 0;
                         }
                     }
                 }
@@ -401,6 +419,12 @@ impl Driver {
                     return;
                 }
             }
+        }
+        if self.titled != self.status.run
+            && let Some(engine) = self.engine.as_mut()
+        {
+            engine.now_playing(&script.title);
+            self.titled = self.status.run;
         }
         let text = &utterance.text;
         if self.base >= text.len() || !text.is_char_boundary(self.base) {
@@ -573,11 +597,17 @@ impl Driver {
         if let Some(mut engine) = self.engine.take() {
             engine.idle();
         }
+        self.titled = 0;
         self.status.state = State::Failed;
         self.status.error = Some(error);
     }
 
     fn event(&mut self, event: Event) {
+        if let Event::Remote(control) = event {
+            self.remote(control);
+            self.publish();
+            return;
+        }
         let id = event.id();
         if id == 0 || id != self.speaking {
             // About an utterance stopped since.
@@ -633,8 +663,24 @@ impl Driver {
                 }
             }
             Event::Failed(_, error) => self.fail(error),
+            Event::Remote(_) => {}
         }
         self.publish();
+    }
+
+    /// The system's media controls: as the player's own buttons.
+    fn remote(&mut self, control: Control) {
+        if self.script.is_none() {
+            return;
+        }
+        match control {
+            Control::Toggle => self.command(Command::Toggle),
+            Control::Play if self.status.state != State::Playing => self.command(Command::Toggle),
+            Control::Pause => self.pause(),
+            Control::Play => {}
+            Control::Next => self.skip(1),
+            Control::Previous => self.skip(-1),
+        }
     }
 }
 

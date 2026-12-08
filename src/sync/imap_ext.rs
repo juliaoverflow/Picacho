@@ -1475,12 +1475,17 @@ pub(crate) fn decode_part(raw: &[u8], encoding: &str) -> Result<Vec<u8>> {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-'),
         t!("sync-imap-ext-the-server-named-an-invalid-transfer")
     );
-    let mut wrapped = format!(
-        "Content-Type: application/octet-stream\r\nContent-Transfer-Encoding: {encoding}\r\n\r\n"
+    // Decoded where it is, as a part with that header would be (not
+    // copied behind a made-up header first: an attachment of tens of MB).
+    use mailparse::body::Body;
+    let kind = mailparse::ParsedContentType::default();
+    Ok(
+        match Body::new(raw, &kind, &Some(encoding.to_ascii_lowercase())) {
+            Body::Base64(body) | Body::QuotedPrintable(body) => body.get_decoded()?,
+            Body::SevenBit(body) | Body::EightBit(body) => body.get_raw().to_vec(),
+            Body::Binary(body) => body.get_raw().to_vec(),
+        },
     )
-    .into_bytes();
-    wrapped.extend_from_slice(raw);
-    Ok(mailparse::parse_mail(&wrapped)?.get_body_raw()?)
 }
 
 /// Part of a message's source: `length` bytes from `offset`

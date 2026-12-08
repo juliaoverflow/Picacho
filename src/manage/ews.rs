@@ -547,6 +547,26 @@ impl Backend {
             .unwrap_or_else(|| m.clone())
     }
 
+    /// The rows Exchange has pinned in `m`'s folder, `most` + 1 at most.
+    pub(super) fn ews_pinned_ids(
+        &self,
+        a: &Account,
+        m: &Mail,
+        most: usize,
+    ) -> Result<std::collections::HashSet<String>> {
+        self.with_ews(a, |s| {
+            let folders = self.ews_folders(a, s, false)?;
+            let folder = match m.mailbox() {
+                Mailbox::Remote(name) => folder_id(&folders, &name)?,
+                Mailbox::Standard(f) => match folder_for(&folders, f) {
+                    Some(id) => id,
+                    None => return Ok(Default::default()),
+                },
+            };
+            let ids = s.pinned_ids(&folder, most.saturating_add(1))?;
+            Ok(ids.into_iter().map(|id| row_id(a, &id)).collect())
+        })
+    }
     /// Makes a change at Exchange. A move gives the rows their new ids
     /// here (saying so in `moved`); other changes are committed by the caller.
     pub(super) fn change_ews(
@@ -691,8 +711,7 @@ impl Backend {
             s.empty(&target)?;
             Ok(count)
         })?;
-        let cached = self.store.summaries(&a.id, mailbox)?;
-        self.store.commit_changes(&cached, true)?;
+        self.store.delete_mailbox(&a.id, mailbox)?;
         Ok(count)
     }
     /// Server search: Exchange's own (AQS), within the folder. The search
@@ -1021,10 +1040,8 @@ impl Backend {
             Ok(remote_folders(&s.folders()?))
         })?;
         self.store.save_folders(&a.id, &folders)?;
-        let rows = self
-            .store
-            .summaries(&a.id, Mailbox::Remote(name.to_owned()))?;
-        self.store.commit_changes(&rows, true)?;
+        self.store
+            .delete_mailbox(&a.id, Mailbox::Remote(name.to_owned()))?;
         Ok(folders)
     }
 
@@ -1148,12 +1165,13 @@ impl Backend {
             let mut stored = Vec::new();
             for (folder, _) in &calendars {
                 let ids = s.item_ids(folder, Some(from), 20_000)?;
-                for (id, ics) in s.mimes(&ids)? {
+                s.each_mime(&ids, |id, ics| {
                     let mut events =
                         crate::sync::ical::parse(&String::from_utf8_lossy(&ics)).events;
+                    drop(ics);
                     events.retain(|e| !e.task);
                     if events.is_empty() {
-                        continue;
+                        return Ok(());
                     }
                     let series = events
                         .iter()
@@ -1168,7 +1186,8 @@ impl Backend {
                         etag: String::new(),
                         schedule_tag: String::new(),
                     });
-                }
+                    Ok(())
+                })?;
             }
             let calendars = calendars
                 .into_iter()
@@ -1249,13 +1268,14 @@ impl Backend {
         self.with_ews_locked(a, |s| {
             let ids = s.item_ids("contacts", None, 50_000)?;
             let mut out = Vec::new();
-            for (id, vcard) in s.mimes(&ids)? {
+            s.each_mime(&ids, |id, vcard| {
                 for mut card in carddav::parse_vcards(&String::from_utf8_lossy(&vcard)) {
                     card.uid = format!("ews-{id}");
                     card.href = format!("ews:{id}");
                     out.push(card);
                 }
-            }
+                Ok(())
+            })?;
             Ok(out)
         })
     }

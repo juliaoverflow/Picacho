@@ -272,14 +272,14 @@ impl Backend {
     /// Brings cached rows up to date with what changed in the mailbox since
     /// the last look (Gmail's history): relabeled ones read again, deleted
     /// ones removed. Where Gmail can no longer say, the rows of `mailbox`
-    /// are read again. Returns the rows read.
+    /// are read again.
     fn gmail_changes(
         &self,
         a: &Account,
         s: &Session,
         labels: &[Label],
         mailbox: &Mailbox,
-    ) -> Result<Vec<Mail>> {
+    ) -> Result<()> {
         let key = Self::gmail_history_key(a);
         let saved = self.store.preference(&key).filter(|h| !h.is_empty());
         let (changed, deleted, next) = match saved.as_deref().map(|h| s.history(h)).transpose()? {
@@ -296,7 +296,6 @@ impl Backend {
                 (ids(a, &cached), Vec::new(), next)
             }
         };
-        let mut rows = Vec::new();
         // Only rows cached here matter: others are listed when their
         // mailbox is.
         let cached: Vec<String> = changed
@@ -312,19 +311,23 @@ impl Backend {
                 .filter(|id| !still.contains(id.as_str()))
                 .map(|id| row_id(a, id)),
         );
-        let pre = Prefetched::new(
-            &self.store,
-            current.iter().map(|m| row_id(a, &m.id)).collect(),
-        )?;
-        for m in &current {
-            rows.push(self.gmail_mail(a, labels, m, Some(&pre))?);
-        }
         self.forget_gmail_rows(a, &gone)?;
-        self.store.save_messages(&rows)?;
+        // A page at a time: with the history expired, every message cached
+        // in the mailbox changed, and each row is read with its text (so
+        // saving it keeps it).
+        for page in current.chunks(PREFETCH_PAGE) {
+            let pre =
+                Prefetched::new(&self.store, page.iter().map(|m| row_id(a, &m.id)).collect())?;
+            let rows = page
+                .iter()
+                .map(|m| self.gmail_mail(a, labels, m, Some(&pre)))
+                .collect::<Result<Vec<_>>>()?;
+            self.store.save_messages(&rows)?;
+        }
         if !next.is_empty() {
             self.store.set_preference(&key, &next)?;
         }
-        Ok(rows)
+        Ok(())
     }
     /// Removes rows of messages gone from Gmail.
     pub(super) fn forget_gmail_rows(&self, a: &Account, gone: &[String]) -> Result<()> {
@@ -670,8 +673,7 @@ impl Backend {
             }
             Ok(count)
         })?;
-        let cached = self.store.summaries(&a.id, mailbox)?;
-        self.store.commit_changes(&cached, true)?;
+        self.store.delete_mailbox(&a.id, mailbox)?;
         Ok(count)
     }
 
@@ -932,10 +934,8 @@ impl Backend {
         self.store.save_folders(&a.id, &folders)?;
         // Its messages lose the label, nothing more: the next check finds
         // them where they now are.
-        let rows = self
-            .store
-            .summaries(&a.id, Mailbox::Remote(name.to_owned()))?;
-        self.store.commit_changes(&rows, true)?;
+        self.store
+            .delete_mailbox(&a.id, Mailbox::Remote(name.to_owned()))?;
         Ok(folders)
     }
 }

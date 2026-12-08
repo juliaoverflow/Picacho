@@ -18,7 +18,7 @@
 //!   folders keep theirs (`inbox`).
 //!
 //! Message content never gets this far: the bundle is built from what
-//! Settings → Diagnostics keeps, which holds none. The same placeholder
+//! Settings → Developer → Sync Diagnostics keeps, which holds none. The same placeholder
 //! names the same thing throughout one bundle.
 use crate::manage::model::Account;
 use regex::{Captures, Regex};
@@ -91,6 +91,7 @@ pub struct Redactor {
 struct Given {
     addresses: HashMap<String, String>,
     folders: HashMap<String, String>,
+    sources: HashMap<String, String>,
 }
 
 /// `text` cut to `most` characters.
@@ -286,8 +287,22 @@ impl Redactor {
     }
 
     /// A sync's scope (`Mailbox::key`): the standard folders' keys as they
-    /// are, a server folder's name as a placeholder.
+    /// are, a server folder's name as a placeholder; a calendar or contacts
+    /// source's name (`source:`) too.
     pub fn scope(&self, scope: &str) -> String {
+        if let Some(name) = scope.strip_prefix("source:") {
+            if name.is_empty() {
+                return "source:".to_owned();
+            }
+            let mut given = self.given.lock().unwrap_or_else(|e| e.into_inner());
+            let next = given.sources.len() + 1;
+            let placeholder = given
+                .sources
+                .entry(name.to_owned())
+                .or_insert_with(|| format!("<source-{next}>"))
+                .clone();
+            return format!("source:{placeholder}");
+        }
         let Some(name) = scope.strip_prefix("remote:") else {
             return cut(scope, 64);
         };
@@ -530,6 +545,9 @@ mod tests {
         assert_eq!(r.scope("remote:Divorce lawyer"), "remote:<folder-1>");
         assert_eq!(r.scope("remote:Taxes"), "remote:<folder-2>");
         assert_eq!(r.scope("remote:Divorce lawyer"), "remote:<folder-1>");
+        assert_eq!(r.scope("source:Family"), "source:<source-1>");
+        assert_eq!(r.scope("source:Family"), "source:<source-1>");
+        assert_eq!(r.scope("drafts"), "drafts");
     }
 
     #[test]

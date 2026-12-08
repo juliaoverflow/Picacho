@@ -74,3 +74,7 @@ notify-an-outbox-message-wasnt-sent = Eine Nachricht im Postausgang konnte nicht
 notify-its-in-the-outbox = Sie wartet im Postausgang.
 
 notify-its-in-the-outbox-2 = { $subject }: { $error } Sie wartet im Postausgang.
+
+notify-picacho-is-locked-with-a-security-key = Picacho ist mit einem Sicherheitsschlüssel gesperrt
+
+notify-open-picacho-and-unlock-it = Post wird erst abgerufen, wenn Sie Picacho öffnen und mit Ihrem Sicherheitsschlüssel entsperren.

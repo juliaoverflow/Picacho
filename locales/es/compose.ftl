@@ -54,3 +54,5 @@ compose-merge-resuming = { $count ->
 compose-saved-to-drafts = Guardado en Borradores
 compose-this-message-cant-be-edited-as-new = La cuenta de este mensaje no está configurada aquí, así que no se puede editar como mensaje nuevo.
 compose-the-message-couldnt-be-opened-as-new = No se pudo abrir el mensaje como mensaje nuevo: { $e }
+
+compose-plus-tag-refused = { $error } El remitente vuelve a ser { $from }: envía de nuevo para enviar desde ahí. Las respuestas desde { $from } saldrán desde esa dirección y no desde sus direcciones con +, hasta que una de ellas se envíe.

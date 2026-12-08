@@ -411,3 +411,8 @@ organize-extensions-refused = { $count ->
     [many] Оно запросило { $count } недозволенных действий, которые были пропущены.
    *[other] Оно запросило { $count } недозволенного действия, которые были пропущены.
 }
+
+# A conversation's row in the message list, shown as a tree of its replies
+organize-open-conversation = Развернуть переписку
+
+organize-close-conversation = Свернуть переписку

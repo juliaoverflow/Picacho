@@ -48,3 +48,17 @@ reading-choices-chinese-simplified = Китайская, упрощённая ({
 reading-choices-chinese-traditional = Китайская, традиционная ({ $encoding })
 
 reading-choices-korean = Корейская ({ $encoding })
+
+reading-choices-trackers = Трекеры
+
+reading-choices-blocked-trackers = Заблокированные трекеры
+
+reading-choices-blocked-trackers-about = Изображения, стили и шрифты с этих сайтов никогда не загружаются в письмах, даже от отправителей, которым вы разрешили внешнее содержимое. Известные службы отслеживания, скрытые следящие пиксели и адреса с вашим адресом электронной почты блокируются всегда.
+
+reading-choices-site = Сайт, например track.example.com
+
+reading-choices-content-from-wont-load = Содержимое с { $site } не будет загружаться в письмах
+
+reading-choices-thats-not-a-site = Это не сайт
+
+reading-choices-block-content-from = Блокировать содержимое с { $site }

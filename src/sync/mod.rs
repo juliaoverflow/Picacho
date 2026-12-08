@@ -5,6 +5,25 @@ pub(crate) mod apart;
 /// Values builds take from `.env`, set in Settings → Developer → Config.
 pub mod app_config;
 pub mod auth;
+
+/// The Tokio runtime Picacho's own asynchronous protocol code shares (DNS
+/// checks, Proton): one pair of workers, not a pair per protocol, each
+/// with its thread, stack and allocator arena. `None` only if it couldn't
+/// be started. Its futures are driven by callers' `block_on`, or spawned.
+pub(crate) fn shared_runtime() -> Option<&'static tokio::runtime::Runtime> {
+    static RUNTIME: std::sync::OnceLock<Option<tokio::runtime::Runtime>> =
+        std::sync::OnceLock::new();
+    RUNTIME
+        .get_or_init(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .thread_name("picacho-net")
+                .enable_all()
+                .build()
+                .ok()
+        })
+        .as_ref()
+}
 pub(crate) mod bimi;
 pub mod caldav;
 pub mod carddav;
@@ -31,7 +50,7 @@ pub(crate) mod google;
 pub(crate) mod graph;
 pub(crate) mod gss;
 /// What connections learn of servers (TLS handshakes, capabilities), for
-/// Settings → Diagnostics.
+/// Settings → Developer → Sync Diagnostics.
 pub mod health;
 pub mod ical;
 mod imap;

@@ -60,6 +60,16 @@ const SHOW: &str = "show";
 /// What the background process sends to learn whether a Picacho is running,
 /// without asking it to show anything.
 const PING: &str = "ping";
+/// What the background process asks, finding a Picacho on the socket:
+/// whether that one is passing (`PASSING`: the command line answering by
+/// itself, or a program's session, which lets go once done) or there to
+/// stay (`LASTING`; a Picacho from before this asked never answers).
+const WHO: &str = "who";
+const PASSING: &str = "passing";
+const LASTING: &str = "lasting";
+/// How often the background process asks again while a passing Picacho
+/// holds the socket.
+const PASSING_EVERY: Duration = Duration::from_millis(500);
 /// Before a request a launch passes on (`launch::request`): a `mailto:`
 /// address or an email file to open.
 const OPEN: &str = "open ";
@@ -196,6 +206,9 @@ pub struct Listener {
     /// The instance lock, held while this listens (`None` where the file
     /// system can't lock).
     _lock: Option<std::fs::File>,
+    /// It's the command line's, answering by itself for a while
+    /// (`claim_passing`): the background process waits for it to end.
+    passing: bool,
 }
 
 /// How long a launch waits for a Picacho that holds the lock, but isn't
@@ -379,18 +392,99 @@ pub fn running(dir: &Path) -> bool {
     forward(&socket_path(dir), PING).is_ok()
 }
 
+/// Whether a Picacho that stays runs on `dir`: one answers there, and
+/// isn't the command line answering by itself for a while.
+pub fn lasting(dir: &Path) -> bool {
+    holder(&socket_path(dir)) == Holder::Lasting
+}
+
+/// Who holds the socket at `path`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Holder {
+    Nobody,
+    /// The command line answering by itself, or a program's session: it
+    /// lets go once done.
+    Passing,
+    /// A window's or background process (or one from before `WHO`).
+    Lasting,
+}
+
+fn holder(path: &Path) -> Holder {
+    let Ok(stream) = connect_and_say(path, WHO) else {
+        return Holder::Nobody;
+    };
+    if stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .is_err()
+    {
+        return Holder::Lasting;
+    }
+    let mut answer = String::new();
+    let _ = BufReader::new(stream.take(32)).read_line(&mut answer);
+    if answer.trim() == PASSING {
+        Holder::Passing
+    } else {
+        Holder::Lasting
+    }
+}
+
+/// For the background process: listens for launches unless a Picacho
+/// already runs on `dir` and stays, which is left alone (`None`, as when
+/// the socket can't be used). One that's only passing (the command line
+/// answering by itself, `claim_passing`) is waited for, however long its
+/// work takes: once it lets go, this takes over, unless a window it opened
+/// took the socket first. One starting (the lock held, no socket yet) or
+/// ending (the socket gone, the lock not yet let go of) is given a moment
+/// to say which.
 pub fn claim_resident(dir: &Path) -> Option<Listener> {
+    let path = socket_path(dir);
+    // Since when the lock has been held with nobody answering.
+    let mut unanswered: Option<std::time::Instant> = None;
+    loop {
+        match holder(&path) {
+            Holder::Lasting => return None,
+            Holder::Passing => {
+                unanswered = None;
+                std::thread::sleep(PASSING_EVERY);
+                continue;
+            }
+            Holder::Nobody => {}
+        }
+        private_dir(dir).ok()?;
+        match lock(dir) {
+            Ok(Some(held)) => return listen(path, Some(held)).ok(),
+            Ok(None) => {
+                let since = *unanswered.get_or_insert_with(std::time::Instant::now);
+                // A Picacho that took the lock but never listens: it is
+                // left to run.
+                if since.elapsed() >= STARTING {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(_) => return listen(path, None).ok(),
+        }
+    }
+}
+
+/// For the command line answering by itself (`resident::Headless`): as
+/// `claim_resident`, but never waiting for another, and marked passing,
+/// so a background process starting meanwhile waits for it to end rather
+/// than not run.
+pub fn claim_passing(dir: &Path) -> Option<Listener> {
     let path = socket_path(dir);
     if forward(&path, PING).is_ok() {
         return None;
     }
     private_dir(dir).ok()?;
-    match lock(dir) {
+    let mut listener = match lock(dir) {
         Ok(Some(held)) => listen(path, Some(held)).ok(),
-        // A Picacho is starting on `dir`: it is left to run.
+        // A Picacho is starting on `dir`: it is asked instead.
         Ok(None) => None,
         Err(_) => listen(path, None).ok(),
-    }
+    }?;
+    listener.passing = true;
+    Some(listener)
 }
 
 #[cfg(unix)]
@@ -1410,6 +1504,7 @@ fn listen(path: PathBuf, lock: Option<std::fs::File>) -> std::io::Result<Listene
         listener,
         path,
         _lock: lock,
+        passing: false,
     })
 }
 
@@ -1460,6 +1555,7 @@ fn listen(path: PathBuf, lock: Option<std::fs::File>) -> std::io::Result<Listene
         key,
         path,
         _lock: lock,
+        passing: false,
     })
 }
 
@@ -1483,6 +1579,7 @@ impl Listener {
         // programs' requests (`automation::note_refused`).
         let dir: Arc<Path> = Arc::from(path.parent().unwrap_or(Path::new(".")));
         let lock = self._lock.take();
+        let passing = self.passing;
         let working = Arc::new(AtomicUsize::new(0));
         let sessions = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicBool::new(false));
@@ -1519,6 +1616,11 @@ impl Listener {
                         Some((key, rest)) if constant_time_eq(key, &self.key) => rest.to_owned(),
                         _ => continue,
                     };
+                    if line.trim() == WHO {
+                        let answer = if passing { PASSING } else { LASTING };
+                        write_line(&stream, format!("{answer}\n").as_bytes());
+                        continue;
+                    }
                     if line.trim() == SESSION {
                         if peer_is_this_user(&stream) {
                             open_session(stream, rest, cli.as_ref(), &working, &sessions, &dir);
@@ -2597,6 +2699,43 @@ for line in sys.argv[2:]:
         assert!(starts_command(b"0123abcd cli {"));
         assert!(!starts_command(b"open mailto:x"));
         assert!(!starts_command(b"key open cli "));
+    }
+
+    /// The background process starting while the command line answers by
+    /// itself waits for it to end, then runs: it isn't skipped. One that
+    /// stays (a window, another background process) is left alone at once.
+    #[cfg(unix)]
+    #[test]
+    fn the_background_waits_for_the_command_line_to_finish() {
+        let dir = test_dir("passing");
+        std::fs::create_dir_all(&dir).unwrap();
+        let passing = claim_passing(&dir).expect("a fresh folder is claimed");
+        let serving = passing.serve(|| true, None);
+        assert_eq!(holder(serving.path()), Holder::Passing);
+        assert!(!lasting(&dir));
+        assert!(running(&dir));
+        // Another command doesn't wait: it asks the one there.
+        assert!(claim_passing(&dir).is_none());
+        let waiting = {
+            let dir = dir.clone();
+            std::thread::spawn(move || claim_resident(&dir))
+        };
+        std::thread::sleep(PASSING_EVERY * 3);
+        assert!(!waiting.is_finished(), "waits while the command runs");
+        serving.stop();
+        let resident = waiting
+            .join()
+            .unwrap()
+            .expect("takes over once the command is done");
+        let serving = resident.serve(|| true, None);
+        assert_eq!(holder(serving.path()), Holder::Lasting);
+        assert!(lasting(&dir));
+        let start = std::time::Instant::now();
+        assert!(claim_resident(&dir).is_none());
+        assert!(start.elapsed() < Duration::from_secs(2), "not waited for");
+        assert!(claim_passing(&dir).is_none());
+        serving.stop();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

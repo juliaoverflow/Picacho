@@ -54,6 +54,51 @@ impl Selection {
 struct Snapshot {
     doc: Doc,
     sel: Selection,
+    /// About how much memory it holds that the snapshot before it on the
+    /// stack doesn't (blocks are shared until changed): `UNDO_BYTES`.
+    bytes: usize,
+}
+
+/// The most steps kept to undo.
+const UNDO_STEPS: usize = 200;
+/// About the most memory the steps to undo hold together; the oldest go
+/// first past it (a long draft replaced whole, again and again, held
+/// every version of it).
+const UNDO_BYTES: usize = 16 << 20;
+
+/// About the bytes `doc` holds that `before` doesn't: its blocks not
+/// shared with it, the pictures in them not shared either (a `data:`
+/// picture resized is a copy of its whole address), and its style sheets
+/// where they aren't the same.
+fn unshared_bytes(doc: &Doc, before: Option<&Doc>) -> usize {
+    let shared: std::collections::HashSet<*const rt::Block> = before
+        .map(|b| b.blocks.iter().map(Rc::as_ptr).collect())
+        .unwrap_or_default();
+    let pictures: std::collections::HashSet<*const rt::Image> = before
+        .into_iter()
+        .flat_map(|b| b.blocks.iter())
+        .flat_map(|b| b.runs.iter())
+        .filter_map(|r| r.image.as_ref().map(Rc::as_ptr))
+        .collect();
+    let run = |r: &rt::Run| {
+        64 + r.text.len()
+            + r.image
+                .as_ref()
+                .filter(|i| !pictures.contains(&Rc::as_ptr(i)))
+                .map_or(0, |i| i.src.len())
+    };
+    let sheets = match before {
+        Some(b) if Rc::ptr_eq(&b.sheets, &doc.sheets) => 0,
+        _ => doc.sheets.iter().map(String::len).sum(),
+    };
+    doc.blocks.len() * std::mem::size_of::<Rc<rt::Block>>()
+        + sheets
+        + doc
+            .blocks
+            .iter()
+            .filter(|b| !shared.contains(&Rc::as_ptr(b)))
+            .map(|b| 64 + b.runs.iter().map(run).sum::<usize>())
+            .sum::<usize>()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -334,12 +379,26 @@ impl RichEditor {
                 k == kind && now.duration_since(at) < Duration::from_secs(2) && pos == self.sel.head
             });
         if !coalesce {
+            let bytes = unshared_bytes(&self.doc, self.undo.last().map(|s| &s.doc));
             self.undo.push(Snapshot {
                 doc: self.doc.clone(),
                 sel: self.sel,
+                bytes,
             });
-            if self.undo.len() > 200 {
-                self.undo.remove(0);
+            let mut total: usize = self.undo.iter().map(|s| s.bytes).sum();
+            let mut dropped = 0;
+            while self.undo.len() - dropped > 1
+                && (self.undo.len() - dropped > UNDO_STEPS || total > UNDO_BYTES)
+            {
+                total -= self.undo[dropped].bytes;
+                dropped += 1;
+            }
+            if dropped > 0 {
+                self.undo.drain(..dropped);
+                // The oldest kept no longer shares with one before it.
+                if let Some(first) = self.undo.first_mut() {
+                    first.bytes = unshared_bytes(&first.doc, None);
+                }
             }
         }
         self.redo.clear();
@@ -777,9 +836,11 @@ impl RichEditor {
 
     pub(super) fn undo(&mut self, window: Option<&Window>, cx: &mut Context<Self>) {
         if let Some(s) = self.undo.pop() {
+            let bytes = unshared_bytes(&self.doc, self.redo.last().map(|s| &s.doc));
             self.redo.push(Snapshot {
                 doc: self.doc.clone(),
                 sel: self.sel,
+                bytes,
             });
             self.doc = s.doc;
             self.sel = s.sel;
@@ -788,9 +849,11 @@ impl RichEditor {
     }
     fn redo(&mut self, window: Option<&Window>, cx: &mut Context<Self>) {
         if let Some(s) = self.redo.pop() {
+            let bytes = unshared_bytes(&self.doc, self.undo.last().map(|s| &s.doc));
             self.undo.push(Snapshot {
                 doc: self.doc.clone(),
                 sel: self.sel,
+                bytes,
             });
             self.doc = s.doc;
             self.sel = s.sel;
@@ -2132,6 +2195,12 @@ impl RichEditor {
                 .spawn(async move { decode_picture(&source) })
                 .await;
             let _ = this.update(cx, |this, cx| {
+                // Only where still waited for: a picture let go meanwhile
+                // (`retire_unshown_pictures`), or decoded again and done
+                // first, isn't put back (never drawn, it needs no retiring).
+                if !matches!(this.pictures.get(&key), Some(Picture::Loading(_))) {
+                    return;
+                }
                 this.pictures.insert(
                     key,
                     match decoded {

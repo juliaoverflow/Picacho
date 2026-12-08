@@ -2387,6 +2387,16 @@ fn pin_server(
     acceptor: native_tls::TlsAcceptor,
     keywords: bool,
 ) -> std::thread::JoinHandle<Vec<String>> {
+    pin_server_with(listener, acceptor, keywords, "")
+}
+/// `pin_server`, with `elsewhere` (UIDs, space-separated) pinned on the
+/// server outside the sync window, never listed here.
+fn pin_server_with(
+    listener: TcpListener,
+    acceptor: native_tls::TlsAcceptor,
+    keywords: bool,
+    elsewhere: &'static str,
+) -> std::thread::JoinHandle<Vec<String>> {
     std::thread::spawn(move || {
         let mut stores = Vec::new();
         let mut pinned = false;
@@ -2412,6 +2422,18 @@ fn pin_server(
                     } else {
                         p.send("* OK [PERMANENTFLAGS (\\Seen \\Flagged)] no keywords\r\n");
                     }
+                } else if upper == "UID SEARCH KEYWORD $PINNED" {
+                    let uids: Vec<&str> = pinned
+                        .then_some("7")
+                        .into_iter()
+                        .chain(elsewhere.split_whitespace())
+                        .collect();
+                    let mut line = String::from("* SEARCH");
+                    for uid in uids {
+                        line.push(' ');
+                        line.push_str(uid);
+                    }
+                    p.send(&format!("{line}\r\n"));
                 } else if upper.starts_with("UID SEARCH") {
                     p.send("* SEARCH 7\r\n");
                 } else if upper.starts_with("UID FETCH") {
@@ -2481,6 +2503,35 @@ fn pins_are_kept_as_an_imap_keyword() -> Result<()> {
         ]
     );
     assert!(crate::manage::pins::LocalPins::load(&b.store).is_empty());
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// The folder's limit counts what the server has pinned, also messages
+/// this computer never listed (older than the sync window): past it,
+/// nothing is stored.
+#[test]
+fn pins_the_server_has_count_toward_the_limit() -> Result<()> {
+    let (cert, acceptor) = tls_fixture()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let server = pin_server_with(listener, acceptor, true, "90 91");
+    let (b, mut a, path) = backend(&cert)?;
+    a.incoming_port = port;
+    let m = b.sync(&a, Folder::Inbox, 300)?[0].clone();
+    let full = b
+        .set_pinned(&a, std::slice::from_ref(&m), true, 2)
+        .unwrap_err();
+    assert_eq!(
+        full.downcast_ref::<crate::manage::pins::FolderFull>(),
+        Some(&crate::manage::pins::FolderFull { most: 2 })
+    );
+    // With room for three, it's pinned.
+    b.set_pinned(&a, std::slice::from_ref(&m), true, 3)?;
+    b.disconnect(&a.id);
+    let stores = server.join().unwrap();
+    assert_eq!(stores, ["UID STORE 7 +FLAGS.SILENT ($Pinned)"]);
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())

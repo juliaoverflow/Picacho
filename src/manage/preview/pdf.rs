@@ -12,7 +12,9 @@
 //!   FreeBSD, may open no file or socket (no file descriptors beyond its
 //!   pipes), write no file, leave no core dump and use at most
 //!   `WORKER_CPU` of processor time, at a lower priority (on Windows, a job
-//!   of its own: no processes, its commit and priority limited). A page that
+//!   of its own: no processes, clipboard or other windows, its commit and
+//!   priority limited; mitigations against loaded and generated code; and
+//!   Low integrity, so it may write none of the person's files). A page that
 //!   takes longer than `PAGE_TIMEOUT` stops the process; the next page
 //!   starts another (at most `MAX_RESTARTS` times).
 //! - A phone can't start processes: there they are drawn on a thread of
@@ -30,6 +32,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::time::Duration;
+use zeroize::Zeroizing;
 
 /// The argument that starts Picacho as a PDF renderer's process.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -62,15 +65,30 @@ const WORKER_CPU: u64 = 600;
 const PROCESS_STREAM_LIMIT: usize = 128 << 20;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 const PROCESS_IMAGE_PIXELS: u64 = 40_000_000;
-/// On a phone, in the app's own process: lower.
-const LOCAL_STREAM_LIMIT: usize = 64 << 20;
-const LOCAL_IMAGE_PIXELS: u64 = 24_000_000;
+/// In the app's own process (a phone's, or where no process could be
+/// started): lower, and lower still on a phone, whose system ends the app
+/// for memory well before a computer would.
+const LOCAL_STREAM_LIMIT: usize = if cfg!(any(target_os = "android", target_os = "ios")) {
+    32 << 20
+} else {
+    64 << 20
+};
+const LOCAL_IMAGE_PIXELS: u64 = if cfg!(any(target_os = "android", target_os = "ios")) {
+    16_000_000
+} else {
+    24_000_000
+};
 /// The most renderer threads at once (on a phone, or where no process
 /// could be started), counting those given up on that haven't finished.
 const MAX_LOCAL: usize = 3;
 /// The renderer's stack: hayro recurses into nested objects and forms
 /// (to depths it limits).
 const STACK: usize = 64 << 20;
+/// The longest password sent to the renderer, in bytes.
+const MAX_PASSWORD: usize = 1024;
+/// The most text sent back for one page (bytes of UTF-8).
+pub const MAX_PAGE_TEXT: usize = 512 * 1024;
+
 /// Replies start with this; anything before the first (a test harness's
 /// output) is skipped, up to `MAX_PREAMBLE` bytes.
 const MAGIC: &[u8; 4] = b"PCPV";
@@ -121,6 +139,10 @@ pub enum Problem {
     PageSize,
     /// The renderer failed on the page (a malformed page it didn't expect).
     Unreadable,
+    /// The password given doesn't open it.
+    WrongPassword,
+    /// Encrypted in a way the renderer can't decrypt.
+    UnsupportedEncryption,
 }
 
 impl Problem {
@@ -131,6 +153,8 @@ impl Problem {
             Self::NoSuchPage => 3,
             Self::PageSize => 4,
             Self::Unreadable => 5,
+            Self::WrongPassword => 6,
+            Self::UnsupportedEncryption => 7,
         }
     }
     fn from_code(code: u8) -> Option<Self> {
@@ -140,6 +164,8 @@ impl Problem {
             3 => Self::NoSuchPage,
             4 => Self::PageSize,
             5 => Self::Unreadable,
+            6 => Self::WrongPassword,
+            7 => Self::UnsupportedEncryption,
             _ => return None,
         })
     }
@@ -166,6 +192,10 @@ impl std::fmt::Display for Failure {
             Self::Said(Problem::NoSuchPage) => t!("preview-pdf-no-such-page"),
             Self::Said(Problem::PageSize) => t!("preview-pdf-page-size-invalid"),
             Self::Said(Problem::Unreadable) => t!("preview-pdf-page-unreadable"),
+            Self::Said(Problem::WrongPassword) => t!("preview-pdf-wrong-password"),
+            Self::Said(Problem::UnsupportedEncryption) => {
+                t!("preview-pdf-unsupported-encryption")
+            }
             Self::TooLarge => t!("preview-file-too-large"),
             Self::Slow => t!("preview-pdf-too-slow"),
             Self::Stopped => t!("preview-pdf-renderer-stopped"),
@@ -179,10 +209,12 @@ impl std::error::Error for Failure {}
 
 /// What the renderer may be asked.
 enum Request {
-    /// Open this PDF (once, first).
-    Open(Vec<u8>),
+    /// Open this PDF (once, first), with this password (empty: none).
+    Open(Vec<u8>, Zeroizing<String>),
     /// Draw this page this many pixels wide (at most).
     Render { index: u32, width: u32 },
+    /// The text of this page.
+    Text { index: u32 },
 }
 
 fn read_u32(r: &mut impl Read) -> std::io::Result<u32> {
@@ -208,11 +240,21 @@ fn read_request(r: &mut impl Read) -> std::io::Result<Request> {
             }
             let mut bytes = vec![0; len as usize];
             r.read_exact(&mut bytes)?;
-            Ok(Request::Open(bytes))
+            let pw_len = read_u32(r)? as usize;
+            if pw_len > MAX_PASSWORD {
+                return Err(std::io::ErrorKind::InvalidData.into());
+            }
+            let mut pw = Zeroizing::new(vec![0; pw_len]);
+            r.read_exact(&mut pw)?;
+            let password = Zeroizing::new(String::from_utf8_lossy(&pw).into_owned());
+            Ok(Request::Open(bytes, password))
         }
         b'R' => Ok(Request::Render {
             index: read_u32(r)?,
             width: read_u32(r)?,
+        }),
+        b'T' => Ok(Request::Text {
+            index: read_u32(r)?,
         }),
         _ => Err(std::io::ErrorKind::InvalidData.into()),
     }
@@ -233,6 +275,16 @@ fn write_info(w: &mut impl Write, info: &Info) -> std::io::Result<()> {
         w.write_all(&width.to_bits().to_le_bytes())?;
         w.write_all(&height.to_bits().to_le_bytes())?;
     }
+    w.flush()
+}
+
+fn write_text(w: &mut impl Write, index: usize, text: &str) -> std::io::Result<()> {
+    let text = &text[..super::text::floor_char_boundary(text, MAX_PAGE_TEXT)];
+    w.write_all(MAGIC)?;
+    w.write_all(b"X")?;
+    w.write_all(&(index as u32).to_le_bytes())?;
+    w.write_all(&(text.len() as u32).to_le_bytes())?;
+    w.write_all(text.as_bytes())?;
     w.flush()
 }
 
@@ -306,12 +358,160 @@ fn draw<'a>(
     })
 }
 
-/// Opens `bytes` as a PDF, with the reason it can't be where it can't.
-fn open(bytes: Vec<u8>) -> Result<hayro::hayro_syntax::Pdf, Problem> {
-    use hayro::hayro_syntax::LoadPdfError;
-    hayro::hayro_syntax::Pdf::new(Arc::new(bytes)).map_err(|e| match e {
-        LoadPdfError::Decryption(_) => Problem::Encrypted,
-        LoadPdfError::Invalid => Problem::Invalid,
+/// Text drawn on a page, collected in the order it's drawn and laid out
+/// in lines: a new line where the baseline moves (a blank one for a gap
+/// larger than a line), a space where glyphs on a line stand apart.
+#[derive(Default)]
+struct TextOut {
+    out: String,
+    /// The last glyph's end (x), baseline (y) and size, in page points
+    /// with y downwards.
+    last: Option<(f64, f64, f64)>,
+    full: bool,
+}
+
+impl TextOut {
+    fn push(&mut self, text: &str, x: f64, y: f64, end: f64, size: f64) {
+        if self.full || text.is_empty() || !(x.is_finite() && y.is_finite() && end.is_finite()) {
+            return;
+        }
+        let size = if size.is_finite() {
+            size.max(0.01)
+        } else {
+            10.0
+        };
+        if let Some((last_end, last_y, last_size)) = self.last {
+            let size = size.max(last_size);
+            let dy = y - last_y;
+            if dy.abs() > size * 0.6 {
+                self.out.push('\n');
+                if dy > size * 1.9 {
+                    self.out.push('\n');
+                }
+            } else if x < last_end - size * 2.0 {
+                // Back to the left on the same baseline: another column.
+                self.out.push('\n');
+            } else if x - last_end > size * 0.2
+                && !self.out.ends_with([' ', '\n'])
+                && !text.starts_with(' ')
+            {
+                self.out.push(' ');
+            }
+        }
+        self.out.push_str(text);
+        self.last = Some((end, y, size));
+        if self.out.len() >= MAX_PAGE_TEXT {
+            let at = super::text::floor_char_boundary(&self.out, MAX_PAGE_TEXT);
+            self.out.truncate(at);
+            self.full = true;
+        }
+    }
+}
+
+/// A device that keeps only the text drawn (visible or not: a scan's
+/// recognised text is drawn invisible).
+struct TextDevice(TextOut);
+
+impl<'a> hayro::hayro_interpret::Device<'a> for TextDevice {
+    fn draw_path(
+        &mut self,
+        _: &hayro::kurbo::BezPath,
+        _: hayro::hayro_interpret::DrawProps<'a>,
+        _: &hayro::hayro_interpret::DrawMode,
+    ) {
+    }
+    fn push_clip_path(&mut self, _: &hayro::hayro_interpret::ClipPath) {}
+    fn push_transparency_group(
+        &mut self,
+        _: f32,
+        _: Option<hayro::hayro_interpret::SoftMask<'a>>,
+        _: hayro::hayro_interpret::BlendMode,
+    ) {
+    }
+    fn draw_glyph_run(
+        &mut self,
+        run: &hayro::hayro_interpret::font::GlyphRun<'_, 'a>,
+        props: hayro::hayro_interpret::DrawProps<'a>,
+        _: &hayro::hayro_interpret::DrawMode,
+    ) {
+        use hayro::hayro_interpret::font::Glyph;
+        use hayro::hayro_interpret::hayro_cmap::BfString;
+        use hayro::kurbo::Point;
+        for glyph in run.glyphs() {
+            if self.0.full {
+                return;
+            }
+            let Some(text) = glyph.as_unicode() else {
+                continue;
+            };
+            let t = props.transform * glyph.transform();
+            let origin = t * Point::ZERO;
+            let advance = match &**glyph {
+                Glyph::Outline(g) => g.advance_width(),
+                Glyph::Type3(g) => g.advance_width(),
+            }
+            .filter(|a| a.is_finite() && *a > 0.0)
+            .unwrap_or(500.0);
+            let end = t * Point::new(f64::from(advance), 0.0);
+            let size = (t * Point::new(0.0, 1000.0) - origin).hypot();
+            let mut buf = [0u8; 4];
+            let text: &str = match &text {
+                BfString::Char(c) => c.encode_utf8(&mut buf),
+                BfString::String(s) => s,
+            };
+            self.0
+                .push(text, origin.x, origin.y, end.x.max(origin.x), size);
+        }
+    }
+    fn draw_image(
+        &mut self,
+        _: hayro::hayro_interpret::Image<'a, '_>,
+        _: hayro::hayro_interpret::ImageDrawProps<'a>,
+    ) {
+    }
+    fn pop_clip(&mut self) {}
+    fn pop_transparency_group(&mut self) {}
+}
+
+/// The text of page `index` of `pdf`, at most `MAX_PAGE_TEXT`.
+fn page_text<'a>(
+    pdf: &'a hayro::hayro_syntax::Pdf,
+    cache: &hayro::hayro_interpret::InterpreterCache<'a>,
+    settings: &hayro::hayro_interpret::InterpreterSettings,
+    index: usize,
+) -> Result<String, Problem> {
+    use hayro::hayro_interpret::TransformExt as _;
+    let pages = pdf.pages();
+    let page = pages.get(index).ok_or(Problem::NoSuchPage)?;
+    let (w, h) = page.render_dimensions();
+    if !(w.is_finite() && h.is_finite()) || w <= 0.0 || h <= 0.0 {
+        return Err(Problem::PageSize);
+    }
+    let mut context = hayro::hayro_interpret::Context::new(
+        page.initial_transform(true).to_kurbo(),
+        hayro::kurbo::Rect::new(0.0, 0.0, f64::from(w), f64::from(h)),
+        cache,
+        page.xref(),
+        settings.clone(),
+    );
+    let mut device = TextDevice(TextOut::default());
+    hayro::hayro_interpret::interpret_page(page, &mut context, &mut device);
+    Ok(device.0.out)
+}
+
+/// Opens `bytes` as a PDF with `password` (empty: none), with the reason
+/// it can't be where it can't.
+fn open(bytes: Vec<u8>, password: &str) -> Result<hayro::hayro_syntax::Pdf, Problem> {
+    use hayro::hayro_syntax::{DecryptionError, LoadPdfError};
+    hayro::hayro_syntax::Pdf::new_with_password(Arc::new(bytes), password).map_err(|e| match e {
+        LoadPdfError::Decryption(DecryptionError::PasswordProtected) if password.is_empty() => {
+            Problem::Encrypted
+        }
+        LoadPdfError::Decryption(DecryptionError::PasswordProtected) => Problem::WrongPassword,
+        LoadPdfError::Decryption(DecryptionError::UnsupportedAlgorithm) => {
+            Problem::UnsupportedEncryption
+        }
+        LoadPdfError::Decryption(_) | LoadPdfError::Invalid => Problem::Invalid,
     })
 }
 
@@ -332,11 +532,12 @@ fn info_of(pdf: &hayro::hayro_syntax::Pdf) -> Info {
 /// (a malformed PDF it didn't expect) is the page's error, its caches
 /// started again.
 fn serve(mut input: impl Read, mut output: impl Write) {
-    let Ok(Request::Open(bytes)) = read_request(&mut input) else {
+    let Ok(Request::Open(bytes, password)) = read_request(&mut input) else {
         return;
     };
-    let opened = std::panic::catch_unwind(move || open(bytes).map(|pdf| (info_of(&pdf), pdf)))
-        .unwrap_or(Err(Problem::Invalid));
+    let opened =
+        std::panic::catch_unwind(move || open(bytes, &password).map(|pdf| (info_of(&pdf), pdf)))
+            .unwrap_or(Err(Problem::Invalid));
     let pdf = match opened {
         Ok((info, pdf)) => {
             if write_info(&mut output, &info).is_err() {
@@ -351,10 +552,29 @@ fn serve(mut input: impl Read, mut output: impl Write) {
     };
     let settings = hayro::hayro_interpret::InterpreterSettings::default();
     let mut cache = hayro::RenderCache::new();
+    let mut text_cache = hayro::hayro_interpret::InterpreterCache::new();
     loop {
         let (index, width) = match read_request(&mut input) {
             Ok(Request::Render { index, width }) => (index as usize, width),
-            Ok(Request::Open(_)) | Err(_) => return,
+            Ok(Request::Text { index }) => {
+                let index = index as usize;
+                let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    page_text(&pdf, &text_cache, &settings, index)
+                }));
+                let written = match read {
+                    Ok(Ok(text)) => write_text(&mut output, index, &text),
+                    Ok(Err(e)) => write_error(&mut output, e),
+                    Err(_) => {
+                        text_cache = hayro::hayro_interpret::InterpreterCache::new();
+                        write_error(&mut output, Problem::Unreadable)
+                    }
+                };
+                if written.is_err() {
+                    return;
+                }
+                continue;
+            }
+            Ok(Request::Open(..)) | Err(_) => return,
         };
         let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             draw(&pdf, &cache, &settings, index, width)
@@ -438,42 +658,122 @@ fn restrict_process() {
 
 /// On Windows, a job of its own: it may start no process, commit at most
 /// `WORKER_JOB_MEMORY` (beyond the allocator's limit: stacks, the
-/// system's own), runs below normal priority, and ends rather than shows
-/// a crash dialog.
+/// system's own), runs below normal priority, ends rather than shows a
+/// crash dialog, and may use no clipboard, global atoms or windows' handles
+/// outside it. Then mitigations: no code made at run time, no DLL loaded
+/// from now on but Microsoft's own (none from a network share or written
+/// at low integrity), no extension-point DLLs (AppInit, hooks), handles
+/// checked strictly. Last, its integrity level lowered to Low: it may then
+/// write no file, folder or registry key of the person's (those are
+/// Medium), nor send messages to their windows. (What it had open, its
+/// pipes, it keeps.) Each step that fails (an older Windows) is skipped.
 #[cfg(windows)]
 fn restrict_process() {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::ConvertStringSidToSidW;
+    use windows_sys::Win32::Security::{
+        GetLengthSid, PSID, SID_AND_ATTRIBUTES, SetTokenInformation, TOKEN_ADJUST_DEFAULT,
+        TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TokenIntegrityLevel,
+    };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
         JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_PRIORITY_CLASS,
-        JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOBOBJECT_BASIC_UI_RESTRICTIONS,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicUIRestrictions,
         JobObjectExtendedLimitInformation, SetInformationJobObject,
     };
-    use windows_sys::Win32::System::Threading::{BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess};
-    // Safety: a new, unnamed job, its limits set from a struct that lives
-    // through the call, and this process put in it. Its handle stays open
-    // for the process's life (it ends with the process).
+    use windows_sys::Win32::System::Threading::{
+        BELOW_NORMAL_PRIORITY_CLASS, GetCurrentProcess, OpenProcessToken, ProcessDynamicCodePolicy,
+        ProcessExtensionPointDisablePolicy, ProcessImageLoadPolicy, ProcessSignaturePolicy,
+        ProcessStrictHandleCheckPolicy, SetProcessMitigationPolicy,
+    };
+    /// All of `JOB_OBJECT_UILIMIT_*` (desktop, display settings, exiting
+    /// Windows, global atoms, handles, reading and writing the clipboard,
+    /// system parameters).
+    const UILIMIT_ALL: u32 = 0x1FF;
+    /// `SE_GROUP_INTEGRITY`.
+    const GROUP_INTEGRITY: u32 = 0x20;
+    // Safety: a new, unnamed job, its limits set from structs that live
+    // through each call, and this process put in it; its handle stays
+    // open for the process's life (it ends with the process).
     unsafe {
         let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-        if job.is_null() {
+        if !job.is_null() {
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+                | JOB_OBJECT_LIMIT_PROCESS_MEMORY
+                | JOB_OBJECT_LIMIT_PRIORITY_CLASS
+                | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
+            info.BasicLimitInformation.ActiveProcessLimit = 1;
+            info.BasicLimitInformation.PriorityClass = BELOW_NORMAL_PRIORITY_CLASS;
+            info.ProcessMemoryLimit = WORKER_JOB_MEMORY;
+            let ui = JOBOBJECT_BASIC_UI_RESTRICTIONS {
+                UIRestrictionsClass: UILIMIT_ALL,
+            };
+            let limited = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&raw const info).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            ) != 0;
+            SetInformationJobObject(
+                job,
+                JobObjectBasicUIRestrictions,
+                (&raw const ui).cast(),
+                std::mem::size_of::<JOBOBJECT_BASIC_UI_RESTRICTIONS>() as u32,
+            );
+            if limited {
+                AssignProcessToJobObject(job, GetCurrentProcess());
+            }
+        }
+    }
+    // Each policy's structure is one word of flags; bit 0 turns on the
+    // first (ProhibitDynamicCode, DisableExtensionPoints,
+    // MicrosoftSignedOnly, RaiseExceptionOnInvalidHandleReference); image
+    // loads: NoRemoteImages | NoLowMandatoryLabelImages | PreferSystem32Images;
+    // handles: with HandleExceptionsPermanentlyEnabled.
+    for (policy, flags) in [
+        (ProcessDynamicCodePolicy, 1u32),
+        (ProcessExtensionPointDisablePolicy, 1),
+        (ProcessImageLoadPolicy, 0b111),
+        (ProcessSignaturePolicy, 1),
+        (ProcessStrictHandleCheckPolicy, 0b11),
+    ] {
+        // Safety: the policy's structure (a u32), alive through the call.
+        unsafe {
+            SetProcessMitigationPolicy(policy, (&raw const flags).cast(), 4);
+        }
+    }
+    // Safety: this process's token, opened to change its default (its
+    // integrity level, to the Low SID made here, freed after) and closed.
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_ADJUST_DEFAULT | TOKEN_QUERY,
+            &mut token,
+        ) == 0
+        {
             return;
         }
-        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_ACTIVE_PROCESS
-            | JOB_OBJECT_LIMIT_PROCESS_MEMORY
-            | JOB_OBJECT_LIMIT_PRIORITY_CLASS
-            | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
-        info.BasicLimitInformation.ActiveProcessLimit = 1;
-        info.BasicLimitInformation.PriorityClass = BELOW_NORMAL_PRIORITY_CLASS;
-        info.ProcessMemoryLimit = WORKER_JOB_MEMORY;
-        if SetInformationJobObject(
-            job,
-            JobObjectExtendedLimitInformation,
-            (&raw const info).cast(),
-            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        ) != 0
-        {
-            AssignProcessToJobObject(job, GetCurrentProcess());
+        let low: Vec<u16> = "S-1-16-4096\0".encode_utf16().collect();
+        let mut sid: PSID = std::ptr::null_mut();
+        if ConvertStringSidToSidW(low.as_ptr(), &mut sid) != 0 {
+            let label = TOKEN_MANDATORY_LABEL {
+                Label: SID_AND_ATTRIBUTES {
+                    Sid: sid,
+                    Attributes: GROUP_INTEGRITY,
+                },
+            };
+            SetTokenInformation(
+                token,
+                TokenIntegrityLevel,
+                (&raw const label).cast(),
+                std::mem::size_of::<TOKEN_MANDATORY_LABEL>() as u32 + GetLengthSid(sid),
+            );
+            LocalFree(sid.cast());
         }
+        CloseHandle(token);
     }
 }
 
@@ -530,6 +830,7 @@ fn close_inherited_descriptors() {
 enum Reply {
     Info(Info),
     Page(Page),
+    Text(usize, String),
     Error(Problem),
 }
 
@@ -601,6 +902,19 @@ fn read_reply(r: &mut impl Read, first: bool) -> Option<Reply> {
                 rgb,
             }))
         }
+        b'X' => {
+            let index = read_u32(r).ok()? as usize;
+            let len = read_u32(r).ok()? as usize;
+            if len > MAX_PAGE_TEXT {
+                return None;
+            }
+            let mut text = vec![0; len];
+            r.read_exact(&mut text).ok()?;
+            Some(Reply::Text(
+                index,
+                String::from_utf8_lossy(&text).into_owned(),
+            ))
+        }
         b'E' => {
             let mut code = [0u8; 1];
             r.read_exact(&mut code).ok()?;
@@ -612,11 +926,15 @@ fn read_reply(r: &mut impl Read, first: bool) -> Option<Reply> {
 
 /// A request on its way to the renderer.
 enum Outgoing {
-    /// The PDF to open (shared, not copied: up to `MAX_PDF`).
-    Open(Arc<Vec<u8>>),
+    /// The PDF to open (shared, not copied: up to `MAX_PDF`), and its
+    /// password (empty: none).
+    Open(Arc<Vec<u8>>, Arc<Zeroizing<String>>),
     Render {
         index: u32,
         width: u32,
+    },
+    Text {
+        index: u32,
     },
 }
 
@@ -642,10 +960,19 @@ impl Channel {
                 let mut input = BufWriter::with_capacity(1 << 16, input);
                 while let Ok(request) = rx.recv() {
                     let written = match request {
-                        Outgoing::Open(bytes) => input
-                            .write_all(b"O")
-                            .and_then(|()| input.write_all(&(bytes.len() as u64).to_le_bytes()))
-                            .and_then(|()| input.write_all(&bytes)),
+                        Outgoing::Open(bytes, password) => {
+                            let cut = super::text::floor_char_boundary(&password, MAX_PASSWORD);
+                            let pw = &password.as_bytes()[..cut];
+                            input
+                                .write_all(b"O")
+                                .and_then(|()| input.write_all(&(bytes.len() as u64).to_le_bytes()))
+                                .and_then(|()| input.write_all(&bytes))
+                                .and_then(|()| input.write_all(&(pw.len() as u32).to_le_bytes()))
+                                .and_then(|()| input.write_all(pw))
+                        }
+                        Outgoing::Text { index } => input
+                            .write_all(b"T")
+                            .and_then(|()| input.write_all(&index.to_le_bytes())),
                         Outgoing::Render { index, width } => input
                             .write_all(b"R")
                             .and_then(|()| input.write_all(&index.to_le_bytes()))
@@ -798,6 +1125,9 @@ impl Drop for Channel {
 /// A PDF open in a renderer, which is started again when it stops.
 pub struct Renderer {
     bytes: Arc<Vec<u8>>,
+    /// What opened it (empty: none), sent again when it's started again;
+    /// wiped from memory when the renderer goes.
+    password: Arc<Zeroizing<String>>,
     channel: Option<Channel>,
     restarts: usize,
 }
@@ -805,11 +1135,21 @@ pub struct Renderer {
 impl Renderer {
     /// Opens `bytes` (a PDF, at most `MAX_PDF`) in a new renderer.
     pub fn open(bytes: Arc<Vec<u8>>) -> Result<(Self, Info), Failure> {
+        Self::open_with_password(bytes, Zeroizing::new(String::new()))
+    }
+
+    /// Opens `bytes` with `password`: `Failure::Said(Problem::Encrypted)`
+    /// asks for one, `Problem::WrongPassword` for another.
+    pub fn open_with_password(
+        bytes: Arc<Vec<u8>>,
+        password: Zeroizing<String>,
+    ) -> Result<(Self, Info), Failure> {
         if bytes.len() > MAX_PDF {
             return Err(Failure::TooLarge);
         }
         let mut renderer = Self {
             bytes,
+            password: Arc::new(password),
             channel: None,
             restarts: 0,
         };
@@ -821,18 +1161,19 @@ impl Renderer {
     fn connect(&mut self) -> Result<Info, Failure> {
         self.channel = None;
         let mut channel = Channel::start().map_err(|_| Failure::Stopped)?;
-        match channel.ask(Outgoing::Open(self.bytes.clone()), OPEN_TIMEOUT)? {
+        let request = Outgoing::Open(self.bytes.clone(), self.password.clone());
+        match channel.ask(request, OPEN_TIMEOUT)? {
             Reply::Info(info) => {
                 self.channel = Some(channel);
                 Ok(info)
             }
             Reply::Error(e) => Err(Failure::Said(e)),
-            Reply::Page(_) => Err(Failure::Stopped),
+            Reply::Page(_) | Reply::Text(..) => Err(Failure::Stopped),
         }
     }
 
-    /// Page `index` drawn `width` pixels wide.
-    pub fn page(&mut self, index: usize, width: u32) -> Result<Page, Failure> {
+    /// Asks the renderer (started again if it stopped) `request`.
+    fn ask(&mut self, request: Outgoing) -> Result<Reply, Failure> {
         if self.channel.is_none() {
             if self.restarts >= MAX_RESTARTS {
                 return Err(Failure::Stopped);
@@ -843,36 +1184,73 @@ impl Renderer {
         let Some(channel) = self.channel.as_mut() else {
             return Err(Failure::Stopped);
         };
-        let request = Outgoing::Render {
-            index: index.min(u32::MAX as usize) as u32,
-            width,
-        };
         match channel.ask(request, PAGE_TIMEOUT) {
-            Ok(Reply::Page(page)) if page.index == index => Ok(page),
             Ok(Reply::Error(e)) => Err(Failure::Said(e)),
-            Ok(_) => {
-                self.channel = None;
-                Err(Failure::Stopped)
-            }
+            Ok(reply) => Ok(reply),
             Err(e) => {
-                // Late or gone: stopped, and started again for the next page.
+                // Late or gone: stopped, and started again for the next.
                 self.channel = None;
                 Err(e)
             }
         }
     }
+
+    /// Page `index` drawn `width` pixels wide.
+    pub fn page(&mut self, index: usize, width: u32) -> Result<Page, Failure> {
+        let request = Outgoing::Render {
+            index: index.min(u32::MAX as usize) as u32,
+            width,
+        };
+        match self.ask(request)? {
+            Reply::Page(page) if page.index == index => Ok(page),
+            _ => {
+                self.channel = None;
+                Err(Failure::Stopped)
+            }
+        }
+    }
+
+    /// The text of page `index`, at most `MAX_PAGE_TEXT`.
+    pub fn text(&mut self, index: usize) -> Result<String, Failure> {
+        let request = Outgoing::Text {
+            index: index.min(u32::MAX as usize) as u32,
+        };
+        match self.ask(request)? {
+            Reply::Text(i, text) if i == index => Ok(text),
+            _ => {
+                self.channel = None;
+                Err(Failure::Stopped)
+            }
+        }
+    }
 }
 
-/// A page asked of a `Service`.
-struct Job {
-    index: usize,
-    width: u32,
-    reply: futures::channel::oneshot::Sender<Result<Page, Failure>>,
+/// What a `Service` is asked.
+enum Job {
+    Page {
+        index: usize,
+        width: u32,
+        reply: futures::channel::oneshot::Sender<Result<Page, Failure>>,
+    },
+    Text {
+        index: usize,
+        reply: futures::channel::oneshot::Sender<Result<String, Failure>>,
+    },
 }
 
-/// A renderer on a thread of its own, drawing the pages asked for, the
-/// most recently asked first (those in view), skipping those no longer
-/// wanted. It ends, with its renderer, when dropped.
+impl Job {
+    fn withdrawn(&self) -> bool {
+        match self {
+            Self::Page { reply, .. } => reply.is_canceled(),
+            Self::Text { reply, .. } => reply.is_canceled(),
+        }
+    }
+}
+
+/// A renderer on a thread of its own, drawing the pages (and reading the
+/// text) asked for, the most recently asked first (those in view),
+/// skipping what's no longer wanted. It ends, with its renderer, when
+/// dropped.
 #[derive(Clone)]
 pub struct Service {
     jobs: std::sync::mpsc::Sender<Job>,
@@ -887,13 +1265,23 @@ impl Service {
                 while let Ok(first) = queue.recv() {
                     let mut pending = vec![first];
                     pending.extend(queue.try_iter());
-                    // Newest first; an older request for the same page goes.
+                    // Newest first.
                     while let Some(job) = pending.pop() {
-                        if job.reply.is_canceled() {
+                        if job.withdrawn() {
                             continue;
                         }
-                        let result = renderer.page(job.index, job.width);
-                        let _ = job.reply.send(result);
+                        match job {
+                            Job::Page {
+                                index,
+                                width,
+                                reply,
+                            } => {
+                                let _ = reply.send(renderer.page(index, width));
+                            }
+                            Job::Text { index, reply } => {
+                                let _ = reply.send(renderer.text(index));
+                            }
+                        }
                         pending.extend(queue.try_iter());
                     }
                 }
@@ -911,11 +1299,22 @@ impl Service {
         let (reply, rx) = futures::channel::oneshot::channel();
         // A send fails only once the thread has ended: the receiver then
         // reports the request cancelled.
-        let _ = self.jobs.send(Job {
+        let _ = self.jobs.send(Job::Page {
             index,
             width,
             reply,
         });
+        rx
+    }
+
+    /// The text of page `index`, when it's read. Dropping the receiver
+    /// before then withdraws the request.
+    pub fn text(
+        &self,
+        index: usize,
+    ) -> futures::channel::oneshot::Receiver<Result<String, Failure>> {
+        let (reply, rx) = futures::channel::oneshot::channel();
+        let _ = self.jobs.send(Job::Text { index, reply });
         rx
     }
 }
@@ -983,11 +1382,218 @@ pub(crate) mod tests {
         out
     }
 
+    /// RC4, for `text_pdf`'s encryption.
+    fn rc4(key: &[u8], data: &[u8]) -> Vec<u8> {
+        let mut st: Vec<u8> = (0..=255).collect();
+        let mut j = 0u8;
+        for i in 0..256 {
+            j = j.wrapping_add(st[i]).wrapping_add(key[i % key.len()]);
+            st.swap(i, j as usize);
+        }
+        let (mut i, mut j) = (0u8, 0u8);
+        data.iter()
+            .map(|b| {
+                i = i.wrapping_add(1);
+                j = j.wrapping_add(st[i as usize]);
+                st.swap(i as usize, j as usize);
+                b ^ st[st[i as usize].wrapping_add(st[j as usize]) as usize]
+            })
+            .collect()
+    }
+
+    fn md5(parts: &[&[u8]]) -> [u8; 16] {
+        use md5::Digest as _;
+        let mut h = md5::Md5::new();
+        for p in parts {
+            h.update(p);
+        }
+        h.finalize().into()
+    }
+
+    /// A one-page PDF showing `lines` (Helvetica, a line each), encrypted
+    /// with `password` when given (the standard security handler,
+    /// revision 2: RC4 with a 40-bit key).
+    pub(crate) fn text_pdf(lines: &[&str], password: Option<&str>) -> Vec<u8> {
+        const PAD: [u8; 32] = [
+            0x28, 0xBF, 0x4E, 0x5E, 0x4E, 0x75, 0x8A, 0x41, 0x64, 0x00, 0x4E, 0x56, 0xFF, 0xFA,
+            0x01, 0x08, 0x2E, 0x2E, 0x00, 0xB6, 0xD0, 0x68, 0x3E, 0x80, 0x2F, 0x0C, 0xA9, 0xFE,
+            0x64, 0x53, 0x69, 0x7A,
+        ];
+        let padded = |pw: &str| {
+            let mut out = pw.as_bytes()[..pw.len().min(32)].to_vec();
+            out.extend_from_slice(&PAD[..32 - out.len()]);
+            out
+        };
+        let mut content = String::from("BT /F1 12 Tf 14 TL 20 160 Td\n");
+        for line in lines {
+            content.push_str(&format!("({line}) Tj T*\n"));
+        }
+        content.push_str("ET");
+        let id = [0x11u8; 16];
+        let perms: i32 = -4;
+        let crypt = password.map(|pw| {
+            let owner_key = md5(&[&padded("owner")]);
+            let o = rc4(&owner_key[..5], &padded(pw));
+            let key = md5(&[&padded(pw), &o, &perms.to_le_bytes(), &id]);
+            let key = key[..5].to_vec();
+            let u = rc4(&key, &PAD);
+            (key, o, u)
+        });
+        let stream_bytes = match &crypt {
+            Some((key, ..)) => {
+                // Object 4, generation 0.
+                let k = md5(&[key, &[4, 0, 0], &[0, 0]]);
+                rc4(&k[..10], content.as_bytes())
+            }
+            None => content.into_bytes(),
+        };
+        let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02X}")).collect::<String>();
+        let mut objects: Vec<Vec<u8>> = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_vec(),
+        ];
+        let mut stream = format!("<< /Length {} >>\nstream\n", stream_bytes.len()).into_bytes();
+        stream.extend_from_slice(&stream_bytes);
+        stream.extend_from_slice(b"\nendstream");
+        objects.push(stream);
+        objects.push(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec());
+        if let Some((_, o, u)) = &crypt {
+            objects.push(
+                format!(
+                    "<< /Filter /Standard /V 1 /R 2 /O <{}> /U <{}> /P {perms} >>",
+                    hex(o),
+                    hex(u)
+                )
+                .into_bytes(),
+            );
+        }
+        let mut out = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        for (i, o) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n", i + 1).as_bytes());
+            out.extend_from_slice(o);
+            out.extend_from_slice(b"\nendobj\n");
+        }
+        let xref = out.len();
+        out.extend_from_slice(
+            format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
+        );
+        for o in offsets {
+            out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+        }
+        let encrypt = if crypt.is_some() {
+            " /Encrypt 6 0 R"
+        } else {
+            ""
+        };
+        out.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R{encrypt} /ID [<{id}> <{id}>] >>\nstartxref\n{xref}\n%%EOF\n",
+                objects.len() + 1,
+                id = hex(&id),
+            )
+            .as_bytes(),
+        );
+        out
+    }
+
+    /// An open request with `password`.
+    fn open_request_with(bytes: &[u8], password: &str) -> Vec<u8> {
+        let mut request = vec![b'O'];
+        request.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        request.extend_from_slice(bytes);
+        request.extend_from_slice(&(password.len() as u32).to_le_bytes());
+        request.extend_from_slice(password.as_bytes());
+        request
+    }
+
+    fn text_request(index: u32) -> Vec<u8> {
+        let mut r = vec![b'T'];
+        r.extend_from_slice(&index.to_le_bytes());
+        r
+    }
+
+    #[test]
+    fn reads_page_text_in_lines() {
+        let mut requests = open_request(&text_pdf(&["Hello PDF", "Second line"], None));
+        requests.extend(text_request(0));
+        requests.extend(text_request(3));
+        let replies = served(&requests);
+        let Reply::Text(0, text) = &replies[1] else {
+            panic!("{replies:?}")
+        };
+        assert_eq!(text, "Hello PDF\nSecond line");
+        assert!(matches!(replies[2], Reply::Error(Problem::NoSuchPage)));
+    }
+
+    #[test]
+    fn password_protected_pdfs_open_with_their_password() {
+        let pdf = text_pdf(&["Confidential"], Some("secret"));
+        let replies = served(&open_request(&pdf));
+        assert!(
+            matches!(&replies[..], [Reply::Error(Problem::Encrypted)]),
+            "{replies:?}"
+        );
+        let replies = served(&open_request_with(&pdf, "wrong"));
+        assert!(
+            matches!(&replies[..], [Reply::Error(Problem::WrongPassword)]),
+            "{replies:?}"
+        );
+        let mut requests = open_request_with(&pdf, "secret");
+        requests.extend(text_request(0));
+        requests.extend(render_request(0, 300));
+        let replies = served(&requests);
+        assert!(
+            matches!(replies[0], Reply::Info(Info { count: 1, .. })),
+            "{replies:?}"
+        );
+        assert!(matches!(&replies[1], Reply::Text(0, t) if t == "Confidential"));
+        assert!(matches!(&replies[2], Reply::Page(_)));
+        // Through a renderer, which keeps the password for restarts.
+        assert_eq!(
+            Renderer::open(Arc::new(pdf.clone())).err(),
+            Some(Failure::Said(Problem::Encrypted))
+        );
+        let (mut renderer, _) =
+            Renderer::open_with_password(Arc::new(pdf), Zeroizing::new("secret".into())).unwrap();
+        assert_eq!(renderer.text(0).unwrap(), "Confidential");
+        renderer.channel = None;
+        assert_eq!(renderer.text(0).unwrap(), "Confidential");
+        // An overlong password isn't read.
+        let overlong = open_request_with(b"%PDF", &"x".repeat(MAX_PASSWORD + 1));
+        assert!(read_request(&mut &overlong[..]).is_err());
+    }
+
+    #[test]
+    fn page_text_is_laid_out_and_bounded() {
+        let mut t = TextOut::default();
+        t.push("Hello", 10.0, 100.0, 40.0, 12.0);
+        t.push("world", 45.0, 100.0, 75.0, 12.0);
+        t.push("again", 10.0, 114.0, 40.0, 12.0);
+        t.push("para", 10.0, 160.0, 40.0, 12.0);
+        t.push("x", f64::NAN, 160.0, 40.0, 12.0);
+        assert_eq!(t.out, "Hello world\nagain\n\npara");
+        let mut t = TextOut::default();
+        for i in 0..200_000 {
+            t.push(
+                "abcd",
+                f64::from(i) * 30.0,
+                10.0,
+                f64::from(i) * 30.0 + 20.0,
+                10.0,
+            );
+        }
+        assert!(t.full && t.out.len() <= MAX_PAGE_TEXT);
+    }
+
     /// An open request's bytes, as the writer sends them.
     fn open_request(bytes: &[u8]) -> Vec<u8> {
         let mut request = vec![b'O'];
         request.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
         request.extend_from_slice(bytes);
+        request.extend_from_slice(&0u32.to_le_bytes());
         request
     }
 
@@ -1113,7 +1719,7 @@ pub(crate) mod tests {
         let mut channel = Channel::thread().unwrap();
         let reply = channel
             .ask(
-                Outgoing::Open(Arc::new(sample_pdf(1, 100, 100))),
+                Outgoing::Open(Arc::new(sample_pdf(1, 100, 100)), Arc::default()),
                 OPEN_TIMEOUT,
             )
             .unwrap();
@@ -1146,7 +1752,10 @@ pub(crate) mod tests {
         let big = Arc::new(vec![0u8; 8 << 20]);
         assert_eq!(
             channel
-                .ask(Outgoing::Open(big), Duration::from_millis(200))
+                .ask(
+                    Outgoing::Open(big, Arc::default()),
+                    Duration::from_millis(200)
+                )
                 .err(),
             Some(Failure::Slow)
         );

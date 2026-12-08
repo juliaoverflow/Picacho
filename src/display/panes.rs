@@ -818,7 +818,9 @@ impl MailApp {
                 *self.thumbnail_html.borrow_mut() = Some((key, made.clone()));
                 made
             });
+            let policy = self.tracker_policy();
             self.html_view.update(cx, |view, cx| {
+                view.set_tracker_policy(&policy, cx);
                 view.set_content(
                     &html,
                     &m.inline,

@@ -31,6 +31,12 @@ fn temp_dir() -> TempDir {
 }
 
 fn server(after_speak: impl Fn(&mut UnixStream) + Send + 'static) -> Server {
+    server_pausing(true, after_speak)
+}
+
+/// `server`, whose module pauses at a word (sends 704) where `pauses`, or
+/// never (as one without index marks).
+fn server_pausing(pauses: bool, after_speak: impl Fn(&mut UnixStream) + Send + 'static) -> Server {
     let dir = temp_dir();
     let path = dir.0.join("speechd.sock");
     let listener = UnixListener::bind(&path).unwrap();
@@ -72,6 +78,22 @@ fn server(after_speak: impl Fn(&mut UnixStream) + Send + 'static) -> Server {
                 b"203 OK SET\r\n"
             } else if got.starts_with("CANCEL") {
                 b"210 OK CANCELED\r\n"
+            } else if got == "PAUSE self" {
+                writer.write_all(b"210 OK PAUSED\r\n").unwrap();
+                if pauses {
+                    writer
+                        .write_all(b"704-7\r\n704-1\r\n704 PAUSED\r\n")
+                        .unwrap();
+                }
+                continue;
+            } else if got == "RESUME self" {
+                writer.write_all(b"210 OK RESUMED\r\n").unwrap();
+                if pauses {
+                    writer
+                        .write_all(b"705-7\r\n705-1\r\n705 RESUMED\r\n")
+                        .unwrap();
+                }
+                continue;
             } else {
                 b"300 ERR UNKNOWN\r\n"
             };
@@ -361,4 +383,38 @@ fn client_names_are_plain() {
         name.chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
     );
+}
+
+#[test]
+fn a_module_that_pauses_at_a_word_is_paused_and_resumed() {
+    let server = server(|_| {});
+    let (mut ssip, received) = connect(&server);
+    ssip.speak(3, "Hello there.", None, Rate::NORMAL).unwrap();
+    assert!(ssip.pause());
+    assert!(ssip.resume());
+    // Neither pausing nor resuming is the player's business.
+    assert!(received.recv_timeout(Duration::from_millis(100)).is_err());
+    let sent = server.sent.lock().unwrap().clone();
+    assert!(
+        sent.ends_with(&["PAUSE self".to_owned(), "RESUME self".to_owned()]),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn a_module_that_never_pauses_is_let_go_of_its_pause() {
+    let server = server_pausing(false, |_| {});
+    let (mut ssip, _) = connect(&server);
+    ssip.speak(3, "Hello there.", None, Rate::NORMAL).unwrap();
+    let started = Instant::now();
+    assert!(!ssip.pause());
+    assert!(started.elapsed() >= PAUSE_WAIT);
+    // The player stops it then: cancelled, and the pause lifted so the
+    // next message is spoken.
+    ssip.stop();
+    ssip.speak(4, "Again.", None, Rate::NORMAL).unwrap();
+    let sent = server.sent.lock().unwrap().clone();
+    let pause = sent.iter().position(|l| l == "PAUSE self").unwrap();
+    assert_eq!(sent[pause + 1..pause + 3], ["CANCEL self", "RESUME self"]);
+    assert_eq!(sent.iter().filter(|l| *l == "RESUME self").count(), 1);
 }

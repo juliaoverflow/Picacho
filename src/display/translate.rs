@@ -14,6 +14,9 @@ use std::sync::atomic::AtomicU64;
 
 /// Messages whose translation state is kept; cleared past this many.
 const KEPT: usize = 500;
+/// The most bytes of translated text kept (subjects, HTML and text); past
+/// it the oldest translations go back to being offered.
+const KEPT_BYTES: usize = 24 << 20;
 
 /// A message's translation, as the reader shows it.
 #[derive(Clone, Debug)]
@@ -69,6 +72,22 @@ pub(super) enum Translation {
 }
 
 impl Translation {
+    /// The bytes of translated text it holds.
+    fn bytes(&self) -> usize {
+        match self {
+            Translation::Done {
+                subject,
+                html,
+                body,
+                ..
+            } => {
+                subject.len()
+                    + html.as_ref().map_or(0, |h| h.len())
+                    + body.as_ref().map_or(0, |b| b.len())
+            }
+            _ => 0,
+        }
+    }
     fn language(&self) -> Option<&str> {
         match self {
             Translation::Detecting | Translation::Read => None,
@@ -92,6 +111,9 @@ pub(super) struct Translating {
     /// Picacho's own models come first.
     pub(super) own_models: bool,
     pub(super) messages: HashMap<String, Translation>,
+    /// The messages translated, the oldest first: those let go of first
+    /// past `KEPT_BYTES`.
+    done: std::collections::VecDeque<String>,
     /// Bytes of the models downloading so far.
     pub(super) received: Arc<AtomicU64>,
     /// The language whose models Settings is downloading, and their size.
@@ -190,10 +212,42 @@ impl MailApp {
     fn set_translation(&mut self, id: &str, state: Translation) {
         if self.translating.messages.len() >= KEPT && !self.translating.messages.contains_key(id) {
             self.translating.messages.clear();
+            self.translating.done.clear();
         }
+        let done = matches!(state, Translation::Done { .. });
         self.translating.messages.insert(id.to_owned(), state);
+        if done {
+            self.translating.done.retain(|d| d != id);
+            self.translating.done.push_back(id.to_owned());
+            self.keep_translations_within_budget();
+        }
         // What the reader prepared from the message's HTML is stale.
         *self.prepared_html.borrow_mut() = None;
+    }
+
+    /// Lets the oldest translations go (offered again) while what's kept is
+    /// past `KEPT_BYTES`; the latest stays whatever its size.
+    fn keep_translations_within_budget(&mut self) {
+        let t = &mut self.translating;
+        t.done
+            .retain(|id| matches!(t.messages.get(id), Some(Translation::Done { .. })));
+        let mut total: usize = t
+            .done
+            .iter()
+            .filter_map(|id| t.messages.get(id))
+            .map(Translation::bytes)
+            .sum();
+        while total > KEPT_BYTES && t.done.len() > 1 {
+            let Some(oldest) = t.done.pop_front() else {
+                break;
+            };
+            if let Some(state) = t.messages.get_mut(&oldest) {
+                total -= state.bytes();
+                if let Some(language) = state.language().map(str::to_owned) {
+                    *state = Translation::Offered { language };
+                }
+            }
+        }
     }
 
     /// Tells `m`'s language, off the window's thread, the first time it is
@@ -1019,7 +1073,7 @@ impl MailApp {
                             .justify_center()
                             .cursor_pointer()
                             .hover(move |s| s.bg(rgb(c.border)))
-                            .child(icon_el("x", 11., c.muted)),
+                            .child(icon_el("close", 11., c.muted)),
                     )
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, w, cx| this.handle(action.clone(), w, cx)))
@@ -1272,8 +1326,8 @@ impl MailApp {
             Action::SetTranslation(!on),
             cx,
         ));
-        if on {
-            general = general
+        general = self.shown_with(general, on, t!("translate-translate-mail"), |general| {
+            general
                 .row(self.setting_row(
                     t!("translate-into"),
                     if chosen {
@@ -1310,8 +1364,8 @@ impl MailApp {
                         TranslationMenu::Never,
                         cx,
                     ),
-                ));
-        }
+                ))
+        });
 
         // Who translates, in the order they're tried, and where the mail goes.
         let mut services = Rows::new().row(

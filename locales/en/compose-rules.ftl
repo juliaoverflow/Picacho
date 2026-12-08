@@ -47,9 +47,6 @@ compose-rules-blocked = Not sent: the rule “{ $rule }” requires encryption f
 
 compose-rules-blocked-conflict = The rule “{ $openpgp_rule }” requires OpenPGP for { $openpgp_address } and the rule “{ $smime_rule }” requires S/MIME for { $smime_address }: one message can’t be both. Send them separate messages.
 
-# Invitations, redirected messages and read receipts, which go as they are.
-compose-rules-refused-cleartext = Not sent: the rule “{ $rule }” requires encrypted mail for { $who }, and this can only be sent unencrypted.
-
 ## The composer
 
 composer-rules-encryption-required = Encryption stays on: the rule “{ $rule }” requires it for { $who }.
@@ -163,3 +160,15 @@ recipient-rules-effect-prefers = Encrypted with { $kind } when possible
 recipient-rules-effect-requires = Always encrypted with { $kind }
 
 recipient-rules-effect-from = From { $sender }
+
+compose-rules-revocation-unchecked = { $address }’s S/MIME certificate couldn’t be checked against its issuer’s revocation list ({ $why })
+
+composer-rules-revocation-checked-when-sent = { $address }’s S/MIME certificate is checked against its issuer’s revocation list as the message is sent: it won’t go if that can’t be done.
+
+composer-rules-revocation-unknown = No revocation list here covers { $address }’s S/MIME certificate yet ({ $why }): its issuer’s list is fetched as the message is sent.
+
+recipient-rules-check-revocation = Only when revocation can be checked
+
+recipient-rules-check-revocation-caption = With S/MIME: sent only once each recipient’s certificate is known not to be revoked, by its issuer’s current revocation list.
+
+recipient-rules-effect-revocation = Revocation checked

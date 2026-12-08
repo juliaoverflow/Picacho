@@ -76,3 +76,32 @@ preview-pdf-page-size-invalid = This page's size isn't valid.
 preview-pdf-page-unreadable = This page couldn't be drawn.
 preview-pdf-too-slow = This page took too long to draw, so drawing it was stopped.
 preview-pdf-renderer-stopped = The PDF's pages couldn't be drawn: drawing them stopped, perhaps because the file needs too much memory.
+
+# A word-processing document shown with its headings, lists and tables
+# (a tab beside Text).
+preview-document = Document
+# What the attachment is, beside the tabs: a Word or OpenDocument text,
+# and a spreadsheet (with the sheet shown's rows × columns after it).
+preview-summary-word = { $blocks ->
+        [one] Document · { $blocks } paragraph
+       *[other] Document · { $blocks } paragraphs
+    }
+preview-summary-sheets = { $sheets ->
+        [one] { $sheets } sheet
+       *[other] { $sheets } sheets
+    }
+# A sheet without a name.
+preview-sheet-number = Sheet { $n }
+
+# A PDF that needs a password to open.
+preview-pdf-encrypted-ask = This PDF is protected with a password. Type it to show its pages and text.
+# The password field's placeholder, and its button.
+preview-pdf-password = Password
+preview-pdf-unlock = Open
+preview-pdf-wrong-password = That password doesn't open this PDF.
+preview-pdf-password-kept = The password is used only to open this PDF here, and forgotten when the preview closes.
+preview-pdf-unsupported-encryption = This PDF is encrypted in a way Picacho can't read.
+# Reading a PDF's text, page by page.
+preview-pdf-text-progress = Reading the PDF's text: page { $page } of { $count }…
+# A PDF whose pages hold no text (a scan without recognised text).
+preview-pdf-no-text = This PDF has no text that can be read: its pages may be pictures (a scan).

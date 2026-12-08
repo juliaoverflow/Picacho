@@ -537,6 +537,12 @@ fn fingerprints_say_only_whether_it_changed_and_arent_recorded() {
             dry_run: true,
             ..Asked::new(Request::Unread { account: None })
         },
+        // Nor for words looked for: whether mail says them would go
+        // unrecorded.
+        Asked {
+            fingerprint: true,
+            ..Asked::new(search("password", None))
+        },
     ] {
         let reply = answer(&host, asked);
         assert!(

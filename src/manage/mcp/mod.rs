@@ -46,7 +46,10 @@ pub mod resources;
 pub mod server;
 pub mod tools;
 
+// The command line's (`picacho mcp`): phones have none.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(unused_imports))]
 pub use confirm::Confirm;
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(unused_imports))]
 pub use server::{Config, Picacho, serve};
 
 /// The MCP versions this server speaks, newest first.

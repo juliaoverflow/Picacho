@@ -26,3 +26,8 @@ redirect-sent-as-attachment =
     }
 redirect-canceled = ההפניה בוטלה
 redirect-failed = לא ניתן להפנות: { $error }
+
+redirect-sent-encrypted = { $count ->
+        [1] נשלחה אל { $to } כקובץ מצורף להודעה מוצפנת, כפי שכלל נמענים מחייב
+       *[other] נשלחה אל { $count } כתובות כקובץ מצורף להודעה מוצפנת, כפי שכלל נמענים מחייב: { $to }
+    }

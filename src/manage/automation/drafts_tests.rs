@@ -266,6 +266,7 @@ fn replies_keep_to_the_gate_and_never_quote_mail_kept_in_memory() {
     })));
     assert_eq!(draft.body_status, BodyStatus::KeptInMemory);
     assert_eq!((draft.body, draft.preview.as_str()), (None, ""));
+    assert_eq!(draft.subject, "", "nor its subject");
     let saved = agent.store().draft(&draft.id).unwrap().unwrap();
     assert!(!saved.body.contains("secret plan"), "{}", saved.body);
     assert!(saved.body.contains("Noted."));

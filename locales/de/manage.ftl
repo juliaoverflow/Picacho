@@ -1693,3 +1693,5 @@ manage-delegation-copy-unreachable = Die Kopie dieser Nachricht liegt in Ihren e
 manage-delegation-copy-access-declined = Microsoft hat Picacho keinen Zugriff zum Senden aus freigegebenen Postfächern gegeben, daher können deren Kopien nicht in ihren eigenen Gesendeten Elementen abgelegt werden.
 
 manage-delegation-no-shared-list = Nur Exchange-Konten können die freigegebenen Postfächer auflisten, die Sie öffnen dürfen.
+
+manage-subaddress-refused = Der Postausgangsserver hat das Senden von der Plus-Adresse { $address } abgelehnt.

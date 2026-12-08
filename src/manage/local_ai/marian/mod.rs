@@ -19,7 +19,12 @@ use super::{Kind, Model};
 use crate::manage::store::Store;
 use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::fs::File;
+use std::io::{BufReader, Read, Seek, SeekFrom};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 /// Where every Envoy Translate model is published, in Picacho's models on
 /// Hugging Face (`local_ai::MODELS_URL`).
@@ -34,6 +39,10 @@ const LONGEST_INPUT: usize = 400;
 /// Models kept loaded (each about 260 MB in memory): a direction and,
 /// through English, its second half.
 const KEPT: usize = 2;
+/// How long a model unused stays loaded.
+const IDLE: Duration = Duration::from_secs(120);
+/// How often the idle watcher looks.
+const IDLE_CHECK: Duration = Duration::from_secs(15);
 
 /// The catalog (`models/translation/catalog.json`): the models, and the
 /// language pairs each translates.
@@ -185,40 +194,78 @@ pub fn route(from: &str, to: &str) -> Option<Vec<&'static Pair>> {
     Some(vec![pair(from, "en")?, pair("en", to)?])
 }
 
-/// A model's file, read: its parts, by name.
-pub struct Package {
+/// A model's file, read: its parts, by name. The weights stay where they
+/// are in the file until `load` reads them (a model is about 80 MB: not
+/// held twice while the network is built from it).
+pub struct Package<R> {
     config: net::Config,
     source: Vec<u8>,
     vocab: String,
-    gguf: Vec<u8>,
+    reader: R,
+    /// Where the GGUF weights are in the file: offset and length.
+    gguf: (u64, u64),
 }
 
-impl Package {
-    pub fn parse(bytes: &[u8]) -> Result<Self> {
+/// The largest part other than the weights (config, SentencePiece model,
+/// vocabulary) read into memory: a few MB at most in any model published.
+const LARGEST_PART: u64 = 64 << 20;
+
+impl Package<BufReader<File>> {
+    /// The model's file at `path`.
+    pub fn open(path: &Path) -> Result<Self> {
+        Self::read(BufReader::new(File::open(path)?))
+    }
+}
+
+impl<R: Read + Seek> Package<R> {
+    /// The parts in `reader`: all but the weights read, the weights found.
+    pub fn read(mut reader: R) -> Result<Self> {
+        let size = reader.seek(SeekFrom::End(0))?;
+        reader.seek(SeekFrom::Start(0))?;
+        let mut magic = [0u8; 8];
         ensure!(
-            bytes.len() > 8 && &bytes[..8] == MAGIC,
+            size > 8 && reader.read_exact(&mut magic).is_ok() && &magic == MAGIC,
             "not a Picacho translation model"
         );
-        let mut at = 8;
-        fn take<'a>(bytes: &'a [u8], at: &mut usize, n: usize) -> Result<&'a [u8]> {
-            let part = bytes
-                .get(*at..at.saturating_add(n))
+        let mut at = 8u64;
+        fn take<R: Read>(reader: &mut R, at: &mut u64, size: u64, n: u64) -> Result<Vec<u8>> {
+            ensure!(n <= size - *at, "the model file is cut short");
+            let mut part = vec![0; usize::try_from(n)?];
+            reader
+                .read_exact(&mut part)
                 .context("the model file is cut short")?;
             *at += n;
             Ok(part)
         }
         let (mut config, mut source, mut vocab, mut gguf) = (None, None, None, None);
-        while at < bytes.len() {
-            let name_len = u32::from_le_bytes(take(bytes, &mut at, 4)?.try_into()?) as usize;
-            let name = std::str::from_utf8(take(bytes, &mut at, name_len)?)?.to_owned();
-            let len = u64::from_le_bytes(take(bytes, &mut at, 8)?.try_into()?) as usize;
-            let data = take(bytes, &mut at, len)?;
+        while at < size {
+            let name_len = u32::from_le_bytes(
+                take(&mut reader, &mut at, size, 4)?
+                    .try_into()
+                    .unwrap_or_default(),
+            );
+            ensure!(name_len <= 1024, "the model file is damaged");
+            let name = String::from_utf8(take(&mut reader, &mut at, size, name_len.into())?)?;
+            let len = u64::from_le_bytes(
+                take(&mut reader, &mut at, size, 8)?
+                    .try_into()
+                    .unwrap_or_default(),
+            );
+            ensure!(len <= size - at, "the model file is cut short");
+            let known = matches!(name.as_str(), "config.json" | "source.spm" | "vocab.json");
+            if !known || len > LARGEST_PART {
+                if name == "model.gguf" {
+                    gguf = Some((at, len));
+                }
+                reader.seek(SeekFrom::Current(i64::try_from(len)?))?;
+                at += len;
+                continue;
+            }
+            let data = take(&mut reader, &mut at, size, len)?;
             match name.as_str() {
-                "config.json" => config = Some(serde_json::from_slice::<net::Config>(data)?),
-                "source.spm" => source = Some(data.to_vec()),
-                "vocab.json" => vocab = Some(String::from_utf8(data.to_vec())?),
-                "model.gguf" => gguf = Some(data.to_vec()),
-                _ => {}
+                "config.json" => config = Some(serde_json::from_slice::<net::Config>(&data)?),
+                "source.spm" => source = Some(data),
+                _ => vocab = Some(String::from_utf8(data)?),
             }
         }
         Ok(Self {
@@ -226,17 +273,75 @@ impl Package {
             source: source.context("the model has no source.spm")?,
             vocab: vocab.context("the model has no vocab.json")?,
             gguf: gguf.context("the model has no weights")?,
+            reader,
         })
     }
 
     /// The model, ready to translate.
     pub fn load(self) -> Result<Translator> {
         self.config.check().map_err(anyhow::Error::msg)?;
+        let (start, len) = self.gguf;
+        let mut weights = Window::new(self.reader, start, len)?;
         Ok(Translator {
             source: spm::Unigram::load(&self.source)?,
             vocab: spm::Vocab::load(&self.vocab)?,
-            net: net::Network::load(self.config, &self.gguf)?,
+            net: net::Network::read(self.config, &mut weights)?,
         })
+    }
+}
+
+/// `len` bytes of `inner` from `start`, read as though they were all of
+/// it: GGUF's offsets and alignment count from the start of its own file.
+struct Window<R> {
+    inner: R,
+    start: u64,
+    len: u64,
+    pos: u64,
+}
+
+impl<R: Seek> Window<R> {
+    fn new(mut inner: R, start: u64, len: u64) -> std::io::Result<Self> {
+        inner.seek(SeekFrom::Start(start))?;
+        Ok(Self {
+            inner,
+            start,
+            len,
+            pos: 0,
+        })
+    }
+}
+
+impl<R: Read> Read for Window<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.len.saturating_sub(self.pos);
+        let n = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
+        if n == 0 {
+            return Ok(0);
+        }
+        let read = self.inner.read(&mut buf[..n])?;
+        self.pos += read as u64;
+        Ok(read)
+    }
+}
+
+impl<R: Seek> Seek for Window<R> {
+    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        let pos = match to {
+            SeekFrom::Start(n) => Some(n),
+            SeekFrom::End(d) => self.len.checked_add_signed(d),
+            SeekFrom::Current(d) => self.pos.checked_add_signed(d),
+        }
+        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        self.inner
+            .seek(SeekFrom::Start(self.start.saturating_add(pos)))?;
+        self.pos = pos;
+        Ok(pos)
+    }
+
+    /// Where it is, without a seek: GGUF's reader asks before every
+    /// length it reads, and a seek empties a `BufReader`'s buffer.
+    fn stream_position(&mut self) -> std::io::Result<u64> {
+        Ok(self.pos)
     }
 }
 
@@ -300,45 +405,135 @@ impl Translator {
 /// A loaded model, shared by the translations using it.
 type Shared = Arc<Mutex<Translator>>;
 
-/// The models loaded, by id, most recently used last.
-static LOADED: LazyLock<Mutex<Vec<(&'static str, Shared)>>> = LazyLock::new(Mutex::default);
+/// A model loaded, and when it was last used.
+struct Loaded {
+    id: &'static str,
+    translator: Shared,
+    used: Instant,
+}
+
+/// The models loaded, most recently used last. Each is let go once unused
+/// for `IDLE` (`watch`), when Picacho locks or leaves the front on a phone
+/// (`unload_all`), or when it is deleted (`unload`).
+static LOADED: LazyLock<Mutex<Vec<Loaded>>> = LazyLock::new(Mutex::default);
+/// Whether the idle watcher is running.
+static WATCHING: AtomicBool = AtomicBool::new(false);
+
+fn lock() -> MutexGuard<'static, Vec<Loaded>> {
+    LOADED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Held while a model loads, so two aren't loaded at once, without holding
+/// `LOADED` (and every translation using a loaded model) through reading one.
+static LOADING: Mutex<()> = Mutex::new(());
 
 fn loaded(store: &Store, pair: &'static Pair) -> Result<Shared> {
-    let mut all = LOADED.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(i) = all.iter().position(|(id, _)| *id == pair.model.id) {
-        let entry = all.remove(i);
-        let translator = entry.1.clone();
+    let _loading = LOADING.lock().unwrap_or_else(|e| e.into_inner());
+    let mut all = lock();
+    if let Some(i) = all.iter().position(|l| l.id == pair.model.id) {
+        let mut entry = all.remove(i);
+        entry.used = Instant::now();
+        let translator = entry.translator.clone();
         all.push(entry);
         return Ok(translator);
+    }
+    // The least recently used goes before the new one is read, not after:
+    // never `KEPT` + 1 models (a few hundred MB each) at once.
+    let gone = (all.len() >= KEPT).then(|| all.remove(0));
+    drop(all);
+    if gone.is_some() {
+        drop(gone);
+        crate::manage::memory::release_unused();
     }
     let path = pair.model.path(store);
     ensure!(
         path.exists(),
         t!("manage-local-ai-isnt-installed", label = pair.model.label)
     );
-    let bytes = std::fs::read(&path).with_context(|| {
+    let package = Package::open(&path).with_context(|| {
         t!(
             "manage-local-ai-runtime-couldnt-read",
             path = path.display()
         )
     })?;
-    let translator = Package::parse(&bytes)
-        .and_then(Package::load)
+    let translator = package
+        .load()
         .with_context(|| t!("manage-translate-model-wont-load", model = pair.model.id))?;
     let translator = Arc::new(Mutex::new(translator));
-    if all.len() >= KEPT {
-        all.remove(0);
-    }
-    all.push((pair.model.id, translator.clone()));
+    lock().push(Loaded {
+        id: pair.model.id,
+        translator: translator.clone(),
+        used: Instant::now(),
+    });
+    watch();
     Ok(translator)
+}
+
+/// Lets models go once unused for `IDLE`, from a thread of its own that
+/// ends when none is left.
+fn watch() {
+    if WATCHING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let spawned = std::thread::Builder::new()
+        .name("envoy-idle".into())
+        .spawn(|| {
+            loop {
+                std::thread::sleep(IDLE_CHECK);
+                let mut all = lock();
+                let mut gone = Vec::new();
+                let mut i = 0;
+                while i < all.len() {
+                    let l = &all[i];
+                    if l.used.elapsed() >= IDLE && Arc::strong_count(&l.translator) == 1 {
+                        gone.push(all.remove(i));
+                    } else {
+                        i += 1;
+                    }
+                }
+                let empty = all.is_empty();
+                if empty {
+                    WATCHING.store(false, Ordering::Release);
+                }
+                drop(all);
+                if !gone.is_empty() {
+                    drop(gone);
+                    crate::manage::memory::release_unused();
+                }
+                if empty {
+                    return;
+                }
+            }
+        });
+    if spawned.is_err() {
+        WATCHING.store(false, Ordering::Release);
+    }
 }
 
 /// Forgets a loaded model (it was deleted).
 pub fn unload(id: &str) {
-    LOADED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .retain(|(loaded, _)| *loaded != id);
+    let gone: Vec<Loaded> = {
+        let mut all = lock();
+        let (gone, kept) = std::mem::take(&mut *all)
+            .into_iter()
+            .partition(|l| l.id == id);
+        *all = kept;
+        gone
+    };
+    if !gone.is_empty() {
+        drop(gone);
+        crate::manage::memory::release_unused();
+    }
+}
+
+/// Lets every loaded model go (Picacho locked, or left the front on a
+/// phone). A translation under way keeps its model until it ends.
+pub fn unload_all() {
+    let gone = std::mem::take(&mut *lock());
+    if !gone.is_empty() {
+        drop(gone);
+        crate::manage::memory::release_unused();
+    }
 }
 
 /// `segments` translated from `from` into `to` with the installed models,
@@ -434,16 +629,58 @@ mod tests {
         );
     }
 
+    /// A part of a file reads as a file of its own (GGUF counts its
+    /// offsets from its start), and a package's parts are found in it
+    /// without its weights being read.
+    #[test]
+    fn a_package_is_read_in_place() {
+        let mut inner = std::io::Cursor::new(b"0123456789abcdef".to_vec());
+        inner.set_position(3);
+        let mut w = Window::new(inner, 4, 8).unwrap();
+        let mut all = Vec::new();
+        w.read_to_end(&mut all).unwrap();
+        assert_eq!(all, b"456789ab");
+        assert_eq!(w.stream_position().unwrap(), 8);
+        assert_eq!(w.seek(SeekFrom::End(-3)).unwrap(), 5);
+        let mut three = [0; 3];
+        w.read_exact(&mut three).unwrap();
+        assert_eq!(&three, b"9ab");
+        assert_eq!(w.seek(SeekFrom::Current(-8)).unwrap(), 0);
+        assert!(w.seek(SeekFrom::Current(-1)).is_err());
+
+        let mut file = MAGIC.to_vec();
+        let config = br#"{"vocab_size":4,"max_position_embeddings":8,"encoder_layers":1,"encoder_attention_heads":1,"decoder_layers":1,"decoder_attention_heads":1,"activation_function":"swish","d_model":32,"decoder_start_token_id":0,"scale_embedding":false,"pad_token_id":0,"eos_token_id":1}"#;
+        for (name, data) in [
+            ("config.json", &config[..]),
+            ("source.spm", b"spm"),
+            ("model.gguf", b"weights"),
+            ("vocab.json", b"{}"),
+        ] {
+            file.extend((name.len() as u32).to_le_bytes());
+            file.extend(name.as_bytes());
+            file.extend((data.len() as u64).to_le_bytes());
+            file.extend(data);
+        }
+        let package = Package::read(std::io::Cursor::new(file.clone())).unwrap();
+        assert_eq!(package.source, b"spm");
+        assert_eq!(package.vocab, "{}");
+        let (at, len) = package.gguf;
+        assert_eq!(&file[at as usize..(at + len) as usize], b"weights");
+        // Cut short, or not a model at all.
+        assert!(Package::read(std::io::Cursor::new(file[..file.len() - 1].to_vec())).is_err());
+        assert!(Package::read(std::io::Cursor::new(b"PICAMT0".to_vec())).is_err());
+    }
+
     /// A model packed from Marian's own files (HPLT's), where packed here.
     #[test]
     fn models_packed_from_marians_files_translate() {
         let Some(pair) = pair("en", "ja") else { return };
         let path = super::super::local_dir(pair.model).join(pair.model.file);
-        let Ok(bytes) = std::fs::read(&path) else {
+        let Ok(package) = Package::open(&path) else {
             eprintln!("{} isn't packed here; skipped", path.display());
             return;
         };
-        let mut translator = Package::parse(&bytes).and_then(Package::load).unwrap();
+        let mut translator = package.load().unwrap();
         let japanese = translator
             .text("Thank you for your quick answer.", None)
             .unwrap();
@@ -456,11 +693,11 @@ mod tests {
     fn family_models_translate_into_the_language_asked_for() {
         let Some(pair) = pair("en", "pl") else { return };
         let path = super::super::local_dir(pair.model).join(pair.model.file);
-        let Ok(bytes) = std::fs::read(&path) else {
+        let Ok(package) = Package::open(&path) else {
             eprintln!("{} isn't packed here; skipped", path.display());
             return;
         };
-        let mut translator = Package::parse(&bytes).and_then(Package::load).unwrap();
+        let mut translator = package.load().unwrap();
         let polish = translator
             .text("Thank you for your quick answer.", pair.token)
             .unwrap();

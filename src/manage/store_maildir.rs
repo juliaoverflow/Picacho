@@ -14,6 +14,29 @@ fn is_ref_sql(column: &str) -> String {
     format!("(length({column}) < 4096 AND substr({column},1,6)={REF_SQL})")
 }
 
+/// What's left to move to the tree: sources in the database (neither
+/// empty nor a file's reference already), by id from `?2`, `?1` at most.
+/// Through the `maildir_unmoved` index (made while Maildir storage is on,
+/// when this is asked), whose condition it repeats word for word: once
+/// all is moved, every step otherwise read the whole table, the planner
+/// preferring the key's index it knows no better than.
+fn move_out_sql() -> String {
+    format!(
+        "SELECT s.id, m.data, ifnull(length(s.raw),0)+ifnull(length(s.source),0)
+         FROM message_sources s INDEXED BY maildir_unmoved JOIN messages m ON m.id=s.id
+         WHERE s.id > ?2 AND {} ORDER BY s.id LIMIT ?1",
+        unmoved_sql("s.")
+    )
+}
+
+/// Sources not moved to the tree, their columns prefixed with `table`.
+fn unmoved_sql(table: &str) -> String {
+    format!(
+        "({table}raw IS NOT NULL OR {table}source IS NOT NULL) AND NOT {}",
+        is_ref_sql(&format!("{table}source"))
+    )
+}
+
 /// At most this many messages, or bytes, are handled per housekeeping or
 /// moving step, so other work gets the cache in between.
 const STEP_ROWS: usize = 200;
@@ -410,13 +433,7 @@ impl Store {
             .clone();
         let candidates: Vec<(String, String, usize)> = {
             let db = self.read();
-            let mut q = db.prepare(&format!(
-                "SELECT s.id, m.data, ifnull(length(s.raw),0)+ifnull(length(s.source),0)
-                 FROM message_sources s JOIN messages m ON m.id=s.id
-                 WHERE s.id > ?2 AND (s.raw IS NOT NULL OR s.source IS NOT NULL) AND NOT {}
-                 ORDER BY s.id LIMIT ?1",
-                is_ref_sql("s.source")
-            ))?;
+            let mut q = db.prepare(&move_out_sql())?;
             q.query_map(params![STEP_ROWS as i64, after], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)?.max(0) as usize))
             })?
@@ -666,6 +683,12 @@ fn install_triggers(db: &Connection, on: bool) -> Result<()> {
         refs = is_ref_sql("source"),
     ))?;
     if on {
+        // The sources still to move, for `maildir_move_out`: once all are,
+        // it's empty, and a step finds that at once.
+        db.execute_batch(&format!(
+            "CREATE INDEX IF NOT EXISTS maildir_unmoved ON message_sources(id) WHERE {};",
+            unmoved_sql("")
+        ))?;
         db.execute_batch(
             "CREATE TRIGGER IF NOT EXISTS maildir_marked AFTER UPDATE OF folder, data ON messages WHEN NEW.downloaded<>0 BEGIN
                INSERT OR IGNORE INTO maildir_dirty VALUES (NEW.id);
@@ -678,6 +701,7 @@ fn install_triggers(db: &Connection, on: bool) -> Result<()> {
         db.execute_batch(
             "DROP TRIGGER IF EXISTS maildir_marked;
              DROP TRIGGER IF EXISTS maildir_renamed;
+             DROP INDEX IF EXISTS maildir_unmoved;
              DELETE FROM maildir_dirty;",
         )?;
     }
@@ -692,6 +716,7 @@ fn remove_triggers(db: &Connection) -> Result<()> {
          DROP TRIGGER IF EXISTS maildir_dropped;
          DROP TRIGGER IF EXISTS maildir_replaced;
          DROP INDEX IF EXISTS maildir_refs;
+         DROP INDEX IF EXISTS maildir_unmoved;
          DROP TABLE IF EXISTS maildir_dirty;
          DROP TABLE IF EXISTS maildir_gone;",
     )?;
@@ -722,6 +747,28 @@ mod tests {
         let m = parse_message(&raw, a, &id, Folder::Inbox, "INBOX", i)?;
         store.save_messages(std::slice::from_ref(&m))?;
         Ok((m, raw))
+    }
+
+    /// Looking for sources to move reads the index of those not moved, not
+    /// the whole table.
+    #[test]
+    fn what_is_left_to_move_is_found_by_its_index() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("picacho-store-md-{}", uuid::Uuid::new_v4()));
+        let s = store(&dir);
+        s.set_maildir(true)?;
+        let db = s.read();
+        let plan: Vec<String> = db
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", move_out_sql()))?
+            .query_map(params![1, ""], |r| r.get::<_, String>(3))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert!(
+            plan.iter().any(|p| p.contains("maildir_unmoved")),
+            "{plan:?}"
+        );
+        drop(db);
+        drop(s);
+        let _ = std::fs::remove_dir_all(dir);
+        Ok(())
     }
 
     #[test]

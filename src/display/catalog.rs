@@ -12,6 +12,82 @@ use crate::manage::backend::Catalog;
 /// scrolled into view are not kept waiting behind a batch for long.
 const BATCH: usize = 200;
 
+/// The list's messages, with a revision every change gives a new one:
+/// what's worked out from them (the conversation index) is kept until
+/// they change. Read through `Deref`; any mutable use (`DerefMut`) counts
+/// as a change, so none can be missed.
+#[derive(Debug)]
+pub(super) struct Listed {
+    mails: Vec<Mail>,
+    revision: u64,
+}
+
+/// Revisions are never reused, whichever list they're of.
+static REVISIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_revision() -> u64 {
+    REVISIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+impl Listed {
+    /// Changes whenever the messages may have.
+    pub(super) fn revision(&self) -> u64 {
+        self.revision
+    }
+}
+
+impl Default for Listed {
+    fn default() -> Self {
+        Vec::new().into()
+    }
+}
+
+impl From<Vec<Mail>> for Listed {
+    fn from(mails: Vec<Mail>) -> Self {
+        Self {
+            mails,
+            revision: next_revision(),
+        }
+    }
+}
+
+impl FromIterator<Mail> for Listed {
+    fn from_iter<I: IntoIterator<Item = Mail>>(iter: I) -> Self {
+        iter.into_iter().collect::<Vec<_>>().into()
+    }
+}
+
+impl<'a> IntoIterator for &'a Listed {
+    type Item = &'a Mail;
+    type IntoIter = std::slice::Iter<'a, Mail>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.mails.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut Listed {
+    type Item = &'a mut Mail;
+    type IntoIter = std::slice::IterMut<'a, Mail>;
+    fn into_iter(self) -> Self::IntoIter {
+        use std::ops::DerefMut as _;
+        self.deref_mut().iter_mut()
+    }
+}
+
+impl std::ops::Deref for Listed {
+    type Target = Vec<Mail>;
+    fn deref(&self) -> &Vec<Mail> {
+        &self.mails
+    }
+}
+
+impl std::ops::DerefMut for Listed {
+    fn deref_mut(&mut self) -> &mut Vec<Mail> {
+        self.revision = next_revision();
+        &mut self.mails
+    }
+}
+
 /// What a new list keeps of the one it replaces; see `list_place`.
 pub(super) struct ListPlace {
     open: Option<Mail>,
@@ -213,8 +289,9 @@ impl MailApp {
     /// list's scroll position on the same message, wherever it moved.
     pub(super) fn set_messages(&mut self, messages: Vec<Mail>, cx: &App) {
         // Conversations are completed again for the new list.
-        self.thread_extras.clear();
-        self.threads_completed.clear();
+        // New sets, not `clear`: a long list's would keep their size.
+        self.thread_extras = Default::default();
+        self.threads_completed = Default::default();
         let kept = self.list_place();
         self.install_messages(messages, kept, cx);
     }
@@ -248,7 +325,7 @@ impl MailApp {
                 ..open
             };
         }
-        let replaced = std::mem::replace(&mut self.messages, messages);
+        let replaced = std::mem::replace(&mut self.messages, messages.into());
         // A long list let go of (another mailbox opened): its memory goes
         // back to the system rather than staying with the window.
         if replaced.len() > 1000 {
@@ -279,5 +356,30 @@ impl MailApp {
                 .base_handle
                 .set_offset(point(px(0.), -y));
         }
+    }
+}
+
+#[cfg(test)]
+mod listed_tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    /// Reading leaves the revision; any change, or a new list, moves it.
+    #[test]
+    fn listed_revisions_move_with_every_change() {
+        let mut list: Listed = vec![Mail::default()].into();
+        let first = list.revision();
+        assert_eq!(list.len(), 1);
+        let _ = list.iter().count();
+        assert_eq!(list.revision(), first, "reading changes nothing");
+        list[0].subject = "Hi".into();
+        let second = list.revision();
+        assert_ne!(second, first);
+        for m in &mut list {
+            m.unread = true;
+        }
+        assert_ne!(list.revision(), second);
+        let other: Listed = Vec::new().into();
+        assert_ne!(other.revision(), list.revision(), "never reused");
     }
 }

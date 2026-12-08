@@ -2321,3 +2321,62 @@ fn an_organizations_policy_limits_cloud_storage(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("cloud-policy").is_some());
     assert!(cx.debug_bounds("cloud-kind-0").is_none());
 }
+
+/// Dictating: words still being recognized show in the footer, settled
+/// ones are typed at the caret, spaced from what's written, in plain and
+/// formatted drafts alike; the end (or why it failed) stops it.
+#[gpui::test]
+fn dictated_words_are_typed_where_the_caret_is(cx: &mut TestAppContext) {
+    use crate::manage::speech::dictation::Heard;
+    let (view, cx, _) = two_accounts(cx);
+    view.update_in(cx, |this, w, cx| this.new_compose(0, w, cx));
+    let composer = view.read_with(cx, |this, _| this.composers[0].clone());
+    composer.update_in(cx, |c, w, cx| {
+        c.set_formatted(false, w, cx);
+        c.body.update(cx, |s, cx| s.set_text("", w, cx));
+        c.dictate_for_tests();
+        c.dictated(Heard::Partial("hello th".into()), w, cx);
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("composer-dictation").is_some());
+    composer.update_in(cx, |c, w, cx| {
+        c.dictated(Heard::Final("Hello there.".into()), w, cx);
+        c.dictated(Heard::Final("How are you?".into()), w, cx);
+    });
+    cx.run_until_parked();
+    composer.read_with(cx, |c, cx| {
+        assert_eq!(
+            c.body.read(cx).value().as_ref(),
+            "Hello there. How are you?"
+        );
+        assert!(c.dictating());
+    });
+    composer.update_in(cx, |c, w, cx| {
+        c.dictated(
+            Heard::Ended(Some("No microphone could be used.".into())),
+            w,
+            cx,
+        );
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("composer-dictation").is_none());
+    composer.read_with(cx, |c, _| {
+        assert!(!c.dictating());
+        assert_eq!(c.error.as_deref(), Some("No microphone could be used."));
+    });
+
+    // The formatted editor, at its caret.
+    composer.update_in(cx, |c, w, cx| {
+        c.set_formatted(true, w, cx);
+        c.rich.update(cx, |r, cx| {
+            r.set_doc(crate::manage::richtext::Doc::empty(), cx);
+            r.insert_text("Dear Ana,", Some(w), cx);
+        });
+        c.dictate_for_tests();
+        c.dictated(Heard::Final("thanks".into()), w, cx);
+        c.dictated(Heard::Ended(None), w, cx);
+    });
+    cx.run_until_parked();
+    let d = composer.update(cx, |c, cx| c.snapshot(cx));
+    assert!(d.html.contains("Dear Ana, thanks"), "{}", d.html);
+}

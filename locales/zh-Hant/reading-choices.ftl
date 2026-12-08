@@ -26,3 +26,17 @@ reading-choices-japanese = 日文（{ $encoding }）
 reading-choices-chinese-simplified = 簡體中文（{ $encoding }）
 reading-choices-chinese-traditional = 繁體中文（{ $encoding }）
 reading-choices-korean = 韓文（{ $encoding }）
+
+reading-choices-trackers = 追蹤器
+
+reading-choices-blocked-trackers = 已封鎖的追蹤器
+
+reading-choices-blocked-trackers-about = 這些網站的圖片、樣式和字型在郵件中永遠不會載入，即使是你允許載入遠端內容的寄件人。已知的追蹤服務、隱藏的追蹤像素以及包含你的電子郵件地址的網址一律會被封鎖。
+
+reading-choices-site = 網站，例如 track.example.com
+
+reading-choices-content-from-wont-load = 來自 { $site } 的內容不會在郵件中載入
+
+reading-choices-thats-not-a-site = 這不是網站
+
+reading-choices-block-content-from = 封鎖來自 { $site } 的內容

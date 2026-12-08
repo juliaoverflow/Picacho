@@ -33,6 +33,9 @@ aes-gcm = "0.11"
 anyhow = "1"
 argon2 = "0.6"
 base64 = "0.23"
+# EWS request bodies, shared rather than copied by each request (reqwest
+# takes them as `Bytes`).
+bytes = "1"
 # Embed Blitz without its standalone window/event loop or unrestricted network client.
 # `floats`: gpui-pre turns on taffy's float layout, which stylo_taffy must fill in.
 # `complex-scripts`: word and line breaks for Chinese, Japanese, Thai, Khmer,
@@ -200,7 +203,10 @@ x509-parser = "0.18"
 # (sync/proton/drive.rs). Proton accounts go through the proxy (or Tor)
 # Settings → Network gives them: the API client takes a proxy
 # (`ClientOptions::proxy`), and Drive's storage client the same one.
-protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "05bfe931be73383b22eda5edab936c5d2580c6b3" }
+# `tls-cipher`: its connection observer (`api::observe`, fed to
+# sync/health.rs for Settings → Developer → Sync Diagnostics) hears each
+# connection's cipher suite through the patched reqwest below.
+protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "a47b054410627dc73841420b66ef9a84dbbfa4ef", features = ["tls-cipher"] }
 # Picacho's own FCM connection to a self-hosted push relay's Firebase
 # project, where no other push service reaches the device
 # (sync/relay_fcm.rs): the same crate and revision Proton's push uses, with
@@ -216,6 +222,10 @@ rand08 = { package = "rand", version = "0.8" }
 roxmltree = "0.21"
 # Finds candidate sign-in codes for the local model (Local AI).
 regex = "1"
+# The reader's tracker check: the person's addresses, in every form a
+# tracker writes them, looked for in an image's address in one pass
+# (manage/spy_pixels.rs). Already in the tree, through regex.
+aho-corasick = "1"
 # `socks`: SOCKS4a/5 proxies (Settings → Network), through hyper-util's own
 # tunnel; no extra crates.
 reqwest = { version = "0.13", default-features = false, features = ["blocking", "form", "json", "native-tls", "system-proxy", "socks"] }
@@ -548,6 +558,9 @@ async-trait = "0.1"
 # S/MIME's OpenSSL (manage/smime.rs), built in: iOS has no system OpenSSL
 # to link, as on Android and Windows.
 openssl = { version = "0.10", features = ["vendored"] }
+# Files programs name opened and written through their folder without
+# following links (manage/attachment_files.rs); the version the rest use.
+libc = "0.2"
 
 # The app lock's Touch ID, Face ID or Optic ID (display/biometric.rs): the
 # LocalAuthentication framework, which answers on a queue of its own.
@@ -572,6 +585,11 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-core-ml = { version = "0.3", default-features = false, features = ["std", "MLModel", "MLModel_MLModelCompilation", "MLFeatureProvider", "MLDictionaryFeatureProvider", "MLMultiArray", "MLFeatureValue", "MLModelConfiguration"] }
 # Standard error into the log file (manage/paths.rs).
 libc = "0.2"
+# Reading mail aloud (manage/speech/engine/macos.rs): AVSpeechSynthesizer,
+# driven from Rust on the main queue (dispatch2, the version already
+# linked), so it needs no Swift library of its own.
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVSpeechSynthesis"] }
+dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
 # Notifications (display/notify/macos.rs) through NSUserNotificationCenter,
 # answered by callback rather than a waiting thread each (patched, below).
 mac-notification-sys = "0.6.15"
@@ -663,6 +681,10 @@ windows = { version = "0.62", features = [
     # synthesizer, and the word boundaries in what it synthesizes.
     "Media_Core",
     "Media_SpeechSynthesis",
+    # Dictating a message (manage/speech/dictation/windows.rs): continuous
+    # dictation, in the language asked for.
+    "Media_SpeechRecognition",
+    "Globalization",
     # The app lock's Windows Hello (display/biometric/windows_hello.rs):
     # UserConsentVerifier, and its window-owned prompt (Win32_System_WinRT).
     "Security_Credentials_UI",

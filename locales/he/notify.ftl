@@ -49,3 +49,7 @@ notify-outbox-message-sent = הודעה מהדואר היוצא נשלחה
 notify-an-outbox-message-wasnt-sent = לא ניתן היה לשלוח הודעה מהדואר היוצא
 notify-its-in-the-outbox = היא ממתינה בדואר היוצא.
 notify-its-in-the-outbox-2 = { $subject }: { $error } היא ממתינה בדואר היוצא.
+
+notify-picacho-is-locked-with-a-security-key = Picacho נעול במפתח אבטחה
+
+notify-open-picacho-and-unlock-it = הדואר לא ייבדק עד שתפתחו את Picacho ותפתחו את הנעילה במפתח האבטחה.

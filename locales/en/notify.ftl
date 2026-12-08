@@ -78,3 +78,7 @@ notify-an-outbox-message-wasnt-sent = A message in the Outbox couldn't be sent
 notify-its-in-the-outbox = It's waiting in the Outbox.
 
 notify-its-in-the-outbox-2 = { $subject }: { $error } It's waiting in the Outbox.
+
+notify-picacho-is-locked-with-a-security-key = Picacho is locked with a security key
+
+notify-open-picacho-and-unlock-it = Mail isn't checked until you open Picacho and unlock it with your security key.

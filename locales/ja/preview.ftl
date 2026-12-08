@@ -35,3 +35,16 @@ preview-pdf-page-size-invalid = このページのサイズが無効です。
 preview-pdf-page-unreadable = このページを描画できませんでした。
 preview-pdf-too-slow = このページの描画に時間がかかりすぎたため、中止しました。
 preview-pdf-renderer-stopped = PDF のページを描画できませんでした。描画が停止しました。ファイルが必要とするメモリが多すぎる可能性があります。
+
+preview-document = 文書
+preview-summary-word = 文書 · { $blocks } 段落
+preview-summary-sheets = { $sheets } シート
+preview-sheet-number = シート { $n }
+preview-pdf-encrypted-ask = この PDF はパスワードで保護されています。ページとテキストを表示するにはパスワードを入力してください。
+preview-pdf-password = パスワード
+preview-pdf-unlock = 開く
+preview-pdf-wrong-password = このパスワードではこの PDF を開けません。
+preview-pdf-password-kept = パスワードはこの PDF をここで開くためだけに使われ、プレビューを閉じると破棄されます。
+preview-pdf-unsupported-encryption = この PDF は Picacho が読み取れない方式で暗号化されています。
+preview-pdf-text-progress = PDF のテキストを読み取っています：{ $page } / { $count } ページ…
+preview-pdf-no-text = この PDF には読み取れるテキストがありません。ページが画像（スキャン）の可能性があります。

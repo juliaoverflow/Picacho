@@ -232,3 +232,8 @@ organize-extensions-refused = { $count ->
         [many] طلب { $count } شيئًا غير مسموح بها، فتُركت.
        *[other] طلب { $count } شيء غير مسموح بها، فتُركت.
     }
+
+# A conversation's row in the message list, shown as a tree of its replies
+organize-open-conversation = فتح المحادثة
+
+organize-close-conversation = إغلاق المحادثة

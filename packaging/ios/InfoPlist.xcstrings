@@ -289,6 +289,150 @@
         }
       }
     },
+    "NSMicrophoneUsageDescription" : {
+      "comment" : "Why Picacho asks to use the microphone (dictating a message)",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يستمع Picacho إلى الميكروفون أثناء إملائك رسالة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho hört über das Mikrofon zu, während Sie eine Nachricht diktieren."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Picacho listens to the microphone while you dictate a message."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho escucha el micrófono mientras dictas un mensaje."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho écoute le micro pendant que vous dictez un message."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho מאזין למיקרופון בזמן שאתה מכתיב הודעה."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メッセージを音声入力している間、Picacho はマイクを使います。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Picacho escuta o microfone enquanto você dita uma mensagem."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho слушает микрофон, пока вы диктуете письмо."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在你听写邮件时，Picacho 会使用麦克风。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在你聽寫郵件時，Picacho 會使用麥克風。"
+          }
+        }
+      }
+    },
+    "NSSpeechRecognitionUsageDescription" : {
+      "comment" : "Why Picacho asks to use speech recognition (dictating a message, on the device)",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يحوّل Picacho ما تمليه إلى نص على جهاز iPhone لديك؛ لا يُرسل صوتك إلى أي مكان."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho wandelt Diktiertes auf Ihrem iPhone in Text um; Ihre Stimme wird nirgendwohin gesendet."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Picacho turns what you dictate into text on your iPhone; your voice isn't sent anywhere."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho convierte lo que dictas en texto en tu iPhone; tu voz no se envía a ningún sitio."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho transforme ce que vous dictez en texte sur votre iPhone ; votre voix n'est envoyée nulle part."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho הופך את מה שאתה מכתיב לטקסט ב־iPhone שלך; הקול שלך לא נשלח לשום מקום."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho は音声入力した内容を iPhone 上でテキストにします。声がどこかに送られることはありません。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Picacho transforma o que você dita em texto no seu iPhone; sua voz não é enviada para lugar nenhum."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho превращает продиктованное в текст на вашем iPhone; ваш голос никуда не отправляется."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho 在你的 iPhone 上把你听写的内容转为文字；你的声音不会被发送到任何地方。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho 在你的 iPhone 上將你聽寫的內容轉為文字；你的聲音不會傳送到任何地方。"
+          }
+        }
+      }
+    },
     "Outlook Message" : {
       "comment" : "The kind of file an Outlook .msg file is, in Files (UTImportedTypeDeclarations)",
       "extractionState" : "extracted_with_value",

@@ -18,6 +18,7 @@ use crate::manage::preview::{
     Content, Kind, Prepared, Shown,
     code::Token,
     csv::Table,
+    office::{self, Block},
     pdf::{self, Failure, Info},
 };
 use std::collections::VecDeque;
@@ -39,6 +40,8 @@ pub(super) enum View {
     Text,
     Table,
     Source,
+    /// A word-processing document with its structure.
+    Formatted,
 }
 
 impl View {
@@ -48,6 +51,7 @@ impl View {
             Self::Text => t!("preview-text"),
             Self::Table => t!("preview-table"),
             Self::Source => t!("preview-source"),
+            Self::Formatted => t!("preview-document"),
         }
     }
     fn id(self) -> &'static str {
@@ -56,6 +60,7 @@ impl View {
             Self::Text => "preview-view-text",
             Self::Table => "preview-view-table",
             Self::Source => "preview-view-source",
+            Self::Formatted => "preview-view-document",
         }
     }
 }
@@ -67,8 +72,13 @@ pub(super) const MODAL_HEIGHT: f32 = 780.;
 const ZOOMS: [f32; 9] = [0.5, 0.67, 0.75, 0.9, 1.0, 1.25, 1.5, 2.0, 3.0];
 const FIT: usize = 4;
 /// The most bytes of drawn pages kept (BGRA), the least recently shown
-/// let go of first.
-const MAX_CACHED_PAGE_BYTES: usize = 192 << 20;
+/// let go of first. Each is in the window's atlas as well, which on a
+/// phone is the same memory: less there.
+const MAX_CACHED_PAGE_BYTES: usize = if cfg!(any(target_os = "android", target_os = "ios")) {
+    48 << 20
+} else {
+    192 << 20
+};
 /// The most pages being drawn at once, and waiting to be.
 const MAX_IN_FLIGHT: usize = 2;
 const MAX_QUEUED: usize = 6;
@@ -81,10 +91,12 @@ const WIDTH_STEP: f32 = 64.;
 const LINE_HEIGHT: f32 = 19.;
 const ROW_HEIGHT: f32 = 28.;
 
-/// The text of a PDF, read when first shown.
+/// The text of a PDF, read when first shown: page by page by its renderer
+/// (`Reading(pages read, pages)`), or by the search index's reader where
+/// the renderer couldn't open it.
 enum PdfText {
     NotRead,
-    Reading,
+    Reading(usize, usize),
     Read(Shown),
     Failed(String),
 }
@@ -92,8 +104,8 @@ enum PdfText {
 /// A PDF's pages, and those drawn.
 struct Pages {
     /// Its pages (and the renderer drawing them), or why they can't be
-    /// shown.
-    open: Result<(Info, pdf::Service), String>,
+    /// shown (a password asked for, among others).
+    open: Result<(Info, pdf::Service), Failure>,
     /// Drawn pages: picture and the width in pixels it was drawn at.
     images: HashMap<usize, (Arc<RenderImage>, u32)>,
     /// Drawn pages, least recently shown first, and their bytes in all.
@@ -107,6 +119,16 @@ struct Pages {
 }
 
 impl Pages {
+    /// Whether it asks for a password (or another one).
+    fn locked(&self) -> bool {
+        matches!(
+            self.open,
+            Err(Failure::Said(
+                pdf::Problem::Encrypted | pdf::Problem::WrongPassword
+            ))
+        )
+    }
+
     fn retire_all(&mut self) {
         for (_, (image, _)) in self.images.drain() {
             crate::display::textures::retire_rendered(image);
@@ -142,8 +164,19 @@ pub(super) struct AttachmentPreview {
     source: Option<Shown>,
     table: Option<Arc<Table>>,
     pages: Option<Pages>,
-    /// The PDF's bytes, for its text.
+    /// A word-processing document's blocks; a workbook's sheets, and the
+    /// one shown (as `table`).
+    formatted: Option<Arc<office::Document>>,
+    sheets: Option<Arc<office::Sheets>>,
+    sheet: usize,
+    /// The PDF's bytes, for its text and opening it with a password.
     pdf_bytes: Option<Arc<Vec<u8>>>,
+    /// A password-protected PDF's password field (made when first shown,
+    /// with the window), what Enter in it does, and whether it's being
+    /// tried.
+    password: Option<Entity<InputState>>,
+    password_subscription: Option<Subscription>,
+    unlocking: bool,
     zoom: usize,
     /// The window's pixels per logical pixel, and the preview's width.
     scale: f32,
@@ -154,6 +187,7 @@ pub(super) struct AttachmentPreview {
     /// What `wrapped` was last set up for: its view and row count.
     wrapped_for: (View, usize),
     page_list: ListState,
+    blocks: ListState,
     lines: UniformListScrollHandle,
     rows: UniformListScrollHandle,
 }
@@ -180,22 +214,30 @@ impl AttachmentPreview {
             state: State::Loading,
             view: match kind {
                 Kind::Pdf => View::Pages,
-                Kind::Table { .. } => View::Table,
+                Kind::Table { .. } | Kind::Sheet { .. } => View::Table,
+                Kind::Word { .. } => View::Formatted,
                 _ => View::Text,
             },
             // Prose wraps; code and plain text keep their lines.
-            wrap: matches!(kind, Kind::Document),
+            wrap: matches!(kind, Kind::Document | Kind::Word { .. }),
             text: None,
             source: None,
             table: None,
             pages: None,
+            formatted: None,
+            sheets: None,
+            sheet: 0,
             pdf_bytes: None,
+            password: None,
+            password_subscription: None,
+            unlocking: false,
             zoom: FIT,
             scale: 1.,
             width: MODAL_WIDTH,
             wrapped: ListState::new(0, ListAlignment::Top, px(800.)),
             wrapped_for: (View::Text, 0),
             page_list: ListState::new(0, ListAlignment::Top, px(1200.)),
+            blocks: ListState::new(0, ListAlignment::Top, px(800.)),
             lines: UniformListScrollHandle::new(),
             rows: UniformListScrollHandle::new(),
         }
@@ -233,6 +275,38 @@ impl AttachmentPreview {
         self.set_zoom(zoom, cx);
     }
 
+    /// Whether a password is asked for, and whether one is being tried
+    /// (for tests).
+    #[cfg(test)]
+    pub(super) fn password_state(&self) -> (bool, bool) {
+        (
+            self.pages.as_ref().is_some_and(Pages::locked),
+            self.unlocking,
+        )
+    }
+
+    /// Types `password` and presses Open (for tests).
+    #[cfg(test)]
+    pub(super) fn try_password(&mut self, password: &str, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(field) = self.password.clone() {
+            field.update(cx, |state, cx| state.set_value(password.to_owned(), w, cx));
+            self.unlock(w, cx);
+        }
+    }
+
+    /// The table shown's cell (for tests).
+    #[cfg(test)]
+    pub(super) fn cell(&self, row: usize, col: usize) -> Option<String> {
+        let table = self.table.as_ref()?;
+        (row < table.len()).then(|| table.row(row).get(col).map(str::to_owned))?
+    }
+
+    /// The document's blocks (for tests).
+    #[cfg(test)]
+    pub(super) fn block_count(&self) -> usize {
+        self.formatted.as_ref().map_or(0, |d| d.blocks.len())
+    }
+
     /// Copies the text shown, as Copy Text does (for tests).
     #[cfg(test)]
     pub(super) fn copy(&mut self, cx: &mut Context<Self>) {
@@ -252,11 +326,18 @@ impl AttachmentPreview {
         self.kind = prepared.kind;
         match prepared.content {
             Content::Pdf { pages, bytes } => {
-                let open = pages.map_err(|e| e.to_string());
+                let open = pages;
                 if let Ok((info, _)) = &open {
                     self.page_list.reset(page_rows(info));
                 }
-                let failed = open.is_err();
+                // Pages that can't be shown (but not for want of a
+                // password): their text instead.
+                let failed = open.as_ref().is_err_and(|e| {
+                    !matches!(
+                        e,
+                        Failure::Said(pdf::Problem::Encrypted | pdf::Problem::WrongPassword)
+                    )
+                });
                 self.pages = Some(Pages {
                     open,
                     images: HashMap::new(),
@@ -267,8 +348,11 @@ impl AttachmentPreview {
                     failed: HashMap::new(),
                     text: PdfText::NotRead,
                 });
-                self.pdf_bytes = Some(bytes);
-                // Pages that can't be shown: their text instead.
+                // Kept only for a PDF that didn't open (its text read
+                // another way, or a password tried): one that did is read
+                // through its renderer.
+                let opened = self.pages.as_ref().is_some_and(|p| p.open.is_ok());
+                self.pdf_bytes = (!opened).then_some(bytes);
                 if failed {
                     self.set_view(View::Text, cx);
                 }
@@ -277,6 +361,17 @@ impl AttachmentPreview {
             Content::Table(table, shown) => {
                 self.table = Some(table);
                 self.text = Some(shown);
+            }
+            Content::Formatted(doc, text) => {
+                self.blocks.reset(doc.blocks.len());
+                self.formatted = Some(doc);
+                self.text = Some(text);
+            }
+            Content::Workbook(sheets, text) => {
+                self.table = sheets.first().map(|(_, t)| t.clone());
+                self.sheets = Some(sheets);
+                self.sheet = 0;
+                self.text = Some(text);
             }
             Content::Document(text, source) => {
                 // An HTML file with no text: its source.
@@ -295,7 +390,8 @@ impl AttachmentPreview {
     fn views(&self) -> Vec<View> {
         match self.kind {
             Kind::Pdf => vec![View::Pages, View::Text],
-            Kind::Table { .. } => vec![View::Table, View::Text],
+            Kind::Table { .. } | Kind::Sheet { .. } => vec![View::Table, View::Text],
+            Kind::Word { .. } => vec![View::Formatted, View::Text],
             Kind::Document if self.source.is_some() => vec![View::Text, View::Source],
             _ => vec![View::Text],
         }
@@ -303,42 +399,271 @@ impl AttachmentPreview {
 
     pub(super) fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
         self.view = view;
-        if view == View::Text
-            && let (Some(pages), Some(bytes)) = (self.pages.as_mut(), self.pdf_bytes.clone())
-            && matches!(pages.text, PdfText::NotRead)
-        {
-            pages.text = PdfText::Reading;
-            let name = self.name.clone();
-            cx.spawn(async move |this, cx| {
-                let read = cx
-                    .background_executor()
-                    .spawn(async move {
-                        crate::manage::preview::document_text(&bytes, "application/pdf", &name)
-                    })
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(pages) = this.pages.as_mut() {
-                        pages.text = match read {
-                            Ok(lines) => PdfText::Read(Shown {
-                                lines: Arc::new(lines),
-                                spans: None,
-                                encoding: None,
-                            }),
-                            Err(e) => PdfText::Failed(e.to_string()),
-                        };
-                    }
-                    cx.notify();
-                });
-            })
-            .detach();
+        if view == View::Text {
+            self.read_pdf_text(cx);
         }
         cx.notify();
+    }
+
+    /// Reads a PDF's text, once: page by page by its renderer, in its
+    /// sandbox (the most recent request first, so pages in view still
+    /// come first); or, where the renderer couldn't open it (but not for
+    /// want of a password), as the search index reads it.
+    fn read_pdf_text(&mut self, cx: &mut Context<Self>) {
+        let Some(pages) = self.pages.as_mut() else {
+            return;
+        };
+        if !matches!(pages.text, PdfText::NotRead) || pages.locked() {
+            return;
+        }
+        match &pages.open {
+            Ok((info, service)) => {
+                let service = service.clone();
+                let count = info.sizes.len();
+                pages.text = PdfText::Reading(0, count);
+                cx.spawn(async move |this, cx| {
+                    let mut text = String::new();
+                    let mut stopped = None;
+                    for i in 0..count {
+                        match service.text(i).await {
+                            Ok(Ok(page)) => {
+                                if i > 0 {
+                                    text.push_str("\n\n");
+                                }
+                                text.push_str(&page);
+                            }
+                            // A page that couldn't be read: the rest still are.
+                            Ok(Err(Failure::Said(_) | Failure::Slow)) => {}
+                            Ok(Err(e)) => {
+                                stopped = Some(e);
+                                break;
+                            }
+                            // The preview closed.
+                            Err(_) => return,
+                        }
+                        if text.len() >= crate::manage::preview::text::MAX_TEXT {
+                            break;
+                        }
+                        let open = this.update(cx, |this, cx| {
+                            if let Some(pages) = this.pages.as_mut() {
+                                pages.text = PdfText::Reading(i + 1, count);
+                            }
+                            cx.notify();
+                        });
+                        if open.is_err() {
+                            return;
+                        }
+                    }
+                    let lines = cx
+                        .background_executor()
+                        .spawn(async move {
+                            (!text.trim().is_empty())
+                                .then(|| crate::manage::preview::text::Lines::new(&text))
+                        })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(pages) = this.pages.as_mut() {
+                            pages.text = match (lines, stopped) {
+                                (Some(lines), _) => PdfText::Read(Shown {
+                                    lines: Arc::new(lines),
+                                    spans: None,
+                                    encoding: None,
+                                }),
+                                (None, Some(e)) => PdfText::Failed(e.to_string()),
+                                (None, None) => {
+                                    PdfText::Failed(t!("preview-pdf-no-text").to_owned())
+                                }
+                            };
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            Err(_) => {
+                let Some(bytes) = self.pdf_bytes.clone() else {
+                    return;
+                };
+                pages.text = PdfText::Reading(0, 0);
+                let name = self.name.clone();
+                cx.spawn(async move |this, cx| {
+                    let read = cx
+                        .background_executor()
+                        .spawn(async move {
+                            crate::manage::preview::document_text(&bytes, "application/pdf", &name)
+                        })
+                        .await;
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(pages) = this.pages.as_mut() {
+                            pages.text = match read {
+                                Ok(lines) => PdfText::Read(Shown {
+                                    lines: Arc::new(lines),
+                                    spans: None,
+                                    encoding: None,
+                                }),
+                                Err(e) => PdfText::Failed(e.to_string()),
+                            };
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        }
+    }
+
+    /// Tries the password typed: opened in a new renderer on a background
+    /// thread; the field is emptied, and the password kept only by that
+    /// renderer (wiped from memory when it goes).
+    fn unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(field), Some(bytes)) = (self.password.clone(), self.pdf_bytes.clone()) else {
+            return;
+        };
+        if self.unlocking {
+            return;
+        }
+        let typed = zeroize::Zeroizing::new(field.read(cx).value().to_string());
+        if typed.is_empty() {
+            return;
+        }
+        field.update(cx, |state, cx| state.set_value("", window, cx));
+        self.unlocking = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let opened = cx
+                .background_executor()
+                .spawn(async move {
+                    pdf::Renderer::open_with_password(bytes, typed).and_then(|(renderer, info)| {
+                        pdf::Service::start(renderer)
+                            .map(|service| (info, service))
+                            .map_err(|_| Failure::Stopped)
+                    })
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| this.unlocked(opened, cx));
+        })
+        .detach();
+    }
+
+    fn unlocked(&mut self, opened: Result<(Info, pdf::Service), Failure>, cx: &mut Context<Self>) {
+        self.unlocking = false;
+        let Some(pages) = self.pages.as_mut() else {
+            return;
+        };
+        if let Ok((info, _)) = &opened {
+            self.page_list.reset(page_rows(info));
+            pages.text = PdfText::NotRead;
+            pages.failed.clear();
+            self.password = None;
+            self.password_subscription = None;
+            self.pdf_bytes = None;
+        }
+        pages.open = opened;
+        if self.view == View::Text {
+            self.read_pdf_text(cx);
+        }
+        cx.notify();
+    }
+
+    /// The password field's focus, while one is asked for (for the phone's
+    /// keyboard).
+    pub(super) fn password_focus(&self, cx: &App) -> Option<FocusHandle> {
+        self.password.as_ref().map(|p| p.read(cx).focus_handle(cx))
+    }
+
+    /// The password form, its field made with the window when first shown.
+    fn password_form(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let c = self.colors;
+        let field = match &self.password {
+            Some(field) => field.clone(),
+            None => {
+                let field = super::input(t!("preview-pdf-password"), true, window, cx);
+                self.password_subscription =
+                    Some(
+                        cx.subscribe_in(&field, window, |this, _, event: &InputEvent, w, cx| {
+                            if matches!(event, InputEvent::PressEnter { .. }) {
+                                this.unlock(w, cx);
+                            }
+                        }),
+                    );
+                field.update(cx, |state, cx| state.focus(window, cx));
+                self.password = Some(field.clone());
+                field
+            }
+        };
+        let wrong = self
+            .pages
+            .as_ref()
+            .is_some_and(|p| matches!(p.open, Err(Failure::Said(pdf::Problem::WrongPassword))));
+        let unlocking = self.unlocking;
+        self.centered(
+            div()
+                .id("preview-password")
+                .debug_selector(|| "preview-password".into())
+                .w_full()
+                .max_w(px(360.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_3()
+                .child(icon_el("lock", 28., c.muted))
+                .child(
+                    div()
+                        .text_center()
+                        .text_color(rgb(c.text))
+                        .child(t!("preview-pdf-encrypted-ask")),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().flex_1().min_w_0().child(Input::new(&field)))
+                        .child(if unlocking {
+                            div()
+                                .size(px(28.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(spinner(16., c.muted))
+                                .into_any_element()
+                        } else {
+                            self.button(
+                                "preview-unlock",
+                                t!("preview-pdf-unlock"),
+                                "lock-open",
+                                cx,
+                                |this, w, cx| this.unlock(w, cx),
+                            )
+                            .into_any_element()
+                        }),
+                )
+                .when(wrong && !unlocking, |d| {
+                    d.child(
+                        div()
+                            .id("preview-wrong-password")
+                            .debug_selector(|| "preview-wrong-password".into())
+                            .text_size(c.ts(12.))
+                            .text_color(rgb(c.danger))
+                            .child(t!("preview-pdf-wrong-password")),
+                    )
+                })
+                .child(
+                    div()
+                        .text_center()
+                        .text_size(c.ts(11.5))
+                        .text_color(rgb(c.muted))
+                        .child(t!("preview-pdf-password-kept")),
+                ),
+        )
     }
 
     /// The text the view shows, if it shows text.
     fn shown_text(&self) -> Option<&Shown> {
         match self.view {
             View::Source => self.source.as_ref(),
+            View::Formatted => self.text.as_ref(),
             View::Text | View::Table => match self.pages.as_ref().map(|p| &p.text) {
                 Some(PdfText::Read(shown)) => Some(shown),
                 Some(_) => None,
@@ -552,7 +877,7 @@ impl AttachmentPreview {
         label: impl Into<SharedString>,
         icon: &'static str,
         cx: &mut Context<Self>,
-        click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
         let c = self.colors;
         div()
@@ -571,7 +896,7 @@ impl AttachmentPreview {
             .hover(move |s| s.bg(rgb(c.soft)))
             .child(icon_el(icon, 13., c.text))
             .child(label.into())
-            .on_click(cx.listener(move |this, _, _, cx| click(this, cx)))
+            .on_click(cx.listener(move |this, _, w, cx| click(this, w, cx)))
     }
 
     /// What the attachment is, beside the views' tabs.
@@ -582,10 +907,26 @@ impl AttachmentPreview {
                 Some(Ok((info, _))) => t!("preview-summary-pdf", pages = info.count),
                 _ => "PDF".to_owned(),
             },
+            (State::Ready, Kind::Sheet { .. }) => match (&self.sheets, &self.table) {
+                (Some(sheets), Some(table)) => format!(
+                    "{} · {}",
+                    t!("preview-summary-sheets", sheets = sheets.len()),
+                    t!(
+                        "preview-summary-table",
+                        rows = table.len(),
+                        columns = table.columns
+                    )
+                ),
+                _ => String::new(),
+            },
+            (State::Ready, Kind::Word { .. }) => match &self.formatted {
+                Some(doc) => t!("preview-summary-word", blocks = doc.blocks.len()),
+                None => String::new(),
+            },
             (State::Ready, Kind::Table { .. }) => match &self.table {
                 Some(table) => t!(
                     "preview-summary-table",
-                    rows = table.rows.len(),
+                    rows = table.len(),
                     columns = table.columns
                 ),
                 None => String::new(),
@@ -623,6 +964,46 @@ impl AttachmentPreview {
                     move |this, cx| this.set_view(v, cx),
                 ));
             }
+        }
+        if ready
+            && self.view == View::Table
+            && let Some(sheets) = self.sheets.as_ref().filter(|s| s.len() > 1)
+        {
+            let mut chips = div()
+                .id("preview-sheets")
+                .debug_selector(|| "preview-sheets".into())
+                .w_full()
+                .flex()
+                .flex_wrap()
+                .gap_1();
+            for (i, (name, _)) in sheets.iter().enumerate() {
+                let on = i == self.sheet;
+                let name = if name.is_empty() {
+                    t!("preview-sheet-number", n = i + 1)
+                } else {
+                    name.to_string()
+                };
+                chips = chips.child(
+                    div()
+                        .id(("preview-sheet", i))
+                        .debug_selector(move || format!("preview-sheet-{i}"))
+                        .h(px(if self.phone { mobile::TOUCH } else { 26. }))
+                        .px_2()
+                        .max_w(px(220.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(radius_sm()))
+                        .border_1()
+                        .border_color(rgb(if on { c.accent } else { c.border }))
+                        .when(on, |d| d.bg(rgb(c.soft)).text_color(rgb(c.accent)))
+                        .text_size(c.ts(12.))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(rgb(c.soft)))
+                        .child(div().truncate().child(name))
+                        .on_click(cx.listener(move |this, _, _, cx| this.set_sheet(i, cx))),
+                );
+            }
+            tabs = tabs.child(chips);
         }
         let mut controls = div().flex().items_center().gap_1();
         if ready && self.view == View::Pages && self.pages.as_ref().is_some_and(|p| p.open.is_ok())
@@ -710,16 +1091,20 @@ impl AttachmentPreview {
         if !matches!(self.state, State::Ready) {
             return Vec::new();
         }
-        if let Some(Pages {
-            open: Err(e), text, ..
-        }) = &self.pages
+        if let Some(
+            pages @ Pages {
+                open: Err(e), text, ..
+            },
+        ) = &self.pages
+            && !pages.locked()
         {
-            let shown = matches!(text, PdfText::Read(_) | PdfText::Reading);
+            let shown = matches!(text, PdfText::Read(_) | PdfText::Reading(..));
+            let e = e.to_string();
             notes.push((
                 if shown {
                     t!("preview-pdf-no-pages", error = e.as_str())
                 } else {
-                    e.clone()
+                    e
                 },
                 true,
             ));
@@ -736,8 +1121,10 @@ impl AttachmentPreview {
                 false,
             ));
         }
-        let table_cut =
-            self.view == View::Table && self.table.as_ref().is_some_and(|t| t.truncated);
+        let table_cut = (self.view == View::Table
+            && self.table.as_ref().is_some_and(|t| t.truncated))
+            || (self.view == View::Formatted
+                && self.formatted.as_ref().is_some_and(|d| d.truncated));
         let text_cut = self.shown_text().is_some_and(|s| s.lines.truncated);
         if table_cut || (self.view != View::Table && text_cut) {
             notes.push((t!("preview-truncated").to_owned(), false));
@@ -818,7 +1205,7 @@ impl AttachmentPreview {
         )
     }
 
-    fn body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match &self.state {
             State::Loading => {
                 return self.loading(t!("preview-loading", name = self.shown_name.as_str()));
@@ -826,8 +1213,18 @@ impl AttachmentPreview {
             State::Failed(e) => return self.failure(e.clone()),
             State::Ready => {}
         }
+        // A password-protected PDF asks for it, in either view.
+        if self.pages.as_ref().is_some_and(Pages::locked)
+            && matches!(self.view, View::Pages | View::Text)
+        {
+            return self.password_form(window, cx);
+        }
         match self.view {
             View::Pages => self.pages_view(cx),
+            View::Formatted => match self.formatted.clone() {
+                Some(doc) => self.formatted_view(doc, cx),
+                None => self.failure(t!("preview-no-text")),
+            },
             View::Table => match &self.table {
                 Some(table) => self.table_view(table.clone()),
                 None => self.failure(t!("preview-no-text")),
@@ -835,7 +1232,15 @@ impl AttachmentPreview {
             View::Text | View::Source => {
                 if let Some(Pages { text, .. }) = &self.pages {
                     match text {
-                        PdfText::NotRead | PdfText::Reading => {
+                        PdfText::Reading(read, count) if *count > 1 => {
+                            let (read, count) = (*read, *count);
+                            return self.loading(t!(
+                                "preview-pdf-text-progress",
+                                page = (read + 1).min(count),
+                                count = count
+                            ));
+                        }
+                        PdfText::NotRead | PdfText::Reading(..) => {
                             return self.loading(t!("preview-pdf-text-loading"));
                         }
                         PdfText::Failed(e) => return self.failure(e.clone()),
@@ -850,10 +1255,159 @@ impl AttachmentPreview {
                 }
                 // Documents read as prose: no line numbers, the
                 // interface's font. Text and code: numbered, monospace.
-                let prose = self.kind == Kind::Document && self.view == View::Text;
+                let prose = matches!(self.kind, Kind::Document | Kind::Word { .. })
+                    && self.view == View::Text;
                 self.text_view(shown, !prose, !prose, cx)
             }
         }
+    }
+
+    /// Shows sheet `i` of a workbook.
+    pub(super) fn set_sheet(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(table) = self
+            .sheets
+            .as_ref()
+            .and_then(|s| s.get(i))
+            .map(|s| s.1.clone())
+        else {
+            return;
+        };
+        self.sheet = i;
+        self.table = Some(table);
+        self.rows.scroll_to_item(0, ScrollStrategy::Top);
+        cx.notify();
+    }
+
+    fn block_style(&self, style: office::Style) -> HighlightStyle {
+        HighlightStyle {
+            font_weight: style.bold.then_some(FontWeight::BOLD),
+            font_style: style.italic.then_some(FontStyle::Italic),
+            underline: style.underline.then_some(UnderlineStyle {
+                thickness: px(1.),
+                color: None,
+                wavy: false,
+            }),
+            strikethrough: style.strike.then_some(StrikethroughStyle {
+                thickness: px(1.),
+                color: None,
+            }),
+            ..Default::default()
+        }
+    }
+
+    /// One block of a document: a heading, a paragraph (in a list, with
+    /// its marker) or a table row.
+    fn block(&self, block: &Block) -> AnyElement {
+        let c = self.colors;
+        match block {
+            Block::Paragraph {
+                text,
+                styles,
+                level,
+                indent,
+                marker,
+            } => {
+                if text.is_empty() && marker.is_none() {
+                    return div().h(px(10.)).into_any_element();
+                }
+                let size = match level {
+                    1 => 22.,
+                    2 => 19.,
+                    3 => 17.,
+                    4 => 15.5,
+                    5 | 6 => 14.5,
+                    _ => 14.,
+                };
+                let styled = StyledText::new(SharedString::from(text.clone())).with_highlights(
+                    styles
+                        .iter()
+                        .map(|(r, s)| (r.clone(), self.block_style(*s))),
+                );
+                div()
+                    .w_full()
+                    .flex()
+                    .pl(px(f32::from(*indent) * 22.))
+                    .py(px(if *level > 0 { 6. } else { 3. }))
+                    .when(*level > 0, |d| d.mt_2())
+                    .when_some(marker.clone(), |d, m| {
+                        d.child(
+                            div()
+                                .w(px(28.))
+                                .flex_shrink_0()
+                                .text_size(c.ts(size))
+                                .text_color(rgb(c.muted))
+                                .child(SharedString::from(m)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(c.ts(size))
+                            .line_height(relative(1.5))
+                            .when(*level > 0, |d| d.font_weight(FontWeight::SEMIBOLD))
+                            .child(styled),
+                    )
+                    .into_any_element()
+            }
+            Block::Row {
+                cells,
+                widths,
+                header,
+            } => div()
+                .w_full()
+                .flex()
+                .border_b_1()
+                .border_r_1()
+                .border_color(rgb(c.border))
+                .text_size(c.ts(13.))
+                .when(*header, |d| {
+                    d.bg(rgb(c.raised))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .border_t_1()
+                })
+                .children(widths.iter().enumerate().map(|(i, w)| {
+                    let cell = cells.get(i).cloned().unwrap_or_else(|| Arc::from(""));
+                    div()
+                        .flex_basis(relative(f32::from(*w) / 10_000.))
+                        .flex_shrink_0()
+                        .min_w_0()
+                        .px_2()
+                        .py_1()
+                        .border_l_1()
+                        .border_color(rgb(c.border))
+                        .line_height(relative(1.4))
+                        .child(SharedString::from(cell))
+                }))
+                .into_any_element(),
+        }
+    }
+
+    fn formatted_view(&mut self, doc: Arc<office::Document>, cx: &mut Context<Self>) -> AnyElement {
+        let c = self.colors;
+        if self.blocks.item_count() != doc.blocks.len() {
+            self.blocks.reset(doc.blocks.len());
+        }
+        let entity = cx.entity();
+        let state = self.blocks.clone();
+        let blocks = list(state.clone(), move |i, _, cx| {
+            let doc = doc.clone();
+            entity.read(cx).block(&doc.blocks[i])
+        })
+        .size_full()
+        .px_6()
+        .py_4();
+        div()
+            .id("preview-document")
+            .debug_selector(|| "preview-document".into())
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .size_full()
+            .bg(rgb(c.bg))
+            .text_color(rgb(c.text))
+            .child(super::panes::scroll_frame(blocks, &state).size_full())
+            .into_any_element()
     }
 
     fn line_style(&self, token: Token) -> HighlightStyle {
@@ -985,7 +1539,7 @@ impl AttachmentPreview {
             .iter()
             .map(|&w| (w.clamp(3, 40) as f32) * 7.4 + 20.)
             .collect();
-        let count = table.rows.len();
+        let count = table.len();
         let number_w = (count.max(1).ilog10() as f32 + 1.) * 8. + 20.;
         let header = table.header;
         let row_h = if self.phone { 36. } else { ROW_HEIGHT };
@@ -1005,7 +1559,7 @@ impl AttachmentPreview {
                     range
                         .map(|r| {
                             let head = header && r == 0;
-                            let row = &table.rows[r];
+                            let row = table.row(r);
                             let mut el = div()
                                 .h(px(row_h))
                                 .flex()
@@ -1029,7 +1583,9 @@ impl AttachmentPreview {
                                         }),
                                 );
                             for (col, w) in widths.iter().enumerate() {
-                                let cell = row.get(col).cloned().unwrap_or_else(|| Arc::from(""));
+                                // Only the rows in view are drawn: a few
+                                // short strings a frame.
+                                let cell = row.get(col).unwrap_or_default().to_owned();
                                 el = el.child(
                                     div()
                                         .w(px(*w))
@@ -1139,7 +1695,7 @@ impl AttachmentPreview {
             return self.failure(t!("preview-pdf-invalid"));
         };
         if let Err(e) = &pages.open {
-            return self.failure(e.clone());
+            return self.failure(e.to_string());
         }
         let entity = cx.entity();
         let state = self.page_list.clone();
@@ -1209,7 +1765,7 @@ impl AttachmentPreview {
                     t!("preview-copy-text"),
                     "copy",
                     cx,
-                    |this, cx| this.copy_text(cx),
+                    |this, _, cx| this.copy_text(cx),
                 ))
             })
             .child(self.button(
@@ -1217,13 +1773,15 @@ impl AttachmentPreview {
                 t!("preview-open-elsewhere"),
                 "external",
                 cx,
-                |_, cx| cx.emit(PreviewEvent::OpenElsewhere),
+                |_, _, cx| cx.emit(PreviewEvent::OpenElsewhere),
             ))
-            .child(
-                self.button("preview-save", t!("tools-save"), "download", cx, |_, cx| {
-                    cx.emit(PreviewEvent::Save)
-                }),
-            )
+            .child(self.button(
+                "preview-save",
+                t!("tools-save"),
+                "download",
+                cx,
+                |_, _, cx| cx.emit(PreviewEvent::Save),
+            ))
     }
 }
 
@@ -1264,7 +1822,7 @@ impl Render for AttachmentPreview {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(self.body(cx)),
+                    .child(self.body(window, cx)),
             )
             .child(self.footer(cx))
     }

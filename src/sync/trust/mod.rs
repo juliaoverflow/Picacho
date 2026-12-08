@@ -434,12 +434,14 @@ impl Active {
     }
     /// The exceptions' certificates that may stand as roots for a server
     /// named in them: servers', never authorities' (one accepted for a
-    /// server must not vouch for others it signs).
+    /// server must not vouch for others it signs), nor one OpenSSL would
+    /// take as an authority anyway (`cert::cannot_sign_certificates`: a
+    /// self-signed version 1 certificate, which says nothing).
     fn exception_roots(&self) -> Vec<native_tls::Certificate> {
         self.settings
             .exceptions
             .iter()
-            .filter(|e| !e.info.ca)
+            .filter(|e| !e.info.ca && cert::cannot_sign_certificates(&e.der))
             .filter_map(|e| native_tls::Certificate::from_der(&e.der).ok())
             .collect()
     }
@@ -824,6 +826,9 @@ impl ClientCert {
 #[derive(Clone)]
 pub struct Tls {
     base: native_tls::TlsConnector,
+    /// The trust settings' generation when it was made: the authorities
+    /// `base` trusts are that generation's (`http::Verifier`).
+    generation: u64,
     client: Option<Arc<ClientCert>>,
     route: crate::sync::proxy::Route,
 }
@@ -834,9 +839,14 @@ impl Tls {
     pub fn new(base: native_tls::TlsConnector) -> Self {
         Self {
             base,
+            generation: generation(),
             client: None,
             route: crate::sync::proxy::Route::default(),
         }
+    }
+    /// The trust settings' generation `base` was made in.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
     }
     /// These settings, presenting `client` where there is one.
     pub fn with_client(self, client: Option<Arc<ClientCert>>) -> Self {
@@ -873,7 +883,12 @@ impl Tls {
     /// (still by the account's route: its network is its own whoever named
     /// the server).
     pub fn public(&self) -> Self {
-        Self::new(self.base.clone()).with_route(self.route.clone())
+        Self {
+            base: self.base.clone(),
+            generation: self.generation,
+            client: None,
+            route: self.route.clone(),
+        }
     }
     /// Secures `stream` to `host`:`port` as `connect` does, presenting the
     /// certificate where there is one.

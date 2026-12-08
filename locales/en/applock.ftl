@@ -397,3 +397,11 @@ applock-activity-status-busy = Refused: too many at once
 applock-activity-status-cancelled = Cancelled
 
 applock-activity-status-unreadable = Refused: couldn’t be read
+
+applock-keys-name = Name
+
+applock-keys-name-it = Give the security key a name.
+
+applock-keys-save = Save
+
+applock-keys-rename = Rename

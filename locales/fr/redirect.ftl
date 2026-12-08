@@ -39,3 +39,8 @@ redirect-sent-as-attachment =
 redirect-canceled = Redirection annulée
 
 redirect-failed = Impossible de rediriger : { $error }
+
+redirect-sent-encrypted = { $count ->
+        [1] Envoyé à { $to } en pièce jointe d'un message chiffré, comme l'exige une règle par destinataire
+       *[other] Envoyé à { $count } adresses en pièce jointe d'un message chiffré, comme l'exige une règle par destinataire : { $to }
+    }

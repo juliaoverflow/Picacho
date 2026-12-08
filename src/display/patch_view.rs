@@ -44,6 +44,10 @@ pub(super) struct PatchBody {
     titled: Vec<bool>,
     /// Past `MAX_DRAWN` diff lines, the rest of the text as Markdown.
     rest: Option<SharedString>,
+    /// The words each replaced line changed (by line, byte ranges of its
+    /// shown text): what a removed line had that the added line replacing
+    /// it doesn't, and the other way around.
+    words: HashMap<usize, Vec<std::ops::Range<usize>>>,
     /// The widest line number, in digits; 0 where no line has one.
     digits: usize,
     /// How many characters that reorder text were made visible.
@@ -100,6 +104,32 @@ pub(super) fn prepare(text: &str) -> Option<PatchBody> {
             titled[i] = patch.lines[i].kind == Kind::FileHeader;
         }
     }
+    // Replaced lines' changed words, compared on the text as shown (tabs
+    // expanded), after their sign; within one budget for the whole text.
+    let mut words = HashMap::new();
+    let mut budget = patch::WORD_DIFF_BUDGET;
+    for (removed, added) in patch::replaced_pairs(&patch.lines) {
+        let signs = |i: usize| usize::from(patch.lines[i].signs);
+        let (old, new) = (&shown[removed], &shown[added]);
+        let (Some(old_text), Some(new_text)) = (old.get(signs(removed)..), new.get(signs(added)..))
+        else {
+            continue;
+        };
+        if let Some((a, b)) = patch::changed_words(old_text, new_text, &mut budget) {
+            let shift = |ranges: Vec<std::ops::Range<usize>>, by: usize| {
+                ranges
+                    .into_iter()
+                    .map(|r| r.start + by..r.end + by)
+                    .collect::<Vec<_>>()
+            };
+            if !a.is_empty() {
+                words.insert(removed, shift(a, signs(removed)));
+            }
+            if !b.is_empty() {
+                words.insert(added, shift(b, signs(added)));
+            }
+        }
+    }
     let rest = (diff_lines > MAX_DRAWN)
         .then(|| {
             let first = (0..patch.lines.len())
@@ -119,6 +149,7 @@ pub(super) fn prepare(text: &str) -> Option<PatchBody> {
         titles,
         titled,
         rest,
+        words,
         digits: if widest == 0 {
             0
         } else {
@@ -238,6 +269,7 @@ fn diff_block(
     let gutter = body.digits as f32 * 7.5 + 10.;
     let green = rgba((c.success << 8) | 0x24);
     let red = rgba((c.danger << 8) | 0x24);
+    let base = SharedString::from(format!("{}-line", d.id));
     let mut rows: Vec<AnyElement> = Vec::with_capacity(lines.len());
     for i in lines {
         let line = &p.lines[i];
@@ -250,44 +282,14 @@ fn diff_block(
         if body.titled[i] {
             continue;
         }
-        let (bg, fg, sign_color) = match line.kind {
-            Kind::Added => (Some(green), c.text, Some(c.success)),
-            Kind::Removed => (Some(red), c.text, Some(c.danger)),
-            Kind::Hunk => (Some(rgba((c.accent << 8) | 0x16)), c.accent, None),
-            Kind::FileHeader => (None, c.text, None),
-            Kind::Meta | Kind::NoNewline | Kind::StatSummary => (None, c.muted, None),
-            _ => (None, c.text, None),
+        let (bg, fg) = match line.kind {
+            Kind::Added => (Some(green), c.text),
+            Kind::Removed => (Some(red), c.text),
+            Kind::Hunk => (Some(rgba((c.accent << 8) | 0x16)), c.accent),
+            Kind::Meta | Kind::NoNewline | Kind::StatSummary => (None, c.muted),
+            _ => (None, c.text),
         };
-        let styled = match line.kind {
-            Kind::Stat => match patch::stat_bars(&text) {
-                Some((plus, minus)) => StyledText::new(text.clone()).with_highlights(
-                    [(plus, c.success), (minus, c.danger)]
-                        .into_iter()
-                        .filter(|(r, _)| !r.is_empty())
-                        .map(|(r, color)| {
-                            (
-                                r,
-                                HighlightStyle {
-                                    color: Some(rgb(color).into()),
-                                    ..Default::default()
-                                },
-                            )
-                        }),
-                ),
-                None => StyledText::new(text.clone()),
-            },
-            _ => match (sign_color, text.chars().next()) {
-                (Some(color), Some(sign)) => StyledText::new(text.clone()).with_highlights([(
-                    0..sign.len_utf8(),
-                    HighlightStyle {
-                        color: Some(rgb(color).into()),
-                        font_weight: Some(FontWeight::BOLD),
-                        ..Default::default()
-                    },
-                )]),
-                _ => StyledText::new(text.clone()),
-            },
-        };
+        let highlights = line_highlights(body, i, &text, c);
         let number = |n: Option<u32>| {
             div()
                 .w(px(gutter))
@@ -320,8 +322,20 @@ fn diff_block(
                         .pl(px(if numbered { 4. } else { 10. }))
                         .pr_2()
                         .text_color(rgb(fg))
-                        .when(line.kind == Kind::Blank, |d| d.h(px(LINE)))
-                        .child(styled),
+                        .when(text.is_empty(), |d| d.h(px(LINE)))
+                        // Selectable as the message's words around it are,
+                        // a line at a time in reading order; the line
+                        // numbers aren't, so they aren't copied.
+                        .when(!text.is_empty(), |d| {
+                            d.child(
+                                gpui_base::SelectableText::new(
+                                    ElementId::NamedInteger(base.clone(), i as u64),
+                                    text.clone(),
+                                )
+                                .document_order(i as u64)
+                                .highlights(highlights),
+                            )
+                        }),
                 )
                 .children(tools)
                 .into_any_element(),
@@ -344,6 +358,111 @@ fn diff_block(
         .when_some(d.mono.clone(), |e, f| e.font_family(f))
         .children(rows)
         .into_any_element()
+}
+
+/// A diff line's colored ranges (of its shown text), in order and apart:
+/// its sign columns (`+` green, `-` red), the words it changed (on a
+/// stronger tint of its color), or a diffstat's bars.
+fn line_highlights(
+    body: &PatchBody,
+    i: usize,
+    text: &str,
+    c: Colors,
+) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+    let line = &body.patch.lines[i];
+    let color = |color: u32, bold: bool| HighlightStyle {
+        color: Some(rgb(color).into()),
+        font_weight: bold.then_some(FontWeight::BOLD),
+        ..Default::default()
+    };
+    if line.kind == Kind::Stat {
+        return patch::stat_bars(text)
+            .map(|(plus, minus)| {
+                [(plus, c.success), (minus, c.danger)]
+                    .into_iter()
+                    .filter(|(r, _)| !r.is_empty())
+                    .map(|(r, k)| (r, color(k, false)))
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
+    let mut out = Vec::new();
+    let signs = usize::from(line.signs).min(text.len());
+    if matches!(line.kind, Kind::Added | Kind::Removed) {
+        // Sign columns are ASCII (`+`, `-`, ` `): a byte each.
+        for (k, b) in text.as_bytes()[..signs].iter().enumerate() {
+            match b {
+                b'+' => out.push((k..k + 1, color(c.success, true))),
+                b'-' => out.push((k..k + 1, color(c.danger, true))),
+                _ => {}
+            }
+        }
+    }
+    if let Some(words) = body.words.get(&i) {
+        let tint = if line.kind == Kind::Added {
+            c.success
+        } else {
+            c.danger
+        };
+        let style = HighlightStyle {
+            background_color: Some(rgba((tint << 8) | 0x55).into()),
+            ..Default::default()
+        };
+        out.extend(
+            words
+                .iter()
+                .filter(|r| r.start >= signs && text.get((*r).clone()).is_some())
+                .map(|r| (r.clone(), style)),
+        );
+    }
+    out
+}
+
+/// The message with its patch as HTML, for Find in Message to mark what it
+/// finds in (the email view finds in HTML): its words as plain text is
+/// shown, its diffs a line each on their colors. No line numbers, so a
+/// number looked for is found in the text alone. Only escaped text and
+/// fixed styles: nothing in the message becomes markup.
+pub(super) fn to_html(body: &PatchBody) -> String {
+    use super::tools::escape_html;
+    let p = &body.patch;
+    let mut out = String::with_capacity(body.text.len() * 2 + 512);
+    out.push_str(
+        "<div style=\"font-family:system-ui,-apple-system,'Segoe UI',sans-serif;font-size:14px;line-height:1.7\">",
+    );
+    for block in &p.blocks {
+        let start = p.ranges[block.lines.start].start;
+        let end = p.ranges[block.lines.end - 1].end;
+        if !block.diff {
+            out.push_str("<div style=\"white-space:pre-wrap\">");
+            out.push_str(&escape_html(&body.text[start..end]));
+            out.push_str("</div>");
+            continue;
+        }
+        out.push_str(
+            "<div style=\"margin:8px 0;border:1px solid #d0d7de;border-radius:6px;\
+             font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:18px;\
+             white-space:pre-wrap;overflow-wrap:anywhere\">",
+        );
+        for i in block.lines.clone() {
+            let style = match p.lines[i].kind {
+                Kind::Added => "background:#e6ffec",
+                Kind::Removed => "background:#ffebe9",
+                Kind::Hunk => "background:#ddf4ff;color:#0969da",
+                Kind::FileHeader => "font-weight:bold",
+                Kind::Meta | Kind::NoNewline | Kind::StatSummary => "color:#59636e",
+                _ => "",
+            };
+            out.push_str("<div style=\"padding:0 8px;min-height:18px;");
+            out.push_str(style);
+            out.push_str("\">");
+            out.push_str(&escape_html(&body.shown[i]));
+            out.push_str("</div>");
+        }
+        out.push_str("</div>");
+    }
+    out.push_str("</div>");
+    out
 }
 
 /// A file's title: its path, and how many lines it adds and removes.

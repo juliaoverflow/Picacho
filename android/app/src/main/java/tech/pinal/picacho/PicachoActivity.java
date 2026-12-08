@@ -282,6 +282,15 @@ public final class PicachoActivity extends GpuiInputActivity {
     }
 
     @Override
+    public void onRequestPermissionsResult(
+            int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == Dictation.PERMISSION_REQUEST) {
+            Dictation.permissionResult(grantResults);
+        }
+    }
+
+    @Override
     protected void onStop() {
         onScreen = false;
         super.onStop();

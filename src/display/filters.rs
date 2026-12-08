@@ -1375,7 +1375,7 @@ impl MailApp {
                 act(FilterAction::ToggleVacation(id.clone())),
                 cx,
             ));
-            if v.on {
+            page = self.shown_with(page, v.on, t!("filters-vacation-reply"), |mut page| {
                 page = page
                     .child(self.setting(
                         t!("filters-subject"),
@@ -1452,7 +1452,8 @@ impl MailApp {
                         ),
                     );
                 }
-            }
+                page
+            });
         }
         page = page.child(self.filters_footer(&id, ui, state, None, cx));
         page.into_any_element()

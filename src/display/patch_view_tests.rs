@@ -254,3 +254,184 @@ fn conversations_show_as_a_tree_of_replies(cx: &mut TestAppContext) {
     frame(cx);
     assert!(cx.debug_bounds("thread-current").is_none());
 }
+
+/// Opens the patch message as plain text.
+fn open_patch(view: &Entity<MailApp>, account: &str, cx: &mut VisualTestContext) -> String {
+    let id = format!("{account}:patch");
+    act(view, Action::Select(id.clone()), cx);
+    view.update(cx, |this, _| {
+        let m = this.selected_mail().unwrap();
+        let mut options = this.reading_options(&m);
+        options.html = false;
+        *this.options_cache.borrow_mut() = Some((m.id.clone(), options));
+    });
+    frame(cx);
+    id
+}
+
+#[gpui::test]
+fn a_patchs_lines_select_and_copy_without_their_numbers(cx: &mut TestAppContext) {
+    let (view, cx, account) = opened(cx);
+    open_patch(&view, &account, cx);
+    let block = cx.debug_bounds("patch-block").expect("drawn as a diff");
+    // Across the block, from its first line's text to its last's: past
+    // the two columns of line numbers.
+    let start = point(block.left() + px(90.), block.top() + px(8.));
+    let end = point(block.right() - px(40.), block.bottom() - px(8.));
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    let selected = cx.update(gpui_base::TextSelection::selected_text);
+    assert!(selected.contains("-    show(rows);"), "{selected:?}");
+    assert!(
+        selected.contains("+    let folded = fold(rows);"),
+        "{selected:?}"
+    );
+    // Each line as written: no line numbers before it.
+    assert!(
+        selected.lines().any(|l| l == "     let rows = thread();"),
+        "{selected:?}"
+    );
+}
+
+#[gpui::test]
+fn find_keeps_a_patchs_colors_and_replaced_lines_mark_their_words(cx: &mut TestAppContext) {
+    let body = super::patch_view::prepare(PATCH).unwrap();
+    let html = super::patch_view::to_html(&body);
+    assert!(
+        html.contains("background:#ffebe9\">-    show(rows);"),
+        "{html}"
+    );
+    assert!(html.contains("background:#e6ffec\">+    show(folded);"));
+    assert!(!html.contains(">10<"), "no line numbers");
+    // Nothing in the message becomes markup.
+    let hostile = "<b>x</b>\n@@ -1 +1 @@\n-<script>a</script>\n+<img src=x>\n";
+    let html = super::patch_view::to_html(&super::patch_view::prepare(hostile).unwrap());
+    assert!(!html.contains("<script>") && !html.contains("<img") && !html.contains("<b>"));
+    // "show(rows)" became "show(folded)": the word, not the line.
+    let removed = (0..body.patch.lines.len())
+        .find(|&i| body.patch.raw(PATCH, i) == "-    show(rows);")
+        .unwrap();
+    let added = (0..body.patch.lines.len())
+        .find(|&i| body.patch.raw(PATCH, i) == "+    let folded = fold(rows);")
+        .unwrap();
+    assert_eq!(
+        crate::manage::patch::replaced_pairs(&body.patch.lines)[0],
+        (removed, added)
+    );
+
+    let (view, cx, account) = opened(cx);
+    open_patch(&view, &account, cx);
+    act(&view, Action::Tools(tools::ToolAction::FindOpen), cx);
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.find.input, "folded", w, cx)
+    });
+    cx.run_until_parked();
+    frame(cx);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.find.count.get(), 2);
+        let (_, shown, ..) = this.prepared_html.borrow().clone().expect("shown as HTML");
+        assert!(shown.contains("background:#e6ffec"), "the diff's colors");
+    });
+}
+
+#[gpui::test]
+fn a_grouped_list_opens_conversations_as_trees(cx: &mut TestAppContext) {
+    let (view, cx, account) = opened(cx);
+    view.update(cx, |this, cx| {
+        this.org.threaded = true;
+        this.filter(cx);
+    });
+    act(&view, Action::SetThreadTree(true), cx);
+    let short =
+        |this: &MailApp, i: usize| this.messages[i].id.rsplit(':').next().unwrap().to_owned();
+    // Closed: the conversation's newest message as its row, with a chevron.
+    let (head, listed) = view.read_with(cx, |this, _| {
+        let listed: Vec<String> = this.visible.iter().map(|&i| short(this, i)).collect();
+        let head = *this
+            .visible
+            .iter()
+            .find(|&&i| this.messages[i].id.ends_with(":d"))
+            .expect("the newest Plans message");
+        assert_eq!(this.list_tree.get(&head).map(|t| t.head), Some(Some(false)));
+        (head, listed)
+    });
+    assert_eq!(listed, ["patch", "d"], "one row a conversation");
+    frame(cx);
+    let selector = |id: &str| -> &'static str {
+        Box::leak(format!("thread-toggle-{account}:{id}").into_boxed_str())
+    };
+    assert!(cx.debug_bounds(selector("d")).is_some());
+    // Open: its messages in reply order, each indented under its parent.
+    act(&view, Action::ToggleListThread(head), cx);
+    view.read_with(cx, |this, _| {
+        let shown: Vec<(String, usize)> = this
+            .visible
+            .iter()
+            .map(|&i| {
+                (
+                    short(this, i),
+                    this.list_tree.get(&i).map_or(9, |t| t.depth),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("patch".into(), 9),
+                ("root".into(), 0),
+                ("b".into(), 1),
+                ("d".into(), 2),
+                ("c".into(), 1)
+            ]
+        );
+        let root = this.visible[1];
+        assert_eq!(
+            this.thread_counts.get(&root),
+            Some(&4),
+            "counted on its head"
+        );
+    });
+    frame(cx);
+    assert!(
+        cx.debug_bounds(selector("root")).is_some(),
+        "the head closes it"
+    );
+    // Kept on this computer, so it's open next time.
+    let kept = view.read_with(cx, |this, _| {
+        this.backend
+            .store
+            .preference(thread::OPEN_THREADS_PREFERENCE)
+            .unwrap_or_default()
+    });
+    assert_eq!(kept, format!(r#"["{account}:d"]"#));
+    // Picacho started again on the same data: still open.
+    let store = view.read_with(cx, |this, _| this.backend.store.clone());
+    let again = cx.update(|w, cx| cx.new(|cx| MailApp::new(store, w, cx)));
+    cx.run_until_parked();
+    again.read_with(cx, |this, _| {
+        assert!(this.open_threads.contains(&format!("{account}:d")));
+        assert!(this.thread_tree, "the tree setting too");
+    });
+    // Closed again from its head (its first message now).
+    let root = view.read_with(cx, |this, _| this.visible[1]);
+    act(&view, Action::ToggleListThread(root), cx);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.visible.len(), 2);
+        assert_eq!(
+            this.backend
+                .store
+                .preference(thread::OPEN_THREADS_PREFERENCE)
+                .as_deref(),
+            Some("[]")
+        );
+    });
+    // Without trees, a grouped list is as before.
+    act(&view, Action::ToggleListThread(head), cx);
+    act(&view, Action::SetThreadTree(false), cx);
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.visible.len(), 2);
+        assert!(this.list_tree.is_empty());
+    });
+}

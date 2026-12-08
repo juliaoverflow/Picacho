@@ -38,8 +38,6 @@ compose-rules-blocked = Não enviada: a regra “{ $rule }” exige criptografia
 
 compose-rules-blocked-conflict = A regra “{ $openpgp_rule }” exige OpenPGP para { $openpgp_address } e a regra “{ $smime_rule }” exige S/MIME para { $smime_address }: uma mesma mensagem não pode ser as duas coisas. Envie mensagens separadas.
 
-compose-rules-refused-cleartext = Não enviada: a regra “{ $rule }” exige e-mail criptografado para { $who }, e isto só pode ser enviado sem criptografia.
-
 composer-rules-encryption-required = A criptografia continua ativada: a regra “{ $rule }” a exige para { $who }.
 
 composer-rules-kind-required = A regra “{ $rule }” exige criptografia { $kind }.
@@ -149,3 +147,15 @@ recipient-rules-effect-prefers = Criptografada com { $kind } quando possível
 recipient-rules-effect-requires = Sempre criptografada com { $kind }
 
 recipient-rules-effect-from = De { $sender }
+
+compose-rules-revocation-unchecked = não foi possível verificar o certificado S/MIME de { $address } na lista de revogação do emissor ({ $why })
+
+composer-rules-revocation-checked-when-sent = O certificado S/MIME de { $address } é verificado na lista de revogação do emissor no envio: a mensagem não sairá se isso não for possível.
+
+composer-rules-revocation-unknown = Nenhuma lista de revogação aqui cobre ainda o certificado S/MIME de { $address } ({ $why }): a lista do emissor é baixada no envio.
+
+recipient-rules-check-revocation = Só quando a revogação puder ser verificada
+
+recipient-rules-check-revocation-caption = Com S/MIME: enviada só quando a lista de revogação atual do emissor confirmar que o certificado de cada destinatário não foi revogado.
+
+recipient-rules-effect-revocation = Revogação verificada

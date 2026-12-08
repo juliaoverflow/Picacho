@@ -184,3 +184,8 @@ organize-extensions-sending = 正在发送到 { $name }…
 organize-extensions-answered = { $name }：{ $log }
 organize-extensions-sent = 已将 { $count } 封邮件发送到 { $name }。
 organize-extensions-refused = 它请求了 { $count } 项不被允许的操作，已略过。
+
+# A conversation's row in the message list, shown as a tree of its replies
+organize-open-conversation = 展开会话
+
+organize-close-conversation = 收起会话

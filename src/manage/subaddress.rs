@@ -17,7 +17,7 @@
 /// What separates the mailbox from its tag.
 pub const SEPARATOR: char = '+';
 
-use crate::manage::model::{Account, Mail};
+use crate::manage::model::{Account, Draft, Mail};
 
 /// The longest tag made or taken. A local part may be 64 octets (RFC 5321
 /// §4.5.3.1.1); this leaves the mailbox's own name room.
@@ -106,15 +106,26 @@ fn same_domain(a: &str, b: &str) -> bool {
 
 /// The account's addresses that plus addressing works for: (the other
 /// address's `Identity::id`, or empty for the account's own, the address).
+/// Not a shared or another's mailbox it sends as (`Identity::delegated`):
+/// the servers that grant that (Exchange's Send As) send from the
+/// mailbox's own address only, and a refusal of a tag there couldn't be
+/// told from a refusal of the permission itself.
 fn own_addresses(a: &Account) -> impl Iterator<Item = (&str, &str)> {
-    std::iter::once(("", a.email.trim()))
-        .chain(a.identities.iter().map(|i| (i.id.as_str(), i.email.trim())))
+    std::iter::once(("", a.email.trim())).chain(
+        a.identities
+            .iter()
+            .filter(|i| !i.delegated())
+            .map(|i| (i.id.as_str(), i.email.trim())),
+    )
 }
 
-/// Whether `address` is exactly one of the account's addresses.
+/// Whether `address` is exactly one of the account's addresses, shared
+/// and others' mailboxes it sends as included.
 fn exact_own(address: &str, a: &Account) -> bool {
     let address = address.trim();
-    own_addresses(a).any(|(_, own)| !own.is_empty() && own.eq_ignore_ascii_case(address))
+    std::iter::once(a.email.trim())
+        .chain(a.identities.iter().map(|i| i.email.trim()))
+        .any(|own| !own.is_empty() && own.eq_ignore_ascii_case(address))
 }
 
 /// Which of the account's addresses `address` is a plus address of, with
@@ -159,6 +170,147 @@ pub fn reply_tag(m: &Mail, a: &Account) -> Option<(String, String)> {
         .iter()
         .filter(|x| mailbox.is_none_or(|own| tag_of(x, own).is_some()))
         .find_map(|x| sender_tag(x, a))
+}
+
+/// Where the addresses whose outgoing server refused to send from their
+/// plus addresses are kept: a JSON array of them, lowercase.
+pub const REFUSED_PREFERENCE: &str = "plus_address_refused";
+
+/// The most addresses kept as refused; the oldest go first.
+const MAX_REFUSED: usize = 256;
+
+/// What servers answer when a message's From isn't an address the mailbox
+/// may send from, besides those for another's mailbox
+/// (`delegation::refused`): JMAP's `forbiddenFrom` (RFC 8621 §7.5), and
+/// servers that check From against the address signed in.
+const REFUSALS: &[&str] = &[
+    "forbiddenfrom",
+    "from header",
+    "header from",
+    "from address",
+    "sender address rejected",
+    "not owned by",
+    "not authorized to send",
+    "not authorised to send",
+    "not permitted to send",
+];
+
+/// The addresses whose server refused their plus addresses
+/// (`REFUSED_PREFERENCE`), lowercase, oldest first.
+pub fn refused_addresses(store: &crate::manage::store::Store) -> Vec<String> {
+    store
+        .preference(REFUSED_PREFERENCE)
+        .and_then(|json| serde_json::from_str::<Vec<String>>(&json).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|a| parts(a).is_some())
+        .take(MAX_REFUSED)
+        .collect()
+}
+
+/// Whether the account's address `identity` names (`Identity::id`, or
+/// empty for the account's own) goes from plus addresses: its server
+/// hasn't refused them (`refused`, from `refused_addresses`).
+pub fn usable(refused: &[String], a: &Account, identity: &str) -> bool {
+    let address = match identity {
+        "" => a.email.as_str(),
+        id => match a.identity(id) {
+            Some(i) => i.email.as_str(),
+            None => return false,
+        },
+    };
+    !refused_before(refused, address)
+}
+
+/// Whether `address`'s server refused its plus addresses before.
+pub fn refused_before(refused: &[String], address: &str) -> bool {
+    let address = address.trim();
+    refused.iter().any(|r| r.eq_ignore_ascii_case(address))
+}
+
+/// Notes that `address`'s server refused (`refused: true`) or took one of
+/// its plus addresses, so replies from it stop, or start again, going
+/// from the plus address they came to.
+pub fn note_refusal(
+    store: &crate::manage::store::Store,
+    address: &str,
+    refused: bool,
+) -> anyhow::Result<()> {
+    static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _saving = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+    let address = address.trim().to_lowercase();
+    if parts(&address).is_none() {
+        return Ok(());
+    }
+    let mut all = refused_addresses(store);
+    if refused_before(&all, &address) == refused {
+        return Ok(());
+    }
+    all.retain(|a| *a != address);
+    if refused {
+        all.push(address);
+        let over = all.len().saturating_sub(MAX_REFUSED);
+        all.drain(..over);
+    }
+    store.set_preference(REFUSED_PREFERENCE, &serde_json::to_string(&all)?)
+}
+
+/// The outgoing server wouldn't send `address`, a plus address of
+/// `mailbox`'s. Nothing was sent; the server's own answer stays in the
+/// error's chain.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refused {
+    /// The plus address From named.
+    pub address: String,
+    /// The address it is a plus address of.
+    pub mailbox: String,
+}
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&t!(
+            "manage-subaddress-refused",
+            address = self.address.clone()
+        ))
+    }
+}
+impl std::error::Error for Refused {}
+
+/// Whether an error is a server's refusal of the address in From
+/// (`REFUSALS`, `delegation::refused`).
+pub fn refused(e: &anyhow::Error) -> bool {
+    crate::manage::delegation::refused(e) || crate::manage::delegation::mentions(e, REFUSALS)
+}
+
+/// After sending `d` from `a` went as `result` says: a refusal of the plus
+/// address in From is said as such (`Refused`) and noted, so replies from
+/// that address stop going from plus addresses; a plus address that went
+/// is noted too, so they start again. Anything else is as it was.
+pub fn after_sending<T>(
+    store: &crate::manage::store::Store,
+    a: &Account,
+    d: &Draft,
+    result: anyhow::Result<T>,
+) -> anyhow::Result<T> {
+    let (Ok(address), Ok(mailbox)) = (
+        crate::sync::smtp::from_address(a, d),
+        crate::sync::smtp::mailbox_address(a, d),
+    ) else {
+        return result;
+    };
+    if address.eq_ignore_ascii_case(&mailbox) {
+        return result;
+    }
+    match result {
+        Ok(v) => {
+            let _ = note_refusal(store, &mailbox, false);
+            Ok(v)
+        }
+        Err(e) if e.downcast_ref::<Refused>().is_none() && refused(&e) => {
+            let _ = note_refusal(store, &mailbox, true);
+            Err(e.context(Refused { address, mailbox }))
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Mailbox providers whose domain says nothing of whom an address was
@@ -427,6 +579,117 @@ mod tests {
         assert_eq!(reply_tag(&m, &a), None);
         let m = mail("ana@x.org", "me+@example.com", "", "");
         assert_eq!(reply_tag(&m, &a), None);
+    }
+
+    /// A shared mailbox sent as (Send As, Send on Behalf) takes no tag: not
+    /// replied from with one, though mail sent to it as it is still counts.
+    #[test]
+    fn shared_mailboxes_take_no_tag() {
+        let mut a = account();
+        a.identities.push(crate::manage::model::Identity {
+            id: "sales".into(),
+            email: "sales@example.com".into(),
+            delegation: crate::manage::model::Delegation::SendAs,
+            ..Default::default()
+        });
+        assert_eq!(sender_tag("sales+x@example.com", &a), None);
+        let m = mail("ana@x.org", "sales+x@example.com", "", "");
+        assert_eq!(reply_tag(&m, &a), None);
+        let m = mail(
+            "ana@x.org",
+            "sales@example.com, me+shop@example.com",
+            "",
+            "",
+        );
+        assert_eq!(reply_tag(&m, &a), None);
+        let d = Draft {
+            identity: "sales".into(),
+            plus_tag: "x".into(),
+            ..Draft::default()
+        };
+        assert_eq!(
+            crate::sync::smtp::from_address(&a, &d).unwrap(),
+            "sales@example.com"
+        );
+    }
+
+    /// A server's refusal of the plus address in From is said as such and
+    /// noted, so replies stop going from that address's plus addresses; a
+    /// plus address that goes notes that they work again. Other errors,
+    /// and drafts without a tag, are as they were.
+    #[test]
+    fn refused_plus_addresses_are_said_and_noted() -> anyhow::Result<()> {
+        let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
+        let store = crate::manage::store::Store::open(&p)?;
+        let a = account();
+        let tagged = Draft {
+            to: "ana@x.org".into(),
+            plus_tag: "shop".into(),
+            ..Draft::default()
+        };
+        for answer in [
+            "554 5.2.252 SendAsDenied; me@example.com not allowed to send as me+shop@example.com",
+            "The server didn't send the message: From isn't allowed (forbiddenFrom)",
+            "550 5.7.1 Sender address rejected: not owned by user me@example.com",
+        ] {
+            let _ = note_refusal(&store, "me@example.com", false);
+            let e =
+                after_sending::<()>(&store, &a, &tagged, Err(anyhow::anyhow!(answer))).unwrap_err();
+            assert_eq!(
+                e.downcast_ref::<Refused>(),
+                Some(&Refused {
+                    address: "me+shop@example.com".into(),
+                    mailbox: "me@example.com".into(),
+                }),
+                "{answer}"
+            );
+            assert!(
+                format!("{e:#}").contains(answer),
+                "the server's answer stays"
+            );
+            let refused = refused_addresses(&store);
+            assert_eq!(refused, ["me@example.com"]);
+            assert!(!usable(&refused, &a, ""));
+            assert!(usable(&refused, &a, "desk"), "only that address");
+            // Not said twice, nor taken for a delegation's refusal.
+            let again = after_sending::<()>(&store, &a, &tagged, Err(e)).unwrap_err();
+            assert!(
+                crate::manage::delegation::explain(&a, &tagged, again)
+                    .downcast_ref::<crate::manage::delegation::Denied>()
+                    .is_none()
+            );
+        }
+        // Anything else is as it was.
+        let e = after_sending::<()>(&store, &a, &tagged, Err(anyhow::anyhow!("timed out")))
+            .unwrap_err();
+        assert!(e.downcast_ref::<Refused>().is_none());
+        let plain = Draft {
+            plus_tag: String::new(),
+            ..tagged.clone()
+        };
+        let e =
+            after_sending::<()>(&store, &a, &plain, Err(anyhow::anyhow!("5.2.252"))).unwrap_err();
+        assert!(
+            e.downcast_ref::<Refused>().is_none(),
+            "no tag, no refusal of one"
+        );
+        // One that goes: replies go from plus addresses again.
+        after_sending(&store, &a, &tagged, Ok(()))?;
+        assert!(refused_addresses(&store).is_empty());
+        // Kept to the newest few, and nothing that isn't an address.
+        for i in 0..MAX_REFUSED + 5 {
+            note_refusal(&store, &format!("m{i}@example.com"), true)?;
+        }
+        note_refusal(&store, "not an address", true)?;
+        let kept = refused_addresses(&store);
+        assert_eq!(kept.len(), MAX_REFUSED);
+        assert_eq!(kept.last().map(String::as_str), Some("m260@example.com"));
+        assert!(!refused_before(&kept, "m0@example.com"));
+        store.set_preference(REFUSED_PREFERENCE, "{not json")?;
+        assert!(refused_addresses(&store).is_empty());
+        drop(store);
+        let _ = std::fs::remove_dir_all(&p);
+        Ok(())
     }
 
     #[test]

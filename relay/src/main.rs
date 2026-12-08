@@ -354,15 +354,24 @@ async fn serve(config: Config) -> Result<(), String> {
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(SAVE_EVERY).await;
-                if let Some(gmail) = &gmail
-                    && let Err(e) = gmail.save(now_unix())
-                {
-                    eprintln!("relay: couldn't keep Gmail's registrations: {e}");
-                }
-                if let Some(proton) = &proton
-                    && let Err(e) = proton.save(now_unix())
-                {
-                    eprintln!("relay: couldn't keep Proton's registrations: {e}");
+                // Written and synced to disk on the blocking pool, not on
+                // a worker serving requests.
+                let (gmail, proton) = (gmail.clone(), proton.clone());
+                let saved = tokio::task::spawn_blocking(move || {
+                    if let Some(gmail) = &gmail
+                        && let Err(e) = gmail.save(now_unix())
+                    {
+                        eprintln!("relay: couldn't keep Gmail's registrations: {e}");
+                    }
+                    if let Some(proton) = &proton
+                        && let Err(e) = proton.save(now_unix())
+                    {
+                        eprintln!("relay: couldn't keep Proton's registrations: {e}");
+                    }
+                })
+                .await;
+                if let Err(e) = saved {
+                    eprintln!("relay: saving registrations failed: {e}");
                 }
             }
         });

@@ -1676,3 +1676,5 @@ manage-delegation-copy-unreachable = A cópia desta mensagem está nos seus pró
 manage-delegation-copy-access-declined = A Microsoft não deu ao Picacho acesso para enviar de caixas de correio compartilhadas, então as cópias delas não podem ser guardadas nos próprios Enviados.
 
 manage-delegation-no-shared-list = Somente contas do Exchange podem listar as caixas de correio compartilhadas que você pode abrir.
+
+manage-subaddress-refused = O servidor de saída não enviou do endereço com + { $address }.

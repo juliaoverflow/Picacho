@@ -72,3 +72,28 @@ preview-pdf-page-size-invalid = حجم هذه الصفحة غير صالح.
 preview-pdf-page-unreadable = تعذّر رسم هذه الصفحة.
 preview-pdf-too-slow = استغرق رسم هذه الصفحة وقتًا طويلًا، فأُوقف.
 preview-pdf-renderer-stopped = تعذّر رسم صفحات ملف PDF: توقف الرسم، ربما لأن الملف يحتاج إلى ذاكرة كبيرة جدًا.
+
+preview-document = المستند
+preview-summary-word = { $blocks ->
+        [one] مستند · فقرة واحدة
+        [two] مستند · فقرتان
+        [few] مستند · { $blocks } فقرات
+        [many] مستند · { $blocks } فقرة
+       *[other] مستند · { $blocks } فقرة
+    }
+preview-summary-sheets = { $sheets ->
+        [one] ورقة واحدة
+        [two] ورقتان
+        [few] { $sheets } أوراق
+        [many] { $sheets } ورقة
+       *[other] { $sheets } ورقة
+    }
+preview-sheet-number = الورقة { $n }
+preview-pdf-encrypted-ask = ملف PDF هذا محمي بكلمة مرور. اكتبها لعرض صفحاته ونصه.
+preview-pdf-password = كلمة المرور
+preview-pdf-unlock = فتح
+preview-pdf-wrong-password = كلمة المرور هذه لا تفتح ملف PDF هذا.
+preview-pdf-password-kept = تُستخدم كلمة المرور لفتح ملف PDF هذا هنا فقط، وتُنسى عند إغلاق المعاينة.
+preview-pdf-unsupported-encryption = ملف PDF هذا مشفّر بطريقة لا يستطيع Picacho قراءتها.
+preview-pdf-text-progress = جارٍ قراءة نص ملف PDF: الصفحة { $page } من { $count }…
+preview-pdf-no-text = لا يحتوي ملف PDF هذا على نص يمكن قراءته: قد تكون صفحاته صورًا (مسحًا ضوئيًا).

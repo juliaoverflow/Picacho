@@ -8805,6 +8805,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-avf-audio"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "13a380031deed8e99db00065c45937da434ca987c034e13b87e4441f9e4090be"
+dependencies = [
+ "bitflags 2.13.2",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
 name = "objc2-cloud-kit"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10066,6 +10077,7 @@ name = "picacho"
 version = "0.2.0"
 dependencies = [
  "aes-gcm 0.11.1",
+ "aho-corasick",
  "android-activity",
  "android-native-keyring-store",
  "android_logger",
@@ -10086,6 +10098,7 @@ dependencies = [
  "block2 0.6.2",
  "boa_engine",
  "bytemuck",
+ "bytes",
  "candle-core",
  "candle-nn",
  "card-backend",
@@ -10096,6 +10109,7 @@ dependencies = [
  "cursor-icon",
  "data-url",
  "directories",
+ "dispatch2",
  "ed25519-dalek 2.2.0",
  "embed-resource",
  "encoding_rs",
@@ -10157,6 +10171,7 @@ dependencies = [
  "objc",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-avf-audio",
  "objc2-core-ml",
  "objc2-foundation 0.3.2",
  "objc2-local-authentication",
@@ -10687,7 +10702,7 @@ dependencies = [
 [[package]]
 name = "protected_email_bridge"
 version = "0.1.0"
-source = "git+https://github.com/pinaltech/Protected-Email-Bridge?rev=05bfe931be73383b22eda5edab936c5d2580c6b3#05bfe931be73383b22eda5edab936c5d2580c6b3"
+source = "git+https://github.com/pinaltech/Protected-Email-Bridge?rev=a47b054410627dc73841420b66ef9a84dbbfa4ef#a47b054410627dc73841420b66ef9a84dbbfa4ef"
 dependencies = [
  "aes-gcm 0.11.1",
  "argon2 0.6.0",

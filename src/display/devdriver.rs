@@ -161,7 +161,6 @@ fn run(
                 Some("network") => Action::SettingsPage(Page::Network),
                 Some("translation") => Action::SettingsPage(Page::Translation),
                 Some("developer") => Action::SettingsPage(Page::Developer),
-                Some("diagnostics") => Action::SettingsPage(Page::Diagnostics),
                 Some("fwdopen") => match this.forwarding.first() {
                     Some(f) => Action::ToggleForwarding(f.id.clone()),
                     None => return,

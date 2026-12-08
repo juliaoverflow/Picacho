@@ -104,13 +104,32 @@ fn register_app_id() {
 /// below is for.
 const MAILTO_COMMAND: &str = r"Software\Classes\Picacho.mailto\shell\open\command";
 
-/// The `shell\open\command` value for this executable.
+/// The `shell\open\command` value for this executable's links
+/// (`mailto:`, `picacho:`). Windows puts the link in for `%1` without
+/// escaping quotes in it, so it could end the argument and add its own:
+/// `--link` takes the one argument after it and reads nothing more
+/// (`launch::LINK_FLAG`).
 fn open_command() -> Option<String> {
     let exe = std::env::current_exe().ok()?;
-    Some(format!("\"{}\" \"%1\"", exe.to_string_lossy()))
+    Some(format!(
+        "\"{}\" {} \"%1\"",
+        exe.to_string_lossy(),
+        crate::display::launch::LINK_FLAG
+    ))
 }
 
-/// The executable an `"exe" "%1"` command runs.
+/// The `shell\open\command` value for this executable's files (`.eml`,
+/// `.msg`): after `--`, never a flag (`launch::END_OF_OPTIONS`).
+fn file_command() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    Some(format!(
+        "\"{}\" {} \"%1\"",
+        exe.to_string_lossy(),
+        crate::display::launch::END_OF_OPTIONS
+    ))
+}
+
+/// The executable an `"exe" … "%1"` command runs.
 fn command_exe(command: &str) -> Option<std::path::PathBuf> {
     let rest = command.trim().strip_prefix('"')?;
     Some(std::path::PathBuf::from(&rest[..rest.find('"')?]))
@@ -128,8 +147,17 @@ pub fn register_default_app_if_unclaimed() {
             .open(MAILTO_COMMAND)
             .and_then(|key| key.get_string(""))
             .ok();
+        // Another picacho.exe's (this one's, registered by an earlier
+        // version with another command, is registered again).
+        let this = std::env::current_exe().ok();
         let claimed_elsewhere = current.as_deref().is_some_and(|c| {
-            !c.eq_ignore_ascii_case(&ours) && command_exe(c).is_some_and(|exe| exe.is_file())
+            !c.eq_ignore_ascii_case(&ours)
+                && command_exe(c).is_some_and(|exe| {
+                    exe.is_file()
+                        && this.as_deref().is_none_or(|this| {
+                            !exe.as_os_str().eq_ignore_ascii_case(this.as_os_str())
+                        })
+                })
         });
         if current
             .as_deref()
@@ -147,7 +175,7 @@ pub fn register_default_app_if_unclaimed() {
 /// portable builds alike can be chosen there without administrator rights
 /// (Windows asks the person, never Picacho, to make it the default).
 pub fn register_default_app() {
-    let Some(command) = open_command() else {
+    let (Some(command), Some(file_command)) = (open_command(), file_command()) else {
         return;
     };
     let Ok(exe) = std::env::current_exe() else {
@@ -181,7 +209,7 @@ pub fn register_default_app() {
     set(
         r"Software\Classes\Picacho.eml\shell\open\command",
         "",
-        &command,
+        &file_command,
     );
     set(r"Software\Classes\.eml\OpenWithProgids", "Picacho.eml", "");
 
@@ -190,7 +218,7 @@ pub fn register_default_app() {
     set(
         r"Software\Classes\Picacho.msg\shell\open\command",
         "",
-        &command,
+        &file_command,
     );
     set(r"Software\Classes\.msg\OpenWithProgids", "Picacho.msg", "");
 

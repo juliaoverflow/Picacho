@@ -395,8 +395,10 @@ impl<T: Read + Write> PopSession<T> {
     }
     pub(crate) fn multiline(&mut self, max: usize) -> Result<Vec<u8>> {
         let mut result = Vec::new();
+        // One line's buffer for them all, not one a line.
+        let mut line = Vec::new();
         loop {
-            let mut line = Vec::new();
+            line.clear();
             let n = self
                 .reader
                 .by_ref()
@@ -410,14 +412,17 @@ impl<T: Read + Write> PopSession<T> {
             if line == b".\r\n" || line == b".\n" {
                 break;
             }
-            if line.starts_with(b"..") {
-                line.remove(0);
-            }
+            // A leading dot doubled is one (not shifted out in place).
+            let line = if line.starts_with(b"..") {
+                &line[1..]
+            } else {
+                &line[..]
+            };
             ensure!(
                 result.len() + line.len() <= max,
                 t!("sync-pop-pop3-response-exceeds-the-download-limit")
             );
-            result.extend(line);
+            result.extend_from_slice(line);
         }
         Ok(result)
     }
@@ -659,7 +664,7 @@ pub(crate) fn pop_login(
     // The account's, for what is noted of the server too.
     let _route = super::proxy::scope(&a.id);
     let s = pop_login_inner(a, password, tls)?;
-    // What it can do once signed in, for Settings → Diagnostics.
+    // What it can do once signed in, for Settings → Developer → Sync Diagnostics.
     let mechanisms: Vec<&str> = s
         .caps
         .iter()

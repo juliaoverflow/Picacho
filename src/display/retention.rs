@@ -364,17 +364,26 @@ impl MailApp {
             .iter()
             .filter(|a| Backend::can_manage_folders(a))
             .collect();
-        if s.archive.granularity != Granularity::Single && foldered.len() > 1 {
-            for a in foldered {
-                rows = rows.row(self.switch_setting(
-                    &a.email,
-                    "",
-                    format!("retention-archive-{}", a.id),
-                    !s.archive.off_for.contains(&a.id),
-                    act(RetentionAction::ToggleArchiveAccount(a.id.clone())),
-                    cx,
-                ));
-            }
+        if foldered.len() > 1 {
+            let shown = s.archive.granularity != Granularity::Single;
+            rows = self.shown_with(
+                rows,
+                shown,
+                t!("retention-file-archived-mail"),
+                |mut rows| {
+                    for a in foldered {
+                        rows = rows.row(self.switch_setting(
+                            &a.email,
+                            "",
+                            format!("retention-archive-{}", a.id),
+                            !s.archive.off_for.contains(&a.id),
+                            act(RetentionAction::ToggleArchiveAccount(a.id.clone())),
+                            cx,
+                        ));
+                    }
+                    rows
+                },
+            );
         }
         self.settings_group(t!("retention-archiving"), rows)
     }

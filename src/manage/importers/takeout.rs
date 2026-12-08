@@ -928,13 +928,60 @@ pub(super) struct SharedPass<R> {
     pub read_error: Option<anyhow::Error>,
 }
 
+/// The most places imported at once by `read_shared`: each runs on a
+/// thread of its own (an account's import, with a connection of its own),
+/// and a crafted file can name `MAX_PLACES` labels.
+const PLACES_AT_ONCE: usize = 16;
+
+/// `read_shared_once` for `PLACES_AT_ONCE` of `places` at a time, `source`
+/// read again for each group. A group whose reading failed or was stopped
+/// ends it: the places after it say their import failed (`None`).
+pub(super) fn read_shared<R: Send>(
+    source: &Packed,
+    places: &[Vec<String>],
+    cancel: &AtomicBool,
+    consume: &(dyn Fn(usize, &mut Feed<'_>) -> R + Sync),
+) -> SharedPass<R> {
+    if places.len() <= PLACES_AT_ONCE {
+        return read_shared_once(source, places, cancel, consume);
+    }
+    let mut out = SharedPass {
+        results: Vec::with_capacity(places.len()),
+        too_large: 0,
+        read_error: None,
+    };
+    for (n, group) in places.chunks(PLACES_AT_ONCE).enumerate() {
+        let first = n * PLACES_AT_ONCE;
+        let pass = read_shared_once(
+            source,
+            group,
+            cancel,
+            &move |i: usize, feed: &mut Feed<'_>| consume(first + i, feed),
+        );
+        // The same messages each time: counted once.
+        if n == 0 {
+            out.too_large = pass.too_large;
+        }
+        out.results.extend(pass.results);
+        let ended = pass.read_error.is_some() || cancel.load(Ordering::Relaxed);
+        if out.read_error.is_none() {
+            out.read_error = pass.read_error;
+        }
+        if ended {
+            break;
+        }
+    }
+    out.results.resize_with(places.len(), || None);
+    out
+}
+
 /// Reads `source` once, handing each message to the imports of each of
 /// `places` it's in, with its marks: `consume` runs each place's import
 /// (with its index) on a thread of its own, fed as reading goes. At most
 /// `IN_FLIGHT` bytes of messages (with the imports' copies of them) wait
 /// between reading and importing, but for one message larger than that
 /// on its own.
-pub(super) fn read_shared<R: Send>(
+fn read_shared_once<R: Send>(
     source: &Packed,
     places: &[Vec<String>],
     cancel: &AtomicBool,
@@ -1280,6 +1327,42 @@ pub(super) mod tests {
             feed(&mut |_| Ok(())).is_ok()
         });
         assert!(pass.read_error.is_some());
+        let _ = std::fs::remove_dir_all(dir);
+        Ok(())
+    }
+
+    /// Many labels are imported a group at a time, never a thread each at
+    /// once: every place still gets its own messages, by its index.
+    #[test]
+    fn many_places_are_read_a_group_at_a_time() -> Result<()> {
+        let dir =
+            std::env::temp_dir().join(format!("picacho-takeout-many-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join("all.mbox");
+        std::fs::write(&file, sample_mbox())?;
+        let source = Packed::File(file);
+        let mut places: Vec<Vec<String>> = (0..40).map(|i| vec![format!("None {i}")]).collect();
+        places[37] = vec!["Work".to_owned(), "Clients".to_owned()];
+        let running = std::sync::atomic::AtomicUsize::new(0);
+        let most = std::sync::atomic::AtomicUsize::new(0);
+        let pass = read_shared(&source, &places, &AtomicBool::new(false), &|i, feed| {
+            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+            most.fetch_max(now, Ordering::SeqCst);
+            let mut n = 0;
+            let r = feed(&mut |_| {
+                n += 1;
+                Ok(())
+            });
+            running.fetch_sub(1, Ordering::SeqCst);
+            (i, r.is_ok(), n)
+        });
+        assert!(pass.read_error.is_none());
+        assert_eq!(pass.results.len(), 40);
+        for (i, r) in pass.results.iter().enumerate() {
+            let expected = if i == 37 { 1 } else { 0 };
+            assert_eq!(*r, Some((i, true, expected)), "{i}");
+        }
+        assert!(most.load(Ordering::SeqCst) <= PLACES_AT_ONCE);
         let _ = std::fs::remove_dir_all(dir);
         Ok(())
     }

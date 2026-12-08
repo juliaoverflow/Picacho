@@ -96,3 +96,113 @@ pub fn release_unused_soon() {
             .spawn(release_unused);
     }
 }
+
+/// A value made on first use and let go once unused for a while: for large
+/// tables touched now and then (a code block's grammars), which as a
+/// `LazyLock` would stay for the whole session once touched. Made again
+/// when next asked for.
+pub struct Expiring<T: 'static> {
+    make: fn() -> T,
+    idle: std::time::Duration,
+    slot: std::sync::Mutex<ExpiringSlot<T>>,
+}
+
+struct ExpiringSlot<T> {
+    value: Option<std::sync::Arc<T>>,
+    used: Option<std::time::Instant>,
+    /// Whether a thread is waiting to let the value go.
+    watched: bool,
+}
+
+impl<T: Send + Sync + 'static> Expiring<T> {
+    pub const fn new(make: fn() -> T, idle: std::time::Duration) -> Self {
+        Self {
+            make,
+            idle,
+            slot: std::sync::Mutex::new(ExpiringSlot {
+                value: None,
+                used: None,
+                watched: false,
+            }),
+        }
+    }
+
+    /// The value, made now if it isn't kept. Holding the `Arc` keeps it,
+    /// however long; it is let go `idle` after it was last asked for and
+    /// no one holds it.
+    pub fn get(&'static self) -> std::sync::Arc<T> {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        slot.used = Some(std::time::Instant::now());
+        if let Some(value) = &slot.value {
+            return value.clone();
+        }
+        let value = std::sync::Arc::new((self.make)());
+        slot.value = Some(value.clone());
+        if !slot.watched {
+            slot.watched = std::thread::Builder::new()
+                .name("picacho-expire".into())
+                .stack_size(256 * 1024)
+                .spawn(move || self.watch())
+                .is_ok();
+        }
+        value
+    }
+
+    /// Lets the value go once it has been idle long enough.
+    fn watch(&'static self) {
+        loop {
+            std::thread::sleep(self.idle);
+            let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.used.is_none_or(|used| used.elapsed() >= self.idle) {
+                let value = slot.value.take();
+                slot.watched = false;
+                drop(slot);
+                drop(value);
+                release_unused_soon();
+                return;
+            }
+        }
+    }
+
+    /// Whether the value is kept now (tests).
+    #[cfg(test)]
+    pub fn is_kept(&self) -> bool {
+        self.slot
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .value
+            .is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    static MADE: AtomicUsize = AtomicUsize::new(0);
+    fn make() -> Vec<u8> {
+        MADE.fetch_add(1, Ordering::Relaxed);
+        vec![1; 1024]
+    }
+    static TABLE: Expiring<Vec<u8>> = Expiring::new(make, Duration::from_millis(50));
+
+    /// Made once while in use, let go after it's idle, made again after.
+    #[test]
+    fn expiring_values_go_when_idle_and_come_back() {
+        let first = TABLE.get();
+        let again = TABLE.get();
+        assert!(std::sync::Arc::ptr_eq(&first, &again));
+        assert_eq!(MADE.load(Ordering::Relaxed), 1);
+        drop((first, again));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while TABLE.is_kept() {
+            assert!(std::time::Instant::now() < deadline, "let go");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(TABLE.get().len(), 1024);
+        assert_eq!(MADE.load(Ordering::Relaxed), 2);
+    }
+}

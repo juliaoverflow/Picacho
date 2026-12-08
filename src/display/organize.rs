@@ -557,30 +557,78 @@ impl MailApp {
     /// folder lifts no more than its limit (`Organizing::pin_limit`), the
     /// first in the list's order; more pinned elsewhere stay in place,
     /// marked.
+    ///
+    /// With conversations shown as trees, an open conversation is then
+    /// listed whole in reply order, indented (`thread::tree_rows`).
     pub(super) fn organize_rows(&mut self) {
         self.thread_counts.clear();
+        self.list_tree.clear();
         let messages = &self.messages;
         let org = &self.org;
         let extras = &self.thread_extras;
         // Mail of other folders brought in to complete a conversation
         // isn't this list's to lift.
         let pinned = |m: &Mail| !m.pending && org.is_pinned(m) && !extras.contains(&m.id);
+        let mut members = HashMap::new();
         let lifted: HashSet<usize> =
             if org.threaded && self.folder != Folder::Drafts && self.visible.len() > 1 {
-                let grouped = thread::group(messages, &self.visible, org.threads(), pinned);
+                let fresh = matches!(
+                    &self.conversation_index,
+                    Some((revision, ov, index))
+                        if *revision == messages.revision()
+                            && ov == org.threads()
+                            && index.fits(messages)
+                );
+                if !fresh {
+                    // The old one goes first: two of a long list's at once
+                    // is twice the memory.
+                    self.conversation_index = None;
+                    self.conversation_index = Some((
+                        messages.revision(),
+                        org.threads().clone(),
+                        thread::ConversationIndex::new(messages, org.threads()),
+                    ));
+                }
+                let (_, _, index) = self.conversation_index.as_ref().expect("made above");
+                let grouped =
+                    thread::group_with(messages, &self.visible, org.threads(), index, pinned);
                 self.visible = grouped.kept;
                 self.thread_counts = grouped.counts;
+                members = grouped.members;
                 grouped.marked
             } else {
+                // Not grouped: no index kept for it.
+                self.conversation_index = None;
                 self.visible
                     .iter()
                     .copied()
                     .filter(|&i| pinned(&messages[i]))
                     .collect()
             };
+        self.lift_pinned(lifted);
+        if self.thread_tree && !members.is_empty() {
+            let open = &self.open_threads;
+            let messages = &self.messages;
+            let (rows, marks) = thread::tree_rows(
+                messages,
+                &self.visible,
+                &members,
+                &mut self.thread_counts,
+                |conversation| conversation.iter().any(|&i| open.contains(&messages[i].id)),
+            );
+            self.visible = rows;
+            self.list_tree = marks;
+        }
+    }
+
+    /// Lifts the rows of `lifted` (pinned, or holding a pinned message)
+    /// above the rest, up to each folder's limit, in the list's order.
+    fn lift_pinned(&mut self, lifted: HashSet<usize>) {
         if lifted.is_empty() {
             return;
         }
+        let messages = &self.messages;
+        let org = &self.org;
         let most = org.pin_limit();
         let mut per_folder: HashMap<(&str, String), usize> = HashMap::new();
         // Stable: each part keeps the list's order.
@@ -799,6 +847,86 @@ impl MailApp {
                 Err(e) => this.notice(format!("{e:#}"), true, cx),
             },
         );
+    }
+
+    /// Opens a conversation's row in the list as a tree of its messages
+    /// (conversations shown as trees), or closes it to one row again.
+    pub(super) fn toggle_list_thread(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(m) = self.messages.get(index).cloned() else {
+            return;
+        };
+        let rows = thread::conversation(&self.messages, &m, self.org.threads());
+        let ids = rows.iter().map(|&i| self.messages[i].id.as_str());
+        if !self.open_threads.remove_all(ids) {
+            self.open_threads.insert(m.id.clone());
+        }
+        // Still open next time Picacho starts, on this computer.
+        self.backend.store.set_preference_soon(
+            thread::OPEN_THREADS_PREFERENCE,
+            &self.open_threads.to_preference(),
+        );
+        self.filter(cx);
+        cx.notify();
+    }
+
+    /// Where a row sits in its conversation's tree, drawn before it: its
+    /// indent, and on a conversation's row the chevron that opens and
+    /// closes it (conversations shown as trees in a grouped list).
+    pub(super) fn list_tree_lead(&self, index: usize, cx: &Context<Self>) -> Option<AnyElement> {
+        let t = *self.list_tree.get(&index)?;
+        let c = self.colors();
+        let step = if self.mobile.on { 12. } else { 14. };
+        let size = if self.mobile.on { 28. } else { 18. };
+        let id = self.messages.get(index)?.id.clone();
+        Some(match t.head {
+            Some(open) => div()
+                .id(SharedString::from(format!("thread-toggle-{id}")))
+                .debug_selector({
+                    let id = id.clone();
+                    move || format!("thread-toggle-{id}")
+                })
+                .flex_shrink_0()
+                .size(px(size))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(radius_sm()))
+                .cursor_pointer()
+                .hover(move |s| s.bg(rgb(c.raised)))
+                .role(Role::Button)
+                .aria_label(if open {
+                    t!("organize-close-conversation")
+                } else {
+                    t!("organize-open-conversation")
+                })
+                .aria_expanded(open)
+                .child(icon_el(
+                    if open {
+                        "chevron-down"
+                    } else {
+                        "chevron-right"
+                    },
+                    12.,
+                    c.muted,
+                ))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    cx.stop_propagation();
+                    this.handle(Action::ToggleListThread(index), w, cx)
+                }))
+                .into_any_element(),
+            None => div()
+                .flex_shrink_0()
+                .h(px(size))
+                .flex()
+                .items_center()
+                .justify_end()
+                // One step a level, at most six; the head's chevron's width
+                // first, so replies start past it.
+                .w(px(size + step * (t.depth.min(6).saturating_sub(1)) as f32))
+                .child(icon_el("corner-down-right", 11., c.muted))
+                .into_any_element(),
+        })
     }
 
     /// The height of a message list row.
@@ -2247,18 +2375,20 @@ impl MailApp {
         };
         let layout_rows = Rows::new()
             .row(self.setting_row(t!("organize-rows"), "", density))
-            .when(table, |rows| {
-                rows.row(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(self.setting_label(
-                            t!("list-table-columns"),
-                            t!("list-table-columns-detail"),
-                        ))
-                        .child(self.column_chips(cx)),
-                )
+            .map(|rows| {
+                self.shown_with(rows, table, t!("organize-rows"), |rows| {
+                    rows.row(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(self.setting_label(
+                                t!("list-table-columns"),
+                                t!("list-table-columns-detail"),
+                            ))
+                            .child(self.column_chips(cx)),
+                    )
+                })
             })
             // A phone shows the message over the list, or beside it on a
             // wide screen, wherever this says.

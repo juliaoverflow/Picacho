@@ -306,3 +306,5 @@ composer-assist-on-device = 在这部设备上运行。不会发送或保存任�
 composer-assist-not-in-html = 写作协助适用于邮件的文字，不适用于手写的 HTML。
 composer-assist-select-text = 这一部分包含图片、表格或线条。请选取要处理的文字。
 composer-assist-changed = 文字在撰写此建议后已更改。请再试一次。
+
+composer-plus-tag-refused-before = 此地址的服务器之前曾拒绝其加号地址

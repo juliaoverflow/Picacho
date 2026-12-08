@@ -112,6 +112,7 @@ macro_rules! files {
             "datetime.ftl",
             "desktop.ftl",
             "diagnostics.ftl",
+            "dictation.ftl",
             "encryption.ftl",
             "filters.ftl",
             "follow-up.ftl",

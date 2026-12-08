@@ -18,6 +18,7 @@
 
 pub mod code;
 pub mod csv;
+pub mod office;
 pub mod pdf;
 pub mod text;
 
@@ -39,6 +40,17 @@ pub enum Kind {
     },
     /// A document or archive whose text is read out of it.
     Document,
+    /// A word-processing document shown with its structure (headings,
+    /// styled paragraphs, lists, tables): Word's `.docx`, OpenDocument's
+    /// `.odt`. `open` for OpenDocument.
+    Word {
+        open: bool,
+    },
+    /// A spreadsheet shown as its sheets' tables: Excel's `.xlsx`,
+    /// OpenDocument's `.ods`.
+    Sheet {
+        open: bool,
+    },
 }
 
 /// How an attachment listed as `mime` and `name` is previewed, if it can
@@ -78,6 +90,25 @@ pub fn kind(mime: &str, name: &str) -> Option<Kind> {
     }
     if let Some(language) = code::Language::of(mime, name) {
         return Some(Kind::Code(language));
+    }
+    match ext {
+        "docx" | "docm" | "dotx" | "dotm" => return Some(Kind::Word { open: false }),
+        "odt" | "ott" => return Some(Kind::Word { open: true }),
+        "xlsx" | "xlsm" | "xltx" | "xltm" => return Some(Kind::Sheet { open: false }),
+        "ods" | "ots" => return Some(Kind::Sheet { open: true }),
+        _ => {}
+    }
+    if mime.contains("wordprocessingml") {
+        return Some(Kind::Word { open: false });
+    }
+    if mime == "application/vnd.oasis.opendocument.text" {
+        return Some(Kind::Word { open: true });
+    }
+    if mime.contains("spreadsheetml") {
+        return Some(Kind::Sheet { open: false });
+    }
+    if mime == "application/vnd.oasis.opendocument.spreadsheet" {
+        return Some(Kind::Sheet { open: true });
     }
     if crate::manage::attachment_text::is_document(mime, name) {
         return Some(Kind::Document);
@@ -130,6 +161,10 @@ pub enum Content {
     Table(Arc<csv::Table>, Shown),
     /// A document's text, and (HTML) its source.
     Document(Shown, Option<Shown>),
+    /// A word-processing document's blocks, and its text.
+    Formatted(Arc<office::Document>, Shown),
+    /// A spreadsheet's sheets, and its text.
+    Workbook(Arc<office::Sheets>, Shown),
 }
 
 /// An attachment ready to show.
@@ -233,6 +268,49 @@ pub fn prepare(
             drop(text);
             Content::Table(Arc::new(table), Shown::plain(lines, Some(encoding)))
         }
+        Kind::Word { open } => {
+            let parsed = std::panic::catch_unwind(|| {
+                if open {
+                    office::odt(&bytes)
+                } else {
+                    office::docx(&bytes)
+                }
+            })
+            .ok()
+            .flatten()
+            .filter(|d| !d.is_empty());
+            match parsed {
+                Some(doc) => {
+                    let mut lines = Lines::new(&doc.plain_text());
+                    lines.truncated |= doc.truncated;
+                    Content::Formatted(Arc::new(doc), Shown::plain(lines, None))
+                }
+                // Not what it's named (an old .doc renamed, RTF…): its text.
+                None => {
+                    return prepare(bytes, mime, name, Kind::Document);
+                }
+            }
+        }
+        Kind::Sheet { open } => {
+            let parsed = std::panic::catch_unwind(|| {
+                if open {
+                    office::ods(&bytes)
+                } else {
+                    office::xlsx(&bytes)
+                }
+            })
+            .ok()
+            .flatten();
+            match parsed {
+                Some(sheets) => {
+                    let lines = Lines::new(&office::sheets_text(&sheets));
+                    Content::Workbook(Arc::new(sheets), Shown::plain(lines, None))
+                }
+                None => {
+                    return prepare(bytes, mime, name, Kind::Document);
+                }
+            }
+        }
         Kind::Document => {
             let lower = name.to_ascii_lowercase();
             let html = lower.ends_with(".html")
@@ -281,9 +359,12 @@ mod tests {
             kind("application/json", "a"),
             Some(Kind::Code(code::Language::Json))
         );
-        assert_eq!(kind("", "letter.docx"), Some(Kind::Document));
+        assert_eq!(kind("", "letter.docx"), Some(Kind::Word { open: false }));
+        assert_eq!(kind("", "budget.XLSX"), Some(Kind::Sheet { open: false }));
+        assert_eq!(kind("", "plan.ods"), Some(Kind::Sheet { open: true }));
         assert_eq!(kind("", "sheet.xls"), Some(Kind::Document));
-        assert_eq!(kind("", "notes.odt"), Some(Kind::Document));
+        assert_eq!(kind("", "notes.odt"), Some(Kind::Word { open: true }));
+        assert_eq!(kind("", "deck.pptx"), Some(Kind::Document));
         assert_eq!(kind("text/rtf", "x"), Some(Kind::Document));
         assert_eq!(kind("", "files.zip"), Some(Kind::Document));
         assert_eq!(kind("text/plain", "notes.txt"), Some(Kind::Text));
@@ -323,7 +404,7 @@ mod tests {
             panic!()
         };
         assert_eq!(table.delimiter, ';');
-        assert_eq!(table.rows.len(), 2);
+        assert_eq!(table.len(), 2);
         assert!(table.header);
         assert_eq!(text.lines.lines.len(), 2);
 
@@ -342,6 +423,47 @@ mod tests {
             panic!()
         };
         assert!(text.lines.joined().contains("Hello from RTF"));
+    }
+
+    #[test]
+    fn prepares_word_documents_and_workbooks_with_their_structure() {
+        let p = prepare(
+            office::tests::sample_docx(),
+            "",
+            "r.docx",
+            Kind::Word { open: false },
+        )
+        .unwrap();
+        let Content::Formatted(doc, text) = p.content else {
+            panic!()
+        };
+        assert!(doc.blocks.len() > 5);
+        assert_eq!(&*text.lines.lines[0], "Quarterly report");
+        let p = prepare(
+            office::tests::sample_xlsx(),
+            "",
+            "q.xlsx",
+            Kind::Sheet { open: false },
+        )
+        .unwrap();
+        let Content::Workbook(sheets, text) = p.content else {
+            panic!()
+        };
+        assert_eq!(sheets.len(), 2);
+        assert_eq!(&*text.lines.lines[0], "Q3");
+        // An RTF named .docx: read as what it is.
+        let p = prepare(
+            br"{\rtf1\ansi Plain words}".to_vec(),
+            "",
+            "x.docx",
+            Kind::Word { open: false },
+        )
+        .unwrap();
+        assert_eq!(p.kind, Kind::Document);
+        let Content::Document(text, None) = p.content else {
+            panic!()
+        };
+        assert!(text.lines.joined().contains("Plain words"));
     }
 
     #[test]

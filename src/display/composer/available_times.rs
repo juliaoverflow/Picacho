@@ -4,7 +4,9 @@
 //! to pick one. Opened from the More menu and the slash menu.
 //!
 //! The times are what `Backend::free_times` finds in the calendars kept
-//! here, within the working hours (Settings → Calendar), from an hour from
+//! here (each read again first where it wasn't read in the last ten
+//! minutes, `refresh_stale_calendars`; one out of reach as last read),
+//! within the working hours (Settings → Calendar), from an hour from
 //! now: as long as the meeting chosen, within the days chosen. They're
 //! written in this computer's zone and, where one is given (the calendar's
 //! second zone at first), in the other person's too
@@ -100,6 +102,8 @@ impl Composer {
                 .background_executor()
                 .spawn(async move {
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        // As the calendars say now, not as last read.
+                        backend.refresh_stale_calendars(sched::STALE);
                         backend.free_times(now, days, length)
                     }))
                     .ok()

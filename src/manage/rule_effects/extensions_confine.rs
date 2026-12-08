@@ -183,10 +183,13 @@ pub mod landlock {
 
     /// A ruleset allowing writes only beneath `writable` (and to
     /// `/dev/null`), and TCP only with `network`; `None` without Landlock.
-    pub fn ruleset(writable: &[PathBuf], network: bool) -> Option<Ruleset> {
+    /// Where Landlock is there but the ruleset can't be made (a folder in
+    /// `writable` gone, say), an error: the extension mustn't then run
+    /// unconfined.
+    pub fn ruleset(writable: &[PathBuf], network: bool) -> std::io::Result<Option<Ruleset>> {
         let abi = abi();
         if abi < 1 {
-            return None;
+            return Ok(None);
         }
         let fs = write_rights(abi);
         let attr = RulesetAttr {
@@ -218,18 +221,21 @@ pub mod landlock {
             )
         };
         if fd < 0 {
-            return None;
+            return Err(std::io::Error::last_os_error());
         }
         // SAFETY: a new descriptor (close-on-exec), ours.
         let ruleset = unsafe { OwnedFd::from_raw_fd(fd as libc::c_int) };
         for dir in writable {
             if !allow(&ruleset, dir, fs) {
-                return None;
+                return Err(std::io::Error::other(format!(
+                    "{} can't be allowed to the extension",
+                    dir.display()
+                )));
             }
         }
         let file_rights = WRITE_FILE | if abi >= 3 { TRUNCATE } else { 0 };
         allow(&ruleset, std::path::Path::new("/dev/null"), file_rights);
-        Some(Ruleset(ruleset))
+        Ok(Some(Ruleset(ruleset)))
     }
 
     /// Restricts the calling process to the ruleset `fd`: for the child,

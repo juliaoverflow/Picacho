@@ -115,15 +115,16 @@ fn prose_that_looks_like_a_diff_isnt_one() {
     assert!(hunk_header("@@ -1,x +1 @@").is_none());
     assert!(hunk_header("@@ -1 +1 @@x").is_none());
     assert!(hunk_header("@@ -99999999999 +1 @@").is_none());
-    assert_eq!(
-        hunk_header("@@ -0,0 +1,3 @@"),
-        Some(HunkHeader {
-            old_line: 1,
-            new_line: 1,
-            old_left: 0,
-            new_left: 3
-        })
-    );
+    let h = hunk_header("@@ -0,0 +1,3 @@").unwrap();
+    assert_eq!((h.parents, h.old_line, h.new_line), (1, 1, 1));
+    assert_eq!((h.old_left[0], h.new_left), (0, 3));
+    // A merge's combined diff: one old range per parent.
+    let h = hunk_header("@@@ -1,2 -1,3 +1,4 @@@ fn x()").unwrap();
+    assert_eq!(h.parents, 2);
+    assert_eq!(&h.old_left[..2], &[2, 3]);
+    assert!(hunk_header("@@@ -1,2 +1,4 @@@").is_none(), "a range short");
+    assert!(hunk_header("@@ -1 +1 @@@").is_none(), "marks don't match");
+    assert!(hunk_header(&format!("{0} -1 +1 {0}", "@".repeat(12))).is_none());
 }
 
 #[test]
@@ -307,4 +308,132 @@ fn many_lines_are_read_in_one_pass() {
     assert_eq!(p.hunks.len(), 1);
     assert_eq!(p.lines.len(), 100_004);
     assert_eq!(p.lines.last().unwrap().new, Some(100_000));
+}
+
+/// A merge's combined diff (`git show` of a merge, `diff --cc`): a column
+/// of signs per parent, each side counted.
+#[test]
+fn a_merges_combined_diff_is_read_by_its_columns() {
+    let text = "\
+diff --cc src/a.rs
+index 1a2b,3c4d..5e6f
+--- a/src/a.rs
++++ b/src/a.rs
+@@@ -1,3 -1,3 +1,4 @@@
+  same
+- ours
+ -theirs
+++both
++ from theirs
+ +from ours
+Merged by hand.
+";
+    let p = parse(text).unwrap();
+    let k = |l| kind_of(&p, text, l);
+    assert_eq!(k("diff --cc src/a.rs"), Kind::FileHeader);
+    assert_eq!(k("index 1a2b,3c4d..5e6f"), Kind::Meta);
+    assert_eq!(k("@@@ -1,3 -1,3 +1,4 @@@"), Kind::Hunk);
+    assert_eq!(k("  same"), Kind::Context);
+    assert_eq!(k("- ours"), Kind::Removed);
+    assert_eq!(k(" -theirs"), Kind::Removed);
+    assert_eq!(k("++both"), Kind::Added);
+    assert_eq!(k("+ from theirs"), Kind::Added);
+    assert_eq!(k(" +from ours"), Kind::Added);
+    assert_eq!(k("Merged by hand."), Kind::Prose, "counted out");
+    let at = |line: &str| {
+        let i = (0..p.lines.len())
+            .find(|&i| p.raw(text, i) == line)
+            .unwrap();
+        (p.lines[i].old, p.lines[i].new, p.lines[i].signs)
+    };
+    assert_eq!(at("  same"), (Some(1), Some(1), 2));
+    assert_eq!(at("- ours"), (Some(2), None, 2));
+    assert_eq!(at(" -theirs"), (None, None, 2), "not the first parent's");
+    assert_eq!(at("++both"), (None, Some(2), 2));
+    assert_eq!(at("+ from theirs"), (None, Some(3), 2));
+    assert_eq!(at(" +from ours"), (Some(3), Some(4), 2));
+    assert_eq!(p.files[0].path, "src/a.rs");
+    assert_eq!((p.files[0].added, p.files[0].removed), (3, 2));
+}
+
+#[test]
+fn replaced_lines_mark_their_changed_words() {
+    let text = "@@ -1,3 +1,3 @@\n-let total = price * count;\n-keep();\n+let total = price * quantity;\n+keep(1);\n ok\n";
+    let p = parse(text).unwrap();
+    assert_eq!(replaced_pairs(&p.lines), [(1, 3), (2, 4)]);
+    let mut budget = WORD_DIFF_BUDGET;
+    let old = "let total = price * count;";
+    let new = "let total = price * quantity;";
+    let (a, b) = changed_words(old, new, &mut budget).unwrap();
+    assert_eq!(
+        a.iter().map(|r| &old[r.clone()]).collect::<Vec<_>>(),
+        ["count"]
+    );
+    assert_eq!(
+        b.iter().map(|r| &new[r.clone()]).collect::<Vec<_>>(),
+        ["quantity"]
+    );
+    assert!(budget < WORD_DIFF_BUDGET);
+    // Changes with only white space between them are one range.
+    let (_, b) = changed_words("a b c d", "a x y d", &mut budget).unwrap();
+    assert_eq!(
+        b.iter().map(|r| &"a x y d"[r.clone()]).collect::<Vec<_>>(),
+        ["x y"]
+    );
+    // Nothing alike: no words marked; nothing changed: none either.
+    assert!(changed_words("alpha beta", "gamma delta", &mut budget).is_none());
+    assert!(changed_words("same", "same", &mut budget).is_none());
+    // Without budget, lines are compared by their ends.
+    let mut none = 0;
+    let (a, _) = changed_words(old, new, &mut none).unwrap();
+    assert_eq!(
+        a.iter().map(|r| &old[r.clone()]).collect::<Vec<_>>(),
+        ["count"]
+    );
+    // Characters of any length stay whole.
+    let (a, b) = changed_words("名前 = 値", "名前 = 新しい値", &mut budget).unwrap();
+    assert!(a.is_empty() || a.iter().all(|r| "名前 = 値".is_char_boundary(r.start)));
+    assert!(!b.is_empty());
+}
+
+#[test]
+fn long_lines_are_compared_within_the_budget() {
+    let old: String = (0..2_000).map(|i| format!("w{i} ")).collect();
+    let new = old.replace("w1000 ", "changed ");
+    let mut budget = WORD_DIFF_BUDGET;
+    let started = std::time::Instant::now();
+    let (a, b) = changed_words(&old, &new, &mut budget).unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    // Alike ends are set aside first: only the middle is compared.
+    assert!(WORD_DIFF_BUDGET - budget < 16, "{budget}");
+    // A middle past MAX_LINE_TOKENS is compared by its ends alone.
+    let shuffled: String = (0..2_000).rev().map(|i| format!("w{i} ")).collect();
+    let mut budget = WORD_DIFF_BUDGET;
+    let _ = changed_words(&old, &shuffled, &mut budget);
+    assert_eq!(budget, WORD_DIFF_BUDGET);
+    assert_eq!(&old[a[0].clone()], "w1000");
+    assert_eq!(&new[b[0].clone()], "changed");
+}
+
+/// In a merge's combined diff, a line one side removed is compared with
+/// what was added over that side.
+#[test]
+fn a_merges_replaced_lines_pair_by_their_columns() {
+    let text = "\
+@@@ -1,2 -1,2 +1,2 @@@
+- let a = old_ours;
+ -let a = old_theirs;
+ +let a = new_over_theirs;
++ let a = new_over_ours;
+";
+    let p = parse(text).unwrap();
+    // Removed from parent 1 (line 1) pairs with the line added over parent
+    // 1 (line 4), though another added line comes first.
+    assert_eq!(replaced_pairs(&p.lines), [(1, 4), (2, 3)]);
+    assert_eq!((p.lines[1].minus, p.lines[1].plus), (0b01, 0));
+    assert_eq!((p.lines[3].minus, p.lines[3].plus), (0, 0b10));
+    // Quoted in a review, its columns are still read.
+    let quoted: String = text.lines().map(|l| format!("> {l}\n")).collect();
+    let p = parse(&quoted).unwrap();
+    assert_eq!(replaced_pairs(&p.lines), [(1, 4), (2, 3)]);
 }

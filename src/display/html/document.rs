@@ -75,7 +75,8 @@ iframe, noembed, object, embed, input, button, textarea, select { display: none 
 label { cursor: pointer; } \
 [data-picacho-fixed] { position: absolute !important; } \
 [data-picacho-sticky] { position: relative !important; } \
-[data-picacho-images] { line-height: 0 !important; }";
+[data-picacho-images] { line-height: 0 !important; } \
+img[data-picacho-withheld] { outline: 1px dashed rgba(128, 128, 128, 0.55); outline-offset: -1px; }";
 
 /// The page and text colors for each tone. The page color itself is painted
 /// under the email (see `pixels_at`) rather than set on `html`, so that an
@@ -172,9 +173,14 @@ pub enum Tone {
 }
 impl Tone {
     pub fn for_email(html: &str, dark: bool) -> Self {
-        if !dark || light_only(html) {
+        if !dark {
+            return Tone::Light;
+        }
+        // Lowercased once for both looks (on the window's thread).
+        let lower = html.to_ascii_lowercase();
+        if light_only(&lower) {
             Tone::Light
-        } else if has_dark_backgrounds(html) {
+        } else if has_dark_backgrounds(&lower) {
             Tone::NativeDark
         } else {
             Tone::InvertedDark
@@ -182,12 +188,12 @@ impl Tone {
     }
 }
 
-/// Whether the email says it is made only for light pages: a
-/// `<meta name="color-scheme" content="light">` (or `only light`), as
-/// mail apps that respect it leave such an email uncolored.
-fn light_only(html: &str) -> bool {
-    let lower = html.to_ascii_lowercase();
-    let mut rest = lower.as_str();
+/// Whether the email (`lower`, its HTML lowercased) says it is made only
+/// for light pages: a `<meta name="color-scheme" content="light">` (or
+/// `only light`), as mail apps that respect it leave such an email
+/// uncolored.
+fn light_only(lower: &str) -> bool {
+    let mut rest = lower;
     while let Some(at) = rest.find("<meta") {
         rest = &rest[at + 5..];
         let tag = &rest[..rest.find('>').unwrap_or(rest.len())];
@@ -208,12 +214,12 @@ fn light_only(html: &str) -> bool {
     false
 }
 
-/// Whether the email has `prefers-color-scheme: dark` rules that set
-/// backgrounds. Many emails have such a rule only to swap a logo; with
-/// their light page kept and the text made light, they were unreadable.
-fn has_dark_backgrounds(html: &str) -> bool {
-    let lower = html.to_ascii_lowercase();
-    let mut rest = lower.as_str();
+/// Whether the email (`lower`, its HTML lowercased) has
+/// `prefers-color-scheme: dark` rules that set backgrounds. Many emails
+/// have such a rule only to swap a logo; with their light page kept and
+/// the text made light, they were unreadable.
+fn has_dark_backgrounds(lower: &str) -> bool {
+    let mut rest = lower;
     while let Some(at) = rest.find("prefers-color-scheme") {
         rest = &rest[at + "prefers-color-scheme".len()..];
         let condition = rest.trim_start();
@@ -387,18 +393,37 @@ impl EmailDocument {
     pub(super) fn with_tone(html: &str, blocked: bool, tone: Tone) -> Self {
         Self::with_parts(html, Default::default(), blocked, tone)
     }
-    /// `inline` holds the parts the HTML shows by `cid:` address.
+    /// `inline` holds the parts the HTML shows by `cid:` address. Known
+    /// trackers aren't loaded; see `with_policy` for the person's own.
     pub(super) fn with_parts(
         html: &str,
         inline: Arc<InlineParts>,
         blocked: bool,
         tone: Tone,
     ) -> Self {
+        Self::with_policy(
+            html,
+            inline,
+            blocked,
+            tone,
+            crate::manage::spy_pixels::built_in(),
+        )
+    }
+    /// As `with_parts`, not loading what `policy` says are trackers
+    /// (remote content allowed or not).
+    pub(super) fn with_policy(
+        html: &str,
+        inline: Arc<InlineParts>,
+        blocked: bool,
+        tone: Tone,
+        policy: Arc<crate::manage::spy_pixels::TrackerPolicy>,
+    ) -> Self {
         let cancelled = Arc::new(AtomicBool::new(false));
         let changed = Arc::new(AtomicBool::new(false));
         let pending = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let resources = resources::Resources::new(
             blocked,
+            policy.clone(),
             inline,
             changed.clone(),
             cancelled.clone(),
@@ -454,7 +479,7 @@ impl EmailDocument {
         };
         // Before the first layout, which hands `<svg>` elements to usvg.
         email.remove_svg_file_images(&pixels);
-        resources.release(email.beacon_sources());
+        resources.release(email.beacon_sources(&policy));
         if blocked {
             email.prepare_blocked_images();
         }
@@ -539,11 +564,18 @@ impl EmailDocument {
     /// that a stylesheet's media query could show it by (a newsletter's
     /// mobile-only images are hidden that way until a narrow screen
     /// shows them).
-    fn beacon_sources(&self) -> std::collections::HashSet<String> {
+    ///
+    /// Marks the other images `policy` withholds (`data-picacho-withheld`,
+    /// see `READER_CSS`), so one of a picture's size reads as left out.
+    fn beacon_sources(
+        &mut self,
+        policy: &crate::manage::spy_pixels::TrackerPolicy,
+    ) -> std::collections::HashSet<String> {
         /// The most addresses kept: an email's images are bounded only by
         /// its size.
         const MAX_BEACONS: usize = 4096;
         let mut beacons = std::collections::HashSet::new();
+        let mut withheld = Vec::new();
         let Ok(base) = url::Url::parse("about:blank") else {
             return beacons;
         };
@@ -577,10 +609,18 @@ impl EmailDocument {
                         .any(|d| !matches!(d, Dimension::Px(px) if *px <= 1.));
                     if !larger && (given > 0 || hidden) {
                         beacons.insert(url.into());
+                    } else if withheld.len() < MAX_BEACONS && policy.classify(&url).is_some() {
+                        withheld.push(id);
                     }
                 }
             }
             stack.extend(node.children.iter().map(|&c| (c, hidden)));
+        }
+        if !withheld.is_empty() {
+            let mut mutator = self.doc.mutate();
+            for id in withheld {
+                mutator.set_attribute(id, attr_name("data-picacho-withheld"), "");
+            }
         }
         beacons
     }
@@ -649,9 +689,16 @@ impl EmailDocument {
                 }
                 inside |= &*element.name.ns == "http://www.w3.org/2000/svg"
                     && local.eq_ignore_ascii_case("svg");
-                if local.eq_ignore_ascii_case("image") || local.eq_ignore_ascii_case("feimage") {
+                // HTML's parser adjusts only `xlink:href`; other prefixes
+                // stay in the name (`x:href`, `<x:image>`), which usvg reads
+                // through their `xmlns:x` once the `<svg>` is written as XML.
+                let unprefixed = |name: &str| -> String {
+                    name.rsplit(':').next().unwrap_or(name).to_ascii_lowercase()
+                };
+                let element_local = unprefixed(local);
+                if element_local == "image" || element_local == "feimage" {
                     for attr in element.attrs() {
-                        if &*attr.name.local == "href"
+                        if unprefixed(&attr.name.local) == "href"
                             && !super::svg_guard::href_allowed(&attr.value, 0, pixels)
                         {
                             refused.push((id, attr.name.clone()));
@@ -1256,6 +1303,7 @@ impl EmailDocument {
             .count();
         light * 2 > (pw * ph) as usize
     }
+    #[cfg(test)]
     pub(super) fn pixels(&mut self, width: u32, height: u32, scale: f32, offset: u32) -> Vec<u8> {
         self.pixels_at(width, height, scale, 0., offset as f32 / scale)
     }
@@ -1268,8 +1316,25 @@ impl EmailDocument {
         x: f32,
         y: f32,
     ) -> Vec<u8> {
+        self.pixels_into(width, height, scale, x, y, Vec::new())
+    }
+    /// `pixels_at`, painted into `pixels` (emptied first): given room for
+    /// more, the caller can grow the image in place (`worker::pad`).
+    ///
+    /// A renderer is made for each paint rather than kept: it keeps a
+    /// converted copy of every image it draws, which for a newsletter is as
+    /// much memory again as its decoded images.
+    pub(super) fn pixels_into(
+        &mut self,
+        width: u32,
+        height: u32,
+        scale: f32,
+        x: f32,
+        y: f32,
+        mut pixels: Vec<u8>,
+    ) -> Vec<u8> {
         let mut renderer = VelloCpuImageRenderer::new(width, height);
-        let mut pixels = Vec::new();
+        pixels.clear();
         self.doc
             .set_viewport_scroll(blitz_dom::Point { x: 0., y: y as f64 });
         let (paint_width, paint_height) = (

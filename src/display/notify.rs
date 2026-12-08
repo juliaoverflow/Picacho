@@ -802,6 +802,18 @@ pub fn account_notice(account: &str, account_id: &str, title: &str, body: &str) 
     );
 }
 
+/// Mail can't be checked in the background: the database's key waits for
+/// a security key (`vault_keys`), which only Picacho's window can ask for.
+pub fn waiting_for_security_key() {
+    show(
+        "security-key-locked".to_owned(),
+        t!("notify-picacho-is-locked-with-a-security-key").to_owned(),
+        String::new(),
+        t!("notify-open-picacho-and-unlock-it").to_owned(),
+        None,
+    );
+}
+
 /// A calendar reminder: the event's (or task's) title, and when and where.
 /// Tapping it opens what it reminds of (`MailApp::open_reminded`); its
 /// Join Meeting button, where it has a video meeting (`meeting`, its
@@ -811,10 +823,12 @@ pub fn reminder(reminded: &Reminded, title: &str, body: &str, meeting: Option<&s
     // A UID too long to carry back (no calendar writes one) still shows,
     // as notifications without a target do.
     let mut target = Target::reminder(reminded);
-    // Not while mail is hidden outside Picacho: the link says what the
-    // notification doesn't.
+    // Not while mail is hidden outside Picacho (the link says what the
+    // notification doesn't), nor while the app lock is on: the meeting's
+    // link (often with its passcode) would open past it, as no button
+    // acts on mail then (`applock::quick_actions`).
     target.join = meeting
-        .filter(|_| !hiding)
+        .filter(|_| !hiding && crate::manage::applock::quick_actions())
         .and_then(crate::sync::ical::meeting::joinable);
     let buttons: &[(&str, &str)] = if target.join.is_some() {
         &join_button()
@@ -1015,6 +1029,12 @@ fn respond(target: &str, action: &str) {
     target_os = "macos"
 ))]
 fn join(target: &str) {
+    // The lock turned on since it was shown: the reminder opens in the
+    // window instead, once it's unlocked.
+    if !crate::manage::applock::quick_actions() {
+        clicked(target);
+        return;
+    }
     let Some(url) = serde_json::from_str::<Target>(target)
         .ok()
         .and_then(|t| t.meeting())

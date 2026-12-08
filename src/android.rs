@@ -733,6 +733,26 @@ pub fn speech_stop() {
     });
 }
 
+/// Pauses what is read aloud where it is (`Speech.pause`); false when
+/// nothing is being played.
+pub fn speech_pause() -> bool {
+    call_java("Speech.pause", |env, java| {
+        env.call_static_method(&java.speech, jni_str!("pause"), jni_sig!("()Z"), &[])?
+            .z()
+    })
+    .unwrap_or(false)
+}
+
+/// Goes on reading from where it paused (`Speech.resume`); false when
+/// nothing is paused.
+pub fn speech_resume() -> bool {
+    call_java("Speech.resume", |env, java| {
+        env.call_static_method(&java.speech, jni_str!("resume"), jni_sig!("()Z"), &[])?
+            .z()
+    })
+    .unwrap_or(false)
+}
+
 /// Nothing more to read for now: the sound is given back (`Speech.idle`).
 pub fn speech_idle() {
     with_java("Speech.idle", |env, java| {
@@ -745,6 +765,84 @@ pub fn speech_idle() {
 pub fn speech_release() {
     with_java("Speech.release", |env, java| {
         env.call_static_method(&java.speech, jni_str!("release"), jni_sig!("()V"), &[])?;
+        Ok(())
+    });
+}
+
+/// Whether the phone can recognize speech, for dictating
+/// (`Dictation.available`).
+pub fn dictation_available() -> bool {
+    call_java("Dictation.available", |env, java| {
+        env.call_static_method(
+            &java.dictation,
+            jni_str!("available"),
+            jni_sig!("(Landroid/content/Context;)Z"),
+            &[JValue::Object(java.context.as_obj())],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
+/// Starts dictation session `id` in `language` (a BCP 47 tag, or "" for
+/// the phone's), in place of any (`Dictation.start`); what it hears comes
+/// back through `Native.dictationEvent`. False where it couldn't be asked.
+pub fn dictation_start(id: u64, language: &str) -> bool {
+    let Ok(id) = i64::try_from(id) else {
+        return false;
+    };
+    call_java("Dictation.start", |env, java| {
+        let language = env.new_string(language)?;
+        env.call_static_method(
+            &java.dictation,
+            jni_str!("start"),
+            jni_sig!("(Landroid/content/Context;JLjava/lang/String;)Z"),
+            &[
+                JValue::Object(java.context.as_obj()),
+                JValue::Long(id),
+                JValue::Object(&language),
+            ],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
+/// Stops dictation session `id` (`Dictation.stop`).
+pub fn dictation_stop(id: u64) {
+    let Ok(id) = i64::try_from(id) else {
+        return;
+    };
+    with_java("Dictation.stop", |env, java| {
+        env.call_static_method(
+            &java.dictation,
+            jni_str!("stop"),
+            jni_sig!("(J)V"),
+            &[JValue::Long(id)],
+        )?;
+        Ok(())
+    });
+}
+
+/// `Native.dictationEvent(id, kind, text)`: what a dictation session heard
+/// (`manage::speech::dictation`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_tech_pinal_picacho_Native_dictationEvent<'caller>(
+    env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    id: jni::sys::jlong,
+    kind: jni::sys::jint,
+    text: JString<'caller>,
+) {
+    native(env, |_| {
+        let text = if text.is_null() {
+            String::new()
+        } else {
+            text.to_string()
+        };
+        if let Ok(id) = u64::try_from(id) {
+            crate::manage::speech::dictation::report(id, kind, &text);
+        }
         Ok(())
     });
 }
@@ -1724,6 +1822,8 @@ struct Java {
     accessibility: Global<JClass<'static>>,
     /// Reading mail aloud (`Speech`).
     speech: Global<JClass<'static>>,
+    /// Dictating a message (`Dictation`).
+    dictation: Global<JClass<'static>>,
     /// The app's package name (`tech.pinal.picacho`, or the beta's).
     package: String,
 }
@@ -1826,6 +1926,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_attach<'caller>(
         let app_search = env.find_class(jni_str!("tech/pinal/picacho/AppSearch"))?;
         let accessibility = env.find_class(jni_str!("tech/pinal/picacho/Accessibility"))?;
         let speech = env.find_class(jni_str!("tech/pinal/picacho/Speech"))?;
+        let dictation = env.find_class(jni_str!("tech/pinal/picacho/Dictation"))?;
         let package = env
             .call_method(
                 &context,
@@ -1858,6 +1959,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_attach<'caller>(
             app_search: env.new_global_ref(&app_search)?,
             accessibility: env.new_global_ref(&accessibility)?,
             speech: env.new_global_ref(&speech)?,
+            dictation: env.new_global_ref(&dictation)?,
             package,
         };
         let _ = JAVA.set(java);
@@ -1982,6 +2084,10 @@ fn start_service_monitor(path: &Path, run: u64) {
     // need was opened at attach (`prime_context_users`).
     if let Err(e) = open_backend(path) {
         log::error!("could not open the mail store at {}: {e:#}", path.display());
+        // Its key waits for a security key, which only the window asks for.
+        if crate::manage::vault::security_key_needed(&e) {
+            display::notify::waiting_for_security_key();
+        }
         return;
     }
     let mut process = process();

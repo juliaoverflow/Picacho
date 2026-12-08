@@ -723,7 +723,7 @@ fn web_clients_take_exceptions_and_verify_the_rest() {
     assert!(about_certificate(&error), "{error}");
     assert!(recent().iter().any(|r| r.port == unknown.port));
 
-    // Each connection was noted for Settings → Diagnostics: the version
+    // Each connection was noted for Settings → Developer → Sync Diagnostics: the version
     // and cipher suite (through the patched reqwest and native-tls), the
     // certificate, and whether an exception let it through.
     let (handshakes, _) = crate::sync::health::snapshot();

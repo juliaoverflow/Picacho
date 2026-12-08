@@ -619,3 +619,5 @@ composer-assist-not-in-html = L'aide à la rédaction agit sur le texte du messa
 composer-assist-select-text = Cette partie contient des images, des tableaux ou des lignes. Sélectionnez le texte à traiter.
 
 composer-assist-changed = Le texte a changé depuis cette rédaction. Réessayez.
+
+composer-plus-tag-refused-before = Le serveur de cette adresse a déjà refusé ses adresses plus

@@ -391,14 +391,17 @@ impl MailApp {
                     draft.identity = i.id.clone();
                 }
                 // Sent to a plus address of the account's, or of one of its
-                // other addresses (you+tag@domain): answer from it.
+                // other addresses (you+tag@domain): answer from it, unless
+                // its server refused plus addresses (then from the address).
                 if draft.send_as.is_empty()
-                    && let Some((identity, tag)) = account
-                        .as_ref()
-                        .and_then(|a| crate::manage::subaddress::reply_tag(m, a))
+                    && let Some(a) = account.as_ref()
+                    && let Some((identity, tag)) = crate::manage::subaddress::reply_tag(m, a)
                 {
+                    let refused = crate::manage::subaddress::refused_addresses(&self.backend.store);
+                    if crate::manage::subaddress::usable(&refused, a, &identity) {
+                        draft.plus_tag = tag;
+                    }
                     draft.identity = identity;
-                    draft.plus_tag = tag;
                 }
                 // A mailbox kept to its aliases answers its own sent mail as
                 // the alias it went out as.
@@ -665,7 +668,11 @@ impl MailApp {
         let from = as_new_from(m, account, &aliases);
         draft.identity = from.identity;
         draft.send_as = from.send_as;
-        draft.plus_tag = from.plus_tag;
+        // Not from a plus address its server refused.
+        let refused = crate::manage::subaddress::refused_addresses(&self.backend.store);
+        if crate::manage::subaddress::usable(&refused, account, &draft.identity) {
+            draft.plus_tag = from.plus_tag;
+        }
         let mask = self.mask_for(m);
         if let Some(k) = &mask {
             // A mailbox kept to its aliases sends its own mail again as
@@ -1298,6 +1305,18 @@ impl MailApp {
                     .err()
                     .and_then(|e| e.downcast_ref::<fwd::AliasGone>())
                     .cloned();
+                let tag_refused = result
+                    .as_ref()
+                    .err()
+                    .and_then(|e| e.downcast_ref::<crate::manage::subaddress::Refused>())
+                    .cloned();
+                // Nor is a refused plus address: From goes back to the
+                // address itself, and sending again sends from it.
+                if let (Some(refused), Err(e)) = (tag_refused, &result) {
+                    this.plus_tag_refused(id, refused, format!("{e:#}"), cx);
+                    this.sending = this.outbox.iter().any(|o| o.delivering);
+                    return;
+                }
                 // A deleted alias is not a problem with the mailbox.
                 if gone.is_none() {
                     this.account_result(&account_id, IssueSource::Send, &result, cx);
@@ -1772,6 +1791,51 @@ impl MailApp {
         self.anim += 1;
         // Others may have gone too.
         self.refresh_aliases_due(Duration::ZERO, cx);
+    }
+
+    /// The server wouldn't send from the plus address in From: the
+    /// composer's From is the address itself again (sending again sends
+    /// from it), its open composers learn that the address's plus
+    /// addresses were refused, and its error says so with the server's
+    /// own answer.
+    pub(super) fn plus_tag_refused(
+        &mut self,
+        id: u64,
+        refused: crate::manage::subaddress::Refused,
+        error: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(out) = self.outbox.iter().find(|o| o.id == id) else {
+            return;
+        };
+        // It was out of the list of open composers while sending.
+        let list = crate::manage::subaddress::refused_addresses(&self.backend.store);
+        out.composer.update(cx, |c, cx| {
+            c.set_plus_refused(list);
+            c.drop_refused_tag(cx);
+        });
+        self.update_composer_refusals(cx);
+        self.send_failed(
+            id,
+            t!(
+                "compose-plus-tag-refused",
+                error = error,
+                from = refused.mailbox
+            ),
+            cx,
+        );
+    }
+
+    /// The addresses whose plus addresses were refused, to every open
+    /// composer.
+    pub(super) fn update_composer_refusals(&mut self, cx: &mut Context<Self>) {
+        let refused = crate::manage::subaddress::refused_addresses(&self.backend.store);
+        for composer in &self.composers {
+            composer.update(cx, |c, cx| {
+                c.set_plus_refused(refused.clone());
+                cx.notify();
+            });
+        }
     }
 
     fn send_failed(&mut self, id: u64, error: String, cx: &mut Context<Self>) {

@@ -31,8 +31,13 @@ pub(crate) const MAX_SVG_BYTES: usize = 8 * 1024 * 1024;
 /// email's own images: see `resources::MAX_IMAGE_PIXELS`).
 const MAX_IMAGE_PIXELS: u64 = 40_000_000;
 /// The most pixels the pictures of one email (or one attachment's SVG) may
-/// have together.
-pub(crate) const MAX_TOTAL_PIXELS: u64 = 160_000_000;
+/// have together (640 MiB decoded; half that on a phone, whose system ends
+/// the app for memory well before a computer's would).
+pub(crate) const MAX_TOTAL_PIXELS: u64 = if cfg!(any(target_os = "android", target_os = "ios")) {
+    80_000_000
+} else {
+    160_000_000
+};
 /// How deep SVG images inside SVG images are looked into.
 const MAX_DEPTH: usize = 2;
 /// The longest `data:` URL looked into: anything longer would decode to

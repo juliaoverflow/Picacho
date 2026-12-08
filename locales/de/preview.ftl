@@ -53,3 +53,22 @@ preview-pdf-page-size-invalid = Die Größe dieser Seite ist ungültig.
 preview-pdf-page-unreadable = Diese Seite konnte nicht gezeichnet werden.
 preview-pdf-too-slow = Das Zeichnen dieser Seite hat zu lange gedauert und wurde abgebrochen.
 preview-pdf-renderer-stopped = Die Seiten des PDFs konnten nicht gezeichnet werden: Das Zeichnen wurde beendet, vielleicht weil die Datei zu viel Speicher braucht.
+
+preview-document = Dokument
+preview-summary-word = { $blocks ->
+        [one] Dokument · { $blocks } Absatz
+       *[other] Dokument · { $blocks } Absätze
+    }
+preview-summary-sheets = { $sheets ->
+        [one] { $sheets } Tabellenblatt
+       *[other] { $sheets } Tabellenblätter
+    }
+preview-sheet-number = Blatt { $n }
+preview-pdf-encrypted-ask = Dieses PDF ist mit einem Passwort geschützt. Gib es ein, um seine Seiten und seinen Text anzuzeigen.
+preview-pdf-password = Passwort
+preview-pdf-unlock = Öffnen
+preview-pdf-wrong-password = Mit diesem Passwort lässt sich das PDF nicht öffnen.
+preview-pdf-password-kept = Das Passwort wird nur verwendet, um dieses PDF hier zu öffnen, und beim Schließen der Vorschau vergessen.
+preview-pdf-unsupported-encryption = Dieses PDF ist auf eine Weise verschlüsselt, die Picacho nicht lesen kann.
+preview-pdf-text-progress = Der Text des PDFs wird gelesen: Seite { $page } von { $count } …
+preview-pdf-no-text = Dieses PDF enthält keinen lesbaren Text: Seine Seiten sind vielleicht Bilder (ein Scan).

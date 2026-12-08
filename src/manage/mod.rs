@@ -66,7 +66,7 @@ pub mod delegation;
 pub mod delivery;
 /// Settings → Developer: the phone layout preview.
 pub mod developer;
-/// Settings → Diagnostics: each account's servers, their capabilities and
+/// Settings → Developer → Sync Diagnostics: each account's servers, their capabilities and
 /// TLS, recent syncs, security checks and the redacted diagnostic bundle.
 pub mod diagnostics;
 pub mod forwarding;

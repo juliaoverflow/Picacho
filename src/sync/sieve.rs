@@ -33,6 +33,10 @@ const RAW_MARKER: &str = "# Picacho filters, written by hand";
 /// past what servers usually allow (Dovecot's default is 1 MiB, Cyrus's
 /// 32 KiB), which they say themselves.
 pub const MAX_SCRIPT: usize = 512 * 1024;
+/// The most of one answer kept (its words, every script listed and one
+/// script's text among them), and its most lines.
+const MAX_RESPONSE: usize = 8 * 1024 * 1024;
+const MAX_RESPONSE_LINES: usize = 200_000;
 
 /// Which part of a message a rule looks at.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -934,7 +938,16 @@ impl<S: Read + Write> Session<S> {
     /// its own line: `"SIEVE" {n}` is one line of two words).
     fn response(&mut self) -> Result<(Vec<Vec<String>>, Reply)> {
         let mut data = Vec::new();
+        // What's kept of the answer, and its lines: each line and literal
+        // is bounded, but a server could otherwise send them without end.
+        let mut kept = 0usize;
+        let mut lines = 0usize;
         loop {
+            lines += 1;
+            ensure!(
+                lines <= MAX_RESPONSE_LINES,
+                t!("sync-sieve-the-filter-server-sent-too-much")
+            );
             let line = self.line()?;
             let upper = line.to_ascii_uppercase();
             for (word, ok) in [("OK", true), ("NO", false), ("BYE", false)] {
@@ -963,6 +976,11 @@ impl<S: Read + Write> Session<S> {
                 piece = self.line()?;
             }
             words_of_line.extend(words(&piece));
+            kept += words_of_line.iter().map(|w| w.len() + 1).sum::<usize>();
+            ensure!(
+                kept <= MAX_RESPONSE,
+                t!("sync-sieve-the-filter-server-sent-too-much")
+            );
             if !words_of_line.is_empty() {
                 data.push(words_of_line);
             }
@@ -1276,7 +1294,7 @@ fn open(
             caps.sieve = after.sieve;
         }
     }
-    // What it can do, for Settings → Diagnostics: ManageSieve's own
+    // What it can do, for Settings → Developer → Sync Diagnostics: ManageSieve's own
     // capabilities, then Sieve's extensions.
     let mut listed: Vec<String> = Vec::new();
     if caps.rfc5804 {

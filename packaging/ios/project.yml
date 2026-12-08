@@ -62,6 +62,9 @@ targets:
       # Reading messages and digests aloud with AVSpeechSynthesizer
       # (src/manage/speech/engine/apple.rs); shared with the macOS app.
       - path: ../apple/speech.swift
+      # Dictating a message with SFSpeechRecognizer, on the device
+      # (src/manage/speech/dictation).
+      - path: ../apple/dictation.swift
       - Assets.xcassets
       # The permission prompts' text (Info.plist's usage descriptions), by
       # language. The extensions' text is in their folders' Localizable.xcstrings.
@@ -208,8 +211,15 @@ targets:
           NSAllowsLocalNetworking: true
         # The app lock's Face ID unlock (src/display/biometric.rs).
         NSFaceIDUsageDescription: Picacho uses Face ID to unlock your mail when the app lock is on.
+        # Dictating a message (packaging/apple/dictation.swift), recognized on
+        # the device only.
+        NSMicrophoneUsageDescription: Picacho listens to the microphone while you dictate a message.
+        NSSpeechRecognitionUsageDescription: Picacho turns what you dictate into text on your iPhone; your voice isn't sent anywhere.
         # Checking for mail in the background (BackgroundRefresh.swift).
-        UIBackgroundModes: [fetch]
+        # audio: reading mail aloud goes on in the background and with the
+        # screen locked (src/manage/speech, packaging/apple/speech.swift);
+        # the audio session is active only while something is read.
+        UIBackgroundModes: [fetch, audio]
         BGTaskSchedulerPermittedIdentifiers:
           - $(PICACHO_BUNDLE_ID).refresh
         # Proton's security keys, held to the iPhone (SecurityKeys.swift):

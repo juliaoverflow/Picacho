@@ -1321,23 +1321,22 @@ impl Backend {
         self.set_cal_pref(TASKS_DONE, &serde_json::to_string(&history)?)
     }
     fn own_done(&self) -> Vec<Stored> {
-        self.cal_pref(TASKS_DONE)
-            .and_then(|j| serde_json::from_str(&j).ok())
-            .unwrap_or_default()
+        self.parsed_cal_pref::<Vec<Stored>>(TASKS_DONE)
+            .as_ref()
+            .clone()
     }
     /// The tasks done lately, newest first; outside any source, every
     /// source's.
     pub fn completed_tasks(&self) -> Vec<Stored> {
-        if !within_one() {
-            let mut all: Vec<Stored> = self
-                .calendar_source_ids()
-                .into_iter()
-                .flat_map(|id| self.in_calendar_source(&id, || self.completed_tasks()))
-                .collect();
-            all.sort_by_key(|t| std::cmp::Reverse(t.event.completed_at));
-            return all;
-        }
-        self.own_done()
+        self.cached_completed_tasks().as_ref().clone()
+    }
+    /// The tasks done lately as `completed_tasks` lists them, shared
+    /// rather than copied (the history can be long, and the Tasks view
+    /// counts it as it draws).
+    pub(crate) fn cached_completed_tasks(&self) -> std::sync::Arc<Vec<Stored>> {
+        self.merged_tasks(TASKS_DONE, |all| {
+            all.sort_by_key(|t| std::cmp::Reverse(t.event.completed_at))
+        })
     }
     /// Opens a done task (from the Completed history) again, on its server.
     pub fn reopen_task(&self, uid: &str) -> Result<Stored> {

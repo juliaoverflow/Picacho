@@ -26,3 +26,17 @@ reading-choices-japanese = 日文（{ $encoding }）
 reading-choices-chinese-simplified = 简体中文（{ $encoding }）
 reading-choices-chinese-traditional = 繁体中文（{ $encoding }）
 reading-choices-korean = 韩文（{ $encoding }）
+
+reading-choices-trackers = 跟踪器
+
+reading-choices-blocked-trackers = 已拦截的跟踪器
+
+reading-choices-blocked-trackers-about = 这些网站的图片、样式和字体在邮件中永远不会加载，即使是你允许加载远程内容的发件人。已知的跟踪服务、隐藏的跟踪像素以及包含你的电子邮件地址的网址始终会被拦截。
+
+reading-choices-site = 网站，例如 track.example.com
+
+reading-choices-content-from-wont-load = 来自 { $site } 的内容不会在邮件中加载
+
+reading-choices-thats-not-a-site = 这不是网站
+
+reading-choices-block-content-from = 拦截来自 { $site } 的内容

@@ -960,7 +960,7 @@ fn parse_with(html: &str, files: bool, local: bool) -> Doc {
     // An empty line is still somewhere to write.
     let mut doc = Doc {
         blocks: b.blocks,
-        sheets: b.sheets,
+        sheets: std::rc::Rc::new(b.sheets),
     };
     if doc.blocks.is_empty() {
         path.push(Element::new("div"));
@@ -1147,7 +1147,7 @@ fn write_runs(b: &Block, out: &mut String) {
 /// The document as HTML, without a document around it.
 pub fn to_html(doc: &Doc) -> String {
     let mut out = String::new();
-    for sheet in &doc.sheets {
+    for sheet in doc.sheets.iter() {
         out.push_str("<style>");
         out.push_str(&sheet.replace("</", "<\\/"));
         out.push_str("</style>");

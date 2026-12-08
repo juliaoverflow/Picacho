@@ -1201,14 +1201,17 @@ fn encode_header_utf8(v: &str) -> String {
     }
 }
 
-fn b64_wrapped(bytes: &[u8]) -> String {
-    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-    let mut out = String::with_capacity(encoded.len() + encoded.len() / 76 * 2 + 2);
-    for chunk in encoded.as_bytes().chunks(76) {
-        out.push_str(std::str::from_utf8(chunk).unwrap_or(""));
+/// Appends `bytes` to `out` in base64, in lines of 76 characters: 57 bytes
+/// a line, encoded straight into `out` (not encoded whole, then copied
+/// into lines, then into the message).
+fn push_b64_wrapped(out: &mut String, bytes: &[u8]) {
+    use base64::Engine as _;
+    let encoded = bytes.len().div_ceil(3) * 4;
+    out.reserve(encoded + encoded.div_ceil(76) * 2);
+    for chunk in bytes.chunks(57) {
+        base64::engine::general_purpose::STANDARD.encode_string(chunk, out);
         out.push_str("\r\n");
     }
-    out
 }
 
 /// An attachment's name as Content-Type's `name` and Content-Disposition's
@@ -1273,22 +1276,22 @@ fn build_eml(msg: &ParsedMsg) -> Vec<u8> {
             buf.push_str(&format!(
                 "--{alt}\r\nContent-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: base64\r\n\r\n"
             ));
-            buf.push_str(&b64_wrapped(msg.plain.as_bytes()));
+            push_b64_wrapped(buf, msg.plain.as_bytes());
             buf.push_str(&format!(
                 "--{alt}\r\nContent-Type: text/html; charset=\"utf-8\"\r\nContent-Transfer-Encoding: base64\r\n\r\n"
             ));
-            buf.push_str(&b64_wrapped(msg.html.as_bytes()));
+            push_b64_wrapped(buf, msg.html.as_bytes());
             buf.push_str(&format!("--{alt}--\r\n"));
         } else if has_html {
             buf.push_str(
                 "Content-Type: text/html; charset=\"utf-8\"\r\nContent-Transfer-Encoding: base64\r\n\r\n",
             );
-            buf.push_str(&b64_wrapped(msg.html.as_bytes()));
+            push_b64_wrapped(buf, msg.html.as_bytes());
         } else {
             buf.push_str(
                 "Content-Type: text/plain; charset=\"utf-8\"\r\nContent-Transfer-Encoding: base64\r\n\r\n",
             );
-            buf.push_str(&b64_wrapped(msg.plain.as_bytes()));
+            push_b64_wrapped(buf, msg.plain.as_bytes());
         }
     };
 
@@ -1312,7 +1315,7 @@ fn build_eml(msg: &ParsedMsg) -> Vec<u8> {
                  Content-ID: <{safe_cid}>\r\n\r\n",
                 sanitize_header(&a.mime)
             ));
-            buf.push_str(&b64_wrapped(&a.data));
+            push_b64_wrapped(buf, &a.data);
         }
         buf.push_str(&format!("--{rel}--\r\n"));
     };
@@ -1334,7 +1337,7 @@ fn build_eml(msg: &ParsedMsg) -> Vec<u8> {
                  Content-Disposition: attachment; {filename}\r\n\r\n",
                 sanitize_header(&a.mime)
             ));
-            out.push_str(&b64_wrapped(&a.data));
+            push_b64_wrapped(&mut out, &a.data);
         }
         out.push_str(&format!("--{mixed}--\r\n"));
     }

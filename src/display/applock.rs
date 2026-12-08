@@ -79,6 +79,16 @@ pub(super) enum LockAction {
     SubmitKeyPin,
     /// Stops waiting for a security key.
     CancelSecurityKey,
+    /// Names a security key: one keeping the database's key (`database`),
+    /// or one unlocking the lock.
+    RenameSecurityKey {
+        database: bool,
+        id: String,
+    },
+    /// Keeps the name typed for the key being named.
+    SaveKeyName,
+    /// Leaves the key's name as it was.
+    CancelKeyName,
     /// Turns the lock on with the passcode chosen on the screen the
     /// organization's policy shows until there is one.
     SubmitRequired,
@@ -311,17 +321,25 @@ impl LockUi {
                 }
             }),
         );
+        out.push(
+            cx.subscribe_in(&self.keys.rename, window, |this, _, event, w, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.lock_action(LockAction::SaveKeyName, w, cx);
+                }
+            }),
+        );
         out
     }
 
     /// The lock's text fields, for the phone's keyboard.
-    pub(super) fn fields(&self) -> [&Entity<InputState>; 5] {
+    pub(super) fn fields(&self) -> [&Entity<InputState>; 6] {
         [
             &self.passcode,
             &self.current,
             &self.new_code,
             &self.confirm,
             &self.keys.pin,
+            &self.keys.rename,
         ]
     }
 
@@ -457,7 +475,10 @@ impl MailApp {
             | LockAction::AddDatabaseKey
             | LockAction::RemoveDatabaseKey(_)
             | LockAction::SubmitKeyPin
-            | LockAction::CancelSecurityKey => self.lock_key_action(action, w, cx),
+            | LockAction::CancelSecurityKey
+            | LockAction::RenameSecurityKey { .. }
+            | LockAction::SaveKeyName
+            | LockAction::CancelKeyName => self.lock_key_action(action, w, cx),
             LockAction::OpenIndexingOptions => {
                 #[cfg(windows)]
                 if let Err(e) = std::process::Command::new("control.exe")
@@ -502,6 +523,9 @@ impl MailApp {
         crate::manage::hardware::forget_pins();
         // Nor are private keys kept parsed in memory behind it.
         crate::manage::openpgp::forget_parsed_secrets();
+        // Nor are on-device models (translation, summaries, search: a few
+        // hundred MB each) kept loaded.
+        crate::manage::local_ai::unload_all();
         // Nor is mail read out from behind it.
         self.stop_reading_aloud(cx);
         self.lock.away_since = None;
@@ -862,6 +886,12 @@ impl MailApp {
     /// Picacho came to the front (`active`) or left it: its main window, or
     /// on iOS any of its scenes.
     pub(super) fn lock_activation(&mut self, active: bool, w: &mut Window, cx: &mut Context<Self>) {
+        // A phone in the background is the first app its system ends for
+        // memory: on-device models (a few hundred MB each) go as it leaves.
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        if !active {
+            crate::manage::local_ai::unload_all();
+        }
         // A phone's app switcher pictures the screen as Picacho leaves it.
         if self.mobile.on && cfg!(any(target_os = "android", target_os = "ios")) {
             let obscured = !active && self.lock.settings.enabled();
@@ -1435,55 +1465,69 @@ impl MailApp {
         // Linux, where nothing is copied out of the database: answering
         // while it is encrypted, if asked for (any program on the session
         // bus can ask).
-        if !system_search::PUSHES && self.lock.encrypted && !self.lock.hide_contents {
+        if !system_search::PUSHES {
             let when = self.lock.search_when_encrypted;
-            rows = rows.row(self.switch_setting(
-                t!("applock-answer-desktop-search-while-encrypted"),
-                t!("applock-answer-desktop-search-while-encrypted-caption"),
-                "search-when-encrypted".into(),
-                when,
-                Action::Lock(LockAction::SetSearchWhenEncrypted(!when)),
-                cx,
-            ));
-        }
-        if !on {
-            return rows;
-        }
-        let status = system_search::status();
-        if status.waiting > 0 {
-            rows = rows.row(
-                div()
-                    .text_size(c.ts(12.))
-                    .text_color(rgb(c.accent))
-                    .child(t!("applock-system-search-adding", count = status.waiting).to_string()),
+            rows = self.shown_with(
+                rows,
+                self.lock.encrypted && !self.lock.hide_contents,
+                self.encrypted_shows_with(),
+                |rows| {
+                    rows.row(self.switch_setting(
+                        t!("applock-answer-desktop-search-while-encrypted"),
+                        t!("applock-answer-desktop-search-while-encrypted-caption"),
+                        "search-when-encrypted".into(),
+                        when,
+                        Action::Lock(LockAction::SetSearchWhenEncrypted(!when)),
+                        cx,
+                    ))
+                },
             );
         }
-        if let Some(error) = status.error {
-            let mut problem = div().flex().flex_col().gap_2().child(
-                div()
-                    .text_size(c.ts(12.))
-                    .text_color(rgb(c.danger))
-                    .child(error),
-            );
-            if cfg!(windows) {
-                problem = problem.child(
-                    div().flex().child(
-                        self.button(
-                            "system-search-indexing-options",
-                            t!("applock-open-indexing-options"),
-                            "",
-                            Action::Lock(LockAction::OpenIndexingOptions),
-                            false,
-                            cx,
-                        )
-                        .border_1()
-                        .border_color(rgb(c.border)),
-                    ),
-                );
+        self.shown_with(rows, on, title, |mut rows| {
+            let status = system_search::status();
+            if status.waiting > 0 {
+                rows =
+                    rows.row(div().text_size(c.ts(12.)).text_color(rgb(c.accent)).child(
+                        t!("applock-system-search-adding", count = status.waiting).to_string(),
+                    ));
             }
-            rows = rows.row(problem);
+            if let Some(error) = status.error {
+                let mut problem = div().flex().flex_col().gap_2().child(
+                    div()
+                        .text_size(c.ts(12.))
+                        .text_color(rgb(c.danger))
+                        .child(error),
+                );
+                if cfg!(windows) {
+                    problem = problem.child(
+                        div().flex().child(
+                            self.button(
+                                "system-search-indexing-options",
+                                t!("applock-open-indexing-options"),
+                                "",
+                                Action::Lock(LockAction::OpenIndexingOptions),
+                                false,
+                                cx,
+                            )
+                            .border_1()
+                            .border_color(rgb(c.border)),
+                        ),
+                    );
+                }
+                rows = rows.row(problem);
+            }
+            rows
+        })
+    }
+
+    /// The setting that shows what's offered only while the database is
+    /// encrypted and mail isn't hidden outside Picacho (Settings' search).
+    fn encrypted_shows_with(&self) -> &'static str {
+        if self.lock.encrypted {
+            t!("applock-hide-mail-outside-picacho")
+        } else {
+            t!("applock-encrypt-the-local-database")
         }
-        rows
     }
 
     /// Settings → Privacy.
@@ -1520,7 +1564,7 @@ impl MailApp {
         if matches!(lock.form, Some(LockForm::Enable | LockForm::Disable)) {
             app_lock = app_lock.row(self.lock_form(cx));
         }
-        if on {
+        app_lock = self.shown_with(app_lock, on, t!("applock-lock-picacho"), |mut app_lock| {
             if let Some(b) = lock.biometry {
                 let allowed = lock.settings.allows_biometry(b.id());
                 app_lock = app_lock.row(self.switch_setting(
@@ -1613,7 +1657,8 @@ impl MailApp {
             if lock.form == Some(LockForm::Change) {
                 app_lock = app_lock.row(self.lock_form(cx));
             }
-        }
+            app_lock
+        });
         let mut outside = Rows::new().row(self.switch_setting(
             t!("applock-hide-mail-outside-picacho"),
             t!("applock-notifications-and-widgets-say-how-much"),
@@ -1639,17 +1684,22 @@ impl MailApp {
         }
         // The widgets' snapshot is a file outside the encrypted database:
         // what mail says stays out of it unless asked for.
-        if encrypted && !lock.hide_contents {
-            let shown = lock.widget_details_encrypted;
-            database = database.row(self.switch_setting(
-                t!("applock-show-mail-in-widgets-while-encrypted"),
-                t!("applock-show-mail-in-widgets-while-encrypted-caption"),
-                "widget-details-when-encrypted".into(),
-                shown,
-                Action::Lock(LockAction::SetWidgetDetailsWhenEncrypted(!shown)),
-                cx,
-            ));
-        }
+        let shown = lock.widget_details_encrypted;
+        database = self.shown_with(
+            database,
+            encrypted && !lock.hide_contents,
+            self.encrypted_shows_with(),
+            |rows| {
+                rows.row(self.switch_setting(
+                    t!("applock-show-mail-in-widgets-while-encrypted"),
+                    t!("applock-show-mail-in-widgets-while-encrypted-caption"),
+                    "widget-details-when-encrypted".into(),
+                    shown,
+                    Action::Lock(LockAction::SetWidgetDetailsWhenEncrypted(!shown)),
+                    cx,
+                ))
+            },
+        );
         database = self.database_key_rows(database, cx);
         if lock.encrypting {
             database = database.row(div().text_size(c.ts(12.)).text_color(rgb(c.accent)).child(

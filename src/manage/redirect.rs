@@ -61,8 +61,12 @@ pub struct Redirected {
     /// Where it went, each address checked.
     pub to: Vec<String>,
     /// It went as an attachment of a new message, the account's service
-    /// being unable to redirect (`RedirectRoute::Attachment`).
+    /// being unable to redirect (`RedirectRoute::Attachment`), or a
+    /// recipient rule requiring it encrypted (`encrypted`).
     pub attached: bool,
+    /// It went attached to an encrypted message, as a recipient rule
+    /// requires of mail to someone it went to.
+    pub encrypted: bool,
 }
 
 /// The addresses a redirect goes to, from what was typed: a list of
@@ -249,7 +253,11 @@ impl Backend {
         let route = redirect_route(a, m);
         if route == RedirectRoute::Attachment {
             self.redirect_as_attachment(a, m, &to)?;
-            return Ok(Redirected { to, attached: true });
+            return Ok(Redirected {
+                to,
+                attached: true,
+                encrypted: false,
+            });
         }
         let identity = match &route {
             RedirectRoute::Smtp { identity: Some(id) } => a.identity(id),
@@ -258,6 +266,20 @@ impl Backend {
         let from = identity
             .map(|i| i.email.trim().to_owned())
             .unwrap_or_else(|| a.email.trim().to_owned());
+        // To someone a recipient rule requires encrypting mail to, a
+        // message that isn't itself encrypted can't go on as it came: it
+        // goes attached to a new, encrypted one (`send` enforces the rule).
+        if self.rules_require_encryption_to(a, &from, &to) {
+            let raw = self.portable(a, m)?;
+            if !super::rules_enforcement::encrypted_already(&raw) {
+                self.redirect_as_attachment(a, m, &to)?;
+                return Ok(Redirected {
+                    to,
+                    attached: true,
+                    encrypted: true,
+                });
+            }
+        }
         // The Resent- fields (checked), then the message, read before the
         // account is locked (reading may lock it) and copied once.
         let mut resent = crate::manage::rule_effects::resent(
@@ -275,9 +297,6 @@ impl Backend {
             );
             for_resending_into(&raw, &mut resent)?;
         }
-        // Sent on as it came: unencrypted, never to someone a recipient
-        // rule requires encrypting mail to (`compose_rules`).
-        self.refuse_cleartext(a, &from, &to, Some(&resent))?;
         {
             let lock = self.account_lock(&a.id);
             let _operation = lock.lock().unwrap();
@@ -325,6 +344,7 @@ impl Backend {
         Ok(Redirected {
             to,
             attached: false,
+            encrypted: false,
         })
     }
 

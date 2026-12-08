@@ -39,3 +39,5 @@ compose-merge-resuming =
 compose-saved-to-drafts = נשמרה בטיוטות
 compose-this-message-cant-be-edited-as-new = החשבון של ההודעה הזו אינו מוגדר כאן, ולכן אי אפשר לערוך אותה כהודעה חדשה.
 compose-the-message-couldnt-be-opened-as-new = לא ניתן היה לפתוח את ההודעה כהודעה חדשה: { $e }
+
+compose-plus-tag-refused = { $error } השולח חזר להיות { $from }: יש לשלוח שוב כדי לשלוח ממנה. תשובות מ־{ $from } יישלחו עכשיו ממנה ולא מכתובות הפלוס שלה, עד שאחת מהן תישלח בהצלחה.

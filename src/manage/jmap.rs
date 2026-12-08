@@ -1213,6 +1213,24 @@ impl Backend {
             s.update(patches)
         })
     }
+    /// The rows pinned at the server in `m`'s mailbox (`$pinned`), the
+    /// newest `most` + 1 at most: enough to tell a full folder.
+    pub(super) fn jmap_pinned_ids(
+        &self,
+        a: &Account,
+        m: &Mail,
+        most: usize,
+    ) -> Result<std::collections::HashSet<String>> {
+        self.with_jmap(a, |s| {
+            let places = self.jmap_places(a, s, false)?;
+            let filter = json!({ "operator": "AND", "conditions": [
+                { "inMailbox": mailbox_id(&places, &m.mailbox())? },
+                { "hasKeyword": PINNED }
+            ] });
+            let ids = s.query_ids(&filter, 0, most.saturating_add(1).min(PAGE))?;
+            Ok(ids.into_iter().map(|id| row_id(a, &id)).collect())
+        })
+    }
     /// Sends queued changes to the server, oldest first, as
     /// `replay_offline` does for IMAP. Callers hold the lock.
     pub(super) fn replay_offline_jmap(&self, a: &Account) -> Result<()> {
@@ -1246,9 +1264,8 @@ impl Backend {
             }
             Ok(count)
         })?;
-        // Deleted by id: their bodies needn't be read.
-        let cached = self.store.summaries(&a.id, mailbox)?;
-        self.store.commit_changes(&cached, true)?;
+        // Deleted where they are, without reading them.
+        self.store.delete_mailbox(&a.id, mailbox)?;
         Ok(count)
     }
 
@@ -1359,11 +1376,19 @@ impl Backend {
         options: &jmap::SendOptions,
     ) -> Result<jmap::Submitted> {
         ensure!(!to.is_empty(), t!("manage-jmap-add-at-least-one-recipient"));
+        // The address the message's From names, where it differs from the
+        // envelope's (a plus address of the mailbox's): an identity for
+        // it is chosen first, so a server that checks From against the
+        // identity (RFC 8621 §7.5, `forbiddenFrom`) finds them the same.
+        let named = header_from(raw).filter(|h| !h.eq_ignore_ascii_case(from));
         self.with_jmap(a, |s| {
-            let identity = s
-                .identities()?
-                .into_iter()
-                .find(|i| i.covers(from))
+            let identities = s.identities()?;
+            let pick = |address: &str| identities.iter().position(|i| i.covers(address));
+            let identity = named
+                .as_deref()
+                .and_then(pick)
+                .or_else(|| pick(from))
+                .map(|i| identities[i].clone())
                 .with_context(|| {
                     t!(
                         "manage-jmap-the-server-has-no-sending-identity",
@@ -2495,6 +2520,28 @@ impl Backend {
                 .collect()
         })
     }
+}
+
+#[cfg(test)]
+#[test]
+fn the_from_header_names_the_plus_address() {
+    let raw = b"From: Me <me+shop@example.com>\r\nTo: ana@x.org\r\n\r\nHi\r\n";
+    assert_eq!(header_from(raw).as_deref(), Some("me+shop@example.com"));
+    assert_eq!(header_from(b"To: ana@x.org\r\n\r\nHi\r\n"), None);
+    assert_eq!(header_from(b"From: nobody\r\n\r\n"), None);
+}
+
+/// The address a message's From header names (the first, where it names
+/// several), read from its headers alone; `None` without one.
+fn header_from(raw: &[u8]) -> Option<String> {
+    use mailparse::MailHeaderMap;
+    let (headers, _) = mailparse::parse_headers(raw).ok()?;
+    let from = headers.get_first_value("From")?;
+    crate::sync::smtp::recipients(&from)
+        .ok()?
+        .into_iter()
+        .next()
+        .map(|(_, email)| email)
 }
 
 #[cfg(test)]

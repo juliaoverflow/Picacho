@@ -119,13 +119,18 @@ pub struct Card {
 impl Card {
     /// The photo's bytes, where it is embedded.
     pub fn photo_bytes(&self) -> Option<Vec<u8>> {
-        use base64::Engine as _;
-        let data = self.photo.strip_prefix("data:")?;
-        let (_, b64) = data.split_once(";base64,")?;
-        base64::engine::general_purpose::STANDARD
-            .decode(b64.trim())
-            .ok()
+        photo_data(&self.photo)
     }
+}
+
+/// The picture in a card's `photo` (a `data:` URI), decoded.
+pub fn photo_data(photo: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    let data = photo.strip_prefix("data:")?;
+    let (_, b64) = data.split_once(";base64,")?;
+    base64::engine::general_purpose::STANDARD
+        .decode(b64.trim())
+        .ok()
 }
 
 /// A structured value's components (N, ADR, ORG), split at `;` but not

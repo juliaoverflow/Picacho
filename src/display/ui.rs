@@ -74,7 +74,7 @@ mod security_keys;
 #[path = "storage.rs"]
 mod storage;
 use security_keys::SecurityKeyAction;
-/// Settings → Diagnostics: accounts' servers, capabilities, TLS, recent
+/// Settings → Developer → Sync Diagnostics: accounts' servers, capabilities, TLS, recent
 /// syncs, security checks and the redacted diagnostic bundle.
 #[path = "account_diagnostics.rs"]
 mod account_diagnostics;
@@ -338,6 +338,12 @@ mod semantic;
 mod semantic_tests;
 #[path = "settings.rs"]
 mod settings;
+/// Searching Settings: the field above the pages and what it finds.
+#[path = "settings_search.rs"]
+mod settings_search;
+#[cfg(test)]
+#[path = "settings_search_tests.rs"]
+mod settings_search_tests;
 /// The desktop app's life beyond its windows: background and tray.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[path = "shell.rs"]
@@ -1143,9 +1149,6 @@ enum Page {
     /// (sign-in registrations, servers, service keys), set here over the
     /// build's.
     Developer,
-    /// Sync Diagnostics: each account's servers, their capabilities and
-    /// TLS, recent syncs, security checks and the redacted bundle.
-    Diagnostics,
     LocalAi,
     /// Rules & Layout: blocked senders, rules applied here, saved
     /// searches, list density, the reader's place.
@@ -1560,6 +1563,13 @@ enum Action {
     DisallowRemoteFrom(String),
     /// Adds the sender typed in Settings → Reading.
     AddRemoteSender,
+    /// Never loads content from this site in mail (a host, or a host and
+    /// a path), remote content allowed or not.
+    BlockTrackers(String),
+    /// Loads it again.
+    UnblockTrackers(String),
+    /// Adds the site typed in Settings → Reading.
+    AddBlockedTrackers,
     /// The open message's choices of whose remote content loads.
     RemoteSendersMenu,
     /// Reads the open message's text in this encoding (an encoding_rs
@@ -1698,6 +1708,9 @@ enum Action {
     SetThreadTree(bool),
     /// Shows the whole of the open message's patch, past its first lines.
     ExpandPatch,
+    /// Opens a conversation's row in the grouped list as a tree of its
+    /// messages, or closes it again (by message index).
+    ToggleListThread(usize),
     /// Answers the open message quoting just this hunk of its patch (by
     /// index), to comment under it; a reply already open gets the quote.
     QuoteHunk(usize),
@@ -2078,6 +2091,8 @@ enum Action {
     Junk(junk::JunkAction),
     /// Labels' colors and how the list shows labels (`label_colors`).
     Labels(label_colors::LabelAction),
+    /// Settings' search (`settings_search`).
+    SettingsSearch(settings_search::FindAction),
     /// Archiving by date, folder cleanup rules and emptying on closing
     /// (`retention`).
     Retention(retention::RetentionAction),
@@ -2110,7 +2125,7 @@ enum Action {
     Configuration(developer::ConfigAction),
     /// Settings → Developer: diagnostics, data locations, the phone preview.
     Developer(diagnostics::DevAction),
-    /// Settings → Diagnostics: an account's servers, syncs and checks.
+    /// Settings → Developer → Sync Diagnostics: an account's servers, syncs and checks.
     Diagnostics(account_diagnostics::DiagAction),
     /// Settings → Network: certificates trusted beyond the system's.
     Certificates(certificates::CertificatesAction),
@@ -2167,7 +2182,7 @@ pub struct MailApp {
     backend: Arc<Backend>,
     accounts: Vec<Account>,
     account: Option<String>,
-    messages: Vec<Mail>,
+    messages: catalog::Listed,
     demo: Vec<Mail>,
     visible: Vec<usize>,
     selected: Option<String>,
@@ -2619,6 +2634,8 @@ pub struct MailApp {
     /// Labels' colors (`manage::label_colors`), and Settings' state for them.
     labels: crate::manage::label_colors::LabelColors,
     label_ui: label_colors::LabelUi,
+    /// Settings' search field, what it finds and the setting it opened.
+    settings_find: settings_search::Finding,
     /// Archiving by date and folder cleanup, and Settings' state for them.
     retention: retention::RetentionUi,
     /// Settings → Storage's report and choices.
@@ -2654,6 +2671,19 @@ pub struct MailApp {
     /// Rows standing for a conversation, by message index: how many
     /// messages it holds (Group by Conversation).
     thread_counts: HashMap<usize, usize>,
+    /// The list's conversation index, kept while the list and the
+    /// conversations split or merged by hand stay as they are
+    /// (`organize_rows`): its list's revision, those overrides, the index.
+    conversation_index: Option<(
+        u64,
+        crate::manage::threading::ThreadOverrides,
+        thread::ConversationIndex,
+    )>,
+    /// Where each listed row sits in its conversation's tree (by message
+    /// index), with conversations shown as trees.
+    list_tree: HashMap<usize, thread::ListTree>,
+    /// The conversations opened as trees in the list: a message of each.
+    open_threads: thread::OpenThreads,
     /// Find in Message.
     find: tools::Find,
     /// Attached images shown in the reader: (message, attachment index).
@@ -2697,7 +2727,7 @@ pub struct MailApp {
     configuration: developer::ConfigUi,
     /// Settings → Developer: the logs read, the phone preview's fields.
     developer: diagnostics::DevUi,
-    /// Settings → Diagnostics: the reports read, the checks run.
+    /// Settings → Developer → Sync Diagnostics: the reports read, the checks run.
     diag: account_diagnostics::DiagUi,
     /// Settings → Network: certificate authorities and server exceptions.
     certificates: certificates::CertificatesUi,
@@ -2761,6 +2791,14 @@ pub struct MailApp {
     remote_senders: crate::manage::reading::RemoteSenders,
     /// Settings → Reading's field for adding one.
     remote_sender_input: Entity<InputState>,
+    /// Sites whose content never loads in mail (Settings → Reading).
+    tracker_list: crate::manage::spy_pixels::TrackerList,
+    /// Settings → Reading's field for adding one.
+    tracker_input: Entity<InputState>,
+    /// The tracker policy for the list and the accounts' addresses, and
+    /// what it was made from (see `tracker_policy`).
+    tracker_policy:
+        std::cell::RefCell<Option<(u64, Arc<crate::manage::spy_pixels::TrackerPolicy>)>>,
     /// Settings → Accounts: the password of the client certificate about
     /// to be chosen.
     client_cert_password: Entity<InputState>,
@@ -3000,6 +3038,17 @@ pub struct MailApp {
     /// Aliases whose contacts were fetched this session to name the
     /// reverse aliases on mail being read.
     contacts_fetched: HashSet<String>,
+    /// The Contacts list's pictures, avatar-sized (`contacts::ContactPhotos`),
+    /// filled in as the list is drawn.
+    contact_photos: std::cell::RefCell<contacts::ContactPhotos>,
+    /// Every contacts source's cards as the Contacts view last read them,
+    /// with the store's preference revision then: read again only once a
+    /// preference changed, not each frame. Let go with `contact_photos`.
+    contact_cards: std::cell::RefCell<Option<(u64, contacts::SourcedCards)>>,
+    /// The open message the reader looked at (invitations, delivery
+    /// reports, its server thread) before its text came: not looked at
+    /// again each frame until it does.
+    reader_asked_unloaded: std::cell::RefCell<Option<String>>,
     /// What the open view lists: its mailboxes and address filters.
     scope: fwd::Scope,
     /// Forwarding settings' add form, and the work running there.
@@ -3194,8 +3243,9 @@ pub struct MailApp {
     /// What the JMAP server said became of a sent message: id → text.
     deliveries: HashMap<String, String>,
     /// Whether messages (by id, and envelope id for a delivery report)
-    /// were sent with tracking, as last asked while drawing.
-    trackable: std::cell::RefCell<HashMap<(String, String), bool>>,
+    /// were sent with tracking, as last asked while drawing (`None` while
+    /// being asked).
+    trackable: std::cell::RefCell<HashMap<(String, String), Option<bool>>>,
     event_zone: Entity<InputState>,
     /// The zone the editor's times were read in, while saving.
     event_zone_chosen: Option<chrono_tz::Tz>,
@@ -3259,40 +3309,59 @@ fn input(placeholder: &str, masked: bool, window: &mut Window, cx: &mut App) -> 
 /// saying whether the field still exists.
 type Reword = Box<dyn Fn(&mut Window, &mut App) -> bool>;
 
+/// Whether a field is still there (without a window, unlike `Reword`).
+type Alive = Box<dyn Fn() -> bool>;
+
 thread_local! {
     /// Each text field's `Reword` (`reword_placeholders`).
-    static PLACEHOLDERS: std::cell::RefCell<Vec<Reword>> = const { std::cell::RefCell::new(Vec::new()) };
+    static PLACEHOLDERS: std::cell::RefCell<Vec<(Alive, Reword)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Keeps `reword` for a field, `alive` while it is there. Fields made and
+/// dropped again and again (a form's rows) are forgotten as more come,
+/// not only when the language changes.
+fn keep_reword(alive: Alive, reword: Reword) {
+    PLACEHOLDERS.with_borrow_mut(|all| {
+        if all.len() >= 256 && all.len().is_power_of_two() {
+            all.retain(|(alive, _)| alive());
+        }
+        all.push((alive, reword));
+    });
 }
 
 /// `field`, with its placeholder worded again when the language changes.
 fn reworded(field: Entity<InputState>) -> Entity<InputState> {
     let weak = field.downgrade();
-    PLACEHOLDERS.with_borrow_mut(|all| {
-        all.push(Box::new(move |window, cx| {
+    let alive = weak.clone();
+    keep_reword(
+        Box::new(move || alive.upgrade().is_some()),
+        Box::new(move |window, cx| {
             weak.update(cx, |s, cx| {
                 if let Some(text) = crate::i18n::reword(s.presentation().placeholder()) {
                     s.set_placeholder(text, window, cx);
                 }
             })
             .is_ok()
-        }))
-    });
+        }),
+    );
     field
 }
 
 /// `reworded`, for a multi-line field.
 fn reworded_area(field: Entity<TextareaState>) -> Entity<TextareaState> {
     let weak = field.downgrade();
-    PLACEHOLDERS.with_borrow_mut(|all| {
-        all.push(Box::new(move |window, cx| {
+    let alive = weak.clone();
+    keep_reword(
+        Box::new(move || alive.upgrade().is_some()),
+        Box::new(move |window, cx| {
             weak.update(cx, |s, cx| {
                 if let Some(text) = crate::i18n::reword(s.presentation().placeholder()) {
                     s.set_placeholder(text, window, cx);
                 }
             })
             .is_ok()
-        }))
-    });
+        }),
+    );
     field
 }
 
@@ -3302,7 +3371,7 @@ fn reword_placeholders(window: &mut Window, cx: &mut App) {
     let all = PLACEHOLDERS.take();
     let kept: Vec<_> = all
         .into_iter()
-        .filter(|reword| reword(window, cx))
+        .filter(|(_, reword)| reword(window, cx))
         .collect();
     PLACEHOLDERS.with_borrow_mut(|all| all.extend(kept));
 }
@@ -3368,6 +3437,9 @@ impl MailApp {
         let reverse_contacts = Arc::new(fwd::reverse_contacts(&store));
         let clean_links = store.preference("clean_links").as_deref() != Some("false");
         let thread_tree = store.preference(THREAD_TREE_PREFERENCE).as_deref() == Some("true");
+        let open_threads = thread::OpenThreads::from_preference(
+            store.preference(thread::OPEN_THREADS_PREFERENCE).as_deref(),
+        );
         let print_options = crate::manage::printing::PrintOptions::parse(
             store
                 .preference(crate::manage::printing::PREFERENCE)
@@ -3489,6 +3561,20 @@ impl MailApp {
         let junk = junk::JunkUi::load(&backend.store);
         let labels = crate::manage::label_colors::LabelColors::load(&backend.store);
         let label_ui = label_colors::LabelUi::new(window, cx);
+        let settings_find = settings_search::Finding::new(window, cx);
+        subscriptions.push(cx.subscribe_in(
+            &settings_find.input,
+            window,
+            |this, _, event, w, cx| match event {
+                InputEvent::Change => this.settings_search_changed(cx),
+                InputEvent::PressEnter { .. } => this.handle(
+                    Action::SettingsSearch(settings_search::FindAction::OpenFirst),
+                    w,
+                    cx,
+                ),
+                _ => {}
+            },
+        ));
         for (input, enter) in [
             (&label_ui.name, label_colors::LabelAction::AddTyped),
             (&label_ui.hex, label_colors::LabelAction::ApplyCustom),
@@ -3941,6 +4027,13 @@ impl MailApp {
                 .unwrap_or_default(),
         );
         let remote_sender_input = input(t!("ui-address-or-domain"), false, window, cx);
+        let tracker_list = crate::manage::spy_pixels::TrackerList::from_json(
+            &backend
+                .store
+                .preference(crate::manage::spy_pixels::BLOCKED_PREFERENCE)
+                .unwrap_or_default(),
+        );
+        let tracker_input = input(t!("reading-choices-site"), false, window, cx);
         let client_cert_password = input(t!("ui-certificate-password-if-any"), true, window, cx);
         let compose_options: ComposeOptions = backend
             .store
@@ -4316,7 +4409,7 @@ impl MailApp {
             backend,
             accounts,
             account,
-            messages,
+            messages: messages.into(),
             demo,
             visible: vec![],
             selected: None,
@@ -4548,6 +4641,9 @@ impl MailApp {
             reading_defaults,
             remote_senders,
             remote_sender_input,
+            tracker_list,
+            tracker_input,
+            tracker_policy: Default::default(),
             client_cert_password,
             html_view,
             settings_scroll: ScrollHandle::new(),
@@ -4565,6 +4661,9 @@ impl MailApp {
             alias_routes,
             reverse_contacts,
             contacts_fetched: HashSet::new(),
+            contact_photos: Default::default(),
+            contact_cards: Default::default(),
+            reader_asked_unloaded: Default::default(),
             clean_links,
             proxy_blocks_local,
             links: link_safety,
@@ -4853,6 +4952,7 @@ impl MailApp {
             junk,
             labels,
             label_ui,
+            settings_find,
             retention,
             storage_ui: storage::StorageUi::default(),
             offline,
@@ -4869,6 +4969,9 @@ impl MailApp {
             sorting,
             keys_ui: Default::default(),
             thread_counts: HashMap::new(),
+            conversation_index: None,
+            list_tree: HashMap::new(),
+            open_threads,
             find,
             image_previews: HashMap::new(),
             body_matches: None,
@@ -4932,68 +5035,6 @@ impl MailApp {
         this.publish_theme_accent();
         #[cfg(all(debug_assertions, target_os = "macos"))]
         devdriver::start(window, cx);
-        // SCRATCH-BEGIN
-        cx.spawn_in(window, async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(300))
-                    .await;
-                let Ok(cmd) = std::fs::read_to_string("/tmp/shots/page") else {
-                    continue;
-                };
-                let _ = std::fs::remove_file("/tmp/shots/page");
-                let _ = this.update_in(cx, |this, w, cx| {
-                    for line in cmd.lines() {
-                        let line = line.trim();
-                        if let Some(y) = line.strip_prefix("scroll:") {
-                            let y: f32 = y.parse().unwrap_or(0.);
-                            this.settings_scroll.set_offset(point(px(0.), px(-y)));
-                            cx.notify();
-                            continue;
-                        }
-                        if let Some(i) = line.strip_prefix("account:") {
-                            let i: usize = i.parse().unwrap_or(0);
-                            if let Some(id) = this.accounts.get(i).map(|a| a.id.clone()) {
-                                if this.modal != Some(Modal::Settings) {
-                                    this.handle(Action::Settings, w, cx);
-                                }
-                                this.handle(Action::SettingsPage(Page::Account(id)), w, cx);
-                            }
-                            continue;
-                        }
-                        let page = match line {
-                            "General" => Page::General,
-                            "Appearance" => Page::Appearance,
-                            "Reading" => Page::Reading,
-                            "Composing" => Page::Composing,
-                            "Forwarding" => Page::Forwarding,
-                            "Contacts" => Page::Contacts,
-                            "Calendar" => Page::Calendar,
-                            "Encryption" => Page::Encryption,
-                            "Privacy" => Page::Privacy,
-                            "Network" => Page::Network,
-                            "Translation" => Page::Translation,
-                            "Developer" => Page::Developer,
-                            "Diagnostics" => Page::Diagnostics,
-                            "LocalAi" => Page::LocalAi,
-                            "Organizing" => Page::Organizing,
-                            "InboxControl" => Page::InboxControl,
-                            "Workspaces" => Page::Workspaces,
-                            "Backup" => Page::Backup,
-                            "Storage" => Page::Storage,
-                            "Shortcuts" => Page::Shortcuts,
-                            _ => continue,
-                        };
-                        if this.modal != Some(Modal::Settings) {
-                            this.handle(Action::Settings, w, cx);
-                        }
-                        this.handle(Action::SettingsPage(page), w, cx);
-                    }
-                });
-            }
-        })
-        .detach();
-        // SCRATCH-END
         this.watch_inboxes();
         this.sync_contacts_at_start(cx);
         this.sync_calendar_at_start(cx);
@@ -5084,12 +5125,34 @@ impl MailApp {
         if !active {
             cx.defer(crate::android::clipboard_to_system);
         }
+        if !active {
+            self.release_memory_inactive(w, cx);
+        }
         // The system's Reduce motion or contrast may have changed meanwhile.
         if active
             && (self.motion == motion::Motion::System || self.contrast == motion::Contrast::System)
         {
             self.refresh_system_motion(cx);
         }
+    }
+    /// Gives back what the window holds only to be quick while in use, as
+    /// it stops being: the database connections' page caches and idle
+    /// extra readers (`Store::shrink_memory`, off this thread, as a busy
+    /// connection is waited for by none), then the allocator's free pages.
+    /// On a phone, where inactive means out of sight, the email's painted
+    /// strips go too (painted again when it's back).
+    fn release_memory_inactive(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        self.html_view.update(cx, |view, _| view.drop_strips(w));
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let _ = (w, &cx);
+        let store = self.backend.store.clone();
+        let _ = std::thread::Builder::new()
+            .name("picacho-shrink".into())
+            .spawn(move || {
+                store.shrink_memory();
+                crate::manage::memory::release_unused_soon();
+            });
     }
     /// Stops checking mail: the window is gone and the background monitor
     /// checks instead. The view is normally dropped with its window; should
@@ -7742,6 +7805,9 @@ impl MailApp {
         self.within = within.filter(|f| !f.is_empty());
         self.subs_open = false;
         self.waiting_open = false;
+        self.leave_local_folders(cx);
+        self.forget_contact_photos();
+        self.leave_library();
         self.app_view = None;
         self.leave_summary();
         self.subs_sender = None;
@@ -7754,6 +7820,7 @@ impl MailApp {
         };
         self.update_scope();
         self.selected = None;
+        self.forget_open_message();
         self.selecting = false;
         self.select_mode = false;
         self.selection.clear();
@@ -8413,6 +8480,21 @@ impl MailApp {
             );
         }
         cx.notify();
+    }
+    /// What was kept for the message no longer open (the reader's prepared
+    /// text and HTML, its attachments' pictures, its source as Show Raw
+    /// read it), let go when another mailbox opens: each is made again for
+    /// the next message opened.
+    fn forget_open_message(&mut self) {
+        for (_, image) in self.image_previews.drain() {
+            crate::display::textures::retire_image(image);
+        }
+        self.details = None;
+        self.quote_cache.take();
+        self.prepared_html.take();
+        self.thumbnail_html.take();
+        self.plain_cache.take();
+        self.patch_cache.take();
     }
     /// Lets go of the bodies the list holds of messages other than `keep`
     /// (the one being opened). The list holds messages without bodies; each
@@ -10212,7 +10294,8 @@ impl MailApp {
         // Bounded over a long session: past it, a message opened again
         // is checked again.
         if self.brand_checked.len() >= 20_000 {
-            self.brand_checked.clear();
+            // A new set, not `clear`: that keeps the full one's buckets.
+            self.brand_checked = HashSet::new();
         }
         if cfg!(test) || !self.brand_auto || !self.brand_checked.insert(m.id.clone()) {
             return;
@@ -10338,6 +10421,16 @@ impl MailApp {
                 "copy",
                 Action::CopyText(image.clone()),
             ));
+            // Never load anything from where it comes from, as a tracker.
+            if let Some(site) = crate::manage::spy_pixels::entry_for(image)
+                .filter(|site| !self.tracker_list.contains(site))
+            {
+                entries.push(entry(
+                    t!("reading-choices-block-content-from", site = site.clone()),
+                    "shield",
+                    Action::BlockTrackers(site),
+                ));
+            }
         }
         if !entries.is_empty() {
             entries.push(Entry::Separator);
@@ -11626,6 +11719,10 @@ impl MailApp {
             Action::Settings => {
                 if !self.reveal_settings_window(cx) && self.modal != Some(Modal::Settings) {
                     self.settings_scroll.set_offset(point(px(0.), px(0.)));
+                    self.settings_find.mark = None;
+                    if self.settings_find.searching(cx) {
+                        self.settings_search_action(settings_search::FindAction::Clear, w, cx);
+                    }
                     self.fwd_reverse = None;
                     self.page = Page::General;
                     self.modal = Some(Modal::Settings);
@@ -11707,6 +11804,7 @@ impl MailApp {
             }
             Action::SettingsPage(page) => {
                 self.settings_scroll.set_offset(point(px(0.), px(0.)));
+                self.settings_find.mark = None;
                 self.fwd_reverse = None;
                 if page == Page::Forwarding {
                     self.refresh_aliases_due(views::ALIAS_REFRESH_SOON, cx);
@@ -11718,10 +11816,6 @@ impl MailApp {
                     self.plan_summaries(cx);
                     self.replan_writing(cx);
                 }
-                if page == Page::Diagnostics {
-                    // What was recorded since it was last shown.
-                    self.load_diagnostics(cx);
-                }
                 if page == Page::Privacy {
                     // What programs asked since it was last shown.
                     self.load_agent_activity(cx);
@@ -11729,8 +11823,21 @@ impl MailApp {
                 if page == Page::Developer {
                     // Changes made to the keychain outside Picacho since.
                     self.config_action(developer::ConfigAction::Recheck, w, cx);
+                    // Config to review, on its subtab.
+                    if crate::sync::app_config::outside_change().is_some() {
+                        self.dev_action(
+                            diagnostics::DevAction::Tab(diagnostics::DevTab::Config),
+                            w,
+                            cx,
+                        );
+                    }
                     if self.developer_tab() == diagnostics::DevTab::Logs {
                         self.dev_action(diagnostics::DevAction::RefreshLogs, w, cx);
+                    }
+                    // Sync Diagnostics: what was recorded since it was
+                    // last shown (nothing while it's off).
+                    if self.developer_tab() == diagnostics::DevTab::Sync {
+                        self.load_diagnostics(cx);
                     }
                 }
                 if page == Page::Storage {
@@ -11922,6 +12029,36 @@ impl MailApp {
                     self.set_remote_senders(next, cx);
                 }
             }
+            Action::BlockTrackers(entry) => {
+                self.menu = None;
+                let mut next = self.tracker_list.clone();
+                if next.add(&entry) {
+                    self.set_tracker_list(next, cx);
+                    self.notice(
+                        t!("reading-choices-content-from-wont-load", site = entry),
+                        false,
+                        cx,
+                    );
+                }
+            }
+            Action::UnblockTrackers(entry) => {
+                self.menu = None;
+                let mut next = self.tracker_list.clone();
+                if next.remove(&entry) {
+                    self.set_tracker_list(next, cx);
+                }
+            }
+            Action::AddBlockedTrackers => {
+                let typed = self.tracker_input.read(cx).value().to_string();
+                let mut next = self.tracker_list.clone();
+                if next.add(&typed) {
+                    self.set_tracker_list(next, cx);
+                    self.tracker_input
+                        .update(cx, |input, cx| input.set_value("", w, cx));
+                } else if !typed.trim().is_empty() {
+                    self.notice(t!("reading-choices-thats-not-a-site"), true, cx);
+                }
+            }
             Action::AddRemoteSender => {
                 let typed = self.remote_sender_input.read(cx).value().to_string();
                 let mut next = self.remote_senders.clone();
@@ -11977,8 +12114,11 @@ impl MailApp {
                 self.backend
                     .store
                     .set_preference_soon(THREAD_TREE_PREFERENCE, if on { "true" } else { "false" });
+                // A grouped list shows its conversations as trees too.
+                self.filter(cx);
             }
             Action::ExpandPatch => self.patch_open = true,
+            Action::ToggleListThread(index) => self.toggle_list_thread(index, cx),
             Action::QuoteHunk(hunk) => self.quote_hunk(hunk, w, cx),
             Action::CopyHunk(hunk) => {
                 if let Some(m) = self.selected_mail()
@@ -12533,6 +12673,7 @@ impl MailApp {
             Action::ReadAloud(action) => self.read_aloud_action(action, w, cx),
             Action::Junk(action) => self.junk_action(action, cx),
             Action::Labels(action) => self.label_action(action, w, cx),
+            Action::SettingsSearch(action) => self.settings_search_action(action, w, cx),
             Action::Retention(action) => self.retention_action(action, w, cx),
             Action::Storage(action) => self.storage_action(action, w, cx),
             Action::Outbox(action) => self.outbox_action(action, w, cx),
@@ -13246,6 +13387,9 @@ impl MailApp {
         } else {
             c.muted
         };
+        settings_search::heard(label);
+        // The text a Settings search result found.
+        let marked = self.marks_text(label);
         let tooltip = keys(label.trim_start_matches('@'));
         let shortcut = spoken_keys(label);
         let name = spoken(label);
@@ -13277,6 +13421,12 @@ impl MailApp {
             .cursor_pointer()
             .text_size(px(if self.mobile.on { 15. } else { 13. }))
             .font_weight(FontWeight::MEDIUM)
+            .when_some(marked, |d, reveal| {
+                d.relative()
+                    .border_2()
+                    .border_color(rgb(c.accent))
+                    .when(reveal, |d| d.child(self.settings_mark_anchor()))
+            })
             .bg(rgb(fill))
             .text_color(rgb(on_fill))
             .hover(move |s| {
@@ -14850,6 +15000,7 @@ impl MailApp {
                         .bg(rgb(c.accent)),
                 )
             })
+            .children(self.list_tree_lead(index, cx))
             .child(lead)
             .child(
                 div()
@@ -15167,6 +15318,7 @@ impl MailApp {
     }
     fn link(&self, id: &str, label: &str, action: Action, cx: &Context<Self>) -> Stateful<Div> {
         let c = self.colors();
+        settings_search::heard(label);
         let selector = id.to_owned();
         div()
             .id(SharedString::from(id.to_owned()))
@@ -15178,6 +15330,12 @@ impl MailApp {
             .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
             .text_size(c.ts(12.))
             .text_color(rgb(c.accent))
+            .when_some(self.marks_text(label), |d, reveal| {
+                d.relative()
+                    .rounded(px(radius_sm()))
+                    .bg(rgba((c.accent << 8) | 0x26))
+                    .when(reveal, |d| d.child(self.settings_mark_anchor()))
+            })
             // A touch target tall on a phone, its words centered in it.
             .when(c.touch, |d| {
                 d.min_h(px(mobile::TOUCH)).flex().items_center()
@@ -17119,6 +17277,18 @@ impl Render for MailApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Developer config fields, after its values changed under them.
         self.reshow_config(window, cx);
+        // The print or attachment preview replaced by another modal (or
+        // closed other than through `close_modal`): its pages, document
+        // and renderer go.
+        if self.print_preview.is_some() && self.modal != Some(Modal::PrintPreview) {
+            self.print_preview = None;
+            self.print_preview_subscription = None;
+        }
+        if self.attachment_preview.is_some() && self.modal != Some(Modal::AttachmentPreview) {
+            self.attachment_preview = None;
+            self.attachment_preview_subscription = None;
+            self.attachment_preview_item = None;
+        }
         // Settings closed (however it was) with the theme editor open: its
         // unsaved theme stops being previewed.
         if self.theme_editor.is_some()
@@ -17179,6 +17349,8 @@ impl Render for MailApp {
         let root = self.with_closing_cover(root, window, cx);
         // The email's images, once the reader no longer paints it.
         self.html_view.update(cx, |view, _| view.release(window));
+        // And a Local Folders message's, once it's closed.
+        self.release_local_html(window, cx);
         // Pictures previewed, or pasted into drafts, no longer shown.
         crate::display::textures::release(window, cx);
         self.keep_spinning(cx);
@@ -17936,10 +18108,18 @@ fn fmt_count(n: usize) -> String {
 /// weren't loaded, and the services they're from where known.
 fn trackers_blocked_text(trackers: &super::html::BlockedTrackers) -> String {
     let (count, shown) = (trackers.count, fmt_count(trackers.count));
-    if trackers.providers.is_empty() {
+    // The services by name, then what else told them apart.
+    let mut named: Vec<&str> = trackers.providers.clone();
+    if trackers.listed {
+        named.push(t!("reader-trackers-sites-you-blocked"));
+    }
+    if trackers.identifying {
+        named.push(t!("reader-trackers-your-address"));
+    }
+    if named.is_empty() {
         t!("reader-trackers-blocked", count = count, shown = shown)
     } else {
-        let providers = trackers.providers.join(t!("reader-trackers-separator"));
+        let providers = named.join(t!("reader-trackers-separator"));
         t!(
             "reader-trackers-blocked-from",
             count = count,
@@ -19176,17 +19356,113 @@ fn plain_markdown(text: &str) -> String {
     // GPUI Component 0.5's native renderer drops markdown hard breaks and
     // paragraph margins in fit-content mode. Keep literal soft line breaks,
     // with a non-breaking space on empty lines to preserve plain email spacing.
-    for ch in text
-        .replace("\r\n", "\n")
-        .replace("\n\n", "\n\u{00a0}\n")
-        .chars()
-    {
-        if "\\`*_{}[]<>()#+-.!|>".contains(ch) {
-            result.push('\\');
+    let text = text.replace("\r\n", "\n").replace("\n\n", "\n\u{00a0}\n");
+    let escape = |out: &mut String, words: &str| {
+        for ch in words.chars() {
+            if "\\`*_{}[]<>()#+-.!|>".contains(ch) {
+                out.push('\\');
+            }
+            out.push(ch);
         }
-        result.push(ch);
+    };
+    // Links go out as autolinks in angle brackets, which Markdown takes
+    // literally: escaped, a bare link would keep the backslashes in its
+    // address (GFM's literal autolinks don't read escapes).
+    let mut rest = text.as_str();
+    while let Some((start, end)) = plain_link(rest) {
+        escape(&mut result, &rest[..start]);
+        let link = &rest[start..end];
+        if link.starts_with("www.") {
+            result.push('[');
+            escape(&mut result, link);
+            result.push_str("](<http://");
+            result.push_str(link);
+            result.push_str(">)");
+        } else {
+            result.push('<');
+            result.push_str(link);
+            result.push('>');
+        }
+        rest = &rest[end..];
     }
+    escape(&mut result, rest);
     result
+}
+
+/// The first link in plain text, as byte offsets: from a scheme
+/// (`https://`, `mailto:`…) or `www.` at the start of a word, to the next
+/// space, without the punctuation that ends a sentence or an unmatched
+/// closing bracket.
+fn plain_link(text: &str) -> Option<(usize, usize)> {
+    const STARTS: [&str; 6] = [
+        "https://", "http://", "ftp://", "mailto:", "www.", "ftps://",
+    ];
+    // ASCII lowercasing keeps byte offsets.
+    let lower = text.to_ascii_lowercase();
+    let mut from = 0;
+    while from < text.len() {
+        let (offset, prefix) = STARTS
+            .iter()
+            .filter_map(|p| lower[from..].find(p).map(|i| (from + i, *p)))
+            .min_by_key(|(i, _)| *i)?;
+        let after_word = text[..offset].chars().next_back().is_none_or(|c| {
+            !c.is_alphanumeric() && !matches!(c, '@' | '.' | '/' | ':' | '-' | '_')
+        });
+        let tail = &text[offset..];
+        let mut end = tail
+            .find(|c: char| {
+                c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '`')
+            })
+            .unwrap_or(tail.len());
+        // Trailing punctuation, and closing brackets the link didn't open.
+        loop {
+            let link = &tail[..end];
+            let Some(last) = link.chars().next_back() else {
+                break;
+            };
+            let unmatched = |open: char, close: char| {
+                last == close && link.matches(close).count() > link.matches(open).count()
+            };
+            if matches!(
+                last,
+                '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '*' | '_' | '~'
+            ) || unmatched('(', ')')
+                || unmatched('[', ']')
+                || unmatched('{', '}')
+            {
+                end -= last.len_utf8();
+            } else {
+                break;
+            }
+        }
+        // A scheme or `www.` alone isn't a link.
+        if after_word && end > prefix.len() && !tail[prefix.len()..end].starts_with(['.', '/']) {
+            return Some((offset, offset + end));
+        }
+        from = offset + prefix.len();
+    }
+    None
+}
+
+#[cfg(test)]
+mod plain_markdown_tests {
+    use super::plain_markdown;
+
+    #[test]
+    fn links_keep_their_addresses() {
+        assert_eq!(
+            plain_markdown(
+                "Read it at:\nhttps://addons.mozilla.org/addon/roseal/reviews/2797911/\n"
+            ),
+            "Read it at:\n<https://addons.mozilla.org/addon/roseal/reviews/2797911/>\n"
+        );
+        assert_eq!(
+            plain_markdown("See (https://x.org/a_(b)), then www.y.com."),
+            "See \\(<https://x.org/a_(b)>\\), then [www\\.y\\.com](<http://www.y.com>)\\."
+        );
+        assert_eq!(plain_markdown("a.b_c"), "a\\.b\\_c");
+        assert_eq!(plain_markdown("not https:// alone"), "not https:// alone");
+    }
 }
 
 /// The open message's details, read from its original source.
@@ -19201,10 +19477,11 @@ pub(super) struct Original {
     raw: Vec<u8>,
     /// The whole source, its header block, and its decoded HTML part (if
     /// it has one), each with its display lines, wrapped so every row has
-    /// the same height.
-    source: (SharedString, Vec<SharedString>),
-    headers: (SharedString, Vec<SharedString>),
-    html: Option<(SharedString, Vec<SharedString>)>,
+    /// the same height: shared with the list drawing them, not copied for
+    /// it each frame.
+    source: (SharedString, Arc<Vec<SharedString>>),
+    headers: (SharedString, Arc<Vec<SharedString>>),
+    html: Option<(SharedString, Arc<Vec<SharedString>>)>,
 }
 impl Original {
     const WRAP: usize = 110;
@@ -19233,7 +19510,7 @@ impl Original {
             source: Self::prepare(text),
         }
     }
-    fn prepare(text: String) -> (SharedString, Vec<SharedString>) {
+    fn prepare(text: String) -> (SharedString, Arc<Vec<SharedString>>) {
         let mut lines = Vec::new();
         for line in text.lines() {
             let chars: Vec<char> = line.chars().collect();
@@ -19244,10 +19521,13 @@ impl Original {
                 lines.push(chunk.iter().collect::<String>().into());
             }
         }
-        (text.into(), lines)
+        (text.into(), Arc::new(lines))
     }
     /// A view's text and lines; `None` for HTML when there is none.
-    pub(super) fn view(&self, view: SourceView) -> Option<(&SharedString, &Vec<SharedString>)> {
+    pub(super) fn view(
+        &self,
+        view: SourceView,
+    ) -> Option<(&SharedString, &Arc<Vec<SharedString>>)> {
         let (text, lines) = match view {
             SourceView::Headers => &self.headers,
             SourceView::Html => self.html.as_ref()?,
@@ -20226,7 +20506,8 @@ mod tests {
             ..Mail::default()
         };
         view.update(cx, |this, _| {
-            this.messages = vec![read("w1", &work), read("w2", &work), read("demo", "nobody")];
+            this.messages =
+                vec![read("w1", &work), read("w2", &work), read("demo", "nobody")].into();
             this.forget_bodies("w2");
             let bodies: Vec<bool> = this.messages.iter().map(|m| m.body.is_some()).collect();
             // w1 can be read again; w2 is open; "demo" has no account to read it from.
@@ -20267,7 +20548,8 @@ mod tests {
                 mail("w2", &work, Folder::Inbox.into()),
                 mail("w3", &work, Mailbox::Remote("INBOX/Receipts".into())),
                 mail("h1", &home, Folder::Inbox.into()),
-            ];
+            ]
+            .into();
         });
         let labels = |entries: Vec<Entry>| -> Vec<String> {
             entries
@@ -20396,7 +20678,8 @@ mod tests {
                 mail("w2", &work, Folder::Inbox.into()),
                 mail("w3", &work, Mailbox::Remote("INBOX/Receipts".into())),
                 mail("h1", &home, Folder::Inbox.into()),
-            ];
+            ]
+            .into();
             this.filter(cx);
         });
         let labels = |entries: Vec<Entry>| -> Vec<String> {
@@ -20526,7 +20809,8 @@ mod tests {
                 mail("t2", &work, Folder::Trash, &[]),
                 mail("i1", &work, Folder::Inbox, &["Work", "Later"]),
                 mail("h1", &home, Folder::Trash, &[]),
-            ];
+            ]
+            .into();
             this.filter(cx);
         });
         let labels = |entries: Vec<Entry>| -> Vec<(String, bool)> {
@@ -20727,7 +21011,7 @@ mod tests {
         view.update(cx, |this, cx| {
             this.accounts[0].provider = Provider::Pop3;
             this.load_generation += 1;
-            this.messages = vec![mail("t2", &work, Folder::Trash, &[])];
+            this.messages = vec![mail("t2", &work, Folder::Trash, &[])].into();
             this.filter(cx);
         });
         view.read_with(cx, |this, _| {

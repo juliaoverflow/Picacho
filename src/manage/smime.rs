@@ -60,7 +60,16 @@ pub struct Certificates {
     /// certificates and where the keys are (`token.rs`). Nothing secret.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tokens: Vec<TokenIdentity>,
+    /// The certificates that issued `others` (PEM), from the signed mail
+    /// they came in: where their revocation lists are found and checked
+    /// (`Backend::smime_revocation`). Never trusted to vouch for anyone: an
+    /// issuer is only taken for a certificate its key signed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub issuers: Vec<String>,
 }
+
+/// The most issuers kept (`Certificates::issuers`).
+const MAX_ISSUERS: usize = 200;
 
 /// One certificate, as Settings lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -434,6 +443,62 @@ impl Certificates {
         self.capabilities.retain(|c| c.fingerprint != fp);
         self.tokens
             .retain(|t| t.certificate().is_none_or(|c| fingerprint(&c) != fp));
+        self.forget_unused_issuers();
+    }
+    /// The issuers kept for others' certificates (`issuers`).
+    pub(crate) fn issuers(&self) -> Vec<X509> {
+        self.issuers
+            .iter()
+            .filter_map(|pem| X509::from_pem(pem.as_bytes()).ok())
+            .collect()
+    }
+    /// Keeps, of `carried` (certificates a signed message held, DER), the
+    /// one whose key signed `signer`, a certificate kept in `others`.
+    /// Whether one was added.
+    pub fn learn_issuer(&mut self, signer: &X509, carried: &[Vec<u8>]) -> bool {
+        let Ok(signer_der) = signer.to_der() else {
+            return false;
+        };
+        let Some(issuer) = carried
+            .iter()
+            .filter(|der| **der != signer_der)
+            .filter_map(|der| X509::from_der(der).ok())
+            .find(|i| {
+                i.issued(signer) == openssl::x509::X509VerifyResult::OK
+                    && i.public_key()
+                        .ok()
+                        .is_some_and(|key| signer.verify(&key).unwrap_or(false))
+            })
+        else {
+            return false;
+        };
+        let fp = fingerprint(&issuer);
+        if self.issuers().iter().any(|c| fingerprint(c) == fp) {
+            return false;
+        }
+        let Ok(pem) = issuer.to_pem().map(String::from_utf8) else {
+            return false;
+        };
+        let Ok(pem) = pem else { return false };
+        self.issuers.push(pem);
+        self.forget_unused_issuers();
+        true
+    }
+    /// Issuers no certificate kept was issued by go; at most `MAX_ISSUERS`
+    /// stay, the newest kept.
+    fn forget_unused_issuers(&mut self) {
+        let others = self.others();
+        self.issuers.retain(|pem| {
+            X509::from_pem(pem.as_bytes()).is_ok_and(|i| {
+                others
+                    .iter()
+                    .any(|c| i.issued(c) == openssl::x509::X509VerifyResult::OK)
+            })
+        });
+        if self.issuers.len() > MAX_ISSUERS {
+            let extra = self.issuers.len() - MAX_ISSUERS;
+            self.issuers.drain(..extra);
+        }
     }
     /// Your identity on a token for `email`, when there is none here.
     pub(crate) fn token_for(&self, email: &str) -> Option<&TokenIdentity> {

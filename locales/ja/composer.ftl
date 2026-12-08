@@ -572,3 +572,5 @@ composer-assist-not-in-html = 文章作成支援は、メッセージのテキ�
 composer-assist-select-text = この部分には画像、表、罫線が含まれています。対象のテキストを選択してください。
 
 composer-assist-changed = 作成後にテキストが変更されました。もう一度試してください。
+
+composer-plus-tag-refused-before = このアドレスのサーバーは以前プラスアドレスを拒否しました

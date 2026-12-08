@@ -410,7 +410,8 @@ impl ListKind {
 pub struct Doc {
     pub blocks: Vec<Rc<Block>>,
     /// Style sheets another app's message came with, kept as they were.
-    pub sheets: Vec<String>,
+    /// Shared by the copies the editor keeps to undo, until changed.
+    pub sheets: Rc<Vec<String>>,
 }
 
 impl Doc {
@@ -418,7 +419,7 @@ impl Doc {
     pub fn empty() -> Doc {
         Doc {
             blocks: vec![Rc::new(Block::paragraph("div", ""))],
-            sheets: vec![],
+            sheets: Default::default(),
         }
     }
     /// Plain text, a block per line.
@@ -429,7 +430,7 @@ impl Doc {
             .collect();
         let mut doc = Doc {
             blocks,
-            sheets: vec![],
+            sheets: Default::default(),
         };
         doc.ensure_block();
         doc
@@ -575,9 +576,9 @@ impl Doc {
         let Some(first) = fragment.blocks.first() else {
             return pos;
         };
-        for sheet in &fragment.sheets {
+        for sheet in fragment.sheets.iter() {
             if !self.sheets.contains(sheet) {
-                self.sheets.push(sheet.clone());
+                Rc::make_mut(&mut self.sheets).push(sheet.clone());
             }
         }
         if fragment.blocks.len() == 1 && !first.is_rule() {

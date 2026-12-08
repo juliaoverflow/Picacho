@@ -68,6 +68,8 @@ const MAX_RANGES: usize = 16;
 const MAX_PAGE: u32 = 200;
 /// The highest resolution pages go to a printer at as pictures (GDI).
 const RASTER_DPI: i32 = 300;
+/// The most pixels a page printed as a picture has (160 MiB as BGRA).
+const MAX_RASTER_PIXELS: f32 = 40_000_000.;
 /// The resolution Direct2D gives parts it has to make pictures of.
 const PRINT_RASTER_DPI: f32 = 300.;
 /// Direct2D's unit: 1/96 in.
@@ -604,10 +606,12 @@ fn page_picture(page: &PdfPage, width: u32, height: u32) -> Result<(Vec<u8>, u32
             windows::Win32::System::Com::STREAM_SEEK_END,
             Some(&mut size),
         )?;
-        let bytes = global_bytes(memory).unwrap_or_default();
-        bytes[..(size as usize).min(bytes.len())].to_vec()
+        let mut bytes = global_bytes(memory).unwrap_or_default();
+        bytes.truncate(size as usize);
+        bytes
     };
-    let picture = image::load_from_memory(&png)?.to_rgba8();
+    let picture = image::load_from_memory(&png)?.into_rgba8();
+    drop(png);
     let (w, h) = picture.dimensions();
     let mut bgra = picture.into_raw();
     for px in bgra.as_chunks_mut::<4>().0 {
@@ -659,6 +663,11 @@ fn print_raster(choice: &Choice, doc: &PdfDocument, title: &str) -> Result<()> {
                 let page = doc.GetPage(index)?;
                 let size = page.Size()?;
                 let inches = (size.Width / DIPS_PER_INCH, size.Height / DIPS_PER_INCH);
+                // A large page (up to 200 inches a side) at a lower
+                // resolution, never a picture of more than
+                // `MAX_RASTER_PIXELS`.
+                let area = (inches.0 * inches.1).max(f32::MIN_POSITIVE);
+                let dpi = dpi.min((MAX_RASTER_PIXELS / area).sqrt()).max(1.);
                 let (bits, w, h) = page_picture(
                     &page,
                     (inches.0 * dpi).round().max(1.) as u32,

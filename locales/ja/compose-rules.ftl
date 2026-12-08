@@ -37,8 +37,6 @@ compose-rules-blocked = 送信されませんでした: ルール「{ $rule }」
 
 compose-rules-blocked-conflict = ルール「{ $openpgp_rule }」は { $openpgp_address } に OpenPGP を、ルール「{ $smime_rule }」は { $smime_address } に S/MIME を必須にしています。1 通のメッセージを両方にはできません。別々のメッセージで送ってください。
 
-compose-rules-refused-cleartext = 送信されませんでした: ルール「{ $rule }」は { $who } へのメールの暗号化を必須にしていますが、これは暗号化せずにしか送信できません。
-
 composer-rules-encryption-required = 暗号化はオンのままです: ルール「{ $rule }」が { $who } に必須にしています。
 
 composer-rules-kind-required = ルール「{ $rule }」は { $kind } による暗号化を必須にしています。
@@ -148,3 +146,15 @@ recipient-rules-effect-prefers = 可能なとき { $kind } で暗号化
 recipient-rules-effect-requires = 常に { $kind } で暗号化
 
 recipient-rules-effect-from = 差出人: { $sender }
+
+compose-rules-revocation-unchecked = { $address } の S/MIME 証明書を発行者の失効リストで確認できませんでした（{ $why }）
+
+composer-rules-revocation-checked-when-sent = { $address } の S/MIME 証明書は、送信時に発行者の失効リストで確認されます。確認できない場合は送信されません。
+
+composer-rules-revocation-unknown = { $address } の S/MIME 証明書を確認できる失効リストがまだここにありません（{ $why }）。送信時に発行者のリストを取得します。
+
+recipient-rules-check-revocation = 失効を確認できる場合のみ
+
+recipient-rules-check-revocation-caption = S/MIME の場合: 発行者の最新の失効リストで、各宛先の証明書が失効していないとわかったときだけ送信します。
+
+recipient-rules-effect-revocation = 失効を確認

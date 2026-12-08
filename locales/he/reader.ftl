@@ -98,6 +98,10 @@ reader-trackers-blocked-from = { $count ->
     }
 
 reader-trackers-separator = { ", " }
+
+reader-trackers-sites-you-blocked = אתרים שחסמתם
+
+reader-trackers-your-address = תמונות שמכילות את כתובת הדוא״ל שלכם
 reader-view-headers = הצגת כותרות
 reader-view-html = הצגת HTML
 reader-view-raw = הצגת המקור הגולמי

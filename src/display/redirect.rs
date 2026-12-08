@@ -292,7 +292,9 @@ impl MailApp {
                         m.forwarded = true;
                     }
                     let to = sent.to.join(", ");
-                    let text = if sent.attached {
+                    let text = if sent.encrypted {
+                        t!("redirect-sent-encrypted", count = sent.to.len(), to = to)
+                    } else if sent.attached {
                         t!(
                             "redirect-sent-as-attachment",
                             count = sent.to.len(),
@@ -472,7 +474,7 @@ mod tests {
         };
         view.update(cx, |this, cx| {
             this.load_generation += 1;
-            this.messages = vec![mail("i1", Folder::Inbox), mail("d1", Folder::Drafts)];
+            this.messages = vec![mail("i1", Folder::Inbox), mail("d1", Folder::Drafts)].into();
             this.filter(cx);
         });
         // Offered for mail that was sent, not for drafts.

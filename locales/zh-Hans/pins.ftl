@@ -7,3 +7,4 @@ pins-too-many-kept = 此电脑上钉选的邮件太多。请先取消钉选一�
 pins-per-folder = 每个文件夹的钉选邮件数
 pins-per-folder-detail = 钉选到顶端会让每个文件夹中最多这么多封邮件保持在较新邮件之上，与星标无关。IMAP、JMAP 和 Exchange 将钉选保存在服务器上；其他账户保存在此电脑上。
 pins-pinned = 已钉选到文件夹顶端
+pins-shared-unreadable = 无法读取另一台电脑共享的钉选邮件。

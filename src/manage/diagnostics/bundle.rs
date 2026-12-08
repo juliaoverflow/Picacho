@@ -1,4 +1,4 @@
-//! The redacted diagnostic bundle (Settings → Diagnostics → Export
+//! The redacted diagnostic bundle (Settings → Developer → Sync Diagnostics → Export
 //! Redacted Diagnostic Bundle): a ZIP file to attach to a bug report.
 //!
 //! - `README.txt`: what it holds, and what was taken out.
@@ -104,6 +104,7 @@ fn handshake(h: &Handshake, r: &Redactor) -> Value {
         "certificate": h.certificate.as_ref().map(|c| certificate(c, r)),
         "accepted_by_exception": h.exception,
         "client_certificate_presented": h.client_certificate,
+        "pinned": h.pinned,
         "handshake_ms": h.millis,
         "error": h.error.as_deref().map(|e| r.text(e)),
     })
@@ -283,9 +284,11 @@ fn checks_json(c: &Checks, r: &Redactor) -> Value {
     })
 }
 
+/// An account's part of the bundle; with no account (`None`), the
+/// calendar and contacts sources that use none (`diagnostics::PIM`).
 fn account_json(
     n: usize,
-    a: &Account,
+    a: Option<&Account>,
     report: Option<&AccountReport>,
     checks: Option<&Checks>,
     r: &Redactor,
@@ -358,18 +361,28 @@ fn account_json(
                 .collect()
         })
         .unwrap_or_default();
-    json!({
-        "account": format!("account-{n}"),
-        "provider": a.provider.label(),
-        "service": format!("{:?}", a.service),
-        "sign_in": sign_in(a),
-        "email_domain": a.email.rsplit_once('@').map(|(_, d)| d.to_ascii_lowercase()),
+    let mut out = json!({
         "servers": servers,
         "runs": runs,
         "stats": stats,
         "certificate_rejections": rejections,
         "checks": checks.map(|c| checks_json(c, r)),
-    })
+    });
+    if let (Some(a), Some(map)) = (a, out.as_object_mut()) {
+        map.insert("account".into(), json!(format!("account-{n}")));
+        map.insert("provider".into(), json!(a.provider.label()));
+        map.insert("service".into(), json!(format!("{:?}", a.service)));
+        map.insert("sign_in".into(), json!(sign_in(a)));
+        map.insert(
+            "email_domain".into(),
+            json!(
+                a.email
+                    .rsplit_once('@')
+                    .map(|(_, d)| d.to_ascii_lowercase())
+            ),
+        );
+    }
+    out
 }
 
 /// The bundle's JSON document.
@@ -381,14 +394,24 @@ pub fn document(inputs: &Inputs<'_>, r: &Redactor, created: i64) -> Value {
         .map(|(i, a)| {
             let report = inputs.reports.iter().find(|x| x.account == a.id);
             let checks = inputs.checks.iter().find(|c| c.account == a.id);
-            account_json(i + 1, a, report, checks, r)
+            account_json(i + 1, Some(a), report, checks, r)
         })
         .collect();
+    let pim = super::PIM;
+    let calendars_and_contacts = inputs
+        .reports
+        .iter()
+        .find(|x| x.account == pim)
+        .map(|report| {
+            let checks = inputs.checks.iter().find(|c| c.account == pim);
+            account_json(0, None, Some(report), checks, r)
+        });
     json!({
         "format": 1,
         "created": time(created),
         "app": inputs.app.lines().map(|l| r.text(l)).collect::<Vec<_>>(),
         "accounts": accounts,
+        "calendars_and_contacts": calendars_and_contacts,
         "certificate_exceptions": inputs.exceptions.iter().map(|(h, p)| format!("{h}:{p}")).collect::<Vec<_>>(),
     })
 }
@@ -477,8 +500,9 @@ pub fn log_excerpt(path: &Path, r: &Redactor) -> Option<String> {
 const README: &str = "Picacho diagnostic bundle
 =========================
 
-This file was made by Settings > Diagnostics > Export Redacted Diagnostic
-Bundle, to help diagnose problems with mail servers. It holds:
+This file was made by Settings > Developer > Sync Diagnostics > Export
+Redacted Diagnostic Bundle, to help diagnose problems with mail servers. It
+holds:
 
 - diagnostics.json and summary.txt: the app's build and platform; for each
   account (named account-1, account-2...), its provider and how it signs in
@@ -486,7 +510,8 @@ Bundle, to help diagnose problems with mail servers. It holds:
   RFCs that define it), how Picacho's connections to them were secured
   (TLS version, cipher suite, certificate), its recent syncs (how long each
   took, and their errors), and the results of the security checks (TLS,
-  DANE, MTA-STS, TLS-RPT) run before exporting.
+  DANE, MTA-STS, TLS-RPT) run before exporting; the same for the calendars
+  and contacts that use no mail account (their names as <source-1>...).
 - logs/: Picacho's own messages from the end of its logs.
 
 Taken out before writing:
@@ -604,7 +629,8 @@ mod tests {
             certificate: None,
             exception: false,
             client_certificate: false,
-            millis: 42,
+            pinned: false,
+            millis: Some(42),
             error: None,
             at: 1_700_000_000,
         };
@@ -693,6 +719,55 @@ mod tests {
         assert_eq!(doc["accounts"][0]["stats"]["failing_for"], 1);
         let _ = RunStats::default();
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The calendar and contacts sources that use no mail account have a
+    /// section of their own, their names as placeholders.
+    #[test]
+    fn calendars_and_contacts_have_their_own_section() {
+        let pim = crate::manage::diagnostics::AccountReport {
+            account: crate::manage::diagnostics::PIM.into(),
+            endpoints: Vec::new(),
+            runs: vec![SyncRun {
+                account: crate::manage::diagnostics::PIM.into(),
+                kind: "calendar".into(),
+                protocol: "CalDAV".into(),
+                scope: "source:Ana's book club".into(),
+                started: 1_700_000_000,
+                millis: 300,
+                ok: true,
+                error: None,
+                retried: false,
+                count: Some(12),
+            }],
+            stats: RunStats::default(),
+            rejections: Vec::new(),
+        };
+        let inputs = Inputs {
+            app: String::new(),
+            accounts: &[],
+            reports: std::slice::from_ref(&pim),
+            checks: &[],
+            logs: Vec::new(),
+            exceptions: Vec::new(),
+        };
+        let doc = document(&inputs, &Redactor::new(&[]), 0);
+        let section = &doc["calendars_and_contacts"];
+        assert_eq!(section["runs"][0]["kind"], "calendar");
+        assert_eq!(section["runs"][0]["scope"], "source:<source-1>");
+        assert!(section.get("provider").is_none());
+        assert!(!doc.to_string().contains("book club"));
+        assert!(
+            document(
+                &Inputs {
+                    reports: &[],
+                    ..inputs
+                },
+                &Redactor::new(&[]),
+                0
+            )["calendars_and_contacts"]
+                .is_null()
+        );
     }
 
     #[test]

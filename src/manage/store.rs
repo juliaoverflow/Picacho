@@ -11,9 +11,11 @@ use std::{
     time::Duration,
 };
 
-/// Connections that only read. In WAL mode they read while a write is in
-/// progress, so listing mail, counting unread mail or opening a message
-/// never waits for a long synchronization to commit.
+/// Connections that only read, at most. In WAL mode they read while a write
+/// is in progress, so listing mail, counting unread mail or opening a
+/// message never waits for a long synchronization to commit. One is opened
+/// with the store; the others only once reads overlap, and are closed again
+/// (with their page caches) by `shrink_memory`.
 const READERS: usize = 3;
 /// How long a connection waits for SQLite's own write lock, held by
 /// another connection, before giving up.
@@ -32,6 +34,18 @@ pub fn set_constrained() {
 
 fn constrained() -> bool {
     CONSTRAINED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static LEAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Opens stores from now on as for a process in the background (checking
+/// mail while the window is closed): page caches a phone's size.
+pub fn set_lean() {
+    LEAN.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn lean() -> bool {
+    LEAN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// What a process does while the store is being written: on iOS, where the
@@ -168,12 +182,16 @@ pub struct Store {
     list_changes: std::sync::atomic::AtomicU64,
     /// Raised by every write to the preferences, whichever connection makes
     /// it (`watch_preferences`): what the interface checks on each frame,
-    /// rather than reading preferences.
+    /// rather than reading preferences. Beside it, a count raised only by
+    /// changes to the lists kept a row an item (`records_changed`).
     preference_changes: Arc<std::sync::atomic::AtomicU64>,
+    record_changes: Arc<std::sync::atomic::AtomicU64>,
     /// Each account's labels as `labels` last found them, with its list
     /// revision then: read again only once its messages changed.
     labels: Mutex<HashMap<String, (u64, Vec<String>)>>,
-    readers: Vec<Mutex<Connection>>,
+    /// Reading connections; the first always open, the others `None` until
+    /// reads overlap (`read`).
+    readers: Vec<Mutex<Option<Connection>>>,
     next_reader: std::sync::atomic::AtomicUsize,
     prefs: Arc<PrefQueue>,
     /// The preference writer's connection, its thread's own but for
@@ -244,7 +262,10 @@ mod store_notes;
 #[path = "store_pins.rs"]
 mod store_pins;
 pub use store_notes::{JournalRow, JournalState, MOST_JOURNAL_NOTES, journal_revision};
-pub use store_pins::{ThreadOverrideRow, pins_revision};
+pub use store_pins::{
+    MOST_FOLDER_BYTES, MOST_KEY_BYTES, MOST_LOCAL_PINS, PINS_GUARD, ThreadOverrideRow,
+    pins_revision,
+};
 #[path = "store_rules.rs"]
 mod store_rules;
 #[path = "store_storage.rs"]
@@ -371,16 +392,34 @@ fn connect(file: &Path, key: Option<&DatabaseKey>) -> Result<Connection> {
     // SQLite's default page cache is 2 MiB a connection: with the database
     // encrypted, every page read again past it is decrypted again. More on
     // a computer than a phone; temporary B-trees (sorts, DISTINCT) in
-    // memory rather than in files.
+    // memory rather than in files, but in a process with little memory
+    // (iOS's extension, killed past 24 MB), where a sort's B-tree could
+    // tip it over.
+    // Unencrypted, a page read again costs no decryption: the system's
+    // file cache already holds the file once for every connection, and
+    // pages it holds are given back under memory pressure, which SQLite's
+    // own cache never is. So a small cache of its own, and on a computer
+    // the file mapped (`mmap_size`): pages read through the mapping are
+    // the system's, not the process's. (SQLCipher never maps an encrypted
+    // file; phones are left as they were.)
     let cache_kib: i64 = if constrained() {
         512
-    } else if cfg!(any(target_os = "android", target_os = "ios")) {
+    } else if key.is_none() {
+        2048
+    } else if lean() || cfg!(any(target_os = "android", target_os = "ios")) {
         4096
     } else {
         16384
     };
     db.pragma_update(None, "cache_size", -cache_kib)?;
-    db.pragma_update(None, "temp_store", "MEMORY")?;
+    if key.is_none() && !constrained() && !cfg!(any(target_os = "android", target_os = "ios")) {
+        db.pragma_update(None, "mmap_size", MMAP_BYTES)?;
+    }
+    db.pragma_update(
+        None,
+        "temp_store",
+        if constrained() { "FILE" } else { "MEMORY" },
+    )?;
     Ok(db)
 }
 
@@ -423,26 +462,92 @@ fn prepare_writer(db: &mut Connection, list_dirty: &Arc<Mutex<HashSet<String>>>)
 }
 
 /// Has every write `db` makes to the preferences raise `changes`.
-fn watch_preferences(db: &Connection, changes: &Arc<std::sync::atomic::AtomicU64>) -> Result<()> {
-    let changes = changes.clone();
+fn watch_preferences(
+    db: &Connection,
+    changes: &Arc<std::sync::atomic::AtomicU64>,
+    records: &Arc<std::sync::atomic::AtomicU64>,
+) -> Result<()> {
+    use std::sync::atomic::Ordering;
+    records_counter(db, records.clone())?;
+    let (changes, records) = (changes.clone(), records.clone());
     db.create_scalar_function(
         "picacho_preference_changed",
-        0,
+        1,
         rusqlite::functions::FunctionFlags::SQLITE_UTF8,
-        move |_| {
-            changes.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        move |ctx| {
+            changes.fetch_add(1, Ordering::AcqRel);
+            // A list's preference (or which sources there are) changes
+            // what's read from its rows too.
+            let key: String = ctx.get(0).unwrap_or_default();
+            if records_changed(&key) {
+                records.fetch_add(1, Ordering::AcqRel);
+            }
             Ok(0i64)
         },
     )?;
     db.execute_batch(
-        "CREATE TEMP TRIGGER IF NOT EXISTS preference_inserted AFTER INSERT ON main.preferences BEGIN SELECT picacho_preference_changed(); END;
-         CREATE TEMP TRIGGER IF NOT EXISTS preference_updated AFTER UPDATE ON main.preferences BEGIN SELECT picacho_preference_changed(); END;
-         CREATE TEMP TRIGGER IF NOT EXISTS preference_deleted AFTER DELETE ON main.preferences BEGIN SELECT picacho_preference_changed(); END;",
+        "DROP TRIGGER IF EXISTS temp.preference_inserted;
+         DROP TRIGGER IF EXISTS temp.preference_updated;
+         DROP TRIGGER IF EXISTS temp.preference_deleted;
+         CREATE TEMP TRIGGER preference_inserted AFTER INSERT ON main.preferences BEGIN SELECT picacho_preference_changed(NEW.key); END;
+         CREATE TEMP TRIGGER preference_updated AFTER UPDATE ON main.preferences BEGIN SELECT picacho_preference_changed(NEW.key); END;
+         CREATE TEMP TRIGGER preference_deleted AFTER DELETE ON main.preferences BEGIN SELECT picacho_preference_changed(OLD.key); END;",
     )?;
     Ok(())
 }
 
+/// Raises `records` on every change to the `records` table's rows made
+/// through `db`.
+fn records_counter(db: &Connection, records: Arc<std::sync::atomic::AtomicU64>) -> Result<()> {
+    db.create_scalar_function(
+        "picacho_records_changed",
+        0,
+        rusqlite::functions::FunctionFlags::SQLITE_UTF8,
+        move |_| {
+            records.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            Ok(0i64)
+        },
+    )?;
+    db.execute_batch(
+        "CREATE TEMP TRIGGER IF NOT EXISTS record_inserted AFTER INSERT ON main.records BEGIN SELECT picacho_records_changed(); END;
+         CREATE TEMP TRIGGER IF NOT EXISTS record_updated AFTER UPDATE ON main.records BEGIN SELECT picacho_records_changed(); END;
+         CREATE TEMP TRIGGER IF NOT EXISTS record_deleted AFTER DELETE ON main.records BEGIN SELECT picacho_records_changed(); END;",
+    )?;
+    Ok(())
+}
+
+/// Whether a change to preference `key` may change what's read from the
+/// lists kept a row an item: their own preference, or a list of sources.
+fn records_changed(key: &str) -> bool {
+    is_record_key(key) || matches!(key, "calendar_sources" | "contacts_sources")
+}
+
 /// A reading connection.
+/// How much of an unencrypted database file a connection maps (see
+/// `connect`): address space, not memory, beyond the pages read.
+const MMAP_BYTES: i64 = 256 * 1024 * 1024;
+
+/// A reading connection, held until dropped (`Store::read`).
+enum Reader<'a> {
+    /// One of the store's.
+    Pooled(MutexGuard<'a, Option<Connection>>),
+    /// None of the store's could be opened (the database file couldn't be,
+    /// again, after `set_encrypted`): an empty database, whose reads fail
+    /// as they did on the placeholder connections left then.
+    Spare(Connection),
+}
+
+impl std::ops::Deref for Reader<'_> {
+    type Target = Connection;
+    fn deref(&self) -> &Connection {
+        match self {
+            // `Store::read` returns only open ones.
+            Reader::Pooled(db) => db.as_ref().expect("an open reader"),
+            Reader::Spare(db) => db,
+        }
+    }
+}
+
 fn connect_reader(file: &Path, key: Option<&DatabaseKey>) -> Result<Connection> {
     let r = connect(file, key)?;
     r.execute_batch("PRAGMA query_only=ON;")?;
@@ -713,7 +818,10 @@ impl Store {
              CREATE INDEX IF NOT EXISTS message_size ON messages(account, json_extract(data,'$.size'));
              -- A server conversation's rows (`thread_folders`: where the
              -- reader looks for the rest of an open conversation).
-             CREATE INDEX IF NOT EXISTS server_thread_folders ON messages(account, json_extract(data,'$.thread_id'), json_extract(data,'$.remote_folder')) WHERE json_extract(data,'$.thread_id') <> '';"
+             CREATE INDEX IF NOT EXISTS server_thread_folders ON messages(account, json_extract(data,'$.thread_id'), json_extract(data,'$.remote_folder')) WHERE json_extract(data,'$.thread_id') <> '';
+             -- An account's labelled rows (`labels`, read again whenever
+             -- its mail changes): few have any (none is written as none).
+             CREATE INDEX IF NOT EXISTS labeled ON messages(account) WHERE json_extract(data,'$.labels') IS NOT NULL;"
         ))?;
         // When each sender was first heard from (`first_heard_from`, for
         // RRVS, RFC 7293): the earliest date of mail from them, kept by
@@ -983,6 +1091,9 @@ impl Store {
         db.execute_batch(
             "CREATE INDEX IF NOT EXISTS messages_date ON messages(date, id);
              CREATE TABLE IF NOT EXISTS message_vectors (id TEXT PRIMARY KEY, account TEXT NOT NULL, date INTEGER NOT NULL, model INTEGER NOT NULL, vector BLOB NOT NULL) WITHOUT ROWID;
+             -- Counting a model's vectors (`vector_counts`, after each
+             -- batch made) from keys alone, not the vectors' pages.
+             CREATE INDEX IF NOT EXISTS message_vectors_model ON message_vectors(model);
              CREATE TRIGGER IF NOT EXISTS message_vectors_forget AFTER DELETE ON messages BEGIN
                DELETE FROM message_vectors WHERE id=OLD.id;
              END;
@@ -1008,33 +1119,48 @@ impl Store {
         let list_dirty: Arc<Mutex<HashSet<String>>> = Arc::default();
         prepare_writer(&mut db, &list_dirty)?;
         let preference_changes: Arc<std::sync::atomic::AtomicU64> = Arc::default();
-        watch_preferences(&db, &preference_changes)?;
-        let readers = (0..if constrained() { 1 } else { READERS })
-            .map(|_| Ok(Mutex::new(connect_reader(&file, key.as_ref())?)))
-            .collect::<Result<Vec<_>>>()?;
+        let record_changes: Arc<std::sync::atomic::AtomicU64> = Arc::default();
+        watch_preferences(&db, &preference_changes, &record_changes)?;
+        // One now, the rest as reads overlap (`read`).
+        let mut readers = vec![Mutex::new(Some(connect_reader(&file, key.as_ref())?))];
+        readers.resize_with(if constrained() { 1 } else { READERS }, || Mutex::new(None));
         let prefs = Arc::new(PrefQueue::default());
-        let (tx, rx) = mpsc::channel::<()>();
-        let pref_db = connect(&file, key.as_ref())?;
-        watch_preferences(&pref_db, &preference_changes)?;
-        let pref_db = Arc::new(Mutex::new(pref_db));
-        let writer = pref_db.clone();
-        let queue = prefs.clone();
-        let thread = std::thread::Builder::new()
-            .name("preferences".into())
-            .spawn(move || write_preferences(&writer, &queue, rx))?;
+        // A process with little memory has no preference writer (its own
+        // connection and thread): `set_preference_soon` writes in place.
+        let (pref_db, tx, thread) = if constrained() {
+            (
+                Arc::new(Mutex::new(Connection::open_in_memory()?)),
+                None,
+                None,
+            )
+        } else {
+            let (tx, rx) = mpsc::channel::<()>();
+            let pref_db = connect(&file, key.as_ref())?;
+            // It writes small rows, and reads only what it replaces.
+            pref_db.pragma_update(None, "cache_size", -1024)?;
+            watch_preferences(&pref_db, &preference_changes, &record_changes)?;
+            let pref_db = Arc::new(Mutex::new(pref_db));
+            let writer = pref_db.clone();
+            let queue = prefs.clone();
+            let thread = std::thread::Builder::new()
+                .name("preferences".into())
+                .spawn(move || write_preferences(&writer, &queue, rx))?;
+            (pref_db, Some(tx), Some(thread))
+        };
         let store = Self {
             db: Mutex::new(db),
             list_dirty,
             list_revisions: Default::default(),
             list_changes: Default::default(),
             preference_changes,
+            record_changes,
             labels: Default::default(),
             readers,
             next_reader: Default::default(),
             prefs,
             pref_db,
-            pref_tx: Mutex::new(Some(tx)),
-            pref_thread: Mutex::new(Some(thread)),
+            pref_tx: Mutex::new(tx),
+            pref_thread: Mutex::new(thread),
             widget_scans: Default::default(),
             widget_summary: Default::default(),
             data_version: std::sync::atomic::AtomicI64::new(-1),
@@ -1143,7 +1269,34 @@ impl Store {
             }
         }
         self.preference_changes.fetch_add(1, Ordering::AcqRel);
+        self.record_changes.fetch_add(1, Ordering::AcqRel);
         true
+    }
+    /// Gives back what the connections' page caches hold beyond what is in
+    /// use (`PRAGMA shrink_memory`), before a process waits a while (the
+    /// background check between checks). A connection busy now is let be.
+    /// The reading connections beyond the first, idle now, are closed
+    /// (opened again when reads overlap): each held its own page cache and
+    /// prepared statements.
+    pub fn shrink_memory(&self) {
+        let shrink = |db: &Connection| {
+            let _ = db.execute_batch("PRAGMA shrink_memory;");
+        };
+        if let Ok(db) = self.db.try_lock() {
+            shrink(&db);
+        }
+        for (i, r) in self.readers.iter().enumerate() {
+            if let Ok(mut db) = r.try_lock() {
+                if i > 0 {
+                    *db = None;
+                } else if let Some(db) = db.as_ref() {
+                    shrink(db);
+                }
+            }
+        }
+        if let Ok(db) = self.pref_db.try_lock() {
+            shrink(&db);
+        }
     }
     /// Whether the database is encrypted (Settings → Privacy).
     pub fn encrypted(&self) -> bool {
@@ -1249,7 +1402,7 @@ impl Store {
         let closed = || Connection::open_in_memory();
         drop(std::mem::replace(&mut *held.writer, closed()?));
         for r in held.readers.iter_mut() {
-            drop(std::mem::replace(&mut **r, closed()?));
+            **r = None;
         }
         drop(std::mem::replace(&mut *held.prefs, closed()?));
         let replaced = (|| -> Result<()> {
@@ -1272,14 +1425,18 @@ impl Store {
             let mut db = connect(&file, key.as_ref())?;
             db.execute_batch("PRAGMA journal_mode=WAL;")?;
             prepare_writer(&mut db, &self.list_dirty)?;
-            watch_preferences(&db, &self.preference_changes)?;
+            watch_preferences(&db, &self.preference_changes, &self.record_changes)?;
             *held.writer = db;
-            for r in held.readers.iter_mut() {
-                **r = connect_reader(&file, key.as_ref())?;
+            // The others are opened as needed, with the key as it is then.
+            if let Some(r) = held.readers.first_mut() {
+                **r = Some(connect_reader(&file, key.as_ref())?);
             }
-            let prefs = connect(&file, key.as_ref())?;
-            watch_preferences(&prefs, &self.preference_changes)?;
-            *held.prefs = prefs;
+            if !constrained() {
+                let prefs = connect(&file, key.as_ref())?;
+                prefs.pragma_update(None, "cache_size", -1024)?;
+                watch_preferences(&prefs, &self.preference_changes, &self.record_changes)?;
+                *held.prefs = prefs;
+            }
             Ok(())
         })();
         if let Err(e) = replaced {
@@ -1357,18 +1514,37 @@ impl Store {
             .copied()
             .unwrap_or(0)
     }
-    /// A connection for reading: a free one if any, otherwise the next in turn.
-    fn read(&self) -> MutexGuard<'_, Connection> {
+    /// A connection for reading: a free open one if any; otherwise one not
+    /// opened yet, opened now; otherwise the next in turn.
+    fn read(&self) -> Reader<'_> {
+        let mut vacant = None;
         for r in &self.readers {
-            if let Ok(db) = r.try_lock() {
-                return db;
+            match r.try_lock() {
+                Ok(db) if db.is_some() => return Reader::Pooled(db),
+                Ok(db) if vacant.is_none() => vacant = Some(db),
+                _ => {}
             }
         }
-        let i = self
-            .next_reader
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            % self.readers.len();
-        self.readers[i].lock().unwrap_or_else(|e| e.into_inner())
+        let mut db = vacant.unwrap_or_else(|| {
+            let i = self
+                .next_reader
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                % self.readers.len();
+            self.readers[i].lock().unwrap_or_else(|e| e.into_inner())
+        });
+        if db.is_none() {
+            let key = self.key.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            match connect_reader(&self.path.join(vault::DATABASE_FILE), key.as_ref()) {
+                Ok(opened) => *db = Some(opened),
+                Err(e) => {
+                    eprintln!("Picacho: couldn't open a reading connection: {e:#}");
+                    return Reader::Spare(
+                        Connection::open_in_memory().expect("an in-memory database"),
+                    );
+                }
+            }
+        }
+        Reader::Pooled(db)
     }
     /// Waits until preferences set with `set_preference_soon` are written.
     pub fn flush(&self) {
@@ -1450,6 +1626,8 @@ impl Store {
             // keeps notes itself (ANNOTATE).
             format!("message_notes_synced:{id}"),
             format!("message_notes_annotate:{id}"),
+            // Pins Picacho keeps, as shared.
+            format!("pins_synced:{id}"),
         ] {
             tx.execute("DELETE FROM preferences WHERE key=?1", [key])?;
         }
@@ -1486,8 +1664,10 @@ impl Store {
             "message_notes_gone",
             "message_note_cache",
             "message_pins",
+            "shared_pins",
+            "shared_pins_gone",
             "thread_overrides",
-            // What Settings → Diagnostics recorded of its syncs, and what
+            // What Settings → Developer → Sync Diagnostics recorded of its syncs, and what
             // its own connections heard of its servers.
             "sync_runs",
             "server_observations",
@@ -1503,6 +1683,20 @@ impl Store {
         // Digests of every inbox held its mail too.
         tx.execute("DELETE FROM digests WHERE account=''", [])?;
         tx.commit()?;
+        drop(db);
+        // Nor is what was worked out from its mail kept in memory.
+        self.widget_scans
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        self.labels
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        self.list_revisions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
         Ok(())
     }
     /// Forgets an account's cached mail, folders and server states, keeping
@@ -1583,6 +1777,9 @@ impl Store {
                 .collect::<rusqlite::Result<_>>()?
         };
         let Some(last) = ids.last() else {
+            // A pass over the whole cache is done: what it left in the
+            // page caches goes.
+            self.shrink_memory();
             return Ok(0);
         };
         let mut db = self.write();
@@ -1742,6 +1939,27 @@ impl Store {
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
             .collect::<rusqlite::Result<_>>()?;
         Ok(rows)
+    }
+    /// Queues again whatever the system's search was given of `accounts`'
+    /// mail (to be taken back out: accounts whose mail mustn't be there).
+    pub fn system_search_requeue_accounts(&self, accounts: &[String]) -> Result<()> {
+        if accounts.is_empty() {
+            return Ok(());
+        }
+        let mut db = self.write();
+        let tx = db.transaction()?;
+        {
+            let mut queue = tx.prepare_cached(
+                "INSERT OR REPLACE INTO system_search_queue(id)
+                 SELECT s.id FROM system_search s
+                 WHERE s.account=?1 AND NOT EXISTS (SELECT 1 FROM system_search_queue q WHERE q.id=s.id)",
+            )?;
+            for account in accounts {
+                queue.execute([account])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
     /// Forgets what the system's search was given and what it waited for
     /// (once it has been emptied).
@@ -1952,6 +2170,63 @@ impl Store {
     /// catalog a message list shows. Opening a message reads its body.
     pub fn summaries(&self, account: &str, mailbox: impl Into<Mailbox>) -> Result<Vec<Mail>> {
         self.query_messages(account, mailbox.into(), usize::MAX >> 1, true)
+    }
+    /// `summaries`, oldest first, given to `each` `batch` at a time rather
+    /// than all at once: for work that goes through a whole mailbox one
+    /// message after another (exporting it, emptying it), which held every
+    /// message of a large one (each a few kB) for as long as it took. Read
+    /// a page after another by date and id, so work that removes what it
+    /// was given is read past, not again. A virtual mailbox (All Mail,
+    /// Starred), which lists a message once however often it's kept, is
+    /// given whole.
+    pub fn each_summary_batch(
+        &self,
+        account: &str,
+        mailbox: impl Into<Mailbox>,
+        batch: usize,
+        mut each: impl FnMut(Vec<Mail>) -> Result<()>,
+    ) -> Result<()> {
+        let mailbox = mailbox.into();
+        if mailbox.folder().is_virtual() {
+            let mut all = self.summaries(account, mailbox)?;
+            all.reverse();
+            return each(all);
+        }
+        let batch = batch.max(1);
+        let mut after = (i64::MIN, String::new());
+        loop {
+            let page = {
+                let db = self.read();
+                let mut q = db.prepare_cached(
+                    "SELECT date, id, data FROM messages WHERE account=?1 AND folder=?2 AND (date, id) > (?3, ?4)
+                     ORDER BY date, id LIMIT ?5",
+                )?;
+                let mut rows = q.query(params![
+                    account,
+                    mailbox.key(),
+                    after.0,
+                    after.1,
+                    i64::try_from(batch).unwrap_or(i64::MAX)
+                ])?;
+                let mut page = Vec::with_capacity(batch);
+                while let Some(row) = rows.next()? {
+                    after = (row.get(0)?, row.get(1)?);
+                    let mut mail: Mail = serde_json::from_str(row.get_ref(2)?.as_str()?)?;
+                    mail.body = None;
+                    mail.html = None;
+                    page.push(mail);
+                }
+                page
+            };
+            if page.is_empty() {
+                return Ok(());
+            }
+            let full = page.len() >= batch;
+            each(page)?;
+            if !full {
+                return Ok(());
+            }
+        }
     }
     /// The cached messages of a mailbox dated `since` or later, each only
     /// as its id, account and date: what a check compares with what the
@@ -2328,7 +2603,7 @@ impl Store {
             }
             tx.execute(
                 "UPDATE messages SET id=?2, folder=?3, data=json_remove(?4,'$.body','$.html') WHERE id=?1",
-                params![id, next, m.mailbox().key(), serde_json::to_string(&m)?],
+                params![id, next, m.mailbox().key(), m.metadata_json()?],
             )?;
         }
         // Parcel and receipt findings: keyed by message id, and naming it
@@ -2726,6 +3001,11 @@ impl Store {
     /// source's; else the preview), up to `PARCEL_SEARCH_TEXT` characters
     /// each. Encrypted mail gives only its preview. Read on several
     /// threads, a batch at a time.
+    ///
+    /// Each text is kept as its distinct words, once each (`distinct_words`):
+    /// the search looks for each of its words within the text's words,
+    /// which that finds the same, in a fraction of the memory (the window
+    /// holds every package's and receipt's emails' text while it searches).
     pub fn parcel_search_texts(&self, ids: &[String]) -> Result<HashMap<String, String>> {
         let mut out = HashMap::new();
         self.source_batches(ids.iter().map(String::as_str), PARCEL_BATCH, |rows| {
@@ -2734,7 +3014,7 @@ impl Store {
                 let text = serde_json::from_str::<Mail>(&data).ok().map(|mail| {
                     let read = ParcelText::of(mail, raw.as_deref());
                     let text: String = read.text().chars().take(PARCEL_SEARCH_TEXT).collect();
-                    text.to_lowercase()
+                    distinct_words(&text.to_lowercase())
                 });
                 (id, text)
             });
@@ -2753,16 +3033,19 @@ impl Store {
     /// reading (`PARCEL_SCAN`, the model) changes. Messages whose text
     /// wasn't kept are read from their downloaded source, or from their
     /// HTML's text; encrypted ones, and those not downloaded, only by their
-    /// subject and preview.
+    /// subject and preview. (The Summary and the widgets read them with
+    /// receipts and trips, `summary_scan` and `mail_kinds`.)
+    #[cfg(test)]
     pub fn parcels(
         &self,
         accounts: &[String],
         model: Option<&crate::manage::local_ai::parcel::Confirmer>,
     ) -> Result<ParcelScan> {
-        let mut out = ParcelsFound::default();
+        let mut out = ParcelsFound::keeping_ids();
         for account in accounts {
-            let listed = self.scan_rows(account)?;
-            self.parcels_in(account, &listed, model, &mut out)?;
+            self.scan_account(account, false, &["parcel_scan"], |page| {
+                self.parcels_in(account, page, model, &mut out)
+            })?;
         }
         Ok(out.scan())
     }
@@ -2774,14 +3057,15 @@ impl Store {
         accounts: &[String],
         model: Option<&crate::manage::local_ai::parcel::Confirmer>,
     ) -> Result<SummaryScan> {
-        let mut parcels = ParcelsFound::default();
+        let mut parcels = ParcelsFound::keeping_ids();
         let mut receipts = ReceiptsFound::default();
         let mut trips = store_trips::TripsFound::default();
         for account in accounts {
-            let listed = self.scan_rows(account)?;
-            self.parcels_in(account, &listed, model, &mut parcels)?;
-            self.receipts_in(account, &listed, &mut receipts)?;
-            self.trips_in(account, &listed, &mut trips)?;
+            self.scan_account(account, false, &SCAN_TABLES, |page| {
+                self.parcels_in(account, page, model, &mut parcels)?;
+                self.receipts_in(account, page, &mut receipts)?;
+                self.trips_in(account, page, &mut trips)
+            })?;
         }
         Ok(SummaryScan {
             parcels: parcels.scan(),
@@ -2808,39 +3092,23 @@ impl Store {
         use crate::manage::parcels::{self, MailText, Parcel, Sighting};
         let version = Self::parcel_version(model);
         let download_since = chrono::Utc::now().timestamp() - PARCEL_DOWNLOAD_DAYS * 86_400;
-        // What was found before, without the text of the many messages
-        // where nothing was ("[]"): one string kept per message of the
-        // account added up.
-        let cached: HashMap<String, (bool, i64, Option<String>)> = {
-            let db = self.read();
-            let mut q =
-                db.prepare("SELECT id, state, version, data FROM parcel_scan WHERE account=?1")?;
-            q.query_map([account], |r| {
-                let data: String = r.get(3)?;
-                let data = (data != "[]").then_some(data);
-                Ok((
-                    r.get::<_, String>(0)?,
-                    (r.get::<_, i64>(1)? != 0, r.get(2)?, data),
-                ))
-            })?
-            .collect::<rusqlite::Result<_>>()?
-        };
+        // What was found before comes with each row (`ScanRow::parcel`);
+        // what's found now, by the row's place in `listed`.
         let mut fresh: Vec<(String, bool, Vec<Parcel>)> = Vec::new();
-        let mut results: HashMap<String, Vec<Parcel>> = HashMap::new();
-        let mut unread: Vec<&ScanRow> = Vec::new();
-        for row in listed {
-            let folder = row.folder();
-            if row.pending || matches!(folder, Folder::Sent | Folder::Drafts | Folder::Junk) {
+        let mut results: Vec<Option<Vec<Parcel>>> = vec![None; listed.len()];
+        let mut unread: HashMap<&str, usize> = HashMap::new();
+        for (i, row) in listed.iter().enumerate() {
+            if !row.looked_through() {
                 continue;
             }
             out.scanned += 1;
-            match cached.get(&row.id) {
+            match &row.parcel {
                 Some((state, v, data)) if *state == row.content && *v == version => {
                     let list: Vec<Parcel> = data
                         .as_deref()
                         .and_then(|d| serde_json::from_str(d).ok())
                         .unwrap_or_default();
-                    results.insert(row.id.clone(), list);
+                    results[i] = Some(list);
                 }
                 // Downloaded, but nothing in its subject, preview or
                 // sender is about orders or shipping: not worth
@@ -2849,9 +3117,11 @@ impl Store {
                     && !parcels::worth_reading(&row.subject, &row.snippet, &row.from) =>
                 {
                     fresh.push((row.id.clone(), true, Vec::new()));
-                    results.insert(row.id.clone(), Vec::new());
+                    results[i] = Some(Vec::new());
                 }
-                _ if row.content => unread.push(row),
+                _ if row.content => {
+                    unread.insert(row.id.as_str(), i);
+                }
                 _ => {
                     let list = parcels::find_in_mail(
                         &MailText {
@@ -2863,7 +3133,7 @@ impl Store {
                         model,
                     );
                     fresh.push((row.id.clone(), false, list.clone()));
-                    results.insert(row.id.clone(), list);
+                    results[i] = Some(list);
                 }
             }
             // A message saying a delivery moved is downloaded however
@@ -2881,7 +3151,12 @@ impl Store {
         // threads; with the model, which reads on one thread, only the
         // first two.
         let with_model = model.is_some();
-        self.source_batches(unread.iter().map(|r| r.id.as_str()), PARCEL_BATCH, |rows| {
+        let order: Vec<&str> = listed
+            .iter()
+            .map(|r| r.id.as_str())
+            .filter(|id| unread.contains_key(id))
+            .collect();
+        self.source_batches(order, PARCEL_BATCH, |rows| {
             let read = parallel_map(rows, |(id, data, raw, source)| {
                 // A source that can't be read leaves the cached text.
                 let raw = unpack_scan(raw, source);
@@ -2901,7 +3176,9 @@ impl Store {
                     (None, None) => Vec::new(),
                 };
                 fresh.push((id.clone(), true, list.clone()));
-                results.insert(id, list);
+                if let Some(&i) = unread.get(id.as_str()) {
+                    results[i] = Some(list);
+                }
             }
             Ok(())
         })?;
@@ -2922,26 +3199,23 @@ impl Store {
                     ])?;
                 }
             }
-            // What was found in mail that is gone goes too.
-            if cached.len() > listed.len() {
-                tx.execute(
-                    "DELETE FROM parcel_scan WHERE account=?1 AND id NOT IN (SELECT id FROM messages WHERE account=?1)",
-                    [account],
-                )?;
-            }
             tx.commit()?;
         }
-        for row in listed {
-            let Some(list) = results.get(&row.id) else {
+        for (row, list) in listed.iter().zip(results) {
+            let Some(list) = list else {
                 continue;
             };
-            out.looked_at.insert(row.id.clone());
-            if !list.is_empty() {
-                out.with_parcels.insert(row.id.clone());
+            // Which messages were looked at, only for those asking: the
+            // widgets don't, and it is every message's id.
+            if out.keep_ids {
+                out.looked_at.insert(row.id.clone());
+                if !list.is_empty() {
+                    out.with_parcels.insert(row.id.clone());
+                }
             }
             for parcel in list {
                 out.found.push((
-                    parcel.clone(),
+                    parcel,
                     Sighting {
                         account: account.to_owned(),
                         mail_id: row.id.clone(),
@@ -2970,11 +3244,13 @@ impl Store {
     /// downloaded mail whose subject or sender may be a receipt's
     /// (`receipts::worth_reading`) is read whole; mail not downloaded is
     /// read by its subject and preview.
+    #[cfg(test)]
     pub fn receipts(&self, accounts: &[String]) -> Result<ReceiptScan> {
         let mut out = ReceiptsFound::default();
         for account in accounts {
-            let listed = self.scan_rows(account)?;
-            self.receipts_in(account, &listed, &mut out)?;
+            self.scan_account(account, false, &["receipt_scan"], |page| {
+                self.receipts_in(account, page, &mut out)
+            })?;
         }
         Ok(out.scan())
     }
@@ -2989,25 +3265,11 @@ impl Store {
         use crate::manage::receipts::{self, MailText, Receipt};
         let download_since = chrono::Utc::now().timestamp() - PARCEL_DOWNLOAD_DAYS * 86_400;
         // As `parcels`: none kept for messages that hold no receipt.
-        let cached: HashMap<String, (bool, i64, Option<String>)> = {
-            let db = self.read();
-            let mut q =
-                db.prepare("SELECT id, state, version, data FROM receipt_scan WHERE account=?1")?;
-            q.query_map([account], |r| {
-                let data: String = r.get(3)?;
-                let data = (data != "null").then_some(data);
-                Ok((
-                    r.get::<_, String>(0)?,
-                    (r.get::<_, i64>(1)? != 0, r.get(2)?, data),
-                ))
-            })?
-            .collect::<rusqlite::Result<_>>()?
-        };
         let mut fresh: Vec<(String, bool, Option<Receipt>)> = Vec::new();
-        let mut results: HashMap<String, Option<Receipt>> = HashMap::new();
-        let mut unread: Vec<&ScanRow> = Vec::new();
-        for row in listed {
-            if row.pending || matches!(row.folder(), Folder::Sent | Folder::Drafts | Folder::Junk) {
+        let mut results: Vec<Option<Receipt>> = vec![None; listed.len()];
+        let mut unread: HashMap<&str, usize> = HashMap::new();
+        for (i, row) in listed.iter().enumerate() {
+            if !row.looked_through() {
                 continue;
             }
             out.scanned += 1;
@@ -3019,19 +3281,20 @@ impl Store {
                 out.to_download
                     .push((row.date, account.to_owned(), row.id.clone()));
             }
-            match cached.get(&row.id) {
+            match &row.receipt {
                 Some((state, v, data)) if *state == row.content && *v == RECEIPT_SCAN => {
                     let r: Option<Receipt> = data
                         .as_deref()
                         .and_then(|d| serde_json::from_str(d).ok())
                         .unwrap_or_default();
-                    results.insert(row.id.clone(), r);
+                    results[i] = r;
                 }
                 _ if !receipts::worth_reading(&row.subject, &from) => {
                     fresh.push((row.id.clone(), row.content, None));
-                    results.insert(row.id.clone(), None);
                 }
-                _ if row.content => unread.push(row),
+                _ if row.content => {
+                    unread.insert(row.id.as_str(), i);
+                }
                 _ => {
                     let r = receipts::find(&MailText {
                         subject: &row.subject,
@@ -3040,11 +3303,16 @@ impl Store {
                         from: &from,
                     });
                     fresh.push((row.id.clone(), false, r.clone()));
-                    results.insert(row.id.clone(), r);
+                    results[i] = r;
                 }
             }
         }
-        self.source_batches(unread.iter().map(|r| r.id.as_str()), PARCEL_BATCH, |rows| {
+        let order: Vec<&str> = listed
+            .iter()
+            .map(|r| r.id.as_str())
+            .filter(|id| unread.contains_key(id))
+            .collect();
+        self.source_batches(order, PARCEL_BATCH, |rows| {
             let read = parallel_map(rows, |(id, data, raw, source)| {
                 let raw = unpack_scan(raw, source);
                 let r = serde_json::from_str::<Mail>(&data).ok().and_then(|mail| {
@@ -3061,7 +3329,9 @@ impl Store {
             });
             for (id, r) in read {
                 fresh.push((id.clone(), true, r.clone()));
-                results.insert(id, r);
+                if let Some(&i) = unread.get(id.as_str()) {
+                    results[i] = r;
+                }
             }
             Ok(())
         })?;
@@ -3082,16 +3352,10 @@ impl Store {
                     ])?;
                 }
             }
-            if cached.len() > listed.len() {
-                tx.execute(
-                    "DELETE FROM receipt_scan WHERE account=?1 AND id NOT IN (SELECT id FROM messages WHERE account=?1)",
-                    [account],
-                )?;
-            }
             tx.commit()?;
         }
-        for row in listed {
-            let Some(Some(receipt)) = results.remove(&row.id) else {
+        for (row, receipt) in listed.iter().zip(results) {
+            let Some(receipt) = receipt else {
                 continue;
             };
             out.found.push((
@@ -3134,12 +3398,17 @@ impl Store {
     /// of reading parcels) isn't looked through again, and one that has is
     /// listed once for all three. What is kept is what was found in the
     /// mail; it is summed up (which depends on the day) on every call.
+    /// `with_model` says whether parcels are read with Local AI's model;
+    /// `load` loads it only once an account must be looked through again
+    /// (as `scan_findings`): most publishes need none, and it's read from
+    /// disk.
     pub fn widget_scans(
         &self,
         accounts: &[String],
-        model: Option<&crate::manage::local_ai::parcel::Confirmer>,
+        with_model: bool,
+        load: impl FnOnce() -> Option<crate::manage::local_ai::parcel::Confirmer>,
     ) -> Result<WidgetScans> {
-        let version = Self::parcel_version(model);
+        let version = Self::parcel_version_with(with_model);
         // Summarized again only when something it summarizes changed, or
         // an hour on (what's late depends on the time): each widget publish
         // otherwise summarized every account's findings again.
@@ -3156,7 +3425,15 @@ impl Store {
         {
             return Ok(kept.scans.clone());
         }
-        let found = self.findings_for(&key, version, &|| model)?;
+        let loaded = std::cell::OnceCell::new();
+        let load = std::cell::Cell::new(Some(load));
+        let model = || {
+            loaded
+                .get_or_init(|| load.take().and_then(|load| load()))
+                .as_ref()
+        };
+        let model = || if with_model { model() } else { None };
+        let found = self.findings_for(&key, version, &model)?;
         let scans = WidgetScans {
             parcels: crate::manage::parcels::summarize(found.parcels),
             receipts: crate::manage::receipts::summarize(found.receipts),
@@ -3239,34 +3516,48 @@ impl Store {
                 match (parcels_kept, receipts_kept, trips_kept) {
                     (Some(p), Some(r), Some(t)) => (p, r, t),
                     (p, r, t) => {
-                        let listed = self.scan_rows(account)?;
+                        // Only the scans not kept, a page of messages at a
+                        // time for all of them.
+                        let mut parcels = p.is_none().then(ParcelsFound::default);
+                        let mut receipts = r.is_none().then(ReceiptsFound::default);
+                        let mut trips = t.is_none().then(store_trips::TripsFound::default);
                         let mut parcel_version = version;
-                        let p = match p {
-                            Some(p) => p,
-                            None => {
-                                let model = model();
-                                parcel_version = Self::parcel_version(model);
-                                let mut out = ParcelsFound::default();
-                                self.parcels_in(account, &listed, model, &mut out)?;
-                                Arc::new(out.found)
-                            }
+                        let model = if parcels.is_some() {
+                            let model = model();
+                            parcel_version = Self::parcel_version(model);
+                            model
+                        } else {
+                            None
                         };
-                        let r = match r {
-                            Some(r) => r,
-                            None => {
-                                let mut out = ReceiptsFound::default();
-                                self.receipts_in(account, &listed, &mut out)?;
-                                Arc::new(out.found)
+                        let tables: Vec<&'static str> = [
+                            (parcels.is_some(), SCAN_TABLES[0]),
+                            (receipts.is_some(), SCAN_TABLES[1]),
+                            (trips.is_some(), SCAN_TABLES[2]),
+                        ]
+                        .into_iter()
+                        .filter_map(|(run, table)| run.then_some(table))
+                        .collect();
+                        self.scan_account(account, false, &tables, |page| {
+                            if let Some(out) = parcels.as_mut() {
+                                self.parcels_in(account, page, model, out)?;
                             }
-                        };
-                        let t = match t {
-                            Some(t) => t,
-                            None => {
-                                let mut out = store_trips::TripsFound::default();
-                                self.trips_in(account, &listed, &mut out)?;
-                                Arc::new(out.found)
+                            if let Some(out) = receipts.as_mut() {
+                                self.receipts_in(account, page, out)?;
                             }
-                        };
+                            if let Some(out) = trips.as_mut() {
+                                self.trips_in(account, page, out)?;
+                            }
+                            Ok(())
+                        })?;
+                        let p = p.unwrap_or_else(|| {
+                            Arc::new(parcels.map(|o| o.found).unwrap_or_default())
+                        });
+                        let r = r.unwrap_or_else(|| {
+                            Arc::new(receipts.map(|o| o.found).unwrap_or_default())
+                        });
+                        let t = t.unwrap_or_else(|| {
+                            Arc::new(trips.map(|o| o.found).unwrap_or_default())
+                        });
                         self.widget_scans
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
@@ -3289,38 +3580,122 @@ impl Store {
         }
         Ok(out)
     }
-    /// An account's messages as `parcels` and `receipts` look through
-    /// them, without their text.
-    fn scan_rows(&self, account: &str) -> Result<Vec<ScanRow>> {
+    /// Hands `account`'s messages, as `parcels`, `receipts` and `trips`
+    /// look through them (without their text, with what each found in
+    /// them before), to `each` a page (`SCAN_PAGE` rows) at a time: never
+    /// a whole mailbox at once. Mail pending sending, sent and drafted
+    /// isn't listed, nor Spam's unless `with_junk`. Then what `tables`
+    /// (those of the scans `each` ran) kept of messages gone, or no longer
+    /// looked through, is forgotten.
+    fn scan_account(
+        &self,
+        account: &str,
+        with_junk: bool,
+        tables: &[&'static str],
+        mut each: impl FnMut(&[ScanRow]) -> Result<()>,
+    ) -> Result<()> {
         #[cfg(test)]
         self.scan_rows_calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        // The rows first, by rowid alone (from an index, 8 bytes each),
+        // then a page of them at a time: paging by a key in SQL sorted the
+        // whole account again for each page.
+        let mut rows: Vec<i64> = {
+            let db = self.read();
+            let junk = if with_junk { "" } else { " AND folder<>'junk'" };
+            let mut q = db.prepare_cached(&format!(
+                "SELECT rowid FROM messages WHERE account=?1 AND folder NOT IN ('sent','drafts'){junk}"
+            ))?;
+            q.query_map([account], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        rows.sort_unstable();
+        let mut looked = 0;
+        for chunk in rows.chunks(SCAN_PAGE) {
+            let page = self.scan_page(chunk)?;
+            looked += page.iter().filter(|r| r.looked_through()).count();
+            each(&page)?;
+        }
+        drop(rows);
+        for table in tables {
+            self.forget_gone_scans(table, account, looked)?;
+        }
+        Ok(())
+    }
+    /// One page of `scan_account`: the messages of rowids `rows` still
+    /// there, and not pending sending.
+    fn scan_page(&self, rows: &[i64]) -> Result<Vec<ScanRow>> {
         let db = self.read();
-        let mut q = db.prepare(&format!(
-            "SELECT id, json_extract(data,'$.folder'), json_extract(data,'$.remote_folder'), date, \
-             coalesce(json_extract(data,'$.subject'),''), coalesce(json_extract(data,'$.snippet'),''), \
-             coalesce(json_extract(data,'$.from'),''), coalesce(json_extract(data,'$.sender'),''), \
-             coalesce(json_extract(data,'$.message_id'),''), \
-             (b.body IS NOT NULL OR coalesce(b.html,'')!='' OR {DOWNLOADED}), \
-             coalesce(json_extract(data,'$.pending'),0) \
-             FROM messages {BODIES} WHERE account=?1"
+        let trip_bytes = store_trips::TRIP_ROW_BYTES;
+        let mut q = db.prepare_cached(&format!(
+            "SELECT messages.rowid, messages.id, json_extract(messages.data,'$.folder'), \
+             json_extract(messages.data,'$.remote_folder'), messages.date, \
+             coalesce(json_extract(messages.data,'$.subject'),''), coalesce(json_extract(messages.data,'$.snippet'),''), \
+             coalesce(json_extract(messages.data,'$.from'),''), coalesce(json_extract(messages.data,'$.sender'),''), \
+             coalesce(json_extract(messages.data,'$.message_id'),''), \
+             (b.body IS NOT NULL OR coalesce(b.html,'')!='' OR messages.{DOWNLOADED}), \
+             p.state, p.version, nullif(p.data,'[]'), \
+             r.state, r.version, nullif(r.data,'null'), \
+             t.state, t.version, \
+             CASE WHEN t.data='[]' OR length(CAST(t.data AS BLOB))>{trip_bytes} THEN NULL ELSE t.data END \
+             FROM messages {BODIES_ON} \
+             LEFT JOIN parcel_scan p ON p.id=messages.id AND p.account=messages.account \
+             LEFT JOIN receipt_scan r ON r.id=messages.id AND r.account=messages.account \
+             LEFT JOIN trip_scan t ON t.id=messages.id AND t.account=messages.account \
+             WHERE messages.rowid IN (SELECT value FROM json_each(?1)) \
+             AND NOT coalesce(json_extract(messages.data,'$.pending'),0) \
+             ORDER BY messages.rowid"
         ))?;
-        Ok(q.query_map([account], |r| {
-            Ok(ScanRow {
-                id: r.get(0)?,
-                folder: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
-                remote: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
-                date: r.get(3)?,
-                subject: r.get(4)?,
-                snippet: r.get(5)?,
-                from: r.get(6)?,
-                sender: r.get(7)?,
-                message_id: r.get(8)?,
-                content: r.get::<_, i64>(9)? != 0,
-                pending: r.get::<_, i64>(10)? != 0,
+        let kept = |r: &rusqlite::Row, at: usize| -> rusqlite::Result<ScanKept> {
+            Ok(match r.get::<_, Option<i64>>(at)? {
+                Some(state) => Some((state != 0, r.get(at + 1)?, r.get(at + 2)?)),
+                None => None,
             })
-        })?
-        .collect::<rusqlite::Result<_>>()?)
+        };
+        let rows = serde_json::to_string(rows)?;
+        let rows = q
+            .query_map([rows], |r| {
+                Ok(ScanRow {
+                    id: r.get(1)?,
+                    folder: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                    remote: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                    date: r.get(4)?,
+                    subject: r.get(5)?,
+                    snippet: r.get(6)?,
+                    from: r.get(7)?,
+                    sender: r.get(8)?,
+                    message_id: r.get(9)?,
+                    content: r.get::<_, i64>(10)? != 0,
+                    parcel: kept(r, 11)?,
+                    receipt: kept(r, 14)?,
+                    trip: kept(r, 17)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+    /// Forgets what scan table `table` kept of `account`'s messages gone,
+    /// or no longer looked through (moved to Spam, say), once it keeps
+    /// more of them than the `looked` just looked through.
+    fn forget_gone_scans(&self, table: &str, account: &str, looked: usize) -> Result<()> {
+        debug_assert!(["parcel_scan", "receipt_scan", "trip_scan"].contains(&table));
+        let kept: i64 = self.read().query_row(
+            &format!("SELECT COUNT(*) FROM {table} WHERE account=?1"),
+            [account],
+            |r| r.get(0),
+        )?;
+        if usize::try_from(kept).unwrap_or(0) <= looked {
+            return Ok(());
+        }
+        self.write().execute(
+            &format!(
+                "DELETE FROM {table} WHERE account=?1 AND id NOT IN \
+                 (SELECT id FROM messages WHERE account=?1 AND folder NOT IN ('sent','drafts','junk') \
+                 AND NOT coalesce(json_extract(data,'$.pending'),0))"
+            ),
+            [account],
+        )?;
+        Ok(())
     }
     /// The kept data and saved source of messages, by id: (id, data, raw,
     /// source), for `unpack`, handed to `each` a batch at a time. A batch
@@ -3382,63 +3757,34 @@ impl Store {
         previous: Option<&crate::manage::mail_kinds::Kinds>,
     ) -> Result<crate::manage::mail_kinds::Kinds> {
         use crate::manage::mail_kinds::{self, Kinds};
-        let scan = self.parcels(accounts, parcel_model)?;
-        // Receipts as the Summary lists them, without those hidden by hand
-        // (taken for receipts wrongly).
-        let hidden: Vec<String> = self
-            .preference(crate::manage::receipts::HIDDEN_PREFERENCE)
-            .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default();
-        let mut found = self.receipts(accounts)?.listed;
-        crate::manage::receipts::apply_hidden(&mut found, &hidden);
-        let receipts = found
-            .iter()
-            .filter(|l| !l.hidden)
-            .flat_map(|l| l.emails.iter().map(|s| s.mail_id.clone()))
-            .collect();
-        let mut kinds = Kinds {
-            packages: scan.with_parcels,
-            receipts,
-            checked: scan.looked_at,
-            ..Kinds::default()
-        };
+        let mut kinds = Kinds::default();
+        let mut parcels = ParcelsFound::keeping_ids();
+        let mut receipts = ReceiptsFound::default();
         for account in accounts {
-            // Judged a row at a time as SQLite reads them: every message's
-            // subject and preview were held at once before.
+            // Each account's messages listed once, for parcels, receipts and
+            // codes alike (as `summary_scan` does), not once for each, and
+            // a page at a time. Codes are received (in Spam too), not sent
+            // or drafted, which isn't listed.
             let mut maybe: Vec<String> = Vec::new();
-            {
-                let db = self.read();
-                let mut q = db.prepare(
-                    "SELECT id, coalesce(json_extract(data,'$.folder'),''), \
-                     coalesce(json_extract(data,'$.subject'),''), coalesce(json_extract(data,'$.snippet'),'') \
-                     FROM messages WHERE account=?1 AND coalesce(json_extract(data,'$.pending'),0)=0",
-                )?;
-                let mut rows = q.query([account])?;
-                while let Some(row) = rows.next()? {
-                    let folder = row.get_ref(1)?.as_str()?;
-                    // Codes are received, not sent or drafted.
-                    if matches!(folder, "Sent" | "Drafts") {
-                        continue;
-                    }
-                    let id: String = row.get(0)?;
-                    match previous.filter(|p| p.checked.contains(&id)) {
+            self.scan_account(account, true, &SCAN_TABLES[..2], |listed| {
+                self.parcels_in(account, listed, parcel_model, &mut parcels)?;
+                self.receipts_in(account, listed, &mut receipts)?;
+                for row in listed {
+                    match previous.filter(|p| p.checked.contains(&row.id)) {
                         Some(p) => {
-                            if p.codes.contains(&id) {
-                                kinds.codes.insert(id.clone());
+                            if p.codes.contains(&row.id) {
+                                kinds.codes.insert(row.id.clone());
                             }
                         }
-                        None if mail_kinds::might_be_code(
-                            row.get_ref(2)?.as_str()?,
-                            row.get_ref(3)?.as_str()?,
-                        ) =>
-                        {
-                            maybe.push(id.clone())
+                        None if mail_kinds::might_be_code(&row.subject, &row.snippet) => {
+                            maybe.push(row.id.clone())
                         }
                         None => {}
                     }
-                    kinds.checked.insert(id);
+                    kinds.checked.insert(row.id.clone());
                 }
-            }
+                Ok(())
+            })?;
             // Each likely one read whole, then judged.
             let with_model = detector.is_some();
             self.source_batches(maybe.iter().map(String::as_str), PARCEL_BATCH, |rows| {
@@ -3470,6 +3816,22 @@ impl Store {
                 Ok(())
             })?;
         }
+        let scan = parcels.scan();
+        kinds.packages = scan.with_parcels;
+        kinds.checked.extend(scan.looked_at);
+        // Receipts as the Summary lists them, without those hidden by hand
+        // (taken for receipts wrongly).
+        let hidden: Vec<String> = self
+            .preference(crate::manage::receipts::HIDDEN_PREFERENCE)
+            .and_then(|json| serde_json::from_str(&json).ok())
+            .unwrap_or_default();
+        let mut found = receipts.scan().listed;
+        crate::manage::receipts::apply_hidden(&mut found, &hidden);
+        kinds.receipts = found
+            .iter()
+            .filter(|l| !l.hidden)
+            .flat_map(|l| l.emails.iter().map(|s| s.mail_id.clone()))
+            .collect();
         // A tracking number is shaped like a code: package updates aren't
         // code mail.
         let Kinds {
@@ -4151,11 +4513,11 @@ impl Store {
         for chunk in ids.chunks(500) {
             let marks = vec!["?"; chunk.len()].join(",");
             let mut q = db.prepare(&format!(
-                "SELECT {FULL_DATA} FROM messages {BODIES} WHERE id IN ({marks})"
+                "SELECT {DATA_AND_TEXT} FROM messages {BODIES} WHERE id IN ({marks})"
             ))?;
             let mut rows = q.query(rusqlite::params_from_iter(chunk.iter()))?;
             while let Some(row) = rows.next()? {
-                let mail: Mail = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
+                let mail = mail_and_text(row)?;
                 out.insert(mail.id.clone(), mail);
             }
         }
@@ -4181,22 +4543,38 @@ impl Store {
         }
         Ok(out)
     }
-    /// Up to `limit` cached messages stored after the row `after` (0 for
-    /// the first), without their text, and the row to continue after: a
-    /// pass over every message (a search of `field:` terms alone) that
-    /// holds a reader only for a batch and walks the table's own rowid,
-    /// with nothing sorted.
-    pub fn summaries_batch(&self, after: i64, limit: usize) -> Result<(Vec<Mail>, i64)> {
+    /// The cached messages among the next `limit` rows stored after the
+    /// row `after` (0 for the first) that `keep` keeps, without their text,
+    /// and the row to continue after: a pass over every message (a
+    /// search's) that holds a reader only for a batch and walks the
+    /// table's own rowid, with nothing sorted. `keep` is given each row's
+    /// id, account, folder and stored JSON as SQLite holds them, before
+    /// anything is copied or parsed: only the rows it keeps are.
+    pub fn summaries_batch(
+        &self,
+        after: i64,
+        limit: usize,
+        keep: &mut dyn FnMut(&str, &str, &str, &str) -> bool,
+    ) -> Result<(Vec<Mail>, i64)> {
         let db = self.read();
         let mut q = db.prepare_cached(
-            "SELECT rowid, data FROM messages WHERE rowid > ?1 ORDER BY rowid LIMIT ?2",
+            "SELECT rowid, id, account, folder, data FROM messages WHERE rowid > ?1 ORDER BY rowid LIMIT ?2",
         )?;
         let mut rows = q.query(params![after, limit as i64])?;
         let mut out = Vec::new();
         let mut last = after;
         while let Some(row) = rows.next()? {
             last = row.get(0)?;
-            let mut mail: Mail = serde_json::from_str(row.get_ref(1)?.as_str()?)?;
+            let data = row.get_ref(4)?.as_str()?;
+            if !keep(
+                row.get_ref(1)?.as_str()?,
+                row.get_ref(2)?.as_str()?,
+                row.get_ref(3)?.as_str()?,
+                data,
+            ) {
+                continue;
+            }
+            let mut mail: Mail = serde_json::from_str(data)?;
             mail.body = None;
             mail.html = None;
             out.push(mail);
@@ -4232,17 +4610,12 @@ impl Store {
         })
     }
     pub fn message(&self, id: &str) -> Result<Option<Mail>> {
-        use rusqlite::OptionalExtension;
-        let json: Option<String> = self
-            .read()
-            .query_row(
-                &format!("SELECT {FULL_DATA} FROM messages {BODIES} WHERE id=?1"),
-                [id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        json.map(|s| serde_json::from_str(&s).map_err(Into::into))
-            .transpose()
+        let db = self.read();
+        let mut q = db.prepare_cached(&format!(
+            "SELECT {DATA_AND_TEXT} FROM messages {BODIES} WHERE id=?1"
+        ))?;
+        let mut rows = q.query([id])?;
+        rows.next()?.map(mail_and_text).transpose()
     }
     #[cfg(test)]
     pub fn reconcile(
@@ -4390,9 +4763,7 @@ impl Store {
             return Ok(false);
         };
         let dropped = drop_legacy_sources(&db)?;
-        let pragma = |name: &str| -> Result<i64> {
-            Ok(db.query_row(&format!("PRAGMA {name}"), [], |r| r.get(0))?)
-        };
+        let pragma = |name: &str| pragma_number(&db, name);
         let (mode, pages, free, size) = (
             pragma("auto_vacuum")?,
             pragma("page_count")?,
@@ -4664,6 +5035,22 @@ impl Store {
     }
     /// One accepted remote command is one local transaction. Earlier confirmed
     /// groups remain committed if a later mailbox rejects a bulk operation.
+    /// Removes every message of `account`'s `mailbox` from the cache (as
+    /// `summaries` lists them), without reading them first: a mailbox
+    /// emptied or deleted on the server.
+    pub fn delete_mailbox(&self, account: &str, mailbox: impl Into<Mailbox>) -> Result<()> {
+        let mailbox = mailbox.into();
+        if mailbox.folder().is_virtual() {
+            // Listed once however often kept: by what's listed.
+            let listed = self.summaries(account, mailbox)?;
+            return self.commit_changes(&listed, true);
+        }
+        self.write().execute(
+            "DELETE FROM messages WHERE account=?1 AND folder=?2",
+            params![account, mailbox.key()],
+        )?;
+        Ok(())
+    }
     pub fn commit_changes(&self, messages: &[Mail], delete: bool) -> Result<()> {
         let mut db = self.write();
         let tx = db.transaction()?;
@@ -5149,10 +5536,7 @@ impl Store {
     }
     fn read_labels(&self, account: &str) -> Result<Vec<String>> {
         let db = self.read();
-        let mut q = db.prepare(
-            "SELECT DISTINCT l.value FROM messages, json_each(json_extract(messages.data,'$.labels')) AS l
-             WHERE messages.account=?1 ORDER BY l.value",
-        )?;
+        let mut q = db.prepare(LABELS)?;
         q.query_map([account], |r| r.get::<_, String>(0))?
             .map(|r| Ok(r?))
             .collect()
@@ -5462,6 +5846,24 @@ impl Store {
             .wrapping_add(self.settings.revision())
             .wrapping_add(self.ui_state.revision())
     }
+    /// What `preference_revision` is for preference `key`, but for the
+    /// lists kept a row an item (`RECORD_KEYS`: contacts, events, tasks)
+    /// raised only when one of those lists (or the sources) may have
+    /// changed, not by every other preference written as mail syncs: a
+    /// cache of a list parsed is kept by it. Costs no query.
+    pub fn revision_of(&self, key: &str) -> u64 {
+        if is_record_key(key) {
+            self.records_revision()
+        } else {
+            self.preference_revision()
+        }
+    }
+    /// A number that changes whenever a list kept a row an item
+    /// (`RECORD_KEYS`), or the PIM sources, may have.
+    pub fn records_revision(&self) -> u64 {
+        self.record_changes
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
     /// The file a preference is kept in, when it isn't the database.
     fn file_for(&self, key: &str) -> Option<&SettingsFile> {
         if settings_file::SETTINGS.contains(&key) {
@@ -5491,6 +5893,84 @@ impl Store {
             return Some(value.clone());
         }
         self.database_preference(key)
+    }
+    /// Whether list preference `key` is kept a row an item (contacts,
+    /// events, tasks), so `each_record_item` reads it.
+    pub fn kept_as_rows(&self, key: &str) -> bool {
+        if !is_record_key(key) || FIELD_KEYS.contains(&key) || self.file_for(key).is_some() {
+            return false;
+        }
+        self.flush();
+        let db = self.read();
+        db.query_row("SELECT value FROM preferences WHERE key=?1", [key], |r| {
+            r.get::<_, String>(0)
+        })
+        .is_ok_and(|v| v == ROWS)
+    }
+    /// The items of list preference `key`, kept a row an item, given to
+    /// `each` in order as their JSON text, one at a time: what `preference`
+    /// gives as one list, without the list (a whole address book, photos
+    /// and all) made whole. Gives nothing where `key` isn't kept so
+    /// (`kept_as_rows`), and returns false.
+    pub fn each_record_item(
+        &self,
+        key: &str,
+        mut each: impl FnMut(&str) -> Result<()>,
+    ) -> Result<bool> {
+        if !self.kept_as_rows(key) {
+            return Ok(false);
+        }
+        let db = self.read();
+        let mut q = db.prepare_cached("SELECT data FROM records WHERE key=?1 ORDER BY pos")?;
+        let mut rows = q.query([key])?;
+        while let Some(row) = rows.next()? {
+            each(row.get_ref(0)?.as_str()?)?;
+        }
+        Ok(true)
+    }
+    /// The addresses (`emails`) of the items of list preference `key` (a
+    /// contacts source's cards), without reading the items: their photos
+    /// and vCards stay in the database. For who's known to the person
+    /// (`categories::Known`), read as mail arrives, also in iOS's
+    /// extension, which a whole address book's cards would push past its
+    /// memory.
+    pub fn record_emails(&self, key: &str) -> Vec<String> {
+        #[derive(serde::Deserialize)]
+        struct Emails {
+            #[serde(default)]
+            emails: Vec<String>,
+        }
+        let parsed = |json: &str| {
+            serde_json::from_str::<Vec<Emails>>(json)
+                .map(|items| items.into_iter().flat_map(|i| i.emails).collect())
+                .unwrap_or_default()
+        };
+        if let Some(value) = self
+            .prefs
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+        {
+            return parsed(value);
+        }
+        let db = self.read();
+        let Ok(value) = db.query_row("SELECT value FROM preferences WHERE key=?1", [key], |r| {
+            r.get::<_, String>(0)
+        }) else {
+            return Vec::new();
+        };
+        if value != ROWS {
+            return parsed(&value);
+        }
+        let emails = (|| -> rusqlite::Result<Vec<String>> {
+            let mut q = db.prepare_cached(
+                "SELECT e.value FROM records r, json_each(r.data, '$.emails') e
+                 WHERE r.key=?1 AND e.type='text' ORDER BY r.pos, e.id",
+            )?;
+            q.query_map([key], |r| r.get::<_, String>(0))?.collect()
+        })();
+        emails.unwrap_or_default()
     }
     fn database_preference(&self, key: &str) -> Option<String> {
         let db = self.read();
@@ -5560,7 +6040,40 @@ impl Store {
             // A list's rows changed; its preference may not have.
             self.preference_changes
                 .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            self.record_changes
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         }
+        Ok(())
+    }
+    /// Saves list preference `key` (one of `RECORD_KEYS`: a source's
+    /// contacts, a calendar's events) from `items`, a row each, as
+    /// `set_preference` would from their JSON: without the whole list as
+    /// one JSON text, nor parsed again into a tree of values (a thousand
+    /// contacts with photos made hundreds of MB of both), only one item's
+    /// at a time.
+    pub fn set_records<T: serde::Serialize>(&self, key: &str, items: &[T]) -> Result<()> {
+        anyhow::ensure!(
+            is_record_key(key) && !FIELD_KEYS.contains(&key) && self.file_for(key).is_none(),
+            "{key} isn't a list kept a row an item"
+        );
+        self.flush();
+        let db = self.write();
+        let tx = db.unchecked_transaction()?;
+        let mut seen = HashMap::new();
+        let rows = items.iter().enumerate().map(|(pos, item)| {
+            let value = serde_json::to_value(item)?;
+            let pos = pos as i64;
+            Ok((record_id(&value, pos, &mut seen), pos, value.to_string()))
+        });
+        put_records(&tx, key, rows)?;
+        tx.execute(PUT_PREFERENCE, params![key, ROWS])?;
+        tx.commit()?;
+        drop(db);
+        // A list's rows changed; its preference may not have.
+        self.preference_changes
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        self.record_changes
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         Ok(())
     }
     /// Every preference kept in the database (not those in the settings
@@ -5707,6 +6220,10 @@ impl Store {
         // It reads back changed from now.
         self.preference_changes
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        if records_changed(key) {
+            self.record_changes
+                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        }
         let sent = self
             .pref_tx
             .lock()
@@ -5772,7 +6289,7 @@ impl Store {
 /// What `Store::hold_all` holds.
 struct HeldConnections<'a> {
     writer: MutexGuard<'a, Connection>,
-    readers: Vec<MutexGuard<'a, Connection>>,
+    readers: Vec<MutexGuard<'a, Option<Connection>>>,
     prefs: MutexGuard<'a, Connection>,
 }
 
@@ -5821,9 +6338,30 @@ impl Drop for Store {
 /// A `messages` row's JSON with its text and HTML put back from
 /// `message_bodies` (joined with `BODIES`), as the whole message reads.
 const FULL_DATA: &str = "CASE WHEN b.body IS NULL AND b.html IS NULL THEN messages.data ELSE json_set(messages.data,'$.body',b.body,'$.html',b.html) END";
+/// A row's JSON, text and HTML as their own columns, for `mail_and_text`:
+/// the text read as it is, not escaped into the JSON (`FULL_DATA`) and
+/// parsed out of it again.
+const DATA_AND_TEXT: &str = "messages.data, b.body, b.html";
+/// The message of a row selected as `DATA_AND_TEXT`.
+fn mail_and_text(row: &rusqlite::Row<'_>) -> Result<Mail> {
+    let mut mail: Mail = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
+    let (body, html): (Option<String>, Option<String>) = (row.get(1)?, row.get(2)?);
+    // As `FULL_DATA`: the row's own JSON where it has no text row.
+    if body.is_some() || html.is_some() {
+        mail.body = body;
+        mail.html = html;
+    }
+    Ok(mail)
+}
 /// `messages` rows' text and HTML, as `b`, for `FULL_DATA`. `USING`, so an
 /// unqualified `id` still names the message's.
 const BODIES: &str = "LEFT JOIN message_bodies b USING (id)";
+/// An account's labels (`Store::labels`), from its labelled rows alone
+/// (the `labeled` index, whose condition it repeats).
+const LABELS: &str =
+    "SELECT DISTINCT l.value FROM messages, json_each(json_extract(messages.data,'$.labels')) AS l
+     WHERE messages.account=?1 AND json_extract(messages.data,'$.labels') IS NOT NULL
+     ORDER BY l.value";
 /// An account's (?1) unread mail in one folder (?2), by the `unread` index.
 const INBOX_UNREAD: &str = "SELECT COUNT(*) FROM messages
      WHERE account=?1 AND folder=?2 AND json_extract(data,'$.unread')";
@@ -6049,8 +6587,21 @@ struct ParcelsFound {
     )>,
     to_download: Vec<(i64, String, String)>,
     scanned: usize,
+    /// Whether the messages looked at are listed (`looked_at`,
+    /// `with_parcels`): every message's id, which the widgets don't need.
+    keep_ids: bool,
     looked_at: HashSet<String>,
     with_parcels: HashSet<String>,
+}
+
+impl ParcelsFound {
+    /// One that lists the messages looked at.
+    fn keeping_ids() -> Self {
+        Self {
+            keep_ids: true,
+            ..Self::default()
+        }
+    }
 }
 
 /// See `Store::source_batch`.
@@ -6190,6 +6741,7 @@ impl ParcelsFound {
             scanned,
             looked_at,
             with_parcels,
+            ..
         } = self;
         to_download.sort_by_key(|a| std::cmp::Reverse(a.0));
         ParcelScan {
@@ -6235,10 +6787,27 @@ struct ScanRow {
     message_id: String,
     /// Its text or source was downloaded.
     content: bool,
-    pending: bool,
+    /// What `parcel_scan`, `receipt_scan` and `trip_scan` kept of it.
+    parcel: ScanKept,
+    receipt: ScanKept,
+    trip: ScanKept,
 }
 
+/// What a scan table kept of a message: whether its text had been
+/// downloaded, the way it was read, and what was found (`None` where
+/// nothing was).
+type ScanKept = Option<(bool, i64, Option<String>)>;
+
+/// Messages `Store::scan_account` lists at a time (in tests a few, so
+/// their mailboxes take several pages).
+const SCAN_PAGE: usize = if cfg!(test) { 2 } else { 2_000 };
+
 impl ScanRow {
+    /// Whether parcels, receipts and trips are looked for in it: not in
+    /// Spam (sent, drafted and pending mail isn't listed).
+    fn looked_through(&self) -> bool {
+        !matches!(self.folder(), Folder::Sent | Folder::Drafts | Folder::Junk)
+    }
     /// Its sender as "Name <address>".
     fn sender_line(&self) -> String {
         format!("{} <{}>", self.sender, self.from)
@@ -6257,6 +6826,9 @@ impl ScanRow {
 
 /// Downloaded messages read for parcels at a time (see `Store::parcels`).
 const PARCEL_BATCH: usize = 400;
+/// The tables what parcels, receipts and trips were found in each message
+/// is kept in.
+const SCAN_TABLES: [&str; 3] = ["parcel_scan", "receipt_scan", "trip_scan"];
 /// The most saved data (kept JSON and compressed sources) read into one
 /// batch of `Store::source_batches`: a count alone let 400 large
 /// messages be held at once.
@@ -6269,6 +6841,24 @@ const OCR_BATCH_TIME: std::time::Duration = std::time::Duration::from_secs(20);
 /// through (`Store::parcel_search_texts`): a long newsletter's tail says
 /// nothing of a parcel.
 const PARCEL_SEARCH_TEXT: usize = 50_000;
+
+/// `text`'s words (what whitespace separates), each once, in the order
+/// they first come, one space apart. A word without whitespace is in
+/// `text` exactly when it is in this.
+fn distinct_words(text: &str) -> String {
+    let mut seen = HashSet::new();
+    let mut out = String::new();
+    for word in text.split_whitespace() {
+        if seen.insert(word) {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(word);
+        }
+    }
+    out.shrink_to_fit();
+    out
+}
 
 /// `f` of each of `items`, in order, on as many threads as there are
 /// cores (up to 8), each a part of the list.
@@ -6551,6 +7141,22 @@ fn has_column(db: &Connection, table: &str, column: &str) -> Result<bool> {
     Ok(n > 0)
 }
 
+/// A pragma's number. SQLCipher answers some (`page_size`, which it
+/// reports as `cipher_page_size`) with text rather than an integer.
+pub(crate) fn pragma_number(db: &Connection, name: &str) -> Result<i64> {
+    use rusqlite::types::ValueRef;
+    Ok(db.query_row(&format!("PRAGMA {name}"), [], |r| {
+        Ok(match r.get_ref(0)? {
+            ValueRef::Integer(n) => n,
+            ValueRef::Text(t) => std::str::from_utf8(t)
+                .ok()
+                .and_then(|t| t.trim().parse().ok())
+                .unwrap_or(0),
+            _ => 0,
+        })
+    })?)
+}
+
 /// Drops the columns `messages` kept sources in before `message_sources`,
 /// once `move_sources` has emptied them (SQLite writes the table again,
 /// so this waits for the store to close). Whether it did.
@@ -6704,19 +7310,15 @@ fn put_preference(db: &Connection, key: &str, value: &str) -> Result<()> {
     match parsed {
         Some(serde_json::Value::Array(items)) if !FIELD_KEYS.contains(&key) => {
             let mut seen = HashMap::new();
-            let rows = items
-                .iter()
-                .enumerate()
-                .map(|(pos, item)| {
-                    let pos = pos as i64;
-                    (record_id(item, pos, &mut seen), pos, item.to_string())
-                })
-                .collect();
+            let rows = items.iter().enumerate().map(|(pos, item)| {
+                let pos = pos as i64;
+                Ok((record_id(item, pos, &mut seen), pos, item.to_string()))
+            });
             put_records(db, key, rows)?;
             db.execute(PUT_PREFERENCE, params![key, ROWS])?;
         }
         Some(serde_json::Value::Object(fields)) if FIELD_KEYS.contains(&key) => {
-            put_records(db, key, field_rows(&fields))?;
+            put_records(db, key, field_rows(&fields).into_iter().map(Ok))?;
             db.execute(PUT_PREFERENCE, params![key, FIELDS])?;
         }
         _ => {
@@ -6760,15 +7362,30 @@ fn field_rows(fields: &serde_json::Map<String, serde_json::Value>) -> Vec<(Strin
 }
 
 /// Writes `rows` (id, place, JSON) as `key`'s, changing only those that
-/// changed.
-fn put_records(db: &Connection, key: &str, rows: Vec<(String, i64, String)>) -> Result<()> {
-    let mut existing: HashMap<String, (i64, String)> = {
-        let mut q = db.prepare_cached("SELECT id, pos, data FROM records WHERE key=?1")?;
-        q.query_map([key], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
+/// changed. Each row is compared with the one kept as it comes, so neither
+/// all the rows written nor all those kept are in memory at once (only
+/// their ids).
+fn put_records(
+    db: &Connection,
+    key: &str,
+    rows: impl IntoIterator<Item = Result<(String, i64, String)>>,
+) -> Result<()> {
+    use rusqlite::OptionalExtension as _;
+    let mut existing: HashSet<String> = {
+        let mut q = db.prepare_cached("SELECT id FROM records WHERE key=?1")?;
+        q.query_map([key], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?
     };
-    for (id, pos, data) in rows {
-        match existing.remove(&id) {
+    for row in rows {
+        let (id, pos, data) = row?;
+        let kept: Option<(i64, String)> = if existing.remove(&id) {
+            db.prepare_cached("SELECT pos, data FROM records WHERE key=?1 AND id=?2")?
+                .query_row(params![key, id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .optional()?
+        } else {
+            None
+        };
+        match kept {
             Some((was, before)) if before == data => {
                 if was != pos {
                     db.prepare_cached("UPDATE records SET pos=?3 WHERE key=?1 AND id=?2")?
@@ -6781,7 +7398,7 @@ fn put_records(db: &Connection, key: &str, rows: Vec<(String, i64, String)>) -> 
             }
         }
     }
-    for id in existing.keys() {
+    for id in &existing {
         db.prepare_cached("DELETE FROM records WHERE key=?1 AND id=?2")?
             .execute(params![key, id])?;
     }
@@ -6840,11 +7457,19 @@ fn read_fields(db: &Connection, key: &str) -> Result<String> {
 
 /// `key`'s rows, as the JSON list they were written from.
 fn read_records(db: &Connection, key: &str) -> Result<String> {
+    // Into one string as read, not each row's then all joined then
+    // bracketed (three copies of the list at once).
     let mut q = db.prepare_cached("SELECT data FROM records WHERE key=?1 ORDER BY pos")?;
-    let rows = q
-        .query_map([key], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok(format!("[{}]", rows.join(",")))
+    let mut rows = q.query([key])?;
+    let mut out = String::from("[");
+    while let Some(row) = rows.next()? {
+        if out.len() > 1 {
+            out.push(',');
+        }
+        out.push_str(row.get_ref(0)?.as_str()?);
+    }
+    out.push(']');
+    Ok(out)
 }
 
 /// The preference writer: writes whatever is pending each time it is told
@@ -7138,6 +7763,114 @@ mod tests {
         let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
         let s = Store::open(&p)?;
         Ok((p, s))
+    }
+
+    /// One reading connection is opened with the store; another only while
+    /// reads overlap, closed again by `shrink_memory`, and reads go on.
+    #[test]
+    fn extra_readers_open_as_reads_overlap_and_close_when_idle() -> Result<()> {
+        let (p, store) = temp_store()?;
+        let open = |s: &Store| {
+            s.readers
+                .iter()
+                .filter(|r| r.lock().unwrap().is_some())
+                .count()
+        };
+        assert_eq!(open(&store), 1);
+        {
+            let first = store.read();
+            let second = store.read();
+            let count = |db: &Connection| -> Result<i64> {
+                Ok(db.query_row("SELECT count(*) FROM messages", [], |r| r.get(0))?)
+            };
+            assert_eq!(count(&first)?, 0);
+            assert_eq!(count(&second)?, 0);
+        }
+        assert_eq!(open(&store), 2);
+        store.shrink_memory();
+        assert_eq!(open(&store), 1);
+        store.save_messages(&[Mail {
+            id: "1".into(),
+            account: "a".into(),
+            ..Default::default()
+        }])?;
+        assert_eq!(
+            store
+                .read()
+                .query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, i64>(0))?,
+            1
+        );
+        drop(store);
+        let _ = std::fs::remove_dir_all(p);
+        Ok(())
+    }
+
+    /// The lists kept a row an item (contacts, events, tasks) are cached
+    /// by `records_revision`: other preferences written as mail syncs leave
+    /// it be, and a change to a list, a list's removal or the sources
+    /// raise it.
+    #[test]
+    fn records_revision_counts_only_the_lists() -> Result<()> {
+        let (p, s) = temp_store()?;
+        let items = vec![serde_json::json!({"uid": "1", "name": "Ana"})];
+        s.set_records("contacts", &items)?;
+        let before = s.records_revision();
+        s.set_preference("dkim_selectors:example.org", "[\"s1\"]")?;
+        let ticket = s.set_preference_soon("folders:a", "[]");
+        assert!(s.preference_saved("folders:a", ticket).is_ok());
+        assert_eq!(s.records_revision(), before, "not a list");
+        assert_eq!(s.revision_of("contacts"), before);
+        assert_ne!(s.revision_of("folders:a"), before);
+        s.set_records("contacts", &[serde_json::json!({"uid": "1", "name": "Bo"})])?;
+        let changed = s.records_revision();
+        assert!(changed > before, "a list's rows changed");
+        s.set_preference("contacts_sources", "[\"s1\"]")?;
+        assert!(s.records_revision() > changed, "the sources changed");
+        let changed = s.records_revision();
+        s.remove_preference("contacts")?;
+        assert!(s.records_revision() > changed, "a list removed");
+        drop(s);
+        let _ = std::fs::remove_dir_all(p);
+        Ok(())
+    }
+
+    /// An account's labels, and a model's vectors counted, are read from
+    /// indexes of the rows that have them, not every row.
+    #[test]
+    fn labels_and_vector_counts_read_their_indexes() -> Result<()> {
+        let (p, store) = temp_store()?;
+        let mut labelled = Mail {
+            id: "a:1".into(),
+            account: "a".into(),
+            ..Mail::default()
+        };
+        labelled.set_labels(vec!["Work".into(), "$Important".into()]);
+        let plain = Mail {
+            id: "a:2".into(),
+            account: "a".into(),
+            ..Mail::default()
+        };
+        store.save_messages(&[labelled, plain])?;
+        assert_eq!(store.labels("a")?, ["$Important", "Work"]);
+        let plan = |sql: &str, account: bool| -> Result<String> {
+            let db = store.read();
+            let mut q = db.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+            let rows = if account {
+                q.query_map(["a"], |r| r.get::<_, String>(3))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            } else {
+                q.query_map([1], |r| r.get::<_, String>(3))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            };
+            Ok(rows.join("; "))
+        };
+        let labels = plan(LABELS, true)?;
+        assert!(labels.contains("INDEX labeled"), "{labels}");
+        let counted = plan("SELECT COUNT(*) FROM message_vectors WHERE model=?1", false)?;
+        assert!(counted.contains("message_vectors_model"), "{counted}");
+        drop(store);
+        let _ = std::fs::remove_dir_all(p);
+        Ok(())
     }
 
     /// A server conversation's folders, by the index, its account's alone.
@@ -8665,6 +9398,100 @@ mod tests {
         std::fs::remove_dir_all(p)?;
         Ok(())
     }
+    /// A list saved from its items (`set_records`) reads back as the same
+    /// JSON would have saved it, and its addresses read without the cards.
+    #[test]
+    fn lists_saved_from_items_read_as_their_json_and_give_their_addresses() -> Result<()> {
+        let (p, s) = temp_store()?;
+        let cards = serde_json::json!([
+            {"uid": "a", "name": "Ana", "emails": ["ana@x.org", "a2@x.org"], "photo": "data:image/png;base64,AAAA"},
+            {"uid": "b", "name": "Bo", "emails": []},
+            {"uid": "c", "name": "Cy", "emails": ["cy@y.org"]},
+        ]);
+        let items = cards.as_array().unwrap().clone();
+        s.set_records("contacts@s1", &items)?;
+        let read: serde_json::Value = serde_json::from_str(&s.preference("contacts@s1").unwrap())?;
+        assert_eq!(read, cards);
+        assert_eq!(
+            s.record_emails("contacts@s1"),
+            ["ana@x.org", "a2@x.org", "cy@y.org"]
+        );
+        // Saved again with one changed: the others' rows aren't written.
+        let ana_before: String = s.read().query_row(
+            "SELECT data FROM records WHERE key='contacts@s1' AND id='a'",
+            [],
+            |r| r.get(0),
+        )?;
+        let mut items = items;
+        items[2]["emails"] = serde_json::json!(["cy@z.org"]);
+        items.remove(1);
+        s.set_records("contacts@s1", &items)?;
+        let ana_after: String = s.read().query_row(
+            "SELECT data FROM records WHERE key='contacts@s1' AND id='a'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(ana_before, ana_after);
+        assert_eq!(
+            s.record_emails("contacts@s1"),
+            ["ana@x.org", "a2@x.org", "cy@z.org"]
+        );
+        // As one value (set before lists were split), and not set at all.
+        s.write().execute(
+            "INSERT INTO preferences VALUES ('contacts@old', ?1)",
+            [r#"[{"uid":"d","emails":["d@x.org"],"vcard":"BEGIN:VCARD"}]"#],
+        )?;
+        assert_eq!(s.record_emails("contacts@old"), ["d@x.org"]);
+        assert!(s.record_emails("contacts@none").is_empty());
+        assert!(s.set_records("theme", &items).is_err());
+        drop(s);
+        let _ = std::fs::remove_dir_all(p);
+        Ok(())
+    }
+
+    /// A mailbox gone through a batch at a time gives every message once,
+    /// oldest first, even as what was given is removed.
+    #[test]
+    fn summaries_come_a_batch_at_a_time_oldest_first() -> Result<()> {
+        let (p, s) = temp_store()?;
+        let mails: Vec<Mail> = (0..7)
+            .map(|i| Mail {
+                id: format!("a:{i}"),
+                account: "a".into(),
+                // Two share a date: told apart by id.
+                date: 1000 + (i / 2) as i64,
+                ..Mail::default()
+            })
+            .collect();
+        s.save_messages(&mails)?;
+        let mut seen = Vec::new();
+        let mut batches = 0;
+        s.each_summary_batch("a", Folder::Inbox, 3, |batch| {
+            assert!(batch.len() <= 3);
+            batches += 1;
+            seen.extend(batch.iter().map(|m| m.id.clone()));
+            for m in &batch {
+                s.forget_mail(&m.id)?;
+            }
+            Ok(())
+        })?;
+        assert_eq!(seen, (0..7).map(|i| format!("a:{i}")).collect::<Vec<_>>());
+        assert_eq!(batches, 3);
+        drop(s);
+        let _ = std::fs::remove_dir_all(p);
+        Ok(())
+    }
+
+    #[test]
+    fn distinct_words_find_what_the_text_does() {
+        let text = "your parcel rb123 is on its way\nyour parcel  will arrive";
+        let words = distinct_words(text);
+        assert_eq!(words, "your parcel rb123 is on its way will arrive");
+        for w in ["parcel", "rb1", "s", "way", "arrive", "ur"] {
+            assert_eq!(words.contains(w), text.contains(w), "{w}");
+        }
+    }
+
     #[test]
     fn lists_are_kept_a_row_each_and_written_only_where_they_changed() -> Result<()> {
         let p = std::env::temp_dir().join(format!("mail-test-{}", uuid::Uuid::new_v4()));
@@ -9247,7 +10074,7 @@ fn change_data(
     tx.prepare_cached(
         "UPDATE messages SET data=json_remove(?2,'$.body','$.html') WHERE id=?1 AND data IS NOT json_remove(?2,'$.body','$.html')",
     )?
-    .execute(params![id, serde_json::to_string(&mail)?])?;
+    .execute(params![id, mail.metadata_json()?])?;
     Ok(())
 }
 
@@ -9269,7 +10096,9 @@ fn write_messages(tx: &rusqlite::Transaction<'_>, messages: &[Mail]) -> Result<(
             m.account,
             m.mailbox().key(),
             m.date,
-            serde_json::to_string(m)?
+            // Without the text, written above: `json_remove` still gives
+            // the row SQLite's form of the JSON, as rows always had.
+            m.metadata_json()?
         ])?;
     }
     Ok(())
@@ -9499,13 +10328,7 @@ mod snapshot_tests {
         assert_eq!(store.pack_saved_sources()?, 30);
         // Read where the rebuild ran: a reader connection may still report
         // the database's mode as it found it.
-        let pragma = |name: &str| -> Result<i64> {
-            Ok(store
-                .db
-                .lock()
-                .unwrap()
-                .query_row(&format!("PRAGMA {name}"), [], |r| r.get(0))?)
-        };
+        let pragma = |name: &str| -> Result<i64> { pragma_number(&store.db.lock().unwrap(), name) };
         assert_eq!(pragma("auto_vacuum")?, 0);
         let free = pragma("freelist_count")?;
         assert!(

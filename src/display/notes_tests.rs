@@ -100,8 +100,10 @@ fn notes_are_written_found_edited_and_deleted(cx: &mut TestAppContext) {
         assert!(this.notes.error.is_some() && this.notes.editing.is_some())
     });
     act(&view, Action::Notes(notes::NoteAction::Cancel), cx);
-    // A notebook made on this computer, shown alone.
-    act(&view, Action::Notes(notes::NoteAction::NewNotebook), cx);
+    // A notebook made on this computer (the header's button), shown alone.
+    frame(cx);
+    let at = cx.debug_bounds("notes-new-notebook").unwrap().center();
+    cx.simulate_click(at, Modifiers::none());
     frame(cx);
     assert!(cx.debug_bounds("notes-notebook-naming").is_some());
     type_in(&view, |this| this.notes.notebook_name.clone(), "Diary", cx);

@@ -759,6 +759,7 @@ impl MailApp {
             }
             ColumnKind::To => el.child(text(self.recipients_brief(m))).into_any_element(),
             ColumnKind::Subject => el
+                .children(self.list_tree_lead(index, cx))
                 .child(
                     div()
                         .flex_1()

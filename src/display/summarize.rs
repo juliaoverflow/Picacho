@@ -1329,7 +1329,7 @@ impl MailApp {
     pub(super) fn summaries_group(&self, cx: &Context<Self>) -> Rows {
         let c = self.colors();
         let s = &self.summarizing;
-        let mut rows = Rows::new().row(div().when(!self.local_ai, |d| d.opacity(0.5)).child(
+        let rows = Rows::new().row(div().when(!self.local_ai, |d| d.opacity(0.5)).child(
             self.switch_setting(
                 t!("summarize-summarize-mail"),
                 t!("summarize-summarize-mail-caption"),
@@ -1340,146 +1340,147 @@ impl MailApp {
                 cx,
             ),
         ));
-        if !s.on {
-            return rows;
-        }
-        // Who summarizes.
-        let who = match &s.planned {
-            None => t!("summarize-checking").to_owned(),
-            Some(p) => {
-                let language = detect::name(&p.language);
-                let first = match p.plan {
-                    Plan::Ready(service) => t!(
-                        "summarize-ready",
-                        service = service.label(),
-                        language = language
-                    ),
-                    Plan::Download(_) => t!(
-                        "summarize-plan-download",
-                        model = Service::Local.label(),
-                        language = language
-                    ),
-                    Plan::Unavailable => t!("summarize-unavailable", language = language),
-                };
-                let order: Vec<&str> = p.services.iter().map(|s| s.label()).collect();
-                if order.len() > 1 {
-                    format!(
-                        "{first} {}",
-                        t!("summarize-order", services = order.join(", "))
-                    )
-                } else {
-                    first
+        self.shown_with(rows, s.on, t!("summarize-summarize-mail"), |mut rows| {
+            // Who summarizes.
+            let who = match &s.planned {
+                None => t!("summarize-checking").to_owned(),
+                Some(p) => {
+                    let language = detect::name(&p.language);
+                    let first = match p.plan {
+                        Plan::Ready(service) => t!(
+                            "summarize-ready",
+                            service = service.label(),
+                            language = language
+                        ),
+                        Plan::Download(_) => t!(
+                            "summarize-plan-download",
+                            model = Service::Local.label(),
+                            language = language
+                        ),
+                        Plan::Unavailable => t!("summarize-unavailable", language = language),
+                    };
+                    let order: Vec<&str> = p.services.iter().map(|s| s.label()).collect();
+                    if order.len() > 1 {
+                        format!(
+                            "{first} {}",
+                            t!("summarize-order", services = order.join(", "))
+                        )
+                    } else {
+                        first
+                    }
                 }
-            }
-        };
-        rows = rows.row(
-            div()
-                .id("summarize-who")
-                .debug_selector(|| "summarize-who".into())
-                .child(self.setting_label(t!("summarize-who"), &who)),
-        );
-        // Picacho's own model, where the build has it.
-        if cfg!(feature = "qwen3") {
-            let store = &self.backend.store;
-            let disk = local_ai::on_disk(store);
-            let model = &local_ai::SUMMARIES;
-            let installed = disk.has(model);
-            let size = super::ai::mb(model.size);
-            let status = if s.downloading {
-                let fraction = self.model_fraction(model);
-                t!(
-                    "summarize-local-downloading",
-                    percent = format!("{:.0}", fraction * 100.),
-                    size = size
-                )
-            } else if installed {
-                t!(
-                    "summarize-local-downloaded",
-                    size = super::ai::mb(disk.size(model))
-                )
-            } else {
-                t!("summarize-local-not-downloaded", size = size)
             };
-            let control: AnyElement = if s.downloading {
-                div()
-                    .id("summarize-local-progress")
-                    .debug_selector(|| "summarize-local-progress".into())
-                    .relative()
-                    .size(px(22.))
-                    .child(
-                        ring(self.model_fraction(model), c.border, c.accent)
-                            .absolute()
-                            .inset_0(),
-                    )
-                    .into_any_element()
-            } else if installed {
-                self.button(
-                    "summarize-local-delete",
-                    t!("summarize-delete"),
-                    "trash",
-                    Action::Summary(SummaryAction::Delete),
-                    false,
-                    cx,
-                )
-                .into_any_element()
-            } else {
-                self.button(
-                    "summarize-local-download",
-                    t!("summarize-download"),
-                    "download",
-                    Action::Summary(SummaryAction::Download(None)),
-                    false,
-                    cx,
-                )
-                .into_any_element()
-            };
-            let credit = Service::Local.credit().unwrap_or_default();
             rows = rows.row(
                 div()
-                    .id("summarize-local")
-                    .debug_selector(|| "summarize-local".into())
-                    .child(self.setting_row(
-                        Service::Local.label(),
-                        &format!("{status} · {credit}"),
-                        control,
-                    )),
+                    .id("summarize-who")
+                    .debug_selector(|| "summarize-who".into())
+                    .child(self.setting_label(t!("summarize-who"), &who)),
             );
-            if let Some(error) = &s.error {
+            // Picacho's own model, where the build has it.
+            if cfg!(feature = "qwen3") {
+                let store = &self.backend.store;
+                let disk = local_ai::on_disk(store);
+                let model = &local_ai::SUMMARIES;
+                let installed = disk.has(model);
+                let size = super::ai::mb(model.size);
+                let status = if s.downloading {
+                    let fraction = self.model_fraction(model);
+                    t!(
+                        "summarize-local-downloading",
+                        percent = format!("{:.0}", fraction * 100.),
+                        size = size
+                    )
+                } else if installed {
+                    t!(
+                        "summarize-local-downloaded",
+                        size = super::ai::mb(disk.size(model))
+                    )
+                } else {
+                    t!("summarize-local-not-downloaded", size = size)
+                };
+                let control: AnyElement = if s.downloading {
+                    div()
+                        .id("summarize-local-progress")
+                        .debug_selector(|| "summarize-local-progress".into())
+                        .relative()
+                        .size(px(22.))
+                        .child(
+                            ring(self.model_fraction(model), c.border, c.accent)
+                                .absolute()
+                                .inset_0(),
+                        )
+                        .into_any_element()
+                } else if installed {
+                    self.button(
+                        "summarize-local-delete",
+                        t!("summarize-delete"),
+                        "trash",
+                        Action::Summary(SummaryAction::Delete),
+                        false,
+                        cx,
+                    )
+                    .into_any_element()
+                } else {
+                    self.button(
+                        "summarize-local-download",
+                        t!("summarize-download"),
+                        "download",
+                        Action::Summary(SummaryAction::Download(None)),
+                        false,
+                        cx,
+                    )
+                    .into_any_element()
+                };
+                let credit = Service::Local.credit().unwrap_or_default();
                 rows = rows.row(
                     div()
-                        .id("summarize-error")
-                        .debug_selector(|| "summarize-error".into())
-                        .text_size(c.ts(12.))
-                        .text_color(rgb(c.danger))
-                        .child(error.clone()),
+                        .id("summarize-local")
+                        .debug_selector(|| "summarize-local".into())
+                        .child(self.setting_row(
+                            Service::Local.label(),
+                            &format!("{status} · {credit}"),
+                            control,
+                        )),
                 );
+                if let Some(error) = &s.error {
+                    rows = rows.row(
+                        div()
+                            .id("summarize-error")
+                            .debug_selector(|| "summarize-error".into())
+                            .text_size(c.ts(12.))
+                            .text_color(rgb(c.danger))
+                            .child(error.clone()),
+                    );
+                }
+                rows = rows.row(self.switch_setting(
+                    &t!("summarize-local-first", model = Service::Local.label()),
+                    t!("summarize-local-first-caption"),
+                    "summarize-local-first".into(),
+                    s.local_first,
+                    Action::Summary(SummaryAction::SetLocalFirst(!s.local_first)),
+                    cx,
+                ));
             }
+            // Summaries written as mail arrives.
             rows = rows.row(self.switch_setting(
-                &t!("summarize-local-first", model = Service::Local.label()),
-                t!("summarize-local-first-caption"),
-                "summarize-local-first".into(),
-                s.local_first,
-                Action::Summary(SummaryAction::SetLocalFirst(!s.local_first)),
+                t!("summarize-arrivals"),
+                t!("summarize-arrivals-caption"),
+                "summarize-arrivals".into(),
+                s.arrivals,
+                Action::Summary(SummaryAction::SetArrivals(!s.arrivals)),
                 cx,
             ));
-        }
-        // Summaries written as mail arrives.
-        rows = rows.row(self.switch_setting(
-            t!("summarize-arrivals"),
-            t!("summarize-arrivals-caption"),
-            "summarize-arrivals".into(),
-            s.arrivals,
-            Action::Summary(SummaryAction::SetArrivals(!s.arrivals)),
-            cx,
-        ));
-        // Daily digests are set up in each inbox's Summary.
-        rows = rows.row(
-            div()
-                .id("summarize-digest-where")
-                .debug_selector(|| "summarize-digest-where".into())
-                .child(self.setting_label(t!("summarize-digest"), t!("summarize-digest-where"))),
-        );
-        rows
+            // Daily digests are set up in each inbox's Summary.
+            rows = rows.row(
+                div()
+                    .id("summarize-digest-where")
+                    .debug_selector(|| "summarize-digest-where".into())
+                    .child(
+                        self.setting_label(t!("summarize-digest"), t!("summarize-digest-where")),
+                    ),
+            );
+            rows
+        })
     }
 }
 

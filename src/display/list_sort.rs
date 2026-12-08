@@ -21,7 +21,7 @@
 //! with nothing to sort by still goes last, and mail the server didn't
 //! place (arrived since it was asked) follows, ordered here, until it is
 //! asked again.
-use super::thread::conversation_subject;
+use crate::manage::conversation::{same_subject, subject_stem};
 use crate::manage::model::{Mail, Priority};
 use crate::sync::transport::SortBy;
 use std::cmp::Ordering;
@@ -439,14 +439,21 @@ fn text_key(text: &str) -> String {
 /// A subject as it sorts: without its "Re:" and "Fwd:" prefixes, so a
 /// reply sorts with what it answers.
 fn subject_key(subject: &str) -> String {
-    let short: String = subject.chars().take(MAX_KEY + 32).collect();
-    let key = conversation_subject(&short);
+    let short = subject
+        .char_indices()
+        .nth(MAX_KEY + 32)
+        .map_or(subject, |(i, _)| &subject[..i]);
+    let stem = subject_stem(short);
     // What's shown for none, as the parser writes it or in the language.
-    if key == "(no subject)" || key == t!("ui-no-subject").to_lowercase() {
+    if same_subject(stem, "(no subject)") || same_subject(stem, t!("ui-no-subject")) {
         return String::new();
     }
-    // Lowercased and trimmed already; brackets kept ("[list] …").
-    key.chars().take(MAX_KEY).collect()
+    // Lowercased and trimmed; brackets kept ("[list] …").
+    if stem.is_ascii() {
+        stem[..stem.len().min(MAX_KEY)].to_ascii_lowercase()
+    } else {
+        stem.to_lowercase().chars().take(MAX_KEY).collect()
+    }
 }
 
 /// The first recipient's name (or address, where it has none) of an

@@ -401,3 +401,68 @@ fn find_a_time_shows_whos_busy_and_moves_the_event(cx: &mut TestAppContext) {
     frame(cx);
     assert!(cx.debug_bounds("event-find-time").is_none());
 }
+
+/// Calendar's and Contacts' gears open their settings as a page of their
+/// own, laid out alike: the way back above the title, which goes back to
+/// the view; and Notes' New Notebook sits with the page's other actions
+/// (as Tasks' New List does).
+#[gpui::test]
+fn views_settings_and_new_buttons_are_laid_out_alike(cx: &mut TestAppContext) {
+    let (view, cx) = open(with_event(), cx);
+    cx.simulate_resize(size(px(1440.), px(900.)));
+    let click = |id: &'static str, cx: &mut VisualTestContext| {
+        frame(cx);
+        let at = cx
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("{id} shown"))
+            .center();
+        cx.simulate_click(at, Modifiers::none());
+        cx.run_until_parked();
+        frame(cx);
+    };
+    for (opened, gear, back, heading, page) in [
+        (
+            AppView::Calendar,
+            "calendar-manage",
+            "calendar-manage-done",
+            "calendar-heading",
+            "event-new",
+        ),
+        (
+            AppView::Contacts,
+            "contacts-manage",
+            "contacts-manage-done",
+            "contacts-heading",
+            "contact-new",
+        ),
+    ] {
+        act(&view, Action::Calendar(CalAction::Open(opened)), cx);
+        click(gear, cx);
+        let (back_at, heading_at) = (
+            cx.debug_bounds(back).expect("the way back"),
+            cx.debug_bounds(heading).expect("the title"),
+        );
+        assert!(
+            back_at.bottom() <= heading_at.top(),
+            "{back} above the title"
+        );
+        assert!(cx.debug_bounds(page).is_none(), "the settings in its place");
+        click(back, cx);
+        assert!(cx.debug_bounds(back).is_none());
+        assert!(cx.debug_bounds(page).is_some(), "{opened:?} again");
+    }
+    // (Tasks' New List is shown only where a service keeps lists, which
+    // a test's accounts don't: drawn as Notes' is.)
+    act(&view, Action::Calendar(CalAction::Open(AppView::Notes)), cx);
+    frame(cx);
+    let (at, next) = (
+        cx.debug_bounds("notes-new-notebook").expect("the button"),
+        cx.debug_bounds("notes-new").expect("the page's New"),
+    );
+    assert!(
+        (at.center().y - next.center().y).abs() < px(4.),
+        "in the header"
+    );
+    click("notes-new-notebook", cx);
+    assert!(cx.debug_bounds("notes-notebook-naming").is_some());
+}

@@ -474,6 +474,12 @@ pub const AVAILABLE: bool = cfg!(feature = "semantic");
 #[cfg(feature = "semantic")]
 pub fn index_with_model(store: &Store, at: &mut Cursor, cancel: &AtomicBool) -> Result<usize> {
     use crate::manage::local_ai::embed::{self, Role};
+    // The model (and its tokenizer, ~150 MB) is loaded only when there is
+    // a message to read: most passes find none.
+    let before = at.0.as_ref().map(|(date, id)| (*date, id.as_str()));
+    if store.vectors_wanted(before, MODEL, 1)?.is_empty() {
+        return Ok(0);
+    }
     let model = embed::embedder(store)?;
     index_pass(store, at, BATCH, cancel, &mut |text| {
         model.embed(text, Role::Passage)

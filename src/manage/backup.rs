@@ -10,10 +10,14 @@
 //! tokens), the keyboard shortcuts and the custom themes. Mail is not in
 //! it: it comes back from the servers.
 //!
-//! The file is JSON (`Envelope`). Its contents may be sealed with a
-//! passphrase (Argon2id, then AES-256-GCM, the parameters bounded as for
-//! Pinal Mail's keys, `crypto::argon2`), and must be when credentials are
-//! in it. Reading a backup is careful with what it is given: its size is
+//! The file is JSON (`Envelope`), or, sealed with a passphrase, the
+//! contents' JSON sealed as archives are (`profile_archive::SealWriter`,
+//! `Sealed::Backup`: Argon2id, then AES-256-GCM a chunk at a time, the
+//! parameters bounded as for Pinal Mail's keys, `crypto::argon2`); it must
+//! be sealed when credentials are in it. Either way it's written and read
+//! as a stream, the lists kept a row an item (contacts, events, tasks)
+//! read from the store an item at a time as they're written, so a large
+//! address book is never held whole, nor copied, to be backed up. Reading a backup is careful with what it is given: its size is
 //! bounded, and only the keychain entries Picacho itself writes may be
 //! restored from it.
 //!
@@ -45,7 +49,7 @@ pub const EXTENSION: &str = "picacho-backup";
 /// What the file says it is.
 const FORMAT: &str = "picacho-backup";
 /// The format's version; later versions' files are refused.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// The largest backup read.
 const MAX_FILE: u64 = 256 * 1024 * 1024;
 /// The largest theme file, and the most themes, taken.
@@ -57,8 +61,6 @@ const MAX_SHORTCUTS: u64 = 1024 * 1024;
 const MAX_ACCOUNTS: usize = 500;
 /// The shortest passphrase a backup is sealed with.
 pub const MIN_PASSPHRASE: usize = 8;
-/// Additional data of the sealed contents: what the file is.
-const AAD: &[u8] = b"picacho-backup v1";
 /// The key's derivation: Argon2id with 64 MiB and three passes, the floor
 /// `crypto::argon2` accepts.
 const KDF_MEMORY_KIB: u32 = 64 * 1024;
@@ -124,6 +126,9 @@ const NOT_BACKED_UP: &[&str] = &[
     "rule_commands",
     // The extensions allowed here (each installed on this computer alone).
     "rule_extensions",
+    // What programs on this computer (the command line, AI agents over
+    // MCP) may do: a backup restored mustn't open it to them.
+    "automation",
     "hide_contents",
     // Where this computer keeps mail sources (`maildir`), and its Local
     // Folders (a path on this computer).
@@ -158,6 +163,20 @@ pub struct Contents {
     /// The custom themes, by file name.
     #[serde(default)]
     pub themes: BTreeMap<String, String>,
+    /// Preferences kept a row an item (contacts, events, tasks), left out
+    /// of `preferences` by `collect`: read from the store an item at a
+    /// time as the backup is written (`write_to`), which writes them among
+    /// the preferences. Never read from a file.
+    #[serde(skip)]
+    pub lists: Vec<String>,
+}
+
+impl Contents {
+    /// Whether it holds preference `key`, read already or to be read.
+    #[cfg(test)]
+    pub fn has_preference(&self, key: &str) -> bool {
+        self.preferences.contains_key(key) || self.lists.iter().any(|k| k == key)
+    }
 }
 
 impl Drop for Contents {
@@ -169,29 +188,122 @@ impl Drop for Contents {
     }
 }
 
-/// The file as written.
-#[derive(Serialize, Deserialize)]
+/// The file as written, unsealed. (Sealed, it's the contents alone,
+/// sealed: `profile_archive::Sealed::Backup`.)
+#[derive(Deserialize)]
 struct Envelope {
     format: String,
     version: u32,
-    /// When it was made (seconds since the epoch).
-    created: i64,
     /// The Picacho that made it.
     #[serde(default)]
     app_version: String,
-    /// The contents, when not sealed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    contents: Option<Contents>,
-    /// The contents, sealed with a passphrase.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    sealed: Option<Sealed>,
+    #[serde(default)]
+    contents: Contents,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Sealed {
-    kdf: KdfParams,
-    nonce: String,
-    data: String,
+/// `Envelope` as `write_to` writes it.
+#[derive(Serialize)]
+struct EnvelopeOut<'a> {
+    format: &'a str,
+    version: u32,
+    /// When it was made (seconds since the epoch).
+    created: i64,
+    app_version: &'a str,
+    contents: ContentsOut<'a>,
+}
+
+/// `Contents` as `write_to` writes it: borrowed, its `lists` read from the
+/// store as they're written, among the preferences.
+#[derive(Serialize)]
+struct ContentsOut<'a> {
+    settings: &'a BTreeMap<String, String>,
+    preferences: PreferencesOut<'a>,
+    accounts: &'a [Account],
+    credentials: &'a BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shortcuts: Option<&'a String>,
+    themes: &'a BTreeMap<String, String>,
+}
+
+/// The preferences, then the lists read from the store.
+struct PreferencesOut<'a> {
+    values: &'a BTreeMap<String, String>,
+    lists: &'a [String],
+    store: Option<&'a Store>,
+    /// Why reading a list failed, kept to be told: serializing can only
+    /// say that it did.
+    failed: &'a std::cell::RefCell<Option<anyhow::Error>>,
+}
+
+impl Serialize for PreferencesOut<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::{Error as _, SerializeMap as _};
+        let mut map = s.serialize_map(Some(self.values.len() + self.lists.len()))?;
+        for (key, value) in self.values {
+            map.serialize_entry(key, value)?;
+        }
+        if !self.lists.is_empty() {
+            let store = self
+                .store
+                .ok_or_else(|| S::Error::custom("lists to read, but no store"))?;
+            for key in self.lists {
+                map.serialize_entry(
+                    key,
+                    &ListText {
+                        store,
+                        key,
+                        failed: self.failed,
+                    },
+                )?;
+            }
+        }
+        map.end()
+    }
+}
+
+/// A list preference kept a row an item, as the text `Store::preference`
+/// gives (a JSON list), written an item at a time as it's read.
+struct ListText<'a> {
+    store: &'a Store,
+    key: &'a str,
+    failed: &'a std::cell::RefCell<Option<anyhow::Error>>,
+}
+
+impl Serialize for ListText<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(self)
+    }
+}
+
+impl std::fmt::Display for ListText<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use std::fmt::Write as _;
+        // No longer kept as rows (changed since it was collected): as it
+        // is now.
+        if !self.store.kept_as_rows(self.key) {
+            let now = self.store.preference(self.key);
+            return f.write_str(now.as_deref().unwrap_or("[]"));
+        }
+        f.write_char('[')?;
+        let mut first = true;
+        let read = self.store.each_record_item(self.key, |item| {
+            if !std::mem::take(&mut first) {
+                f.write_char(',')
+                    .map_err(|_| anyhow::anyhow!("couldn't write"))?;
+            }
+            f.write_str(item)
+                .map_err(|_| anyhow::anyhow!("couldn't write"))?;
+            Ok(())
+        });
+        match read {
+            // (Gone in the moment between: empty.)
+            Ok(_) => f.write_char(']'),
+            Err(e) => {
+                *self.failed.borrow_mut() = Some(e);
+                Err(std::fmt::Error)
+            }
+        }
+    }
 }
 
 /// Files outside the data directory a backup takes: the shortcuts file and
@@ -386,7 +498,11 @@ pub fn collect(
         if !backed_up(&key) {
             continue;
         }
-        if let Some(value) = store.preference(&key) {
+        // A list kept a row an item (a whole address book) is read as the
+        // backup is written, an item at a time.
+        if store.kept_as_rows(&key) {
+            contents.lists.push(key);
+        } else if let Some(value) = store.preference(&key) {
             contents.preferences.insert(key, value);
         }
     }
@@ -447,124 +563,140 @@ fn new_kdf() -> KdfParams {
     }
 }
 
-/// `contents` as a backup file's bytes, sealed with `passphrase` if given.
-pub fn write(contents: &Contents, passphrase: Option<&str>) -> Result<Vec<u8>> {
+/// Writes `contents` as a backup file into `out`, as it's made, sealed
+/// with `passphrase` if given; its `lists` read from `store` an item at a
+/// time as they're written.
+pub fn write_to(
+    contents: &Contents,
+    store: Option<&Store>,
+    passphrase: Option<&str>,
+    out: &mut dyn std::io::Write,
+) -> Result<()> {
     if !contents.credentials.is_empty() {
         ensure!(
             passphrase.is_some(),
             t!("manage-backup-credentials-need-passphrase")
         );
     }
-    let mut envelope = Envelope {
-        format: FORMAT.into(),
-        version: VERSION,
-        created: chrono::Utc::now().timestamp(),
-        app_version: env!("CARGO_PKG_VERSION").into(),
-        contents: None,
-        sealed: None,
+    let failed = std::cell::RefCell::new(None);
+    let body = ContentsOut {
+        settings: &contents.settings,
+        preferences: PreferencesOut {
+            values: &contents.preferences,
+            lists: &contents.lists,
+            store,
+            failed: &failed,
+        },
+        accounts: &contents.accounts,
+        credentials: &contents.credentials,
+        shortcuts: contents.shortcuts.as_ref(),
+        themes: &contents.themes,
+    };
+    // A list that couldn't be read says why, rather than serde's "an
+    // error".
+    let told = |e: serde_json::Error| -> anyhow::Error {
+        failed.borrow_mut().take().unwrap_or_else(|| e.into())
     };
     match passphrase {
         Some(passphrase) => {
-            ensure!(
-                passphrase.chars().count() >= MIN_PASSPHRASE,
-                t!("manage-backup-passphrase-too-short", min = MIN_PASSPHRASE)
-            );
-            let kdf = new_kdf();
-            let key = derive(passphrase, &kdf)?;
-            let plain = Zeroizing::new(serde_json::to_vec(contents)?);
-            let nonce: [u8; 12] = rand::random();
-            let cipher = Aes256Gcm::new_from_slice(key.as_ref()).expect("32-byte key");
-            let sealed = cipher
-                .encrypt(
-                    &Nonce::try_from(&nonce[..]).expect("12 bytes"),
-                    Payload {
-                        msg: &plain,
-                        aad: AAD,
-                    },
-                )
-                .map_err(|_| anyhow::anyhow!(t!("manage-backup-couldnt-seal")))?;
-            let b64 = base64::engine::general_purpose::STANDARD;
-            envelope.sealed = Some(Sealed {
-                kdf,
-                nonce: b64.encode(nonce),
-                data: b64.encode(sealed),
-            });
+            let mut sealed = profile_archive::SealWriter::sealing(
+                out,
+                passphrase,
+                profile_archive::Sealed::Backup,
+            )?;
+            serde_json::to_writer(&mut sealed, &body).map_err(told)?;
+            sealed.finish()?;
         }
-        None => envelope.contents = Some(contents.clone()),
+        None => {
+            let envelope = EnvelopeOut {
+                format: FORMAT,
+                version: VERSION,
+                created: chrono::Utc::now().timestamp(),
+                app_version: env!("CARGO_PKG_VERSION"),
+                contents: body,
+            };
+            serde_json::to_writer_pretty(&mut *out, &envelope).map_err(told)?;
+            out.write_all(b"\n")?;
+        }
     }
-    let mut out = serde_json::to_vec_pretty(&envelope)?;
-    out.push(b'\n');
+    Ok(())
+}
+
+/// `write_to`, into memory.
+#[cfg(test)]
+pub fn write(contents: &Contents, passphrase: Option<&str>) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    write_to(contents, None, passphrase, &mut out)?;
     Ok(out)
 }
 
-/// Whether the backup in `bytes` is sealed with a passphrase.
-pub fn is_sealed(bytes: &[u8]) -> Result<bool> {
-    let envelope = envelope(bytes)?;
-    Ok(envelope.sealed.is_some())
-}
-
-fn envelope(bytes: &[u8]) -> Result<Envelope> {
+/// Whether a backup starting with `head` (its first bytes, at least 16
+/// where it has them) is sealed with a passphrase.
+pub fn is_sealed(head: &[u8]) -> Result<bool> {
+    if head.starts_with(profile_archive::Sealed::Backup.magic()) {
+        return Ok(true);
+    }
     ensure!(
-        bytes.len() as u64 <= MAX_FILE,
-        t!("manage-backup-too-large")
+        head.trim_ascii_start().starts_with(b"{"),
+        t!("manage-backup-not-one")
     );
-    let envelope: Envelope =
-        serde_json::from_slice(bytes).map_err(|_| anyhow::anyhow!(t!("manage-backup-not-one")))?;
-    ensure!(envelope.format == FORMAT, t!("manage-backup-not-one"));
-    ensure!(
-        envelope.version <= VERSION,
-        t!(
-            "manage-backup-newer-version",
-            version = envelope.app_version.clone()
-        )
-    );
-    Ok(envelope)
+    Ok(false)
 }
 
 /// The contents of the backup in `bytes`, opened with `passphrase` where
 /// sealed, and checked.
+#[cfg(test)]
 pub fn read(bytes: &[u8], passphrase: Option<&str>) -> Result<Contents> {
-    let mut envelope = envelope(bytes)?;
-    let contents = match (envelope.contents.take(), envelope.sealed.take()) {
-        // Picacho never writes passwords and keys unsealed (`write`): a
+    read_from(bytes, passphrase)
+}
+
+/// The contents of the backup `from` gives, opened with `passphrase`
+/// where sealed, and checked: read as a stream, never held whole (nor
+/// more of it than `MAX_FILE`).
+pub fn read_from(from: impl std::io::Read, passphrase: Option<&str>) -> Result<Contents> {
+    use std::io::Read as _;
+    let mut from = from.take(MAX_FILE);
+    let mut head = [0u8; 16];
+    let mut got = 0;
+    while got < head.len() {
+        match from.read(&mut head[got..])? {
+            0 => break,
+            n => got += n,
+        }
+    }
+    let head = &head[..got];
+    let whole = std::io::BufReader::new(head.chain(from));
+    let contents = if is_sealed(head)? {
+        let passphrase = passphrase
+            .filter(|p| !p.is_empty())
+            .ok_or_else(|| anyhow::anyhow!(t!("manage-backup-needs-passphrase")))?;
+        let opened = profile_archive::OpenReader::opening(
+            whole,
+            passphrase,
+            profile_archive::Sealed::Backup,
+        )?;
+        let opened = std::io::BufReader::new(opened.take(MAX_FILE));
+        let contents: Contents = serde_json::from_reader(opened)
+            .map_err(|_| anyhow::anyhow!(t!("manage-backup-damaged")))?;
+        contents
+    } else {
+        let envelope: Envelope = serde_json::from_reader(whole)
+            .map_err(|_| anyhow::anyhow!(t!("manage-backup-not-one")))?;
+        ensure!(envelope.format == FORMAT, t!("manage-backup-not-one"));
+        ensure!(
+            envelope.version <= VERSION,
+            t!(
+                "manage-backup-newer-version",
+                version = envelope.app_version.clone()
+            )
+        );
+        // Picacho never writes passwords and keys unsealed (`write_to`): a
         // file that has them so wasn't written by it as it says.
-        (Some(contents), None) => {
-            ensure!(
-                contents.credentials.is_empty(),
-                t!("manage-backup-unsealed-credentials")
-            );
-            contents
-        }
-        (None, Some(sealed)) => {
-            let passphrase = passphrase
-                .filter(|p| !p.is_empty())
-                .ok_or_else(|| anyhow::anyhow!(t!("manage-backup-needs-passphrase")))?;
-            let key = derive(passphrase, &sealed.kdf)?;
-            let b64 = base64::engine::general_purpose::STANDARD;
-            let nonce = b64
-                .decode(&sealed.nonce)
-                .map_err(|_| anyhow::anyhow!(t!("manage-backup-damaged")))?;
-            let data = b64
-                .decode(&sealed.data)
-                .map_err(|_| anyhow::anyhow!(t!("manage-backup-damaged")))?;
-            let nonce = Nonce::try_from(&nonce[..])
-                .map_err(|_| anyhow::anyhow!(t!("manage-backup-damaged")))?;
-            let cipher = Aes256Gcm::new_from_slice(key.as_ref()).expect("32-byte key");
-            let plain = Zeroizing::new(
-                cipher
-                    .decrypt(
-                        &nonce,
-                        Payload {
-                            msg: &data,
-                            aad: AAD,
-                        },
-                    )
-                    .map_err(|_| anyhow::anyhow!(t!("manage-backup-wrong-passphrase")))?,
-            );
-            serde_json::from_slice(&plain)
-                .map_err(|_| anyhow::anyhow!(t!("manage-backup-damaged")))?
-        }
-        _ => bail!(t!("manage-backup-damaged")),
+        ensure!(
+            envelope.contents.credentials.is_empty(),
+            t!("manage-backup-unsealed-credentials")
+        );
+        envelope.contents
     };
     check(&contents)?;
     Ok(contents)
@@ -606,7 +738,7 @@ pub fn summarize(contents: &Contents, sealed: bool) -> Summary {
     Summary {
         accounts: contents.accounts.len(),
         accounts_kept: 0,
-        settings: contents.settings.len() + contents.preferences.len(),
+        settings: contents.settings.len() + contents.preferences.len() + contents.lists.len(),
         credentials: contents.credentials.len(),
         themes: contents.themes.len(),
         shortcuts: contents.shortcuts.is_some(),
@@ -755,15 +887,26 @@ impl Backend {
         let contents = collect(&self.store, files, options.credentials, |name| {
             store::read_secret_text(name)
         })?;
-        let bytes = write(&contents, options.passphrase.as_deref().map(|p| p.as_str()))?;
-        super::super::profiles::write_private(path, &bytes)?;
+        // Written to the file as it's made: the address books and calendars
+        // it holds are read from the store an item at a time.
+        super::super::profiles::write_private_with(path, |out| {
+            write_to(
+                &contents,
+                Some(&self.store),
+                options.passphrase.as_deref().map(|p| p.as_str()),
+                out,
+            )
+        })?;
         Ok(summarize(&contents, options.passphrase.is_some()))
     }
 
     /// Reads the backup at `path` far enough to say whether it needs a
     /// passphrase.
     pub fn backup_is_sealed(path: &Path) -> Result<bool> {
-        is_sealed(&read_file(path)?)
+        use std::io::Read as _;
+        let mut head = Vec::with_capacity(16);
+        open_file(path)?.take(16).read_to_end(&mut head)?;
+        is_sealed(&head)
     }
 
     /// Restores the backup at `path` into this profile (see the module's
@@ -776,7 +919,7 @@ impl Backend {
         options: ImportOptions,
         files: &ExtraFiles,
     ) -> Result<Summary> {
-        let contents = read(&read_file(path)?, passphrase)?;
+        let contents = read_from(open_file(path)?, passphrase)?;
         let summary = restore(
             &self.store,
             &contents,
@@ -800,14 +943,14 @@ impl Backend {
     }
 }
 
-/// A backup file's bytes, refusing one too large to be one.
-fn read_file(path: &Path) -> Result<Vec<u8>> {
+/// A backup file opened to be read, refusing one too large to be one.
+fn open_file(path: &Path) -> Result<std::fs::File> {
     let meta = std::fs::metadata(path)?;
     ensure!(
         meta.is_file() && meta.len() <= MAX_FILE,
         t!("manage-backup-too-large")
     );
-    Ok(std::fs::read(path)?)
+    Ok(std::fs::File::open(path)?)
 }
 
 #[cfg(test)]
@@ -844,6 +987,21 @@ mod tests {
         assert!(!backed_up("apns_endpoints"));
         assert!(backed_up("organizing"));
         assert!(crate::manage::settings_file::SETTINGS.contains(&"instant_notifications"));
+    }
+
+    /// What this computer lets programs and rules do isn't restored from a
+    /// backup made elsewhere.
+    #[test]
+    fn local_grants_stay_on_their_computer() {
+        for key in [
+            "automation",
+            "automation_task_keys",
+            "rule_commands",
+            "rule_extensions",
+            "app_lock",
+        ] {
+            assert!(!backed_up(key), "{key}");
+        }
     }
 
     #[test]
@@ -930,6 +1088,43 @@ mod tests {
             std::fs::read_to_string(root.join("to-config/shortcuts.txt"))?,
             "compose = ctrl-n\n"
         );
+        let _ = std::fs::remove_dir_all(root);
+        Ok(())
+    }
+
+    /// Contacts and events kept a row an item are read from the store as
+    /// the backup is written, and come back whole, sealed or not.
+    #[test]
+    fn lists_kept_as_rows_are_written_as_read() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("picacho-backup-{}", uuid::Uuid::new_v4()));
+        let from = store(&root.join("from"));
+        let cards = r#"[{"id":"c1","name":"Ana \"A\"","photo":"AAAA"},{"id":"c2","name":"Bo"}]"#;
+        from.set_preference("contacts", cards)?;
+        from.set_preference("calendar_events", "[]")?;
+        from.set_preference("theme", "dark")?;
+        let contents = collect(&from, &ExtraFiles::default(), false, |_| Ok(None))?;
+        assert!(
+            contents.lists.contains(&"contacts".to_owned()),
+            "{:?}",
+            contents.lists
+        );
+        assert!(
+            !contents.preferences.contains_key("contacts"),
+            "not held whole"
+        );
+        assert!(contents.has_preference("contacts"));
+        let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        for passphrase in [None, Some("correct horse")] {
+            let mut bytes = Vec::new();
+            write_to(&contents, Some(&from), passphrase, &mut bytes)?;
+            assert_eq!(is_sealed(&bytes)?, passphrase.is_some());
+            let opened = read(&bytes, passphrase)?;
+            assert_eq!(json(&opened.preferences["contacts"]), json(cards));
+            assert_eq!(json(&opened.preferences["calendar_events"]), json("[]"));
+            assert!(opened.lists.is_empty());
+        }
+        // Without the store to read them from, it isn't written.
+        assert!(write(&contents, None).is_err());
         let _ = std::fs::remove_dir_all(root);
         Ok(())
     }

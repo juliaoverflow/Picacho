@@ -85,7 +85,7 @@ pub fn read_maildir(
             continue;
         };
         add(Some(MboxMessage {
-            raw: super::archive::crlf(&raw),
+            raw: super::archive::into_crlf(raw),
             received: None,
             status: Some(maildir_status(&name, new)),
         }))?;
@@ -172,7 +172,7 @@ pub fn read_emlx_folder(
         }
         match std::fs::read(&path).ok().and_then(|b| parse_emlx(&b)) {
             Some((raw, status)) if raw.len() <= limit => add(Some(MboxMessage {
-                raw: super::archive::crlf(&raw),
+                raw: super::archive::into_crlf(raw),
                 received: None,
                 status: Some(status),
             }))?,

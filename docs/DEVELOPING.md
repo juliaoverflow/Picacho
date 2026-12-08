@@ -6,6 +6,7 @@ Reference for building, checking and releasing. For the code map, see `ARCHITECT
 
 - Rust 1.98+ (edition 2024). Don't raise it: the Flatpak builds with the GNOME SDK's Rust.
 - Linux: dev libraries for ALSA, X11/XCB, XKB, Wayland, fontconfig, FreeType, Vulkan, EGL, OpenSSL, D-Bus, Secret Service, and WebKitGTK 4.1 + GTK 3 (Proton's verification window, `--proton-verify`).
+- AWS-LC (rustls' crypto) always builds from source: `.cargo/config.toml` sets `AWS_LC_SYS_USE_SYSTEM=0`. Without it, `aws-lc-sys` adopts a system AWS-LC (Arch's `libcrypto-awslc`), links `-lcrypto`, gets OpenSSL's, and fails with undefined `EVP_aead_*`/`CBS_*` symbols.
 - macOS: Xcode (`xcodebuild -downloadComponent MetalToolchain` if Metal is missing), XcodeGen.
 - Windows: MSVC, Windows SDK, Perl, .NET 8+ (WiX from `.config/dotnet-tools.json`).
 - Android: SDK/NDK, JDK 17+, `cargo-ndk`, `aarch64-linux-android` and `x86_64-linux-android` targets.

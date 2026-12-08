@@ -26,7 +26,7 @@ use protected_email_bridge::{
 };
 use sha2::Digest;
 use std::sync::{
-    Arc, Mutex, OnceLock,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -183,16 +183,9 @@ pub(crate) fn deployment() -> Arc<DeploymentConfig> {
 }
 
 /// One runtime for every Proton account, started on first use.
+/// (The one the rest of Picacho's protocols share: `shared_runtime`.)
 pub(crate) fn runtime() -> &'static tokio::runtime::Runtime {
-    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
-    RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .thread_name("proton")
-            .enable_all()
-            .build()
-            .expect("start the Proton runtime")
-    })
+    super::shared_runtime().expect("start the Proton runtime")
 }
 
 fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
@@ -387,9 +380,42 @@ pub(crate) fn api_client_for(
         config,
         protected_email_bridge::api::ClientOptions {
             proxy: Some(crate::sync::proxy::reqwest_proxy_for(route)),
+            // How its connections (and Drive storage's) were secured, for
+            // Settings → Developer → Sync Diagnostics.
+            connection_observer: Some(Arc::new(HealthObserver)),
             ..Default::default()
         },
     )
+}
+
+/// Tells `health` how the bridge's connections were secured: each server's
+/// TLS version, cipher suite and certificate (checked against Proton's pins
+/// where the deployment sets them), and connections that failed for TLS.
+/// The bridge reports a server once, then on a change or each minute.
+struct HealthObserver;
+
+impl protected_email_bridge::api::ConnectionObserver for HealthObserver {
+    fn wants(&self) -> bool {
+        crate::sync::health::enabled()
+    }
+    fn connected(&self, info: &protected_email_bridge::api::ConnectionInfo) {
+        crate::sync::health::note_handshake_parts(crate::sync::health::Seen {
+            host: &info.host,
+            port: info.port,
+            upgrade: crate::sync::trust::Upgrade::None,
+            der: info.peer_certificate.clone(),
+            version: info.version.clone(),
+            cipher: info.cipher.clone(),
+            exception: false,
+            client_certificate: false,
+            pinned: info.pinned,
+            // Seen by its answers: the handshake itself wasn't timed.
+            millis: None,
+        });
+    }
+    fn failed(&self, host: &str, port: u16, error: &str) {
+        crate::sync::health::note_failure(host, port, crate::sync::trust::Upgrade::None, error);
+    }
 }
 
 /// The argument that starts Picacho as Proton's verification window
@@ -1410,6 +1436,46 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the bridge says of its connections reaches Sync Diagnostics:
+    /// the version, cipher suite and certificate, pinned, not timed; and
+    /// connections that failed for TLS.
+    #[test]
+    fn the_bridges_connections_are_noted() {
+        use protected_email_bridge::api::{ConnectionInfo, ConnectionObserver as _};
+        let (cert, _) = crate::sync::client_tls::tests::made("mail-api.proton.test", 30);
+        let observer = HealthObserver;
+        assert!(observer.wants());
+        observer.connected(&ConnectionInfo {
+            host: "mail-api.proton.test".into(),
+            port: 443,
+            version: Some("TLS 1.3".into()),
+            cipher: Some("TLS13_AES_256_GCM_SHA384".into()),
+            peer_certificate: Some(cert.to_der().unwrap()),
+            pinned: true,
+        });
+        observer.failed(
+            "drive-storage.proton.test",
+            443,
+            "invalid peer certificate: UnknownIssuer",
+        );
+        let (handshakes, _) = crate::sync::health::snapshot();
+        let api = handshakes
+            .iter()
+            .find(|h| h.host == "mail-api.proton.test")
+            .expect("noted");
+        assert!(api.pinned && api.error.is_none() && api.millis.is_none());
+        assert_eq!(api.cipher.as_deref(), Some("TLS13_AES_256_GCM_SHA384"));
+        assert_eq!(
+            api.certificate.as_ref().unwrap().subject,
+            "mail-api.proton.test"
+        );
+        let storage = handshakes
+            .iter()
+            .find(|h| h.host == "drive-storage.proton.test")
+            .expect("noted");
+        assert!(storage.error.as_deref().unwrap().contains("UnknownIssuer"));
+    }
 
     /// A refusal during a sign-in names the step and keeps Proton's words,
     /// not "Proton ended this session" (there is none yet); the same

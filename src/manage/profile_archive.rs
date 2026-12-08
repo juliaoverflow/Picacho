@@ -65,6 +65,63 @@ struct Header {
     nonce: String,
 }
 
+/// What is sealed with `SealWriter`: a whole archive, or a backup of the
+/// settings (`backup::write_to`). Each has its own magic, so one is never
+/// taken for the other, its own version and its own messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sealed {
+    Archive,
+    Backup,
+}
+
+impl Sealed {
+    pub(super) fn magic(self) -> &'static [u8; 16] {
+        match self {
+            Self::Archive => MAGIC,
+            Self::Backup => BACKUP_MAGIC,
+        }
+    }
+    fn version(self) -> u32 {
+        match self {
+            Self::Archive => SEALED_VERSION,
+            Self::Backup => VERSION,
+        }
+    }
+    fn not_one(self) -> anyhow::Error {
+        anyhow::anyhow!(match self {
+            Self::Archive => t!("manage-archive-not-sealed-archive"),
+            Self::Backup => t!("manage-backup-not-one"),
+        })
+    }
+    fn damaged(self) -> String {
+        match self {
+            Self::Archive => t!("manage-archive-damaged").to_string(),
+            Self::Backup => t!("manage-backup-damaged").to_string(),
+        }
+    }
+    fn wrong_passphrase(self) -> anyhow::Error {
+        anyhow::anyhow!(match self {
+            Self::Archive => t!("manage-archive-wrong-passphrase"),
+            Self::Backup => t!("manage-backup-wrong-passphrase"),
+        })
+    }
+    fn needs_passphrase(self) -> anyhow::Error {
+        anyhow::anyhow!(match self {
+            Self::Archive => t!("manage-archive-needs-passphrase"),
+            Self::Backup => t!("manage-backup-needs-passphrase"),
+        })
+    }
+    fn newer(self, version: String) -> anyhow::Error {
+        anyhow::anyhow!(match self {
+            Self::Archive => t!("manage-archive-newer-version", version = version),
+            Self::Backup => t!("manage-backup-newer-version", version = version),
+        })
+    }
+}
+
+/// What a sealed backup starts with.
+const BACKUP_MAGIC: &[u8; 16] = b"PICACHO-BACKUP2\n";
+
 /// The nonce of chunk `counter`: the prefix, its number, whether it's last.
 fn chunk_nonce(prefix: &[u8; 7], counter: u32, last: bool) -> [u8; 12] {
     let mut nonce = [0u8; 12];
@@ -88,7 +145,12 @@ pub struct SealWriter<W: Write> {
 }
 
 impl<W: Write> SealWriter<W> {
-    pub fn new(mut inner: W, passphrase: &str) -> Result<Self> {
+    pub fn new(inner: W, passphrase: &str) -> Result<Self> {
+        Self::sealing(inner, passphrase, Sealed::Archive)
+    }
+
+    /// A writer of `kind`'s sealed form.
+    pub fn sealing(mut inner: W, passphrase: &str, kind: Sealed) -> Result<Self> {
         ensure!(
             passphrase.chars().count() >= MIN_PASSPHRASE,
             t!("manage-backup-passphrase-too-short", min = MIN_PASSPHRASE)
@@ -97,13 +159,13 @@ impl<W: Write> SealWriter<W> {
         let key = derive(passphrase, &kdf)?;
         let prefix: [u8; 7] = rand::random();
         let header = serde_json::to_vec(&Header {
-            version: SEALED_VERSION,
+            version: kind.version(),
             created: chrono::Utc::now().timestamp(),
             app_version: env!("CARGO_PKG_VERSION").into(),
             kdf,
             nonce: base64::engine::general_purpose::STANDARD.encode(prefix),
         })?;
-        let mut aad = MAGIC.to_vec();
+        let mut aad = kind.magic().to_vec();
         aad.extend_from_slice(&(header.len() as u32).to_be_bytes());
         aad.extend_from_slice(&header);
         inner.write_all(&aad)?;
@@ -178,17 +240,23 @@ pub struct OpenReader<R: Read> {
     done: bool,
     /// A byte read ahead to tell whether the chunk read was the last.
     peeked: Option<u8>,
+    kind: Sealed,
 }
 
 impl<R: Read> OpenReader<R> {
     /// Reads the header and opens the first chunk: a wrong passphrase is
     /// said here.
-    pub fn new(mut inner: R, passphrase: &str) -> Result<Self> {
-        let not_one = || anyhow::anyhow!(t!("manage-archive-not-sealed-archive"));
-        let damaged = || anyhow::anyhow!(t!("manage-archive-damaged"));
+    pub fn new(inner: R, passphrase: &str) -> Result<Self> {
+        Self::opening(inner, passphrase, Sealed::Archive)
+    }
+
+    /// A reader of `kind`'s sealed form.
+    pub fn opening(mut inner: R, passphrase: &str, kind: Sealed) -> Result<Self> {
+        let not_one = || kind.not_one();
+        let damaged = || anyhow::anyhow!(kind.damaged());
         let mut magic = [0u8; 16];
         inner.read_exact(&mut magic).map_err(|_| not_one())?;
-        ensure!(&magic == MAGIC, not_one());
+        ensure!(&magic == kind.magic(), not_one());
         let mut len = [0u8; 4];
         inner.read_exact(&mut len).map_err(|_| damaged())?;
         let len = u32::from_be_bytes(len) as usize;
@@ -196,22 +264,17 @@ impl<R: Read> OpenReader<R> {
         let mut json = vec![0u8; len];
         inner.read_exact(&mut json).map_err(|_| damaged())?;
         let header: Header = serde_json::from_slice(&json).map_err(|_| damaged())?;
-        ensure!(
-            header.version <= SEALED_VERSION,
-            t!(
-                "manage-archive-newer-version",
-                version = header.app_version.clone()
-            )
-        );
+        if header.version > kind.version() {
+            return Err(kind.newer(header.app_version.clone()));
+        }
         let prefix: [u8; 7] = base64::engine::general_purpose::STANDARD
             .decode(&header.nonce)
             .ok()
             .and_then(|p| p.try_into().ok())
             .ok_or_else(damaged)?;
-        ensure!(
-            !passphrase.is_empty(),
-            t!("manage-archive-needs-passphrase")
-        );
+        if passphrase.is_empty() {
+            return Err(kind.needs_passphrase());
+        }
         let key = derive(passphrase, &header.kdf)?;
         let mut aad = magic.to_vec();
         aad.extend_from_slice(&(len as u32).to_be_bytes());
@@ -226,10 +289,11 @@ impl<R: Read> OpenReader<R> {
             at: 0,
             done: false,
             peeked: None,
+            kind,
         };
         reader.next_chunk().map_err(|e| {
             if e.kind() == std::io::ErrorKind::InvalidData {
-                anyhow::anyhow!(t!("manage-archive-wrong-passphrase"))
+                kind.wrong_passphrase()
             } else {
                 anyhow::Error::from(e)
             }
@@ -265,7 +329,7 @@ impl<R: Read> OpenReader<R> {
                 Err(e) => return Err(e),
             }
         };
-        let damaged = || std::io::Error::other(t!("manage-archive-damaged"));
+        let damaged = || std::io::Error::other(self.kind.damaged());
         if chunk.len() < TAG || (!last && chunk.len() != CHUNK + TAG) {
             return Err(damaged());
         }
@@ -553,11 +617,27 @@ struct Fetched<'a> {
     ids: Vec<String>,
 }
 
-impl Drop for Fetched<'_> {
-    fn drop(&mut self) {
+/// How many bytes of sources downloaded for an archive are let go of at a
+/// time (`Fetched::flush`): the database reuses their room for the next,
+/// rather than growing by a whole mailbox's.
+const FETCHED_AT_ONCE: usize = 64 * 1024 * 1024;
+
+impl Fetched<'_> {
+    /// Lets go of the sources noted so far.
+    fn flush(&mut self) {
+        if self.ids.is_empty() {
+            return;
+        }
         if let Err(e) = self.store.forget_sources(&self.ids) {
             eprintln!("Picacho: couldn't let go of mail downloaded for an archive: {e:#}");
         }
+        self.ids.clear();
+    }
+}
+
+impl Drop for Fetched<'_> {
+    fn drop(&mut self) {
+        self.flush();
     }
 }
 
@@ -778,18 +858,28 @@ impl Backend {
                 ids: Vec::new(),
             };
             let keeps_own = a.provider == Provider::Pop3 || mailbox.folder() == Folder::Drafts;
+            let mut fetched_bytes = 0usize;
             for m in &mails {
                 stopped()?;
                 let had = keeps_own || self.store.has_source(&m.id).unwrap_or(true);
-                match self.portable(a, m) {
+                let size = match self.portable(a, m) {
                     Ok(raw) => {
                         super::super::archive::write_mbox_message(&mut zip, &raw, &m.from, m.date)?;
                         entry.messages += 1;
+                        raw.len()
                     }
-                    Err(_) => entry.skipped += 1,
-                }
+                    Err(_) => {
+                        entry.skipped += 1;
+                        0
+                    }
+                };
                 if !had && !m.pending {
                     fetched.ids.push(m.id.clone());
+                    fetched_bytes += size;
+                    if fetched_bytes >= FETCHED_AT_ONCE {
+                        fetched.flush();
+                        fetched_bytes = 0;
+                    }
                 }
             }
             drop(fetched);
@@ -959,10 +1049,14 @@ impl Backend {
         let settings = names.unique(&root, "settings", EXTENSION);
         zip.start_file(settings.as_str(), small)
             .map_err(zip_error)?;
-        zip.write_all(&write(
+        // Written into the archive as it's made: the address books and
+        // calendars it holds are read from the store an item at a time.
+        write_to(
             &contents,
+            Some(&self.store),
             options.passphrase.as_deref().map(|p| p.as_str()),
-        )?)?;
+            &mut zip,
+        )?;
 
         let readme = names.unique(&root, "README", "txt");
         zip.start_file(readme.as_str(), small).map_err(zip_error)?;

@@ -478,7 +478,7 @@ pub(crate) fn read_mail_path(
     if ext("emlx") || super::mail_files::is_emlx(&raw) {
         match super::mail_files::parse_emlx(&raw) {
             Some((raw, status)) => add(Some(MboxMessage {
-                raw: crlf(&raw),
+                raw: into_crlf(raw),
                 received: None,
                 status: Some(status),
             }))?,
@@ -496,7 +496,7 @@ pub(crate) fn read_mail_path(
     }
     // Mail travels with CRLF; files saved elsewhere may use LF.
     add(Some(MboxMessage {
-        raw: crlf(&raw),
+        raw: into_crlf(raw),
         received: None,
         status: None,
     }))?;
@@ -513,10 +513,9 @@ impl Backend {
         path: &Path,
         cancel: &AtomicBool,
     ) -> Result<Moved> {
-        // Without bodies: each message's source is read on its own below,
-        // so the whole mailbox's text is never held at once.
-        let mut messages = self.store.summaries(&a.id, mailbox.clone())?;
-        messages.sort_by_key(|m| m.date);
+        // Without bodies, a batch at a time, oldest first: each message's
+        // source is read on its own below, so neither the whole mailbox's
+        // text nor all its messages are held at once.
         // Written whole, then named, so a half-written file never stands in
         // for one. The partial file is new (never an existing file, or one a
         // link points to), readable by you alone, and removed however the
@@ -538,25 +537,28 @@ impl Backend {
         let mut cleanup = Partial(&partial, false);
         let mut out = std::io::BufWriter::new(file);
         let mut moved = Moved::default();
-        for m in &messages {
-            if cancel.load(Ordering::Relaxed) {
-                drop(out);
-                bail!(t!("manage-archive-the-export-was-stopped"));
-            }
-            let raw = (|| -> Result<Vec<u8>> {
-                let raw = self.original(a, m)?;
-                let lock = self.account_lock(&a.id);
-                let _operation = lock.lock().unwrap();
-                Ok(self.plaintext(a, &raw)?.1)
-            })();
-            match raw {
-                Ok(raw) => {
-                    write_mbox_message(&mut out, &raw, &m.from, m.date)?;
-                    moved.done += 1;
+        self.store
+            .each_summary_batch(&a.id, mailbox.clone(), Self::SUMMARY_BATCH, |messages| {
+                for m in &messages {
+                    if cancel.load(Ordering::Relaxed) {
+                        bail!(t!("manage-archive-the-export-was-stopped"));
+                    }
+                    let raw = (|| -> Result<Vec<u8>> {
+                        let raw = self.original(a, m)?;
+                        let lock = self.account_lock(&a.id);
+                        let _operation = lock.lock().unwrap();
+                        Ok(self.plaintext(a, raw)?.1)
+                    })();
+                    match raw {
+                        Ok(raw) => {
+                            write_mbox_message(&mut out, &raw, &m.from, m.date)?;
+                            moved.done += 1;
+                        }
+                        Err(_) => moved.skipped += 1,
+                    }
                 }
-                Err(_) => moved.skipped += 1,
-            }
-        }
+                Ok(())
+            })?;
         out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
         std::fs::rename(&partial, path)?;
         cleanup.1 = true;
@@ -755,7 +757,7 @@ impl Backend {
         }
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
-        Ok(self.plaintext(a, &raw)?.1)
+        Ok(self.plaintext(a, raw)?.1)
     }
 
     /// Moves messages of account `from` into `mailbox` of account `to`:
@@ -794,7 +796,7 @@ impl Backend {
         let mut first_error = None;
         for m in mails {
             let result = self.portable(from, m).and_then(|raw| {
-                let item = Imported::of_mail(m, crlf(&raw), star);
+                let item = Imported::of_mail(m, into_crlf(raw), star);
                 self.import_one(to, &target, &item)
             });
             match result {
@@ -857,9 +859,7 @@ impl Backend {
                 let raw = {
                     let lock = self.account_lock(&from.id);
                     let _operation = lock.lock().unwrap();
-                    self.plaintext(from, &raw)
-                        .map(|(_, plain)| plain)
-                        .unwrap_or(raw)
+                    self.plaintext_or_raw(from, raw)
                 };
                 let mut d = self.draft_from(to, &id, &raw)?;
                 // A new message, answering nothing.
@@ -1001,6 +1001,27 @@ const BATCH_BYTES: usize = 4 * 1024 * 1024;
 
 /// `raw` with every bare LF made CRLF.
 pub(crate) fn crlf(raw: &[u8]) -> Vec<u8> {
+    if !has_bare_lf(raw) {
+        return raw.to_vec();
+    }
+    to_crlf(raw)
+}
+
+/// `crlf` of a message given whole: the same bytes, not copied, where every
+/// line already ends in CRLF (as mail from a server does).
+pub(crate) fn into_crlf(raw: Vec<u8>) -> Vec<u8> {
+    if !has_bare_lf(&raw) {
+        return raw;
+    }
+    to_crlf(&raw)
+}
+
+/// Whether a line of `raw` ends in LF alone.
+fn has_bare_lf(raw: &[u8]) -> bool {
+    memchr::memchr_iter(b'\n', raw).any(|i| i == 0 || raw[i - 1] != b'\r')
+}
+
+fn to_crlf(raw: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(raw.len() + raw.len() / 40);
     let mut previous = 0u8;
     for &b in raw {
@@ -1262,6 +1283,12 @@ mod tests {
     #[test]
     fn bare_line_feeds_become_crlf() {
         assert_eq!(crlf(b"a\nb\r\nc\n"), b"a\r\nb\r\nc\r\n");
+        assert_eq!(into_crlf(b"\nb".to_vec()), b"\r\nb");
+        // Already CRLF: the same buffer back, not a copy.
+        let raw = b"a\r\nb\r\n".to_vec();
+        let at = raw.as_ptr();
+        let back = into_crlf(raw);
+        assert_eq!((back.as_ptr(), back.as_slice()), (at, &b"a\r\nb\r\n"[..]));
     }
 
     #[test]

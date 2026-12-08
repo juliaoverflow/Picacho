@@ -37,8 +37,6 @@ compose-rules-blocked = Не отправлено: правило «{ $rule }» 
 
 compose-rules-blocked-conflict = Правило «{ $openpgp_rule }» требует OpenPGP для { $openpgp_address }, а правило «{ $smime_rule }» требует S/MIME для { $smime_address }: одно сообщение не может быть и тем, и другим. Отправьте им отдельные сообщения.
 
-compose-rules-refused-cleartext = Не отправлено: правило «{ $rule }» требует зашифрованной почты для { $who }, а это можно отправить только без шифрования.
-
 composer-rules-encryption-required = Шифрование остаётся включённым: правило «{ $rule }» требует его для { $who }.
 
 composer-rules-kind-required = Правило «{ $rule }» требует шифрования { $kind }.
@@ -148,3 +146,15 @@ recipient-rules-effect-prefers = Шифруется с помощью { $kind },
 recipient-rules-effect-requires = Всегда шифруется с помощью { $kind }
 
 recipient-rules-effect-from = От { $sender }
+
+compose-rules-revocation-unchecked = не удалось проверить сертификат S/MIME для { $address } по списку отзыва его издателя ({ $why })
+
+composer-rules-revocation-checked-when-sent = Сертификат S/MIME для { $address } проверяется по списку отзыва его издателя при отправке: если это невозможно, сообщение не уйдёт.
+
+composer-rules-revocation-unknown = Здесь пока нет списка отзыва, охватывающего сертификат S/MIME для { $address } ({ $why }): список издателя загружается при отправке.
+
+recipient-rules-check-revocation = Только если можно проверить отзыв
+
+recipient-rules-check-revocation-caption = С S/MIME: отправляется, только когда действующий список отзыва издателя подтверждает, что сертификат каждого получателя не отозван.
+
+recipient-rules-effect-revocation = Отзыв проверяется

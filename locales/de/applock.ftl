@@ -399,3 +399,11 @@ applock-activity-status-unreadable = Abgelehnt: nicht lesbar
 applock-programs-mcp-off-by-organization = Ihre Organisation erlaubt es KI-Agenten nicht, Picacho über „picacho mcp“ nach E-Mails zu fragen.
 
 applock-activity-client-other = Ein anderes Programm
+
+applock-keys-name = Name
+
+applock-keys-name-it = Geben Sie dem Sicherheitsschlüssel einen Namen.
+
+applock-keys-save = Sichern
+
+applock-keys-rename = Umbenennen

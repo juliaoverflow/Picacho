@@ -318,17 +318,25 @@ impl Read for ImapStream {
             const MARK: &[u8] = b"[INPROGRESS";
             // One split between reads: the last read's end and this one's
             // start; then this read itself, where it lies (not copied).
-            let mut seam = std::mem::take(&mut self.tail);
-            seam.extend_from_slice(&buf[..read.min(MARK.len() - 1)]);
-            if contains(&seam, MARK) || contains(&buf[..read], MARK) {
+            // On the stack, and `tail` reused: nothing allocated a read.
+            const SEAM: usize = 2 * (MARK.len() - 1);
+            let mut joined = [0u8; SEAM];
+            let had = self.tail.len().min(MARK.len() - 1);
+            joined[..had].copy_from_slice(&self.tail[self.tail.len() - had..]);
+            let start = read.min(MARK.len() - 1);
+            joined[had..had + start].copy_from_slice(&buf[..start]);
+            let seam = &joined[..had + start];
+            if contains(seam, MARK) || contains(&buf[..read], MARK) {
                 self.tls.get_mut().progressed();
             }
             let keep = seam.len().min(MARK.len() - 1);
-            self.tail = if read >= MARK.len() - 1 {
-                buf[read - (MARK.len() - 1)..read].to_vec()
+            let kept = if read >= MARK.len() - 1 {
+                &buf[read - (MARK.len() - 1)..read]
             } else {
-                seam[seam.len() - keep..].to_vec()
+                &seam[seam.len() - keep..]
             };
+            self.tail.clear();
+            self.tail.extend_from_slice(kept);
         }
         Ok(read)
     }

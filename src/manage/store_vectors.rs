@@ -119,6 +119,11 @@ impl Store {
             let vector = row.get_ref(3)?.as_blob()?;
             visit(id, account, date, vector);
         }
+        drop(rows);
+        drop(q);
+        // Read straight through: the pages it cached are no use to the
+        // next read, which would otherwise find the cache full of them.
+        let _ = db.execute_batch("PRAGMA shrink_memory;");
         Ok(())
     }
 

@@ -40,20 +40,42 @@ pub fn padded(side: u32) -> u32 {
     side.max(TILE).next_multiple_of(256)
 }
 
-/// `pixels` (BGRA, `width` by `height`) at the top left of a transparent
-/// image of the padded size.
-fn pad(width: u32, height: u32, pixels: Vec<u8>) -> ((u32, u32), Vec<u8>) {
+/// What `paint` paints (BGRA, `width` by `height`) at the top left of a
+/// transparent image of the padded size. `paint` is handed an empty buffer
+/// with room for the padded image, which then grows in place: one strip's
+/// worth of memory, not a second for the copy.
+fn padded_paint(
+    width: u32,
+    height: u32,
+    paint: impl FnOnce(Vec<u8>) -> Vec<u8>,
+) -> ((u32, u32), Vec<u8>) {
     let size = (padded(width), padded(height));
+    let pixels = paint(Vec::with_capacity(size.0 as usize * size.1 as usize * 4));
+    (size, pad(width, height, size, pixels))
+}
+
+/// `pixels` (BGRA, `width` by `height`) spread out in place to `size`, the
+/// rest transparent.
+fn pad(width: u32, height: u32, size: (u32, u32), mut pixels: Vec<u8>) -> Vec<u8> {
     if size == (width, height) {
-        return (size, pixels);
+        return pixels;
     }
-    let row = width as usize * 4;
+    let (row, rows) = (width as usize * 4, height as usize);
     let stride = size.0 as usize * 4;
-    let mut out = vec![0; stride * size.1 as usize];
-    for (y, line) in pixels.chunks_exact(row).take(height as usize).enumerate() {
-        out[y * stride..y * stride + row].copy_from_slice(line);
+    debug_assert_eq!(pixels.len(), row * rows);
+    pixels.resize(stride * size.1 as usize, 0);
+    // Last row first: each moves later in the buffer, past where the rows
+    // before it still are.
+    for y in (1..rows).rev() {
+        pixels.copy_within(y * row..(y + 1) * row, y * stride);
     }
-    (size, out)
+    // What was left behind is all right of a row now.
+    if stride > row {
+        for y in 0..rows {
+            pixels[y * stride + row..(y + 1) * stride].fill(0);
+        }
+    }
+    pixels
 }
 
 /// Coordinates in commands and outputs are the view's: logical pixels from
@@ -250,7 +272,9 @@ pub fn spawn(
 ) -> mpsc::Sender<Command> {
     spawn_for(
         Default::default(),
+        crate::manage::spy_pixels::built_in(),
         html,
+        false,
         inline,
         blocked,
         tone,
@@ -261,10 +285,15 @@ pub fn spawn(
 
 /// Starts a document thread, whose remote content goes by `route` (the
 /// message's account's network). Dropping the returned sender ends it,
-/// which drops the document and cancels its resource work.
+/// which drops the document and cancels its resource work. With
+/// `clean_links`, trackers are taken out of the links first, on that
+/// thread (`tracking::clean_html_links` reads the whole HTML).
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_for(
     route: crate::sync::proxy::Route,
+    policy: Arc<crate::manage::spy_pixels::TrackerPolicy>,
     html: String,
+    clean_links: bool,
     inline: Arc<InlineParts>,
     blocked: bool,
     tone: Tone,
@@ -281,7 +310,15 @@ pub fn spawn_for(
             // forever: say so, and the reader offers the plain text.
             let failed = out.clone();
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                run(html, inline, blocked, tone, generation, rx, out)
+                let html = if clean_links {
+                    match crate::manage::tracking::clean_html_links(&html) {
+                        std::borrow::Cow::Owned(cleaned) => cleaned,
+                        std::borrow::Cow::Borrowed(_) => html,
+                    }
+                } else {
+                    html
+                };
+                run(html, inline, policy, blocked, tone, generation, rx, out)
             }));
             if ran.is_err() {
                 let _ = failed.unbounded_send(Update {
@@ -295,9 +332,11 @@ pub fn spawn_for(
     tx
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     html: String,
     inline: Arc<InlineParts>,
+    policy: Arc<crate::manage::spy_pixels::TrackerPolicy>,
     blocked: bool,
     tone: Tone,
     generation: u64,
@@ -305,14 +344,19 @@ fn run(
     out: UnboundedSender<Update>,
 ) {
     let send = |output| out.unbounded_send(Update { generation, output }).is_ok();
-    let mut doc = EmailDocument::with_parts(&html, inline.clone(), blocked, tone);
+    let mut doc = EmailDocument::with_policy(&html, inline.clone(), blocked, tone, policy.clone());
     // Whether the pointer passing over an element can change how it looks:
     // only through a `:hover` rule, in the email's styles or a stylesheet it
     // links (not read yet). Most email has neither: there, a move from one
     // element to another needs no restyle and repaint of what is shown.
     let hover_styles = {
-        let lower = html.to_ascii_lowercase();
-        lower.contains(":hover") || lower.contains("<link")
+        // Looked for in place, not in a lowercase copy of the whole email.
+        let has = |needle: &[u8]| {
+            html.as_bytes()
+                .windows(needle.len())
+                .any(|w| w.eq_ignore_ascii_case(needle))
+        };
+        has(b":hover") || has(b"<link")
     };
     // Kept until the first layout shows whether the email's own dark styles
     // darken it (see `EmailDocument::mostly_light`).
@@ -517,7 +561,16 @@ fn run(
                 && doc.mostly_light()
             {
                 let zoom = doc.text_zoom();
-                doc = EmailDocument::with_parts(&html, inline.clone(), blocked, Tone::InvertedDark);
+                // The light document (its DOM, styles and pictures) goes
+                // before the inverted one is built, not after.
+                drop(doc);
+                doc = EmailDocument::with_policy(
+                    &html,
+                    inline.clone(),
+                    blocked,
+                    Tone::InvertedDark,
+                    policy.clone(),
+                );
                 trackers_seen = None;
                 doc.set_screen(screen.0, screen.1);
                 doc.set_text_zoom(zoom);
@@ -638,8 +691,9 @@ fn run(
             let ph = ((height * factor).min(max_height) * scale)
                 .ceil()
                 .clamp(1., 8192.) as u32;
-            let pixels = doc.pixels_at(pw, ph, factor * scale, left, 0.);
-            let (size, pixels) = pad(pw, ph, pixels);
+            let (size, pixels) = padded_paint(pw, ph, |buffer| {
+                doc.pixels_into(pw, ph, factor * scale, left, 0., buffer)
+            });
             if !send(Output::Thumbnail {
                 revision,
                 size,
@@ -663,8 +717,10 @@ fn run(
             let rows = (shown - top).min(band_height(scale));
             let pw = (width as f32 * scale).ceil().clamp(1., 8192.) as u32;
             let ph = ((rows * scale).ceil() as u32).clamp(1, TILE);
-            let pixels = doc.pixels(pw, ph, scale * zoom, band * TILE);
-            let (size, pixels) = pad(pw, ph, pixels);
+            let (size, pixels) = padded_paint(pw, ph, |buffer| {
+                let offset = (band * TILE) as f32 / (scale * zoom);
+                doc.pixels_into(pw, ph, scale * zoom, 0., offset, buffer)
+            });
             if !send(Output::Tile {
                 band,
                 revision,
@@ -674,6 +730,43 @@ fn run(
                 pixels,
             }) {
                 return;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod pad_tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    /// Spread out in place, each row lands at its stride and everything
+    /// else is transparent, with no second buffer made.
+    #[test]
+    fn pad_spreads_rows_in_place() {
+        let (width, height) = (3u32, 5u32);
+        let size = (padded(width), padded(height));
+        let (got, pixels) = padded_paint(width, height, |mut buffer| {
+            let room = buffer.capacity();
+            for y in 0..height {
+                for x in 0..width {
+                    buffer.extend_from_slice(&[y as u8 + 1, x as u8 + 1, 7, 255]);
+                }
+            }
+            assert_eq!(buffer.capacity(), room, "painted within the room given");
+            buffer
+        });
+        assert_eq!(got, size);
+        let stride = size.0 as usize * 4;
+        assert_eq!(pixels.len(), stride * size.1 as usize);
+        for y in 0..size.1 as usize {
+            for x in 0..size.0 as usize {
+                let p = &pixels[y * stride + x * 4..][..4];
+                if x < width as usize && y < height as usize {
+                    assert_eq!(p, [y as u8 + 1, x as u8 + 1, 7, 255], "({x}, {y})");
+                } else {
+                    assert_eq!(p, [0; 4], "({x}, {y})");
+                }
             }
         }
     }

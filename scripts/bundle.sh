@@ -79,22 +79,6 @@ if command -v swiftc >/dev/null 2>&1; then
         echo "Leaving out Apple's summaries: libpicacho_summarize.dylib didn't build."
     fi
 fi
-# AVSpeechSynthesizer, for reading messages and digests aloud: loaded the same
-# way (src/manage/speech/engine/apple.rs). Without it, Read Aloud says it
-# isn't available on this Mac.
-speech=no
-if command -v swiftc >/dev/null 2>&1; then
-    mkdir -p "$bundle/Contents/Frameworks"
-    if swiftc -O -emit-library -module-name PicachoSpeech \
-        -target "$(uname -m)-apple-macos12.0" \
-        -framework AVFoundation \
-        packaging/apple/speech.swift \
-        -o "$bundle/Contents/Frameworks/libpicacho_speech.dylib"; then
-        speech=yes
-    else
-        echo "Leaving out reading aloud: libpicacho_speech.dylib didn't build."
-    fi
-fi
 # Ad-hoc signatures change identity on rebuild and can invalidate Keychain ACLs.
 # A stable Apple Development/Developer ID identity preserves access across builds.
 identity="${PICACHO_CODESIGN_IDENTITY:--}"
@@ -259,14 +243,6 @@ if [ "$summarize" = yes ]; then
     else
         codesign --force --options runtime --timestamp --sign "$identity" \
             "$bundle/Contents/Frameworks/libpicacho_summarize.dylib"
-    fi
-fi
-if [ "$speech" = yes ]; then
-    if [ "$identity" = - ]; then
-        codesign --force --sign - "$bundle/Contents/Frameworks/libpicacho_speech.dylib"
-    else
-        codesign --force --options runtime --timestamp --sign "$identity" \
-            "$bundle/Contents/Frameworks/libpicacho_speech.dylib"
     fi
 fi
 if [ "$identity" = - ]; then

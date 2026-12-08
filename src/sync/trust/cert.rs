@@ -37,6 +37,33 @@ pub struct CertInfo {
     pub serial: String,
 }
 
+/// Whether `der` is a certificate OpenSSL never takes as an authority,
+/// so that standing as a root it vouches for itself alone: version 3, not
+/// `cA` in its basic constraints, without `keyCertSign` in its key usage,
+/// and without Netscape's certificate type. A version 1 certificate (no
+/// extensions) that is self-signed, or a version 3 one without basic
+/// constraints whose key usage allows signing certificates, OpenSSL takes
+/// as one (its `check_ca`), able to sign a certificate for any server.
+pub fn cannot_sign_certificates(der: &[u8]) -> bool {
+    use x509_parser::oid_registry::Oid;
+    let Ok((rest, cert)) = x509_parser::parse_x509_certificate(der) else {
+        return false;
+    };
+    if !rest.is_empty() || cert.version() != x509_parser::x509::X509Version::V3 {
+        return false;
+    }
+    let netscape_type = Oid::from(&[2, 16, 840, 1, 113_730, 1, 1]).expect("a valid OID");
+    let Ok(constraints) = cert.basic_constraints() else {
+        return false;
+    };
+    let Ok(usage) = cert.key_usage() else {
+        return false;
+    };
+    !constraints.is_some_and(|b| b.value.ca)
+        && !usage.is_some_and(|u| u.value.key_cert_sign())
+        && !cert.extensions().iter().any(|e| e.oid == netscape_type)
+}
+
 impl CertInfo {
     /// Reads `der`. Fails on anything that isn't one whole certificate.
     pub fn parse(der: &[u8]) -> Result<Self> {

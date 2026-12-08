@@ -124,14 +124,23 @@ After signing in, a session sends `ID` where offered and turns on
   own mailbox, so a pin belongs to its folder. It isn't a label and can't
   be made one. Where the mailbox won't keep it (`PERMANENTFLAGS` without
   `\*`, `[READ-ONLY]`, or MYRIGHTS without `w`), the pin is kept on this
-  computer instead (`message_pins`), without a STORE. Before a MOVE (or
+  computer instead (`shared_pins`, by Message-ID and folder), without a
+  STORE, and shared with the account's other computers as a list
+  (`pins::PINS_LIST`, through `backend::shared` as message notes are:
+  `/private/vendor/tech.pinal.picacho/pins` with METADATA, else a `pins`
+  note in Picacho's folder); Gmail's API and Proton keep theirs so too. Before a MOVE (or
   COPY), `$Pinned` is taken off the pinned messages, which MOVE would
   otherwise carry along; Undo pins the copy moved back (COPYUID). The
   sync window's SEARCH is `OR SINCE <date> KEYWORD $Pinned`, and the
   incremental check's removal of mail past the window spares pinned rows,
   so pinned mail stays cached whatever its age. A folder holds 2 to 5
   pins (`Organizing::pin_limit`), checked against what the cache has
-  pinned there (`Store::pinned_in_folder`, the partial index `pinned`).
+  pinned there (`Store::pinned_in_folder`, the partial index `pinned`) and
+  what the server has (`Backend::server_pinned_ids`: `UID SEARCH KEYWORD
+  $Pinned`; JMAP's `Email/query` with `hasKeyword`; Graph's
+  `singleValueExtendedProperties/Any` filter and EWS's `FindItem`
+  restriction on PR_RENEW_TIME), so pins not cached here count. A server
+  that doesn't answer leaves the cache to count.
 
 - `THREAD=REFERENCES` gives recent mail conversation ids (`t:` ids, within a mailbox); Gmail's `X-GM-THRID` and OBJECTID's `THREADID` come with headers and are permanent. Those two are searched for (`THREADID`, `X-GM-THRID` search keys; the `thread:` term): the reader completes an open conversation with its messages in Inbox, Sent, Archive and the folders it's listed in here (`Store::thread_folders`, by the covering index `server_thread_folders`; every folder with `MULTISEARCH`; Gmail's All Mail), and Show Whole Conversation searches All Mail's folders for it (`manage/server_thread.rs`). `PREVIEW` fills snippets before bodies download; `SAVEDATE` is kept. `METADATA` provides the server's `/shared/comment` and `/shared/admin` notes and stores snooze times.
 - `NOTIFY`: the inbox watcher asks for every personal mailbox's changes.

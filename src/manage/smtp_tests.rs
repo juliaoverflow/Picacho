@@ -224,6 +224,8 @@ fn sent_copy(b: &Backend, a: &Account, draft: &str) -> Result<String> {
 fn bcc_never_goes_out_but_stays_in_sent() -> Result<()> {
     let fixture = SmtpFixture::start("250-fixture\r\n250 AUTH PLAIN\r\n", no_script())?;
     let (b, a, path) = smtp_account(&fixture)?;
+    // Settings → Developer → Sync Diagnostics records (asserted below).
+    crate::manage::diagnostics::set_enabled(&b.store, true)?;
     let d = Draft {
         id: "bcc-plain".into(),
         account: a.id.clone(),
@@ -254,7 +256,7 @@ fn bcc_never_goes_out_but_stays_in_sent() -> Result<()> {
     );
     // The Sent copy is otherwise the message as sent.
     assert!(sent.ends_with(&t.text()), "{sent}");
-    // Settings → Diagnostics recorded the send, and what the outgoing
+    // Settings → Developer → Sync Diagnostics recorded the send, and what the outgoing
     // server said after STARTTLS (its EHLO keywords, its SASL).
     let runs = b.store.sync_runs(&a.id, 10)?;
     assert!(
@@ -1411,7 +1413,7 @@ fn sealed_drafts_keep_their_attachments_encrypted_on_disk() -> Result<()> {
         },
         false,
     )?
-    .formatted();
+    .formatted()?;
     let parsed = mailparse::parse_mail(&built)?;
     let mut leaves = Vec::new();
     collect_leaves(&parsed, &mut leaves);
@@ -1525,7 +1527,7 @@ fn drafts_from_a_plus_address_go_from_it_again() -> Result<()> {
         plus_tag: "shop".into(),
         ..Draft::default()
     };
-    let uploaded = crate::sync::smtp::build(&a, &d, true)?.formatted();
+    let uploaded = crate::sync::smtp::build(&a, &d, true)?.formatted()?;
     let back = b.draft_from(&a, "tagged-back", &uploaded)?;
     assert_eq!(back.plus_tag, "shop");
     assert!(back.identity.is_empty());

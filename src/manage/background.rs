@@ -87,6 +87,10 @@ pub fn starts_at_login(store: &super::store::Store) -> bool {
 const TICK: Duration = Duration::from_secs(20);
 /// How many of the newest inbox messages each check lists, as the window's.
 const CHECK_LIMIT: usize = 100;
+/// How many a pushed check lists (`check_pushed`, in iOS's Notification
+/// Service Extension, which is ended past 24 MB): a push announces what
+/// just came, the newest few.
+const PUSHED_CHECK_LIMIT: usize = 25;
 /// New mail older than this isn't announced: it arrived long before, while
 /// nothing was checking, and was likely read elsewhere.
 const RECENT_SECONDS: i64 = 2 * 86400;
@@ -96,6 +100,7 @@ const RECENT_SECONDS: i64 = 2 * 86400;
 const RETRY: Duration = Duration::from_secs(5 * 60);
 /// How often a check asked for looks whether it was cancelled while it
 /// waits for the monitor (`Checker::check_reporting`).
+#[cfg_attr(target_os = "android", allow(dead_code))]
 const CANCEL_EVERY: Duration = Duration::from_millis(100);
 /// Threads waiting to be summarized are looked at again this often even
 /// when nothing new arrived (a pass may have stopped, or a model come).
@@ -208,6 +213,7 @@ struct Shared {
     light: bool,
 }
 
+#[cfg_attr(target_os = "android", allow(dead_code))]
 enum Wake {
     /// A watch heard of a change in this account's inbox.
     Pushed(String),
@@ -249,8 +255,10 @@ impl CheckAsked {
 /// background process): their checks are the monitor's own, in turn with
 /// its others, so nothing is checked twice at once nor announced twice.
 #[derive(Clone)]
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub struct Checker(mpsc::Sender<Wake>);
 
+#[cfg_attr(target_os = "android", allow(dead_code))]
 impl Checker {
     /// Checks the accounts `ids` (every account for `None`) with the
     /// monitor's next pass, waiting up to `wait` for what came of each,
@@ -289,6 +297,7 @@ impl Checker {
     }
 }
 
+#[cfg_attr(target_os = "android", allow(dead_code))]
 impl Checker {
     /// Takes `account`'s drafts to its server's Drafts folder with the
     /// monitor's next pass (now, unless it's checking), as the window would
@@ -364,6 +373,7 @@ impl Monitor {
     }
 
     /// What asks it to check accounts now.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub fn checker(&self) -> Checker {
         Checker(self.wake.clone())
     }
@@ -519,6 +529,11 @@ pub fn check_once(backend: Arc<Backend>, announce: &Announce, cancel: Arc<Atomic
     if !shared.stopped() {
         ahead::work(backend, ahead::Limit::BRIEF, &shared.cancel);
     }
+    // The pass read whole mailboxes into the connections' page caches;
+    // the process may now be idle a long while (Android's service), so
+    // they go back before it waits.
+    store.shrink_memory();
+    super::memory::release_unused();
     went
 }
 
@@ -555,7 +570,7 @@ pub fn check_pushed(
         .unwrap_or_default()
         .into_iter()
         .collect();
-    match backend.sync(account, Folder::Inbox, CHECK_LIMIT) {
+    match backend.sync(account, Folder::Inbox, PUSHED_CHECK_LIMIT) {
         Ok(messages) => {
             let fresh = fresh_mail(&mut known, &messages);
             let mut codes = Codes::shapes_only();
@@ -743,6 +758,9 @@ fn summaries(shared: &Shared, wake: mpsc::Receiver<()>, announce: &Announce) {
         if !shared.stopped() {
             digest::warm(&shared.backend, &shared.cancel, digest::WARM);
         }
+        // Summaries read many messages through the page caches; nothing
+        // reads like that again until the next pass.
+        store.shrink_memory();
     }
 }
 
@@ -936,6 +954,7 @@ fn run(
         // back to the system before waiting.
         if checked {
             super::widgets::publish(store);
+            store.shrink_memory();
             super::memory::release_unused();
         } else if delivered {
             super::widgets::publish(store);
@@ -1025,6 +1044,7 @@ fn report(
 /// announced again. Accounts whose server asked to wait are left. `each`
 /// hears of every account as it is done; once `cancel` says so, those
 /// left aren't checked (`SkipReason::NotChecked`).
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn check_now_reporting(
     backend: Arc<Backend>,
     ids: Option<&[String]>,
@@ -1130,6 +1150,8 @@ fn upkeep(shared: &Shared) {
     if let Err(e) = backend.store.maildir_upkeep(20, &|| shared.stopped()) {
         eprintln!("Picacho: Maildir storage: {e:#}");
     }
+    // What an import kept of an archive, once it's no longer being used.
+    super::backend::importers::forget_kept_archives(true);
     // Local Folders' files follow the database's encryption.
     if let Err(e) = backend.local_upkeep(200, &|| shared.stopped()) {
         eprintln!("Picacho: Local Folders: {e:#}");
@@ -1166,6 +1188,7 @@ fn remind_follow_ups(
         // Shared with other computers now and then (a no-op otherwise).
         let _ = backend.sync_follow_ups(a, false);
         let _ = backend.share_message_notes(a, false);
+        let _ = backend.share_pins(a, false);
         let waiting = backend.follow_ups(&a.id);
         if waiting.is_empty() {
             continue;

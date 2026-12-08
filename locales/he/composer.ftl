@@ -385,3 +385,5 @@ composer-assist-not-in-html = העזרה בכתיבה פועלת על הטקסט
 composer-assist-select-text = בחלק הזה יש תמונות, טבלאות או קווים. בחרו את הטקסט לעבוד עליו.
 
 composer-assist-changed = הטקסט השתנה מאז שנכתב. נסו שוב.
+
+composer-plus-tag-refused-before = השרת של כתובת זו כבר סירב לכתובות הפלוס שלה

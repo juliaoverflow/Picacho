@@ -1,5 +1,5 @@
 //! What Picacho's own connections learn of the servers they reach, for
-//! Settings → Diagnostics: how each TLS handshake went (the version and
+//! Settings → Developer → Sync Diagnostics: how each TLS handshake went (the version and
 //! cipher suite it settled on, the server's certificate, whether it was
 //! verified or an exception let it through, whether a client certificate
 //! went along, how long it took, or why it failed), and what each server
@@ -14,6 +14,10 @@
 //! it last asked (`take_changes`) beside each sync's record, so the window
 //! sees what the background process learned too (`manage::diagnostics`).
 //!
+//! Nothing is noted until Settings → Developer → Sync Diagnostics is
+//! turned on (`set_enabled`, from `manage::diagnostics`): until then each
+//! note returns at once, and turning it off forgets what was noted.
+//!
 //! Nothing secret is kept: no credentials, no tokens, no mail. Servers'
 //! greetings and capability lists are what they say to anyone who
 //! connects; certificates are public. Every string is cut to a length and
@@ -21,6 +25,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use super::trust::{CertInfo, Upgrade};
@@ -57,6 +62,8 @@ pub enum Protocol {
     CardDav,
     WebDav,
     Ldap,
+    /// An iCalendar feed (a subscribed calendar's `webcal:`/`https:` file).
+    Feed,
 }
 
 impl Protocol {
@@ -78,6 +85,7 @@ impl Protocol {
             Self::CardDav => "CardDAV",
             Self::WebDav => "WebDAV",
             Self::Ldap => "LDAP",
+            Self::Feed => "iCalendar feed",
         }
     }
     /// The RFC that defines it, where one does.
@@ -92,6 +100,7 @@ impl Protocol {
             Self::CardDav => Some(6352),
             Self::WebDav => Some(4918),
             Self::Ldap => Some(4511),
+            Self::Feed => Some(5545),
             Self::Ews | Self::Graph | Self::GmailApi | Self::ProtonApi | Self::PinalApi => None,
         }
     }
@@ -155,7 +164,14 @@ pub struct Handshake {
     /// The account's client certificate was presented.
     #[serde(default)]
     pub client_certificate: bool,
-    pub millis: u64,
+    /// The certificate was also checked against configured pins (Proton's
+    /// API, its certificate pinning).
+    #[serde(default)]
+    pub pinned: bool,
+    /// How long the handshake took, where it was timed (a connection only
+    /// seen by its answers wasn't).
+    #[serde(default)]
+    pub millis: Option<u64>,
     /// Why it failed; `None` where it succeeded.
     #[serde(default)]
     pub error: Option<String>,
@@ -249,6 +265,24 @@ impl Handshake {
     }
 }
 
+/// Whether anything is noted (Settings → Developer → Sync Diagnostics).
+/// Tests note always: their backends' stores never turn it on, and each
+/// test's notes are its own servers'.
+static ENABLED: AtomicBool = AtomicBool::new(cfg!(test));
+
+/// Whether connections note what they learn now.
+pub(crate) fn enabled() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+}
+
+/// Turns noting on or off; off forgets what was noted in this process.
+pub(crate) fn set_enabled(on: bool) {
+    let was = ENABLED.swap(on, Ordering::Relaxed);
+    if was && !on {
+        clear();
+    }
+}
+
 /// The handshakes and servers noted in this process, and which changed
 /// since `take_changes` last asked.
 #[derive(Default)]
@@ -331,6 +365,9 @@ pub(crate) fn note_handshake<S>(
 ) where
     S: std::io::Read + std::io::Write,
 {
+    if !enabled() {
+        return;
+    }
     note_handshake_parts(Seen {
         host,
         port,
@@ -348,7 +385,8 @@ pub(crate) fn note_handshake<S>(
         cipher: stream.negotiated_cipher().ok().flatten(),
         exception,
         client_certificate,
-        millis: elapsed_millis(started),
+        pinned: false,
+        millis: Some(elapsed_millis(started)),
     });
 }
 
@@ -363,13 +401,17 @@ pub(crate) struct Seen<'a> {
     pub(crate) cipher: Option<String>,
     pub(crate) exception: bool,
     pub(crate) client_certificate: bool,
-    pub(crate) millis: u64,
+    pub(crate) pinned: bool,
+    pub(crate) millis: Option<u64>,
 }
 
 /// Notes a successful handshake from its parts (a web connection's are
 /// read from reqwest's `TlsInfo`). The certificate is read again only
 /// where it changed since last noted.
 pub(crate) fn note_handshake_parts(seen: Seen<'_>) {
+    if !enabled() {
+        return;
+    }
     let host = super::trust::normalize_host(seen.host);
     if host.is_empty() {
         return;
@@ -401,11 +443,21 @@ pub(crate) fn note_handshake_parts(seen: Seen<'_>) {
         certificate,
         exception: seen.exception,
         client_certificate: seen.client_certificate,
+        pinned: seen.pinned,
         millis: seen.millis,
         error: None,
         at: now(),
     };
     registry().keep_handshake(handshake);
+}
+
+/// Notes a connection to `host`:`port` that failed for TLS with `error`,
+/// where the handshake wasn't timed (another library's connection).
+pub(crate) fn note_failure(host: &str, port: u16, upgrade: Upgrade, error: &str) {
+    if !enabled() {
+        return;
+    }
+    registry().keep_failure(host, port, upgrade, error, None);
 }
 
 /// Notes a handshake to `host`:`port` that failed with `error`.
@@ -416,7 +468,10 @@ pub(crate) fn note_handshake_failed(
     error: &str,
     started: Instant,
 ) {
-    registry().keep_failure(host, port, upgrade, error, elapsed_millis(started));
+    if !enabled() {
+        return;
+    }
+    registry().keep_failure(host, port, upgrade, error, Some(elapsed_millis(started)));
 }
 
 pub(crate) fn elapsed_millis(started: Instant) -> u64 {
@@ -448,7 +503,14 @@ impl Registry {
 
     /// A failed handshake; what was last seen of the server's certificate
     /// stays, for comparing.
-    fn keep_failure(&mut self, host: &str, port: u16, upgrade: Upgrade, error: &str, millis: u64) {
+    fn keep_failure(
+        &mut self,
+        host: &str,
+        port: u16,
+        upgrade: Upgrade,
+        error: &str,
+        millis: Option<u64>,
+    ) {
         let host = super::trust::normalize_host(host);
         if host.is_empty() {
             return;
@@ -463,6 +525,7 @@ impl Registry {
             certificate,
             exception: false,
             client_certificate: false,
+            pinned: false,
             millis,
             error: Some(clip(error, MAX_TEXT)),
             at: now(),
@@ -542,6 +605,9 @@ impl Registry {
 /// last is only noted as heard again once a minute, so a sync that
 /// connects often doesn't write it each time.
 pub(crate) fn note_server(server: Server) {
+    if !enabled() {
+        return;
+    }
     registry().note_server(server);
 }
 
@@ -561,7 +627,7 @@ pub(crate) fn snapshot() -> (Vec<Handshake>, Vec<Server>) {
     registry().snapshot()
 }
 
-/// Forgets everything noted in this process (Settings → Diagnostics →
+/// Forgets everything noted in this process (Settings → Developer → Sync Diagnostics →
 /// Clear).
 pub(crate) fn clear() {
     *registry() = Registry::default();
@@ -950,7 +1016,8 @@ mod tests {
             }),
             exception: false,
             client_certificate: false,
-            millis: 12,
+            pinned: false,
+            millis: Some(12),
             error: None,
             at: 1,
         });
@@ -959,7 +1026,7 @@ mod tests {
             993,
             Upgrade::None,
             "certificate verify failed",
-            3,
+            Some(3),
         );
         let (handshakes, _) = registry.snapshot();
         assert_eq!(handshakes.len(), 1);

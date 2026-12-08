@@ -505,6 +505,72 @@ pub fn inline_pgp_in_parts(raw: &[u8]) -> bool {
         .is_some_and(|body| body.trim_start().starts_with("-----BEGIN PGP MESSAGE-----"))
 }
 
+/// Whether `raw` is inline PGP through and through, for sending: every
+/// part an armored encrypted message (plain text with nothing around the
+/// armor) or an encrypted file (`.pgp`/`.gpg` starting with an encrypted
+/// session key, `.asc` armored). Unlike `inline_pgp_in_parts` (reading,
+/// where ciphertext anywhere counts), anything else beside it, an HTML
+/// version or a file not encrypted, would go as it is: not encrypted.
+pub fn inline_pgp_whole(raw: &[u8]) -> bool {
+    const ARMOR: &str = "-----BEGIN PGP MESSAGE-----";
+    if raw.len() > MAX_MESSAGE {
+        return false;
+    }
+    let Ok(parsed) = mailparse::parse_mail(raw) else {
+        return false;
+    };
+    let armored = |text: &str| {
+        let text = text.trim();
+        text.starts_with(ARMOR) && text.ends_with("-----END PGP MESSAGE-----")
+    };
+    let mut leaves = Vec::new();
+    crate::sync::mime::collect_leaves(&parsed, &mut leaves);
+    // Past the most leaves looked at, parts would go unseen.
+    if leaves.is_empty() || leaves.len() >= crate::sync::mime::MAX_LEAVES {
+        return false;
+    }
+    leaves.into_iter().all(|p| {
+        let disposition = p.get_content_disposition();
+        let name = disposition
+            .params
+            .get("filename")
+            .or_else(|| p.ctype.params.get("name"))
+            .map(|n| n.to_ascii_lowercase());
+        match name {
+            Some(n) if n.ends_with(".asc") => p.get_body().is_ok_and(|b| armored(&b)),
+            Some(n) if n.ends_with(".pgp") || n.ends_with(".gpg") => {
+                p.get_body_raw().is_ok_and(|b| encrypted_packets(&b))
+            }
+            Some(_) => false,
+            None => {
+                p.ctype.mimetype.eq_ignore_ascii_case("text/plain")
+                    && p.get_body().is_ok_and(|b| armored(&b))
+            }
+        }
+    })
+}
+
+/// Whether binary OpenPGP data starts as an encrypted message does: with
+/// a public-key or symmetric-key encrypted session key (RFC 9580 §5.1,
+/// §5.3), or is armored.
+fn encrypted_packets(data: &[u8]) -> bool {
+    let Some(&first) = data.first() else {
+        return false;
+    };
+    if first & 0x80 == 0 {
+        return std::str::from_utf8(data)
+            .is_ok_and(|t| t.trim_start().starts_with("-----BEGIN PGP MESSAGE-----"));
+    }
+    // The new format's tag is the low six bits; the old one's four bits
+    // above its length type.
+    let tag = if first & 0x40 != 0 {
+        first & 0x3f
+    } else {
+        (first >> 2) & 0x0f
+    };
+    matches!(tag, 1 | 3)
+}
+
 /// Mirrors Stalwart's test for mail its sender already encrypted.
 pub fn sender_encrypted(raw: &[u8]) -> bool {
     let text = latin1(&raw[..raw.len().min(256 * 1024)]);

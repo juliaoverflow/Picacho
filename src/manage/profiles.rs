@@ -479,6 +479,16 @@ fn delete_profile_folder(path: &Path, default_path: &Path) -> Result<()> {
 /// Writes `bytes` to `path` whole (beside it first, then in its place),
 /// readable by this user alone.
 pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_private_with(path, |out| Ok(out.write_all(bytes)?))
+}
+
+/// `write_private`, the contents written by `write` as they're made (into
+/// a buffered file), so they're never held whole. Nothing is left at
+/// `path`, nor beside it, if `write` fails.
+pub(crate) fn write_private_with(
+    path: &Path,
+    write: impl FnOnce(&mut dyn std::io::Write) -> Result<()>,
+) -> Result<()> {
     use std::io::Write as _;
     let dir = path.parent().context("a file has a folder")?;
     super::paths::create_private(dir)?;
@@ -491,11 +501,14 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let written = (|| -> std::io::Result<()> {
-        let mut file = options.open(&partial)?;
-        file.write_all(bytes)?;
+    let written = (|| -> Result<()> {
+        let mut out = std::io::BufWriter::new(options.open(&partial)?);
+        write(&mut out)?;
+        out.flush()?;
+        let file = out.into_inner().map_err(|e| e.into_error())?;
         file.sync_all()?;
-        std::fs::rename(&partial, path)
+        std::fs::rename(&partial, path)?;
+        Ok(())
     })();
     if let Err(e) = written {
         let _ = std::fs::remove_file(&partial);

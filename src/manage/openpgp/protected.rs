@@ -953,6 +953,20 @@ mod tests {
             open(vouched.as_bytes(), &ring).unwrap().1.from_mismatch,
             None
         );
+        // Unless the bank's key came in mail alone and was never checked:
+        // anyone can send a key of their own for an address.
+        let mut unchecked = ring.clone();
+        let boss_public = pgp::composed::SignedPublicKey::from(boss.clone());
+        unchecked
+            .autocrypt
+            .push(super::super::fingerprint(&boss_public));
+        assert_eq!(
+            open(vouched.as_bytes(), &unchecked)
+                .unwrap()
+                .1
+                .from_mismatch,
+            Some(warning.clone())
+        );
         // Signed only, the same rules.
         let clear = format!(
             "{outer}MIME-Version: 1.0\r\n{}",

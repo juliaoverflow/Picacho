@@ -62,3 +62,26 @@ preview-pdf-page-size-invalid = הגודל של העמוד הזה לא תקין.
 preview-pdf-page-unreadable = לא ניתן היה לצייר את העמוד הזה.
 preview-pdf-too-slow = ציור העמוד הזה ארך זמן רב מדי, ולכן הופסק.
 preview-pdf-renderer-stopped = לא ניתן היה לצייר את עמודי ה-PDF: הציור הופסק, אולי כי הקובץ צריך יותר מדי זיכרון.
+
+preview-document = מסמך
+preview-summary-word =
+    { $blocks ->
+        [one] מסמך · פסקה אחת
+        [two] מסמך · שתי פסקאות
+       *[other] מסמך · { $blocks } פסקאות
+    }
+preview-summary-sheets =
+    { $sheets ->
+        [one] גיליון אחד
+        [two] שני גיליונות
+       *[other] { $sheets } גיליונות
+    }
+preview-sheet-number = גיליון { $n }
+preview-pdf-encrypted-ask = קובץ ה-PDF הזה מוגן בסיסמה. יש להקליד אותה כדי להציג את העמודים והטקסט שלו.
+preview-pdf-password = סיסמה
+preview-pdf-unlock = פתיחה
+preview-pdf-wrong-password = הסיסמה הזו לא פותחת את קובץ ה-PDF הזה.
+preview-pdf-password-kept = הסיסמה משמשת רק לפתיחת ה-PDF הזה כאן, ונשכחת כשהתצוגה המקדימה נסגרת.
+preview-pdf-unsupported-encryption = קובץ ה-PDF הזה מוצפן בדרך ש-Picacho לא יכול לקרוא.
+preview-pdf-text-progress = הטקסט של ה-PDF נקרא: עמוד { $page } מתוך { $count }…
+preview-pdf-no-text = אין בקובץ ה-PDF הזה טקסט שאפשר לקרוא: ייתכן שהעמודים שלו הם תמונות (סריקה).

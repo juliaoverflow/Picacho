@@ -1,4 +1,7 @@
-//! Settings → Diagnostics: for each account, its servers with what they
+//! Settings → Developer → Sync Diagnostics: off until turned on here
+//! (nothing is recorded before: `manage::diagnostics::PREFERENCE`), then
+//! for each account, and for the calendar and contacts sources that use
+//! none, its servers with what they
 //! say they can do (and the RFCs that define it), how Picacho's last
 //! connection to each was secured (TLS version, cipher suite,
 //! certificate), its recent syncs with how long each took and each error;
@@ -18,7 +21,10 @@ const LOGS: [&str; 2] = ["picacho", "background"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum DiagAction {
-    /// Shows an account's diagnostics (from its own page too).
+    /// Turns recording on, or off (forgetting what was recorded).
+    SetEnabled(bool),
+    /// Shows an account's diagnostics (`diag::PIM`: calendars and
+    /// contacts sources').
     Open(String),
     /// Reads what is recorded again.
     Refresh,
@@ -35,6 +41,8 @@ pub(super) enum DiagAction {
 
 #[derive(Default)]
 pub(super) struct DiagUi {
+    /// Recording is on (`diag::PREFERENCE`), as last read.
+    enabled: bool,
     /// The account shown; the first in the sidebar where none is chosen.
     account: Option<String>,
     reports: Vec<AccountReport>,
@@ -95,6 +103,9 @@ fn sign_in(a: &Account) -> &'static str {
 
 /// A sync's folder as the person knows it.
 fn scope_label(scope: &str) -> String {
+    if let Some(name) = scope.strip_prefix("source:") {
+        return name.to_owned();
+    }
     match scope.strip_prefix("remote:") {
         Some(name) => crate::sync::transport::decode_name(name),
         None => scope.to_owned(),
@@ -113,6 +124,17 @@ fn detail_label(key: &str) -> String {
     }
 }
 
+/// Every account's report, and the calendars' and contacts' sources' that
+/// use none (`diag::PIM`) where there are any to show. Blocks.
+fn all_reports(b: &Backend, accounts: &[Account]) -> Vec<AccountReport> {
+    let mut reports = diag::reports(&b.store, accounts);
+    let pim = diag::pim_report(&b.store, diag::pim_endpoints(b));
+    if !pim.endpoints.is_empty() || !pim.runs.is_empty() {
+        reports.push(pim);
+    }
+    reports
+}
+
 impl MailApp {
     pub(super) fn diag_action(
         &mut self,
@@ -120,14 +142,30 @@ impl MailApp {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let _ = w;
         match action {
+            DiagAction::SetEnabled(on) => {
+                self.task(
+                    cx,
+                    move |b| diag::set_enabled(&b.store, on),
+                    move |this, result, cx| match result {
+                        Ok(()) => {
+                            this.diag.enabled = on;
+                            if on {
+                                this.load_diagnostics(cx);
+                            } else {
+                                this.diag.reports.clear();
+                                this.diag.checks.clear();
+                                this.diag.loaded = false;
+                                this.notice(t!("diagnostics-cleared"), false, cx);
+                            }
+                        }
+                        Err(e) => this.notice(format!("{e:#}"), true, cx),
+                    },
+                );
+            }
             DiagAction::Open(id) => {
                 self.diag.account = Some(id);
-                if self.page != Page::Diagnostics {
-                    self.handle(Action::SettingsPage(Page::Diagnostics), w, cx);
-                } else {
-                    self.settings_scroll.set_offset(point(px(0.), px(0.)));
-                }
             }
             DiagAction::Refresh => self.load_diagnostics(cx),
             DiagAction::RunChecks => self.run_checks(cx),
@@ -156,8 +194,15 @@ impl MailApp {
         cx.notify();
     }
 
-    /// Reads every account's report again, off the window's thread.
+    /// Reads every account's report again (and the calendars' and
+    /// contacts' sources' where there are any), off the window's thread;
+    /// nothing while recording is off.
     pub(super) fn load_diagnostics(&mut self, cx: &mut Context<Self>) {
+        self.diag.enabled = diag::enabled(&self.backend.store);
+        if !self.diag.enabled {
+            self.diag.reports.clear();
+            return;
+        }
         if self.diag.loading {
             return;
         }
@@ -165,7 +210,7 @@ impl MailApp {
         let accounts = self.accounts.clone();
         self.task(
             cx,
-            move |b| Ok(diag::reports(&b.store, &accounts)),
+            move |b| Ok(all_reports(&b, &accounts)),
             |this, result, cx| {
                 this.diag.loading = false;
                 this.diag.loaded = true;
@@ -178,8 +223,12 @@ impl MailApp {
     }
 
     /// The account shown: the one chosen, while it is still here; else the
-    /// first in the sidebar's order.
+    /// first in the sidebar's order. `None` with the calendars' and
+    /// contacts' sources shown (`diag_shown`).
     fn diag_account(&self) -> Option<&Account> {
+        if self.diag_pim_shown() {
+            return None;
+        }
         self.diag
             .account
             .as_deref()
@@ -191,30 +240,50 @@ impl MailApp {
             })
     }
 
+    /// Whether the calendars' and contacts' sources are shown: chosen, and
+    /// there is something of them; or no account to show instead.
+    fn diag_pim_shown(&self) -> bool {
+        let has = self.diag.reports.iter().any(|r| r.account == diag::PIM);
+        has && (self.diag.account.as_deref() == Some(diag::PIM) || self.accounts.is_empty())
+    }
+
+    /// The id of what is shown (an account's, or `diag::PIM`).
+    fn diag_shown(&self) -> Option<String> {
+        if self.diag_pim_shown() {
+            return Some(diag::PIM.to_owned());
+        }
+        self.diag_account().map(|a| a.id.clone())
+    }
+
     /// Runs the shown account's checks on a thread of their own (they wait
     /// on the network for many seconds; the background executor's few
     /// threads are left to the rest), then reads the reports again.
     fn run_checks(&mut self, cx: &mut Context<Self>) {
-        let Some(a) = self.diag_account().cloned() else {
+        let Some(id) = self.diag_shown() else {
             return;
         };
-        if !self.diag.checking.insert(a.id.clone()) {
+        let account = self.diag_account().cloned();
+        if !self.diag.checking.insert(id.clone()) {
             return;
         }
         let endpoints: Vec<diag::Endpoint> = self
             .diag
             .reports
             .iter()
-            .find(|r| r.account == a.id)
+            .find(|r| r.account == id)
             .map(|r| r.endpoints.iter().map(|e| e.endpoint.clone()).collect())
-            .unwrap_or_else(|| diag::endpoints(&a));
+            .or_else(|| account.as_ref().map(diag::endpoints))
+            .unwrap_or_default();
         let (tx, rx) = futures::channel::oneshot::channel();
-        let id = a.id.clone();
         let backend = self.backend.clone();
+        let pim = id.clone();
         let spawned = std::thread::Builder::new()
             .name("picacho-diagnostics".into())
             .spawn(move || {
                 let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let Some(a) = account else {
+                        return checks::run_servers(&pim, &endpoints);
+                    };
                     let selectors = checks::email_domain(&a.email)
                         .map(|d| backend.dkim_selectors(&a, &d))
                         .unwrap_or_default();
@@ -248,16 +317,19 @@ impl MailApp {
 
     /// The shown account's summary, redacted, as the bundle has it.
     fn diag_summary(&self) -> Option<String> {
-        let a = self.diag_account()?;
+        let id = self.diag_shown()?;
         let report: Vec<AccountReport> = self
             .diag
             .reports
             .iter()
-            .filter(|r| r.account == a.id)
+            .filter(|r| r.account == id)
             .cloned()
             .collect();
-        let checks: Vec<Checks> = self.diag.checks.get(&a.id).cloned().into_iter().collect();
-        let accounts = std::slice::from_ref(a);
+        let checks: Vec<Checks> = self.diag.checks.get(&id).cloned().into_iter().collect();
+        let accounts = match self.diag_account() {
+            Some(a) => std::slice::from_ref(a),
+            None => &[],
+        };
         let inputs = bundle::Inputs {
             app: super::diagnostics::diagnostics(),
             accounts,
@@ -294,7 +366,7 @@ impl MailApp {
             this.task(
                 cx,
                 move |b| {
-                    let reports = diag::reports(&b.store, &accounts);
+                    let reports = all_reports(&b, &accounts);
                     let logs = crate::manage::paths::logs_dir()
                         .map(|dir| {
                             LOGS.iter()
@@ -366,95 +438,134 @@ impl MailApp {
             .child(div().flex_1().min_w(px(160.)).child(value.into()))
     }
 
-    /// Settings → Diagnostics.
-    pub(super) fn diagnostics_page(&self, cx: &Context<Self>) -> AnyElement {
-        let mut column = self
-            .settings_column()
-            .child(self.diag_caption(t!("diagnostics-intro")));
-        let Some(a) = self.diag_account() else {
-            return column
-                .child(self.diag_caption(t!("diagnostics-no-accounts")))
-                .into_any_element();
-        };
-        let ordered = tree::sidebar_ordered(&self.tree, &self.accounts);
-        if ordered.len() > 1 {
-            column = column.child(
-                self.segmented(
-                    "diagnostics-accounts",
-                    ordered
-                        .iter()
-                        .map(|(_, x)| {
-                            (
-                                x.label().to_owned(),
-                                Action::Diagnostics(DiagAction::Open(x.id.clone())),
-                                x.id == a.id,
-                            )
-                        })
-                        .collect(),
-                    cx,
+    /// Settings → Developer → Sync Diagnostics.
+    /// Developer → Sync Diagnostics: the switch that turns recording on,
+    /// then (while it's on) what was recorded.
+    pub(super) fn sync_diagnostics_tab(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let enabled = self.diag.enabled;
+        let out = vec![
+            self.settings_group(
+                t!("diagnostics-title"),
+                Rows::new().row(
+                    self.toggle_row(
+                        t!("diagnostics-record"),
+                        if enabled {
+                            t!("diagnostics-record-caption-on")
+                        } else {
+                            t!("diagnostics-record-caption-off")
+                        },
+                        self.switch(
+                            "diagnostics-record".into(),
+                            enabled,
+                            Action::Diagnostics(DiagAction::SetEnabled(!enabled)),
+                            cx,
+                        )
+                        .debug_selector(|| "diagnostics-record".into()),
+                    ),
                 ),
+            )
+            .into_any_element(),
+        ];
+        self.shown_with(out, enabled, t!("diagnostics-record"), |mut out| {
+            out.push(
+                self.diag_caption(t!("diagnostics-intro"))
+                    .into_any_element(),
             );
-        }
-        let report = self.diag.reports.iter().find(|r| r.account == a.id);
-        let toolbar = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap_2()
-            .child(
-                self.button(
-                    "diagnostics-refresh",
-                    t!("diagnostics-refresh"),
-                    "refresh",
-                    Action::Diagnostics(DiagAction::Refresh),
+            let Some(shown) = self.diag_shown() else {
+                out.push(
+                    self.diag_caption(t!("diagnostics-no-accounts"))
+                        .into_any_element(),
+                );
+                return out;
+            };
+            let ordered = tree::sidebar_ordered(&self.tree, &self.accounts);
+            let mut choices: Vec<(String, Action, bool)> = ordered
+                .iter()
+                .map(|(_, x)| {
+                    (
+                        x.label().to_owned(),
+                        Action::Diagnostics(DiagAction::Open(x.id.clone())),
+                        x.id == shown,
+                    )
+                })
+                .collect();
+            if self.diag.reports.iter().any(|r| r.account == diag::PIM) {
+                choices.push((
+                    t!("diagnostics-pim").to_owned(),
+                    Action::Diagnostics(DiagAction::Open(diag::PIM.to_owned())),
+                    shown == diag::PIM,
+                ));
+            }
+            if choices.len() > 1 {
+                out.push(
+                    self.segmented("diagnostics-accounts", choices, cx)
+                        .into_any_element(),
+                );
+            }
+            let report = self.diag.reports.iter().find(|r| r.account == shown);
+            let toolbar = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(
+                    self.button(
+                        "diagnostics-refresh",
+                        t!("diagnostics-refresh"),
+                        "refresh",
+                        Action::Diagnostics(DiagAction::Refresh),
+                        false,
+                        cx,
+                    )
+                    .when(self.diag.loading, |d| d.opacity(0.6)),
+                )
+                .child(self.button(
+                    "diagnostics-copy-summary",
+                    t!("diagnostics-copy-summary"),
+                    "copy",
+                    Action::Diagnostics(DiagAction::CopySummary),
                     false,
                     cx,
-                )
-                .when(self.diag.loading, |d| d.opacity(0.6)),
-            )
-            .child(self.button(
-                "diagnostics-copy-summary",
-                t!("diagnostics-copy-summary"),
-                "copy",
-                Action::Diagnostics(DiagAction::CopySummary),
-                false,
-                cx,
-            ));
-        column = column.child(toolbar);
-        let Some(report) = report else {
-            return column
-                .child(
+                ));
+            out.push(toolbar.into_any_element());
+            let Some(report) = report else {
+                out.push(
                     self.diag_caption(if self.diag.loaded && !self.diag.loading {
                         t!("diagnostics-no-runs")
                     } else {
                         t!("diagnostics-loading")
-                    }),
-                )
-                .child(self.export_group(cx))
-                .into_any_element();
-        };
-        column
-            .child(self.overview_group(a, report))
-            .child(self.servers_group(report))
-            .child(self.runs_group(&report.runs))
-            .child(self.checks_group(a, cx))
-            .when(!report.rejections.is_empty(), |d| {
-                d.child(self.rejections_group(report))
-            })
-            .child(self.export_group(cx))
-            .into_any_element()
+                    })
+                    .into_any_element(),
+                );
+                out.push(self.export_group(cx).into_any_element());
+                return out;
+            };
+            let account = self.diag_account();
+            out.push(self.overview_group(account, report).into_any_element());
+            out.push(self.servers_group(report).into_any_element());
+            out.push(self.runs_group(&report.runs).into_any_element());
+            out.push(self.checks_group(&shown, cx).into_any_element());
+            if !report.rejections.is_empty() {
+                out.push(self.rejections_group(report).into_any_element());
+            }
+            out.push(self.export_group(cx).into_any_element());
+            out
+        })
     }
 
-    fn overview_group(&self, a: &Account, report: &AccountReport) -> Div {
+    /// The overview: with an account (`a`), its provider and sign-in too.
+    fn overview_group(&self, a: Option<&Account>, report: &AccountReport) -> Div {
         let s = &report.stats;
-        let mut provider = a.provider.label().to_owned();
-        let service = a.service_label();
-        if !service.is_empty() && service != provider {
-            provider = format!("{provider} · {service}");
-        }
         let rows = Rows::new()
-            .row(self.diag_pair(t!("diagnostics-provider"), provider))
-            .row(self.diag_pair(t!("diagnostics-sign-in"), sign_in(a)))
+            .when_some(a, |rows, a| {
+                let mut provider = a.provider.label().to_owned();
+                let service = a.service_label();
+                if !service.is_empty() && service != provider {
+                    provider = format!("{provider} · {service}");
+                }
+                rows.row(self.diag_pair(t!("diagnostics-provider"), provider))
+                    .row(self.diag_pair(t!("diagnostics-sign-in"), sign_in(a)))
+            })
             .row(
                 self.diag_pair(
                     t!("diagnostics-last-success"),
@@ -569,7 +680,7 @@ impl MailApp {
             let mut parts: Vec<String> = Vec::new();
             parts.extend(h.version.clone());
             parts.extend(h.cipher.clone());
-            parts.push(duration(h.millis));
+            parts.extend(h.millis.map(duration));
             lines = lines.child(self.diag_mono(parts.join(" · ")));
             lines = lines.child(
                 div()
@@ -577,6 +688,8 @@ impl MailApp {
                     .text_color(rgb(if h.exception { c.warning } else { c.success }))
                     .child(if h.exception {
                         t!("diagnostics-by-exception")
+                    } else if h.pinned {
+                        t!("diagnostics-pinned")
                     } else {
                         t!("diagnostics-verified")
                     }),
@@ -678,6 +791,9 @@ impl MailApp {
         for (i, run) in runs.iter().enumerate() {
             let kind = match run.kind.as_str() {
                 "send" => t!("diagnostics-run-send"),
+                "drafts" => t!("diagnostics-run-drafts"),
+                "calendar" => t!("diagnostics-run-calendar"),
+                "contacts" => t!("diagnostics-run-contacts"),
                 _ => t!("diagnostics-run-sync"),
             };
             let what = if run.scope.is_empty() {
@@ -693,7 +809,7 @@ impl MailApp {
             if run.retried {
                 result = format!("{result} ({})", t!("diagnostics-run-retried"));
             }
-            if let Some(count) = run.count.filter(|_| run.ok && run.kind == "sync") {
+            if let Some(count) = run.count.filter(|_| run.ok && run.kind != "send") {
                 result = format!("{result} · {count}");
             }
             let id = SharedString::from(format!("diagnostics-run-{i}"));
@@ -731,8 +847,8 @@ impl MailApp {
         self.settings_group(t!("diagnostics-recent-syncs"), rows)
     }
 
-    fn checks_group(&self, a: &Account, cx: &Context<Self>) -> Div {
-        let checking = self.diag.checking.contains(&a.id);
+    fn checks_group(&self, id: &str, cx: &Context<Self>) -> Div {
+        let checking = self.diag.checking.contains(id);
         let mut rows = Rows::new().row(
             div()
                 .flex()
@@ -760,7 +876,7 @@ impl MailApp {
                     .when(checking, |d| d.opacity(0.6)),
                 ),
         );
-        if let Some(found) = self.diag.checks.get(&a.id) {
+        if let Some(found) = self.diag.checks.get(id) {
             rows = rows.row(self.diag_caption(t!("diagnostics-checked-at", when = when(found.at))));
             for (i, e) in found.endpoints.iter().enumerate() {
                 rows = rows.row(self.endpoint_check_view(i, e));
@@ -1076,25 +1192,6 @@ impl MailApp {
         ));
         self.settings_group("", rows)
     }
-
-    /// The account page's way to its diagnostics.
-    pub(super) fn diagnostics_link(&self, a: &Account, cx: &Context<Self>) -> Div {
-        self.settings_group(
-            "",
-            Rows::new().row(self.setting_row(
-                t!("diagnostics-title"),
-                t!("diagnostics-open-caption"),
-                self.button(
-                    format!("diagnostics-open-{}", a.id),
-                    t!("diagnostics-open"),
-                    "monitor",
-                    Action::Diagnostics(DiagAction::Open(a.id.clone())),
-                    false,
-                    cx,
-                ),
-            )),
-        )
-    }
 }
 
 #[cfg(test)]
@@ -1113,5 +1210,6 @@ mod tests {
     fn folders_read_as_named() {
         assert_eq!(scope_label("inbox"), "inbox");
         assert_eq!(scope_label("remote:Projects"), "Projects");
+        assert_eq!(scope_label("source:Family"), "Family");
     }
 }

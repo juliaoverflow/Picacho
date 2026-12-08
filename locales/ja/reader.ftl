@@ -157,6 +157,10 @@ reader-trackers-blocked-from = メールを開いたことを差出人に知ら�
 
 reader-trackers-separator = { "、" }
 
+reader-trackers-sites-you-blocked = ブロックしたサイト
+
+reader-trackers-your-address = メールアドレスを含む画像
+
 reader-view-headers = ヘッダーを表示
 
 reader-view-html = HTML を表示

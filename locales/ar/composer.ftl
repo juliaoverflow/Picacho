@@ -373,3 +373,5 @@ composer-assist-on-device = يعمل على هذا الجهاز. لا يُرسل
 composer-assist-not-in-html = تعمل المساعدة في الكتابة على نص الرسالة، لا على HTML المكتوب يدويًا.
 composer-assist-select-text = يحتوي هذا الجزء على صور أو جداول أو خطوط. حدّد النص المراد العمل عليه.
 composer-assist-changed = تغيّر النص منذ كتابة هذا. حاول مرة أخرى.
+
+composer-plus-tag-refused-before = سبق أن رفض خادم هذا العنوان عناوينه بعلامة +

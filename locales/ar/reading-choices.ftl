@@ -26,3 +26,17 @@ reading-choices-japanese = ياباني ({ $encoding })
 reading-choices-chinese-simplified = صيني مبسّط ({ $encoding })
 reading-choices-chinese-traditional = صيني تقليدي ({ $encoding })
 reading-choices-korean = كوري ({ $encoding })
+
+reading-choices-trackers = المتتبعات
+
+reading-choices-blocked-trackers = المتتبعات المحظورة
+
+reading-choices-blocked-trackers-about = لا تُحمَّل أبدًا الصور والأنماط والخطوط من هذه المواقع في البريد، حتى من المرسلين الذين سمحت بمحتواهم البعيد. تُحظر دائمًا خدمات التتبع المعروفة وبكسلات التتبع المخفية والعناوين التي تحمل عنوان بريدك الإلكتروني.
+
+reading-choices-site = موقع، مثل track.example.com
+
+reading-choices-content-from-wont-load = لن يُحمَّل المحتوى من { $site } في البريد
+
+reading-choices-thats-not-a-site = هذا ليس موقعًا
+
+reading-choices-block-content-from = حظر المحتوى من { $site }

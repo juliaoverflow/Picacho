@@ -222,11 +222,32 @@ mod platform {
     /// Sends the menu again, in the language now shown (`menu` words it as
     /// it's asked). Off the main thread: the bus must never hold it up.
     pub(in crate::display) fn relabel() {
-        if let Some(handle) = SHOWN.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-            std::thread::spawn(move || {
-                handle.update(|_| {});
-            });
+        if SHOWN.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
+            return;
         }
+        // One thread sends them, however many come (counts change often):
+        // a stalled bus holds up that thread alone, and what came meanwhile
+        // goes as one update once it's free.
+        static WORKER: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>> =
+            std::sync::Mutex::new(None);
+        let mut worker = WORKER.lock().unwrap_or_else(|e| e.into_inner());
+        if worker.as_ref().is_some_and(|tx| tx.send(()).is_ok()) {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let _ = tx.send(());
+        let spawned = std::thread::Builder::new()
+            .name("tray-update".into())
+            .spawn(move || {
+                while rx.recv().is_ok() {
+                    while rx.try_recv().is_ok() {}
+                    let shown = SHOWN.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    if let Some(handle) = shown {
+                        handle.update(|_| {});
+                    }
+                }
+            });
+        *worker = spawned.is_ok().then_some(tx);
     }
 
     /// Sends the tooltip and menu again, with the counts now known.

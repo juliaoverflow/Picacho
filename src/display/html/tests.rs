@@ -260,6 +260,107 @@ fn open_trackers_are_not_loaded_even_with_remote_content_allowed() {
     server.join().unwrap();
 }
 
+/// With remote content allowed, what the person's policy withholds isn't
+/// loaded, whatever its size: a picture whose address carries their own
+/// address, one from a site they blocked, and the place a redirect leads
+/// when it's either. Each is counted, and a picture of a size withheld
+/// keeps an outline; the email's other pictures load.
+#[test]
+fn the_persons_own_tracker_policy_is_kept_with_remote_content_allowed() {
+    use crate::manage::spy_pixels::{TrackerList, TrackerPolicy};
+    use md5::Digest as _;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let hash: String = md5::Md5::digest(b"ana.lima@example.org")
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let paths = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen = paths.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = stop.clone();
+    let redirect_to = format!("{origin}/ad.png?m={hash}");
+    let server = std::thread::spawn(move || {
+        while !stopped.load(Ordering::Relaxed) {
+            let Ok((mut socket, _)) = listener.accept() else {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            };
+            socket.set_nonblocking(false).unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut request = [0; 4096];
+            let Ok(len) = socket.read(&mut request) else {
+                continue;
+            };
+            let request = String::from_utf8_lossy(&request[..len]);
+            let path = request.split(' ').nth(1).unwrap_or("").to_owned();
+            seen.lock().unwrap().push(path.clone());
+            if path == "/r.gif" {
+                let _ = write!(
+                    socket,
+                    "HTTP/1.1 302 Found\r\nLocation: {redirect_to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            } else {
+                let _ = write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+            }
+        }
+    });
+    let mut list = TrackerList::default();
+    assert!(list.add("127.0.0.1/blocked"));
+    let policy = Arc::new(TrackerPolicy::new(&list, ["Ana.Lima@Example.org"]));
+    let html = format!(
+        "<img src='{origin}/logo.png' width='200' height='50'>\
+         <img id='personal' src='{origin}/banner.png?e=ana.lima%40example.org' width='600' height='200'>\
+         <img src='{origin}/blocked/hero.jpg' width='600' height='300'>\
+         <img src='{origin}/r.gif' width='600' height='100'>"
+    );
+    let mut email = EmailDocument::with_policy(
+        &html,
+        Default::default(),
+        false,
+        super::document::Tone::Light,
+        policy,
+    );
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        email.layout(400);
+        if email.blocked_trackers().count == 3 && paths.lock().unwrap().len() >= 2 {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "{:?}, requested {:?}",
+            email.blocked_trackers(),
+            paths.lock().unwrap()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    email.layout(400);
+    let trackers = email.blocked_trackers();
+    assert_eq!(trackers.count, 3, "{trackers:?}");
+    assert!(trackers.listed && trackers.identifying, "{trackers:?}");
+    assert!(trackers.providers.is_empty());
+    let mut requested = paths.lock().unwrap().clone();
+    requested.sort();
+    assert_eq!(requested, ["/logo.png", "/r.gif"]);
+    let withheld = email
+        .doc
+        .query_selector("img[data-picacho-withheld]")
+        .unwrap()
+        .unwrap();
+    assert_eq!(Some(withheld), email.doc.get_element_by_id("personal"));
+    drop(email);
+    stop.store(true, Ordering::Relaxed);
+    server.join().unwrap();
+}
+
 #[test]
 fn only_web_and_email_links_are_opened() {
     for url in [
@@ -296,6 +397,7 @@ fn unsafe_resource_schemes_and_credentials_are_refused() {
     let cancelled = Arc::new(AtomicBool::new(false));
     let resources = resources::Resources::new(
         false,
+        crate::manage::spy_pixels::built_in(),
         Default::default(),
         Arc::new(AtomicBool::new(false)),
         cancelled.clone(),
@@ -970,6 +1072,28 @@ fn svg_images_naming_files_are_not_loaded() {
         assert_eq!(has_href, kept, "{id}");
     }
     email.layout(400);
+}
+
+/// A picture named through another prefix for XLink (`x:href`), or in an
+/// element with a prefix (`<x:image>`), which HTML's parser leaves in the
+/// name but usvg reads through its `xmlns:`, is checked as `href` is.
+#[test]
+fn svg_images_under_other_prefixes_are_checked() {
+    let html = r#"<p>x</p><svg width="10" height="10" xmlns:x="http://www.w3.org/1999/xlink" xmlns:s="http://www.w3.org/2000/svg"><image id="attr" x:href="/etc/passwd" width="2" height="2"/><s:image id="element" href="/etc/passwd" width="2" height="2"/></svg>"#;
+    let email = EmailDocument::new(html, true);
+    for id in ["attr", "element"] {
+        let node = email
+            .doc
+            .query_selector(&format!("#{id}"))
+            .unwrap()
+            .unwrap();
+        let element = email.doc.get_node(node).unwrap().element_data().unwrap();
+        let has_href = element
+            .attrs()
+            .iter()
+            .any(|a| a.name.local.rsplit(':').next() == Some("href"));
+        assert!(!has_href, "{id}");
+    }
 }
 
 /// Markup written as text in an HTML raw text element inside an `<svg>`

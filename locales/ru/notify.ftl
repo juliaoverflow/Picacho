@@ -81,3 +81,7 @@ notify-an-outbox-message-wasnt-sent = Сообщение из исходящих
 notify-its-in-the-outbox = Оно ждёт в исходящих.
 
 notify-its-in-the-outbox-2 = { $subject }: { $error } Оно ждёт в исходящих.
+
+notify-picacho-is-locked-with-a-security-key = Picacho заблокирован ключом безопасности
+
+notify-open-picacho-and-unlock-it = Почта не проверяется, пока вы не откроете Picacho и не разблокируете его ключом безопасности.

@@ -140,10 +140,20 @@ fn importing() -> bool {
 /// and every source's put together (`cached_events`).
 #[derive(Default)]
 pub struct EventCache {
-    by_key: HashMap<String, (Arc<str>, Events)>,
+    /// By key: the store's preference revision they were read at, a hash
+    /// of the text they were parsed from (not the text, which can be
+    /// megabytes), and the events.
+    by_key: HashMap<String, (u64, u64, Events)>,
+    /// Other lists of the calendar sources (calendars, task lists, tasks),
+    /// parsed, by key, with the preference revision they were read at
+    /// (`Backend::parsed_cal_pref`).
+    lists: HashMap<String, (u64, Arc<dyn std::any::Any + Send + Sync>)>,
     /// Each source's events it was made from (the same `Arc`s, so an
     /// unchanged source is told apart by them), and the events together.
     merged: Option<(Vec<Events>, Events)>,
+    /// The same for the open tasks and the done ones, by key (`TASKS`,
+    /// `TASKS_DONE`): every source's together (`Backend::merged_tasks`).
+    merged_tasks: HashMap<&'static str, (Vec<Events>, Events)>,
 }
 
 /// `base`'s key in the calendar source worked within (`pim_sources`).
@@ -305,9 +315,9 @@ impl Backend {
                 .flat_map(|id| self.in_calendar_source(&id, || self.calendars()))
                 .collect();
         }
-        self.cal_pref(CALENDARS)
-            .and_then(|j| serde_json::from_str(&j).ok())
-            .unwrap_or_default()
+        self.parsed_cal_pref::<Vec<caldav::Calendar>>(CALENDARS)
+            .as_ref()
+            .clone()
     }
     /// Every source's calendars, each with the account it's on
     /// (`calendar_source_label`), for choosing one and telling them apart.
@@ -363,16 +373,60 @@ impl Backend {
             return merged;
         }
         let at = key(EVENTS);
-        let text = self.store.preference(&at).unwrap_or_default();
-        let mut cache = self.calendar_cache.lock().unwrap();
-        if let Some((saved, events)) = cache.by_key.get(&at)
-            && **saved == *text
+        // Nothing kept changed since they were read: not read again (the
+        // calendar asks as it draws, each frame). A list kept a row an
+        // event: other preferences written as mail syncs don't count.
+        let revision = self.store.revision_of(&at);
+        if let Some((seen, _, events)) = self.calendar_cache.lock().unwrap().by_key.get(&at)
+            && *seen == revision
         {
             return events.clone();
         }
+        let text = self.store.preference(&at).unwrap_or_default();
+        let hash = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            text.hash(&mut h);
+            h.finish()
+        };
+        let mut cache = self.calendar_cache.lock().unwrap();
+        if let Some((seen, saved, events)) = cache.by_key.get_mut(&at)
+            && *saved == hash
+        {
+            *seen = revision;
+            return events.clone();
+        }
         let events: Arc<Vec<Stored>> = Arc::new(serde_json::from_str(&text).unwrap_or_default());
-        cache.by_key.insert(at, (text.into(), events.clone()));
+        cache.by_key.insert(at, (revision, hash, events.clone()));
         events
+    }
+    /// Preference `base` of the calendar source worked within, parsed: read
+    /// again only once the store's preferences changed (the Tasks view
+    /// asks for its lists as it draws, each frame).
+    pub(crate) fn parsed_cal_pref<T>(&self, base: &str) -> Arc<T>
+    where
+        T: serde::de::DeserializeOwned + Default + Send + Sync + 'static,
+    {
+        let at = key(base);
+        let revision = self.store.revision_of(&at);
+        if let Some((seen, parsed)) = self.calendar_cache.lock().unwrap().lists.get(&at)
+            && *seen == revision
+            && let Ok(parsed) = parsed.clone().downcast::<T>()
+        {
+            return parsed;
+        }
+        let parsed: Arc<T> = Arc::new(
+            self.store
+                .preference(&at)
+                .and_then(|j| serde_json::from_str(&j).ok())
+                .unwrap_or_default(),
+        );
+        self.calendar_cache
+            .lock()
+            .unwrap()
+            .lists
+            .insert(at, (revision, parsed.clone()));
+        parsed
     }
     pub(super) fn save_events(&self, mut events: Vec<Stored>) -> Result<()> {
         // Outside any source, every source's events would be read together
@@ -382,7 +436,8 @@ impl Backend {
             "events were saved outside any calendar source"
         );
         events.sort_by_key(|s| s.event.start);
-        self.set_cal_pref(EVENTS, &serde_json::to_string(&events)?)?;
+        // A row an event, without them all as one JSON text.
+        self.store.set_records(&key(EVENTS), &events)?;
         crate::manage::widgets::publish_soon(self.store.clone());
         Ok(())
     }
@@ -460,9 +515,9 @@ impl Backend {
                 .flat_map(|id| self.in_calendar_source(&id, || self.task_lists()))
                 .collect();
         }
-        self.cal_pref(TASK_LISTS)
-            .and_then(|j| serde_json::from_str(&j).ok())
-            .unwrap_or_default()
+        self.parsed_cal_pref::<Vec<caldav::Calendar>>(TASK_LISTS)
+            .as_ref()
+            .clone()
     }
     /// Makes `href` the calendar new events go to, and its source the one
     /// they go to.
@@ -2241,18 +2296,45 @@ impl Backend {
     }
     /// Open tasks from the calendar server, soonest due first.
     pub fn calendar_tasks(&self) -> Vec<Stored> {
-        if !within_one() {
-            let mut all: Vec<Stored> = self
-                .calendar_source_ids()
-                .into_iter()
-                .flat_map(|id| self.in_calendar_source(&id, || self.calendar_tasks()))
-                .collect();
-            caldav::sort_tasks(&mut all);
-            return all;
+        self.cached_tasks().as_ref().clone()
+    }
+    /// The open tasks as `calendar_tasks` lists them, shared rather than
+    /// copied: parsed and put together only once they changed (the Tasks
+    /// view asks as it draws).
+    pub(crate) fn cached_tasks(&self) -> Arc<Vec<Stored>> {
+        self.merged_tasks(TASKS, caldav::sort_tasks)
+    }
+    /// List `base` (`TASKS` or `TASKS_DONE`) of the calendar source worked
+    /// within, or outside any every source's together sorted with `sort`,
+    /// put together again only when one of them changed.
+    pub(crate) fn merged_tasks(
+        &self,
+        base: &'static str,
+        sort: fn(&mut [Stored]),
+    ) -> Arc<Vec<Stored>> {
+        if within_one() {
+            return self.parsed_cal_pref::<Vec<Stored>>(base);
         }
-        self.cal_pref(TASKS)
-            .and_then(|j| serde_json::from_str(&j).ok())
-            .unwrap_or_default()
+        let parts: Vec<Arc<Vec<Stored>>> = self
+            .calendar_source_ids()
+            .into_iter()
+            .map(|id| self.in_calendar_source(&id, || self.merged_tasks(base, sort)))
+            .collect();
+        if parts.len() == 1 {
+            return parts[0].clone();
+        }
+        let mut cache = self.calendar_cache.lock().unwrap();
+        if let Some((from, merged)) = cache.merged_tasks.get(base)
+            && from.len() == parts.len()
+            && from.iter().zip(&parts).all(|(a, b)| Arc::ptr_eq(a, b))
+        {
+            return merged.clone();
+        }
+        let mut all: Vec<Stored> = parts.iter().flat_map(|p| p.iter().cloned()).collect();
+        sort(&mut all);
+        let merged = Arc::new(all);
+        cache.merged_tasks.insert(base, (parts, merged.clone()));
+        merged
     }
     /// Reads the open tasks again: CalDAV servers' VTODOs, or a JMAP
     /// server's tasks (JMAP for Task Lists), where it keeps them.
@@ -2816,6 +2898,14 @@ impl Backend {
         let server = self
             .calendar_server()
             .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
+        // Recorded for Settings → Developer → Sync Diagnostics.
+        let source = crate::manage::diagnostics::calendar_source(&server);
+        crate::manage::diagnostics::record_pim(&self.store, "calendar", &source, || {
+            self.sync_calendar_from(server)
+        })
+    }
+    /// Reads one source's calendars and events again, from `server`.
+    fn sync_calendar_from(&self, server: caldav::Server) -> Result<usize> {
         if server.feed {
             return self.sync_feed(&server);
         }
@@ -3531,7 +3621,7 @@ impl Backend {
         let plain = {
             let lock = self.account_lock(&a.id);
             let _operation = lock.lock().unwrap();
-            self.plaintext(a, &raw)?.1
+            self.plaintext(a, raw)?.1
         };
         Ok(ical::from_message(&plain))
     }
@@ -3626,9 +3716,12 @@ impl Backend {
             &reply,
             &m.message_id,
         );
-        // A recipient rule requiring encryption: no answer goes (nor is
-        // filed) in the clear (`compose_rules`).
-        self.refuse_cleartext(a, &me, std::slice::from_ref(&organizer.email), None)?;
+        // A recipient rule requiring encryption: the answer goes encrypted
+        // to the organizer, and isn't filed when it can't be
+        // (`compose_rules`).
+        let raw = self
+            .protect_raw_for_rules(a, &me, std::slice::from_ref(&organizer.email), &raw)?
+            .into_owned();
         if internal && self.calendar_server().is_some() {
             // Between Proton users the calendar's answer comes first and
             // the mail is bookkeeping, as in Proton's apps: when Proton
@@ -4563,9 +4656,10 @@ impl Backend {
             &calendar,
             "",
         );
-        // Refused for everyone before it goes to anyone, where a recipient
-        // rule requires encrypting mail to one of them.
-        self.refuse_cleartext(a, &me, &guests, None)?;
+        // Where a recipient rule requires encrypting mail to some guests,
+        // each of them must be encrypted to before it goes to anyone; each
+        // copy is then encrypted to its guest (`send_raw`).
+        self.check_rules_sendable(a, &me, &guests)?;
         for guest in &guests {
             self.send_raw(a, &me, guest, &raw)?;
         }
@@ -4582,9 +4676,9 @@ impl Backend {
                 && to.contains('@'),
             t!("manage-calendar-isnt-a-valid-address", to = to)
         );
-        // Invitations and answers go as they are, unencrypted: never to
-        // someone a recipient rule requires encrypting mail to.
-        self.refuse_cleartext(a, from, &[to.to_owned()], Some(raw))?;
+        // Invitations and answers to someone a recipient rule requires
+        // encrypting mail to go encrypted to them, or not at all.
+        let raw: &[u8] = &self.protect_raw_for_rules(a, from, &[to.to_owned()], raw)?;
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         match a.provider {

@@ -152,6 +152,15 @@ impl MessageWindow {
             .is_none_or(|app| app.read(cx).clean_links)
     }
 
+    /// What isn't loaded as a tracker, as in the app's reader.
+    fn tracker_policy(&self, cx: &App) -> Arc<crate::manage::spy_pixels::TrackerPolicy> {
+        self.app
+            .upgrade()
+            .map_or_else(crate::manage::spy_pixels::built_in, |app| {
+                app.read(cx).tracker_policy()
+            })
+    }
+
     /// The message shown.
     pub(super) fn mail(&self) -> &Mail {
         &self.mail
@@ -460,11 +469,22 @@ impl Render for MessageWindow {
             let shown = shown.clone();
             let blocked = self.options.block_remote;
             let clean = self.clean_links(cx);
+            let policy = self.tracker_policy(cx);
             self.html.update(cx, |view, cx| {
+                view.set_tracker_policy(&policy, cx);
                 view.set_content(&shown, &m.inline, &m.account, blocked, dark, clean, cx)
             });
             body = body.child(self.html.clone());
         } else {
+            // Shown as text now (or never as HTML): the HTML document, its
+            // worker and its pictures go.
+            if self.html.read(cx).has_document() {
+                self.html.update(cx, |view, cx| {
+                    view.clear(cx);
+                    view.release(window);
+                });
+                self.shown_html = None;
+            }
             let text = m.body.as_deref().unwrap_or_default();
             let clean = self.clean_links(cx);
             let key = {

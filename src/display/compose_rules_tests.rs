@@ -381,3 +381,106 @@ fn rules_changed_in_settings_apply_to_open_drafts(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(!composer.read_with(cx, |c, _| c.draft.formatted));
 }
+
+#[gpui::test]
+fn reopened_drafts_follow_the_rules_but_keep_what_was_chosen_by_hand(cx: &mut TestAppContext) {
+    let (view, cx, store) = two_accounts(cx);
+    options_with(
+        &view,
+        vec![ComposeRule {
+            format: FormatChoice::Plain,
+            signature: SignatureChoice::Custom,
+            signature_text: "Kernel hacker".into(),
+            patterns: vec!["lists.kernel.org".into()],
+            ..ComposeRule::new()
+        }],
+        cx,
+    );
+    let account = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+    let reopen = |d: Draft, cx: &mut VisualTestContext| {
+        store.save_draft(&d).unwrap();
+        view.update_in(cx, |this, w, cx| this.open_draft(d.clone(), w, cx));
+        cx.run_until_parked();
+        view.read_with(cx, |this, cx| {
+            this.composers
+                .iter()
+                .find(|c| c.read(cx).draft.id == d.id)
+                .cloned()
+                .expect("opened")
+        })
+    };
+    let base = |id: &str| Draft {
+        id: id.into(),
+        account: account.clone(),
+        to: "dev@lists.kernel.org".into(),
+        subject: "Patch".into(),
+        body: "Hi".into(),
+        html: "<div>Hi</div>".into(),
+        formatted: true,
+        ..Draft::default()
+    };
+    // Written under rules before this one, its format not chosen by hand:
+    // plain now, with the rule's signature.
+    let c = reopen(
+        Draft {
+            rules: Some(Default::default()),
+            ..base("under-rules")
+        },
+        cx,
+    );
+    assert!(!c.read_with(cx, |c, _| c.draft.formatted));
+    let text = body(&c, cx);
+    assert!(
+        text.starts_with("Hi") && text.contains("Kernel hacker"),
+        "{text}"
+    );
+    // The usual signature it was written with becomes the rule's.
+    let c = reopen(
+        Draft {
+            body: "Hi\n\n-- \nSam".into(),
+            html: String::new(),
+            signature: "Sam".into(),
+            formatted: false,
+            rules: Some(Default::default()),
+            ..base("usual-signature")
+        },
+        cx,
+    );
+    let text = body(&c, cx);
+    assert!(
+        text.ends_with("-- \nKernel hacker") && !text.contains("Sam"),
+        "{text}"
+    );
+    // Formatting chosen by hand: kept.
+    let c = reopen(
+        Draft {
+            rules: Some(crate::manage::compose_rules::DraftRules {
+                format_by_hand: true,
+                ..Default::default()
+            }),
+            ..base("by-hand")
+        },
+        cx,
+    );
+    assert!(c.read_with(cx, |c, _| c.draft.formatted));
+    // Never under rules (another app's, or from before them): its format
+    // stays, and from then on counts as chosen by hand.
+    let c = reopen(base("before-rules"), cx);
+    c.read_with(cx, |c, _| {
+        assert!(c.draft.formatted);
+        assert!(c.draft.rules.is_some_and(|r| r.format_by_hand));
+    });
+    // A signature changed by hand stays.
+    let c = reopen(
+        Draft {
+            body: "Hi\n\n-- \nSam, on the road".into(),
+            html: String::new(),
+            signature: "Sam".into(),
+            rules: Some(Default::default()),
+            formatted: false,
+            ..base("own-signature")
+        },
+        cx,
+    );
+    assert!(body(&c, cx).ends_with("Sam, on the road"));
+}

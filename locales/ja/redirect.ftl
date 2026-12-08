@@ -35,3 +35,8 @@ redirect-sent-as-attachment = { $count ->
 redirect-canceled = リダイレクトをキャンセルしました
 
 redirect-failed = リダイレクトできませんでした: { $error }
+
+redirect-sent-encrypted = { $count ->
+        [1] 宛先ごとのルールに従い、暗号化したメッセージに添付して { $to } に送信しました
+       *[other] 宛先ごとのルールに従い、暗号化したメッセージに添付して { $count } 件のアドレスに送信しました: { $to }
+    }

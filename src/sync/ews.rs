@@ -83,9 +83,42 @@ pub fn esc(s: &str) -> String {
 fn b64(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
+/// Base64 in XML text (wrapped in lines, as Exchange sends it) decoded a
+/// piece at a time: an attachment's text isn't copied again without its
+/// line breaks first.
 fn unb64(text: &str) -> Result<Vec<u8>> {
-    let clean: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    Ok(base64::engine::general_purpose::STANDARD.decode(clean)?)
+    use base64::Engine as _;
+    let engine = &base64::engine::general_purpose::STANDARD;
+    let mut out = Vec::with_capacity(text.len() / 4 * 3 + 3);
+    // A multiple of 4: only the last piece may end in padding.
+    let mut piece = [0u8; 16 * 1024];
+    let mut n = 0;
+    for &b in text.as_bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        piece[n] = b;
+        n += 1;
+        if n == piece.len() {
+            engine.decode_vec(&piece[..n], &mut out)?;
+            n = 0;
+        }
+    }
+    if n > 0 {
+        engine.decode_vec(&piece[..n], &mut out)?;
+    }
+    Ok(out)
+}
+/// Appends `bytes` to `out` in base64, without a `String` of its own.
+fn b64_into(out: &mut Vec<u8>, bytes: &[u8]) {
+    use base64::Engine as _;
+    let len = base64::encoded_len(bytes.len(), true).unwrap_or(0);
+    let at = out.len();
+    out.resize(at + len, 0);
+    let written = base64::engine::general_purpose::STANDARD
+        .encode_slice(bytes, &mut out[at..])
+        .unwrap_or(0);
+    out.truncate(at + written);
 }
 
 // --- XML reading ------------------------------------------------------------
@@ -628,7 +661,7 @@ pub struct Session {
     /// id was last seen as: changes name it, as Exchange's schema wants.
     kinds: std::sync::Mutex<std::collections::HashMap<String, String>>,
     tls: crate::sync::trust::Tls,
-    /// The server's version was noted for Settings → Diagnostics (once a
+    /// The server's version was noted for Settings → Developer → Sync Diagnostics (once a
     /// session: every answer carries it).
     version_noted: std::sync::atomic::AtomicBool,
 }
@@ -839,7 +872,7 @@ fn post(
     url: &str,
     auth: &Auth,
     content_type: &str,
-    body: &[u8],
+    body: impl Into<bytes::Bytes>,
     binding: &Binding,
     reach: Reach,
 ) -> Result<(u16, Vec<u8>)> {
@@ -854,7 +887,7 @@ fn post_kept(
     url: &str,
     auth: &Auth,
     content_type: &str,
-    body: &[u8],
+    body: impl Into<bytes::Bytes>,
     binding: &Binding,
     reach: Reach,
     kept: Option<&std::sync::atomic::AtomicBool>,
@@ -882,7 +915,7 @@ fn send(
     url: &str,
     auth: &Auth,
     content_type: &str,
-    body: &[u8],
+    body: impl Into<bytes::Bytes>,
     binding: &Binding,
     reach: Reach,
     // A request's own time limit, or (None) the client's: a streaming
@@ -914,13 +947,16 @@ fn send_kept(
     url: &str,
     auth: &Auth,
     content_type: &str,
-    body: &[u8],
+    body: impl Into<bytes::Bytes>,
     binding: &Binding,
     reach: Reach,
     timeout: Option<Duration>,
     kept: Option<&std::sync::atomic::AtomicBool>,
 ) -> Result<reqwest::blocking::Response> {
     use std::sync::atomic::Ordering;
+    // Shared, not copied, by each request that carries it (NTLM's may
+    // send it twice).
+    let body: bytes::Bytes = body.into();
     let request =
         |authorization: Option<String>, with_body: bool| -> Result<reqwest::blocking::Response> {
             let mut b = http
@@ -933,7 +969,7 @@ fn send_kept(
                 b = b.header(reqwest::header::AUTHORIZATION, a);
             }
             b = if with_body {
-                b.body(body.to_vec())
+                b.body(body.clone())
             } else {
                 b.body(Vec::new())
             };
@@ -1082,16 +1118,51 @@ impl Session {
 
     /// The SOAP envelope around an operation.
     fn envelope(body: &str) -> String {
-        format!(
-            r#"<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="{SOAP}" xmlns:t="{TYPES}" xmlns:m="{MESSAGES}"><soap:Header><t:RequestServerVersion Version="{VERSION}"/></soap:Header><soap:Body>{body}</soap:Body></soap:Envelope>"#
-        )
+        let (head, tail) = Self::envelope_parts();
+        format!("{head}{body}{tail}")
+    }
+    /// The SOAP envelope's text before an operation and after it.
+    fn envelope_parts() -> (&'static str, &'static str) {
+        static HEAD: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+            format!(
+                r#"<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="{SOAP}" xmlns:t="{TYPES}" xmlns:m="{MESSAGES}"><soap:Header><t:RequestServerVersion Version="{VERSION}"/></soap:Header><soap:Body>"#
+            )
+        });
+        (HEAD.as_str(), "</soap:Body></soap:Envelope>")
     }
 
     /// Sends one EWS operation (`body`, the SOAP body's content) and
     /// returns the answer's body, its response messages checked: one in
     /// error fails the call unless `allow` lists its code.
     fn call(&self, body: &str, allow: &[&str]) -> Result<String> {
-        let envelope = Self::envelope(body);
+        self.call_with_mime(body, &[], "", allow)
+    }
+
+    /// `call` with a message's (or item's) MIME content in the middle of
+    /// the body (`before`, the content in base64, `after`): the request
+    /// is written once, into one buffer sent as it is, rather than as the
+    /// base64, the body around it, the envelope around that and a copy of
+    /// it all for the request (five times the message at once).
+    fn call_with_mime(
+        &self,
+        before: &str,
+        mime: &[u8],
+        after: &str,
+        allow: &[&str],
+    ) -> Result<String> {
+        let (head, tail) = Self::envelope_parts();
+        let mut envelope = Vec::with_capacity(
+            head.len()
+                + before.len()
+                + base64::encoded_len(mime.len(), true).unwrap_or(0)
+                + after.len()
+                + tail.len(),
+        );
+        envelope.extend_from_slice(head.as_bytes());
+        envelope.extend_from_slice(before.as_bytes());
+        b64_into(&mut envelope, mime);
+        envelope.extend_from_slice(after.as_bytes());
+        envelope.extend_from_slice(tail.as_bytes());
         let (status, bytes) = {
             // Only NTLM's sign-in is the connection's; other sign-ins go
             // with each request, which may then go side by side.
@@ -1102,14 +1173,18 @@ impl Session {
                 &self.url,
                 &self.auth,
                 "text/xml; charset=utf-8",
-                envelope.as_bytes(),
+                envelope,
                 &self.binding,
                 Reach::Server,
                 Some(&self.ntlm_kept),
             )?
         };
-        let answer = String::from_utf8_lossy(&bytes).into_owned();
+        // The answer's bytes become its text in place (an attachment's
+        // answer is up to `MOST`); only one that isn't UTF-8 is copied.
+        let answer = String::from_utf8(bytes)
+            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
         if (200..300).contains(&status)
+            && crate::sync::health::enabled()
             && !self
                 .version_noted
                 .load(std::sync::atomic::Ordering::Relaxed)
@@ -1121,7 +1196,7 @@ impl Session {
     }
 
     /// Notes the server's version (its SOAP header's `ServerVersionInfo`)
-    /// for Settings → Diagnostics.
+    /// for Settings → Developer → Sync Diagnostics.
     fn note_version(&self, version: &[(String, String)]) {
         let Ok(url) = url::Url::parse(&self.url) else {
             return;
@@ -1382,6 +1457,26 @@ impl Session {
         out.truncate(most);
         Ok(out)
     }
+    /// The ids of a folder's pinned items (Exchange's pin, as Outlook pins:
+    /// PR_RENEW_TIME from the year 4000 on), up to `most`.
+    pub fn pinned_ids(&self, folder: &str, most: usize) -> Result<Vec<String>> {
+        let answer = self.call(
+            &format!(r#"<m:FindItem Traversal="Shallow"><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape><m:IndexedPageItemView MaxEntriesReturned="{}" Offset="0" BasePoint="Beginning"/><m:Restriction><t:IsGreaterThanOrEqualTo><t:ExtendedFieldURI PropertyTag="0x0F02" PropertyType="SystemTime"/><t:FieldURIOrConstant><t:Constant Value="4000-01-01T00:00:00Z"/></t:FieldURIOrConstant></t:IsGreaterThanOrEqualTo></m:Restriction><m:ParentFolderIds>{}</m:ParentFolderIds></m:FindItem>"#, most.clamp(1, 1000), folder_id(folder)),
+            &[],
+        )?;
+        let doc = roxmltree::Document::parse(&answer)?;
+        Ok(find(doc.root(), "RootFolder")
+            .and_then(|r| child(r, "Items"))
+            .map(|items| {
+                items
+                    .children()
+                    .filter(|n| n.is_element())
+                    .map(|n| ItemId::of(n).id)
+                    .filter(|id| !id.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
     /// A conversation's messages in every folder but Deleted Items and
     /// Drafts (GetConversationItems, Exchange 2013 and later), up to 100.
     pub fn conversation(&self, id: &str) -> Result<Vec<Message>> {
@@ -1439,6 +1534,20 @@ impl Session {
     /// The MIME content of each of `ids` that is still there: (id, bytes).
     pub fn mimes(&self, ids: &[String]) -> Result<Vec<(String, Vec<u8>)>> {
         let mut out = Vec::new();
+        self.each_mime(ids, |id, mime| {
+            out.push((id, mime));
+            Ok(())
+        })?;
+        Ok(out)
+    }
+    /// `mimes`, each given to `each` as its batch of 20 is read rather
+    /// than all kept until the last: a whole address book's vCards (with
+    /// their photos) or a calendar's events needn't be in memory at once.
+    pub fn each_mime(
+        &self,
+        ids: &[String],
+        mut each: impl FnMut(String, Vec<u8>) -> Result<()>,
+    ) -> Result<()> {
         for chunk in ids.chunks(20) {
             let answer = self.call(
                 &format!(r#"<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:IncludeMimeContent>true</t:IncludeMimeContent></m:ItemShape><m:ItemIds>{}</m:ItemIds></m:GetItem>"#, item_ids(chunk)),
@@ -1453,10 +1562,10 @@ impl Session {
                 let content = child(item, "MimeContent")
                     .and_then(|c| c.text())
                     .unwrap_or_default();
-                out.push((id, unb64(content)?));
+                each(id, unb64(content)?)?;
             }
         }
-        Ok(out)
+        Ok(())
     }
     /// The text or HTML of each of `ids` that is still there, and the
     /// files it carries, without their contents (`item:Body` and
@@ -1681,22 +1790,23 @@ impl Session {
         let deferred = at
             .map(|at| format!(r#"<t:ExtendedProperty><t:ExtendedFieldURI PropertyTag="0x3FEF" PropertyType="SystemTime"/><t:Value>{}</t:Value></t:ExtendedProperty>"#, ews_time(at)))
             .unwrap_or_default();
-        let body = |folder: &str| {
-            format!(
-                r#"<m:CreateItem MessageDisposition="SendAndSaveCopy"><m:SavedItemFolderId>{folder}</m:SavedItemFolderId><m:Items><t:Message><t:MimeContent CharacterSet="UTF-8">{}</t:MimeContent>{deferred}</t:Message></m:Items></m:CreateItem>"#,
-                b64(raw)
+        let send = |folder: &str, allow: &[&str]| {
+            self.call_with_mime(
+                &format!(
+                    r#"<m:CreateItem MessageDisposition="SendAndSaveCopy"><m:SavedItemFolderId>{folder}</m:SavedItemFolderId><m:Items><t:Message><t:MimeContent CharacterSet="UTF-8">"#
+                ),
+                raw,
+                &format!(r#"</t:MimeContent>{deferred}</t:Message></m:Items></m:CreateItem>"#),
+                allow,
             )
         };
         if let Some(mailbox) = mailbox.map(str::trim).filter(|m| !m.is_empty()) {
-            let answer = self.call(
-                &body(&shared_folder_id("sentitems", mailbox)),
-                SHARED_SENT_REFUSED,
-            )?;
+            let answer = send(&shared_folder_id("sentitems", mailbox), SHARED_SENT_REFUSED)?;
             if !refused_any(&answer, SHARED_SENT_REFUSED) {
                 return Ok(true);
             }
         }
-        self.call(&body(&folder_id("sentitems")), &[])?;
+        send(&folder_id("sentitems"), &[])?;
         Ok(false)
     }
     /// The shared and others' mailboxes the account was given access to,
@@ -1724,7 +1834,7 @@ impl Session {
             &url,
             &self.auth,
             "text/xml; charset=utf-8",
-            request.as_bytes(),
+            request,
             &self.binding,
             Reach::Server,
         )?;
@@ -1740,8 +1850,10 @@ impl Session {
     /// Puts a message in `folder` as it was: delivered, not a draft
     /// (PR_MESSAGE_FLAGS set as it is made), read or not. Its id.
     pub fn import(&self, raw: &[u8], folder: &str, read: bool) -> Result<String> {
-        let answer = self.call(
-            &format!(r#"<m:CreateItem MessageDisposition="SaveOnly"><m:SavedItemFolderId>{}</m:SavedItemFolderId><m:Items><t:Message><t:MimeContent CharacterSet="UTF-8">{}</t:MimeContent><t:ExtendedProperty><t:ExtendedFieldURI PropertyTag="0x0E07" PropertyType="Integer"/><t:Value>{}</t:Value></t:ExtendedProperty></t:Message></m:Items></m:CreateItem>"#, folder_id(folder), b64(raw), if read { 1 } else { 0 }),
+        let answer = self.call_with_mime(
+            &format!(r#"<m:CreateItem MessageDisposition="SaveOnly"><m:SavedItemFolderId>{}</m:SavedItemFolderId><m:Items><t:Message><t:MimeContent CharacterSet="UTF-8">"#, folder_id(folder)),
+            raw,
+            &format!(r#"</t:MimeContent><t:ExtendedProperty><t:ExtendedFieldURI PropertyTag="0x0E07" PropertyType="Integer"/><t:Value>{}</t:Value></t:ExtendedProperty></t:Message></m:Items></m:CreateItem>"#, if read { 1 } else { 0 }),
             &[],
         )?;
         let doc = roxmltree::Document::parse(&answer)?;
@@ -1752,8 +1864,10 @@ impl Session {
     }
     /// Saves a draft in Drafts; its id.
     pub fn create_draft(&self, raw: &[u8]) -> Result<String> {
-        let answer = self.call(
-            &format!(r#"<m:CreateItem MessageDisposition="SaveOnly"><m:SavedItemFolderId>{}</m:SavedItemFolderId><m:Items><t:Message><t:MimeContent CharacterSet="UTF-8">{}</t:MimeContent></t:Message></m:Items></m:CreateItem>"#, folder_id("drafts"), b64(raw)),
+        let answer = self.call_with_mime(
+            &format!(r#"<m:CreateItem MessageDisposition="SaveOnly"><m:SavedItemFolderId>{}</m:SavedItemFolderId><m:Items><t:Message><t:MimeContent CharacterSet="UTF-8">"#, folder_id("drafts")),
+            raw,
+            r#"</t:MimeContent></t:Message></m:Items></m:CreateItem>"#,
             &[],
         )?;
         let doc = roxmltree::Document::parse(&answer)?;
@@ -2192,7 +2306,7 @@ impl Session {
                 &self.url,
                 &self.auth,
                 "text/xml; charset=utf-8",
-                request.as_bytes(),
+                request,
                 &self.binding,
                 Reach::Server,
                 None,
@@ -2782,7 +2896,7 @@ fn autodiscover_with(
                 &url,
                 auth,
                 "text/xml; charset=utf-8",
-                pox_request(&address).as_bytes(),
+                pox_request(&address),
                 &binding,
                 reach,
             ) {
@@ -2799,8 +2913,21 @@ fn autodiscover_with(
                 }
                 Err(_) => Found::Nothing,
             };
+            // Every server an answer names, the EWS one too (which is then
+            // signed in to), must be one the address's domain vouches for:
+            // the bare domain's website answers anonymously, and mustn't
+            // send the sign-in elsewhere.
+            let vouched = |next: &str| {
+                url::Url::parse(next).ok().is_some_and(|u| {
+                    u.host_str().is_some_and(|h| autodiscover_vouched(h, &home))
+                        && (crate::sync::discover::in_domain(
+                            u.host_str().unwrap_or_default(),
+                            &home,
+                        ) || !crate::sync::public_net::reaches_inside(&u))
+                })
+            };
             match found {
-                Found::Ews(url) => return Ok(Some(url)),
+                Found::Ews(url) if vouched(url.trim()) => return Ok(Some(url.trim().to_owned())),
                 Found::Address(next)
                     if next.contains('@')
                         && !next.eq_ignore_ascii_case(&address)
@@ -2814,13 +2941,7 @@ fn autodiscover_with(
                 Found::Server(next)
                     if (next.starts_with("https://")
                         || (cfg!(test) && next.starts_with("http://")))
-                        && url::Url::parse(&next).ok().is_some_and(|u| {
-                            u.host_str().is_some_and(|h| autodiscover_vouched(h, &home))
-                                && (crate::sync::discover::in_domain(
-                                    u.host_str().unwrap_or_default(),
-                                    &home,
-                                ) || !crate::sync::public_net::reaches_inside(&u))
-                        }) =>
+                        && vouched(&next) =>
                 {
                     queue.push_front(next)
                 }
@@ -2920,7 +3041,7 @@ fn soap_autodiscover(
         &url,
         auth,
         "text/xml; charset=utf-8",
-        request.as_bytes(),
+        request,
         binding,
         reach,
     ) {

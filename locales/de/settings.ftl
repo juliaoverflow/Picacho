@@ -533,3 +533,19 @@ settings-shared-mailboxes-looking = Suche läuft …
 settings-shared-mailboxes-none = Kein freigegebenes Postfach, das Sie hinzufügen könnten.
 
 settings-shared-mailboxes-add = Hinzufügen
+
+settings-search-placeholder = Einstellungen durchsuchen
+
+settings-search-results =
+    { $count ->
+        [one] Ein Ergebnis
+       *[other] { $count } Ergebnisse
+    }
+
+settings-search-nothing = Keine Einstellung passt zu „{ $query }“.
+
+settings-search-a-page = Einstellungsseite
+
+settings-search-under = Unter „{ $parent }“
+
+settings-search-change-to-show = Ändere „{ $parent }“, damit „{ $setting }“ erscheint.

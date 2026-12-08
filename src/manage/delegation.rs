@@ -93,6 +93,12 @@ pub fn shared_unreachable(e: &anyhow::Error) -> bool {
 /// Whether an error is a server's refusal to let the mailbox send as
 /// another (`REFUSALS`).
 pub fn refused(e: &anyhow::Error) -> bool {
+    mentions(e, REFUSALS)
+}
+
+/// Whether an error's text (its chain, up to `MAX_SCANNED`) mentions any
+/// of `needles` (lowercase), letters' case aside.
+pub fn mentions(e: &anyhow::Error, needles: &[&str]) -> bool {
     let mut text = format!("{e:#}");
     if text.len() > MAX_SCANNED {
         let mut end = MAX_SCANNED;
@@ -102,7 +108,7 @@ pub fn refused(e: &anyhow::Error) -> bool {
         text.truncate(end);
     }
     let text = text.to_lowercase();
-    REFUSALS.iter().any(|r| text.contains(r))
+    needles.iter().any(|r| text.contains(r))
 }
 
 /// The server wouldn't let `account` send as `mailbox`: what permission to
@@ -137,11 +143,19 @@ impl std::error::Error for Denied {}
 /// error as it is.
 pub fn explain(a: &Account, d: &Draft, e: anyhow::Error) -> anyhow::Error {
     match of(a, d) {
-        Some(i) if e.downcast_ref::<Denied>().is_none() && refused(&e) => e.context(Denied {
-            account: a.email.clone(),
-            mailbox: i.email.trim().to_owned(),
-            delegation: i.delegation,
-        }),
+        // A refused plus address (`subaddress::Refused`) is said as that.
+        Some(i)
+            if e.downcast_ref::<Denied>().is_none()
+                && e.downcast_ref::<crate::manage::subaddress::Refused>()
+                    .is_none()
+                && refused(&e) =>
+        {
+            e.context(Denied {
+                account: a.email.clone(),
+                mailbox: i.email.trim().to_owned(),
+                delegation: i.delegation,
+            })
+        }
         _ => e,
     }
 }

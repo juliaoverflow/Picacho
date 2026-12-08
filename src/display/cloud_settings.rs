@@ -494,12 +494,13 @@ impl MailApp {
             }
         }
         let mut rows = rows.row(self.setting_row(t!("cloud-settings-kind"), "", kinds));
-        if ui.kind.uses_account() {
-            let accounts = self.cloud_accounts(ui.kind);
-            rows =
-                if accounts.is_empty() {
+        // What each kind of storage asks for.
+        let fields = |mut rows: Rows, kind: CloudKind| -> Rows {
+            if kind.uses_account() {
+                let accounts = self.cloud_accounts(kind);
+                rows = if accounts.is_empty() {
                     rows.row(div().text_size(c.ts(12.)).text_color(rgb(c.muted)).child(
-                        match ui.kind {
+                        match kind {
                             CloudKind::GoogleDrive => t!("cloud-settings-no-google-account"),
                             CloudKind::ProtonDrive => t!("cloud-settings-no-proton-account"),
                             _ => t!("cloud-settings-no-graph-account"),
@@ -524,7 +525,7 @@ impl MailApp {
                         .max_w(px(460.));
                     rows.row(self.setting_row(
                         t!("cloud-settings-account"),
-                        if ui.kind == CloudKind::ProtonDrive {
+                        if kind == CloudKind::ProtonDrive {
                             t!("cloud-settings-proton-account-caption")
                         } else {
                             t!("cloud-settings-account-caption")
@@ -532,162 +533,181 @@ impl MailApp {
                         choices,
                     ))
                 };
-            rows = rows.row(self.setting_row(
-                t!("cloud-settings-folder"),
-                "",
-                text_field("cloud-folder", &ui.folder),
-            ));
-        } else if ui.kind == CloudKind::Dropbox {
-            let connected = (saved.kind == CloudKind::Dropbox && saved.configured())
-                .then(|| saved.user.clone());
-            let registered = crate::sync::app_config::get(crate::manage::cloud::dropbox::APP_KEY)
-                .is_some_and(|k| !k.trim().is_empty());
-            rows = rows.row(
-                self.setting_row(
-                    t!("cloud-settings-account"),
-                    t!("cloud-settings-dropbox-caption"),
-                    div()
-                        .text_size(c.ts(12.))
-                        .text_color(rgb(c.muted))
-                        .child(match connected {
-                            Some(account) => {
-                                t!("cloud-settings-dropbox-connected", account = account)
-                            }
-                            None if registered => {
-                                t!("cloud-settings-dropbox-not-connected").to_owned()
-                            }
-                            None => t!("cloud-settings-dropbox-not-registered").to_owned(),
-                        }),
-                ),
-            );
-            rows = rows.row(self.setting_row(
-                t!("cloud-settings-folder"),
-                t!("cloud-settings-folder-caption"),
-                text_field("cloud-folder", &ui.folder),
-            ));
-        } else if ui.kind == CloudKind::ICloudDrive {
-            rows = rows
-                .row(
-                    div()
-                        .text_size(c.ts(12.))
-                        .text_color(rgb(c.muted))
-                        .child(t!("cloud-settings-icloud-explained")),
-                )
-                .row(self.setting_row(
+                rows = rows.row(self.setting_row(
+                    t!("cloud-settings-folder"),
+                    "",
+                    text_field("cloud-folder", &ui.folder),
+                ));
+            } else if kind == CloudKind::Dropbox {
+                let connected = (saved.kind == CloudKind::Dropbox && saved.configured())
+                    .then(|| saved.user.clone());
+                let registered =
+                    crate::sync::app_config::get(crate::manage::cloud::dropbox::APP_KEY)
+                        .is_some_and(|k| !k.trim().is_empty());
+                rows =
+                    rows.row(self.setting_row(
+                        t!("cloud-settings-account"),
+                        t!("cloud-settings-dropbox-caption"),
+                        div().text_size(c.ts(12.)).text_color(rgb(c.muted)).child(
+                            match connected {
+                                Some(account) => {
+                                    t!("cloud-settings-dropbox-connected", account = account)
+                                }
+                                None if registered => {
+                                    t!("cloud-settings-dropbox-not-connected").to_owned()
+                                }
+                                None => t!("cloud-settings-dropbox-not-registered").to_owned(),
+                            },
+                        ),
+                    ));
+                rows = rows.row(self.setting_row(
                     t!("cloud-settings-folder"),
                     t!("cloud-settings-folder-caption"),
                     text_field("cloud-folder", &ui.folder),
                 ));
-        } else if ui.kind == CloudKind::S3 {
-            rows = rows
-                .row(self.setting_row(
-                    t!("cloud-settings-endpoint"),
-                    t!("cloud-settings-endpoint-caption"),
-                    text_field("cloud-url", &ui.url),
-                ))
-                .row(self.setting_row(
-                    t!("cloud-settings-bucket"),
-                    "",
-                    text_field("cloud-bucket", &ui.bucket),
-                ))
-                .row(self.setting_row(
-                    t!("cloud-settings-region"),
-                    t!("cloud-settings-region-caption"),
-                    text_field("cloud-region", &ui.region),
-                ))
-                .row(self.setting_row(
-                    t!("cloud-settings-access-key"),
-                    "",
-                    text_field("cloud-user", &ui.user),
-                ))
-                .row(self.setting_row(
-                    t!("cloud-settings-secret-key"),
-                    if saved.configured() && saved.kind == CloudKind::S3 {
-                        t!("cloud-settings-password-kept")
-                    } else {
-                        ""
-                    },
-                    text_field("cloud-password", &ui.password),
-                ))
-                .row(self.setting_row(
-                    t!("cloud-settings-folder"),
-                    t!("cloud-settings-folder-caption"),
-                    text_field("cloud-folder", &ui.folder),
-                ))
-                .row(self.setting_row(
+            } else if kind == CloudKind::ICloudDrive {
+                rows = rows
+                    .row(
+                        div()
+                            .text_size(c.ts(12.))
+                            .text_color(rgb(c.muted))
+                            .child(t!("cloud-settings-icloud-explained")),
+                    )
+                    .row(self.setting_row(
+                        t!("cloud-settings-folder"),
+                        t!("cloud-settings-folder-caption"),
+                        text_field("cloud-folder", &ui.folder),
+                    ));
+            } else if kind == CloudKind::S3 {
+                rows = rows
+                    .row(self.setting_row(
+                        t!("cloud-settings-endpoint"),
+                        t!("cloud-settings-endpoint-caption"),
+                        text_field("cloud-url", &ui.url),
+                    ))
+                    .row(self.setting_row(
+                        t!("cloud-settings-bucket"),
+                        "",
+                        text_field("cloud-bucket", &ui.bucket),
+                    ))
+                    .row(self.setting_row(
+                        t!("cloud-settings-region"),
+                        t!("cloud-settings-region-caption"),
+                        text_field("cloud-region", &ui.region),
+                    ))
+                    .row(self.setting_row(
+                        t!("cloud-settings-access-key"),
+                        "",
+                        text_field("cloud-user", &ui.user),
+                    ))
+                    .row(self.setting_row(
+                        t!("cloud-settings-secret-key"),
+                        if saved.configured() && saved.kind == CloudKind::S3 {
+                            t!("cloud-settings-password-kept")
+                        } else {
+                            ""
+                        },
+                        text_field("cloud-password", &ui.password),
+                    ))
+                    .row(self.setting_row(
+                        t!("cloud-settings-folder"),
+                        t!("cloud-settings-folder-caption"),
+                        text_field("cloud-folder", &ui.folder),
+                    ))
+                    .row(self.setting_row(
+                        t!("cloud-settings-public-address"),
+                        t!("cloud-settings-s3-public-address-caption"),
+                        text_field("cloud-public", &ui.public_url),
+                    ));
+            } else {
+                rows = rows
+                    .row(self.setting_row(
+                        if kind == CloudKind::Nextcloud {
+                            t!("cloud-settings-server-address")
+                        } else {
+                            t!("cloud-settings-folder-address")
+                        },
+                        "",
+                        text_field("cloud-url", &ui.url),
+                    ))
+                    .row(self.setting_row(
+                        t!("cloud-settings-user-name"),
+                        "",
+                        text_field("cloud-user", &ui.user),
+                    ))
+                    .row(self.setting_row(
+                        t!("cloud-settings-app-password"),
+                        if saved.configured() && saved.kind.uses_password() {
+                            t!("cloud-settings-password-kept")
+                        } else {
+                            ""
+                        },
+                        text_field("cloud-password", &ui.password),
+                    ))
+                    .row(self.setting_row(
+                        t!("cloud-settings-folder"),
+                        t!("cloud-settings-folder-caption"),
+                        text_field("cloud-folder", &ui.folder),
+                    ));
+            }
+            if kind == CloudKind::WebDav {
+                rows = rows.row(self.setting_row(
                     t!("cloud-settings-public-address"),
-                    t!("cloud-settings-s3-public-address-caption"),
+                    t!("cloud-settings-public-address-caption"),
                     text_field("cloud-public", &ui.public_url),
                 ));
-        } else {
-            rows = rows
-                .row(self.setting_row(
-                    if ui.kind == CloudKind::Nextcloud {
-                        t!("cloud-settings-server-address")
-                    } else {
-                        t!("cloud-settings-folder-address")
+            }
+            let choices = Self::expire_choices(kind);
+            if !choices.is_empty() {
+                let expire = self
+                    .segmented(
+                        "cloud-expire",
+                        choices
+                            .iter()
+                            .map(|&days| {
+                                (
+                                    if days == 0 {
+                                        t!("cloud-settings-never").to_owned()
+                                    } else {
+                                        t!("cloud-settings-days", days = days)
+                                    },
+                                    act(CloudAction::Expire(days)),
+                                    ui.expire_days == days,
+                                )
+                            })
+                            .collect(),
+                        cx,
+                    )
+                    .max_w(px(360.));
+                rows = rows.row(self.setting_row(
+                    t!("cloud-settings-links-expire"),
+                    match kind {
+                        CloudKind::S3 => t!("cloud-settings-s3-links-expire-caption"),
+                        CloudKind::Dropbox => t!("cloud-settings-dropbox-links-expire-caption"),
+                        _ => "",
                     },
-                    "",
-                    text_field("cloud-url", &ui.url),
-                ))
-                .row(self.setting_row(
-                    t!("cloud-settings-user-name"),
-                    "",
-                    text_field("cloud-user", &ui.user),
-                ))
-                .row(self.setting_row(
-                    t!("cloud-settings-app-password"),
-                    if saved.configured() && saved.kind.uses_password() {
-                        t!("cloud-settings-password-kept")
-                    } else {
-                        ""
-                    },
-                    text_field("cloud-password", &ui.password),
-                ))
-                .row(self.setting_row(
-                    t!("cloud-settings-folder"),
-                    t!("cloud-settings-folder-caption"),
-                    text_field("cloud-folder", &ui.folder),
+                    expire,
                 ));
-        }
-        if ui.kind == CloudKind::WebDav {
-            rows = rows.row(self.setting_row(
-                t!("cloud-settings-public-address"),
-                t!("cloud-settings-public-address-caption"),
-                text_field("cloud-public", &ui.public_url),
-            ));
-        }
-        let choices = Self::expire_choices(ui.kind);
-        if !choices.is_empty() {
-            let expire = self
-                .segmented(
-                    "cloud-expire",
-                    choices
-                        .iter()
-                        .map(|&days| {
-                            (
-                                if days == 0 {
-                                    t!("cloud-settings-never").to_owned()
-                                } else {
-                                    t!("cloud-settings-days", days = days)
-                                },
-                                act(CloudAction::Expire(days)),
-                                ui.expire_days == days,
-                            )
-                        })
-                        .collect(),
-                    cx,
-                )
-                .max_w(px(360.));
-            rows = rows.row(self.setting_row(
-                t!("cloud-settings-links-expire"),
-                match ui.kind {
-                    CloudKind::S3 => t!("cloud-settings-s3-links-expire-caption"),
-                    CloudKind::Dropbox => t!("cloud-settings-dropbox-links-expire-caption"),
-                    _ => "",
-                },
-                expire,
-            ));
+            }
+            rows
+        };
+        rows = fields(rows, ui.kind);
+        // The other kinds' fields, for Settings' search.
+        for other in [
+            CloudKind::Nextcloud,
+            CloudKind::WebDav,
+            CloudKind::GoogleDrive,
+            CloudKind::OneDrive,
+            CloudKind::ProtonDrive,
+            CloudKind::Dropbox,
+            CloudKind::S3,
+            CloudKind::ICloudDrive,
+        ] {
+            if other != ui.kind && other.available_here() {
+                rows = self.shown_with(rows, false, t!("cloud-settings-kind"), |rows| {
+                    fields(rows, other)
+                });
+            }
         }
         let status = match (&ui.status, ui.checking || ui.connecting) {
             // Proton Drive: no browser, only a check over the session.

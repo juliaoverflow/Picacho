@@ -17,6 +17,8 @@ mod authoring;
 mod autocrypt;
 #[path = "composer/available_times.rs"]
 mod available_times;
+#[path = "composer/dictation.rs"]
+mod dictation;
 #[path = "composer/message_options.rs"]
 mod message_options;
 #[path = "composer/preview.rs"]
@@ -44,7 +46,9 @@ actions!(
         SaveDraft,
         SendDraft,
         TogglePreview,
-        FindInDraft
+        FindInDraft,
+        /// Starts or stops dictating into the body (`composer/dictation.rs`).
+        Dictate
     ]
 );
 
@@ -177,6 +181,9 @@ pub(super) struct Composer {
     unformatted: Option<(String, String)>,
     /// The address being written for a link (⌘K) in the formatted editor.
     link_input: Option<Entity<InputState>>,
+    /// What the link's field says, heard while it is open (replaced with
+    /// the next field, not kept for every one opened).
+    link_subscription: Option<Subscription>,
     rich_paste: Option<RichPaste>,
     pub(super) show_cc: bool,
     pub(super) show_bcc: bool,
@@ -194,6 +201,9 @@ pub(super) struct Composer {
     plus_tag: Entity<InputState>,
     /// The tag's field shows, though empty: a tag was asked for.
     plus_tag_open: bool,
+    /// The addresses whose server refused their plus addresses
+    /// (`subaddress::refused_addresses`).
+    plus_refused: Vec<String>,
     /// Send Later's menu is open.
     later_open: bool,
     /// The templates menu is open.
@@ -241,6 +251,8 @@ pub(super) struct Composer {
     find_notice: Option<String>,
     /// The emoji picker, while open.
     emoji: Option<authoring::EmojiPicker>,
+    /// Dictating into the body, while a session listens (`dictation.rs`).
+    dictation: Option<dictation::Dictating>,
     /// The text style menu (colors, fonts, sizes) is open.
     style_open: bool,
     /// The table menu is open, with the size its grid points at.
@@ -353,6 +365,7 @@ impl Composer {
         });
         let from_filter = field(t!("composer-find-an-address"), window, cx);
         let plus_tag = field(t!("composer-plus-tag-placeholder"), window, cx);
+        let plus_refused = subaddress::refused_addresses(&backend.store);
         plus_tag.update(cx, |s, cx| s.set_text(draft.plus_tag.clone(), window, cx));
         let body = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -506,6 +519,7 @@ impl Composer {
             rich,
             unformatted: None,
             link_input: None,
+            link_subscription: None,
             rich_paste: None,
             show_cc,
             show_bcc,
@@ -517,6 +531,7 @@ impl Composer {
             from_filter,
             plus_tag,
             plus_tag_open: false,
+            plus_refused,
             later_open: false,
             templates_open: false,
             follow_up_open: false,
@@ -544,6 +559,7 @@ impl Composer {
             find: None,
             find_notice: None,
             emoji: None,
+            dictation: None,
             style_open: false,
             table_open: None,
             more_open: false,
@@ -595,6 +611,10 @@ impl Composer {
     pub(super) fn toggle_preview(&mut self, cx: &mut Context<Self>) {
         if self.draft.formatted {
             self.preview = !self.preview;
+            // The preview's HTML isn't kept past it.
+            if !self.preview {
+                self.typeset_preview.take();
+            }
             cx.notify();
         }
     }
@@ -1094,28 +1114,27 @@ impl Composer {
             s.set_cursor_position(end, window, cx);
             s.focus(window, cx);
         });
-        self._subscriptions.push(cx.subscribe_in(
-            &input,
-            window,
-            |this, input, e, w, cx| match e {
-                InputEvent::PressEnter { .. } => {
-                    let url = input.read(cx).value().to_string();
-                    let url = url.trim();
-                    let url = (url != "https://" && url != "http://").then(|| url.to_owned());
-                    this.link_input = None;
-                    this.rich.update(cx, |r, cx| {
-                        r.set_link(url, Some(w), cx);
-                        r.focus(w, cx);
-                    });
-                    cx.notify();
-                }
-                InputEvent::Blur => {
-                    this.link_input = None;
-                    cx.notify();
-                }
-                _ => {}
-            },
-        ));
+        self.link_subscription =
+            Some(
+                cx.subscribe_in(&input, window, |this, input, e, w, cx| match e {
+                    InputEvent::PressEnter { .. } => {
+                        let url = input.read(cx).value().to_string();
+                        let url = url.trim();
+                        let url = (url != "https://" && url != "http://").then(|| url.to_owned());
+                        this.link_input = None;
+                        this.rich.update(cx, |r, cx| {
+                            r.set_link(url, Some(w), cx);
+                            r.focus(w, cx);
+                        });
+                        cx.notify();
+                    }
+                    InputEvent::Blur => {
+                        this.link_input = None;
+                        cx.notify();
+                    }
+                    _ => {}
+                }),
+            );
         self.link_input = Some(input);
         cx.notify();
     }
@@ -2224,7 +2243,7 @@ impl Composer {
                     let doc = &this.rich.read(cx).doc;
                     let kept = rt::Doc {
                         blocks: doc.blocks[doc.written_range()].to_vec(),
-                        sheets: vec![],
+                        sheets: Default::default(),
                     };
                     super::paste::html_to_markdown(&rhtml::to_html(&kept))
                         .unwrap_or_else(|| kept.to_plain())
@@ -2468,7 +2487,7 @@ pub(super) fn arranged_doc(
     }
     let mut doc = rt::Doc {
         blocks,
-        sheets: vec![],
+        sheets: Default::default(),
     };
     doc.ensure_block();
     doc
@@ -2857,6 +2876,27 @@ impl Composer {
         self.from_open = false;
         self.show_plus_tag(window, cx);
         self.changed(cx);
+    }
+
+    /// The addresses whose plus addresses were refused, after one was.
+    pub(super) fn set_plus_refused(&mut self, refused: Vec<String>) {
+        self.plus_refused = refused;
+    }
+
+    /// The server refused the draft's plus address: From is the address
+    /// itself again, so sending again sends from it.
+    pub(super) fn drop_refused_tag(&mut self, cx: &mut Context<Self>) {
+        self.draft.plus_tag.clear();
+        self.plus_tag_open = false;
+        // The field, hidden now, is set again when a tag is next made.
+        self.changed(cx);
+    }
+
+    /// Whether the address the tag goes on had its plus addresses refused
+    /// by its server before.
+    pub(super) fn plus_refused_before(&self) -> bool {
+        self.plus_tag_base()
+            .is_some_and(|base| subaddress::refused_before(&self.plus_refused, &base))
     }
 
     /// From is the address itself again, without its tag.
@@ -3329,15 +3369,24 @@ impl Composer {
                 .tooltip(move |w, cx| Tooltip::new(tip).build(w, cx))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         };
+        // Its server refused this address's plus addresses before: said
+        // here, though one may be tried again (it is noted if it goes).
+        let refused_before = self.plus_refused_before();
+        let action = if tagged {
+            t!("composer-plus-tag-another")
+        } else {
+            t!("composer-plus-tag-make")
+        };
+        let tip: SharedString = if refused_before {
+            format!("{action}. {}", t!("composer-plus-tag-refused-before")).into()
+        } else {
+            action.into()
+        };
         let generate = div()
             .id("compose-plus-tag")
             .debug_selector(|| "compose-plus-tag".into())
             .role(Role::Button)
-            .aria_label(if tagged {
-                t!("composer-plus-tag-another")
-            } else {
-                t!("composer-plus-tag-make")
-            })
+            .aria_label(tip.clone())
             .h(px(if self.mobile { 36. } else { 24. }))
             .px_1()
             .flex_shrink_0()
@@ -3353,14 +3402,10 @@ impl Composer {
             } else {
                 t!("composer-plus-tag").into_any_element()
             })
-            .tooltip(move |w, cx| {
-                Tooltip::new(if tagged {
-                    t!("composer-plus-tag-another")
-                } else {
-                    t!("composer-plus-tag-make")
-                })
-                .build(w, cx)
+            .when(refused_before, |d| {
+                d.child(icon_el("warning", 12., c.danger))
             })
+            .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, w, cx| {
                 cx.stop_propagation();
@@ -4240,7 +4285,9 @@ impl Composer {
                 .build(w, cx)
             })
             .on_click(cx.listener(|this, _, w, cx| this.request_send(w, cx)));
-        let status = if let Some((sent, of)) = self.merge_progress {
+        let status = if let Some(listening) = self.dictation_status() {
+            listening
+        } else if let Some((sent, of)) = self.merge_progress {
             div()
                 .id("composer-merge-progress")
                 .min_w_0()
@@ -4345,6 +4392,7 @@ impl Composer {
                         cx,
                         |t, w, cx| t.toggle_emoji(w, cx),
                     ))
+                    .children(self.dictation_button(cx))
                     .child(self.icon_button(
                         "follow-up",
                         "waiting",
@@ -4604,6 +4652,7 @@ impl Render for Composer {
             .on_action(cx.listener(|t, _: &SendDraft, w, cx| t.request_send(w, cx)))
             .on_action(cx.listener(|t, _: &TogglePreview, _, cx| t.toggle_preview(cx)))
             .on_action(cx.listener(|t, _: &FindInDraft, w, cx| t.open_find(false, w, cx)))
+            .on_action(cx.listener(|t, _: &Dictate, w, cx| t.toggle_dictation(w, cx)))
             .on_action(cx.listener(|t, a: &UseSpelling, w, cx| t.use_spelling(a, w, cx)))
             .on_action(cx.listener(|t, a: &LearnSpelling, _, cx| t.learn_spelling(&a.word, cx)))
             .on_action(cx.listener(|t, a: &IgnoreSpelling, _, cx| t.ignore_spelling(&a.word, cx)))

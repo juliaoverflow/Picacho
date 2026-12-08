@@ -42,7 +42,20 @@ fn draft_options(d: &Draft, headers: &[crate::manage::custom_headers::CustomHead
     if crate::manage::spelling::valid_tag(&d.spell_language) {
         parts.push(format!("spelling={}", d.spell_language));
     }
+    // The recipient rules' state (`compose_rules::DraftRules`).
+    if let Some(rules) = d.rules {
+        parts.push(format!("rules={}", rules.to_option()));
+    }
     parts.join("; ")
+}
+
+/// The recipient rules' state a draft's `OPTIONS_HEADER` keeps, if any.
+pub(crate) fn read_draft_rules(value: &str) -> Option<crate::manage::compose_rules::DraftRules> {
+    value
+        .split(';')
+        .filter_map(|part| part.split_once('='))
+        .find(|(key, _)| key.trim().eq_ignore_ascii_case("rules"))
+        .and_then(|(_, words)| crate::manage::compose_rules::DraftRules::from_option(words))
 }
 
 /// The spelling language a draft's `OPTIONS_HEADER` names, if one that
@@ -108,7 +121,10 @@ fn sender<'a>(
     d: &Draft,
 ) -> Result<(Option<&'a crate::manage::model::Identity>, Mailbox)> {
     let (identity, mut from) = untagged_sender(a, d)?;
-    if let Some(tag) = plus_tag(d) {
+    // Not on a shared or another's mailbox (`subaddress::own_addresses`).
+    if let Some(tag) = plus_tag(d)
+        && !identity.is_some_and(|i| i.delegated())
+    {
         let address = crate::manage::subaddress::tagged(from.email.as_ref(), tag)
             .with_context(|| t!("sync-smtp-the-plus-address-tag-isnt-valid", tag = tag))?;
         from.email = address
@@ -177,8 +193,133 @@ fn untagged_sender<'a>(
 /// The message a draft makes, as sent (`draft: false`) or as saved in the
 /// server's Drafts folder: then incomplete drafts are allowed, Bcc is kept,
 /// and Picacho's own headers let it be found again.
-pub(crate) fn build(a: &Account, d: &Draft, draft: bool) -> Result<Message> {
+pub(crate) fn build(a: &Account, d: &Draft, draft: bool) -> Result<Built> {
     build_to(a, d, draft, None, None)
+}
+
+/// Files from this size up aren't read into the message as it's built:
+/// each is encoded straight from disk into the message's bytes as they
+/// are made (`Built::formatted`), so nothing holds it read whole, or
+/// encoded twice.
+const DEFER_FROM: u64 = 256 * 1024;
+
+/// A file left out of a built message until it's written (`DEFER_FROM`):
+/// its part's body is `marker` until then.
+struct Deferred {
+    marker: String,
+    path: std::path::PathBuf,
+}
+
+/// A message built from a draft (`build`): lettre's, with its large files
+/// still on disk (`Deferred`).
+pub(crate) struct Built {
+    message: Message,
+    deferred: Vec<Deferred>,
+}
+
+impl Built {
+    pub(crate) fn envelope(&self) -> &lettre::address::Envelope {
+        self.message.envelope()
+    }
+    #[cfg(test)]
+    pub(crate) fn headers(&self) -> &header::Headers {
+        self.message.headers()
+    }
+    /// The message's bytes, its large files encoded into them from disk
+    /// here (base64, as lettre writes it), straight into the one buffer.
+    pub(crate) fn formatted(&self) -> Result<Vec<u8>> {
+        let base = self.message.formatted();
+        if self.deferred.is_empty() {
+            return Ok(base);
+        }
+        let mut at: Vec<(usize, &Deferred)> = self
+            .deferred
+            .iter()
+            .map(|d| {
+                memchr::memmem::find(&base, d.marker.as_bytes())
+                    .map(|i| (i, d))
+                    .context("a deferred part went missing")
+            })
+            .collect::<Result<_>>()?;
+        at.sort_by_key(|(i, _)| *i);
+        let mut sizes = 0usize;
+        for (_, d) in &at {
+            sizes += base64_lines_len(crate::manage::sealed_files::len(&d.path)? as usize);
+        }
+        let mut out = Vec::with_capacity(base.len() + sizes);
+        let mut from = 0;
+        for (i, d) in at {
+            out.extend_from_slice(&base[from..i]);
+            encode_file_into(&d.path, &mut out).with_context(|| {
+                t!(
+                    "sync-smtp-the-attachment-cant-be-read",
+                    path = d.path.display()
+                )
+            })?;
+            from = i + d.marker.len();
+        }
+        out.extend_from_slice(&base[from..]);
+        Ok(out)
+    }
+}
+
+/// A part's body standing for the file at `path` until the message is
+/// written (`Deferred`).
+fn deferred_body(path: &std::path::Path, deferred: &mut Vec<Deferred>) -> lettre::message::Body {
+    let marker = format!("PICACHO-DEFERRED-{}", uuid::Uuid::new_v4().simple());
+    deferred.push(Deferred {
+        marker: marker.clone(),
+        path: path.to_owned(),
+    });
+    lettre::message::Body::dangerous_pre_encoded(
+        marker.into_bytes(),
+        header::ContentTransferEncoding::Base64,
+    )
+}
+
+/// Input bytes on each line of base64 a body is written in: 76 characters.
+const BASE64_LINE: usize = 57;
+
+/// How long `len` bytes are as a base64 body: lines of 76 characters,
+/// CRLF between them.
+fn base64_lines_len(len: usize) -> usize {
+    let lines = len.div_ceil(BASE64_LINE);
+    len.div_ceil(3) * 4 + 2 * lines.saturating_sub(1)
+}
+
+/// The file at `path` (opened if sealed) appended to `out` as a base64
+/// body, as lettre encodes one, read a piece at a time.
+fn encode_file_into(path: &std::path::Path, out: &mut Vec<u8>) -> Result<()> {
+    use base64::Engine as _;
+    let (mut reader, _) = crate::manage::sealed_files::reader(path)?;
+    let mut buf = vec![0u8; BASE64_LINE * 4096];
+    let mut first = true;
+    loop {
+        // Filled whole but at the end, so each line but the last is whole.
+        let mut n = 0;
+        while n < buf.len() {
+            match reader.read(&mut buf[n..]) {
+                Ok(0) => break,
+                Ok(k) => n += k,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        for line in buf[..n].chunks(BASE64_LINE) {
+            if !first {
+                out.extend_from_slice(b"\r\n");
+            }
+            first = false;
+            let start = out.len();
+            out.resize(start + line.len().div_ceil(3) * 4, 0);
+            base64::engine::general_purpose::STANDARD
+                .encode_slice(line, &mut out[start..])
+                .map_err(|e| anyhow::anyhow!("{e}"))?;
+        }
+        if n < buf.len() {
+            return Ok(());
+        }
+    }
 }
 /// As `build`, sent only to `only_to` when given: the To and Cc headers
 /// are the draft's, but the envelope (and so whom it is encrypted to)
@@ -191,6 +332,20 @@ pub(crate) fn build_to(
     draft: bool,
     only_to: Option<&str>,
     message_id: Option<&str>,
+) -> Result<Built> {
+    let mut deferred = Vec::new();
+    let message = build_message(a, d, draft, only_to, message_id, &mut deferred)?;
+    Ok(Built { message, deferred })
+}
+
+/// `build_to`'s message, its large files left in `deferred`.
+fn build_message(
+    a: &Account,
+    d: &Draft,
+    draft: bool,
+    only_to: Option<&str>,
+    message_id: Option<&str>,
+    deferred: &mut Vec<Deferred>,
 ) -> Result<Message> {
     let (identity, from) = sender(a, d)?;
     // Sent on behalf of another's mailbox: Sender names you (RFC 5322
@@ -444,7 +599,7 @@ pub(crate) fn build_to(
     // The pictures the HTML shows go beside it, in multipart/related
     // (RFC 2387 §3.1): the HTML first, its pictures after; the required
     // `type` parameter names the HTML's type. `total` counts what's read.
-    let related = |total: &mut usize| -> Result<MultiPart> {
+    let related = |total: &mut usize, deferred: &mut Vec<Deferred>| -> Result<MultiPart> {
         let kind = header::ContentType::parse(&format!(
             "multipart/related; type=\"text/html\"; boundary=\"{}\"",
             uuid::Uuid::new_v4().simple()
@@ -463,13 +618,18 @@ pub(crate) fn build_to(
                 *total < 4 * DEFAULT_LIMIT,
                 t!("sync-smtp-attachments-are-too-large-to-send")
             );
-            // A draft's files are sealed while the database is encrypted.
-            let bytes = crate::manage::sealed_files::read(&image.path)?;
             let name = image.name.clone();
-            related = related.singlepart(
-                Attachment::new_inline_with_name(image.content_id.clone(), name)
-                    .body(bytes, content_type(&image.path)),
-            );
+            let inline = Attachment::new_inline_with_name(image.content_id.clone(), name);
+            related = related.singlepart(if size >= DEFER_FROM {
+                inline.body(
+                    deferred_body(&image.path, deferred),
+                    content_type(&image.path),
+                )
+            } else {
+                // A draft's files are sealed while the database is encrypted.
+                let bytes = crate::manage::sealed_files::read(&image.path)?;
+                inline.body(bytes, content_type(&image.path))
+            });
         }
         // Equations drawn for it (`manage::typeset::math`).
         for part in &generated {
@@ -496,7 +656,7 @@ pub(crate) fn build_to(
             builder.multipart(
                 MultiPart::alternative()
                     .singlepart(plain())
-                    .multipart(related(&mut total)?),
+                    .multipart(related(&mut total, deferred)?),
             )?
         } else if d.formatted {
             builder.multipart(
@@ -511,7 +671,7 @@ pub(crate) fn build_to(
     let text = if d.formatted && shows_pictures {
         MultiPart::alternative()
             .singlepart(plain())
-            .multipart(related(&mut total)?)
+            .multipart(related(&mut total, deferred)?)
     } else if d.formatted {
         MultiPart::alternative()
             .singlepart(plain())
@@ -538,13 +698,20 @@ pub(crate) fn build_to(
             total < 4 * DEFAULT_LIMIT,
             t!("sync-smtp-attachments-are-too-large-to-send")
         );
-        let bytes = crate::manage::sealed_files::read(path)?;
         let name = path
             .file_name()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        multipart = multipart.singlepart(attachment_part(name, bytes, content_type(path)));
+        let kind = content_type(path);
+        let part = if size >= DEFER_FROM
+            && kind != header::ContentType::parse("message/rfc822").unwrap()
+        {
+            Attachment::new(name).body(deferred_body(path, deferred), kind)
+        } else {
+            attachment_part(name, crate::manage::sealed_files::read(path)?, kind)
+        };
+        multipart = multipart.singlepart(part);
     }
     Ok(builder.multipart(multipart)?)
 }
@@ -1173,7 +1340,7 @@ struct Session<S: Read + Write> {
     reader: BufReader<S>,
     /// The last EHLO listed ENHANCEDSTATUSCODES (RFC 2034).
     enhanced: bool,
-    /// The last EHLO's keywords, as listed (for Settings → Diagnostics).
+    /// The last EHLO's keywords, as listed (for Settings → Developer → Sync Diagnostics).
     keywords: Vec<String>,
 }
 impl<S: Read + Write + Patience> Session<S> {
@@ -1532,7 +1699,7 @@ fn open(
         Some(account) => crate::sync::client_tls::of(account, true)?,
         None => None,
     };
-    // The server's greeting, for Settings → Diagnostics.
+    // The server's greeting, for Settings → Developer → Sync Diagnostics.
     let said;
     let mut session = if endpoint.implicit_tls {
         let stream = crate::sync::trust::connect_as(
@@ -1665,10 +1832,9 @@ pub(crate) fn deliver(
     let mut delivered = if d.encrypt && !d.bcc.trim().is_empty() {
         deliver_bcc_apart(a, d, endpoint, secret, tls, hold_until, keys)?
     } else {
-        let message = build(a, d, false)?;
-        let bytes = protected(&message, d, keys)?;
+        let (bytes, envelope) = protected_alone(build(a, d, false)?, d, keys)?;
         deliver_bytes(
-            a, d, &message, bytes, endpoint, secret, tls, hold_until, None,
+            a, d, &envelope, bytes, endpoint, secret, tls, hold_until, None,
         )?
     };
     // RFC 5322 §3.6.3: what went out has no Bcc field; the sender's own
@@ -1703,22 +1869,22 @@ fn deliver_bcc_apart(
     let message_id = new_message_id(&from_address(a, d)?);
     if !recipients(&d.to)?.is_empty() || !recipients(&d.cc)?.is_empty() {
         let message = build_to(a, &visible, false, None, Some(&message_id))?;
-        let bytes = protected(&message, &visible, keys)?;
+        let (bytes, envelope) = protected_alone(message, &visible, keys)?;
         delivered = Some(deliver_bytes(
-            a, &visible, &message, bytes, endpoint, secret, tls, hold_until, None,
+            a, &visible, &envelope, bytes, endpoint, secret, tls, hold_until, None,
         )?);
     }
     for (n, (_, address)) in recipients(&d.bcc)?.into_iter().enumerate() {
         let message = build_to(a, &visible, false, Some(&address), Some(&message_id))?;
-        let bytes = protected(&message, &visible, keys)?;
+        let (bytes, envelope) = protected_alone(message, &visible, keys)?;
         // Each transaction its own envelope id (RFC 3461 §4.4, RFC 3885
         // §3.2: never reused by another message).
-        let envelope = Draft {
+        let copy = Draft {
             id: format!("{}-bcc{}", d.id, n + 1),
             ..visible.clone()
         };
         let alone = deliver_bytes(
-            a, &envelope, &message, bytes, endpoint, secret, tls, hold_until, None,
+            a, &copy, &envelope, bytes, endpoint, secret, tls, hold_until, None,
         );
         let alone = match delivered {
             Some(_) => alone.with_context(|| {
@@ -1765,7 +1931,7 @@ pub(crate) fn mailbox_address(a: &Account, d: &Draft) -> Result<String> {
 }
 /// The Message-ID a built message has.
 #[cfg(test)]
-fn message_id_of(message: &Message) -> String {
+fn message_id_of(message: &Built) -> String {
     message
         .headers()
         .get_raw("Message-ID")
@@ -1786,9 +1952,10 @@ pub(crate) fn with_bcc(raw: Vec<u8>, d: &Draft) -> Result<Vec<u8>> {
     }
     let mut headers = header::Headers::new();
     headers.set(header::Bcc::from(list));
-    let mut out = headers.to_string().into_bytes();
-    out.extend_from_slice(&raw);
-    Ok(out)
+    // In place: no second copy of the whole message.
+    let mut raw = raw;
+    raw.splice(0..0, headers.to_string().into_bytes());
+    Ok(raw)
 }
 
 /// What the server can be told to fetch instead of being sent the
@@ -1815,7 +1982,7 @@ pub(crate) fn takes_burl(
 pub(crate) fn deliver_bytes(
     a: &Account,
     d: &Draft,
-    message: &Message,
+    envelope: &lettre::address::Envelope,
     bytes: Vec<u8>,
     endpoint: &Endpoint,
     secret: &str,
@@ -1862,7 +2029,6 @@ pub(crate) fn deliver_bytes(
             }
         },
     };
-    let envelope = message.envelope();
     let from = envelope.from().map(|f| f.to_string()).unwrap_or_default();
     // An internationalized domain with a plain local part goes as its
     // ASCII form (punycode), so a server without SMTPUTF8 takes it.
@@ -2284,9 +2450,21 @@ pub(crate) struct Keys<'a> {
     pub certs: &'a crate::manage::smime::Certificates,
 }
 
-pub(crate) fn protected(message: &Message, d: &Draft, keys: &Keys) -> Result<Vec<u8>> {
+/// `protected`, letting the built message go before what it made is sent:
+/// with its attachments encoded in it, it is as large as the bytes. Gives
+/// the bytes and the message's envelope.
+pub(crate) fn protected_alone(
+    message: Built,
+    d: &Draft,
+    keys: &Keys,
+) -> Result<(Vec<u8>, lettre::address::Envelope)> {
+    let bytes = protected(&message, d, keys)?;
+    Ok((bytes, message.envelope().clone()))
+}
+
+pub(crate) fn protected(message: &Built, d: &Draft, keys: &Keys) -> Result<Vec<u8>> {
     let ring = keys.ring;
-    let mut raw = message.formatted();
+    let mut raw = message.formatted()?;
     // With only an S/MIME certificate, S/MIME is how it's protected.
     let smime = d.smime || (!ring.has_own() && (d.sign || d.encrypt));
     if smime && (d.sign || d.encrypt) {
@@ -2310,7 +2488,8 @@ pub(crate) fn protected(message: &Message, d: &Draft, keys: &Keys) -> Result<Vec
         let envelope = message.envelope();
         let from = envelope.from().map(|f| f.to_string()).unwrap_or_default();
         if let Some(header) = ring.autocrypt_header_line(&from) {
-            raw = [header.as_bytes(), &raw].concat();
+            // In place: no second copy of the whole message.
+            raw.splice(0..0, header.bytes());
         }
     }
     if !d.sign && !d.encrypt {
@@ -3373,7 +3552,7 @@ mod tests {
             reply_id: "<x@y>\r\nBcc: victim@example.com".into(),
             ..Draft::default()
         };
-        let sent = String::from_utf8_lossy(&build(&a, &d, false)?.formatted()).into_owned();
+        let sent = String::from_utf8_lossy(&build(&a, &d, false)?.formatted()?).into_owned();
         assert!(!sent.contains("\r\nBcc:"), "{sent}");
         Ok(())
     }
@@ -3455,7 +3634,7 @@ mod tests {
             attachments,
             ..Draft::default()
         };
-        let raw = String::from_utf8_lossy(&build(&a, &d, false)?.formatted()).into_owned();
+        let raw = String::from_utf8_lossy(&build(&a, &d, false)?.formatted()?).into_owned();
         let parsed = mailparse::parse_mail(raw.as_bytes())?;
         assert_eq!(parsed.ctype.mimetype, "multipart/mixed");
         let alternative = &parsed.subparts[0];
@@ -3515,7 +3694,7 @@ mod tests {
             attachments,
             ..Draft::default()
         };
-        let raw = String::from_utf8_lossy(&build(&a, &d, false)?.formatted()).into_owned();
+        let raw = String::from_utf8_lossy(&build(&a, &d, false)?.formatted()?).into_owned();
         assert!(!raw.contains("file:") && !raw.contains("/home/me"), "{raw}");
         assert!(!raw.contains("multipart/related"));
         let parsed = mailparse::parse_mail(raw.as_bytes())?;
@@ -3553,7 +3732,7 @@ mod tests {
             attachments,
             ..Draft::default()
         };
-        let raw = build(&a, &d, false)?.formatted();
+        let raw = build(&a, &d, false)?.formatted()?;
         let parsed = mailparse::parse_mail(&raw)?;
         assert_eq!(parsed.subparts[0].ctype.mimetype, "multipart/alternative");
         assert_eq!(parsed.subparts[0].subparts[1].ctype.mimetype, "text/html");
@@ -3596,7 +3775,7 @@ mod tests {
             },
             ..Draft::default()
         };
-        let raw = String::from_utf8_lossy(&build(&a, &d, false)?.formatted()).into_owned();
+        let raw = String::from_utf8_lossy(&build(&a, &d, false)?.formatted()?).into_owned();
         let parsed = mailparse::parse_mail(raw.as_bytes())?;
         assert_eq!(parsed.ctype.mimetype, "multipart/alternative");
         let plain = parsed.subparts[0].get_body()?;
@@ -3620,7 +3799,7 @@ mod tests {
         // With an attachment: the same, inside multipart/mixed.
         let (dir, attachments) = with_files(&[("notes.pdf", b"%PDF")]);
         d.attachments = attachments;
-        let raw_mixed = build(&a, &d, false)?.formatted();
+        let raw_mixed = build(&a, &d, false)?.formatted()?;
         let parsed_mixed = mailparse::parse_mail(&raw_mixed)?;
         assert_eq!(parsed_mixed.ctype.mimetype, "multipart/mixed");
         assert_eq!(
@@ -3631,7 +3810,7 @@ mod tests {
         d.attachments.clear();
         std::fs::remove_dir_all(dir)?;
         // Its copy in Drafts: the HTML as written, no pictures.
-        let saved = String::from_utf8_lossy(&build(&a, &d, true)?.formatted()).into_owned();
+        let saved = String::from_utf8_lossy(&build(&a, &d, true)?.formatted()?).into_owned();
         assert!(!saved.contains("multipart/related") && !saved.contains("image/png"));
         let parsed = mailparse::parse_mail(saved.as_bytes())?;
         let body = parsed.subparts[1].get_body()?;
@@ -3641,7 +3820,7 @@ mod tests {
         );
         // Off: as before.
         d.typeset = Default::default();
-        let raw = build(&a, &d, false)?.formatted();
+        let raw = build(&a, &d, false)?.formatted()?;
         let parsed = mailparse::parse_mail(&raw)?;
         assert_eq!(parsed.subparts[1].ctype.mimetype, "text/html");
         assert_eq!(
@@ -3760,8 +3939,8 @@ mod tests {
             send_as: "shop@alias.example".into(),
             ..Draft::default()
         };
-        let headers = |m: Message| {
-            let text = String::from_utf8_lossy(&m.formatted()).into_owned();
+        let headers = |m: Built| {
+            let text = String::from_utf8_lossy(&m.formatted().unwrap()).into_owned();
             text.split("\r\n\r\n").next().unwrap_or_default().to_owned()
         };
         let sent = headers(build(&a, &d, false)?);
@@ -3801,7 +3980,7 @@ mod tests {
             headers: vec![header("X-Ticket", "T-42"), header("X-Note", "Café")],
             ..Draft::default()
         };
-        let text = String::from_utf8(build(&a, &d, false)?.formatted())?;
+        let text = String::from_utf8(build(&a, &d, false)?.formatted()?)?;
         let head = text.split("\r\n\r\n").next().unwrap_or_default();
         assert!(head.contains("\r\nX-Ticket: T-42\r\n"), "{head}");
         assert!(head.contains("X-Note: =?utf-8?b?"), "{head}");
@@ -3817,7 +3996,7 @@ mod tests {
             assert!(build(&a, &d, false).is_err());
             // A draft's copy leaves out what can't be sent, rather than
             // failing to be kept.
-            let copy = String::from_utf8(build(&a, &d, true)?.formatted())?;
+            let copy = String::from_utf8(build(&a, &d, true)?.formatted()?)?;
             assert!(!copy.contains("spy@"), "{copy}");
             assert!(!copy.contains("X-Evil"), "{copy}");
         }
@@ -3846,7 +4025,7 @@ mod tests {
             spell_language: "fr_FR".into(),
             ..Draft::default()
         };
-        let copy = String::from_utf8(build(&a, &d, true)?.formatted())?;
+        let copy = String::from_utf8(build(&a, &d, true)?.formatted()?)?;
         // Read back as another device would, the header unfolded.
         let (parsed, _) = mailparse::parse_headers(copy.as_bytes())?;
         let options = mailparse::MailHeaderMap::get_first_value(parsed.as_slice(), OPTIONS_HEADER)
@@ -3886,7 +4065,7 @@ mod tests {
             spell_language: String::new(),
             ..d
         };
-        let copy = String::from_utf8(build(&a, &plain, true)?.formatted())?;
+        let copy = String::from_utf8(build(&a, &plain, true)?.formatted()?)?;
         assert!(!copy.contains("X-Picacho-Options"), "{copy}");
         Ok(())
     }
@@ -3894,6 +4073,52 @@ mod tests {
     /// HTML written by hand goes as written, style sheets and all, with
     /// its pictures from the draft's files by Content-ID; scripts and
     /// event handlers, and the names of files it doesn't have, don't go.
+    /// A large file is encoded into the message only as it's written, as
+    /// lettre would have encoded it; small ones are held as before.
+    #[test]
+    fn large_attachments_are_encoded_as_written() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!("picacho-defer-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir)?;
+        let big: Vec<u8> = (0..DEFER_FROM as usize * 3 + 7)
+            .map(|i| (i * 31 % 251) as u8)
+            .collect();
+        let big_path = dir.join("big.bin");
+        std::fs::write(&big_path, &big)?;
+        let small_path = dir.join("small.bin");
+        std::fs::write(&small_path, b"\x00\x01 small")?;
+        let mut a = Account::new(crate::manage::model::Provider::Imap);
+        a.email = "me@example.com".into();
+        let d = Draft {
+            to: "ana@example.com".into(),
+            subject: "Files".into(),
+            body: "Here".into(),
+            attachments: vec![small_path, big_path],
+            ..Draft::default()
+        };
+        let built = build(&a, &d, false)?;
+        assert_eq!(built.deferred.len(), 1, "only the large file waits");
+        let raw = built.formatted()?;
+        assert!(!memchr::memmem::find(&raw, b"PICACHO-DEFERRED").is_some());
+        // Its base64 exactly as lettre writes a body.
+        let lettre = lettre::message::Body::new_with_encoding(
+            big.clone(),
+            header::ContentTransferEncoding::Base64,
+        )
+        .expect("base64 takes anything");
+        assert!(memchr::memmem::find(&raw, lettre.as_ref()).is_some());
+        assert_eq!(base64_lines_len(big.len()), lettre.len());
+        let parsed = mailparse::parse_mail(&raw)?;
+        let bodies: Vec<Vec<u8>> = parsed
+            .subparts
+            .iter()
+            .skip(1)
+            .map(|p| p.get_body_raw())
+            .collect::<Result<_, _>>()?;
+        assert_eq!(bodies, vec![b"\x00\x01 small".to_vec(), big]);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
     #[test]
     fn hand_written_html_is_sent_as_written() -> Result<()> {
         let dir = std::env::temp_dir().join(format!("picacho-source-{}", uuid::Uuid::new_v4()));
@@ -3917,7 +4142,7 @@ mod tests {
             attachments: vec![picture],
             ..Draft::default()
         };
-        let raw = build(&a, &d, false)?.formatted();
+        let raw = build(&a, &d, false)?.formatted()?;
         let parsed = mailparse::parse_mail(&raw)?;
         let mut html_part = None;
         let mut picture_part = false;
@@ -3946,7 +4171,7 @@ mod tests {
         }
         assert!(picture_part);
         // Its draft copy says so, to be read back as hand-written HTML.
-        let copy = String::from_utf8_lossy(&build(&a, &d, true)?.formatted()).into_owned();
+        let copy = String::from_utf8_lossy(&build(&a, &d, true)?.formatted()?).into_owned();
         assert!(copy.contains("X-Picacho-Format: html-source"), "{copy}");
         std::fs::remove_dir_all(dir)?;
         Ok(())
@@ -3981,8 +4206,8 @@ mod tests {
             plus_tag: "shop".into(),
             ..Draft::default()
         };
-        let headers = |m: &Message| {
-            let text = String::from_utf8_lossy(&m.formatted()).into_owned();
+        let headers = |m: &Built| {
+            let text = String::from_utf8_lossy(&m.formatted().unwrap()).into_owned();
             text.split("\r\n\r\n").next().unwrap_or_default().to_owned()
         };
         let m = build(&a, &d, false)?;
@@ -4067,7 +4292,7 @@ mod tests {
             m.envelope().from().map(|f| f.to_string()).as_deref(),
             Some("desk@shop.example")
         );
-        let text = String::from_utf8_lossy(&m.formatted()).into_owned();
+        let text = String::from_utf8_lossy(&m.formatted()?).into_owned();
         let headers = text.split("\r\n\r\n").next().unwrap_or_default();
         assert!(
             headers.contains("From: \"Shop Desk\" <desk@shop.example>")
@@ -4340,7 +4565,7 @@ mod tests {
             subject: "Hi".into(),
             ..Draft::default()
         };
-        let id = |m: &Message| message_id_of(m);
+        let id = |m: &Built| message_id_of(m);
         let first = id(&build(&a, &d, false)?);
         let second = id(&build(&a, &d, false)?);
         assert!(

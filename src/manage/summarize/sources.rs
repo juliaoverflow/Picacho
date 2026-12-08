@@ -56,11 +56,14 @@ pub fn ciphertext(m: &Mail) -> bool {
             .any(|f| crate::sync::transport::encrypted_part(&f.mime, Some(&f.name)))
 }
 
-/// Whether `a`'s mailbox keeps its mail encrypted at the provider (an
-/// encrypted Pinal mailbox, Proton): what it writes of it stays in memory.
-/// Asks the keychain for Pinal's: off the window's thread.
+/// Whether `a`'s mailbox keeps its mail encrypted at the provider (a
+/// zero-access or encrypted Pinal mailbox, Proton): what it writes of it
+/// stays in memory. Asks the keychain for Pinal's (one that can't be read
+/// counts as encrypted): off the window's thread.
 pub fn zero_access(b: &Backend, a: &Account) -> bool {
-    a.provider == Provider::Proton || (a.service == AccountService::Pinal && b.encrypted(a))
+    a.provider == Provider::Proton
+        || a.zero_access()
+        || (a.service == AccountService::Pinal && b.maybe_encrypted(a))
 }
 
 /// Whether `m`'s summary must stay in memory (`summarize::memory_only`):

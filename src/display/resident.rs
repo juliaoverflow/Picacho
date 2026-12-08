@@ -169,6 +169,9 @@ fn run_as(dir: &Path, pushed: bool, ensured: bool) -> anyhow::Result<()> {
     let Some(listener) = instance::claim_resident(dir) else {
         return Ok(());
     };
+    // Checking mail in the background, the window closed: smaller page
+    // caches than the window's.
+    crate::manage::store::set_lean();
     let store = match Store::open(dir) {
         Ok(store) => Arc::new(store),
         // The database's key is kept wrapped by security keys: nothing is
@@ -176,6 +179,11 @@ fn run_as(dir: &Path, pushed: bool, ensured: bool) -> anyhow::Result<()> {
         Err(e) if crate::manage::vault::security_key_needed(&e) => {
             listener.abandon();
             eprintln!("Picacho: not running in the background: {e}");
+            // Started at sign-in to check mail: says why it doesn't (not
+            // for each push, which would say it again and again).
+            if !pushed {
+                super::notify::waiting_for_security_key();
+            }
             return Ok(());
         }
         Err(e) => {
@@ -616,7 +624,7 @@ impl Headless {
     /// Opens the store on `dir` and takes its socket. `Ok(None)` when a
     /// Picacho started first: ask it instead.
     pub fn open(dir: &Path) -> anyhow::Result<Option<Headless>> {
-        let Some(listener) = instance::claim_resident(dir) else {
+        let Some(listener) = instance::claim_passing(dir) else {
             return Ok(None);
         };
         let store = match Store::open(dir) {
@@ -710,7 +718,9 @@ pub fn answer_here(dir: &Path, asked: Asked) -> anyhow::Result<Option<Reply>> {
 /// answer. False when none answers by then (one that can't run in the
 /// background: a database only a security key opens, say).
 pub fn ensure_background(dir: &Path, wait: Duration) -> bool {
-    if instance::running(dir) {
+    // The command line answering by itself for a while doesn't count: the
+    // background process started now takes over once it lets go.
+    if instance::lasting(dir) {
         return true;
     }
     let args: Vec<OsString> = vec![FLAG.into(), dir.as_os_str().to_owned(), ENSURE_FLAG.into()];

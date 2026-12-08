@@ -39,8 +39,8 @@ fn draft(identity: &str) -> Draft {
     }
 }
 
-fn headers(m: &lettre::Message) -> String {
-    let text = String::from_utf8_lossy(&m.formatted()).into_owned();
+fn headers(m: &crate::sync::smtp::Built) -> String {
+    let text = String::from_utf8_lossy(&m.formatted().unwrap()).into_owned();
     text.split("\r\n\r\n").next().unwrap_or_default().to_owned()
 }
 

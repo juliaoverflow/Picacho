@@ -507,6 +507,7 @@ fn files_opened_are_the_ones_checked() {
     target_os = "linux",
     target_os = "android",
     target_os = "macos",
+    target_os = "ios",
     target_os = "freebsd"
 ))]
 #[test]

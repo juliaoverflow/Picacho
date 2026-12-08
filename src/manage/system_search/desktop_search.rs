@@ -72,11 +72,14 @@ impl Search {
             .store
             .search_texts(&words, &[], MOST * 3)
             .unwrap_or_default();
+        let Ok(kept) = super::kept_out(&self.store) else {
+            return Vec::new();
+        };
         self.store
             .system_search_messages(&ids, 0)
             .unwrap_or_default()
             .into_iter()
-            .filter(|(_, m)| listed_mailbox(&m.mailbox))
+            .filter(|(_, m)| listed_mailbox(&m.mailbox) && !kept.contains(&m.account))
             .take(MOST)
             .map(|(id, m)| (link(&m.account, &id), m))
             .collect()
@@ -173,13 +176,16 @@ impl Gnome {
             .iter()
             .filter_map(|(_, key)| key.split_once('\n').map(|(_, id)| id.to_owned()))
             .collect();
+        let Ok(kept) = super::kept_out(&self.0.store) else {
+            return Vec::new();
+        };
         let found: HashMap<String, SystemSearchMessage> = self
             .0
             .store
             .system_search_messages(&ids, 0)
             .unwrap_or_default()
             .into_iter()
-            .filter(|(_, m)| listed_mailbox(&m.mailbox))
+            .filter(|(_, m)| listed_mailbox(&m.mailbox) && !kept.contains(&m.account))
             .map(|(id, m)| (format!("{}\n{id}", m.account), m))
             .collect();
         wanted

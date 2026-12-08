@@ -624,3 +624,5 @@ composer-assist-not-in-html = Writing help works on the message’s text, not on
 composer-assist-select-text = This part has pictures, tables or lines. Select the text to work on.
 
 composer-assist-changed = The text changed since this was written. Try again.
+
+composer-plus-tag-refused-before = This address's server refused its plus addresses before

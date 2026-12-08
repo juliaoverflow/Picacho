@@ -10,4 +10,5 @@ GPUI views. Shared state and `Action`s are in `ui.rs` (`MailApp`). `display-mobi
 - A new toolbar action becomes a `Tool` in `manage/toolbar.rs` (`Bar::offered`, `locales/en/toolbar.ftl`), drawn in `toolbar.rs` and `display-mobile/reader.rs`.
 - Mobile: touch targets are at least `mobile::TOUCH`. New text fields get a layout in `keyboard_fields`.
 - Single-key shortcuts are bound only under `shortcuts::GUARD`.
+- Settings: label settings with `setting_label` (or `setting`, `setting_row`, `switch_setting`, `toggle_row`) so Settings' search finds them. Rows shown only while another setting is on or chosen go through `shown_with(rows, shown, parent, …)`, not `if`/`.when`, so they're found while hidden.
 - Tests: `#[gpui::test]` with `TestAppContext`. Layout sizes are in `responsive_tests.rs`. When changing views or onboarding, also run `cargo test --features sample-data`.

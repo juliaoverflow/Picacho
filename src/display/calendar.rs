@@ -215,7 +215,8 @@ impl MailApp {
         // What was found per message, for the session: bounded, as the
         // other caches of the reader are.
         if self.invitations.len() >= super::READER_CACHE {
-            self.invitations.clear();
+            // A new map, not `clear`: that keeps the full one's buckets.
+            self.invitations = HashMap::new();
         }
         // Calendar parts are attachments, or the message says it's an invitation.
         let likely = m.attachments().iter().any(|a| {
@@ -2364,11 +2365,10 @@ impl MailApp {
                 .child(text.to_owned())
         };
         if self.backend.primary_calendar_server().is_none() {
-            return div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap_6()
+            // Laid out as the settings it is (`view_settings_page`), with
+            // nothing behind it to go back to.
+            return self
+                .settings_column()
                 .child(
                     div()
                         .flex()
@@ -2391,28 +2391,16 @@ impl MailApp {
                 .into_any_element();
         }
         if self.cal.manage {
-            return div()
-                .w_full()
-                .flex()
-                .flex_col()
-                .gap_6()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(heading(t!("calendar-views-calendar-settings")))
-                        .child(self.button(
-                            "calendar-manage-done",
-                            t!("calendar-views-done"),
-                            "check",
-                            Action::Calendar(super::calendar_views::CalAction::Manage(false)),
-                            false,
-                            cx,
-                        )),
-                )
-                .child(self.calendar_settings_page(cx))
-                .into_any_element();
+            return self.view_settings_page(
+                (
+                    "calendar-manage-done",
+                    t!("calendar-views-calendar"),
+                    Action::Calendar(super::calendar_views::CalAction::Manage(false)),
+                ),
+                ("calendar-heading", t!("calendar-views-calendar-settings")),
+                self.calendar_settings_page(cx),
+                cx,
+            );
         }
         let can_add = self.backend.default_calendar().is_some() && self.event_editing.is_none();
         div()

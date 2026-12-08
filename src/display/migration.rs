@@ -2614,7 +2614,7 @@ impl MailApp {
                     )
                 }),
         );
-        let mut rows = Rows::new()
+        let rows = Rows::new()
             .row(
                 div()
                     .text_size(c.ts(12.))
@@ -2626,116 +2626,123 @@ impl MailApp {
                 t!("migration-sync-through-caption"),
                 self.dropdown("migration-sync-account", choices, cx),
             ));
-        if !config.on() {
-            return rows;
-        }
-        if let Some(problem) = ui.sync_status.problem {
-            rows = rows.row(
-                div()
-                    .id("migration-sync-problem")
-                    .debug_selector(|| "migration-sync-problem".into())
-                    .role(Role::Alert)
-                    .text_size(c.ts(12.))
-                    .text_color(rgb(c.danger))
-                    .child(problem.to_string()),
-            );
-        }
-        rows = rows.row(self.sync_encryption(&config, ui.sync_status.problem, cx));
-        let groups = Group::ALL
-            .into_iter()
-            .filter(|g| config.encrypted || !g.sealed_only());
-        for group in groups {
-            let (title, caption) = match group {
-                Group::Appearance => (
-                    t!("migration-sync-appearance"),
-                    t!("migration-sync-appearance-caption"),
-                ),
-                Group::Reading => (
-                    t!("migration-sync-reading"),
-                    t!("migration-sync-reading-caption"),
-                ),
-                Group::Organizing => (
-                    t!("migration-sync-organizing"),
-                    t!("migration-sync-organizing-caption"),
-                ),
-                Group::Workspaces => (
-                    t!("migration-sync-workspaces"),
-                    t!("migration-sync-workspaces-caption"),
-                ),
-                Group::Cleanup => (
-                    t!("migration-sync-cleanup"),
-                    t!("migration-sync-cleanup-caption"),
-                ),
-                Group::LocalAi => (
-                    t!("migration-sync-local-ai"),
-                    t!("migration-sync-local-ai-caption"),
-                ),
-                Group::Junk => (t!("migration-sync-junk"), t!("migration-sync-junk-caption")),
-                Group::Notebooks => (
-                    t!("migration-sync-notebooks"),
-                    t!("migration-sync-notebooks-caption"),
-                ),
-            };
-            // Notes too many to share, said where they're chosen.
-            let caption: String = if group == Group::Notebooks && ui.notebooks_left_out > 0 {
-                t!(
-                    "migration-sync-notebooks-left-out",
-                    count = ui.notebooks_left_out
-                )
-            } else {
-                caption.to_owned()
-            };
-            let on = config.groups.contains(&group);
-            rows = rows.row(self.switch_setting(
-                title,
-                &caption,
-                format!("migration-sync-{group:?}").to_lowercase(),
-                on,
-                act(MigrationAction::SyncGroup(group)),
-                cx,
-            ));
-        }
-        let last = if ui.sync_status.at > 0 {
-            chrono::DateTime::from_timestamp(ui.sync_status.at, 0)
-                .map(|d| {
-                    t!(
-                        "migration-sync-last",
-                        when = d
-                            .with_timezone(&chrono::Local)
-                            .format("%Y-%m-%d %H:%M")
-                            .to_string()
-                    )
-                })
-                .unwrap_or_default()
-        } else {
-            t!("migration-sync-not-yet").to_owned()
-        };
-        rows.row(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(180.))
-                        .text_size(c.ts(12.))
-                        .text_color(rgb(c.muted))
-                        .child(last),
-                )
-                .child(self.button(
-                    "migration-sync-now",
-                    if ui.busy {
-                        t!("migration-working")
+        self.shown_with(
+            rows,
+            config.on(),
+            t!("migration-sync-through"),
+            |mut rows| {
+                if let Some(problem) = ui.sync_status.problem {
+                    rows = rows.row(
+                        div()
+                            .id("migration-sync-problem")
+                            .debug_selector(|| "migration-sync-problem".into())
+                            .role(Role::Alert)
+                            .text_size(c.ts(12.))
+                            .text_color(rgb(c.danger))
+                            .child(problem.to_string()),
+                    );
+                }
+                rows = rows.row(self.sync_encryption(&config, ui.sync_status.problem, cx));
+                let groups = Group::ALL
+                    .into_iter()
+                    .filter(|g| config.encrypted || !g.sealed_only());
+                for group in groups {
+                    let (title, caption) = match group {
+                        Group::Appearance => (
+                            t!("migration-sync-appearance"),
+                            t!("migration-sync-appearance-caption"),
+                        ),
+                        Group::Reading => (
+                            t!("migration-sync-reading"),
+                            t!("migration-sync-reading-caption"),
+                        ),
+                        Group::Organizing => (
+                            t!("migration-sync-organizing"),
+                            t!("migration-sync-organizing-caption"),
+                        ),
+                        Group::Workspaces => (
+                            t!("migration-sync-workspaces"),
+                            t!("migration-sync-workspaces-caption"),
+                        ),
+                        Group::Cleanup => (
+                            t!("migration-sync-cleanup"),
+                            t!("migration-sync-cleanup-caption"),
+                        ),
+                        Group::LocalAi => (
+                            t!("migration-sync-local-ai"),
+                            t!("migration-sync-local-ai-caption"),
+                        ),
+                        Group::Junk => {
+                            (t!("migration-sync-junk"), t!("migration-sync-junk-caption"))
+                        }
+                        Group::Notebooks => (
+                            t!("migration-sync-notebooks"),
+                            t!("migration-sync-notebooks-caption"),
+                        ),
+                    };
+                    // Notes too many to share, said where they're chosen.
+                    let caption: String = if group == Group::Notebooks && ui.notebooks_left_out > 0
+                    {
+                        t!(
+                            "migration-sync-notebooks-left-out",
+                            count = ui.notebooks_left_out
+                        )
                     } else {
-                        t!("migration-sync-now")
-                    },
-                    "refresh",
-                    act(MigrationAction::SyncNow),
-                    false,
-                    cx,
-                )),
+                        caption.to_owned()
+                    };
+                    let on = config.groups.contains(&group);
+                    rows = rows.row(self.switch_setting(
+                        title,
+                        &caption,
+                        format!("migration-sync-{group:?}").to_lowercase(),
+                        on,
+                        act(MigrationAction::SyncGroup(group)),
+                        cx,
+                    ));
+                }
+                let last = if ui.sync_status.at > 0 {
+                    chrono::DateTime::from_timestamp(ui.sync_status.at, 0)
+                        .map(|d| {
+                            t!(
+                                "migration-sync-last",
+                                when = d
+                                    .with_timezone(&chrono::Local)
+                                    .format("%Y-%m-%d %H:%M")
+                                    .to_string()
+                            )
+                        })
+                        .unwrap_or_default()
+                } else {
+                    t!("migration-sync-not-yet").to_owned()
+                };
+                rows.row(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(180.))
+                                .text_size(c.ts(12.))
+                                .text_color(rgb(c.muted))
+                                .child(last),
+                        )
+                        .child(self.button(
+                            "migration-sync-now",
+                            if ui.busy {
+                                t!("migration-working")
+                            } else {
+                                t!("migration-sync-now")
+                            },
+                            "refresh",
+                            act(MigrationAction::SyncNow),
+                            false,
+                            cx,
+                        )),
+                )
+            },
         )
     }
 }

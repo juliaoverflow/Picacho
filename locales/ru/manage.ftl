@@ -1682,3 +1682,5 @@ manage-delegation-copy-unreachable = Копия этого сообщения л
 manage-delegation-copy-access-declined = Microsoft не дала Picacho доступ к отправке из общих ящиков, поэтому их копии нельзя хранить в их собственных «Отправленных».
 
 manage-delegation-no-shared-list = Только учётные записи Exchange могут показать список общих ящиков, которые вы можете открыть.
+
+manage-subaddress-refused = Сервер исходящей почты отказался отправлять с плюс-адреса { $address }.

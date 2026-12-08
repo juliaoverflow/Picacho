@@ -409,3 +409,11 @@ applock-activity-status-unreadable = Отказано: не удалось пр�
 applock-programs-mcp-off-by-organization = Ваша организация не позволяет ИИ-агентам спрашивать Picacho о почте через «picacho mcp».
 
 applock-activity-client-other = Другая программа
+
+applock-keys-name = Название
+
+applock-keys-name-it = Дайте ключу безопасности название.
+
+applock-keys-save = Сохранить
+
+applock-keys-rename = Переименовать

@@ -84,9 +84,11 @@ impl Asked {
         }
         check_requires(&self.requires)?;
         self.request = self.request.checked()?;
-        // A fingerprint isn't recorded: never for a change. A change not
-        // allowed is one.
-        if self.fingerprint && (self.request.changes_something() || self.dry_run) {
+        // A fingerprint isn't recorded: never for a change (a change not
+        // allowed is one), nor for a search.
+        if self.fingerprint
+            && (self.request.changes_something() || self.dry_run || !self.request.fingerprintable())
+        {
             return Err(Reply::failed(Failure::BadRequest, "fingerprint"));
         }
         if self.unconfirmed.is_some() && !self.request.changes_something() {

@@ -309,3 +309,5 @@ composer-assist-on-device = 在這部裝置上執行。不會傳送到任何地�
 composer-assist-not-in-html = 寫作協助處理的是郵件的文字，不適用於手寫的 HTML。
 composer-assist-select-text = 這個部分有圖片、表格或線條。請選取要處理的文字。
 composer-assist-changed = 文字在撰寫之後已有變更。請再試一次。
+
+composer-plus-tag-refused-before = 此地址的伺服器先前曾拒絕其加號地址

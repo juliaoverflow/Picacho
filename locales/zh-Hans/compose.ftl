@@ -27,3 +27,5 @@ compose-merge-resuming = 正在发送 Picacho 停止时剩下的 { $count } 封�
 compose-saved-to-drafts = 已保存到草稿
 compose-this-message-cant-be-edited-as-new = 这封邮件的账号未在这里设置，因此无法以新邮件编辑。
 compose-the-message-couldnt-be-opened-as-new = 无法将这封邮件打开为新邮件：{ $e }
+
+compose-plus-tag-refused = { $error } 发件人已改回 { $from }：再次发送即会从此地址发出。在其加号地址成功发出之前，来自 { $from } 的回复会从此地址而非其加号地址发出。

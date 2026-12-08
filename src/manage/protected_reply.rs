@@ -121,15 +121,17 @@ pub fn without_quote(body: &str) -> String {
     out.join("\n")
 }
 
-/// Where a forwarded message's header starts (the line break before it),
-/// past the first line.
+/// Where a forwarded message's header starts: the line break before it,
+/// or 0 on the first line (the blank lines above it deleted).
 fn forward_start(body: &str) -> Option<usize> {
-    let lines: Vec<&str> = body.split_inclusive('\n').collect();
-    let i = lines
-        .iter()
-        .skip(1)
-        .position(|l| crate::manage::composing::starts_forward(l))?;
-    Some(lines[..=i].iter().map(|l| l.len()).sum::<usize>() - 1)
+    let mut offset: usize = 0;
+    for line in body.split_inclusive('\n') {
+        if crate::manage::composing::starts_forward(line) {
+            return Some(offset.saturating_sub(1));
+        }
+        offset += line.len();
+    }
+    None
 }
 
 /// Where the composer's quote of the original begins in `body`, if it
@@ -223,6 +225,12 @@ mod tests {
         let forward = "FYI\n\n---------- Forwarded message ----------\nFrom: Ana\nSubject: Plans\n\nMeet at noon.";
         let sent = cleartext(&original, "Fwd: Plans", forward);
         assert_eq!((sent.subject.as_str(), sent.body.as_str()), ("...", "FYI"));
+        // The forward's header on the first line (the blank lines above it
+        // deleted): all of it goes.
+        let first =
+            "---------- Forwarded message ----------\nFrom: Ana\nSubject: Plans\n\nMeet at noon.";
+        let sent = cleartext(&original, "Fwd: Plans", first);
+        assert_eq!(sent.body, "");
         // Written below the quote (or between its parts): what was written
         // stays, none of the original does.
         let below = "On Mon, 23 Nov 2026, Ana wrote:\n> Meet at noon.\n\nSounds good.\n\n> At the usual place.\n\nSee you.\n\n-- \nBo";

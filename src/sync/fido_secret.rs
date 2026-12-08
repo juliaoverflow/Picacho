@@ -92,11 +92,13 @@ pub(super) enum Outcome {
 }
 
 /// Whether this system can reach a security key for this. Windows Hello
-/// (webauthn.dll) holds Windows' security keys for itself and gives
-/// programs no `hmac-secret`; without it, Picacho talks to them directly.
+/// (webauthn.dll) holds Windows' security keys for itself, and passes
+/// `hmac-secret` through from its API version 3 (Windows 10 21H2, Windows
+/// 11; `windows_hello`); without it, Picacho talks to them directly.
 #[cfg(windows)]
 pub fn available() -> bool {
     !crate::display::windows::has_windows_hello()
+        || webauthn_authenticator_rs::win10::hmac_secret::supports_hmac_secret()
 }
 /// Whether this system can reach a security key for this: an iPhone with
 /// NFC (not an iPad).
@@ -264,6 +266,10 @@ pub async fn enroll(
     prompt: Arc<Mutex<Prompt>>,
     cancel: &AtomicBool,
 ) -> Result<Enrolled> {
+    #[cfg(windows)]
+    if crate::display::windows::has_windows_hello() {
+        return windows_hello::enroll(salt, prompt, cancel);
+    }
     match fido::with_security_key(Work::Secret(Job::Enroll { salt }), pin, prompt, cancel).await? {
         Done::Secret(Outcome::Enrolled(e)) => Ok(e),
         _ => Err(anyhow!(t!("fido-secret-the-security-key-didnt-answer"))),
@@ -282,10 +288,150 @@ pub async fn derive(
         !candidates.is_empty(),
         t!("fido-secret-this-security-key-isnt-set-up")
     );
+    #[cfg(windows)]
+    if crate::display::windows::has_windows_hello() {
+        return windows_hello::derive(salt, candidates, prompt, cancel);
+    }
     let job = Job::Derive { salt, candidates };
     match fido::with_security_key(Work::Secret(job), pin, prompt, cancel).await? {
         Done::Secret(Outcome::Derived(d)) => Ok(d),
         _ => Err(anyhow!(t!("fido-secret-the-security-key-didnt-answer"))),
+    }
+}
+
+/// Windows Hello's dialog (webauthn.dll), which reaches security keys for
+/// programs on Windows. It asks for the key's PIN itself, and takes salts as
+/// WebAuthn PRF inputs, hashing them as `prf_salt` does: the raw salt goes
+/// in, and the key works out the same secret as when asked directly.
+#[cfg(windows)]
+mod windows_hello {
+    use super::*;
+    use webauthn_authenticator_rs::{prelude::Url, win10::hmac_secret as win};
+    use webauthn_rs_proto::UserVerificationPolicy;
+
+    fn origin() -> Url {
+        Url::parse("picacho://unlock").expect("a valid URL")
+    }
+
+    fn timeout() -> u32 {
+        fido::WAIT.as_millis() as u32
+    }
+
+    /// Asked as the credential was set up: verifying, or not.
+    fn policy(verified: bool) -> UserVerificationPolicy {
+        if verified {
+            UserVerificationPolicy::Required
+        } else {
+            UserVerificationPolicy::Discouraged_DO_NOT_USE
+        }
+    }
+
+    fn said_here(e: WebauthnCError, answers: &Answers) -> anyhow::Error {
+        match said(e) {
+            Failure::Webauthn(e) => fido::explain(e, answers),
+            Failure::Other(e) => e,
+        }
+    }
+
+    pub(super) fn enroll(
+        salt: [u8; 32],
+        prompt: Arc<Mutex<Prompt>>,
+        cancel: &AtomicBool,
+    ) -> Result<Enrolled> {
+        let answers = Answers::new(None, prompt);
+        answers.show(Prompt::Working);
+        let made = win::make_hmac_secret_credential(
+            origin(),
+            RelyingParty {
+                id: RP_ID.to_owned(),
+                name: "Picacho".to_owned(),
+            },
+            User {
+                id: rand::random::<[u8; 16]>().to_vec(),
+                name: "Picacho".to_owned(),
+                display_name: "Picacho".to_owned(),
+            },
+            UserVerificationPolicy::Preferred,
+            timeout(),
+            Some(cancel),
+        );
+        let made = match made {
+            Ok(m) => m,
+            Err(e) => {
+                answers.show(Prompt::Idle);
+                return Err(said_here(e, &answers));
+            }
+        };
+        let out = win::get_hmac_secret(
+            origin(),
+            RP_ID,
+            vec![made.credential_id.clone()],
+            &salt,
+            None,
+            policy(made.user_verified),
+            timeout(),
+            Some(cancel),
+        );
+        answers.show(Prompt::Idle);
+        let out = out.map_err(|e| said_here(e, &answers))?;
+        Ok(Enrolled {
+            credential_id: made.credential_id,
+            output: out.output1,
+            user_verified: out.user_verified,
+        })
+    }
+
+    pub(super) fn derive(
+        salt: [u8; 32],
+        candidates: Vec<Candidate>,
+        prompt: Arc<Mutex<Prompt>>,
+        cancel: &AtomicBool,
+    ) -> Result<Derived> {
+        let answers = Answers::new(None, prompt);
+        answers.show(Prompt::Working);
+        // Each way of asking with its credentials, in at most `MOST_KEYS`.
+        let (verified, unverified): (Vec<_>, Vec<_>) = candidates
+            .into_iter()
+            .filter(|c| !c.credential_id.is_empty())
+            .take(MOST_KEYS * 2)
+            .partition(|c| c.user_verified);
+        let asks: Vec<(bool, Vec<Vec<u8>>)> = [(true, verified), (false, unverified)]
+            .into_iter()
+            .filter(|(_, g)| !g.is_empty())
+            .map(|(uv, g)| {
+                (
+                    uv,
+                    g.into_iter()
+                        .take(MOST_KEYS)
+                        .map(|c| c.credential_id)
+                        .collect(),
+                )
+            })
+            .collect();
+        let last = asks.len().saturating_sub(1);
+        let mut result = Err(WebauthnCError::Ctap(CtapError::Ctap2NoCredentials));
+        for (i, (uv, ids)) in asks.into_iter().enumerate() {
+            result = win::get_hmac_secret(
+                origin(),
+                RP_ID,
+                ids,
+                &salt,
+                None,
+                policy(uv),
+                timeout(),
+                Some(cancel),
+            );
+            match &result {
+                Err(WebauthnCError::Ctap(CtapError::Ctap2NoCredentials)) if i < last => continue,
+                _ => break,
+            }
+        }
+        answers.show(Prompt::Idle);
+        let out = result.map_err(|e| said_here(e, &answers))?;
+        Ok(Derived {
+            credential_id: out.credential_id,
+            output: out.output1,
+        })
     }
 }
 

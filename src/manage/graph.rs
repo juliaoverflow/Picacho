@@ -612,6 +612,26 @@ impl Backend {
             Change::Mark(Mark::ReceiptHandled) => Ok(()),
         })
     }
+    /// The rows Exchange has pinned in `m`'s folder, as Outlook pins
+    /// (`PIN_PROPERTY` at `PIN_TIME`), `most` + 1 at most.
+    pub(super) fn graph_pinned_ids(
+        &self,
+        a: &Account,
+        m: &Mail,
+        most: usize,
+    ) -> Result<std::collections::HashSet<String>> {
+        self.with_graph(a, |s| {
+            let folders = self.graph_folders(a, s, false)?;
+            let Listing::Folder(folder) = listing(&folders, &m.mailbox())? else {
+                return Ok(Default::default());
+            };
+            let filter = format!(
+                "singleValueExtendedProperties/Any(ep: ep/id eq '{PIN_PROPERTY}' and ep/value eq '{PIN_TIME}')"
+            );
+            let ids = s.ids_where(&folder, &filter, most.saturating_add(1))?;
+            Ok(ids.into_iter().map(|id| row_id(a, &id)).collect())
+        })
+    }
     pub(super) fn replay_offline_graph(&self, a: &Account) -> Result<()> {
         self.replay_offline_with(a, |mails, change| self.change_graph(a, mails, change))
     }
@@ -642,8 +662,7 @@ impl Backend {
             }
             Ok(count)
         })?;
-        let cached = self.store.summaries(&a.id, mailbox)?;
-        self.store.commit_changes(&cached, true)?;
+        self.store.delete_mailbox(&a.id, mailbox)?;
         Ok(count)
     }
 
@@ -937,10 +956,8 @@ impl Backend {
         self.store.save_folders(&a.id, &folders)?;
         // Microsoft moves the folder to Deleted Items; the next check finds
         // its mail there.
-        let rows = self
-            .store
-            .summaries(&a.id, Mailbox::Remote(name.to_owned()))?;
-        self.store.commit_changes(&rows, true)?;
+        self.store
+            .delete_mailbox(&a.id, Mailbox::Remote(name.to_owned()))?;
         Ok(folders)
     }
 }

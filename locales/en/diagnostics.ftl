@@ -1,4 +1,4 @@
-# Settings → Sync Diagnostics: each account's servers, what they say they
+# Settings → Developer → Sync Diagnostics: each account's servers, what they say they
 # can do, how connections to them were secured, recent syncs, security
 # checks and the redacted diagnostic bundle (src/display/account_diagnostics.rs,
 # src/manage/diagnostics).
@@ -11,11 +11,6 @@ diagnostics-loading = Loading…
 diagnostics-refresh = Refresh
 diagnostics-copy-summary = Copy Summary
 diagnostics-summary-copied = Summary copied, without passwords, tokens or your addresses
-
-## On an account's own page
-
-diagnostics-open = Open Diagnostics
-diagnostics-open-caption = Its servers' capabilities and TLS, and how recent syncs went.
 
 ## Overview
 
@@ -175,3 +170,21 @@ diagnostics-health-wkd-direct = direct method
 diagnostics-health-wkd-key = Serves the key { $fingerprint } for { $email } ({ $method })
 diagnostics-health-wkd-no-key = A Web Key Directory is set up ({ $method }), but serves no usable key for { $email }
 diagnostics-health-wkd-none = No Web Key Directory: correspondents can't find your OpenPGP key from your domain
+
+## The switch (Settings → Developer → Sync Diagnostics): nothing is
+## recorded until it is turned on.
+
+# Developer's subtab.
+diagnostics-tab = Sync Diagnostics
+diagnostics-record = Record Sync Diagnostics
+diagnostics-record-caption-off = Off: nothing about your servers, connections or syncs is recorded. Turn it on to see what your servers can do, how connections were secured and how syncs went from now on, and to export a bundle for a bug report.
+diagnostics-record-caption-on = On: Picacho records how its connections and syncs go, on this computer only (never synced). Turning it off forgets everything recorded.
+# The calendar and contacts sources that use no mail account (CalDAV,
+# CardDAV, subscribed calendars, directories), shown as one entry.
+diagnostics-pim = Calendars & Contacts
+# Proton's API: its certificate matched the pins the app carries too.
+diagnostics-pinned = Certificate verified and pinned
+# Kinds of syncs, beside Sync and Send.
+diagnostics-run-drafts = Drafts
+diagnostics-run-calendar = Calendar
+diagnostics-run-contacts = Contacts

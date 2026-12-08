@@ -48,3 +48,17 @@ reading-choices-chinese-simplified = 簡体字中国語（{ $encoding }）
 reading-choices-chinese-traditional = 繁体字中国語（{ $encoding }）
 
 reading-choices-korean = 韓国語（{ $encoding }）
+
+reading-choices-trackers = トラッカー
+
+reading-choices-blocked-trackers = ブロックしたトラッカー
+
+reading-choices-blocked-trackers-about = これらのサイトの画像、スタイル、フォントは、リモートコンテンツを許可した差出人のメールでも読み込まれません。既知のトラッキングサービス、隠れたトラッキングピクセル、あなたのメールアドレスを含むアドレスは常にブロックされます。
+
+reading-choices-site = サイト（例: track.example.com）
+
+reading-choices-content-from-wont-load = { $site } のコンテンツはメールで読み込まれません
+
+reading-choices-thats-not-a-site = サイトではありません
+
+reading-choices-block-content-from = { $site } のコンテンツをブロック

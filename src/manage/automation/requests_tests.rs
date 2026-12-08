@@ -295,6 +295,34 @@ fn unread_counts_and_searches_come_from_the_store() {
         find("from:bo -subject:lunch", None, false),
         vec!["w1", "h1"]
     );
+    // Words anywhere in a subject, a sender or a preview, as the message
+    // list finds them, not only at a word's start as the index does: each
+    // message once, whichever found it.
+    assert_eq!(find("voice", None, false), vec!["w1", "h1"]);
+    assert_eq!(find("VOICE quart", None, false), vec!["w1"]);
+    assert_eq!(find("arterly -lunch", None, false), vec!["w1"]);
+    assert_eq!(find("voice", None, true), vec!["w3", "w1", "h1"]);
+    assert_eq!(
+        find("unch", Some("ana@home.example"), false),
+        Vec::<String>::new()
+    );
+    store
+        .save_messages(&[Mail {
+            id: "w4".into(),
+            account: work.id.clone(),
+            folder: Folder::Archive,
+            subject: "Café Ünder the bridge".into(),
+            from: "cy@example.org".into(),
+            sender: "Ça Va".into(),
+            snippet: "See you there".into(),
+            date: 50,
+            ..Mail::default()
+        }])
+        .unwrap();
+    // Case aside beyond ASCII too, in the sender as well.
+    assert_eq!(find("ünd", None, false), vec!["w4"]);
+    assert_eq!(find("ÇA", None, false), vec!["w4"]);
+    assert_eq!(find("afé brid", None, false), vec!["w4"]);
     // What's shown is cleaned, and links open the message.
     let Ok(Reply::Found { messages, .. }) = search(
         &store,

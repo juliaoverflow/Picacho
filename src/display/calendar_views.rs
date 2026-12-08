@@ -25,7 +25,7 @@ const MULTI_WEEKS: usize = 4;
 const SNAP: i64 = 15 * 60;
 
 /// A view in place of the message list and reader.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) enum AppView {
     Calendar,
     Contacts,
@@ -36,6 +36,31 @@ pub(super) enum AppView {
     Attachments,
     /// Local Folders, mail kept on this computer (`local_folders.rs`).
     LocalFolders,
+}
+
+impl AppView {
+    /// Its name, as the sidebar and a tab showing it say.
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            AppView::Calendar => t!("calendar-views-calendar"),
+            AppView::Tasks => t!("calendar-views-tasks"),
+            AppView::Notes => t!("notes-notes"),
+            AppView::Contacts => t!("calendar-views-contacts"),
+            AppView::Attachments => t!("attachments-attachments"),
+            AppView::LocalFolders => t!("local-folders-title"),
+        }
+    }
+    /// Its icon, as the sidebar and a tab showing it draw.
+    pub(super) fn icon(self) -> &'static str {
+        match self {
+            AppView::Calendar => "calendar",
+            AppView::Tasks => "tasks",
+            AppView::Notes => "notebook-pen",
+            AppView::Contacts => "contact",
+            AppView::Attachments => "paperclip",
+            AppView::LocalFolders => "hard-drive",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1196,6 +1221,15 @@ impl MailApp {
         };
         match action {
             CalAction::Open(view) => {
+                if view != AppView::LocalFolders {
+                    self.leave_local_folders(cx);
+                }
+                if view != AppView::Contacts {
+                    self.forget_contact_photos();
+                }
+                if view != AppView::Attachments {
+                    self.leave_library();
+                }
                 self.app_view = Some(view);
                 self.cal.manage = false;
                 self.leave_summary();
@@ -1221,6 +1255,9 @@ impl MailApp {
                 }
             }
             CalAction::Close => {
+                self.leave_local_folders(cx);
+                self.forget_contact_photos();
+                self.leave_library();
                 self.app_view = None;
                 self.cal.manage = false;
             }
@@ -3186,40 +3223,40 @@ impl MailApp {
             .child(self.calendar_spring(
                 item(
                     "open-calendar",
-                    t!("calendar-views-calendar"),
-                    "calendar",
+                    AppView::Calendar.label(),
+                    AppView::Calendar.icon(),
                     AppView::Calendar,
                 ),
                 cx,
             ))
             .child(item(
                 "open-tasks",
-                t!("calendar-views-tasks"),
-                "tasks",
+                AppView::Tasks.label(),
+                AppView::Tasks.icon(),
                 AppView::Tasks,
             ))
             .child(item(
                 "open-notes",
-                t!("notes-notes"),
-                "notebook-pen",
+                AppView::Notes.label(),
+                AppView::Notes.icon(),
                 AppView::Notes,
             ))
             .child(item(
                 "open-contacts",
-                t!("calendar-views-contacts"),
-                "contact",
+                AppView::Contacts.label(),
+                AppView::Contacts.icon(),
                 AppView::Contacts,
             ))
             .child(item(
                 "open-attachments",
-                t!("attachments-attachments"),
-                "paperclip",
+                AppView::Attachments.label(),
+                AppView::Attachments.icon(),
                 AppView::Attachments,
             ))
             .child(item(
                 "open-local-folders",
-                t!("local-folders-title"),
-                "hard-drive",
+                AppView::LocalFolders.label(),
+                AppView::LocalFolders.icon(),
                 AppView::LocalFolders,
             ))
             .into_any_element()

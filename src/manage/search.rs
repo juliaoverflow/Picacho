@@ -862,6 +862,21 @@ impl Search {
         }
         (with, without)
     }
+    /// The words and phrases all of the search needs, those a message's
+    /// stored JSON writes as they are (JSON escapes quotes, backslashes and
+    /// control characters): a message matches only if the full-text index
+    /// found them in it, or its JSON holds each of them (`holds_text`),
+    /// since a word matches anywhere in its subject, people and preview.
+    /// What can be passed over unread when looking through every message.
+    pub fn words_in_json(&self) -> Vec<String> {
+        self.text_terms()
+            .0
+            .into_iter()
+            .filter(|w| {
+                !w.is_empty() && !w.chars().any(|c| matches!(c, '"' | '\\') || c.is_control())
+            })
+            .collect()
+    }
     /// Whether `m` matches all of the search but its words and phrases
     /// (the parts of it made of nothing else, `text_query`): for mail a
     /// server found them in, whose text isn't here.
@@ -1606,15 +1621,7 @@ fn standard_folder(name: &str) -> Option<Option<Folder>> {
 impl Term {
     fn matches(&self, m: &Mail, search: &Search) -> bool {
         let kinds = search.kinds.as_deref();
-        // Most text is ASCII: compared without a lowercase copy of each
-        // field, for each term, of every message searched.
-        let has = |s: &str| {
-            if s.is_ascii() && self.value.is_ascii() {
-                contains_ignoring_ascii_case(s, &self.value)
-            } else {
-                s.to_lowercase().contains(&self.value)
-            }
-        };
+        let has = |s: &str| holds_text(s, &self.value);
         match self.field {
             Field::Any => [&m.sender, &m.from, &m.subject, &m.snippet]
                 .iter()
@@ -1699,6 +1706,17 @@ impl Term {
         let named = |name: &str| folder_named(name, &self.value);
         (!m.remote_folder.is_empty() && named(&m.remote_folder))
             || m.labels().iter().any(|l| named(l))
+    }
+}
+
+/// Whether `text` has `lower` (a term's lowercase value) anywhere in it,
+/// case aside: as every term matches a message's fields. Most text is
+/// ASCII: compared without a lowercase copy of it.
+pub fn holds_text(text: &str, lower: &str) -> bool {
+    if text.is_ascii() && lower.is_ascii() {
+        contains_ignoring_ascii_case(text, lower)
+    } else {
+        text.to_lowercase().contains(lower)
     }
 }
 
@@ -2081,6 +2099,18 @@ mod tests {
     /// RFC 8474 §6: `thread:` searches the server's conversation by
     /// THREADID where OBJECTID is offered, X-GM-THRID on Gmail, and by
     /// nothing elsewhere; locally it matches the cached thread id.
+    #[test]
+    fn words_match_anywhere_and_json_is_looked_through_for_them() {
+        assert!(holds_text("Quarterly INVOICE", "voice"));
+        assert!(holds_text("Café Ünder", "ünd"));
+        assert!(!holds_text("Lunch", "voice"));
+        let s = Search::parse(r#"Voice "a\\b" -lunch from:ana x"#);
+        // The excluded word, the field, and what JSON writes escaped are
+        // left to the search itself.
+        assert_eq!(s.words_in_json(), vec!["voice".to_owned(), "x".to_owned()]);
+        assert!(Search::parse("is:unread").words_in_json().is_empty());
+    }
+
     #[test]
     fn thread_terms_search_the_servers_conversation() {
         let quote = |s: &str| Ok(format!("\"{s}\""));

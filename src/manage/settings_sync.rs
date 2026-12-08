@@ -156,6 +156,8 @@ impl Group {
                 "sort",
                 "all_mail",
                 "clean_links",
+                // Conversations shown as trees (`display`'s `thread_tree`).
+                "thread_tree",
                 "link_warnings",
                 "bimi_auto",
                 "proxy_blocks_local_network",
@@ -163,6 +165,8 @@ impl Group {
                 "trusted_link_domains",
                 // `reading::REMOTE_SENDERS_PREFERENCE`.
                 "remote_content_senders",
+                // `spy_pixels::BLOCKED_PREFERENCE`.
+                "blocked_trackers",
                 "print_options",
                 // `speech::PREFERENCE`: how fast mail is read aloud.
                 "read-aloud",

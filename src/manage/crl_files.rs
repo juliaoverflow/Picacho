@@ -216,29 +216,39 @@ impl Backend {
         ))
     }
     /// Removes the list with this id (see `CrlInfo::id`).
-    /// Of `emails`, those whose S/MIME certificate (the one encrypting
-    /// would use) a list already on this device says is revoked: one
-    /// fetched before and still current, or one added in Settings, signed
-    /// by the certificate's issuer. Nothing is fetched: asking the issuer
-    /// would tell it whom you're writing to. One whose issuer isn't here
-    /// can't be told, and isn't counted.
-    pub(crate) fn smime_revoked(&self, emails: &[String]) -> Vec<String> {
+    /// RFC 5280 §6.3, before writing to `emails` with S/MIME: each one's
+    /// certificate (the one encrypting would use) checked against its
+    /// issuer's revocation lists: those added in Settings, those fetched
+    /// before and still current, and, with `fetcher`, those its
+    /// distribution points give now (kept for next time). Only lists are
+    /// fetched, never OCSP: a list names its issuer alone, where an OCSP
+    /// request names the recipient's certificate. The issuer is looked for
+    /// among the certificates kept, the issuers signed mail carried
+    /// (`Certificates::issuers`) and the authorities trusted for S/MIME.
+    /// Addresses without a usable certificate aren't in the answer.
+    pub(crate) fn smime_revocation(
+        &self,
+        emails: &[String],
+        fetcher: Option<&dyn crate::manage::smime::revocation::RevocationFetcher>,
+    ) -> Vec<(String, crate::manage::smime::revocation::Status)> {
         if emails.is_empty() {
             return Vec::new();
         }
-        self.smime_revoked_by(emails, &crate::manage::smime::mail_authorities())
+        self.smime_revocation_by(emails, &crate::manage::smime::mail_authorities(), fetcher)
     }
 
-    /// `smime_revoked`, issuers looked for among the certificates kept and
-    /// `authorities`.
-    fn smime_revoked_by(
+    /// `smime_revocation`, issuers looked for among `authorities` besides
+    /// the certificates kept.
+    fn smime_revocation_by(
         &self,
         emails: &[String],
         authorities: &[openssl::x509::X509],
-    ) -> Vec<String> {
-        use crate::manage::smime::revocation::{CrlCache, Status, status};
+        fetcher: Option<&dyn crate::manage::smime::revocation::RevocationFetcher>,
+    ) -> Vec<(String, crate::manage::smime::revocation::Status)> {
+        use crate::manage::smime::revocation::{CrlCache, Status, crl_status};
         let certs = self.certificates();
-        let known = certs.known();
+        let mut known = certs.known();
+        known.extend(certs.issuers());
         let cache = CrlCache {
             folder: self.store.cache_path.join("crls-fetched"),
         };
@@ -249,31 +259,55 @@ impl Backend {
             .flat_map(|data| parse(&data).unwrap_or_default())
             .collect();
         let now = chrono::Utc::now().timestamp();
-        emails
-            .iter()
-            .filter(|email| {
-                let Some(cert) = certs.encryption_certificate(email) else {
-                    return false;
-                };
-                let Some(issuer) = issuer_of(&cert, &known, authorities) else {
-                    return false;
-                };
-                if matches!(status(&cert, issuer, &cache, None, now), Status::Revoked) {
-                    return true;
-                }
-                let Ok(key) = issuer.public_key() else {
-                    return false;
-                };
+        let mut out = Vec::new();
+        for email in emails {
+            let Some(cert) = certs.encryption_certificate(email) else {
+                continue;
+            };
+            let Some(issuer) = issuer_of(&cert, &known, authorities) else {
+                out.push((
+                    email.clone(),
+                    Status::Unknown(t!(
+                        "manage-crl-files-its-issuers-certificate-isnt-here",
+                        who = email
+                    )),
+                ));
+                continue;
+            };
+            // A list added by hand, signed by the issuer, that names it.
+            let by_hand = issuer.public_key().ok().is_some_and(|key| {
                 added.iter().any(|crl| {
                     crl.issuer_name().try_cmp(cert.issuer_name()).ok()
                         == Some(std::cmp::Ordering::Equal)
                         && crl.verify(&key).unwrap_or(false)
                         && matches!(crl.get_by_cert(&cert), openssl::x509::CrlStatus::Revoked(_))
                 })
-            })
-            .cloned()
+            });
+            let status = if by_hand {
+                Status::Revoked
+            } else {
+                crl_status(&cert, issuer, &[], &cache, fetcher, now)
+            };
+            out.push((email.clone(), status));
+        }
+        out
+    }
+
+    /// Of `emails`, those whose S/MIME certificate a list already on this
+    /// device revokes (`smime_revocation` without fetching).
+    #[cfg(test)]
+    fn smime_revoked_by(
+        &self,
+        emails: &[String],
+        authorities: &[openssl::x509::X509],
+    ) -> Vec<String> {
+        self.smime_revocation_by(emails, authorities, None)
+            .into_iter()
+            .filter(|(_, s)| *s == crate::manage::smime::revocation::Status::Revoked)
+            .map(|(e, _)| e)
             .collect()
     }
+
     pub fn remove_crl_file(&self, id: &str) -> Result<()> {
         ensure!(
             !id.is_empty() && id.chars().all(|c| c.is_ascii_hexdigit()),
@@ -469,6 +503,23 @@ mod tests {
             b.smime_revoked_by(&to, std::slice::from_ref(&ca)),
             ["Bo@example.se"]
         );
+        // The issuer kept from the mail Bo's certificate came in: found
+        // without being an authority.
+        let bo = openssl::x509::X509::from_pem(&fixture("bo.pem")).unwrap();
+        let mut kept = b.certificates().as_ref().clone();
+        assert!(!kept.learn_issuer(&bo, &[bo.to_der().unwrap()]));
+        assert!(kept.learn_issuer(&bo, &[bo.to_der().unwrap(), ca.to_der().unwrap()]));
+        assert!(
+            !kept.learn_issuer(&bo, &[ca.to_der().unwrap()]),
+            "kept once"
+        );
+        b.set_certificates(kept).unwrap();
+        assert_eq!(b.smime_revoked_by(&to, &[]), ["Bo@example.se"]);
+        // A certificate that didn't sign Bo's isn't taken for its issuer.
+        let ana = openssl::x509::X509::from_pem(&fixture("ana.pem")).unwrap();
+        let mut other = crate::manage::smime::Certificates::default();
+        other.import_certificate(&fixture("bo.pem")).unwrap();
+        assert!(!other.learn_issuer(&bo, &[ana.to_der().unwrap()]));
         // An empty list of the issuer's revokes nobody.
         let (b2, path2) = backend();
         b2.set_certificates(b.certificates().as_ref().clone())

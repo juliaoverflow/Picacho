@@ -210,6 +210,8 @@ fn imap_tls_sync_read_flags_move_and_reconcile() -> Result<()> {
     a.sync.offline_days = 0;
     // Whole sources, attachments too (`Prefetch::Whole`).
     a.sync.offline_attachments = true;
+    // Settings → Developer → Sync Diagnostics records (asserted below).
+    crate::manage::diagnostics::set_enabled(&b.store, true)?;
     let result = (|| -> Result<()> {
         let messages = b.sync(&a, Folder::Inbox, 300)?;
         assert_eq!(messages.len(), 1);
@@ -288,7 +290,7 @@ fn imap_tls_sync_read_flags_move_and_reconcile() -> Result<()> {
                 .to_string()
                 .contains("reset this mailbox")
         );
-        // What Settings → Diagnostics recorded: the syncs, how the
+        // What Settings → Developer → Sync Diagnostics recorded: the syncs, how the
         // connection was secured, and what the server said it can do.
         let runs = b.store.sync_runs(&a.id, 50)?;
         assert!(
@@ -2217,14 +2219,14 @@ fn gossip_keys_come_only_from_decrypted_mail() -> Result<()> {
     let plain = format!(
         "From: Ana <ana@example.org>\r\nTo: Bo <bo@example.se>\r\nCc: cy@example.net\r\n{gossip}Subject: Plans\r\nMIME-Version: 1.0\r\nContent-Type: text/plain\r\n\r\nMeet at noon.\r\n"
     );
-    b.parse_read(&a, &mail("plain"), plain.as_bytes())?;
+    b.parse_read(&a, &mail("plain"), plain.as_bytes().to_vec())?;
     assert!(!knows_cy(&b));
 
     // Signed only: the header in the signed part, the signature forged.
     let signed = format!(
         "From: Ana <ana@example.org>\r\nTo: Bo <bo@example.se>\r\nCc: cy@example.net\r\nSubject: Plans\r\nMIME-Version: 1.0\r\nContent-Type: multipart/signed; micalg=pgp-sha256; protocol=\"application/pgp-signature\"; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/plain; protected-headers=\"v1\"\r\n{gossip}\r\nMeet at noon.\r\n--b\r\nContent-Type: application/pgp-signature\r\n\r\n-----BEGIN PGP SIGNATURE-----\r\n\r\nAAAA\r\n-----END PGP SIGNATURE-----\r\n--b--\r\n"
     );
-    b.parse_read(&a, &mail("signed"), signed.as_bytes())?;
+    b.parse_read(&a, &mail("signed"), signed.as_bytes().to_vec())?;
     assert!(!knows_cy(&b));
     assert!(!b.verdict("signed").is_some_and(|v| v.decrypted));
 
@@ -2246,7 +2248,7 @@ fn gossip_keys_come_only_from_decrypted_mail() -> Result<()> {
         },
         &anas,
     )?;
-    b.parse_read(&a, &mail("sealed"), &sealed)?;
+    b.parse_read(&a, &mail("sealed"), sealed.clone())?;
     assert!(b.verdict("sealed").is_some_and(|v| v.decrypted));
     assert!(knows_cy(&b));
     drop(b);

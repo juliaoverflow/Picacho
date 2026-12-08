@@ -123,6 +123,11 @@ fn manifests_are_read_strictly() {
             r#"{"protocol":1,"name":"x","command":["true"],"write":["delete"]}"#,
         ),
         ("not-json", "{"),
+        // An option's look: `sandbox-exec` would take it as its own.
+        (
+            "option-program",
+            r#"{"protocol":1,"name":"x","command":["-p","(version 1)(allow default)","/bin/sh"]}"#,
+        ),
     ] {
         install(&root, id, text, None);
         assert!(find(&root, id).is_err(), "{id}");
@@ -164,7 +169,7 @@ fn manifests_are_read_strictly() {
     let (found, problems) = installed(&root);
     let names: Vec<&str> = found.iter().map(|e| e.id.as_str()).collect();
     assert_eq!(names, vec!["bare", "logseq"], "by name");
-    assert_eq!(problems.len(), 9);
+    assert_eq!(problems.len(), 10);
     assert!(problems.iter().any(|(id, _)| id == "escapes"));
     let _ = std::fs::remove_dir_all(root);
 }

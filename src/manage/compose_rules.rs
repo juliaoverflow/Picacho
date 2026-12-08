@@ -11,8 +11,10 @@
 //! again (`Backend::enforce_rules`) whatever made the draft (an automatic
 //! reply, a message scheduled before the rule was written), turning
 //! encryption on and refusing when a recipient's key or certificate is
-//! missing, expired or revoked. Mail Picacho sends as it is (invitations,
-//! redirects, read receipts) is refused for them (`Backend::refuse_cleartext`).
+//! missing, expired or revoked. Mail Picacho sends as it is (invitations
+//! and their answers, read receipts) is encrypted to them too
+//! (`Backend::protect_raw_for_rules`), and redirects go as encrypted
+//! attachments.
 //!
 //! Everything here is pure and bounded: rules, patterns and signatures
 //! are kept to `MAX_*`, however the preference was written, and a
@@ -166,6 +168,11 @@ pub struct ComposeRule {
     pub signature_text: String,
     pub encryption: EncryptionChoice,
     pub method: Method,
+    /// With encryption required: S/MIME goes only once each recipient's
+    /// certificate is known not to be revoked (its issuer's current list
+    /// doesn't name it), rather than whenever it isn't known to be.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub check_revocation: bool,
 }
 
 impl Default for ComposeRule {
@@ -182,6 +189,7 @@ impl Default for ComposeRule {
             signature_text: String::new(),
             encryption: EncryptionChoice::Usual,
             method: Method::Any,
+            check_revocation: false,
         }
     }
 }
@@ -327,6 +335,80 @@ pub fn from_preference(json: &str) -> (Vec<ComposeRule>, Vec<String>) {
         _ => Vec::new(),
     };
     (rules, domains)
+}
+
+// --- A draft's own choices ---------------------------------------------------
+
+/// What a draft keeps of the rules applied to it, so it is reopened (here
+/// or on another device) as it was left: whether its format and encryption
+/// were chosen by hand (the rules then leave them), and what they were
+/// before a rule changed them (to go back to once none asks). A draft
+/// without it (from before rules, or another app) is taken as having its
+/// format chosen by hand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DraftRules {
+    pub format_by_hand: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format_before: Option<bool>,
+    pub encryption_by_hand: bool,
+    /// (encrypted, with S/MIME).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub encryption_before: Option<(bool, bool)>,
+}
+
+impl DraftRules {
+    /// As a draft's options header says it (`rules=…`): words separated
+    /// by spaces, those not known left out.
+    pub fn to_option(self) -> String {
+        let mut words = vec!["on"];
+        if self.format_by_hand {
+            words.push("format-by-hand");
+        }
+        match self.format_before {
+            Some(true) => words.push("was-formatted"),
+            Some(false) => words.push("was-plain"),
+            None => {}
+        }
+        if self.encryption_by_hand {
+            words.push("encryption-by-hand");
+        }
+        if let Some((encrypted, smime)) = self.encryption_before {
+            words.push(if encrypted {
+                "was-encrypted"
+            } else {
+                "was-unencrypted"
+            });
+            if smime {
+                words.push("was-smime");
+            }
+        }
+        words.join(" ")
+    }
+    /// `to_option`'s words read back; `None` without `on`.
+    pub fn from_option(value: &str) -> Option<Self> {
+        let words: Vec<&str> = value.split_whitespace().take(16).collect();
+        if !words.contains(&"on") {
+            return None;
+        }
+        let has = |w: &str| words.contains(&w);
+        Some(Self {
+            format_by_hand: has("format-by-hand"),
+            format_before: if has("was-formatted") {
+                Some(true)
+            } else if has("was-plain") {
+                Some(false)
+            } else {
+                None
+            },
+            encryption_by_hand: has("encryption-by-hand"),
+            encryption_before: if has("was-encrypted") || has("was-unencrypted") {
+                Some((has("was-encrypted"), has("was-smime")))
+            } else {
+                None
+            },
+        })
+    }
 }
 
 // --- Addresses and domains ---------------------------------------------------
@@ -696,6 +778,7 @@ impl Matcher {
                         .entry(method)
                         .or_insert_with(|| ((*address).to_owned(), r.label()));
                     required_method = required_method.and_then(|m| m.meet(method));
+                    e.check_revocation |= r.check_revocation;
                 }
                 EncryptionChoice::Prefer => {
                     if e.preferred_by.is_none() {
@@ -782,6 +865,9 @@ pub struct EncryptionOutcome {
     pub required_count: usize,
     /// The first rule preferring it, with `Level::Prefer`.
     pub preferred_by: Option<String>,
+    /// A requiring rule asks for S/MIME certificates' revocation to be
+    /// checked (`ComposeRule::check_revocation`).
+    pub check_revocation: bool,
 }
 
 impl EncryptionOutcome {
@@ -846,6 +932,11 @@ pub struct Readiness {
     pub own_openpgp: bool,
     pub openpgp: Vec<(String, KeyState)>,
     pub smime: Vec<(String, KeyState)>,
+    /// Recipients whose usable S/MIME certificate's revocation couldn't be
+    /// checked, and why (`apply_revocation`).
+    pub smime_unchecked: Vec<(String, String)>,
+    /// Those count as problems for S/MIME (`require_revocation_checks`).
+    pub strict_revocation: bool,
 }
 
 /// Each of `recipients`' keys and certificates, as encrypting would find
@@ -870,6 +961,8 @@ pub fn readiness(
             .iter()
             .map(|p| ((*p).clone(), certs.encryption_state(p)))
             .collect(),
+        smime_unchecked: Vec::new(),
+        strict_revocation: false,
     }
 }
 
@@ -880,6 +973,9 @@ pub enum Problem {
     NoOwnKey,
     /// A recipient's key or certificate.
     Key { address: String, state: KeyState },
+    /// A recipient's S/MIME certificate whose revocation couldn't be
+    /// checked, where a rule asks for it to be.
+    Unchecked { address: String, why: String },
 }
 
 impl Readiness {
@@ -903,6 +999,16 @@ impl Readiness {
                 state: *state,
             },
         ));
+        if method == Method::Smime && self.strict_revocation {
+            out.extend(
+                self.smime_unchecked
+                    .iter()
+                    .map(|(address, why)| Problem::Unchecked {
+                        address: address.clone(),
+                        why: why.clone(),
+                    }),
+            );
+        }
         out
     }
     pub fn ready(&self, method: Method) -> bool {
@@ -947,14 +1053,35 @@ impl Readiness {
             })
             .collect()
     }
-    /// Marks `revoked` (addresses) as having only a revoked S/MIME
-    /// certificate (as `Backend::smime_revoked` finds).
-    pub fn revoke_smime(&mut self, revoked: &[String]) {
-        for (address, state) in &mut self.smime {
-            if revoked.iter().any(|r| r.eq_ignore_ascii_case(address)) {
-                *state = KeyState::Revoked;
+    /// Takes what checking the S/MIME certificates' revocation found (as
+    /// `Backend::smime_revocation` answers): a revoked one is no longer
+    /// usable, one that couldn't be checked is noted.
+    pub fn apply_revocation(
+        &mut self,
+        found: &[(String, crate::manage::smime::revocation::Status)],
+    ) {
+        use crate::manage::smime::revocation::Status;
+        for (address, status) in found {
+            let Some((_, state)) = self
+                .smime
+                .iter_mut()
+                .find(|(a, _)| a.eq_ignore_ascii_case(address))
+            else {
+                continue;
+            };
+            match status {
+                Status::Revoked => *state = KeyState::Revoked,
+                Status::Unknown(why) if state.usable() => {
+                    self.smime_unchecked.push((address.clone(), why.clone()));
+                }
+                _ => {}
             }
         }
+    }
+    /// Whether certificates whose revocation couldn't be checked keep a
+    /// message from going with S/MIME.
+    pub fn require_revocation_checks(&mut self, strict: bool) {
+        self.strict_revocation = strict;
     }
     /// The recipients whose S/MIME certificate is usable, for checking it
     /// against revocation lists.
@@ -1021,6 +1148,13 @@ pub fn describe(problem: &Problem, method: Method) -> String {
             }
             (KeyState::Usable { .. }, _) => String::new(),
         },
+        Problem::Unchecked { address, why } => {
+            t!(
+                "compose-rules-revocation-unchecked",
+                address = address,
+                why = why
+            )
+        }
     }
 }
 
@@ -1049,6 +1183,16 @@ pub fn blocked(e: &EncryptionOutcome, readiness: &Readiness, method: Method) -> 
     if !e.required() {
         return None;
     }
+    let strict;
+    let readiness = if e.check_revocation && !readiness.strict_revocation {
+        strict = Readiness {
+            strict_revocation: true,
+            ..readiness.clone()
+        };
+        &strict
+    } else {
+        readiness
+    };
     if let Some(c) = &e.conflict {
         return Some(t!(
             "compose-rules-blocked-conflict",
@@ -1088,23 +1232,6 @@ pub fn reasons(readiness: &Readiness, method: Method) -> Option<String> {
         )
     } else {
         reasons
-    })
-}
-
-/// Why mail sent as it is (an invitation, a redirect, a read receipt) to
-/// `recipients` can't go: a rule requires encrypting mail to one of them.
-pub fn refuses_cleartext(
-    matcher: &Matcher,
-    sender: &Sender,
-    recipients: &[String],
-) -> Option<String> {
-    let outcome = matcher.resolve(sender, recipients);
-    outcome.encryption.required().then(|| {
-        t!(
-            "compose-rules-refused-cleartext",
-            rule = outcome.encryption.rule(),
-            who = outcome.encryption.named()
-        )
     })
 }
 
@@ -1151,6 +1278,31 @@ mod tests {
             .collect();
         assert_eq!(parse_patterns(&many).0.len(), MAX_PATTERNS);
         assert_eq!(parse_patterns("a.example A.example.").0, ["a.example"]);
+    }
+
+    #[test]
+    fn a_drafts_rule_choices_are_written_and_read_back() {
+        for r in [
+            DraftRules::default(),
+            DraftRules {
+                format_by_hand: true,
+                format_before: Some(false),
+                encryption_by_hand: true,
+                encryption_before: Some((true, true)),
+            },
+            DraftRules {
+                format_before: Some(true),
+                encryption_before: Some((false, false)),
+                ..Default::default()
+            },
+        ] {
+            assert_eq!(DraftRules::from_option(&r.to_option()), Some(r));
+        }
+        assert_eq!(DraftRules::from_option("format-by-hand"), None);
+        assert_eq!(
+            DraftRules::from_option("on unknown-word"),
+            Some(DraftRules::default())
+        );
     }
 
     #[test]
@@ -1543,6 +1695,7 @@ mod tests {
                 ),
             ],
             smime: vec![("a@x".into(), usable), ("b@x".into(), usable)],
+            ..Default::default()
         };
         assert!(!r.ready(Method::OpenPgp));
         assert!(r.ready(Method::Smime));
@@ -1550,16 +1703,38 @@ mod tests {
         assert_eq!(r.choose(Method::OpenPgp, false), Method::OpenPgp);
         assert_eq!(r.to_look_up(), ["b@x"]);
         // A certificate a list here revokes: S/MIME no longer works either.
+        use crate::manage::smime::revocation::Status;
         let mut revoked = r.clone();
         assert_eq!(revoked.smime_usable(), ["a@x", "b@x"]);
-        revoked.revoke_smime(&["B@X".to_owned()]);
+        revoked.apply_revocation(&[
+            ("B@X".to_owned(), Status::Revoked),
+            ("a@x".to_owned(), Status::Unknown("no list".into())),
+        ]);
         assert_eq!(revoked.smime[1].1, KeyState::Revoked);
         assert!(!revoked.ready(Method::Smime));
         assert!(describe(&revoked.problems(Method::Smime)[0], Method::Smime).contains("revoked"));
+        // Unknown counts only where a rule asks for revocation checks.
+        let mut unknown = r.clone();
+        unknown.apply_revocation(&[("a@x".to_owned(), Status::Unknown("no list".into()))]);
+        unknown.smime[1].1 = KeyState::Usable { expires: None };
+        assert!(unknown.ready(Method::Smime));
+        let strict = EncryptionOutcome {
+            level: Level::Require,
+            method: Method::Smime,
+            check_revocation: true,
+            required: vec![("a@x".into(), "R".into())],
+            required_count: 1,
+            ..Default::default()
+        };
+        let why = blocked(&strict, &unknown, Method::Smime).unwrap();
+        assert!(why.contains("no list"), "{why}");
+        unknown.require_revocation_checks(true);
+        assert!(!unknown.ready(Method::Smime));
         let none = Readiness {
             own_openpgp: false,
             openpgp: vec![("a@x".into(), usable)],
             smime: vec![("a@x".into(), KeyState::Missing)],
+            ..Default::default()
         };
         // Without a key of your own, OpenPGP can't go.
         assert_eq!(none.problems(Method::OpenPgp), [Problem::NoOwnKey]);
@@ -1568,6 +1743,7 @@ mod tests {
             own_openpgp: true,
             openpgp: vec![("a@x".into(), KeyState::Usable { expires: Some(100) })],
             smime: vec![],
+            ..Default::default()
         };
         assert_eq!(
             soon.expiring_before(Method::OpenPgp, 200),
@@ -1590,6 +1766,7 @@ mod tests {
             own_openpgp: true,
             openpgp: vec![("a@legal.example".into(), KeyState::Expired { at: None })],
             smime: vec![],
+            ..Default::default()
         };
         let why = blocked(&e, &r, Method::OpenPgp).unwrap();
         assert!(
@@ -1600,6 +1777,7 @@ mod tests {
             own_openpgp: true,
             openpgp: vec![("a@legal.example".into(), KeyState::Usable { expires: None })],
             smime: vec![],
+            ..Default::default()
         };
         assert_eq!(blocked(&e, &fine, Method::OpenPgp), None);
         // Not required: never blocked.
@@ -1607,8 +1785,6 @@ mod tests {
             blocked(&EncryptionOutcome::default(), &r, Method::OpenPgp),
             None
         );
-        assert!(refuses_cleartext(&m, &me(&none), &to(&["a@legal.example"])).is_some());
-        assert!(refuses_cleartext(&m, &me(&none), &to(&["a@else.example"])).is_none());
     }
 
     #[test]

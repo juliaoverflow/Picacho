@@ -59,14 +59,14 @@ pub(crate) fn http_client_public(tls: impl Into<Tls>) -> reqwest::blocking::Clie
 }
 
 /// `http_client_public`, for a provider's own mail API (Gmail's, Microsoft
-/// Graph's): its connections noted for Settings → Diagnostics, as an
+/// Graph's): its connections noted for Settings → Developer → Sync Diagnostics, as an
 /// account's own servers' are.
 pub(crate) fn http_client_provider(tls: impl Into<Tls>) -> reqwest::blocking::ClientBuilder {
     build(tls.into().public(), Source::Global, false, true)
 }
 
 /// A client's builder. `noted`: its connections' handshakes are noted for
-/// Settings → Diagnostics (`health`): those to the accounts' servers only,
+/// Settings → Developer → Sync Diagnostics (`health`): those to the accounts' servers only,
 /// not to every server anyone names (a sender's logo host, a feed), which
 /// would crowd them out and list who mailed whom.
 fn build(
@@ -84,13 +84,13 @@ fn build(
     let active = source.get();
     // With a client certificate, the connector verifying servers as usual
     // is the certificate's own (the same roots, and its identity).
-    let usual = match tls.client() {
+    let (usual, usual_generation) = match tls.client() {
         Some(client) => match client.verified(&active) {
-            Ok(connector) => connector,
+            Ok(connector) => (connector, active.generation),
             // Never quietly without it: every connection fails instead.
             Err(e) => return refusing(base, e.to_string()),
         },
-        None => tls.base().clone(),
+        None => (tls.base().clone(), tls.generation()),
     };
     if exceptions && active.has_exceptions() {
         // With a client certificate: verified within the handshake, the
@@ -102,6 +102,7 @@ fn build(
                         .connector_layer(TrustLayer {
                             verifier: Some(Arc::new(Verifier {
                                 usual,
+                                generation: usual_generation,
                                 source,
                                 in_handshake: true,
                                 route,
@@ -121,6 +122,7 @@ fn build(
                 .connector_layer(TrustLayer {
                     verifier: Some(Arc::new(Verifier {
                         usual,
+                        generation: usual_generation,
                         source,
                         in_handshake: false,
                         route,
@@ -207,6 +209,10 @@ impl Source {
 struct Verifier {
     /// The usual TLS settings, for verifying servers without exceptions.
     usual: native_tls::TlsConnector,
+    /// The settings' generation `usual` was made in (the authorities it
+    /// trusts): what it verified is remembered, and looked for, under it,
+    /// never a later one's, whose authorities may be fewer.
+    generation: u64,
     source: Source,
     /// The connection was verified in its handshake (the client
     /// certificate's connector): only exceptions' fingerprints are left
@@ -281,7 +287,7 @@ impl Verifier {
             }
             return Ok(());
         }
-        if verified_lately(active.generation, &normalized, port, &found) {
+        if verified_lately(self.generation, &normalized, port, &found) {
             return Ok(());
         }
         for _ in 0..VERIFY_TRIES {
@@ -293,7 +299,7 @@ impl Verifier {
             .await
             .map_err(|e| BoxError::from(e.to_string()))??;
             if shown == found {
-                remember_verified(active.generation, &normalized, port, found);
+                remember_verified(self.generation, &normalized, port, found);
                 return Ok(());
             }
         }
@@ -402,7 +408,7 @@ fn chain_text(error: &(dyn std::error::Error + 'static)) -> String {
     text
 }
 
-/// How a client's connections are noted for Settings → Diagnostics.
+/// How a client's connections are noted for Settings → Developer → Sync Diagnostics.
 #[derive(Clone, Copy)]
 struct Notes {
     /// The client presents a client certificate.
@@ -564,7 +570,8 @@ where
                             cipher: info.as_ref().and_then(|i| i.cipher()).map(str::to_owned),
                             exception: *exception,
                             client_certificate: notes.client_certificate,
-                            millis: crate::sync::health::elapsed_millis(started),
+                            pinned: false,
+                            millis: Some(crate::sync::health::elapsed_millis(started)),
                         })
                     }
                     Err(e) => crate::sync::health::note_handshake_failed(

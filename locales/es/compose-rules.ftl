@@ -34,8 +34,6 @@ compose-rules-blocked = No se envió: la regla «{ $rule }» exige cifrado para 
 
 compose-rules-blocked-conflict = La regla «{ $openpgp_rule }» exige OpenPGP para { $openpgp_address } y la regla «{ $smime_rule }» exige S/MIME para { $smime_address }: un mismo mensaje no puede ser ambas cosas. Envíales mensajes separados.
 
-compose-rules-refused-cleartext = No se envió: la regla «{ $rule }» exige correo cifrado para { $who }, y esto solo se puede enviar sin cifrar.
-
 composer-rules-encryption-required = El cifrado sigue activado: la regla «{ $rule }» lo exige para { $who }.
 
 composer-rules-kind-required = La regla «{ $rule }» exige cifrado { $kind }.
@@ -145,3 +143,15 @@ recipient-rules-effect-prefers = Cifrado con { $kind } cuando sea posible
 recipient-rules-effect-requires = Siempre cifrado con { $kind }
 
 recipient-rules-effect-from = De { $sender }
+
+compose-rules-revocation-unchecked = no se pudo comprobar el certificado S/MIME de { $address } con la lista de revocación de su emisor ({ $why })
+
+composer-rules-revocation-checked-when-sent = El certificado S/MIME de { $address } se comprueba con la lista de revocación de su emisor al enviar el mensaje: no se enviará si no se puede comprobar.
+
+composer-rules-revocation-unknown = Aún no hay aquí ninguna lista de revocación que cubra el certificado S/MIME de { $address } ({ $why }): la lista de su emisor se descarga al enviar el mensaje.
+
+recipient-rules-check-revocation = Solo si se puede comprobar la revocación
+
+recipient-rules-check-revocation-caption = Con S/MIME: se envía solo cuando se sabe, por la lista de revocación vigente de su emisor, que el certificado de cada destinatario no está revocado.
+
+recipient-rules-effect-revocation = Revocación comprobada

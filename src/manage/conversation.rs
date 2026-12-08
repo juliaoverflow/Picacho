@@ -7,34 +7,84 @@ use crate::manage::model::Mail;
 use crate::manage::threading::{ThreadOverrides, is_manual};
 use std::collections::{HashMap, HashSet};
 
+/// Reply and forward prefixes a conversation's subject is compared without,
+/// lowercase.
+const PREFIXES: [&str; 10] = [
+    "re:", "fwd:", "fw:", "aw:", "wg:", "sv:", "vs:", "tr:", "rv:", "réf:",
+];
+
+/// `s` past `prefix` (lowercase), its characters matched case-insensitively
+/// a character at a time, without allocating.
+fn strip_prefix_folded<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let mut chars = s.chars();
+    for p in prefix.chars() {
+        let c = chars.next()?;
+        if c != p {
+            let mut lower = c.to_lowercase();
+            if lower.next() != Some(p) || lower.next().is_some() {
+                return None;
+            }
+        }
+    }
+    Some(chars.as_str())
+}
+
 /// A subject without reply and forward prefixes ("Re:", "Fwd:", "AW:"…),
-/// any number of them, compared case-insensitively.
-pub fn conversation_subject(subject: &str) -> String {
+/// any number of them, trimmed but as written: `conversation_subject`
+/// before lowercasing, borrowed from `subject`.
+pub fn subject_stem(subject: &str) -> &str {
     let mut s = subject.trim();
     loop {
-        let lower = s.to_lowercase();
-        let prefix = [
-            "re:", "fwd:", "fw:", "aw:", "wg:", "sv:", "vs:", "tr:", "rv:", "réf:",
-        ]
-        .iter()
-        .find(|p| lower.starts_with(*p));
+        if let Some(rest) = PREFIXES.iter().find_map(|p| strip_prefix_folded(s, p)) {
+            s = rest.trim_start();
+            continue;
+        }
         // "Re[2]:" and "Re (2):" as some clients write them.
-        let numbered = lower.starts_with("re[") || lower.starts_with("re (");
-        match (prefix, numbered) {
-            (Some(p), _) => s = s[p.len()..].trim_start(),
-            (None, true) => match s.find(':') {
-                Some(i) if i < 8 => s = s[i + 1..].trim_start(),
-                _ => break,
-            },
+        let numbered =
+            strip_prefix_folded(s, "re[").is_some() || strip_prefix_folded(s, "re (").is_some();
+        if !numbered {
+            break;
+        }
+        match s.find(':') {
+            Some(i) if i < 8 => s = s[i + 1..].trim_start(),
             _ => break,
         }
     }
-    s.to_lowercase()
+    s
 }
 
-/// Whether `subject` can have `key` as its `conversation_subject`, decided
-/// without allocating: that is a suffix of the trimmed subject, lowercased,
-/// so the subject must end in `key` (in any case). Run over every listed
+/// A subject without reply and forward prefixes ("Re:", "Fwd:", "AW:"…),
+/// any number of them, compared case-insensitively.
+pub fn conversation_subject(subject: &str) -> String {
+    let s = subject_stem(subject);
+    if s.is_ascii() {
+        s.to_ascii_lowercase()
+    } else {
+        s.to_lowercase()
+    }
+}
+
+/// Whether `subject` has a reply or forward prefix: its trimmed form isn't
+/// its own `conversation_subject`.
+pub fn has_reply_prefix(subject: &str) -> bool {
+    subject_stem(subject).len() != subject.trim().len()
+}
+
+/// Whether two conversation subjects (`subject_stem`s or
+/// `conversation_subject`s) are the same, compared case-insensitively;
+/// without allocating where both are ASCII.
+pub fn same_subject(a: &str, b: &str) -> bool {
+    if a.is_ascii() && b.is_ascii() {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b || a.to_lowercase() == b.to_lowercase()
+    }
+}
+
+/// Whether `subject` can have `key` as its `conversation_subject` (or
+/// `key`, in any case, as its `subject_stem`), decided without allocating:
+/// that is a suffix of the trimmed subject, so the subject must end in
+/// `key` (in any case). Run over every listed
 /// message when a conversation is gathered, this rules most out at once.
 pub fn may_be_conversation(subject: &str, key: &str) -> bool {
     let subject = subject.trim();
@@ -52,7 +102,11 @@ pub fn may_be_conversation(subject: &str, key: &str) -> bool {
         .rev()
         .flat_map(|c| c.to_lowercase().rev())
         .map(fold);
-    key.chars().rev().map(fold).all(|k| tail.next() == Some(k))
+    key.chars()
+        .rev()
+        .flat_map(|c| c.to_lowercase().rev())
+        .map(fold)
+        .all(|k| tail.next() == Some(k))
 }
 
 /// `m`'s conversation among `messages`, as indexes, oldest first,
@@ -96,7 +150,7 @@ pub(crate) fn members(
 }
 
 /// Whether `x` is in `m`'s conversation (`key` being `m`'s
-/// `conversation_subject`), each with its thread as `ThreadOverrides::
+/// `conversation_subject`, or its `subject_stem`: compared in any case), each with its thread as `ThreadOverrides::
 /// thread_of` has it (`m_thread`, `x_thread`): a conversation split or
 /// merged by hand (`threading::MANUAL`) holds only the messages put in it
 /// and their replies, whatever their headers or server say.
@@ -110,7 +164,9 @@ pub(crate) fn belongs(m: &Mail, m_thread: &str, key: &str, x: &Mail, x_thread: &
     if is_manual(m_thread) || is_manual(x_thread) {
         return m_thread == x_thread;
     }
-    let replyish = |x: &Mail| !x.references().is_empty() || x.subject.trim().to_lowercase() != key;
+    // Asked only of messages whose conversation subject is `key`: then
+    // one is a reply where its subject had a prefix taken off.
+    let replyish = |x: &Mail| !x.references().is_empty() || has_reply_prefix(&x.subject);
     let linked = |a: &Mail, b: &Mail| {
         !b.message_id.is_empty() && a.references().contains(b.message_id.as_str())
     };
@@ -129,7 +185,7 @@ pub(crate) fn belongs(m: &Mail, m_thread: &str, key: &str, x: &Mail, x_thread: &
         || linked(m, x)
         || (key.chars().count() > 2
             && may_be_conversation(&x.subject, key)
-            && conversation_subject(&x.subject) == key
+            && same_subject(subject_stem(&x.subject), key)
             && (replyish(x) || replyish(m)))
 }
 

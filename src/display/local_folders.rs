@@ -469,7 +469,7 @@ impl MailApp {
                     self.local_view.messages.clear();
                     self.local_view.shown.clear();
                     self.local_view.picked.clear();
-                    self.local_unfocus();
+                    self.local_unfocus(cx);
                     self.local_view
                         .scroll
                         .scroll_to_item(0, ScrollStrategy::Top);
@@ -479,7 +479,7 @@ impl MailApp {
             LocalAction::CloseFolder => {
                 self.local_view.open = None;
                 self.local_view.picked.clear();
-                self.local_unfocus();
+                self.local_unfocus(cx);
             }
             LocalAction::Toggle(path) => {
                 if !self.local_view.collapsed.remove(&path) {
@@ -560,7 +560,7 @@ impl MailApp {
                             this.local_view.shown.clear();
                             this.local_view.picked.clear();
                             this.local_view.collapsed.clear();
-                            this.local_unfocus();
+                            this.local_unfocus(cx);
                             this.load_local(cx);
                         }
                         Err(e) => this.notice(format!("{e:#}"), true, cx),
@@ -592,7 +592,7 @@ impl MailApp {
                 );
             }
             LocalAction::Focus(unique) => self.local_focus(unique, cx),
-            LocalAction::Unfocus => self.local_unfocus(),
+            LocalAction::Unfocus => self.local_unfocus(cx),
             LocalAction::OpenWindow(unique) => self.open_local_window(unique, w, cx),
             LocalAction::SaveFile(unique) => self.save_local_file(unique, cx),
             LocalAction::MessageMenu(unique) => {
@@ -764,7 +764,7 @@ impl MailApp {
                         this.local_view.messages.clear();
                         this.local_view.shown.clear();
                         this.local_view.picked.clear();
-                        this.local_unfocus();
+                        this.local_unfocus(cx);
                     }
                     None => {}
                 }
@@ -885,7 +885,7 @@ impl MailApp {
                             .is_some_and(|f| !present.contains(f.as_str()));
                         view.messages = messages;
                         if focus_gone {
-                            this.local_unfocus();
+                            this.local_unfocus(cx);
                         }
                         this.local_refilter(cx);
                     }
@@ -929,10 +929,29 @@ impl MailApp {
         cx.notify();
     }
 
-    fn local_unfocus(&mut self) {
+    /// Takes the previewed message's strips no longer shown out of the
+    /// window's atlas (`HtmlView::release`), from the window's render.
+    pub(super) fn release_local_html(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.local_view
+            .html
+            .update(cx, |view, _| view.release(window));
+    }
+
+    /// Local Folders is left (for mail, or another view): the message
+    /// previewed is closed, its document let go rather than kept behind.
+    pub(super) fn leave_local_folders(&mut self, cx: &mut Context<Self>) {
+        if self.app_view == Some(calendar_views::AppView::LocalFolders) {
+            self.local_unfocus(cx);
+        }
+    }
+
+    /// No message is shown: its document (the HTML view's worker, decoded
+    /// images and strips) goes with it.
+    pub(super) fn local_unfocus(&mut self, cx: &mut Context<Self>) {
         self.local_view.focused = None;
         self.local_view.preview = Preview::None;
         self.local_view.remote = false;
+        self.local_view.html.update(cx, |v, cx| v.clear(cx));
     }
 
     /// Brings every file to the database's encryption, as a job, unless
@@ -985,7 +1004,9 @@ impl MailApp {
                 let blocked = options.block_remote && !view.remote;
                 let dark = self.email_dark(options);
                 let clean = self.clean_links;
+                let policy = self.tracker_policy();
                 view.html.update(cx, |v, cx| {
+                    v.set_tracker_policy(&policy, cx);
                     v.set_content(&source, &inline, &account, blocked, dark, clean, cx)
                 });
             }
@@ -1080,7 +1101,7 @@ impl MailApp {
                                     this.local_view.messages.clear();
                                     this.local_view.shown.clear();
                                     this.local_view.picked.clear();
-                                    this.local_unfocus();
+                                    this.local_unfocus(cx);
                                 }
                                 None => {}
                             }
@@ -1324,7 +1345,7 @@ impl MailApp {
                     this.local_view.shown.clear();
                     this.local_view.picked.clear();
                     this.local_view.collapsed.clear();
-                    this.local_unfocus();
+                    this.local_unfocus(cx);
                     this.notice(
                         t!("local-folders-location-set", path = root.display()),
                         false,

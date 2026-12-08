@@ -163,10 +163,13 @@ impl Backend {
                     .and_then(|(h, _)| h.get_first_value("Original-Recipient"))
             })
             .unwrap_or_default();
-        // A report names the message (its subject) and goes unencrypted:
-        // never to someone a recipient rule requires encrypting mail to.
-        self.refuse_cleartext(a, &a.email, &to, None)?;
-        let raw = crate::sync::smtp::receipt(a, m, &to, &original_recipient);
+        // A report names the message (its subject): to someone a recipient
+        // rule requires encrypting mail to, it goes encrypted (RFC 8098
+        // §6.2 allows a protected report), or not at all.
+        let plain = crate::sync::smtp::receipt(a, m, &to, &original_recipient);
+        let raw = self.protect_raw_for_rules(a, &a.email, &to, &plain)?;
+        let encrypted = raw.as_ref() != plain.as_slice();
+        let raw = raw.into_owned();
         let to_all = to;
         if a.provider == Provider::Proton {
             let lock = self.account_lock(&a.id);
@@ -181,30 +184,33 @@ impl Backend {
             let _operation = lock.lock().unwrap();
             // The server's own read receipts (MDN/send, RFC 9007) where it
             // has them: it writes the report and marks the message.
-            let by_server = self.with_jmap(a, |s| {
-                let Some(id) = super::jmap::jmap_id(a, m) else {
-                    return Ok(false);
-                };
-                if !s.has(crate::sync::jmap::MDN) {
-                    return Ok(false);
-                }
-                let identity = s.identities()?.into_iter().find(|i| i.covers(&a.email));
-                let Some(identity) = identity else {
-                    return Ok(false);
-                };
-                // RFC 9007 §2 with RFC 8098 §3.2.3: the Original-Recipient
-                // the receiving server noted goes in the report too.
-                let (subject, text) = crate::i18n::in_outgoing(|| {
-                    (
-                        t!("outgoing-read", subject = m.subject),
-                        t!("outgoing-your-message-was-displayed", subject = m.subject),
-                    )
-                });
-                let mut receipt = crate::sync::jmap::Receipt::displayed(subject, text);
-                receipt.original_recipient = original_recipient.clone();
-                s.send_receipt(id, &identity.id, &receipt)?;
-                Ok(true)
-            })?;
+            // Not where it must go encrypted: the server writes it in the
+            // clear.
+            let by_server = !encrypted
+                && self.with_jmap(a, |s| {
+                    let Some(id) = super::jmap::jmap_id(a, m) else {
+                        return Ok(false);
+                    };
+                    if !s.has(crate::sync::jmap::MDN) {
+                        return Ok(false);
+                    }
+                    let identity = s.identities()?.into_iter().find(|i| i.covers(&a.email));
+                    let Some(identity) = identity else {
+                        return Ok(false);
+                    };
+                    // RFC 9007 §2 with RFC 8098 §3.2.3: the Original-Recipient
+                    // the receiving server noted goes in the report too.
+                    let (subject, text) = crate::i18n::in_outgoing(|| {
+                        (
+                            t!("outgoing-read", subject = m.subject),
+                            t!("outgoing-your-message-was-displayed", subject = m.subject),
+                        )
+                    });
+                    let mut receipt = crate::sync::jmap::Receipt::displayed(subject, text);
+                    receipt.original_recipient = original_recipient.clone();
+                    s.send_receipt(id, &identity.id, &receipt)?;
+                    Ok(true)
+                })?;
             if !by_server {
                 self.send_jmap(a, &a.email, &to_all, &raw, &Default::default())?;
             }
@@ -260,7 +266,8 @@ impl Backend {
         let raw = self.original(a, m)?;
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
-        Ok(self.plaintext(a, &raw)?.1)
+        // Handed over, not copied, where nothing decrypts it.
+        Ok(self.plaintext(a, raw)?.1)
     }
     /// Saves `m`'s attachments as files for draft `draft`, so a forward
     /// carries them. Downloads the message (or, when it is too large to

@@ -282,9 +282,7 @@ impl Store {
             size(std::path::Path::new(&name))
         };
         let db = self.read();
-        let pragma = |name: &str| -> Result<i64> {
-            Ok(db.query_row(&format!("PRAGMA {name}"), [], |r| r.get(0))?)
-        };
+        let pragma = |name: &str| pragma_number(&db, name);
         let free = pragma("freelist_count")?.max(0) as u64 * pragma("page_size")?.max(0) as u64;
         let incremental = pragma("auto_vacuum")? == 2;
         let sources: i64 = db.query_row(

@@ -175,6 +175,19 @@ impl Backend {
             .and_then(|json| serde_json::from_str(&json).ok())
             .unwrap_or_default()
     }
+    /// Every card's addresses, as `contacts` would list them, without
+    /// reading the cards (their photos and vCards): for who's known as
+    /// mail arrives.
+    pub fn contact_emails(&self) -> Vec<String> {
+        if !within_one() {
+            return self
+                .contacts_source_ids()
+                .into_iter()
+                .flat_map(|id| self.in_contacts_source(&id, || self.contact_emails()))
+                .collect();
+        }
+        self.store.record_emails(&key(CARDS))
+    }
     /// Every card of the contacts sources (ids, `""` for the first) that
     /// `shown` keeps.
     pub fn contacts_in(&self, shown: impl Fn(&str) -> bool) -> Vec<Card> {
@@ -191,7 +204,8 @@ impl Backend {
             within_one() || pim_sources::extra_sources(&self.store, Pim::Contacts).is_empty(),
             "contacts were saved outside any contacts source"
         );
-        self.set_card_pref(CARDS, &serde_json::to_string(cards)?)
+        // A row a card, without the whole book as one JSON text.
+        self.store.set_records(&key(CARDS), cards)
     }
     /// The CardDAV server address book sync uses, if one is set up
     /// (outside any source, the first one set up).
@@ -1014,9 +1028,17 @@ impl Backend {
             );
             return super::calendar::together(results, |id| self.contacts_source_label(id));
         }
-        let mut server = self
+        let server = self
             .contacts_server()
             .with_context(|| t!("manage-contacts-no-contacts-server-is-set-up"))?;
+        // Recorded for Settings → Developer → Sync Diagnostics.
+        let source = crate::manage::diagnostics::contacts_source(&server);
+        crate::manage::diagnostics::record_pim(&self.store, "contacts", &source, || {
+            self.sync_contacts_from(server)
+        })
+    }
+    /// Reads one source's address books again, from `server`.
+    fn sync_contacts_from(&self, mut server: carddav::Server) -> Result<usize> {
         if let Some(dir) = &server.ldap {
             return self.ldap_sync(&server, dir);
         }
@@ -1783,7 +1805,7 @@ impl Backend {
 
 /// The address book as (name, address) pairs, one per address, for
 /// suggestions.
-pub fn people(cards: &[Card]) -> Vec<(String, String)> {
+pub fn people<'a>(cards: impl IntoIterator<Item = &'a Card>) -> Vec<(String, String)> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for card in cards {

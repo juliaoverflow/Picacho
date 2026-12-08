@@ -12,7 +12,7 @@
 use super::CodeTheme;
 use crate::manage::richtext::Color;
 use std::ops::Range;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use syntect::highlighting::{FontStyle, HighlightIterator, HighlightState, Highlighter, Theme};
 use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
@@ -28,8 +28,40 @@ pub const MESSAGE_TIME: Duration = Duration::from_secs(3);
 /// How much of a block its language is told from.
 const DETECT_BYTES: usize = 4 * 1024;
 
-/// The grammars, read on first use (some milliseconds).
-static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(SyntaxSet::load_defaults_newlines);
+/// The grammars, read on first use (some milliseconds) and let go a while
+/// after the last code was colored: their regular expressions, compiled as
+/// they're used, grow to megabytes, and most sessions color no code at all
+/// after the message that had some.
+static SYNTAXES: crate::manage::memory::Expiring<SyntaxSet> =
+    crate::manage::memory::Expiring::new(SyntaxSet::load_defaults_newlines, SYNTAXES_IDLE);
+const SYNTAXES_IDLE: Duration = Duration::from_secs(120);
+
+/// A language's grammar, holding the grammars it's one of (`SYNTAXES`)
+/// while it is kept.
+pub struct Syntax {
+    set: Arc<SyntaxSet>,
+    index: usize,
+}
+
+impl Syntax {
+    fn of(set: &Arc<SyntaxSet>, syntax: &SyntaxReference) -> Option<Self> {
+        let index = set
+            .syntaxes()
+            .iter()
+            .position(|s| std::ptr::eq(s, syntax))?;
+        Some(Syntax {
+            set: set.clone(),
+            index,
+        })
+    }
+}
+
+impl std::ops::Deref for Syntax {
+    type Target = SyntaxReference;
+    fn deref(&self) -> &SyntaxReference {
+        &self.set.syntaxes()[self.index]
+    }
+}
 static THEMES: LazyLock<syntect::highlighting::ThemeSet> =
     LazyLock::new(syntect::highlighting::ThemeSet::load_defaults);
 
@@ -252,8 +284,9 @@ pub fn info_word(info: &str) -> Option<String> {
 /// The language code is colored in: the one `info` names (`None`, if it
 /// names one the grammars don't know or asks for none) or, without
 /// `info`, the one `code` reads as, if any.
-pub fn language(info: Option<&str>, code: &str) -> Option<&'static SyntaxReference> {
-    let syntaxes = &*SYNTAXES;
+pub fn language(info: Option<&str>, code: &str) -> Option<Syntax> {
+    let set = SYNTAXES.get();
+    let syntaxes = &*set;
     let found = match info.and_then(info_word) {
         Some(word) if PLAIN_WORDS.contains(&word.as_str()) => None,
         Some(word) => ALIASES
@@ -261,15 +294,17 @@ pub fn language(info: Option<&str>, code: &str) -> Option<&'static SyntaxReferen
             .find(|(alias, _)| *alias == word)
             .and_then(|(_, name)| syntaxes.find_syntax_by_name(name))
             .or_else(|| syntaxes.find_syntax_by_token(&word)),
-        None => detect(code),
+        None => detect_in(syntaxes, code),
     };
-    found.filter(|s| s.name != "Plain Text")
+    found
+        .filter(|s| s.name != "Plain Text")
+        .and_then(|s| Syntax::of(&set, s))
 }
 
 /// The name of the language `code` is colored in.
 #[cfg(test)]
 pub fn language_name(info: Option<&str>, code: &str) -> Option<&'static str> {
-    language(info, code).map(|s| s.name.as_str())
+    language(info, code).map(|s| &*Box::leak(s.name.clone().into_boxed_str()))
 }
 
 /// Signs of each language a block without a name might be in: patterns
@@ -521,8 +556,7 @@ static SIGNS: LazyLock<Vec<Signs>> = LazyLock::new(|| {
 /// The language `code` most reads as, from its first line (`#!/bin/sh`,
 /// `<?xml`), from whether it is JSON, or from the signs of the languages
 /// most often mailed; `None` when nothing says enough.
-pub fn detect(code: &str) -> Option<&'static SyntaxReference> {
-    let syntaxes = &*SYNTAXES;
+fn detect_in<'a>(syntaxes: &'a SyntaxSet, code: &str) -> Option<&'a SyntaxReference> {
     let mut end = code.len().min(DETECT_BYTES);
     while !code.is_char_boundary(end) {
         end -= 1;
@@ -564,7 +598,7 @@ pub fn detect(code: &str) -> Option<&'static SyntaxReference> {
 /// large, past the message's budget).
 pub fn color(
     code: &str,
-    syntax: &SyntaxReference,
+    syntax: &Syntax,
     theme: CodeTheme,
     budget: &mut Budget,
 ) -> Option<Colored> {
@@ -582,7 +616,7 @@ pub fn color(
         if line.len() > MAX_LINE || !budget.in_time() {
             break;
         }
-        let Ok(ops) = parse.parse_line(line, &SYNTAXES) else {
+        let Ok(ops) = parse.parse_line(line, &syntax.set) else {
             break;
         };
         let mut offset = at;
@@ -694,7 +728,7 @@ fn escape_into(text: &str, out: &mut String) {
 /// A code block as the HTML sent: a `<pre>` in `theme`'s colors holding
 /// `code`, colored as the language `info` names or `code` reads as.
 pub fn block_html(code: &str, info: Option<&str>, theme: CodeTheme, budget: &mut Budget) -> String {
-    let colored = language(info, code).and_then(|syntax| color(code, syntax, theme, budget));
+    let colored = language(info, code).and_then(|syntax| color(code, &syntax, theme, budget));
     let mut out = String::with_capacity(code.len() * 2 + 512);
     out.push_str("<pre style=\"");
     escape_into(

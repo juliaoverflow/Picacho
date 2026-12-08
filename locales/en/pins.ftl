@@ -14,3 +14,6 @@ pins-per-folder-detail = Pin to Top keeps up to this many messages above newer m
 
 # The mark beside a pinned row, and what a screen reader says of it
 pins-pinned = Pinned to the top of its folder
+
+# Another computer's list of pinned messages (kept on the account's server) can't be read
+pins-shared-unreadable = The pinned messages another computer shared can't be read.

@@ -724,14 +724,23 @@ impl<D: Deliver> Relay<D> {
                 Ok(t) => t,
                 Err(why) => return text(StatusCode::FORBIDDEN, why),
             };
-            if !p.add(c, token.clone(), registration, topic) {
-                return retry_after(
-                    text(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "no room for more Proton devices",
-                    ),
-                    Duration::from_secs(3600),
-                );
+            match p.add(c, token.clone(), registration, topic) {
+                crate::proton::Added::Kept => {}
+                crate::proton::Added::Full => {
+                    return retry_after(
+                        text(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "no room for more Proton devices",
+                        ),
+                        Duration::from_secs(3600),
+                    );
+                }
+                crate::proton::Added::Taken => {
+                    return text(
+                        StatusCode::CONFLICT,
+                        "the device is registered with other credentials",
+                    );
+                }
             }
         }
         let mut answer =

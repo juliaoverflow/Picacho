@@ -187,28 +187,35 @@ impl Gmail {
     /// what expired dropped.
     pub fn save(&self, now: u64) -> Result<(), String> {
         let Some(path) = &self.path else {
+            // Nothing written, but what expired still goes.
+            prune(&mut self.kept.lock().unwrap_or_else(|e| e.into_inner()), now);
             return Ok(());
         };
         if !self.dirty.swap(false, Ordering::AcqRel) {
             return Ok(());
         }
-        let json = {
+        // A copy taken under the lock; written out without it, so
+        // registrations and pushes don't wait for the JSON.
+        let snapshot = {
             let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
             prune(&mut kept, now);
-            write_state(&kept)
+            kept.clone()
         };
         let temporary = path.with_extension("json.new");
         let written = (|| {
-            use std::io::Write as _;
             let mut options = std::fs::OpenOptions::new();
             options.write(true).create(true).truncate(true);
             #[cfg(unix)]
             std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            let mut file = options.open(&temporary)?;
-            file.write_all(json.as_bytes())?;
+            let file = options.open(&temporary)?;
+            // Written as it's made, not built whole in memory first.
+            let mut out = std::io::BufWriter::new(file);
+            write_state(&snapshot, &mut out)?;
+            let file = out.into_inner().map_err(std::io::IntoInnerError::into_error)?;
             file.sync_all()?;
             std::fs::rename(&temporary, path)
         })();
+        drop(snapshot);
         written.map_err(|e| {
             self.dirty.store(true, Ordering::Release);
             format!("{}: {e}", path.display())
@@ -229,15 +236,31 @@ struct State {
     accounts: HashMap<String, Vec<Entry>>,
 }
 
-fn write_state(kept: &HashMap<Key, Vec<Entry>>) -> String {
-    let state = State {
-        v: 1,
-        accounts: kept
-            .iter()
-            .map(|(k, v)| (k.iter().map(|b| format!("{b:02x}")).collect(), v.clone()))
-            .collect(),
-    };
-    serde_json::to_string(&state).expect("JSON of strings and numbers")
+/// Writes `kept` as `State` to `out`, from borrows: no copy of the entries,
+/// nor the whole JSON, held at once.
+fn write_state(kept: &HashMap<Key, Vec<Entry>>, out: impl std::io::Write) -> std::io::Result<()> {
+    struct Accounts<'a>(&'a HashMap<Key, Vec<Entry>>);
+    impl serde::Serialize for Accounts<'_> {
+        fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+            s.collect_map(self.0.iter().map(|(k, v)| {
+                let hex: String = k.iter().map(|b| format!("{b:02x}")).collect();
+                (hex, v)
+            }))
+        }
+    }
+    #[derive(serde::Serialize)]
+    struct StateRef<'a> {
+        v: u8,
+        accounts: Accounts<'a>,
+    }
+    serde_json::to_writer(
+        out,
+        &StateRef {
+            v: 1,
+            accounts: Accounts(kept),
+        },
+    )
+    .map_err(std::io::Error::other)
 }
 
 fn read_state(bytes: &[u8]) -> Option<HashMap<Key, Vec<Entry>>> {

@@ -449,8 +449,13 @@ impl Keyring {
     /// The keyring without the public keys only Autocrypt gave that
     /// nobody checked (see `Signature::Unconfirmed`); `None` when it has
     /// none of them.
+    /// Whether the key with fingerprint `fp` came in mail alone (Autocrypt)
+    /// and was never checked: it vouches for no one.
+    pub(crate) fn unconfirmed(&self, fp: &str) -> bool {
+        self.autocrypt.iter().any(|f| f == fp) && !self.checked(fp)
+    }
     pub fn without_unconfirmed(&self) -> Option<Keyring> {
-        let unconfirmed = |fp: &str| self.autocrypt.iter().any(|f| f == fp) && !self.checked(fp);
+        let unconfirmed = |fp: &str| self.unconfirmed(fp);
         if !self.autocrypt.iter().any(|fp| unconfirmed(fp)) {
             return None;
         }
@@ -794,6 +799,55 @@ impl Keyring {
                     .find(|k| usable(k))
             })
     }
+    /// Whether another person's key for `email` is kept, usable or not.
+    pub fn has_public_for(&self, email: &str) -> bool {
+        self.each_public().any(|k| has_address(&k, email))
+    }
+    /// Merges into the keys kept the newer copies of them in `data` (keys
+    /// as a lookup gives them): their revocations, new self-signatures
+    /// (expiry dates, renewals), user ids and subkeys. Only copies whose
+    /// signatures check out, of keys already here by fingerprint; a key
+    /// not kept isn't added (see `add_found_from`). Whether anything
+    /// changed.
+    pub fn refresh_from(&mut self, data: &[u8]) -> bool {
+        let fresh: Vec<SignedPublicKey> = match SignedPublicKey::from_reader_many(data) {
+            Ok((keys, _)) => keys
+                .take(MAX_LOOKUP_KEYS)
+                .filter_map(|k| k.ok())
+                .filter(|k| k.verify_bindings().is_ok())
+                .collect(),
+            Err(_) => return false,
+        };
+        let mut changed = false;
+        for key in fresh {
+            let fp = fingerprint(&key);
+            let Some(at) = self
+                .public
+                .iter()
+                .position(|k| parsed_public(k).is_some_and(|k| fingerprint(&*k) == fp))
+            else {
+                continue;
+            };
+            let Some(old) = parsed_public(&self.public[at]) else {
+                continue;
+            };
+            let merged = merge_public((*old).clone(), key);
+            if merged.verify_bindings().is_err() {
+                continue;
+            }
+            let Ok(armored) = merged.to_armored_string(ArmorOptions::default()) else {
+                continue;
+            };
+            let Ok(before) = old.to_armored_string(ArmorOptions::default()) else {
+                continue;
+            };
+            if armored != before {
+                self.public[at] = armored;
+                changed = true;
+            }
+        }
+        changed
+    }
     /// Whether `email` can be encrypted to (`key_for`), and when its key
     /// ends; otherwise why not: no key for it, or only expired or revoked
     /// ones (an expired one is said first: it can be renewed).
@@ -858,6 +912,9 @@ pub struct KeysImported {
     /// the importer).
     pub needs_password: bool,
 }
+
+/// The most keys read from one lookup's answer (`refresh_from`).
+const MAX_LOOKUP_KEYS: usize = 16;
 
 /// The most keys read from one keyring file.
 const MOST_KEYRING_KEYS: usize = 100_000;
@@ -1343,6 +1400,15 @@ fn from_address(raw: &[u8]) -> Option<String> {
     (!address.is_empty()).then(|| address.to_lowercase())
 }
 
+/// Whether a key in `ring` that came in mail alone, unchecked, is named
+/// `who` (`signer_name`): what a good signature by it would say.
+fn unconfirmed_named(ring: &Keyring, who: &str) -> bool {
+    ring.public
+        .iter()
+        .filter_map(|armored| read_public(armored))
+        .any(|k| ring.unconfirmed(&fingerprint(&k)) && signer_name(&k) == who)
+}
+
 fn signer_name(key: &SignedPublicKey) -> String {
     live_users(key)
         .into_iter()
@@ -1376,7 +1442,13 @@ pub fn open(raw: &[u8], ring: &Keyring) -> Option<(Vec<u8>, Verdict)> {
     // A good signature counts only if it holds without the keys that came
     // in mail alone and were never checked: a message can carry its own
     // Autocrypt key for the address it forges.
+    //
+    // Opened again (decrypted again, a security key asked again) only
+    // where the signer can be such a key: a good signature names its key's
+    // user id (`signer_name`), so one no unconfirmed key has wasn't made
+    // by one.
     if let Signature::Good(who) = &verdict.signature
+        && unconfirmed_named(ring, who)
         && let Some(confirmed) = ring.without_unconfirmed()
         && !matches!(
             nested::open_layers(raw, &confirmed, &mut 0).map(|(_, v)| v.signature),
@@ -1442,7 +1514,7 @@ fn open_layer(raw: &[u8], ring: &Keyring, depth: &mut usize) -> Option<(Vec<u8>,
             )
             .signature;
             let from_mismatch = protected::from_mismatch(&outer, &content, |a| {
-                signed_by_key_for(&sig, &content, &public, a)
+                signed_by_key_for(&sig, &content, &vouching(ring, &public), a)
             });
             // RFC 9788 §4.5: the Cryptographic Payload is the signed part,
             // whose headers are the protected ones.
@@ -1457,7 +1529,9 @@ fn open_layer(raw: &[u8], ring: &Keyring, depth: &mut usize) -> Option<(Vec<u8>,
             ));
         }
         let from_mismatch = protected::from_mismatch(&outer, &inner, |a| {
-            signers.iter().any(|k| has_address(k, a))
+            signers
+                .iter()
+                .any(|k| has_address(k, a) && !ring.unconfirmed(&fingerprint(*k)))
         });
         return Some((
             shown(&outer, &inner),
@@ -1474,7 +1548,7 @@ fn open_layer(raw: &[u8], ring: &Keyring, depth: &mut usize) -> Option<(Vec<u8>,
             let public = ring.public_keys();
             let signature = check(&sig, &content, &public, from.as_deref());
             let from_mismatch = protected::from_mismatch(raw, &content, |a| {
-                signed_by_key_for(&sig, &content, &public, a)
+                signed_by_key_for(&sig, &content, &vouching(ring, &public), a)
             });
             Some((
                 shown(&outer_headers(raw), &content),
@@ -1495,6 +1569,17 @@ fn open_layer(raw: &[u8], ring: &Keyring, depth: &mut usize) -> Option<(Vec<u8>,
 
 /// RFC 9788 §4.4.1.2: whether the detached `signature` over `content` is
 /// valid and made by a key whose user id is `address`.
+/// Of `public`, the keys that may vouch for a protected From (RFC 9788
+/// §4.4.1.2): not those that came in mail alone, unchecked, since a
+/// message can bring its own Autocrypt key for the address it forges.
+fn vouching(ring: &Keyring, public: &[SignedPublicKey]) -> Vec<SignedPublicKey> {
+    public
+        .iter()
+        .filter(|k| !ring.unconfirmed(&fingerprint(*k)))
+        .cloned()
+        .collect()
+}
+
 fn signed_by_key_for(
     signature: &str,
     content: &[u8],

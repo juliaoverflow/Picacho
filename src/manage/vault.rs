@@ -16,7 +16,7 @@
 //! the file itself: a plain SQLite file starts with its format's name, an
 //! encrypted one with random bytes.
 //!
-//! On a computer, the key can instead be kept only wrapped by security keys
+//! The key can instead be kept only wrapped by security keys
 //! (`vault_keys`): it is then in no keychain, and opening the database
 //! needs one of those keys, touched, which `remember_unlocked` keeps the
 //! key from for this process.

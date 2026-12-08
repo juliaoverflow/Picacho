@@ -48,3 +48,17 @@ reading-choices-chinese-simplified = Chinese, Simplified ({ $encoding })
 reading-choices-chinese-traditional = Chinese, Traditional ({ $encoding })
 
 reading-choices-korean = Korean ({ $encoding })
+
+reading-choices-trackers = Trackers
+
+reading-choices-blocked-trackers = Blocked trackers
+
+reading-choices-blocked-trackers-about = Images, styles and fonts from these sites never load in mail, even from senders whose remote content you allow. Known tracking services, hidden tracking pixels and addresses carrying your email address are always blocked.
+
+reading-choices-site = Site, like track.example.com
+
+reading-choices-content-from-wont-load = Content from { $site } won't load in mail
+
+reading-choices-thats-not-a-site = That's not a site
+
+reading-choices-block-content-from = Block content from { $site }

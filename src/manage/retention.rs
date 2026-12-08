@@ -952,9 +952,10 @@ impl Backend {
             return Ok(Applied::default());
         }
         let (older, ranked) = if a.provider == Provider::Pop3 {
-            // All its mail is here.
+            // All its mail is here: looked through once, not copied for
+            // each way of choosing.
             let all = self.store.summaries(&a.id, policy.mailbox.clone())?;
-            (all.clone(), Some(all))
+            (Vec::new(), Some(all))
         } else {
             let older = match older_query(policy, now) {
                 Some(q) => self.search_server(a, &policy.mailbox, &q, BATCH + 1)?.mails,
@@ -970,7 +971,11 @@ impl Backend {
             };
             (older, ranked)
         };
-        let (chosen, more) = choose(policy, &older, ranked.as_deref(), now);
+        let older = match (&ranked, a.provider) {
+            (Some(all), Provider::Pop3) => all.as_slice(),
+            _ => older.as_slice(),
+        };
+        let (chosen, more) = choose(policy, older, ranked.as_deref(), now);
         if chosen.is_empty() {
             return Ok(Applied::default());
         }

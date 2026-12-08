@@ -305,9 +305,40 @@ fn pdf_image(image: &peniko::ImageData, interpolate: bool) -> Option<krilla::ima
     if w == 0 || h == 0 || bytes.len() < (w as usize) * (h as usize) * 4 {
         return None;
     }
-    let mut rgba = bytes[..(w as usize) * (h as usize) * 4].to_vec();
+    let pixels = bytes[..(w as usize) * (h as usize) * 4].as_chunks::<4>().0;
+    let bgra = image.format == peniko::ImageFormat::Bgra8;
+    // Alpha is the fourth byte in either order; opaque pixels are the same
+    // premultiplied or not. A photograph goes straight to RGB, without an
+    // RGBA copy of it first.
+    let opaque = pixels.iter().all(|p| p[3] == 255);
+    if opaque && w as u64 * h as u64 >= 128 * 128 {
+        let rgb: Vec<u8> = pixels
+            .iter()
+            .flat_map(|p| {
+                if bgra {
+                    [p[2], p[1], p[0]]
+                } else {
+                    [p[0], p[1], p[2]]
+                }
+            })
+            .collect();
+        let mut jpeg = Vec::new();
+        let encoded = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 88).encode(
+            &rgb,
+            w,
+            h,
+            image::ExtendedColorType::Rgb8,
+        );
+        drop(rgb);
+        if encoded.is_ok()
+            && let Ok(img) = krilla::image::Image::from_jpeg(jpeg.into(), interpolate)
+        {
+            return Some(img);
+        }
+    }
+    let mut rgba = pixels.as_flattened().to_vec();
     for px in rgba.as_chunks_mut::<4>().0 {
-        if image.format == peniko::ImageFormat::Bgra8 {
+        if bgra {
             px.swap(0, 2);
         }
         if image.alpha_type == peniko::ImageAlphaType::AlphaPremultiplied
@@ -318,27 +349,6 @@ fn pdf_image(image: &peniko::ImageData, interpolate: bool) -> Option<krilla::ima
             for c in &mut px[..3] {
                 *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
             }
-        }
-    }
-    let opaque = rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
-    if opaque && w as u64 * h as u64 >= 128 * 128 {
-        let rgb: Vec<u8> = rgba
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|p| [p[0], p[1], p[2]])
-            .collect();
-        let mut jpeg = Vec::new();
-        let encoded = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 88).encode(
-            &rgb,
-            w,
-            h,
-            image::ExtendedColorType::Rgb8,
-        );
-        if encoded.is_ok()
-            && let Ok(img) = krilla::image::Image::from_jpeg(jpeg.into(), interpolate)
-        {
-            return Some(img);
         }
     }
     Some(krilla::image::Image::from_rgba8(rgba, w, h))

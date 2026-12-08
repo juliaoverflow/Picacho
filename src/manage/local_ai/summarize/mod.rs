@@ -427,7 +427,11 @@ fn watch() {
                     let gone = loaded.take();
                     WATCHING.store(false, Ordering::Release);
                     drop(loaded);
-                    drop(gone);
+                    if gone.is_some() {
+                        drop(gone);
+                        // glibc keeps what was freed mapped otherwise.
+                        crate::manage::memory::release_unused();
+                    }
                     return;
                 }
             }
@@ -441,7 +445,10 @@ fn watch() {
 /// being written keeps it until it ends.
 pub fn unload() {
     let gone = lock(&LOADED).take();
-    drop(gone);
+    if gone.is_some() {
+        drop(gone);
+        crate::manage::memory::release_unused();
+    }
 }
 
 /// A piece of the user's turn (`generate_turn`): Picacho's own words, or
