@@ -399,9 +399,26 @@ impl Network {
     /// The network from `config` and its GGUF weights, read from `reader`
     /// (a file's, say, without holding all of it in memory first).
     pub fn read<R: Read + Seek>(cfg: Config, reader: &mut R) -> Result<Self> {
+        let w = Weights::read(reader, &Device::Cpu)?;
+        Self::from_weights(cfg, w)
+    }
+
+    /// The network from `config` and its GGUF weights, every tensor of the
+    /// file by name (mapped from it, say: `local_ai::mapped`).
+    #[allow(dead_code)]
+    pub fn from_tensors(cfg: Config, tensors: HashMap<String, Arc<QTensor>>) -> Result<Self> {
+        Self::from_weights(
+            cfg,
+            Weights {
+                tensors,
+                device: Device::Cpu,
+            },
+        )
+    }
+
+    fn from_weights(cfg: Config, w: Weights) -> Result<Self> {
         cfg.check().map_err(candle_core::Error::Msg)?;
-        let device = Device::Cpu;
-        let w = Weights::read(reader, &device)?;
+        let device = w.device.clone();
         let shared = w.q("model.shared.weight")?;
         match shared.shape().dims() {
             [_, d] if *d == cfg.d_model && d.is_multiple_of(shared.dtype().block_size()) => {}

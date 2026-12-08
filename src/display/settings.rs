@@ -390,7 +390,11 @@ impl MailApp {
                                 .debug_selector(|| "za-app-password".into())
                                 .w(px(260.))
                                 .max_w_full()
-                                .child(field(Input::new(&self.za_password_input), c, false)),
+                                .child(field(
+                                    Input::new(self.za_password_input.shown(cx)),
+                                    c,
+                                    false,
+                                )),
                         )
                         .child(self.button(
                             format!("za-use-app-password-{}", a.id),
@@ -3575,7 +3579,7 @@ impl Render for SettingsWindow {
                 .is_some_and(|m| m.window == Some(id))
                 .then(|| app.popup_menu(window, cx));
             (
-                app.settings_modal(window, cx),
+                app.drawn_with_fields(window, cx, |app, w, cx| app.settings_modal(w, cx)),
                 menu,
                 app.status.clone(),
                 app.error,

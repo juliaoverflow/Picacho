@@ -272,7 +272,7 @@ impl MailApp {
             }
             return;
         }
-        let listed = self.messages.iter().find(|m| m.id == id).cloned();
+        let listed = self.messages.find(&id).cloned();
         if listed.is_none() && self.selected.as_deref() != Some(id.as_str()) {
             return;
         }
@@ -303,7 +303,8 @@ impl MailApp {
                     _ => b
                         .store
                         .message(&id)?
-                        .ok_or_else(|| anyhow::anyhow!(t!("read-aloud-message-gone")))?,
+                        .ok_or_else(|| anyhow::anyhow!(t!("read-aloud-message-gone")))?
+                        .into(),
                 };
                 Ok(speech::script::message(&mail, quoted))
             },

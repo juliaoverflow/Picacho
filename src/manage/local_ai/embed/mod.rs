@@ -78,8 +78,8 @@ pub struct Embedder {
 impl Embedder {
     /// The model in the GGUF file at `path`.
     pub fn load(path: &Path) -> Result<Embedder> {
-        let mut file = std::io::BufReader::new(std::fs::File::open(path)?);
-        let content = gguf_file::Content::read(&mut file)?;
+        // Its weights stay in the file, mapped (`mapped`).
+        let (mut file, content) = crate::manage::local_ai::mapped::Gguf::open(path)?;
         let (tokenizer, bos, eos) = tokenizer(&content)?;
         let net = net::Bert::load(&content, &mut file)?;
         ensure!(

@@ -49,12 +49,12 @@ impl Subscription {
             return None;
         }
         Some(Self {
-            account: m.account.clone(),
+            account: m.account.to_string(),
             address: m.from.trim().to_lowercase(),
-            name: m.sender.clone(),
+            name: m.sender.to_string(),
             count: 1,
             unread: usize::from(m.unread),
-            unsubscribe: m.list_unsubscribe.clone(),
+            unsubscribe: m.list_unsubscribe.to_string(),
             one_click: m.one_click,
             latest: m.date,
         })
@@ -91,7 +91,7 @@ impl Grouping {
         } else {
             m.message_id.clone()
         };
-        if !self.seen.insert((m.account.clone(), identity)) {
+        if !self.seen.insert((m.account.to_string(), identity)) {
             return;
         }
         match self.by.get_mut(&sub.key()) {
@@ -132,19 +132,25 @@ pub fn identity(m: &Mail) -> &str {
     }
 }
 
+/// Which of a message's copies `one_copy_each` keeps: the lowest, the
+/// Inbox's first, then any but the archive's (Gmail's All Mail).
+pub fn copy_rank(folder: Folder) -> u8 {
+    match folder {
+        Folder::Inbox => 0,
+        Folder::Archive => 2,
+        _ => 1,
+    }
+}
+
 /// One copy of each message, in the order given. Of several copies, the
 /// Inbox's is kept, then any but the archive's (Gmail's All Mail), so a
 /// move acts on the copy a person sees.
 pub fn one_copy_each(mails: Vec<Mail>) -> Vec<Mail> {
-    let rank = |m: &Mail| match m.folder {
-        Folder::Inbox => 0,
-        Folder::Archive => 2,
-        _ => 1,
-    };
+    let rank = |m: &Mail| copy_rank(m.folder);
     let mut at: HashMap<(String, String), usize> = HashMap::new();
     let mut out: Vec<Mail> = Vec::new();
     for m in mails {
-        let key = (m.account.clone(), identity(&m).to_owned());
+        let key = (m.account.to_string(), identity(&m).to_owned());
         match at.get(&key) {
             Some(&i) => {
                 if rank(&m) < rank(&out[i]) {
@@ -585,7 +591,7 @@ mod tests {
             mail("3", "news@example.com", "<2>", 3),
             mail("4", "deals@shop.com", "<4>", 2),
             Mail {
-                list_unsubscribe: String::new(),
+                list_unsubscribe: String::new().into(),
                 ..mail("5", "friend@x.com", "<5>", 5)
             },
         ]);
@@ -609,7 +615,7 @@ mod tests {
         assert!(m.one_click);
         // As cached before subscriptions were detected.
         let old = Mail {
-            list_unsubscribe: String::new(),
+            list_unsubscribe: String::new().into(),
             one_click: false,
             ..m
         };
@@ -639,7 +645,7 @@ mod tests {
         assert_eq!(m.snippet, "Hello there");
         // As cached by the old reading of HTML.
         let old = Mail {
-            body: Some("96\nHello\u{a0}&zwnj;there".into()),
+            body: "96\nHello\u{a0}&zwnj;there".into(),
             snippet: "96 Hello &zwnj;there".into(),
             ..m
         };
@@ -655,8 +661,8 @@ mod tests {
         let m = crate::sync::mime::parse_message(raw, &a, &id, Folder::Inbox, "INBOX", 2)?;
         assert_eq!(m.snippet, "Big sale Shop now");
         let old = Mail {
-            body: None,
-            html: None,
+            body: crate::manage::model::OptText::NONE,
+            html: crate::manage::model::OptText::NONE,
             snippet: "Big sale&#847; &#847; &zwnj;&nbsp;&#847 Shop now".into(),
             ..m
         };
@@ -669,7 +675,7 @@ mod tests {
         let id = format!("{}:INBOX:1:3", a.id);
         store.save_messages(&[Mail {
             id: id.clone(),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             snippet: "Hi&#847; &zwnj;there".into(),
             ..Mail::default()
         }])?;

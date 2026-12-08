@@ -270,7 +270,11 @@ impl MailApp {
                                         .id("address-book-name")
                                         .w(px(200.))
                                         .max_w_full()
-                                        .child(field(Input::new(&self.collection_name), c, busy)),
+                                        .child(field(
+                                            Input::new(self.collection_name.shown(cx)),
+                                            c,
+                                            busy,
+                                        )),
                                 )
                                 .child(self.button(
                                     "address-book-create",
@@ -313,13 +317,13 @@ impl MailApp {
                     .child(labelled(
                         t!("contacts-server"),
                         "contacts-url",
-                        &self.contacts_url,
+                        self.contacts_url.shown(cx),
                     ))
                     .child(self.ldap_hint())
                     .child(labelled(
                         t!("contacts-user-name"),
                         "contacts-user",
-                        &self.contacts_user,
+                        self.contacts_user.shown(cx),
                     ))
                     .child(labelled(
                         t!("contacts-password"),
@@ -627,13 +631,13 @@ impl MailApp {
                     .child(labelled(
                         t!("contacts-server"),
                         "contacts-url",
-                        &self.contacts_url,
+                        self.contacts_url.shown(cx),
                     ))
                     .child(self.ldap_hint())
                     .child(labelled(
                         t!("contacts-user-name"),
                         "contacts-user",
-                        &self.contacts_user,
+                        self.contacts_user.shown(cx),
                     ))
                     .child(labelled(
                         t!("contacts-password"),
@@ -877,7 +881,7 @@ impl MailApp {
                     return;
                 }
                 self.collection_name
-                    .update(cx, |i, cx| i.set_text("", w, cx));
+                    .update(w, cx, |i, w, cx| i.set_text("", w, cx));
                 if let Some(books) = &mut self.address_books {
                     for b in books.iter_mut().filter(|b| b.0 == href) {
                         b.1 = name.clone();
@@ -900,7 +904,7 @@ impl MailApp {
             Action::CreateAddressBook => {
                 let name = self.collection_name.read(cx).value().trim().to_owned();
                 self.collection_name
-                    .update(cx, |i, cx| i.set_text("", w, cx));
+                    .update(w, cx, |i, w, cx| i.set_text("", w, cx));
                 self.contacts_run(cx, move |b| {
                     b.create_address_book(&name)?;
                     Ok(t!("contacts-made-the-address-book", name = name))
@@ -924,17 +928,21 @@ impl MailApp {
                     .into_iter()
                     .find(|c| !uid.is_empty() && c.uid == uid)
                     .unwrap_or_default();
-                card.name = value(&self.contact_name, cx);
+                card.name = value(self.contact_name.get(w, cx), cx);
                 // A value a field, as written.
                 card.emails = self.contact_emails.values(cx);
                 card.phones = self.contact_phones.values(cx);
-                card.org = value(&self.contact_org, cx).trim().to_owned();
-                card.note = value(&self.contact_note, cx).trim().to_owned();
+                card.org = value(self.contact_org.get(w, cx), cx).trim().to_owned();
+                card.note = value(self.contact_note.get(w, cx), cx).trim().to_owned();
                 card.addresses = self.contact_addresses.values(cx);
-                card.birthday = value(&self.contact_birthday, cx).trim().to_owned();
-                card.title = value(&self.contact_title, cx).trim().to_owned();
+                card.birthday = value(self.contact_birthday.get(w, cx), cx)
+                    .trim()
+                    .to_owned();
+                card.title = value(self.contact_title.get(w, cx), cx).trim().to_owned();
                 card.nicknames = self.contact_nicknames.values(cx);
-                card.anniversary = value(&self.contact_anniversary, cx).trim().to_owned();
+                card.anniversary = value(self.contact_anniversary.get(w, cx), cx)
+                    .trim()
+                    .to_owned();
                 // Web pages (http/https) and chat addresses (any other URI).
                 let (urls, impps): (Vec<String>, Vec<String>) = self
                     .contact_links
@@ -943,7 +951,9 @@ impl MailApp {
                     .partition(|l| l.starts_with("http://") || l.starts_with("https://"));
                 (card.urls, card.impps) = (urls, impps);
                 // Grammatical gender: one of RFC 9554 §3.2's, or none.
-                let gender = value(&self.contact_gender, cx).trim().to_lowercase();
+                let gender = value(self.contact_gender.get(w, cx), cx)
+                    .trim()
+                    .to_lowercase();
                 if !gender.is_empty() && !GRAMMATICAL_GENDERS.contains(&gender.as_str()) {
                     self.contacts_error = Some(t!("contacts-grammatical-gender-is-one-of").into());
                     cx.notify();
@@ -951,16 +961,24 @@ impl MailApp {
                 }
                 card.gram_gender = gender;
                 card.pronouns = self.contact_pronouns.values(cx);
-                card.language = value(&self.contact_language, cx).trim().to_owned();
+                card.language = value(self.contact_language.get(w, cx), cx)
+                    .trim()
+                    .to_owned();
                 card.social = self
                     .contact_social
                     .values(cx)
                     .iter()
                     .filter_map(|s| read_social(s))
                     .collect();
-                card.birth_place = value(&self.contact_birth_place, cx).trim().to_owned();
-                card.death_place = value(&self.contact_death_place, cx).trim().to_owned();
-                card.death_date = value(&self.contact_death_date, cx).trim().to_owned();
+                card.birth_place = value(self.contact_birth_place.get(w, cx), cx)
+                    .trim()
+                    .to_owned();
+                card.death_place = value(self.contact_death_place.get(w, cx), cx)
+                    .trim()
+                    .to_owned();
+                card.death_date = value(self.contact_death_date.get(w, cx), cx)
+                    .trim()
+                    .to_owned();
                 card.contact_uris = self.contact_uris.values(cx);
                 // A group's members, by address: the UIDs of those people.
                 let members = self.contact_members.values(cx);
@@ -1236,7 +1254,7 @@ impl MailApp {
             (&self.contact_death_place, card.death_place.clone()),
             (&self.contact_death_date, card.death_date.clone()),
         ] {
-            input.update(cx, |i, cx| i.set_text(text, w, cx));
+            input.update(w, cx, |i, w, cx| i.set_text(text, w, cx));
         }
         // A field a value.
         let members: Vec<String> = {
@@ -1324,7 +1342,7 @@ impl MailApp {
             .child(labelled(
                 t!("contacts-name"),
                 "contact-name",
-                &self.contact_name,
+                self.contact_name.shown(cx),
             ))
             .children(self.contact_book_row(uid, cx))
             .child(multi(
@@ -1339,12 +1357,12 @@ impl MailApp {
                 labelled(
                     t!("contacts-organization"),
                     "contact-org",
-                    &self.contact_org,
+                    self.contact_org.shown(cx),
                 ),
                 labelled(
                     t!("contacts-job-title"),
                     "contact-title",
-                    &self.contact_title,
+                    self.contact_title.shown(cx),
                 ),
             ))
             .child(multi(
@@ -1355,12 +1373,12 @@ impl MailApp {
                 labelled(
                     t!("contacts-birthday"),
                     "contact-birthday",
-                    &self.contact_birthday,
+                    self.contact_birthday.shown(cx),
                 ),
                 labelled(
                     t!("contacts-anniversary"),
                     "contact-anniversary",
-                    &self.contact_anniversary,
+                    self.contact_anniversary.shown(cx),
                 ),
             ))
             .child(multi(MultiField::ContactLinks, t!("contacts-web-and-chat")))
@@ -1377,12 +1395,12 @@ impl MailApp {
                 labelled(
                     t!("contacts-grammatical-gender"),
                     "contact-gender",
-                    &self.contact_gender,
+                    self.contact_gender.shown(cx),
                 ),
                 labelled(
                     t!("contacts-language"),
                     "contact-language",
-                    &self.contact_language,
+                    self.contact_language.shown(cx),
                 ),
             ))
             .child(multi(MultiField::ContactUris, t!("contacts-contact-uris")))
@@ -1390,23 +1408,23 @@ impl MailApp {
                 labelled(
                     t!("contacts-birthplace"),
                     "contact-birth-place",
-                    &self.contact_birth_place,
+                    self.contact_birth_place.shown(cx),
                 ),
                 labelled(
                     t!("contacts-place-of-death"),
                     "contact-death-place",
-                    &self.contact_death_place,
+                    self.contact_death_place.shown(cx),
                 ),
             ))
             .child(labelled(
                 t!("contacts-date-of-death"),
                 "contact-death-date",
-                &self.contact_death_date,
+                self.contact_death_date.shown(cx),
             ))
             .child(labelled(
                 t!("contacts-note"),
                 "contact-note",
-                &self.contact_note,
+                self.contact_note.shown(cx),
             ))
             .child(multi(
                 MultiField::ContactMembers,

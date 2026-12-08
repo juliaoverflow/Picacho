@@ -118,16 +118,22 @@ impl MailApp {
             len: self.messages.len(),
             ends: self
                 .messages
+                .entries()
                 .first()
-                .zip(self.messages.last())
-                .map(|(a, b)| (a.id.clone(), b.id.clone())),
+                .zip(self.messages.entries().last())
+                .map(|(a, b)| (a.id.to_string(), b.id.to_string())),
         };
         let mut kept = self.semantic.listed.borrow_mut();
         let listed = match kept.as_ref() {
             Some((seen, ids)) if *seen == now => ids.clone(),
             _ => {
-                let ids: Arc<HashSet<String>> =
-                    Arc::new(self.messages.iter().map(|m| m.id.clone()).collect());
+                let ids: Arc<HashSet<String>> = Arc::new(
+                    self.messages
+                        .entries()
+                        .iter()
+                        .map(|m| m.id.to_string())
+                        .collect(),
+                );
                 *kept = Some((now, ids.clone()));
                 ids
             }

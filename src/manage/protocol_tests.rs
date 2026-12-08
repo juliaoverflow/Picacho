@@ -1090,7 +1090,7 @@ fn imap_folder_delete_follows_the_servers_rights() -> Result<()> {
     a.incoming_port = port;
     let cached = Mail {
         id: format!("{}:Receipts:1:1", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Other,
         remote_folder: "Receipts".into(),
         uid: 1,
@@ -1224,7 +1224,7 @@ fn imap_folder_create_and_rename() -> Result<()> {
     );
     let cached = Mail {
         id: format!("{}:Projects/2024:1:1", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Other,
         remote_folder: "Projects/2024".into(),
         uid: 1,
@@ -1327,7 +1327,7 @@ fn imap_mail_moves_into_server_folders() -> Result<()> {
     a.incoming_port = port;
     let mail = |uid: u32| Mail {
         id: format!("{}:INBOX:42:{uid}", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid,
@@ -1472,7 +1472,7 @@ fn listed_rename_fixture(refuse_mailboxid: bool) -> Result<()> {
     b.store.save_account(&a)?;
     let mail = |folder: &str, validity: u32, uid: u32| Mail {
         id: format!("{}:{folder}:{validity}:{uid}", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Other,
         remote_folder: folder.into(),
         uid,
@@ -1666,7 +1666,7 @@ fn folders_renamed_elsewhere_keep_their_cache_by_mailboxid() -> Result<()> {
     b.store.save_account(&a)?;
     let mail = |uid: u32| Mail {
         id: format!("{}:Old:42:{uid}", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Other,
         remote_folder: "Old".into(),
         uid,
@@ -1789,7 +1789,7 @@ fn undoing_a_move_puts_mail_back_where_it_was() -> Result<()> {
         a.incoming_port = port;
         let before = Mail {
             id: format!("{}:INBOX:42:7", a.id),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             folder: Folder::Inbox,
             remote_folder: "INBOX".into(),
             uid: 7,
@@ -2203,7 +2203,7 @@ fn gossip_keys_come_only_from_decrypted_mail() -> Result<()> {
     let mail = |id: &str| {
         let mut m = Mail {
             id: id.into(),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             to: "Bo <bo@example.se>".into(),
             ..Default::default()
         };

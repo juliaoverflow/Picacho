@@ -33,7 +33,6 @@ use crate::manage::summarize::text::{before_quote, clean, html_with_signature, p
 use crate::sync::carddav::Card;
 use anyhow::Result;
 use regex::Regex;
-use std::sync::LazyLock;
 
 /// Phone numbers and postal addresses taken from one signature, at most.
 pub const MAX_PHONES: usize = 4;
@@ -511,9 +510,12 @@ fn organization_domain(domain: &str) -> Option<String> {
 /// A line split where signatures separate things on one line: bars,
 /// bullets and dots, and dashes with spaces around them.
 fn pieces(line: &str) -> Vec<String> {
-    static SEPARATORS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\s*[|•·∙◦⋅¦‖]\s*|\s+[-–—]\s+").expect("separators"));
+    static SEPARATORS: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+        || Regex::new(r"\s*[|•·∙◦⋅¦‖]\s*|\s+[-–—]\s+").expect("separators"),
+        crate::manage::memory::REGEX_IDLE,
+    );
     SEPARATORS
+        .get()
         .split(line)
         .map(str::trim)
         .filter(|p| !p.is_empty())
@@ -523,24 +525,30 @@ fn pieces(line: &str) -> Vec<String> {
 
 /// `piece` without pronouns ("(she/her)", "they/them").
 fn without_pronouns(piece: &str) -> String {
-    static PRONOUNS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
+    static PRONOUNS: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+        || {
+            Regex::new(
             r"(?i)\(?\b(?:she|he|they|ze|xe|ey)\s*/\s*(?:her|hers|him|his|them|theirs|hir|zir|xem|em)(?:\s*/\s*[a-z]+)?\b\)?",
         )
         .expect("pronouns")
-    });
-    PRONOUNS.replace_all(piece, "").into_owned()
+        },
+        crate::manage::memory::REGEX_IDLE,
+    );
+    PRONOUNS.get().replace_all(piece, "").into_owned()
 }
 
 /// Whether `piece` is something a card doesn't take from a signature:
 /// email addresses, handles, links and social networks, sign-offs.
 fn skipped(piece: &str) -> bool {
-    static LINK: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
+    static LINK: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+        || {
+            Regex::new(
             r"(?i)https?://|\bwww\.|^@\w|\S@\S|\b[a-z0-9-]+\.(?:com|org|net|io|co|ai|app|dev|me|info|biz|edu|gov|eu|uk|de|fr|es|it|nl|ch|at|se|no|dk|fi|be|pl|pt|br|mx|ca|au|jp|cn|in|ru|tech|xyz|online|site|studio|agency|email)(?:/\S*)?\b",
         )
         .expect("links")
-    });
+        },
+        crate::manage::memory::REGEX_IDLE,
+    );
     const SOCIAL: &[&str] = &[
         "linkedin",
         "twitter",
@@ -564,7 +572,7 @@ fn skipped(piece: &str) -> bool {
         "xing",
     ];
     let lower = piece.to_lowercase();
-    LINK.is_match(piece)
+    LINK.get().is_match(piece)
         || words(&lower).iter().any(|w| SOCIAL.contains(&w.as_str()))
         || sign_off(piece)
 }
@@ -739,19 +747,25 @@ fn disclaimer(line: &str) -> bool {
 /// is only that: labelled numbers ("T: +1 555 010 0199", "Mobile 070…"),
 /// or a number alone.
 fn phones_in(piece: &str) -> (Vec<String>, bool) {
-    static LABELLED: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
+    static LABELLED: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+        || {
+            Regex::new(
             r"(?i)(?:^|[\s,;(])(tel(?:ephone)?|t|phone|ph|p|mobile|mob|m|cell(?:ular)?|cel|c|office|off|o|direct(?: line)?|dir|dd|d|work|w|main|home|h|fax|f|tél|tlf|telefon|telefono|teléfono|telefone|telemóvel|telemovel|mobil|handy|móvil|movil|celular|whatsapp|тел|телефон|моб|мобильный|сот|факс|電話|携帯|携帯電話|手机|手機|电话|直通|傳真|传真|ファックス|هاتف|جوال|موبايل|فاكس|טל|טלפון|נייד|פקס)\.?['׳]?\s*[:：.]?\s*(\+?\(?\d[\d\s().\-/\u{a0}]{5,24}\d(?:\s*(?:ext\.?|x|#)\s*\d{1,6})?)",
         )
         .expect("labelled phones")
-    });
-    static ALONE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^\+?\(?\d[\d\s().\-\u{a0}]{5,24}\d(?:\s*(?:ext\.?|x|#)\s*\d{1,6})?$")
-            .expect("phone")
-    });
+        },
+        crate::manage::memory::REGEX_IDLE,
+    );
+    static ALONE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+        || {
+            Regex::new(r"(?i)^\+?\(?\d[\d\s().\-\u{a0}]{5,24}\d(?:\s*(?:ext\.?|x|#)\s*\d{1,6})?$")
+                .expect("phone")
+        },
+        crate::manage::memory::REGEX_IDLE,
+    );
     let mut phones = Vec::new();
     let mut labelled = false;
-    for caps in LABELLED.captures_iter(piece) {
+    for caps in LABELLED.get().captures_iter(piece) {
         let label = caps[1].to_lowercase();
         let number = caps[2].trim();
         if !phone_shaped(number, true) {
@@ -768,7 +782,7 @@ fn phones_in(piece: &str) -> (Vec<String>, bool) {
     if labelled {
         return (phones, true);
     }
-    if ALONE.is_match(piece) && phone_shaped(piece, false) {
+    if ALONE.get().is_match(piece) && phone_shaped(piece, false) {
         return (vec![collapse(piece)], true);
     }
     (Vec::new(), false)
@@ -778,17 +792,25 @@ fn phones_in(piece: &str) -> (Vec<String>, bool) {
 /// most) before any extension, and, without a label, a "+" or "(" or two
 /// separators between groups, and not a date or a ZIP+4 code.
 fn phone_shaped(number: &str, labelled: bool) -> bool {
-    static EXTENSION: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)\s*(?:ext\.?|x|#)\s*\d{1,6}$").expect("extension"));
-    static DATE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}[-./]\d{1,2}[-./]\d{2,4})$")
-            .expect("date")
-    });
-    static ZIP4: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{5}-\d{4}$").expect("zip"));
-    let main = EXTENSION.replace(number.trim(), "");
+    static EXTENSION: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+        || Regex::new(r"(?i)\s*(?:ext\.?|x|#)\s*\d{1,6}$").expect("extension"),
+        crate::manage::memory::REGEX_IDLE,
+    );
+    static DATE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+        || {
+            Regex::new(r"^(?:\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}[-./]\d{1,2}[-./]\d{2,4})$")
+                .expect("date")
+        },
+        crate::manage::memory::REGEX_IDLE,
+    );
+    static ZIP4: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+        || Regex::new(r"^\d{5}-\d{4}$").expect("zip"),
+        crate::manage::memory::REGEX_IDLE,
+    );
+    let main = EXTENSION.get().replace(number.trim(), "");
     let main = main.trim();
     let digits = main.chars().filter(char::is_ascii_digit).count();
-    if !(7..=15).contains(&digits) || DATE.is_match(main) || ZIP4.is_match(main) {
+    if !(7..=15).contains(&digits) || DATE.get().is_match(main) || ZIP4.get().is_match(main) {
         return false;
     }
     if labelled {
@@ -845,50 +867,69 @@ enum Part {
 }
 
 fn part(piece: &str) -> Option<Part> {
-    static LABEL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(?:address|addr|adresse|dirección|direccion|indirizzo|endereço|morada|adres|anschrift|адрес|地址|住所|所在地|عنوان|العنوان|כתובת)\s*[:：]\s*\S")
+    static LABEL: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+        || {
+            Regex::new(r"(?i)^(?:address|addr|adresse|dirección|direccion|indirizzo|endereço|morada|adres|anschrift|адрес|地址|住所|所在地|عنوان|العنوان|כתובת)\s*[:：]\s*\S")
             .expect("address label")
-    });
-    static STREET: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
+        },
+        crate::manage::memory::REGEX_IDLE,
+    );
+    static STREET: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+        || {
+            Regex::new(
             r"(?i)(?:\b\d+[a-z]?\b(?:\s+[\p{L}'.-]+){1,5}?\s+(?:street|st|avenue|ave|av|road|rd|boulevard|blvd|lane|ln|drive|dr|way|court|ct|place|pl|square|sq|parkway|pkwy|highway|hwy|terrace|ter|circle|cir|plaza|crescent|close|row|alley|trail|broadway)\b\.?)|(?:^(?:rue|avenue|av\.|calle|c/|avenida|avda\.?|via|viale|corso|piazza|rua|praça|carrer|chemin|boulevard|plaza|paseo|ulica|ul\.)\s+\S.*\d)|(?:\w*(?:straße|strasse|str\.|weg|platz|gasse|allee|damm|gatan|vägen|torget|vej|gade|laan|straat|gracht|plein|veien|gata|katu)\s*\d)|(?:\b(?:p\.?\s?o\.?\s?box|post office box|postfach|apartado|case postale|casilla|caixa postal|а/я)\s*\d+)|(?:(?:^|[\s,])(?:ул\.|улица|пр-т|просп\.|проспект|пер\.|переулок|наб\.|набережная|бульвар|б-р|шоссе|пл\.|площадь)\s*\S)|(?:(?:شارع|طريق|רחוב|רח'|שדרות|שד')\s*\S)|(?:\p{Han}{1,6}[都道府県省]\p{Han}{1,8}[市区郡町村])|(?:\p{Han}{1,8}[市区區县縣]\p{Han}{0,12}(?:路|街|道|大道)(?:\p{Han}{1,3}段)?\s*\d+\s*[号號])|(?:[市区]\p{Han}{0,8}\P{Han}{0,6}\d+(?:-\d+){1,2})",
         )
         .expect("street")
-    });
-    static UNIT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(?:suite|ste\.?|floor|fl\.?|unit|apt\.?|apartment|building|bldg\.?|room|rm\.?|level|stock|etage|étage|piso|planta|#)\s*\S{1,8}$|^\d+(?:st|nd|rd|th)\s+floor$")
+        },
+        crate::manage::memory::REGEX_IDLE,
+    );
+    static UNIT: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+        || {
+            Regex::new(r"(?i)^(?:suite|ste\.?|floor|fl\.?|unit|apt\.?|apartment|building|bldg\.?|room|rm\.?|level|stock|etage|étage|piso|planta|#)\s*\S{1,8}$|^\d+(?:st|nd|rd|th)\s+floor$")
             .expect("unit")
-    });
-    static US: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\p{L}.*,?\s+[A-Z]{2}\s+\d{5}(?:-\d{4})?$").expect("us postal")
-    });
-    static UK: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\b(?:[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}|[A-Z]\d[A-Z]\s?\d[A-Z]\d)\b")
-            .expect("uk or ca postal")
-    });
-    static JP: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"〒\s*\d{3}-\d{4}").expect("jp postal"));
-    static CODE_CITY: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:[A-Z]{1,2}[- ])?\d{4,5}(?:\s?[A-Z]{2})?\s+\p{Lu}\p{L}+|^\p{Lu}\p{L}+(?:\s\p{Lu}\p{L}+)*,?\s+\d{4,6}$|^\d{6},?\s+(?:г\.\s*)?\p{Lu}\p{L}+|^\d{5}-\d{3}\s+\p{Lu}\p{L}+")
+        },
+        crate::manage::memory::REGEX_IDLE,
+    );
+    static US: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+        || Regex::new(r"\p{L}.*,?\s+[A-Z]{2}\s+\d{5}(?:-\d{4})?$").expect("us postal"),
+        crate::manage::memory::REGEX_IDLE,
+    );
+    static UK: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+        || {
+            Regex::new(r"\b(?:[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}|[A-Z]\d[A-Z]\s?\d[A-Z]\d)\b")
+                .expect("uk or ca postal")
+        },
+        crate::manage::memory::REGEX_IDLE,
+    );
+    static JP: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+        || Regex::new(r"〒\s*\d{3}-\d{4}").expect("jp postal"),
+        crate::manage::memory::REGEX_IDLE,
+    );
+    static CODE_CITY: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+        || {
+            Regex::new(r"^(?:[A-Z]{1,2}[- ])?\d{4,5}(?:\s?[A-Z]{2})?\s+\p{Lu}\p{L}+|^\p{Lu}\p{L}+(?:\s\p{Lu}\p{L}+)*,?\s+\d{4,6}$|^\d{6},?\s+(?:г\.\s*)?\p{Lu}\p{L}+|^\d{5}-\d{3}\s+\p{Lu}\p{L}+")
             .expect("postal code and city")
-    });
-    if LABEL.is_match(piece) {
+        },
+        crate::manage::memory::REGEX_IDLE,
+    );
+    if LABEL.get().is_match(piece) {
         return Some(Part::Labelled);
     }
     let digits = piece.chars().any(|c| c.is_ascii_digit());
-    if digits && STREET.is_match(piece) {
+    if digits && STREET.get().is_match(piece) {
         return Some(Part::Street);
     }
-    if UNIT.is_match(piece) {
+    if UNIT.get().is_match(piece) {
         return Some(Part::Unit);
     }
-    if digits && (US.is_match(piece) || JP.is_match(piece)) {
+    if digits && (US.get().is_match(piece) || JP.get().is_match(piece)) {
         return Some(Part::Postal { alone: true });
     }
-    if digits && UK.is_match(piece) && piece.chars().filter(|c| c.is_alphabetic()).count() > 4 {
+    if digits && UK.get().is_match(piece) && piece.chars().filter(|c| c.is_alphabetic()).count() > 4
+    {
         return Some(Part::Postal { alone: true });
     }
-    if digits && CODE_CITY.is_match(piece) {
+    if digits && CODE_CITY.get().is_match(piece) {
         return Some(Part::Postal { alone: false });
     }
     if country(piece) {
@@ -1455,17 +1496,21 @@ fn is_title(piece: &str) -> bool {
 /// Whether `piece` names a legal form ("Inc.", "GmbH", "S.A."), as an
 /// organization's name ends.
 fn legal_form(piece: &str) -> bool {
-    static FORM: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
+    static FORM: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+        || {
+            Regex::new(
             r"\b(?:Inc|LLC|L\.L\.C|Ltd|LTD|Ltda|LTDA|Limited|SASU|EURL|S/A|GmbH|gGmbH|AG|SA|S\.A|SAS|S\.A\.S|SARL|SL|S\.L|SRL|S\.r\.l|SpA|S\.p\.A|BV|B\.V|NV|N\.V|Corp|PLC|plc|Pty|LLP|LP|KG|OHG|eV|e\.V|Oy|Oyj|AB|AS|A/S|ApS|KK|K\.K|SE|Co)\b\.?",
         )
         .expect("legal forms")
-    });
+        },
+        crate::manage::memory::REGEX_IDLE,
+    );
     // Russian forms, and others whose scripts have no word boundary
     // before them: found within the text.
-    static CYRILLIC: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\b(?:ООО|ОАО|ЗАО|ПАО|АО|НКО|ИП|ГК)\b").expect("russian legal forms")
-    });
+    static CYRILLIC: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+        || Regex::new(r"\b(?:ООО|ОАО|ЗАО|ПАО|АО|НКО|ИП|ГК)\b").expect("russian legal forms"),
+        crate::manage::memory::REGEX_IDLE,
+    );
     const WITHIN: &[&str] = &[
         "株式会社",
         "有限会社",
@@ -1485,7 +1530,9 @@ fn legal_form(piece: &str) -> bool {
         "ش.م.ع",
         "مؤسسة",
     ];
-    FORM.is_match(piece) || CYRILLIC.is_match(piece) || WITHIN.iter().any(|f| piece.contains(f))
+    FORM.get().is_match(piece)
+        || CYRILLIC.get().is_match(piece)
+        || WITHIN.iter().any(|f| piece.contains(f))
 }
 
 /// Whether `piece` reads as an organization: by its legal form or a word

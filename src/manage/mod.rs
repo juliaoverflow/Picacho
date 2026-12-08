@@ -166,6 +166,7 @@ pub mod semantic;
 pub mod send_checks;
 /// Settings and window state kept in files of their own.
 pub mod settings_file;
+pub mod shared_str;
 /// What the macOS Share extension hands over: shares that start messages.
 #[cfg(any(target_os = "macos", test))]
 pub mod shares;

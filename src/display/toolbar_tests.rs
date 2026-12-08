@@ -168,7 +168,7 @@ fn a_phone_replies_to_a_list_from_its_bar_and_reply_menu(cx: &mut TestAppContext
     view.update(cx, |this, _| this.mobile.on = true);
     cx.simulate_resize(size(px(390.), px(844.)));
     view.update_in(cx, |this, _, cx| {
-        this.messages[0].set_list_links(vec![ListLink {
+        this.messages.edit(0).set_list_links(vec![ListLink {
             kind: ListLinkKind::Post,
             uri: "mailto:users@example.org".into(),
         }]);

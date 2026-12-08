@@ -2389,7 +2389,29 @@ same version in `Cargo.toml`.
   close again. Switching away from Picacho gives back database caches,
   and on a phone the email's painted pieces too. Code-coloring grammars
   are let go a couple of minutes after the last code block, and DNS
-  checks and Proton share background threads.
+  checks and Proton share background threads. A long mailbox's list takes
+  a third less memory: names, addresses, accounts and labels that many
+  messages share are kept once, and refreshing the list no longer holds a
+  second copy of every message while it's read again (unchanged messages
+  aren't even read again, so it's quicker too). A mailbox of tens of
+  thousands of messages now keeps in memory only the messages around what
+  you're looking at, the open conversation and what you've selected; the
+  rest are read again from the database as you scroll to them, search
+  them or act on them. Refreshing such a mailbox no longer briefly needs
+  memory for all of it, a search reads only the messages that could
+  match (and one only of marks, folders, labels or dates, like
+  `is:unread`, reads none), and acting on thousands of selected messages,
+  pinning them too, no longer holds up the window while they're read. A
+  subscription's mail is listed the same way, and so is marking a
+  mailbox read that hides an alias's mail. Each message you're not
+  looking at takes about a sixth less memory than before. The summary, search and
+  translation models are used from their files where they are instead of
+  being read into memory, so loading one no longer briefly takes as much
+  memory again, and the system can reclaim that memory when it's short.
+  Text fields for pages you haven't opened (contacts, events, calendar
+  and address book sign-ins, key tools) are made only when first shown,
+  and the patterns that find trips, receipts and parcels in mail are let
+  go a couple of minutes after use.
 - **Picacho holds much less memory in many places.** A small
   spreadsheet attachment can no longer swell to gigabytes when previewed.
   Proton server search and a full Gmail resync read cached mail a page at

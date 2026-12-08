@@ -142,7 +142,12 @@ pub fn thread_key(mails: &[&Mail]) -> Option<String> {
 /// listed, `arrived` among it): its messages, oldest first, those a
 /// summary reads (`sources::thread_reads`). The newest `NOTED` threads at
 /// most. Only the store is written: no mail is read. How many were noted.
-pub fn note(store: &Store, account: &Account, arrived: &[&Mail], listed: &[Mail]) -> usize {
+pub fn note(
+    store: &Store,
+    account: &Account,
+    arrived: &[&Mail],
+    listed: &[impl crate::manage::model::Listing],
+) -> usize {
     if arrived.is_empty() || !enabled(store) {
         return 0;
     }
@@ -166,7 +171,7 @@ pub fn note(store: &Store, account: &Account, arrived: &[&Mail], listed: &[Mail]
         }
         let mut members: Vec<&Mail> = conversation(listed, m, &overrides)
             .into_iter()
-            .map(|i| &listed[i])
+            .map(|i| &*listed[i])
             .collect();
         if !members.iter().any(|x| x.id == m.id) {
             members.push(m);

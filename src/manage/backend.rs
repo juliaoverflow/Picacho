@@ -215,13 +215,13 @@ pub(super) fn text_only_row(listed: &Mail, mut next: Mail) -> Option<Mail> {
     next.set_attachments(files);
     next.partial = true;
     if next.body.is_none() {
-        next.body = Some(String::new());
+        next.body = Some(String::new()).into();
     }
     next.unread = listed.unread;
     next.starred = listed.starred;
     next.set_pinned(listed.pinned());
     next.size = listed.size;
-    next.set_labels(listed.labels().to_vec());
+    next.set_shared_labels(listed.labels());
     next.answered = listed.answered;
     next.forwarded = listed.forwarded;
     next.mdn_sent = listed.mdn_sent;
@@ -348,7 +348,7 @@ impl Change {
     pub fn moved_already(&self, m: &Mail) -> bool {
         match self {
             Self::Move(folder) => m.folder == *folder,
-            Self::MoveTo(name) => m.folder == Folder::Other && &m.remote_folder == name,
+            Self::MoveTo(name) => m.folder == Folder::Other && m.remote_folder == name,
             _ => false,
         }
     }
@@ -365,12 +365,16 @@ impl Change {
             }
             Self::MoveTo(name) => {
                 m.folder = Folder::Other;
-                m.remote_folder = name.clone();
+                m.remote_folder = name.as_str().into();
                 m.set_pinned(false);
             }
             Self::Label(label, add) => {
-                let mut labels: Vec<String> =
-                    m.labels().iter().filter(|l| *l != label).cloned().collect();
+                let mut labels: Vec<String> = m
+                    .labels()
+                    .iter()
+                    .filter(|l| *l != label)
+                    .map(|l| l.to_string())
+                    .collect();
                 if *add {
                     labels.push(label.clone());
                     labels.sort();
@@ -388,7 +392,7 @@ impl Change {
             Self::Read(read) => m.unread != *read,
             Self::Star(star) => m.starred == *star,
             Self::Pin(pin) => m.pinned() == *pin,
-            Self::Label(label, add) => m.labels().contains(label) == *add,
+            Self::Label(label, add) => m.has_label(label) == *add,
             Self::Mark(Mark::Answered) => m.answered,
             Self::Mark(Mark::Forwarded) => m.forwarded,
             Self::Mark(Mark::ReceiptHandled) => m.mdn_sent,
@@ -1758,10 +1762,17 @@ impl Backend {
     /// back on messages reloaded from the disk cache, but not their text:
     /// a list holds messages without bodies (see `with_readable` for the
     /// one opened).
-    pub fn with_readable_previews(&self, mut messages: Vec<Mail>) -> Vec<Mail> {
+    ///
+    /// Only the rows changed are written to (`MailRow`s that aren't are
+    /// left shared).
+    pub fn with_readable_previews<M: AsRef<Mail> + AsMut<Mail>>(
+        &self,
+        mut messages: Vec<M>,
+    ) -> Vec<M> {
         let readable = self.readable.lock().unwrap();
-        for m in messages.iter_mut().filter(|m| m.body.is_none()) {
-            if let Some(r) = readable.get(&m.id) {
+        for m in messages.iter_mut().filter(|m| m.as_ref().body.is_none()) {
+            if let Some(r) = readable.get(&m.as_ref().id) {
+                let m = m.as_mut();
                 m.subject = r.subject.clone();
                 m.reply_to = r.reply_to.clone();
                 m.snippet = r.snippet.clone();
@@ -2839,11 +2850,33 @@ impl Backend {
     /// as they load. Before this launch has a layout, the last sync's saved
     /// UIDVALIDITY gives the same arrival order, so the list doesn't reorder
     /// when the first sync after a relaunch finishes.
-    pub fn listed(&self, account: &str, mailbox: &Mailbox) -> Result<(Vec<Mail>, Option<Layout>)> {
-        let mut messages = self.store.summaries(account, mailbox.clone())?;
+    ///
+    /// Rows of `reuse` (the list this one replaces) still as stored are
+    /// shared rather than read again (`Store::summary_rows`).
+    #[cfg(test)]
+    pub fn listed(
+        &self,
+        account: &str,
+        mailbox: &Mailbox,
+        reuse: &RowReuse,
+    ) -> Result<(Vec<MailRow>, Option<Layout>)> {
+        self.listed_into(account, mailbox, reuse, |row| row)
+    }
+    /// `listed`, each row (placeholders too) given to `into` as it's read
+    /// and what it makes of it kept, in the same order (`Arrival`).
+    pub fn listed_into<T: Arrival>(
+        &self,
+        account: &str,
+        mailbox: &Mailbox,
+        reuse: &RowReuse,
+        mut into: impl FnMut(MailRow) -> T,
+    ) -> Result<(Vec<T>, Option<Layout>)> {
+        let mut messages =
+            self.store
+                .summary_rows_into(account, mailbox.clone(), reuse, &mut into)?;
         let layout = self.layout(account, mailbox);
         let saved = if layout.is_none() && !mailbox.folder().is_virtual() {
-            match messages.first().map(|m| m.remote_folder.clone()) {
+            match messages.first().map(|m| m.arrival_remote().to_owned()) {
                 Some(remote) => self
                     .store
                     .mailbox_state(account, &remote)?
@@ -2861,8 +2894,8 @@ impl Backend {
             let prefix = &prefix[..prefix.len() - 1];
             let listed: std::collections::HashSet<u32> = messages
                 .iter()
-                .filter(|m| m.id.starts_with(prefix))
-                .map(|m| m.uid)
+                .filter(|m| m.arrival_id().starts_with(prefix))
+                .map(|m| m.arrival_uid())
                 .collect();
             messages.extend(
                 layout
@@ -2870,13 +2903,13 @@ impl Backend {
                     .iter()
                     .filter(|uid| !listed.contains(uid))
                     .map(|uid| {
-                        Mail::placeholder(
+                        into(MailRow::new(Mail::placeholder(
                             layout.id(account, *uid),
                             account,
                             mailbox,
                             &layout.remote,
                             *uid,
-                        )
+                        )))
                     }),
             );
             sort_arrival(&mut messages, prefix);
@@ -3073,8 +3106,8 @@ impl Backend {
             let id = format!("{prefix}{uid}");
             let mut m = parse_pop(&top, a, &id, Folder::Inbox, *number)?;
             // The header block isn't its text: no snippet or body yet.
-            m.body = None;
-            m.html = None;
+            m.body = crate::manage::model::OptText::NONE;
+            m.html = crate::manage::model::OptText::NONE;
             m.snippet.clear();
             m.size = sizes.get(number).copied().unwrap_or(top.len() as u64) as u32;
             headers.push(m);
@@ -3414,8 +3447,8 @@ impl Backend {
                         continue;
                     };
                     let mut m = parse_pop(&top, a, &id, Folder::Inbox, *number)?;
-                    m.body = None;
-                    m.html = None;
+                    m.body = crate::manage::model::OptText::NONE;
+                    m.html = crate::manage::model::OptText::NONE;
                     m.snippet.clear();
                     m.size = sizes.get(number).copied().unwrap_or(0).min(u32::MAX as u64) as u32;
                     m
@@ -4082,7 +4115,7 @@ impl Backend {
                         remote_folder: current.remote_folder,
                         ..next
                     };
-                    next.set_labels(labels);
+                    next.set_shared_labels(&labels);
                     next.set_pinned(pinned);
                     next
                 }));
@@ -4296,15 +4329,15 @@ impl Backend {
         next.starred = m.starred;
         next.size = m.size;
         // What only the server's listing says, not the message's source.
-        next.set_labels(m.labels().to_vec());
+        next.set_shared_labels(m.labels());
         next.set_pinned(m.pinned());
         if next.gmail_id == 0 {
             next.gmail_id = m.gmail_id;
         }
         if protection == crate::manage::crypto::Protection::Pinal {
             let mut kept = next.clone();
-            kept.body = None;
-            kept.html = None;
+            kept.body = crate::manage::model::OptText::NONE;
+            kept.html = crate::manage::model::OptText::NONE;
             kept.snippet.clear();
             kept.set_attachments(Vec::new());
             // The headers the encryption protected (a hidden subject) as
@@ -4314,7 +4347,7 @@ impl Backend {
             // decrypted ones back while the message is in memory.
             if let Some((subject, reply_to)) = outer {
                 kept.subject = subject;
-                kept.reply_to = reply_to;
+                kept.reply_to = reply_to.into();
             }
             self.keep_readable(next.clone());
             Ok((next, kept))
@@ -5683,7 +5716,7 @@ impl Backend {
                 let mut next = m.clone();
                 change.apply(&mut next);
                 next.uid = *uid;
-                next.remote_folder = target.to_owned();
+                next.remote_folder = target.to_owned().into();
                 next.id = format!("{}:{target}:{validity}:{uid}", a.id);
                 Some(next)
             })
@@ -7713,7 +7746,10 @@ impl Backend {
         let html = if format == "markdown" {
             None
         } else {
-            m.html.clone().filter(|h| !h.trim().is_empty())
+            m.html
+                .clone()
+                .filter(|h| !h.trim().is_empty())
+                .into_option()
         };
         d.formatted = format == "markdown" || html.is_some();
         // What the message doesn't show: receipts chosen for it, and which
@@ -8223,17 +8259,46 @@ fn remote_name(names: &[Name], a: &Account, mailbox: &Mailbox) -> Result<String>
 
 /// One mailbox generation (ids starting with `prefix`) newest-arrived
 /// first by UID; anything else (not yet reconciled) after it, newest first.
-fn sort_arrival(messages: &mut [Mail], prefix: &str) {
+fn sort_arrival<T: Arrival>(messages: &mut [T], prefix: &str) {
     messages.sort_by(|a, b| {
-        let (ca, cb) = (a.id.starts_with(prefix), b.id.starts_with(prefix));
+        let (ca, cb) = (
+            a.arrival_id().starts_with(prefix),
+            b.arrival_id().starts_with(prefix),
+        );
         cb.cmp(&ca).then_with(|| {
             if ca && cb {
-                b.uid.cmp(&a.uid)
+                b.arrival_uid().cmp(&a.arrival_uid())
             } else {
-                Mail::newest_first(a, b)
+                b.arrival_date()
+                    .cmp(&a.arrival_date())
+                    .then_with(|| b.arrival_id().cmp(a.arrival_id()))
             }
         })
     });
+}
+
+/// What a mailbox's list is put in arrival order by (`Backend::
+/// listed_into`): a row's id, UID, date and server folder.
+pub trait Arrival {
+    fn arrival_id(&self) -> &str;
+    fn arrival_uid(&self) -> u32;
+    fn arrival_date(&self) -> i64;
+    fn arrival_remote(&self) -> &str;
+}
+
+impl Arrival for MailRow {
+    fn arrival_id(&self) -> &str {
+        &self.id
+    }
+    fn arrival_uid(&self) -> u32 {
+        self.uid
+    }
+    fn arrival_date(&self) -> i64 {
+        self.date
+    }
+    fn arrival_remote(&self) -> &str {
+        &self.remote_folder
+    }
 }
 
 #[cfg(test)]
@@ -8250,8 +8315,8 @@ mod layout_tests {
         for i in 0..40 {
             b.keep_readable(Mail {
                 id: format!("m{i}"),
-                body: Some("Secret text".into()),
-                html: Some("<p>Secret text</p>".into()),
+                body: "Secret text".into(),
+                html: "<p>Secret text</p>".into(),
                 snippet: "Secret".into(),
                 ..Mail::default()
             });

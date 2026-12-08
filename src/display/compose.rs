@@ -422,7 +422,7 @@ impl MailApp {
                 };
                 let sender = match &mask {
                     Some(k) if k.sent => k.sender(),
-                    _ => m.sender.clone(),
+                    _ => m.sender.to_string(),
                 };
                 if !forward {
                     // None of the account's own addresses answer themselves.
@@ -1195,9 +1195,23 @@ impl MailApp {
         let mut seen: HashSet<String> = people.iter().map(|(_, e)| e.to_lowercase()).collect();
         seen.extend(own.iter().cloned());
         people.retain(|(_, e)| !own.contains(&e.to_lowercase()));
+        // The whole list's, as the list thread gathered them, then the rows
+        // held (those come since, and lists made otherwise).
+        let held = gather_contacts(
+            &self
+                .messages
+                .held_rows()
+                .map(|(_, m)| &**m)
+                .collect::<Vec<&Mail>>(),
+            &own,
+        );
+        let owned: HashSet<&str> = own.iter().map(String::as_str).collect();
         people.extend(
-            gather_contacts(&self.messages, &own)
-                .into_iter()
+            self.list_people
+                .iter()
+                .flat_map(|p| p.iter().cloned())
+                .filter(|(_, e)| !owned.contains(e.to_lowercase().as_str()))
+                .chain(held)
                 .filter(|(_, e)| seen.insert(e.to_lowercase())),
         );
         let contacts = Rc::new(people);
@@ -2251,17 +2265,55 @@ pub(super) fn as_new_from(m: &Mail, a: &Account, aliases: &[fwd::SendAlias]) -> 
 /// (lowercase). Recipient lists already read are skipped: mail from lists
 /// is sent to the same few addresses over and over, and parsing every
 /// list of tens of thousands of messages took most of the time.
-pub(super) fn gather_contacts(messages: &[Mail], own: &[String]) -> Vec<(String, String)> {
+pub(super) fn gather_contacts(
+    messages: &[impl crate::manage::model::Listing],
+    own: &[String],
+) -> Vec<(String, String)> {
     let own: HashSet<&str> = own.iter().map(String::as_str).collect();
-    let mut seen = HashSet::new();
-    let mut lists_read: HashSet<&str> = HashSet::new();
-    let mut out = vec![];
-    let mut by_date: Vec<&Mail> = messages.iter().filter(|m| !m.pending).collect();
+    let mut by_date: Vec<&Mail> = messages
+        .iter()
+        .map(|m| &**m)
+        .filter(|m| !m.pending)
+        .collect();
     by_date.sort_by_key(|m| std::cmp::Reverse(m.date));
+    let mut people = People::default();
     for m in by_date {
-        let mut people = vec![(m.sender.clone(), m.from.clone())];
+        if !people.add(m, &own) {
+            break;
+        }
+    }
+    people.into_vec()
+}
+
+/// The most people `People` gathers.
+const MOST_GATHERED: usize = 2000;
+
+/// The people of mail (`gather_contacts`), gathered a message at a time,
+/// the newest first: a long list's, as its rows are read.
+#[derive(Default)]
+pub(super) struct People {
+    seen: HashSet<String>,
+    /// Address lists read already (hashed): a list's people once.
+    lists_read: HashSet<u64>,
+    out: Vec<(String, String)>,
+}
+
+impl People {
+    /// Gathers `m`'s sender and recipients but `own` addresses; false once
+    /// there are enough.
+    pub(super) fn add(&mut self, m: &Mail, own: &HashSet<&str>) -> bool {
+        if self.out.len() >= MOST_GATHERED {
+            return false;
+        }
+        if m.pending {
+            return true;
+        }
+        let mut people = vec![(m.sender.to_string(), m.from.to_string())];
         for list in [m.to.as_str(), m.cc()] {
-            if !lists_read.insert(list) {
+            use std::hash::BuildHasher;
+            let hashed =
+                std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default().hash_one(list);
+            if !self.lists_read.insert(hashed) {
                 continue;
             }
             if let Ok(parsed) = crate::sync::smtp::recipients(list) {
@@ -2274,15 +2326,15 @@ pub(super) fn gather_contacts(messages: &[Mail], own: &[String]) -> Vec<(String,
         }
         for (name, email) in people {
             let key = email.to_lowercase();
-            if email.contains('@') && !own.contains(key.as_str()) && seen.insert(key) {
-                out.push((name, email));
+            if email.contains('@') && !own.contains(key.as_str()) && self.seen.insert(key) {
+                self.out.push((name, email));
             }
         }
-        if out.len() >= 2000 {
-            break;
-        }
+        self.out.len() < MOST_GATHERED
     }
-    out
+    pub(super) fn into_vec(self) -> Vec<(String, String)> {
+        self.out
+    }
 }
 
 #[cfg(test)]
@@ -2307,12 +2359,12 @@ mod tests {
         for i in 0..60 {
             let mut m = Mail {
                 id: i.to_string(),
-                from: format!("sender{}@x.com", i % 7),
-                sender: format!("Sender {}", i % 7),
+                from: format!("sender{}@x.com", i % 7).into(),
+                sender: format!("Sender {}", i % 7).into(),
                 to: if i % 3 == 0 {
                     "Me <me@example.com>".into()
                 } else {
-                    format!("Ana <ana@x.com>, bo{}@x.com", i % 4)
+                    format!("Ana <ana@x.com>, bo{}@x.com", i % 4).into()
                 },
                 date: i as i64 * if i % 2 == 0 { 1 } else { -1 },
                 ..Mail::default()
@@ -2328,7 +2380,7 @@ mod tests {
             let mut by_date: Vec<&Mail> = messages.iter().filter(|m| !m.pending).collect();
             by_date.sort_by_key(|m| std::cmp::Reverse(m.date));
             for m in by_date {
-                let mut people = vec![(m.sender.clone(), m.from.clone())];
+                let mut people = vec![(m.sender.to_string(), m.from.to_string())];
                 for list in [m.to.as_str(), m.cc()] {
                     if let Ok(parsed) = crate::sync::smtp::recipients(list) {
                         people.extend(
@@ -2347,7 +2399,7 @@ mod tests {
             }
             out
         };
-        assert_eq!(gather_contacts(&messages, &own), old(&messages));
+        assert_eq!(gather_contacts(&refs(&messages), &own), old(&messages));
     }
 
     #[test]

@@ -110,18 +110,12 @@ fn pack(dir: &Path, model: &str) -> Result<()> {
     let gguf = gguf.into_inner();
     eprintln!("{model}: quantized in {:.1}s", started.elapsed().as_secs_f64());
 
-    let mut out = MAGIC.to_vec();
-    for (name, data) in [
+    let out = package(&[
         ("config.json", &config_bytes),
         ("source.spm", &source),
         ("vocab.json", &vocab),
         ("model.gguf", &gguf),
-    ] {
-        out.extend((name.len() as u32).to_le_bytes());
-        out.extend(name.as_bytes());
-        out.extend((data.len() as u64).to_le_bytes());
-        out.extend(data.iter());
-    }
+    ]);
     // It has to load as Picacho loads it.
     net::Network::load(config, &gguf)?;
 
@@ -130,6 +124,33 @@ fn pack(dir: &Path, model: &str) -> Result<()> {
     let path = here().join("out").join(&file);
     std::fs::write(&path, &out)?;
     list(model, &out)
+}
+
+/// The package of `parts`, each its name's length, name, data's length and
+/// data. The weights' part starts at a multiple of `ALIGN` bytes in the
+/// file (a "pad" part before it, which Picacho skips as it skips any part
+/// it doesn't know): Picacho maps the weights where they are in the file
+/// (`local_ai::mapped`), which it can only do where each tensor's blocks
+/// are at their alignment.
+fn package(parts: &[(&str, &Vec<u8>)]) -> Vec<u8> {
+    const ALIGN: usize = 64;
+    fn put(out: &mut Vec<u8>, name: &str, data: &[u8]) {
+        out.extend((name.len() as u32).to_le_bytes());
+        out.extend(name.as_bytes());
+        out.extend((data.len() as u64).to_le_bytes());
+        out.extend(data);
+    }
+    let mut out = MAGIC.to_vec();
+    for (name, data) in parts {
+        if *name == "model.gguf" {
+            // The weights' header: 4 + name + 8 bytes; a pad part's 4 + 3 + 8.
+            let header = 4 + name.len() + 8;
+            let at = out.len() + 15 + header;
+            put(&mut out, "pad", &vec![0; (ALIGN - at % ALIGN) % ALIGN]);
+        }
+        put(&mut out, name, data);
+    }
+    out
 }
 
 /// Packs a model in Marian's own format (a .npz and its one .spm, as HPLT
@@ -279,18 +300,12 @@ fn pack_marian(dir: &Path, model: &str) -> Result<()> {
     net::write_gguf(tensors, &mut gguf)?;
     let gguf = gguf.into_inner();
     net::Network::load(net_config, &gguf)?;
-    let mut out = MAGIC.to_vec();
-    for (name, data) in [
+    let out = package(&[
         ("config.json", &config_bytes),
         ("source.spm", &source),
         ("vocab.json", &vocab_bytes),
         ("model.gguf", &gguf),
-    ] {
-        out.extend((name.len() as u32).to_le_bytes());
-        out.extend(name.as_bytes());
-        out.extend((data.len() as u64).to_le_bytes());
-        out.extend(data.iter());
-    }
+    ]);
     std::fs::create_dir_all(here().join("out"))?;
     std::fs::write(here().join("out").join(format!("{model}-q8.picamt")), &out)?;
     list(model, &out)
@@ -448,4 +463,22 @@ fn bench(model: &Path, text: Option<&Path>, token: Option<&str>) -> Result<()> {
     let secs = started.elapsed().as_secs_f64();
     eprintln!("{secs:.2}s, {:.0} tokens/s", tokens as f64 / secs);
     Ok(())
+}
+
+#[cfg(test)]
+mod package_tests {
+    use super::*;
+
+    /// The weights' part starts at a multiple of 64 bytes, whatever comes
+    /// before it.
+    #[test]
+    fn weights_are_aligned() {
+        for extra in 0..70 {
+            let config = vec![b'x'; extra];
+            let gguf = b"GGUF".to_vec();
+            let out = package(&[("config.json", &config), ("model.gguf", &gguf)]);
+            let at = out.windows(4).rposition(|w| w == b"GGUF").unwrap();
+            assert_eq!(at % 64, 0, "{extra}");
+        }
+    }
 }

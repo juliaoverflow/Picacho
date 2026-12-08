@@ -519,7 +519,7 @@ impl FocusItem {
     pub fn from_mail(m: &Mail) -> Self {
         Self::Mail {
             subject: m.subject.clone(),
-            from: m.from.clone(),
+            from: m.from.to_string(),
             date: m.date,
             message_id: m.message_id.clone(),
         }
@@ -1344,7 +1344,7 @@ mod tests {
         b.store.save_account(&a).unwrap();
         let mail = |id: &str, folder: Folder, date: i64, unread: bool, starred: bool| Mail {
             id: id.into(),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             folder,
             subject: id.into(),
             date,

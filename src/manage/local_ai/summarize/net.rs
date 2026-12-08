@@ -22,10 +22,10 @@
 //! - Decoding multiplies a token's row by the query, key and value
 //!   matrices (and the gate and up ones) in one pass where the CPU has a
 //!   kernel for it (`project`).
+use crate::manage::local_ai::mapped::TensorSource;
 use candle_core::quantized::{QMatMul, QTensor, gguf_file};
 use candle_core::{DType, Device, Module, Result, Tensor, bail};
 use candle_nn::kv_cache::KvCache;
-use std::io::{Read, Seek};
 use std::sync::Arc;
 
 /// The furthest position computed: every request fits the summaries'
@@ -128,16 +128,16 @@ struct Layer {
 }
 
 /// Reading the network's tensors from its file, each checked for shape.
-struct Weights<'a, R: Read + Seek> {
+struct Weights<'a, R: TensorSource> {
     content: &'a gguf_file::Content,
     reader: &'a mut R,
     device: &'a Device,
     eps: f32,
 }
 
-impl<R: Read + Seek> Weights<'_, R> {
+impl<R: TensorSource> Weights<'_, R> {
     fn tensor(&mut self, name: &str) -> Result<QTensor> {
-        self.content.tensor(self.reader, name, self.device)
+        self.reader.tensor(self.content, name, self.device)
     }
 
     /// A norm's weights, `len` of them.
@@ -209,8 +209,8 @@ pub struct Qwen3 {
 
 impl Qwen3 {
     /// The network in a GGUF file whose header is `content`, its tensors
-    /// read from `reader`.
-    pub fn load<R: Read + Seek>(content: &gguf_file::Content, reader: &mut R) -> Result<Qwen3> {
+    /// from `reader` (the file mapped, `mapped::Gguf`).
+    pub fn load<R: TensorSource>(content: &gguf_file::Content, reader: &mut R) -> Result<Qwen3> {
         let config = Config::from_gguf(content)?;
         let device = Device::Cpu;
         let eps = config.eps as f32;

@@ -735,17 +735,17 @@ fn deal(agent: &Agent) -> Mail {
     agent.store().save_account(&a).unwrap();
     let m = Mail {
         id: "m1".into(),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         from: "Bo <bo@example.org>".into(),
         sender: "Bo".into(),
         subject: "Deal".into(),
         message_id: "<deal/7@example.org>".into(),
-        body: Some(
+        body: crate::manage::model::OptText::from(Some(
             "Hi Ana,\n\nCould you send the signed contract by Friday? ASAP: please call the \
              notary.\n\nBo"
                 .into(),
-        ),
+        )),
         date: at("2026-12-01T10:00:00Z"),
         ..Mail::default()
     };

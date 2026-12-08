@@ -98,9 +98,11 @@ pub fn release_unused_soon() {
 }
 
 /// A value made on first use and let go once unused for a while: for large
-/// tables touched now and then (a code block's grammars), which as a
-/// `LazyLock` would stay for the whole session once touched. Made again
-/// when next asked for.
+/// tables touched now and then (a code block's grammars, the regular
+/// expressions that read trips and receipts out of mail), which as a
+/// `LazyLock` would stay for the whole session once touched, with every
+/// cache they grew. Made again when next asked for. One thread looks over
+/// them all (`reap`), started with the first.
 pub struct Expiring<T: 'static> {
     make: fn() -> T,
     idle: std::time::Duration,
@@ -110,8 +112,71 @@ pub struct Expiring<T: 'static> {
 struct ExpiringSlot<T> {
     value: Option<std::sync::Arc<T>>,
     used: Option<std::time::Instant>,
-    /// Whether a thread is waiting to let the value go.
-    watched: bool,
+    /// Whether it's in `REAPED` (from its first use on).
+    listed: bool,
+}
+
+/// What the reaper looks over.
+trait Reap: Sync {
+    /// Lets the value go if it has been idle long enough. Whether one was.
+    fn reap(&self) -> bool;
+    /// How long it may be idle.
+    fn idle(&self) -> std::time::Duration;
+}
+
+static REAPED: std::sync::Mutex<Vec<&'static dyn Reap>> = std::sync::Mutex::new(Vec::new());
+/// Wakes the reaper when a value is listed: it may be asleep for longer
+/// than the new one may be idle.
+static LISTED: std::sync::Condvar = std::sync::Condvar::new();
+
+/// Lists `value` with the reaper, starting it with the first.
+fn list_for_reaping(value: &'static dyn Reap) {
+    let mut reaped = REAPED.lock().unwrap_or_else(|e| e.into_inner());
+    let first = reaped.is_empty();
+    reaped.push(value);
+    if first {
+        let _ = std::thread::Builder::new()
+            .name("picacho-expire".into())
+            .stack_size(256 * 1024)
+            .spawn(reap);
+    }
+    LISTED.notify_all();
+}
+
+/// Looks over every `Expiring` as often as the soonest of them may expire,
+/// letting go of those idle long enough.
+fn reap() {
+    let mut reaped = REAPED.lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        let every = reaped
+            .iter()
+            .map(|r| r.idle())
+            .min()
+            .unwrap_or(std::time::Duration::from_secs(60))
+            .clamp(
+                std::time::Duration::from_millis(10),
+                std::time::Duration::from_secs(60),
+            );
+        let listed = reaped.len();
+        reaped = LISTED
+            .wait_timeout(reaped, every)
+            .unwrap_or_else(|e| e.into_inner())
+            .0;
+        if reaped.len() != listed {
+            // Woken for a new one: its idle time counts from now.
+            continue;
+        }
+        let values = reaped.clone();
+        drop(reaped);
+        let mut any = false;
+        for v in values {
+            any |= v.reap();
+        }
+        if any {
+            release_unused_soon();
+        }
+        reaped = REAPED.lock().unwrap_or_else(|e| e.into_inner());
+    }
 }
 
 impl<T: Send + Sync + 'static> Expiring<T> {
@@ -122,7 +187,7 @@ impl<T: Send + Sync + 'static> Expiring<T> {
             slot: std::sync::Mutex::new(ExpiringSlot {
                 value: None,
                 used: None,
-                watched: false,
+                listed: false,
             }),
         }
     }
@@ -138,30 +203,11 @@ impl<T: Send + Sync + 'static> Expiring<T> {
         }
         let value = std::sync::Arc::new((self.make)());
         slot.value = Some(value.clone());
-        if !slot.watched {
-            slot.watched = std::thread::Builder::new()
-                .name("picacho-expire".into())
-                .stack_size(256 * 1024)
-                .spawn(move || self.watch())
-                .is_ok();
+        if !std::mem::replace(&mut slot.listed, true) {
+            drop(slot);
+            list_for_reaping(self);
         }
         value
-    }
-
-    /// Lets the value go once it has been idle long enough.
-    fn watch(&'static self) {
-        loop {
-            std::thread::sleep(self.idle);
-            let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
-            if slot.used.is_none_or(|used| used.elapsed() >= self.idle) {
-                let value = slot.value.take();
-                slot.watched = false;
-                drop(slot);
-                drop(value);
-                release_unused_soon();
-                return;
-            }
-        }
     }
 
     /// Whether the value is kept now (tests).
@@ -173,6 +219,42 @@ impl<T: Send + Sync + 'static> Expiring<T> {
             .value
             .is_some()
     }
+}
+
+impl<T: Send + Sync + 'static> Reap for Expiring<T> {
+    fn reap(&self) -> bool {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.value.is_some() && slot.used.is_none_or(|used| used.elapsed() >= self.idle) {
+            let value = slot.value.take();
+            drop(slot);
+            drop(value);
+            return true;
+        }
+        false
+    }
+    fn idle(&self) -> std::time::Duration {
+        self.idle
+    }
+}
+
+/// A regular expression compiled when first used and let go once unused for
+/// `REGEX_IDLE`, with the caches it grew matching (see `Expiring`):
+/// `idle_regex!(NAME, "pattern")`, then `NAME.get().is_match(…)`.
+pub type IdleRegex = Expiring<regex::Regex>;
+
+/// How long a regular expression of `IdleRegex` is kept unused.
+pub const REGEX_IDLE: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// `static $name: IdleRegex` of `$pattern` (see `IdleRegex`).
+#[macro_export]
+macro_rules! idle_regex {
+    ($(#[$meta:meta])* $vis:vis $name:ident, $pattern:expr) => {
+        $(#[$meta])*
+        $vis static $name: $crate::manage::memory::IdleRegex = $crate::manage::memory::IdleRegex::new(
+            || regex::Regex::new($pattern).expect("a valid pattern"),
+            $crate::manage::memory::REGEX_IDLE,
+        );
+    };
 }
 
 #[cfg(test)]

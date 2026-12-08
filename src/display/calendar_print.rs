@@ -381,7 +381,7 @@ mod tests {
         );
         let m = Mail {
             subject: "March 2027".into(),
-            html: Some(html),
+            html: Some(html).into(),
             ..Default::default()
         };
         let pdf = crate::display::html::print::message_pdf(&m, "", "", false).unwrap();

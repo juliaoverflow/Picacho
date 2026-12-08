@@ -30,7 +30,7 @@ fn with_files(account: &str, id: &str, from: &str, date: i64, files: Vec<Attachm
         subject: format!("About {id}"),
         snippet: format!("Files for {id}"),
         date,
-        body: Some(format!("Files for {id}")),
+        body: Some(format!("Files for {id}")).into(),
         message_id: format!("<{id}@{account}.example.com>"),
         has_attachments: true,
         ..Mail::default()
@@ -418,7 +418,7 @@ fn the_contact_panel_offers_the_contact_in_a_signature(cx: &mut TestAppContext) 
     let now = chrono::Utc::now().timestamp();
     let signed = |id: &str, from: &str, body: &str| Mail {
         has_attachments: false,
-        body: Some(body.into()),
+        body: body.into(),
         ..with_files(&first, id, from, now - 10, vec![])
     };
     store
@@ -519,9 +519,9 @@ fn with_signature(cx: &mut TestAppContext) -> (Entity<MailApp>, &mut VisualTestC
     store
         .save_messages(&[Mail {
             has_attachments: false,
-            body: Some(
+            body: crate::manage::model::OptText::from(Some(
                 "See you then.\n\n-- \nAna Silva\nHead of Research\nT: +1 555 010 0199\n".into(),
-            ),
+            )),
             ..with_files(&first, "signed", "ana@example.com", now - 10, vec![])
         }])
         .unwrap();

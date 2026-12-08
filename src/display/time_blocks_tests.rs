@@ -97,7 +97,7 @@ fn with_calendar() -> Arc<Store> {
     store
         .save_messages(&[Mail {
             id: format!("{}:INBOX:1:1", a.id),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             folder: Folder::Inbox,
             remote_folder: "INBOX".into(),
             uid: 1,

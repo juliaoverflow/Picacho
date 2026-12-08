@@ -452,7 +452,7 @@ impl MailApp {
                             .gap_1()
                             .child(label(t!("forwarding-server")))
                             .child(div().id("forwarding-server").max_w(px(420.)).child(field(
-                                Input::new(&self.fwd_server),
+                                Input::new(self.fwd_server.shown(cx)),
                                 c,
                                 busy,
                             )))

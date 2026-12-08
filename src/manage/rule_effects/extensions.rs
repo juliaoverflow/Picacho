@@ -630,7 +630,7 @@ pub fn request(
             unread: m.unread,
             starred: m.starred,
             answered: m.answered,
-            labels: m.labels().iter().take(256).cloned().collect(),
+            labels: m.labels().iter().take(256).map(|l| l.to_string()).collect(),
             has_attachments: m.has_attachments,
             thread_id: bounded(m.thread_id(), 998),
         },
@@ -1087,7 +1087,7 @@ pub fn invoke(
             Some(raw) => crate::sync::mime::parse_message(raw, a, &m.id, m.folder, "", 0)
                 .ok()
                 .and_then(|p| {
-                    p.body.or_else(|| {
+                    p.body.into_option().or_else(|| {
                         p.html.map(|h| {
                             crate::manage::translate::text::html_text(&h, MAX_TEXT, |_| {
                                 crate::manage::translate::text::Visit::Read

@@ -19,9 +19,9 @@ fn store_with_trash() -> (Arc<Store>, String) {
     let mails: Vec<Mail> = (0..5)
         .map(|i| Mail {
             id: format!("{}:pop:{i}", a.id),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             folder: Folder::Trash,
-            from: format!("p{i}@example.com"),
+            from: format!("p{i}@example.com").into(),
             subject: format!("Old {i}"),
             date: now - i64::from(i) * 30 * 86_400,
             starred: i == 4,

@@ -248,16 +248,19 @@ fn server_searches_and_results_on_this_computer_stay_in_tabs(cx: &mut TestAppCon
     // The server found a message the mailbox's list doesn't have.
     let found = format!("{work}:server-1");
     view.update(cx, |this, cx| {
-        this.messages.push(Mail {
-            id: found.clone(),
-            account: work.clone(),
-            folder: Folder::Inbox,
-            sender: "Old Friend".into(),
-            from: "old@example.com".into(),
-            subject: "That weekend, years ago".into(),
-            date: 1,
-            ..Mail::default()
-        });
+        this.messages.push(
+            Mail {
+                id: found.clone(),
+                account: work.as_str().into(),
+                folder: Folder::Inbox,
+                sender: "Old Friend".into(),
+                from: "old@example.com".into(),
+                subject: "That weekend, years ago".into(),
+                date: 1,
+                ..Mail::default()
+            }
+            .into(),
+        );
         this.server_search = Some(later::ServerSearch {
             account: work.clone(),
             mailbox: Folder::Inbox.into(),

@@ -3,16 +3,20 @@
 //! page with the number in it, even when the text doesn't give it.
 use super::{Parcel, Source, known_url, web_url};
 use regex::Regex;
-use std::sync::LazyLock;
 
 /// A link's address and its content.
-static ANCHOR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?is)<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>(.*?)</a\s*>"#)
-        .expect("pattern")
-});
+static ANCHOR: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(r#"(?is)<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>(.*?)</a\s*>"#)
+            .expect("pattern")
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// Runs of letters and digits in an address.
-static TOKEN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[A-Za-z0-9]{10,40}").expect("pattern"));
+static TOKEN: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || Regex::new(r"[A-Za-z0-9]{10,40}").expect("pattern"),
+    crate::manage::memory::REGEX_IDLE,
+);
 /// Links looked at per message.
 const MAX_LINKS: usize = 300;
 /// Words in a link's address or text saying it is about tracking a parcel.
@@ -109,6 +113,7 @@ fn unwrapped(link: &str) -> String {
 /// seconds of work each message, in a scan of every message).
 fn anchors(html: &str) -> Vec<(String, String)> {
     ANCHOR
+        .get()
         .captures_iter(html)
         .take(MAX_LINKS)
         .filter_map(|c| {
@@ -246,7 +251,7 @@ pub(super) fn from_links(html: &str) -> Vec<Parcel> {
             continue;
         }
         for place in places(&href, 0) {
-            for token in TOKEN.find_iter(&place) {
+            for token in TOKEN.get().find_iter(&place) {
                 let number = token.as_str();
                 if number.bytes().any(|b| b.is_ascii_lowercase())
                     || !number.bytes().any(|b| b.is_ascii_digit())

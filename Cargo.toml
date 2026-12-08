@@ -285,6 +285,11 @@ whatlang = "0.18"
 # Marian networks with 8-bit weights, run on the CPU (manage/local_ai/marian).
 candle-core = { version = "0.11", default-features = false, optional = true }
 candle-nn = { version = "0.11", default-features = false, optional = true }
+# The local models' weights used where they are in their files, mapped
+# (manage/local_ai/mapped.rs), rather than read into memory; half for the
+# f16 blocks candle's kernels take (its version).
+memmap2 = { version = "0.9", optional = true }
+half = { version = "2", default-features = false, optional = true }
 # Qwen3's tokenizer, read from its GGUF file by candle-core (which builds
 # this same version), for summarizing mail with it (`qwen3` feature).
 tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"], optional = true }
@@ -309,18 +314,18 @@ stalls = []
 # and HPLT's), downloaded per language when asked for
 # (manage/local_ai/marian). Without it, translation uses the system's
 # (Apple, ML Kit) and the configured services.
-envoy = ["dep:candle-core", "dep:candle-nn"]
+envoy = ["dep:candle-core", "dep:candle-nn", "dep:memmap2", "dep:half"]
 # Summarizing mail with Qwen3, Picacho's own model, on the device, where
 # the system has no model of its own (manage/local_ai/summarize),
 # downloaded when asked for. Without it, summaries come from the system's
 # model only (Apple's Foundation Models, Gemini Nano).
-qwen3 = ["dep:candle-core", "dep:candle-nn", "dep:tokenizers"]
+qwen3 = ["dep:candle-core", "dep:candle-nn", "dep:tokenizers", "dep:memmap2", "dep:half"]
 # Searching mail by meaning (Settings → Local AI → Search by meaning):
 # multilingual-e5-small, a quantized sentence embedding model, run on the
 # device beside the full-text index (manage/local_ai/embed,
 # manage/semantic), downloaded when asked for. Without it, search is by
 # words and operators alone.
-semantic = ["dep:candle-core", "dep:candle-nn", "dep:tokenizers"]
+semantic = ["dep:candle-core", "dep:candle-nn", "dep:tokenizers", "dep:memmap2", "dep:half"]
 default = ["pinal", "envoy", "qwen3", "semantic"]
 
 [profile.release]

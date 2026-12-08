@@ -2,7 +2,6 @@
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone};
 use regex::Regex;
 use serde_json::Value;
-use std::sync::LazyLock;
 
 /// How long before a message an update it tells of may be (the message
 /// may be a weekly digest), and how far after it, for clocks and time
@@ -17,20 +16,26 @@ pub(super) fn plausible(t: i64, sent: i64) -> bool {
 /// "Updated: 2026-03-04 10:22", "Last update on March 4, 2026 at 10:22 AM",
 /// "Status as of 4 March 2026", "Aktualisiert am 04.03.2026": the date a
 /// shipping message says it was updated.
-static UPDATED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static UPDATED: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)\b(?:last\s+update[ds]?|updated|status\s+as\s+of|as\s+of|aktualisiert(?:\s+am)?|stand|actualizado(?:\s+el)?|mis\s+à\s+jour(?:\s+le)?)(?:\s+(?:on|at))?\s*[:\-]?\s*(\d{4}-\d{2}-\d{2}(?:[T ]\d{1,2}:\d{2}(?::\d{2})?)?|[a-z]{3,9}\.?\s+\d{1,2},?\s+\d{4}(?:,?\s+(?:at\s+)?\d{1,2}:\d{2}\s*(?:[ap]\.?m\.?)?)?|\d{1,2}\.?\s+[a-z]{3,9}\.?\s+\d{4}(?:,?\s+\d{1,2}:\d{2})?|\d{1,2}\.\d{1,2}\.\d{4}(?:,?\s+\d{1,2}:\d{2})?)",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A time's AM or PM written against its digits ("10:22AM").
-static MERIDIEM: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)(\d)([ap]m)$").expect("pattern"));
+static MERIDIEM: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || Regex::new(r"(?i)(\d)([ap]m)$").expect("pattern"),
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// The update date a message's text gives, read in this computer's time
 /// zone, if it is plausible for a message sent at `sent`.
 pub fn update_date(text: &str, sent: i64) -> Option<i64> {
     UPDATED
+        .get()
         .captures_iter(text)
         .filter_map(|c| parse_date(&c[1]))
         .filter(|&t| plausible(t, sent))
@@ -55,6 +60,7 @@ fn parse_date(raw: &str) -> Option<i64> {
     // "Mar. 4", "4. März": the abbreviation's or ordinal's dot goes.
     let s = s.replace(". ", " ");
     let s = MERIDIEM
+        .get()
         .replace(s.trim_end_matches('.'), "$1 $2")
         .into_owned();
     const DATETIMES: [&str; 11] = [
@@ -112,19 +118,25 @@ pub(super) fn markup_updated(value: &Value) -> Option<i64> {
 
 /// "Expected Delivery on Friday, October 30, 2026", "Estimated delivery:
 /// Mar 6", "Scheduled delivery date Tuesday, 03/10/2026".
-static EXPECTED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static EXPECTED: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)\b(?:expected|estimated|scheduled|new)\s+delivery(?:\s+date)?\s*(?:on|by|is|:)?\s*(?:[a-z]+day,?\s+)?([a-z]{3,9}\.?\s+\d{1,2}(?:,?\s+\d{4})?|\d{1,2}/\d{1,2}/\d{4})",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// Phrases giving the day it arrives by the day the message was sent.
-static WHEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static WHEN: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)\b(?:arriving|arrives|delivery|delivered|out for delivery)\s+(today|tomorrow)\b|\bout for delivery\b",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// When a message says its parcel should arrive, as an ISO 8601 date: the
 /// date it gives, or the day it was sent ("arriving today") or the next.
@@ -134,7 +146,7 @@ pub(super) fn expected_date(subject: &str, text: &str, sent: i64) -> Option<Stri
         .with_timezone(&Local)
         .date_naive();
     for s in [subject, head.as_str()] {
-        if let Some(c) = EXPECTED.captures(s) {
+        if let Some(c) = EXPECTED.get().captures(s) {
             let raw = c[1].replace(['.', ','], "");
             let raw = raw.split_whitespace().collect::<Vec<_>>().join(" ");
             let full = ["%B %d %Y", "%b %d %Y", "%m/%d/%Y"]
@@ -162,7 +174,7 @@ pub(super) fn expected_date(subject: &str, text: &str, sent: i64) -> Option<Stri
         }
     }
     for s in [subject, head.as_str()] {
-        if let Some(c) = WHEN.captures(s) {
+        if let Some(c) = WHEN.get().captures(s) {
             let tomorrow = c
                 .get(1)
                 .is_some_and(|m| m.as_str().eq_ignore_ascii_case("tomorrow"));

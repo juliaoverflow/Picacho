@@ -16,7 +16,6 @@
 //! HTML is read only to `SOURCE_BYTES`.
 use crate::manage::model::{Folder, Mail};
 use crate::manage::translate::text::Visit;
-use std::sync::LazyLock;
 
 /// The longest sentence spoken at once, in characters.
 pub const UTTERANCE_CHARS: usize = 300;
@@ -275,14 +274,18 @@ fn invisible(c: char) -> bool {
 /// Links in text: an address with a scheme (http, https) or starting
 /// `www.`, up to a space or a bracket, with the angle brackets mail often
 /// puts around one.
-static LINK: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r#"(?i)<?\b(?:https?://|www\.)[^\s<>"'(){}\[\]]+>?"#).expect("link pattern")
-});
+static LINK: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        regex::Regex::new(r#"(?i)<?\b(?:https?://|www\.)[^\s<>"'(){}\[\]]+>?"#)
+            .expect("link pattern")
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// `text` as a voice is to read it: links named by their site, codes and
 /// rules left out, invisible characters dropped, whitespace single spaces.
 pub fn clean(text: &str) -> String {
-    let linked = LINK.replace_all(text, |caps: &regex::Captures| {
+    let linked = LINK.get().replace_all(text, |caps: &regex::Captures| {
         let link = caps[0].trim_start_matches('<');
         let link = link.strip_suffix('>').unwrap_or(link);
         // A sentence's own punctuation after a link isn't the link's.

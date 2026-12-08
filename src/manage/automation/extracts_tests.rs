@@ -32,13 +32,13 @@ fn failure(reply: Result<Reply, Reply>) -> Failure {
 fn receipt(id: &str, a: &Account, shop: &str, total: &str, date: i64) -> Mail {
     Mail {
         id: id.into(),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
-        from: format!("billing@{}.example", shop.to_lowercase()),
+        from: format!("billing@{}.example", shop.to_lowercase()).into(),
         sender: shop.into(),
         subject: format!("Your receipt from {shop}"),
-        body: Some(format!("Order total: {total}\nThank you for your visit.")),
+        body: Some(format!("Order total: {total}\nThank you for your visit.")).into(),
         message_id: format!("<{id}@{}.example>", shop.to_lowercase()),
         date,
         ..Mail::default()
@@ -49,7 +49,7 @@ fn receipt(id: &str, a: &Account, shop: &str, total: &str, date: i64) -> Mail {
 fn shipped(id: &str, a: &Account, order: &str, date: i64) -> Mail {
     Mail {
         id: id.into(),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         from: "orders@shop.example".into(),
@@ -57,7 +57,8 @@ fn shipped(id: &str, a: &Account, order: &str, date: i64) -> Mail {
         subject: format!("Your order #{order} has shipped"),
         body: Some(format!(
             "Your package for order #{order} is on the way via UPS."
-        )),
+        ))
+        .into(),
         message_id: format!("<{id}@shop.example>"),
         date,
         ..Mail::default()
@@ -68,7 +69,7 @@ fn shipped(id: &str, a: &Account, order: &str, date: i64) -> Mail {
 fn flight(id: &str, a: &Account, number: &str, route: &str, day: &str, sent: i64) -> Mail {
     Mail {
         id: id.into(),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         from: "unitedairlines@united.com".into(),
@@ -76,7 +77,7 @@ fn flight(id: &str, a: &Account, number: &str, route: &str, day: &str, sent: i64
         subject: "Your flight confirmation".into(),
         body: Some(format!(
             "Confirmation number: K7XQ2M\n{day}\nFlight {number}\n{route}\nDepart 8:30 AM Arrive 4:05 PM\nGate F12"
-        )),
+        )).into(),
         message_id: format!("<{id}@united.com>"),
         date: sent,
         ..Mail::default()
@@ -255,7 +256,7 @@ fn parcels_and_trips_are_listed_as_the_summary_has_them() {
         &day(-30),
         sent - 40 * 86_400,
     );
-    old.body = old.body.map(|b| b.replace("K7XQ2M", "ZZ11YY"));
+    old.body = old.body.map(|b| b.replace("K7XQ2M", "ZZ11YY")).into();
     store
         .save_messages(&[
             shipped("s1", &work, "ORD-1001", sent),

@@ -105,7 +105,7 @@ fn run(
         Some("size") => w.resize(size(px(number(1)), px(number(2)))),
         Some("select") => {
             if let Some(i) = this.visible.get(number(1) as usize) {
-                let id = this.messages[*i].id.clone();
+                let id = this.messages.id(*i).to_owned();
                 this.handle(Action::Select(id), w, cx);
             }
         }
@@ -218,7 +218,8 @@ fn run(
                     id: id.clone(),
                     result: Some(Ok(Rc::new(Original::new(details, &raw)))),
                 });
-                this.messages.insert(0, mail.clone());
+                this.messages.push(mail.clone().into());
+                this.messages.sort_newest();
                 this.demo.insert(0, mail);
                 this.filter(cx);
             }

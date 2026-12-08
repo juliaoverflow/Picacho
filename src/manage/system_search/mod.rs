@@ -920,7 +920,7 @@ mod tests {
             folder: Folder::Inbox,
             subject: subject.into(),
             from: "ana@example.org".into(),
-            body: Some("Hello there".into()),
+            body: "Hello there".into(),
             date: 1_700_000_000,
             ..Mail::default()
         };

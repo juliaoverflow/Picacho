@@ -175,7 +175,7 @@ fn key_of(change: &Change) -> String {
 fn described(m: &Mail) -> TriagedMessage {
     TriagedMessage {
         id: m.id.clone(),
-        account: m.account.clone(),
+        account: m.account.to_string(),
         mailbox: clean(&m.mailbox().key()),
         unread: m.unread,
         starred: m.starred,

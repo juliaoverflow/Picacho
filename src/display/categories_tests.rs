@@ -24,7 +24,7 @@ fn sorted_inbox() -> (Arc<Store>, String) {
     store.save_account(&a).unwrap();
     let mut mails = demo_mail();
     for m in &mut mails {
-        m.account = a.id.clone();
+        m.account = a.id.as_str().into();
         m.id = format!("{}:{}", a.id, m.id);
     }
     store.save_messages(&mails).unwrap();
@@ -35,7 +35,7 @@ fn sorted_inbox() -> (Arc<Store>, String) {
 fn listed(this: &MailApp) -> Vec<String> {
     this.visible
         .iter()
-        .map(|&i| this.messages[i].sender.clone())
+        .map(|&i| this.messages[i].sender.to_string())
         .collect()
 }
 
@@ -493,7 +493,7 @@ fn only_primary_is_announced_when_asked(cx: &mut TestAppContext) {
         assert!(this.announces(&alex));
         // Categories off: everything is Primary.
         this.control.notifications.mode = crate::manage::inbox_control::NotifyMode::PrimaryAndVips;
-        Arc::make_mut(&mut this.sorting.sorter).prefs.enabled = false;
+        this.sorting.sorter_mut().prefs.enabled = false;
         assert!(this.announces(&figma));
     });
 }

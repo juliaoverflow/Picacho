@@ -77,8 +77,12 @@ pub(super) enum CatAction {
 
 /// The inbox's sorting, as the window has it.
 pub(super) struct Sorting {
-    /// What sorts listed mail; shared with searches (`category:`).
+    /// What sorts listed mail; shared with searches (`category:`). Changed
+    /// through `sorter_mut`, which counts each change (`generation`).
     pub(super) sorter: Arc<Sorter>,
+    /// Bumped by each change to `sorter`: the row pass's verdicts of
+    /// another generation are worked out again.
+    generation: u64,
     /// The tab shown.
     pub(super) tab: Tab,
     /// Each tab's unread listed mail, by `Category as usize`, and the
@@ -91,6 +95,9 @@ pub(super) struct Sorting {
     wanted: bool,
     /// A whole look at it is running.
     looking: bool,
+    /// When rows not held were last all looked through for a whole look
+    /// and none was left to take (`sort_in_background`).
+    unheld_done: Option<std::time::Instant>,
     /// What was found in mail before (`Store::looks`) has been read: until
     /// then, nothing is looked at closely again.
     looks_loaded: bool,
@@ -112,6 +119,9 @@ const KNOWN_EVERY: Duration = Duration::from_secs(60);
 /// How many messages one background look looks at closely (see
 /// `sort_in_background`).
 const CLOSE_LOOK_PART: usize = 4000;
+/// How long rows not held go without being looked through again for a
+/// whole look, once none was left to take (`Sorting::unheld_done`).
+const UNHELD_AGAIN: std::time::Duration = std::time::Duration::from_secs(600);
 /// How many messages not looked at yet the window looks at quickly itself
 /// as a list is sorted (mail just arrived); the rest are looked at in the
 /// background.
@@ -122,16 +132,27 @@ const LESSONS_PER_SENDER: usize = 12;
 const TABS_FADE: f32 = 56.;
 
 impl Sorting {
+    /// The sorter, to change: another generation of it.
+    pub(super) fn sorter_mut(&mut self) -> &mut Sorter {
+        self.generation += 1;
+        Arc::make_mut(&mut self.sorter)
+    }
+    /// Which change to the sorter it is at (`sorter_mut`).
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
+    }
     pub(super) fn load(store: &Store) -> Self {
         let prefs = Categorizing::load(store);
         Self {
             tab: Self::first_tab(&prefs),
             sorter: Arc::new(Sorter::new(prefs)),
+            generation: 0,
             unread: [0; Category::ALL.len()],
             all_unread: 0,
             tabs_scroll: ScrollHandle::new(),
             wanted: false,
             looking: false,
+            unheld_done: None,
             looks_loaded: false,
             known_read: None,
             known_loading: false,
@@ -195,9 +216,9 @@ impl MailApp {
     }
 
     /// Before the list is filtered: looks quickly at listed mail not looked
-    /// at yet (a whole look follows, `sort_in_background`) and counts each
-    /// tab's unread mail. Returns the sorter when the list is sorted into
-    /// tabs or `searching` asks for a category.
+    /// at yet (a whole look follows, `sort_in_background`). Returns the
+    /// sorter when the list is sorted into tabs or `searching` asks for a
+    /// category; `count_tabs` then counts each tab's unread mail.
     pub(super) fn sort_listed(&mut self, searching: bool) -> Option<Arc<Sorter>> {
         let tabs = self.shows_categories();
         self.sorting.unread = [0; Category::ALL.len()];
@@ -205,51 +226,72 @@ impl MailApp {
         if !tabs && !searching {
             return None;
         }
+        // Looking quickly changes what the sorter knows of the messages it
+        // looks at alone: their verdicts are worked out again, not every
+        // message's (`sorter_mut`).
         let sorter = Arc::make_mut(&mut self.sorting.sorter);
-        let wanted =
-            sorter.look_quickly_at_most(self.messages.iter().filter(|m| !m.pending), QUICK_AT_MOST);
+        let fresh: Vec<usize> = self
+            .messages
+            .held_rows()
+            .filter(|(_, m)| !m.pending && sorter.content(m).is_none())
+            .take(QUICK_AT_MOST)
+            .map(|(i, _)| i)
+            .collect();
+        let wanted = sorter.look_quickly_at_most(
+            self.messages
+                .held_rows()
+                .map(|(_, m)| &**m)
+                .filter(|m| !m.pending),
+            QUICK_AT_MOST,
+        );
         self.sorting.wanted |= !wanted.is_empty();
-        sorter.forget_unlisted(&self.messages);
-        if tabs {
-            let extras = &self.thread_extras;
-            let sorter = &self.sorting.sorter;
-            // Mail waiting in the Screener, or for its delivery
-            // (`manage::delivery`), isn't in the inbox's tabs.
-            let holding = self.control.holding(&chrono::Local::now());
-            let control = &self.control;
-            let mut unread = [0; Category::ALL.len()];
-            let mut all = 0;
-            for m in self.messages.iter().filter(|m| {
-                m.unread
-                    && !m.pending
-                    && !extras.contains(&m.id)
-                    && self.scope.admits(m)
-                    && !holding.is_some_and(|h| control.holds_with(&h, m))
-                    && !self.screened(m)
-            }) {
-                unread[sorter.tab_known(m) as usize] += 1;
-                all += 1;
-            }
-            self.sorting.unread = unread;
-            self.sorting.all_unread = all;
+        let entries = self.messages.entries();
+        sorter.forget_unlisted(entries.len(), entries.iter().map(|e| &*e.id));
+        for i in fresh {
+            self.messages.forget_verdict(i);
         }
         Some(self.sorting.sorter.clone())
     }
 
+    /// Counts each tab's unread mail, by the rows' verdicts (`holding`:
+    /// mail waiting for its delivery, worked out for the whole list).
+    pub(super) fn count_tabs(&mut self, holding: Option<&crate::manage::delivery::Holding>) {
+        let extras = &self.thread_extras;
+        let listed = &self.messages;
+        let mut unread = [0; Category::ALL.len()];
+        let mut all = 0;
+        for (i, e) in listed.entries().iter().enumerate() {
+            let v = listed.verdict(i);
+            // Mail waiting in the Screener, or for its delivery
+            // (`manage::delivery`), isn't in the inbox's tabs.
+            if e.unread()
+                && !e.pending()
+                && !extras.contains(&*e.id)
+                && v.admitted()
+                && !holding.is_some_and(|h| super::held(h, e, v))
+                && !v.screened()
+            {
+                unread[v.tab as usize] += 1;
+                all += 1;
+            }
+        }
+        self.sorting.unread = unread;
+        self.sorting.all_unread = all;
+    }
+
     /// Keeps only the open tab's rows. Placeholders (rows not listed yet)
     /// stay in Primary, where they hold their places until they load.
-    pub(super) fn keep_tab(&mut self, sorter: &Sorter) {
+    pub(super) fn keep_tab(&mut self) {
         let Tab::Is(tab) = self.sorting.tab else {
             // All Mail keeps every row.
             return;
         };
-        let messages = &self.messages;
+        let listed = &self.messages;
         self.visible.retain(|&i| {
-            let m = &messages[i];
-            if m.pending {
+            if listed.entries()[i].pending() {
                 tab == Category::Primary
             } else {
-                sorter.tab_known(m) == tab
+                listed.verdict(i).tab == tab
             }
         });
     }
@@ -277,36 +319,86 @@ impl MailApp {
         // is asked for again once this part is kept (`sort_listed`).
         let wanted: Vec<Mail> = self
             .messages
-            .iter()
+            .held_rows()
+            .map(|(_, m)| m)
             .filter(|m| !m.pending && sorter.wants_close_look(m))
             .take(CLOSE_LOOK_PART)
             .map(|m| {
-                let mut copy = m.clone();
-                copy.body = None;
-                copy.html = None;
+                let mut copy = m.to_mail();
+                copy.body = crate::manage::model::OptText::NONE;
+                copy.html = crate::manage::model::OptText::NONE;
                 copy
             })
             .collect();
-        if wanted.is_empty() {
+        // Rows not held fill the part, read in the background a page at a
+        // time; not looked through again for a while when they had nothing
+        // left to look at.
+        let entries = self.messages.entries();
+        let unheld: Vec<Arc<str>> = if wanted.len() < CLOSE_LOOK_PART
+            && self
+                .sorting
+                .unheld_done
+                .is_none_or(|t| t.elapsed() >= UNHELD_AGAIN)
+        {
+            (0..entries.len())
+                .filter(|&i| self.messages.row(i).is_none() && !entries[i].pending())
+                .map(|i| entries[i].id.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if wanted.is_empty() && unheld.is_empty() {
             return;
         }
+        let loader = self.messages.loader().filter(|_| !unheld.is_empty());
         self.sorting.looking = true;
         let ai = sorter.model();
         let store = self.backend.store.clone();
         cx.spawn(async move |this, cx| {
-            let found = cx
+            let (found, part) = cx
                 .background_executor()
                 .spawn(async move {
-                    let found = cats::look_closely(&wanted, ai.as_deref());
+                    let mut wanted = wanted;
+                    if let Some(loader) = loader {
+                        for page in unheld.chunks(500) {
+                            if wanted.len() >= CLOSE_LOOK_PART {
+                                break;
+                            }
+                            let ids: Vec<&str> = page.iter().map(|id| &**id).collect();
+                            wanted.extend(
+                                loader
+                                    .read(&ids)
+                                    .into_iter()
+                                    .filter(|m| !m.pending && sorter.wants_close_look(m))
+                                    .take(CLOSE_LOOK_PART - wanted.len())
+                                    .map(MailRow::into_mail),
+                            );
+                        }
+                    }
+                    let part = wanted.len() >= CLOSE_LOOK_PART;
+                    let found = cats::look_closely(&refs(&wanted), ai.as_deref());
                     // Kept, so the next launch needn't look again.
                     if let Err(e) = store.save_looks(&found) {
                         eprintln!("Picacho: couldn't keep the inbox tabs' looks: {e:#}");
                     }
-                    found
+                    (found, part)
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.sorting.looking = false;
+                // A whole part found: there may be more (rows not held
+                // too); none: every row not held was looked at.
+                if part {
+                    this.sorting.wanted = true;
+                } else {
+                    this.sorting.unheld_done = Some(std::time::Instant::now());
+                }
+                // What it found changes those messages' verdicts alone.
+                for (id, ..) in &found {
+                    if let Some(i) = this.messages.position(id) {
+                        this.messages.forget_verdict(i);
+                    }
+                }
                 Arc::make_mut(&mut this.sorting.sorter).keep(found);
                 this.filter(cx);
                 cx.notify();
@@ -329,7 +421,7 @@ impl MailApp {
                 this.sorting.looks_loaded = true;
                 match looks {
                     Ok(looks) if !looks.is_empty() => {
-                        Arc::make_mut(&mut this.sorting.sorter).keep(looks);
+                        this.sorting.sorter_mut().keep(looks);
                         this.filter(cx);
                     }
                     Ok(_) => {}
@@ -373,7 +465,7 @@ impl MailApp {
                 this.sorting.known_loading = false;
                 this.sorting.known_read = Some((revisions, std::time::Instant::now()));
                 if *this.sorting.sorter.known != known {
-                    Arc::make_mut(&mut this.sorting.sorter).known = Arc::new(known);
+                    this.sorting.sorter_mut().known = Arc::new(known);
                     this.filter(cx);
                     cx.notify();
                 }
@@ -397,18 +489,18 @@ impl MailApp {
             CatAction::AllMail => self.show_tab(Tab::All, cx),
             CatAction::ScrollTabs(later) => self.scroll_tabs(later, cx),
             CatAction::ToggleEnabled => {
-                let prefs = &mut Arc::make_mut(&mut self.sorting.sorter).prefs;
+                let prefs = &mut self.sorting.sorter_mut().prefs;
                 prefs.enabled = !prefs.enabled;
                 self.sorting.tab = self.sorting.default_tab();
                 self.save_categories(cx);
                 self.load_known(cx);
             }
             CatAction::ToggleTab(c) => {
-                Arc::make_mut(&mut self.sorting.sorter).prefs.toggle_tab(c);
+                self.sorting.sorter_mut().prefs.toggle_tab(c);
                 self.save_categories(cx);
             }
             CatAction::ToggleAllMailFirst => {
-                let prefs = &mut Arc::make_mut(&mut self.sorting.sorter).prefs;
+                let prefs = &mut self.sorting.sorter_mut().prefs;
                 prefs.all_mail_first = !prefs.all_mail_first;
                 self.save_categories(cx);
                 // Shown from the start of the row, where the first tab is.
@@ -427,7 +519,7 @@ impl MailApp {
                 if senders.is_empty() {
                     return;
                 }
-                let prefs = &mut Arc::make_mut(&mut self.sorting.sorter).prefs;
+                let prefs = &mut self.sorting.sorter_mut().prefs;
                 for s in &senders {
                     prefs.set_sender(s, Some(c));
                 }
@@ -445,9 +537,7 @@ impl MailApp {
                 self.notice(text, false, cx);
             }
             CatAction::ForgetSender(address) => {
-                Arc::make_mut(&mut self.sorting.sorter)
-                    .prefs
-                    .set_sender(&address, None);
+                self.sorting.sorter_mut().prefs.set_sender(&address, None);
                 self.save_categories(cx);
             }
         }
@@ -494,15 +584,16 @@ impl MailApp {
     /// The senders of these messages (none: the selection's), lowercase,
     /// each once, in order.
     fn senders_of(&self, ids: &[String]) -> Vec<String> {
-        let chosen: HashSet<&String> = if ids.is_empty() {
-            self.selection.iter().collect()
+        let chosen: HashSet<&str> = if ids.is_empty() {
+            self.selection.iter().map(String::as_str).collect()
         } else {
-            ids.iter().collect()
+            ids.iter().map(String::as_str).collect()
         };
         let mut seen = HashSet::new();
         self.messages
+            .entries()
             .iter()
-            .filter(|m| chosen.contains(&m.id))
+            .filter(|m| chosen.contains(&*m.id))
             .map(|m| m.from.trim().to_lowercase())
             .filter(|from| !from.is_empty() && seen.insert(from.clone()))
             .collect()
@@ -525,17 +616,18 @@ impl MailApp {
 
     /// The tabs to move messages' senders to, the one they're in checked.
     pub(super) fn cat_menu_entries(&self, ids: &[String]) -> Vec<Entry> {
-        let chosen: HashSet<&String> = if ids.is_empty() {
-            self.selection.iter().collect()
+        let chosen: HashSet<&str> = if ids.is_empty() {
+            self.selection.iter().map(String::as_str).collect()
         } else {
-            ids.iter().collect()
+            ids.iter().map(String::as_str).collect()
         };
         let sorter = &self.sorting.sorter;
-        let current: HashSet<Category> = self
-            .messages
-            .iter()
-            .filter(|m| chosen.contains(&m.id))
-            .map(|m| sorter.tab_known(m))
+        // The tabs the list shows them under (their verdicts): the menu is
+        // drawn every frame it's up.
+        let listed = &self.messages;
+        let current: HashSet<Category> = (0..listed.len())
+            .filter(|&i| chosen.contains(listed.id(i)))
+            .map(|i| listed.verdict(i).tab)
             .collect();
         let only = (current.len() == 1)
             .then(|| current.iter().next().copied())
@@ -833,15 +925,26 @@ impl MailApp {
         } else {
             Arc::new(ai.with_learned(saved))
         };
-        let mut moved: Vec<&Mail> = Vec::new();
+        // Each sender's first few, picked by their entries: only those are
+        // read where not held.
+        let entries = self.messages.entries();
+        let mut picked: Vec<usize> = Vec::new();
         for sender in senders {
-            moved.extend(
-                self.messages
-                    .iter()
-                    .filter(|m| !m.pending && m.from.trim().eq_ignore_ascii_case(sender))
+            picked.extend(
+                (0..entries.len())
+                    .filter(|&i| {
+                        !entries[i].pending() && entries[i].from.trim().eq_ignore_ascii_case(sender)
+                    })
                     .take(LESSONS_PER_SENDER),
             );
         }
+        let moved: Vec<&Mail> = self
+            .messages
+            .rows_at(&picked)
+            .into_iter()
+            .flatten()
+            .map(|m| &**m)
+            .collect();
         if moved.is_empty() {
             return;
         }
@@ -851,7 +954,7 @@ impl MailApp {
                 .store
                 .set_preference_soon(local_ai::CATEGORIES_LEARNED_PREFERENCE, &json);
         }
-        Arc::make_mut(&mut self.sorting.sorter).ai = Some(SortingAi(Arc::new(taught)));
+        self.sorting.sorter_mut().ai = Some(SortingAi(Arc::new(taught)));
     }
 
     /// Reads what the model learned again, after Settings Sync brought
@@ -864,15 +967,14 @@ impl MailApp {
         if saved == ai.learned {
             return;
         }
-        Arc::make_mut(&mut self.sorting.sorter).ai =
-            Some(SortingAi(Arc::new(ai.with_learned(saved))));
+        self.sorting.sorter_mut().ai = Some(SortingAi(Arc::new(ai.with_learned(saved))));
         self.filter(cx);
     }
 
     /// Forgets what the model learned from the mail moved.
     pub(super) fn forget_sort_learning(&mut self, cx: &mut Context<Self>) {
         if let Some(ai) = self.sorting.sorter.model() {
-            Arc::make_mut(&mut self.sorting.sorter).ai = Some(SortingAi(Arc::new(ai.forgetting())));
+            self.sorting.sorter_mut().ai = Some(SortingAi(Arc::new(ai.forgetting())));
         }
         let _ = self
             .backend
@@ -915,7 +1017,7 @@ impl MailApp {
                 None
             }
         };
-        Arc::make_mut(&mut self.sorting.sorter).ai = ai;
+        self.sorting.sorter_mut().ai = ai;
         self.filter(cx);
         cx.notify();
     }
@@ -962,7 +1064,7 @@ impl MailApp {
             self.start_sort_ai(cx);
         } else {
             if self.sorting.sorter.ai.is_some() {
-                Arc::make_mut(&mut self.sorting.sorter).ai = None;
+                self.sorting.sorter_mut().ai = None;
                 self.filter(cx);
             }
             if let Err(e) = local_ai::CATEGORIES.remove(&self.backend.store) {

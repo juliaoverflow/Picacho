@@ -275,7 +275,7 @@ impl MailApp {
                 .gap_2()
                 .max_w(px(420.))
                 .child(div().id("openpgp-passphrase").child(field(
-                    Input::new(&self.key_passphrase),
+                    Input::new(self.key_passphrase.shown(cx)),
                     c,
                     false,
                 )))
@@ -395,7 +395,7 @@ impl MailApp {
                 .flex_wrap()
                 .gap_2()
                 .child(div().w(px(220.)).max_w_full().child(field(
-                    Input::new(&self.key_lookup),
+                    Input::new(self.key_lookup.shown(cx)),
                     c,
                     self.key_busy,
                 )))
@@ -448,7 +448,7 @@ impl MailApp {
                                 .id("autocrypt-reset-address")
                                 .w(px(220.))
                                 .max_w_full()
-                                .child(field(Input::new(&self.autocrypt_reset), c, false)),
+                                .child(field(Input::new(self.autocrypt_reset.shown(cx)), c, false)),
                         )
                         .child(self.button(
                             "autocrypt-reset",
@@ -778,7 +778,7 @@ impl MailApp {
                         .flex()
                         .gap_2()
                         .child(div().w(px(320.)).child(field(
-                            Input::new(&self.key_passphrase),
+                            Input::new(self.key_passphrase.shown(cx)),
                             c,
                             false,
                         )))
@@ -805,7 +805,7 @@ impl MailApp {
             Action::ImportKeys => {
                 let passphrase = self.key_passphrase.read(cx).value().to_string();
                 self.key_passphrase
-                    .update(cx, |input, cx| input.set_text("", w, cx));
+                    .update(w, cx, |input, w, cx| input.set_text("", w, cx));
                 let picker = cx.prompt_for_paths(PathPromptOptions {
                     files: true,
                     directories: false,
@@ -850,8 +850,8 @@ impl MailApp {
             Action::ImportSetupMessage(id) => {
                 let code = self.key_passphrase.read(cx).value().to_string();
                 self.key_passphrase
-                    .update(cx, |i, cx| i.set_text("", w, cx));
-                let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
+                    .update(w, cx, |i, w, cx| i.set_text("", w, cx));
+                let Some(m) = self.messages.find(&id).cloned() else {
                     return;
                 };
                 let Some(a) = self.account_of(&m) else { return };
@@ -923,7 +923,7 @@ impl MailApp {
             Action::CheckKey(fp) => {
                 self.key_checking = (self.key_checking.as_ref() != Some(&fp)).then_some(fp);
                 self.key_check_input
-                    .update(cx, |i, cx| i.set_text("", w, cx));
+                    .update(w, cx, |i, w, cx| i.set_text("", w, cx));
                 self.key_error = None;
             }
             Action::MatchFingerprint(fp) => {
@@ -984,7 +984,7 @@ impl MailApp {
                 }
                 if typed {
                     self.autocrypt_reset
-                        .update(cx, |i, cx| i.set_text("", w, cx));
+                        .update(w, cx, |i, w, cx| i.set_text("", w, cx));
                 }
                 self.key_error = None;
                 let named = addresses.join(", ");
@@ -1153,7 +1153,7 @@ impl MailApp {
             Action::ImportCertificates => {
                 let password = self.key_passphrase.read(cx).value().to_string();
                 self.key_passphrase
-                    .update(cx, |input, cx| input.set_text("", w, cx));
+                    .update(w, cx, |input, w, cx| input.set_text("", w, cx));
                 let picker = cx.prompt_for_paths(PathPromptOptions {
                     files: true,
                     directories: false,
@@ -1199,7 +1199,7 @@ impl MailApp {
                 .detach();
             }
             Action::ImportCarriedCertificates(id) => {
-                let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
+                let Some(m) = self.messages.find(&id).cloned() else {
                     return;
                 };
                 let Some(a) = self.account_of(&m) else { return };
@@ -1399,7 +1399,7 @@ impl MailApp {
                         .gap_2()
                         .items_center()
                         .child(div().id("openpgp-check-input").w(px(360.)).child(field(
-                            Input::new(&self.key_check_input),
+                            Input::new(self.key_check_input.shown(cx)),
                             c,
                             false,
                         )))
@@ -1657,7 +1657,7 @@ mod tests {
             let text = text.to_owned();
             view.update_in(cx, |this, w, cx| {
                 this.autocrypt_reset
-                    .update(cx, |i, cx| i.set_text(text, w, cx))
+                    .update(w, cx, |i, w, cx| i.set_text(text, w, cx))
             });
             act(&view, Action::ResetAutocrypt(Vec::new()), cx);
             cx.run_until_parked();

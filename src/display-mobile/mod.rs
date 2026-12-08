@@ -1362,16 +1362,22 @@ impl MailApp {
         for (state, port) in self.certificates.fields() {
             add(state, if port { Keys::Number } else { Keys::Url });
         }
-        add(&self.fwd_server, Keys::Url);
+        // Fields made when first needed (`LazyInput`) are listed once made.
+        if let Some(state) = self.fwd_server.made() {
+            add(state, Keys::Url);
+        }
         add(&self.fwd_contact_new, Keys::Email);
         // Masked, so the password keyboard (see `add`): not listed before,
         // they got the platform's plain keyboard.
         for state in [
-            &self.calendar_password,
-            &self.contacts_password,
-            &self.key_passphrase,
-            &self.fwd_pass_password,
-        ] {
+            Some(&self.calendar_password),
+            Some(&self.contacts_password),
+            self.key_passphrase.made(),
+            Some(&self.fwd_pass_password),
+        ]
+        .into_iter()
+        .flatten()
+        {
             add(state, Keys::Password);
         }
         for state in [
@@ -1383,33 +1389,36 @@ impl MailApp {
             add(state, Keys::Text);
         }
         for state in [
-            &self.event_title,
-            &self.event_start,
-            &self.event_end,
-            &self.event_location,
-            &self.event_zone,
-            &self.tasks.title,
-            &self.tasks.due,
-            &self.task_title,
-            &self.task_due,
-            &self.contact_name,
-            &self.contact_org,
-            &self.contact_note,
-            &self.contact_birthday,
-            &self.contact_title,
-            &self.contact_anniversary,
-            &self.contact_gender,
-            &self.contact_language,
-            &self.contact_birth_place,
-            &self.contact_death_place,
-            &self.contact_death_date,
-            &self.share_search,
-            &self.mailbox_acl.input,
-            &self.working_from,
-            &self.working_until,
-            &self.junk_filter_input,
-            &self.relay_domains_input,
-        ] {
+            self.event_title.made(),
+            self.event_start.made(),
+            self.event_end.made(),
+            self.event_location.made(),
+            Some(&self.event_zone),
+            Some(&self.tasks.title),
+            Some(&self.tasks.due),
+            self.task_title.made(),
+            self.task_due.made(),
+            self.contact_name.made(),
+            self.contact_org.made(),
+            self.contact_note.made(),
+            self.contact_birthday.made(),
+            self.contact_title.made(),
+            self.contact_anniversary.made(),
+            self.contact_gender.made(),
+            self.contact_language.made(),
+            self.contact_birth_place.made(),
+            self.contact_death_place.made(),
+            self.contact_death_date.made(),
+            self.share_search.made(),
+            Some(&self.mailbox_acl.input),
+            self.working_from.made(),
+            self.working_until.made(),
+            self.junk_filter_input.made(),
+            self.relay_domains_input.made(),
+        ]
+        .into_iter()
+        .flatten()
+        {
             add(state, Keys::Text);
         }
         // Fields of several values: a field each.

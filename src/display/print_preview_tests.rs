@@ -17,7 +17,7 @@ fn listed(cx: &mut TestAppContext) -> (Entity<MailApp>, &mut VisualTestContext, 
     let messages: Vec<Mail> = (1..=3)
         .map(|i| Mail {
             id: format!("{}:INBOX:1:{i}", a.id),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             folder: Folder::Inbox,
             remote_folder: "INBOX".into(),
             uid: i,
@@ -25,7 +25,7 @@ fn listed(cx: &mut TestAppContext) -> (Entity<MailApp>, &mut VisualTestContext, 
             sender: "Ana".into(),
             to: "work@example.com".into(),
             subject: format!("Report {i}"),
-            body: Some(format!("Body of report {i}.\n").repeat(30 * i as usize)),
+            body: Some(format!("Body of report {i}.\n").repeat(30 * i as usize)).into(),
             date: now - i as i64 * 3600,
             ..Mail::default()
         })
@@ -181,7 +181,7 @@ fn a_conversation_prints_whole_from_any_of_its_messages(cx: &mut TestAppContext)
     let now = chrono::Utc::now().timestamp();
     let mail = |uid: u32, folder: Folder, remote: &str, subject: &str, mid: &str, age: i64| Mail {
         id: format!("{}:{remote}:1:{uid}", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder,
         remote_folder: remote.into(),
         uid,
@@ -189,7 +189,7 @@ fn a_conversation_prints_whole_from_any_of_its_messages(cx: &mut TestAppContext)
         to: "work@example.com".into(),
         subject: subject.into(),
         message_id: mid.into(),
-        body: Some(format!("{subject} body.")),
+        body: Some(format!("{subject} body.")).into(),
         date: now - age,
         ..Mail::default()
     };
@@ -259,7 +259,7 @@ fn a_conversation_the_server_cant_complete_prints_what_is_here(cx: &mut TestAppC
         .map(|i| {
             let mut m = Mail {
                 id: format!("{}:INBOX:1:{i}", a.id),
-                account: a.id.clone(),
+                account: a.id.as_str().into(),
                 folder: Folder::Inbox,
                 remote_folder: "INBOX".into(),
                 uid: i,
@@ -270,7 +270,7 @@ fn a_conversation_the_server_cant_complete_prints_what_is_here(cx: &mut TestAppC
                     "Re: Plan".into()
                 },
                 message_id: format!("<p{i}@x>"),
-                body: Some("Text.".into()),
+                body: "Text.".into(),
                 date: now - (10 - i as i64) * 60,
                 ..Mail::default()
             };

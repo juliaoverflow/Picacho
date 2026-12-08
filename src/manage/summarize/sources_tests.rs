@@ -14,7 +14,7 @@ fn mail(id: &str, body: Option<&str>) -> Mail {
         account: "acct".into(),
         folder: Folder::Inbox,
         message_id: format!("<{id}@x>"),
-        body: body.map(Into::into),
+        body: body.map(String::from).into(),
         ..Default::default()
     }
 }

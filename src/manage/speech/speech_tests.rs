@@ -241,7 +241,7 @@ fn mail(subject: &str, body: &str) -> Mail {
         from: "ana@example.org".into(),
         subject: subject.into(),
         date: 1_764_000_000,
-        body: Some(body.into()),
+        body: body.into(),
         folder: Folder::Inbox,
         ..Default::default()
     }
@@ -290,12 +290,12 @@ fn a_message_in_another_language_is_read_by_its_voice() {
 #[test]
 fn html_is_read_as_shown_without_its_quote() {
     let mut m = mail("Hi", "");
-    m.html = Some(
+    m.html = crate::manage::model::OptText::from(Some(
         "<html><head><style>p{color:red}</style><script>alert(1)</script></head><body>\
          <p>Visit <a href='https://example.com/x'>https://example.com/x</a> today.</p>\
          <div class='gmail_quote'>On Monday Bo wrote: old text</div></body></html>"
             .into(),
-    );
+    ));
     let text = body_text(&m, false);
     assert!(text.contains("today"), "{text}");
     assert!(!text.contains("old text"), "{text}");

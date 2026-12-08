@@ -30,18 +30,25 @@ pub const BULLET: char = '•';
 /// "G-123456". The candidate is the group: what comes before it is the start
 /// of the text or a character that isn't an ASCII letter or digit, so it can
 /// follow Chinese or Japanese without a space.
-static CANDIDATE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static CANDIDATE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?:^|[^A-Za-z0-9])((?:[A-Z]{1,3}-)?(?:[A-Z0-9]{3,6}(?:-[A-Z0-9]{3,6}){1,3}|\d{3,4}[ \-]\d{3,4}|[A-Z0-9]{4,10}|\d{4,10}))",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// The two digit groups a code may be split into.
-static DIGIT_GROUPS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\d{3,4}[ \-]\d{3,4}$").expect("pattern"));
+static DIGIT_GROUPS: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || Regex::new(r"^\d{3,4}[ \-]\d{3,4}$").expect("pattern"),
+    crate::manage::memory::REGEX_IDLE,
+);
 /// Letters, marks, digits and underscores make words.
-static WORD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"[\p{L}\p{N}\p{M}_]+").expect("pattern"));
+static WORD: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || Regex::new(r"[\p{L}\p{N}\p{M}_]+").expect("pattern"),
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// Concepts that carry across languages ("code", "verify", "order"...), each
 /// with the word stems that name it; "=" marks a stem that must be the whole
@@ -148,7 +155,7 @@ impl Text {
         let starts: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
         let char_at = |byte: usize| starts.partition_point(|&b| b < byte);
         let mut out = Vec::new();
-        for caps in CANDIDATE.captures_iter(&text) {
+        for caps in CANDIDATE.get().captures_iter(&text) {
             let Some(m) = caps.get(1) else { continue };
             let (s, e) = (char_at(m.start()), char_at(m.end()));
             let code = m.as_str();
@@ -173,7 +180,7 @@ impl Text {
             // a number.
             if core.contains('-')
                 && !core.bytes().any(|b| b.is_ascii_uppercase())
-                && !DIGIT_GROUPS.is_match(core)
+                && !DIGIT_GROUPS.get().is_match(core)
             {
                 continue;
             }
@@ -317,7 +324,7 @@ pub(crate) fn has_candidate(subject: &str, body: &str) -> bool {
 pub(crate) fn words(text: &str, pairs: bool) -> Vec<String> {
     let lower = text.to_lowercase();
     let mut out = Vec::new();
-    for run in WORD.find_iter(&lower) {
+    for run in WORD.get().find_iter(&lower) {
         let chars: Vec<char> = run.as_str().chars().collect();
         // Split the run where it moves in or out of a dense script.
         let mut start = 0;

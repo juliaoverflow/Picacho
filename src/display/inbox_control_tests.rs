@@ -18,7 +18,7 @@ fn inbox() -> (Arc<Store>, String) {
     store.save_account(&a).unwrap();
     let mut mails = demo_mail();
     for m in &mut mails {
-        m.account = a.id.clone();
+        m.account = a.id.as_str().into();
         m.id = format!("{}:{}", a.id, m.id);
     }
     store.save_messages(&mails).unwrap();
@@ -28,7 +28,7 @@ fn inbox() -> (Arc<Store>, String) {
 fn listed(this: &MailApp) -> Vec<String> {
     this.visible
         .iter()
-        .map(|&i| this.messages[i].sender.clone())
+        .map(|&i| this.messages[i].sender.to_string())
         .collect()
 }
 
@@ -95,7 +95,7 @@ fn vips_are_marked_gathered_and_announced(cx: &mut TestAppContext) {
     // Only VIPs announced: Alex is, Linear isn't.
     view.update(cx, |this, _| {
         this.control.notifications.mode = crate::manage::inbox_control::NotifyMode::VipsOnly;
-        let a = this.messages.iter().find(|m| m.id == alex).unwrap().clone();
+        let a = this.messages.find(&alex).unwrap().clone();
         let l = this
             .messages
             .iter()
@@ -168,7 +168,7 @@ fn the_screener_holds_first_time_senders_until_decided(cx: &mut TestAppContext) 
     });
     // Waiting mail isn't announced.
     view.read_with(cx, |this, _| {
-        let m = this.messages.iter().find(|m| m.id == alex).unwrap();
+        let m = this.messages.find(&alex).unwrap();
         assert!(this.screened(m) && !this.announces(m));
     });
     // Approve: their mail joins the inbox.
@@ -493,7 +493,7 @@ fn watched_conversations_are_marked_and_always_announced(cx: &mut TestAppContext
             "linear",
             RuleAction::Silence,
         ));
-        let m = this.messages.iter().find(|m| m.id == linear).unwrap();
+        let m = this.messages.find(&linear).unwrap();
         assert!(!this.announces(m));
         let entries = this.org_entries(m);
         assert!(entries.iter().any(|e| matches!(
@@ -508,7 +508,7 @@ fn watched_conversations_are_marked_and_always_announced(cx: &mut TestAppContext
     );
     frame(cx);
     view.read_with(cx, |this, _| {
-        let m = this.messages.iter().find(|m| m.id == linear).unwrap();
+        let m = this.messages.find(&linear).unwrap();
         assert!(this.org.is_watched(m));
         assert!(this.announces(m), "watching overrides the mode and rules");
     });
@@ -523,7 +523,7 @@ fn watched_conversations_are_marked_and_always_announced(cx: &mut TestAppContext
     // Paused by hand: not even watched conversations.
     view.update(cx, |this, _| {
         this.control.notifications.quiet.paused_until = chrono::Utc::now().timestamp() + 600;
-        let m = this.messages.iter().find(|m| m.id == linear).unwrap();
+        let m = this.messages.find(&linear).unwrap();
         assert!(!this.announces(m));
         this.control.notifications.quiet.paused_until = 0;
     });
@@ -535,7 +535,7 @@ fn watched_conversations_are_marked_and_always_announced(cx: &mut TestAppContext
     );
     frame(cx);
     view.read_with(cx, |this, _| {
-        let m = this.messages.iter().find(|m| m.id == linear).unwrap();
+        let m = this.messages.find(&linear).unwrap();
         assert!(this.org.is_muted(m) && !this.org.is_watched(m));
         assert!(!this.announces(m));
     });
@@ -547,7 +547,7 @@ fn watched_conversations_are_marked_and_always_announced(cx: &mut TestAppContext
         cx,
     );
     view.read_with(cx, |this, _| {
-        let m = this.messages.iter().find(|m| m.id == linear).unwrap();
+        let m = this.messages.find(&linear).unwrap();
         assert!(this.org.is_watched(m) && !this.org.is_muted(m));
     });
 }
@@ -598,6 +598,7 @@ fn scheduled_delivery_holds_new_mail_until_it_is_delivered(cx: &mut TestAppConte
             .messages
             .iter()
             .filter(|m| m.folder == Folder::Inbox && m.date > since)
+            .map(|m| &**m)
             .collect();
         assert!(!held.is_empty());
         assert_eq!(this.held_waiting, held.len());
@@ -615,7 +616,7 @@ fn scheduled_delivery_holds_new_mail_until_it_is_delivered(cx: &mut TestAppConte
             .count();
         assert_eq!(this.mailbox_unread(), unread);
         held.iter()
-            .map(|m| (m.id.clone(), m.from.clone()))
+            .map(|m| (m.id.clone(), m.from.to_string()))
             .collect()
     });
     assert!(cx.debug_bounds("delivery-waiting").is_some());
@@ -635,7 +636,7 @@ fn scheduled_delivery_holds_new_mail_until_it_is_delivered(cx: &mut TestAppConte
     // Mail arriving now waits, and is noted to be announced when delivered.
     let fresh = Mail {
         id: format!("{id}:fresh"),
-        account: id.clone(),
+        account: id.as_str().into(),
         from: "deals@shop.example".into(),
         sender: "Shop".into(),
         folder: Folder::Inbox,

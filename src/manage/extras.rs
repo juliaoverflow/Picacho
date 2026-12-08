@@ -431,7 +431,7 @@ impl Backend {
         let mut d = Draft {
             id: id.to_owned(),
             account: a.id.clone(),
-            to: current.to.clone(),
+            to: current.to.to_string(),
             cc: current.cc().to_owned(),
             subject: current.subject.clone(),
             body: current.body.clone().unwrap_or_default(),
@@ -1227,7 +1227,7 @@ mod tests {
         );
         b.note_tracking(&a, "", &[tracking("d2@example.com")]);
         let sent = Mail {
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             message_id: "<m1@example.com>".into(),
             ..Default::default()
         };
@@ -1235,7 +1235,7 @@ mod tests {
         assert_eq!(b.tracking_of(&sent, None).len(), 2);
         // A delivery report names one transaction by its envelope id.
         let report = Mail {
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             ..Default::default()
         };
         assert_eq!(

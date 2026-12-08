@@ -303,8 +303,10 @@ impl MailApp {
                     calendar::format_in(start, false, zone),
                     calendar::format_in(start + length, false, zone),
                 );
-                self.event_start.update(cx, |i, cx| i.set_text(from, w, cx));
-                self.event_end.update(cx, |i, cx| i.set_text(to, w, cx));
+                self.event_start
+                    .update(w, cx, |i, w, cx| i.set_text(from, w, cx));
+                self.event_end
+                    .update(w, cx, |i, w, cx| i.set_text(to, w, cx));
                 cx.notify();
             }
             FindTimeAction::Close => {

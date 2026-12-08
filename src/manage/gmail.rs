@@ -248,7 +248,7 @@ impl Backend {
             mail.set_thread_id(format!("gmail:{}", m.thread_id));
         }
         mail.folder = folder;
-        mail.remote_folder = remote.clone();
+        mail.remote_folder = remote.as_str().into();
         mail.unread = m.has(label::UNREAD);
         mail.starred = m.has(label::STARRED);
         mail.size = u32::try_from(m.size).unwrap_or(u32::MAX);

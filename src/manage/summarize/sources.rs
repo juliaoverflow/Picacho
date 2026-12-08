@@ -128,8 +128,8 @@ pub fn readable(b: &Backend, m: Mail, account: Option<&Account>, reading: Readin
         read
     } else {
         Mail {
-            body: None,
-            html: None,
+            body: crate::manage::model::OptText::NONE,
+            html: crate::manage::model::OptText::NONE,
             ..read
         }
     }

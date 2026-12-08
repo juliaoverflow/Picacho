@@ -18,14 +18,14 @@ fn mailbox() -> (Arc<Store>, Vec<Mail>) {
     store.save_account(&a).unwrap();
     let mail = |n: u32, subject: &str, body: &str| Mail {
         id: format!("{}:INBOX:1:{n}", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid: n,
         from: "news@example.net".into(),
         subject: subject.into(),
         snippet: body.into(),
-        body: Some(body.into()),
+        body: body.into(),
         date: chrono::Utc::now().timestamp() - i64::from(n) * 3600,
         message_id: format!("<{n}@example.net>"),
         ..Mail::default()

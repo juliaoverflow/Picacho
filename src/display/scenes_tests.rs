@@ -27,13 +27,13 @@ fn store_with_message() -> (Arc<Store>, Mail) {
     store.save_account(&a).unwrap();
     let mail = Mail {
         id: format!("{}:pop:1", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         from: "ana@example.com".into(),
         subject: "Lunch".into(),
         date: chrono::Utc::now().timestamp(),
         message_id: "<lunch@x>".into(),
-        body: Some("Noon?".into()),
+        body: "Noon?".into(),
         ..Mail::default()
     };
     store.save_messages(std::slice::from_ref(&mail)).unwrap();
@@ -165,7 +165,7 @@ fn restored_scenes_get_their_drafts_back(cx: &mut TestAppContext) {
     let (store, mail) = store_with_message();
     let draft = Draft {
         id: "draft-1".into(),
-        account: mail.account.clone(),
+        account: mail.account.to_string(),
         to: "ana@example.com".into(),
         subject: "Plans".into(),
         body: "Half written".into(),
@@ -176,7 +176,7 @@ fn restored_scenes_get_their_drafts_back(cx: &mut TestAppContext) {
     let before = windows(cx);
     let draft_link = |id: &str| {
         SceneLink::Draft {
-            account: mail.account.clone(),
+            account: mail.account.to_string(),
             id: id.into(),
         }
         .to_link()

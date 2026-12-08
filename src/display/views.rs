@@ -50,27 +50,144 @@ pub(super) enum Freshness {
 
 /// One account's part of a list, rebuilt alone: the account, its revision
 /// read before listing, and its messages, newest first.
-pub(super) type AccountList = (String, (u64, u64), Vec<Mail>);
+pub(super) type AccountList = (String, (u64, u64), Built);
 
-/// Lists, each newest first, as one, in one pass: merged two at a time,
-/// each account's part moved every row merged so far again. The sort finds
-/// the lists as runs already in order and merges those. Messages are
-/// moved, not copied.
-fn merge_newest_first(base: Vec<Mail>, parts: impl IntoIterator<Item = Vec<Mail>>) -> Vec<Mail> {
-    let mut out = base;
-    for part in parts {
-        out.extend(part);
+/// The most people a list's mail offers the composer's suggestions
+/// (`Built::people`), the most recent.
+const MOST_PEOPLE: usize = 5_000;
+
+/// How a list read on the list thread is made ready to show
+/// (`Readying::build`): the row pass's inputs, its epoch and the inbox
+/// tabs' sorter (none before the list is first filtered: then every row
+/// is held, and judged as it's installed), the ids whose rows the window
+/// holds, and how many of the newest rows to hold.
+#[derive(Clone)]
+pub(super) struct Readying {
+    pass: Option<(
+        super::verdicts::PassInputs,
+        (u32, u32),
+        Arc<crate::manage::categories::Sorter>,
+    )>,
+    held: Arc<HashSet<Arc<str>>>,
+    newest: usize,
+}
+
+/// A list made ready on the list thread: every message's entry and
+/// verdict, the rows the window holds of it (`Readying`), and the people
+/// its mail is from and to, newest first, for the composer's suggestions.
+pub(super) struct Built {
+    pub(super) parts: Vec<listed::Part>,
+    pub(super) people: Arc<Vec<(String, String)>>,
+}
+
+impl Readying {
+    /// Making ready without judging, every row held (tests' lists).
+    #[cfg(test)]
+    pub(super) fn holding_all() -> Self {
+        Self {
+            pass: None,
+            held: Arc::default(),
+            newest: 0,
+        }
     }
-    out.sort_by(Mail::newest_first);
-    out
+    /// Making ready a row at a time (`Building`).
+    pub(super) fn building(&self) -> Building<'_> {
+        Building {
+            search: self
+                .pass
+                .as_ref()
+                .map(|(inputs, _, sorter)| inputs.search(Some(sorter.clone()))),
+            readying: self,
+            people: super::compose::People::default(),
+            taken: 0,
+            keys: HashMap::new(),
+        }
+    }
+    /// `rows` (newest first, decrypted previews laid over) made ready at
+    /// once (`Building`).
+    pub(super) fn build(&self, rows: Vec<MailRow>) -> Built {
+        let mut building = self.building();
+        let parts = rows.into_iter().map(|r| building.take(r)).collect();
+        building.finish(parts)
+    }
+}
+
+/// A list being made ready a row at a time as it's read (`Readying`): each
+/// row judged with the window's inputs, its people gathered, and let go of
+/// at once unless the window is to hold it (the newest of each account,
+/// those it held already, and those that can't be read again from the
+/// store). Only what's kept of each row stays.
+pub(super) struct Building<'a> {
+    readying: &'a Readying,
+    search: Option<crate::manage::search::Search>,
+    people: super::compose::People,
+    /// Rows taken of the account being read (`next_account`).
+    taken: usize,
+    /// Each row's text to sort by, where the list is sorted by text: ranked
+    /// once every row is read (`finish`).
+    keys: HashMap<Arc<str>, Option<String>>,
+}
+
+impl Building<'_> {
+    /// Rows of another account follow: its newest are held too.
+    pub(super) fn next_account(&mut self) {
+        self.taken = 0;
+    }
+    /// What the list keeps of `row` (decrypted preview laid over).
+    pub(super) fn take(&mut self, row: MailRow) -> listed::Part {
+        let entry = ListEntry::of(&row);
+        let verdict = match (&self.readying.pass, &self.search) {
+            (Some((inputs, (epoch, query_epoch), sorter)), Some(search)) => {
+                if let Some(field) = inputs.ranked {
+                    self.keys
+                        .insert(entry.id.clone(), super::list_sort::text_key_of(field, &row));
+                }
+                inputs.judge_one(search, Some(sorter), &row, *epoch, *query_epoch)
+            }
+            _ => super::verdicts::Verdict::default(),
+        };
+        self.people.add(&row, &HashSet::new());
+        let keep = self.readying.pass.is_none()
+            || self.taken < self.readying.newest
+            || row.source() == 0
+            || row.pending
+            || self.readying.held.contains(&*entry.id);
+        self.taken += 1;
+        (entry, keep.then_some(row), verdict)
+    }
+    /// The list made ready of `parts` (each `take`n, in the list's order):
+    /// ranked by text where sorted so.
+    pub(super) fn finish(mut self, mut parts: Vec<listed::Part>) -> Built {
+        if !self.keys.is_empty() {
+            let keys = parts
+                .iter()
+                .map(|(e, ..)| self.keys.remove(&e.id).flatten())
+                .collect();
+            for ((.., v), rank) in parts.iter_mut().zip(super::list_sort::ranks_of(keys)) {
+                v.rank = rank;
+            }
+        }
+        let mut people = self.people.into_vec();
+        people.truncate(MOST_PEOPLE);
+        Built {
+            parts,
+            people: Arc::new(people),
+        }
+    }
 }
 
 /// One account's part of a virtual folder: the mail of each of its
 /// folders of `id`'s, each message once (its newest copy among them, as
 /// `Store::unread_in` counts it), newest first. Only those folders are
 /// read, not the account's whole cache.
-fn listed_within(b: &Backend, id: &str, within: &[FolderRef]) -> anyhow::Result<Vec<Mail>> {
-    let mut out: Vec<Mail> = Vec::new();
+fn listed_within(
+    b: &Backend,
+    id: &str,
+    within: &[FolderRef],
+    reuse: &RowReuse,
+    into: &mut dyn FnMut(MailRow) -> listed::Part,
+) -> anyhow::Result<Vec<listed::Part>> {
+    let mut out: Vec<listed::Part> = Vec::new();
     let mut read: Vec<String> = Vec::new();
     for f in within.iter().filter(|f| f.account == id) {
         let key = f.mailbox.key();
@@ -78,18 +195,38 @@ fn listed_within(b: &Backend, id: &str, within: &[FolderRef]) -> anyhow::Result<
             continue;
         }
         read.push(key);
-        out.extend(b.store.summaries(id, f.mailbox.clone())?);
+        out.extend(
+            b.store
+                .summary_rows_into(id, f.mailbox.clone(), reuse, &mut *into)?,
+        );
     }
-    out.sort_by(Mail::newest_first);
+    sort_parts(&mut out);
     let mut seen = HashSet::with_capacity(out.len());
-    out.retain(|m| {
-        seen.insert(if m.message_id.is_empty() {
-            m.id.clone()
-        } else {
-            m.message_id.clone()
-        })
+    out.retain(|(e, ..)| match e.facts.message {
+        0 => seen.insert((0, Some(e.id.clone()))),
+        key => seen.insert((key, None)),
     });
     Ok(out)
+}
+
+/// What `building` makes of each row read for a list, its decrypted preview
+/// laid over first (`Backend::with_readable_previews`).
+pub(super) fn taking<'a>(
+    b: &'a Backend,
+    building: &'a mut Building<'_>,
+) -> impl FnMut(MailRow) -> listed::Part + 'a {
+    move |row| {
+        let row = b
+            .with_readable_previews(vec![row])
+            .pop()
+            .expect("one in, one out");
+        building.take(row)
+    }
+}
+
+/// Puts a list's parts newest first (`Mail::newest_first`).
+fn sort_parts(parts: &mut [listed::Part]) {
+    parts.sort_by(|(a, ..), (b, ..)| b.date.cmp(&a.date).then_with(|| b.id.cmp(&a.id)));
 }
 
 /// The newest view generation a list was asked for (see `on_list_thread_for`).
@@ -214,7 +351,7 @@ pub(super) const ALIAS_REFRESH_SOON: Duration = Duration::from_secs(30);
 
 /// A list built in the background: its messages, their layout, and what
 /// they were built from.
-type Listed = (Vec<Mail>, Option<Layout>, ListKey);
+type Listed = (Built, Option<Layout>, ListKey);
 
 impl MailApp {
     /// The sidebar arrangement's entries: accounts, then aliases shown as accounts.
@@ -452,16 +589,54 @@ impl MailApp {
     }
     /// Lists the open view from the cache: one mailbox as it is, with its
     /// placeholders, or several merged newest first.
+    /// What a list read on the list thread needs to be made ready
+    /// (`Readying`): the row pass's inputs as they are now (its epoch moved
+    /// on where they changed), and the rows the window holds.
+    pub(super) fn readying(&mut self, cx: &App) -> Readying {
+        let query = Self::value(&self.search, cx).trim().to_owned();
+        let sorter_used = self.shows_categories()
+            || crate::manage::search::Search::parse(&query).wants_categories();
+        let holding = self.control.holding(&chrono::Local::now());
+        let inputs = self.pass_inputs(&query, sorter_used, holding.as_ref());
+        self.take_pass_inputs(inputs.clone());
+        let held: HashSet<Arc<str>> = self
+            .messages
+            .held_rows()
+            .map(|(i, _)| self.messages.entries()[i].id.clone())
+            .chain(
+                self.selection
+                    .iter()
+                    .chain(&self.selected)
+                    .map(|id| Arc::from(id.as_str())),
+            )
+            .collect();
+        Readying {
+            pass: Some((
+                inputs,
+                (self.passes.epoch, self.passes.query_epoch),
+                self.sorting.sorter.clone(),
+            )),
+            held: Arc::new(held),
+            newest: self.row_capacity / 2,
+        }
+    }
     pub(super) fn list_job(
         &self,
         mailbox: Mailbox,
+        readying: Readying,
     ) -> impl FnOnce(Arc<Backend>) -> anyhow::Result<Listed> + Send + 'static {
         let accounts = self.scope.accounts.clone();
         let generation = self.load_generation;
         let key = mailbox.key();
         let waiting = self.waiting_open;
         let within = self.within.clone();
+        // The list it replaces, shared: rows still as stored are taken
+        // from it, not read again (`RowReuse`). Opening another mailbox
+        // empties the list first, and reuses nothing.
+        let previous = self.messages.reusable();
         move |b| {
+            let reuse = RowReuse::new(&previous);
+            drop(previous);
             // Read first: a change committed while listing makes the key
             // stale, so the next check builds the list again.
             let key = ListKey {
@@ -470,34 +645,39 @@ impl MailApp {
                 accounts: accounts.clone(),
                 revisions: accounts.iter().map(|id| b.list_revision(id)).collect(),
             };
-            // Waiting For: only the sent mail waited on.
-            if waiting {
-                return Ok((super::follow_up::waiting_list(&b, &accounts)?, None, key));
-            }
-            // A virtual folder: its folders' mail alone.
-            if let Some(within) = &within {
-                let lists = accounts
-                    .iter()
-                    .map(|id| listed_within(&b, id, within))
-                    .collect::<anyhow::Result<Vec<_>>>()?;
-                return Ok((merge_newest_first(Vec::new(), lists), None, key));
-            }
-            if let [id] = accounts.as_slice() {
-                let (messages, layout) = b.listed(id, &mailbox)?;
-                return Ok((messages, layout, key));
-            }
-            let lists = accounts
-                .iter()
-                .map(|id| b.listed(id, &mailbox).map(|(messages, _)| messages))
-                .collect::<anyhow::Result<Vec<_>>>()?;
-            // Sized once: grown by doubling, tens of thousands of messages
-            // would leave up to half of it unused, for as long as it's shown.
-            let mut all = Vec::with_capacity(lists.iter().map(Vec::len).sum());
-            for messages in lists {
-                all.extend(messages.into_iter().filter(|m| !m.pending));
-            }
-            all.sort_by(Mail::newest_first);
-            Ok((all, None, key))
+            // Each row made ready as it's read, decrypted preview laid over:
+            // only what the window keeps of it stays.
+            let mut building = readying.building();
+            let (parts, layout) = if waiting {
+                // Waiting For: only the sent mail waited on.
+                let sent = super::follow_up::waiting_list(&b, &accounts)?;
+                let mut take = taking(&b, &mut building);
+                (rows(sent).into_iter().map(&mut take).collect(), None)
+            } else if let Some(within) = &within {
+                // A virtual folder: its folders' mail alone.
+                let mut all = Vec::new();
+                for id in &accounts {
+                    building.next_account();
+                    let mut take = taking(&b, &mut building);
+                    all.extend(listed_within(&b, id, within, &reuse, &mut take)?);
+                }
+                sort_parts(&mut all);
+                (all, None)
+            } else if let [id] = accounts.as_slice() {
+                b.listed_into(id, &mailbox, &reuse, taking(&b, &mut building))?
+            } else {
+                let mut all = Vec::new();
+                for id in &accounts {
+                    building.next_account();
+                    let take = taking(&b, &mut building);
+                    let (parts, _) = b.listed_into(id, &mailbox, &reuse, take)?;
+                    all.extend(parts.into_iter().filter(|(e, ..)| !e.pending()));
+                }
+                sort_parts(&mut all);
+                all.shrink_to_fit();
+                (all, None)
+            };
+            Ok((building.finish(parts), layout, key))
         }
     }
     /// Whether the listed messages are still what the cache holds for the
@@ -530,20 +710,27 @@ impl MailApp {
         accounts: Vec<String>,
         mailbox: Mailbox,
         within: Option<Arc<[FolderRef]>>,
+        previous: Vec<MailRow>,
+        readying: Readying,
     ) -> impl FnOnce(Arc<Backend>) -> anyhow::Result<Vec<AccountList>> + Send + 'static {
         move |b| {
+            let reuse = RowReuse::new(&previous);
+            drop(previous);
             accounts
                 .into_iter()
                 .map(|id| {
                     let revision = b.list_revision(&id);
-                    let messages = match &within {
-                        Some(within) => listed_within(&b, &id, within)?,
-                        None => b.listed(&id, &mailbox)?.0,
+                    let mut building = readying.building();
+                    let mut take = taking(&b, &mut building);
+                    let parts = match &within {
+                        Some(within) => listed_within(&b, &id, within, &reuse, &mut take)?,
+                        None => b.listed_into(&id, &mailbox, &reuse, &mut take)?.0,
                     };
-                    let mut messages: Vec<Mail> =
-                        messages.into_iter().filter(|m| !m.pending).collect();
-                    messages.sort_by(Mail::newest_first);
-                    Ok((id, revision, messages))
+                    drop(take);
+                    let mut parts: Vec<listed::Part> =
+                        parts.into_iter().filter(|(e, ..)| !e.pending()).collect();
+                    sort_parts(&mut parts);
+                    Ok((id, revision, building.finish(parts)))
                 })
                 .collect()
         }
@@ -569,18 +756,28 @@ impl MailApp {
         }
         let kept = self.list_place();
         let changed: HashSet<&str> = parts.iter().map(|(id, ..)| id.as_str()).collect();
-        let others: Vec<Mail> = std::mem::take(&mut *self.messages)
+        // The other accounts' messages as they are, rows held or not.
+        let mut merged: Vec<listed::Part> = self
+            .messages
+            .take_parts()
             .into_iter()
-            .filter(|m| !changed.contains(m.account.as_str()))
+            .filter(|(e, ..)| !changed.contains(e.account()))
             .collect();
         drop(changed);
         let mut revisions = Vec::new();
-        let mut lists = Vec::new();
-        for (id, revision, messages) in parts {
-            lists.push(messages);
+        let mut people: Vec<(String, String)> = Vec::new();
+        for (id, revision, built) in parts {
+            merged.extend(built.parts);
+            people.extend(built.people.iter().cloned());
             revisions.push((id, revision));
         }
-        let merged = merge_newest_first(others, lists);
+        // The accounts read again first, then everyone the list had.
+        let mut seen = HashSet::new();
+        people.extend(self.list_people.iter().flat_map(|p| p.iter().cloned()));
+        people.retain(|(_, e)| seen.insert(e.to_lowercase()));
+        people.truncate(MOST_PEOPLE);
+        self.list_people = Some(Arc::new(people));
+        merged.sort_by(|(a, ..), (b, ..)| b.date.cmp(&a.date).then_with(|| b.id.cmp(&a.id)));
         if let Some(key) = self.listed.as_mut() {
             for (id, revision) in revisions {
                 if let Some(i) = key.accounts.iter().position(|a| *a == id) {
@@ -588,7 +785,7 @@ impl MailApp {
                 }
             }
         }
-        self.install_messages(merged, kept, cx);
+        self.install_listed(listed::Listed::from_parts(merged), kept, cx);
         true
     }
     /// Checks every mailbox the open view lists.
@@ -623,11 +820,27 @@ impl MailApp {
             return;
         }
         if self.account.as_ref() == Some(&view) && self.mailbox() == mailbox {
-            for m in self.messages.iter_mut().filter(|m| scope.admits(m)) {
-                m.unread = false;
+            // The list's verdicts tell what the view's aliases let in, where
+            // they were worked out for its scope; else each row decides.
+            let judged = self
+                .passes
+                .inputs
+                .as_ref()
+                .is_some_and(|i| i.scope == scope)
+                && (0..self.messages.len())
+                    .all(|i| self.messages.verdict(i).epoch == self.passes.epoch);
+            if judged {
+                let searched = self.searched();
+                self.messages.mark_read_where(|_, v| v.admitted(), searched);
+            } else {
+                // The rows held at once; the rest once the store has told
+                // which they are (below), not every row read to find them.
+                self.messages
+                    .update_held_where(|m| m.unread && scope.admits(m), |m| m.unread = false);
             }
             self.filter(cx);
         }
+        let generation = self.load_generation;
         let accounts: Vec<Account> = self
             .accounts
             .iter()
@@ -648,15 +861,26 @@ impl MailApp {
                         .filter(|m| scope.admits(m))
                         .collect();
                     if unread.is_empty() {
-                        return Ok(());
+                        return Ok(HashSet::new());
                     }
-                    b.change_many(&a, &unread, Change::Read(true))
+                    b.change_many(&a, &unread, Change::Read(true))?;
+                    Ok(unread.into_iter().map(|m| m.id).collect())
                 },
-                move |this, result, cx| {
+                move |this, result: anyhow::Result<HashSet<String>>, cx| {
                     this.account_result(&id, IssueSource::Change, &result, cx);
                     this.refresh_counts(cx);
-                    if result.is_err() {
-                        this.reload_cached(cx);
+                    match result {
+                        // What the list still shows unread of them (its
+                        // rows not held), read now: by entry alone.
+                        Ok(read) if !read.is_empty() && generation == this.load_generation => {
+                            let searched = this.searched();
+                            this.messages
+                                .mark_read_where(|e, _| read.contains(&*e.id), searched);
+                            this.filter(cx);
+                            cx.notify();
+                        }
+                        Ok(_) => {}
+                        Err(_) => this.reload_cached(cx),
                     }
                 },
             );
@@ -1787,28 +2011,27 @@ mod tests {
         assert_eq!(futures::executor::block_on(new).unwrap().unwrap(), 2);
     }
 
-    /// Several accounts' parts merge with the rest, newest first.
+    /// A list's parts are put newest first, ties by id.
     #[test]
-    fn account_parts_merge_newest_first() {
-        let mail = |id: &str, date: i64| {
-            let mut m = Mail::placeholder(
-                id.into(),
-                "a",
-                &Mailbox::Standard(Folder::Inbox),
-                "INBOX",
-                1,
-            );
-            m.date = date;
-            m
+    fn parts_sort_newest_first() {
+        let part = |id: &str, date: i64| {
+            let m = Mail {
+                id: id.into(),
+                date,
+                ..Mail::default()
+            };
+            (ListEntry::of(&m), None, super::verdicts::Verdict::default())
         };
-        let merged = merge_newest_first(
-            vec![mail("x", 9), mail("y", 4)],
-            [
-                vec![mail("p", 8), mail("q", 1)],
-                vec![mail("r", 5), mail("s", 4)],
-            ],
-        );
-        let ids: Vec<&str> = merged.iter().map(|m| m.id.as_str()).collect();
+        let mut parts = vec![
+            part("q", 1),
+            part("x", 9),
+            part("r", 5),
+            part("s", 4),
+            part("p", 8),
+            part("y", 4),
+        ];
+        sort_parts(&mut parts);
+        let ids: Vec<&str> = parts.iter().map(|(e, ..)| &*e.id).collect();
         assert_eq!(ids, ["x", "p", "r", "y", "s", "q"]);
     }
 
@@ -1824,7 +2047,7 @@ mod tests {
             store.save_account(&a).unwrap();
             let mut mails = demo_mail();
             for (i, m) in mails.iter_mut().enumerate() {
-                m.account = a.id.clone();
+                m.account = a.id.as_str().into();
                 m.id = format!("{}:{}", a.id, m.id);
                 if name == "Work" && (i == 0 || i == 2) {
                     m.to = "Shop <shop@sl.io>".into();
@@ -1890,11 +2113,13 @@ mod tests {
             (home, this.messages.len())
         });
         let mark = |this: &mut MailApp, account: &str| {
-            let m = this
+            let at = this
                 .messages
-                .iter_mut()
-                .find(|m| m.account == account)
+                .entries()
+                .iter()
+                .position(|m| m.account() == account)
                 .unwrap();
+            let mut m = this.messages.edit(at);
             m.subject = "Marked in the list only".into();
         };
         let marked = |this: &MailApp, account: &str| {
@@ -1935,7 +2160,12 @@ mod tests {
             assert_eq!(this.list_freshness(), Freshness::Current);
             assert_eq!(this.messages.len(), total + 1);
             assert_eq!(this.messages[0].subject, "Just arrived", "newest first");
-            assert!(this.messages.windows(2).all(|w| w[0].date >= w[1].date));
+            assert!(
+                this.messages
+                    .all()
+                    .windows(2)
+                    .all(|w| w[0].date >= w[1].date)
+            );
             assert!(marked(this, &home), "Home's mail wasn't listed again");
             assert!(!marked(this, &work), "Work's was");
         });
@@ -2551,23 +2781,24 @@ mod tests {
         assert!(refused.contains("sends only as its aliases"), "{refused}");
         // Mail that came to the alias shows the alias where Work's address was.
         let id = view.update(cx, |this, _| {
-            let m = this
+            let at = this
                 .messages
-                .iter_mut()
-                .find(|m| m.account == work && m.to.contains("shop@sl.io"))
+                .iter()
+                .position(|m| m.account == work && m.to.contains("shop@sl.io"))
                 .unwrap();
-            m.html = None;
-            m.body = Some("This email was sent to WORK@example.com.".into());
+            let mut m = this.messages.edit(at);
+            m.html = crate::manage::model::OptText::NONE;
+            m.body = "This email was sent to WORK@example.com.".into();
             m.id.clone()
         });
         act(&view, Action::Select(id.clone()), cx);
         view.update_in(cx, |this, w, cx| {
-            let m = this.messages.iter().find(|m| m.id == id).unwrap().clone();
+            let m = this.messages.find(&id).unwrap().clone();
             let body = this.plain_body(&m).0.to_string();
             assert!(body.contains("shop@sl"), "{body}");
             assert!(!body.to_lowercase().contains("work@example"), "{body}");
             // A reply goes out as the alias, quoting nothing of Work's address.
-            this.compose_reply(1, Some(m), Some(Placement::Floating), w, cx);
+            this.compose_reply(1, Some(m.into()), Some(Placement::Floating), w, cx);
             let draft = this.composers.last().unwrap().read(cx).draft.clone();
             assert_eq!(draft.send_as, "shop@sl.io");
             assert!(
@@ -2579,7 +2810,7 @@ mod tests {
         // Its sent mail is from the alias.
         let sent = Mail {
             id: format!("{work}:sent:9"),
-            account: work.clone(),
+            account: work.as_str().into(),
             folder: Folder::Sent,
             from: "work@example.com".into(),
             sender: "Work".into(),
@@ -2611,7 +2842,7 @@ mod tests {
             this.alias_routes = fwd::routes(store);
             let sent = |id: &str, to: &str| Mail {
                 id: format!("{work}:sent:{id}"),
-                account: work.clone(),
+                account: work.as_str().into(),
                 folder: Folder::Sent,
                 remote_folder: "Sent".into(),
                 from: "work@example.com".into(),
@@ -2631,7 +2862,7 @@ mod tests {
         });
         cx.run_until_parked();
         view.read_with(cx, |this, _| {
-            let find = |id: &str| this.messages.iter().find(|m| m.id == id).unwrap();
+            let find = |id: &str| this.messages.find(id).unwrap();
             assert_eq!(this.sent_alias(find(&via)).as_deref(), Some("shop@sl.io"));
             assert_eq!(this.sent_alias(find(&plain)), None);
         });
@@ -2656,7 +2887,7 @@ mod tests {
         let id = view.update(cx, |this, _| {
             let m = Mail {
                 id: format!("{work}:tagged"),
-                account: work.clone(),
+                account: work.as_str().into(),
                 folder: Folder::Inbox,
                 remote_folder: "INBOX".into(),
                 from: "orders@shop.example".into(),
@@ -2756,7 +2987,7 @@ mod tests {
         let id = view.update(cx, |this, _| {
             let m = Mail {
                 id: format!("{work}:tagged"),
-                account: work.clone(),
+                account: work.as_str().into(),
                 folder: Folder::Inbox,
                 remote_folder: "INBOX".into(),
                 from: "orders@shop.example".into(),

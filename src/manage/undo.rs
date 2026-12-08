@@ -207,7 +207,7 @@ impl Backend {
         let mut back = Vec::new();
         for m in moved {
             let home = if m.before.folder == Folder::Other {
-                Change::MoveTo(m.before.remote_folder.clone())
+                Change::MoveTo(m.before.remote_folder.to_string())
             } else {
                 Change::Move(m.before.folder)
             };

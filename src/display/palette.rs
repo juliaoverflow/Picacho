@@ -357,8 +357,7 @@ impl MailApp {
         } else {
             let id = self.selected.clone()?;
             self.messages
-                .iter()
-                .any(|m| m.id == id)
+                .contains(&id)
                 .then(|| MoveTarget::Mail(vec![id]))
         }
     }
@@ -380,9 +379,10 @@ impl MailApp {
             .into_iter()
             .collect();
         self.messages
+            .entries()
             .iter()
-            .filter(|m| ids.contains(&m.id) && !matches!(m.folder, Folder::Drafts | Folder::Sent))
-            .map(|m| m.id.clone())
+            .filter(|m| ids.contains(&*m.id) && !matches!(m.folder, Folder::Drafts | Folder::Sent))
+            .map(|m| m.id.to_string())
             .collect()
     }
 
@@ -481,8 +481,7 @@ impl MailApp {
             let n = ids.len();
             let detail = if n == 1 {
                 self.messages
-                    .iter()
-                    .find(|m| m.id == ids[0])
+                    .find(&ids[0])
                     .map(|m| m.subject.clone())
                     .unwrap_or_default()
             } else {
@@ -836,11 +835,12 @@ impl MailApp {
             return vec![];
         };
         let ids = self.target_ids(target);
-        let chosen: HashSet<&String> = ids.iter().collect();
+        let chosen: HashSet<&str> = ids.iter().map(String::as_str).collect();
         let folders: Vec<Folder> = self
             .messages
+            .entries()
             .iter()
-            .filter(|m| chosen.contains(&m.id))
+            .filter(|m| chosen.contains(&*m.id))
             .map(|m| m.folder)
             .collect();
         if folders.is_empty() {

@@ -269,10 +269,25 @@ impl InboxControl {
     /// Whether `m` waits, by `holding` worked out beforehand: new mail in
     /// the inbox, not a VIP's coming straight through.
     pub fn holds_with(&self, holding: &Holding, m: &Mail) -> bool {
-        m.folder == Folder::Inbox
-            && !m.pending
-            && holding.holds_date(m.date)
-            && !(holding.vips_immediate && self.is_vip(&m.from))
+        Self::holds_parts(holding, m.folder, m.pending, m.date, || {
+            self.is_vip(&m.from)
+        })
+    }
+
+    /// `holds_with`, by the parts of a message it decides by: its folder,
+    /// whether it's a placeholder, its date and (asked only when it
+    /// matters) whether it's from a VIP.
+    pub fn holds_parts(
+        holding: &Holding,
+        folder: Folder,
+        pending: bool,
+        date: i64,
+        vip: impl FnOnce() -> bool,
+    ) -> bool {
+        folder == Folder::Inbox
+            && !pending
+            && holding.holds_date(date)
+            && !(holding.vips_immediate && vip())
     }
 }
 
@@ -346,7 +361,7 @@ pub fn note_held<'a>(store: &Store, mail: impl IntoIterator<Item = &'a Mail>, no
         .into_iter()
         .filter(|m| !m.id.is_empty() && m.date > now - HELD_FOR)
         .map(|m| Held {
-            account: m.account.clone(),
+            account: m.account.to_string(),
             id: m.id.clone(),
             date: m.date,
             promised: 0,
@@ -1015,7 +1030,7 @@ mod tests {
         control.save(&store);
         let held = Mail {
             id: "held".into(),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             sender: "Shop".into(),
             ..mail("deals@shop.example", now - 60)
         };

@@ -43,7 +43,7 @@ fn mailbox() -> (Arc<Store>, String) {
     store.save_account(&a).unwrap();
     let mail = |n: u32, subject: &str, body: &str| Mail {
         id: format!("{}:INBOX:1:{n}", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid: n,
@@ -52,7 +52,7 @@ fn mailbox() -> (Arc<Store>, String) {
         to: "work@example.com".into(),
         subject: subject.into(),
         snippet: body.replace('\n', " "),
-        body: Some(body.into()),
+        body: body.into(),
         date: chrono::Utc::now().timestamp() - i64::from(n) * 60,
         unread: true,
         message_id: format!("<{n}@acme.test>"),
@@ -159,12 +159,12 @@ fn codes_are_hidden_until_shown_and_the_model_goes_when_turned_off(cx: &mut Test
     view.read_with(cx, |this, _| assert!(!this.codes_shown.contains(&id)));
     act(&view, Action::ShowCodes(id.clone(), true), cx);
     view.read_with(cx, |this, _| {
-        let m = this.messages.iter().find(|m| m.id == id).unwrap();
+        let m = this.messages.find(&id).unwrap();
         assert_eq!(this.hide_codes(m, &m.subject), m.subject);
     });
     act(&view, Action::ShowCodes(id.clone(), false), cx);
     view.read_with(cx, |this, _| {
-        let m = this.messages.iter().find(|m| m.id == id).unwrap();
+        let m = this.messages.find(&id).unwrap();
         assert!(this.hide_codes(m, &m.subject).contains('•'));
     });
 
@@ -172,7 +172,7 @@ fn codes_are_hidden_until_shown_and_the_model_goes_when_turned_off(cx: &mut Test
     act(&view, Action::SetLocalAi(false), cx);
     view.read_with(cx, |this, _| {
         assert!(!this.local_ai && !this.hide_codes && this.otp.is_none());
-        let m = this.messages.iter().find(|m| m.id == id).unwrap();
+        let m = this.messages.find(&id).unwrap();
         assert_eq!(this.hide_codes(m, &m.subject), m.subject);
         // Nothing found, so no banner either.
         assert!(this.found_codes(m).is_empty());
@@ -278,7 +278,7 @@ fn finding_tracking_numbers_installs_the_unpublished_model_from_its_training_dir
     let (store, account) = mailbox();
     let parcel = |n: u32, body: &str| Mail {
         id: format!("{account}:INBOX:1:{n}"),
-        account: account.clone(),
+        account: account.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid: n,
@@ -286,7 +286,7 @@ fn finding_tracking_numbers_installs_the_unpublished_model_from_its_training_dir
         sender: "Shop".into(),
         subject: "A note from Shop".into(),
         snippet: body.into(),
-        body: Some(body.into()),
+        body: body.into(),
         date: chrono::Utc::now().timestamp(),
         ..Mail::default()
     };
@@ -338,7 +338,7 @@ fn suggested_replies_are_worded_in_the_message_language_and_learn(cx: &mut TestA
     store.save_account(&a).unwrap();
     let mail = |n: u32, from: &str, subject: &str, body: &str| Mail {
         id: format!("{}:INBOX:1:{n}", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid: n,
@@ -347,7 +347,7 @@ fn suggested_replies_are_worded_in_the_message_language_and_learn(cx: &mut TestA
         to: "work@example.com".into(),
         subject: subject.into(),
         snippet: body.replace('\n', " "),
-        body: Some(body.into()),
+        body: body.into(),
         date: chrono::Utc::now().timestamp() - i64::from(n) * 60,
         message_id: format!("<{n}@example.com>"),
         ..Mail::default()

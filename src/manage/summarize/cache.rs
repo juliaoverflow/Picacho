@@ -63,7 +63,7 @@ impl Subject {
     pub fn message(mail: &Mail) -> Subject {
         Subject {
             kind: Kind::Message,
-            account: mail.account.clone(),
+            account: mail.account.to_string(),
             id: message_key(mail),
             latest: String::new(),
         }
@@ -88,7 +88,7 @@ impl Subject {
             .unwrap_or_else(|| message_key(first));
         Some(Subject {
             kind: Kind::Thread,
-            account: latest.account.clone(),
+            account: latest.account.to_string(),
             id,
             latest: message_key(latest),
         })

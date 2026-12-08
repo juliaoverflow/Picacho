@@ -31,7 +31,7 @@ impl MailApp {
         let password =
             zeroize::Zeroizing::new(self.client_cert_password.read(cx).value().to_string());
         self.client_cert_password
-            .update(cx, |input, cx| input.set_value("", w, cx));
+            .update(w, cx, |input, w, cx| input.set_value("", w, cx));
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -126,7 +126,7 @@ impl MailApp {
                 .gap_2()
                 .max_w(px(460.))
                 .child(div().flex_1().min_w(px(180.)).child(field(
-                    Input::new(&self.client_cert_password),
+                    Input::new(self.client_cert_password.shown(cx)),
                     c,
                     false,
                 )))
@@ -155,7 +155,7 @@ impl MailApp {
         let password =
             zeroize::Zeroizing::new(self.client_cert_password.read(cx).value().to_string());
         self.client_cert_password
-            .update(cx, |input, cx| input.set_value("", w, cx));
+            .update(w, cx, |input, w, cx| input.set_value("", w, cx));
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -249,7 +249,11 @@ impl MailApp {
                         .id(SharedString::from(format!("{prefix}-certificate-password")))
                         .debug_selector(move || format!("{prefix}-certificate-password"))
                         .max_w(px(460.))
-                        .child(field(Input::new(&self.client_cert_password), c, false)),
+                        .child(field(
+                            Input::new(self.client_cert_password.shown(cx)),
+                            c,
+                            false,
+                        )),
                 ),
             );
         }

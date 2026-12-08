@@ -13,9 +13,9 @@
 //! and its rows are dequantized as they're looked up: it is most of the
 //! file (250,000 rows), and a sentence reads a few hundred of them. One
 //! sentence is read at a time, so there is no padding and no mask.
+use crate::manage::local_ai::mapped::TensorSource;
 use candle_core::quantized::{QMatMul, QTensor, gguf_file};
 use candle_core::{D, DType, Device, Module, Result, Tensor, bail};
-use std::io::{Read, Seek};
 use std::sync::Arc;
 
 /// How the tokens' states become the sentence's vector (GGUF's
@@ -145,16 +145,16 @@ struct Layer {
 }
 
 /// Reading the network's tensors from its file, each checked for shape.
-struct Weights<'a, R: Read + Seek> {
+struct Weights<'a, R: TensorSource> {
     content: &'a gguf_file::Content,
     reader: &'a mut R,
     device: &'a Device,
     eps: f32,
 }
 
-impl<R: Read + Seek> Weights<'_, R> {
+impl<R: TensorSource> Weights<'_, R> {
     fn tensor(&mut self, name: &str) -> Result<QTensor> {
-        self.content.tensor(self.reader, name, self.device)
+        self.reader.tensor(self.content, name, self.device)
     }
 
     /// A vector of `len` floats.
@@ -220,7 +220,7 @@ pub struct Bert {
 impl Bert {
     /// The network in a GGUF file whose header is `content`, its tensors
     /// read from `reader`.
-    pub fn load<R: Read + Seek>(content: &gguf_file::Content, reader: &mut R) -> Result<Bert> {
+    pub fn load<R: TensorSource>(content: &gguf_file::Content, reader: &mut R) -> Result<Bert> {
         let config = Config::from_gguf(content)?;
         let device = Device::Cpu;
         let mut file = Weights {

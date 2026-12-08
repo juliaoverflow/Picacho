@@ -11,15 +11,17 @@ use super::when::{When, parse_iso};
 use super::{Kind, Place, Segment, Source, Status, places};
 use regex::Regex;
 use serde_json::Value;
-use std::sync::LazyLock;
 
 /// JSON-LD blocks in HTML.
-static JSON_LD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static JSON_LD: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r#"(?is)<script\b[^>]*\btype\s*=\s*["']?application/ld\+json["']?[^>]*>(.*?)</script\s*>"#,
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A block's size read at most, in bytes.
 const MAX_BLOCK: usize = 512 * 1024;
 /// Blocks read at most in one message.
@@ -32,7 +34,7 @@ const MAX_RESERVATIONS: usize = 48;
 /// The bookings a message's markup tells of.
 pub(super) fn from_markup(html: &str) -> Vec<Segment> {
     let mut out = Vec::new();
-    for caps in JSON_LD.captures_iter(html).take(MAX_BLOCKS) {
+    for caps in JSON_LD.get().captures_iter(html).take(MAX_BLOCKS) {
         let raw = caps[1].trim();
         if raw.len() > MAX_BLOCK {
             continue;

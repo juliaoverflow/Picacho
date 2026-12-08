@@ -1,3 +1,4 @@
+pub use crate::manage::shared_str::SharedStr;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1094,32 +1095,36 @@ pub struct Attachment {
 #[derive(Clone, Debug, Default)]
 pub struct Mail {
     pub id: String,
-    pub account: String,
+    /// Shared: every message of the account names the same one.
+    pub account: SharedStr,
     pub folder: Folder,
-    pub remote_folder: String,
+    /// Shared, as `account`: a folder's messages all name it.
+    pub remote_folder: SharedStr,
     pub uid: u32,
-    pub from: String,
-    pub sender: String,
-    pub to: String,
+    /// The sender's name and address, their address, and the recipients:
+    /// shared with every message that has the same (`SharedStr`).
+    pub from: SharedStr,
+    pub sender: SharedStr,
+    pub to: SharedStr,
     /// Where replies go, when the sender asked for somewhere else (alias
     /// services and mailing lists do). Empty in older cache entries.
-    pub reply_to: String,
+    pub reply_to: SharedStr,
     pub subject: String,
     pub snippet: String,
     pub date: i64,
     pub unread: bool,
     pub starred: bool,
     pub size: u32,
-    pub body: Option<String>,
+    pub body: OptText,
     /// Original decoded HTML; absent in header-only and older cache entries.
-    pub html: Option<String>,
+    pub html: OptText,
     pub message_id: String,
     pub has_attachments: bool,
     /// Gmail's permanent id, shared by the copies under each label; 0 elsewhere.
     pub gmail_id: u64,
     /// The List-Unsubscribe header of mail from a subscription: where to
     /// ask to stop it (mailto: and https: addresses in angle brackets).
-    pub list_unsubscribe: String,
+    pub list_unsubscribe: SharedStr,
     /// The sender accepts a one-click unsubscribe (RFC 8058).
     pub one_click: bool,
     /// Replied to (\\Answered), here or in another mail app.
@@ -1142,38 +1147,336 @@ pub struct Mail {
     pub extra: Option<Box<MailExtra>>,
 }
 
-/// What few messages have; see `Mail`.
+/// A message's text or its HTML, where it is held: one word, where an
+/// `Option<String>` took three. A list's messages hold neither (only the
+/// one open does), so every row of tens of thousands paid for two empty
+/// strings' room. Read it as `Option`s are read (`as_deref`, `is_none`…);
+/// set it from an `Option<String>` or a `String` (`into`).
+// A boxed `String` on purpose: one word where it's absent (as on nearly
+// every message in a list), where a `Box<str>` would take two.
+#[allow(clippy::box_collection)]
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+pub struct OptText(Option<Box<String>>);
+
+impl OptText {
+    pub const NONE: Self = Self(None);
+    pub fn as_deref(&self) -> Option<&str> {
+        self.0.as_deref().map(String::as_str)
+    }
+    pub fn as_ref(&self) -> Option<&String> {
+        self.0.as_deref()
+    }
+    pub fn as_mut(&mut self) -> Option<&mut String> {
+        self.0.as_deref_mut()
+    }
+    pub fn is_some(&self) -> bool {
+        self.0.is_some()
+    }
+    pub fn is_none(&self) -> bool {
+        self.0.is_none()
+    }
+    pub fn is_some_and(&self, f: impl FnOnce(&String) -> bool) -> bool {
+        self.0.as_deref().is_some_and(f)
+    }
+    pub fn is_none_or(&self, f: impl FnOnce(&String) -> bool) -> bool {
+        self.0.as_deref().is_none_or(f)
+    }
+    pub fn take(&mut self) -> Option<String> {
+        self.0.take().map(|b| *b)
+    }
+    pub fn replace(&mut self, text: String) -> Option<String> {
+        self.0.replace(Box::new(text)).map(|b| *b)
+    }
+    pub fn insert(&mut self, text: String) -> &mut String {
+        self.0.insert(Box::new(text))
+    }
+    pub fn get_or_insert_with(&mut self, make: impl FnOnce() -> String) -> &mut String {
+        self.0.get_or_insert_with(|| Box::new(make()))
+    }
+    pub fn into_option(self) -> Option<String> {
+        self.0.map(|b| *b)
+    }
+    pub fn unwrap(self) -> String {
+        *self.0.expect("text")
+    }
+    pub fn unwrap_or_else(self, make: impl FnOnce() -> String) -> String {
+        self.0.map(|b| *b).unwrap_or_else(make)
+    }
+    pub fn unwrap_or_default(self) -> String {
+        self.0.map(|b| *b).unwrap_or_default()
+    }
+    pub fn map<U>(self, f: impl FnOnce(String) -> U) -> Option<U> {
+        self.0.map(|b| f(*b))
+    }
+    pub fn filter(self, keep: impl FnOnce(&String) -> bool) -> Self {
+        Self(self.0.filter(|b| keep(b)))
+    }
+    pub fn or(self, other: Self) -> Self {
+        if self.is_some() { self } else { other }
+    }
+    pub fn or_else(self, other: impl FnOnce() -> Self) -> Self {
+        if self.is_some() { self } else { other() }
+    }
+    /// `Some(text)` as it is, an `Option` to match on.
+    pub fn as_option(&self) -> Option<&String> {
+        self.0.as_deref()
+    }
+}
+
+impl std::fmt::Debug for OptText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.as_ref().fmt(f)
+    }
+}
+
+impl From<Option<String>> for OptText {
+    fn from(text: Option<String>) -> Self {
+        Self(text.map(Box::new))
+    }
+}
+impl From<String> for OptText {
+    fn from(text: String) -> Self {
+        Self(Some(Box::new(text)))
+    }
+}
+impl From<&str> for OptText {
+    fn from(text: &str) -> Self {
+        Self(Some(Box::new(text.to_owned())))
+    }
+}
+impl rusqlite::ToSql for OptText {
+    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
+        Ok(match self.as_deref() {
+            Some(text) => rusqlite::types::ToSqlOutput::Borrowed(text.into()),
+            None => rusqlite::types::ToSqlOutput::Owned(rusqlite::types::Value::Null),
+        })
+    }
+}
+impl From<OptText> for Option<String> {
+    fn from(text: OptText) -> Self {
+        text.into_option()
+    }
+}
+impl From<&OptText> for Option<String> {
+    fn from(text: &OptText) -> Self {
+        text.as_ref().cloned()
+    }
+}
+impl PartialEq<Option<String>> for OptText {
+    fn eq(&self, other: &Option<String>) -> bool {
+        self.as_ref() == other.as_ref()
+    }
+}
+impl PartialEq<Option<&str>> for OptText {
+    fn eq(&self, other: &Option<&str>) -> bool {
+        self.as_deref() == *other
+    }
+}
+
+/// A message as a list holds it (`Store::summary_rows`): shared, so that a
+/// list read again shares the rows that didn't change with the list it
+/// replaces (`RowReuse`), rather than holding a second copy of every message
+/// while the new list is built, and parsing each again.
+///
+/// It reads as the `Mail` it holds; changing it (`DerefMut`) copies the
+/// message first if anything else shares it, so a change is never seen
+/// through another list, and it forgets what it was read from, so a changed
+/// row is never taken for the stored one.
+#[derive(Clone)]
+pub struct MailRow(std::sync::Arc<RowInner>);
+
+#[derive(Clone)]
+struct RowInner {
+    mail: Mail,
+    /// `row_source` of the stored JSON it was read from, unchanged since;
+    /// 0 for a row made otherwise, or changed.
+    source: u64,
+}
+
+/// The hash `MailRow`s remember of the stored JSON they were read from:
+/// keyed afresh in each process (a sender can't arrange two messages to
+/// hash the same), the same for every list of it.
+pub fn row_source(data: &str) -> u64 {
+    use std::hash::BuildHasher;
+    static KEY: std::sync::LazyLock<std::hash::RandomState> =
+        std::sync::LazyLock::new(std::hash::RandomState::new);
+    // Never 0, which says "not read from the store".
+    KEY.hash_one(data).max(1)
+}
+
+impl MailRow {
+    pub fn new(mail: Mail) -> Self {
+        Self(std::sync::Arc::new(RowInner { mail, source: 0 }))
+    }
+    /// `mail`, read from stored JSON whose `row_source` is `source`.
+    pub fn read(mail: Mail, source: u64) -> Self {
+        Self(std::sync::Arc::new(RowInner { mail, source }))
+    }
+    /// The message, copied only if something else shares it.
+    pub fn into_mail(self) -> Mail {
+        match std::sync::Arc::try_unwrap(self.0) {
+            Ok(inner) => inner.mail,
+            Err(shared) => shared.mail.clone(),
+        }
+    }
+    /// A copy of the message, its own (for what outlives the list).
+    pub fn to_mail(&self) -> Mail {
+        self.0.mail.clone()
+    }
+    /// Whether `self` and `other` are the same row (not a copy).
+    #[cfg(test)]
+    pub fn same_row(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+    /// What it was read from (`row_source`); 0 if not read, or changed.
+    pub fn source(&self) -> u64 {
+        self.0.source
+    }
+}
+
+impl std::ops::Deref for MailRow {
+    type Target = Mail;
+    fn deref(&self) -> &Mail {
+        &self.0.mail
+    }
+}
+
+impl std::ops::DerefMut for MailRow {
+    fn deref_mut(&mut self) -> &mut Mail {
+        let inner = std::sync::Arc::make_mut(&mut self.0);
+        inner.source = 0;
+        &mut inner.mail
+    }
+}
+
+impl AsRef<Mail> for MailRow {
+    fn as_ref(&self) -> &Mail {
+        self
+    }
+}
+
+impl AsMut<Mail> for MailRow {
+    fn as_mut(&mut self) -> &mut Mail {
+        self
+    }
+}
+
+impl AsRef<Mail> for Mail {
+    fn as_ref(&self) -> &Mail {
+        self
+    }
+}
+
+impl AsMut<Mail> for Mail {
+    fn as_mut(&mut self) -> &mut Mail {
+        self
+    }
+}
+
+impl std::borrow::Borrow<Mail> for MailRow {
+    fn borrow(&self) -> &Mail {
+        self
+    }
+}
+
+impl From<Mail> for MailRow {
+    fn from(mail: Mail) -> Self {
+        Self::new(mail)
+    }
+}
+
+impl From<MailRow> for Mail {
+    fn from(row: MailRow) -> Self {
+        row.into_mail()
+    }
+}
+
+impl std::fmt::Debug for MailRow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.mail.fmt(f)
+    }
+}
+
+/// Messages as a list holds them, for what reads a whole list: its
+/// `MailRow`s, or `&Mail`s of messages held otherwise.
+pub trait Listing: std::ops::Deref<Target = Mail> + Sync {}
+impl<T: std::ops::Deref<Target = Mail> + Sync> Listing for T {}
+
+/// `mails` as a list of `Listing`s, for what reads lists.
+pub fn refs(mails: &[Mail]) -> Vec<&Mail> {
+    mails.iter().collect()
+}
+
+/// Rows of `mails`, each its own.
+pub fn rows(mails: Vec<Mail>) -> Vec<MailRow> {
+    mails.into_iter().map(MailRow::new).collect()
+}
+
+/// The rows of a list being replaced, by id, for the list read in its
+/// place to take those still as stored rather than reading them again
+/// (`Store::summary_rows`).
+#[derive(Default)]
+pub struct RowReuse {
+    rows: std::collections::HashMap<u64, MailRow>,
+}
+
+impl RowReuse {
+    /// The rows of `rows` read from the store and unchanged since.
+    pub fn new<'a>(rows: impl IntoIterator<Item = &'a MailRow>) -> Self {
+        Self {
+            rows: rows
+                .into_iter()
+                .filter(|r| r.source() != 0)
+                .map(|r| (row_source(&r.id), r.clone()))
+                .collect(),
+        }
+    }
+    /// The row with id `id` read from JSON whose `row_source` is `source`,
+    /// if there is one.
+    pub fn get(&self, id: &str, source: u64) -> Option<MailRow> {
+        self.rows
+            .get(&row_source(id))
+            .filter(|r| r.source() == source && r.id == id)
+            .cloned()
+    }
+}
+
+/// What few messages have; see `Mail`. Most messages have some of it
+/// (a reply its References, mail delivered to an alias its Delivered-To),
+/// so it is kept compact: text as `SharedStr` (the delivered-to address,
+/// list ids, categories and labels the same on many messages, kept once),
+/// lists as boxed slices (no room for more kept).
 #[derive(Clone, Debug, Default)]
 pub struct MailExtra {
     /// Copied recipients; empty in cache entries from before it was kept.
-    cc: String,
+    cc: SharedStr,
     /// Blind-copied recipients, where the copy still names them (the
     /// sender's own: Sent, Drafts); empty elsewhere and in older entries.
-    bcc: String,
-    attachments: Vec<Attachment>,
+    bcc: SharedStr,
+    attachments: Box<[Attachment]>,
     /// The thread's earlier message ids (References, or In-Reply-To).
-    references: String,
+    references: SharedStr,
     /// Its labels: IMAP keywords set on it, or Gmail's labels (`X-GM-LABELS`),
     /// as the server names them.
-    labels: Vec<String>,
+    labels: Box<[SharedStr]>,
     /// The server's conversation id: Gmail's X-GM-THRID ("gm:…"), OBJECTID's
     /// THREADID ("oid:…") or IMAP THREAD's ("t:…"); empty where unknown.
-    thread_id: String,
+    thread_id: SharedStr,
     /// When it was put in its mailbox (SAVEDATE), where the server says.
     saved: i64,
     /// Where the sender asked for a read receipt (Disposition-Notification-To).
-    receipt_to: String,
+    receipt_to: SharedStr,
     /// The mailing list it came through (List-Id, RFC 2919), lowercase.
-    list_id: String,
+    list_id: SharedStr,
     /// The list's other addresses (RFC 2369: List-Help, -Subscribe,
     /// -Post, -Owner, -Archive), stored only, never opened by themselves.
-    list_links: Vec<crate::manage::list_headers::ListLink>,
+    list_links: Box<[crate::manage::list_headers::ListLink]>,
     /// The server's id for the message itself (OBJECTID's EMAILID, RFC
     /// 8474 §5.1): the same in every mailbox of the account.
-    email_id: String,
+    email_id: SharedStr,
     /// The inbox category the server sorted it into, where it does
     /// (`categories::gmail_category`, `categories::outlook_category`).
-    category: String,
+    category: SharedStr,
     /// Sent by a machine, as its headers say (Auto-Submitted, X-Autoreply,
     /// X-Autorespond, Precedence: auto_reply): an out-of-office answer, a
     /// report, a notification.
@@ -1181,11 +1484,11 @@ pub struct MailExtra {
     /// The address it was delivered to (Delivered-To, RFC 9228: the
     /// newest), lowercase: which of the person's addresses it came to,
     /// also when To and Cc don't name it (a Bcc, a list).
-    delivered_to: String,
+    delivered_to: SharedStr,
     /// The server's verdict on its S/MIME signature (RFC 9219
     /// `smimeStatus`: `signed/verified`, `signed/failed`…), where the
     /// server checks them.
-    smime_status: String,
+    smime_status: SharedStr,
     /// What the receiving server's spam filter wrote in its headers
     /// (SpamAssassin, Rspamd, Microsoft's SCL), where it did.
     spam_report: Option<crate::manage::junk::ServerVerdict>,
@@ -1240,7 +1543,7 @@ impl Mail {
         self.extra.as_ref().map_or("", |e| &e.references)
     }
     /// IMAP keywords set on it, or Gmail's labels, as the server names them.
-    pub fn labels(&self) -> &[String] {
+    pub fn labels(&self) -> &[SharedStr] {
         self.extra.as_ref().map_or(&[], |e| &e.labels)
     }
     /// The server's conversation id; empty where unknown.
@@ -1259,15 +1562,17 @@ impl Mail {
     pub fn delivered_to(&self) -> &str {
         self.extra.as_ref().map_or("", |e| &e.delivered_to)
     }
-    pub fn set_delivered_to(&mut self, address: impl Into<String>) {
-        let address = address.into().trim().to_lowercase();
-        self.change_extra(address.is_empty(), |e| e.delivered_to = address);
+    pub fn set_delivered_to(&mut self, address: impl AsRef<str>) {
+        let address = address.as_ref().trim().to_lowercase();
+        self.change_extra(address.is_empty(), |e| {
+            e.delivered_to = address.into();
+        });
     }
     /// The server's verdict on its S/MIME signature (RFC 9219).
     pub fn smime_status(&self) -> &str {
         self.extra.as_ref().map_or("", |e| &e.smime_status)
     }
-    pub fn set_smime_status(&mut self, status: impl Into<String>) {
+    pub fn set_smime_status(&mut self, status: impl Into<SharedStr>) {
         let status = status.into();
         self.change_extra(status.is_empty(), |e| e.smime_status = status);
     }
@@ -1279,32 +1584,43 @@ impl Mail {
         let report = report.and_then(crate::manage::junk::ServerVerdict::sanitized);
         self.change_extra(report.is_none(), |e| e.spam_report = report);
     }
-    pub fn set_cc(&mut self, cc: impl Into<String>) {
+    pub fn set_cc(&mut self, cc: impl Into<SharedStr>) {
         let cc = cc.into();
         self.change_extra(cc.is_empty(), |e| e.cc = cc);
     }
-    pub fn set_bcc(&mut self, bcc: impl Into<String>) {
+    pub fn set_bcc(&mut self, bcc: impl Into<SharedStr>) {
         let bcc = bcc.into();
         self.change_extra(bcc.is_empty(), |e| e.bcc = bcc);
     }
     pub fn set_attachments(&mut self, attachments: Vec<Attachment>) {
-        self.change_extra(attachments.is_empty(), |e| e.attachments = attachments);
+        self.change_extra(attachments.is_empty(), |e| {
+            e.attachments = attachments.into_boxed_slice();
+        });
     }
-    pub fn set_references(&mut self, references: impl Into<String>) {
+    pub fn set_references(&mut self, references: impl Into<SharedStr>) {
         let references = references.into();
         self.change_extra(references.is_empty(), |e| e.references = references);
     }
     pub fn set_labels(&mut self, labels: Vec<String>) {
+        let labels: Box<[SharedStr]> = labels.into_iter().map(SharedStr::from).collect();
         self.change_extra(labels.is_empty(), |e| e.labels = labels);
     }
-    pub fn set_thread_id(&mut self, thread_id: impl Into<String>) {
+    /// `set_labels`, from labels kept shared (another message's).
+    pub fn set_shared_labels(&mut self, labels: &[SharedStr]) {
+        self.change_extra(labels.is_empty(), |e| e.labels = labels.into());
+    }
+    /// Whether it has the label `label`.
+    pub fn has_label(&self, label: &str) -> bool {
+        self.labels().iter().any(|l| *l == *label)
+    }
+    pub fn set_thread_id(&mut self, thread_id: impl Into<SharedStr>) {
         let thread_id = thread_id.into();
         self.change_extra(thread_id.is_empty(), |e| e.thread_id = thread_id);
     }
     pub fn set_saved(&mut self, saved: i64) {
         self.change_extra(saved == 0, |e| e.saved = saved);
     }
-    pub fn set_receipt_to(&mut self, receipt_to: impl Into<String>) {
+    pub fn set_receipt_to(&mut self, receipt_to: impl Into<SharedStr>) {
         let receipt_to = receipt_to.into();
         self.change_extra(receipt_to.is_empty(), |e| e.receipt_to = receipt_to);
     }
@@ -1312,7 +1628,7 @@ impl Mail {
     pub fn list_id(&self) -> &str {
         self.extra.as_ref().map_or("", |e| &e.list_id)
     }
-    pub fn set_list_id(&mut self, list_id: impl Into<String>) {
+    pub fn set_list_id(&mut self, list_id: impl Into<SharedStr>) {
         let list_id = list_id.into();
         self.change_extra(list_id.is_empty(), |e| e.list_id = list_id);
     }
@@ -1321,13 +1637,15 @@ impl Mail {
         self.extra.as_ref().map_or(&[], |e| &e.list_links)
     }
     pub fn set_list_links(&mut self, links: Vec<crate::manage::list_headers::ListLink>) {
-        self.change_extra(links.is_empty(), |e| e.list_links = links);
+        self.change_extra(links.is_empty(), |e| {
+            e.list_links = links.into_boxed_slice();
+        });
     }
     /// The server's EMAILID for it (OBJECTID); empty where unknown.
     pub fn email_id(&self) -> &str {
         self.extra.as_ref().map_or("", |e| &e.email_id)
     }
-    pub fn set_email_id(&mut self, email_id: impl Into<String>) {
+    pub fn set_email_id(&mut self, email_id: impl Into<SharedStr>) {
         let email_id = email_id.into();
         self.change_extra(email_id.is_empty(), |e| e.email_id = email_id);
     }
@@ -1336,7 +1654,7 @@ impl Mail {
     pub fn server_category(&self) -> &str {
         self.extra.as_ref().map_or("", |e| &e.category)
     }
-    pub fn set_server_category(&mut self, category: impl Into<String>) {
+    pub fn set_server_category(&mut self, category: impl Into<SharedStr>) {
         let category = category.into();
         self.change_extra(category.is_empty(), |e| e.category = category);
     }
@@ -1368,7 +1686,7 @@ impl Mail {
         let taken = self
             .extra
             .as_mut()
-            .map(|e| std::mem::take(&mut e.attachments))
+            .map(|e| std::mem::take(&mut e.attachments).into_vec())
             .unwrap_or_default();
         self.compact_extra();
         taken
@@ -1396,19 +1714,19 @@ impl Mail {
 #[derive(Deserialize)]
 struct MailRecord {
     id: String,
-    account: String,
+    account: SharedStr,
     folder: Folder,
-    remote_folder: String,
+    remote_folder: SharedStr,
     uid: u32,
-    from: String,
-    sender: String,
-    to: String,
+    from: SharedStr,
+    sender: SharedStr,
+    to: SharedStr,
     #[serde(default)]
-    cc: String,
+    cc: SharedStr,
     #[serde(default)]
-    bcc: String,
+    bcc: SharedStr,
     #[serde(default)]
-    reply_to: String,
+    reply_to: SharedStr,
     subject: String,
     snippet: String,
     date: i64,
@@ -1418,38 +1736,38 @@ struct MailRecord {
     body: Option<String>,
     #[serde(default)]
     html: Option<String>,
-    attachments: Vec<Attachment>,
+    attachments: Box<[Attachment]>,
     message_id: String,
     #[serde(default)]
-    references: String,
+    references: SharedStr,
     #[serde(default)]
     has_attachments: bool,
     #[serde(default)]
     gmail_id: u64,
     #[serde(default)]
-    list_unsubscribe: String,
+    list_unsubscribe: SharedStr,
     #[serde(default)]
     one_click: bool,
     #[serde(default)]
-    labels: Vec<String>,
+    labels: Box<[SharedStr]>,
     #[serde(default)]
     answered: bool,
     #[serde(default)]
     forwarded: bool,
     #[serde(default)]
-    thread_id: String,
+    thread_id: SharedStr,
     #[serde(default)]
     saved: i64,
     #[serde(default)]
-    receipt_to: String,
+    receipt_to: SharedStr,
     #[serde(default)]
-    list_id: String,
+    list_id: SharedStr,
     #[serde(default)]
-    list_links: Vec<crate::manage::list_headers::ListLink>,
+    list_links: Box<[crate::manage::list_headers::ListLink]>,
     #[serde(default)]
-    email_id: String,
+    email_id: SharedStr,
     #[serde(default)]
-    category: String,
+    category: SharedStr,
     #[serde(default)]
     automatic: bool,
     #[serde(default)]
@@ -1457,9 +1775,9 @@ struct MailRecord {
     #[serde(default)]
     partial: bool,
     #[serde(default)]
-    delivered_to: String,
+    delivered_to: SharedStr,
     #[serde(default)]
-    smime_status: String,
+    smime_status: SharedStr,
     #[serde(default, deserialize_with = "lenient_spam_report")]
     spam_report: Option<crate::manage::junk::ServerVerdict>,
     #[serde(default, deserialize_with = "lenient_priority")]
@@ -1537,7 +1855,7 @@ struct MailRecordRef<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     one_click: bool,
     #[serde(skip_serializing_if = "no_items")]
-    labels: &'a [String],
+    labels: &'a [SharedStr],
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     answered: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -1621,8 +1939,8 @@ impl From<MailRecord> for Mail {
             unread: r.unread,
             starred: r.starred,
             size: r.size,
-            body: r.body,
-            html: r.html,
+            body: r.body.into(),
+            html: r.html.into(),
             message_id: r.message_id,
             has_attachments: r.has_attachments,
             gmail_id: r.gmail_id,
@@ -1854,16 +2172,16 @@ impl Mail {
             folder: mailbox.folder(),
             remote_folder: remote.into(),
             uid,
-            from: String::new(),
-            sender: String::new(),
-            to: String::new(),
+            from: String::new().into(),
+            sender: String::new().into(),
+            to: String::new().into(),
             pending: true,
             ..Self::default()
         }
     }
     pub fn mailbox(&self) -> Mailbox {
         if self.folder == Folder::Other {
-            Mailbox::Remote(self.remote_folder.clone())
+            Mailbox::Remote(self.remote_folder.to_string())
         } else {
             Mailbox::Standard(self.folder)
         }
@@ -2415,19 +2733,19 @@ pub fn demo_mail() -> Vec<Mail> {
                 unread: *unread,
                 starred: i == 0 || i == 4,
                 size: body.len() as u32,
-                body: Some((*body).into()),
-                html: None,
+                body: crate::manage::model::OptText::from(Some((*body).into())),
+                html: crate::manage::model::OptText::NONE,
                 message_id: format!("<demo-{i}@picacho.example>"),
                 has_attachments: i == 2,
                 gmail_id: 0,
                 list_unsubscribe: if *from == "hello@thebrowser.com" {
                     "<mailto:unsubscribe@thebrowser.com?subject=unsubscribe>".into()
                 } else {
-                    String::new()
+                    String::new().into()
                 },
                 one_click: false,
                 pending: false,
-                reply_to: String::new(),
+                reply_to: String::new().into(),
                 inline: Default::default(),
                 answered: i == 2,
                 forwarded: false,
@@ -2634,8 +2952,8 @@ mod tests {
     fn metadata_json_leaves_the_text_out() {
         let m = Mail {
             subject: "Hi".into(),
-            body: Some("a long text".into()),
-            html: Some("<p>a long text</p>".into()),
+            body: "a long text".into(),
+            html: "<p>a long text</p>".into(),
             ..Mail::default()
         };
         let mut whole: serde_json::Value = serde_json::to_value(&m).unwrap();
@@ -2646,7 +2964,11 @@ mod tests {
         assert_eq!(meta, whole);
         let back: Mail = serde_json::from_str(&m.metadata_json().unwrap()).unwrap();
         assert_eq!(
-            (back.subject.as_str(), back.body, back.html),
+            (
+                back.subject.as_str(),
+                back.body.into_option(),
+                back.html.into_option()
+            ),
             ("Hi", None, None)
         );
     }

@@ -211,10 +211,7 @@ fn quick_actions_move_snooze_and_label_the_open_message(cx: &mut TestAppContext)
     act(&view, palette(PaletteAction::Choose(0)), cx);
     view.read_with(cx, |this, _| {
         assert!(!this.palette.open);
-        assert!(
-            !this.messages.iter().any(|m| m.id == first),
-            "moved out of the inbox"
-        );
+        assert!(!this.messages.contains(&first), "moved out of the inbox");
     });
 
     // Snooze until…: the dialog's choices, and the dialog for another time.
@@ -245,10 +242,7 @@ fn quick_actions_move_snooze_and_label_the_open_message(cx: &mut TestAppContext)
     choose(&view, "Receipts", cx);
     view.read_with(cx, |this, _| {
         assert!(!this.palette.open);
-        assert!(
-            this.messages.iter().any(|m| m.id == second),
-            "copied, not moved"
-        );
+        assert!(this.messages.contains(&second), "copied, not moved");
     });
 
     // Apply label…: the label menu's choices, a new label among them.

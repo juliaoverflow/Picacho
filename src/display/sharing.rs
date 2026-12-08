@@ -166,14 +166,14 @@ impl MailApp {
                                     .text_color(rgb(c.muted))
                                     .child(t!("sharing-from")),
                             )
-                            .child(clock("working-from", &self.working_from))
+                            .child(clock("working-from", self.working_from.shown(cx)))
                             .child(
                                 div()
                                     .text_size(c.ts(12.))
                                     .text_color(rgb(c.muted))
                                     .child(t!("sharing-until")),
                             )
-                            .child(clock("working-until", &self.working_until))
+                            .child(clock("working-until", self.working_until.shown(cx)))
                             .child(self.button(
                                 "working-hours-save",
                                 t!("sharing-save"),
@@ -351,7 +351,7 @@ impl MailApp {
                             .id("share-search")
                             .w(px(220.))
                             .max_w_full()
-                            .child(field(Input::new(&self.share_search), c, s.busy)),
+                            .child(field(Input::new(self.share_search.shown(cx)), c, s.busy)),
                     )
                     .child(self.button(
                         "share-find",
@@ -539,8 +539,8 @@ impl MailApp {
                     .map(|(_, d)| *d)
                     .collect();
                 // An empty field keeps what's kept, else a usual day.
-                let clock = |input: &Entity<InputState>, kept: Option<u32>, usual: u32| {
-                    let text = input.read(cx).value().trim().to_owned();
+                let clock = |input: &LazyInput, kept: Option<u32>, usual: u32| {
+                    let text = input.text(cx).trim().to_owned();
                     if text.is_empty() {
                         Some(kept.unwrap_or(usual))
                     } else {
@@ -565,7 +565,7 @@ impl MailApp {
                     return;
                 }
                 for input in [&self.working_from, &self.working_until] {
-                    input.update(cx, |i, cx| i.set_text("", w, cx));
+                    input.update(w, cx, |i, w, cx| i.set_text("", w, cx));
                 }
                 self.working_days = None;
                 self.calendar_run(cx, move |b| {
@@ -714,9 +714,9 @@ mod tests {
                 Some([true, false, false, false, false, false, false])
             );
             this.working_from
-                .update(cx, |i, cx| i.set_text("17:00", w, cx));
+                .update(w, cx, |i, w, cx| i.set_text("17:00", w, cx));
             this.working_until
-                .update(cx, |i, cx| i.set_text("9am", w, cx));
+                .update(w, cx, |i, w, cx| i.set_text("9am", w, cx));
         });
         act(&view, Action::SaveWorkingHours, cx);
         view.read_with(cx, |this, _| {

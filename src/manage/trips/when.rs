@@ -13,7 +13,6 @@ use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveDateTime, NaiveTime, 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
-use std::sync::LazyLock;
 
 /// A moment as a booking gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,45 +202,65 @@ fn month_of(word: &str) -> Option<(u32, bool)> {
 }
 
 /// "2027-03-15".
-static ISO_DATE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b").expect("pattern"));
+static ISO_DATE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || Regex::new(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b").expect("pattern"),
+    crate::manage::memory::REGEX_IDLE,
+);
 /// "2027年3月15日".
-static CJK_DATE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(\d{4})年\s?(\d{1,2})月\s?(\d{1,2})日").expect("pattern"));
+static CJK_DATE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || Regex::new(r"(\d{4})年\s?(\d{1,2})月\s?(\d{1,2})日").expect("pattern"),
+    crate::manage::memory::REGEX_IDLE,
+);
 /// "March 15, 2027", "Mar. 15th", "Mar 15 2027".
-static MONTH_FIRST: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(\p{L}{3,10})\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s+(\d{4})\b)?")
-        .expect("pattern")
-});
+static MONTH_FIRST: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(r"(?i)\b(\p{L}{3,10})\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s+(\d{4})\b)?")
+            .expect("pattern")
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// "15 March 2027", "15. März 2027", "15 de marzo de 2027", "1er mars".
-static DAY_FIRST: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static DAY_FIRST: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)\b(\d{1,2})(?:st|nd|rd|th|er|º|\.)?\s+(?:de\s+)?(\p{L}{3,10})\.?(?:,?\s+(?:de\s+)?(\d{4})\b)?",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// "15.03.2027", "03/15/2027", "15-03-2027", "15.03.27".
-static NUMERIC_DATE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(\d{1,2})([./-])(\d{1,2})([./-])(\d{4}|\d{2})\b").expect("pattern")
-});
+static NUMERIC_DATE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || Regex::new(r"\b(\d{1,2})([./-])(\d{1,2})([./-])(\d{4}|\d{2})\b").expect("pattern"),
+    crate::manage::memory::REGEX_IDLE,
+);
 /// "8:30", "08:30 AM", "8.30pm", "14h30", "8:30 a.m.".
-static TIME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b([01]?\d|2[0-3])([:.h])([0-5]\d)(?::[0-5]\d)?(?:\s?([ap])\.?\s?m\b\.?)?(\s?(?:uhr|h)\b)?")
+static TIME: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(r"(?i)\b([01]?\d|2[0-3])([:.h])([0-5]\d)(?::[0-5]\d)?(?:\s?([ap])\.?\s?m\b\.?)?(\s?(?:uhr|h)\b)?")
         .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// "3 PM", "11am".
-static HOUR_ONLY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\b(1[0-2]|0?[1-9])\s?([ap])\.?\s?m\b\.?").expect("pattern"));
+static HOUR_ONLY: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || Regex::new(r"(?i)\b(1[0-2]|0?[1-9])\s?([ap])\.?\s?m\b\.?").expect("pattern"),
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A 12-hour time anywhere: the email writes times the American way.
-static TWELVE_HOUR: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s?[ap]\.?\s?m\b").expect("pattern")
-});
+static TWELVE_HOUR: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || Regex::new(r"(?i)\b(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s?[ap]\.?\s?m\b").expect("pattern"),
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// Text standing between a date and its time: "at", "um", "à", ",", "·"…
-static BETWEEN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^[\s,·|\-–—/()]*(?:at|um|à|a\s+las|alle|às|om|kl\.?|from|ab|dès|desde|dalle|vanaf|until|by|bis|hasta|jusqu.à|fino\s+alle|até|tot)?[\s,·|\-–—:()]*$")
+static BETWEEN: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(r"(?i)^[\s,·|\-–—/()]*(?:at|um|à|a\s+las|alle|às|om|kl\.?|from|ab|dès|desde|dalle|vanaf|until|by|bis|hasta|jusqu.à|fino\s+alle|até|tot)?[\s,·|\-–—:()]*$")
         .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 impl Reader {
     /// A reader for an email sent at `sent` (Unix seconds) whose text (its
@@ -252,7 +271,7 @@ impl Reader {
             .unwrap_or_default();
         Self {
             sent,
-            day_first: !TWELVE_HOUR.is_match(head),
+            day_first: !TWELVE_HOUR.get().is_match(head),
         }
     }
 
@@ -286,17 +305,17 @@ impl Reader {
                 found.push((d, r));
             }
         };
-        for c in ISO_DATE.captures_iter(s) {
+        for c in ISO_DATE.get().captures_iter(s) {
             let n = |i: usize| c[i].parse::<u32>().ok();
             let d = (|| self.day(Some(c[1].parse().ok()?), n(2)?, n(3)?))();
             add(d, c.get(0).map_or(0..0, |m| m.range()));
         }
-        for c in CJK_DATE.captures_iter(s) {
+        for c in CJK_DATE.get().captures_iter(s) {
             let n = |i: usize| c[i].parse::<u32>().ok();
             let d = (|| self.day(Some(c[1].parse().ok()?), n(2)?, n(3)?))();
             add(d, c.get(0).map_or(0..0, |m| m.range()));
         }
-        for c in MONTH_FIRST.captures_iter(s) {
+        for c in MONTH_FIRST.get().captures_iter(s) {
             let Some((month, needs_year)) = month_of(&c[1]) else {
                 continue;
             };
@@ -307,7 +326,7 @@ impl Reader {
             let d = c[2].parse().ok().and_then(|day| self.day(year, month, day));
             add(d, c.get(0).map_or(0..0, |m| m.range()));
         }
-        for c in DAY_FIRST.captures_iter(s) {
+        for c in DAY_FIRST.get().captures_iter(s) {
             let Some((month, needs_year)) = month_of(&c[2]) else {
                 continue;
             };
@@ -318,7 +337,7 @@ impl Reader {
             let d = c[1].parse().ok().and_then(|day| self.day(year, month, day));
             add(d, c.get(0).map_or(0..0, |m| m.range()));
         }
-        for c in NUMERIC_DATE.captures_iter(s) {
+        for c in NUMERIC_DATE.get().captures_iter(s) {
             if c[2] != c[4] || (&c[2] == "-" && c[5].len() != 4) {
                 continue;
             }
@@ -351,7 +370,7 @@ impl Reader {
     pub fn times(&self, s: &str, taken: &[Range<usize>]) -> Vec<(NaiveTime, Range<usize>)> {
         let free = |r: &Range<usize>| !taken.iter().any(|t| t.start < r.end && r.start < t.end);
         let mut found: Vec<(NaiveTime, Range<usize>)> = Vec::new();
-        for c in TIME.captures_iter(s) {
+        for c in TIME.get().captures_iter(s) {
             let whole = c.get(0).map_or(0..0, |m| m.range());
             if !free(&whole) {
                 continue;
@@ -381,7 +400,7 @@ impl Reader {
                 found.push((t, whole));
             }
         }
-        for c in HOUR_ONLY.captures_iter(s) {
+        for c in HOUR_ONLY.get().captures_iter(s) {
             let whole = c.get(0).map_or(0..0, |m| m.range());
             if !free(&whole)
                 || found
@@ -422,7 +441,7 @@ impl Reader {
                     && t.start >= r.end
                     && t.start < next_date
                     && t.start - r.end <= 32
-                    && BETWEEN.is_match(&s[r.end..t.start])
+                    && BETWEEN.get().is_match(&s[r.end..t.start])
             });
             // …or just before it ("08:30, Mon 15 Mar").
             let before = || {
@@ -430,7 +449,7 @@ impl Reader {
                     !used[*j]
                         && t.end <= r.start
                         && r.start - t.end <= 16
-                        && BETWEEN.is_match(&s[t.end..r.start])
+                        && BETWEEN.get().is_match(&s[t.end..r.start])
                 })
             };
             match after.or_else(before) {

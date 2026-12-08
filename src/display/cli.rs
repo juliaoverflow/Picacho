@@ -4985,7 +4985,7 @@ fn message_block(m: &automation::ReadMessage, markdown: bool) -> String {
             .map(|(name, value)| format!("{name}\t{}", field(value)))
             .collect()
     };
-    if let Some(body) = &m.body {
+    if let Some(body) = m.body.as_ref() {
         let body = defanged(body);
         let body = if markdown {
             match m.body_format {
@@ -5044,7 +5044,7 @@ fn draft_block(d: &automation::DraftInfo, markdown: bool) -> String {
             .map(|(name, value)| format!("{name}\t{}", field(value)))
             .collect()
     };
-    if let Some(body) = &d.body {
+    if let Some(body) = d.body.as_ref() {
         let body = if markdown {
             crate::manage::summarize::text::escape_markdown(&defanged(body))
         } else {

@@ -13,7 +13,9 @@
 //! other rule (`conversation::belongs`) leaves it alone. Kept only in the
 //! store (`store_pins.rs`'s `thread_overrides`), never sent to a server:
 //! another mail app groups as it always did.
-use crate::manage::conversation::{conversation, referenced};
+#[cfg(test)]
+use crate::manage::conversation::Facted;
+use crate::manage::conversation::{Threaded, conversation_of, referenced};
 use crate::manage::model::Mail;
 use crate::manage::store::{Store, ThreadOverrideRow};
 use anyhow::{Result, ensure};
@@ -72,6 +74,10 @@ pub struct ThreadOverrides {
 struct Overrides {
     by_message_id: HashMap<String, Arc<str>>,
     by_row: HashMap<String, Arc<str>>,
+    /// `by_message_id` by each Message-ID's `conversation::message_key`,
+    /// for lists that hold keys rather than headers (`thread_key`). Made
+    /// again whenever `by_message_id` changes (`rehash`).
+    by_message_key: HashMap<u64, Arc<str>>,
 }
 impl Overrides {
     fn explicit(&self, m: &Mail) -> Option<&str> {
@@ -85,9 +91,22 @@ impl Overrides {
     }
     fn put(&mut self, kind: u8, key: String, group: Arc<str>) {
         match kind {
-            KIND_MESSAGE_ID => self.by_message_id.insert(key, group),
+            KIND_MESSAGE_ID => {
+                self.by_message_key.insert(
+                    crate::manage::conversation::message_key(&key),
+                    group.clone(),
+                );
+                self.by_message_id.insert(key, group)
+            }
             _ => self.by_row.insert(key, group),
         };
+    }
+    fn rehash(&mut self) {
+        self.by_message_key = self
+            .by_message_id
+            .iter()
+            .map(|(k, g)| (crate::manage::conversation::message_key(k), g.clone()))
+            .collect();
     }
     fn is_empty(&self) -> bool {
         self.by_message_id.is_empty() && self.by_row.is_empty()
@@ -136,7 +155,7 @@ impl ThreadOverrides {
         if self.accounts.is_empty() {
             return m.thread_id();
         }
-        let Some(o) = self.accounts.get(&m.account) else {
+        let Some(o) = self.accounts.get(&*m.account) else {
             return m.thread_id();
         };
         if let Some(g) = o.explicit(m) {
@@ -152,6 +171,43 @@ impl ThreadOverrides {
         m.thread_id()
     }
     /// The manual conversation `m` is in (put there or replying to one).
+    /// `thread_of`, for a message as a list holds it: by its account, row
+    /// id and `ThreadFacts`.
+    pub fn thread_key(
+        &self,
+        account: &str,
+        row: &str,
+        facts: &crate::manage::conversation::ThreadFacts,
+    ) -> crate::manage::conversation::ThreadKey {
+        match self.group_of(account, row, facts) {
+            Some(g) => crate::manage::conversation::ThreadKey::of(g),
+            None => facts.server,
+        }
+    }
+    /// The manual conversation a message is in (`manual_of`), by its
+    /// account, row id and `ThreadFacts`.
+    pub fn group_of(
+        &self,
+        account: &str,
+        row: &str,
+        facts: &crate::manage::conversation::ThreadFacts,
+    ) -> Option<&str> {
+        let o = self.accounts.get(account)?;
+        let explicit = if facts.message == 0 {
+            o.by_row.get(row)
+        } else {
+            o.by_message_key.get(&facts.message)
+        };
+        if let Some(g) = explicit {
+            return Some(g);
+        }
+        facts
+            .references
+            .iter()
+            .rev()
+            .find_map(|r| o.by_message_key.get(r))
+            .map(|g| &**g)
+    }
     pub fn manual_of<'a>(&'a self, m: &'a Mail) -> Option<&'a str> {
         Some(self.thread_of(m)).filter(|t| is_manual(t))
     }
@@ -171,6 +227,7 @@ impl ThreadOverrides {
         for (kind, key) in &plan.keys {
             o.put(*kind, key.clone(), group.clone());
         }
+        o.rehash();
     }
     /// Forgets `account`'s manual conversation `group`, as the store does
     /// (`Store::forget_thread_group`).
@@ -180,6 +237,7 @@ impl ThreadOverrides {
         };
         o.by_message_id.retain(|_, g| &**g != group);
         o.by_row.retain(|_, g| &**g != group);
+        o.rehash();
         if o.is_empty() {
             self.accounts.remove(account);
         }
@@ -205,11 +263,20 @@ impl Plan {
 
 /// How many messages `rows` are, each copy of one (the same Message-ID
 /// under other folders or labels) counted once.
-fn distinct(messages: &[Mail], rows: impl IntoIterator<Item = usize>) -> usize {
-    let mut keys: HashSet<(u8, String)> = HashSet::new();
+fn distinct<T: Threaded>(messages: &[T], rows: impl IntoIterator<Item = usize>) -> usize {
+    let mut keys: HashSet<(u64, &str)> = HashSet::new();
     rows.into_iter()
-        .filter(|&i| keys.insert(key_of(&messages[i])))
+        .filter(|&i| keys.insert(identity(&messages[i])))
         .count()
+}
+
+/// What tells a message from its copies under other folders or labels:
+/// its Message-ID, else its row.
+fn identity(x: &impl Threaded) -> (u64, &str) {
+    match x.thread_facts().message {
+        0 => (0, x.thread_row()),
+        key => (key, ""),
+    }
 }
 
 /// Splits `messages[at]` off its conversation, with the replies to it in
@@ -217,58 +284,84 @@ fn distinct(messages: &[Mail], rows: impl IntoIterator<Item = usize>) -> usize {
 /// Refused where it is alone already, or where every other message of
 /// the conversation replies to it (it starts the conversation: the
 /// message that doesn't belong is split instead).
-pub fn plan_split(messages: &[Mail], at: usize, ov: &ThreadOverrides) -> Result<Plan> {
+#[cfg(test)]
+pub fn plan_split(
+    messages: &[impl crate::manage::model::Listing],
+    at: usize,
+    ov: &ThreadOverrides,
+) -> Result<Plan> {
+    plan_split_of(&Facted::all(messages), at, ov, |i| {
+        Some(key_of(&messages[i]))
+    })
+}
+
+/// `plan_split`, among messages as a list holds them: `key` gives a
+/// message's override key (`key_of`), from its row.
+pub fn plan_split_of<T: Threaded>(
+    messages: &[T],
+    at: usize,
+    ov: &ThreadOverrides,
+    key: impl Fn(usize) -> Option<(u8, String)>,
+) -> Result<Plan> {
     let m = messages
         .get(at)
-        .filter(|m| !m.pending)
+        .filter(|m| !m.thread_pending())
         .ok_or_else(|| anyhow::anyhow!(t!("threading-cant-change-conversation")))?;
-    let members = conversation(messages, m, ov);
+    let members = conversation_of(messages, m, ov);
     let whole = distinct(messages, members.iter().copied());
     ensure!(whole > 1, t!("threading-already-alone"));
     // `m` and what replies to it, and to those, within the conversation:
     // which members name each Message-ID in their References, once, then
     // followed from `m` (each member taken once: linear in the
     // conversation's references).
-    let mut replies: HashMap<&str, Vec<usize>> = HashMap::new();
-    let mut copies: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut replies: HashMap<u64, Vec<usize>> = HashMap::new();
+    let mut copies: HashMap<u64, Vec<usize>> = HashMap::new();
     for &i in &members {
-        let x = &messages[i];
-        for r in referenced(x.references()) {
+        let facts = messages[i].thread_facts();
+        for &r in &facts.references {
             replies.entry(r).or_default().push(i);
         }
-        let id = message_key(&x.message_id);
-        if !id.is_empty() {
-            copies.entry(id).or_default().push(i);
+        if facts.message != 0 {
+            copies.entry(facts.message).or_default().push(i);
         }
     }
     let mut split: HashSet<usize> = HashSet::new();
     let mut next: Vec<usize> = Vec::new();
-    let root = message_key(&m.message_id);
-    match copies.get(root).filter(|_| !root.is_empty()) {
+    let root = m.thread_facts().message;
+    match copies.get(&root).filter(|_| root != 0) {
         Some(same) => next.extend(same),
-        None => next.extend(members.iter().copied().filter(|&i| messages[i].id == m.id)),
+        None => next.extend(
+            members
+                .iter()
+                .copied()
+                .filter(|&i| messages[i].thread_row() == m.thread_row()),
+        ),
     }
     while let Some(i) = next.pop() {
         if !split.insert(i) {
             continue;
         }
-        let id = message_key(&messages[i].message_id);
-        if id.is_empty() {
+        let id = messages[i].thread_facts().message;
+        if id == 0 {
             continue;
         }
         // Its other copies, and the messages replying to it.
-        for list in [copies.get(id), replies.get(id)].into_iter().flatten() {
+        for list in [copies.get(&id), replies.get(&id)].into_iter().flatten() {
             next.extend(list.iter().copied().filter(|j| !split.contains(j)));
         }
     }
     let moved = distinct(messages, split.iter().copied());
     ensure!(moved < whole, t!("threading-starts-the-conversation"));
     ensure!(moved <= MOST_MOVED, t!("threading-conversation-too-long"));
-    let mut keys: Vec<(u8, String)> = split.into_iter().map(|i| key_of(&messages[i])).collect();
+    let mut keys = split
+        .into_iter()
+        .map(&key)
+        .collect::<Option<Vec<(u8, String)>>>()
+        .ok_or_else(|| anyhow::anyhow!(t!("threading-cant-change-conversation")))?;
     keys.sort();
     keys.dedup();
     Ok(Plan {
-        account: m.account.clone(),
+        account: m.thread_account().to_owned(),
         group: new_group(),
         keys,
         absorbed: Vec::new(),
@@ -279,11 +372,29 @@ pub fn plan_split(messages: &[Mail], at: usize, ov: &ThreadOverrides) -> Result<
 /// account) into one: the first manual conversation among them where one
 /// is (the first picked first), else a new one. Refused where they're one
 /// conversation already, or of several accounts.
-pub fn plan_merge(messages: &[Mail], picked: &[usize], ov: &ThreadOverrides) -> Result<Plan> {
+#[cfg(test)]
+pub fn plan_merge(
+    messages: &[impl crate::manage::model::Listing],
+    picked: &[usize],
+    ov: &ThreadOverrides,
+) -> Result<Plan> {
+    plan_merge_of(&Facted::all(messages), picked, ov, |i| {
+        Some(key_of(&messages[i]))
+    })
+}
+
+/// `plan_merge`, among messages as a list holds them: `key` gives a
+/// message's override key (`key_of`), from its row.
+pub fn plan_merge_of<T: Threaded>(
+    messages: &[T],
+    picked: &[usize],
+    ov: &ThreadOverrides,
+    key: impl Fn(usize) -> Option<(u8, String)>,
+) -> Result<Plan> {
     let picked: Vec<usize> = picked
         .iter()
         .copied()
-        .filter(|&i| messages.get(i).is_some_and(|m| !m.pending))
+        .filter(|&i| messages.get(i).is_some_and(|m| !m.thread_pending()))
         .collect();
     let Some(&first) = picked.first() else {
         anyhow::bail!(t!("threading-cant-change-conversation"));
@@ -292,9 +403,11 @@ pub fn plan_merge(messages: &[Mail], picked: &[usize], ov: &ThreadOverrides) -> 
         picked.len() <= MOST_PICKS,
         t!("threading-conversation-too-long")
     );
-    let account = messages[first].account.clone();
+    let account = messages[first].thread_account();
     ensure!(
-        picked.iter().all(|&i| messages[i].account == account),
+        picked
+            .iter()
+            .all(|&i| messages[i].thread_account() == account),
         t!("threading-merge-one-account")
     );
     let mut conversations: Vec<Vec<usize>> = Vec::new();
@@ -303,7 +416,7 @@ pub fn plan_merge(messages: &[Mail], picked: &[usize], ov: &ThreadOverrides) -> 
         if taken.contains(&p) {
             continue;
         }
-        let rows = conversation(messages, &messages[p], ov);
+        let rows = conversation_of(messages, &messages[p], ov);
         taken.extend(rows.iter().copied());
         if taken.len() > MOST_MOVED * 2 {
             anyhow::bail!(t!("threading-conversation-too-long"));
@@ -318,15 +431,19 @@ pub fn plan_merge(messages: &[Mail], picked: &[usize], ov: &ThreadOverrides) -> 
         distinct(messages, taken.iter().copied()) <= MOST_MOVED,
         t!("threading-conversation-too-long")
     );
+    let group_of = |i: usize| {
+        let x = &messages[i];
+        ov.group_of(x.thread_account(), x.thread_row(), x.thread_facts())
+    };
     let group = conversations
         .iter()
         .flatten()
-        .find_map(|&i| ov.manual_of(&messages[i]))
+        .find_map(|&i| group_of(i))
         .map(str::to_owned)
         .unwrap_or_else(new_group);
     let mut absorbed: Vec<String> = taken
         .iter()
-        .filter_map(|&i| ov.manual_of(&messages[i]))
+        .filter_map(|&i| group_of(i))
         .filter(|g| *g != group)
         .map(str::to_owned)
         .collect();
@@ -335,18 +452,16 @@ pub fn plan_merge(messages: &[Mail], picked: &[usize], ov: &ThreadOverrides) -> 
     // Only messages not already in it: not those put there or replying to
     // one (themselves or through what they reply to), nor those of the
     // conversations absorbed, whose overrides move to it.
-    let mut keys: Vec<(u8, String)> = taken
+    let mut keys = taken
         .iter()
-        .filter(|&&i| {
-            let thread = ov.thread_of(&messages[i]);
-            thread != group && !absorbed.iter().any(|g| g == thread)
-        })
-        .map(|&i| key_of(&messages[i]))
-        .collect();
+        .filter(|&&i| group_of(i).is_none_or(|g| g != group && !absorbed.iter().any(|a| a == g)))
+        .map(|&i| key(i))
+        .collect::<Option<Vec<(u8, String)>>>()
+        .ok_or_else(|| anyhow::anyhow!(t!("threading-cant-change-conversation")))?;
     keys.sort();
     keys.dedup();
     Ok(Plan {
-        account,
+        account: account.to_owned(),
         group,
         keys,
         absorbed,
@@ -356,11 +471,21 @@ pub fn plan_merge(messages: &[Mail], picked: &[usize], ov: &ThreadOverrides) -> 
 /// Whether merging `picked` would join conversations, as far as told
 /// cheaply (for offering it in a menu): a few messages of one account, not
 /// all in the first one's conversation. `plan_merge` decides.
-pub fn mergeable(messages: &[Mail], picked: &[usize], ov: &ThreadOverrides) -> bool {
+#[cfg(test)]
+pub fn mergeable(
+    messages: &[impl crate::manage::model::Listing],
+    picked: &[usize],
+    ov: &ThreadOverrides,
+) -> bool {
+    mergeable_of(&Facted::all(messages), picked, ov)
+}
+
+/// `mergeable`, among messages as a list holds them.
+pub fn mergeable_of<T: Threaded>(messages: &[T], picked: &[usize], ov: &ThreadOverrides) -> bool {
     let Some(&first) = picked.first() else {
         return false;
     };
-    let Some(m) = messages.get(first).filter(|m| !m.pending) else {
+    let Some(m) = messages.get(first).filter(|m| !m.thread_pending()) else {
         return false;
     };
     if picked.len() < 2
@@ -368,12 +493,12 @@ pub fn mergeable(messages: &[Mail], picked: &[usize], ov: &ThreadOverrides) -> b
         || picked.iter().any(|&i| {
             messages
                 .get(i)
-                .is_none_or(|x| x.pending || x.account != m.account)
+                .is_none_or(|x| x.thread_pending() || x.thread_account() != m.thread_account())
         })
     {
         return false;
     }
-    let together: HashSet<usize> = conversation(messages, m, ov).into_iter().collect();
+    let together: HashSet<usize> = conversation_of(messages, m, ov).into_iter().collect();
     picked.iter().any(|i| !together.contains(i))
 }
 
@@ -394,7 +519,7 @@ mod tests {
         m.set_references(refs);
         m
     }
-    fn ids(messages: &[Mail], rows: &[usize]) -> Vec<String> {
+    fn ids(messages: &[impl crate::manage::model::Listing], rows: &[usize]) -> Vec<String> {
         rows.iter().map(|&i| messages[i].id.clone()).collect()
     }
 
@@ -411,17 +536,26 @@ mod tests {
         third.set_thread_id("gm:9");
         let messages = vec![first, second, third];
         let none = ThreadOverrides::default();
-        assert_eq!(conversation(&messages, &messages[1], &none).len(), 3);
-        let plan = plan_split(&messages, 1, &none).unwrap();
+        assert_eq!(
+            conversation(&crate::manage::model::refs(&messages), &messages[1], &none).len(),
+            3
+        );
+        let plan = plan_split(&crate::manage::model::refs(&messages), 1, &none).unwrap();
         assert_eq!(plan.keys, [(KIND_MESSAGE_ID, "2@x".to_owned())]);
         let mut ov = ThreadOverrides::default();
         ov.apply(&plan);
         assert_eq!(
-            ids(&messages, &conversation(&messages, &messages[1], &ov)),
+            ids(
+                &crate::manage::model::refs(&messages),
+                &conversation(&crate::manage::model::refs(&messages), &messages[1], &ov)
+            ),
             ["2"]
         );
         assert_eq!(
-            ids(&messages, &conversation(&messages, &messages[0], &ov)),
+            ids(
+                &crate::manage::model::refs(&messages),
+                &conversation(&crate::manage::model::refs(&messages), &messages[0], &ov)
+            ),
             ["1", "3"]
         );
         // A reply to the alert split off goes with it, though Gmail
@@ -431,13 +565,28 @@ mod tests {
         let mut with_reply = messages.clone();
         with_reply.push(reply);
         assert_eq!(
-            ids(&with_reply, &conversation(&with_reply, &with_reply[3], &ov)),
+            ids(
+                &crate::manage::model::refs(&with_reply),
+                &conversation(
+                    &crate::manage::model::refs(&with_reply),
+                    &with_reply[3],
+                    &ov
+                )
+            ),
             ["2", "4"]
         );
         // Undone: one conversation again.
         ov.forget("a", &plan.group);
         assert!(ov.is_empty());
-        assert_eq!(conversation(&with_reply, &with_reply[0], &ov).len(), 4);
+        assert_eq!(
+            conversation(
+                &crate::manage::model::refs(&with_reply),
+                &with_reply[0],
+                &ov
+            )
+            .len(),
+            4
+        );
     }
 
     /// A reply whose mail app dropped In-Reply-To and changed the subject
@@ -450,27 +599,44 @@ mod tests {
             mail("3", "sounds good", "", 3),
         ];
         let none = ThreadOverrides::default();
-        assert_eq!(conversation(&messages, &messages[2], &none).len(), 1);
-        let plan = plan_merge(&messages, &[0, 2], &none).unwrap();
+        assert_eq!(
+            conversation(&crate::manage::model::refs(&messages), &messages[2], &none).len(),
+            1
+        );
+        let plan = plan_merge(&crate::manage::model::refs(&messages), &[0, 2], &none).unwrap();
         assert!(is_manual(&plan.group));
         assert_eq!(plan.keys.len(), 3);
         let mut ov = ThreadOverrides::default();
         ov.apply(&plan);
         assert_eq!(
-            ids(&messages, &conversation(&messages, &messages[2], &ov)),
+            ids(
+                &crate::manage::model::refs(&messages),
+                &conversation(&crate::manage::model::refs(&messages), &messages[2], &ov)
+            ),
             ["1", "2", "3"]
         );
         // Merging them again: one conversation already.
-        assert!(plan_merge(&messages, &[0, 2], &ov).is_err());
-        assert!(!mergeable(&messages, &[0, 2], &ov));
-        assert!(mergeable(&messages, &[0, 2], &none));
+        assert!(plan_merge(&crate::manage::model::refs(&messages), &[0, 2], &ov).is_err());
+        assert!(!mergeable(
+            &crate::manage::model::refs(&messages),
+            &[0, 2],
+            &ov
+        ));
+        assert!(mergeable(
+            &crate::manage::model::refs(&messages),
+            &[0, 2],
+            &none
+        ));
         // A later reply to the merged message joins.
         let mut more = messages.clone();
         more.push(mail("4", "Re: sounds good", "<3@x>", 4));
-        assert_eq!(conversation(&more, &more[0], &ov).len(), 4);
+        assert_eq!(
+            conversation(&crate::manage::model::refs(&more), &more[0], &ov).len(),
+            4
+        );
         // Another conversation merged in joins the same manual one.
         more.push(mail("5", "Dinner instead?", "", 5));
-        let again = plan_merge(&more, &[4, 0], &ov).unwrap();
+        let again = plan_merge(&crate::manage::model::refs(&more), &[4, 0], &ov).unwrap();
         assert_eq!(again.group, plan.group);
         assert_eq!(again.keys, [(KIND_MESSAGE_ID, "5@x".to_owned())]);
     }
@@ -485,16 +651,19 @@ mod tests {
             mail("4", "Delta", "", 4),
         ];
         let mut ov = ThreadOverrides::default();
-        let ab = plan_merge(&messages, &[0, 1], &ov).unwrap();
+        let ab = plan_merge(&crate::manage::model::refs(&messages), &[0, 1], &ov).unwrap();
         ov.apply(&ab);
-        let cd = plan_merge(&messages, &[2, 3], &ov).unwrap();
+        let cd = plan_merge(&crate::manage::model::refs(&messages), &[2, 3], &ov).unwrap();
         ov.apply(&cd);
-        let all = plan_merge(&messages, &[2, 0], &ov).unwrap();
+        let all = plan_merge(&crate::manage::model::refs(&messages), &[2, 0], &ov).unwrap();
         assert_eq!(all.group, cd.group, "the first picked's");
         assert_eq!(all.absorbed, std::slice::from_ref(&ab.group));
         assert!(all.keys.is_empty(), "absorbed, not written again");
         ov.apply(&all);
-        assert_eq!(conversation(&messages, &messages[0], &ov).len(), 4);
+        assert_eq!(
+            conversation(&crate::manage::model::refs(&messages), &messages[0], &ov).len(),
+            4
+        );
     }
 
     /// The message that starts a conversation can't be split off its own
@@ -507,13 +676,13 @@ mod tests {
             mail("2", "Re: Plans", "<1@x>", 2),
         ];
         let none = ThreadOverrides::default();
-        assert!(plan_split(&messages, 0, &none).is_err());
-        assert!(plan_split(&messages, 1, &none).is_ok());
+        assert!(plan_split(&crate::manage::model::refs(&messages), 0, &none).is_err());
+        assert!(plan_split(&crate::manage::model::refs(&messages), 1, &none).is_ok());
         messages.push(mail("3", "Other", "", 3));
-        assert!(plan_split(&messages, 2, &none).is_err());
+        assert!(plan_split(&crate::manage::model::refs(&messages), 2, &none).is_err());
         messages[2].account = "b".into();
-        assert!(plan_merge(&messages, &[0, 2], &none).is_err());
-        assert!(plan_merge(&messages, &[], &none).is_err());
+        assert!(plan_merge(&crate::manage::model::refs(&messages), &[0, 2], &none).is_err());
+        assert!(plan_merge(&crate::manage::model::refs(&messages), &[], &none).is_err());
     }
 
     /// Overrides read from the store look up by Message-ID, or by row id

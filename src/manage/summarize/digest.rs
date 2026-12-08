@@ -959,10 +959,11 @@ fn gather(
             if taken.contains(m.id.as_str()) {
                 continue;
             }
-            let mut members: Vec<&Mail> = conversation(&rows, m, &overrides)
-                .into_iter()
-                .map(|i| &rows[i])
-                .collect();
+            let mut members: Vec<&Mail> =
+                conversation(&crate::manage::model::refs(&rows), m, &overrides)
+                    .into_iter()
+                    .map(|i| &rows[i])
+                    .collect();
             if !members.iter().any(|x| x.id == m.id) {
                 members.push(m);
             }
@@ -1026,7 +1027,7 @@ fn gather(
             list.push(Item {
                 text,
                 link: Link {
-                    account: m.account.clone(),
+                    account: m.account.to_string(),
                     id: m.id.clone(),
                 },
                 vip: false,

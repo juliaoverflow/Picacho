@@ -259,7 +259,7 @@ fn write_atomically(
 /// Who a message is from, as printed: the sender's name and address.
 fn printed_from(m: &Mail) -> String {
     if m.sender.is_empty() || m.sender == m.from {
-        m.from.clone()
+        m.from.to_string()
     } else {
         format!("{} <{}>", m.sender, m.from)
     }
@@ -1442,9 +1442,8 @@ impl MailApp {
     ) {
         let found = self
             .messages
-            .iter()
-            .find(|m| m.id == id)
-            .cloned()
+            .find(&id)
+            .map(|m| m.to_mail())
             .or_else(|| self.selected_mail().filter(|m| m.id == id));
         let asked = found.and_then(|m| {
             let thread = m.thread_id().to_owned();
@@ -1471,9 +1470,9 @@ impl MailApp {
                     this.threads_completed.insert(thread);
                     let mut added = false;
                     for m in found {
-                        if !this.messages.iter().any(|x| x.id == m.id) {
+                        if !this.messages.contains(&m.id) {
                             this.thread_extras.insert(m.id.clone());
-                            this.messages.push(m);
+                            this.messages.push(m.into());
                             added = true;
                         }
                     }
@@ -1511,19 +1510,20 @@ impl MailApp {
     pub(super) fn conversation_ids(&self, id: &str) -> Vec<String> {
         let Some(m) = self
             .messages
-            .iter()
-            .find(|m| m.id == id)
-            .cloned()
+            .find(id)
+            .map(|m| m.to_mail())
             .or_else(|| self.selected_mail().filter(|m| m.id == id))
         else {
             return vec![id.to_owned()];
         };
         let rows = self.thread(&m);
-        let mut dated: Vec<(i64, &Mail)> = rows
-            .iter()
-            .filter_map(|i| self.messages.get(*i))
+        let mut dated: Vec<(i64, &Mail)> = self
+            .messages
+            .rows_at(&rows)
+            .into_iter()
+            .flatten()
             .filter(|x| !x.pending)
-            .map(|x| (x.date, x))
+            .map(|x| (x.date, &**x))
             .collect();
         if !dated.iter().any(|(_, x)| x.id == m.id) {
             dated.push((m.date, &m));
@@ -1562,7 +1562,7 @@ impl MailApp {
         {
             return *size > 1;
         }
-        let size = super::thread::conversation(&self.messages, m, self.org.threads()).len();
+        let size = self.listed_conversation(m).len();
         *self.conversation_size_cache.borrow_mut() = Some((m.id.clone(), self.list_revision, size));
         size > 1
     }
@@ -1579,15 +1579,6 @@ impl MailApp {
         cx: &mut Context<Self>,
     ) -> Option<Arc<dyn PrintSource>> {
         let open = self.selected_mail();
-        let index: HashMap<&str, usize> = if ids.len() > 1 {
-            self.messages
-                .iter()
-                .enumerate()
-                .map(|(i, m)| (m.id.as_str(), i))
-                .collect()
-        } else {
-            HashMap::new()
-        };
         let mut seen = HashSet::new();
         let mut items = Vec::new();
         let mut accounts = Vec::new();
@@ -1600,11 +1591,7 @@ impl MailApp {
                 more = true;
                 break;
             }
-            let listed = match index.get(id.as_str()) {
-                Some(i) => self.messages.get(*i),
-                None if index.is_empty() => self.messages.iter().find(|m| m.id == id),
-                None => None,
-            };
+            let listed = self.messages.find(&id).map(|m| &**m);
             let m = open
                 .as_ref()
                 .filter(|m| m.id == id && (m.body.is_some() || m.html.is_some()))
@@ -1625,7 +1612,6 @@ impl MailApp {
                 mail: m,
             });
         }
-        drop(index);
         if more {
             self.notice(
                 t!("print-only-the-first", count = printing::MAX_BATCH),
@@ -1647,9 +1633,10 @@ impl MailApp {
     /// The messages selected in the list, in the list's order.
     pub(super) fn selected_in_order(&self) -> Vec<String> {
         self.messages
+            .entries()
             .iter()
-            .filter(|m| self.selection.contains(&m.id))
-            .map(|m| m.id.clone())
+            .filter(|m| self.selection.contains(&*m.id))
+            .map(|m| m.id.to_string())
             .collect()
     }
 
@@ -1738,7 +1725,7 @@ impl MailApp {
         let item = PrintItem {
             mail: Mail {
                 subject: title,
-                html: Some(html),
+                html: Some(html).into(),
                 ..Default::default()
             },
             from: String::new(),
@@ -2643,13 +2630,20 @@ impl MailApp {
         };
         // Listed here: changed at once, as from the list.
         let ids = target.message_ids();
+        let keys: HashSet<u64> = ids
+            .iter()
+            .map(|id| crate::manage::conversation::message_key(id))
+            .filter(|&k| k != 0)
+            .collect();
         let listed: Vec<String> = self
             .messages
+            .entries()
             .iter()
             .filter(|x| {
-                ids.contains(&x.id) || (!x.message_id.is_empty() && ids.contains(&x.message_id))
+                ids.iter().any(|id| *id == *x.id)
+                    || (x.facts.message != 0 && keys.contains(&x.facts.message))
             })
-            .map(|x| x.id.clone())
+            .map(|x| x.id.to_string())
             .collect();
         if !listed.is_empty() && listed.len() == ids.len() {
             self.apply(listed, change, cx);

@@ -441,14 +441,13 @@ impl MailApp {
         let c = self.colors();
         let compact = self.org.density == crate::manage::organize::Density::Compact;
         let row_height = if compact { COMPACT_ROW } else { ROW };
-        let m = &self.messages[index];
-        if m.pending {
+        let Some(m) = self.messages.row(index).filter(|m| !m.pending) else {
             return div()
                 .h(px(row_height))
                 .overflow_hidden()
-                .child(placeholder_row(&m.id, c))
+                .child(placeholder_row(self.messages.id(index), c))
                 .into_any_element();
-        }
+        };
         let id = m.id.clone();
         let checked = self.selection.contains(&m.id);
         // The open message is marked only beside the list (a wide screen).
@@ -462,7 +461,7 @@ impl MailApp {
         let (leading, trailing) = self.swipe_acts(m);
         let sender = match self.mask_for(m) {
             Some(k) if k.sent => k.sender(),
-            _ => m.sender.clone(),
+            _ => m.sender.to_string(),
         };
         let spoken = self.spoken_row(m, &sender);
         let lead: AnyElement = if self.selecting {
@@ -782,7 +781,7 @@ impl MailApp {
         if self.selecting || !rested || dx.abs() <= dy.abs() * SWIPE_SLANT {
             return;
         }
-        let Some(m) = self.messages.iter().find(|m| m.id == id) else {
+        let Some(m) = self.messages.find(id) else {
             return;
         };
         let (leading, trailing) = self.swipe_acts(m);
@@ -809,7 +808,7 @@ impl MailApp {
 
     /// What a swipe on message `id` does when let go past the threshold.
     pub(super) fn swipe_action(&self, id: &str, toward_trailing: bool) -> Option<Action> {
-        let m = self.messages.iter().find(|m| m.id == id)?;
+        let m = self.messages.find(id)?;
         let (leading, trailing) = self.swipe_acts(m);
         let act = if toward_trailing { leading } else { trailing }?;
         let ids = vec![id.to_owned()];
@@ -1183,8 +1182,8 @@ impl MailApp {
     /// Selecting: what can be done with the picked messages.
     fn mobile_selection_bar(&self, insets: Insets, cx: &Context<Self>) -> Stateful<Div> {
         let none = self.selection.is_empty();
-        let all_read = self.selection_all(|m| !m.unread);
-        let all_starred = self.selection_all(|m| m.starred);
+        let all_read = self.selection_all(|m| !m.unread());
+        let all_starred = self.selection_all(|m| m.starred());
         // With nothing picked the tools are dimmed and do nothing.
         let tool = |id: &'static str, icon: &'static str, label: &'static str, tap: Tap| {
             let tap: Tap = if none { Rc::new(|_, _, _| {}) } else { tap };

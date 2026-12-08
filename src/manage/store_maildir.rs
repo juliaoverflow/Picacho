@@ -169,7 +169,7 @@ impl Store {
             return pack(raw);
         }
         let found = match row {
-            Some(m) => Some((m.account.clone(), Place::of(m))),
+            Some(m) => Some((m.account.to_string(), Place::of(m))),
             None => self.maildir_place(id)?,
         };
         let Some((account, place)) = found else {
@@ -189,7 +189,7 @@ impl Store {
         Ok(match data {
             Some(data) => {
                 let m: Mail = serde_json::from_str(&data)?;
-                Some((m.account.clone(), Place::of(&m)))
+                Some((m.account.to_string(), Place::of(&m)))
             }
             None => None,
         })
@@ -373,7 +373,7 @@ impl Store {
                 let m: Mail = serde_json::from_str(data)?;
                 let place = Place::of(&m);
                 let folder = folders
-                    .entry(m.account.clone())
+                    .entry(m.account.to_string())
                     .or_insert_with(|| self.account_folder(&m.account));
                 let dir = maildir::dir_for(&self.maildir_root, folder, &place);
                 let Some(to) = maildir::moved_path(&path, &dir, &place.flags) else {
@@ -472,7 +472,7 @@ impl Store {
                 let m: Mail = serde_json::from_str(data)?;
                 let place = Place::of(&m);
                 let folder = folders
-                    .entry(m.account.clone())
+                    .entry(m.account.to_string())
                     .or_insert_with(|| self.account_folder(&m.account));
                 let dir = maildir::dir_for(&self.maildir_root, folder, &place);
                 delivered.push((id.clone(), maildir::deliver(&dir, &raw, &place.flags)?));

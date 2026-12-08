@@ -229,12 +229,12 @@ fn unread_counts_and_searches_come_from_the_store() {
     let mail =
         |id: &str, a: &Account, folder: Folder, subject: &str, date: i64, unread: bool| Mail {
             id: id.into(),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             folder,
             subject: subject.into(),
             from: "bo@example.org".into(),
             sender: "Bo \u{1b}[2J".into(),
-            body: Some(format!("{subject} body text")),
+            body: Some(format!("{subject} body text")).into(),
             snippet: format!("{subject} body text"),
             date,
             unread,
@@ -309,7 +309,7 @@ fn unread_counts_and_searches_come_from_the_store() {
     store
         .save_messages(&[Mail {
             id: "w4".into(),
-            account: work.id.clone(),
+            account: work.id.as_str().into(),
             folder: Folder::Archive,
             subject: "Café Ünder the bridge".into(),
             from: "cy@example.org".into(),
@@ -409,7 +409,7 @@ fn searches_come_a_page_at_a_time() {
     store.save_account(&work).unwrap();
     let mail = |id: &str, date: i64, message_id: &str, folder: Folder| Mail {
         id: id.into(),
-        account: work.id.clone(),
+        account: work.id.as_str().into(),
         folder,
         subject: format!("Invoice {id}"),
         message_id: message_id.into(),
@@ -555,29 +555,29 @@ fn results_text_is_given_when_asked_and_allowed() {
         .save_messages(&[
             Mail {
                 id: "w1".into(),
-                account: work.id.clone(),
+                account: work.id.as_str().into(),
                 folder: Folder::Inbox,
                 subject: "Report".into(),
                 snippet: "Dear Ana, the report is attached".into(),
-                body: Some(long.clone()),
+                body: Some(long.clone()).into(),
                 date: 300,
                 ..Mail::default()
             },
             Mail {
                 id: "w2".into(),
-                account: work.id.clone(),
+                account: work.id.as_str().into(),
                 folder: Folder::Inbox,
                 subject: "Report draft".into(),
-                html: Some("<p>Hello <b>there</b></p><script>x()</script>".into()),
+                html: "<p>Hello <b>there</b></p><script>x()</script>".into(),
                 date: 200,
                 ..Mail::default()
             },
             Mail {
                 id: "p1".into(),
-                account: proton.id.clone(),
+                account: proton.id.as_str().into(),
                 folder: Folder::Inbox,
                 subject: "Report from Proton".into(),
-                body: Some("Kept in memory".into()),
+                body: "Kept in memory".into(),
                 date: 100,
                 ..Mail::default()
             },
@@ -676,10 +676,10 @@ fn texts_hide_sign_in_codes_and_secrets() {
     store
         .save_messages(&[Mail {
             id: "c1".into(),
-            account: work.id.clone(),
+            account: work.id.as_str().into(),
             folder: Folder::Inbox,
             subject: "Your verification code".into(),
-            body: Some("Your verification code is 482913. It expires soon.".into()),
+            body: "Your verification code is 482913. It expires soon.".into(),
             date: 100,
             ..Mail::default()
         }])
@@ -730,7 +730,7 @@ fn searches_count_every_match_and_never_show_a_message_twice() {
     store.save_account(&work).unwrap();
     let mail = |id: &str, date: i64, message_id: &str, folder: Folder| Mail {
         id: id.into(),
-        account: work.id.clone(),
+        account: work.id.as_str().into(),
         folder,
         subject: format!("Invoice {id}"),
         message_id: message_id.into(),

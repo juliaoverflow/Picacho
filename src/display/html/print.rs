@@ -875,7 +875,7 @@ impl Laid {
             // The body, laid out first: whether its start fits below the
             // headers decides where they go.
             let m = &item.mail;
-            let (body_html, inline) = match (&m.html, &m.body) {
+            let (body_html, inline) = match (m.html.as_ref(), m.body.as_ref()) {
                 (Some(html), _) if !html.trim().is_empty() => (html.clone(), m.inline.clone()),
                 (_, Some(text)) => (plain_body_html(text), Default::default()),
                 _ => (plain_body_html(&m.snippet), Default::default()),
@@ -1794,12 +1794,12 @@ mod tests {
             subject: "Привет · こんにちは · مرحبا — ✓".into(),
             from: "ana@example.org".into(),
             to: "bo@example.org".into(),
-            html: Some(
+            html: crate::manage::model::OptText::from(Some(
                 "<html><body><h2 style=\"color:#1a5fb4\">Formatted heading</h2>\
                  <p>日本語テスト · Кириллица · Ελληνικά · العربية</p>\
                  <img src=\"cid:dot@test\" width=\"24\" height=\"24\"></body></html>"
                     .into(),
-            ),
+            )),
             inline: Arc::new(inline),
             ..Mail::default()
         };
@@ -1827,7 +1827,7 @@ mod tests {
     fn pages_take_the_printers_paper() -> Result<()> {
         let m = Mail {
             subject: "Wide".into(),
-            body: Some("Hello".into()),
+            body: "Hello".into(),
             ..Mail::default()
         };
         let media_box = |pdf: &[u8]| -> Vec<f32> {
@@ -1867,7 +1867,7 @@ mod tests {
             mail: Mail {
                 subject: subject.into(),
                 to: "bo@example.org".into(),
-                body: Some("A short note.".into()),
+                body: "A short note.".into(),
                 ..Mail::default()
             },
             from: "ana@example.org".into(),
@@ -1971,7 +1971,7 @@ mod tests {
         let m = Mail {
             subject: "Long report".into(),
             from: "ana@example.org".into(),
-            body: Some(body),
+            body: Some(body).into(),
             ..Mail::default()
         };
         let pdf = message_pdf(&m, "ana@example.org", "Nov 24, 2026", false)?;
@@ -2120,11 +2120,11 @@ mod tests {
                 } else {
                     "Re: Audit findings".into()
                 },
-                from: format!("p{n}@example.org"),
+                from: format!("p{n}@example.org").into(),
                 to: "audit@example.org".into(),
                 message_id: format!("<audit-{n}@example.org>"),
                 date: 1_790_000_000 + n as i64 * 3600,
-                body: Some(body),
+                body: Some(body).into(),
                 ..Mail::default()
             },
             from: format!("Person {n} <p{n}@example.org>"),
@@ -2365,11 +2365,11 @@ mod tests {
             mail: Mail {
                 subject: "Site photo".into(),
                 // U+0378 is unassigned: no font has it.
-                html: Some(
+                html: crate::manage::model::OptText::from(Some(
                     "<html><body><p>Before \u{0378} after</p>\
                      <img src=\"cid:photo@test\" width=\"200\" height=\"200\"></body></html>"
                         .into(),
-                ),
+                )),
                 inline: Arc::new(inline),
                 ..Mail::default()
             },

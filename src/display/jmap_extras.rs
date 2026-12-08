@@ -125,7 +125,7 @@ impl MailApp {
                             .items_center()
                             .gap_2()
                             .child(div().id("server-identity-field").w(px(240.)).child(field(
-                                Input::new(&self.collection_name),
+                                Input::new(self.collection_name.shown(cx)),
                                 c,
                                 false,
                             )))
@@ -174,7 +174,7 @@ impl MailApp {
                     ..Default::default()
                 };
                 self.collection_name
-                    .update(cx, |i, cx| i.set_text("", w, cx));
+                    .update(w, cx, |i, w, cx| i.set_text("", w, cx));
                 self.server_identity_job(a, cx, move |b, a| {
                     b.update_jmap_identity(a, &identity, &change)
                 });
@@ -191,7 +191,7 @@ impl MailApp {
                 };
                 let name = a.name.clone();
                 self.collection_name
-                    .update(cx, |i, cx| i.set_text("", w, cx));
+                    .update(w, cx, |i, w, cx| i.set_text("", w, cx));
                 self.server_identity_job(a, cx, move |b, a| {
                     b.create_jmap_identity(a, &typed, &name).map(drop)
                 });
@@ -231,9 +231,9 @@ impl MailApp {
                 let Ok(found) = result else { return };
                 let mut added = false;
                 for m in found {
-                    if !this.messages.iter().any(|x| x.id == m.id) {
+                    if !this.messages.contains(&m.id) {
                         this.thread_extras.insert(m.id.clone());
-                        this.messages.push(m);
+                        this.messages.push(m.into());
                         added = true;
                     }
                 }
@@ -608,11 +608,17 @@ impl MailApp {
                                 .to_ascii_lowercase()
                         };
                         let wanted: Vec<String> = message_ids.iter().map(|i| bare(i)).collect();
+                        // Of the deliveries shown (a few), those of these
+                        // messages.
                         let stale: Vec<String> = this
-                            .messages
-                            .iter()
-                            .filter(|m| wanted.contains(&bare(&m.message_id)))
-                            .map(|m| m.id.clone())
+                            .deliveries
+                            .keys()
+                            .filter(|id| {
+                                this.messages
+                                    .find(id)
+                                    .is_some_and(|m| wanted.contains(&bare(&m.message_id)))
+                            })
+                            .cloned()
                             .collect();
                         for id in stale {
                             this.deliveries.remove(&id);

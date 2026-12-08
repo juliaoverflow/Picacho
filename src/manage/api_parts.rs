@@ -42,8 +42,8 @@ pub(super) fn apart_mail(listed: &Mail, parts: Parts) -> Mail {
     if next.snippet.is_empty() {
         next.snippet = crate::sync::mime::snippet(&body);
     }
-    next.body = Some(body);
-    next.html = html.filter(|h| !h.trim().is_empty());
+    next.body = Some(body).into();
+    next.html = html.filter(|h| !h.trim().is_empty()).into();
     next.set_attachments(
         files
             .into_iter()
@@ -333,8 +333,8 @@ pub(super) fn check_text_apart(
     let big = Mail {
         size: u32::try_from(api_whole_most(a) + 1).unwrap(),
         partial: false,
-        body: None,
-        html: None,
+        body: crate::manage::model::OptText::NONE,
+        html: crate::manage::model::OptText::NONE,
         ..large.clone()
     };
     b.store.save_messages(std::slice::from_ref(&big))?;

@@ -48,7 +48,7 @@ fn mailbox() -> (Arc<Store>, String, String, String) {
     let now = chrono::Utc::now().timestamp();
     let mail = |n: u32, subject: &str, body: &str, age: i64| Mail {
         id: format!("{}:INBOX:1:{n}", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid: n,
@@ -57,7 +57,7 @@ fn mailbox() -> (Arc<Store>, String, String, String) {
         to: "work@example.com".into(),
         subject: subject.into(),
         snippet: body.chars().take(80).collect(),
-        body: Some(body.into()),
+        body: body.into(),
         date: now - age,
         message_id: format!("<{n}@example.com>"),
         ..Mail::default()
@@ -158,7 +158,7 @@ fn summaries_are_off_by_default(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("summary-banner").is_none());
     assert!(shown(&view, &long, cx).is_none());
     view.read_with(cx, |this, _| {
-        let m = this.messages.iter().find(|m| m.id == long).unwrap();
+        let m = this.messages.find(&long).unwrap();
         assert!(this.summary_entries(m).is_empty());
     });
     // Summaries need Local AI on first.
@@ -206,7 +206,7 @@ fn long_mail_offers_summarize_and_conversations_catch_me_up(cx: &mut TestAppCont
     // A message's menu offers them too.
     view.read_with(cx, |this, _| {
         let entries = |id: &str| {
-            let m = this.messages.iter().find(|m| m.id == id).unwrap();
+            let m = this.messages.find(id).unwrap();
             labels(this.summary_entries(m))
         };
         assert_eq!(
@@ -490,7 +490,7 @@ fn encrypted_mail_is_summarized_in_memory_only(cx: &mut TestAppContext) {
         // Encrypted end to end, as an OpenPGP message shows before it's
         // decrypted.
         let armored = Mail {
-            body: Some("-----BEGIN PGP MESSAGE-----\n\nhQEMA…\n-----END PGP MESSAGE-----".into()),
+            body: "-----BEGIN PGP MESSAGE-----\n\nhQEMA…\n-----END PGP MESSAGE-----".into(),
             ..plain.clone()
         };
         assert!(keep_in_memory(b, &armored, false));

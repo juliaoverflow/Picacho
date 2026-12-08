@@ -33,6 +33,7 @@ use crate::manage::store::Store;
 use crate::manage::summarize::prompt::{CLOSE, OPEN, REMINDER, unfence};
 use crate::manage::summarize::{CONTEXT_TOKENS, Stopped};
 use anyhow::{Context, Result, bail, ensure};
+#[cfg(test)]
 use candle_core::quantized::gguf_file;
 use candle_core::quantized::tokenizer::TokenizerFromGguf;
 use std::path::{Path, PathBuf};
@@ -82,8 +83,8 @@ pub struct Runner {
 impl Runner {
     /// The model in the GGUF file at `path`.
     pub fn load(path: &Path) -> Result<Runner> {
-        let mut file = std::io::BufReader::new(std::fs::File::open(path)?);
-        let content = gguf_file::Content::read(&mut file)?;
+        // Its weights stay in the file, mapped (`mapped`).
+        let (mut file, content) = crate::manage::local_ai::mapped::Gguf::open(path)?;
         let tokenizer = Tokenizer::from_gguf(&content)?;
         let net = net::Qwen3::load(&content, &mut file)?;
         let stops: Vec<u32> = STOPS

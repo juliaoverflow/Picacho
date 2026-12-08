@@ -44,12 +44,12 @@ fn account(store: &Store, provider: Provider, email: &str) -> Account {
 fn mail(a: &Account, n: u32, from: &str, subject: &str, snippet: &str, age: i64) -> Mail {
     Mail {
         id: format!("{}:INBOX:1:{n}", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid: n,
         from: from.into(),
-        sender: from.split('@').next().unwrap_or_default().to_owned(),
+        sender: from.split('@').next().unwrap_or_default().to_owned().into(),
         subject: subject.into(),
         snippet: snippet.into(),
         unread: true,

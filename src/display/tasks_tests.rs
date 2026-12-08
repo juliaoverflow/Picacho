@@ -205,7 +205,7 @@ fn messages_offer_add_to_tasks(cx: &mut TestAppContext) {
     let a = store.accounts().unwrap().remove(0);
     let m = Mail {
         id: format!("{}:INBOX:1:1", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid: 1,
@@ -231,13 +231,13 @@ fn messages_offer_their_action_items_as_tasks(cx: &mut TestAppContext) {
     let a = store.accounts().unwrap().remove(0);
     let mail = |n: u32, subject: &str, body: &str| Mail {
         id: format!("{}:INBOX:1:{n}", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid: n,
         from: "bo@example.se".into(),
         subject: subject.into(),
-        body: Some(body.into()),
+        body: body.into(),
         message_id: format!("<{n}@example.se>"),
         date: chrono::Utc::now().timestamp() - i64::from(n),
         ..Mail::default()
@@ -292,12 +292,12 @@ fn extracting_action_items_needs_somewhere_to_keep_tasks(cx: &mut TestAppContext
     store.save_account(&a).unwrap();
     let m = Mail {
         id: format!("{}:INBOX:1:1", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid: 1,
         subject: "Contract".into(),
-        body: Some("Please send the contract.".into()),
+        body: "Please send the contract.".into(),
         date: chrono::Utc::now().timestamp(),
         ..Mail::default()
     };
@@ -808,13 +808,13 @@ fn action_items_fall_back_to_the_rules_when_the_model_cant_read(cx: &mut TestApp
     let a = store.accounts().unwrap().remove(0);
     let m = Mail {
         id: format!("{}:INBOX:1:1", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid: 1,
         from: "bo@example.se".into(),
         subject: "Hello".into(),
-        body: Some("Lovely weather today. See you soon.".into()),
+        body: "Lovely weather today. See you soon.".into(),
         message_id: "<1@example.se>".into(),
         date: chrono::Utc::now().timestamp(),
         ..Mail::default()

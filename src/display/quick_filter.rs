@@ -302,32 +302,47 @@ impl Criteria {
     }
 
     /// Whether `m` passes the toggles, tags and text.
+    #[cfg(test)]
     pub(super) fn keeps(&self, m: &Mail, look: &Lookup<'_>) -> bool {
-        if self.on != 0 {
-            // Opening a message reads it; it stays listed while it is open.
-            if self.is_on(Filter::Unread) && !(m.unread || look.open == Some(m.id.as_str())) {
-                return false;
-            }
-            if self.is_on(Filter::Starred) && !m.starred {
-                return false;
-            }
-            if self.is_on(Filter::Attachments) && !m.has_attachments() {
-                return false;
-            }
-            if self.is_on(Filter::Tags) && !self.tagged(m) {
-                return false;
-            }
-            if self.is_on(Filter::Contacts)
-                && !look.contacts.is_some_and(|book| in_book(&m.from, book))
-            {
-                return false;
-            }
+        self.keeps_entry(&super::ListEntry::of(m), look) && self.text_keeps(m, look)
+    }
+
+    /// Whether a message passes the toggles and tags, by its entry in the
+    /// list (`text_keeps` decides the text).
+    pub(super) fn keeps_entry(&self, e: &super::ListEntry, look: &Lookup<'_>) -> bool {
+        if self.on == 0 {
+            return true;
         }
+        // Opening a message reads it; it stays listed while it is open.
+        if self.is_on(Filter::Unread) && !(e.unread() || look.open == Some(&*e.id)) {
+            return false;
+        }
+        if self.is_on(Filter::Starred) && !e.starred() {
+            return false;
+        }
+        if self.is_on(Filter::Attachments) && !e.has_attachments() {
+            return false;
+        }
+        if self.is_on(Filter::Tags) && !self.tagged(e.labels()) {
+            return false;
+        }
+        if self.is_on(Filter::Contacts) && !look.contacts.is_some_and(|book| in_book(&e.from, book))
+        {
+            return false;
+        }
+        true
+    }
+
+    /// The text's words, lowercase.
+    pub(super) fn words(&self) -> &[String] {
+        &self.words
+    }
+    /// Whether `m` passes the text (none typed passes every message).
+    pub(super) fn text_keeps(&self, m: &Mail, look: &Lookup<'_>) -> bool {
         self.words.is_empty() || self.text_matches(m, look)
     }
 
-    fn tagged(&self, m: &Mail) -> bool {
-        let labels = m.labels();
+    fn tagged(&self, labels: &[crate::manage::shared_str::SharedStr]) -> bool {
         if self.tags.is_empty() {
             !labels.is_empty()
         } else {
@@ -501,6 +516,15 @@ impl QuickFilter {
             body: None,
             tag_choices: Vec::new(),
         }
+    }
+
+    /// The messages whose downloaded text has the bar's words (Body
+    /// scope), as `lookup` gives them, shared.
+    pub(super) fn body_hits(&self) -> Option<Arc<HashSet<String>>> {
+        self.body
+            .as_ref()
+            .filter(|(w, _)| self.criteria.body_words().as_ref() == Some(w))
+            .and_then(|(_, ids)| ids.clone())
     }
 
     /// What the list's filter looks up, besides the open message.
@@ -724,20 +748,20 @@ impl MailApp {
             self.quick.tag_choices.clear();
             return;
         }
-        let mut counts: HashMap<&str, (usize, &Mail)> = HashMap::new();
-        for m in self.messages.iter().filter(|m| !m.pending) {
+        let mut counts: HashMap<&str, (usize, &super::ListEntry)> = HashMap::new();
+        for m in self.messages.entries().iter().filter(|m| !m.pending()) {
             for l in m.labels() {
                 counts.entry(l.as_str()).or_insert((0, m)).0 += 1;
             }
         }
-        let mut found: Vec<(&str, usize, &Mail)> =
+        let mut found: Vec<(&str, usize, &super::ListEntry)> =
             counts.into_iter().map(|(l, (n, m))| (l, n, m)).collect();
         found.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
         found.truncate(MAX_TAG_CHOICES);
         let mut choices: Vec<TagChoice> = found
             .into_iter()
             .map(|(raw, _, m)| {
-                let shown = self.shown_label(m, raw);
+                let shown = self.shown_label(m.account(), raw);
                 TagChoice {
                     raw: raw.to_owned(),
                     color: self.labels.color_of(&shown),
@@ -1091,7 +1115,7 @@ mod tests {
         assert!(c.keeps(&m, &look), "in any case");
         m.from = "cy@example.com".into();
         assert!(!c.keeps(&m, &look));
-        m.from = String::new();
+        m.from = String::new().into();
         assert!(!c.keeps(&m, &look));
     }
 

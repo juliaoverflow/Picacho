@@ -20,7 +20,7 @@ fn two_accounts() -> (Arc<Store>, String, String) {
         store.save_account(&a).unwrap();
         let mut mails = demo_mail();
         for m in &mut mails {
-            m.account = a.id.clone();
+            m.account = a.id.as_str().into();
             m.id = format!("{}:{}", a.id, m.id);
         }
         store.save_messages(&mails).unwrap();
@@ -144,8 +144,8 @@ fn a_workspace_narrows_the_sidebar_all_accounts_and_notifications(cx: &mut TestA
     // Only Work's mail is announced; Home's is again with Everything.
     view.update(cx, |this, _| {
         let of = |account: &str| Mail {
-            account: account.to_owned(),
-            ..this.messages[0].clone()
+            account: account.to_owned().into(),
+            ..this.messages[0].clone().into()
         };
         assert!(this.announces(&of(&work)));
         assert!(!this.announces(&of(&home)));

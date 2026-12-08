@@ -388,7 +388,7 @@ impl Backend {
         let f = FollowUp {
             message_id,
             subject: m.subject.clone(),
-            to: m.to.clone(),
+            to: m.to.to_string(),
             sent,
             due,
             reminded: false,
@@ -503,7 +503,7 @@ impl Backend {
                         reply.sender
                     };
                     answered.push(f.message_id.clone());
-                    check.replied.push((f.clone(), who));
+                    check.replied.push((f.clone(), who.to_string()));
                 }
             }
             if !answered.is_empty() {
@@ -691,9 +691,9 @@ impl Backend {
             };
             if let Some(reply) = candidates.iter().find(|m| answers(f, &thread, &own, m)) {
                 let who = if reply.sender.trim().is_empty() {
-                    reply.from.clone()
+                    reply.from.to_string()
                 } else {
-                    reply.sender.clone()
+                    reply.sender.to_string()
                 };
                 found.push((f.message_id.clone(), who));
             }
@@ -813,7 +813,7 @@ fn answerer(header: &[u8], own: &HashSet<String>) -> Option<String> {
         .ok()?
         .extract_single_info()?;
     let m = Mail {
-        from: from.addr.clone(),
+        from: from.addr.as_str().into(),
         subject: value("Subject"),
         ..Mail::default()
     };

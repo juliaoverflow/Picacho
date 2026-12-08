@@ -37,7 +37,7 @@ impl MailApp {
         let pop = self
             .account_of(m)
             .is_some_and(|a| a.provider == Provider::Pop3);
-        let position = self.visible.iter().position(|i| self.messages[*i].id == id);
+        let position = self.visible.iter().position(|&i| self.messages.id(i) == id);
         let has_prev = position.is_some_and(|p| p > 0);
         let has_next = position.is_some_and(|p| p + 1 < self.visible.len());
         let step = |offset: isize, enabled: bool| -> Tap {

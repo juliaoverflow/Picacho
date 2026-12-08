@@ -29,7 +29,6 @@ use super::when::{Moment, Reader, When};
 use super::{Kind, Place, Segment, Source};
 use chrono::{Duration, NaiveDate, NaiveTime};
 use regex::Regex;
-use std::sync::LazyLock;
 
 /// How much of a message's text is read.
 const TEXT: usize = 40_000;
@@ -44,8 +43,9 @@ const ANCHOR_GAP: usize = 4;
 const BODY_LINES: usize = 25;
 
 /// Subjects of mail about a trip, in the languages read.
-static TRAVEL_SUBJECT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static TRAVEL_SUBJECT: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?ix)
         \bflights?\b | \bitinerar(?:y|ies)\b | \bboarding\s+pass | \be-?tickets?\b
         | \b(?:online\s+|web\s+|mobile\s+)?check[\s-]?in\s+(?:now|opens?|is\s+(?:now\s+)?open|available|for|reminder|confirmation|details)\b
@@ -69,12 +69,15 @@ static TRAVEL_SUBJECT: LazyLock<Regex> = LazyLock::new(|| {
         ",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// Subjects of mail that is no booking, though it reads like one: replies,
 /// offers, surveys, newsletters, account mail.
-static NOT_TRAVEL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static NOT_TRAVEL: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?ix)
         ^\s*(?:re|aw|sv|vs)\s*(?:\[\d+\])?\s*:
         | \bdeals?\b | \bsale\b | \b\d+\s?%\s*off\b | \bfare\s+alert | \bprice\s+(?:drop|alert|watch)
@@ -86,48 +89,66 @@ static NOT_TRAVEL: LazyLock<Regex> = LazyLock::new(|| {
         ",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// Subjects saying a booking was cancelled.
-static CANCELLED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static CANCELLED: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)\bcancel(?:l?ed|lation)\b|\bstorniert|\bstornierung|\bcancelad[oa]\b|\bcancelación|\bannul(?:é|ée|ation)\b|\bcancellat[oa]\b|\bcancellazione|\bcancelamento|\bgeannuleerd|\bannulering|取消|キャンセル",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// What a subject says of cancelling that isn't a cancellation.
-static NOT_CANCELLED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\bfree\s+cancel|\bcancel(?:lation)?\s+polic|\bcancel\s+(?:or|and)\s+change|\bhow\s+to\s+cancel")
+static NOT_CANCELLED: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(r"(?i)\bfree\s+cancel|\bcancel(?:lation)?\s+polic|\bcancel\s+(?:or|and)\s+change|\bhow\s+to\s+cancel")
         .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// Words in a message that it is about a flight.
-static FLIGHT_WORDS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static FLIGHT_WORDS: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)\bflights?\b|\bboarding\s+pass|\bairlines?\b|\bairways\b|\bairport\b|\bflug\w*|\babflug\b|\bvuelo|\baeropuerto|\bvol\b|\baéroport|\bvolo\b|\baeroporto|\bvoo\b|\bvlucht|\bluchthaven|\bpnr\b|\brecord\s+locator|\bbordkarte|\btarjeta\s+de\s+embarque|\bcarte\s+d.embarquement|\bcarta\s+d.imbarco|\bcartão\s+de\s+embarque|\binstapkaart|航班|搭乗|フライト|空港|机场",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// Words in a message that it is about a train.
-static TRAIN_WORDS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static TRAIN_WORDS: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)\btrains?\b|\brail(?:way)?\b|\bbahn\b|\bzug\b|\btren\b|\btreno\b|\btrein\b|\bsncf\b|\btgv\b|\beurostar|\bamtrak|\btrenitalia|\brenfe|\btrainline|\bplatform\b|\bgleis\b|\bvoie\b|\bbinario\b|\bstation\b|\bbahnhof|\bhbf\b|\bgare\b|\bestación|列車|新幹線|火车",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// Words in a message that it is about a hotel stay.
-static HOTEL_WORDS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static HOTEL_WORDS: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)\bhotels?\b|\bstay\b|\blodging|\baccommodation|\bresort\b|\binn\b|\bsuites?\b|\bhostel|\bmotel|\bairbnb|\bbooking\.com|\bunterkunft|\balojamiento|\bhébergement|\bhôtel|\balbergo|\bhospedagem|\bnights?\b|\bnächte|\bnoches|\bnuits|\bnotti|\bnoites|\bnachten|ホテル|酒店",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// A confirmation code after its label: "Confirmation code: ABC123",
 /// "Booking reference ABC123", "Record locator: ABC123", "PNR ABC123",
 /// "Buchungsnummer: 12345678", "Código de reserva: ABC123".
-static CONFIRMATION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static CONFIRMATION: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?x)
         (?i:\b(?:
             confirmation | booking | reservation | record\s+locator | pnr | trip | itinerary | reference
@@ -141,7 +162,9 @@ static CONFIRMATION: LazyLock<Regex> = LazyLock::new(|| {
         ",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// All-letter words of six letters a label may stand before that are no
 /// confirmation code.
@@ -154,209 +177,308 @@ const NOT_CODES: &[&str] = &[
 ];
 
 /// A flight number: an airline's designator, then up to four digits.
-static FLIGHT_NO: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b([A-Z][A-Z0-9]|[0-9][A-Z])\s?(\d{1,4})\b").expect("pattern"));
+static FLIGHT_NO: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || Regex::new(r"\b([A-Z][A-Z0-9]|[0-9][A-Z])\s?(\d{1,4})\b").expect("pattern"),
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A flight's label just before a number: "Flight", "Flight no.", "Flug".
-static FLIGHT_LABEL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static FLIGHT_LABEL: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)(?:flight|flug|vuelo|vol|volo|voo|vlucht|lot|рейс|航班|便)\s*(?:no\.?|number|nr\.?|n[º°]|\#)?\s*:?\s*$",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// What after a number makes it a time or an amount, not a flight.
-static NOT_AFTER_NUMBER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:[:.h]\d|\s?[ap]\.?m\b|\s?(?:%|kg|lbs?|km|mi|min|hrs?|nights?)\b|,\d{3})")
+static NOT_AFTER_NUMBER: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
+            r"(?i)^(?:[:.h]\d|\s?[ap]\.?m\b|\s?(?:%|kg|lbs?|km|mi|min|hrs?|nights?)\b|,\d{3})",
+        )
         .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A time just before a designator ("10:30 AM 15"): not a flight.
-static TIME_BEFORE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\d[:.]?\d*\s*$").expect("pattern"));
+static TIME_BEFORE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || Regex::new(r"\d[:.]?\d*\s*$").expect("pattern"),
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// "San Francisco (SFO) → New York (JFK)", "(SFO) to (JFK)".
-static NAMED_ROUTE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static NAMED_ROUTE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?P<a>[^()\n]{0,60}?)\(\s*(?P<ac>[A-Z]{3})\s*\)\s*(?:→|->|⇒|➔|➝|⟶|✈|–|—|-|>|›|»|\bto\b|\bnach\b|\bà\b|\ba\b|\bpara\b|\bnaar\b|\baté\b|\s)\s*(?P<b>[^()\n]{0,60}?)\(\s*(?P<bc>[A-Z]{3})\s*\)",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// "SFO → JFK", "SFO - JFK", "SFO to JFK".
-static CODE_ROUTE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"\b([A-Z]{3})\s*(?:→|->|⇒|➔|➝|⟶|✈|–|—|-|>|›|»|/|\bto\b|\bnach\b|\bà\b)\s*([A-Z]{3})\b",
-    )
-    .expect("pattern")
-});
+static CODE_ROUTE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
+            r"\b([A-Z]{3})\s*(?:→|->|⇒|➔|➝|⟶|✈|–|—|-|>|›|»|/|\bto\b|\bnach\b|\bà\b)\s*([A-Z]{3})\b",
+        )
+        .expect("pattern")
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A code in parentheses: "(SFO)".
-static PAREN_CODE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\(\s*([A-Z]{3})\s*\)").expect("pattern"));
+static PAREN_CODE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || Regex::new(r"\(\s*([A-Z]{3})\s*\)").expect("pattern"),
+    crate::manage::memory::REGEX_IDLE,
+);
 /// Three capitals standing alone.
-static BARE_CODE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b([A-Z]{3})\b").expect("pattern"));
+static BARE_CODE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || Regex::new(r"\b([A-Z]{3})\b").expect("pattern"),
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// A train number: an operator's or a service's name and its digits.
-static TRAIN_NO: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static TRAIN_NO: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"\b(ICE|IC|EC|ECE|TGV|INOUI|OUIGO|TER|RE|RB|IRE|EN|NJ|RJX?|AVE|ALVIA|AVLO|IR|FR|FA|FB|Eurostar|Thalys|Frecciarossa|Frecciargento|Frecciabianca|Italo|Amtrak|Acela|Railjet|Nightjet|Shinkansen|KTX)\s?(\d{1,5})\b",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A train's number after its label: "Train 2153", "Zug Nr. 597".
-static TRAIN_LABEL_NO: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:train|zug|tren|treno|trein|поезд)\s*(?:no\.?|number|nr\.?|n[º°]|\#)?\s*:?\s*(\d{2,5})\b")
+static TRAIN_LABEL_NO: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(r"(?i)\b(?:train|zug|tren|treno|trein|поезд)\s*(?:no\.?|number|nr\.?|n[º°]|\#)?\s*:?\s*(\d{2,5})\b")
         .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// Arrows between two places' names.
 const ARROWS: &[&str] = &["→", "->", "⇒", "➔", "➝", "⟶", "›", "»"];
 
 /// Labels of a departure's time.
-static DEPART: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static DEPART: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)\b(?:depart(?:s|ure|ing)?|leaves?|take[\s-]?off|abflug|abfahrt|salida|sale|départ|partenza|partida|vertrek|vertrekt|отправление|вылет)\b|出発|出发",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// Labels of an arrival's time.
-static ARRIVE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static ARRIVE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)\b(?:arriv(?:e|es|al|ing)|lands?|landing|ankunft|llegada|llega|arrivée|arrivo|chegada|aankomst|прибытие)\b|到着|到达",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// Labels of boarding's time.
-static BOARDING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static BOARDING: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)\b(?:boarding(?:\s+(?:time|starts?|begins?))?|boards?(?:\s+at)?|einstieg|embarque|embarquement|imbarco|instappen)\b|搭乗開始|登机时间",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// When online check-in opens.
-static CHECK_IN_OPENS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static CHECK_IN_OPENS: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)\b(?:online\s+|web\s+)?check[\s-]?in\s+(?:opens|starts|begins|is\s+(?:now\s+)?(?:open|available)|available|öffnet|abre|ouvre|apre|opent)\b",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// "24 hours before".
-static HOURS_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static HOURS_BEFORE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)\b(\d{1,3})\s*(?:hours?|hrs?|h|stunden|horas|heures|ore|uur)\s+(?:before|prior|ahead|vor|antes|avant|prima|voor)\b",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A gate after its label.
-static GATE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static GATE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i:\b(?:gate|flugsteig|puerta(?:\s+de\s+embarque)?|porte|portão|uscita)\b|ゲート|登机口)\s*(?i:no\.?|number|nr\.?)?\s*[:\#]?\s*([A-Z]?\d{1,3}[A-Z]?|[A-Z]{1,2}\d{0,3})\b",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A terminal after its label.
-static TERMINAL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i:\bterminal\b)\s*[:\#]?\s*([A-Z0-9]{1,3})\b").expect("pattern")
-});
+static TERMINAL: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || Regex::new(r"(?i:\bterminal\b)\s*[:\#]?\s*([A-Z0-9]{1,3})\b").expect("pattern"),
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A plane's seat after its label: "Seat 14C".
-static SEAT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static SEAT: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i:\b(?:seats?|sitzplatz|platz|asiento|siège|place|posto|assento|stoel)\b(?:\s+(?:no\.?|number|nr\.?))?)\s*[:\#]?\s*(\d{1,3}[A-K])\b",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A train's seat: "Seat 45", "Platz 45".
-static TRAIN_SEAT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static TRAIN_SEAT: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i:\b(?:seats?|sitzplatz|platz|asiento|siège|place|posto|assento|zitplaats)\b(?:\s+(?:no\.?|number|nr\.?))?)\s*[:\#]?\s*(\d{1,3}[A-F]?)\b",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A train's coach: "Coach 12", "Wagen 12".
-static COACH: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static COACH: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i:\b(?:coach|carriage|wagen|wagon|coche|voiture|carrozza|carruagem|rijtuig)\b)\s*[:\#]?\s*(\d{1,3}|[A-Z])\b",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A train's platform: "Platform 7", "Gleis 7a", "Voie B".
-static PLATFORM: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static PLATFORM: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i:\b(?:platform|track|gleis|voie|binario|andén|vía|plataforma|spoor|linha)\b)\s*[:\#]?\s*(\d{1,2}[a-z]?|[A-Z])\b",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A place's label at the start of a line: where from.
-static FROM_LABEL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static FROM_LABEL: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)^\s*(?:from|departure\s+(?:station|airport|city)|depart(?:s|ure|ing)?(?:\s+from)?|origin|von|abfahrtsbahnhof|startbahnhof|de|desde|origen|estación\s+de\s+salida|gare\s+de\s+départ|départ|da|partenza|stazione\s+di\s+partenza|van|vertrek|origem|saída)\s*[:\-]\s*",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A place's label at the start of a line: where to.
-static TO_LABEL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static TO_LABEL: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)^\s*(?:to|arrival\s+(?:station|airport|city)|arriv(?:e|es|al|ing)(?:\s+at)?|destination|nach|zielbahnhof|ziel|a|hacia|destino|estación\s+de\s+llegada|gare\s+d.arrivée|arrivée|arrivo|stazione\s+di\s+arrivo|naar|aankomst|chegada|para)\s*[:\-]\s*",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// An arrival marked as the next day's.
-static NEXT_DAY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\(?\+\s?1\s*(?:day)?\)?|\bnext\s+day\b|\bfolgetag\b|\bdía\s+siguiente\b|\blendemain\b|\bgiorno\s+dopo\b")
+static NEXT_DAY: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(r"(?i)\(?\+\s?1\s*(?:day)?\)?|\bnext\s+day\b|\bfolgetag\b|\bdía\s+siguiente\b|\blendemain\b|\bgiorno\s+dopo\b")
         .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// A hotel's check-in label.
-static HOTEL_IN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static HOTEL_IN: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)\b(?:check[\s-]?in(?:\s+date)?|arrival\s+date|anreise(?:datum)?|fecha\s+de\s+entrada|entrada|date\s+d.arrivée|arrivée|data\s+di\s+arrivo|inchecken|aankomstdatum|data\s+de\s+chegada|chegada)\b",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A hotel's check-out label.
-static HOTEL_OUT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static HOTEL_OUT: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)\b(?:check[\s-]?out(?:\s+date)?|departure\s+date|abreise(?:datum)?|fecha\s+de\s+salida|salida|date\s+de\s+départ|data\s+di\s+partenza|uitchecken|vertrekdatum|data\s+de\s+saída|saída)\b",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A hotel's check-in time: "Check-in time: from 3:00 PM".
-static HOTEL_IN_TIME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\bcheck[\s-]?in\s+(?:time|from|after|starts|begins|ab|desde|à\s+partir\s+de|dalle|vanaf)\b")
+static HOTEL_IN_TIME: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(r"(?i)\bcheck[\s-]?in\s+(?:time|from|after|starts|begins|ab|desde|à\s+partir\s+de|dalle|vanaf)\b")
         .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A hotel's check-out time: "Check-out by 11:00 AM".
-static HOTEL_OUT_TIME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\bcheck[\s-]?out\s+(?:time|by|before|until|bis|antes|avant|entro|vóór|voor)\b")
+static HOTEL_OUT_TIME: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
+            r"(?i)\bcheck[\s-]?out\s+(?:time|by|before|until|bis|antes|avant|entro|vóór|voor)\b",
+        )
         .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// "2 nights".
-static NIGHTS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(\d{1,2})\s*(?:nights?|nächte|nacht|noches|noche|nuits?|notti|notte|noites?|nachten)\b|(\d{1,2})泊")
+static NIGHTS: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(r"(?i)\b(\d{1,2})\s*(?:nights?|nächte|nacht|noches|noche|nuits?|notti|notte|noites?|nachten)\b|(\d{1,2})泊")
         .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A hotel's name in the subject: "Your stay at The Grand Hotel".
-static HOTEL_SUBJECT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static HOTEL_SUBJECT: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)\b(?:stay|reservation|booking|room|visit|confirmed|booked|reserved)\s+(?:at|in|@|bei|im|en|à|presso|no|na|em)\s+(?P<name>[^|!?(\[\]]{3,60}?)(?:\s*[|!?(\[]|\s+[-–—]\s|\s+(?:is|has|on|for|from|starting|confirmed)\b|[.,]?\s*$)",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A hotel's name after its label.
-static HOTEL_LABEL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static HOTEL_LABEL: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)^\s*(?:hotel|property|accommodation|lodging|unterkunft|alojamiento|hébergement|établissement|struttura|alloggio|hospedagem|accommodatie)(?:\s+name)?\s*:\s*(.{3,80})$",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// A line naming a hotel by what it is.
-static HOTEL_NAME_WORDS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(?:Hotel|Hôtel|Inn|Resort|Suites|Lodge|Hostel|Motel|Ryokan|Albergo|Pousada)\b")
+static HOTEL_NAME_WORDS: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
+            r"\b(?:Hotel|Hôtel|Inn|Resort|Suites|Lodge|Hostel|Motel|Ryokan|Albergo|Pousada)\b",
+        )
         .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// An address after its label.
-static ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static ADDRESS: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)^\s*(?:address|adresse|dirección|direccion|indirizzo|endereço|adres|anschrift|住所|地址)\s*:?\s*(.*)$",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// Booking sites, whose name in a sender is no hotel's.
 const BOOKING_SITES: &[&str] = &[
@@ -412,12 +534,12 @@ const TRAVEL_LOCALS: &[&str] = &[
 
 /// Whether a subject says the message is no booking.
 pub(super) fn rejected(subject: &str) -> bool {
-    NOT_TRAVEL.is_match(subject)
+    NOT_TRAVEL.get().is_match(subject)
 }
 
 /// Whether a subject reads like a trip's.
 pub(super) fn travel_subject(subject: &str) -> bool {
-    TRAVEL_SUBJECT.is_match(subject)
+    TRAVEL_SUBJECT.get().is_match(subject)
 }
 
 /// Whether a message is about a trip by its subject or its sender.
@@ -427,7 +549,7 @@ pub(super) fn about_travel(subject: &str, from: &str) -> bool {
 
 /// Whether a subject says a booking was cancelled.
 pub(super) fn cancelled(subject: &str) -> bool {
-    CANCELLED.is_match(subject) && !NOT_CANCELLED.is_match(subject)
+    CANCELLED.get().is_match(subject) && !NOT_CANCELLED.get().is_match(subject)
 }
 
 /// A sender's address, lowercase, from "Name <address>" or the address.
@@ -475,6 +597,7 @@ pub(super) fn confirmation(subject: &str, text: &str) -> Option<String> {
     let head: String = text.chars().take(TEXT).collect();
     [subject, head.as_str()].into_iter().find_map(|s| {
         CONFIRMATION
+            .get()
             .captures_iter(s)
             .filter_map(|c| {
                 c.name("code")
@@ -522,7 +645,7 @@ pub(super) fn from_text(subject: &str, text: &str, from: &str, sent: i64) -> Vec
     // "British Airways").
     let about = |re: &Regex| re.is_match(subject) || re.is_match(&top) || re.is_match(from);
     let mut out = Vec::new();
-    let flights = if about(&FLIGHT_WORDS) {
+    let flights = if about(&FLIGHT_WORDS.get()) {
         flights(&lines, &reader)
     } else {
         Vec::new()
@@ -532,14 +655,14 @@ pub(super) fn from_text(subject: &str, text: &str, from: &str, sent: i64) -> Vec
         .filter_map(|s| s.number.as_deref().map(super::normal_number))
         .collect();
     out.extend(flights);
-    if about(&TRAIN_WORDS) {
+    if about(&TRAIN_WORDS.get()) {
         out.extend(trains(&lines, &reader).into_iter().filter(|s| {
             s.number
                 .as_deref()
                 .is_none_or(|n| !flown.contains(&super::normal_number(n)))
         }));
     }
-    if about(&HOTEL_WORDS)
+    if about(&HOTEL_WORDS.get())
         && let Some(stay) = hotel(subject, &lines, &reader, from)
     {
         out.push(stay);
@@ -580,10 +703,10 @@ fn resolve(m: Option<Moment>, day: Option<NaiveDate>) -> Option<When> {
 fn heading_date(line: &str, r: &Reader) -> bool {
     let dates = r.dates(line);
     if dates.is_empty()
-        || DEPART.is_match(line)
-        || ARRIVE.is_match(line)
-        || BOARDING.is_match(line)
-        || CHECK_IN_OPENS.is_match(line)
+        || DEPART.get().is_match(line)
+        || ARRIVE.get().is_match(line)
+        || BOARDING.get().is_match(line)
+        || CHECK_IN_OPENS.get().is_match(line)
     {
         return false;
     }
@@ -600,7 +723,7 @@ fn heading_date(line: &str, r: &Reader) -> bool {
 /// A flight number on a line: its airline's designator and its digits, as
 /// "UA 123", and the airline's name where known.
 fn flight_number(line: &str) -> Option<(String, Option<&'static str>)> {
-    for c in FLIGHT_NO.captures_iter(line) {
+    for c in FLIGHT_NO.get().captures_iter(line) {
         let whole = c.get(0)?;
         let code = &c[1];
         if !code.bytes().any(|b| b.is_ascii_uppercase()) {
@@ -608,13 +731,13 @@ fn flight_number(line: &str) -> Option<(String, Option<&'static str>)> {
         }
         let before = &line[..whole.start()];
         let after = &line[whole.end()..];
-        if NOT_AFTER_NUMBER.is_match(after) {
+        if NOT_AFTER_NUMBER.get().is_match(after) {
             continue;
         }
-        let labelled = FLIGHT_LABEL.is_match(before);
+        let labelled = FLIGHT_LABEL.get().is_match(before);
         let airline = places::airline(code);
         let known = airline.is_some() && !AMBIGUOUS_AIRLINES.contains(&code);
-        if !(labelled || known) || (!labelled && TIME_BEFORE.is_match(before)) {
+        if !(labelled || known) || (!labelled && TIME_BEFORE.get().is_match(before)) {
             continue;
         }
         let digits = c[2].trim_start_matches('0');
@@ -634,7 +757,7 @@ fn place_name(raw: &str) -> Option<String> {
         .next()
         .unwrap_or(raw)
         .trim();
-    let raw = FROM_LABEL.replace(raw, "");
+    let raw = FROM_LABEL.get().replace(raw, "");
     let raw = raw
         .trim_start_matches(|c: char| !c.is_alphabetic())
         .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, ',' | '-' | '–' | '—' | '→'));
@@ -651,7 +774,7 @@ fn airport_like(code: &str, strict: bool) -> bool {
 
 /// The airports a line says a flight goes between.
 fn route(line: &str, numbered: bool) -> Option<(Place, Place)> {
-    if let Some(c) = NAMED_ROUTE.captures(line) {
+    if let Some(c) = NAMED_ROUTE.get().captures(line) {
         let (a, b) = (&c["ac"], &c["bc"]);
         if a != b {
             return Some((
@@ -666,7 +789,7 @@ fn route(line: &str, numbered: bool) -> Option<(Place, Place)> {
             ));
         }
     }
-    for c in CODE_ROUTE.captures_iter(line) {
+    for c in CODE_ROUTE.get().captures_iter(line) {
         let (a, b) = (&c[1], &c[2]);
         if a == b {
             continue;
@@ -683,6 +806,7 @@ fn route(line: &str, numbered: bool) -> Option<(Place, Place)> {
     // Two known airports on one line with a time or flight number: a row of
     // a table ("SFO 08:30 JFK 17:05").
     let codes: Vec<&str> = BARE_CODE
+        .get()
         .captures_iter(line)
         .filter_map(|c| c.get(1).map(|m| m.as_str()))
         .filter(|c| airport_like(c, true))
@@ -700,7 +824,7 @@ fn route(line: &str, numbered: bool) -> Option<(Place, Place)> {
 fn labelled_airport(line: &str, label: &Regex) -> Option<Place> {
     let m = label.find(line)?;
     let rest = &line[m.end()..];
-    let c = PAREN_CODE.captures(rest)?;
+    let c = PAREN_CODE.get().captures(rest)?;
     let code = c.get(1)?;
     Some(Place {
         code: Some(code.as_str().to_owned()),
@@ -862,25 +986,25 @@ fn times(
     let mut day: Option<NaiveDate> = None;
     for i in from..=to {
         let line = lines[i];
-        if CHECK_IN_OPENS.is_match(line) {
+        if CHECK_IN_OPENS.get().is_match(line) {
             if check_in.is_none() {
-                check_in = labelled(lines, i, &CHECK_IN_OPENS).and_then(|v| r.first(v));
+                check_in = labelled(lines, i, &CHECK_IN_OPENS.get()).and_then(|v| r.first(v));
             }
-            if let Some(c) = HOURS_BEFORE.captures(line) {
+            if let Some(c) = HOURS_BEFORE.get().captures(line) {
                 hours_before = c[1].parse().ok().filter(|h: &i64| (1..=72).contains(h));
             }
             continue;
         }
-        if BOARDING.is_match(line) && !DEPART.is_match(line) {
+        if BOARDING.get().is_match(line) && !DEPART.get().is_match(line) {
             if boarding.is_none() {
-                boarding = labelled(lines, i, &BOARDING).and_then(|v| r.first(v));
+                boarding = labelled(lines, i, &BOARDING.get()).and_then(|v| r.first(v));
             }
             continue;
         }
-        if let Some(m) = labelled(lines, i, &DEPART).and_then(|v| r.first(v)) {
+        if let Some(m) = labelled(lines, i, &DEPART.get()).and_then(|v| r.first(v)) {
             departs.push(m);
         }
-        if let Some(m) = labelled(lines, i, &ARRIVE).and_then(|v| r.first(v)) {
+        if let Some(m) = labelled(lines, i, &ARRIVE.get()).and_then(|v| r.first(v)) {
             arrives.push((m, i));
         }
         for (m, _) in r.moments(line) {
@@ -929,7 +1053,7 @@ fn times(
         let mut w = resolve(Some(m), start_day)?;
         if matches!(m, Moment::Time(_))
             && let Some(s) = start
-            && (w.local < s.local || NEXT_DAY.is_match(lines[line]))
+            && (w.local < s.local || NEXT_DAY.get().is_match(lines[line]))
         {
             w.local += Duration::days(1);
         }
@@ -992,10 +1116,10 @@ fn flights(lines: &[&str], r: &Reader) -> Vec<Segment> {
             None => {
                 s.from = lines[from..=to]
                     .iter()
-                    .find_map(|l| labelled_airport(l, &FROM_LABEL));
+                    .find_map(|l| labelled_airport(l, &FROM_LABEL.get()));
                 s.to = lines[from..=to]
                     .iter()
-                    .find_map(|l| labelled_airport(l, &TO_LABEL));
+                    .find_map(|l| labelled_airport(l, &TO_LABEL.get()));
             }
         }
         let t = times(lines, from, to, r, day_before);
@@ -1003,9 +1127,9 @@ fn flights(lines: &[&str], r: &Reader) -> Vec<Segment> {
         s.end = t.end;
         s.boarding = t.boarding;
         s.check_in = t.check_in;
-        s.gate = value(lines, from, to, &GATE);
-        s.terminal = value(lines, from, to, &TERMINAL);
-        s.seat = value(lines, from, to, &SEAT);
+        s.gate = value(lines, from, to, &GATE.get());
+        s.terminal = value(lines, from, to, &TERMINAL.get());
+        s.seat = value(lines, from, to, &SEAT.get());
         if let Some(start) = s.start {
             day_before = Some(start.day());
             out.push(s);
@@ -1016,13 +1140,13 @@ fn flights(lines: &[&str], r: &Reader) -> Vec<Segment> {
 
 /// A train number on a line ("ICE 597", or "Train 2153" as "2153").
 fn train_number(line: &str) -> Option<String> {
-    if let Some(c) = TRAIN_NO.captures(line) {
+    if let Some(c) = TRAIN_NO.get().captures(line) {
         let after = &line[c.get(0)?.end()..];
-        if !NOT_AFTER_NUMBER.is_match(after) {
+        if !NOT_AFTER_NUMBER.get().is_match(after) {
             return Some(format!("{} {}", &c[1], &c[2]));
         }
     }
-    TRAIN_LABEL_NO.captures(line).map(|c| c[1].to_owned())
+    TRAIN_LABEL_NO.get().captures(line).map(|c| c[1].to_owned())
 }
 
 /// A station's name as a line writes it, without times and dates.
@@ -1031,8 +1155,8 @@ fn station(raw: &str, r: &Reader) -> Option<Place> {
     for (_, range) in r.moments(raw).iter().rev() {
         text.replace_range(range.clone(), " ");
     }
-    let text = FROM_LABEL.replace(&text, "").into_owned();
-    let text = TO_LABEL.replace(&text, "").into_owned();
+    let text = FROM_LABEL.get().replace(&text, "").into_owned();
+    let text = TO_LABEL.get().replace(&text, "").into_owned();
     let name = text.trim_matches(|c: char| {
         c.is_whitespace() || matches!(c, ',' | '-' | '–' | '—' | '|' | ':' | '·')
     });
@@ -1076,16 +1200,16 @@ fn trains(lines: &[&str], r: &Reader) -> Vec<Segment> {
                         labelled(lines, i, label).and_then(|v| station(v, r))
                     })
                 };
-                s.from = labelled_station(&FROM_LABEL);
-                s.to = labelled_station(&TO_LABEL);
+                s.from = labelled_station(&FROM_LABEL.get());
+                s.to = labelled_station(&TO_LABEL.get());
             }
         }
         let t = times(lines, from, to, r, day_before);
         s.start = t.start;
         s.end = t.end;
-        s.platform = value(lines, from, to, &PLATFORM);
-        let coach = value(lines, from, to, &COACH);
-        let seat = value(lines, from, to, &TRAIN_SEAT);
+        s.platform = value(lines, from, to, &PLATFORM.get());
+        let coach = value(lines, from, to, &COACH.get());
+        let seat = value(lines, from, to, &TRAIN_SEAT.get());
         s.seat = match (coach, seat) {
             (Some(coach), Some(seat)) => Some(t!("trips-coach-seat", coach = coach, seat = seat)),
             (None, seat) => seat,
@@ -1115,11 +1239,11 @@ fn hotel(subject: &str, lines: &[&str], r: &Reader, from: &str) -> Option<Segmen
             }
         })
     };
-    let (mut check_in, in_line) = day_of(&HOTEL_IN, Some(&CHECK_IN_OPENS))?;
-    let mut check_out = day_of(&HOTEL_OUT, None).map(|(w, _)| w);
+    let (mut check_in, in_line) = day_of(&HOTEL_IN.get(), Some(&CHECK_IN_OPENS.get()))?;
+    let mut check_out = day_of(&HOTEL_OUT.get(), None).map(|(w, _)| w);
     if check_out.is_none() {
         let nights = lines.iter().find_map(|l| {
-            let c = NIGHTS.captures(l)?;
+            let c = NIGHTS.get().captures(l)?;
             c.get(1).or_else(|| c.get(2))?.as_str().parse::<i64>().ok()
         });
         check_out = nights
@@ -1141,11 +1265,11 @@ fn hotel(subject: &str, lines: &[&str], r: &Reader, from: &str) -> Option<Segmen
         })
     };
     if check_in.date_only
-        && let Some(t) = labelled_time(&HOTEL_IN_TIME)
+        && let Some(t) = labelled_time(&HOTEL_IN_TIME.get())
     {
         check_in = When::at(check_in.day(), t);
     }
-    let check_out = match (check_out.date_only, labelled_time(&HOTEL_OUT_TIME)) {
+    let check_out = match (check_out.date_only, labelled_time(&HOTEL_OUT_TIME.get())) {
         (true, Some(t)) => When::at(check_out.day(), t),
         _ => check_out,
     };
@@ -1153,19 +1277,23 @@ fn hotel(subject: &str, lines: &[&str], r: &Reader, from: &str) -> Option<Segmen
     s.start = Some(check_in);
     s.end = Some(check_out);
     s.name = HOTEL_SUBJECT
+        .get()
         .captures(subject)
         .and_then(|c| super::clean(&c["name"]))
         .or_else(|| {
-            lines
-                .iter()
-                .find_map(|l| HOTEL_LABEL.captures(l).and_then(|c| super::clean(&c[1])))
+            lines.iter().find_map(|l| {
+                HOTEL_LABEL
+                    .get()
+                    .captures(l)
+                    .and_then(|c| super::clean(&c[1]))
+            })
         })
         .or_else(|| {
             // A short line near the top naming a hotel by what it is.
             lines[..in_line.min(20)]
                 .iter()
                 .find(|l| {
-                    HOTEL_NAME_WORDS.is_match(l)
+                    HOTEL_NAME_WORDS.get().is_match(l)
                         && l.chars().count() <= 60
                         && l.split_whitespace().count() <= 7
                         && !l.contains(['.', '!', '?', ':'])
@@ -1181,7 +1309,7 @@ fn hotel(subject: &str, lines: &[&str], r: &Reader, from: &str) -> Option<Segmen
         s.provider = sender;
     }
     s.address = (0..lines.len()).find_map(|i| {
-        let c = ADDRESS.captures(lines[i])?;
+        let c = ADDRESS.get().captures(lines[i])?;
         let value = c[1].trim();
         let value = if value.is_empty() {
             lines.get(i + 1)?.trim()

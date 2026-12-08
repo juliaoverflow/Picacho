@@ -65,7 +65,7 @@ fn mail_store() -> (Store, PathBuf, PathBuf) {
     let mail = |id: &str, files: Vec<Attachment>| {
         let mut m = Mail {
             id: id.into(),
-            account: work.id.clone(),
+            account: work.id.as_str().into(),
             folder: Folder::Inbox,
             subject: "Invoice".into(),
             date: 100,

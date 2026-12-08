@@ -60,7 +60,7 @@ fn a_panel_floats_over_the_view_and_moves_between_places(cx: &mut TestAppContext
     // Full size, then a panel again: the text stays.
     view.update_in(cx, |this, w, cx| {
         this.contact_name
-            .update(cx, |i, cx| i.set_text("Rae Park", w, cx))
+            .update(w, cx, |i, w, cx| i.set_text("Rae Park", w, cx))
     });
     act(&view, place(ItemKind::Contact, ItemPlace::Maximized), cx);
     frame(cx);
@@ -180,7 +180,7 @@ fn an_editor_moves_to_its_own_window_and_back_with_what_was_written(cx: &mut Tes
     act(&view, Action::NewEvent, cx);
     view.update_in(cx, |this, w, cx| {
         this.event_title
-            .update(cx, |i, cx| i.set_text("Standup", w, cx))
+            .update(w, cx, |i, w, cx| i.set_text("Standup", w, cx))
     });
     let windows = cx.update(|_, cx| cx.windows().len());
     let made_here = view.read_with(cx, |this, _| this.event_title.entity_id());
@@ -196,7 +196,7 @@ fn an_editor_moves_to_its_own_window_and_back_with_what_was_written(cx: &mut Tes
     });
     view.update_in(cx, |this, w, cx| {
         this.event_location
-            .update(cx, |i, cx| i.set_text("Room 4", w, cx))
+            .update(w, cx, |i, w, cx| i.set_text("Room 4", w, cx))
     });
     // Back into the main window: its window closes, its fields made here.
     let in_window = view.read_with(cx, |this, _| this.event_title.entity_id());
@@ -246,7 +246,7 @@ fn an_editor_in_its_own_window_closes_it_when_done(cx: &mut TestAppContext) {
     // Its fields are the main window's again.
     view.update_in(cx, |this, w, cx| {
         this.contact_name
-            .update(cx, |i, cx| i.set_text("Bo", w, cx))
+            .update(w, cx, |i, w, cx| i.set_text("Bo", w, cx))
     });
     view.read_with(cx, |this, cx| {
         assert_eq!(this.contact_name.read(cx).value().as_ref(), "Bo");
@@ -312,7 +312,7 @@ fn several_values_get_a_field_each_with_add_and_remove(cx: &mut TestAppContext) 
     type_row(&view, MultiField::ContactEmails, 0, "rae@example.com", cx);
     view.update_in(cx, |this, w, cx| {
         this.contact_name
-            .update(cx, |i, cx| i.set_text("Rae Park", w, cx))
+            .update(w, cx, |i, w, cx| i.set_text("Rae Park", w, cx))
     });
     act(&view, Action::SaveContact, cx);
     let cards = view.read_with(cx, |this, _| this.backend.contacts());
@@ -452,5 +452,42 @@ fn event_notes_keep_their_lines_in_a_window_and_back(cx: &mut TestAppContext) {
             "Agenda:\n1. Budget\n2. Hiring",
             "no line added"
         );
+    });
+}
+
+/// A contact's fields aren't made with the window, but the first frame the
+/// editor is shown in has them, typed into as any field; read before, they
+/// are empty.
+#[gpui::test]
+fn editor_fields_are_made_when_first_shown(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    view.read_with(cx, |this, cx| {
+        assert!(
+            this.contact_name.made().is_none(),
+            "not made with the window"
+        );
+        assert!(this.contact_org.made().is_none());
+        assert_eq!(this.contact_name.text(cx), "");
+        assert_eq!(MailApp::value(&this.contact_org, cx), "");
+    });
+    act(&view, Action::NewContact, cx);
+    frame(cx);
+    // The frame drawn shows the real field, with its placeholder.
+    assert!(cx.debug_bounds("contact-name").is_some());
+    view.read_with(cx, |this, cx| {
+        let made = this.contact_name.made().expect("made when shown");
+        assert_eq!(
+            made.read(cx).presentation().placeholder().as_ref(),
+            t!("ui-name").as_ref() as &str
+        );
+        assert!(this.contact_org.made().is_some());
+        // Fields of pages never opened still aren't made.
+        assert!(this.calendar_url.made().is_none());
+    });
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.contact_name, "Rae Park", w, cx)
+    });
+    view.read_with(cx, |this, cx| {
+        assert_eq!(this.contact_name.text(cx), "Rae Park");
     });
 }

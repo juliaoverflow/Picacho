@@ -17,12 +17,12 @@ fn mailbox() -> (Arc<Store>, String) {
     store.save_account(&a).unwrap();
     let mail = |id: &str, from: &str, sender: &str, date: i64| Mail {
         id: format!("{}:{id}", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         from: from.into(),
         sender: sender.into(),
         subject: format!("Message {id}"),
-        body: Some("Text".into()),
+        body: "Text".into(),
         message_id: format!("<{id}@x>"),
         date,
         ..Mail::default()

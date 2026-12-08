@@ -17,7 +17,7 @@ fn mailbox() -> (Arc<Store>, String) {
     store.save_account(&a).unwrap();
     let m = Mail {
         id: format!("{}:INBOX:1:1", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid: 1,
@@ -26,7 +26,7 @@ fn mailbox() -> (Arc<Store>, String) {
         to: "work@example.com".into(),
         subject: "Thursday".into(),
         snippet: "See you Thursday.".into(),
-        body: Some("See you Thursday at three. Bring the slides.\n\nTom".into()),
+        body: "See you Thursday at three. Bring the slides.\n\nTom".into(),
         date: chrono::Utc::now().timestamp() - 60,
         message_id: "<1@example.com>".into(),
         ..Mail::default()

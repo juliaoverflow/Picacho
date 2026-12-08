@@ -355,7 +355,7 @@ impl Backend {
                 list.push(Snoozed {
                     message_id: m.message_id.trim().to_owned(),
                     subject: m.subject.clone(),
-                    sender: m.sender.clone(),
+                    sender: m.sender.to_string(),
                     until,
                     folder: folder.clone(),
                     ids: Vec::new(),
@@ -559,7 +559,7 @@ impl Backend {
             list.push(Snoozed {
                 message_id: m.message_id.trim().to_owned(),
                 subject: m.subject.clone(),
-                sender: m.sender.clone(),
+                sender: m.sender.to_string(),
                 until,
                 folder: folder.clone(),
                 ids: super::proton::proton_id(a, m)
@@ -594,7 +594,7 @@ impl Backend {
             list.push(Snoozed {
                 message_id: m.message_id.trim().to_owned(),
                 subject: m.subject.clone(),
-                sender: m.sender.clone(),
+                sender: m.sender.to_string(),
                 until,
                 folder: folder.clone(),
                 ids: super::zero_access::za_id(a, m)
@@ -795,7 +795,7 @@ impl Backend {
             list.push(Snoozed {
                 message_id: m.message_id.trim().to_owned(),
                 subject: m.subject.clone(),
-                sender: m.sender.clone(),
+                sender: m.sender.to_string(),
                 until,
                 folder: folder.clone(),
                 ids: id.into_iter().collect(),
@@ -931,7 +931,7 @@ impl Backend {
             list.push(Snoozed {
                 message_id: m.message_id.trim().to_owned(),
                 subject: m.subject.clone(),
-                sender: m.sender.clone(),
+                sender: m.sender.to_string(),
                 until,
                 folder: folder.clone(),
                 ids: super::jmap::jmap_id(a, m)

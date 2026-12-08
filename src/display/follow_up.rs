@@ -28,7 +28,7 @@ impl MailApp {
             return None;
         }
         self.follow_ups
-            .get(&m.account)?
+            .get(&*m.account)?
             .iter()
             .find(|f| f.message_id == id)
     }
@@ -200,7 +200,7 @@ impl MailApp {
 
     /// Asks when to be reminded if sent message `id` gets no reply.
     pub(super) fn follow_up_menu(&mut self, id: String, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
+        let Some(m) = self.messages.find(&id).cloned() else {
             return;
         };
         if m.message_id.trim().is_empty() {
@@ -243,7 +243,7 @@ impl MailApp {
     }
     /// Reminds about sent message `id` at `due` if nobody has replied by then.
     pub(super) fn wait_for_reply(&mut self, id: String, due: i64, cx: &mut Context<Self>) {
-        let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
+        let Some(m) = self.messages.find(&id).cloned() else {
             return;
         };
         let Some(a) = self.account_of(&m) else {
@@ -317,7 +317,7 @@ impl MailApp {
                 "stop-waiting",
                 t!("follow-up-stop-waiting"),
                 "close",
-                Action::StopWaiting(m.account.clone(), f.message_id.clone()),
+                Action::StopWaiting(m.account.to_string(), f.message_id.clone()),
                 false,
                 cx,
             )
@@ -387,15 +387,16 @@ impl MailApp {
         self.layout = None;
         let generation = self.load_generation;
         self.cache_loading = true;
-        let job = self.list_job(Folder::Sent.into());
+        let readying = self.readying(cx);
+        let job = self.list_job(Folder::Sent.into(), readying);
         self.list_task(cx, job, move |this, result, cx| {
             if generation != this.load_generation {
                 return;
             }
             this.cache_loading = false;
-            if let Ok((ms, layout, key)) = result {
+            if let Ok((built, layout, key)) = result {
                 this.layout = layout;
-                this.set_messages(ms, cx);
+                this.set_built(built, cx);
                 this.listed = Some(key);
             }
             // Sent is checked, so mail just sent is listed.

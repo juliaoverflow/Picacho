@@ -223,8 +223,13 @@ impl Backend {
             Some(cached) => cached,
             None => Mail {
                 id,
-                account: a.id.clone(),
-                from: m.from.as_ref().map(|f| f.email.clone()).unwrap_or_default(),
+                account: a.id.as_str().into(),
+                from: m
+                    .from
+                    .as_ref()
+                    .map(|f| f.email.clone())
+                    .unwrap_or_default()
+                    .into(),
                 sender: m
                     .from
                     .as_ref()
@@ -235,9 +240,10 @@ impl Backend {
                             f.name.trim().to_owned()
                         }
                     })
-                    .unwrap_or_default(),
-                to: shown(&m.to),
-                reply_to: shown(&m.reply_to),
+                    .unwrap_or_default()
+                    .into(),
+                to: shown(&m.to).into(),
+                reply_to: shown(&m.reply_to).into(),
                 subject: if m.subject.is_empty() {
                     "(No subject)".into()
                 } else {
@@ -271,7 +277,7 @@ impl Backend {
             }
         }));
         mail.folder = folder;
-        mail.remote_folder = remote;
+        mail.remote_folder = remote.into();
         mail.unread = !m.read;
         mail.starred = m.flagged;
         mail.set_pinned(m.pinned);
@@ -596,7 +602,7 @@ impl Backend {
                             .labels()
                             .iter()
                             .filter(|l| !l.eq_ignore_ascii_case(name))
-                            .cloned()
+                            .map(|l| l.to_string())
                             .collect();
                         if *on {
                             labels.push(name.clone());

@@ -146,7 +146,7 @@ fn messages_offer_add_to_notes_and_keep_notes_of_their_own(cx: &mut TestAppConte
     store.save_account(&a).unwrap();
     let m = Mail {
         id: format!("{}:INBOX:1:1", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         from: "bo@example.se".into(),
         subject: "Invoice".into(),

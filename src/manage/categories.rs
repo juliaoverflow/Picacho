@@ -530,9 +530,17 @@ pub struct Sorter {
     pub known: Arc<Known>,
     /// The inbox category model, where Settings → Local AI turned it on.
     pub ai: Option<SortingAi>,
-    /// By message id: the fingerprint it had when looked at, and what was
-    /// found.
-    contents: HashMap<String, (u64, Content)>,
+    /// By message id (`content_key`: its keyed hash, a word where the id
+    /// took several, for every message of a long list): the fingerprint it
+    /// had when looked at, and what was found.
+    contents: HashMap<u64, (u64, Content)>,
+}
+
+/// A message id as `Sorter::contents` keys it: hashed, keyed afresh in each
+/// process. Two ids that hash the same would also need the same
+/// fingerprint to be taken for each other.
+fn content_key(id: &str) -> u64 {
+    crate::manage::conversation::hash_key(id)
 }
 
 /// The inbox category model as a `Sorter` holds it: one is another while
@@ -556,7 +564,7 @@ impl Sorter {
     /// What was found in `m`, if it hasn't changed since.
     pub fn content(&self, m: &Mail) -> Option<Content> {
         self.contents
-            .get(&m.id)
+            .get(&content_key(&m.id))
             .filter(|(fingerprint, _)| *fingerprint == Content::fingerprint(m))
             .map(|(_, c)| *c)
     }
@@ -643,7 +651,11 @@ impl Sorter {
         let this = &*self;
         let needs: Vec<Need> = in_parts(&messages, |m| {
             let fingerprint = Content::fingerprint(m);
-            match this.contents.get(&m.id).filter(|(f, _)| *f == fingerprint) {
+            match this
+                .contents
+                .get(&content_key(&m.id))
+                .filter(|(f, _)| *f == fingerprint)
+            {
                 Some((_, c)) if this.looked_closely(c) => Need::Nothing,
                 Some(_) => Need::Whole,
                 None => Need::First(fingerprint),
@@ -660,7 +672,8 @@ impl Sorter {
             .collect();
         let looks = in_parts(&first, |(m, _)| Content::quick(m));
         for ((m, fingerprint), look) in first.into_iter().zip(looks) {
-            self.contents.insert(m.id.clone(), (fingerprint, look));
+            self.contents
+                .insert(content_key(&m.id), (fingerprint, look));
         }
         messages
             .into_iter()
@@ -672,17 +685,18 @@ impl Sorter {
     /// Keeps what whole looks found: (message id, fingerprint, content).
     pub fn keep(&mut self, found: Vec<(String, u64, Content)>) {
         for (id, fingerprint, content) in found {
-            self.contents.insert(id, (fingerprint, content));
+            self.contents
+                .insert(content_key(&id), (fingerprint, content));
         }
     }
     /// Forgets messages no longer listed, once there are many more of them
     /// than listed ones.
-    pub fn forget_unlisted(&mut self, listed: &[Mail]) {
-        if self.contents.len() <= 2 * listed.len() + 1000 {
+    pub fn forget_unlisted<'a>(&mut self, count: usize, listed: impl Iterator<Item = &'a str>) {
+        if self.contents.len() <= 2 * count + 1000 {
             return;
         }
-        let ids: HashSet<&str> = listed.iter().map(|m| m.id.as_str()).collect();
-        self.contents.retain(|id, _| ids.contains(id.as_str()));
+        let ids: HashSet<u64> = listed.map(content_key).collect();
+        self.contents.retain(|id, _| ids.contains(id));
     }
 }
 
@@ -722,9 +736,12 @@ fn in_parts<T: Sync, R: Send>(items: &[T], look: impl Fn(&T) -> R + Sync) -> Vec
 /// Whole looks at `messages` (`Content::of_with`, asking `ai` too where
 /// given), with their fingerprints, on as many threads as are useful: what
 /// the window asks for in the background as new mail is listed.
-pub fn look_closely(messages: &[Mail], ai: Option<&Ai>) -> Vec<(String, u64, Content)> {
+pub fn look_closely<M: crate::manage::model::Listing>(
+    messages: &[M],
+    ai: Option<&Ai>,
+) -> Vec<(String, u64, Content)> {
     const PART: usize = 256;
-    let look = |part: &[Mail]| -> Vec<(String, u64, Content)> {
+    let look = |part: &[M]| -> Vec<(String, u64, Content)> {
         part.iter()
             .map(|m| {
                 (
@@ -2243,7 +2260,7 @@ mod tests {
         assert_eq!(sorter.tab(&receipt), Category::Updates);
         let wanted: Vec<Mail> = sorter.look_quickly(&listed).into_iter().cloned().collect();
         assert_eq!(wanted.len(), 2);
-        sorter.keep(look_closely(&wanted, None));
+        sorter.keep(look_closely(&crate::manage::model::refs(&wanted), None));
         assert_eq!(sorter.tab(&receipt), Category::Transactions);
         assert_eq!(sorter.tab(&person), Category::Primary);
         assert!(sorter.look_quickly(&listed).is_empty());
@@ -2258,14 +2275,14 @@ mod tests {
                 ..listed[i % 2].clone()
             })
             .collect();
-        let found = look_closely(&many, None);
+        let found = look_closely(&crate::manage::model::refs(&many), None);
         assert_eq!(found.len(), many.len());
         assert!(found.iter().all(|(id, _, c)| {
             let i: usize = id[1..].parse().unwrap();
             c.complete && (c.transaction == i.is_multiple_of(2))
         }));
         sorter.keep(found);
-        sorter.forget_unlisted(&listed);
+        sorter.forget_unlisted(listed.len(), listed.iter().map(|m| m.id.as_str()));
         assert!(sorter.content(&person).is_some() && sorter.contents.len() == 2);
     }
 
@@ -2288,7 +2305,10 @@ mod tests {
         store
             .save_messages(&[receipt.clone(), other.clone()])
             .unwrap();
-        let found = look_closely(&[receipt.clone(), other.clone()], None);
+        let found = look_closely(
+            &crate::manage::model::refs(&[receipt.clone(), other.clone()]),
+            None,
+        );
         store.save_looks(&found).unwrap();
         // Not a message: not kept.
         store
@@ -2335,7 +2355,10 @@ mod tests {
         }
         let mut sorter = Sorter::new(Categorizing::default());
         // Some looked at closely before: not wanted again.
-        sorter.keep(look_closely(&many[..100], None));
+        sorter.keep(look_closely(
+            &crate::manage::model::refs(&many[..100]),
+            None,
+        ));
         let wanted = sorter.look_quickly(&many);
         assert_eq!(wanted.len(), many.len() - 100);
         assert!(

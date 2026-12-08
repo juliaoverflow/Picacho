@@ -24,13 +24,13 @@ fn account(provider: Provider, email: &str) -> Account {
 fn mail(id: &str, a: &Account, subject: &str, date: i64, refs: &str, body: &str) -> Mail {
     let mut m = Mail {
         id: id.into(),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         from: "Bo <bo@example.org>".into(),
         sender: "Bo".into(),
         subject: subject.into(),
         message_id: format!("<{id}@example.org>"),
-        body: Some(body.into()),
+        body: body.into(),
         date,
         ..Mail::default()
     };
@@ -189,7 +189,7 @@ fn a_kept_summary_is_given_never_written() {
     assert_eq!(summary(&store, "a1").status, SummaryStatus::Ok);
     store
         .save_messages(&[Mail {
-            body: Some(long("Something else entirely")),
+            body: Some(long("Something else entirely")).into(),
             ..alone.clone()
         }])
         .unwrap();
@@ -198,7 +198,7 @@ fn a_kept_summary_is_given_never_written() {
     keep(&store, &["a1"], "About something else.", false);
     store
         .save_messages(&[Mail {
-            body: None,
+            body: crate::manage::model::OptText::NONE,
             ..alone.clone()
         }])
         .unwrap();
@@ -283,7 +283,7 @@ fn action_items_are_read_from_the_conversation_as_the_store_has_it() {
         "<t1@example.org>",
         "",
     );
-    headers_only.body = None;
+    headers_only.body = crate::manage::model::OptText::NONE;
     headers_only.snippet = "Please book the room for Thursday.".into();
     store
         .save_messages(&[

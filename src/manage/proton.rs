@@ -607,15 +607,15 @@ impl Backend {
             Some(cached) => cached,
             None => Mail {
                 id,
-                account: a.id.clone(),
-                from: m.sender.address.clone(),
+                account: a.id.as_str().into(),
+                from: m.sender.address.as_str().into(),
                 sender: if m.sender.name.trim().is_empty() {
-                    m.sender.address.clone()
+                    m.sender.address.as_str().into()
                 } else {
-                    m.sender.name.trim().to_owned()
+                    m.sender.name.trim().to_owned().into()
                 },
-                to: addresses(&m.to_list),
-                reply_to: addresses(&m.reply_tos),
+                to: addresses(&m.to_list).into(),
+                reply_to: addresses(&m.reply_tos).into(),
                 subject: m.subject.clone(),
                 date: m.time,
                 message_id: if m.external_id.is_empty() {
@@ -633,7 +633,7 @@ impl Backend {
         mail.set_cc(addresses(&m.cc_list));
         mail.set_bcc(addresses(&m.bcc_list));
         mail.folder = folder;
-        mail.remote_folder = remote;
+        mail.remote_folder = remote.into();
         mail.unread = m.unread;
         mail.starred = m.is_starred();
         mail.size = u32::try_from(m.size).unwrap_or(u32::MAX);
@@ -888,7 +888,7 @@ impl Backend {
         next.unread = m.unread;
         next.starred = m.starred;
         next.size = m.size;
-        next.set_labels(m.labels().to_vec());
+        next.set_shared_labels(m.labels());
         Ok(next)
     }
     /// One attachment of a message too large to download whole.

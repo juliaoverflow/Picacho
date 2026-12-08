@@ -479,7 +479,7 @@ fn rename_mails(mails: &mut [Mail], old: &str, new: &str, rekey: Rekey<'_>) -> b
             touched = true;
         }
         if m.remote_folder == old {
-            m.remote_folder = new.to_owned();
+            m.remote_folder = new.to_owned().into();
             touched = true;
         }
     }
@@ -598,8 +598,8 @@ pub fn contacts_queue_of(id: &str) -> String {
 /// replay doesn't need and which would make the queue large.
 fn bare(m: &Mail) -> Mail {
     let mut m = m.clone();
-    m.body = None;
-    m.html = None;
+    m.body = crate::manage::model::OptText::NONE;
+    m.html = crate::manage::model::OptText::NONE;
     m.set_attachments(Vec::new());
     m.snippet.clear();
     m
@@ -2125,7 +2125,7 @@ mod tests {
         let a = Account::new(Provider::Imap);
         let mut mails = crate::manage::model::demo_mail();
         for m in &mut mails {
-            m.account.clone_from(&a.id);
+            m.account = a.id.as_str().into();
         }
         b.store.save_messages(&mails[..2])?;
         b.delete_forever_offline(&a, &mails[..3])?;

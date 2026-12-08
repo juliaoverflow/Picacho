@@ -302,12 +302,7 @@ fn swiping_a_row_archives_it(cx: &mut TestAppContext) {
         ));
     });
     let account = view.read_with(cx, |this, _| {
-        this.messages
-            .iter()
-            .find(|m| m.id == id)
-            .unwrap()
-            .account
-            .clone()
+        this.messages.find(&id).unwrap().account.clone()
     });
     pan(0., TouchPhase::Ended, cx);
     view.read_with(cx, |this, _| {
@@ -315,7 +310,7 @@ fn swiping_a_row_archives_it(cx: &mut TestAppContext) {
         // The test accounts have no server: the move was sent, and failed.
         assert!(
             this.account_issues
-                .get(&account)
+                .get(&*account)
                 .is_some_and(|issues| issues.contains_key(&IssueSource::Change)),
             "letting go past the threshold did not archive"
         );
@@ -385,7 +380,7 @@ fn a_short_swipe_springs_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     view.read_with(cx, |this, _| {
         assert!(this.mobile.swipe.is_none());
-        let m = this.messages.iter().find(|m| m.id == id).unwrap();
+        let m = this.messages.find(&id).unwrap();
         assert!(this.visible.iter().any(|&i| this.messages[i].id == id));
         let _ = m;
     });
@@ -492,6 +487,10 @@ fn the_composer_covers_the_screen_with_send_above_the_keyboard(cx: &mut TestAppC
 #[gpui::test]
 fn fields_ask_for_the_keyboard_they_need(cx: &mut TestAppContext) {
     let (view, cx) = phone(PHONE, cx);
+    // A field made when first needed is listed once it is (its page shown).
+    view.update_in(cx, |this, w, cx| {
+        this.key_passphrase.get(w, cx);
+    });
     view.read_with(cx, |this, cx| {
         let fields = this.keyboard_fields(cx);
         let keys = |state: &Entity<InputState>| {
@@ -512,7 +511,7 @@ fn fields_ask_for_the_keyboard_they_need(cx: &mut TestAppContext) {
             &this.fwd_key,
             &this.calendar_password,
             &this.contacts_password,
-            &this.key_passphrase,
+            this.key_passphrase.made().unwrap(),
             &this.identity_inputs[6],
         ] {
             assert_eq!(keys(state), Some(Keys::Password));
@@ -645,9 +644,7 @@ fn snoozing_fits_a_phone(cx: &mut TestAppContext) {
 fn notices_offer_undo_away_from_dismiss(cx: &mut TestAppContext) {
     let (view, cx) = phone(PHONE, cx);
     let id = first_message(&view, cx);
-    let before = view.read_with(cx, |this, _| {
-        this.messages.iter().find(|m| m.id == id).unwrap().clone()
-    });
+    let before = view.read_with(cx, |this, _| this.messages.find(&id).unwrap().clone());
     // A local POP3 account: the move and its undo need no server.
     let account = view.update(cx, |this, _| {
         let a = this
@@ -665,10 +662,7 @@ fn notices_offer_undo_away_from_dismiss(cx: &mut TestAppContext) {
     );
     settle(cx);
     view.read_with(cx, |this, _| {
-        assert!(
-            !this.messages.iter().any(|m| m.id == id),
-            "moved out of the inbox"
-        );
+        assert!(!this.messages.contains(&id), "moved out of the inbox");
         assert!(
             this.undo.is_some(),
             "the notice offers undo: {}",
@@ -744,8 +738,8 @@ fn open_original(view: &Entity<MailApp>, cx: &mut VisualTestContext) {
             id: "eml-0".into(),
             result: Some(Ok(Rc::new(Original::new(details, raw)))),
         });
-        this.messages.insert(0, mail.clone());
-        this.demo.insert(0, mail);
+        this.messages.insert(0, mail.clone().into());
+        this.demo.insert(0, mail.into());
         this.filter(cx);
     });
     act(view, Action::Select("eml-0".into()), cx);
@@ -1447,7 +1441,7 @@ fn a_notification_opens_its_message_once_it_arrives(cx: &mut TestAppContext) {
         .into_iter()
         .find(|m| m.folder == Folder::Inbox)
         .unwrap();
-    mail.account = account.clone();
+    mail.account = account.as_str().into();
     mail.id = new.clone();
     mail.message_id = "<just-in@example.com>".into();
     mail.date = chrono::Utc::now().timestamp();
@@ -1768,7 +1762,7 @@ fn the_readers_bar_follows_the_messages_folder(cx: &mut TestAppContext) {
     assert!(shown(cx, "mobile-reader-trash"));
     // The same message as though in the Trash: Delete, which asks first.
     view.update(cx, |this, cx| {
-        if let Some(m) = this.messages.iter_mut().find(|m| m.id == id) {
+        if let Some(mut m) = this.messages.find_mut(&id) {
             m.folder = Folder::Trash;
         }
         cx.notify();
@@ -2044,8 +2038,8 @@ fn email_controls_fit_beside_the_list_on_a_folding_phone(cx: &mut TestAppContext
         act(&view, Action::Select(id.clone()), cx);
         view.update(cx, |this, cx| {
             // An HTML email, so every control shows.
-            if let Some(m) = this.messages.iter_mut().find(|m| m.id == id) {
-                m.html = Some("<p>Hello</p>".into());
+            if let Some(mut m) = this.messages.find_mut(&id) {
+                m.html = "<p>Hello</p>".into();
             }
             cx.notify();
         });

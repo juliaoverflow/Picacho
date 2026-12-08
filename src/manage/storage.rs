@@ -351,9 +351,9 @@ impl Backend {
                 attachments: m.attachments().len(),
                 size: u64::from(m.size),
                 id: m.id,
-                account: m.account,
-                from: m.from,
-                sender: m.sender,
+                account: m.account.to_string(),
+                from: m.from.to_string(),
+                sender: m.sender.to_string(),
                 subject: m.subject,
                 date: m.date,
             })
@@ -381,12 +381,12 @@ impl Backend {
             }
             attachments.push(LargeAttachment {
                 id: m.id.clone(),
-                account: m.account.clone(),
+                account: m.account.to_string(),
                 mailbox: m.mailbox(),
                 from: if m.sender.is_empty() {
-                    m.from.clone()
+                    m.from.to_string()
                 } else {
-                    m.sender.clone()
+                    m.sender.to_string()
                 },
                 subject: m.subject.clone(),
                 date: m.date,

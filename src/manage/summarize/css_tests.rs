@@ -6,7 +6,7 @@ use crate::manage::summarize::text::{Shape, sanitize_html, untrusted_body};
 /// The text a reader sees of `html`.
 fn seen(html: &str) -> String {
     let m = Mail {
-        html: Some(html.into()),
+        html: html.into(),
         ..Mail::default()
     };
     untrusted_body(&m, Shape::Text, true).text
@@ -306,7 +306,7 @@ fn data_style_sheets_are_read_and_remote_ones_counted() {
     assert!(!sanitized.html.contains("LINKED"), "{}", sanitized.html);
     assert_eq!(sanitized.remote_styles, 3);
     let m = Mail {
-        html: Some(html.into()),
+        html: html.into(),
         ..Mail::default()
     };
     assert_eq!(untrusted_body(&m, Shape::Text, true).remote_styles, 3);

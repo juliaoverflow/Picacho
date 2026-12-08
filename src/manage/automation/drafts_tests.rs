@@ -97,14 +97,14 @@ fn failed(reply: Reply) -> (Failure, String) {
 fn bos_message(a: &Account) -> Mail {
     let mut m = Mail {
         id: "m1".into(),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         from: "bo@example.org".into(),
         sender: "Bo".into(),
         to: "Ana <ana@work.example>, Cy <cy@example.org>".into(),
         subject: "Quarterly report".into(),
         message_id: "<m1@example.org>".into(),
-        body: Some("Could you look at the numbers?\n> earlier".into()),
+        body: "Could you look at the numbers?\n> earlier".into(),
         date: 1_700_000_000,
         ..Mail::default()
     };
@@ -238,7 +238,7 @@ fn replies_keep_to_the_gate_and_never_quote_mail_kept_in_memory() {
     agent.store().save_account(&proton).unwrap();
     let mut private = bos_message(&proton);
     private.id = "p1".into();
-    private.body = Some("The secret plan".into());
+    private.body = "The secret plan".into();
     let mut hidden = bos_message(&ana);
     hidden.id = "h1".into();
     hidden.folder = Folder::Other;

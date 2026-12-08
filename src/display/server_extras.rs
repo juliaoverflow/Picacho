@@ -401,7 +401,7 @@ impl MailApp {
                     && self
                         .visible
                         .iter()
-                        .filter_map(|&i| self.messages.get(i))
+                        .filter_map(|&i| self.messages.entry(i))
                         .any(|m| ranks.misses(m));
                 if !misses {
                     return;
@@ -600,7 +600,11 @@ impl MailApp {
                                 .debug_selector(|| "junk-filter-name".into())
                                 .w(px(200.))
                                 .max_w_full()
-                                .child(field(Input::new(&self.junk_filter_input), c, extras.busy)),
+                                .child(field(
+                                    Input::new(self.junk_filter_input.shown(cx)),
+                                    c,
+                                    extras.busy,
+                                )),
                         )
                         .child(self.button(
                             format!("junk-filter-save-{}", a.id),
@@ -654,7 +658,7 @@ impl MailApp {
                                 .w(px(220.))
                                 .max_w_full()
                                 .child(field(
-                                    Input::new(&self.relay_domains_input),
+                                    Input::new(self.relay_domains_input.shown(cx)),
                                     c,
                                     extras.busy,
                                 )),
@@ -1040,7 +1044,7 @@ impl MailApp {
             cache.clear();
         }
         let keys = cache
-            .entry(m.account.clone())
+            .entry(m.account.to_string())
             .or_insert_with(|| self.backend.message_note_keys(&m.account));
         !keys.is_empty() && keys.contains(&crate::manage::backend::message_notes::note_key(m))
     }
@@ -1382,7 +1386,7 @@ impl MailApp {
                 let Some(id) = self.note_editing.take() else {
                     return;
                 };
-                let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
+                let Some(m) = self.messages.find(&id).cloned() else {
                     return;
                 };
                 let account = self.account_of(&m);
@@ -1685,6 +1689,7 @@ mod tests {
                 .iter()
                 .map(|&i| this.messages[i].clone())
                 .filter(|m| m.account == id && !m.pending)
+                .map(MailRow::into_mail)
                 .collect();
             assert!(inbox.len() >= 2);
             // Every listed message is placed, in the reverse of the list's
@@ -1694,7 +1699,7 @@ mod tests {
             }
             let uids: Vec<u32> = inbox.iter().rev().map(|m| m.uid).collect();
             for m in &inbox {
-                if let Some(listed) = this.messages.iter_mut().find(|x| x.id == m.id) {
+                if let Some(mut listed) = this.messages.find_mut(&m.id) {
                     listed.uid = m.uid;
                     listed.remote_folder = "INBOX".into();
                     listed.id = format!("{id}:INBOX:9:{}", m.uid);
@@ -1730,8 +1735,8 @@ mod tests {
             assert!(this.server_order.as_ref().is_some_and(|o| !o.running));
             // A message it didn't place, asked just now: asked again later.
             let new = this.visible[0];
-            this.messages[new].uid = 999;
-            this.messages[new].id = format!("{id}:INBOX:9:999");
+            this.messages.edit(new).uid = 999;
+            this.messages.edit(new).id = format!("{id}:INBOX:9:999");
             this.server_order_check = true;
             this.fetch_server_order(cx);
             assert!(this.server_order.as_ref().is_some_and(|o| !o.running));
@@ -1747,7 +1752,7 @@ mod tests {
         view.update(cx, |this, cx| {
             assert!(this.server_order_key().is_none());
             let first = this.visible[0];
-            this.messages[first].pending = true;
+            this.messages.edit(first).pending = true;
             this.apply_filter(cx);
             assert!(this.server_order_pending);
             let key = this.server_order_key().expect("a row not listed yet");
@@ -1755,7 +1760,7 @@ mod tests {
             // A server without SORT: never asked again by size, still by name.
             this.server_order_unsupported.insert((id.clone(), false));
             assert!(this.server_order_key().is_none());
-            this.messages[first].pending = false;
+            this.messages.edit(first).pending = false;
             this.apply_filter(cx);
         });
         // Another order: the server's goes.

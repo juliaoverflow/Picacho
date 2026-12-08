@@ -56,14 +56,14 @@ fn a_message_is_read_cleaned_and_marked_untrusted() {
     store.save_account(&work).unwrap();
     let mut m = Mail {
         id: "m1".into(),
-        account: work.id.clone(),
+        account: work.id.as_str().into(),
         folder: Folder::Inbox,
         from: "Bo <bo@example.org>".into(),
         sender: "Bo\u{202e}evil".into(),
         to: "ana@work.example".into(),
         subject: "Invoice\u{200b} \u{1b}[2Jdue".into(),
         message_id: "<m1@example.org>".into(),
-        html: Some(INJECTED.into()),
+        html: INJECTED.into(),
         date: 1_700_000_000,
         unread: true,
         ..Mail::default()
@@ -144,10 +144,10 @@ fn sources_and_messages_without_text_say_so() {
     store.save_account(&proton).unwrap();
     let mail = |id: &str, a: &Account, body: Option<&str>| Mail {
         id: id.into(),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         subject: "Hi".into(),
-        body: body.map(str::to_owned),
+        body: body.map(str::to_owned).into(),
         date: 100,
         ..Mail::default()
     };
@@ -230,11 +230,11 @@ fn reading_keeps_to_the_gate() {
     store.save_account(&home).unwrap();
     let mail = |id: &str, a: &Account, folder: Folder, remote: &str, text: &str| Mail {
         id: id.into(),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder,
         remote_folder: remote.into(),
         subject: "Sign-in code".into(),
-        body: Some(text.into()),
+        body: text.into(),
         date: 100,
         ..Mail::default()
     };
@@ -352,11 +352,11 @@ fn a_conversation_is_gathered_from_the_store() {
     let mail = |id: &str, a: &Account, subject: &str, date: i64, refs: &str| {
         let mut m = Mail {
             id: id.into(),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             folder: Folder::Inbox,
             subject: subject.into(),
             message_id: format!("<{id}@example.org>"),
-            body: Some(format!("Text of {id}")),
+            body: Some(format!("Text of {id}")).into(),
             date,
             ..Mail::default()
         };

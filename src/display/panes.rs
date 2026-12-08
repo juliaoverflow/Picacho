@@ -799,7 +799,7 @@ impl MailApp {
             .tooltip(|w, cx| Tooltip::new(t!("panes-open-the-message-here")).build(w, cx))
             .child(measure);
         if options.html
-            && let Some(html) = &m.html
+            && let Some(html) = m.html.as_ref()
         {
             let key = {
                 use std::hash::{Hash, Hasher};

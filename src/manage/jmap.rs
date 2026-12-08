@@ -655,8 +655,11 @@ impl Backend {
             None => {
                 let mut m = Mail {
                     id,
-                    account: a.id.clone(),
-                    from: first.map(|f| f.email().to_owned()).unwrap_or_default(),
+                    account: a.id.as_str().into(),
+                    from: first
+                        .map(|f| f.email().to_owned())
+                        .unwrap_or_default()
+                        .into(),
                     sender: first
                         .map(|f| {
                             if f.name().is_empty() {
@@ -665,9 +668,10 @@ impl Backend {
                                 f.name().to_owned()
                             }
                         })
-                        .unwrap_or_default(),
-                    to: jmap::addresses(&e.to),
-                    reply_to: jmap::addresses(&e.reply_to),
+                        .unwrap_or_default()
+                        .into(),
+                    to: jmap::addresses(&e.to).into(),
+                    reply_to: jmap::addresses(&e.reply_to).into(),
                     subject: e.subject.clone().unwrap_or_default(),
                     snippet: e.preview.clone().unwrap_or_default(),
                     date: e.time(),
@@ -678,7 +682,7 @@ impl Backend {
                         .map(|id| bracketed(id))
                         .unwrap_or_default(),
                     has_attachments: e.has_attachment,
-                    list_unsubscribe: e.unsubscribe(),
+                    list_unsubscribe: e.unsubscribe().into(),
                     one_click: e
                         .list_unsubscribe_post
                         .as_deref()
@@ -736,7 +740,7 @@ impl Backend {
             mail.set_thread_id(format!("jmap:{}", e.thread_id));
         }
         mail.folder = folder;
-        mail.remote_folder = remote;
+        mail.remote_folder = remote.into();
         mail.unread = !e.has_keyword("$seen");
         mail.starred = e.has_keyword("$flagged");
         mail.set_pinned(e.has_keyword(PINNED));
@@ -1037,8 +1041,9 @@ impl Backend {
             html_to_text(&parts.html)
         } else {
             parts.text
-        });
-        next.html = (!parts.html.is_empty()).then_some(parts.html);
+        })
+        .into();
+        next.html = (!parts.html.is_empty()).then_some(parts.html).into();
         next.set_attachments(
             parts
                 .attachments

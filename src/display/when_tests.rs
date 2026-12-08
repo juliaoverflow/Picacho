@@ -16,7 +16,7 @@ fn mailbox() -> Arc<Store> {
     store
         .save_messages(&[Mail {
             id: format!("{}:INBOX:1:1", a.id),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             folder: Folder::Inbox,
             remote_folder: "INBOX".into(),
             uid: 1,
@@ -25,7 +25,7 @@ fn mailbox() -> Arc<Store> {
             to: "work@example.com".into(),
             subject: "Lunch?".into(),
             snippet: "Are you free this week?".into(),
-            body: Some("Are you free this week?".into()),
+            body: "Are you free this week?".into(),
             date: chrono::Utc::now().timestamp() - 60,
             unread: true,
             message_id: "<1@acme.test>".into(),

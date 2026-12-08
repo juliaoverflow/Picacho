@@ -198,6 +198,12 @@ impl MailApp {
     /// Hands messages to the extension `id`, one after another, and does
     /// what its answers may do; says what it answered, or why it failed.
     fn send_to_extension(&mut self, ids: Vec<String>, id: String, cx: &mut Context<Self>) {
+        if self.wait_for_rows(&ids, cx, {
+            let (ids, id) = (ids.clone(), id.clone());
+            move |this, cx| this.send_to_extension(ids, id, cx)
+        }) {
+            return;
+        }
         let groups = self.mail_by_account(&ids);
         if groups.is_empty() {
             return;

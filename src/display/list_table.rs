@@ -524,12 +524,11 @@ impl MailApp {
     /// One message's row in the table.
     pub(super) fn table_row(&self, index: usize, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
-        let m = &self.messages[index];
-        if m.pending {
-            return placeholder_row(&m.id, c)
+        let Some(m) = self.messages.row(index).filter(|m| !m.pending) else {
+            return placeholder_row(self.messages.id(index), c)
                 .h(px(TABLE_ROW_HEIGHT))
                 .into_any_element();
-        }
+        };
         let id = m.id.clone();
         let selected = self.selected.as_ref() == Some(&m.id);
         let checked = self.selection.contains(&m.id);
@@ -538,7 +537,7 @@ impl MailApp {
         // A mailbox kept to its aliases sent it as the alias.
         let sender = match self.mask_for(m) {
             Some(k) if k.sent => k.sender(),
-            _ => m.sender.clone(),
+            _ => m.sender.to_string(),
         };
         let spoken = self.spoken_row(m, &sender);
         // Tinted with its first colored label's color.
@@ -814,7 +813,7 @@ impl MailApp {
                 .text_size(c.ts(12.))
                 .text_color(rgb(c.muted))
                 .child(text(if m.folder == Folder::Other {
-                    m.remote_folder.clone()
+                    m.remote_folder.to_string()
                 } else {
                     m.folder.label().to_owned()
                 }))

@@ -153,7 +153,7 @@ impl MailApp {
     pub(super) fn load_subscriptions(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.account.clone() else {
             // The sample mailbox, before any account is added.
-            self.subs = subs::group(self.demo.clone());
+            self.subs = subs::group(self.demo.iter().map(MailRow::to_mail).collect::<Vec<_>>());
             return;
         };
         let accounts = self.subscription_accounts(&id);
@@ -237,20 +237,26 @@ impl MailApp {
         cx.notify();
     }
     /// Loads the open subscription's mail into the list, one copy of each
-    /// message, keeping the list's place and the open message.
+    /// message, keeping the list's place and the open message. Each row is
+    /// made ready as it's read (`views::Building`): only the rows the
+    /// window shows are held, the rest read again as they're wanted.
     fn load_sender_mail(&mut self, cx: &mut Context<Self>) {
         let Some(sub) = self.subs_sender.clone() else {
             return;
         };
+        let readying = self.readying(cx);
         if self.account.is_none() {
             // The sample mailbox.
             let mails = self
                 .demo
                 .iter()
                 .filter(|m| MailSubscription::of(m).is_some_and(|s| s.key() == sub.key()))
-                .cloned()
+                .map(|m| m.to_mail())
                 .collect();
-            self.set_messages(subs::one_copy_each(mails), cx);
+            let rows = self
+                .backend
+                .with_readable_previews(rows(subs::one_copy_each(mails)));
+            self.set_built(readying.build(rows), cx);
             return;
         }
         let generation = self.load_generation;
@@ -258,9 +264,30 @@ impl MailApp {
         self.task(
             cx,
             move |b| {
+                let mut building = readying.building();
+                let mut take = views::taking(&b, &mut building);
+                // One copy of each message (`subs::one_copy_each`), in its
+                // first copy's place: a later copy is made ready only if
+                // it's the one kept.
+                let mut at: HashMap<String, usize> = HashMap::new();
+                let mut parts: Vec<listed::Part> = Vec::new();
                 b.store
-                    .subscription_mail(&sub.account, &sub.address)
-                    .map(subs::one_copy_each)
+                    .subscription_rows_into(&sub.account, &sub.address, |row| {
+                        let rank = subs::copy_rank(row.folder);
+                        match at.get(subs::identity(&row)) {
+                            Some(&i) => {
+                                if rank < subs::copy_rank(parts[i].0.folder) {
+                                    parts[i] = take(row);
+                                }
+                            }
+                            None => {
+                                at.insert(subs::identity(&row).to_owned(), parts.len());
+                                parts.push(take(row));
+                            }
+                        }
+                    })?;
+                drop((take, at));
+                Ok(building.finish(parts))
             },
             move |this, result, cx| {
                 if generation != this.load_generation || this.subs_sender.is_none() {
@@ -268,8 +295,8 @@ impl MailApp {
                 }
                 this.subs_sender_loading = false;
                 match result {
-                    Ok(mails) => {
-                        this.set_messages(mails, cx);
+                    Ok(built) => {
+                        this.set_built(built, cx);
                         if this.selected_ref().is_none() {
                             this.selected = None;
                         }
@@ -288,7 +315,7 @@ impl MailApp {
             .as_ref()
             .is_some_and(|s| s.key() == sub.key())
         {
-            self.messages.iter().any(|m| m.unread)
+            self.messages.entries().iter().any(|m| m.unread())
         } else {
             sub.unread > 0
         };
@@ -359,10 +386,12 @@ impl MailApp {
         };
         // The open subscription's list, and its row, change at once.
         if self.subs_sender.as_ref().is_some_and(|s| s.key() == key) {
-            for m in self.messages.iter_mut().filter(|m| touches(m)) {
-                if let Change::Read(read) = change {
-                    m.unread = !read;
-                }
+            // By entry, and the rows held: no row is read for it. A move
+            // shows on the rows held; the list is read again when it's done.
+            if let Change::Read(read) = change {
+                let searched = self.searched();
+                self.messages
+                    .mark_unread_where(|_, _| true, !read, searched);
             }
             if matches!(change, Change::Move(Folder::Junk | Folder::Trash)) {
                 self.messages.clear();
@@ -370,9 +399,8 @@ impl MailApp {
                 self.selected = None;
                 self.selection.clear();
             } else if change.moves() {
-                for m in &mut self.messages {
-                    change.apply(m);
-                }
+                self.messages
+                    .update_held_where(|_| true, |m| change.apply(m));
             }
             self.filter(cx);
         }
@@ -1180,7 +1208,12 @@ impl MailApp {
             sub.name.clone()
         };
         let total = self.messages.len();
-        let unread = self.messages.iter().filter(|m| m.unread).count();
+        let unread = self
+            .messages
+            .entries()
+            .iter()
+            .filter(|m| m.unread())
+            .count();
         let actions = if self.selecting && !self.selection.is_empty() {
             let n = self.selection.len();
             div()

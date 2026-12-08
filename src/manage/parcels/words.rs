@@ -4,7 +4,6 @@
 use super::Status;
 use super::text::{PARCEL_WORDS, parcel_concepts};
 use regex::Regex;
-use std::sync::LazyLock;
 
 /// Phrases naming each status, lowercase, in the order a subject or text is
 /// read for them: an ending (delivered, returned, cancelled) before the
@@ -455,16 +454,17 @@ fn status_among(text: &str, table: &[(Status, &[&str])], news_only: bool) -> Opt
 pub fn status_in(subject: &str, text: &str) -> Option<Status> {
     status_of(subject).or_else(|| {
         let head: String = text.chars().take(STATUS_TEXT).collect();
-        status_of(&TRACKER.replace_all(&head, " "))
+        status_of(&TRACKER.get().replace_all(&head, " "))
     })
 }
 
 /// A progress bar's stage names in a row ("Ordered Shipped Out for
 /// delivery Delivered"), as shops put at the top of every shipping email:
 /// they name every stage, not the one the parcel is at.
-static TRACKER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?is)\bordered\W{1,12}shipped\b.{0,60}?\bdelivered\b").expect("pattern")
-});
+static TRACKER: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || Regex::new(r"(?is)\bordered\W{1,12}shipped\b.{0,60}?\bdelivered\b").expect("pattern"),
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// Whether a subject is about an order or a parcel ("An update on your
 /// order", "About your package"), so that what its text says of a delivery
@@ -499,12 +499,15 @@ pub(super) fn order_subject(subject: &str) -> bool {
 
 /// Amazon's order numbers ("113-1234567-1234567"), and order numbers after
 /// a word for an order in many languages.
-static ORDER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static ORDER: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)\b(\d{3}-\d{7}-\d{7})\b|(?:\border|bestellung|bestellnummer|auftrag|pedido|commande|ordine|encomenda|bestelling|bestelnummer|zamówieni[ae]|beställning|ordre|tilaus|注文番号|订单号|訂單編號|주문번호|заказ|sipariş)\s*(?:number|no\.?|nr\.?|n\.?[º°o]\.?|id|num(?:éro|ero|ber)?|numer|numarası)?\s*[:#：]?\s*#?\s*([A-Z0-9][A-Z0-9\-]{3,30})",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// Orders a message names at most.
 const MAX_ORDERS: usize = 4;
@@ -517,7 +520,7 @@ pub(crate) fn order_numbers(subject: &str, text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for s in [subject, head.as_str()] {
         let mut from = 0;
-        while let Some(c) = ORDER.captures_at(s, from) {
+        while let Some(c) = ORDER.get().captures_at(s, from) {
             let Some(m) = c.get(1).or_else(|| c.get(2)) else {
                 break;
             };
@@ -559,18 +562,21 @@ pub fn delivery_news(subject: &str) -> bool {
 
 /// A subject's stage before what is in the shipment: "Shipped:",
 /// "Delivered 2 items:", "Out for delivery:", "Arriving tomorrow:".
-static STAGE_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static STAGE_PREFIX: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)^\s*(?:ordered|shipped|delivered|out for delivery|arriving(?: today| tomorrow| \w+day)?|now arriving(?: \w+)?|in transit|delayed)\s*:?\s*(.{3,})$",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// What a subject says is in the shipment after its stage, normalized:
 /// "Shipped: 1 Luggage item" → "1 luggage item", "Delivered 2 items:
 /// Video Games, Light Bulbs" → "2 items: video games, light bulbs".
 pub(super) fn contents(subject: &str) -> Option<String> {
-    let rest = STAGE_PREFIX.captures(subject)?.get(1)?.as_str();
+    let rest = STAGE_PREFIX.get().captures(subject)?.get(1)?.as_str();
     let rest = normalize_name(rest);
     (rest.chars().count() >= 3).then_some(rest)
 }
@@ -631,6 +637,7 @@ pub(super) fn products(subject: &str, text: &str) -> Vec<String> {
         .unwrap_or(head.len());
     let own = head.get(..end).unwrap_or(&head);
     let subject_item = STAGE_PREFIX
+        .get()
         .captures(subject)
         .and_then(|c| c.get(1))
         .map(|m| m.as_str().to_owned());

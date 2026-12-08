@@ -101,12 +101,20 @@ fn a_conversation_gathers_replies_oldest_first() {
         mail("2-copy", "Re: Plans", "<b@x>", "<a@x>", 200),
         mail("lunch", "Lunch", "<l@x>", "", 250),
     ];
-    let rows = conversation(&messages, &messages[0], &none());
+    let rows = conversation(
+        &crate::manage::model::refs(&messages),
+        &messages[0],
+        &none(),
+    );
     let ids: Vec<&str> = rows.iter().map(|&i| messages[i].id.as_str()).collect();
     // A message with the subject joins a reply's conversation by subject
     // (one of the two is a reply), and copies count once.
     assert_eq!(ids, ["other", "1", "2", "3"]);
-    let rows = conversation(&messages, &messages[5], &none());
+    let rows = conversation(
+        &crate::manage::model::refs(&messages),
+        &messages[5],
+        &none(),
+    );
     assert_eq!(rows, [5]);
 }
 
@@ -118,7 +126,14 @@ fn server_thread_ids_settle_it() {
     b.set_thread_id("T2");
     let messages = [a, b];
     // Gmail's thread ids differ: other conversations, references aside.
-    assert_eq!(conversation(&messages, &messages[0], &none()), [0]);
+    assert_eq!(
+        conversation(
+            &crate::manage::model::refs(&messages),
+            &messages[0],
+            &none()
+        ),
+        [0]
+    );
 }
 
 /// Replies are listed under what they answer, depth first, oldest first.
@@ -136,7 +151,7 @@ fn a_conversation_is_arranged_by_replies() {
         mail("f", "Re: Plans", "<f@x>", "", 600),
     ];
     let rows: Vec<usize> = (0..messages.len()).collect();
-    let tree = reply_tree(&messages, &rows);
+    let tree = reply_tree(&crate::manage::model::refs(&messages), &rows);
     let shown: Vec<(&str, usize)> = tree
         .iter()
         .map(|r| (messages[r.index].id.as_str(), r.depth))
@@ -166,7 +181,7 @@ fn looping_references_and_deep_chains() {
         mail("self", "Re: Loop", "<s@x>", "<s@x>", 3),
     ];
     let rows: Vec<usize> = (0..messages.len()).collect();
-    let tree = reply_tree(&messages, &rows);
+    let tree = reply_tree(&crate::manage::model::refs(&messages), &rows);
     let shown: Vec<(&str, usize)> = tree
         .iter()
         .map(|r| (messages[r.index].id.as_str(), r.depth))
@@ -183,7 +198,7 @@ fn looping_references_and_deep_chains() {
         })
         .collect();
     let rows: Vec<usize> = (0..chain.len()).collect();
-    let tree = reply_tree(&chain, &rows);
+    let tree = reply_tree(&crate::manage::model::refs(&chain), &rows);
     assert_eq!(tree.len(), 20_000);
     assert_eq!(tree.last().unwrap().depth, 19_999);
 }

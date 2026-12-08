@@ -20,24 +20,24 @@ fn taught_store() -> (Arc<Store>, String) {
     for i in 0..12 {
         mails.push(Mail {
             id: format!("{}:spam:{i}", a.id),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             folder: Folder::Junk,
-            from: format!("offer{i}@cheap-pills.example"),
+            from: format!("offer{i}@cheap-pills.example").into(),
             sender: "Deals".into(),
             subject: format!("Cheap pills discount {i}"),
-            body: Some("Buy cheap pills now, click https://cheap-pills.example".into()),
+            body: "Buy cheap pills now, click https://cheap-pills.example".into(),
             message_id: format!("<spam{i}@x>"),
             date: 1_700_000_000 + i,
             ..Mail::default()
         });
         mails.push(Mail {
             id: format!("{}:good:{i}", a.id),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             folder: Folder::Inbox,
-            from: format!("person{i}@work.example"),
+            from: format!("person{i}@work.example").into(),
             sender: "Colleague".into(),
             subject: format!("Meeting notes {i}"),
-            body: Some("Notes from the meeting, and the review's schedule.".into()),
+            body: "Notes from the meeting, and the review's schedule.".into(),
             message_id: format!("<good{i}@x>"),
             date: 1_700_000_000 + i,
             unread: false,
@@ -120,12 +120,12 @@ fn the_reader_says_what_the_servers_filter_made_of_it(cx: &mut TestAppContext) {
     let (store, id) = taught_store();
     let mut m = Mail {
         id: format!("{id}:flagged"),
-        account: id.clone(),
+        account: id.as_str().into(),
         folder: Folder::Inbox,
         from: "x@y.example".into(),
         sender: "X".into(),
         subject: "Flagged".into(),
-        body: Some("Text".into()),
+        body: "Text".into(),
         message_id: "<flagged@x>".into(),
         date: 1_800_000_000,
         ..Mail::default()

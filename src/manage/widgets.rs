@@ -637,7 +637,7 @@ pub fn snapshot(store: &Store, now: i64) -> Snapshot {
             let has_attachments = m.has_attachments();
             WidgetMessage {
                 id: m.id,
-                account_id: m.account,
+                account_id: m.account.to_string(),
                 account_label,
                 sender,
                 subject: truncate_chars(&subject, MAX_SUBJECT_CHARS),
@@ -2460,11 +2460,12 @@ mod tests {
             ship.message_id = format!("<ship-{i}@shop.example>");
             ship.account = "work".into();
             ship.folder = Folder::Inbox;
-            ship.sender = format!("Shop {i} <orders@shop{i}.example>");
+            ship.sender = format!("Shop {i} <orders@shop{i}.example>").into();
             ship.subject = format!("Your order #ORD-100{i} has shipped");
             ship.body = Some(format!(
                 "Your package for order #ORD-100{i} is on the way via UPS."
-            ));
+            ))
+            .into();
             ship.date = 1_700_000_000 + i * 3600;
             messages.push(ship);
 
@@ -2473,13 +2474,13 @@ mod tests {
             rcpt.message_id = format!("<rcpt-{i}@store.example>");
             rcpt.account = "work".into();
             rcpt.folder = Folder::Inbox;
-            rcpt.sender = format!("Coffee {i} <billing@coffee{i}.example>");
+            rcpt.sender = format!("Coffee {i} <billing@coffee{i}.example>").into();
             rcpt.subject = if i == 8 {
                 format!("Your refund from Coffee {i}")
             } else {
                 format!("Your receipt from Coffee {i}")
             };
-            rcpt.body = Some(format!("Order total: ${i}.50\nThank you for your visit."));
+            rcpt.body = Some(format!("Order total: ${i}.50\nThank you for your visit.")).into();
             rcpt.date = 1_700_000_000 + i * 3600;
             messages.push(rcpt);
         }
@@ -2543,14 +2544,14 @@ mod tests {
             m.subject = "Your flight confirmation".into();
             m.body = Some(format!(
                 "Confirmation number: K7XQ2M\n{on}\nFlight {number}\n{route}\nDepart 8:30 AM Arrive 4:05 PM\nGate F12"
-            ));
+            )).into();
             m.date = sent;
             m
         };
         let sent = now.timestamp() - 86_400;
         // Over already (another booking): no widget lists it.
         let mut old = flight("old", "UA 9", "SFO → SEA", day(-3), sent - 20 * 86_400);
-        old.body = old.body.map(|b| b.replace("K7XQ2M", "ZZ11YY"));
+        old.body = old.body.map(|b| b.replace("K7XQ2M", "ZZ11YY")).into();
         store
             .save_messages(&[
                 flight("out", "UA 1234", "SFO → HNL", day(10), sent),
@@ -2610,11 +2611,12 @@ mod tests {
             ship.message_id = format!("<ship-{i}@shop.example>");
             ship.account = account.into();
             ship.folder = Folder::Inbox;
-            ship.sender = format!("Shop {i} <orders@shop{i}.example>");
+            ship.sender = format!("Shop {i} <orders@shop{i}.example>").into();
             ship.subject = format!("Your order #ORD-100{i} has shipped");
             ship.body = Some(format!(
                 "Your package for order #ORD-100{i} is on the way via UPS."
-            ));
+            ))
+            .into();
             ship.date = 1_700_000_000 + i * 3600;
             ship
         };
@@ -2680,11 +2682,12 @@ mod tests {
             wship.message_id = format!("<wship-{i}@shop.example>");
             wship.account = "work".into();
             wship.folder = Folder::Inbox;
-            wship.sender = format!("WorkShop {i} <orders@workshop{i}.example>");
+            wship.sender = format!("WorkShop {i} <orders@workshop{i}.example>").into();
             wship.subject = format!("Your order #W-100{i} has shipped");
             wship.body = Some(format!(
                 "Your package for order #W-100{i} is on the way via UPS."
-            ));
+            ))
+            .into();
             wship.date = 1_700_100_000 + i * 3600;
             messages.push(wship);
 
@@ -2693,11 +2696,12 @@ mod tests {
             hship.message_id = format!("<hship-{i}@shop.example>");
             hship.account = "home".into();
             hship.folder = Folder::Inbox;
-            hship.sender = format!("HomeShop {i} <orders@homeshop{i}.example>");
+            hship.sender = format!("HomeShop {i} <orders@homeshop{i}.example>").into();
             hship.subject = format!("Your order #H-200{i} has shipped");
             hship.body = Some(format!(
                 "Your package for order #H-200{i} is on the way via FedEx."
-            ));
+            ))
+            .into();
             hship.date = 1_700_000_000 + i * 3600;
             messages.push(hship);
 
@@ -2706,9 +2710,9 @@ mod tests {
             wrcpt.message_id = format!("<wrcpt-{i}@store.example>");
             wrcpt.account = "work".into();
             wrcpt.folder = Folder::Inbox;
-            wrcpt.sender = format!("WorkCafe {i} <billing@workcafe{i}.example>");
+            wrcpt.sender = format!("WorkCafe {i} <billing@workcafe{i}.example>").into();
             wrcpt.subject = format!("Your receipt from WorkCafe {i} (Order #WR-{i})");
-            wrcpt.body = Some(format!("Order #WR-{i}\nOrder total: ${i}.00"));
+            wrcpt.body = Some(format!("Order #WR-{i}\nOrder total: ${i}.00")).into();
             wrcpt.date = 1_700_100_000 + i * 3600;
             messages.push(wrcpt);
 
@@ -2717,9 +2721,9 @@ mod tests {
             hrcpt.message_id = format!("<hrcpt-{i}@store.example>");
             hrcpt.account = "home".into();
             hrcpt.folder = Folder::Inbox;
-            hrcpt.sender = format!("HomeCafe {i} <billing@homecafe{i}.example>");
+            hrcpt.sender = format!("HomeCafe {i} <billing@homecafe{i}.example>").into();
             hrcpt.subject = format!("Your receipt from HomeCafe {i} (Order #HR-{i})");
-            hrcpt.body = Some(format!("Order #HR-{i}\nOrder total: ${i}.25"));
+            hrcpt.body = Some(format!("Order #HR-{i}\nOrder total: ${i}.25")).into();
             hrcpt.date = 1_700_000_000 + i * 3600;
             messages.push(hrcpt);
         }
@@ -2733,7 +2737,7 @@ mod tests {
         followup.folder = Folder::Inbox;
         followup.sender = "HomeCafe 1 <billing@homecafe1.example>".into();
         followup.subject = "Your receipt from HomeCafe 1 (Order #HR-1)".into();
-        followup.body = Some("Order #HR-1\nUpdated Order total: $19.99".into());
+        followup.body = "Order #HR-1\nUpdated Order total: $19.99".into();
         followup.date = 1_700_999_999;
         messages.push(followup);
 

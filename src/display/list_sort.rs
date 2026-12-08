@@ -21,8 +21,10 @@
 //! with nothing to sort by still goes last, and mail the server didn't
 //! place (arrived since it was asked) follows, ordered here, until it is
 //! asked again.
+use super::ListEntry;
+use super::verdicts::Rank;
 use crate::manage::conversation::{same_subject, subject_stem};
-use crate::manage::model::{Mail, Priority};
+use crate::manage::model::Mail;
 use crate::sync::transport::SortBy;
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -57,7 +59,7 @@ impl ServerRanks {
     }
 
     /// `m`'s place, where the server placed it: a placeholder's too.
-    fn rank(&self, m: &Mail) -> Option<u32> {
+    fn rank(&self, m: &ListEntry) -> Option<u32> {
         if !m.id.starts_with(&self.prefix) {
             return None;
         }
@@ -66,10 +68,10 @@ impl ServerRanks {
 
     /// Whether `m` is mail of the ordered mailbox the server didn't place:
     /// it came since, or the mailbox began a new generation.
-    pub(super) fn misses(&self, m: &Mail) -> bool {
+    pub(super) fn misses(&self, m: &ListEntry) -> bool {
         m.uid != 0
-            && m.account == self.account
-            && m.remote_folder == self.remote
+            && m.account() == self.account
+            && m.remote_folder() == self.remote
             && self.rank(m).is_none()
     }
 }
@@ -90,6 +92,10 @@ pub(super) enum SortField {
 }
 
 impl SortField {
+    /// Sorted by text (a name or subject): by `text_ranks`.
+    pub(super) fn by_text(self) -> bool {
+        matches!(self, Self::Sender | Self::Recipient | Self::Subject)
+    }
     /// Every field, in the order the menu offers them.
     pub(super) const ALL: [Self; 9] = [
         Self::Date,
@@ -255,10 +261,33 @@ impl ListSort {
         if self.descending { desc } else { asc }
     }
 
-    /// `apply_with` without a server's order.
+    /// `apply_with` without a server's order, for messages held whole.
     #[cfg(test)]
-    pub(super) fn apply(self, messages: &[Mail], rows: &mut Vec<usize>, open: Option<&str>) {
-        self.apply_with(messages, rows, open, None);
+    pub(super) fn apply(
+        self,
+        messages: &[impl crate::manage::model::Listing],
+        rows: &mut Vec<usize>,
+        open: Option<&str>,
+    ) {
+        self.apply_held(messages, rows, open, None);
+    }
+
+    /// `apply_with`, for messages held whole.
+    #[cfg(test)]
+    pub(super) fn apply_held(
+        self,
+        messages: &[impl crate::manage::model::Listing],
+        rows: &mut Vec<usize>,
+        open: Option<&str>,
+        server: Option<&ServerRanks>,
+    ) {
+        let entries: Vec<ListEntry> = messages.iter().map(|m| ListEntry::of(m)).collect();
+        let ranks: Vec<u32> = if self.field.by_text() {
+            text_ranks(self.field, messages)
+        } else {
+            vec![Rank::NONE; messages.len()]
+        };
+        self.apply_with(&entries, &|i| ranks[i], rows, open, server);
     }
 
     /// The server's order that stands for this one, where one can.
@@ -272,36 +301,41 @@ impl ListSort {
         }
     }
 
-    /// Orders `rows` (indexes into `messages`, newest first) as chosen.
-    /// The message `open` (an id), read by opening it, keeps its place
-    /// among unread mail while it is open, rather than jumping away.
-    /// The server's order where it gave one (`ranks`, asked for this
-    /// field and direction): the messages it placed (placeholders too) in
-    /// its order, then the rest ordered here, those with nothing to sort
-    /// by last.
+    /// Orders `rows` (indexes into `entries`, newest first) as chosen;
+    /// `rank` gives each row's place by text (`text_ranks`), where sorted
+    /// by a name or subject. The message `open` (an id), read by opening
+    /// it, keeps its place among unread mail while it is open, rather than
+    /// jumping away. The server's order where it gave one (`ranks`, asked
+    /// for this field and direction): the messages it placed (placeholders
+    /// too) in its order, then the rest ordered here, those with nothing
+    /// to sort by last.
     pub(super) fn apply_with(
         self,
-        messages: &[Mail],
+        entries: &[ListEntry],
+        rank: &dyn Fn(usize) -> u32,
         rows: &mut Vec<usize>,
         open: Option<&str>,
         ranks: Option<&ServerRanks>,
     ) {
+        let key = |i: usize| {
+            let m = &entries[i];
+            Key::of(self.field, m, rank(i), open == Some(&*m.id))
+        };
         if let Some(ranks) = ranks.filter(|_| self.server_sort().is_some()) {
             let text = !matches!(self.field, SortField::Size);
             let mut keyed: Vec<(usize, Result<u32, Key>)> = rows
                 .iter()
                 .map(|&i| {
-                    let m = &messages[i];
-                    let local = || Key::of(self.field, m, open == Some(m.id.as_str()));
+                    let m = &entries[i];
                     let key = match ranks.rank(m) {
                         // No name or subject: last, as anywhere else (the
                         // server sorts empty ones first).
-                        Some(rank) if text && !m.pending => match local() {
-                            Key::Text(t) if t.is_empty() => Err(Key::Text(t)),
-                            _ => Ok(rank),
+                        Some(place) if text && !m.pending() => match key(i) {
+                            Key::Text(Rank::NONE) => Err(Key::Text(Rank::NONE)),
+                            _ => Ok(place),
                         },
-                        Some(rank) => Ok(rank),
-                        None => Err(local()),
+                        Some(place) => Ok(place),
+                        None => Err(key(i)),
                     };
                     (i, key)
                 })
@@ -323,15 +357,7 @@ impl ListSort {
             }
             return;
         }
-        // Each row's key worked out once, not at every comparison: text
-        // keys are lowercased copies, made only for the rows listed.
-        let mut keyed: Vec<(usize, Key)> = rows
-            .iter()
-            .map(|&i| {
-                let m = &messages[i];
-                (i, Key::of(self.field, m, open == Some(m.id.as_str())))
-            })
-            .collect();
+        let mut keyed: Vec<(usize, Key)> = rows.iter().map(|&i| (i, key(i))).collect();
         let descending = self.descending;
         // Stable: ties keep the list's newest-first order.
         keyed.sort_by(|(_, a), (_, b)| a.compare(b, descending));
@@ -340,40 +366,82 @@ impl ListSort {
     }
 }
 
+/// Each of `messages`' place in the order by `field`'s text (a name or
+/// subject), the same for the same text: what `ListSort::apply_with` sorts
+/// by. Those with no text (and placeholders) are `Rank::NONE`.
+pub(super) fn text_ranks(
+    field: SortField,
+    messages: &[impl crate::manage::model::Listing],
+) -> Vec<u32> {
+    ranks_of(messages.iter().map(|m| text_key_of(field, m)).collect())
+}
+
+/// `m`'s text to sort by for `field` (`text_ranks`): `None` where it has
+/// none, is a placeholder, or the field isn't one of text.
+pub(super) fn text_key_of(field: SortField, m: &Mail) -> Option<String> {
+    text_of(field, m).filter(|t| !t.is_empty())
+}
+
+/// The places of `keys` (`text_key_of`) in their order, the same for the
+/// same text; `Rank::NONE` for none.
+pub(super) fn ranks_of(keys: Vec<Option<String>>) -> Vec<u32> {
+    let mut order: Vec<usize> = (0..keys.len()).filter(|&i| keys[i].is_some()).collect();
+    order.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
+    let mut ranks = vec![Rank::NONE; keys.len()];
+    let mut place = 0u32;
+    for (n, &i) in order.iter().enumerate() {
+        if n > 0 && keys[order[n - 1]] != keys[i] {
+            place += 1;
+        }
+        ranks[i] = place;
+    }
+    ranks
+}
+
+/// `m`'s text to sort by for `field`: `None` for a placeholder or a field
+/// not sorted by text.
+fn text_of(field: SortField, m: &Mail) -> Option<String> {
+    if m.pending {
+        return None;
+    }
+    Some(match field {
+        SortField::Sender => text_key(if m.sender.trim().is_empty() {
+            &m.from
+        } else {
+            &m.sender
+        }),
+        SortField::Recipient => text_key(&first_recipient(&m.to)),
+        SortField::Subject => subject_key(&m.subject),
+        _ => return None,
+    })
+}
+
 /// What one message is sorted by.
 #[derive(Debug, PartialEq, Eq)]
 enum Key {
     /// A placeholder: nothing known, always last.
     Pending,
-    /// A name or subject, lowercased; empty ones go last.
-    Text(String),
+    /// A name or subject, by its place among the list's (`text_ranks`);
+    /// `Rank::NONE`, no text, goes last.
+    Text(u32),
     Number(u64),
 }
 
 impl Key {
-    /// `m`'s key; `open` when it's the message open now.
-    fn of(field: SortField, m: &Mail, open: bool) -> Self {
-        if m.pending {
+    /// `m`'s key, `rank` being its place by text; `open` when it's the
+    /// message open now.
+    fn of(field: SortField, m: &ListEntry, rank: u32, open: bool) -> Self {
+        if m.pending() {
             return Self::Pending;
         }
         match field {
             SortField::Date => Self::Number(u64::try_from(m.date).unwrap_or(0)),
-            SortField::Sender => Self::Text(text_key(if m.sender.trim().is_empty() {
-                &m.from
-            } else {
-                &m.sender
-            })),
-            SortField::Recipient => Self::Text(text_key(&first_recipient(&m.to))),
-            SortField::Subject => Self::Text(subject_key(&m.subject)),
+            SortField::Sender | SortField::Recipient | SortField::Subject => Self::Text(rank),
             SortField::Size => Self::Number(u64::from(m.size)),
-            SortField::Unread => Self::Number(u64::from(m.unread || open)),
-            SortField::Starred => Self::Number(u64::from(m.starred)),
+            SortField::Unread => Self::Number(u64::from(m.unread() || open)),
+            SortField::Starred => Self::Number(u64::from(m.starred())),
             SortField::Attachments => Self::Number(u64::from(m.has_attachments())),
-            SortField::Priority => Self::Number(match m.priority() {
-                Priority::Low => 0,
-                Priority::Normal => 1,
-                Priority::High => 2,
-            }),
+            SortField::Priority => Self::Number(u64::from(m.priority())),
         }
     }
 
@@ -385,7 +453,7 @@ impl Key {
             (Self::Pending, Self::Pending) => Ordering::Equal,
             (Self::Pending, _) => Ordering::Greater,
             (_, Self::Pending) => Ordering::Less,
-            (Self::Text(a), Self::Text(b)) => match (a.is_empty(), b.is_empty()) {
+            (Self::Text(a), Self::Text(b)) => match (*a == Rank::NONE, *b == Rank::NONE) {
                 (true, true) => Ordering::Equal,
                 (true, false) => Ordering::Greater,
                 (false, true) => Ordering::Less,
@@ -495,6 +563,7 @@ fn first_recipient(list: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::manage::model::Priority;
     use std::prelude::v1::test;
 
     fn mail(id: &str, date: i64) -> Mail {
@@ -505,7 +574,7 @@ mod tests {
         }
     }
 
-    fn order(sort: ListSort, messages: &[Mail]) -> Vec<&str> {
+    fn order(sort: ListSort, messages: &[impl crate::manage::model::Listing]) -> Vec<&str> {
         // The list comes newest first.
         let mut rows: Vec<usize> = (0..messages.len()).collect();
         rows.sort_by(|&a, &b| Mail::newest_first(&messages[a], &messages[b]));
@@ -565,12 +634,18 @@ mod tests {
     #[test]
     fn dates_run_either_way() {
         let messages = [mail("a", 1), mail("b", 3), mail("c", 2)];
-        assert_eq!(order(ListSort::default(), &messages), ["b", "c", "a"]);
+        assert_eq!(
+            order(ListSort::default(), &crate::manage::model::refs(&messages)),
+            ["b", "c", "a"]
+        );
         let oldest = ListSort {
             field: SortField::Date,
             descending: false,
         };
-        assert_eq!(order(oldest, &messages), ["a", "c", "b"]);
+        assert_eq!(
+            order(oldest, &crate::manage::model::refs(&messages)),
+            ["a", "c", "b"]
+        );
     }
 
     #[test]
@@ -584,19 +659,25 @@ mod tests {
         ];
         messages[0].sender = "bo".into();
         messages[1].sender = "\"Ana\"".into();
-        messages[2].from = String::new();
-        messages[3].sender = String::new();
+        messages[2].from = String::new().into();
+        messages[3].sender = String::new().into();
         messages[3].from = "Cy@example.org".into();
         messages[4].sender = "ana".into();
         let az = ListSort::by(SortField::Sender);
         assert!(!az.descending);
         // The two Anas tie: newest first.
-        assert_eq!(order(az, &messages), ["ana", "ana2", "bo", "cy", "none"]);
+        assert_eq!(
+            order(az, &crate::manage::model::refs(&messages)),
+            ["ana", "ana2", "bo", "cy", "none"]
+        );
         let za = ListSort {
             descending: true,
             ..az
         };
-        assert_eq!(order(za, &messages), ["cy", "bo", "ana", "ana2", "none"]);
+        assert_eq!(
+            order(za, &crate::manage::model::refs(&messages)),
+            ["cy", "bo", "ana", "ana2", "none"]
+        );
     }
 
     #[test]
@@ -606,7 +687,10 @@ mod tests {
         messages[1].to = "\"Ann, Admin\" <ann@example.org>".into();
         messages[2].to = "m@example.org".into();
         assert_eq!(
-            order(ListSort::by(SortField::Recipient), &messages),
+            order(
+                ListSort::by(SortField::Recipient),
+                &crate::manage::model::refs(&messages)
+            ),
             ["a", "bare", "z"]
         );
         // A list of thousands: only its start is read.
@@ -627,7 +711,10 @@ mod tests {
         messages[1].subject = "Bananas".into();
         messages[2].subject = t!("ui-no-subject").into();
         assert_eq!(
-            order(ListSort::by(SortField::Subject), &messages),
+            order(
+                ListSort::by(SortField::Subject),
+                &crate::manage::model::refs(&messages)
+            ),
             ["re", "plain", "none"]
         );
     }
@@ -640,42 +727,63 @@ mod tests {
         messages[2].size = 20;
         messages[3].size = 300;
         assert_eq!(
-            order(ListSort::by(SortField::Size), &messages),
+            order(
+                ListSort::by(SortField::Size),
+                &crate::manage::model::refs(&messages)
+            ),
             ["b", "d", "c", "a"]
         );
         let smallest = ListSort {
             field: SortField::Size,
             descending: false,
         };
-        assert_eq!(order(smallest, &messages), ["a", "c", "b", "d"]);
+        assert_eq!(
+            order(smallest, &crate::manage::model::refs(&messages)),
+            ["a", "c", "b", "d"]
+        );
 
         messages[2].unread = true;
         messages[3].unread = true;
         assert_eq!(
-            order(ListSort::by(SortField::Unread), &messages),
+            order(
+                ListSort::by(SortField::Unread),
+                &crate::manage::model::refs(&messages)
+            ),
             ["c", "d", "a", "b"]
         );
         messages[1].starred = true;
         assert_eq!(
-            order(ListSort::by(SortField::Starred), &messages),
+            order(
+                ListSort::by(SortField::Starred),
+                &crate::manage::model::refs(&messages)
+            ),
             ["b", "a", "c", "d"]
         );
         messages[3].has_attachments = true;
         assert_eq!(
-            order(ListSort::by(SortField::Attachments), &messages),
+            order(
+                ListSort::by(SortField::Attachments),
+                &crate::manage::model::refs(&messages)
+            ),
             ["d", "a", "b", "c"]
         );
         messages[0].set_priority(Priority::Low);
         messages[2].set_priority(Priority::High);
         assert_eq!(
-            order(ListSort::by(SortField::Priority), &messages),
+            order(
+                ListSort::by(SortField::Priority),
+                &crate::manage::model::refs(&messages)
+            ),
             ["c", "b", "d", "a"]
         );
         let lowest = ListSort {
             field: SortField::Priority,
             descending: false,
         };
-        assert_eq!(order(lowest, &messages), ["a", "b", "d", "c"]);
+        assert_eq!(
+            order(lowest, &crate::manage::model::refs(&messages)),
+            ["a", "b", "d", "c"]
+        );
     }
 
     #[test]
@@ -684,7 +792,11 @@ mod tests {
         messages[2].unread = true;
         let sort = ListSort::by(SortField::Unread);
         let mut rows = vec![0, 1, 2];
-        sort.apply(&messages, &mut rows, Some("open"));
+        sort.apply(
+            &crate::manage::model::refs(&messages),
+            &mut rows,
+            Some("open"),
+        );
         assert_eq!(rows, [1, 2, 0]);
     }
 
@@ -695,14 +807,20 @@ mod tests {
         messages[1].size = 50;
         messages[2].size = 5;
         assert_eq!(
-            order(ListSort::by(SortField::Size), &messages),
+            order(
+                ListSort::by(SortField::Size),
+                &crate::manage::model::refs(&messages)
+            ),
             ["big", "small", "p"]
         );
         let smallest = ListSort {
             field: SortField::Size,
             descending: false,
         };
-        assert_eq!(order(smallest, &messages), ["small", "big", "p"]);
+        assert_eq!(
+            order(smallest, &crate::manage::model::refs(&messages)),
+            ["small", "big", "p"]
+        );
     }
 
     #[test]
@@ -748,13 +866,18 @@ mod tests {
             } else if m.sender.is_empty() {
                 "(none)".into()
             } else {
-                m.sender.clone()
+                m.sender.to_string()
             }
         };
         let order = |sort: ListSort| -> Vec<String> {
             let mut rows: Vec<usize> = (0..messages.len()).collect();
             rows.sort_by(|&a, &b| Mail::newest_first(&messages[a], &messages[b]));
-            sort.apply_with(&messages, &mut rows, None, Some(&ranks));
+            sort.apply_held(
+                &crate::manage::model::refs(&messages),
+                &mut rows,
+                None,
+                Some(&ranks),
+            );
             rows.iter().map(|&i| label(&messages[i])).collect()
         };
         assert_eq!(
@@ -763,11 +886,11 @@ mod tests {
                 "Bo", "…6", "Émile", "Zed", "Aaron", "Al", "Cy", "(none)", "…0"
             ]
         );
-        assert!(!ranks.misses(&messages[0]));
-        assert!(!ranks.misses(&messages[5]));
-        assert!(ranks.misses(&messages[3]));
-        assert!(ranks.misses(&messages[6]));
-        assert!(!ranks.misses(&messages[8]));
+        assert!(!ranks.misses(&ListEntry::of(&messages[0])));
+        assert!(!ranks.misses(&ListEntry::of(&messages[5])));
+        assert!(ranks.misses(&ListEntry::of(&messages[3])));
+        assert!(ranks.misses(&ListEntry::of(&messages[6])));
+        assert!(!ranks.misses(&ListEntry::of(&messages[8])));
         // By size, nothing is ever empty: the server's order whole.
         assert_eq!(
             order(ListSort::by(SortField::Size))[..4],
@@ -775,9 +898,18 @@ mod tests {
         );
         // A field the server can't sort by keeps its own order.
         let mut by_unread: Vec<usize> = (0..messages.len()).collect();
-        ListSort::by(SortField::Unread).apply_with(&messages, &mut by_unread, None, Some(&ranks));
+        ListSort::by(SortField::Unread).apply_held(
+            &crate::manage::model::refs(&messages),
+            &mut by_unread,
+            None,
+            Some(&ranks),
+        );
         let mut plain: Vec<usize> = (0..messages.len()).collect();
-        ListSort::by(SortField::Unread).apply(&messages, &mut plain, None);
+        ListSort::by(SortField::Unread).apply(
+            &crate::manage::model::refs(&messages),
+            &mut plain,
+            None,
+        );
         assert_eq!(by_unread, plain);
         assert_eq!(ListSort::by(SortField::Unread).server_sort(), None);
         assert_eq!(

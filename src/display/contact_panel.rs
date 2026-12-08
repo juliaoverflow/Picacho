@@ -726,7 +726,8 @@ impl MailApp {
                 d.child(empty(t!("contact-panel-no-other-mail")))
             })
             .children(p.recent.iter().enumerate().map(|(i, m)| {
-                let open = Action::OpenSummaryMail(m.account.clone(), m.mailbox(), m.id.clone());
+                let open =
+                    Action::OpenSummaryMail(m.account.to_string(), m.mailbox(), m.id.clone());
                 let subject = if m.subject.trim().is_empty() {
                     t!("contact-panel-no-subject").to_owned()
                 } else {

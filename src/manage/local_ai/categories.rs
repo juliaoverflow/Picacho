@@ -744,7 +744,7 @@ mod tests {
         for c in &cases {
             let s = |k: &str| c[k].as_str().unwrap().to_owned();
             let mut m = mail(&s("name"), &s("address"), &s("subject"), &s("preview"));
-            m.list_unsubscribe = s("unsub");
+            m.list_unsubscribe = s("unsub").into();
             m.set_list_id(s("list_id"));
             if c["list_post"].as_bool().unwrap() {
                 m.set_list_links(vec![crate::manage::list_headers::ListLink {

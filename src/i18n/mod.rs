@@ -706,6 +706,11 @@ impl Arg for Cow<'_, str> {
         FluentValue::from(self.to_string())
     }
 }
+impl Arg for crate::manage::shared_str::SharedStr {
+    fn arg(&self) -> FluentValue<'static> {
+        FluentValue::from(self.to_string())
+    }
+}
 impl Arg for gpui::SharedString {
     fn arg(&self) -> FluentValue<'static> {
         FluentValue::from(self.to_string())

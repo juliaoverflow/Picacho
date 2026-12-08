@@ -387,7 +387,7 @@ fn placeholders_fill_on_demand_and_gmail_mail_downloads_once() -> Result<()> {
         // A sync lists the newest; the rest are placeholders in arrival order.
         let archive: Mailbox = Folder::Archive.into();
         b.sync(&a, archive.clone(), 2)?;
-        let (rows, layout) = b.listed(&a.id, &archive)?;
+        let (rows, layout) = b.listed(&a.id, &archive, &Default::default())?;
         let layout = layout.unwrap();
         assert_eq!(
             rows.iter().map(|m| m.uid).collect::<Vec<_>>(),
@@ -403,7 +403,7 @@ fn placeholders_fill_on_demand_and_gmail_mail_downloads_once() -> Result<()> {
         let log = commands(&world);
         assert_eq!(log.len(), 1, "already selected: {log:?}");
         assert!(log[0].starts_with("UID FETCH 1:2 "));
-        let (rows, _) = b.listed(&a.id, &archive)?;
+        let (rows, _) = b.listed(&a.id, &archive, &Default::default())?;
         assert_eq!(rows.iter().filter(|m| m.pending).count(), 2);
 
         // Bodies: each Gmail message downloads once, whichever label it is under.
@@ -476,7 +476,7 @@ fn unreadable_replies_dont_stop_downloads() -> Result<()> {
             "the structures were asked for: {log:?}"
         );
 
-        let (rows, _) = b.listed(&a.id, &Folder::Inbox.into())?;
+        let (rows, _) = b.listed(&a.id, &Folder::Inbox.into(), &Default::default())?;
         let missing: Vec<u32> = rows
             .iter()
             .filter(|m| b.store.raw(&m.id).ok().flatten().is_none())
@@ -524,7 +524,7 @@ fn outlooks_undescribed_multiparts_download_whole() -> Result<()> {
             ],
             "asked once, not message by message"
         );
-        let (rows, _) = b.listed(&a.id, &Folder::Inbox.into())?;
+        let (rows, _) = b.listed(&a.id, &Folder::Inbox.into(), &Default::default())?;
         assert!(
             rows.iter()
                 .all(|m| b.store.raw(&m.id).ok().flatten().is_some())
@@ -606,12 +606,12 @@ fn a_relaunch_lists_a_mailbox_in_the_same_order_as_after_sync() -> Result<()> {
             .unwrap();
         moved.date = 1;
         b.store.save_messages(&[moved])?;
-        let uids = |rows: Vec<Mail>| rows.iter().map(|m| m.uid).collect::<Vec<_>>();
-        let synced = uids(b.listed(&a.id, &inbox)?.0);
+        let uids = |rows: Vec<MailRow>| rows.iter().map(|m| m.uid).collect::<Vec<_>>();
+        let synced = uids(b.listed(&a.id, &inbox, &Default::default())?.0);
         assert_eq!(synced, [3, 2, 1]);
         // A new launch has no layout in memory until its first sync.
         let relaunched = Backend::new(b.store.clone());
-        let (rows, layout) = relaunched.listed(&a.id, &inbox)?;
+        let (rows, layout) = relaunched.listed(&a.id, &inbox, &Default::default())?;
         assert!(layout.is_none());
         assert_eq!(uids(rows), synced);
         Ok(())

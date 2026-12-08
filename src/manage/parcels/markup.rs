@@ -2,15 +2,17 @@
 use super::{Parcel, Source, Status, dates, known_url, web_url};
 use regex::Regex;
 use serde_json::Value;
-use std::sync::LazyLock;
 
 /// The JSON-LD blocks in HTML.
-static JSON_LD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static JSON_LD: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r#"(?is)<script\b[^>]*\btype\s*=\s*["']?application/ld\+json["']?[^>]*>(.*?)</script\s*>"#,
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// How deep the markup is followed: Order → ParcelDelivery is two levels;
 /// mail never needs many more.
 const MAX_DEPTH: usize = 12;
@@ -20,7 +22,7 @@ const MAX_PARCELS: usize = 20;
 /// The parcels in a message's schema.org `ParcelDelivery` markup.
 pub fn from_markup(html: &str) -> Vec<Parcel> {
     let mut out = Vec::new();
-    for caps in JSON_LD.captures_iter(html) {
+    for caps in JSON_LD.get().captures_iter(html) {
         let raw = caps[1].trim();
         // Some senders wrap it as for old browsers.
         let raw = raw

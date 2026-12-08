@@ -3,8 +3,11 @@
 //! belong together is `manage::conversation`'s, shared with summaries
 //! written as mail arrives.
 
-pub(super) use crate::manage::conversation::{TreeRow, conversation, reply_tree};
-use crate::manage::conversation::{belongs, referenced, subject_stem};
+pub(super) use crate::manage::conversation::TreeRow;
+#[cfg(test)]
+pub(super) use crate::manage::conversation::conversation;
+use crate::manage::conversation::{Threaded, belongs, reply_tree_of, thread_of};
+#[cfg(test)]
 use crate::manage::model::Mail;
 use crate::manage::threading::ThreadOverrides;
 use std::collections::{HashMap, HashSet};
@@ -50,44 +53,14 @@ impl Multi {
 /// Marks a row of a subject index as a reply (`ConversationIndex`).
 const REPLY: u32 = 1 << 31;
 
-/// A key of `account`'s `value`.
-fn key(account: &str, value: &str) -> u32 {
+/// A key of `account`'s `value` (a `ThreadFacts` key), for the index.
+fn key(account: &str, value: u64) -> u32 {
     use std::hash::Hasher as _;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     h.write(account.as_bytes());
     h.write_u8(0xff);
-    h.write(value.as_bytes());
+    h.write_u64(value);
     h.finish() as u32
-}
-
-/// `key` of a conversation subject compared in any case: an ASCII
-/// `subject_stem` as written, or a subject already lowercased (whose ASCII
-/// letters then hash as themselves), so ASCII subjects need no lowercased
-/// copy to be looked up.
-fn folded_key(account: &str, subject: &str) -> u32 {
-    use std::hash::Hasher as _;
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    h.write(account.as_bytes());
-    h.write_u8(0xff);
-    let mut buf = [0u8; 64];
-    for chunk in subject.as_bytes().chunks(buf.len()) {
-        let buf = &mut buf[..chunk.len()];
-        buf.copy_from_slice(chunk);
-        buf.make_ascii_lowercase();
-        h.write(buf);
-    }
-    h.finish() as u32
-}
-
-fn trim(id: &str) -> &str {
-    id.trim().trim_matches(|c| c == '<' || c == '>')
-}
-
-/// A permanent server thread id (Gmail's, JMAP's), which `belongs`
-/// settles a message's conversation by alone; IMAP THREAD's (`t:`) only
-/// cover one mailbox.
-fn permanent(thread: &str) -> bool {
-    !thread.is_empty() && !thread.starts_with("t:")
 }
 
 /// What `group` looks a list's messages up by: thread ids, Message-IDs,
@@ -109,55 +82,43 @@ pub(super) struct ConversationIndex {
     /// every message of a common subject for each row.
     by_subject: Multi,
     by_subject_loose: Multi,
-    /// Subjects not in ASCII, lowercased; ASCII ones are compared in any
-    /// case as they are.
-    lowered: HashMap<u32, Box<str>>,
 }
 
 impl ConversationIndex {
-    pub(super) fn new(messages: &[Mail], ov: &ThreadOverrides) -> Self {
+    pub(super) fn new<T: Threaded>(messages: &[T], ov: &ThreadOverrides) -> Self {
         let n = messages.len();
         let mut by_thread = Vec::with_capacity(n);
         let mut by_id = Vec::with_capacity(n);
         let mut referring = Vec::with_capacity(n);
         let mut by_subject = Vec::with_capacity(n);
         let mut by_subject_loose = Vec::new();
-        let mut lowered = HashMap::new();
         for (i, x) in messages.iter().enumerate() {
-            if x.pending {
+            if x.thread_pending() {
                 continue;
             }
             let row = i as u32;
-            let account = x.account.as_str();
-            let thread = ov.thread_of(x);
+            let account = x.thread_account();
+            let facts = x.thread_facts();
+            let thread = thread_of(ov, x);
             if !thread.is_empty() {
-                by_thread.push((key(account, thread), row));
+                by_thread.push((key(account, thread.hash()), row));
             }
-            if !x.message_id.is_empty() {
-                by_id.push((key(account, trim(&x.message_id)), row));
+            if facts.message != 0 {
+                by_id.push((key(account, facts.message), row));
             }
-            for r in referenced(x.references()) {
+            for &r in &facts.references {
                 referring.push((key(account, r), row));
             }
-            let stem = subject_stem(&x.subject);
-            if stem.chars().nth(2).is_none() {
+            if facts.subject() == 0 {
                 continue;
             }
-            let subject = if stem.is_ascii() {
-                folded_key(account, stem)
-            } else {
-                let low = stem.to_lowercase().into_boxed_str();
-                let k = folded_key(account, &low);
-                lowered.insert(row, low);
-                k
-            };
-            let entry = (subject, if replyish(x) { row | REPLY } else { row });
+            let subject = key(account, facts.subject());
+            let entry = (subject, if facts.replyish() { row | REPLY } else { row });
             by_subject.push(entry);
-            if !permanent(thread) {
+            if !thread.permanent() {
                 by_subject_loose.push(entry);
             }
         }
-        lowered.shrink_to_fit();
         Self {
             len: n,
             by_thread: Multi::new(by_thread),
@@ -165,58 +126,45 @@ impl ConversationIndex {
             referring: Multi::new(referring),
             by_subject: Multi::new(by_subject),
             by_subject_loose: Multi::new(by_subject_loose),
-            lowered,
         }
     }
 
     /// Whether it was made of a list this long.
-    pub(super) fn fits(&self, messages: &[Mail]) -> bool {
+    pub(super) fn fits<T>(&self, messages: &[T]) -> bool {
         self.len == messages.len()
     }
-
-    /// Message `i`'s conversation subject, as `belongs` takes it.
-    fn subject<'a>(&'a self, messages: &'a [Mail], i: usize) -> &'a str {
-        match self.lowered.get(&(i as u32)) {
-            Some(low) => low,
-            None => subject_stem(&messages[i].subject),
-        }
-    }
-}
-
-/// A reply: it references another, or its subject had a prefix.
-fn replyish(x: &Mail) -> bool {
-    !x.references().is_empty() || subject_stem(&x.subject).len() != x.subject.trim().len()
 }
 
 /// The list's rows grouped by conversation, as the reader gathers them:
 /// of `rows` (indexes into `messages`, in the order shown), the first of
 /// each conversation, how many messages each kept row's conversation
 /// holds (among all of `messages`, which is what opening it shows), and
-/// which hold a message `marked` picks. Conversations split or merged by
-/// hand (`ov`) count as they're shown.
+/// which hold a message `marked` picks (by its index). Conversations
+/// split or merged by hand (`ov`) count as they're shown.
 ///
 /// Each kept row's conversation is `conversation`'s for it, found through
 /// indexes of thread ids, Message-IDs, references and subjects rather
 /// than by going through every message for every row.
 #[cfg(test)]
 pub(super) fn group(
-    messages: &[Mail],
+    messages: &[impl crate::manage::model::Listing],
     rows: &[usize],
     ov: &ThreadOverrides,
     marked: impl Fn(&Mail) -> bool,
 ) -> Grouped {
-    let index = ConversationIndex::new(messages, ov);
-    group_with(messages, rows, ov, &index, marked)
+    let facted = crate::manage::conversation::Facted::all(messages);
+    let index = ConversationIndex::new(&facted, ov);
+    group_with(&facted, rows, ov, &index, |i| marked(&messages[i]))
 }
 
 /// `group`, with the list's `index` made already (`ConversationIndex`:
 /// of these `messages` and `ov`).
-pub(super) fn group_with(
-    messages: &[Mail],
+pub(super) fn group_with<T: Threaded>(
+    messages: &[T],
     rows: &[usize],
     ov: &ThreadOverrides,
     index: &ConversationIndex,
-    marked: impl Fn(&Mail) -> bool,
+    marked: impl Fn(usize) -> bool,
 ) -> Grouped {
     debug_assert!(index.fits(messages));
     let n = messages.len();
@@ -231,7 +179,7 @@ pub(super) fn group_with(
     // the row's number, so nothing needs clearing (nor sorting, to drop
     // a message named twice).
     let mut listed: Vec<usize> = vec![usize::MAX; n];
-    let mut seen_ids: HashSet<&str> = HashSet::new();
+    let mut seen_ids: HashSet<u64> = HashSet::new();
     fn rows_of(v: &[u32], n: usize) -> impl Iterator<Item = usize> + '_ {
         v.iter()
             .map(|&i| (i & !REPLY) as usize)
@@ -243,34 +191,31 @@ pub(super) fn group_with(
         }
         kept.push(row);
         let m = &messages[row];
-        if m.pending {
+        if m.thread_pending() {
             continue;
         }
-        let account = m.account.as_str();
-        let subject = index.subject(messages, row);
-        let thread = ov.thread_of(m);
+        let account = m.thread_account();
+        let facts = m.thread_facts();
+        let thread = thread_of(ov, m);
         candidates.clear();
         candidates.push(row);
         if !thread.is_empty() {
-            candidates.extend(rows_of(index.by_thread.get(key(account, thread)), n));
+            candidates.extend(rows_of(index.by_thread.get(key(account, thread.hash())), n));
         }
-        if !m.message_id.is_empty() {
-            candidates.extend(rows_of(
-                index.referring.get(key(account, trim(&m.message_id))),
-                n,
-            ));
+        if facts.message != 0 {
+            candidates.extend(rows_of(index.referring.get(key(account, facts.message)), n));
         }
-        for r in referenced(m.references()) {
+        for &r in &facts.references {
             candidates.extend(rows_of(index.by_id.get(key(account, r)), n));
         }
-        if subject.chars().nth(2).is_some() {
-            let by_subject = if permanent(thread) {
+        if facts.subject() != 0 {
+            let by_subject = if thread.permanent() {
                 &index.by_subject_loose
             } else {
                 &index.by_subject
             };
-            let all = replyish(m);
-            let found = by_subject.get(folded_key(account, subject));
+            let all = facts.replyish();
+            let found = by_subject.get(key(account, facts.subject()));
             candidates.extend(
                 found
                     .iter()
@@ -290,21 +235,22 @@ pub(super) fn group_with(
             }
             listed[i] = row;
             let x = &messages[i];
-            if !belongs(m, thread, subject, x, ov.thread_of(x)) {
+            if !belongs(m, thread, x, thread_of(ov, x)) {
                 continue;
             }
             taken[i] = true;
-            if x.message_id.is_empty() || seen_ids.insert(x.message_id.as_str()) {
+            let id = x.thread_facts().message;
+            if id == 0 || seen_ids.insert(id) {
                 found_rows.push(i);
             }
-            if marked(x) {
+            if marked(i) {
                 lifted.insert(row);
             }
         }
         if found_rows.len() > 1 {
             counts.insert(row, found_rows.len());
             let mut rows = found_rows.clone();
-            rows.sort_by_key(|&i| messages[i].date);
+            rows.sort_by_key(|&i| messages[i].thread_date());
             members.insert(row, rows);
         }
     }
@@ -387,8 +333,8 @@ pub(super) struct ListTree {
 /// heading it; closed ones keep their row, as a head that opens. Also
 /// where each row sits, and the counts moved to each open conversation's
 /// first message. `open` says whether a conversation (its messages) is.
-pub(super) fn tree_rows(
-    messages: &[Mail],
+pub(super) fn tree_rows<T: Threaded>(
+    messages: &[T],
     rows: &[usize],
     members: &HashMap<usize, Vec<usize>>,
     counts: &mut HashMap<usize, usize>,
@@ -412,7 +358,7 @@ pub(super) fn tree_rows(
             );
             continue;
         }
-        let tree = reply_tree(messages, conversation);
+        let tree = reply_tree_of(messages, conversation);
         if let (Some(first), Some(count)) = (tree.first(), counts.remove(&row)) {
             counts.insert(first.index, count);
         }
@@ -674,10 +620,16 @@ mod tests {
             mail("1", "Lunch", "", 1),
         ];
         let none = ThreadOverrides::default();
-        let index = ConversationIndex::new(&messages, &none);
+        let facted: Vec<_> = messages
+            .iter()
+            .map(crate::manage::conversation::Facted::new)
+            .collect();
+        let index = ConversationIndex::new(&facted, &none);
         for rows in [vec![0, 1, 2, 3], vec![1, 3], vec![2], vec![]] {
-            let kept = group_with(&messages, &rows, &none, &index, |_| false);
-            let fresh = group(&messages, &rows, &none, |_| false);
+            let kept = group_with(&facted, &rows, &none, &index, |_| false);
+            let fresh = group(&crate::manage::model::refs(&messages), &rows, &none, |_| {
+                false
+            });
             assert_eq!((kept.kept, kept.counts), (fresh.kept, fresh.counts));
         }
     }
@@ -696,10 +648,18 @@ mod tests {
         ];
         let rows: Vec<usize> = (0..messages.len()).collect();
         let none = ThreadOverrides::default();
-        let Grouped { kept, counts, .. } = group(&messages, &rows, &none, |_| false);
+        let Grouped { kept, counts, .. } =
+            group(&crate::manage::model::refs(&messages), &rows, &none, |_| {
+                false
+            });
         assert_eq!(kept, vec![0, 2, 4, 5]);
         for &row in &kept {
-            let whole = conversation(&messages, &messages[row], &none).len();
+            let whole = conversation(
+                &crate::manage::model::refs(&messages),
+                &messages[row],
+                &none,
+            )
+            .len();
             assert_eq!(counts.get(&row).copied().unwrap_or(1), whole, "row {row}");
         }
         assert_eq!((counts.get(&0), counts.get(&2)), (Some(&2), Some(&2)));
@@ -728,10 +688,18 @@ mod tests {
         ];
         let rows: Vec<usize> = (0..messages.len()).collect();
         let none = ThreadOverrides::default();
-        let Grouped { kept, counts, .. } = group(&messages, &rows, &none, |_| false);
+        let Grouped { kept, counts, .. } =
+            group(&crate::manage::model::refs(&messages), &rows, &none, |_| {
+                false
+            });
         assert_eq!(kept, vec![0, 2, 4, 5, 6]);
         for &row in &kept {
-            let whole = conversation(&messages, &messages[row], &none).len();
+            let whole = conversation(
+                &crate::manage::model::refs(&messages),
+                &messages[row],
+                &none,
+            )
+            .len();
             assert_eq!(counts.get(&row).copied().unwrap_or(1), whole, "row {row}");
         }
         assert_eq!(
@@ -755,7 +723,12 @@ mod tests {
         let mut with_copy = messages.clone();
         with_copy.insert(2, copy);
         let rows: Vec<usize> = (0..with_copy.len()).collect();
-        let Grouped { kept, counts, .. } = group(&with_copy, &rows, &none, |_| false);
+        let Grouped { kept, counts, .. } = group(
+            &crate::manage::model::refs(&with_copy),
+            &rows,
+            &none,
+            |_| false,
+        );
         assert!(!kept.contains(&2));
         assert_eq!(counts.get(&0), Some(&4));
     }
@@ -801,11 +774,17 @@ mod tests {
         ];
         let rows: Vec<usize> = (0..messages.len()).collect();
         let none = ThreadOverrides::default();
-        let mut g = group(&messages, &rows, &none, |_| false);
+        let mut g = group(&crate::manage::model::refs(&messages), &rows, &none, |_| {
+            false
+        });
         assert_eq!(g.kept, vec![0, 1, 4]);
         assert_eq!(g.members.get(&0), Some(&vec![3, 2, 0]), "oldest first");
         // Lunch open, Trip closed.
-        let (listed, marks) = tree_rows(&messages, &g.kept, &g.members, &mut g.counts, |c| {
+        let facted: Vec<_> = messages
+            .iter()
+            .map(crate::manage::conversation::Facted::new)
+            .collect();
+        let (listed, marks) = tree_rows(&facted, &g.kept, &g.members, &mut g.counts, |c| {
             c.contains(&3)
         });
         assert_eq!(listed, vec![3, 2, 0, 1, 4]);
@@ -868,18 +847,20 @@ mod tests {
         alerts.push(mail("2", "lunch, at noon", "", 2));
         let rows: Vec<usize> = (0..alerts.len()).collect();
         let mut ov = ThreadOverrides::default();
-        let g = group(&alerts, &rows, &ov, |_| false);
+        let g = group(&crate::manage::model::refs(&alerts), &rows, &ov, |_| false);
         assert_eq!(g.kept, vec![0, 3, 4]);
         // The second alert split off; the lunch messages merged.
-        ov.apply(&plan_split(&alerts, 1, &ov).unwrap());
-        ov.apply(&plan_merge(&alerts, &[3, 4], &ov).unwrap());
-        let g = group(&alerts, &rows, &ov, |m| m.id == "2");
+        ov.apply(&plan_split(&crate::manage::model::refs(&alerts), 1, &ov).unwrap());
+        ov.apply(&plan_merge(&crate::manage::model::refs(&alerts), &[3, 4], &ov).unwrap());
+        let g = group(&crate::manage::model::refs(&alerts), &rows, &ov, |m| {
+            m.id == "2"
+        });
         assert_eq!(g.kept, vec![0, 1, 3]);
         assert_eq!(g.counts.get(&0), Some(&2));
         assert_eq!(g.counts.get(&1), None);
         assert_eq!(g.counts.get(&3), Some(&2));
         for &row in &g.kept {
-            let whole = conversation(&alerts, &alerts[row], &ov).len();
+            let whole = conversation(&crate::manage::model::refs(&alerts), &alerts[row], &ov).len();
             assert_eq!(g.counts.get(&row).copied().unwrap_or(1), whole, "row {row}");
         }
         assert_eq!(g.marked, HashSet::from([3]), "by its older message");

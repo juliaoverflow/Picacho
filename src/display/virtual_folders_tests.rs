@@ -36,7 +36,7 @@ fn foldered(
         store.save_account(&a).unwrap();
         let mut mails = demo_mail();
         for (i, m) in mails.iter_mut().enumerate() {
-            m.account = a.id.clone();
+            m.account = a.id.as_str().into();
             m.id = format!("{}:{}", a.id, m.id);
             match i % 4 {
                 0 => {

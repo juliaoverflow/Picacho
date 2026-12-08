@@ -18,7 +18,7 @@ fn inbox_of(mails: Vec<Mail>) -> (Arc<Store>, String) {
     let mails: Vec<Mail> = mails
         .into_iter()
         .map(|mut m| {
-            m.account = a.id.clone();
+            m.account = a.id.as_str().into();
             m.id = format!("{}:{}", a.id, m.id);
             m.folder = Folder::Inbox;
             m.remote_folder = "INBOX".into();
@@ -33,8 +33,8 @@ fn mail(id: &str, subject: &str, date: i64) -> Mail {
     Mail {
         id: id.into(),
         subject: subject.into(),
-        sender: format!("Sender {id}"),
-        from: format!("{id}@example.com"),
+        sender: format!("Sender {id}").into(),
+        from: format!("{id}@example.com").into(),
         message_id: format!("<{id}@example.com>"),
         date,
         ..Mail::default()
@@ -58,7 +58,7 @@ fn id_of(this: &MailApp, subject: &str) -> String {
 }
 
 fn offers(this: &MailApp, id: &str, wanted: fn(&OrgAction) -> bool) -> bool {
-    let m = this.messages.iter().find(|m| m.id == id).unwrap();
+    let m = this.messages.find(id).unwrap();
     this.org_entries(m)
         .iter()
         .any(|e| matches!(e, Entry::Item { action: Action::Organize(a), .. } if wanted(a)))
@@ -106,7 +106,7 @@ fn pinned_rows_are_anchored_within_the_folders_limit(cx: &mut TestAppContext) {
             ["Message 2", "Message 1", "Message 6"],
             "anchored above newer mail, in the list's order"
         );
-        let m = this.messages.iter().find(|m| m.id == oldest).unwrap();
+        let m = this.messages.find(&oldest).unwrap();
         assert!(this.org.is_pinned(m) && !m.starred, "apart from stars");
     });
     let mark: &'static str = Box::leak(format!("pin-mark-{oldest}").into_boxed_str());
@@ -122,7 +122,7 @@ fn pinned_rows_are_anchored_within_the_folders_limit(cx: &mut TestAppContext) {
         cx,
     );
     view.read_with(cx, |this, _| {
-        let m = this.messages.iter().find(|m| m.id == old).unwrap();
+        let m = this.messages.find(&old).unwrap();
         assert!(!this.org.is_pinned(m));
         assert!(this.error, "{}", this.status);
         assert_eq!(subjects(this)[2], "Message 6");
@@ -242,7 +242,7 @@ fn conversations_are_split_and_merged_from_the_menu(cx: &mut TestAppContext) {
         // The reader gathers the same conversation.
         let m = &this.messages[row];
         assert_eq!(
-            super::thread::conversation(&this.messages, m, this.org.threads()).len(),
+            super::thread::conversation(&this.messages.all(), m, this.org.threads()).len(),
             2
         );
     });

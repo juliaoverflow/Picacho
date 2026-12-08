@@ -290,15 +290,15 @@ impl Backend {
             }
         }
         next.snippet = body.as_deref().map(snippet).unwrap_or_default();
-        next.body = body.or_else(|| Some(String::new()));
-        next.html = html;
+        next.body = body.or_else(|| Some(String::new())).into();
+        next.html = html.into();
         next.has_attachments = !attachments.is_empty();
         next.set_attachments(attachments);
         next.partial = true;
         next.unread = m.unread;
         next.starred = m.starred;
         next.size = m.size;
-        next.set_labels(m.labels().to_vec());
+        next.set_shared_labels(m.labels());
         next.answered = m.answered;
         next.forwarded = m.forwarded;
         next.mdn_sent = m.mdn_sent;

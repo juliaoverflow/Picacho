@@ -30,14 +30,14 @@ fn mail(account: &str, id: &str, subject: &str, refs: &str, date: i64, body: &st
         id: format!("{account}:{id}"),
         account: account.into(),
         folder: Folder::Inbox,
-        sender: format!("Sender {id}"),
-        from: format!("{id}@example.com"),
+        sender: format!("Sender {id}").into(),
+        from: format!("{id}@example.com").into(),
         to: "me@example.com".into(),
         subject: subject.into(),
         message_id: format!("<{id}@example.com>"),
         date,
         snippet: body.chars().take(40).collect(),
-        body: Some(body.into()),
+        body: body.into(),
         unread: false,
         ..Mail::default()
     };
@@ -190,8 +190,8 @@ fn a_long_patch_folds_and_trojan_source_is_shown(cx: &mut TestAppContext) {
     let (view, cx, account) = opened(cx);
     let id = format!("{account}:patch");
     view.update(cx, |this, _| {
-        for m in this.messages.iter_mut().filter(|m| m.id == id) {
-            m.body = Some(long.clone());
+        if let Some(mut m) = this.messages.find_mut(&id) {
+            m.body = Some(long.clone()).into();
         }
         this.list_revision += 1;
     });

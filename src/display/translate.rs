@@ -167,7 +167,7 @@ fn sensitive(b: &Backend, m: &Mail, zero_access: bool) -> bool {
 impl MailApp {
     /// Whether `m`'s mailbox keeps its mail encrypted at the provider.
     fn zero_access(&self, m: &Mail) -> bool {
-        self.encrypted.contains(&m.account)
+        self.encrypted.contains(&*m.account)
             || self
                 .account_of(m)
                 .is_some_and(|a| a.provider == Provider::Proton)
@@ -262,7 +262,7 @@ impl MailApp {
         }
         self.set_translation(&m.id, Translation::Detecting);
         let id = m.id.clone();
-        let sample = match &m.html {
+        let sample = match m.html.as_ref() {
             Some(html) => format!("{}\n{}", m.subject, text::html_sample(html)),
             None => format!(
                 "{}\n{}",
@@ -306,7 +306,7 @@ impl MailApp {
 
     /// Translates message `id` (Translate in its banner).
     pub(super) fn translate_message(&mut self, id: String, cx: &mut Context<Self>) {
-        let Some(mut m) = self.messages.iter().find(|m| m.id == id).cloned() else {
+        let Some(mut m) = self.messages.find(&id).cloned() else {
             return;
         };
         // The list may hold only its summary.
@@ -314,7 +314,7 @@ impl MailApp {
             && m.html.is_none()
             && let Ok(Some(full)) = self.backend.store.message(&id)
         {
-            m = full;
+            m = full.into();
         }
         let Some(language) = self
             .translating
@@ -339,7 +339,7 @@ impl MailApp {
             }
         }
         let html = (self.reading_options(&m).html)
-            .then(|| m.html.clone())
+            .then(|| m.html.clone().into_option())
             .flatten();
         let zero_access = self.zero_access(&m);
         let to = translate::target(&self.backend.store);

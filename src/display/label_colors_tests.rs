@@ -21,11 +21,11 @@ fn labeled_store() -> (Arc<Store>, String) {
     let mail = |key: &str, subject: &str, date: i64, labels: &[&str]| {
         let mut m = Mail {
             id: format!("{}:{key}", a.id),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             folder: Folder::Inbox,
             remote_folder: "INBOX".into(),
-            from: format!("{key}@example.com"),
-            sender: key.to_owned(),
+            from: format!("{key}@example.com").into(),
+            sender: key.to_owned().into(),
             subject: subject.into(),
             snippet: "Hello".into(),
             message_id: format!("<{key}@x>"),
@@ -96,7 +96,7 @@ fn rows_take_their_labels_colors_and_show_their_labels(cx: &mut TestAppContext) 
     assert!(!drawn(cx, format!("row-labels-{plain}")));
     // Colored first, Thunderbird's tag by its name; and spoken so.
     view.read_with(cx, |this, _| {
-        let m = this.messages.iter().find(|m| m.id == tagged).unwrap();
+        let m = this.messages.find(&tagged).unwrap();
         assert_eq!(
             this.spoken_labels(m).as_deref(),
             Some("labels: Important, Home")
@@ -114,13 +114,13 @@ fn rows_take_their_labels_colors_and_show_their_labels(cx: &mut TestAppContext) 
     assert!(drawn(cx, format!("label-stripe-{work}")));
     view.read_with(cx, |this, _| {
         let c = this.colors();
-        let m = this.messages.iter().find(|m| m.id == work).unwrap();
+        let m = this.messages.find(&work).unwrap();
         assert_eq!(this.row_label_color(m), Some(blue));
         let (fill, _) = this.row_fill(m, false);
         assert_ne!(fill, c.surface);
         // Selected, the selection's color shows instead.
         assert_eq!(this.row_fill(m, true).0, c.soft);
-        let m = this.messages.iter().find(|m| m.id == plain).unwrap();
+        let m = this.messages.find(&plain).unwrap();
         assert_eq!(this.row_fill(m, false).0, c.surface);
     });
     assert_eq!(saved(&store).color_of("Work"), Some(blue));
@@ -133,7 +133,7 @@ fn rows_take_their_labels_colors_and_show_their_labels(cx: &mut TestAppContext) 
     );
     let color = |view: &Entity<MailApp>, cx: &mut VisualTestContext| {
         view.read_with(cx, |this, _| {
-            let m = this.messages.iter().find(|m| m.id == tagged).unwrap();
+            let m = this.messages.find(&tagged).unwrap();
             this.row_label_color(m)
         })
     };
@@ -153,7 +153,7 @@ fn rows_take_their_labels_colors_and_show_their_labels(cx: &mut TestAppContext) 
     assert!(!drawn(cx, format!("label-stripe-{work}")));
     assert!(drawn(cx, format!("row-labels-{work}")));
     view.read_with(cx, |this, _| {
-        let m = this.messages.iter().find(|m| m.id == work).unwrap();
+        let m = this.messages.find(&work).unwrap();
         assert_eq!(this.row_fill(m, false).0, this.colors().surface);
     });
     // Without labels in the list.

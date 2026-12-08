@@ -12,82 +12,6 @@ use crate::manage::backend::Catalog;
 /// scrolled into view are not kept waiting behind a batch for long.
 const BATCH: usize = 200;
 
-/// The list's messages, with a revision every change gives a new one:
-/// what's worked out from them (the conversation index) is kept until
-/// they change. Read through `Deref`; any mutable use (`DerefMut`) counts
-/// as a change, so none can be missed.
-#[derive(Debug)]
-pub(super) struct Listed {
-    mails: Vec<Mail>,
-    revision: u64,
-}
-
-/// Revisions are never reused, whichever list they're of.
-static REVISIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-
-fn next_revision() -> u64 {
-    REVISIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-}
-
-impl Listed {
-    /// Changes whenever the messages may have.
-    pub(super) fn revision(&self) -> u64 {
-        self.revision
-    }
-}
-
-impl Default for Listed {
-    fn default() -> Self {
-        Vec::new().into()
-    }
-}
-
-impl From<Vec<Mail>> for Listed {
-    fn from(mails: Vec<Mail>) -> Self {
-        Self {
-            mails,
-            revision: next_revision(),
-        }
-    }
-}
-
-impl FromIterator<Mail> for Listed {
-    fn from_iter<I: IntoIterator<Item = Mail>>(iter: I) -> Self {
-        iter.into_iter().collect::<Vec<_>>().into()
-    }
-}
-
-impl<'a> IntoIterator for &'a Listed {
-    type Item = &'a Mail;
-    type IntoIter = std::slice::Iter<'a, Mail>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.mails.iter()
-    }
-}
-
-impl<'a> IntoIterator for &'a mut Listed {
-    type Item = &'a mut Mail;
-    type IntoIter = std::slice::IterMut<'a, Mail>;
-    fn into_iter(self) -> Self::IntoIter {
-        use std::ops::DerefMut as _;
-        self.deref_mut().iter_mut()
-    }
-}
-
-impl std::ops::Deref for Listed {
-    type Target = Vec<Mail>;
-    fn deref(&self) -> &Vec<Mail> {
-        &self.mails
-    }
-}
-
-impl std::ops::DerefMut for Listed {
-    fn deref_mut(&mut self) -> &mut Vec<Mail> {
-        self.revision = next_revision();
-        &mut self.mails
-    }
-}
-
 /// What a new list keeps of the one it replaces; see `list_place`.
 pub(super) struct ListPlace {
     open: Option<Mail>,
@@ -176,24 +100,18 @@ impl MailApp {
         if listed.is_empty() {
             return true;
         }
-        let rows: HashMap<&str, usize> = self
-            .messages
-            .iter()
-            .enumerate()
-            .map(|(i, m)| (m.id.as_str(), i))
-            .collect();
         let places: Vec<Option<usize>> = listed
             .iter()
-            .map(|m| rows.get(m.id.as_str()).copied())
+            .map(|m| self.messages.position(&m.id))
             .collect();
         let all = places.iter().all(Option::is_some);
         for (mail, place) in listed.into_iter().zip(places) {
             if let Some(i) = place {
                 let mut mail = mail;
                 // Lists do not carry bodies; keep the one an open message has.
-                mail.body = None;
-                mail.html = None;
-                self.messages[i] = mail;
+                mail.body = crate::manage::model::OptText::NONE;
+                mail.html = crate::manage::model::OptText::NONE;
+                self.messages.set(i, mail.into());
             }
         }
         // Rows only change from placeholder to message; a filter or search
@@ -207,10 +125,11 @@ impl MailApp {
         let reach = range.len().max(1);
         let from = range.start.saturating_sub(reach);
         let to = (range.end + reach).min(self.visible.len());
+        self.hold_around(from..to, cx);
         let wanted: Vec<u32> = self.visible[from..to]
             .iter()
-            .map(|i| &self.messages[*i])
-            .filter(|m| m.pending && !self.unfillable.contains(&m.uid))
+            .filter_map(|i| self.messages.entry(*i))
+            .filter(|m| m.pending() && !self.unfillable.contains(&m.uid))
             .map(|m| m.uid)
             .collect();
         if wanted.is_empty() {
@@ -229,8 +148,9 @@ impl MailApp {
         let still: HashSet<&u32> = wanted.iter().collect();
         let uids: Vec<u32> = self
             .messages
+            .entries()
             .iter()
-            .filter(|m| m.pending && still.contains(&m.uid))
+            .filter(|m| m.pending() && still.contains(&m.uid))
             .map(|m| m.uid)
             .collect();
         if uids.is_empty() || self.account_blocked(&a.id) {
@@ -278,6 +198,91 @@ impl MailApp {
         })
         .detach();
     }
+    /// Holds the rows around what the list shows (`window`, places in
+    /// `visible`), reading those not held from the store off the window's
+    /// thread (they draw as placeholders until then), and lets go of rows
+    /// far from it once many more than `row_capacity` are held.
+    fn hold_around(&mut self, window: std::ops::Range<usize>, cx: &mut Context<Self>) {
+        let entries = self.messages.entries();
+        let wanted: Vec<Arc<str>> = self.visible[window.clone()]
+            .iter()
+            .filter(|&&i| self.messages.row(i).is_none() && !entries[i].pending())
+            .map(|&i| entries[i].id.clone())
+            .collect();
+        if !wanted.is_empty() {
+            self.wanted_held = wanted;
+            self.read_held(cx);
+        }
+        let held = self.messages.held();
+        if held > self.row_capacity + self.row_capacity / 4 && held > self.held_after_letting_go {
+            self.let_go_around(window);
+            self.held_after_letting_go = self.messages.held();
+        }
+    }
+    /// Reads the rows `hold_around` asked for, one read at a time (only the
+    /// latest request is kept).
+    fn read_held(&mut self, cx: &mut Context<Self>) {
+        if self.reading_held || self.wanted_held.is_empty() {
+            return;
+        }
+        let Some(loader) = self.messages.loader() else {
+            self.wanted_held.clear();
+            return;
+        };
+        let wanted = std::mem::take(&mut self.wanted_held);
+        self.reading_held = true;
+        let job = cx.background_executor().spawn(async move {
+            let ids: Vec<&str> = wanted.iter().map(|id| &**id).collect();
+            loader.read(&ids)
+        });
+        cx.spawn(async move |this, cx| {
+            let rows = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.reading_held = false;
+                let revision = this.messages.revision();
+                for row in rows {
+                    if let Some(i) = this.messages.position(&row.id) {
+                        this.messages.hold(i, row);
+                    }
+                }
+                // The store had changed some of them: listed again.
+                if this.messages.revision() != revision {
+                    this.filter(cx);
+                }
+                this.read_held(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    /// Lets go of the rows not around `window` (places in `visible`, the
+    /// list's shown part): those of other messages than the open one, its
+    /// conversation and the selection, where they can be read again.
+    fn let_go_around(&mut self, window: std::ops::Range<usize>) {
+        let margin = self.row_capacity / 2;
+        let from = window.start.saturating_sub(margin);
+        let to = (window.end + margin).min(self.visible.len());
+        let mut keep: HashSet<usize> = self.visible[from..to].iter().copied().collect();
+        if let Some(open) = self.selected.as_deref()
+            && let Some(m) = self
+                .messages
+                .position(open)
+                .and_then(|i| self.messages.row(i))
+        {
+            keep.extend(self.listed_conversation(m));
+        }
+        keep.extend(
+            self.selection
+                .iter()
+                .chain(&self.selected)
+                .filter_map(|id| self.messages.position(id)),
+        );
+        for i in 0..self.messages.len() {
+            if !keep.contains(&i) {
+                self.messages.let_go(i);
+            }
+        }
+    }
     /// The open mailbox's catalog while it is still being listed.
     pub(super) fn catalog_progress(&self) -> Option<Progress> {
         let key = (self.account.clone()?, self.mailbox().key());
@@ -285,15 +290,29 @@ impl MailApp {
         (self.cataloging.contains(&key) && !progress.is_some_and(|p| p.complete()))
             .then(|| progress.unwrap_or_default())
     }
-    /// Replaces the listed messages, keeping the open message's body and the
-    /// list's scroll position on the same message, wherever it moved.
-    pub(super) fn set_messages(&mut self, messages: Vec<Mail>, cx: &App) {
+    /// Replaces the listed messages with `messages`, every row held (tests'
+    /// lists): see `set_built`.
+    #[cfg(test)]
+    pub(super) fn set_messages(&mut self, messages: Vec<MailRow>, cx: &App) {
+        self.thread_extras = Default::default();
+        self.threads_completed = Default::default();
+        self.list_people = None;
+        let kept = self.list_place();
+        let messages = self.backend.with_readable_previews(messages);
+        self.install_listed(messages.into(), kept, cx);
+    }
+    /// Replaces the listed messages with a list made ready on the list
+    /// thread (`views::Readying::build`): entries, verdicts and the rows to
+    /// hold. Keeps the open message's body and the list's scroll position
+    /// on the same message, wherever it moved.
+    pub(super) fn set_built(&mut self, built: views::Built, cx: &App) {
         // Conversations are completed again for the new list.
         // New sets, not `clear`: a long list's would keep their size.
         self.thread_extras = Default::default();
         self.threads_completed = Default::default();
+        self.list_people = Some(built.people);
         let kept = self.list_place();
-        self.install_messages(messages, kept, cx);
+        self.install_listed(Listed::from_parts(built.parts), kept, cx);
     }
     /// What a new list keeps of the current one: the open message, when its
     /// body has been read, and where the list is scrolled.
@@ -301,31 +320,33 @@ impl MailApp {
         ListPlace {
             open: self.selected.as_ref().and_then(|id| {
                 self.messages
-                    .iter()
-                    .find(|m| &m.id == id && m.body.is_some())
-                    .cloned()
+                    .find(id)
+                    .filter(|m| m.body.is_some())
+                    .map(|m| m.to_mail())
             }),
             anchor: self.scroll_anchor(),
         }
     }
-    /// Shows `messages`, keeping what `kept` (taken from the list before)
-    /// holds: see `set_messages`.
-    pub(super) fn install_messages(&mut self, messages: Vec<Mail>, kept: ListPlace, cx: &App) {
-        let mut messages = self.backend.with_readable_previews(messages);
+    /// Shows `messages` (its rows' decrypted previews laid over), keeping
+    /// what `kept` (taken from the list before) holds: see `set_built`.
+    pub(super) fn install_listed(&mut self, mut messages: Listed, kept: ListPlace, cx: &App) {
         if let Some(open) = kept.open
-            && let Some(m) = messages
-                .iter_mut()
-                .find(|m| m.id == open.id && m.body.is_none())
+            && let Some(at) = messages.position(&open.id)
+            && messages.row(at).is_some_and(|m| m.body.is_none())
         {
-            let (unread, starred, folder) = (m.unread, m.starred, m.folder);
-            *m = Mail {
-                unread,
-                starred,
-                folder,
-                ..open
-            };
+            let e = &messages.entries()[at];
+            let (unread, starred, folder) = (e.unread(), e.starred(), e.folder);
+            messages.set(
+                at,
+                MailRow::new(Mail {
+                    unread,
+                    starred,
+                    folder,
+                    ..open
+                }),
+            );
         }
-        let replaced = std::mem::replace(&mut self.messages, messages.into());
+        let replaced = self.messages.replace(messages);
         // A long list let go of (another mailbox opened): its memory goes
         // back to the system rather than staying with the window.
         if replaced.len() > 1000 {
@@ -336,6 +357,22 @@ impl MailApp {
         if let Some(anchor) = kept.anchor {
             self.restore_scroll(anchor);
         }
+        self.let_go_far();
+    }
+    /// Lets go of the rows far from where the list is scrolled, once more
+    /// than `row_capacity` are held: a long list read again holds them all
+    /// until then.
+    pub(super) fn let_go_far(&mut self) {
+        if self.messages.held() <= self.row_capacity {
+            return;
+        }
+        let offset = -self.list_scroll.0.borrow().base_handle.offset().y;
+        let first =
+            ((offset.max(px(0.)) / px(self.row_height())).floor() as usize).min(self.visible.len());
+        // A tall window's rows, and then some.
+        let shown = (first + 100).min(self.visible.len());
+        self.let_go_around(first..shown);
+        self.held_after_letting_go = self.messages.held();
     }
     /// The first visible message and how far it is scrolled past.
     pub(super) fn scroll_anchor(&self) -> Option<(String, Pixels)> {
@@ -344,11 +381,15 @@ impl MailApp {
             return None;
         }
         let index = (offset / px(self.row_height())).floor() as usize;
-        let id = self.messages.get(*self.visible.get(index)?)?.id.clone();
+        let id = self
+            .messages
+            .entry(*self.visible.get(index)?)?
+            .id
+            .to_string();
         Some((id, offset - px(self.row_height()) * index as f32))
     }
     pub(super) fn restore_scroll(&self, (id, within): (String, Pixels)) {
-        if let Some(index) = self.visible.iter().position(|i| self.messages[*i].id == id) {
+        if let Some(index) = self.visible.iter().position(|&i| self.messages.id(i) == id) {
             let y = px(self.row_height()) * index as f32 + within;
             self.list_scroll
                 .0
@@ -356,30 +397,5 @@ impl MailApp {
                 .base_handle
                 .set_offset(point(px(0.), -y));
         }
-    }
-}
-
-#[cfg(test)]
-mod listed_tests {
-    use super::*;
-    use std::prelude::v1::test;
-
-    /// Reading leaves the revision; any change, or a new list, moves it.
-    #[test]
-    fn listed_revisions_move_with_every_change() {
-        let mut list: Listed = vec![Mail::default()].into();
-        let first = list.revision();
-        assert_eq!(list.len(), 1);
-        let _ = list.iter().count();
-        assert_eq!(list.revision(), first, "reading changes nothing");
-        list[0].subject = "Hi".into();
-        let second = list.revision();
-        assert_ne!(second, first);
-        for m in &mut list {
-            m.unread = true;
-        }
-        assert_ne!(list.revision(), second);
-        let other: Listed = Vec::new().into();
-        assert_ne!(other.revision(), list.revision(), "never reused");
     }
 }

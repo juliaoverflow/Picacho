@@ -1211,7 +1211,7 @@ mod tests {
         let mails: Vec<Mail> = (0..6)
             .map(|i| Mail {
                 id: format!("{}:pop:{i}", a.id),
-                account: a.id.clone(),
+                account: a.id.as_str().into(),
                 folder: Folder::Trash,
                 date: now - i * 10 * 86_400,
                 starred: i == 5,
@@ -1258,7 +1258,7 @@ mod tests {
         b.store.save_account(&a).unwrap();
         let junk = Mail {
             id: format!("{}:pop:j", a.id),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             folder: Folder::Junk,
             date: 1,
             ..Mail::default()

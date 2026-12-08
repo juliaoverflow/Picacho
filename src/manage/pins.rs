@@ -94,11 +94,12 @@ impl LocalPins {
     }
     /// Whether `m` is pinned here, in the folder it's in.
     pub fn contains(&self, m: &Mail) -> bool {
-        !self.pins.is_empty()
-            && self
-                .pins
-                .get(&m.id)
-                .is_some_and(|folder| *folder == m.mailbox().key())
+        self.holds(&m.id, || m.mailbox().key())
+    }
+    /// `contains`, by the row's id and its folder's key (asked only where
+    /// the row has a pin).
+    pub fn holds(&self, id: &str, folder: impl FnOnce() -> String) -> bool {
+        !self.pins.is_empty() && self.pins.get(id).is_some_and(|f| *f == folder())
     }
     /// Pins (`on`) or unpins `m` here, as the store will once told
     /// (`Store::set_local_pins`), so the list shows it at once.

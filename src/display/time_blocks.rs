@@ -352,9 +352,9 @@ impl MailApp {
         let title = match item {
             BlockItem::Mail(id) => self
                 .messages
-                .iter()
-                .chain(&self.cal.planner.mail)
-                .find(|m| m.id == *id)
+                .find(id)
+                .map(|m| &**m)
+                .or_else(|| self.cal.planner.mail.iter().find(|m| m.id == *id))
                 .map(|m| m.subject.clone()),
             BlockItem::Task(uid) => self
                 .backend

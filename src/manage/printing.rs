@@ -362,7 +362,7 @@ impl PrintItem {
     /// preview, with Unix line endings.
     pub fn text(&self) -> String {
         let m = &self.mail;
-        let text = match (&m.body, &m.html) {
+        let text = match (m.body.as_ref(), m.html.as_ref()) {
             (Some(body), _) if !body.trim().is_empty() => body.clone(),
             (_, Some(html)) if !html.trim().is_empty() => crate::sync::mime::html_to_text(html),
             _ => m.snippet.clone(),
@@ -734,7 +734,7 @@ pub fn write_messages_html(
         out.write_all(headers_html(&item, options, sequence(i, count)).as_bytes())?;
         out.write_all(b"<div class=\"picacho-body\" dir=\"auto\">\n")?;
         let m = &item.mail;
-        match (&m.html, &m.body) {
+        match (m.html.as_ref(), m.body.as_ref()) {
             (Some(html), _) if !html.trim().is_empty() => {
                 out.write_all(
                     sanitize_email(html, &m.inline, item.remote, &mut budget).as_bytes(),
@@ -1329,8 +1329,8 @@ mod tests {
             mail: Mail {
                 subject: "Quarterly <report>".into(),
                 to: "bo@example.org".into(),
-                html: html.map(Into::into),
-                body: body.map(Into::into),
+                html: html.map(String::from).into(),
+                body: body.map(String::from).into(),
                 ..Mail::default()
             },
             from: "Ana <ana@example.org>".into(),
@@ -1480,7 +1480,7 @@ mod tests {
                 from: from.into(),
                 to: "team@example.org".into(),
                 message_id: format!("<{date}@example.org>"),
-                body: Some(body.into()),
+                body: body.into(),
                 date,
                 ..Mail::default()
             },

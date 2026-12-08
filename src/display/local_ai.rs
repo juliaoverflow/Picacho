@@ -234,9 +234,8 @@ impl MailApp {
     pub(super) fn copy_code(&mut self, id: String, cx: &mut Context<Self>) {
         let Some(m) = self
             .messages
-            .iter()
-            .find(|m| m.id == id)
-            .cloned()
+            .find(&id)
+            .map(|m| m.to_mail())
             .or_else(|| self.selected_mail().filter(|m| m.id == id))
         else {
             return;

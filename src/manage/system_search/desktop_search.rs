@@ -323,14 +323,14 @@ mod tests {
             subject: subject.into(),
             from: "ana@example.org".into(),
             sender: "Ana Núñez".into(),
-            body: Some(
+            body: crate::manage::model::OptText::from(Some(
                 if subject == "Lunch" {
                     "See you at noon"
                 } else {
                     "The quarterly invoice is attached"
                 }
                 .into(),
-            ),
+            )),
             date: 1_700_000_000,
             ..Mail::default()
         };

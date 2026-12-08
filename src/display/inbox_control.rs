@@ -176,8 +176,8 @@ impl MailApp {
             .iter()
             .filter(|m| self.control.holds_with(&holding, m))
             .map(|m| Mail {
-                body: None,
-                html: None,
+                body: crate::manage::model::OptText::NONE,
+                html: crate::manage::model::OptText::NONE,
                 ..m.clone()
             })
             .collect();
@@ -281,12 +281,11 @@ impl MailApp {
             .control
             .holding(&chrono::Local::now())
             .filter(|_| self.hides_held(searching));
+        let listed = &self.messages;
+        let entries = listed.entries();
         if !self.lens_applies() {
-            if holding.is_some() {
-                let control = &self.control;
-                let messages = &self.messages;
-                let held =
-                    |i: &usize| holding.is_some_and(|h| control.holds_with(&h, &messages[*i]));
+            if let Some(h) = &holding {
+                let held = |&i: &usize| super::held(h, &entries[i], listed.verdict(i));
                 self.held_waiting = self.visible.iter().filter(|i| held(i)).count();
                 if self.held_waiting > 0 {
                     self.visible.retain(|i| !held(i));
@@ -297,36 +296,34 @@ impl MailApp {
         // The inbox: out of its lenses unless searched (below), counted
         // for the bar above it either way.
         let holding = self.control.holding(&chrono::Local::now());
-        let control = &self.control;
-        let held = |m: &Mail| holding.is_some_and(|h| control.holds_with(&h, m));
+        let held = |i: usize| {
+            holding
+                .as_ref()
+                .is_some_and(|h| super::held(h, &entries[i], listed.verdict(i)))
+        };
         if holding.is_some() {
-            self.held_waiting = self
-                .messages
-                .iter()
-                .filter(|m| held(m) && self.scope.admits(m))
+            self.held_waiting = (0..entries.len())
+                .filter(|&i| held(i) && listed.verdict(i).admitted())
                 .count();
         }
         let screening = self.control.screener.enabled && self.sorting.known_ready();
         if screening {
-            self.screened_waiting = self
-                .messages
-                .iter()
-                .filter(|m| !held(m) && self.screened(m))
+            self.screened_waiting = (0..entries.len())
+                .filter(|&i| !held(i) && listed.verdict(i).screened())
                 .count();
         }
         if searching {
             return;
         }
-        let messages = &self.messages;
         let lens = self.lens;
         let mut visible = std::mem::take(&mut self.visible);
         if holding.is_some() {
-            visible.retain(|&i| !held(&messages[i]));
+            visible.retain(|&i| !held(i));
         }
         match lens {
-            Lens::Vips => visible.retain(|&i| self.control.is_vip(&messages[i].from)),
-            Lens::Screener => visible.retain(|&i| self.screened(&messages[i])),
-            Lens::Inbox if screening => visible.retain(|&i| !self.screened(&messages[i])),
+            Lens::Vips => visible.retain(|&i| listed.verdict(i).vip()),
+            Lens::Screener => visible.retain(|&i| listed.verdict(i).screened()),
+            Lens::Inbox if screening => visible.retain(|&i| !listed.verdict(i).screened()),
             Lens::Inbox => {}
         }
         self.visible = visible;
@@ -465,18 +462,23 @@ impl MailApp {
     /// lowercase, each once.
     fn control_senders(&self, ids: &[String]) -> Vec<String> {
         let mut seen = HashSet::new();
-        let chosen: HashSet<&String> = ids.iter().collect();
-        let picked: Vec<&Mail> = if ids.is_empty() {
-            self.screener_current().into_iter().collect()
+        let chosen: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let senders: Vec<&str> = if ids.is_empty() {
+            self.screener_current()
+                .into_iter()
+                .map(|m| m.from.as_str())
+                .collect()
         } else {
             self.messages
+                .entries()
                 .iter()
-                .filter(|m| chosen.contains(&m.id))
+                .filter(|m| chosen.contains(&*m.id))
+                .map(|m| m.from.as_str())
                 .collect()
         };
-        picked
+        senders
             .into_iter()
-            .map(|m| m.from.trim().to_lowercase())
+            .map(|m| m.trim().to_lowercase())
             .filter(|f| !f.is_empty() && seen.insert(f.clone()))
             .collect()
     }
@@ -487,12 +489,14 @@ impl MailApp {
         let open = self
             .selected
             .as_ref()
-            .and_then(|id| self.messages.iter().find(|m| &m.id == id))
+            .and_then(|id| self.messages.find(id))
+            .map(|m| &**m)
             .filter(|m| self.screened(m));
         open.or_else(|| {
             self.visible
                 .iter()
-                .map(|&i| &self.messages[i])
+                .filter_map(|&i| self.messages.row(i))
+                .map(|m| &**m)
                 .find(|m| self.screened(m))
         })
     }
@@ -537,12 +541,7 @@ impl MailApp {
         match action {
             ControlAction::Lens(lens) => self.open_lens(lens, w, cx),
             ControlAction::ToggleVip(id) => {
-                let Some(from) = self
-                    .messages
-                    .iter()
-                    .find(|m| m.id == id)
-                    .map(|m| m.from.clone())
-                else {
+                let Some(from) = self.messages.find(&id).map(|m| m.from.clone()) else {
                     return;
                 };
                 match self.control.toggle_vip(&from) {
@@ -602,11 +601,12 @@ impl MailApp {
                 self.org.save(&self.backend.store);
                 let gone: Vec<String> = self
                     .messages
+                    .entries()
                     .iter()
                     .filter(|m| {
                         senders.contains(&m.from.trim().to_lowercase()) && m.folder != Folder::Trash
                     })
-                    .map(|m| m.id.clone())
+                    .map(|m| m.id.to_string())
                     .collect();
                 let text = match senders.as_slice() {
                     [one] => t!("organize-blocked-their-mail-goes-to-trash", from = one),
@@ -833,8 +833,19 @@ impl MailApp {
                 let control = &self.control;
                 let latest = self
                     .messages
+                    .entries()
                     .iter()
-                    .filter(|m| holding.is_some_and(|h| control.holds_with(&h, m)))
+                    .filter(|m| {
+                        holding.is_some_and(|h| {
+                            crate::manage::inbox_control::InboxControl::holds_parts(
+                                &h,
+                                m.folder,
+                                m.pending(),
+                                m.date,
+                                || control.is_vip(&m.from),
+                            )
+                        })
+                    })
                     .map(|m| m.date)
                     .max()
                     .unwrap_or(now);
@@ -1209,7 +1220,12 @@ impl MailApp {
                         let count = self
                             .visible
                             .iter()
-                            .filter(|&&i| self.messages[i].from.trim().eq_ignore_ascii_case(&from))
+                            .filter(|&&i| {
+                                self.messages.entries()[i]
+                                    .from
+                                    .trim()
+                                    .eq_ignore_ascii_case(&from)
+                            })
                             .count();
                         let name = if m.sender.trim().is_empty()
                             || m.sender.trim().eq_ignore_ascii_case(&from)

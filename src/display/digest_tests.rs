@@ -22,7 +22,7 @@ fn mailbox() -> (Arc<Store>, Account, Vec<String>) {
     let now = chrono::Utc::now().timestamp();
     let mail = |n: u32, subject: &str, age: i64| Mail {
         id: format!("{}:INBOX:1:{n}", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid: n,
@@ -31,7 +31,7 @@ fn mailbox() -> (Arc<Store>, Account, Vec<String>) {
         to: "work@example.com".into(),
         subject: subject.into(),
         snippet: "Shall we meet?".into(),
-        body: Some("Shall we meet?".into()),
+        body: "Shall we meet?".into(),
         date: now - age,
         message_id: format!("<{n}@example.com>"),
         ..Mail::default()

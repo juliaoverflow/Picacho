@@ -4924,7 +4924,7 @@ fn jmap_attachments_download_straight_to_their_file() -> Result<()> {
     a.incoming_port = port;
     let mut m = Mail {
         id: format!("{}:jmap:m1", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         ..Mail::default()
     };
     m.set_attachments(vec![Attachment {

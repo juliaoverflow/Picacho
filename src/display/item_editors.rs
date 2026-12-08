@@ -424,9 +424,9 @@ impl MailApp {
     /// Puts the cursor in the editor's first field.
     fn focus_item(&self, kind: ItemKind, w: &mut Window, cx: &mut App) {
         let first = match kind {
-            ItemKind::Contact => &self.contact_name,
-            ItemKind::Task => &self.tasks.title,
-            ItemKind::Event => &self.event_title,
+            ItemKind::Contact => self.contact_name.get(w, cx).clone(),
+            ItemKind::Task => self.tasks.title.clone(),
+            ItemKind::Event => self.event_title.get(w, cx).clone(),
         };
         first.update(cx, |i, cx| i.focus(w, cx));
     }
@@ -519,12 +519,15 @@ impl MailApp {
     /// Makes `kind`'s fields again in `window`, with their text.
     fn make_item_fields(&mut self, kind: ItemKind, window: &mut Window, cx: &mut App) {
         // Single-line fields, notes (multi-line) and fields of several values.
+        // Fields made when first needed (`LazyInput`) are made here, in
+        // the editor's window.
         type Fields<'a> = (
+            Vec<&'a mut LazyInput>,
             Vec<&'a mut Entity<InputState>>,
             Option<&'a mut Entity<TextareaState>>,
             Vec<&'a mut MultiInput>,
         );
-        let (fields, notes, multis): Fields = match kind {
+        let (lazy, fields, notes, multis): Fields = match kind {
             ItemKind::Contact => (
                 vec![
                     &mut self.contact_name,
@@ -539,6 +542,7 @@ impl MailApp {
                     &mut self.contact_death_place,
                     &mut self.contact_death_date,
                 ],
+                Vec::new(),
                 None,
                 vec![
                     &mut self.contact_emails,
@@ -553,6 +557,7 @@ impl MailApp {
                 ],
             ),
             ItemKind::Task => (
+                Vec::new(),
                 vec![&mut self.tasks.title, &mut self.tasks.due],
                 Some(&mut self.tasks.notes),
                 vec![&mut self.tasks.tags],
@@ -563,6 +568,8 @@ impl MailApp {
                     &mut self.event_start,
                     &mut self.event_end,
                     &mut self.event_location,
+                ],
+                vec![
                     &mut self.event_zone,
                     &mut self.cal.interval,
                     &mut self.cal.month_day,
@@ -575,6 +582,9 @@ impl MailApp {
         };
         for multi in multis {
             multi.rehome(window, cx);
+        }
+        for field in lazy {
+            field.rehome(window, cx);
         }
         for field in fields {
             let (text, placeholder) = {
@@ -599,13 +609,14 @@ impl MailApp {
     fn watch_item_fields(&mut self, kind: ItemKind, cx: &mut Context<Self>) {
         self.item_editors.watching.retain(|(k, _)| *k != kind);
         let fields = match kind {
-            ItemKind::Contact => vec![self.contact_name.clone()],
+            ItemKind::Contact => self.contact_name.made().into_iter().cloned().collect(),
             ItemKind::Task => vec![self.tasks.due.clone()],
-            ItemKind::Event => vec![
-                self.event_start.clone(),
-                self.event_end.clone(),
-                self.event_zone.clone(),
-            ],
+            ItemKind::Event => [self.event_start.made(), self.event_end.made()]
+                .into_iter()
+                .flatten()
+                .cloned()
+                .chain([self.event_zone.clone()])
+                .collect(),
         };
         for field in fields {
             let watch = cx.subscribe(&field, |_, _, event: &InputEvent, cx| {
@@ -983,7 +994,11 @@ impl Render for ItemWindow {
         let (c, form) = app.update(cx, |this, cx| {
             (
                 this.colors(),
-                ready.then(|| this.item_form(kind, cx)).flatten(),
+                ready
+                    .then(|| {
+                        this.drawn_with_fields(window, cx, |this, _, cx| this.item_form(kind, cx))
+                    })
+                    .flatten(),
             )
         });
         if let Some(form) = &form {

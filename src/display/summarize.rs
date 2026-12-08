@@ -512,7 +512,7 @@ impl MailApp {
     /// Whether `m`'s mailbox keeps its mail encrypted at the provider (an
     /// encrypted Pinal mailbox, Proton).
     pub(super) fn keeps_encrypted(&self, m: &Mail) -> bool {
-        self.encrypted.contains(&m.account)
+        self.encrypted.contains(&*m.account)
             || self
                 .account_of(m)
                 .is_some_and(|a| a.provider == Provider::Proton)
@@ -521,11 +521,18 @@ impl MailApp {
     /// The messages `kind` of summary of message `id` reads: the message,
     /// or its conversation (its first message and the newest).
     fn summary_sources(&self, id: &str, kind: Kind) -> Option<Vec<Source>> {
-        let m = self.messages.iter().find(|m| m.id == id)?;
+        let m = self.messages.find(id)?;
         let mails: Vec<&Mail> = match kind {
             Kind::Thread => {
                 let rows = self.thread(m);
-                sources::thread_reads(rows.iter().map(|&i| &self.messages[i]).collect())
+                sources::thread_reads(
+                    self.messages
+                        .rows_at(&rows)
+                        .into_iter()
+                        .flatten()
+                        .map(|m| &**m)
+                        .collect(),
+                )
             }
             Kind::Message | Kind::Digest => vec![m],
         };
@@ -670,7 +677,7 @@ impl MailApp {
             cx,
             move |b| {
                 let fresh: Vec<&Mail> = listed.iter().filter(|m| arrived.contains(&m.id)).collect();
-                ahead::note(&b.store, &account, &fresh, &listed);
+                ahead::note(&b.store, &account, &fresh, &refs(&listed));
                 Ok(())
             },
             |this, _, cx| this.run_ahead(cx),

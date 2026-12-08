@@ -283,7 +283,7 @@ impl MailApp {
                 self.app_view = None;
                 let m = &item.mail;
                 self.handle(
-                    Action::OpenSummaryMail(m.account.clone(), m.mailbox(), m.id.clone()),
+                    Action::OpenSummaryMail(m.account.to_string(), m.mailbox(), m.id.clone()),
                     w,
                     cx,
                 );
@@ -340,7 +340,7 @@ impl MailApp {
                 .demo
                 .iter()
                 .filter(|m| !m.attachments().is_empty())
-                .cloned()
+                .map(|m| m.to_mail())
                 .collect();
             self.library_loaded(mails, 0, cx);
             return;
@@ -1359,9 +1359,9 @@ impl MailApp {
             .as_ref()
             .is_some_and(|f| f.key() == key);
         let who = if m.sender.trim().is_empty() {
-            m.from.clone()
+            m.from.to_string()
         } else {
-            m.sender.clone()
+            m.sender.to_string()
         };
         let mut detail = if m.subject.trim().is_empty() {
             who
@@ -1475,7 +1475,7 @@ impl MailApp {
         let m = &item.mail;
         let act = |a: LibAction| Action::Attachments(a);
         let who = if m.sender.trim().is_empty() {
-            m.from.clone()
+            m.from.to_string()
         } else {
             format!("{} <{}>", m.sender, m.from)
         };

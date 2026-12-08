@@ -89,7 +89,7 @@ fn pop3(email: &str) -> Account {
 fn mail(a: &Account, id: &str, folder: Folder, unread: bool) -> Mail {
     Mail {
         id: id.into(),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder,
         from: "bo@example.org".into(),
         sender: "Bo".into(),

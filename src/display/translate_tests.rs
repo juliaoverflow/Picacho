@@ -19,7 +19,7 @@ fn mailbox() -> (Arc<Store>, String, String) {
     store.save_account(&a).unwrap();
     let mail = |n: u32, subject: &str, body: &str| Mail {
         id: format!("{}:INBOX:1:{n}", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid: n,
@@ -28,7 +28,7 @@ fn mailbox() -> (Arc<Store>, String, String) {
         to: "work@example.com".into(),
         subject: subject.into(),
         snippet: body.replace('\n', " "),
-        body: Some(body.into()),
+        body: body.into(),
         date: chrono::Utc::now().timestamp() - i64::from(n) * 60,
         message_id: format!("<{n}@example.de>"),
         ..Mail::default()
@@ -140,7 +140,7 @@ fn a_message_in_another_language_is_offered_and_translated(cx: &mut TestAppConte
             let body = body.unwrap();
             assert!(body.contains("Thank you for your quick answer"), "{body}");
             view.read_with(cx, |this, _| {
-                let m = this.messages.iter().find(|m| m.id == german).unwrap();
+                let m = this.messages.find(&german).unwrap();
                 assert_eq!(this.translated_subject(m).as_deref(), Some(&*subject));
                 assert!(
                     this.plain_body(m)
@@ -155,7 +155,7 @@ fn a_message_in_another_language_is_offered_and_translated(cx: &mut TestAppConte
                 cx,
             );
             view.read_with(cx, |this, _| {
-                let m = this.messages.iter().find(|m| m.id == german).unwrap();
+                let m = this.messages.find(&german).unwrap();
                 assert!(this.translated_subject(m).is_none());
                 assert!(this.plain_body(m).0.contains("vielen Dank"));
             });
@@ -165,7 +165,7 @@ fn a_message_in_another_language_is_offered_and_translated(cx: &mut TestAppConte
                 cx,
             );
             view.read_with(cx, |this, _| {
-                let m = this.messages.iter().find(|m| m.id == german).unwrap();
+                let m = this.messages.find(&german).unwrap();
                 assert!(this.translated_subject(m).is_some());
             });
         }

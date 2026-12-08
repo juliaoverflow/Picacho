@@ -36,7 +36,7 @@
 use super::queries::HIDE_MARGIN;
 use super::*;
 use crate::manage::conversation::{conversation, conversation_subject, may_be_conversation};
-use crate::manage::model::{Account, Mail};
+use crate::manage::model::{Account, Mail, refs};
 use crate::manage::summarize::text::{self, Shape};
 use std::collections::{HashMap, HashSet};
 
@@ -229,7 +229,7 @@ pub(super) fn conversation_of(store: &Store, m: &Mail) -> anyhow::Result<Vec<Mai
     if seen.insert(m.id.clone()) {
         candidates.push(m.clone());
     }
-    let members = conversation(&candidates, m, &overrides);
+    let members = conversation(&refs(&candidates), m, &overrides);
     let mut slots: Vec<Option<Mail>> = candidates.into_iter().map(Some).collect();
     Ok(members
         .into_iter()
@@ -328,7 +328,7 @@ impl<'a> Reader<'a> {
             .collect();
         let message = ReadMessage {
             id: m.id.clone(),
-            account: m.account.clone(),
+            account: m.account.to_string(),
             account_email: clean(
                 self.emails
                     .get(m.account.as_str())
@@ -401,7 +401,7 @@ impl<'a> Reader<'a> {
             return Ok(Read::Without(BodyStatus::NotDownloaded));
         }
         Ok(match format {
-            BodyFormat::Html => match full.html {
+            BodyFormat::Html => match full.html.into_option() {
                 Some(html) if has_html => Read::Text(html, false),
                 _ => Read::Without(BodyStatus::NoHtml),
             },

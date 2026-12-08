@@ -418,7 +418,7 @@ impl MailApp {
         selection: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let Some(m) = self.messages.iter().find(|m| m.id == id) else {
+        let Some(m) = self.messages.find(&id) else {
             return;
         };
         let draft = NoteDraft::from_mail(m, selection.as_deref());

@@ -3,14 +3,14 @@ use super::{Parcel, Source, known_url};
 use crate::manage::local_ai::otp::{self, Text};
 use crate::manage::local_ai::parcel::Confirmer;
 use regex::Regex;
-use std::sync::LazyLock;
 
 /// Uppercase letters and digits, in groups split by single spaces, after the
 /// start of the text or a character that isn't an ASCII letter or digit (so
 /// a number can follow Chinese or Japanese without a space).
-static GROUPS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:^|[^A-Za-z0-9])([A-Z0-9]{2,}(?: [A-Z0-9]{2,})*)").expect("pattern")
-});
+static GROUPS: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || Regex::new(r"(?:^|[^A-Za-z0-9])([A-Z0-9]{2,}(?: [A-Z0-9]{2,})*)").expect("pattern"),
+    crate::manage::memory::REGEX_IDLE,
+);
 /// The catalog's shortest and longest numbers, without spaces.
 const MIN_LEN: usize = 10;
 const MAX_LEN: usize = 40;
@@ -45,7 +45,7 @@ pub(crate) fn candidates(text: &Text) -> Vec<Candidate> {
     let starts: Vec<usize> = s.char_indices().map(|(i, _)| i).collect();
     let char_at = |byte: usize| starts.partition_point(|&b| b < byte);
     let mut out: Vec<Candidate> = Vec::new();
-    for caps in GROUPS.captures_iter(&s) {
+    for caps in GROUPS.get().captures_iter(&s) {
         let Some(m) = caps.get(1) else { continue };
         // Ends where a word would: not before an ASCII letter or digit.
         if s[m.end()..]
@@ -213,20 +213,30 @@ fn rule_confirms(text: &Text, subject: &str, c: &Candidate) -> bool {
 /// A shop's own package number after a word for one: "Package
 /// UUSC000012345678", "Tracking number: SPXABC012345678901". Letters then a
 /// long run of digits, as no product code is.
-static PACKAGE_NUMBER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static PACKAGE_NUMBER: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i:\b(?:package|parcel|shipment|tracking\s*(?:number|no\.?|#|id)?|waybill))\s*[:#]?\s*([A-Z]{2,6}[0-9]{8,20}[A-Z]{0,4})\b",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// A package number in no carrier's catalog that the subject, or else the
 /// text, gives after a word for a package.
 pub(super) fn package_number(subject: &str, body: &str) -> Option<String> {
     let head: String = body.chars().take(4000).collect();
-    [subject, head.as_str()]
-        .iter()
-        .find_map(|s| Some(PACKAGE_NUMBER.captures(s)?.get(1)?.as_str().to_owned()))
+    [subject, head.as_str()].iter().find_map(|s| {
+        Some(
+            PACKAGE_NUMBER
+                .get()
+                .captures(s)?
+                .get(1)?
+                .as_str()
+                .to_owned(),
+        )
+    })
 }
 
 /// The parcel model's concepts that name parcels; the others name other

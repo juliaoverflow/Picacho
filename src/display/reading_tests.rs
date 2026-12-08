@@ -8,8 +8,8 @@ fn email_controls_persist_independently_and_global_defaults_survive_restart(
 ) {
     let (view, cx, store) = two_accounts(cx);
     let (first, second) = view.update_in(cx, |this, _, cx| {
-        this.messages[0].html =
-            Some("<h1>Rich message</h1><details><summary>Expand</summary>Details</details>".into());
+        this.messages.edit(0).html =
+            "<h1>Rich message</h1><details><summary>Expand</summary>Details</details>".into();
         this.selected = Some(this.messages[0].id.clone());
         cx.notify();
         (this.messages[0].clone(), this.messages[1].clone())
@@ -103,7 +103,7 @@ fn reading_settings_and_email_controls_fit_narrow_windows(cx: &mut TestAppContex
     }
     act(&view, Action::Close, cx);
     view.update_in(cx, |this, _, cx| {
-        this.messages[0].html = Some("<p>Hi <img src='https://example.com/a.png'></p>".into());
+        this.messages.edit(0).html = "<p>Hi <img src='https://example.com/a.png'></p>".into();
         this.selected = Some(this.messages[0].id.clone());
         cx.notify();
     });
@@ -127,8 +127,8 @@ fn long_plain_text_mail_is_laid_out_in_full(cx: &mut TestAppContext) {
         .collect::<Vec<_>>()
         .join("\n\n");
     view.update_in(cx, |this, _, cx| {
-        this.messages[0].html = None;
-        this.messages[0].body = Some(body);
+        this.messages.edit(0).html = crate::manage::model::OptText::NONE;
+        this.messages.edit(0).body = Some(body).into();
         this.selected = Some(this.messages[0].id.clone());
         cx.notify();
     });
@@ -152,7 +152,7 @@ fn long_plain_text_mail_is_laid_out_in_full(cx: &mut TestAppContext) {
 fn reader_controls_stay_on_one_row(cx: &mut TestAppContext) {
     let (view, cx, _) = two_accounts(cx);
     view.update_in(cx, |this, _, cx| {
-        this.messages[0].html = Some("<p>Hello</p>".into());
+        this.messages.edit(0).html = "<p>Hello</p>".into();
         this.selected = Some(this.messages[0].id.clone());
         cx.notify();
     });
@@ -233,7 +233,9 @@ fn reader_buttons_work_after_opening_an_html_email_and_visiting_settings(cx: &mu
     // As cached after a download: the list holds summaries; the cache the
     // HTML and the source, which opening the message reads.
     let mut usps = store.message(&ids[2]).unwrap().unwrap();
-    usps.html = Some(include_str!("../../tests/fixtures/usps-informed-delivery.html").into());
+    usps.html = crate::manage::model::OptText::from(Some(
+        include_str!("../../tests/fixtures/usps-informed-delivery.html").into(),
+    ));
     store.save_messages(&[usps]).unwrap();
     store.save_raw(&ids[2], &usps_source()).unwrap();
     view.update_in(cx, |this, _, cx| {
@@ -343,11 +345,11 @@ fn copy_link_address_puts_the_link_on_the_clipboard(cx: &mut TestAppContext) {
     let (view, cx, _) = two_accounts(cx);
     cx.simulate_resize(size(px(1440.), px(900.)));
     view.update_in(cx, |this, _, cx| {
-        this.messages[0].html = Some(
+        this.messages.edit(0).html = crate::manage::model::OptText::from(Some(
             "<body style=\"margin:0\"><a href=\"https://shop.example/p?id=7&amp;utm_source=mail\" \
              style=\"display:block;height:300px;font-size:40px\">Big link</a></body>"
                 .into(),
-        );
+        ));
         this.selected = Some(this.messages[0].id.clone());
         cx.notify();
     });
@@ -561,7 +563,7 @@ fn right_clicking_the_sender_offers_to_write_and_find_their_mail(cx: &mut TestAp
     view.read_with(cx, |this, cx| {
         let composer = this.composers.last().expect("a new message opens");
         let draft = &composer.read(cx).draft;
-        assert!(draft.to.contains(&from), "{}", draft.to);
+        assert!(draft.to.contains(&*from), "{}", draft.to);
         assert!(draft.subject.is_empty());
     });
 }
@@ -573,17 +575,17 @@ fn banner_actions_stay_inside_their_banners_as_the_reader_narrows(cx: &mut TestA
     // receipt, and from a mailing list. (The sign-in code banner, drawn by
     // the same `banner`, needs the Local AI model.)
     view.update_in(cx, |this, _, cx| {
-        let m = &mut this.messages[0];
+        let mut m = this.messages.edit(0);
         m.set_receipt_to("ana@example.com");
         m.list_unsubscribe = "<https://example.com/unsubscribe>".into();
         m.one_click = true;
         let m = m.clone();
         this.snoozed.insert(
-            m.account.clone(),
+            m.account.to_string(),
             vec![crate::manage::backend::Snoozed {
                 message_id: m.message_id.clone(),
                 subject: m.subject.clone(),
-                sender: m.sender.clone(),
+                sender: m.sender.to_string(),
                 until: chrono::Local::now().timestamp() + 3 * 86_400,
                 folder: "Snoozed".into(),
                 ids: vec![],
@@ -693,9 +695,9 @@ fn server_search_line_stays_inside_a_narrow_list(cx: &mut TestAppContext) {
 fn a_long_press_selects_a_word_in_an_email_and_offers_to_copy_it(cx: &mut TestAppContext) {
     let (view, cx, _) = two_accounts(cx);
     view.update_in(cx, |this, _, cx| {
-        this.messages[0].html = Some(
+        this.messages.edit(0).html = crate::manage::model::OptText::from(Some(
             "<p style='margin:0; font: 16px monospace'>Your code is ABCD1234 today</p>".into(),
-        );
+        ));
         this.selected = Some(this.messages[0].id.clone());
         cx.notify();
     });
@@ -757,8 +759,8 @@ fn the_emails_menu_zooms_its_text(cx: &mut TestAppContext) {
     let (view, cx, store) = two_accounts(cx);
     cx.simulate_resize(size(px(1440.), px(900.)));
     view.update_in(cx, |this, _, cx| {
-        this.messages[0].html =
-            Some("<body style=\"margin:0\"><p style=\"height:300px\">Hello</p></body>".into());
+        this.messages.edit(0).html =
+            "<body style=\"margin:0\"><p style=\"height:300px\">Hello</p></body>".into();
         this.selected = Some(this.messages[0].id.clone());
         cx.notify();
     });
@@ -893,7 +895,7 @@ fn delivery_reports_show_each_recipients_outcome(cx: &mut TestAppContext) {
 fn the_reader_hands_the_same_html_to_the_view_each_frame(cx: &mut TestAppContext) {
     let (view, cx, _store) = two_accounts(cx);
     view.update_in(cx, |this, _, cx| {
-        this.messages[0].html = Some("<p>First version of a long message</p>".into());
+        this.messages.edit(0).html = "<p>First version of a long message</p>".into();
         this.selected = Some(this.messages[0].id.clone());
         cx.notify();
     });
@@ -921,7 +923,7 @@ fn the_reader_hands_the_same_html_to_the_view_each_frame(cx: &mut TestAppContext
     );
     // Changed: a new document.
     view.update_in(cx, |this, _, cx| {
-        this.messages[0].html = Some("<p>Second version, longer than the first one</p>".into());
+        this.messages.edit(0).html = "<p>Second version, longer than the first one</p>".into();
         cx.notify();
     });
     frame(cx);
@@ -945,14 +947,14 @@ fn the_reader_toolbar_follows_the_messages_folder(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("delete-forever").is_none());
     // Archived: nowhere to archive it to.
     view.update_in(cx, |this, _, cx| {
-        this.messages[0].folder = Folder::Archive;
+        this.messages.edit(0).folder = Folder::Archive;
         cx.notify();
     });
     frame(cx);
     assert!(cx.debug_bounds("archive").is_none());
     // In the Trash: delete for good, after asking, as its menu does.
     view.update_in(cx, |this, _, cx| {
-        this.messages[0].folder = Folder::Trash;
+        this.messages.edit(0).folder = Folder::Trash;
         cx.notify();
     });
     frame(cx);
@@ -990,9 +992,9 @@ fn remote_content_loads_for_allowed_senders_and_domains(cx: &mut TestAppContext)
     use crate::manage::reading::REMOTE_CHOSEN;
     let (view, cx, store) = two_accounts(cx);
     let (first, second) = view.update_in(cx, |this, _, cx| {
-        this.messages[0].html = Some("<p>Hi <img src='https://example.com/a.png'></p>".into());
-        this.messages[0].from = "Ana <ana@news.example.com>".into();
-        this.messages[1].from = "Bo <bo@example.org>".into();
+        this.messages.edit(0).html = "<p>Hi <img src='https://example.com/a.png'></p>".into();
+        this.messages.edit(0).from = "Ana <ana@news.example.com>".into();
+        this.messages.edit(1).from = "Bo <bo@example.org>".into();
         this.selected = Some(this.messages[0].id.clone());
         cx.notify();
         (this.messages[0].clone(), this.messages[1].clone())
@@ -1059,14 +1061,14 @@ fn remote_content_loads_for_allowed_senders_and_domains(cx: &mut TestAppContext)
 fn the_reader_shows_how_many_trackers_were_blocked(cx: &mut TestAppContext) {
     let (view, cx, _) = two_accounts(cx);
     view.update_in(cx, |this, _, cx| {
-        this.messages[0].html = Some(
+        this.messages.edit(0).html = crate::manage::model::OptText::from(Some(
             "<p>Hi <img src='https://example.com/logo.png' width='200'>\
              <img src='https://us1.list-manage.com/track/open.php?u=1&id=2'>\
              <img src='https://pixel.example.net/o.gif' width='1' height='1'></p>"
                 .into(),
-        );
-        this.messages[1].html =
-            Some("<p>No trackers <img src='https://example.com/a.png'></p>".into());
+        ));
+        this.messages.edit(1).html =
+            "<p>No trackers <img src='https://example.com/a.png'></p>".into();
         this.selected = Some(this.messages[0].id.clone());
         cx.notify();
     });
@@ -1109,10 +1111,11 @@ fn sites_blocked_as_trackers_are_kept_and_shown_again(cx: &mut TestAppContext) {
     let (view, cx, store) = two_accounts(cx);
     let me = view.read_with(cx, |this, _| this.accounts[0].email.clone());
     view.update_in(cx, |this, _, cx| {
-        this.messages[0].html = Some(format!(
+        this.messages.edit(0).html = Some(format!(
             "<p><img src='https://img.shop.example/b.png?e={me}' width='600'>\
              <img src='https://pixels.example.net/a.png' width='300'></p>"
-        ));
+        ))
+        .into();
         this.selected = Some(this.messages[0].id.clone());
         cx.notify();
     });
@@ -1188,7 +1191,7 @@ fn a_message_can_be_read_in_another_text_encoding(cx: &mut TestAppContext) {
     store.save_raw(&first.id, &raw).unwrap();
     act(&view, Action::SetCharset(Some("windows-1251".into())), cx);
     view.read_with(cx, |this, _| {
-        let m = this.messages.iter().find(|m| m.id == first.id).unwrap();
+        let m = this.messages.find(&first.id).unwrap();
         assert_eq!(m.body.as_deref(), Some("Привет"));
         assert_eq!(this.chosen_charset(m), Some("windows-1251"));
         let checked: Vec<String> = this
@@ -1209,7 +1212,7 @@ fn a_message_can_be_read_in_another_text_encoding(cx: &mut TestAppContext) {
     );
     act(&view, Action::SetCharset(None), cx);
     view.read_with(cx, |this, _| {
-        let m = this.messages.iter().find(|m| m.id == first.id).unwrap();
+        let m = this.messages.find(&first.id).unwrap();
         assert_ne!(m.body.as_deref(), Some("Привет"));
         assert_eq!(this.chosen_charset(m), None);
     });
@@ -1222,11 +1225,11 @@ fn a_message_can_be_read_in_another_text_encoding(cx: &mut TestAppContext) {
 fn links_whose_text_names_another_site_are_held_back(cx: &mut TestAppContext) {
     let (view, cx, _) = two_accounts(cx);
     view.update_in(cx, |this, _, cx| {
-        this.messages[0].html = Some(
+        this.messages.edit(0).html = crate::manage::model::OptText::from(Some(
             r#"<p><a href="https://evil.example.net/login">https://www.mybank.com/login</a>
             <a href="https://help.mybank.com/">mybank.com</a></p>"#
                 .into(),
-        );
+        ));
         this.selected = Some(this.messages[0].id.clone());
         cx.notify();
     });
@@ -1256,4 +1259,353 @@ fn imap_accounts_offer_a_client_certificate(cx: &mut TestAppContext) {
     act(&view, Action::SettingsPage(Page::Account(id)), cx);
     frame(cx);
     assert!(cx.debug_bounds("client-certificate").is_some());
+}
+
+/// The list read again after a change shares every row still as stored
+/// with the list it replaces (none held twice, none parsed again); the
+/// changed one is read anew.
+#[gpui::test]
+fn reloading_the_list_shares_unchanged_rows(cx: &mut TestAppContext) {
+    let (view, cx, store) = two_accounts(cx);
+    cx.run_until_parked();
+    let before: Vec<MailRow> = view.read_with(cx, |this, _| this.messages.reusable());
+    assert!(before.len() > 2);
+    let changed = before.iter().find(|m| !m.pending).unwrap().to_mail();
+    store
+        .save_messages(&[Mail {
+            subject: "Changed meanwhile".into(),
+            ..changed.clone()
+        }])
+        .unwrap();
+    view.update_in(cx, |this, _, cx| this.reload_cached(cx));
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        let mut shared = 0;
+        for row in this.messages.iter() {
+            let old = before.iter().find(|m| m.id == row.id).unwrap();
+            if row.id == changed.id {
+                assert!(!row.same_row(old), "read anew");
+                assert_eq!(row.subject, "Changed meanwhile");
+            } else if old.source() != 0 {
+                assert!(row.same_row(old), "{} shared", row.id);
+                shared += 1;
+            }
+        }
+        assert!(shared > 0);
+    });
+}
+
+/// A long list holds only the rows around what it shows: the others are
+/// let go, read again when asked for by id, searched through off the
+/// window's thread, and held again when scrolled to.
+#[gpui::test]
+fn a_long_list_holds_only_the_rows_around_what_it_shows(cx: &mut TestAppContext) {
+    let (view, cx, store) = two_accounts(cx);
+    cx.run_until_parked();
+    let base = view.read_with(cx, |this, _| {
+        this.messages
+            .iter()
+            .find(|m| !m.pending && m.folder == Folder::Inbox)
+            .unwrap()
+            .to_mail()
+    });
+    let id = |n: u32| format!("{}:INBOX:1:{}", base.account, 10_000 + n);
+    let bulk: Vec<Mail> = (0..600)
+        .map(|n| Mail {
+            id: id(n),
+            uid: 10_000 + n,
+            subject: format!("Bulk number {n}"),
+            message_id: format!("<bulk{n}@example.com>"),
+            date: base.date - 100_000 - i64::from(n),
+            unread: false,
+            ..base.clone()
+        })
+        .collect();
+    store.save_messages(&bulk).unwrap();
+    view.update_in(cx, |this, _, cx| {
+        this.row_capacity = 40;
+        this.reload_cached(cx);
+    });
+    cx.run_until_parked();
+    frame(cx);
+    let far = id(599);
+    view.read_with(cx, |this, _| {
+        assert!(this.messages.len() > 600, "{} listed", this.messages.len());
+        assert!(this.messages.held() < 200, "{} held", this.messages.held());
+        let at = this.messages.position(&far).unwrap();
+        assert!(this.messages.row(at).is_none(), "far from the top");
+        assert!(this.visible.contains(&at), "listed all the same");
+        // Asked for by id, it's read from the store.
+        assert_eq!(this.messages.find(&far).unwrap().subject, "Bulk number 599");
+    });
+    // A search finds what isn't held.
+    act(&view, Action::SearchFor("\"Bulk number 598\"".into()), cx);
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        let found: Vec<&str> = this.visible.iter().map(|&i| this.messages.id(i)).collect();
+        assert_eq!(found, [id(598)]);
+    });
+    act(&view, Action::SearchFor(String::new()), cx);
+    cx.run_until_parked();
+    // Scrolled to, the rows there are held again.
+    view.update(cx, |this, _| {
+        let at = this.visible.len() - 5;
+        this.list_scroll.scroll_to_item(at, ScrollStrategy::Top);
+    });
+    frame(cx);
+    cx.run_until_parked();
+    frame(cx);
+    view.read_with(cx, |this, _| {
+        let last = *this.visible.last().unwrap();
+        assert!(this.messages.row(last).is_some(), "held once shown");
+        assert!(this.messages.held() < 400, "{} held", this.messages.held());
+    });
+    // Marked unread all at once: the rows not held are read off the
+    // window's thread first, then changed (and, the server refusing it
+    // here, put back).
+    let middle = id(300);
+    view.read_with(cx, |this, _| {
+        let at = this.messages.position(&middle).unwrap();
+        assert!(this.messages.row(at).is_none(), "not held before");
+    });
+    act(&view, Action::SelectAll, cx);
+    act(&view, Action::ApplySelection(Change::Read(false)), cx);
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        let at = this.messages.position(&middle).unwrap();
+        assert!(this.messages.row(at).is_some(), "read for the change");
+    });
+}
+
+/// A list read on the list thread comes ready to show: every message
+/// judged with the window's inputs, only the newest rows and those the
+/// window holds kept, and its people gathered for the composer.
+#[gpui::test]
+fn a_list_is_made_ready_holding_only_the_rows_it_shows(cx: &mut TestAppContext) {
+    let (view, cx, _store) = two_accounts(cx);
+    cx.run_until_parked();
+    view.update_in(cx, |this, _, cx| {
+        let base = this.messages.iter().find(|m| !m.pending).unwrap().to_mail();
+        let rows: Vec<MailRow> = (0..300u32)
+            .map(|n| {
+                MailRow::read(
+                    Mail {
+                        id: format!("bulk-{n}"),
+                        from: format!("p{n}@example.com").as_str().into(),
+                        date: base.date - i64::from(n),
+                        ..base.clone()
+                    },
+                    1 + u64::from(n),
+                )
+            })
+            .collect();
+        this.row_capacity = 40;
+        this.selection = HashSet::from(["bulk-250".to_owned()]);
+        let built = this.readying(cx).build(rows);
+        let held: Vec<&str> = built
+            .parts
+            .iter()
+            .filter(|(_, row, _)| row.is_some())
+            .map(|(e, ..)| &*e.id)
+            .collect();
+        assert_eq!(held.len(), 21, "the newest 20 and the selection");
+        assert!(held.contains(&"bulk-250"));
+        let epoch = this.passes.epoch;
+        assert!(epoch > 0);
+        assert!(
+            built.parts.iter().all(|(_, _, v)| v.epoch == epoch),
+            "judged"
+        );
+        assert!(built.people.iter().any(|(_, e)| e == "p299@example.com"));
+    });
+}
+
+/// A long mailbox of `n` older messages besides the test account's, listed
+/// again with room for 40 rows: (the account's id of message `k`, the
+/// account).
+fn long_mailbox(
+    view: &Entity<MailApp>,
+    store: &Arc<Store>,
+    n: u32,
+    shape: &dyn Fn(u32, Mail) -> Mail,
+    cx: &mut VisualTestContext,
+) -> impl Fn(u32) -> String + use<> {
+    let base = view.read_with(cx, |this, _| {
+        this.messages
+            .iter()
+            .find(|m| !m.pending && m.folder == Folder::Inbox)
+            .unwrap()
+            .to_mail()
+    });
+    let account = base.account.to_string();
+    let id = move |k: u32| format!("{account}:INBOX:1:{}", 10_000 + k);
+    let bulk: Vec<Mail> = (0..n)
+        .map(|k| {
+            shape(
+                k,
+                Mail {
+                    id: id(k),
+                    uid: 10_000 + k,
+                    subject: format!("Bulk number {k}"),
+                    message_id: format!("<bulk{k}@example.com>"),
+                    date: base.date - 100_000 - i64::from(k),
+                    unread: false,
+                    ..base.clone()
+                },
+            )
+        })
+        .collect();
+    store.save_messages(&bulk).unwrap();
+    view.update_in(cx, |this, _, cx| {
+        this.row_capacity = 40;
+        this.reload_cached(cx);
+    });
+    cx.run_until_parked();
+    frame(cx);
+    id
+}
+
+/// A search of marks alone (`is:unread`) is decided by what the list keeps
+/// of every message: no row is read for it, and none is waited for.
+#[gpui::test]
+fn a_search_of_marks_reads_no_rows(cx: &mut TestAppContext) {
+    let (view, cx, store) = two_accounts(cx);
+    cx.run_until_parked();
+    let id = long_mailbox(&view, &store, 300, &|_, m| m, cx);
+    let far = id(250);
+    view.update_in(cx, |this, w, cx| {
+        let at = this.messages.position(&far).unwrap();
+        assert!(this.messages.row(at).is_none(), "far from the top");
+        this.handle(Action::SearchFor("is:unread".into()), w, cx);
+        assert!(!this.passes.wanted, "nothing left to read");
+        assert!(!this.visible.contains(&at), "read mail left out at once");
+        assert!(
+            this.visible
+                .iter()
+                .all(|&i| this.messages.entries()[i].unread())
+        );
+    });
+    // Words, though, are looked for in what isn't held.
+    view.update_in(cx, |this, w, cx| {
+        this.handle(Action::SearchFor("is:read bulk".into()), w, cx);
+        assert!(this.passes.wanted, "rows to read");
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        let at = this.messages.position(&far).unwrap();
+        assert!(this.visible.contains(&at));
+        assert!(this.messages.row(at).is_none(), "looked at, not held");
+    });
+}
+
+/// Pinning a large selection reads its rows off the window's thread
+/// first, as other actions on many messages do.
+#[gpui::test]
+fn pinning_a_large_selection_reads_its_rows_off_the_window(cx: &mut TestAppContext) {
+    let (view, cx, store) = two_accounts(cx);
+    cx.run_until_parked();
+    let id = long_mailbox(&view, &store, 600, &|_, m| m, cx);
+    let middle = id(300);
+    view.update_in(cx, |this, w, cx| {
+        this.handle(Action::SelectAll, w, cx);
+        let first = this.messages.id(this.visible[0]).to_owned();
+        this.handle(
+            Action::Organize(organize::OrgAction::TogglePin(first)),
+            w,
+            cx,
+        );
+        let at = this.messages.position(&middle).unwrap();
+        assert!(
+            this.messages.row(at).is_none(),
+            "not read on the window's thread"
+        );
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        let at = this.messages.position(&middle).unwrap();
+        assert!(this.messages.row(at).is_some(), "read for the pins");
+    });
+}
+
+/// A subscription's mail is listed as any mailbox is: every message
+/// listed, only the rows around what's shown held.
+#[gpui::test]
+fn a_subscriptions_long_mail_holds_only_the_rows_it_shows(cx: &mut TestAppContext) {
+    let (view, cx, store) = two_accounts(cx);
+    cx.run_until_parked();
+    let sender = "news@shop.example";
+    let id = long_mailbox(
+        &view,
+        &store,
+        300,
+        &|_, m| Mail {
+            from: sender.into(),
+            list_unsubscribe: "<https://shop.example/stop>".into(),
+            ..m
+        },
+        cx,
+    );
+    let sub = view.read_with(cx, |this, _| {
+        let m = this.messages.find(&id(0)).unwrap();
+        MailSubscription::of(m).unwrap()
+    });
+    view.update_in(cx, |this, _, cx| this.open_subscription(sub, cx));
+    cx.run_until_parked();
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.messages.len(), 300);
+        assert!(this.messages.held() <= 40, "{} held", this.messages.held());
+        let at = this.messages.position(&id(250)).unwrap();
+        assert!(this.messages.row(at).is_none(), "far from the top");
+        assert!(this.visible.contains(&at), "listed all the same");
+        assert!(
+            this.list_people
+                .as_ref()
+                .is_some_and(|p| p.iter().any(|(_, e)| e == sender))
+        );
+    });
+    // Marked unread all at once: by entry, no row read for it.
+    view.update_in(cx, |this, _, cx| {
+        let held = this.messages.held();
+        let sub = this.subs_sender.clone().unwrap();
+        this.change_subscription(sub, Change::Read(false), cx);
+        assert!(this.messages.held() <= held, "no rows read");
+        let at = this.messages.position(&id(250)).unwrap();
+        assert!(this.messages.entries()[at].unread());
+        assert!(this.messages.row(at).is_none());
+    });
+}
+
+/// Marking a mailbox read that hides an alias's mail, where the list's
+/// verdicts weren't worked out for it, reads no rows: those held change
+/// at once, the rest once the store has said which they are.
+#[gpui::test]
+fn marking_a_view_read_reads_no_rows(cx: &mut TestAppContext) {
+    use crate::manage::forwarding::{Alias, AliasDisplay, ForwardingAccount};
+    let (view, cx, store) = two_accounts(cx);
+    cx.run_until_parked();
+    let id = long_mailbox(&view, &store, 300, &|_, m| Mail { unread: true, ..m }, cx);
+    let far = id(250);
+    view.update_in(cx, |this, _, cx| {
+        let at = this.messages.position(&far).unwrap();
+        assert!(this.messages.row(at).is_none(), "far from the top");
+        assert!(this.messages.entries()[at].unread());
+        // An alias shown apart: its mail is hidden from the mailbox, so
+        // each message's recipients decide what's marked read.
+        this.forwarding = vec![ForwardingAccount {
+            id: "fwd".into(),
+            aliases: vec![Alias {
+                id: "a".into(),
+                email: "alias@fwd.example".into(),
+                enabled: true,
+                display: AliasDisplay::Separate,
+                ..Alias::default()
+            }],
+            ..ForwardingAccount::default()
+        }];
+        let view = this.account.clone().unwrap();
+        let mailbox = this.mailbox();
+        let held = this.messages.held();
+        this.mark_view_read(view, mailbox, cx);
+        assert!(this.messages.held() <= held, "no rows read");
+    });
 }

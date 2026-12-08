@@ -36,6 +36,9 @@ use crate::manage::backend::{KeyMethod, KeyPrompt};
 use proton_login::ProtonStage;
 #[path = "catalog.rs"]
 mod catalog;
+#[path = "listed.rs"]
+mod listed;
+use listed::{ListEntry, Listed, RowTest};
 #[path = "categories.rs"]
 mod categories;
 #[path = "compose.rs"]
@@ -73,6 +76,8 @@ mod retention;
 mod security_keys;
 #[path = "storage.rs"]
 mod storage;
+#[path = "verdicts.rs"]
+mod verdicts;
 use security_keys::SecurityKeyAction;
 /// Settings → Developer → Sync Diagnostics: accounts' servers, capabilities, TLS, recent
 /// syncs, security checks and the redacted diagnostic bundle.
@@ -189,6 +194,8 @@ mod forwarding;
 #[cfg(test)]
 #[path = "junk_tests.rs"]
 mod junk_tests;
+#[path = "lazy_input.rs"]
+mod lazy_input;
 #[cfg(all(test, not(target_os = "macos")))]
 #[path = "local_ai_tests.rs"]
 mod local_ai_tests;
@@ -198,6 +205,7 @@ mod message_window;
 /// screens, sheets and bars (src/display-mobile).
 #[path = "../display-mobile/mod.rs"]
 mod mobile;
+use lazy_input::{LazyInput, TextField};
 #[path = "palette.rs"]
 mod palette;
 #[cfg(test)]
@@ -2182,8 +2190,26 @@ pub struct MailApp {
     backend: Arc<Backend>,
     accounts: Vec<Account>,
     account: Option<String>,
-    messages: catalog::Listed,
-    demo: Vec<Mail>,
+    messages: Listed,
+    /// The row pass's inputs and state (`verdicts.rs`).
+    passes: verdicts::Passes,
+    /// The people the open list's mail is from and to, newest first, as
+    /// the list thread found them (`views::Built::people`): the composer's
+    /// suggestions, without the rows. None for lists made otherwise.
+    list_people: Option<Arc<Vec<(String, String)>>>,
+    /// How many of `messages`' rows are held before those far from what
+    /// the list shows are let go (`hold_around`).
+    row_capacity: usize,
+    /// How many were held when rows were last let go: not tried again
+    /// until more are (a large selection holds its rows).
+    held_after_letting_go: usize,
+    /// `wait_for_rows` read what it waited for: the action it runs again
+    /// goes ahead.
+    rows_read: bool,
+    /// Rows to read for the list (`hold_around`), and whether a read runs.
+    wanted_held: Vec<Arc<str>>,
+    reading_held: bool,
+    demo: Vec<MailRow>,
     visible: Vec<usize>,
     selected: Option<String>,
     folder: Folder,
@@ -2410,7 +2436,7 @@ pub struct MailApp {
     login_input: Entity<InputState>,
     /// A zero-access Pinal account's app password (Open mode), typed on
     /// its page; cleared once used.
-    za_password_input: Entity<InputState>,
+    za_password_input: LazyInput,
     reply_to_input: Entity<InputState>,
     /// The account page's automatic Cc and Bcc fields (its own address's).
     auto_cc_input: Entity<InputState>,
@@ -2790,18 +2816,18 @@ pub struct MailApp {
     /// Senders whose mail loads remote content without asking.
     remote_senders: crate::manage::reading::RemoteSenders,
     /// Settings → Reading's field for adding one.
-    remote_sender_input: Entity<InputState>,
+    remote_sender_input: LazyInput,
     /// Sites whose content never loads in mail (Settings → Reading).
     tracker_list: crate::manage::spy_pixels::TrackerList,
     /// Settings → Reading's field for adding one.
-    tracker_input: Entity<InputState>,
+    tracker_input: LazyInput,
     /// The tracker policy for the list and the accounts' addresses, and
     /// what it was made from (see `tracker_policy`).
     tracker_policy:
         std::cell::RefCell<Option<(u64, Arc<crate::manage::spy_pixels::TrackerPolicy>)>>,
     /// Settings → Accounts: the password of the client certificate about
     /// to be chosen.
-    client_cert_password: Entity<InputState>,
+    client_cert_password: LazyInput,
     html_view: Entity<HtmlView>,
     settings_scroll: ScrollHandle,
     sidebar_scroll: ScrollHandle,
@@ -3071,15 +3097,15 @@ pub struct MailApp {
     /// sign in to Pass again.
     fwd_pass_expired: HashSet<String>,
     fwd_key: Entity<InputState>,
-    fwd_server: Entity<InputState>,
+    fwd_server: LazyInput,
     fwd_note: Entity<InputState>,
     /// Narrows a service's aliases.
     fwd_search: Entity<InputState>,
     fwd_busy: HashSet<String>,
     fwd_error: Option<String>,
     /// Contacts settings' CardDAV form, and whether its work is running.
-    contacts_url: Entity<InputState>,
-    contacts_user: Entity<InputState>,
+    contacts_url: LazyInput,
+    contacts_user: LazyInput,
     /// A directory set up in Contacts settings signs in with Kerberos.
     contacts_kerberos: bool,
     contacts_password: Entity<InputState>,
@@ -3097,8 +3123,8 @@ pub struct MailApp {
     /// What each account's Settings page asked its server for, and the
     /// fields for the filter on Junk and relayed domains.
     account_extras: HashMap<String, server_extras::AccountExtras>,
-    junk_filter_input: Entity<InputState>,
-    relay_domains_input: Entity<InputState>,
+    junk_filter_input: LazyInput,
+    relay_domains_input: LazyInput,
     /// Messages' notes (ANNOTATE), by message id; the one being edited,
     /// and its field.
     message_notes: HashMap<String, server_extras::NoteState>,
@@ -3109,61 +3135,61 @@ pub struct MailApp {
     note_keys: std::cell::RefCell<HashMap<String, HashSet<String>>>,
     /// The calendar or address book whose sharing is open, and its search.
     sharing: Option<sharing::Sharing>,
-    share_search: Entity<InputState>,
+    share_search: LazyInput,
     /// The working hours' days as changed here (Monday first), until
     /// saved; their times as written.
     working_days: Option<[bool; 7]>,
-    working_from: Entity<InputState>,
-    working_until: Entity<InputState>,
+    working_from: LazyInput,
+    working_until: LazyInput,
     contacts_error: Option<String>,
     /// Contacts settings: the contact being added or edited (its UID; empty
     /// for a new one), its form, and the list's filter.
     contact_editing: Option<String>,
-    contact_name: Entity<InputState>,
+    contact_name: LazyInput,
     contact_emails: multi_input::MultiInput,
     contact_phones: multi_input::MultiInput,
-    contact_org: Entity<InputState>,
-    contact_note: Entity<InputState>,
+    contact_org: LazyInput,
+    contact_note: LazyInput,
     /// The contact's postal addresses (one a line), birthday and members
     /// (a group's, by name or address).
     contact_addresses: multi_input::MultiInput,
-    contact_birthday: Entity<InputState>,
+    contact_birthday: LazyInput,
     /// The contact's job title, nicknames, web and chat addresses, and
     /// anniversary (RFC 6350 TITLE, NICKNAME, URL/IMPP, ANNIVERSARY).
-    contact_title: Entity<InputState>,
+    contact_title: LazyInput,
     contact_nicknames: multi_input::MultiInput,
     contact_links: multi_input::MultiInput,
-    contact_anniversary: Entity<InputState>,
+    contact_anniversary: LazyInput,
     contact_members: multi_input::MultiInput,
     /// The contact's pronouns, grammatical gender and language (RFC 9554),
     /// social profiles ("service: profile", separated by commas), birth and death
     /// places and date of death (RFC 6474), and contact addresses that
     /// reach them without naming them (CONTACT-URI, RFC 8605).
     contact_pronouns: multi_input::MultiInput,
-    contact_gender: Entity<InputState>,
-    contact_language: Entity<InputState>,
+    contact_gender: LazyInput,
+    contact_language: LazyInput,
     contact_social: multi_input::MultiInput,
-    contact_birth_place: Entity<InputState>,
-    contact_death_place: Entity<InputState>,
-    contact_death_date: Entity<InputState>,
+    contact_birth_place: LazyInput,
+    contact_death_place: LazyInput,
+    contact_death_date: LazyInput,
     contact_uris: multi_input::MultiInput,
     contact_filter: Entity<InputState>,
     /// Encryption settings: the passphrase of a key being imported.
-    key_passphrase: Entity<InputState>,
+    key_passphrase: LazyInput,
     /// Security keys: the PIN field, the PKCS#11 module field, and what
     /// Settings and the reader show of them.
-    hw_pin: Entity<InputState>,
-    hw_module: Entity<InputState>,
+    hw_pin: LazyInput,
+    hw_module: LazyInput,
     hw: security_keys::SecurityKeys,
     key_error: Option<String>,
     /// Encryption settings: the address to look a key up for.
-    key_lookup: Entity<InputState>,
+    key_lookup: LazyInput,
     /// Encryption settings: the address whose Autocrypt state to reset.
-    autocrypt_reset: Entity<InputState>,
+    autocrypt_reset: LazyInput,
     key_busy: bool,
     /// The key whose fingerprint check is open, and the fingerprint given.
     key_checking: Option<String>,
-    key_check_input: Entity<InputState>,
+    key_check_input: LazyInput,
     /// How long new and renewed OpenPGP keys last.
     key_expiry: encryption::KeyExpiry,
     /// The OpenPGP version of new keys (v4 by default).
@@ -3184,8 +3210,8 @@ pub struct MailApp {
     proposing: Option<String>,
     /// Calendar settings: the CalDAV form, the event editor (the UID being
     /// edited; empty for a new event), and its work.
-    calendar_url: Entity<InputState>,
-    calendar_user: Entity<InputState>,
+    calendar_url: LazyInput,
+    calendar_user: LazyInput,
     calendar_password: Entity<InputState>,
     /// A calendar feed to subscribe to (`webcal://`, `.ics`), and how often
     /// it's to be read again (minutes).
@@ -3199,24 +3225,24 @@ pub struct MailApp {
     event_occurrence: Option<i64>,
     event_all_repeats: bool,
     event_repeat: calendar::Repeat,
-    event_title: Entity<InputState>,
-    event_start: Entity<InputState>,
-    event_end: Entity<InputState>,
-    event_location: Entity<InputState>,
+    event_title: LazyInput,
+    event_start: LazyInput,
+    event_end: LazyInput,
+    event_location: LazyInput,
     event_notes: Entity<TextareaState>,
     event_guests: multi_input::MultiInput,
     /// Calendar and Contacts settings: a name for a new calendar, address
     /// book or task, what the free/busy lookup found, and messages a JMAP
     /// server holds to send later (account id, and what it holds).
-    collection_name: Entity<InputState>,
+    collection_name: LazyInput,
     /// The task editor: the UID of the task open in it, and its fields.
     task_editing: Option<String>,
     /// The Tasks view (`tasks.rs`).
     tasks: tasks::TasksView,
     /// The Notes view (`notes.rs`).
     notes: notes::NotesView,
-    task_title: Entity<InputState>,
-    task_due: Entity<InputState>,
+    task_title: LazyInput,
+    task_due: LazyInput,
     task_notes: Entity<TextareaState>,
     /// The event editor's reminder: seconds before the start, if any.
     event_alarm: Option<i64>,
@@ -3415,6 +3441,7 @@ impl MailApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        LazyInput::prepare(window, cx);
         let store = backend.store.clone();
         // The windows' direction, from the language `new_backend` read.
         apply_layout_direction(cx);
@@ -3780,8 +3807,8 @@ impl MailApp {
         let encrypted = HashSet::new();
         let fwd_key = input(t!("ui-api-key"), true, window, cx);
         let fwd_pass_password = input(t!("ui-proton-pass-extra-password"), true, window, cx);
-        let calendar_url = input("https://caldav.example.com", false, window, cx);
-        let calendar_user = input(t!("ui-user-name"), false, window, cx);
+        let calendar_url = LazyInput::new(|| ("https://caldav.example.com").to_string(), false);
+        let calendar_user = LazyInput::new(|| (t!("ui-user-name")).to_string(), false);
         let calendar_password = input(t!("ui-password-or-app-password"), true, window, cx);
         subscriptions.push(
             cx.subscribe_in(&calendar_password, window, |this, _, event, w, cx| {
@@ -3798,10 +3825,10 @@ impl MailApp {
                 }
             }),
         );
-        let event_title = input(t!("ui-title"), false, window, cx);
-        let event_start = input("2026-11-24 10:00", false, window, cx);
-        let event_end = input("2026-11-24 11:00", false, window, cx);
-        let event_location = input(t!("ui-where-optional"), false, window, cx);
+        let event_title = LazyInput::new(|| (t!("ui-title")).to_string(), false);
+        let event_start = LazyInput::new(|| ("2026-11-24 10:00").to_string(), false);
+        let event_end = LazyInput::new(|| ("2026-11-24 11:00").to_string(), false);
+        let event_location = LazyInput::new(|| (t!("ui-where-optional")).to_string(), false);
         let event_notes = notes_field::notes_area(t!("ui-notes-optional"), window, cx);
         let event_zone = input(t!("ui-europe-berlin"), false, window, cx);
         subscriptions.push(cx.subscribe(&event_zone, |_, _, event, cx| {
@@ -3811,24 +3838,25 @@ impl MailApp {
         }));
         let event_guests =
             multi_input::MultiInput::new(t!("multi-input-guest-placeholder"), window, cx);
-        let key_check_input = input(t!("ui-their-fingerprint"), false, window, cx);
-        let key_lookup = input("name@example.com", false, window, cx);
-        let autocrypt_reset = input("name@example.com", false, window, cx);
-        let hw_pin = input(t!("security-keys-pin-placeholder"), true, window, cx);
+        let key_check_input = LazyInput::new(|| (t!("ui-their-fingerprint")).to_string(), false);
+        let key_lookup = LazyInput::new(|| ("name@example.com").to_string(), false);
+        let autocrypt_reset = LazyInput::new(|| ("name@example.com").to_string(), false);
+        let hw_pin = LazyInput::new(|| (t!("security-keys-pin-placeholder")).to_string(), true);
         // Left empty, the token is found by itself (`token::find`).
-        let hw_module = input(t!("security-keys-module-placeholder"), false, window, cx);
-        let key_passphrase = input(
-            t!("ui-passphrase-only-for-a-protected-secret"),
-            true,
-            window,
-            cx,
+        let hw_module = LazyInput::new(
+            || (t!("security-keys-module-placeholder")).to_string(),
+            false,
         );
-        let contact_name = input(t!("ui-name"), false, window, cx);
+        let key_passphrase = LazyInput::new(
+            || (t!("ui-passphrase-only-for-a-protected-secret")).to_string(),
+            true,
+        );
+        let contact_name = LazyInput::new(|| (t!("ui-name")).to_string(), false);
         let contact_emails = multi_input::MultiInput::new("name@example.com", window, cx);
         let contact_phones =
             multi_input::MultiInput::new(t!("multi-input-phone-placeholder"), window, cx);
-        let contact_org = input(t!("ui-organization-optional"), false, window, cx);
-        let contact_note = input(t!("ui-note-optional"), false, window, cx);
+        let contact_org = LazyInput::new(|| (t!("ui-organization-optional")).to_string(), false);
+        let contact_note = LazyInput::new(|| (t!("ui-note-optional")).to_string(), false);
         let notes_view = notes::NotesView::new(window, cx);
         subscriptions.push(cx.subscribe(&notes_view.search, |_, _, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -3850,8 +3878,8 @@ impl MailApp {
                 cx.notify();
             }
         }));
-        let contacts_url = input("https://carddav.example.com", false, window, cx);
-        let contacts_user = input(t!("ui-user-name"), false, window, cx);
+        let contacts_url = LazyInput::new(|| ("https://carddav.example.com").to_string(), false);
+        let contacts_user = LazyInput::new(|| (t!("ui-user-name")).to_string(), false);
         let contacts_password = input(t!("ui-password-or-app-password"), true, window, cx);
         subscriptions.push(
             cx.subscribe_in(&contacts_password, window, |this, _, event, w, cx| {
@@ -3860,7 +3888,10 @@ impl MailApp {
                 }
             }),
         );
-        let fwd_server = input(t!("ui-server-optional-for-self-hosted"), false, window, cx);
+        let fwd_server = LazyInput::new(
+            || (t!("ui-server-optional-for-self-hosted")).to_string(),
+            false,
+        );
         let fwd_note = input(t!("ui-description-optional"), false, window, cx);
         let fwd_prefix = input(t!("ui-random-prefix"), false, window, cx);
         subscriptions.push(cx.subscribe_in(
@@ -3967,7 +3998,7 @@ impl MailApp {
             std::future::ready(())
         }));
         #[cfg(feature = "sample-data")]
-        let demo = demo_mail();
+        let demo = rows(demo_mail());
         #[cfg(not(feature = "sample-data"))]
         let demo = Vec::new();
         // A saved place is opened once the app is up; the first mailbox's
@@ -4026,15 +4057,17 @@ impl MailApp {
                 .preference(crate::manage::reading::REMOTE_SENDERS_PREFERENCE)
                 .unwrap_or_default(),
         );
-        let remote_sender_input = input(t!("ui-address-or-domain"), false, window, cx);
+        let remote_sender_input =
+            LazyInput::new(|| (t!("ui-address-or-domain")).to_string(), false);
         let tracker_list = crate::manage::spy_pixels::TrackerList::from_json(
             &backend
                 .store
                 .preference(crate::manage::spy_pixels::BLOCKED_PREFERENCE)
                 .unwrap_or_default(),
         );
-        let tracker_input = input(t!("reading-choices-site"), false, window, cx);
-        let client_cert_password = input(t!("ui-certificate-password-if-any"), true, window, cx);
+        let tracker_input = LazyInput::new(|| (t!("reading-choices-site")).to_string(), false);
+        let client_cert_password =
+            LazyInput::new(|| (t!("ui-certificate-password-if-any")).to_string(), true);
         let compose_options: ComposeOptions = backend
             .store
             .preference(crate::manage::composing::PREFERENCE)
@@ -4120,7 +4153,7 @@ impl MailApp {
             InputEvent::PressEnter { .. } | InputEvent::Blur => this.save_unsaved_account(cx),
             _ => {}
         }));
-        let za_password_input = input("abcd2345-efgh6789-…", true, window, cx);
+        let za_password_input = LazyInput::new(|| ("abcd2345-efgh6789-…").to_string(), true);
         let login_input = input(t!("ui-same-as-the-email-address"), false, window, cx);
         subscriptions.push(cx.subscribe(&login_input, |this, input, e, cx| {
             // Applied once typed (a pause, Enter or leaving the field), not
@@ -4405,11 +4438,20 @@ impl MailApp {
             }
         })
         .detach();
+        let mut listed: Listed = messages.into();
+        listed.set_loader(Some(listed::Loader::of(&backend)));
         let mut this = Self {
             backend,
             accounts,
             account,
-            messages: messages.into(),
+            messages: listed,
+            passes: Default::default(),
+            list_people: None,
+            row_capacity: HELD_ROWS,
+            held_after_letting_go: 0,
+            wanted_held: Vec::new(),
+            reading_held: false,
+            rows_read: false,
             demo,
             visible: vec![],
             selected: None,
@@ -4785,17 +4827,20 @@ impl MailApp {
             contact_duplicates: None,
             calendar_quota: None,
             account_extras: HashMap::new(),
-            junk_filter_input: input(t!("server-extras-filter-name"), false, window, cx),
-            relay_domains_input: input("example.org", false, window, cx),
+            junk_filter_input: LazyInput::new(
+                || (t!("server-extras-filter-name")).to_string(),
+                false,
+            ),
+            relay_domains_input: LazyInput::new(|| ("example.org").to_string(), false),
             message_notes: HashMap::new(),
             note_editing: None,
             message_note_input: textarea(t!("server-extras-note"), window, cx),
             note_keys: Default::default(),
             sharing: None,
-            share_search: input(t!("sharing-name-or-address"), false, window, cx),
+            share_search: LazyInput::new(|| (t!("sharing-name-or-address")).to_string(), false),
             working_days: None,
-            working_from: input("9:00", false, window, cx),
-            working_until: input("17:00", false, window, cx),
+            working_from: LazyInput::new(|| ("9:00").to_string(), false),
+            working_until: LazyInput::new(|| ("17:00").to_string(), false),
             contacts_error: None,
             contact_editing: None,
             contact_name,
@@ -4808,8 +4853,8 @@ impl MailApp {
                 window,
                 cx,
             ),
-            contact_birthday: input(t!("ui-1990-01-31-or-01-31"), false, window, cx),
-            contact_title: input(t!("ui-job-title-optional"), false, window, cx),
+            contact_birthday: LazyInput::new(|| (t!("ui-1990-01-31-or-01-31")).to_string(), false),
+            contact_title: LazyInput::new(|| (t!("ui-job-title-optional")).to_string(), false),
             contact_nicknames: multi_input::MultiInput::new(
                 t!("multi-input-nickname-placeholder"),
                 window,
@@ -4820,7 +4865,10 @@ impl MailApp {
                 window,
                 cx,
             ),
-            contact_anniversary: input(t!("ui-2010-06-12-or-06-12"), false, window, cx),
+            contact_anniversary: LazyInput::new(
+                || (t!("ui-2010-06-12-or-06-12")).to_string(),
+                false,
+            ),
             contact_members: multi_input::MultiInput::new(
                 t!("multi-input-member-placeholder"),
                 window,
@@ -4831,16 +4879,25 @@ impl MailApp {
                 window,
                 cx,
             ),
-            contact_gender: input(t!("contacts-gender-placeholder"), false, window, cx),
-            contact_language: input(t!("contacts-language-placeholder"), false, window, cx),
+            contact_gender: LazyInput::new(
+                || (t!("contacts-gender-placeholder")).to_string(),
+                false,
+            ),
+            contact_language: LazyInput::new(
+                || (t!("contacts-language-placeholder")).to_string(),
+                false,
+            ),
             contact_social: multi_input::MultiInput::new(
                 t!("multi-input-profile-placeholder"),
                 window,
                 cx,
             ),
-            contact_birth_place: input(t!("contacts-optional"), false, window, cx),
-            contact_death_place: input(t!("contacts-optional"), false, window, cx),
-            contact_death_date: input(t!("ui-2010-06-12-or-06-12"), false, window, cx),
+            contact_birth_place: LazyInput::new(|| (t!("contacts-optional")).to_string(), false),
+            contact_death_place: LazyInput::new(|| (t!("contacts-optional")).to_string(), false),
+            contact_death_date: LazyInput::new(
+                || (t!("ui-2010-06-12-or-06-12")).to_string(),
+                false,
+            ),
             contact_uris: multi_input::MultiInput::new(
                 t!("multi-input-contact-form-placeholder"),
                 window,
@@ -4882,12 +4939,12 @@ impl MailApp {
             event_location,
             event_notes,
             event_guests,
-            collection_name: input(t!("ui-name"), false, window, cx),
+            collection_name: LazyInput::new(|| (t!("ui-name")).to_string(), false),
             task_editing: None,
             tasks,
             notes: notes_view,
-            task_title: input(t!("ui-task"), false, window, cx),
-            task_due: input(t!("ui-2026-11-24-17-00-a"), false, window, cx),
+            task_title: LazyInput::new(|| (t!("ui-task")).to_string(), false),
+            task_due: LazyInput::new(|| (t!("ui-2026-11-24-17-00-a")).to_string(), false),
             task_notes: notes_field::notes_area(t!("ui-notes"), window, cx),
             event_alarm: None,
             event_server: Default::default(),
@@ -5646,22 +5703,76 @@ impl MailApp {
     /// The open message, without copying its body.
     fn selected_ref(&self) -> Option<&Mail> {
         let id = self.selected.as_ref()?;
-        self.messages.iter().find(|m| &m.id == id)
+        self.messages.find(id).map(|m| &**m)
     }
-    fn value<M: InputModeKind>(
-        state: &Entity<gpui_base::input::InputBaseState<M>>,
-        cx: &App,
-    ) -> String {
-        state.read(cx).value().to_string()
+    fn value(state: &impl TextField, cx: &App) -> String {
+        state.field_text(cx)
     }
-    fn set<M: InputModeKind>(
-        state: &Entity<gpui_base::input::InputBaseState<M>>,
-        value: impl Into<SharedString>,
+    fn set(state: &impl TextField, value: impl Into<SharedString>, w: &mut Window, cx: &mut App) {
+        state.field_set(value.into(), w, cx);
+    }
+    /// `draw`, drawn again once the text fields not made yet that it
+    /// drew are made (`LazyInput`): for drawing the app's pages in a window
+    /// of their own (Settings, an editor).
+    fn drawn_with_fields<T>(
+        &mut self,
         w: &mut Window,
-        cx: &mut App,
-    ) {
-        let value: SharedString = value.into();
-        state.update(cx, |s, cx| s.set_text(value, w, cx));
+        cx: &mut Context<Self>,
+        mut draw: impl FnMut(&mut Self, &mut Window, &mut Context<Self>) -> T,
+    ) -> T {
+        LazyInput::any_wanted();
+        let drawn = draw(self, w, cx);
+        if !LazyInput::any_wanted() {
+            return drawn;
+        }
+        drop(drawn);
+        LazyInput::realize_all(self.lazy_inputs(), w, cx);
+        let drawn = draw(self, w, cx);
+        LazyInput::any_wanted();
+        drawn
+    }
+    /// The text fields made when first needed (`LazyInput`).
+    fn lazy_inputs(&self) -> [&LazyInput; 38] {
+        [
+            &self.autocrypt_reset,
+            &self.calendar_url,
+            &self.calendar_user,
+            &self.client_cert_password,
+            &self.collection_name,
+            &self.contact_anniversary,
+            &self.contact_birthday,
+            &self.contact_birth_place,
+            &self.contact_death_date,
+            &self.contact_death_place,
+            &self.contact_gender,
+            &self.contact_language,
+            &self.contact_name,
+            &self.contact_note,
+            &self.contact_org,
+            &self.contacts_url,
+            &self.contacts_user,
+            &self.contact_title,
+            &self.event_end,
+            &self.event_location,
+            &self.event_start,
+            &self.event_title,
+            &self.fwd_server,
+            &self.hw_module,
+            &self.hw_pin,
+            &self.junk_filter_input,
+            &self.key_check_input,
+            &self.key_lookup,
+            &self.key_passphrase,
+            &self.relay_domains_input,
+            &self.remote_sender_input,
+            &self.share_search,
+            &self.task_due,
+            &self.task_title,
+            &self.tracker_input,
+            &self.working_from,
+            &self.working_until,
+            &self.za_password_input,
+        ]
     }
     fn mailbox(&self) -> Mailbox {
         if self.folder == Folder::Other {
@@ -5778,17 +5889,17 @@ impl MailApp {
     }
     fn apply_filter(&mut self, cx: &App) {
         let query = Self::value(&self.search, cx).trim().to_owned();
-        // Not lowercased first: `OR` is an operator, `or` a word.
-        let search = crate::manage::search::Search::parse(&query)
-            .with_kinds(self.mail_kinds.clone())
-            .with_accounts(&self.accounts);
         // Sorted into the inbox's tabs, or searched by category.
-        let sorter = self.sort_listed(search.wants_categories());
-        let search = search.with_sorter(sorter.clone());
-        let server = self
-            .current_server_search(Self::value(&self.search, cx).trim())
-            .filter(|s| !s.running && s.error.is_none())
-            .map(|s| s.ids.clone());
+        // Not lowercased first: `OR` is an operator, `or` a word.
+        let wants_categories = crate::manage::search::Search::parse(&query).wants_categories();
+        let sorter = self.sort_listed(wants_categories);
+        let now = chrono::Local::now();
+        let holding_any = self.control.holding(&now);
+        let inputs = self.pass_inputs(&query, sorter.is_some(), holding_any.as_ref());
+        self.judge_rows(inputs);
+        if sorter.is_some() && self.shows_categories() {
+            self.count_tabs(holding_any.as_ref());
+        }
         // The Quick Filter bar's toggles and text.
         let quick = &self.quick.criteria;
         let quick_on = quick.active();
@@ -5798,71 +5909,40 @@ impl MailApp {
             contacts,
             body: quick_body,
         };
-        // Messages whose downloaded text matched, from the local index.
-        let typed = Self::value(&self.search, cx).trim().to_owned();
-        let body = self
-            .body_matches
-            .as_ref()
-            .filter(|(q, _)| *q == typed)
-            .and_then(|(_, ids)| ids.clone());
-        let (subs_open, scope) = (self.subs_open, &self.scope);
+        let subs_open = self.subs_open;
         let extras = &self.thread_extras;
-        // Waiting For lists only the sent mail still waited on.
-        let waited = self.waiting_open.then(|| self.waited_on());
-        // A virtual folder lists only the mail of the folders it looks in.
-        let within = self
-            .local_results
-            .as_ref()
-            .and_then(|r| r.saved.as_ref())
-            .filter(|s| !s.folders.is_empty());
-        let keep = |m: &Mail| {
-            if extras.contains(&m.id) {
-                return false;
-            }
-            // First: it's cheap, and rules out most of every account's mail.
-            if let Some(within) = within
-                && (m.pending || !within.admits(m))
-            {
-                return false;
-            }
-            if let Some(waited) = &waited
-                && (m.pending
-                    || !waited.contains(&(m.account.clone(), m.message_id.trim().to_owned())))
-            {
+        let listed = &self.messages;
+        let entries = listed.entries();
+        let keep = |i: usize| {
+            let (e, v) = (&entries[i], listed.verdict(i));
+            if extras.contains(&*e.id) || !v.within() || !v.waited() {
                 return false;
             }
             // Placeholders have nothing to match yet; they show only in the
             // whole, unsearched list, where they hold their messages' places.
-            (!m.pending || (!quick_on && query.is_empty()))
-                && (!quick_on || quick.keeps(m, &look))
-                && match &server {
-                    // Found by the server's search, in its own syntax; what
-                    // it can't tell (code mail, package updates) told here.
-                    Some(ids) => ids.contains(&m.id) && search.matches_kinds(m),
-                    // Words found in its text (or by a server, for mail not
-                    // downloaded) by the local index: the operators decide.
-                    None => search.matches_with_text(m, body.as_deref()),
-                }
+            (!e.pending() || (!quick_on && query.is_empty()))
+                && (!quick_on || (quick.keeps_entry(e, &look) && v.quick_text()))
+                && v.matched()
                 // Views leave out mail of aliases shown on their own, or list
                 // only an alias's mail.
                 // A subscription's mail is listed whole, as its counts are.
-                && (m.pending || subs_open || scope.admits(m))
+                && (e.pending() || subs_open || v.admitted())
         };
-        // Matching text is what costs: spread it over the cores.
-        let parallel = !query.is_empty() || !quick.text().is_empty();
-        self.visible = matching_rows(&self.messages, parallel, keep);
+        self.visible = (0..entries.len()).filter(|&i| keep(i)).collect();
         self.find_tag_choices();
         // A search looks in every tab, as Gmail's does.
-        if let Some(sorter) = sorter.filter(|_| query.is_empty() && self.shows_categories()) {
-            self.keep_tab(&sorter);
+        if sorter.is_some() && query.is_empty() && self.shows_categories() {
+            self.keep_tab();
         }
         // VIPs' mail, or the Screener's; the inbox without the Screener's.
         self.keep_lens(!query.is_empty());
+        let entries = self.messages.entries();
         // Mail a search found on a server is added at the list's end.
         if !query.is_empty() {
-            let messages = &self.messages;
-            self.visible
-                .sort_by(|&a, &b| Mail::newest_first(&messages[a], &messages[b]));
+            self.visible.sort_by(|&a, &b| {
+                let (a, b) = (&entries[a], &entries[b]);
+                b.date.cmp(&a.date).then_with(|| b.id.cmp(&a.id))
+            });
         }
         // Newest first so far; the order chosen, stably over that. By a
         // name, in one folder, the server's order where it gave one; by
@@ -5871,7 +5951,7 @@ impl MailApp {
             .list_sort
             .server_sort()
             .is_some_and(|by| !by.needs_display())
-            && self.visible.iter().any(|&i| self.messages[i].pending);
+            && self.visible.iter().any(|&i| entries[i].pending());
         let order_key = self.server_order_key();
         if self
             .server_order
@@ -5881,8 +5961,10 @@ impl MailApp {
             self.server_order = None;
         }
         let ranks = self.server_order.as_ref().and_then(|o| o.ranks.as_ref());
+        let listed = &self.messages;
         self.list_sort.apply_with(
-            &self.messages,
+            listed.entries(),
+            &|i| listed.verdict(i).rank,
             &mut self.visible,
             self.selected.as_deref(),
             ranks,
@@ -5890,27 +5972,370 @@ impl MailApp {
         self.server_order_check = order_key.is_some();
         self.organize_rows();
         if !self.selection.is_empty() {
-            let present: HashSet<&String> = self.messages.iter().map(|m| &m.id).collect();
-            self.selection.retain(|id| present.contains(id));
+            let messages = &self.messages;
+            self.selection.retain(|id| messages.contains(id));
         }
         // Mail waiting for its delivery isn't in the inbox yet.
-        let now = chrono::Local::now();
-        let holding = self
-            .control
-            .holding(&now)
+        let holding = holding_any
             .filter(|_| self.folder == Folder::Inbox || self.hides_held(!query.is_empty()));
-        let control = &self.control;
-        self.loaded_unread = self
-            .messages
+        let listed = &self.messages;
+        self.loaded_unread = listed
+            .entries()
             .iter()
-            .filter(|m| {
-                m.unread
-                    && self.scope.admits(m)
-                    && !holding.is_some_and(|h| control.holds_with(&h, m))
+            .enumerate()
+            .filter(|&(i, e)| {
+                let v = listed.verdict(i);
+                e.unread() && v.admitted() && !holding.as_ref().is_some_and(|h| held(h, e, v))
             })
             .count();
         self.list_revision += 1;
         self.sync_selecting();
+    }
+    /// What the row pass works out verdicts from now (`verdicts.rs`):
+    /// `query` typed, the inbox tabs' sorter used (`sorter_used`), and mail
+    /// held for its delivery (`holding`).
+    fn pass_inputs(
+        &self,
+        query: &str,
+        sorter_used: bool,
+        holding: Option<&crate::manage::delivery::Holding>,
+    ) -> verdicts::PassInputs {
+        let server = self
+            .current_server_search(query)
+            .filter(|s| !s.running && s.error.is_none())
+            .map(|s| s.ids.clone());
+        // Messages whose downloaded text matched, from the local index.
+        let body = self
+            .body_matches
+            .as_ref()
+            .filter(|(q, _)| *q == query)
+            .and_then(|(_, ids)| ids.clone());
+        // Waiting For lists only the sent mail still waited on.
+        let waited = self.waiting_open.then(|| self.waited_on());
+        let screening = self.control.screener.enabled && self.sorting.known_ready();
+        let vips =
+            self.lens == inbox_control::Lens::Vips || holding.is_some_and(|h| h.vips_immediate);
+        verdicts::PassInputs {
+            query: query.to_owned(),
+            kinds: self.mail_kinds.clone(),
+            accounts: self
+                .accounts
+                .iter()
+                .map(|a| {
+                    [
+                        a.id.clone(),
+                        a.email.clone(),
+                        a.name.clone(),
+                        a.nickname.clone(),
+                    ]
+                })
+                .collect(),
+            server,
+            body,
+            quick: self
+                .quick
+                .criteria
+                .active()
+                .then(|| (self.quick.criteria.clone(), self.quick.body_hits())),
+            // A virtual folder lists only the mail of the folders it looks in.
+            within: self
+                .local_results
+                .as_ref()
+                .and_then(|r| r.saved.clone())
+                .filter(|s| !s.folders.is_empty()),
+            waited,
+            scope: self.scope.clone(),
+            sorter: (sorter_used || screening).then(|| self.sorting.generation()),
+            tabs: sorter_used,
+            control: (screening || vips).then(|| self.control.clone()),
+            screening,
+            vips,
+            ranked: self
+                .list_sort
+                .field
+                .by_text()
+                .then_some(self.list_sort.field),
+        }
+    }
+    /// Whether a search part of verdicts depends on rows: a search typed,
+    /// or the Quick Filter bar's text.
+    pub(super) fn searched(&self) -> bool {
+        self.passes
+            .inputs
+            .as_ref()
+            .is_some_and(|i| !i.query.trim().is_empty() || i.quick.is_some())
+    }
+    /// Takes in the row pass's inputs now: where they changed, the
+    /// verdicts they decide are stale (`Passes::epoch`, or only the search
+    /// part's, `Passes::query_epoch`).
+    fn take_pass_inputs(&mut self, inputs: verdicts::PassInputs) {
+        let next = |e: u32| e.wrapping_add(1).max(1);
+        match &self.passes.inputs {
+            Some(old) if old.same_rest(&inputs) => {
+                if old.same_query(&inputs) {
+                    return;
+                }
+                self.passes.query_epoch = next(self.passes.query_epoch);
+            }
+            _ => {
+                self.passes.epoch = next(self.passes.epoch);
+                self.passes.query_epoch = next(self.passes.query_epoch);
+            }
+        }
+        self.passes.inputs = Some(inputs);
+    }
+    /// The rows whose verdicts are stale: those to judge whole, and those
+    /// whose search part alone is (`Passes`). An order by text places
+    /// every row among the others: then all are judged whole.
+    fn stale_rows(&self) -> (Vec<usize>, Vec<usize>) {
+        let (epoch, query_epoch) = (self.passes.epoch, self.passes.query_epoch);
+        let (mut whole, mut query) = (Vec::new(), Vec::new());
+        for i in 0..self.messages.len() {
+            let v = self.messages.verdict(i);
+            if v.epoch != epoch {
+                whole.push(i);
+            } else if v.query_epoch != query_epoch {
+                query.push(i);
+            }
+        }
+        let ranked = self
+            .passes
+            .inputs
+            .as_ref()
+            .is_some_and(|i| i.ranked.is_some());
+        if ranked && !whole.is_empty() {
+            whole = (0..self.messages.len()).collect();
+            query.clear();
+        }
+        (whole, query)
+    }
+    /// Runs `then` once the rows of the listed messages `ids` are held:
+    /// where many aren't (a large selection far down a long list), after
+    /// reading them off the window's thread, so the window doesn't wait on
+    /// the store; true then, and the caller does nothing more now. A few
+    /// are read as they're asked for (`Listed::picked_rows`).
+    fn wait_for_rows(
+        &mut self,
+        ids: &[String],
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+    ) -> bool {
+        // Called again by `then`: what's read is held now.
+        if std::mem::take(&mut self.rows_read) {
+            return false;
+        }
+        let missing: Vec<Arc<str>> = ids
+            .iter()
+            .filter_map(|id| self.messages.position(id))
+            .filter(|&i| self.messages.row(i).is_none())
+            .map(|i| self.messages.entries()[i].id.clone())
+            .collect();
+        if missing.len() <= READ_AT_ONCE {
+            return false;
+        }
+        let Some(loader) = self.messages.loader() else {
+            return false;
+        };
+        let job = cx.background_executor().spawn(async move {
+            let ids: Vec<&str> = missing.iter().map(|id| &**id).collect();
+            loader.read(&ids)
+        });
+        cx.spawn(async move |this, cx| {
+            let rows = job.await;
+            let _ = this.update(cx, |this, cx| {
+                for row in rows {
+                    if let Some(i) = this.messages.position(&row.id) {
+                        this.messages.hold(i, row);
+                    }
+                }
+                this.rows_read = true;
+                then(this, cx);
+                this.rows_read = false;
+                cx.notify();
+            });
+        })
+        .detach();
+        true
+    }
+    /// Works out the verdicts the list lacks for `inputs` (`verdicts.rs`):
+    /// at once for rows held, the rest off the window's thread
+    /// (`judge_in_background`).
+    fn judge_rows(&mut self, inputs: verdicts::PassInputs) {
+        self.take_pass_inputs(inputs);
+        let (epoch, query_epoch) = (self.passes.epoch, self.passes.query_epoch);
+        let (whole, query) = self.stale_rows();
+        if whole.is_empty() && query.is_empty() {
+            return;
+        }
+        let held = |rows: &[usize]| -> Vec<usize> {
+            rows.iter()
+                .copied()
+                .filter(|&i| self.messages.row(i).is_some())
+                .collect()
+        };
+        let (whole_held, query_held) = (held(&whole), held(&query));
+        let Some(inputs) = self.passes.inputs.as_ref() else {
+            return;
+        };
+        let ranked = inputs.ranked.is_some();
+        let sorter = self.sorting.sorter.clone();
+        let search = inputs.search(Some(sorter.clone()));
+        // The search part of rows not held, where what the list keeps of
+        // them decides it (`is:unread`, `folder:`…): none read for it.
+        let mut unread_rows = 0;
+        if query_held.len() < query.len() {
+            for &i in &query {
+                if self.messages.row(i).is_some() {
+                    continue;
+                }
+                let probe = self.messages.entries()[i].probe();
+                match inputs.query_of_listed(&search, &probe) {
+                    Some(bits) => {
+                        let v = self.messages.verdict(i).with_query(bits, query_epoch);
+                        self.messages.set_verdict(i, v);
+                    }
+                    None => unread_rows += 1,
+                }
+            }
+        }
+        self.passes.wanted = whole_held.len() < whole.len() || unread_rows > 0;
+        // Ranks are of every row together: worked out off the window's
+        // thread where some aren't held.
+        let judged = if ranked && whole_held.len() < whole.len() {
+            Vec::new()
+        } else {
+            let rows: Vec<&Mail> = whole_held
+                .iter()
+                .filter_map(|&i| self.messages.row(i))
+                .map(|m| &**m)
+                .collect();
+            inputs.judge(&search, Some(&sorter), &rows, epoch, query_epoch)
+        };
+        let rows: Vec<&Mail> = query_held
+            .iter()
+            .filter_map(|&i| self.messages.row(i))
+            .map(|m| &**m)
+            .collect();
+        let queried = inputs.judge_query(&search, &rows);
+        drop(rows);
+        for (&i, v) in whole_held.iter().zip(judged) {
+            self.messages.set_verdict(i, v);
+        }
+        for (&i, bits) in query_held.iter().zip(queried) {
+            let v = self.messages.verdict(i).with_query(bits, query_epoch);
+            self.messages.set_verdict(i, v);
+        }
+    }
+    /// Works out, off the window's thread, the verdicts of rows not held
+    /// (`judge_rows` left them), reading their rows from the store: whole,
+    /// or for the search alone only those whose stored JSON may match
+    /// (`PassInputs::may_match`). The list is filtered again with them.
+    /// One pass at a time.
+    pub(super) fn judge_in_background(&mut self, cx: &mut Context<Self>) {
+        if !self.passes.wanted || self.passes.running {
+            return;
+        }
+        self.passes.wanted = false;
+        let Some(inputs) = self.passes.inputs.clone() else {
+            return;
+        };
+        let (epoch, query_epoch) = (self.passes.epoch, self.passes.query_epoch);
+        let (whole, query) = self.stale_rows();
+        if whole.is_empty() && query.is_empty() {
+            return;
+        }
+        let ids = |rows: &[usize]| -> Vec<Arc<str>> {
+            rows.iter()
+                .map(|&i| self.messages.entries()[i].id.clone())
+                .collect()
+        };
+        let held = |rows: &[usize]| -> Vec<Option<MailRow>> {
+            rows.iter()
+                .map(|&i| self.messages.row(i).cloned())
+                .collect()
+        };
+        let (whole_ids, whole_held) = (ids(&whole), held(&whole));
+        let (query_ids, query_held) = (ids(&query), held(&query));
+        let loader = self.messages.loader();
+        let sorter = self.sorting.sorter.clone();
+        self.passes.running = true;
+        let job = cx.background_executor().spawn(async move {
+            let search = inputs.search(Some(sorter.clone()));
+            // Rows read whole, or only where they may match the search.
+            let read = |ids: &[Arc<str>], held: Vec<Option<MailRow>>, test: Option<&RowTest>| {
+                let missing: Vec<&str> = ids
+                    .iter()
+                    .zip(&held)
+                    .filter(|(_, r)| r.is_none())
+                    .map(|(id, _)| &**id)
+                    .collect();
+                let found = match (&loader, test) {
+                    (None, _) => Vec::new(),
+                    (Some(l), None) => l.read(&missing),
+                    (Some(l), Some(test)) => l.read_where(&missing, test),
+                };
+                let mut found: HashMap<String, MailRow> =
+                    found.into_iter().map(|r| (r.id.clone(), r)).collect();
+                ids.iter()
+                    .zip(held)
+                    .map(|(id, row)| row.or_else(|| found.remove(&**id)))
+                    .collect::<Vec<Option<MailRow>>>()
+            };
+            let rows = read(&whole_ids, whole_held, None);
+            let found: Vec<&Mail> = rows.iter().flatten().map(|m| &**m).collect();
+            let mut judged = inputs
+                .judge(&search, Some(&sorter), &found, epoch, query_epoch)
+                .into_iter();
+            // A row gone from the store meanwhile is judged as nothing, so
+            // it isn't asked for again; the next list leaves it out.
+            let whole: Vec<verdicts::Verdict> = rows
+                .iter()
+                .map(|r| match r {
+                    Some(_) => judged.next().unwrap_or_default(),
+                    None => verdicts::Verdict::nothing(epoch, query_epoch),
+                })
+                .collect();
+            let words = inputs.words();
+            let test = |id: &str, data: &str| inputs.may_match(&search, &words, id, data);
+            let rows = read(&query_ids, query_held, Some(&test));
+            let found: Vec<&Mail> = rows.iter().flatten().map(|m| &**m).collect();
+            let mut judged = inputs.judge_query(&search, &found).into_iter();
+            // Passed over (or gone): matching nothing.
+            let query: Vec<u8> = rows
+                .iter()
+                .map(|r| match r {
+                    Some(_) => judged.next().unwrap_or_default(),
+                    None => 0,
+                })
+                .collect();
+            (whole_ids, whole, query_ids, query)
+        });
+        cx.spawn(async move |this, cx| {
+            let (whole_ids, whole, query_ids, query) = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.passes.running = false;
+                if this.passes.epoch == epoch {
+                    for (id, v) in whole_ids.iter().zip(whole) {
+                        if let Some(i) = this.messages.position(id) {
+                            this.messages.set_verdict(i, v);
+                        }
+                    }
+                    if this.passes.query_epoch == query_epoch {
+                        for (id, bits) in query_ids.iter().zip(query) {
+                            if let Some(i) = this.messages.position(id)
+                                && this.messages.verdict(i).epoch == epoch
+                            {
+                                let v = this.messages.verdict(i).with_query(bits, query_epoch);
+                                this.messages.set_verdict(i, v);
+                            }
+                        }
+                    }
+                }
+                this.filter(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
     /// Reloads sidebar unread counts and download progress from the cache.
     /// Requests made while one runs are coalesced into a single follow-up,
@@ -6871,7 +7296,7 @@ impl MailApp {
         }
         if self.selection.len() > 1 && self.selection.contains(id) {
             let n = fmt_count(self.selection.len());
-            let all_starred = self.selection_all(|m| m.starred);
+            let all_starred = self.selection_all(|m| m.starred());
             return vec![
                 entry(
                     t!("ui-mark-as-read", n = n),
@@ -6941,7 +7366,7 @@ impl MailApp {
             ])
             .collect();
         }
-        let Some(m) = self.messages.iter().find(|m| m.id == id) else {
+        let Some(m) = self.messages.find(id) else {
             return vec![];
         };
         let ids = vec![m.id.clone()];
@@ -7056,7 +7481,7 @@ impl MailApp {
                 Some(_) => entries.push(entry(
                     t!("ui-unsnooze"),
                     "inbox",
-                    Action::Unsnooze(m.account.clone(), m.message_id.clone()),
+                    Action::Unsnooze(m.account.to_string(), m.message_id.clone()),
                 )),
                 None if !matches!(m.folder, Folder::Drafts | Folder::Sent) => entries.push(entry(
                     t!("ui-snooze-2"),
@@ -7071,7 +7496,7 @@ impl MailApp {
             entries.push(entry(
                 t!("ui-stop-waiting-for-a-reply"),
                 "close",
-                Action::StopWaiting(m.account.clone(), m.message_id.trim().to_owned()),
+                Action::StopWaiting(m.account.to_string(), m.message_id.trim().to_owned()),
             ));
         } else if m.folder == Folder::Sent && !m.message_id.trim().is_empty() {
             entries.push(entry(
@@ -7847,7 +8272,7 @@ impl MailApp {
             }
         } else if self.account.is_none() {
             let folder = self.folder;
-            self.messages = self
+            let next: Listed = self
                 .demo
                 .iter()
                 .filter(|m| {
@@ -7861,24 +8286,30 @@ impl MailApp {
                 })
                 .cloned()
                 .collect();
+            self.messages.replace(next);
             self.filter(cx);
         } else {
             let gen_ = self.load_generation;
             self.cache_loading = true;
-            self.list_task(cx, self.list_job(mailbox), move |this, result, cx| {
-                if gen_ != this.load_generation {
-                    return;
-                }
-                this.cache_loading = false;
-                if let Ok((ms, layout, key)) = result {
-                    this.layout = layout;
-                    this.set_messages(ms, cx);
-                    this.listed = Some(key);
-                }
-                this.finish_tab_restore(cx);
-                this.apply_pending_listed(cx);
-                this.refresh(cx);
-            });
+            let readying = self.readying(cx);
+            self.list_task(
+                cx,
+                self.list_job(mailbox, readying),
+                move |this, result, cx| {
+                    if gen_ != this.load_generation {
+                        return;
+                    }
+                    this.cache_loading = false;
+                    if let Ok((built, layout, key)) = result {
+                        this.layout = layout;
+                        this.set_built(built, cx);
+                        this.listed = Some(key);
+                    }
+                    this.finish_tab_restore(cx);
+                    this.apply_pending_listed(cx);
+                    this.refresh(cx);
+                },
+            );
         }
         self.save_place();
         self.watch_open_folder();
@@ -7915,22 +8346,27 @@ impl MailApp {
         self.reload_running = true;
         let mailbox = self.mailbox();
         let generation = self.load_generation;
-        self.list_task(cx, self.list_job(mailbox), move |this, result, cx| {
-            this.reload_running = false;
-            if generation == this.load_generation
-                && let Ok((messages, layout, key)) = result
-            {
-                this.layout = layout;
-                this.set_messages(messages, cx);
-                this.listed = Some(key);
-            }
-            // Pins kept here changed meanwhile (a queued pin replayed into
-            // a mailbox that can't keep it, say): read again.
-            if this.org.overlay.pins.stale() {
-                this.reload_pins(cx);
-            }
-            this.reload_follow_up(cx);
-        });
+        let readying = self.readying(cx);
+        self.list_task(
+            cx,
+            self.list_job(mailbox, readying),
+            move |this, result, cx| {
+                this.reload_running = false;
+                if generation == this.load_generation
+                    && let Ok((built, layout, key)) = result
+                {
+                    this.layout = layout;
+                    this.set_built(built, cx);
+                    this.listed = Some(key);
+                }
+                // Pins kept here changed meanwhile (a queued pin replayed into
+                // a mailbox that can't keep it, say): read again.
+                if this.org.overlay.pins.stale() {
+                    this.reload_pins(cx);
+                }
+                this.reload_follow_up(cx);
+            },
+        );
     }
     /// What was asked for while a reload ran, in whichever view is open now:
     /// a whole reload, or a check for changes.
@@ -7972,7 +8408,14 @@ impl MailApp {
             .collect();
         self.reload_running = true;
         let generation = self.load_generation;
-        let job = Self::account_lists_job(accounts, self.mailbox(), self.within.clone());
+        let readying = self.readying(cx);
+        let job = Self::account_lists_job(
+            accounts,
+            self.mailbox(),
+            self.within.clone(),
+            self.messages.reusable(),
+            readying,
+        );
         self.list_task(cx, job, move |this, result, cx| {
             this.reload_running = false;
             match result {
@@ -8014,23 +8457,23 @@ impl MailApp {
                         // Deleted, while Undo is offered.
                         ds.retain(|d| !this.discarding.contains(&d.id));
                         this.drafts = ds;
-                        this.messages = this
+                        let next: Listed = this
                             .drafts
                             .iter()
                             .map(|d| {
                                 let mut m = Mail {
                                     id: d.id.clone(),
-                                    account: d.account.clone(),
+                                    account: d.account.as_str().into(),
                                     folder: Folder::Drafts,
-                                    remote_folder: String::new(),
+                                    remote_folder: String::new().into(),
                                     uid: 0,
-                                    from: d.to.clone(),
+                                    from: d.to.as_str().into(),
                                     sender: if d.to.is_empty() {
                                         t!("ui-new-message").into()
                                     } else {
-                                        d.to.clone()
+                                        d.to.as_str().into()
                                     },
-                                    to: d.to.clone(),
+                                    to: d.to.as_str().into(),
                                     subject: if d.subject.is_empty() {
                                         t!("ui-no-subject").into()
                                     } else {
@@ -8078,15 +8521,15 @@ impl MailApp {
                                     unread: false,
                                     starred: false,
                                     size: 0,
-                                    body: Some(d.body.clone()),
-                                    html: None,
+                                    body: Some(d.body.clone()).into(),
+                                    html: crate::manage::model::OptText::NONE,
                                     message_id: String::new(),
                                     has_attachments: !d.attachments.is_empty(),
                                     gmail_id: 0,
-                                    list_unsubscribe: String::new(),
+                                    list_unsubscribe: String::new().into(),
                                     one_click: false,
                                     pending: false,
-                                    reply_to: String::new(),
+                                    reply_to: String::new().into(),
                                     inline: Default::default(),
                                     ..Mail::default()
                                 };
@@ -8095,6 +8538,7 @@ impl MailApp {
                                 m
                             })
                             .collect();
+                        this.messages.replace(next);
                         this.filter(cx);
                     }
                     Err(e) => this.notice(format!("{e:#}"), true, cx),
@@ -8260,21 +8704,24 @@ impl MailApp {
         if !waited || self.selected.is_some() {
             return;
         }
-        let listed = self.messages.iter().any(|m| m.id == found.id && !m.pending);
+        let listed = self
+            .messages
+            .entry_of(&found.id)
+            .is_some_and(|m| !m.pending());
         let belongs = self.shows(&found.account)
             && (self.folder == Folder::All || found.mailbox() == self.mailbox());
         if !listed && !belongs {
             // Filed elsewhere (a filter, a rule): its own mailbox opens,
             // and it opens once listed there.
             let until = std::time::Instant::now() + NOTIFIED_WAIT;
-            self.open_mailbox(Some(found.account.clone()), found.mailbox(), w, cx);
+            self.open_mailbox(Some(found.account.to_string()), found.mailbox(), w, cx);
             self.open_listed = Some((self.load_generation, found.id, until));
             return;
         }
         if !listed {
-            self.messages.retain(|m| m.id != found.id);
-            self.messages.push(found.clone());
-            self.messages.sort_by(Mail::newest_first);
+            self.messages.retain(|m| *m.id != *found.id);
+            self.messages.push(found.clone().into());
+            self.messages.sort_newest();
             self.filter(cx);
         }
         if self.open_listed_message(&found.id, cx) {
@@ -8288,14 +8735,13 @@ impl MailApp {
     /// Opens `message` (an id or a Message-ID) when the list has it (not
     /// as a placeholder). True when it did.
     fn open_listed_message(&mut self, message: &str, cx: &mut Context<Self>) -> bool {
+        let key = crate::manage::conversation::message_key(message);
         let found = self
             .messages
+            .entries()
             .iter()
-            .find(|m| {
-                !m.pending
-                    && (m.id == message || (!m.message_id.is_empty() && m.message_id == message))
-            })
-            .map(|m| m.id.clone());
+            .find(|m| !m.pending() && (*m.id == *message || (key != 0 && m.facts.message == key)))
+            .map(|m| m.id.to_string());
         let Some(id) = found else {
             return false;
         };
@@ -8327,7 +8773,7 @@ impl MailApp {
     }
     fn select(&mut self, id: String, cx: &mut Context<Self>) {
         // A placeholder has nothing to open until it is listed.
-        if self.messages.iter().any(|m| m.id == id && m.pending) {
+        if self.messages.entry_of(&id).is_some_and(|m| m.pending()) {
             return;
         }
         // Clicking the open message again leaves the reader as it is.
@@ -8371,11 +8817,17 @@ impl MailApp {
         self.anim += 1;
         self.read_generation += 1;
         self.reader_scroll.set_offset(point(px(0.), px(0.)));
+        // Its conversation's rows, which the reader shows, are held while
+        // it's open (`let_go_around` keeps them).
+        if let Some(m) = self.messages.find(&id) {
+            let rows = self.listed_conversation(m);
+            self.messages.rows_at(&rows);
+        }
         // The list holds messages without bodies; show the cached body as
         // soon as it's read (also offline), while the message is read
         // below. Read off the UI thread: a large message's row (its HTML)
         // and its decryption could hold up the click.
-        if self.messages.iter().any(|m| m.id == id && m.body.is_none()) {
+        if self.messages.find(&id).is_some_and(|m| m.body.is_none()) {
             let wanted = id.clone();
             self.task(
                 cx,
@@ -8396,17 +8848,17 @@ impl MailApp {
                         return;
                     }
                     // Unless the read below came first.
-                    if let Some(m) = this
-                        .messages
-                        .iter_mut()
-                        .find(|m| m.id == wanted && m.body.is_none())
+                    if let Some(at) = this.messages.position(&wanted)
+                        && this.messages.row(at).is_some_and(|m| m.body.is_none())
                     {
-                        *m = Mail {
-                            unread: m.unread,
-                            starred: m.starred,
-                            folder: m.folder,
+                        let e = &this.messages.entries()[at];
+                        let mail = Mail {
+                            unread: e.unread(),
+                            starred: e.starred(),
+                            folder: e.folder,
                             ..full
                         };
+                        this.messages.set(at, mail.into());
                         cx.notify();
                     }
                 },
@@ -8418,12 +8870,8 @@ impl MailApp {
         // Its reverse aliases show as their contacts once those are known.
         self.learn_contacts(&m, cx);
         // Opening marks the message read immediately; the server catches up.
-        for m in self
-            .messages
-            .iter_mut()
-            .chain(self.demo.iter_mut())
-            .filter(|m| m.id == id)
-        {
+        self.messages.update(&id, |m| m.unread = false);
+        for m in self.demo.iter_mut().filter(|m| m.id == id) {
             m.unread = false;
         }
         if let Some(a) = self.account_of(&m) {
@@ -8447,8 +8895,8 @@ impl MailApp {
                             let unread = mail.unread;
                             // Shown read already; the server catches up below.
                             mail.unread = false;
-                            if let Some(old) = this.messages.iter_mut().find(|m| m.id == id2) {
-                                *old = mail.clone();
+                            if let Some(at) = this.messages.position(&id2) {
+                                this.messages.set(at, mail.clone().into());
                             }
                             // Another message opened meanwhile: this one's
                             // body isn't kept in the list (see `forget_bodies`).
@@ -8467,9 +8915,9 @@ impl MailApp {
                         Err(e) => {
                             if e.downcast_ref::<crate::manage::crypto::Locked>().is_some() {
                                 // The reader asks for the password instead.
-                                if let Some(m) = this.messages.iter().find(|m| m.id == id2) {
-                                    this.locked.insert(m.account.clone());
-                                    this.encrypted.insert(m.account.clone());
+                                if let Some(m) = this.messages.find(&id2) {
+                                    this.locked.insert(m.account.to_string());
+                                    this.encrypted.insert(m.account.to_string());
                                 }
                             } else {
                                 this.reload_cached(cx);
@@ -8505,17 +8953,20 @@ impl MailApp {
     /// messages of no account (the demo), have nowhere to read it back from.
     fn forget_bodies(&mut self, keep: &str) {
         let accounts: HashSet<&str> = self.accounts.iter().map(|a| a.id.as_str()).collect();
-        for m in &mut self.messages {
-            if (m.body.is_some() || m.html.is_some())
-                && m.id != keep
-                && m.folder != Folder::Drafts
-                && accounts.contains(m.account.as_str())
-            {
-                m.body = None;
-                m.html = None;
+        // Bodies are only in rows held: one read here.
+        self.messages.update_held_where(
+            |m| {
+                (m.body.is_some() || m.html.is_some())
+                    && m.id != keep
+                    && m.folder != Folder::Drafts
+                    && accounts.contains(m.account.as_str())
+            },
+            |m| {
+                m.body = crate::manage::model::OptText::NONE;
+                m.html = crate::manage::model::OptText::NONE;
                 m.inline = crate::manage::model::InlineParts::none();
-            }
-        }
+            },
+        );
     }
     /// Marks an opened message read at the server and in the cache. It is
     /// shown read already; a refusal shows the cache as it is.
@@ -8538,10 +8989,10 @@ impl MailApp {
                 this.account_result(&account_id, IssueSource::Read, &result, cx);
                 match result {
                     Ok(changed) => {
-                        if let Some(m) = this.messages.iter_mut().find(|m| m.id == id) {
+                        this.messages.update(&id, |m| {
                             m.unread = changed.unread;
                             m.starred = changed.starred;
-                        }
+                        });
                         this.filter(cx);
                         this.refresh_counts(cx);
                     }
@@ -8553,22 +9004,24 @@ impl MailApp {
     /// Applies a change to messages immediately and reverts it if the server
     /// rejects it.
     fn apply(&mut self, ids: Vec<String>, change: Change, cx: &mut Context<Self>) {
+        if self.wait_for_rows(&ids, cx, {
+            let (ids, change) = (ids.clone(), change.clone());
+            move |this, cx| this.apply(ids, change, cx)
+        }) {
+            return;
+        }
         let ids: HashSet<String> = ids.into_iter().collect();
         let before: Vec<Mail> = self
             .messages
-            .iter()
-            .filter(|m| ids.contains(&m.id))
-            .cloned()
+            .picked_rows(|m| ids.contains(&*m.id))
+            .map(|m| m.to_mail())
             .collect();
         if before.is_empty() {
             return;
         }
-        for m in self
-            .messages
-            .iter_mut()
-            .chain(self.demo.iter_mut())
-            .filter(|m| ids.contains(&m.id))
-        {
+        self.messages
+            .update_where(|m| ids.contains(&*m.id), |m| change.apply(m));
+        for m in self.demo.iter_mut().filter(|m| ids.contains(&m.id)) {
             change.apply(m);
         }
         // A pin kept here belongs to the folder the message leaves (and
@@ -8599,7 +9052,7 @@ impl MailApp {
             _ => self.folder == Folder::Starred && change == Change::Star(false),
         };
         if leaves {
-            self.messages.retain(|m| !ids.contains(&m.id));
+            self.messages.retain(|m| !ids.contains(&*m.id));
             if self.selected.as_ref().is_some_and(|s| ids.contains(s)) {
                 self.selected = None;
             }
@@ -8697,12 +9150,9 @@ impl MailApp {
                         Err(_) => {
                             if generation == this.load_generation {
                                 for old in before {
-                                    match this.messages.iter_mut().find(|m| m.id == old.id) {
-                                        Some(m) => *m = old,
-                                        None => this.messages.push(old),
-                                    }
+                                    this.messages.put(old.into());
                                 }
-                                this.messages.sort_by(Mail::newest_first);
+                                this.messages.sort_newest();
                                 this.filter(cx);
                             }
                             this.reload_cached(cx);
@@ -8742,12 +9192,12 @@ impl MailApp {
                 let mailbox = self.mailbox();
                 for m in groups.iter().flat_map(|(_, moved)| moved) {
                     if (self.folder == Folder::All || m.before.mailbox() == mailbox)
-                        && !self.messages.iter().any(|x| x.id == m.before.id)
+                        && !self.messages.contains(&m.before.id)
                     {
-                        self.messages.push(m.before.clone());
+                        self.messages.push(m.before.clone().into());
                     }
                 }
-                self.messages.sort_by(Mail::newest_first);
+                self.messages.sort_newest();
                 self.filter(cx);
                 for (account, moved) in groups {
                     // The move itself is still on its way to the server:
@@ -8891,27 +9341,23 @@ impl MailApp {
     /// server and has some of its own. Also the server folder all of it is
     /// in already, if any, which isn't offered.
     fn move_account(&self, target: &MoveTarget) -> Option<(String, Option<String>)> {
-        let (account, mails): (String, Vec<&Mail>) = match target {
+        // By their entries: menus are drawn every frame they're up.
+        let entries = self.messages.entries().iter();
+        let (account, mails): (String, Vec<&ListEntry>) = match target {
             MoveTarget::Subscription(sub) => (sub.account.clone(), vec![]),
             MoveTarget::Mail(ids) => {
-                let ids: HashSet<&String> = ids.iter().collect();
-                let mails: Vec<&Mail> = self
-                    .messages
-                    .iter()
-                    .filter(|m| ids.contains(&m.id))
-                    .collect();
-                (mails.first()?.account.clone(), mails)
+                let ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
+                let mails: Vec<&ListEntry> = entries.filter(|m| ids.contains(&*m.id)).collect();
+                (mails.first()?.account().to_owned(), mails)
             }
             MoveTarget::Selection => {
-                let mails: Vec<&Mail> = self
-                    .messages
-                    .iter()
-                    .filter(|m| self.selection.contains(&m.id))
+                let mails: Vec<&ListEntry> = entries
+                    .filter(|m| self.selection.contains(&*m.id))
                     .collect();
-                (mails.first()?.account.clone(), mails)
+                (mails.first()?.account().to_owned(), mails)
             }
         };
-        if mails.iter().any(|m| m.account != account)
+        if mails.iter().any(|m| m.account() != account)
             || !self.manages_folders(&account)
             || self.folders.get(&account).is_none_or(|fs| fs.is_empty())
         {
@@ -8921,11 +9367,11 @@ impl MailApp {
         let within = first
             .filter(|f| {
                 f.folder == Folder::Other
-                    && mails
-                        .iter()
-                        .all(|m| m.folder == Folder::Other && m.remote_folder == f.remote_folder)
+                    && mails.iter().all(|m| {
+                        m.folder == Folder::Other && m.remote_folder() == f.remote_folder()
+                    })
             })
-            .map(|f| f.remote_folder.clone());
+            .map(|f| f.remote_folder().to_owned());
         Some((account, within))
     }
     /// The "Move to Folder…" entry for a menu, when there are folders to offer.
@@ -8968,14 +9414,18 @@ impl MailApp {
     fn label_account(&self, target: &MoveTarget) -> Option<&Account> {
         // A set: looked up for every listed message, as menus draw.
         let ids: HashSet<String> = self.target_ids(target).into_iter().collect();
-        let mut mails = self.messages.iter().filter(|m| ids.contains(&m.id));
+        let mut mails = self
+            .messages
+            .entries()
+            .iter()
+            .filter(|m| ids.contains(&*m.id));
         let first = mails.next()?;
-        if mails.any(|m| m.account != first.account) {
+        if mails.any(|m| m.account() != first.account()) {
             return None;
         }
         self.accounts
             .iter()
-            .find(|a| a.id == first.account && a.provider != Provider::Pop3)
+            .find(|a| a.id == first.account() && a.provider != Provider::Pop3)
     }
     /// The "Labels…" entry for a message menu.
     fn label_entry(&self, label: impl Into<SharedString>, target: MoveTarget) -> Option<Entry> {
@@ -8990,11 +9440,13 @@ impl MailApp {
             return vec![];
         };
         let ids = self.target_ids(target);
-        let chosen: HashSet<&String> = ids.iter().collect();
-        let mails: Vec<&Mail> = self
+        let chosen: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        // By their entries: the menu draws every frame it's up.
+        let mails: Vec<&ListEntry> = self
             .messages
+            .entries()
             .iter()
-            .filter(|m| chosen.contains(&m.id))
+            .filter(|m| chosen.contains(&*m.id))
             .collect();
         let gmail = a.provider == Provider::Gmail;
         // As found in the background (`Action::LabelMenu`).
@@ -9009,13 +9461,19 @@ impl MailApp {
                     .map(|f| f.name.clone()),
             );
         }
-        known.extend(mails.iter().flat_map(|m| m.labels().iter().cloned()));
+        known.extend(
+            mails
+                .iter()
+                .flat_map(|m| m.labels().iter().map(|l| l.to_string())),
+        );
         known.sort_by_key(|l| l.to_lowercase());
         known.dedup();
         let mut entries: Vec<Entry> = known
             .into_iter()
             .map(|label| {
-                let all = mails.iter().all(|m| m.labels().contains(&label));
+                let all = mails
+                    .iter()
+                    .all(|m| m.labels().iter().any(|l| *l == *label));
                 let shown = if gmail {
                     crate::sync::transport::decode_name(&label)
                 } else {
@@ -9067,17 +9525,21 @@ impl MailApp {
     fn erase(&mut self, erase: Erase, cx: &mut Context<Self>) {
         self.modal = None;
         match erase {
+            Erase::Mail(ids)
+                if self.wait_for_rows(&ids, cx, {
+                    let ids = ids.clone();
+                    move |this, cx| this.erase(Erase::Mail(ids), cx)
+                }) => {}
             Erase::Mail(ids) => {
                 // Looked up for every listed message: a set, not the list
                 // (thousands chosen in a long mailbox took seconds).
                 let ids: HashSet<String> = ids.into_iter().collect();
                 let gone: Vec<Mail> = self
                     .messages
-                    .iter()
-                    .filter(|m| ids.contains(&m.id))
-                    .cloned()
+                    .picked_rows(|m| ids.contains(&*m.id))
+                    .map(|m| m.to_mail())
                     .collect();
-                self.messages.retain(|m| !ids.contains(&m.id));
+                self.messages.retain(|m| !ids.contains(&*m.id));
                 self.selection.retain(|id| !ids.contains(id));
                 if self.selected.as_ref().is_some_and(|s| ids.contains(s)) {
                     self.selected = None;
@@ -9126,7 +9588,7 @@ impl MailApp {
                     return;
                 };
                 if self.shows(&id) && self.folder == folder {
-                    self.messages.retain(|m| m.account != id);
+                    self.messages.retain(|m| m.account() != id);
                     self.selected = None;
                     self.selection.clear();
                     self.filter(cx);
@@ -9173,14 +9635,16 @@ impl MailApp {
         let (question, pop) = match erase {
             Erase::Mail(ids) => {
                 // Drawn every frame the dialog is up: a set, not the list.
-                let chosen: HashSet<&String> = ids.iter().collect();
+                let chosen: HashSet<&str> = ids.iter().map(String::as_str).collect();
                 let pop = self
                     .messages
+                    .entries()
                     .iter()
-                    .filter(|m| chosen.contains(&m.id))
+                    .filter(|m| chosen.contains(&*m.id))
                     .any(|m| {
-                        self.account_of(m)
-                            .is_some_and(|a| a.provider == Provider::Pop3)
+                        self.accounts
+                            .iter()
+                            .any(|a| a.id == m.account() && a.provider == Provider::Pop3)
                     });
                 (
                     t!(
@@ -9311,12 +9775,17 @@ impl MailApp {
     /// again). The messages must all be from one account that keeps the
     /// folder on its server, and aren't copied into the folder they're in.
     fn copy_to_folder(&mut self, ids: Vec<String>, name: String, cx: &mut Context<Self>) {
+        if self.wait_for_rows(&ids, cx, {
+            let (ids, name) = (ids.clone(), name.clone());
+            move |this, cx| this.copy_to_folder(ids, name, cx)
+        }) {
+            return;
+        }
         let chosen: HashSet<String> = ids.into_iter().collect();
         let mails: Vec<Mail> = self
             .messages
-            .iter()
-            .filter(|m| chosen.contains(&m.id))
-            .cloned()
+            .picked_rows(|m| chosen.contains(&*m.id))
+            .map(|m| m.to_mail())
             .collect();
         let Some(account) = mails.first().map(|m| m.account.clone()) else {
             return;
@@ -9328,7 +9797,7 @@ impl MailApp {
         // a menu or the palette, but the list may have changed since.
         if !self
             .folders
-            .get(&account)
+            .get(&*account)
             .is_some_and(|fs| fs.iter().any(|f| f.name == name))
         {
             return;
@@ -9393,11 +9862,21 @@ impl MailApp {
             let hold = holding
                 .as_ref()
                 .and_then(|c| c.holding(&now).map(|h| (c, h)));
-            for m in &mut self.messages {
-                if !hold.is_some_and(|(c, h)| c.holds_with(&h, m)) {
-                    m.unread = false;
-                }
-            }
+            let searched = self.searched();
+            self.messages.mark_read_where(
+                |m, _| {
+                    !hold.is_some_and(|(c, h)| {
+                        crate::manage::inbox_control::InboxControl::holds_parts(
+                            &h,
+                            m.folder,
+                            m.pending(),
+                            m.date,
+                            || c.is_vip(&m.from),
+                        )
+                    })
+                },
+                searched,
+            );
             self.filter(cx);
         }
         self.unread.remove(&(id.clone(), mailbox.key()));
@@ -10435,7 +10914,7 @@ impl MailApp {
         if !entries.is_empty() {
             entries.push(Entry::Separator);
         }
-        if let Some(body) = self.selected_mail().and_then(|m| m.body) {
+        if let Some(body) = self.selected_mail().and_then(|m| m.body.into_option()) {
             entries.push(entry(
                 t!("ui-copy-message-text"),
                 "copy",
@@ -10574,16 +11053,16 @@ impl MailApp {
     /// A message as removing its attachments needs it: the listed one,
     /// else its row (a list row may not hold its attachments).
     fn mail_for_attachments(&self, id: &str) -> Option<Mail> {
-        let listed = self.messages.iter().find(|m| m.id == id);
+        let listed = self.messages.find(id);
         match listed {
-            Some(m) if !m.attachments().is_empty() => Some(m.clone()),
+            Some(m) if !m.attachments().is_empty() => Some(m.to_mail()),
             _ => self
                 .backend
                 .store
                 .message(id)
                 .ok()
                 .flatten()
-                .or_else(|| listed.cloned()),
+                .or_else(|| listed.map(|m| m.to_mail())),
         }
     }
     /// Asks before deleting (or detaching, saving each first) attachments
@@ -10803,8 +11282,8 @@ impl MailApp {
         }
         // The rewritten copy's row in the old one's place, until the list
         // is read again; gone where it isn't listed here yet.
-        match (self.messages.iter().position(|m| m.id == old), row) {
-            (Some(at), Some(row)) => self.messages[at] = row,
+        match (self.messages.position(old), row) {
+            (Some(at), Some(row)) => self.messages.set(at, row.into()),
             (Some(at), None) => {
                 self.messages.remove(at);
             }
@@ -10827,14 +11306,14 @@ impl MailApp {
         let pos = self
             .visible
             .iter()
-            .position(|i| Some(&self.messages[*i].id) == self.selected.as_ref())
+            .position(|&i| Some(self.messages.id(i)) == self.selected.as_deref())
             .map(|i| i as isize)
             .unwrap_or(-1);
         let next = (pos + offset).max(0) as usize;
         if let Some(index) = self.visible.get(next) {
             self.list_scroll
                 .scroll_to_item(next, ScrollStrategy::Center);
-            self.select(self.messages[*index].id.clone(), cx);
+            self.select(self.messages.id(*index).to_owned(), cx);
         }
     }
     fn handle(&mut self, action: Action, w: &mut Window, cx: &mut Context<Self>) {
@@ -10873,13 +11352,13 @@ impl MailApp {
             }
             Action::OpenWindow(id) => self.open_message_window(id, w, cx),
             Action::Star(id) => {
-                if let Some(m) = self.messages.iter().find(|m| m.id == id) {
+                if let Some(m) = self.messages.find(&id) {
                     let star = !m.starred;
                     self.apply(vec![id], Change::Star(star), cx);
                 }
             }
             Action::Read(id) => {
-                if let Some(m) = self.messages.iter().find(|m| m.id == id) {
+                if let Some(m) = self.messages.find(&id) {
                     let read = m.unread;
                     self.apply(vec![id], Change::Read(read), cx);
                 }
@@ -10923,7 +11402,7 @@ impl MailApp {
                 self.discarding.insert(id.clone());
                 self.drafts.retain(|d| d.id != id);
                 if self.folder == Folder::Drafts {
-                    self.messages.retain(|m| m.id != id);
+                    self.messages.retain(|m| *m.id != *id);
                     if self.selected.as_ref() == Some(&id) {
                         self.selected = None;
                     }
@@ -11153,8 +11632,8 @@ impl MailApp {
                     let all: HashSet<String> = self
                         .visible
                         .iter()
-                        .filter(|i| !self.messages[**i].pending)
-                        .map(|i| self.messages[*i].id.clone())
+                        .filter(|&&i| !self.messages.entries()[i].pending())
+                        .map(|&i| self.messages.id(i).to_owned())
                         .collect();
                     self.selection = if self.selection == all {
                         HashSet::new()
@@ -11180,17 +11659,17 @@ impl MailApp {
             Action::SelectFromSender(id) => {
                 if let Some(from) = self
                     .messages
-                    .iter()
-                    .find(|m| m.id == id)
+                    .entry_of(&id)
                     .map(|m| m.from.to_lowercase())
                     .filter(|f| !f.is_empty())
                 {
+                    let entries = self.messages.entries();
                     let ids: Vec<String> = self
                         .visible
                         .iter()
-                        .map(|i| &self.messages[*i])
-                        .filter(|m| !m.pending && m.from.to_lowercase() == from)
-                        .map(|m| m.id.clone())
+                        .map(|&i| &entries[i])
+                        .filter(|m| !m.pending() && m.from.to_lowercase() == from)
+                        .map(|m| m.id.to_string())
                         .collect();
                     self.selection.extend(ids);
                     self.select_anchor = Some(id);
@@ -11373,7 +11852,7 @@ impl MailApp {
                                 *a = next;
                             }
                             // Its mail is listed again, the new way.
-                            this.messages.retain(|m| m.account != id);
+                            this.messages.retain(|m| m.account() != id);
                             this.notice(t!("ui-switched-reading-its-mail-again"), false, cx);
                             this.refresh(cx);
                         }
@@ -11401,7 +11880,7 @@ impl MailApp {
                                 *a = next;
                             }
                             // Its mail is listed again, the new way.
-                            this.messages.retain(|m| m.account != id);
+                            this.messages.retain(|m| m.account() != id);
                             this.notice(t!("ui-switched-reading-its-mail-again"), false, cx);
                             this.refresh(cx);
                         }
@@ -11671,11 +12150,11 @@ impl MailApp {
                             b.unlock(&a, &secret)
                         },
                         move |this, result, cx| {
-                            this.unlocking.remove(&m.account);
+                            this.unlocking.remove(&*m.account);
                             match result {
                                 Ok(()) => {
-                                    this.locked.remove(&m.account);
-                                    this.unlock_errors.remove(&m.account);
+                                    this.locked.remove(&*m.account);
+                                    this.unlock_errors.remove(&*m.account);
                                     this.notice(
                                         t!("ui-encrypted-mail-unlocked-on-this-computer"),
                                         false,
@@ -11686,7 +12165,8 @@ impl MailApp {
                                     }
                                 }
                                 Err(e) => {
-                                    this.unlock_errors.insert(m.account, e.to_string());
+                                    this.unlock_errors
+                                        .insert(m.account.to_string(), e.to_string());
                                 }
                             }
                         },
@@ -11699,11 +12179,15 @@ impl MailApp {
                 };
                 self.html_view.update(cx, |view, cx| view.clear(cx));
                 self.locked.insert(account);
-                for m in self.messages.iter_mut().filter(|m| m.account == a.id) {
-                    if self.encrypted.contains(&m.account) {
-                        m.body = None;
-                        m.html = None;
-                    }
+                if self.encrypted.contains(&*a.id) {
+                    // Only rows held have text: those read again have none.
+                    self.messages.update_held_where(
+                        |m| *m.account == a.id && (m.body.is_some() || m.html.is_some()),
+                        |m| {
+                            m.body = crate::manage::model::OptText::NONE;
+                            m.html = crate::manage::model::OptText::NONE;
+                        },
+                    );
                 }
                 self.task(
                     cx,
@@ -12054,7 +12538,7 @@ impl MailApp {
                 if next.add(&typed) {
                     self.set_tracker_list(next, cx);
                     self.tracker_input
-                        .update(cx, |input, cx| input.set_value("", w, cx));
+                        .update(w, cx, |input, w, cx| input.set_value("", w, cx));
                 } else if !typed.trim().is_empty() {
                     self.notice(t!("reading-choices-thats-not-a-site"), true, cx);
                 }
@@ -12065,7 +12549,7 @@ impl MailApp {
                 if next.add(&typed) {
                     self.set_remote_senders(next, cx);
                     self.remote_sender_input
-                        .update(cx, |input, cx| input.set_value("", w, cx));
+                        .update(w, cx, |input, w, cx| input.set_value("", w, cx));
                 } else if !typed.trim().is_empty() {
                     self.notice(t!("ui-thats-not-an-address-or-domain"), true, cx);
                 }
@@ -13381,7 +13865,7 @@ impl MailApp {
         };
         let icon_color = if primary {
             on_fill
-        } else if matches!(&action, Action::Star(id) if self.messages.iter().any(|m| &m.id==id && m.starred))
+        } else if matches!(&action, Action::Star(id) if self.messages.entry_of(id).is_some_and(|m| m.starred()))
         {
             c.accent
         } else {
@@ -14712,13 +15196,15 @@ impl MailApp {
         };
         let any_unread = self
             .messages
+            .entries()
             .iter()
-            .any(|m| m.unread && self.selection.contains(&m.id));
+            .any(|m| m.unread() && self.selection.contains(&*m.id));
         let all_starred = self
             .messages
+            .entries()
             .iter()
-            .filter(|m| self.selection.contains(&m.id))
-            .all(|m| m.starred);
+            .filter(|m| self.selection.contains(&*m.id))
+            .all(|m| m.starred());
         div()
             .min_h(px(38.))
             .py_1()
@@ -14857,12 +15343,11 @@ impl MailApp {
     }
     fn message_row(&self, index: usize, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
-        let m = &self.messages[index];
-        if m.pending {
-            return placeholder_row(&m.id, c)
+        let Some(m) = self.messages.row(index).filter(|m| !m.pending) else {
+            return placeholder_row(self.messages.id(index), c)
                 .h(px(self.row_height()))
                 .into_any_element();
-        }
+        };
         let compact = self.org.density == crate::manage::organize::Density::Compact;
         let id = m.id.clone();
         let selected = self.selected.as_ref() == Some(&m.id);
@@ -14954,7 +15439,7 @@ impl MailApp {
         // A mailbox kept to its aliases sent it as the alias.
         let sender = match self.mask_for(m) {
             Some(k) if k.sent => k.sender(),
-            _ => m.sender.clone(),
+            _ => m.sender.to_string(),
         };
         let address =
             (sent_alias.is_none() && !m.from.is_empty() && !m.from.eq_ignore_ascii_case(&m.sender))
@@ -15257,12 +15742,13 @@ impl MailApp {
         parts.join(", ")
     }
     /// Whether every selected message is `test`; false when none is selected.
-    fn selection_all(&self, test: impl Fn(&Mail) -> bool) -> bool {
+    fn selection_all(&self, test: impl Fn(&ListEntry) -> bool) -> bool {
         let mut any = false;
         for m in self
             .messages
+            .entries()
             .iter()
-            .filter(|m| self.selection.contains(&m.id))
+            .filter(|m| self.selection.contains(&*m.id))
         {
             if !test(m) {
                 return false;
@@ -15275,19 +15761,19 @@ impl MailApp {
     fn selectable_count(&self) -> usize {
         self.visible
             .iter()
-            .filter(|i| !self.messages[**i].pending)
+            .filter(|&&i| !self.messages.entries()[i].pending())
             .count()
     }
     fn select_range(&mut self, from: &str, to: &str, cx: &mut Context<Self>) {
-        let position = |id: &str| self.visible.iter().position(|i| self.messages[*i].id == id);
+        let position = |id: &str| self.visible.iter().position(|&i| self.messages.id(i) == id);
         let (Some(a), Some(b)) = (position(from), position(to)) else {
             return;
         };
         let (a, b) = (a.min(b), a.max(b));
         let ids: Vec<String> = self.visible[a..=b]
             .iter()
-            .filter(|i| !self.messages[**i].pending)
-            .map(|i| self.messages[*i].id.clone())
+            .filter(|&&i| !self.messages.entries()[i].pending())
+            .map(|&i| self.messages.id(i).to_owned())
             .collect();
         self.selection.extend(ids);
         self.sync_selecting();
@@ -17274,7 +17760,21 @@ impl MailApp {
 }
 
 impl Render for MailApp {
+    /// A frame; drawn again where it asked for a text field not made yet
+    /// (`LazyInput`), once that field is made, so the frame shown has it.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.drawn_with_fields(window, cx, |this, w, cx| {
+            this.render_frame(w, cx).into_any_element()
+        })
+    }
+}
+
+impl MailApp {
+    fn render_frame(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         // Developer config fields, after its values changed under them.
         self.reshow_config(window, cx);
         // The print or attachment preview replaced by another modal (or
@@ -17308,6 +17808,7 @@ impl Render for MailApp {
         }
         self.apply_pending_listed(cx);
         self.sort_in_background(cx);
+        self.judge_in_background(cx);
         self.fetch_server_order(cx);
         if !self.lock.locked
             && let Some(link) = self.pending_link.take()
@@ -17688,7 +18189,7 @@ impl MailApp {
             .on_action(cx.listener(|this, _: &ToggleStar, w, cx| {
                 if this.modal.is_some() {
                 } else if !this.selection.is_empty() {
-                    let star = !this.selection_all(|m| m.starred);
+                    let star = !this.selection_all(|m| m.starred());
                     this.handle(Action::ApplySelection(Change::Star(star)), w, cx)
                 } else if let Some(id) = this.selected.clone() {
                     this.handle(Action::Star(id), w, cx)
@@ -17733,7 +18234,7 @@ impl MailApp {
             .on_action(cx.listener(|this, _: &ToggleRead, w, cx| {
                 if this.modal.is_some() {
                 } else if !this.selection.is_empty() {
-                    let read = !this.selection_all(|m| !m.unread);
+                    let read = !this.selection_all(|m| !m.unread());
                     this.handle(Action::ApplySelection(Change::Read(read)), w, cx)
                 } else if let Some(id) = this.selected.clone() {
                     this.handle(Action::Read(id), w, cx)
@@ -18232,47 +18733,23 @@ const SPIN_STEPS: u128 = 14;
 /// part of the list in turn. Searching text in every listed message is
 /// bound by reading their strings from memory (about 10 ms for 68,000 on
 /// one core, on each keystroke); eight cores do it in about 2.
-fn matching_rows(
-    messages: &[Mail],
-    parallel: bool,
-    keep: impl Fn(&Mail) -> bool + Sync,
-) -> Vec<usize> {
-    const PART: usize = 4096;
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
-    if !parallel || threads < 2 || messages.len() < 2 * PART {
-        return (0..messages.len())
-            .filter(|&i| keep(&messages[i]))
-            .collect();
-    }
-    let size = messages.len().div_ceil(threads).max(PART);
-    let serial = || {
-        (0..messages.len())
-            .filter(|&i| keep(&messages[i]))
-            .collect()
-    };
-    let keep = &keep;
-    let found: Option<Vec<usize>> = std::thread::scope(|scope| {
-        let parts: Vec<_> = messages
-            .chunks(size)
-            .enumerate()
-            .map(|(n, part)| {
-                scope.spawn(move || {
-                    let start = n * size;
-                    (0..part.len())
-                        .filter(|&i| keep(&part[i]))
-                        .map(|i| start + i)
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        let mut rows = Vec::new();
-        for part in parts {
-            rows.extend(part.join().ok()?);
-        }
-        Some(rows)
-    });
-    // A part that failed: filter the list here, as without threads.
-    found.unwrap_or_else(serial)
+/// How many rows of a long list are held (`MailApp::row_capacity`): the
+/// rest are read from the store as they're scrolled to or asked for.
+const HELD_ROWS: usize = 2_000;
+/// How many rows not held an action reads as it's taken, on the window's
+/// thread (`MailApp::wait_for_rows`); more are read off it first.
+const READ_AT_ONCE: usize = 200;
+
+/// Whether a listed message waits for its delivery (`InboxControl::
+/// holds_with`), by its entry and verdict.
+fn held(h: &crate::manage::delivery::Holding, e: &ListEntry, v: verdicts::Verdict) -> bool {
+    crate::manage::inbox_control::InboxControl::holds_parts(
+        h,
+        e.folder,
+        e.pending(),
+        e.date,
+        || v.vip(),
+    )
 }
 fn spinner(size: f32, color: u32) -> impl IntoElement {
     let still = STILL.with(|s| s.get());
@@ -18879,9 +19356,9 @@ pub fn new_backend(store: Arc<Store>) -> Arc<Backend> {
             // delivery (`manage::delivery`), which holds it till its time.
             let pushed = crate::manage::model::Mail {
                 id: message.to_owned(),
-                account: a.id.clone(),
-                sender: sender.to_owned(),
-                from: sender.to_owned(),
+                account: a.id.as_str().into(),
+                sender: sender.to_owned().into(),
+                from: sender.to_owned().into(),
                 subject: subject.to_owned(),
                 folder: crate::manage::model::Folder::Inbox,
                 date: chrono::Utc::now().timestamp(),
@@ -19645,27 +20122,31 @@ mod tests {
         eprintln!("BENCH primary rows {shown}");
         view.update(cx, |this, _| this.sorting.tab = categories::Tab::All);
         time("set_messages(clone)", &view, cx, &|this, cx| {
-            let ms = this.messages.clone();
+            let ms = this.messages.reusable();
             this.set_messages(ms, cx)
         });
         time("clone messages", &view, cx, &|this, _| {
             drop(this.messages.clone())
         });
         time("with_readable_previews", &view, cx, &|this, _| {
-            drop(this.backend.with_readable_previews(this.messages.clone()))
+            drop(
+                this.backend
+                    .with_readable_previews(this.messages.reusable()),
+            )
         });
         time("replace_account_lists", &view, cx, &|this, cx| {
             let Some(first) = this.scope.accounts.first().cloned() else {
                 return;
             };
-            let mine: Vec<Mail> = this
+            let mine: Vec<MailRow> = this
                 .messages
                 .iter()
                 .filter(|m| m.account == first)
                 .cloned()
                 .collect();
             let generation = this.load_generation;
-            let ok = this.replace_account_lists(generation, vec![(first, (0, 0), mine)], cx);
+            let built = views::Readying::holding_all().build(mine);
+            let ok = this.replace_account_lists(generation, vec![(first, (0, 0), built)], cx);
             assert!(ok || this.listed.is_none());
         });
         time("refresh_counts", &view, cx, &|this, cx| {
@@ -19680,7 +20161,7 @@ mod tests {
                 .iter()
                 .filter(|m| m.account == a.id)
                 .take(100)
-                .cloned()
+                .map(|m| m.to_mail())
                 .collect();
             drop(this.note_inbox(&a.id, &ms));
         });
@@ -19717,7 +20198,12 @@ mod tests {
         // The same while the inbox category model looks closely at the
         // list in the background, as after launch.
         let (wanted, ai) = view.read_with(cx, |this, _| {
-            let wanted: Vec<Mail> = this.messages.iter().take(20_000).cloned().collect();
+            let wanted: Vec<Mail> = this
+                .messages
+                .iter()
+                .take(20_000)
+                .map(|m| m.to_mail())
+                .collect();
             (Arc::new(wanted), this.sorting.sorter.model())
         });
         eprintln!("BENCH model {}", ai.is_some());
@@ -19728,7 +20214,10 @@ mod tests {
                 std::thread::spawn(move || {
                     while !stop.load(std::sync::atomic::Ordering::Relaxed) {
                         for part in wanted.chunks(4000) {
-                            drop(crate::manage::categories::look_closely(part, ai.as_deref()));
+                            drop(crate::manage::categories::look_closely(
+                                &refs(part),
+                                ai.as_deref(),
+                            ));
                             if stop.load(std::sync::atomic::Ordering::Relaxed) {
                                 break;
                             }
@@ -19742,7 +20231,7 @@ mod tests {
             this.apply_filter(cx)
         });
         time("LOOKING set_messages(clone)", &view, cx, &|this, cx| {
-            let ms = this.messages.clone();
+            let ms = this.messages.reusable();
             this.set_messages(ms, cx)
         });
         time("LOOKING clone messages", &view, cx, &|this, _| {
@@ -19763,33 +20252,6 @@ mod tests {
         let t = std::time::Instant::now();
         crate::manage::memory::release_unused();
         eprintln!("BENCH malloc_trim {:?}", t.elapsed());
-    }
-    /// Filtering on several threads finds exactly what one thread does, in
-    /// the list's order, at sizes around where it starts.
-    #[test]
-    fn threaded_filtering_finds_the_same_rows_in_order() {
-        for n in [0, 10, 8191, 8192, 8193, 30_001] {
-            let messages: Vec<Mail> = (0..n)
-                .map(|i| Mail {
-                    id: i.to_string(),
-                    subject: format!("s{}", i % 97),
-                    unread: i % 3 == 0,
-                    ..Mail::default()
-                })
-                .collect();
-            let keep = |m: &Mail| m.unread && m.subject.ends_with('7');
-            let expected: Vec<usize> = (0..n).filter(|&i| keep(&messages[i])).collect();
-            assert_eq!(
-                matching_rows(&messages, true, keep),
-                expected,
-                "{n} messages"
-            );
-            assert_eq!(
-                matching_rows(&messages, false, keep),
-                expected,
-                "{n} messages"
-            );
-        }
     }
     /// A new, empty store. Its inbox isn't sorted into categories: tests
     /// of everything else count every inbox row, and the sample mail's
@@ -20057,7 +20519,7 @@ mod tests {
             store.save_account(&a).unwrap();
             let mut mails = demo_mail();
             for m in &mut mails {
-                m.account = a.id.clone();
+                m.account = a.id.as_str().into();
                 m.id = format!("{}:{}", a.id, m.id);
             }
             store.save_messages(&mails).unwrap();
@@ -20501,8 +20963,8 @@ mod tests {
         let read = |id: &str, account: &str| Mail {
             id: id.into(),
             account: account.into(),
-            body: Some("Read before".into()),
-            html: Some("<p>Read before</p>".into()),
+            body: "Read before".into(),
+            html: "<p>Read before</p>".into(),
             ..Mail::default()
         };
         view.update(cx, |this, _| {
@@ -20531,7 +20993,7 @@ mod tests {
             };
             m.folder = mailbox.folder();
             if let Mailbox::Remote(name) = mailbox {
-                m.remote_folder = name;
+                m.remote_folder = name.into();
             }
             m
         };
@@ -20660,7 +21122,7 @@ mod tests {
             };
             m.folder = mailbox.folder();
             if let Mailbox::Remote(name) = mailbox {
-                m.remote_folder = name;
+                m.remote_folder = name.into();
             }
             m
         };
@@ -20894,7 +21356,7 @@ mod tests {
             this.handle(Action::SaveLabel, w, cx);
             assert!(this.modal.is_none());
             let m = this.messages.iter().find(|m| m.id == "i1").unwrap();
-            assert!(m.labels().contains(&"Urgent".to_owned()));
+            assert!(m.has_label("Urgent"));
         });
         // The account page has the sign-in name, Reply-To and receipts.
         act(&view, Action::AccountSettings(work.clone()), cx);
@@ -21408,7 +21870,7 @@ mod tests {
         );
         cx.run_until_parked();
         let listed = |view: &Entity<MailApp>, cx: &mut VisualTestContext, id: &str| {
-            view.read_with(cx, |this, _| this.messages.iter().any(|m| m.id == id))
+            view.read_with(cx, |this, _| this.messages.contains(id))
         };
         assert!(listed(&view, cx, "d-kept") && listed(&view, cx, "d-gone"));
         act(&view, Action::DeleteDraft("d-kept".into()), cx);
@@ -21442,7 +21904,7 @@ mod tests {
         // Its own mailbox open, as when the notification is tapped.
         act(
             &view,
-            Action::OpenMailbox(m.account.clone(), m.mailbox()),
+            Action::OpenMailbox(m.account.to_string(), m.mailbox()),
             cx,
         );
         cx.run_until_parked();
@@ -21450,7 +21912,7 @@ mod tests {
         let (m, mailbox) = view.update(cx, |this, cx| {
             assert_eq!(this.account.as_deref(), Some(m.account.as_str()));
             // As though listed before it came.
-            this.messages.retain(|x| x.id != m.id);
+            this.messages.retain(|x| *x.id != *m.id);
             this.filter(cx);
             this.selected = None;
             (m.clone(), this.mailbox())
@@ -21458,7 +21920,7 @@ mod tests {
         view.update_in(cx, |this, w, cx| {
             this.open_notified(
                 crate::display::notify::Target {
-                    account: m.account.clone(),
+                    account: m.account.to_string(),
                     mailbox: mailbox.clone(),
                     message: Some(m.id.clone()),
                     messages: Vec::new(),
@@ -21473,7 +21935,7 @@ mod tests {
         frame(cx);
         view.read_with(cx, |this, _| {
             assert_eq!(this.selected.as_deref(), Some(m.id.as_str()), "opened");
-            assert!(this.messages.iter().any(|x| x.id == m.id), "listed");
+            assert!(this.messages.contains(&m.id), "listed");
             assert!(this.open_listed.is_none(), "no longer waited for");
         });
     }
@@ -21512,15 +21974,15 @@ mod tests {
         let (view, cx, store) = two_accounts(cx);
         let id = view.update(cx, |this, _| {
             assert!(this.clean_links, "on by default");
-            let m = &mut this.messages[0];
-            m.html = None;
-            m.body = Some("Order: https://shop.example/o?id=7&utm_source=mail&fbclid=x".into());
+            let mut m = this.messages.edit(0);
+            m.html = crate::manage::model::OptText::NONE;
+            m.body = "Order: https://shop.example/o?id=7&utm_source=mail&fbclid=x".into();
             m.id.clone()
         });
         act(&view, Action::Select(id.clone()), cx);
         let body = |view: &Entity<MailApp>, cx: &mut VisualTestContext| {
             view.read_with(cx, |this, _| {
-                let m = this.messages.iter().find(|m| m.id == id).unwrap();
+                let m = this.messages.find(&id).unwrap();
                 this.plain_body(m).0.to_string()
             })
         };
@@ -21685,7 +22147,7 @@ mod tests {
         act(&view, Action::StopSelecting, cx);
         // The menu searches by sender, and by Reply-To where it differs.
         view.update(cx, |this, cx| {
-            this.messages[0].reply_to = "List <replies@lists.example>".into();
+            this.messages.edit(0).reply_to = "List <replies@lists.example>".into();
             this.apply_filter(cx);
         });
         let labels = view.read_with(cx, |this, _| {

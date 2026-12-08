@@ -248,14 +248,14 @@ impl Backend {
             Some(cached) => cached,
             None => Mail {
                 id,
-                account: a.id.clone(),
-                from: m.from_email.clone(),
+                account: a.id.as_str().into(),
+                from: m.from_email.as_str().into(),
                 sender: if m.from_name.trim().is_empty() {
-                    m.from_email.clone()
+                    m.from_email.as_str().into()
                 } else {
-                    m.from_name.trim().to_owned()
+                    m.from_name.trim().to_owned().into()
                 },
-                to: m.display_to.clone(),
+                to: m.display_to.as_str().into(),
                 subject: if m.subject.is_empty() {
                     "(No subject)".into()
                 } else {
@@ -289,7 +289,7 @@ impl Backend {
             }
         }));
         mail.folder = folder;
-        mail.remote_folder = remote;
+        mail.remote_folder = remote.into();
         mail.unread = !m.read;
         mail.starred = m.flagged;
         mail.set_pinned(m.pinned);
@@ -595,7 +595,7 @@ impl Backend {
                             .labels()
                             .iter()
                             .filter(|l| !l.eq_ignore_ascii_case(name))
-                            .cloned()
+                            .map(|l| l.to_string())
                             .collect();
                         if *on {
                             labels.push(name.clone());
@@ -658,7 +658,7 @@ impl Backend {
                     row.folder = folder;
                     row.set_pinned(false);
                     row.remote_folder = if folder == Folder::Other {
-                        remote.clone()
+                        remote.as_str().into()
                     } else {
                         folders
                             .iter()
@@ -666,7 +666,8 @@ impl Backend {
                                 f.id == target
                                     || f.distinguished.as_deref() == Some(target.as_str())
                             })
-                            .map_or(remote.clone(), |f| f.name.clone())
+                            .map_or(remote.as_str().into(), |f| f.name.clone())
+                            .into()
                     };
                     renamed.push((m.id.clone(), row.id.clone()));
                     moved.push((m.id.clone(), row.id.clone()));

@@ -146,7 +146,13 @@ fn saving_takes_the_events_lock_off_the_editor(cx: &mut TestAppContext) {
 fn a_conversation_is_shown_whole_from_its_server(cx: &mut TestAppContext) {
     let (view, cx, store) = two_accounts(cx);
     let (id, account) = view.update(cx, |this, _| {
-        let m = this.messages.iter_mut().find(|m| !m.pending).unwrap();
+        let at = this
+            .messages
+            .entries()
+            .iter()
+            .position(|e| !e.pending())
+            .unwrap();
+        let mut m = this.messages.edit(at);
         m.set_thread_id("oid:T64b478a75b7ea9");
         (m.id.clone(), m.account.clone())
     });
@@ -177,7 +183,7 @@ fn a_conversation_is_shown_whole_from_its_server(cx: &mut TestAppContext) {
     });
     // A conversation only this computer knows (IMAP THREAD's) isn't offered.
     view.update(cx, |this, _| {
-        if let Some(m) = this.messages.iter_mut().find(|m| m.id == id) {
+        if let Some(mut m) = this.messages.find_mut(&id) {
             m.set_thread_id("t:INBOX:7:1");
         }
     });

@@ -512,7 +512,7 @@ fn rejected_imap_login_is_actionable_and_failed_reconnect_keeps_local_data() -> 
     a.incoming_port = server.port;
     b.store.save_account(&a)?;
     let mut cached = crate::manage::model::demo_mail().remove(0);
-    cached.account = a.id.clone();
+    cached.account = a.id.as_str().into();
     b.store.save_messages(&[cached])?;
     let draft = Draft {
         id: "unsent".into(),

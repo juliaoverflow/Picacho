@@ -169,6 +169,44 @@ impl Field {
             _ => true,
         }
     }
+    /// Whether what a message list keeps of every message, without its
+    /// row, tells: its marks, date, size, folder, labels and account
+    /// (`Search::matches_listed`).
+    fn listed(&self) -> bool {
+        matches!(
+            self,
+            Self::Unread
+                | Self::Read
+                | Self::Starred
+                | Self::Unstarred
+                | Self::Attachment
+                | Self::Newer
+                | Self::Older
+                | Self::After
+                | Self::Before
+                | Self::Larger
+                | Self::Smaller
+                | Self::Folder
+                | Self::Label
+                | Self::Account
+        )
+    }
+    /// Whether it looks for its value in a field of the message that its
+    /// stored JSON holds as it is (`Term::absent_from_json`).
+    fn in_json(&self) -> bool {
+        matches!(
+            self,
+            Self::Any
+                | Self::From
+                | Self::ReplyTo
+                | Self::To
+                | Self::Cc
+                | Self::Bcc
+                | Self::Subject
+                | Self::Body
+                | Self::Filename
+        )
+    }
     /// Whether it asks of a message's contents, which mail downloaded only
     /// in part (its headers and preview) doesn't have here: words, its
     /// text, its files' names. Asked of the servers for such mail
@@ -594,7 +632,7 @@ impl Search {
             None => std::borrow::Cow::Owned(self.clone().with_accounts(std::slice::from_ref(a))),
         };
         let probe = Mail {
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             ..Mail::default()
         };
         search.eval(&search.root, &probe, &|t| t.field == Field::Account) != Some(false)
@@ -798,16 +836,37 @@ impl Search {
             })
             .max()
     }
+    /// Whether a message matches, as far as what a message list keeps of
+    /// every message tells (its marks, date, size, folder, labels and
+    /// account): `None` where the rest of the search decides. `m` need
+    /// hold only those. Words found by the full-text index or a server
+    /// (`matches_with_text`) don't change the answer where there is one.
+    pub fn matches_listed(&self, m: &Mail) -> Option<bool> {
+        self.eval(&self.root, m, &|t| t.field.listed())
+    }
+    /// Whether a message whose stored JSON is `data` may match, before it's
+    /// parsed: false only where the search can't hold without text that is
+    /// nowhere in it (`Term::absent_from_json`). Words and `body:` found in
+    /// its text by the full-text index, or by a server, aren't in its
+    /// JSON: ask only of mail neither found.
+    pub fn may_match_json(&self, data: &str) -> bool {
+        self.eval_by(&self.root, &|t| t.absent_from_json(data).then_some(false)) != Some(false)
+    }
     /// Whether `m` matches `node`, where only the terms `known` says can be
     /// told are: `None` where the rest decide.
     fn eval(&self, node: &Node, m: &Mail, known: &dyn Fn(&Term) -> bool) -> Option<bool> {
+        self.eval_by(node, &|t| known(t).then(|| t.matches(m, self)))
+    }
+    /// Whether `node` holds, each term's answer given by `leaf` (`None`
+    /// where unknown): `None` where the unknown ones decide.
+    fn eval_by(&self, node: &Node, leaf: &dyn Fn(&Term) -> Option<bool>) -> Option<bool> {
         match node {
-            Node::Term(t) => known(t).then(|| t.matches(m, self)),
-            Node::Not(n) => self.eval(n, m, known).map(|b| !b),
+            Node::Term(t) => leaf(t),
+            Node::Not(n) => self.eval_by(n, leaf).map(|b| !b),
             Node::And(ns) => {
                 let mut unknown = false;
                 for n in ns {
-                    match self.eval(n, m, known) {
+                    match self.eval_by(n, leaf) {
                         Some(false) => return Some(false),
                         None => unknown = true,
                         Some(true) => {}
@@ -818,7 +877,7 @@ impl Search {
             Node::Or(ns) => {
                 let mut unknown = false;
                 for n in ns {
-                    match self.eval(n, m, known) {
+                    match self.eval_by(n, leaf) {
                         Some(true) => return Some(true),
                         None => unknown = true,
                         Some(false) => {}
@@ -1061,6 +1120,16 @@ impl TextHits {
     pub fn candidates(&self) -> Option<HashSet<String>> {
         (letters(&self.required) >= 2 && self.whole.is_empty())
             .then(|| self.all.union(&self.similar).cloned().collect())
+    }
+    /// Whether anything of the search was found for message `id`: by the
+    /// index (any word, a `body:` phrase), a server, or meaning. Such a
+    /// message may match whatever its stored JSON holds (`words_in_json`).
+    pub fn mentions(&self, id: &str) -> bool {
+        self.all.contains(id)
+            || self.whole.contains(id)
+            || self.similar.contains(id)
+            || self.by_word.values().any(|ids| ids.contains(id))
+            || self.in_body.values().any(|ids| ids.contains(id))
     }
     /// Messages a server found for the search's words (`text_query`).
     pub fn add_found(&mut self, ids: impl IntoIterator<Item = String>) {
@@ -1623,7 +1692,7 @@ impl Term {
         let kinds = search.kinds.as_deref();
         let has = |s: &str| holds_text(s, &self.value);
         match self.field {
-            Field::Any => [&m.sender, &m.from, &m.subject, &m.snippet]
+            Field::Any => [&*m.sender, &*m.from, &*m.subject, &*m.snippet]
                 .iter()
                 .any(|s| has(s)),
             Field::From => has(&m.from) || has(&m.sender),
@@ -1634,7 +1703,7 @@ impl Term {
             Field::Subject => has(&m.subject),
             // The text where it is here; else what its preview shows of it
             // (the full-text index's text counts too, `matches_with_text`).
-            Field::Body => match &m.body {
+            Field::Body => match m.body.as_ref() {
                 Some(body) => has(body) || has(&m.snippet),
                 None => has(&m.snippet),
             },
@@ -1694,6 +1763,19 @@ impl Term {
                 None => m.account.eq_ignore_ascii_case(&self.value),
             },
         }
+    }
+    /// Whether a message whose stored JSON is `data` can't match this term
+    /// as it's parsed: it looks for text in a field the JSON holds as it
+    /// is, and the text is nowhere in it. JSON escapes quotes, backslashes
+    /// and control characters: text with any of them is never ruled out.
+    fn absent_from_json(&self, data: &str) -> bool {
+        self.field.in_json()
+            && !self.value.is_empty()
+            && !self
+                .value
+                .chars()
+                .any(|c| matches!(c, '"' | '\\') || c.is_control())
+            && !holds_text(data, &self.value)
     }
     /// Whether `m` is in the folder (or under the label) this names.
     fn in_folder(&self, m: &Mail) -> bool {
@@ -2111,6 +2193,37 @@ mod tests {
         assert!(Search::parse("is:unread").words_in_json().is_empty());
     }
 
+    /// What a message list keeps of a message decides a search of marks,
+    /// folders, labels and dates alone; what looks for text is ruled out
+    /// by its stored JSON only where the text is nowhere in it.
+    #[test]
+    fn marks_decide_without_the_row_and_json_rules_out_text() {
+        let mut m = Mail {
+            unread: true,
+            folder: Folder::Inbox,
+            date: 1_000,
+            ..Mail::default()
+        };
+        m.set_labels(vec!["Work".into()]);
+        let listed = |q: &str| Search::parse(q).matches_listed(&m);
+        assert_eq!(listed("is:unread label:work"), Some(true));
+        assert_eq!(listed("is:starred OR folder:sent"), Some(false));
+        assert_eq!(listed("-is:unread"), Some(false));
+        assert_eq!(listed("after:2000"), Some(false));
+        assert_eq!(listed("is:unread from:ana"), None);
+        assert_eq!(listed("is:read from:ana"), Some(false));
+        let json = r#"{"from":"Ana <ana@x.org>","subject":"Plans"}"#;
+        let may = |q: &str| Search::parse(q).may_match_json(json);
+        assert!(may("from:ana subject:plans"));
+        assert!(!may("from:bob"));
+        assert!(!may("is:unread to:bob"));
+        assert!(may("is:unread"));
+        assert!(may("-from:bob"));
+        assert!(may("from:bob OR is:unread"));
+        // What JSON writes escaped is never ruled out.
+        assert!(may(r#"subject:"a\"b""#));
+    }
+
     #[test]
     fn thread_terms_search_the_servers_conversation() {
         let quote = |s: &str| Ok(format!("\"{s}\""));
@@ -2324,7 +2437,7 @@ mod tests {
         assert!(!hit("reply-to:news@shop.example"));
         assert!(hit("-reply-to:news@shop.example"));
         let plain = Mail {
-            reply_to: String::new(),
+            reply_to: String::new().into(),
             ..mail()
         };
         assert!(!Search::parse("reply-to:shop").matches(&plain));
@@ -3023,7 +3136,7 @@ mod tests {
             to: "ana@example.com".into(),
             subject: "Quarterly numbers".into(),
             snippet: "Here are the numbers".into(),
-            body: Some("Here are the numbers. The invoice is attached.".into()),
+            body: "Here are the numbers. The invoice is attached.".into(),
             has_attachments: true,
             ..Mail::default()
         };
@@ -3071,7 +3184,7 @@ mod tests {
         }
         // Without its text here, its preview tells.
         let listed = Mail {
-            body: None,
+            body: crate::manage::model::OptText::NONE,
             ..sent_with_file()
         };
         assert!(Search::parse("body:numbers").matches(&listed));
@@ -3148,7 +3261,7 @@ mod tests {
         assert!(pdf.keeps(&headers_only, imap));
         // A downloaded message without files is known to have none.
         let no_files = Mail {
-            body: Some("Hi".into()),
+            body: "Hi".into(),
             ..Mail::default()
         };
         assert!(!pdf.keeps(&no_files, Dialect::Jmap));

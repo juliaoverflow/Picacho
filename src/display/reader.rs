@@ -44,27 +44,29 @@ impl MailApp {
             k.key == key
                 && k.places
                     .iter()
-                    .all(|&(i, ref id)| self.messages.get(i).is_some_and(|m| &m.id == id))
+                    .all(|&(i, ref id)| self.messages.entry(i).is_some_and(|m| *m.id == **id))
         });
         if !fresh {
             let places: Vec<(usize, String)> = self
                 .messages
+                .entries()
                 .iter()
                 .enumerate()
-                .filter(|(_, m)| self.selection.contains(&m.id))
-                .map(|(i, m)| (i, m.id.clone()))
+                .filter(|(_, m)| self.selection.contains(&*m.id))
+                .map(|(i, m)| (i, m.id.to_string()))
                 .collect();
             // The senders, most frequent first (counted in a map: a list
             // searched for each message was slow with thousands selected).
             let mut counts: HashMap<&str, (usize, usize)> = HashMap::new();
+            // By name where the row is held, else by address: nothing is
+            // read for it while drawing.
             for (n, &(i, _)) in places.iter().enumerate() {
-                let m = &self.messages[i];
-                let name = if m.sender.trim().is_empty() {
-                    &m.from
-                } else {
-                    &m.sender
+                let name = match self.messages.row(i) {
+                    Some(m) if !m.sender.trim().is_empty() => m.sender.as_str(),
+                    Some(m) => m.from.as_str(),
+                    None => self.messages.entries()[i].from.as_str(),
                 };
-                counts.entry(name.as_str()).or_insert((0, n)).0 += 1;
+                counts.entry(name).or_insert((0, n)).0 += 1;
             }
             // Ties keep the order they were first seen in, as before.
             let mut senders: Vec<(String, usize, usize)> = counts
@@ -91,14 +93,14 @@ impl MailApp {
         }
         let cache = self.selection_cache.borrow();
         let cache = cache.as_ref().expect("made above");
-        let picked: Vec<&Mail> = cache
+        let picked: Vec<&ListEntry> = cache
             .places
             .iter()
-            .map(|&(i, _)| &self.messages[i])
+            .filter_map(|&(i, _)| self.messages.entry(i))
             .collect();
         let n = picked.len();
-        let unread = picked.iter().filter(|m| m.unread).count();
-        let all_starred = n > 0 && picked.iter().all(|m| m.starred);
+        let unread = picked.iter().filter(|m| m.unread()).count();
+        let all_starred = n > 0 && picked.iter().all(|m| m.starred());
         let who = cache.who.clone();
         drop(picked);
         let action = |id: &str, label: &str, icon: &str, change: Change| {
@@ -530,10 +532,14 @@ impl MailApp {
         let mask = self.mask_for(m);
         let (sender, from) = match &mask {
             Some(k) => (
-                if k.sent { k.sender() } else { m.sender.clone() },
+                if k.sent {
+                    k.sender()
+                } else {
+                    m.sender.to_string()
+                },
                 k.apply(&m.from).into_owned(),
             ),
-            None => (m.sender.clone(), m.from.clone()),
+            None => (m.sender.to_string(), m.from.to_string()),
         };
         let mut content = div()
             .id(SharedString::from(format!("reader-{}", m.id)))
@@ -689,7 +695,7 @@ impl MailApp {
                 super::window::content_size(window).width < px(900.),
                 cx,
             ));
-        let locked = m.body.is_none() && self.locked.contains(&m.account);
+        let locked = m.body.is_none() && self.locked.contains(&*m.account);
         let options = self.reading_options(m);
         let dark = self.email_dark(options);
         // A full-width reader in a narrow window shows the controls as icons.
@@ -790,7 +796,7 @@ impl MailApp {
         } else {
             let has_quotes;
             if options.html
-                && let Some(html) = &m.html
+                && let Some(html) = m.html.as_ref()
             {
                 // Its translation, while shown.
                 let translated = self.translated_html(m);
@@ -1712,7 +1718,7 @@ impl MailApp {
         };
         let sender = match &mask {
             Some(k) if k.sent => k.sender(),
-            _ => m.sender.clone(),
+            _ => m.sender.to_string(),
         };
         let from_email = masked(&m.from);
         let from = if sender != m.from && !sender.is_empty() {
@@ -2800,7 +2806,7 @@ impl MailApp {
         {
             return rows.clone();
         }
-        let rows = super::thread::conversation(&self.messages, m, self.org.threads());
+        let rows = self.listed_conversation(m);
         let rows = Rc::new(rows);
         *self.thread_cache.borrow_mut() = Some((m.id.clone(), self.list_revision, rows.clone()));
         rows
@@ -2816,7 +2822,10 @@ impl MailApp {
             return tree.clone();
         }
         let rows = self.thread(m);
-        let tree = Rc::new(super::thread::reply_tree(&self.messages, &rows));
+        let tree = Rc::new(crate::manage::conversation::reply_tree_of(
+            self.messages.entries(),
+            &rows,
+        ));
         *self.tree_cache.borrow_mut() = Some((m.id.clone(), self.list_revision, tree.clone()));
         tree
     }
@@ -2833,7 +2842,7 @@ impl MailApp {
         }
         let position = rows
             .iter()
-            .position(|i| self.messages[*i].id == m.id)
+            .position(|&i| self.messages.id(i) == m.id)
             .unwrap_or(rows.len());
         let side: Vec<usize> = if before {
             rows[..position.min(rows.len())].to_vec()
@@ -2898,7 +2907,10 @@ impl MailApp {
         let own: Vec<String> = self.accounts.iter().map(|a| a.email.clone()).collect();
         // A message's card; `reading` for the open message in the tree.
         let card = |index: usize, reading: bool| {
-            let x = &self.messages[index];
+            // A conversation's rows are held while it's read.
+            let Some(x) = self.messages.row(index) else {
+                return div().id(("thread-missing", index));
+            };
             let id = x.id.clone();
             let to = super::thread::short_names(&self.unreversed(x, &x.to), &own);
             div()
@@ -3163,7 +3175,7 @@ impl MailApp {
         let translated = self.translated_body(m);
         let body = translated
             .map(|t| (*t).clone())
-            .or_else(|| m.body.clone())
+            .or_else(|| m.body.clone().into())
             .unwrap_or_else(|| t!("reader-this-message-has-no-text-body").into());
         let (written, quoted) = super::thread::split_quoted(&body);
         let shown = if self.quotes_open {
@@ -3408,13 +3420,13 @@ impl MailApp {
             .flex_wrap()
             .gap_1();
         for (i, label) in m.labels().iter().enumerate() {
-            let shown = self.shown_label(m, label).into_owned();
+            let shown = self.shown_label(&m.account, label).into_owned();
             let name = label_colors::label_name(&shown).into_owned();
             let color = self.labels.color_of(&shown);
             let (bg, fg, dot) = self.chip_colors(color);
             let search = Action::SearchFor(search_term("label", &shown));
             let colors = Action::Labels(label_colors::LabelAction::ColorMenu(shown));
-            let remove = Action::Apply(vec![m.id.clone()], Change::Label(label.clone(), false));
+            let remove = Action::Apply(vec![m.id.clone()], Change::Label(label.to_string(), false));
             row = row.child(
                 div()
                     .id(("reader-label", i))

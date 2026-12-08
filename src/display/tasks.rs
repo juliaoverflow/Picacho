@@ -1074,7 +1074,7 @@ impl MailApp {
     /// encrypted by its mailbox, is left out: its words never go into
     /// tasks, which servers keep as they are.
     pub(super) fn extract_action_items(&mut self, id: String, cx: &mut Context<Self>) {
-        let Some(m) = self.messages.iter().find(|m| m.id == id) else {
+        let Some(m) = self.messages.find(&id) else {
             return;
         };
         if self.backend.calendar_server().is_none() {
@@ -1084,7 +1084,12 @@ impl MailApp {
         self.menu = None;
         let rows = self.thread(m);
         let mails: Vec<&Mail> = crate::manage::summarize::sources::thread_reads(
-            rows.iter().map(|&i| &self.messages[i]).collect(),
+            self.messages
+                .rows_at(&rows)
+                .into_iter()
+                .flatten()
+                .map(|m| &**m)
+                .collect(),
         );
         // Each with its account, whether its mailbox keeps it encrypted,
         // and whether the person sent it (what they said they'd do counts).
@@ -1174,7 +1179,7 @@ impl MailApp {
         selection: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let Some(m) = self.messages.iter().find(|m| m.id == id) else {
+        let Some(m) = self.messages.find(&id) else {
             return;
         };
         if self.backend.calendar_server().is_none() {

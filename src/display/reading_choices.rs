@@ -127,7 +127,7 @@ impl MailApp {
                                 .id("blocked-tracker-input")
                                 .flex_1()
                                 .min_w_0()
-                                .child(field(Input::new(&self.tracker_input), c, false)),
+                                .child(field(Input::new(self.tracker_input.shown(cx)), c, false)),
                         )
                         .child(self.button(
                             "blocked-tracker-add",
@@ -212,7 +212,11 @@ impl MailApp {
                                 .id("remote-sender-input")
                                 .flex_1()
                                 .min_w_0()
-                                .child(field(Input::new(&self.remote_sender_input), c, false)),
+                                .child(field(
+                                    Input::new(self.remote_sender_input.shown(cx)),
+                                    c,
+                                    false,
+                                )),
                         )
                         .child(self.button(
                             "remote-sender-add",
@@ -288,9 +292,9 @@ impl MailApp {
             },
             move |this, result, cx| match result {
                 Ok(mut mail) => {
-                    if let Some(old) = this.messages.iter_mut().find(|m| m.id == id) {
-                        mail.unread = old.unread;
-                        *old = mail;
+                    if let Some(at) = this.messages.position(&id) {
+                        mail.unread = this.messages.entries()[at].unread();
+                        this.messages.set(at, mail.into());
                     }
                     *this.prepared_html.borrow_mut() = None;
                     this.html_view.update(cx, |view, cx| view.clear(cx));

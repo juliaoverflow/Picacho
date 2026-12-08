@@ -30,7 +30,7 @@ fn waiting(
     let sent: Vec<Mail> = (1..=3)
         .map(|i| Mail {
             id: format!("{work}:Sent:1:{i}"),
-            account: work.clone(),
+            account: work.as_str().into(),
             folder: Folder::Sent,
             remote_folder: "Sent".into(),
             uid: i,
@@ -133,7 +133,7 @@ fn waiting_for_lists_sent_mail_waited_on_until_it_is_answered(cx: &mut TestAppCo
     // Ana answers: no longer waited on, and the list says so.
     let mut reply = Mail {
         id: format!("{work}:INBOX:1:99"),
-        account: work.clone(),
+        account: work.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid: 99,
@@ -169,10 +169,7 @@ fn sent_mail_can_be_waited_on_from_its_menu(cx: &mut TestAppContext) {
     let id = format!("{work}:Sent:1:3");
     view.read_with(cx, |this, _| {
         assert!(!this.waiting_open);
-        assert!(
-            this.messages.iter().any(|m| m.id == id),
-            "Sent lists its mail"
-        );
+        assert!(this.messages.contains(&id), "Sent lists its mail");
     });
     act(&view, Action::FollowUpMenu(id.clone()), cx);
     view.read_with(cx, |this, _| {
@@ -186,7 +183,7 @@ fn sent_mail_can_be_waited_on_from_its_menu(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     view.read_with(cx, |this, _| {
-        let m = this.messages.iter().find(|m| m.id == id).unwrap();
+        let m = this.messages.find(&id).unwrap();
         assert_eq!(this.follow_up_of(m).map(|f| f.due), Some(at));
         assert_eq!(this.waiting_counts(&work), (3, 1));
     });

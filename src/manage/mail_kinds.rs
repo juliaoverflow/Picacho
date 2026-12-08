@@ -103,10 +103,13 @@ const OTHER_CODES: &[&str] = &[
 ];
 
 /// Any of `OTHER_CODES`, however written.
-static OTHER_CODE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    let words: Vec<String> = OTHER_CODES.iter().map(|w| regex::escape(w)).collect();
-    regex::Regex::new(&format!("(?i){}", words.join("|"))).expect("pattern")
-});
+static OTHER_CODE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        let words: Vec<String> = OTHER_CODES.iter().map(|w| regex::escape(w)).collect();
+        regex::Regex::new(&format!("(?i){}", words.join("|"))).expect("pattern")
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// How much of a message's text is looked through for its code: a code
 /// is given at the top, not in a newsletter's tail.
@@ -119,6 +122,7 @@ pub fn code_in_a_sentence(subject: &str, text: &str) -> bool {
     let head: String = text.chars().take(CODE_HEAD).collect();
     // Blanked, so the code shaped text after them is left without its word.
     let all = OTHER_CODE
+        .get()
         .replace_all(&format!("{subject}\n{head}"), " ")
         .into_owned();
     all.split(['\n', '.', '!', '?', '|', '\u{3002}'])

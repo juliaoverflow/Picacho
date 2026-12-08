@@ -87,12 +87,12 @@ fn encrypted_reader_keeps_toolbar_and_password_controls_in_one_scrollable_pane(
     let (view, cx, _) = two_accounts(cx);
     view.update_in(cx, |this, _, cx| {
         let mut message = this.messages[0].clone();
-        message.body = None;
+        message.body = crate::manage::model::OptText::NONE;
         message.subject = "A long encrypted subject that must wrap across a narrow reader".into();
         message.sender = "A sender with a long display name".into();
         this.selected = Some(message.id.clone());
-        this.locked.insert(message.account.clone());
-        this.messages[0] = message;
+        this.locked.insert(message.account.to_string());
+        this.messages.set(0, message);
         cx.notify();
     });
     for (width, height) in SIZES {
@@ -245,7 +245,7 @@ fn opening_a_message_keeps_the_list_scroll_and_the_message_listed(cx: &mut TestA
     let mails: Vec<Mail> = (0..80)
         .map(|i| Mail {
             id: format!("{}:INBOX:1:{i}", a.id),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             folder: Folder::Inbox,
             unread: true,
             date: 1_800_000_000 - i * 60,
@@ -267,7 +267,7 @@ fn opening_a_message_keeps_the_list_scroll_and_the_message_listed(cx: &mut TestA
     // the list does not move.
     view.update(cx, |this, cx| {
         this.selected = Some(opened.clone());
-        for m in this.messages.iter_mut().filter(|m| m.id == opened) {
+        if let Some(mut m) = this.messages.find_mut(&opened) {
             m.unread = false;
         }
         this.filter(cx);
@@ -280,14 +280,15 @@ fn opening_a_message_keeps_the_list_scroll_and_the_message_listed(cx: &mut TestA
     });
     // New mail arriving above keeps the same messages in view.
     view.update(cx, |this, cx| {
-        let mut next = this.messages.clone();
+        let mut next = this.messages.reusable();
         next.insert(
             0,
             Mail {
                 id: "new".into(),
                 date: 1_900_000_000,
-                ..next[0].clone()
-            },
+                ..next[0].clone().into()
+            }
+            .into(),
         );
         this.set_messages(next, cx);
     });
@@ -307,7 +308,7 @@ fn typing_a_search_scrolls_the_list_to_the_top(cx: &mut TestAppContext) {
     let mails: Vec<Mail> = (0..80)
         .map(|i| Mail {
             id: format!("{}:INBOX:1:{i}", a.id),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             folder: Folder::Inbox,
             date: 1_800_000_000 - i * 60,
             ..template.clone()

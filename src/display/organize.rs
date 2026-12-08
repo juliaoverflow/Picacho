@@ -13,7 +13,7 @@ use crate::manage::organize::{
 use crate::manage::pins::{FolderFull, LEAST_PER_FOLDER, MOST_PER_FOLDER, server_keeps};
 use crate::manage::rule_effects::{commands, extensions};
 use crate::manage::sounds::{Builtin, Sound};
-use crate::manage::threading::{Plan as ThreadPlan, mergeable, plan_merge, plan_split};
+use crate::manage::threading::{Plan as ThreadPlan, mergeable_of, plan_merge_of, plan_split_of};
 
 /// Messages dragged from the list to a sidebar folder.
 #[derive(Clone)]
@@ -366,20 +366,33 @@ impl MailApp {
     /// that fails. A folder already holding its limit says so rather than
     /// pinning.
     fn toggle_pin(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(m) = self.messages.iter().find(|m| m.id == id) else {
+        let Some(e) = self.messages.entry_of(id) else {
             return;
         };
-        let pin = !self.org.is_pinned(m);
-        let ids: HashSet<String> = if self.selection.len() > 1 && self.selection.contains(id) {
-            self.selection.clone()
+        let pin = !entry_pinned(&self.org, e);
+        let ids: Vec<String> = if self.selection.len() > 1 && self.selection.contains(id) {
+            self.selection.iter().cloned().collect()
         } else {
-            HashSet::from([id.to_owned()])
+            vec![id.to_owned()]
         };
+        self.set_pins(ids, pin, cx);
+    }
+    /// `toggle_pin` of the messages `ids`: pinned, or unpinned. A large
+    /// selection's rows are read off the window's thread first
+    /// (`wait_for_rows`).
+    fn set_pins(&mut self, ids: Vec<String>, pin: bool, cx: &mut Context<Self>) {
+        if self.wait_for_rows(&ids, cx, {
+            let ids = ids.clone();
+            move |this, cx| this.set_pins(ids, pin, cx)
+        }) {
+            return;
+        }
+        let ids: HashSet<String> = ids.into_iter().collect();
+        let org = &self.org;
         let chosen: Vec<Mail> = self
             .messages
-            .iter()
-            .filter(|m| ids.contains(&m.id) && !m.pending && self.org.is_pinned(m) != pin)
-            .cloned()
+            .picked_rows(|m| ids.contains(&*m.id) && !m.pending() && entry_pinned(org, m) != pin)
+            .map(|m| m.to_mail())
             .collect();
         if chosen.is_empty() {
             return;
@@ -392,16 +405,17 @@ impl MailApp {
             let mut counts: HashMap<(String, String), usize> = HashMap::new();
             for x in self
                 .messages
+                .entries()
                 .iter()
-                .filter(|x| !x.pending && self.org.is_pinned(x))
+                .filter(|x| !x.pending() && entry_pinned(&self.org, x))
             {
                 *counts
-                    .entry((x.account.clone(), x.mailbox().key()))
+                    .entry((x.account().to_owned(), x.mailbox().key()))
                     .or_default() += 1;
             }
             for x in &chosen {
                 let n = counts
-                    .entry((x.account.clone(), x.mailbox().key()))
+                    .entry((x.account.to_string(), x.mailbox().key()))
                     .or_default();
                 *n += 1;
                 if *n > most {
@@ -418,20 +432,19 @@ impl MailApp {
             .map(|a| (a.id.clone(), server_keeps(a)))
             .collect();
         let pins = std::sync::Arc::make_mut(&mut self.org.overlay.pins);
-        for x in self
-            .messages
-            .iter_mut()
-            .filter(|x| chosen_ids.contains(x.id.as_str()))
-        {
-            if keeps.get(&x.account).copied().unwrap_or(false) {
-                x.set_pinned(pin);
-                if !pin {
-                    pins.set(x, false);
+        self.messages.update_where(
+            |x| chosen_ids.contains(&*x.id),
+            |x| {
+                if keeps.get(&*x.account).copied().unwrap_or(false) {
+                    x.set_pinned(pin);
+                    if !pin {
+                        pins.set(x, false);
+                    }
+                } else {
+                    pins.set(x, pin);
                 }
-            } else {
-                pins.set(x, pin);
-            }
-        }
+            },
+        );
         self.filter(cx);
         cx.notify();
         let mut groups: Vec<(Account, Vec<Mail>)> = Vec::new();
@@ -462,11 +475,14 @@ impl MailApp {
                     }
                     Err(e) => {
                         if generation == this.load_generation {
-                            for x in this.messages.iter_mut() {
-                                if let Some(&old) = previous.get(&x.id) {
-                                    x.set_pinned(old);
-                                }
-                            }
+                            this.messages.update_where(
+                                |x| previous.contains_key(&*x.id),
+                                |x| {
+                                    if let Some(&old) = previous.get(&x.id) {
+                                        x.set_pinned(old);
+                                    }
+                                },
+                            );
                         }
                         this.reload_pins(cx);
                         this.notice(format!("{e:#}"), true, cx);
@@ -514,7 +530,7 @@ impl MailApp {
     /// Groups the conversation `id` was split or merged into by hand as
     /// its headers and server say again.
     fn restore_thread(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(m) = self.messages.iter().find(|m| m.id == id) else {
+        let Some(m) = self.messages.find(id) else {
             return;
         };
         let Some(group) = self.org.threads().manual_of(m).map(str::to_owned) else {
@@ -563,35 +579,39 @@ impl MailApp {
     pub(super) fn organize_rows(&mut self) {
         self.thread_counts.clear();
         self.list_tree.clear();
-        let messages = &self.messages;
+        let listed = &self.messages;
+        let entries = listed.entries();
         let org = &self.org;
         let extras = &self.thread_extras;
         // Mail of other folders brought in to complete a conversation
         // isn't this list's to lift.
-        let pinned = |m: &Mail| !m.pending && org.is_pinned(m) && !extras.contains(&m.id);
+        let pinned = |i: usize| {
+            let e = &entries[i];
+            !e.pending() && entry_pinned(org, e) && !extras.contains(&*e.id)
+        };
         let mut members = HashMap::new();
         let lifted: HashSet<usize> =
             if org.threaded && self.folder != Folder::Drafts && self.visible.len() > 1 {
                 let fresh = matches!(
                     &self.conversation_index,
                     Some((revision, ov, index))
-                        if *revision == messages.revision()
+                        if *revision == listed.revision()
                             && ov == org.threads()
-                            && index.fits(messages)
+                            && index.fits(entries)
                 );
                 if !fresh {
                     // The old one goes first: two of a long list's at once
                     // is twice the memory.
                     self.conversation_index = None;
                     self.conversation_index = Some((
-                        messages.revision(),
+                        listed.revision(),
                         org.threads().clone(),
-                        thread::ConversationIndex::new(messages, org.threads()),
+                        thread::ConversationIndex::new(entries, org.threads()),
                     ));
                 }
                 let (_, _, index) = self.conversation_index.as_ref().expect("made above");
                 let grouped =
-                    thread::group_with(messages, &self.visible, org.threads(), index, pinned);
+                    thread::group_with(entries, &self.visible, org.threads(), index, pinned);
                 self.visible = grouped.kept;
                 self.thread_counts = grouped.counts;
                 members = grouped.members;
@@ -602,19 +622,19 @@ impl MailApp {
                 self.visible
                     .iter()
                     .copied()
-                    .filter(|&i| pinned(&messages[i]))
+                    .filter(|&i| pinned(i))
                     .collect()
             };
         self.lift_pinned(lifted);
         if self.thread_tree && !members.is_empty() {
             let open = &self.open_threads;
-            let messages = &self.messages;
+            let entries = self.messages.entries();
             let (rows, marks) = thread::tree_rows(
-                messages,
+                entries,
                 &self.visible,
                 &members,
                 &mut self.thread_counts,
-                |conversation| conversation.iter().any(|&i| open.contains(&messages[i].id)),
+                |conversation| conversation.iter().any(|&i| open.contains(&entries[i].id)),
             );
             self.visible = rows;
             self.list_tree = marks;
@@ -627,7 +647,7 @@ impl MailApp {
         if lifted.is_empty() {
             return;
         }
-        let messages = &self.messages;
+        let messages = self.messages.entries();
         let org = &self.org;
         let most = org.pin_limit();
         let mut per_folder: HashMap<(&str, String), usize> = HashMap::new();
@@ -638,7 +658,7 @@ impl MailApp {
             }
             let m = &messages[i];
             let n = per_folder
-                .entry((m.account.as_str(), m.mailbox().key()))
+                .entry((m.account(), m.mailbox().key()))
                 .or_default();
             *n += 1;
             *n <= most
@@ -662,13 +682,18 @@ impl MailApp {
         d: &MailDrag,
         cx: &mut Context<Self>,
     ) {
+        if self.wait_for_rows(&d.ids, cx, {
+            let (account, mailbox, d) = (account.to_owned(), mailbox.clone(), d.clone());
+            move |this, cx| this.drop_mail(&account, &mailbox, &d, cx)
+        }) {
+            return;
+        }
         // A set: a drag of thousands, checked against every listed message.
-        let ids: HashSet<&String> = d.ids.iter().collect();
+        let ids: HashSet<&str> = d.ids.iter().map(String::as_str).collect();
         let dragged: Vec<Mail> = self
             .messages
-            .iter()
-            .filter(|m| ids.contains(&m.id))
-            .cloned()
+            .picked_rows(|m| ids.contains(&*m.id))
+            .map(|m| m.to_mail())
             .collect();
         if dragged.is_empty() {
             return;
@@ -738,7 +763,7 @@ impl MailApp {
                 continue;
             };
             let to_id = if account == ALL_MAIL {
-                m.account.clone()
+                m.account.to_string()
             } else {
                 account.to_owned()
             };
@@ -836,7 +861,8 @@ impl MailApp {
                         cx,
                     );
                     this.selection.retain(|s| !gone.contains(s));
-                    this.messages.retain(|m| !gone.contains(&m.id));
+                    let left: HashSet<&str> = gone.iter().map(String::as_str).collect();
+                    this.messages.retain(|m| !left.contains(&*m.id));
                     if this.selected.as_ref().is_some_and(|s| gone.contains(s)) {
                         this.selected = None;
                     }
@@ -849,14 +875,38 @@ impl MailApp {
         );
     }
 
+    /// `m`'s conversation among the listed messages (`conversation::
+    /// conversation`), as indexes, oldest first: by their entries, so
+    /// without their rows.
+    pub(super) fn listed_conversation(&self, m: &Mail) -> Vec<usize> {
+        crate::manage::conversation::conversation_of(
+            self.messages.entries(),
+            &crate::manage::conversation::Facted::new(m),
+            self.org.threads(),
+        )
+    }
+
+    /// The key a split or merge keeps the listed message `i` under
+    /// (`threading::key_of`): its row's id where it has no Message-ID,
+    /// else its Message-ID, read from its row.
+    fn override_key(&self, i: usize) -> Option<(u8, String)> {
+        let e = self.messages.entry(i)?;
+        if e.facts.message == 0 {
+            return Some((crate::manage::threading::KIND_ROW, e.id.to_string()));
+        }
+        self.messages
+            .row(i)
+            .map(|m| crate::manage::threading::key_of(m))
+    }
+
     /// Opens a conversation's row in the list as a tree of its messages
     /// (conversations shown as trees), or closes it to one row again.
     pub(super) fn toggle_list_thread(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(m) = self.messages.get(index).cloned() else {
+        let Some(m) = self.messages.held_or_read(index).cloned() else {
             return;
         };
-        let rows = thread::conversation(&self.messages, &m, self.org.threads());
-        let ids = rows.iter().map(|&i| self.messages[i].id.as_str());
+        let rows = self.listed_conversation(&m);
+        let ids = rows.iter().map(|&i| self.messages.id(i));
         if !self.open_threads.remove_all(ids) {
             self.open_threads.insert(m.id.clone());
         }
@@ -877,7 +927,7 @@ impl MailApp {
         let c = self.colors();
         let step = if self.mobile.on { 12. } else { 14. };
         let size = if self.mobile.on { 28. } else { 18. };
-        let id = self.messages.get(index)?.id.clone();
+        let id = self.messages.entry(index)?.id.to_string();
         Some(match t.head {
             Some(open) => div()
                 .id(SharedString::from(format!("thread-toggle-{id}")))
@@ -1128,15 +1178,19 @@ impl MailApp {
         // conversations of one account (`threading::MOST_PICKS` messages at
         // most).
         let picked = self.thread_picks(&m.id);
-        if mergeable(&self.messages, &picked, ov) {
+        if mergeable_of(self.messages.entries(), &picked, ov) {
             entries.push(entry(
                 t!("threading-merge-conversations"),
                 "merge",
                 Action::Organize(OrgAction::MergeThreads),
             ));
         }
-        if let Some(at) = self.messages.iter().position(|x| x.id == m.id)
-            && plan_split(&self.messages, at, ov).is_ok()
+        // Asked only whether it could: no keys are read for it.
+        if let Some(at) = self.messages.position(&m.id)
+            && plan_split_of(self.messages.entries(), at, ov, |_| {
+                Some((0, String::new()))
+            })
+            .is_ok()
         {
             entries.push(entry(
                 t!("threading-split-from-conversation"),
@@ -1167,7 +1221,7 @@ impl MailApp {
         self.visible
             .iter()
             .copied()
-            .filter(|&i| self.selection.contains(&self.messages[i].id))
+            .filter(|&i| self.selection.contains(self.messages.id(i)))
             .collect()
     }
 
@@ -1236,24 +1290,26 @@ impl MailApp {
                 self.filter(cx);
             }
             OrgAction::SplitThread(id) => {
-                let Some(at) = self.messages.iter().position(|m| m.id == id) else {
+                let Some(at) = self.messages.position(&id) else {
                     return;
                 };
-                match plan_split(&self.messages, at, self.org.threads()) {
+                let key = |i| self.override_key(i);
+                match plan_split_of(self.messages.entries(), at, self.org.threads(), key) {
                     Ok(plan) => self.save_thread_plan(plan, t!("threading-split-done"), cx),
                     Err(e) => self.notice(format!("{e:#}"), true, cx),
                 }
             }
             OrgAction::MergeThreads => {
                 let picked = self.selection_picks();
-                match plan_merge(&self.messages, &picked, self.org.threads()) {
+                let key = |i| self.override_key(i);
+                match plan_merge_of(self.messages.entries(), &picked, self.org.threads(), key) {
                     Ok(plan) => self.save_thread_plan(plan, t!("threading-merge-done"), cx),
                     Err(e) => self.notice(format!("{e:#}"), true, cx),
                 }
             }
             OrgAction::RestoreThread(id) => self.restore_thread(&id, cx),
             OrgAction::ToggleMute(id) => {
-                let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
+                let Some(m) = self.messages.find(&id).cloned() else {
                     return;
                 };
                 // Muting stops watching it (`Organizing::toggle_mute`).
@@ -1261,12 +1317,13 @@ impl MailApp {
                     self.notice(t!("organize-conversation-unmuted"), false, cx);
                 } else {
                     // What's there now is read too.
-                    let ids: Vec<String> =
-                        thread::conversation(&self.messages, &m, self.org.threads())
-                            .into_iter()
-                            .filter(|&i| self.messages[i].unread)
-                            .map(|i| self.messages[i].id.clone())
-                            .collect();
+                    let entries = self.messages.entries();
+                    let ids: Vec<String> = self
+                        .listed_conversation(&m)
+                        .into_iter()
+                        .filter(|&i| entries[i].unread())
+                        .map(|i| entries[i].id.to_string())
+                        .collect();
                     if !ids.is_empty() {
                         self.apply(ids, Change::Read(true), cx);
                     }
@@ -1280,7 +1337,7 @@ impl MailApp {
                 self.filter(cx);
             }
             OrgAction::ToggleWatch(id) => {
-                let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
+                let Some(m) = self.messages.find(&id).cloned() else {
                     return;
                 };
                 // Watching unmutes it (`Organizing::toggle_watch`).
@@ -1297,7 +1354,7 @@ impl MailApp {
                 self.filter(cx);
             }
             OrgAction::BlockSender(id) => {
-                let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
+                let Some(m) = self.messages.find(&id).cloned() else {
                     return;
                 };
                 if self.org.toggle_block(&m.from) {
@@ -1305,9 +1362,10 @@ impl MailApp {
                     let from = m.from.to_lowercase();
                     let ids: Vec<String> = self
                         .messages
+                        .entries()
                         .iter()
                         .filter(|x| x.from.to_lowercase() == from && x.folder != Folder::Trash)
-                        .map(|x| x.id.clone())
+                        .map(|x| x.id.to_string())
                         .collect();
                     self.save_org(cx);
                     self.notice(
@@ -2199,16 +2257,14 @@ impl MailApp {
                             .and_then(|(_, hits)| hits.as_deref().cloned())
                             .unwrap_or_default();
                         hits.add_found(found.iter().map(|m| m.id.clone()));
-                        let listed: HashSet<String> =
-                            this.messages.iter().map(|m| m.id.clone()).collect();
                         let new: Vec<Mail> = found
                             .into_iter()
-                            .filter(|m| !listed.contains(&m.id))
+                            .filter(|m| !this.messages.contains(&m.id))
                             .collect();
                         if !new.is_empty() {
                             let new = this.backend.with_readable_previews(new);
-                            this.messages.extend(new);
-                            this.messages.sort_by(Mail::newest_first);
+                            this.messages.extend(new.into_iter().map(MailRow::new));
+                            this.messages.sort_newest();
                         }
                         this.body_matches = Some((typed, Some(Arc::new(hits))));
                         this.filter(cx);
@@ -2996,3 +3052,9 @@ pub(super) const COMPACT_ROW_HEIGHT: f32 = 58.;
 const UNDOWNLOADED_PAUSE: Duration = Duration::from_millis(800);
 /// The most matches each server lists for it.
 const UNDOWNLOADED_RESULTS: usize = 200;
+
+/// Whether a listed message is pinned (`Organizing::is_pinned`), by its
+/// entry.
+pub(super) fn entry_pinned(org: &crate::manage::organize::Organizing, e: &ListEntry) -> bool {
+    org.is_pinned_parts(e.pinned_at_server(), &e.id, || e.mailbox().key())
+}

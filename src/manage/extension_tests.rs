@@ -290,7 +290,7 @@ fn moves_and_deletion_expunge_only_the_named_mail() -> Result<()> {
     a.incoming_port = port;
     let mail = |folder: Folder, remote: &str, uid: u32| Mail {
         id: format!("{}:{remote}:42:{uid}", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder,
         remote_folder: remote.into(),
         uid,
@@ -417,13 +417,9 @@ fn labels_come_from_gmail_labels_or_keywords() -> Result<()> {
             assert_eq!(m.labels(), ["Work"]);
         }
         let m = b.change(&a, m, Change::Label("Urgent".into(), true))?;
-        assert!(
-            m.labels().contains(&"Urgent".to_owned()),
-            "{:?}",
-            m.labels()
-        );
+        assert!(m.has_label("Urgent"), "{:?}", m.labels());
         let cached = b.store.message(&m.id)?.unwrap();
-        assert!(cached.labels().contains(&"Urgent".to_owned()));
+        assert!(cached.has_label("Urgent"));
         if gmail {
             // Labels travel as Gmail names them (modified UTF-7).
             b.change(&a, &m, Change::Label("Caf&AOk-".into(), false))?;
@@ -1538,7 +1534,7 @@ fn listing_fixture(capabilities: &'static str) -> Result<()> {
     // A moved message shows in its new folder under its new UID.
     let moved = Mail {
         id: format!("{}:INBOX:77:7", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid: 7,
@@ -2273,7 +2269,7 @@ fn read_only_mailboxes_are_not_changed() -> Result<()> {
     a.incoming_port = port;
     let m = Mail {
         id: format!("{}:Shared:42:7", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Other,
         remote_folder: "Shared".into(),
         uid: 7,
@@ -2662,7 +2658,7 @@ fn objectid_copies_download_once() -> Result<()> {
     let copy = |remote: &str, folder: Folder| {
         let mut m = Mail {
             id: format!("{}:{remote}:42:7", a.id),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             folder,
             remote_folder: remote.into(),
             uid: 7,
@@ -2738,7 +2734,7 @@ fn large_messages_list_attachments_by_their_decoded_size() -> Result<()> {
     a.incoming_port = port;
     let m = Mail {
         id: format!("{}:INBOX:42:7", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid: 7,
@@ -2830,7 +2826,7 @@ fn large_attachments_download_in_pieces_to_their_file() -> Result<()> {
     a.incoming_port = port;
     let mut m = Mail {
         id: format!("{}:INBOX:42:7", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid: 7,
@@ -3111,7 +3107,7 @@ fn server_notes_folder_filters_message_notes_and_kept_searches() -> Result<()> {
     );
     let mail = Mail {
         id: format!("{}:INBOX:9:7", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         remote_folder: "INBOX".into(),
         uid: 7,
         ..Default::default()
@@ -3215,7 +3211,7 @@ fn kept_searches_run_on_the_server_and_mailboxes_are_sorted_there() -> Result<()
     a.incoming_port = port;
     let mail = |uid: u32, date: i64| Mail {
         id: format!("{}:INBOX:9:{uid}", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid,
@@ -3940,7 +3936,7 @@ fn message_notes_are_shared_through_a_note_without_annotate() -> Result<()> {
     b.store.save_account(&a)?;
     let mail = Mail {
         id: format!("{}:INBOX:3:7", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         remote_folder: "INBOX".into(),
         uid: 7,
         message_id: "<plans@example.org>".into(),
@@ -4029,7 +4025,7 @@ fn a_note_written_offline_reaches_the_annotation_later() -> Result<()> {
     a.incoming_port = closed;
     let mail = Mail {
         id: format!("{}:INBOX:9:7", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         remote_folder: "INBOX".into(),
         uid: 7,
         message_id: "<m@example.org>".into(),
@@ -4257,7 +4253,7 @@ fn background_downloads_leave_attachments_until_opened() -> Result<()> {
     assert_eq!(prefetch_for(&a), Prefetch::Text, "the default");
     let listed = |uid: u32, size: u32| Mail {
         id: format!("{}:INBOX:42:{uid}", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid,
@@ -4381,7 +4377,7 @@ fn imap_work_done_offline_waits_for_the_connection() -> Result<()> {
     a.incoming_port = dead;
     let mail = |folder: Folder, remote: &str, uid: u32| Mail {
         id: format!("{}:{remote}:42:{uid}", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder,
         remote_folder: remote.into(),
         uid,

@@ -109,6 +109,188 @@ pub fn may_be_conversation(subject: &str, key: &str) -> bool {
         .all(|k| tail.next() == Some(k))
 }
 
+/// What a message's conversation is worked out from, as keys: hashes of
+/// its Message-ID, References, subject and server thread. A list holds
+/// these for every message (rather than the headers they're of), and
+/// every rule here compares them alone.
+///
+/// The hashes are keyed afresh in each process (`hash_key`), so no sender
+/// can make up a Message-ID or subject that passes for another's.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ThreadFacts {
+    /// Its Message-ID's (`message_key`); 0 where it has none.
+    pub message: u64,
+    /// The Message-IDs of its References (or In-Reply-To), oldest first:
+    /// at most `MAX_ANCESTORS`, the newest.
+    pub references: Box<[u64]>,
+    /// Its conversation subject's key (`subject`), and in its low bit
+    /// whether it's a reply (`replyish`): one word.
+    subject_reply: u64,
+    /// The server's thread id (`Mail::thread_id`).
+    pub server: ThreadKey,
+}
+
+impl ThreadFacts {
+    pub fn of(m: &Mail) -> Self {
+        let mut references: Vec<u64> = referenced(m.references()).map(hash_key).collect();
+        if references.len() > MAX_ANCESTORS {
+            references.drain(..references.len() - MAX_ANCESTORS);
+        }
+        let replyish = !m.references().is_empty() || has_reply_prefix(&m.subject);
+        let subject = match subject_key(&m.subject) {
+            0 => 0,
+            // Its low bit is `replyish`'s; never 0 without it.
+            key => (key & !1).max(2),
+        };
+        Self {
+            message: message_key(&m.message_id),
+            subject_reply: subject | u64::from(replyish),
+            references: references.into_boxed_slice(),
+            server: ThreadKey::of(m.thread_id()),
+        }
+    }
+    /// Its conversation subject's key (`subject_key`, less its low bit); 0
+    /// where that is too short (two characters or fewer) to join messages
+    /// by.
+    pub fn subject(&self) -> u64 {
+        self.subject_reply & !1
+    }
+    /// It references another, or its subject had a reply prefix.
+    pub fn replyish(&self) -> bool {
+        self.subject_reply & 1 != 0
+    }
+    /// Whether it references the message `message` (a `message_key`).
+    fn refers_to(&self, message: u64) -> bool {
+        message != 0 && self.references.contains(&message)
+    }
+}
+
+/// A thread a message is in, as a key: a server's thread id or a manual
+/// conversation's name (`ThreadOverrides::thread_key`), hashed, and what
+/// kind it is (in the hash's two low bits, so it takes one word). The
+/// default is none.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct ThreadKey(u64);
+
+/// `ThreadKey`'s kinds, in its two low bits.
+const KIND: u64 = 3;
+/// IMAP THREAD's (`t:`), which only covers one mailbox.
+const MAILBOX_THREAD: u64 = 1;
+/// A server's that holds across its mailboxes (Gmail's, JMAP's…).
+const PERMANENT_THREAD: u64 = 2;
+/// Split or merged by hand (`threading::MANUAL`).
+const MANUAL_THREAD: u64 = 3;
+
+impl ThreadKey {
+    pub fn of(thread: &str) -> Self {
+        let kind = if thread.is_empty() {
+            return Self::default();
+        } else if is_manual(thread) {
+            MANUAL_THREAD
+        } else if thread.starts_with("t:") {
+            MAILBOX_THREAD
+        } else {
+            PERMANENT_THREAD
+        };
+        Self((hash_key(thread) & !KIND) | kind)
+    }
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+    pub fn is_manual(self) -> bool {
+        self.0 & KIND == MANUAL_THREAD
+    }
+    /// One that settles a message's conversation alone: not IMAP
+    /// THREAD's, which only covers one mailbox.
+    pub fn permanent(self) -> bool {
+        matches!(self.0 & KIND, PERMANENT_THREAD | MANUAL_THREAD)
+    }
+    /// The hash alone, for indexes.
+    pub fn hash(self) -> u64 {
+        self.0
+    }
+}
+
+/// `value`'s hash for `ThreadFacts`: keyed afresh in each process; never 0,
+/// which says "none".
+pub fn hash_key(value: &str) -> u64 {
+    use std::hash::BuildHasher;
+    static KEY: std::sync::LazyLock<std::hash::RandomState> =
+        std::sync::LazyLock::new(std::hash::RandomState::new);
+    KEY.hash_one(value).max(1)
+}
+
+/// A Message-ID's key: trimmed, without angle brackets (as `referenced`
+/// gives References' ids), hashed; 0 for none.
+pub fn message_key(message_id: &str) -> u64 {
+    let id = message_id.trim().trim_matches(|c| c == '<' || c == '>');
+    if id.is_empty() { 0 } else { hash_key(id) }
+}
+
+/// A subject's conversation key: its `subject_stem` compared in any case,
+/// hashed; 0 where the stem is two characters or fewer.
+pub fn subject_key(subject: &str) -> u64 {
+    let stem = subject_stem(subject);
+    if stem.chars().nth(2).is_none() {
+        return 0;
+    }
+    if stem.is_ascii() {
+        hash_key(&stem.to_ascii_lowercase())
+    } else {
+        // Lowercased as `same_subject` compares, final sigma and all.
+        hash_key(&stem.to_lowercase().replace('ς', "σ"))
+    }
+}
+
+/// What a list holds of a message for working out its conversation.
+pub trait Threaded {
+    fn thread_account(&self) -> &str;
+    /// Its row's id (`Mail::id`).
+    fn thread_row(&self) -> &str;
+    /// A placeholder, not listed yet: in no conversation.
+    fn thread_pending(&self) -> bool;
+    fn thread_date(&self) -> i64;
+    fn thread_facts(&self) -> &ThreadFacts;
+}
+
+/// A message with its `ThreadFacts`, for working out conversations among
+/// messages held whole.
+pub struct Facted<'a> {
+    pub mail: &'a Mail,
+    facts: ThreadFacts,
+}
+
+impl<'a> Facted<'a> {
+    pub fn new(mail: &'a Mail) -> Self {
+        Self {
+            facts: ThreadFacts::of(mail),
+            mail,
+        }
+    }
+    /// Each of `messages`, with its facts.
+    pub fn all(messages: &'a [impl crate::manage::model::Listing]) -> Vec<Self> {
+        messages.iter().map(|m| Self::new(m)).collect()
+    }
+}
+
+impl Threaded for Facted<'_> {
+    fn thread_account(&self) -> &str {
+        &self.mail.account
+    }
+    fn thread_row(&self) -> &str {
+        &self.mail.id
+    }
+    fn thread_pending(&self) -> bool {
+        self.mail.pending
+    }
+    fn thread_date(&self) -> i64 {
+        self.mail.date
+    }
+    fn thread_facts(&self) -> &ThreadFacts {
+        &self.facts
+    }
+}
+
 /// `m`'s conversation among `messages`, as indexes, oldest first,
 /// including `m` itself. A conversation split or merged by hand (`ov`)
 /// holds just the messages put in it; otherwise the server's thread ids
@@ -116,77 +298,90 @@ pub fn may_be_conversation(subject: &str, key: &str) -> bool {
 /// THREADID, or IMAP THREAD within a mailbox); otherwise messages join by
 /// References, or by subject when at least one is a reply (so newsletters
 /// that reuse a subject stay apart).
-pub fn conversation(messages: &[Mail], m: &Mail, ov: &ThreadOverrides) -> Vec<usize> {
-    let key = conversation_subject(&m.subject);
-    let mut rows = members(messages, m, &key, 0..messages.len(), ov);
-    rows.sort_by_key(|i| messages[*i].date);
+pub fn conversation(
+    messages: &[impl crate::manage::model::Listing],
+    m: &Mail,
+    ov: &ThreadOverrides,
+) -> Vec<usize> {
+    conversation_of(&Facted::all(messages), &Facted::new(m), ov)
+}
+
+/// `conversation`, among messages as a list holds them.
+pub fn conversation_of<T: Threaded>(
+    messages: &[T],
+    m: &impl Threaded,
+    ov: &ThreadOverrides,
+) -> Vec<usize> {
+    let mut rows = members(messages, m, 0..messages.len(), ov);
+    rows.sort_by_key(|i| messages[*i].thread_date());
     rows
 }
 
+/// `x`'s thread as `ThreadOverrides::thread_key` has it.
+pub fn thread_of(ov: &ThreadOverrides, x: &impl Threaded) -> ThreadKey {
+    ov.thread_key(x.thread_account(), x.thread_row(), x.thread_facts())
+}
+
 /// Of `candidates` (indexes into `messages`, in order), those in `m`'s
-/// conversation (`key` being its `conversation_subject`), each message
-/// once however many labels or folders it's under: `conversation`'s rule,
-/// which grouping the list (`group`) shares.
-pub(crate) fn members(
-    messages: &[Mail],
-    m: &Mail,
-    key: &str,
+/// conversation, each message once however many labels or folders it's
+/// under: `conversation`'s rule, which grouping the list (`group`) shares.
+pub(crate) fn members<T: Threaded>(
+    messages: &[T],
+    m: &impl Threaded,
     candidates: impl Iterator<Item = usize>,
     ov: &ThreadOverrides,
 ) -> Vec<usize> {
     let mut seen = HashSet::new();
-    let thread = ov.thread_of(m);
+    let thread = thread_of(ov, m);
     candidates
         .filter(|&i| {
             let x = &messages[i];
-            belongs(m, thread, key, x, ov.thread_of(x))
+            belongs(m, thread, x, thread_of(ov, x))
         })
         // The same message under several labels or folders shows once.
         .filter(|&i| {
-            let x = &messages[i];
-            x.message_id.is_empty() || seen.insert(x.message_id.as_str())
+            let key = messages[i].thread_facts().message;
+            key == 0 || seen.insert(key)
         })
         .collect()
 }
 
-/// Whether `x` is in `m`'s conversation (`key` being `m`'s
-/// `conversation_subject`, or its `subject_stem`: compared in any case), each with its thread as `ThreadOverrides::
-/// thread_of` has it (`m_thread`, `x_thread`): a conversation split or
-/// merged by hand (`threading::MANUAL`) holds only the messages put in it
-/// and their replies, whatever their headers or server say.
-pub(crate) fn belongs(m: &Mail, m_thread: &str, key: &str, x: &Mail, x_thread: &str) -> bool {
-    if x.account != m.account || x.pending {
+/// Whether `x` is in `m`'s conversation, each with its thread as
+/// `ThreadOverrides::thread_key` has it (`m_thread`, `x_thread`): a
+/// conversation split or merged by hand (`threading::MANUAL`) holds only
+/// the messages put in it and their replies, whatever their headers or
+/// server say.
+pub(crate) fn belongs(
+    m: &impl Threaded,
+    m_thread: ThreadKey,
+    x: &impl Threaded,
+    x_thread: ThreadKey,
+) -> bool {
+    if x.thread_account() != m.thread_account() || x.thread_pending() {
         return false;
     }
-    if x.id == m.id {
+    if x.thread_row() == m.thread_row() {
         return true;
     }
-    if is_manual(m_thread) || is_manual(x_thread) {
+    if m_thread.is_manual() || x_thread.is_manual() {
         return m_thread == x_thread;
     }
-    // Asked only of messages whose conversation subject is `key`: then
-    // one is a reply where its subject had a prefix taken off.
-    let replyish = |x: &Mail| !x.references().is_empty() || has_reply_prefix(&x.subject);
-    let linked = |a: &Mail, b: &Mail| {
-        !b.message_id.is_empty() && a.references().contains(b.message_id.as_str())
-    };
     // Permanent server thread ids (not IMAP THREAD's, which only cover
     // one mailbox) settle it either way.
-    let permanent = |t: &str| !t.is_empty() && !t.starts_with("t:");
     if !x_thread.is_empty() && !m_thread.is_empty() {
         if x_thread == m_thread {
             return true;
         }
-        if permanent(x_thread) && permanent(m_thread) {
+        if x_thread.permanent() && m_thread.permanent() {
             return false;
         }
     }
-    linked(x, m)
-        || linked(m, x)
-        || (key.chars().count() > 2
-            && may_be_conversation(&x.subject, key)
-            && same_subject(subject_stem(&x.subject), key)
-            && (replyish(x) || replyish(m)))
+    let (mf, xf) = (m.thread_facts(), x.thread_facts());
+    xf.refers_to(mf.message)
+        || mf.refers_to(xf.message)
+        // By subject, where one of them is a reply (newsletters that reuse
+        // a subject stay apart).
+        || (mf.subject() != 0 && xf.subject() == mf.subject() && (xf.replyish() || mf.replyish()))
 }
 
 /// The most Message-IDs of a message's References looked through for
@@ -221,16 +416,19 @@ pub struct TreeRow {
 /// broken at the oldest message caught in the loop, so every message is
 /// listed exactly once. The walk keeps its own stack: a chain of
 /// thousands of replies doesn't recurse.
-pub fn reply_tree(messages: &[Mail], rows: &[usize]) -> Vec<TreeRow> {
-    fn trim(id: &str) -> &str {
-        id.trim().trim_matches(|c| c == '<' || c == '>')
-    }
+#[cfg(test)]
+pub fn reply_tree(messages: &[impl crate::manage::model::Listing], rows: &[usize]) -> Vec<TreeRow> {
+    reply_tree_of(&Facted::all(messages), rows)
+}
+
+/// `reply_tree`, among messages as a list holds them.
+pub fn reply_tree_of<T: Threaded>(messages: &[T], rows: &[usize]) -> Vec<TreeRow> {
     // Each Message-ID's position in `rows`; a copy (under another label)
     // is found by its first.
-    let mut by_id: HashMap<&str, usize> = HashMap::with_capacity(rows.len());
+    let mut by_id: HashMap<u64, usize> = HashMap::with_capacity(rows.len());
     for (p, &i) in rows.iter().enumerate() {
-        let id = trim(&messages[i].message_id);
-        if !id.is_empty() {
+        let id = messages[i].thread_facts().message;
+        if id != 0 {
             by_id.entry(id).or_insert(p);
         }
     }
@@ -238,7 +436,10 @@ pub fn reply_tree(messages: &[Mail], rows: &[usize]) -> Vec<TreeRow> {
         .iter()
         .enumerate()
         .map(|(p, &i)| {
-            referenced(messages[i].references())
+            messages[i]
+                .thread_facts()
+                .references
+                .iter()
                 .rev()
                 .take(MAX_ANCESTORS)
                 .find_map(|r| by_id.get(r).copied().filter(|&q| q != p))

@@ -284,12 +284,11 @@ impl MailApp {
                 total: s.total,
                 rows: self
                     .messages
-                    .iter()
-                    .filter(|m| s.ids.contains(&m.id))
+                    .picked_rows(|m| s.ids.contains(&*m.id))
                     .map(|m| Mail {
-                        body: None,
-                        html: None,
-                        ..m.clone()
+                        body: crate::manage::model::OptText::NONE,
+                        html: crate::manage::model::OptText::NONE,
+                        ..m.clone().into()
                     })
                     .collect(),
             });
@@ -386,13 +385,17 @@ impl MailApp {
                 let wanted: HashSet<&str> = rows.iter().map(|m| m.id.as_str()).collect();
                 let listed: HashSet<String> = self
                     .messages
+                    .entries()
                     .iter()
-                    .filter(|m| wanted.contains(m.id.as_str()))
-                    .map(|m| m.id.clone())
+                    .filter(|m| wanted.contains(&*m.id))
+                    .map(|m| m.id.to_string())
                     .collect();
                 let before = self.messages.len();
-                self.messages
-                    .extend(rows.into_iter().filter(|m| !listed.contains(&m.id)));
+                self.messages.extend(
+                    rows.into_iter()
+                        .filter(|m| !listed.contains(&m.id))
+                        .map(MailRow::new),
+                );
                 if self.messages.len() != before {
                     self.list_revision += 1;
                 }

@@ -55,3 +55,12 @@ pub mod windows;
 mod html;
 /// Pictures no longer shown, released from the windows' atlases.
 mod textures;
+
+/// Message fields kept shared (`SharedStr`) shown as they are: GPUI takes
+/// the shared text as its own, without a copy.
+impl gpui::IntoElement for crate::manage::shared_str::SharedStr {
+    type Element = gpui::SharedString;
+    fn into_element(self) -> Self::Element {
+        gpui::SharedString::from(self.to_arc())
+    }
+}

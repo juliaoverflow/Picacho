@@ -256,7 +256,7 @@ impl Backend {
             Some(alias) if sent => {
                 forwarding::alias_name(services, alias).unwrap_or_else(|| alias.clone())
             }
-            _ => m.sender.clone(),
+            _ => m.sender.to_string(),
         };
         // None of the account's own addresses answer themselves, nor do
         // their plus addresses.

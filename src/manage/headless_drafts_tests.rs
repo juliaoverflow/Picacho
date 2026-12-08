@@ -72,7 +72,7 @@ fn a_reply_answers_from_the_address_it_came_to_and_signs_as_set() {
         .unwrap();
     let m = Mail {
         id: "m1".into(),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         from: "bo@example.org".into(),
         sender: "Bo".into(),
@@ -158,7 +158,7 @@ fn a_mailbox_kept_to_its_aliases_answers_as_one_to_the_contact_behind_its_revers
     .unwrap();
     let m = Mail {
         id: "m1".into(),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         from: "ra.bo@reply.sl.example".into(),
         sender: "Bo".into(),

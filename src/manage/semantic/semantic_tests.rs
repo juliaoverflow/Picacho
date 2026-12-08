@@ -29,7 +29,7 @@ fn mail(id: &str, account: &str, date: i64, subject: &str, body: &str) -> Mail {
         account: account.into(),
         subject: subject.into(),
         from: "ana@example.com".into(),
-        body: Some(body.into()),
+        body: body.into(),
         date,
         ..Mail::default()
     }

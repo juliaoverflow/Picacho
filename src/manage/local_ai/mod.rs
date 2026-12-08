@@ -19,6 +19,8 @@ mod coreml;
 #[cfg(feature = "semantic")]
 pub mod embed;
 mod gguf;
+#[cfg(any(feature = "envoy", feature = "qwen3", feature = "semantic"))]
+pub(crate) mod mapped;
 /// Picacho's own translation models (OPUS-MT), for translating mail
 /// (`manage::translate`). Kept apart from the other models: Local AI's
 /// switch leaves them, Translation's deletes them.

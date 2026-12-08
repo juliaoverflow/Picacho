@@ -631,7 +631,7 @@ fn arrived(
     }
     // What's left is summarized ahead of time, announced or not; the
     // codes in what's announced are hidden below (`Codes`).
-    let noted = ahead::note(store, a, &fresh, listed);
+    let noted = ahead::note(store, a, &fresh, &refs(listed));
     // Mail held for the next delivery is announced once delivered
     // (`deliver`), whoever announces the account's mail meanwhile.
     hold_for_delivery(backend, &mut fresh);
@@ -1867,7 +1867,7 @@ mod tests {
         a.sync.notify = false;
         store.save_account(&a).unwrap();
         let listed = [Mail {
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             ..mail("new", true, 60)
         }];
         let fresh = || listed.iter().collect::<Vec<_>>();
@@ -1921,7 +1921,7 @@ mod tests {
         control.delivery.deliver_now(now - 3600);
         control.save(store);
         let listed = [Mail {
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             folder: Folder::Inbox,
             ..mail("held", true, 60)
         }];

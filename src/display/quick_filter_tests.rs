@@ -22,11 +22,11 @@ fn quick_store() -> (Arc<Store>, String) {
     store.save_account(&a).unwrap();
     let mail = |key: &str, from: &str, subject: &str, date: i64| Mail {
         id: format!("{}:{key}", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         from: from.into(),
-        sender: key.to_owned(),
+        sender: key.to_owned().into(),
         to: "me@example.com".into(),
         subject: subject.into(),
         snippet: "Hello there".into(),
@@ -44,7 +44,7 @@ fn quick_store() -> (Arc<Store>, String) {
     bo.to = "team@example.com".into();
     let mut cy = mail("cy", "cy@example.net", "Field notes", 1_700_000_200);
     cy.set_labels(vec!["Home".into()]);
-    cy.body = Some("We saw a wombat near the river.".into());
+    cy.body = "We saw a wombat near the river.".into();
     let di = mail("di", "di@example.com", "Nothing much", 1_700_000_100);
     store.save_messages(&[ana, bo, cy, di]).unwrap();
     (store, a.id)
@@ -71,7 +71,7 @@ fn listed(view: &Entity<MailApp>, cx: &mut VisualTestContext) -> Vec<String> {
     view.read_with(cx, |this, _| {
         this.visible
             .iter()
-            .map(|&i| this.messages[i].sender.clone())
+            .map(|&i| this.messages[i].sender.to_string())
             .collect()
     })
 }

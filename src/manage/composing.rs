@@ -1279,7 +1279,7 @@ pub fn reply_recipients(
             }
         } else if !m.from.is_empty() {
             seen.insert(m.from.to_lowercase());
-            to.push(format(Some(m.sender.clone()), &m.from));
+            to.push(format(Some(m.sender.to_string()), &m.from));
         }
     }
     let mut cc = vec![];

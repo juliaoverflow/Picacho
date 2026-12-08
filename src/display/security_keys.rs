@@ -69,7 +69,7 @@ impl MailApp {
             .debug_selector(|| "security-key-pin".into())
             .w(px(220.))
             .max_w_full()
-            .child(field(Input::new(&self.hw_pin), c, busy));
+            .child(field(Input::new(self.hw_pin.shown(cx)), c, busy));
         let cards = match &self.hw.cards {
             None => None,
             Some(Err(e)) => Some(
@@ -171,7 +171,7 @@ impl MailApp {
                         .id("security-key-module")
                         .w(px(320.))
                         .max_w_full()
-                        .child(field(Input::new(&self.hw_module), c, busy)),
+                        .child(field(Input::new(self.hw_module.shown(cx)), c, busy)),
                 )
                 .child(self.button(
                     "security-keys-add-token",
@@ -346,7 +346,7 @@ impl MailApp {
                         .items_center()
                         .gap_2()
                         .child(div().w(px(200.)).max_w_full().child(field(
-                            Input::new(&self.hw_pin),
+                            Input::new(self.hw_pin.shown(cx)),
                             c,
                             self.hw.busy,
                         )))

@@ -392,7 +392,7 @@ impl Backend {
         row.mdn_sent = m.mdn_sent;
         row.set_pinned(m.pinned());
         row.date = m.date;
-        row.set_labels(m.labels().to_vec());
+        row.set_shared_labels(m.labels());
         row.set_thread_id(m.thread_id());
         row.set_saved(m.saved());
         row.set_server_category(m.server_category());
@@ -809,10 +809,10 @@ pub(super) fn same_parts(raw: &[u8], plain: &[u8], parts: &[Removal]) -> Result<
 
 /// Puts Gmail labels (as the cache names them) on the selected mailbox's
 /// message `uid`; labels Gmail refuses are left off.
-fn gmail_labels(c: &mut Connection, uid: u32, labels: &[String]) {
+fn gmail_labels(c: &mut Connection, uid: u32, labels: &[impl AsRef<str>]) {
     let quoted: Vec<String> = labels
         .iter()
-        .filter_map(|l| crate::sync::transport::gmail_label(l).ok())
+        .filter_map(|l| crate::sync::transport::gmail_label(l.as_ref()).ok())
         .collect();
     if quoted.is_empty() {
         return;

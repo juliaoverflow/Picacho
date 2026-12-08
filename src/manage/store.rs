@@ -2212,8 +2212,8 @@ impl Store {
                 while let Some(row) = rows.next()? {
                     after = (row.get(0)?, row.get(1)?);
                     let mut mail: Mail = serde_json::from_str(row.get_ref(2)?.as_str()?)?;
-                    mail.body = None;
-                    mail.html = None;
+                    mail.body = crate::manage::model::OptText::NONE;
+                    mail.html = crate::manage::model::OptText::NONE;
                     page.push(mail);
                 }
                 page
@@ -2255,7 +2255,7 @@ impl Store {
         let rows = q.query_map(params![account, mailbox.key(), since], |r| {
             Ok(Mail {
                 id: r.get(0)?,
-                account: account.to_owned(),
+                account: account.to_owned().into(),
                 date: r.get(1)?,
                 ..Default::default()
             })
@@ -2341,6 +2341,82 @@ impl Store {
         limit: usize,
         summaries: bool,
     ) -> Result<Vec<Mail>> {
+        self.query_list(account, mailbox, limit, summaries, |_, data| {
+            // Parsed where SQLite holds the text, without copying it first.
+            let mut mail: Mail = serde_json::from_str(data)?;
+            if summaries {
+                mail.body = crate::manage::model::OptText::NONE;
+                mail.html = crate::manage::model::OptText::NONE;
+            }
+            Ok(mail)
+        })
+    }
+    /// `summaries` as the message list holds them (`MailRow`): rows of
+    /// `reuse` (the list being replaced) whose stored JSON is unchanged are
+    /// taken as they are, shared, rather than read again; only the others
+    /// are parsed. A mailbox listed again after a sync that changed a few
+    /// messages so holds its rows once, not twice while the new list is
+    /// built, and parses only the few.
+    #[cfg(test)]
+    pub fn summary_rows(
+        &self,
+        account: &str,
+        mailbox: impl Into<Mailbox>,
+        reuse: &RowReuse,
+    ) -> Result<Vec<MailRow>> {
+        self.summary_rows_into(account, mailbox, reuse, |row| row)
+    }
+    /// `summary_rows`, each row given to `into` as it's read, and what it
+    /// makes of it kept: a long list made ready a row at a time holds only
+    /// what it keeps of each, not every row at once.
+    pub fn summary_rows_into<T>(
+        &self,
+        account: &str,
+        mailbox: impl Into<Mailbox>,
+        reuse: &RowReuse,
+        into: impl FnMut(MailRow) -> T,
+    ) -> Result<Vec<T>> {
+        self.query_list_into(
+            account,
+            mailbox.into(),
+            usize::MAX >> 1,
+            true,
+            |id, data| {
+                let source = row_source(data);
+                if let Some(row) = reuse.get(id, source) {
+                    return Ok(row);
+                }
+                let mut mail: Mail = serde_json::from_str(data)?;
+                mail.body = crate::manage::model::OptText::NONE;
+                mail.html = crate::manage::model::OptText::NONE;
+                Ok(MailRow::read(mail, source))
+            },
+            into,
+        )
+    }
+    /// A mailbox's rows, newest first, at most `limit`, each made by `make`
+    /// from its id and stored JSON (with its text and HTML unless
+    /// `summaries`).
+    fn query_list<T: std::borrow::Borrow<Mail>>(
+        &self,
+        account: &str,
+        mailbox: Mailbox,
+        limit: usize,
+        summaries: bool,
+        make: impl FnMut(&str, &str) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        self.query_list_into(account, mailbox, limit, summaries, make, |made| made)
+    }
+    /// `query_list`, each row kept as `into` makes it.
+    fn query_list_into<T: std::borrow::Borrow<Mail>, U>(
+        &self,
+        account: &str,
+        mailbox: Mailbox,
+        limit: usize,
+        summaries: bool,
+        mut make: impl FnMut(&str, &str) -> Result<T>,
+        mut into: impl FnMut(T) -> U,
+    ) -> Result<Vec<U>> {
         let folder = mailbox.folder();
         let db = self.read();
         // Summaries without their text (no longer in `data`); whole
@@ -2355,7 +2431,7 @@ impl Store {
         // the (account, folder, date) index rather than scanning and
         // sorting every message of the account.
         let which = virtual_listed(folder).unwrap_or("folder=?2");
-        let mut q = db.prepare(&format!("SELECT {data} FROM messages {bodies} WHERE account=?1 AND {which} ORDER BY date DESC, id DESC LIMIT ?3"))?;
+        let mut q = db.prepare(&format!("SELECT messages.id, {data} FROM messages {bodies} WHERE account=?1 AND {which} ORDER BY date DESC, messages.id DESC LIMIT ?3"))?;
         let mut rows = q.query(params![
             account,
             mailbox.key(),
@@ -2365,15 +2441,11 @@ impl Store {
                 limit
             }
         ])?;
-        let mut result = Vec::new();
+        let mut result: Vec<U> = Vec::new();
         let mut seen = std::collections::HashSet::new();
         while let Some(row) = rows.next()? {
-            // Parsed where SQLite holds the text, without copying it first.
-            let mut mail: Mail = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
-            if summaries {
-                mail.body = None;
-                mail.html = None;
-            }
+            let made = make(row.get_ref(0)?.as_str()?, row.get_ref(1)?.as_str()?)?;
+            let mail: &Mail = made.borrow();
             if folder != Folder::Starred || mail.starred {
                 // A message in several mailboxes (Gmail's labels) is listed once.
                 if folder.is_virtual()
@@ -2385,7 +2457,7 @@ impl Store {
                 {
                     continue;
                 }
-                result.push(mail);
+                result.push(into(made));
                 // Rows come newest first: the rest would only be cut off.
                 // (Virtual mailboxes ask SQLite for every row, as some are
                 // left out above; reading and parsing them all for All Mail
@@ -2438,8 +2510,8 @@ impl Store {
         let mut out = Vec::with_capacity(limit.min(64));
         while let Some(row) = rows.next()? {
             let mut mail: Mail = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
-            mail.body = None;
-            mail.html = None;
+            mail.body = crate::manage::model::OptText::NONE;
+            mail.html = crate::manage::model::OptText::NONE;
             out.push(mail);
         }
         Ok(out)
@@ -2456,8 +2528,8 @@ impl Store {
         let mut out = Vec::with_capacity(limit.min(64));
         while let Some(row) = rows.next()? {
             let mut mail: Mail = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
-            mail.body = None;
-            mail.html = None;
+            mail.body = crate::manage::model::OptText::NONE;
+            mail.html = crate::manage::model::OptText::NONE;
             out.push(mail);
         }
         Ok(out)
@@ -2595,7 +2667,7 @@ impl Store {
             let Some(next) = rekey(&id) else { continue };
             m.id = next.clone();
             if m.remote_folder == old {
-                m.remote_folder = new.to_owned();
+                m.remote_folder = new.to_owned().into();
             }
             if let Some(rest) = m.thread_id().strip_prefix(&thread_from) {
                 let thread = format!("{thread_to}{rest}");
@@ -2787,7 +2859,7 @@ impl Store {
             remote_folder: current.remote_folder,
             ..read.clone()
         };
-        next.set_labels(labels);
+        next.set_shared_labels(&labels);
         next.set_pinned(pinned);
         write_messages(&tx, std::slice::from_ref(&next))?;
         tx.commit()?;
@@ -3860,6 +3932,36 @@ impl Store {
         }
         Ok(out)
     }
+    /// `subscription_mail` as the message list holds it (`MailRow`s read
+    /// from the store, so let go of and read again by id), each row given
+    /// to `into` as it's read and what it makes of it kept: a long list of
+    /// one sender's mail holds only what it keeps of each row.
+    pub fn subscription_rows_into<T>(
+        &self,
+        account: &str,
+        address: &str,
+        mut into: impl FnMut(MailRow) -> T,
+    ) -> Result<Vec<T>> {
+        let db = self.read();
+        let mut q = db.prepare(
+            "SELECT data FROM messages WHERE account=?1 AND lower(trim(json_extract(data,'$.from')))=?2 AND json_extract(data,'$.list_unsubscribe') IS NOT NULL ORDER BY date DESC, id DESC",
+        )?;
+        let mut rows = q.query(params![account, address.trim().to_lowercase()])?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next()? {
+            let data = row.get_ref(0)?.as_str()?;
+            let Ok(mut mail) = serde_json::from_str::<Mail>(data) else {
+                continue;
+            };
+            if crate::manage::subscriptions::Subscription::of(&mail).is_none() {
+                continue;
+            }
+            mail.body = crate::manage::model::OptText::NONE;
+            mail.html = crate::manage::model::OptText::NONE;
+            out.push(into(MailRow::read(mail, row_source(data))));
+        }
+        Ok(out)
+    }
     /// The newest `limit` messages from `address` in `account` that offer
     /// to unsubscribe, newest first, each once, outside Junk and Trash.
     pub fn subscription_messages(
@@ -4011,7 +4113,7 @@ impl Store {
             let Ok(mail) = serde_json::from_str::<Mail>(row.get_ref(0)?.as_str()?) else {
                 continue;
             };
-            if accounts.contains(&mail.account)
+            if accounts.iter().any(|a| *a == mail.account)
                 && crate::manage::attachments::involves(&mail, &address)
             {
                 mails.push(mail);
@@ -4056,7 +4158,7 @@ impl Store {
                     })
                     .and_then(|raw| {
                         let mut a = Account::new(Provider::Imap);
-                        a.id = mail.account.clone();
+                        a.id = mail.account.to_string();
                         crate::sync::mime::parse_message(
                             raw,
                             &a,
@@ -4070,15 +4172,21 @@ impl Store {
                 let (body, snippet) = match parsed {
                     Some(p) => (
                         // Only text that was kept is replaced.
-                        mail.body.as_ref().and(p.body.clone()).or(mail.body.clone()),
+                        mail.body
+                            .as_ref()
+                            .and(p.body.clone().into_option())
+                            .or(mail.body.clone().into_option()),
                         p.snippet,
                     ),
                     None => {
                         let text = mail.body.as_deref().unwrap_or(&mail.snippet);
-                        (mail.body.clone(), crate::sync::mime::snippet(text))
+                        (
+                            mail.body.clone().into_option(),
+                            crate::sync::mime::snippet(text),
+                        )
                     }
                 };
-                if body != mail.body || snippet != mail.snippet {
+                if mail.body != body || snippet != mail.snippet {
                     updates.push((id, body, snippet));
                 }
             }
@@ -4429,7 +4537,7 @@ impl Store {
             return Ok(None);
         };
         if mail.html.as_deref().is_some_and(str::is_empty) {
-            mail.html = None;
+            mail.html = crate::manage::model::OptText::NONE;
         }
         if mail.body.is_none() && mail.html.is_none() {
             let raw = self.raw_head(id, MAX_SCAN_SOURCE)?;
@@ -4523,6 +4631,41 @@ impl Store {
         }
         Ok(out)
     }
+    /// The rows among `ids` as a list holds them (`summary_rows`: without
+    /// their text, each remembering the stored JSON it was read from), in
+    /// no particular order: a long list's rows read again as they're
+    /// needed. Ids not stored are left out.
+    ///
+    /// Only the rows `keep` keeps are parsed: it's given each row's id and
+    /// stored JSON first, so the rest cost no more than reading them (a
+    /// search looking through what a list doesn't hold).
+    pub fn rows_by_ids_where(
+        &self,
+        ids: &[&str],
+        keep: &dyn Fn(&str, &str) -> bool,
+    ) -> Result<Vec<MailRow>> {
+        let mut out = Vec::new();
+        let db = self.read();
+        // SQLite's limit on bound parameters, with room.
+        for chunk in ids.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let mut q = db.prepare(&format!(
+                "SELECT id, data FROM messages WHERE id IN ({marks})"
+            ))?;
+            let mut rows = q.query(rusqlite::params_from_iter(chunk.iter()))?;
+            while let Some(row) = rows.next()? {
+                let data = row.get_ref(1)?.as_str()?;
+                if !keep(row.get_ref(0)?.as_str()?, data) {
+                    continue;
+                }
+                let mut mail: Mail = serde_json::from_str(data)?;
+                mail.body = crate::manage::model::OptText::NONE;
+                mail.html = crate::manage::model::OptText::NONE;
+                out.push(MailRow::read(mail, row_source(data)));
+            }
+        }
+        Ok(out)
+    }
     /// The cached messages among `ids`, without their text (as
     /// `summaries` lists them), in no particular order: a search's
     /// candidates (`automation::search`), read a page at a time.
@@ -4536,8 +4679,8 @@ impl Store {
             let mut rows = q.query(rusqlite::params_from_iter(chunk.iter()))?;
             while let Some(row) = rows.next()? {
                 let mut mail: Mail = serde_json::from_str(row.get_ref(0)?.as_str()?)?;
-                mail.body = None;
-                mail.html = None;
+                mail.body = crate::manage::model::OptText::NONE;
+                mail.html = crate::manage::model::OptText::NONE;
                 out.push(mail);
             }
         }
@@ -4575,8 +4718,8 @@ impl Store {
                 continue;
             }
             let mut mail: Mail = serde_json::from_str(data)?;
-            mail.body = None;
-            mail.html = None;
+            mail.body = crate::manage::model::OptText::NONE;
+            mail.html = crate::manage::model::OptText::NONE;
             out.push(mail);
         }
         Ok((out, last))
@@ -4591,13 +4734,13 @@ impl Store {
             return Ok(None);
         };
         if mail.html.as_deref().is_some_and(str::is_empty) {
-            mail.html = None;
+            mail.html = crate::manage::model::OptText::NONE;
         }
         if mail.body.is_none() && mail.html.is_none() {
             let raw = self.raw(id)?;
             fill_from(&mut mail, raw.as_deref());
         }
-        Ok(match (mail.body, mail.html) {
+        Ok(match (mail.body.into_option(), mail.html.into_option()) {
             (Some(text), _) => Some(text),
             (None, Some(html)) => {
                 let mut end = html.len().min(MAX_TEXT_HTML);
@@ -6348,8 +6491,8 @@ fn mail_and_text(row: &rusqlite::Row<'_>) -> Result<Mail> {
     let (body, html): (Option<String>, Option<String>) = (row.get(1)?, row.get(2)?);
     // As `FULL_DATA`: the row's own JSON where it has no text row.
     if body.is_some() || html.is_some() {
-        mail.body = body;
-        mail.html = html;
+        mail.body = body.into();
+        mail.html = html.into();
     }
     Ok(mail)
 }
@@ -6897,7 +7040,7 @@ struct ParcelText {
 impl ParcelText {
     fn of(mut mail: Mail, raw: Option<&[u8]>) -> Self {
         fill_from(&mut mail, raw);
-        let converted = match (&mail.body, &mail.html) {
+        let converted = match (mail.body.as_ref(), mail.html.as_ref()) {
             (None, Some(html)) => Some(crate::sync::mime::html_to_text(html)),
             _ => None,
         };
@@ -6936,7 +7079,7 @@ fn fill_from(mail: &mut Mail, raw: Option<&[u8]>) {
     // An empty HTML kept is as good as none: some mail was cached with
     // one and nothing else.
     if mail.html.as_deref().is_some_and(str::is_empty) {
-        mail.html = None;
+        mail.html = crate::manage::model::OptText::NONE;
     }
     if mail.body.is_none()
         && mail.html.is_none()
@@ -6946,7 +7089,7 @@ fn fill_from(mail: &mut Mail, raw: Option<&[u8]>) {
         })
     {
         let mut a = Account::new(Provider::Imap);
-        a.id = mail.account.clone();
+        a.id = mail.account.to_string();
         if let Ok(parsed) = crate::sync::mime::parse_message(
             raw,
             &a,
@@ -7765,6 +7908,49 @@ mod tests {
         Ok((p, s))
     }
 
+    /// A list read again shares the rows still as stored with the one it
+    /// replaces, and reads only those that changed (or were changed in it).
+    #[test]
+    fn summary_rows_share_unchanged_rows() -> Result<()> {
+        let (p, store) = temp_store()?;
+        let mail = |id: &str, subject: &str, date: i64| Mail {
+            id: id.into(),
+            account: "a".into(),
+            subject: subject.into(),
+            date,
+            ..Default::default()
+        };
+        store.save_messages(&[
+            mail("1", "One", 3),
+            mail("2", "Two", 2),
+            mail("3", "Three", 1),
+        ])?;
+        let first = store.summary_rows("a", Folder::Inbox, &RowReuse::default())?;
+        assert_eq!(first.len(), 3);
+        assert!(first.iter().all(|r| r.source() != 0));
+        // "2" changes in the store; "3" changes in the list (marked read
+        // there, say): neither may be taken from the old list.
+        store.save_messages(&[mail("2", "Two, edited", 2)])?;
+        let mut old = first.clone();
+        old[2].unread = true;
+        assert_eq!(old[2].source(), 0, "a changed row forgets its source");
+        assert!(
+            !old[2].same_row(&first[2]),
+            "and is a copy, not the shared row"
+        );
+        let again = store.summary_rows("a", Folder::Inbox, &RowReuse::new(&old))?;
+        assert!(again[0].same_row(&first[0]), "unchanged: shared");
+        assert!(!again[1].same_row(&first[1]));
+        assert_eq!(again[1].subject, "Two, edited");
+        assert!(!again[2].same_row(&old[2]) && !again[2].same_row(&first[2]));
+        assert!(!again[2].unread, "as stored");
+        // Bodies never come with rows, shared or not.
+        assert!(again.iter().all(|r| r.body.is_none()));
+        drop(store);
+        let _ = std::fs::remove_dir_all(p);
+        Ok(())
+    }
+
     /// One reading connection is opened with the store; another only while
     /// reads overlap, closed again by `shrink_memory`, and reads go on.
     #[test]
@@ -8020,7 +8206,7 @@ mod tests {
             folder,
             date,
             unread,
-            body: Some("text".into()),
+            body: "text".into(),
             ..Mail::default()
         };
         let mut rows = vec![
@@ -8268,8 +8454,8 @@ mod tests {
             account: "a".into(),
             folder: Folder::Inbox,
             subject: "Hello".into(),
-            body: Some("The quokka report is attached.".into()),
-            html: Some("<p>The quokka report</p>".into()),
+            body: "The quokka report is attached.".into(),
+            html: "<p>The quokka report</p>".into(),
             date: 5,
             unread: true,
             ..Mail::default()
@@ -8295,7 +8481,7 @@ mod tests {
         store.save_messages(std::slice::from_ref(&m))?;
         assert_eq!(store.message("a:1")?.unwrap().body, m.body);
         // The text changed: searched by its new words.
-        m.body = Some("Now about wombats.".into());
+        m.body = "Now about wombats.".into();
         store.save_messages(std::slice::from_ref(&m))?;
         assert!(store.search_texts(&words(&["quokka"]), &[], 10)?.is_empty());
         assert_eq!(
@@ -8347,7 +8533,7 @@ mod tests {
             folder: Folder::Inbox,
             from: "ana@example.com".into(),
             subject: subject.into(),
-            body: Some(body.into()),
+            body: body.into(),
             date: 5,
             ..Mail::default()
         };
@@ -8536,7 +8722,7 @@ mod tests {
             folder: Folder::Inbox,
             subject: "Itinerary".into(),
             from: "ana@example.com".into(),
-            body: Some(body.into()),
+            body: body.into(),
             date: 1,
             ..Mail::default()
         };
@@ -8565,7 +8751,10 @@ mod tests {
         assert!(!p.join(vault::CONVERTING_FILE).exists());
         // Everything is read as before, and written as before.
         assert_eq!(
-            store.message("1")?.and_then(|m| m.body).as_deref(),
+            store
+                .message("1")?
+                .and_then(|m| m.body.into_option())
+                .as_deref(),
             Some("Meet at the zanzibarquay at noon")
         );
         assert!(store.raw("1")?.is_some());
@@ -8950,7 +9139,7 @@ mod tests {
             m.unread = i % 2 == 0;
             m.starred = i < 3;
             m.folder = Folder::Inbox;
-            m.body = Some(format!("body {i}"));
+            m.body = Some(format!("body {i}")).into();
         }
         s.save_messages(&ms)?;
         let starred = s.unread_summaries("demo", Folder::Starred)?;
@@ -9145,7 +9334,7 @@ mod tests {
             account: "a".into(),
             subject: subject.into(),
             from: "ana@example.com".into(),
-            body: Some(body.into()),
+            body: body.into(),
             date: 1,
             ..Mail::default()
         };
@@ -9639,10 +9828,10 @@ mod tests {
         for m in &mut ms {
             m.has_attachments = false;
             m.partial = false;
-            m.body = None;
+            m.body = crate::manage::model::OptText::NONE;
         }
         ms[0].partial = true;
-        ms[0].body = Some("Text read alone".into());
+        ms[0].body = "Text read alone".into();
         ms[1].has_attachments = true;
         s.save_messages(&ms)?;
         let ids = |prefetch| -> Result<Vec<String>> {

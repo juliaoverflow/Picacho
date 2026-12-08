@@ -215,6 +215,25 @@ impl Package<BufReader<File>> {
     pub fn open(path: &Path) -> Result<Self> {
         Self::read(BufReader::new(File::open(path)?))
     }
+
+    /// The model, ready to translate, its weights left in the file, mapped
+    /// (`local_ai::mapped`), where `load` would read them into memory.
+    pub fn load_mapped(self) -> Result<Translator> {
+        self.config.check().map_err(anyhow::Error::msg)?;
+        let (start, len) = self.gguf;
+        let file = self.reader.into_inner();
+        let (mut gguf, content) = crate::manage::local_ai::mapped::Gguf::open_part(
+            &file,
+            usize::try_from(start)?,
+            usize::try_from(len)?,
+        )?;
+        let tensors = gguf.all(&content, &candle_core::Device::Cpu)?;
+        Ok(Translator {
+            source: spm::Unigram::load(&self.source)?,
+            vocab: spm::Vocab::load(&self.vocab)?,
+            net: net::Network::from_tensors(self.config, tensors)?,
+        })
+    }
 }
 
 impl<R: Read + Seek> Package<R> {
@@ -275,73 +294,6 @@ impl<R: Read + Seek> Package<R> {
             gguf: gguf.context("the model has no weights")?,
             reader,
         })
-    }
-
-    /// The model, ready to translate.
-    pub fn load(self) -> Result<Translator> {
-        self.config.check().map_err(anyhow::Error::msg)?;
-        let (start, len) = self.gguf;
-        let mut weights = Window::new(self.reader, start, len)?;
-        Ok(Translator {
-            source: spm::Unigram::load(&self.source)?,
-            vocab: spm::Vocab::load(&self.vocab)?,
-            net: net::Network::read(self.config, &mut weights)?,
-        })
-    }
-}
-
-/// `len` bytes of `inner` from `start`, read as though they were all of
-/// it: GGUF's offsets and alignment count from the start of its own file.
-struct Window<R> {
-    inner: R,
-    start: u64,
-    len: u64,
-    pos: u64,
-}
-
-impl<R: Seek> Window<R> {
-    fn new(mut inner: R, start: u64, len: u64) -> std::io::Result<Self> {
-        inner.seek(SeekFrom::Start(start))?;
-        Ok(Self {
-            inner,
-            start,
-            len,
-            pos: 0,
-        })
-    }
-}
-
-impl<R: Read> Read for Window<R> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let left = self.len.saturating_sub(self.pos);
-        let n = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
-        if n == 0 {
-            return Ok(0);
-        }
-        let read = self.inner.read(&mut buf[..n])?;
-        self.pos += read as u64;
-        Ok(read)
-    }
-}
-
-impl<R: Seek> Seek for Window<R> {
-    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
-        let pos = match to {
-            SeekFrom::Start(n) => Some(n),
-            SeekFrom::End(d) => self.len.checked_add_signed(d),
-            SeekFrom::Current(d) => self.pos.checked_add_signed(d),
-        }
-        .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
-        self.inner
-            .seek(SeekFrom::Start(self.start.saturating_add(pos)))?;
-        self.pos = pos;
-        Ok(pos)
-    }
-
-    /// Where it is, without a seek: GGUF's reader asks before every
-    /// length it reads, and a seek empties a `BufReader`'s buffer.
-    fn stream_position(&mut self) -> std::io::Result<u64> {
-        Ok(self.pos)
     }
 }
 
@@ -457,7 +409,7 @@ fn loaded(store: &Store, pair: &'static Pair) -> Result<Shared> {
         )
     })?;
     let translator = package
-        .load()
+        .load_mapped()
         .with_context(|| t!("manage-translate-model-wont-load", model = pair.model.id))?;
     let translator = Arc::new(Mutex::new(translator));
     lock().push(Loaded {
@@ -629,25 +581,30 @@ mod tests {
         );
     }
 
-    /// A part of a file reads as a file of its own (GGUF counts its
-    /// offsets from its start), and a package's parts are found in it
-    /// without its weights being read.
+    /// A package installed here (`PICACHO_ENVOY_MODEL`, its path; Chinese
+    /// into English, or set `PICACHO_ENVOY_TEXT` and `PICACHO_ENVOY_EXPECT`)
+    /// translates with its weights mapped.
+    #[test]
+    #[ignore]
+    fn real_package_translates_mapped() {
+        let Some(path) = std::env::var_os("PICACHO_ENVOY_MODEL") else {
+            eprintln!("PICACHO_ENVOY_MODEL isn't set");
+            return;
+        };
+        let text = std::env::var("PICACHO_ENVOY_TEXT").unwrap_or("谢谢你的快速回复。".into());
+        let expect = std::env::var("PICACHO_ENVOY_EXPECT").unwrap_or("thank".into());
+        let mut translator = Package::open(Path::new(&path))
+            .unwrap()
+            .load_mapped()
+            .unwrap();
+        let out = translator.text(&text, None).unwrap();
+        eprintln!("{out}");
+        assert!(out.to_lowercase().contains(&expect), "{out}");
+    }
+
+    /// A package's parts are found in it without its weights being read.
     #[test]
     fn a_package_is_read_in_place() {
-        let mut inner = std::io::Cursor::new(b"0123456789abcdef".to_vec());
-        inner.set_position(3);
-        let mut w = Window::new(inner, 4, 8).unwrap();
-        let mut all = Vec::new();
-        w.read_to_end(&mut all).unwrap();
-        assert_eq!(all, b"456789ab");
-        assert_eq!(w.stream_position().unwrap(), 8);
-        assert_eq!(w.seek(SeekFrom::End(-3)).unwrap(), 5);
-        let mut three = [0; 3];
-        w.read_exact(&mut three).unwrap();
-        assert_eq!(&three, b"9ab");
-        assert_eq!(w.seek(SeekFrom::Current(-8)).unwrap(), 0);
-        assert!(w.seek(SeekFrom::Current(-1)).is_err());
-
         let mut file = MAGIC.to_vec();
         let config = br#"{"vocab_size":4,"max_position_embeddings":8,"encoder_layers":1,"encoder_attention_heads":1,"decoder_layers":1,"decoder_attention_heads":1,"activation_function":"swish","d_model":32,"decoder_start_token_id":0,"scale_embedding":false,"pad_token_id":0,"eos_token_id":1}"#;
         for (name, data) in [
@@ -680,7 +637,7 @@ mod tests {
             eprintln!("{} isn't packed here; skipped", path.display());
             return;
         };
-        let mut translator = package.load().unwrap();
+        let mut translator = package.load_mapped().unwrap();
         let japanese = translator
             .text("Thank you for your quick answer.", None)
             .unwrap();
@@ -697,7 +654,7 @@ mod tests {
             eprintln!("{} isn't packed here; skipped", path.display());
             return;
         };
-        let mut translator = package.load().unwrap();
+        let mut translator = package.load_mapped().unwrap();
         let polish = translator
             .text("Thank you for your quick answer.", pair.token)
             .unwrap();

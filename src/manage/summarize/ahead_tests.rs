@@ -61,14 +61,14 @@ fn mail(
 ) -> Mail {
     let mut m = Mail {
         id: format!("{}:INBOX:1:{n}", a.id),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         uid: n,
         from: "Ana <ana@example.org>".into(),
         sender: "Ana".into(),
         subject: subject.into(),
-        body: body.map(Into::into),
+        body: body.map(String::from).into(),
         unread: true,
         date: chrono::Utc::now().timestamp() - age,
         message_id: format!("<{n}@example.org>"),
@@ -106,16 +106,40 @@ fn nothing_is_noted_while_summaries_or_arrivals_are_off() {
     let a = account(&b.store, Provider::Imap);
     let m = mail(&a, 1, "Plans", "", Some(&long("offsite")), 60);
     let listed = [m];
-    assert_eq!(note(&b.store, &a, &[&listed[0]], &listed), 0);
+    assert_eq!(
+        note(
+            &b.store,
+            &a,
+            &[&listed[0]],
+            &crate::manage::model::refs(&listed)
+        ),
+        0
+    );
     turn_on(&b.store);
     assert!(enabled(&b.store));
     set_enabled(&b.store, false).unwrap();
     assert!(!enabled(&b.store));
-    assert_eq!(note(&b.store, &a, &[&listed[0]], &listed), 0);
+    assert_eq!(
+        note(
+            &b.store,
+            &a,
+            &[&listed[0]],
+            &crate::manage::model::refs(&listed)
+        ),
+        0
+    );
     assert!(queued(&b.store).is_empty());
     // On with summaries unless turned off.
     set_enabled(&b.store, true).unwrap();
-    assert_eq!(note(&b.store, &a, &[&listed[0]], &listed), 1);
+    assert_eq!(
+        note(
+            &b.store,
+            &a,
+            &[&listed[0]],
+            &crate::manage::model::refs(&listed)
+        ),
+        1
+    );
     // Turned off, what waited goes.
     set_enabled(&b.store, false).unwrap();
     assert!(queued(&b.store).is_empty());
@@ -134,7 +158,10 @@ fn arrivals_are_noted_by_thread_newest_first() {
     let listed = vec![lone.clone(), reply.clone(), first.clone()];
     // Both messages of one thread arrived: one thread.
     let arrived: Vec<&Mail> = listed.iter().collect();
-    assert_eq!(note(&b.store, &a, &arrived, &listed), 2);
+    assert_eq!(
+        note(&b.store, &a, &arrived, &crate::manage::model::refs(&listed)),
+        2
+    );
     let waiting = queued(&b.store);
     assert_eq!(waiting.len(), 2);
     // The newest thread is taken first.
@@ -157,7 +184,12 @@ fn a_thread_with_a_new_message_waits_as_it_is_now() {
     let a = account(&b.store, Provider::Imap);
     let first = mail(&a, 1, "Plans", "", Some(&long("offsite")), 3600);
     let listed = vec![first.clone()];
-    note(&b.store, &a, &[&listed[0]], &listed);
+    note(
+        &b.store,
+        &a,
+        &[&listed[0]],
+        &crate::manage::model::refs(&listed),
+    );
     let before = queued(&b.store).remove(0);
     assert!(
         b.store
@@ -174,7 +206,12 @@ fn a_thread_with_a_new_message_waits_as_it_is_now() {
         60,
     );
     let listed = vec![reply.clone(), first.clone()];
-    note(&b.store, &a, &[&listed[0]], &listed);
+    note(
+        &b.store,
+        &a,
+        &[&listed[0]],
+        &crate::manage::model::refs(&listed),
+    );
     let waiting = queued(&b.store);
     assert_eq!(waiting.len(), 1);
     assert_eq!(waiting[0].key, before.key);
@@ -221,7 +258,7 @@ fn a_pass_writes_the_newest_threads_up_to_its_limit() {
         .collect();
     b.store.save_messages(&listed).unwrap();
     let arrived: Vec<&Mail> = listed.iter().collect();
-    note(&b.store, &a, &arrived, &listed);
+    note(&b.store, &a, &arrived, &crate::manage::model::refs(&listed));
     let mut asked = Asked::new();
     let limit = Limit {
         summaries: 2,
@@ -262,7 +299,12 @@ fn a_conversation_is_summarized_as_a_thread() {
     );
     let listed = vec![reply.clone(), first.clone()];
     b.store.save_messages(&listed).unwrap();
-    note(&b.store, &a, &[&listed[0]], &listed);
+    note(
+        &b.store,
+        &a,
+        &[&listed[0]],
+        &crate::manage::model::refs(&listed),
+    );
     let mut asked = Asked::new();
     let worked = drain(
         &b,
@@ -294,7 +336,10 @@ fn short_gone_and_spam_threads_are_settled_without_the_model() {
     spam.folder = Folder::Junk;
     b.store.save_messages(&[short, spam]).unwrap();
     let arrived: Vec<&Mail> = listed.iter().collect();
-    assert_eq!(note(&b.store, &a, &arrived, &listed), 3);
+    assert_eq!(
+        note(&b.store, &a, &arrived, &crate::manage::model::refs(&listed)),
+        3
+    );
     let mut asked = Asked::new();
     let worked = drain(
         &b,
@@ -308,7 +353,12 @@ fn short_gone_and_spam_threads_are_settled_without_the_model() {
     // A removed account's threads go with it.
     let other = mail(&a, 4, "Plans", "", Some(&long("offsite")), 60);
     b.store.save_messages(std::slice::from_ref(&other)).unwrap();
-    note(&b.store, &a, &[&other], std::slice::from_ref(&other));
+    note(
+        &b.store,
+        &a,
+        &[&other],
+        &crate::manage::model::refs(std::slice::from_ref(&other)),
+    );
     b.store.remove_account(&a.id).unwrap();
     assert!(queued(&b.store).is_empty());
     drop(b);
@@ -325,7 +375,12 @@ fn mail_without_its_text_is_tried_again_then_left_to_the_reader() {
     b.store
         .save_messages(std::slice::from_ref(&headers))
         .unwrap();
-    note(&b.store, &a, &[&headers], std::slice::from_ref(&headers));
+    note(
+        &b.store,
+        &a,
+        &[&headers],
+        &crate::manage::model::refs(std::slice::from_ref(&headers)),
+    );
     let limit = Limit {
         summaries: 8,
         fetch: false,
@@ -352,7 +407,12 @@ fn a_pass_cut_short_leaves_the_thread_waiting() {
     let a = account(&b.store, Provider::Imap);
     let m = mail(&a, 1, "Plans", "", Some(&long("offsite")), 60);
     b.store.save_messages(std::slice::from_ref(&m)).unwrap();
-    note(&b.store, &a, &[&m], std::slice::from_ref(&m));
+    note(
+        &b.store,
+        &a,
+        &[&m],
+        &crate::manage::model::refs(std::slice::from_ref(&m)),
+    );
     // Stopped before it starts: nothing asked.
     let mut asked = Asked::new();
     let worked = drain(
@@ -396,7 +456,12 @@ fn encrypted_mailboxes_are_summarized_in_memory_only() {
     let a = account(&b.store, Provider::Proton);
     let m = mail(&a, 1, "Plans", "", Some(&long("offsite")), 60);
     b.store.save_messages(std::slice::from_ref(&m)).unwrap();
-    note(&b.store, &a, &[&m], std::slice::from_ref(&m));
+    note(
+        &b.store,
+        &a,
+        &[&m],
+        &crate::manage::model::refs(std::slice::from_ref(&m)),
+    );
     // A desktop's background process quits before it would be read: left
     // to the reader.
     let desktop = Limit {
@@ -407,7 +472,12 @@ fn encrypted_mailboxes_are_summarized_in_memory_only() {
     let worked = drain(&b, desktop, &AtomicBool::new(false), stand_in(&mut asked));
     assert!(asked.is_empty());
     assert_eq!(worked.settled, 1);
-    note(&b.store, &a, &[&m], std::slice::from_ref(&m));
+    note(
+        &b.store,
+        &a,
+        &[&m],
+        &crate::manage::model::refs(std::slice::from_ref(&m)),
+    );
     let mut asked = Asked::new();
     let brief = Limit::BRIEF;
     drain(&b, brief, &AtomicBool::new(false), stand_in(&mut asked));
@@ -424,7 +494,12 @@ fn work_waits_for_a_ready_service_and_forgets_when_off() {
     let a = account(&b.store, Provider::Imap);
     let m = mail(&a, 1, "Plans", "", Some(&long("offsite")), 60);
     b.store.save_messages(std::slice::from_ref(&m)).unwrap();
-    note(&b.store, &a, &[&m], std::slice::from_ref(&m));
+    note(
+        &b.store,
+        &a,
+        &[&m],
+        &crate::manage::model::refs(std::slice::from_ref(&m)),
+    );
     assert!(waiting(&b.store));
     if summaries::ready(&b.store, "en").is_empty() {
         // Nothing is downloaded for it: the thread waits.
@@ -451,7 +526,12 @@ fn turning_summaries_off_forgets_what_waits() {
     turn_on(&b.store);
     let a = account(&b.store, Provider::Imap);
     let m = mail(&a, 1, "Plans", "", Some(&long("offsite")), 60);
-    note(&b.store, &a, &[&m], std::slice::from_ref(&m));
+    note(
+        &b.store,
+        &a,
+        &[&m],
+        &crate::manage::model::refs(std::slice::from_ref(&m)),
+    );
     assert_eq!(queued(&b.store).len(), 1);
     summaries::turn_off(&b.store).unwrap();
     assert!(queued(&b.store).is_empty());
@@ -468,7 +548,10 @@ fn one_check_notes_its_newest_threads_only() {
         .map(|n| mail(&a, n, &format!("Topic {n}"), "", None, 4000 - i64::from(n)))
         .collect();
     let arrived: Vec<&Mail> = listed.iter().collect();
-    assert_eq!(note(&b.store, &a, &arrived, &listed), NOTED);
+    assert_eq!(
+        note(&b.store, &a, &arrived, &crate::manage::model::refs(&listed)),
+        NOTED
+    );
     let waiting = queued(&b.store);
     assert_eq!(waiting.len(), NOTED);
     assert_eq!(waiting[0].ids, [listed[39].id.clone()]);

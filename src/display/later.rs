@@ -65,13 +65,15 @@ impl MailApp {
     pub(super) fn snoozable(&self, ids: Vec<String>) -> Vec<String> {
         let ids: HashSet<String> = ids.into_iter().collect();
         self.messages
+            .entries()
             .iter()
-            .filter(|m| ids.contains(&m.id) && !m.pending)
+            .filter(|m| ids.contains(&*m.id) && !m.pending())
             .filter(|m| {
-                self.account_of(m)
-                    .is_some_and(|a| a.provider != Provider::Pop3)
+                self.accounts
+                    .iter()
+                    .any(|a| a.id == m.account() && a.provider != Provider::Pop3)
             })
-            .map(|m| m.id.clone())
+            .map(|m| m.id.to_string())
             .collect()
     }
     /// The snooze dialog: the picker.
@@ -82,12 +84,17 @@ impl MailApp {
         }
     }
     pub(super) fn snooze(&mut self, ids: Vec<String>, until: i64, cx: &mut Context<Self>) {
+        if self.wait_for_rows(&ids, cx, {
+            let ids = ids.clone();
+            move |this, cx| this.snooze(ids, until, cx)
+        }) {
+            return;
+        }
         let ids: HashSet<String> = ids.into_iter().collect();
         let chosen: Vec<Mail> = self
             .messages
-            .iter()
-            .filter(|m| ids.contains(&m.id))
-            .cloned()
+            .picked_rows(|m| ids.contains(&*m.id))
+            .map(|m| m.to_mail())
             .collect();
         let mut groups: Vec<(Account, Vec<Mail>)> = vec![];
         for m in chosen {
@@ -101,7 +108,7 @@ impl MailApp {
         }
         // They leave the list at once; a failure brings them back.
         if self.folder != Folder::All {
-            self.messages.retain(|m| !ids.contains(&m.id));
+            self.messages.retain(|m| !ids.contains(&*m.id));
         }
         if self.selected.as_ref().is_some_and(|s| ids.contains(s)) {
             self.selected = None;
@@ -168,7 +175,7 @@ impl MailApp {
             return None;
         }
         self.snoozed
-            .get(&m.account)?
+            .get(&*m.account)?
             .iter()
             .find(|s| s.message_id == m.message_id)
             .map(|s| s.until)
@@ -322,7 +329,7 @@ impl MailApp {
                 "unsnooze",
                 t!("later-unsnooze"),
                 "inbox",
-                Action::Unsnooze(m.account.clone(), m.message_id.clone()),
+                Action::Unsnooze(m.account.to_string(), m.message_id.clone()),
                 false,
                 cx,
             )
@@ -435,7 +442,7 @@ impl MailApp {
     /// searched for it (`thread:…`) here and on the server, which finds
     /// what isn't downloaded or listed.
     pub(super) fn search_conversation(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(m) = self.messages.iter().find(|m| m.id == id) else {
+        let Some(m) = self.messages.find(id) else {
             return;
         };
         if !self.searches_conversation(m) {
@@ -447,7 +454,7 @@ impl MailApp {
         let account = m.account.clone();
         let all = Mailbox::from(Folder::All);
         if self.account.as_deref() != Some(account.as_str()) || self.mailbox() != all {
-            self.open_mailbox(Some(account), all, w, cx);
+            self.open_mailbox(Some(account.to_string()), all, w, cx);
         }
         self.handle(Action::SearchFor(query), w, cx);
         self.search_server(cx);
@@ -611,12 +618,11 @@ impl MailApp {
                 search.total = found.total;
                 search.ids = found.mails.iter().map(|m| m.id.clone()).collect();
                 let found = self.backend.with_readable_previews(found.mails);
-                let listed: HashSet<&str> = self.messages.iter().map(|m| m.id.as_str()).collect();
                 let new: Vec<Mail> = found
                     .into_iter()
-                    .filter(|m| !listed.contains(m.id.as_str()))
+                    .filter(|m| !self.messages.contains(&m.id))
                     .collect();
-                self.messages.extend(new);
+                self.messages.extend(new.into_iter().map(MailRow::new));
                 self.list_revision += 1;
             }
             Err(e) => search.error = Some(format!("{e:#}")),
@@ -848,15 +854,13 @@ impl MailApp {
         )
     }
     pub(super) fn answer_receipt(&mut self, id: String, send: bool, cx: &mut Context<Self>) {
-        let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
+        let Some(m) = self.messages.find(&id).cloned() else {
             return;
         };
         let Some(a) = self.account_of(&m) else {
             return;
         };
-        for x in self.messages.iter_mut().filter(|x| x.id == id) {
-            x.mdn_sent = true;
-        }
+        self.messages.update(&id, |x| x.mdn_sent = true);
         let account_id = a.id.clone();
         self.task(
             cx,
@@ -872,9 +876,7 @@ impl MailApp {
                 Ok(()) => {}
                 Err(e) => {
                     let _ = &account_id;
-                    for x in this.messages.iter_mut().filter(|x| x.id == id) {
-                        x.mdn_sent = false;
-                    }
+                    this.messages.update(&id, |x| x.mdn_sent = false);
                     this.notice(
                         t!("later-the-read-receipt-wasnt-sent", e = format!("{:#}", e)),
                         true,

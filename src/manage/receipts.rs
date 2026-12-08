@@ -20,7 +20,6 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::LazyLock;
 
 /// An amount of money, in hundredths of its currency's unit (also for
 /// currencies without a minor unit, such as yen, which `Amount::show`
@@ -307,8 +306,9 @@ const RECEIPT_SENDERS: &[&str] = &[
 /// Subjects that make a message a purchase's receipt, lowercase: phrases
 /// said only of a purchase made, each with word boundaries ("receipt" but
 /// not "PleaseConfirmReceipt"), in several languages.
-static PURCHASE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static PURCHASE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?ix)
         \breceipts?\b
         | \binvoice\b
@@ -335,12 +335,15 @@ static PURCHASE: LazyLock<Regex> = LazyLock::new(|| {
         ",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// Subjects that make a message a refund's receipt: money given back, not
 /// asked for ("refund request") nor offered ("your tax refund").
-static REFUND: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static REFUND: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?ix)
         \brefund\s+(?:issued|confirm(?:ation|ed)?|notification|successful|processed|complete[d]?|on\s+order|for\b|from\b)
         | \brefund\s+(?:has|was|is)\s+(?:been\s+)?(?:issued|processed|complete|sent)
@@ -352,14 +355,17 @@ static REFUND: LazyLock<Regex> = LazyLock::new(|| {
         ",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// Words in a subject that make a message no receipt, though it reads like
 /// one: money still owed or not taken, a reminder, an order still to be
 /// made or on its way (the Packages section's), an offer, a reward, a
 /// card's bill, spam.
-static NOT_RECEIPT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static NOT_RECEIPT: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?ix)
         ^\s*(?:re|fwd?|aw|wg|tr|sv|vs)\s*(?:\[\d+\])?\s*:
         | \b(?:read|return|delivery)\s+receipt\b | \bconfirm\s+receipt\b | \breceipt\s+confirmation\b
@@ -384,17 +390,19 @@ static NOT_RECEIPT: LazyLock<Regex> = LazyLock::new(|| {
         ",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// Whether a message is no receipt whatever it says: its subject says so
 /// (`NOT_RECEIPT`), it is news of a parcel on its way, or its sender is a
 /// bank or card (a card's bill paid is no purchase).
 fn rejected(subject: &str, from: &str) -> bool {
-    if NOT_RECEIPT.is_match(subject) {
+    if NOT_RECEIPT.get().is_match(subject) {
         return true;
     }
     // "Your refund from … is on the way" is money, not a parcel.
-    if !REFUND.is_match(subject)
+    if !REFUND.get().is_match(subject)
         && crate::manage::parcels::status_in(subject, "")
             .is_some_and(|st| st != crate::manage::parcels::Status::Processing)
     {
@@ -462,9 +470,9 @@ fn mixed_scripts(subject: &str) -> bool {
 
 /// What a subject says the message is a receipt of, if it says.
 fn subject_kind(subject: &str) -> Option<Kind> {
-    if REFUND.is_match(subject) {
+    if REFUND.get().is_match(subject) {
         Some(Kind::Refund)
-    } else if PURCHASE.is_match(subject) {
+    } else if PURCHASE.get().is_match(subject) {
         Some(Kind::Purchase)
     } else {
         None
@@ -513,16 +521,19 @@ fn card_issuer(name: &str) -> bool {
 /// Who a subject says was paid: "Receipt for your payment to Example Games Inc.",
 /// "Receipt: you paid Acme Inc", "You have a refund from Example Home", "Your
 /// receipt from Example Store.", "Invoice #C1234 from ACME".
-static PAYEE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static PAYEE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r"(?i)\b(?:payment\s+to|you\s+paid|refund\s+from|receipt\s+from|invoice\s+(?:\S+\s+)?from|order\s+from|purchase\s+from)\s+(?P<name>[^#|()\[\]]{2,60}?)\s*(?:[#|(\[]|[.!]?\s*$|\s+-\s|\s+(?:is|has|was|are|have)\s)",
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// Who was paid, as the subject names them.
 fn payee_in(subject: &str) -> Option<String> {
-    let name = PAYEE.captures(subject)?["name"]
+    let name = PAYEE.get().captures(subject)?["name"]
         .trim()
         .trim_end_matches(['.', ','])
         .to_owned();
@@ -564,14 +575,17 @@ const CODES: &[&str] = &[
 
 /// An amount with its currency on either side: "$1,234.56", "12,50 €",
 /// "EUR 12.50", "USD $12.50", "-$5.00".
-static MONEY: LazyLock<Regex> = LazyLock::new(|| {
-    let signs = r"US\$|CA\$|AU\$|NZ\$|HK\$|R\$|C\$|A\$|\$|€|£|¥|₹|₩|zł";
-    let codes = CODES.join("|");
-    Regex::new(&format!(
+static MONEY: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        let signs = r"US\$|CA\$|AU\$|NZ\$|HK\$|R\$|C\$|A\$|\$|€|£|¥|₹|₩|zł";
+        let codes = CODES.join("|");
+        Regex::new(&format!(
         r"(?i)^[\s:\-–=]*(?:(?P<pre>(?:{codes})\s?(?:{signs})?|{signs})\s?)?(?P<neg>[-−])?\s?(?:(?P<pre2>{signs})\s?)?(?P<num>\d{{1,3}}(?:[,.' \u{{a0}}]\d{{3}})+(?:[.,]\d{{1,2}})?|\d+(?:[.,]\d{{1,2}})?)(?:\s?(?P<post>{signs}|\b(?:{codes})\b))?"
     ))
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// Labels before a total, strongest first: a message giving "Total" for
 /// each item and "Order total" once means the latter.
@@ -608,18 +622,21 @@ const TOTAL_LABELS: &[&[&str]] = &[
 
 /// A label, then up to a few words or a parenthesis before the amount
 /// ("Total (2 items):", "Order total incl. VAT:").
-static LABEL: LazyLock<Regex> = LazyLock::new(|| {
-    let labels: Vec<String> = TOTAL_LABELS
-        .iter()
-        .flat_map(|l| l.iter())
-        .map(|l| regex::escape(l))
-        .collect();
-    Regex::new(&format!(
+static LABEL: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        let labels: Vec<String> = TOTAL_LABELS
+            .iter()
+            .flat_map(|l| l.iter())
+            .map(|l| regex::escape(l))
+            .collect();
+        Regex::new(&format!(
         r"(?i)\b(?P<label>{})\b\*?(?:\s*\([^)\n]{{0,30}}\))?(?:[ \t]+(?:incl\.?|including|inkl\.?|with|after)[^:\n\d$€£¥]{{0,24}})?[ \t]*:?",
         labels.join("|")
     ))
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// How much of a message's text is read for its total: receipts give it
 /// near the top; their footers' small print is noise.
@@ -631,7 +648,7 @@ fn total_in(subject: &str, text: &str) -> Option<Amount> {
     let head: String = text.chars().take(TOTAL_TEXT).collect();
     let mut best: Option<(usize, Amount)> = None;
     for s in [head.as_str(), subject] {
-        for caps in LABEL.captures_iter(s) {
+        for caps in LABEL.get().captures_iter(s) {
             let label = caps["label"].to_lowercase();
             let Some(rank) = TOTAL_LABELS
                 .iter()
@@ -658,17 +675,20 @@ fn total_in(subject: &str, text: &str) -> Option<Amount> {
 
 /// Words that may stand between a total's label and its amount: "Total /
 /// includes all fees, taxes and discounts $86.12".
-static FILLER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^\s*(?:incl\.?|includ\w*|inkl\.?|with|after|before)\b[^\n\d$€£¥:]{0,60}:?")
-        .expect("pattern")
-});
+static FILLER: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(r"(?i)^\s*(?:incl\.?|includ\w*|inkl\.?|with|after|before)\b[^\n\d$€£¥:]{0,60}:?")
+            .expect("pattern")
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// The amount just after a label (maybe on the next line, a table's
 /// cell), or after a few words saying what it includes.
 fn amount_after(rest: &str) -> Option<Amount> {
     let near: String = rest.chars().take(40).collect();
     money_at(&near).or_else(|| {
-        let skipped = FILLER.find(rest)?.end();
+        let skipped = FILLER.get().find(rest)?.end();
         let near: String = rest[skipped..].chars().take(40).collect();
         money_at(&near)
     })
@@ -705,7 +725,7 @@ fn column_amount(s: &str, start: usize, end: usize) -> Option<Amount> {
         .filter(|l| !l.trim().is_empty())
         .map_while(|l| {
             let l = l.trim();
-            if FREE.is_match(l) {
+            if FREE.get().is_match(l) {
                 Some(None)
             } else {
                 money_at(l).filter(|_| l.chars().count() <= 24).map(Some)
@@ -723,24 +743,28 @@ fn column_amount(s: &str, start: usize, end: usize) -> Option<Amount> {
 }
 
 /// What stands in an amount's place in a column: nothing charged.
-static FREE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^(?:free|included|n/a|—|-|gratis|kostenlos|gratuit)$").expect("pattern")
-});
+static FREE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || Regex::new(r"(?i)^(?:free|included|n/a|—|-|gratis|kostenlos|gratuit)$").expect("pattern"),
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// Whether a line is a label in a column of them: a few words, no amount.
 fn column_label(line: &str) -> bool {
     let line = line.trim();
     line.chars().count() <= 32
         && line.chars().any(char::is_alphabetic)
-        && !FREE.is_match(line)
-        && !MONEY_ANYWHERE.is_match(line)
+        && !FREE.get().is_match(line)
+        && !MONEY_ANYWHERE.get().is_match(line)
 }
 
 /// An amount anywhere in a line.
-static MONEY_ANYWHERE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:[$€£¥₹₩]|\b(?:usd|eur|gbp|cad|aud|jpy|chf)\b)\s?-?\d|\d\s?(?:€|\b(?:usd|eur|gbp)\b)")
+static MONEY_ANYWHERE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(r"(?i)(?:[$€£¥₹₩]|\b(?:usd|eur|gbp|cad|aud|jpy|chf)\b)\s?-?\d|\d\s?(?:€|\b(?:usd|eur|gbp)\b)")
         .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// The amount, with a currency, at the start of `s`.
 fn money_at(s: &str) -> Option<Amount> {
@@ -749,7 +773,7 @@ fn money_at(s: &str) -> Option<Amount> {
 
 /// The amount, with a currency, at the start of `s`, and where it ends.
 fn money_span(s: &str) -> Option<(Amount, usize)> {
-    let caps = MONEY.captures(s)?;
+    let caps = MONEY.get().captures(s)?;
     let end = caps.get(0)?.end();
     let sign = caps
         .name("pre")
@@ -794,7 +818,7 @@ fn lines_in(text: &str, total: Option<&Amount>) -> Vec<Line> {
         if let Some((label, amount)) = labelled_amount(line) {
             // "Total" above "Includes all fees and taxes $86.12".
             let label = match labels.last() {
-                Some((_, above)) if FILLER.is_match(label) => *above,
+                Some((_, above)) if FILLER.get().is_match(label) => *above,
                 _ => label,
             };
             push_pair(&mut pairs, n, label, Some(amount));
@@ -914,7 +938,7 @@ fn flush_columns(
 
 /// A line that is only an amount (or "Free" in an amount's place).
 fn amount_line(line: &str) -> Option<Option<Amount>> {
-    if FREE.is_match(line) {
+    if FREE.get().is_match(line) {
         return Some(None);
     }
     if line.chars().count() > 24 {
@@ -953,7 +977,7 @@ fn labelled_amount(line: &str) -> Option<(&str, Amount)> {
 /// A line that may be a label over (or beside) an amount: a few words,
 /// no amount.
 fn line_label(line: &str) -> bool {
-    line.chars().count() <= 60 && label_like(line) && !MONEY_ANYWHERE.is_match(line)
+    line.chars().count() <= 60 && label_like(line) && !MONEY_ANYWHERE.get().is_match(line)
 }
 
 /// Whether text reads like a receipt's label rather than a sentence that
@@ -965,7 +989,7 @@ fn label_like(label: &str) -> bool {
         // Sentences, but not "Total (incl. VAT)".
         && !(label.contains(". ") && words > 5)
         && !label.ends_with(['.', '!', '?'])
-        && !FREE.is_match(label)
+        && !FREE.get().is_match(label)
 }
 
 /// A label as listed: without the colon, dashes and stars around it, its
@@ -979,47 +1003,54 @@ fn clean_label(label: &str) -> String {
 }
 
 /// Words that make a label each kind of line, strongest first.
-static LINE_KINDS: LazyLock<Vec<(LineKind, Regex)>> = LazyLock::new(|| {
-    let kind = |k, words: &str| {
-        (
-            k,
-            Regex::new(&format!(r"(?i)\b(?:{words})")).expect("pattern"),
-        )
-    };
-    vec![
-        kind(
-            LineKind::Subtotal,
-            r"sub-?\s?total|zwischensumme|sous-total|subtotale|before\s+tax|pre-?tax|items?\s+total|merchandise\s+total",
-        ),
-        kind(
-            LineKind::Discount,
-            r"discount|coupon|promo|savings|saved|you\s+save|gift\s*card|store\s+credit|credit\s+applied|rebate|voucher|reward|rabatt|gutschein|descuento|remise|réduction|sconto|korting",
-        ),
-        kind(
-            LineKind::Tax,
-            r"tax(?:es)?\b|vat\b|gst\b|hst\b|pst\b|qst\b|mwst|ust\b|iva\b|tva\b|btw\b|steuer|impuesto|taxe|imposta",
-        ),
-        kind(
-            LineKind::Tip,
-            r"tip\b|tips\b|gratuity|trinkgeld|propina|pourboire|mancia",
-        ),
-        kind(
-            LineKind::Shipping,
-            r"shipping|delivery|postage|handling|freight|versand|env[ií]o|livraison|spedizione|verzending|porto\b",
-        ),
-        kind(
-            LineKind::Fee,
-            r"fees?\b|service\s+charge|surcharge|deposit|gebühr|frais|cargo\b|commissione",
-        ),
-    ]
-});
+static LINE_KINDS: crate::manage::memory::Expiring<Vec<(LineKind, Regex)>> =
+    crate::manage::memory::Expiring::new(
+        || {
+            let kind = |k, words: &str| {
+                (
+                    k,
+                    Regex::new(&format!(r"(?i)\b(?:{words})")).expect("pattern"),
+                )
+            };
+            vec![
+                kind(
+                    LineKind::Subtotal,
+                    r"sub-?\s?total|zwischensumme|sous-total|subtotale|before\s+tax|pre-?tax|items?\s+total|merchandise\s+total",
+                ),
+                kind(
+                    LineKind::Discount,
+                    r"discount|coupon|promo|savings|saved|you\s+save|gift\s*card|store\s+credit|credit\s+applied|rebate|voucher|reward|rabatt|gutschein|descuento|remise|réduction|sconto|korting",
+                ),
+                kind(
+                    LineKind::Tax,
+                    r"tax(?:es)?\b|vat\b|gst\b|hst\b|pst\b|qst\b|mwst|ust\b|iva\b|tva\b|btw\b|steuer|impuesto|taxe|imposta",
+                ),
+                kind(
+                    LineKind::Tip,
+                    r"tip\b|tips\b|gratuity|trinkgeld|propina|pourboire|mancia",
+                ),
+                kind(
+                    LineKind::Shipping,
+                    r"shipping|delivery|postage|handling|freight|versand|env[ií]o|livraison|spedizione|verzending|porto\b",
+                ),
+                kind(
+                    LineKind::Fee,
+                    r"fees?\b|service\s+charge|surcharge|deposit|gebühr|frais|cargo\b|commissione",
+                ),
+            ]
+        },
+        crate::manage::memory::REGEX_IDLE,
+    );
 
 /// What a line's label says it is.
 fn line_kind(label: &str) -> LineKind {
     // "Order total (incl. VAT)" is a total, not a tax.
     let label = label.split(['(', '[']).next().unwrap_or(label);
-    let label = FILLER_IN.find(label).map_or(label, |m| &label[..m.start()]);
-    if let Some((kind, _)) = LINE_KINDS.iter().find(|(_, re)| re.is_match(label)) {
+    let label = FILLER_IN
+        .get()
+        .find(label)
+        .map_or(label, |m| &label[..m.start()]);
+    if let Some((kind, _)) = LINE_KINDS.get().iter().find(|(_, re)| re.is_match(label)) {
         return *kind;
     }
     let lower = label.to_lowercase();
@@ -1038,9 +1069,13 @@ fn line_kind(label: &str) -> LineKind {
 }
 
 /// Words in a label saying what its amount includes.
-static FILLER_IN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\s(?:incl\.?|including|includes|inkl\.?|with|after)(?:\s|$)").expect("pattern")
-});
+static FILLER_IN: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(r"(?i)\s(?:incl\.?|including|includes|inkl\.?|with|after)(?:\s|$)")
+            .expect("pattern")
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 
 /// The code a sign or code beside an amount stands for: "USD $" is USD.
 fn currency_of(sign: &str) -> Option<String> {
@@ -1116,12 +1151,15 @@ fn group_thousands(n: u64) -> String {
 }
 
 /// JSON-LD blocks in HTML.
-static JSON_LD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
+static JSON_LD: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || {
+        Regex::new(
         r#"(?is)<script\b[^>]*\btype\s*=\s*["']?application/ld\+json["']?[^>]*>(.*?)</script\s*>"#,
     )
     .expect("pattern")
-});
+    },
+    crate::manage::memory::REGEX_IDLE,
+);
 /// How deep the markup is followed.
 const MAX_DEPTH: usize = 8;
 
@@ -1129,7 +1167,7 @@ const MAX_DEPTH: usize = 8;
 /// tells of. An order whose status says it is on its way or delivered is
 /// shipping news, not a receipt.
 pub fn from_markup(html: &str) -> Option<Receipt> {
-    for caps in JSON_LD.captures_iter(html) {
+    for caps in JSON_LD.get().captures_iter(html) {
         let raw = caps[1]
             .trim()
             .trim_start_matches("<!--")
@@ -1838,8 +1876,8 @@ mod store_tests {
             sender: "Shop".into(),
             subject: subject.into(),
             date: now,
-            body: body.map(Into::into),
-            html: html.map(Into::into),
+            body: body.map(String::from).into(),
+            html: html.map(String::from).into(),
             message_id: format!("<{id}@shop.example>"),
             ..Mail::default()
         };

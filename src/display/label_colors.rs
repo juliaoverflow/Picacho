@@ -131,10 +131,10 @@ impl MailApp {
     }
 
     /// One of `m`'s labels as shown (and as colored): Gmail's decoded.
-    pub(super) fn shown_label<'a>(&self, m: &Mail, label: &'a str) -> Cow<'a, str> {
+    pub(super) fn shown_label<'a>(&self, account: &str, label: &'a str) -> Cow<'a, str> {
         // Only names with `&` are encoded; most aren't, so the account
         // isn't looked up for every row.
-        if label.contains('&') && self.gmail_account(&m.account) {
+        if label.contains('&') && self.gmail_account(account) {
             Cow::Owned(crate::sync::transport::decode_name(label))
         } else {
             Cow::Borrowed(label)
@@ -148,7 +148,7 @@ impl MailApp {
             return None;
         }
         self.labels
-            .first_color(m.labels().iter().map(|l| self.shown_label(m, l)))
+            .first_color(m.labels().iter().map(|l| self.shown_label(&m.account, l)))
     }
 
     /// A row's background, and under the pointer: its label's tint where
@@ -210,7 +210,7 @@ impl MailApp {
             .labels()
             .iter()
             .map(|l| {
-                let shown = self.shown_label(m, l);
+                let shown = self.shown_label(&m.account, l);
                 let rank = self.labels.rank(&shown);
                 let color = self.labels.color_of(&shown);
                 (rank, label_name(&shown).into_owned(), color)

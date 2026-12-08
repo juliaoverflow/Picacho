@@ -348,7 +348,7 @@ mod tests {
             sender: from.into(),
             to: "me@example.com".into(),
             subject: subject.into(),
-            body: Some(body.into()),
+            body: body.into(),
             ..Mail::default()
         }
     }

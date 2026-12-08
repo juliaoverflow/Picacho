@@ -256,13 +256,13 @@ fn parse_message_with(
     let has_attachments = !attachments.is_empty();
     let mut mail = Mail {
         id: id.into(),
-        account: account.id.clone(),
+        account: account.id.as_str().into(),
         folder,
         remote_folder: remote.into(),
         uid,
-        from,
-        sender,
-        to: header("To"),
+        from: from.into(),
+        sender: sender.into(),
+        to: header("To").into(),
         subject: if subject.is_empty() {
             "(No subject)".into()
         } else {
@@ -273,18 +273,22 @@ fn parse_message_with(
         unread: true,
         starred: false,
         size: raw.len() as u32,
-        body: if body.is_empty() { None } else { Some(body) },
-        html,
+        body: if body.is_empty() {
+            crate::manage::model::OptText::NONE
+        } else {
+            Some(body).into()
+        },
+        html: html.into(),
         message_id: header("Message-ID"),
         has_attachments,
         gmail_id: 0,
-        list_unsubscribe: header("List-Unsubscribe").trim().to_owned(),
+        list_unsubscribe: header("List-Unsubscribe").trim().to_owned().into(),
         one_click: header("List-Unsubscribe-Post")
             .to_ascii_lowercase()
             .replace(' ', "")
             .contains("list-unsubscribe=one-click"),
         pending: false,
-        reply_to: header("Reply-To"),
+        reply_to: header("Reply-To").into(),
         inline: std::sync::Arc::new(inline),
         answered: false,
         forwarded: false,

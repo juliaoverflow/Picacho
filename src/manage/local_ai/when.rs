@@ -19,7 +19,6 @@ use chrono::{
     Timelike,
 };
 use regex::Regex;
-use std::sync::LazyLock;
 
 /// The hashed feature space (a power of two).
 pub const DIM: usize = 1 << 14;
@@ -178,7 +177,10 @@ fn digit(c: char) -> Option<char> {
         .and_then(|z| char::from_u32(u32::from('0') + o - z))
 }
 
-static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{M}$").expect("pattern"));
+static MARK: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
+    || Regex::new(r"^\p{M}$").expect("pattern"),
+    crate::manage::memory::REGEX_IDLE,
+);
 
 fn is_mark(c: char) -> bool {
     // No ASCII character is a mark: most text needs no regex.
@@ -186,7 +188,7 @@ fn is_mark(c: char) -> bool {
         return false;
     }
     let mut buf = [0u8; 4];
-    MARK.is_match(c.encode_utf8(&mut buf))
+    MARK.get().is_match(c.encode_utf8(&mut buf))
 }
 
 /// A letter as Python's `str.isalpha` has it (not a mark or a digit).

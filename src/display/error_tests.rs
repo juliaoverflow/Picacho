@@ -249,7 +249,7 @@ fn the_corner_notice_offers_undo(cx: &mut TestAppContext) {
         let m = this
             .visible
             .first()
-            .map(|&i| this.messages[i].clone())
+            .map(|&i| this.messages[i].to_mail())
             .expect("mail");
         // A local POP3 account: the move and its undo need no server.
         let a = this
@@ -268,10 +268,7 @@ fn the_corner_notice_offers_undo(cx: &mut TestAppContext) {
         );
         frame(cx);
         view.read_with(cx, |this, _| {
-            assert!(
-                !this.messages.iter().any(|m| m.id == id),
-                "moved out of the inbox"
-            );
+            assert!(!this.messages.contains(&id), "moved out of the inbox");
         });
     };
     let back = |view: &Entity<MailApp>, cx: &mut VisualTestContext| {
@@ -318,7 +315,7 @@ fn the_corner_notice_offers_undo(cx: &mut TestAppContext) {
     frame(cx);
     view.read_with(cx, |this, cx| {
         assert!(this.undo.is_some(), "the field took the undo");
-        assert!(!this.messages.iter().any(|m| m.id == id));
+        assert!(!this.messages.contains(&id));
         assert_ne!(
             this.search.read(cx).value(),
             "abc",

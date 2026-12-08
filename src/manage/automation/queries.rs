@@ -239,7 +239,7 @@ pub fn search(store: &Store, gate: &Gate, asked: &SearchRequest) -> Result<Reply
     // whatever their dates) aren't shown again.
     let mut tally = Tally::new();
     let keeps = |m: &Mail| {
-        wanted.contains(&m.account)
+        wanted.contains(&*m.account)
             && (any_folder || !matches!(m.folder, Folder::Junk | Folder::Trash | Folder::Drafts))
             && !gate.excludes(m)
             && !(by_contents && kept_in_memory(store, m, &zero_access, false))
@@ -408,7 +408,7 @@ pub fn search(store: &Store, gate: &Gate, asked: &SearchRequest) -> Result<Reply
             unread: m.unread,
             starred: m.starred,
             id: m.id,
-            account: m.account,
+            account: m.account.to_string(),
             body,
             body_truncated,
         });

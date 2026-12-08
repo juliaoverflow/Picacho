@@ -608,7 +608,7 @@ pub fn kept_in_memory(
     zero_access: &HashSet<String>,
     source: bool,
 ) -> bool {
-    if zero_access.contains(&m.account)
+    if zero_access.contains(&*m.account)
         || crate::manage::summarize::sources::ciphertext(m)
         || m.snippet.contains("-----BEGIN PGP MESSAGE-----")
     {

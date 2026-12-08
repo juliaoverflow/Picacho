@@ -24,7 +24,7 @@ fn account(provider: Provider, email: &str, name: &str) -> Account {
 fn unread_in(a: &Account, id: &str, folder: Folder, remote: &str) -> Mail {
     Mail {
         id: id.into(),
-        account: a.id.clone(),
+        account: a.id.as_str().into(),
         folder,
         remote_folder: remote.into(),
         subject: "Hi".into(),

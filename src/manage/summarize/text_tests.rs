@@ -26,14 +26,14 @@ fn mail(id: &str, from: &str, date: i64, body: &str) -> Mail {
         message_id: format!("<{id}@example.org>"),
         from: from.into(),
         date,
-        body: Some(body.into()),
+        body: body.into(),
         ..Default::default()
     }
 }
 
 fn html_mail(id: &str, html: &str) -> Mail {
     Mail {
-        html: Some(html.into()),
+        html: html.into(),
         ..mail(id, "Ana <ana@example.org>", 1_700_000_000, "")
     }
 }
@@ -396,7 +396,7 @@ fn the_language_sample_is_bounded_and_cut_on_a_character() {
 /// `html`'s text as `untrusted_body` gives it (quotes kept unless said).
 fn read_html(html: &str, shape: Shape, quotes: bool) -> Untrusted {
     let m = Mail {
-        html: Some(html.into()),
+        html: html.into(),
         ..Mail::default()
     };
     untrusted_body(&m, shape, quotes)
@@ -547,7 +547,7 @@ fn invisible_characters_are_counted_and_taken_out() {
     assert_eq!(read.invisible, 5);
     let plain = untrusted_body(
         &Mail {
-            body: Some("Hello\u{feff} world\u{200d}\r\nBye".into()),
+            body: "Hello\u{feff} world\u{200d}\r\nBye".into(),
             ..Mail::default()
         },
         Shape::Text,
@@ -571,9 +571,9 @@ fn quotes_and_signatures_go_unless_asked() {
         "{with}"
     );
     let plain = Mail {
-        body: Some(
+        body: crate::manage::model::OptText::from(Some(
             "Sounds good.\n\nOn Mon, 3 Mar 2025, Bo <bo@x.example> wrote:\n> Lunch?\n".into(),
-        ),
+        )),
         ..Mail::default()
     };
     assert_eq!(
@@ -595,10 +595,10 @@ fn markdown_keeps_structure_and_plain_text_is_escaped() {
     assert!(markdown.contains("- One **bold**"), "{markdown}");
     assert!(markdown.contains("- Two"), "{markdown}");
     let plain = Mail {
-        body: Some(
+        body: crate::manage::model::OptText::from(Some(
             "# not a heading\n> not a quote\n*not bold* <b>tag</b> [l](u) ![p](https://e/p.png)"
                 .into(),
-        ),
+        )),
         ..Mail::default()
     };
     let escaped = untrusted_body(&plain, Shape::Markdown, true).text;

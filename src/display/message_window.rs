@@ -388,10 +388,14 @@ impl Render for MessageWindow {
         let mask = self.app.upgrade().and_then(|app| app.read(cx).mask_for(m));
         let (sender, from) = match &mask {
             Some(k) => (
-                if k.sent { k.sender() } else { m.sender.clone() },
+                if k.sent {
+                    k.sender()
+                } else {
+                    m.sender.to_string()
+                },
                 k.apply(&m.from).into_owned(),
             ),
-            None => (m.sender.clone(), m.from.clone()),
+            None => (m.sender.to_string(), m.from.to_string()),
         };
         let dark = self.options.theme.is_dark(self.app_dark);
         // Reverse aliases a mailbox kept to its aliases wrote to show as
@@ -433,7 +437,7 @@ impl Render for MessageWindow {
                     .child(spinner(22., c.muted)),
             );
         } else if self.options.html
-            && let Some(html) = &m.html
+            && let Some(html) = m.html.as_ref()
         {
             let key = {
                 use std::hash::{Hash, Hasher};
@@ -835,17 +839,12 @@ impl MailApp {
         // An iPad's mail window shows messages inside itself, as a phone's:
         // a window of its own is a scene.
         let scene = self.mobile.on.then(SceneWindow::default);
-        let Some(mail) = self
-            .messages
-            .iter()
-            .find(|m| m.id == id && !m.pending)
-            .cloned()
-        else {
+        let Some(mail) = self.messages.find(&id).filter(|m| !m.pending).cloned() else {
             return;
         };
         self.learn_contacts(&mail, cx);
         if mail.body.is_some() {
-            self.show_mail_window_in(mail, scene, w, cx);
+            self.show_mail_window_in(mail.into(), scene, w, cx);
             return;
         }
         // Read (and decrypted, if it must be) in the background: not on
@@ -871,7 +870,7 @@ impl MailApp {
                                 }])
                                 .remove(0)
                         })
-                        .unwrap_or(mail)
+                        .unwrap_or(mail.into())
                 })
                 .await;
             let _ = this.update_in(cx, |this, w, cx| {
@@ -1114,7 +1113,7 @@ impl MailApp {
             .filter(|_| account.is_some() && !id.is_empty())
             .map(|_| {
                 crate::display::scenes::SceneLink::Message {
-                    account: mail.account.clone(),
+                    account: mail.account.to_string(),
                     id: id.clone(),
                 }
                 .to_link()

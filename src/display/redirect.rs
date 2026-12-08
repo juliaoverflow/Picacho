@@ -100,9 +100,8 @@ impl MailApp {
     pub(super) fn open_redirect(&mut self, id: String, w: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = self
             .messages
-            .iter()
-            .find(|m| m.id == id)
-            .cloned()
+            .find(&id)
+            .map(|m| m.to_mail())
             .or_else(|| self.selected_mail().filter(|m| m.id == id))
         else {
             return;
@@ -288,9 +287,7 @@ impl MailApp {
             move |b| b.redirect(&account, &mail, &to),
             move |this, result, cx| match result {
                 Ok(sent) => {
-                    if let Some(m) = this.messages.iter_mut().find(|m| m.id == id) {
-                        m.forwarded = true;
-                    }
+                    this.messages.update(&id, |m| m.forwarded = true);
                     let to = sent.to.join(", ");
                     let text = if sent.encrypted {
                         t!("redirect-sent-encrypted", count = sent.to.len(), to = to)
@@ -464,7 +461,7 @@ mod tests {
         let (view, cx) = open(store, cx);
         let mail = |id: &str, folder: Folder| Mail {
             id: id.into(),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             folder,
             from: "ann@example.net".into(),
             sender: "Ann".into(),

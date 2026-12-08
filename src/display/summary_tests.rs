@@ -14,8 +14,8 @@ fn shipping(account: &str, id: &str, date: i64, body: &str, html: Option<&str>) 
         subject: format!("Your order has shipped ({id})"),
         snippet: body.chars().take(80).collect(),
         date,
-        body: Some(body.into()),
-        html: html.map(Into::into),
+        body: body.into(),
+        html: html.map(String::from).into(),
         message_id: format!("<{id}@{account}.example.com>"),
         ..Mail::default()
     }
@@ -1196,7 +1196,7 @@ fn the_overview_shows_the_calendars_next_events_and_the_inboxs_activity(cx: &mut
     // Inbox mail of today and two days ago, from one sender and another.
     let mail = |id: &str, age: i64, from: &str| Mail {
         id: format!("{first}:act-{id}"),
-        account: first.clone(),
+        account: first.as_str().into(),
         folder: Folder::Inbox,
         remote_folder: "INBOX".into(),
         from: from.into(),
@@ -1303,7 +1303,7 @@ fn flights_booked(account: &str, id: &str, out: i64) -> Mail {
         subject: "Your flight confirmation".into(),
         snippet: body.chars().take(80).collect(),
         date: now.timestamp() - 3600,
-        body: Some(body),
+        body: Some(body).into(),
         message_id: format!("<{id}@united.com>"),
         ..Mail::default()
     }

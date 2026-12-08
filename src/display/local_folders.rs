@@ -1872,19 +1872,18 @@ impl MailApp {
 
     /// The listed messages of `ids`, by account, placeholders aside.
     pub(super) fn mail_by_account(&self, ids: &[String]) -> Vec<(Account, Vec<Mail>)> {
-        let chosen: HashSet<&String> = ids.iter().collect();
+        let chosen: HashSet<&str> = ids.iter().map(String::as_str).collect();
         let mut groups: Vec<(Account, Vec<Mail>)> = Vec::new();
         for m in self
             .messages
-            .iter()
-            .filter(|m| chosen.contains(&m.id) && !m.pending)
+            .picked_rows(|m| chosen.contains(&*m.id) && !m.pending())
         {
             let Some(a) = self.account_of(m) else {
                 continue;
             };
             match groups.iter_mut().find(|(g, _)| g.id == a.id) {
-                Some((_, list)) => list.push(m.clone()),
-                None => groups.push((a, vec![m.clone()])),
+                Some((_, list)) => list.push(m.clone().into()),
+                None => groups.push((a, vec![m.clone().into()])),
             }
         }
         groups
@@ -1914,6 +1913,12 @@ impl MailApp {
         remove: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.wait_for_rows(&ids, cx, {
+            let (ids, to) = (ids.clone(), to.clone());
+            move |this, cx| this.copy_mail_to_local(ids, to, remove, cx)
+        }) {
+            return;
+        }
         let groups = self.mail_by_account(&ids);
         if groups.is_empty() {
             return;
@@ -1980,10 +1985,14 @@ impl MailApp {
         if removed.is_empty() {
             return;
         }
-        let gone: HashSet<&String> = removed.iter().collect();
-        self.selection.retain(|s| !gone.contains(s));
-        self.messages.retain(|m| !gone.contains(&m.id));
-        if self.selected.as_ref().is_some_and(|s| gone.contains(s)) {
+        let gone: HashSet<&str> = removed.iter().map(String::as_str).collect();
+        self.selection.retain(|s| !gone.contains(s.as_str()));
+        self.messages.retain(|m| !gone.contains(&*m.id));
+        if self
+            .selected
+            .as_ref()
+            .is_some_and(|s| gone.contains(s.as_str()))
+        {
             self.selected = None;
         }
         self.filter(cx);
@@ -3461,11 +3470,11 @@ impl MailApp {
                 )
         };
         let from = if m.sender.trim().is_empty() || m.sender == m.from {
-            m.from.clone()
+            m.from.to_string()
         } else {
             format!("{} <{}>", m.sender, m.from)
         };
-        let text = match (&m.body, &m.html) {
+        let text = match (m.body.as_ref(), m.html.as_ref()) {
             (Some(body), _) if !body.trim().is_empty() => body.clone(),
             (_, Some(html)) => crate::sync::mime::html_to_text(html),
             _ => String::new(),
@@ -3502,7 +3511,7 @@ impl MailApp {
                     .gap_1()
                     .child(line(t!("local-folders-from"), from))
                     .when(!m.to.trim().is_empty(), |d| {
-                        d.child(line(t!("local-folders-to"), m.to.clone()))
+                        d.child(line(t!("local-folders-to"), m.to.to_string()))
                     })
                     .when(!m.cc().trim().is_empty(), |d| {
                         d.child(line(t!("local-folders-cc"), m.cc().to_owned()))

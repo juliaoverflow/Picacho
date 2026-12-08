@@ -6,15 +6,15 @@ fn plain(body: &str) -> Mail {
         id: "m1".into(),
         from: "ana.silva@acme.com".into(),
         sender: "Ana Silva".into(),
-        body: Some(body.into()),
+        body: body.into(),
         ..Mail::default()
     }
 }
 
 fn html(html: &str) -> Mail {
     Mail {
-        html: Some(html.into()),
-        body: None,
+        html: html.into(),
+        body: crate::manage::model::OptText::NONE,
         ..plain("")
     }
 }
@@ -351,7 +351,7 @@ fn the_panel_reads_their_newest_signature_and_passes_over_ciphertext() {
         from: "ana.silva@acme.com".into(),
         sender: "Ana Silva".into(),
         date,
-        body: Some(body.into()),
+        body: body.into(),
         ..Mail::default()
     };
     let old = mail("old", 1, "-- \nAna Silva\nProduct Manager\n");
@@ -368,7 +368,7 @@ fn the_panel_reads_their_newest_signature_and_passes_over_ciphertext() {
     let listed: Vec<Mail> = [&quick, &armored, &new, &old]
         .iter()
         .map(|m| Mail {
-            body: None,
+            body: crate::manage::model::OptText::NONE,
             ..(*m).clone()
         })
         .collect();
@@ -548,7 +548,7 @@ fn the_open_message_is_read_as_the_reader_holds_it() {
     };
     b.store.save_messages(std::slice::from_ref(&saved)).unwrap();
     let shown = Mail {
-        body: Some("-- \nAna Silva\nChief Scientist\n".into()),
+        body: "-- \nAna Silva\nChief Scientist\n".into(),
         ..saved.clone()
     };
     let who = ("Ana Silva", "ana.silva@acme.com");

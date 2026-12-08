@@ -349,10 +349,10 @@ fn sending_addresses_are_added_in_settings_and_offered_in_from(cx: &mut TestAppC
             .clone()
     });
     view.update(cx, |this, _| {
-        let m = this.messages.iter_mut().find(|m| m.id == id).unwrap();
+        let mut m = this.messages.find_mut(&id).unwrap();
         m.to = "Shop Desk <desk@shop.example>".into();
         m.set_cc("work@example.com, bo@example.com");
-        store.save_messages(std::slice::from_ref(m)).unwrap();
+        store.save_messages(std::slice::from_ref(&*m)).unwrap();
     });
     act(&view, Action::Select(id.clone()), cx);
     act(&view, Action::Reply(true), cx);
@@ -438,9 +438,9 @@ fn delegated_mailboxes_are_set_in_settings_and_shown_in_from(cx: &mut TestAppCon
             .clone()
     });
     view.update(cx, |this, _| {
-        let m = this.messages.iter_mut().find(|m| m.id == id).unwrap();
+        let mut m = this.messages.find_mut(&id).unwrap();
         m.to = "Bo Chief <boss@example.com>".into();
-        store.save_messages(std::slice::from_ref(m)).unwrap();
+        store.save_messages(std::slice::from_ref(&*m)).unwrap();
     });
     act(&view, Action::Select(id.clone()), cx);
     act(&view, Action::Reply(false), cx);
@@ -895,16 +895,16 @@ fn sealed_message(
     cx: &mut VisualTestContext,
 ) -> String {
     view.update(cx, |this, _| {
-        let m = &mut this.messages[2];
+        let mut m = this.messages.edit(2);
         m.message_id = "<sealed@example.org>".into();
         // Cached as an encrypted message is: its outside, "...".
         m.subject = "...".into();
-        store.save_messages(std::slice::from_ref(m)).unwrap();
+        store.save_messages(std::slice::from_ref(&*m)).unwrap();
         store.save_raw(&m.id, SEALED).unwrap();
         // Decrypted here, as the reader would have it.
         let mut opened = m.clone();
         opened.subject = "Plans".into();
-        opened.body = Some("Meet at noon.\nAt the usual place.".into());
+        opened.body = "Meet at noon.\nAt the usual place.".into();
         this.backend.keep_readable_for_test(opened.clone());
         *m = opened;
         m.id.clone()
@@ -1828,11 +1828,11 @@ fn edit_as_new_opens_the_message_as_a_new_draft(cx: &mut TestAppContext) {
     let (view, cx, store) = two_accounts(cx);
     const SOURCE: &[u8] = b"From: Sophie <sophie@example.com>\r\nTo: work@example.com, ana@example.org\r\nCc: daniel@example.com\r\nSubject: Offsite agenda\r\nMessage-ID: <agenda@example.com>\r\nReply-To: list@example.com\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=m\r\n\r\n--m\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nDay one: planning.\r\n--m\r\nContent-Type: text/plain; name=\"agenda.txt\"\r\nContent-Disposition: attachment; filename=\"agenda.txt\"\r\n\r\nItems\r\n--m--\r\n";
     let id = view.update(cx, |this, _| {
-        let m = &mut this.messages[2];
+        let mut m = this.messages.edit(2);
         m.size = SOURCE.len() as u32;
         m.partial = false;
         m.folder = Folder::Inbox;
-        store.save_messages(std::slice::from_ref(m)).unwrap();
+        store.save_messages(std::slice::from_ref(&*m)).unwrap();
         store.save_raw(&m.id, SOURCE).unwrap();
         m.id.clone()
     });
@@ -1881,7 +1881,7 @@ fn reply_to_list_answers_the_list_and_its_links_show_in_the_details(cx: &mut Tes
     let (view, cx, _) = two_accounts(cx);
     cx.simulate_resize(size(px(1440.), px(1000.)));
     let (list_mail, plain_mail) = view.update_in(cx, |this, _, cx| {
-        let m = &mut this.messages[0];
+        let mut m = this.messages.edit(0);
         m.message_id = "<post-1@lists.example.org>".into();
         m.set_list_id("users.example.org");
         m.set_list_links(vec![
@@ -1902,6 +1902,7 @@ fn reply_to_list_answers_the_list_and_its_links_show_in_the_details(cx: &mut Tes
                 uri: "mailto:owner@example.org".into(),
             },
         ]);
+        drop(m);
         this.selected = Some(this.messages[0].id.clone());
         cx.notify();
         (this.messages[0].clone(), this.messages[1].clone())

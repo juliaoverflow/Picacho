@@ -421,14 +421,14 @@ impl Condition {
     fn header_value(m: &Mail, name: &str, facts: &Facts) -> Option<String> {
         let name = name.trim().to_ascii_lowercase();
         let kept = match name.as_str() {
-            "from" => Some(m.from.clone()),
-            "sender" => Some(m.sender.clone()),
-            "to" => Some(m.to.clone()),
+            "from" => Some(m.from.to_string()),
+            "sender" => Some(m.sender.to_string()),
+            "to" => Some(m.to.to_string()),
             "cc" => Some(m.cc().to_owned()),
             "subject" => Some(m.subject.clone()),
-            "reply-to" => Some(m.reply_to.clone()),
+            "reply-to" => Some(m.reply_to.to_string()),
             "list-id" => Some(m.list_id().to_owned()),
-            "list-unsubscribe" => Some(m.list_unsubscribe.clone()),
+            "list-unsubscribe" => Some(m.list_unsubscribe.to_string()),
             "message-id" => Some(m.message_id.clone()),
             "references" => Some(m.references().to_owned()),
             _ => None,
@@ -1228,6 +1228,11 @@ impl Organizing {
     /// (`Mail::pinned`), or on this computer.
     pub fn is_pinned(&self, m: &Mail) -> bool {
         m.pinned() || self.overlay.pins.contains(m)
+    }
+    /// `is_pinned`, by the parts of a message it decides by: whether the
+    /// server pins it (`Mail::pinned`), its row's id and its folder.
+    pub fn is_pinned_parts(&self, pinned: bool, id: &str, folder: impl FnOnce() -> String) -> bool {
+        pinned || self.overlay.pins.holds(id, folder)
     }
     pub fn is_muted(&self, m: &Mail) -> bool {
         !self.muted.is_empty()

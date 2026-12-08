@@ -765,16 +765,17 @@ impl Backend {
                 let first = meta.from.first();
                 let mut m = Mail {
                     id,
-                    account: a.id.clone(),
-                    from: first.map(|f| f.email.clone()).unwrap_or_default(),
+                    account: a.id.as_str().into(),
+                    from: first.map(|f| f.email.clone()).unwrap_or_default().into(),
                     sender: first
                         .map(|f| match f.name.as_deref().map(str::trim) {
                             Some(n) if !n.is_empty() => n.to_owned(),
                             _ => f.email.clone(),
                         })
-                        .unwrap_or_default(),
-                    to: index::shown(&meta.to),
-                    reply_to: index::shown(&meta.reply_to),
+                        .unwrap_or_default()
+                        .into(),
+                    to: index::shown(&meta.to).into(),
+                    reply_to: index::shown(&meta.reply_to).into(),
                     subject: meta.subject.clone(),
                     snippet: meta.preview.clone(),
                     date: meta.sent.filter(|t| *t > 0).unwrap_or(received),
@@ -810,7 +811,7 @@ impl Backend {
         }
         let flags = Flags(l.flags.clone());
         mail.folder = folder;
-        mail.remote_folder = remote;
+        mail.remote_folder = remote.into();
         mail.uid = u32::try_from(l.uid).unwrap_or(0);
         mail.unread = !flags.has("\\Seen");
         mail.starred = flags.has("\\Flagged");
@@ -1179,7 +1180,7 @@ impl Backend {
                 ..parsed
             })
             .map(|mut next| {
-                next.set_labels(m.labels().to_vec());
+                next.set_shared_labels(m.labels());
                 next.set_thread_id(m.thread_id().to_owned());
                 next.set_pinned(m.pinned());
                 next
@@ -2286,7 +2287,7 @@ impl Backend {
             if let Some(m) = self.store.message(&row.id)? {
                 woke.push(Mail {
                     folder: Folder::Inbox,
-                    remote_folder: inbox.name.clone(),
+                    remote_folder: inbox.name.as_str().into(),
                     unread: true,
                     ..m
                 });
@@ -2611,8 +2612,8 @@ fn text_of_prefix(
         .as_deref()
         .map(crate::sync::mime::snippet)
         .unwrap_or_default();
-    next.body = body.or_else(|| Some(String::new()));
-    next.html = html;
+    next.body = body.or_else(|| Some(String::new())).into();
+    next.html = html.into();
     next.has_attachments = !attachments.is_empty();
     next.set_attachments(attachments);
     next.partial = true;

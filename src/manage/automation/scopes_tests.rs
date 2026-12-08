@@ -317,7 +317,7 @@ fn the_allowlist_and_folders_decide_what_programs_see() {
     assert!(gate.find(&accounts, "home").is_none());
     assert!(gate.find(&accounts, &home.id).is_none());
     let mail = |folder: Folder, remote: &str| Mail {
-        account: work.id.clone(),
+        account: work.id.as_str().into(),
         folder,
         remote_folder: remote.into(),
         ..Mail::default()
@@ -383,7 +383,7 @@ fn mail_kept_in_memory_is_told_without_its_source() {
     assert!(zero.contains(&proton.id) && !zero.contains(&imap.id));
     let plain = Mail {
         id: "m1".into(),
-        account: imap.id.clone(),
+        account: imap.id.as_str().into(),
         snippet: "Lunch?".into(),
         ..Mail::default()
     };
@@ -394,7 +394,7 @@ fn mail_kept_in_memory_is_told_without_its_source() {
     };
     assert!(kept_in_memory(&store, &armored, &zero, false));
     let in_proton = Mail {
-        account: proton.id.clone(),
+        account: proton.id.as_str().into(),
         ..plain.clone()
     };
     assert!(kept_in_memory(&store, &in_proton, &zero, false));
@@ -416,12 +416,12 @@ fn requests_keep_to_the_tier_the_accounts_and_the_folders() {
     let mail =
         |id: &str, a: &Account, folder: Folder, remote: &str, subject: &str, text: &str| Mail {
             id: id.into(),
-            account: a.id.clone(),
+            account: a.id.as_str().into(),
             folder,
             remote_folder: remote.into(),
             subject: subject.into(),
             from: "bo@example.org".into(),
-            body: Some(text.into()),
+            body: text.into(),
             snippet: text.into(),
             date: 100 + id.len() as i64,
             unread: true,

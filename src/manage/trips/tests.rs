@@ -660,7 +660,7 @@ mod store_tests {
             sender: "United".into(),
             subject: subject.into(),
             date: now.timestamp(),
-            body: body.map(Into::into),
+            body: body.map(String::from).into(),
             message_id: format!("<{id}@united.com>"),
             ..Mail::default()
         };

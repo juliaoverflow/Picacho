@@ -625,7 +625,7 @@ impl MailApp {
         status: PartStat,
         cx: &mut Context<Self>,
     ) {
-        let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
+        let Some(m) = self.messages.find(&id).cloned() else {
             return;
         };
         let Some(a) = self.account_of(&m) else { return };
@@ -660,7 +660,7 @@ impl MailApp {
         match action {
             Action::AnswerInvitation(id, status) => self.answer_invitation(id, status, cx),
             Action::RemoveCancelled(id) => {
-                let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
+                let Some(m) = self.messages.find(&id).cloned() else {
                     return;
                 };
                 let Some(a) = self.account_of(&m) else { return };
@@ -682,8 +682,9 @@ impl MailApp {
                 });
                 if let Some((start, end)) = start {
                     self.event_start
-                        .update(cx, |i, cx| i.set_text(start, w, cx));
-                    self.event_end.update(cx, |i, cx| i.set_text(end, w, cx));
+                        .update(w, cx, |i, w, cx| i.set_text(start, w, cx));
+                    self.event_end
+                        .update(w, cx, |i, w, cx| i.set_text(end, w, cx));
                     self.event_notes.update(cx, |i, cx| i.set_text("", w, cx));
                     self.event_zone_chosen = None;
                     self.proposing = Some(id);
@@ -691,15 +692,15 @@ impl MailApp {
             }
             Action::CancelProposal => self.proposing = None,
             Action::SendProposal(id) => {
-                let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
+                let Some(m) = self.messages.find(&id).cloned() else {
                     return;
                 };
                 let Some(a) = self.account_of(&m) else { return };
                 let value =
                     |i: &Entity<InputState>, cx: &Context<Self>| i.read(cx).value().to_string();
                 let (Some((start, false, _)), Some((end, false, _))) = (
-                    self.read_when(&value(&self.event_start, cx)),
-                    self.read_when(&value(&self.event_end, cx)),
+                    self.read_when(&value(self.event_start.get(w, cx), cx)),
+                    self.read_when(&value(self.event_end.get(w, cx), cx)),
                 ) else {
                     self.notice(t!("calendar-write-the-times-as-2026-11"), true, cx);
                     return;
@@ -751,7 +752,7 @@ impl MailApp {
                 else {
                     return;
                 };
-                let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
+                let Some(m) = self.messages.find(&id).cloned() else {
                     return;
                 };
                 let Some(a) = self.account_of(&m) else { return };
@@ -891,7 +892,7 @@ impl MailApp {
                 }
                 let value =
                     |i: &Entity<InputState>, cx: &Context<Self>| i.read(cx).value().to_string();
-                let summary = value(&self.event_title, cx);
+                let summary = value(self.event_title.get(w, cx), cx);
                 let zone_text = value(&self.event_zone, cx);
                 let zone = find_zone(&zone_text);
                 if !zone_text.trim().is_empty() && zone.is_none() {
@@ -903,7 +904,7 @@ impl MailApp {
                     return;
                 }
                 self.event_zone_chosen = zone;
-                let start_text = value(&self.event_start, cx);
+                let start_text = value(self.event_start.get(w, cx), cx);
                 let (start, all_day) = match self.read_when(&start_text) {
                     Some((t, all_day, rule)) => {
                         // "every monday at 9": it repeats, as the words say.
@@ -924,7 +925,7 @@ impl MailApp {
                         return;
                     }
                 };
-                let end_text = value(&self.event_end, cx);
+                let end_text = value(self.event_end.get(w, cx), cx);
                 let end = match self.read_when(&end_text) {
                     Some((t, true, _)) if all_day => t + 86_400,
                     Some((t, false, _)) if !all_day && t >= start => t,
@@ -957,7 +958,7 @@ impl MailApp {
                     .calendar_events()
                     .into_iter()
                     .find(|s| !uid.is_empty() && s.event.uid == uid);
-                let location = value(&self.event_location, cx);
+                let location = value(self.event_location.get(w, cx), cx);
                 let Some(description) = Self::notes_value(&self.event_notes, cx) else {
                     self.calendar_error = Some(t!("calendar-notes-too-long").into());
                     cx.notify();
@@ -1188,7 +1189,7 @@ impl MailApp {
                     return;
                 }
                 self.collection_name
-                    .update(cx, |i, cx| i.set_text("", w, cx));
+                    .update(w, cx, |i, w, cx| i.set_text("", w, cx));
                 self.calendar_run(cx, move |b| {
                     b.rename_calendar(&href, &name, "")?;
                     Ok(t!("calendar-renamed-the-calendar", name = name))
@@ -1288,7 +1289,7 @@ impl MailApp {
             Action::CreateCalendar => {
                 let name = self.collection_name.read(cx).value().trim().to_owned();
                 self.collection_name
-                    .update(cx, |i, cx| i.set_text("", w, cx));
+                    .update(w, cx, |i, w, cx| i.set_text("", w, cx));
                 self.calendar_run(cx, move |b| {
                     let made = b.create_calendar(&name, "")?;
                     Ok(t!("calendar-made-the-calendar", name = made.name))
@@ -1312,8 +1313,9 @@ impl MailApp {
                     }
                 };
                 self.collection_name
-                    .update(cx, |i, cx| i.set_text("", w, cx));
-                self.task_due.update(cx, |i, cx| i.set_text("", w, cx));
+                    .update(w, cx, |i, w, cx| i.set_text("", w, cx));
+                self.task_due
+                    .update(w, cx, |i, w, cx| i.set_text("", w, cx));
                 self.calendar_run(cx, move |b| {
                     let t = b.add_task(&name, due)?;
                     Ok(t!("calendar-added-the-task", summary = t.event.summary))
@@ -1347,7 +1349,7 @@ impl MailApp {
                     (&self.task_title, t.event.summary.clone()),
                     (&self.task_due, due),
                 ] {
-                    input.update(cx, |i, cx| i.set_text(text, w, cx));
+                    input.update(w, cx, |i, w, cx| i.set_text(text, w, cx));
                 }
                 self.task_notes
                     .update(cx, |i, cx| i.set_text(t.event.description.clone(), w, cx));
@@ -1356,7 +1358,8 @@ impl MailApp {
             }
             Action::CancelTaskEdit => {
                 self.task_editing = None;
-                self.task_due.update(cx, |i, cx| i.set_text("", w, cx));
+                self.task_due
+                    .update(w, cx, |i, w, cx| i.set_text("", w, cx));
                 cx.notify();
             }
             Action::SaveTask => {
@@ -1396,7 +1399,8 @@ impl MailApp {
                     }
                 };
                 self.task_editing = None;
-                self.task_due.update(cx, |i, cx| i.set_text("", w, cx));
+                self.task_due
+                    .update(w, cx, |i, w, cx| i.set_text("", w, cx));
                 self.calendar_run(cx, move |b| {
                     b.edit_task(&uid, &title, &notes, due, all_day)
                         .map(|t| t!("calendar-saved-the-task", summary = t.event.summary))
@@ -1731,12 +1735,12 @@ impl MailApp {
                     .child(labelled(
                         t!("calendar-server"),
                         "calendar-url",
-                        &self.calendar_url,
+                        self.calendar_url.shown(cx),
                     ))
                     .child(labelled(
                         t!("calendar-user-name"),
                         "calendar-user",
-                        &self.calendar_user,
+                        self.calendar_user.shown(cx),
                     ))
                     .child(labelled(
                         t!("calendar-password"),
@@ -2109,7 +2113,7 @@ impl MailApp {
             (&self.event_end, end),
             (&self.event_location, location),
         ] {
-            input.update(cx, |i, cx| i.set_text(text.to_owned(), w, cx));
+            input.update(w, cx, |i, w, cx| i.set_text(text.to_owned(), w, cx));
         }
         self.event_notes
             .update(cx, |i, cx| i.set_text(notes.to_owned(), w, cx));
@@ -2193,7 +2197,7 @@ impl MailApp {
         cx: &mut Context<Self>,
         job: impl FnOnce(&Backend, &Account, &Mail) -> anyhow::Result<String> + Send + 'static,
     ) {
-        let Some(m) = self.messages.iter().find(|m| m.id == id).cloned() else {
+        let Some(m) = self.messages.find(id).cloned() else {
             return;
         };
         let Some(a) = self.account_of(&m) else { return };
@@ -2236,7 +2240,7 @@ impl MailApp {
             .child(labelled(
                 t!("calendar-starts"),
                 "propose-start",
-                &self.event_start,
+                self.event_start.shown(cx),
             ))
             .children(self.when_hint(
                 "propose-start",
@@ -2246,7 +2250,7 @@ impl MailApp {
             .child(labelled(
                 t!("calendar-ends"),
                 "propose-end",
-                &self.event_end,
+                self.event_end.shown(cx),
             ))
             .children(self.when_hint(
                 "propose-end",
@@ -2457,14 +2461,14 @@ impl MailApp {
             .child(labelled(
                 t!("calendar-title"),
                 "event-title",
-                &self.event_title,
+                self.event_title.shown(cx),
             ))
             .children(self.event_calendar_choice(cx))
             .children(self.event_also_in(uid, cx))
             .child(labelled(
                 t!("calendar-starts-2026-11-24-10-00"),
                 "event-start",
-                &self.event_start,
+                self.event_start.shown(cx),
             ))
             .children(self.when_hint(
                 "event-start",
@@ -2474,7 +2478,7 @@ impl MailApp {
             .child(labelled(
                 t!("calendar-ends-empty-an-hour-later"),
                 "event-end",
-                &self.event_end,
+                self.event_end.shown(cx),
             ))
             .children(self.when_hint(
                 "event-end",
@@ -2490,7 +2494,7 @@ impl MailApp {
             .child(labelled(
                 t!("calendar-where"),
                 "event-location",
-                &self.event_location,
+                self.event_location.shown(cx),
             ))
             .children(self.event_meeting(uid, cx))
             // A focus block's email or task (`time_blocks.rs`).
@@ -2759,12 +2763,12 @@ impl MailApp {
                         .child(labelled(
                             t!("calendar-server"),
                             "calendar-url",
-                            &self.calendar_url,
+                            self.calendar_url.shown(cx),
                         ))
                         .child(labelled(
                             t!("calendar-user-name"),
                             "calendar-user",
-                            &self.calendar_user,
+                            self.calendar_user.shown(cx),
                         ))
                         .child(labelled(
                             t!("calendar-password"),
@@ -2964,7 +2968,7 @@ impl MailApp {
                     .items_center()
                     .gap_2()
                     .child(div().id("collection-name").w(px(200.)).child(field(
-                        Input::new(&self.collection_name),
+                        Input::new(self.collection_name.shown(cx)),
                         c,
                         busy,
                     )))
@@ -2976,7 +2980,7 @@ impl MailApp {
                             .flex_col()
                             .gap_1()
                             .when(self.task_editing.is_none(), |d| {
-                                d.child(field(Input::new(&self.task_due), c, busy))
+                                d.child(field(Input::new(self.task_due.shown(cx)), c, busy))
                                     .children(self.when_hint(
                                         "task-new-due",
                                         &self.task_due.read(cx).value(),
@@ -3260,12 +3264,12 @@ impl MailApp {
                     .child(labelled(
                         t!("calendar-task"),
                         "task-title",
-                        &self.task_title,
+                        self.task_title.shown(cx),
                     ))
                     .child(labelled(
                         t!("calendar-due-2026-11-24-17-00"),
                         "task-due",
-                        &self.task_due,
+                        self.task_due.shown(cx),
                     ))
                     .children(self.when_hint(
                         "calendar-task-due",
@@ -3481,7 +3485,7 @@ mod tests {
         assert!(cx.debug_bounds("contact-save").is_some());
         view.update_in(cx, |this, w, cx| {
             this.contact_name
-                .update(cx, |i, cx| i.set_text("Rae Park", w, cx));
+                .update(w, cx, |i, w, cx| i.set_text("Rae Park", w, cx));
             // A value a field.
             this.contact_emails.set_values(
                 ["rae@example.com".into(), "rae@work.example".into()],
@@ -3500,7 +3504,7 @@ mod tests {
             );
             // Not one of RFC 9554's: not saved.
             this.contact_gender
-                .update(cx, |i, cx| i.set_text("plural", w, cx));
+                .update(w, cx, |i, w, cx| i.set_text("plural", w, cx));
         });
         frame(cx);
         assert!(cx.debug_bounds("contact-pronouns").is_some());
@@ -3508,7 +3512,7 @@ mod tests {
         assert!(view.read_with(cx, |this, _| this.backend.contacts().is_empty()));
         view.update_in(cx, |this, w, cx| {
             this.contact_gender
-                .update(cx, |i, cx| i.set_text("Neuter", w, cx));
+                .update(w, cx, |i, w, cx| i.set_text("Neuter", w, cx));
         });
         act(&view, Action::SaveContact, cx);
         let cards = view.read_with(cx, |this, _| this.backend.contacts());
@@ -3649,7 +3653,7 @@ mod tests {
             this.event_zone
                 .update(cx, |i, cx| i.set_text("Pacific/Kiritimati", w, cx));
             this.event_start
-                .update(cx, |i, cx| i.set_text("2026-11-24 10:00", w, cx));
+                .update(w, cx, |i, w, cx| i.set_text("2026-11-24 10:00", w, cx));
         });
         frame(cx);
         assert!(cx.debug_bounds("calendar-toolbar").is_some());
@@ -3694,7 +3698,7 @@ mod tests {
         assert!(cx.debug_bounds("openpgp-check-panel").is_some());
         view.update_in(cx, |this, w, cx| {
             this.key_check_input
-                .update(cx, |i, cx| i.set_text(fp.clone(), w, cx))
+                .update(w, cx, |i, w, cx| i.set_text(fp.clone(), w, cx))
         });
         act(&view, Action::MatchFingerprint(fp.clone()), cx);
         assert!(view.read_with(cx, |this, _| this.backend.keyring().list()[0].verified));

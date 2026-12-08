@@ -270,7 +270,7 @@ impl MailApp {
     /// Opens a link from an email (clicked, or chosen from its menu): at
     /// once, or after the warning on a phone.
     pub(super) fn open_email_link(&mut self, url: String, cx: &mut Context<Self>) {
-        let html = self.selected_mail().and_then(|m| m.html);
+        let html = self.selected_mail().and_then(|m| m.html.into_option());
         self.open_email_link_from(url, html.as_deref(), cx)
     }
 
@@ -310,8 +310,8 @@ impl MailApp {
                 move |b| Ok(b.store.by_message_id(&id).ok().flatten()),
                 |this, found: anyhow::Result<Option<Mail>>, cx| match found.ok().flatten() {
                     Some(m) => {
-                        if !this.messages.iter().any(|x| x.id == m.id) {
-                            this.messages.push(m.clone());
+                        if !this.messages.contains(&m.id) {
+                            this.messages.push(m.clone().into());
                         }
                         this.pending_link = Some(format!("open:{}", m.id));
                         cx.notify();
