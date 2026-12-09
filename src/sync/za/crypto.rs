@@ -200,14 +200,12 @@ pub fn unwrap(key: &[u8; 32], wrapped: &[u8], aad: &str) -> Result<Zeroizing<Vec
 /// ciphertext.
 pub fn seal(public: &[u8; 32], plaintext: &[u8], info: &str, aad: &str) -> Result<Vec<u8>> {
     let pk = PublicKey::from_bytes(public).map_err(|_| anyhow!("bad public key"))?;
-    let mut rng = rand08::rngs::OsRng;
-    let (enc, ct) = hpke::single_shot_seal::<AesGcm256, HkdfSha256, Kem, _>(
+    let (enc, ct) = hpke::single_shot_seal::<AesGcm256, HkdfSha256, Kem>(
         &OpModeS::Base,
         &pk,
         info.as_bytes(),
         plaintext,
         aad.as_bytes(),
-        &mut rng,
     )
     .map_err(|_| anyhow!("HPKE seal failed"))?;
     let mut out = enc.to_bytes().to_vec();
@@ -238,7 +236,7 @@ pub fn open(
 
 /// A fresh X25519 keypair: (private, public).
 pub fn keypair() -> (Zeroizing<[u8; 32]>, [u8; 32]) {
-    let (sk, pk) = Kem::gen_keypair(&mut rand08::rngs::OsRng);
+    let (sk, pk) = Kem::gen_keypair();
     let private = Zeroizing::new(array32(&sk.to_bytes()).expect("32-byte X25519 key"));
     let public = array32(&pk.to_bytes()).expect("32-byte X25519 key");
     (private, public)

@@ -107,8 +107,8 @@ hkdf = "0.13"
 # DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and AES-256-GCM (RFC 9180), the
 # suite and version Picacho Server seals mail with; and the Ed25519
 # signatures of Pinal Accounts' key grants.
-hpke = { version = "0.12", default-features = false, features = ["alloc", "x25519"] }
-ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+hpke = { version = "0.15", default-features = false, features = ["alloc", "x25519", "aes", "getrandom"] }
+ed25519-dalek = { version = "3", default-features = false, features = ["alloc"] }
 # The index sealed with each message Picacho stores itself (drafts, Sent
 # copies), made as Picacho Server makes it (sync/za/summary.rs): its
 # preview. The version mail-auth already links.
@@ -129,7 +129,7 @@ keyring = "4"
 # Builds messages (MIME); Picacho speaks SMTP itself (sync/smtp.rs).
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname"] }
 # Checks DKIM, SPF and DMARC. Pure-Rust crypto, without aws-lc's C build.
-mail-auth = { version = "0.16", default-features = false, features = ["rust-crypto", "dns-hickory", "arc"] }
+mail-auth = { version = "0.17", default-features = false, features = ["rust-crypto", "dns-hickory", "arc"] }
 # mail-auth's resolver, with DNSSEC validation (ring, already linked) for the
 # separate resolver that checks TLSA, OPENPGPKEY and SMIMEA (sync/auth.rs).
 hickory-resolver = { version = "=0.26.4", features = ["dnssec-ring"] }
@@ -147,7 +147,7 @@ syntect = { version = "5.3", default-features = false, features = ["default-synt
 # writes is rasterized with resvg (below). No chemistry (`chem`).
 mathra = { version = "1.12", default-features = false }
 # Pasting with formatting: copied HTML becomes the composer's Markdown.
-htmd = "0.6"
+htmd = "0.7"
 # The formatted composer's document read from HTML (manage/richtext): drafts
 # written in other apps, pasted formatting, signatures. The versions htmd
 # already links.
@@ -520,7 +520,7 @@ rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"]
 # SharedPreferences, encrypted with an Android Keystore key, through
 # keyring-core directly (manage/store.rs).
 keyring-core = "1"
-android-native-keyring-store = "1"
+android-native-keyring-store = "2"
 # The app's Java side (android/app/src/main/java): its background mail
 # service and notifications, called both ways (src/android.rs). The same
 # versions android-activity and gpui-mobile use.
@@ -702,7 +702,7 @@ raw-window-handle = "0.6"
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 # The tray (menu bar) icon while Picacho runs in the background (display/tray.rs).
-tray-icon = { version = "0.27", default-features = false }
+tray-icon = { version = "0.28", default-features = false }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 # GPUI enables Fontconfig's dlopen API; select the matching API in Blitz's font backend.
