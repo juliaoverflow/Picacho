@@ -1824,9 +1824,9 @@ mod tests {
 
     /// A real P-256 point, for `p256dh`.
     fn point() -> String {
-        use p256::elliptic_curve::sec1::ToEncodedPoint;
+        use p256::elliptic_curve::sec1::ToSec1Point;
         let secret = p256::SecretKey::from_slice(&[0x11; 32]).unwrap();
-        B64.encode(secret.public_key().to_encoded_point(false).as_bytes())
+        B64.encode(secret.public_key().to_sec1_point(false).as_bytes())
     }
 
     async fn endpoint_from(

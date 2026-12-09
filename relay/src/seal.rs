@@ -431,7 +431,7 @@ struct Key {
 /// A key derived from a seal key for `label`.
 pub fn derive(secret: &[u8; 32], label: &[u8]) -> [u8; 32] {
     let mut mac =
-        <Hmac<Sha256> as Mac>::new_from_slice(secret).expect("HMAC takes keys of any length");
+        <Hmac<Sha256> as KeyInit>::new_from_slice(secret).expect("HMAC takes keys of any length");
     mac.update(label);
     mac.finalize().into_bytes().into()
 }
@@ -466,7 +466,7 @@ impl Sealer {
     pub fn seal(&self, registration: &Registration) -> Option<String> {
         let key = &self.keys[0];
         let plain = registration.encode()?;
-        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&key.nonce_key)
+        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(&key.nonce_key)
             .expect("HMAC takes keys of any length");
         mac.update(&plain);
         let tag = mac.finalize().into_bytes();
@@ -703,11 +703,11 @@ mod tests {
 
     /// A real P-256 point, for `p256dh`.
     fn point() -> [u8; VAPID_KEY_LEN] {
-        use p256::elliptic_curve::sec1::ToEncodedPoint;
+        use p256::elliptic_curve::sec1::ToSec1Point;
         let secret = p256::SecretKey::from_slice(&[0x11; 32]).unwrap();
         secret
             .public_key()
-            .to_encoded_point(false)
+            .to_sec1_point(false)
             .as_bytes()
             .try_into()
             .unwrap()

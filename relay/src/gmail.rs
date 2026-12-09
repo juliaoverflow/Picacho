@@ -15,7 +15,7 @@
 //! the relay stops. One relay instance serves Gmail's pushes.
 use crate::seal::derive;
 use base64::Engine as _;
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -122,7 +122,7 @@ impl Gmail {
     }
 
     fn key_under(key: &Key, address: &str) -> Key {
-        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("any length");
+        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(key).expect("any length");
         mac.update(address.trim().to_ascii_lowercase().as_bytes());
         mac.finalize().into_bytes().into()
     }
@@ -188,7 +188,10 @@ impl Gmail {
     pub fn save(&self, now: u64) -> Result<(), String> {
         let Some(path) = &self.path else {
             // Nothing written, but what expired still goes.
-            prune(&mut self.kept.lock().unwrap_or_else(|e| e.into_inner()), now);
+            prune(
+                &mut self.kept.lock().unwrap_or_else(|e| e.into_inner()),
+                now,
+            );
             return Ok(());
         };
         if !self.dirty.swap(false, Ordering::AcqRel) {
@@ -211,7 +214,9 @@ impl Gmail {
             // Written as it's made, not built whole in memory first.
             let mut out = std::io::BufWriter::new(file);
             write_state(&snapshot, &mut out)?;
-            let file = out.into_inner().map_err(std::io::IntoInnerError::into_error)?;
+            let file = out
+                .into_inner()
+                .map_err(std::io::IntoInnerError::into_error)?;
             file.sync_all()?;
             std::fs::rename(&temporary, path)
         })();

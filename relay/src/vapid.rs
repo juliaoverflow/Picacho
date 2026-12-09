@@ -144,7 +144,7 @@ pub(crate) mod tests {
 
     pub(crate) fn sender() -> (SigningKey, [u8; VAPID_KEY_LEN]) {
         let signing = SigningKey::from_slice(&[0x42; 32]).unwrap();
-        let point = signing.verifying_key().to_encoded_point(false);
+        let point = signing.verifying_key().to_sec1_point(false);
         (signing, point.as_bytes().try_into().unwrap())
     }
 
@@ -209,7 +209,7 @@ pub(crate) mod tests {
         let other = SigningKey::from_slice(&[0x43; 32]).unwrap();
         let other_key: [u8; VAPID_KEY_LEN] = other
             .verifying_key()
-            .to_encoded_point(false)
+            .to_sec1_point(false)
             .as_bytes()
             .try_into()
             .unwrap();

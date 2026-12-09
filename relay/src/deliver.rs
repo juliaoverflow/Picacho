@@ -156,7 +156,7 @@ type Https = hyper_rustls::HttpsConnector<hyper_util::client::legacy::connect::H
 pub fn https_client(
     roots: rustls::RootCertStore,
 ) -> Result<hyper_util::client::legacy::Client<Https, http_body_util::Full<bytes::Bytes>>, String> {
-    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let provider = std::sync::Arc::new(crate::tls_provider());
     let tls = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| e.to_string())?

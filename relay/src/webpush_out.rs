@@ -22,7 +22,7 @@ use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::connect::dns::Name;
 use p256::ecdsa::signature::Signer;
 use p256::ecdsa::{Signature, SigningKey};
-use p256::elliptic_curve::sec1::ToEncodedPoint;
+use p256::elliptic_curve::sec1::ToSec1Point;
 use p256::pkcs8::DecodePrivateKey;
 use sha2::Sha256;
 use std::future::Future;
@@ -145,7 +145,7 @@ pub fn encrypt(
     let ua_public =
         p256::PublicKey::from_sec1_bytes(p256dh).map_err(|_| "p256dh isn't a P-256 key")?;
     let secret = p256::SecretKey::from_slice(ephemeral).map_err(|_| "a bad ephemeral key")?;
-    let as_public = secret.public_key().to_encoded_point(false);
+    let as_public = secret.public_key().to_sec1_point(false);
     let shared = p256::ecdh::diffie_hellman(secret.to_nonzero_scalar(), ua_public.as_affine());
     let mut key_info = b"WebPush: info\0".to_vec();
     key_info.extend_from_slice(p256dh);
@@ -226,7 +226,7 @@ impl WebPushOut {
         subject: String,
         roots: rustls::RootCertStore,
     ) -> Result<Self, String> {
-        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let provider = std::sync::Arc::new(crate::tls_provider());
         let tls = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .map_err(|e| e.to_string())?
@@ -274,7 +274,7 @@ impl WebPushOut {
     /// The public key (base64url, uncompressed point), as apps give it to
     /// their distributor.
     pub fn public_key(&self) -> String {
-        B64.encode(self.key.verifying_key().to_encoded_point(false).as_bytes())
+        B64.encode(self.key.verifying_key().to_sec1_point(false).as_bytes())
     }
 
     /// The Authorization header for a push to `audience` (an origin).
@@ -373,7 +373,7 @@ mod tests {
         let salt = &body[..16];
         let id_len = body[20] as usize;
         let as_public = p256::PublicKey::from_sec1_bytes(&body[21..21 + id_len]).unwrap();
-        let ua_public = secret.public_key().to_encoded_point(false);
+        let ua_public = secret.public_key().to_sec1_point(false);
         let shared = p256::ecdh::diffie_hellman(secret.to_nonzero_scalar(), as_public.as_affine());
         let mut key_info = b"WebPush: info\0".to_vec();
         key_info.extend_from_slice(ua_public.as_bytes());
@@ -402,7 +402,7 @@ mod tests {
         let device = p256::SecretKey::from_slice(&[0x21; 32]).unwrap();
         let p256dh: [u8; 65] = device
             .public_key()
-            .to_encoded_point(false)
+            .to_sec1_point(false)
             .as_bytes()
             .try_into()
             .unwrap();

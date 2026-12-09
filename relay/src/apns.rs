@@ -144,7 +144,7 @@ pub struct Apns {
 
 impl Apns {
     pub fn new(credentials: Credentials, roots: rustls::RootCertStore) -> Result<Self, String> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(crate::tls_provider());
         let tls = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .map_err(|e| e.to_string())?
