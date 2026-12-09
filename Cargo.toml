@@ -484,6 +484,10 @@ arboard = { version = "3.7", default-features = false, features = ["wayland-data
 # Windows' read-aloud voices are played with it too (WAVs, synthesized by
 # WinRT: manage/speech/engine/windows.rs).
 rodio = { version = "0.21", default-features = false, features = ["playback", "wav", "vorbis", "mp3", "flac", "mp4"] }
+# The binary's allocator under `LimitedAllocator` (sync/proxy/pac.rs): Rust's
+# allocations go to mimalloc, not the system's; C libraries keep malloc.
+# Microsoft's own bindings, in the C library's repository (contrib/rust).
+mimalloc = { git = "https://github.com/microsoft/mimalloc", tag = "v3.7.2" }
 
 # Kerberos sign-in (sync/gss.rs) loads the system's GSS-API library with
 # libloading (above) when first used, so builds need no Kerberos headers and

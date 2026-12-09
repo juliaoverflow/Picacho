@@ -2,7 +2,7 @@
 // window. Debug builds keep the console for their output.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-/// The system's allocator, which in a PAC file's own process (see below)
+/// mimalloc, which in a PAC file's own process (see below)
 /// is held to a memory limit; elsewhere it only passes calls on.
 #[global_allocator]
 static ALLOCATOR: sync::proxy::LimitedAllocator = sync::proxy::LimitedAllocator;

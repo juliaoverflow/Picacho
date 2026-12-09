@@ -8103,6 +8103,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "mimalloc"
+version = "3.7.2"
+source = "git+https://github.com/microsoft/mimalloc?tag=v3.7.2#d152301e379fd5040408a9a1f60b4b0db9811ab4"
+dependencies = [
+ "mimalloc-sys",
+ "rustversion",
+]
+
+[[package]]
+name = "mimalloc-sys"
+version = "3.7.2"
+source = "git+https://github.com/microsoft/mimalloc?tag=v3.7.2#d152301e379fd5040408a9a1f60b4b0db9811ab4"
+dependencies = [
+ "cc",
+ "rustversion",
+]
+
+[[package]]
 name = "mime"
 version = "0.3.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10171,6 +10189,7 @@ dependencies = [
  "md-5 0.11.0",
  "memchr",
  "memmap2",
+ "mimalloc",
  "mime_guess",
  "native-tls",
  "ndk-context",

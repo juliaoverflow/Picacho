@@ -937,21 +937,19 @@ mod tests {
     }
 
     /// What a listed message costs, with and without its row held: heap
-    /// in use (glibc's `mallinfo2`) after listing `N` messages shaped like
-    /// a mailbox's (shared senders and accounts, ids as IMAP's, previews of
-    /// 200 characters). Run alone:
+    /// asked for (`LimitedAllocator`'s count, as sizes requested, not
+    /// mimalloc's blocks) after listing `N` messages shaped like a mailbox's
+    /// (shared senders and accounts, ids as IMAP's, previews of 200
+    /// characters). It sets a memory limit for the test process. Run alone:
     /// `cargo test --locked listed::tests::bytes_per_listed_message -- --ignored --nocapture --test-threads=1`.
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
     #[test]
     #[ignore]
     fn bytes_per_listed_message() {
         const N: usize = 50_000;
-        fn in_use() -> usize {
-            // SAFETY: reads the allocator's counters; no arguments.
-            unsafe { libc::malloc_trim(0) };
-            // SAFETY: as above.
-            unsafe { libc::mallinfo2() }.uordblks
-        }
+        // A limit it won't reach, so that the allocator counts.
+        crate::sync::proxy::limit_process_memory(isize::MAX as usize);
+        // May be below zero: what's freed of what came before counts down.
+        let in_use = crate::sync::proxy::allocated_since_limit;
         let rows = || -> Vec<MailRow> {
             (0..N)
                 .map(|n| {
@@ -988,7 +986,7 @@ mod tests {
             assert!(list.position("acct-0:INBOX:1700000000:100000").is_some());
             let after = in_use();
             drop(list);
-            after.saturating_sub(before) / N
+            usize::try_from(after - before).unwrap_or(0) / N
         };
         // Once first: the shared strings' pool is filled alike for both.
         let _ = measure(true);

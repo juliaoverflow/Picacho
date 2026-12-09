@@ -1079,7 +1079,7 @@ pub(crate) mod child {
     }
 }
 
-/// The process's allocator: the system's, counting what is allocated once
+/// The process's allocator: mimalloc, counting what is allocated once
 /// a limit is set (only in a PAC file's own process, `child::main`), and
 /// ending the process past it: with an exit, not an allocation failure's
 /// abort, which would leave a crash report (a core dump) each time.
@@ -1105,6 +1105,13 @@ const EXIT_OVER_MEMORY: i32 = 77;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub(crate) fn limit_memory(bytes: usize) {
     MEMORY_LIMIT.store(bytes, Ordering::Relaxed);
+}
+
+/// Bytes allocated since `limit_memory` (less what was freed), as asked
+/// for: a test sets a limit it won't reach to count what something costs.
+#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
+pub(crate) fn allocated_since_limit() -> isize {
+    ALLOCATED.load(Ordering::Relaxed)
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -1152,15 +1159,15 @@ impl LimitedAllocator {
     }
 }
 
-// Safety: every call goes to the system's allocator with the same layout;
-// refusing (null) is allowed of any allocator.
+// Safety: every call goes to mimalloc with the same layout; refusing
+// (null) is allowed of any allocator.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 unsafe impl std::alloc::GlobalAlloc for LimitedAllocator {
     unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
         if !Self::take(layout.size()) {
             return std::ptr::null_mut();
         }
-        let p = unsafe { std::alloc::System.alloc(layout) };
+        let p = unsafe { mimalloc::MiMalloc.alloc(layout) };
         if p.is_null() {
             Self::give(layout.size());
         }
@@ -1170,14 +1177,14 @@ unsafe impl std::alloc::GlobalAlloc for LimitedAllocator {
         if !Self::take(layout.size()) {
             return std::ptr::null_mut();
         }
-        let p = unsafe { std::alloc::System.alloc_zeroed(layout) };
+        let p = unsafe { mimalloc::MiMalloc.alloc_zeroed(layout) };
         if p.is_null() {
             Self::give(layout.size());
         }
         p
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
-        unsafe { std::alloc::System.dealloc(ptr, layout) };
+        unsafe { mimalloc::MiMalloc.dealloc(ptr, layout) };
         Self::give(layout.size());
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
@@ -1185,7 +1192,7 @@ unsafe impl std::alloc::GlobalAlloc for LimitedAllocator {
         if new_size > old && !Self::take(new_size - old) {
             return std::ptr::null_mut();
         }
-        let p = unsafe { std::alloc::System.realloc(ptr, layout, new_size) };
+        let p = unsafe { mimalloc::MiMalloc.realloc(ptr, layout, new_size) };
         if p.is_null() {
             if new_size > old {
                 Self::give(new_size - old);

@@ -1,13 +1,16 @@
 //! Keeping Picacho's memory small while it runs in the background.
 //!
-//! On Linux, glibc's allocator gives each thread that allocates an arena of
-//! its own, up to eight per core, and keeps memory freed in them rather than
+//! On computers Rust's allocations go to mimalloc (the binary's global
+//! allocator, `sync::proxy::LimitedAllocator`); C libraries (SQLite,
+//! Fontconfig, the GPU drivers) still use the system's malloc. On Linux,
+//! glibc's allocator gives each thread that allocates an arena of its own,
+//! up to eight per core, and keeps memory freed in them rather than
 //! returning it. Picacho has dozens of threads (GPUI's workers, one per core,
-//! and D-Bus's), so after a while with the window open its arenas hold
-//! hundreds of megabytes of freed memory that stay with the process once the
-//! window closes. The background is a process of its own for that reason
-//! (`display::resident`); fewer arenas, and handing what's free back to the
-//! system after background checks, keep both processes smaller.
+//! and D-Bus's), so after a while with the window open memory freed stays
+//! with the process once the window closes. The background is a process of
+//! its own for that reason (`display::resident`); fewer glibc arenas, and
+//! handing what's free back to the system (from both allocators) after
+//! background checks, keep both processes smaller.
 
 /// Arenas glibc may make: enough for the few threads busy at once.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -56,6 +59,8 @@ pub fn lower_priority() {
 /// Hands memory the allocator holds but no longer uses back to the system.
 /// It takes a few milliseconds; call it after a lot was freed, not often.
 pub fn release_unused() {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    mimalloc::collect(true);
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     // Safety: malloc_trim only returns free pages to the system.
     unsafe {

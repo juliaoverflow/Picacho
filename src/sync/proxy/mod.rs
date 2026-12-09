@@ -39,6 +39,9 @@
 mod pac;
 mod tunnel;
 
+/// What's allocated since a limit was set: for measuring memory in tests.
+#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
+pub(crate) use pac::allocated_since_limit;
 /// A PAC file's own process (`main.rs`): its flag, its entry point, and
 /// the allocator that limits its memory (which the attachment preview's
 /// PDF renderer's process uses too).
