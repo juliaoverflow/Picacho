@@ -40,10 +40,14 @@ pub(super) struct Manager {
 
 /// Opens the Profile Manager on `registry`; `requests` go to the profile
 /// started.
-pub(super) fn open(registry: Registry, requests: Vec<String>, cx: &mut App) -> anyhow::Result<()> {
+pub(super) fn open(
+    registry: Registry,
+    requests: Vec<String>,
+    cx: &mut App,
+) -> Task<anyhow::Result<()>> {
     let bounds = Bounds::centered(None, size(px(620.), px(560.)), cx);
     let options = window::detached_options(t!("profiles-window-title").into(), bounds);
-    cx.open_window(options, move |window, cx| {
+    let opened = cx.open_window(options, move |window, cx| {
         let chosen = registry.start_with();
         let name = input(t!("profiles-new-name-placeholder"), false, window, cx);
         let view = cx.new(|cx| Manager {
@@ -62,9 +66,12 @@ pub(super) fn open(registry: Registry, requests: Vec<String>, cx: &mut App) -> a
             true
         });
         cx.new(|cx| Root::new(view, window, cx))
-    })?;
-    cx.activate(true);
-    Ok(())
+    });
+    cx.spawn(async move |cx| {
+        opened.await?;
+        cx.update(|cx| cx.activate(true));
+        Ok(())
+    })
 }
 
 /// What starting a profile came to.
@@ -109,7 +116,15 @@ fn start_profile(path: PathBuf, requests: &[String], cx: &mut App) -> anyhow::Re
                         as recovery::Start,
                 )
             });
-            recovery::open(path, e, opener, cx)?;
+            // Nothing else is open once the Manager's window goes.
+            let opened = recovery::open(path, e, opener, cx);
+            cx.spawn(async move |cx| {
+                if let Err(e) = opened.await {
+                    eprintln!("Picacho: {e:#}");
+                    cx.update(|cx| cx.quit());
+                }
+            })
+            .detach();
         }
     }
     Ok(Started::Here)

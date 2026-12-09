@@ -426,6 +426,8 @@ impl<'a> hayro::hayro_interpret::Device<'a> for TextDevice {
         _: f32,
         _: Option<hayro::hayro_interpret::SoftMask<'a>>,
         _: hayro::hayro_interpret::BlendMode,
+        _: bool,
+        _: bool,
     ) {
     }
     fn draw_glyph_run(

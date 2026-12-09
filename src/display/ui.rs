@@ -19482,10 +19482,14 @@ pub fn run_recovery(
         }
     });
     start(app, move |cx| {
-        if let Err(e) = recovery::open(path, error, opener, cx) {
-            eprintln!("Picacho: {e:#}");
-            cx.quit();
-        }
+        let opened = recovery::open(path, error, opener, cx);
+        cx.spawn(async move |cx| {
+            if let Err(e) = opened.await {
+                eprintln!("Picacho: {e:#}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
     });
 }
 
@@ -19501,10 +19505,14 @@ pub fn run_profile_manager(registry: crate::manage::profiles::Registry, requests
         }
     });
     start(app, move |cx| {
-        if let Err(e) = profiles::open(registry, requests, cx) {
-            eprintln!("Picacho: {e:#}");
-            cx.quit();
-        }
+        let opened = profiles::open(registry, requests, cx);
+        cx.spawn(async move |cx| {
+            if let Err(e) = opened.await {
+                eprintln!("Picacho: {e:#}");
+                cx.update(|cx| cx.quit());
+            }
+        })
+        .detach();
     });
 }
 
@@ -19532,16 +19540,24 @@ pub fn run_recovery_on(
         Ok(Box::new(move |cx: &mut App| open_app_window(backend, cx)) as recovery::Start)
     });
     start(app, move |cx| {
-        if let Err(e) = recovery::open(path, error, opener, cx) {
-            log::error!("could not show the recovery window: {e:#}");
-        }
+        let opened = recovery::open(path, error, opener, cx);
+        cx.spawn(async move |_| {
+            if let Err(e) = opened.await {
+                log::error!("could not show the recovery window: {e:#}");
+            }
+        })
+        .detach();
     });
 }
 
 /// Opens a phone's mail window; the app ends with it.
 #[cfg(any(target_os = "android", target_os = "ios"))]
 fn open_app_window(backend: Arc<Backend>, cx: &mut App) {
-    open_main_window(backend, cx).expect("Could not open the mail window");
+    let opened = open_main_window(backend, cx);
+    cx.spawn(async move |_| {
+        opened.await.expect("Could not open the mail window");
+    })
+    .detach();
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             cx.quit();
@@ -19619,7 +19635,7 @@ pub(crate) const WEBSITE_URL: &str = "https://pinal.tech/apps/picacho";
 fn open_main_window(
     backend: Arc<Backend>,
     cx: &mut App,
-) -> anyhow::Result<(AnyWindowHandle, WeakEntity<MailApp>)> {
+) -> Task<anyhow::Result<(AnyWindowHandle, WeakEntity<MailApp>)>> {
     // A desktop previewing the phone presentation opens phone-sized.
     let (width, height) = if mobile::desktop_preview() {
         (390., 844.)
@@ -19678,12 +19694,15 @@ fn open_main_window(
             });
             cx.new(|cx| Root::new(view, window, cx))
         },
-    )?;
-    let view = created
-        .borrow_mut()
-        .take()
-        .ok_or_else(|| anyhow::anyhow!("the mail window opened without its view"))?;
-    Ok((window.into(), view))
+    );
+    cx.spawn(async move |_| {
+        let window = window.await?;
+        let view = created
+            .borrow_mut()
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("the mail window opened without its view"))?;
+        Ok((window.into(), view))
+    })
 }
 
 /// The menu bar. On macOS the first menu is the application menu.

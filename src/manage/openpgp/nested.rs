@@ -93,7 +93,8 @@ enum Layer {
 
 fn innermost(message: &Message<'_>) -> Layer {
     match message {
-        Message::Signed { reader, .. } => innermost(reader.get_ref()),
+        // A reader that failed has nothing more to give.
+        Message::Signed { reader, .. } => reader.get_ref().map_or(Layer::Readable, innermost),
         Message::Encrypted { .. } => Layer::Encrypted,
         Message::Compressed { .. } => Layer::Compressed,
         Message::Literal { .. } => Layer::Readable,
@@ -152,9 +153,11 @@ pub(super) fn message_signature(
     let mut signature = Signature::None;
     let mut layer = message;
     while let Message::Signed { reader, .. } = layer {
-        let verdicts: Vec<Signature> = (0..reader.num_signatures().min(MAX_SIGNATURES))
+        // A reader that failed has no signatures to give.
+        let count = reader.num_signatures().unwrap_or_default();
+        let verdicts: Vec<Signature> = (0..count.min(MAX_SIGNATURES))
             .filter_map(|index| {
-                let made = reader.signature(index)?;
+                let made = reader.signature(index).ok().flatten()?;
                 Some(super::signers::verdict(made, public, from, |v| {
                     layer.verify_nested_explicit(index, v.as_dyn()).is_ok()
                 }))
@@ -167,7 +170,10 @@ pub(super) fn message_signature(
             .cloned()
             .unwrap_or(Signature::UnknownKey);
         signature = stronger(signature, verdict);
-        layer = reader.get_ref();
+        let Ok(inner) = reader.get_ref() else {
+            break;
+        };
+        layer = inner;
     }
     signature
 }
@@ -186,8 +192,9 @@ pub(super) fn message_signature_and_signers<'k>(
     let mut layer = message;
     while let Message::Signed { reader, .. } = layer {
         let mut verdicts = Vec::new();
-        for index in 0..reader.num_signatures().min(MAX_SIGNATURES) {
-            let Some(made) = reader.signature(index) else {
+        let count = reader.num_signatures().unwrap_or_default();
+        for index in 0..count.min(MAX_SIGNATURES) {
+            let Ok(Some(made)) = reader.signature(index) else {
                 continue;
             };
             let candidates = super::signers::signers(made, public);
@@ -212,7 +219,10 @@ pub(super) fn message_signature_and_signers<'k>(
             .cloned()
             .unwrap_or(Signature::UnknownKey);
         signature = stronger(signature, verdict);
-        layer = reader.get_ref();
+        let Ok(inner) = reader.get_ref() else {
+            break;
+        };
+        layer = inner;
     }
     (signature, out)
 }
@@ -269,6 +279,7 @@ mod tests {
             &session_key,
             alg,
             &sub.key,
+            false,
         )
         .unwrap();
         let data = SymEncryptedProtectedData::encrypt_seipdv1(

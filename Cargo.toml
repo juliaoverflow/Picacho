@@ -73,9 +73,9 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # by krilla's author, drawn with vello_cpu. Its embedded fonts and CMaps
 # (the default features) mean a PDF's missing fonts are never looked up on
 # the computer: the renderer reads nothing but the PDF.
-hayro = "0.9"
+hayro = "0.10"
 # Previewing SVG attachments in the reader (display/tools.rs).
-resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts"] }
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts"] }
 bytemuck = "1"
 chrono = { version = "0.4", features = ["serde"] }
 # Time zones named in calendar invitations (sync/ical.rs).
@@ -95,13 +95,13 @@ data-url = "0.3"
 keyboard-types = "0.8"
 kurbo = "0.13"
 # GPUI from the gpui-pre snapshots of Zed; its platforms are separate crates
-# (gpui-platform on desktop, gpui-mobile on Android). gpui-component 0.11.0
-# pins gpui-pre =0.3.14.
-gpui = { package = "gpui-pre", version = "=0.3.14" }
-gpui-component = "=0.11.0"
+# (gpui-platform on desktop, gpui-mobile on Android). gpui-component 0.13.0
+# pins gpui-pre =0.3.16.
+gpui = { package = "gpui-pre", version = "=0.3.16" }
+gpui-component = "=0.13.0"
 # Names the input state shared by single- and multi-line fields.
-gpui-base = "=0.11.0"
-gpui-component-assets = { package = "gpui-kit-assets", version = "=0.11.0" }
+gpui-base = "=0.13.0"
+gpui-component-assets = { package = "gpui-kit-assets", version = "=0.13.0" }
 hkdf = "0.13"
 # Pinal Mail's zero-access storage (sync/za): HPKE base mode with
 # DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and AES-256-GCM (RFC 9180), the
@@ -177,7 +177,7 @@ mime_guess = "2"
 psl = "2"
 native-tls = "0.2"
 open = "5"
-pgp = "0.21"
+pgp = "0.22"
 # S/MIME (manage/smime.rs): PKCS#7 and PKCS#12, from the OpenSSL already
 # linked for native-tls and Proton's push encryption.
 openssl = "0.10"
@@ -188,7 +188,7 @@ openssl = "0.10"
 # PKCS#11 tokens for S/MIME, whose module (OpenSC, YubiKey's ykcs11, a
 # vendor's) cryptoki loads at run time.
 openpgp-card = "0.7"
-openpgp-card-rpgp = "0.9"
+openpgp-card-rpgp = "0.10"
 card-backend = "0.2"
 cryptoki = "0.12"
 secrecy = "0.10"
@@ -206,7 +206,7 @@ x509-parser = "0.18"
 # `tls-cipher`: its connection observer (`api::observe`, fed to
 # sync/health.rs for Settings → Developer → Sync Diagnostics) hears each
 # connection's cipher suite through the patched reqwest below.
-protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "a47b054410627dc73841420b66ef9a84dbbfa4ef", features = ["tls-cipher"] }
+protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "4d2fb88f21559f2041a5ec2a6b2048d6621fc3f6", features = ["tls-cipher"] }
 # Picacho's own FCM connection to a self-hosted push relay's Firebase
 # project, where no other push service reaches the device
 # (sync/relay_fcm.rs): the same crate and revision Proton's push uses, with
@@ -298,7 +298,7 @@ tokenizers = { version = "0.23", default-features = false, features = ["fancy-re
 icu_calendar = { version = "2.3", default-features = false, features = ["compiled_data"] }
 
 [dev-dependencies]
-gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
+gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }
 
 [features]
 # Offers a fictional sample inbox from onboarding, for development and screenshots.
@@ -467,7 +467,7 @@ embed-resource = "3.0.12"
 # Unlike gpui 0.2, the platforms leave text and Linux windowing to features:
 # without `font-kit` macOS draws no text, and without `wayland` or `x11`
 # Linux opens no window.
-gpui-platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["font-kit", "wayland", "x11"] }
+gpui-platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit", "wayland", "x11"] }
 # Proton's human verification (CAPTCHA) in the system's own webview
 # (WKWebView, WebView2, WebKitGTK), in a window of its own; see display/verify.rs.
 tao = "0.38"
@@ -498,7 +498,7 @@ rodio = { version = "0.21", default-features = false, features = ["playback", "w
 # ReadDirectoryChangesW; manage/local_watch.rs). The version gpui-component
 # already builds; iOS polls instead.
 [target.'cfg(not(target_os = "ios"))'.dependencies]
-notify = "8.2"
+notify = "9"
 
 [target.'cfg(all(unix, not(any(target_os = "android", target_os = "ios", target_os = "macos"))))'.dependencies]
 spellbook = "0.4"
@@ -597,7 +597,7 @@ objc2-avf-audio = { version = "0.3", default-features = false, features = ["std"
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
 # Notifications (display/notify/macos.rs) through NSUserNotificationCenter,
 # answered by callback rather than a waiting thread each (patched, below).
-mac-notification-sys = "0.6.15"
+mac-notification-sys = "0.6.16"
 
 [target.'cfg(windows)'.dependencies]
 # Notifications (display/notify/toast.rs): toasts whose clicks and buttons
@@ -807,11 +807,9 @@ webauthn-authenticator-rs = { path = "../Picacho-Patches/webauthn-authenticator-
 # and each image's pixels (`hayro_syntax::limits`, set by Picacho), checked
 # before anything is allocated for them; and its caches of soft masks,
 # glyphs and outlines, each kept to a number of entries (their patch 0001).
-# hayro-jbig2 holds each JBIG2 decode to a memory budget, which hayro-syntax's
-# `set_max_image_pixels` sets, and ends symbol dictionaries that never did
-# (its patch 0001); hayro-syntax's patch needs it.
+# JBIG2 decodes are held to hayro-jbig2's own memory limit, which
+# hayro-syntax's `set_max_image_pixels` sets.
 hayro-syntax = { path = "../Picacho-Patches/hayro-syntax/crate" }
-hayro-jbig2 = { path = "../Picacho-Patches/hayro-jbig2/crate" }
 hayro-interpret = { path = "../Picacho-Patches/hayro-interpret/crate" }
 hayro = { path = "../Picacho-Patches/hayro/crate" }
 # The TLS version and cipher suite each connection's handshake settled on

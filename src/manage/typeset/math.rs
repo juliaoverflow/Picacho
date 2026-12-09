@@ -197,13 +197,16 @@ pub fn rasterize(svg: &str) -> Option<Drawn> {
     let options = resvg::usvg::Options {
         font_size: FONT_SIZE,
         resources_dir: None,
-        image_href_resolver: resvg::usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, _, _| None),
-            resolve_string: Box::new(|_, _| None),
+        ..Default::default()
+    };
+    let resolvers = resvg::usvg::Resolvers {
+        image_href: resvg::usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _, _| None),
+            resolve_string: Box::new(|_, _, _| None),
         },
         ..Default::default()
     };
-    let tree = resvg::usvg::Tree::from_str(&prepared, &options).ok()?;
+    let tree = resvg::usvg::Tree::from_str(&prepared, &options, &resolvers).ok()?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(pw, ph)?;
     pixmap.fill(resvg::tiny_skia::Color::WHITE);
     let s = EM_PX * scale / FONT_SIZE;

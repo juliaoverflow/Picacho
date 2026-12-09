@@ -1296,7 +1296,7 @@ mod screen_reader {
         // No screen reader: no structure built, nothing given.
         assert!(find(&tree(cx), "Heading", "Order shipped").is_none());
 
-        cx.simulate_a11y_activation();
+        cx.simulate_accessibility_activation();
         settle(cx, |cx| find(&tree(cx), "Link", "Back to top").is_some());
         let tree = tree(cx);
         let document = find(&tree, "Document", "Message").expect("the email's document");

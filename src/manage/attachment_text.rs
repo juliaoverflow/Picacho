@@ -1519,11 +1519,13 @@ pub(crate) mod tests {
         let svg = format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><rect width="100%" height="100%" fill="white"/><text x="60" y="190" font-family="DejaVu Sans, Arial, Helvetica, sans-serif" font-size="120" fill="black">{word}</text></svg>"#
         );
-        let opt = resvg::usvg::Options {
-            fontdb: std::sync::Arc::new(db),
+        let fonts = resvg::usvg::FontdbResolver::new(move || db);
+        let resolvers = resvg::usvg::Resolvers {
+            font: &fonts,
             ..Default::default()
         };
-        let tree = resvg::usvg::Tree::from_str(&svg, &opt).ok()?;
+        let tree =
+            resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default(), &resolvers).ok()?;
         let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h)?;
         resvg::render(
             &tree,

@@ -447,7 +447,7 @@ impl MailApp {
             let weak = app.downgrade();
             let made: Rc<std::cell::RefCell<Option<Entity<ItemWindow>>>> = Rc::default();
             let out = made.clone();
-            let Ok(handle) = cx.open_window(
+            let opened = cx.open_window(
                 window::detached_options(title.into(), bounds),
                 move |window, cx| {
                     let view = cx.new(|_| ItemWindow {
@@ -459,60 +459,67 @@ impl MailApp {
                     *out.borrow_mut() = Some(view.clone());
                     cx.new(|cx| Root::new(view, window, cx))
                 },
-            ) else {
-                // No window: a panel instead.
-                app.update(cx, |this, cx| {
-                    if let Some(p) = this.item_editors.placed_mut(kind) {
-                        p.place = ItemPlace::Floating;
-                    }
-                    cx.notify();
-                });
-                return;
-            };
-            let window: AnyWindowHandle = handle.into();
-            app.update(cx, |this, cx| {
-                // Done or moved meanwhile.
-                let wanted = this
-                    .item_editors
-                    .placed(kind)
-                    .is_some_and(|p| p.place == ItemPlace::Window && p.window.is_none());
-                if !wanted {
-                    let _ = window.update(cx, |_, w, _| w.remove_window());
-                    return;
-                }
-                if let Some(p) = this.item_editors.placed_mut(kind) {
-                    p.window = Some(window);
-                }
-                let _ = window.update(cx, |_, w, cx| {
-                    this.make_item_fields(kind, w, cx);
-                });
-                if !this.item_editors.away.contains(&kind) {
-                    this.item_editors.away.push(kind);
-                }
-                this.watch_item_fields(kind, cx);
-                if let Some(view) = made.borrow_mut().take() {
-                    view.update(cx, |v, cx| {
-                        v.ready = true;
-                        cx.notify();
-                    });
-                }
-                let _ = window.update(cx, |_, w, cx| this.focus_item(kind, w, cx));
-                cx.notify();
-            });
-            let gone = app.downgrade();
-            let _ = window.update(cx, |_, w, cx| {
-                // Closing the window closes the editor, as its X does.
-                w.on_window_should_close(cx, move |_, cx| {
-                    let _ = gone.update(cx, |this, cx| {
-                        if let Some(p) = this.item_editors.placed_mut(kind) {
-                            p.window = None;
+            );
+            cx.spawn(async move |cx| {
+                let opened = opened.await;
+                cx.update(|cx| {
+                    let Ok(handle) = opened else {
+                        // No window: a panel instead.
+                        app.update(cx, |this, cx| {
+                            if let Some(p) = this.item_editors.placed_mut(kind) {
+                                p.place = ItemPlace::Floating;
+                            }
+                            cx.notify();
+                        });
+                        return;
+                    };
+                    let window: AnyWindowHandle = handle.into();
+                    app.update(cx, |this, cx| {
+                        // Done or moved meanwhile.
+                        let wanted = this
+                            .item_editors
+                            .placed(kind)
+                            .is_some_and(|p| p.place == ItemPlace::Window && p.window.is_none());
+                        if !wanted {
+                            let _ = window.update(cx, |_, w, _| w.remove_window());
+                            return;
                         }
-                        this.stop_editing(kind);
+                        if let Some(p) = this.item_editors.placed_mut(kind) {
+                            p.window = Some(window);
+                        }
+                        let _ = window.update(cx, |_, w, cx| {
+                            this.make_item_fields(kind, w, cx);
+                        });
+                        if !this.item_editors.away.contains(&kind) {
+                            this.item_editors.away.push(kind);
+                        }
+                        this.watch_item_fields(kind, cx);
+                        if let Some(view) = made.borrow_mut().take() {
+                            view.update(cx, |v, cx| {
+                                v.ready = true;
+                                cx.notify();
+                            });
+                        }
+                        let _ = window.update(cx, |_, w, cx| this.focus_item(kind, w, cx));
                         cx.notify();
                     });
-                    true
-                });
-            });
+                    let gone = app.downgrade();
+                    let _ = window.update(cx, |_, w, cx| {
+                        // Closing the window closes the editor, as its X does.
+                        w.on_window_should_close(cx, move |_, cx| {
+                            let _ = gone.update(cx, |this, cx| {
+                                if let Some(p) = this.item_editors.placed_mut(kind) {
+                                    p.window = None;
+                                }
+                                this.stop_editing(kind);
+                                cx.notify();
+                            });
+                            true
+                        });
+                    });
+                })
+            })
+            .detach();
         });
     }
 

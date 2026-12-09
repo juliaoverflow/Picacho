@@ -1413,28 +1413,33 @@ impl MailApp {
         let mut options =
             window::detached_options(t!("widget-window-picacho-widget").into(), bounds);
         options.window_min_size = Some(size(px(260.), px(240.)));
-        match cx.open_window(options, move |window, cx| {
+        let opened = cx.open_window(options, move |window, cx| {
             let view = cx.new(|cx| DesktopWidgetWindow::new(app, main, store, snap, loading, cx));
             {
                 let focus = view.read(cx).focus.clone();
                 focus.focus(window, cx);
             }
             cx.new(|cx| Root::new(view, window, cx))
-        }) {
-            Ok(handle) => {
-                self.widget_window = Some(handle.into());
-            }
-            Err(e) => {
-                self.notice(
-                    t!(
-                        "widget-window-could-not-open-desktop-widget",
-                        e = format!("{:#}", e)
-                    ),
-                    true,
-                    cx,
-                );
-            }
-        }
+        });
+        cx.spawn(async move |this, cx| {
+            let opened = opened.await;
+            this.update(cx, |this, cx| match opened {
+                Ok(handle) => {
+                    this.widget_window = Some(handle.into());
+                }
+                Err(e) => {
+                    this.notice(
+                        t!(
+                            "widget-window-could-not-open-desktop-widget",
+                            e = format!("{:#}", e)
+                        ),
+                        true,
+                        cx,
+                    );
+                }
+            })
+        })
+        .detach();
     }
 }
 

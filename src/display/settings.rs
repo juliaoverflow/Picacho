@@ -3313,33 +3313,39 @@ impl MailApp {
                         cx.new(|cx| Root::new(view, window, cx))
                     },
                 );
-                let handle = match opened {
-                    Ok(handle) => AnyWindowHandle::from(handle),
-                    Err(e) => {
-                        let _ = weak.update(cx, |this, cx| {
-                            this.settings_place = SettingsPlace::Dialog;
-                            this.modal = Some(Modal::Settings);
-                            this.notice(format!("{e:#}"), true, cx);
+                cx.spawn(async move |cx| {
+                    let opened = opened.await;
+                    cx.update(|cx| {
+                        let handle = match opened {
+                            Ok(handle) => AnyWindowHandle::from(handle),
+                            Err(e) => {
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.settings_place = SettingsPlace::Dialog;
+                                    this.modal = Some(Modal::Settings);
+                                    this.notice(format!("{e:#}"), true, cx);
+                                });
+                                return;
+                            }
+                        };
+                        let app = weak.clone();
+                        let _ = handle.update(cx, |_, window, cx| {
+                            window.on_window_should_close(cx, move |_, cx| {
+                                let _ = app.update(cx, |this, cx| {
+                                    this.settings_window = None;
+                                    this.settings_place = SettingsPlace::Dialog;
+                                    this.presets_for = None;
+                                    cx.notify();
+                                });
+                                true
+                            });
                         });
-                        return;
-                    }
-                };
-                let app = weak.clone();
-                let _ = handle.update(cx, |_, window, cx| {
-                    window.on_window_should_close(cx, move |_, cx| {
-                        let _ = app.update(cx, |this, cx| {
-                            this.settings_window = None;
-                            this.settings_place = SettingsPlace::Dialog;
-                            this.presets_for = None;
+                        let _ = weak.update(cx, |this, cx| {
+                            this.settings_window = Some(handle);
                             cx.notify();
                         });
-                        true
-                    });
-                });
-                let _ = weak.update(cx, |this, cx| {
-                    this.settings_window = Some(handle);
-                    cx.notify();
-                });
+                    })
+                })
+                .detach();
             });
             return;
         }

@@ -225,6 +225,9 @@ pub(super) struct Shell {
     /// The latest main window's view. It may outlive its window while a
     /// detached window (Settings, a message) still draws from it.
     view: Option<WeakEntity<MailApp>>,
+    /// The main window is being opened (windows open once the current
+    /// update is over), so asking again doesn't open a second one.
+    opening: bool,
     /// The last window closed and the background process takes over once
     /// this one has quit.
     hand_over: bool,
@@ -311,6 +314,7 @@ pub(super) fn launch(store: Arc<Store>, listener: Option<instance::Listener>, cx
         backend,
         main: None,
         view: None,
+        opening: false,
         hand_over: false,
         tray: TrayState::Hidden,
         tray_generation: 0,
@@ -378,22 +382,34 @@ pub(super) fn open(cx: &mut App) {
         }
         return;
     }
-    let backend = cx.global::<Shell>().backend.clone();
-    match open_main_window(backend, cx) {
-        Ok((window, view)) => {
-            let shell = cx.global_mut::<Shell>();
-            shell.main = Some(window);
-            shell.view = Some(view);
-        }
-        Err(e) => {
-            eprintln!("Picacho: could not open the mail window: {e:#}");
-            // Back to the background, or out if there's none to go to.
-            window_closed(cx);
-            return;
-        }
+    if cx.global::<Shell>().opening {
+        return;
     }
-    update_tray(cx);
-    cx.activate(true);
+    cx.global_mut::<Shell>().opening = true;
+    let backend = cx.global::<Shell>().backend.clone();
+    let opened = open_main_window(backend, cx);
+    cx.spawn(async move |cx| {
+        let opened = opened.await;
+        cx.update(|cx| {
+            cx.global_mut::<Shell>().opening = false;
+            match opened {
+                Ok((window, view)) => {
+                    let shell = cx.global_mut::<Shell>();
+                    shell.main = Some(window);
+                    shell.view = Some(view);
+                }
+                Err(e) => {
+                    eprintln!("Picacho: could not open the mail window: {e:#}");
+                    // Back to the background, or out if there's none to go to.
+                    window_closed(cx);
+                    return;
+                }
+            }
+            update_tray(cx);
+            cx.activate(true);
+        })
+    })
+    .detach();
 }
 
 /// Quits from the tray: as the Quit command does, refusing while a message

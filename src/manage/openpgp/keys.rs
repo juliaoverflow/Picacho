@@ -6,7 +6,7 @@ use pgp::composed::{ArmorOptions, SignedPublicKey, SignedSecretKey};
 use pgp::packet::{
     PacketTrait as _, RevocationCode, SignatureConfig, SignatureType, Subpacket, SubpacketData,
 };
-use pgp::types::{Duration, KeyDetails, KeyVersion, Password, Timestamp};
+use pgp::types::{ExpirationDuration, KeyDetails, KeyVersion, Password, Timestamp};
 
 /// Why a key is revoked (RFC 9580 §5.2.3.31, codes for Key Revocation
 /// signatures).
@@ -118,7 +118,7 @@ fn after(old: &[&pgp::packet::Signature]) -> Timestamp {
 fn resigned_subpackets(
     old: &pgp::packet::Signature,
     created: Timestamp,
-    lasts: Option<Duration>,
+    lasts: Option<ExpirationDuration>,
 ) -> Result<SignatureConfig> {
     let mut config = old
         .config()
@@ -155,11 +155,20 @@ fn resigned_subpackets(
     Ok(config)
 }
 
+/// `secs` seconds as a key or signature expiration (RFC 9580 §5.2.3.13);
+/// zero is never.
+pub(super) fn lasting(secs: u32) -> ExpirationDuration {
+    std::num::NonZeroU32::new(secs).map_or(
+        ExpirationDuration::NoExpiration,
+        ExpirationDuration::from_secs,
+    )
+}
+
 /// How long a key lasts, as RFC 9580 §5.2.3.13 writes it: seconds after
 /// its creation, at least one, and no more than 32 bits hold.
-fn validity(lasts: std::time::Duration) -> Result<Duration> {
+fn validity(lasts: std::time::Duration) -> Result<ExpirationDuration> {
     let secs = u32::try_from(lasts.as_secs()).ok().filter(|s| *s > 0);
-    secs.map(Duration::from_secs)
+    secs.map(lasting)
         .with_context(|| t!("manage-openpgp-keys-choose-a-time-between-a-second"))
 }
 
@@ -228,7 +237,7 @@ enum Supersede {
 
 fn resign(
     key: &SignedSecretKey,
-    lasts: Option<Duration>,
+    lasts: Option<ExpirationDuration>,
     how: Supersede,
 ) -> Result<SignedSecretKey> {
     let primary = &key.primary_key;
@@ -283,9 +292,9 @@ fn resign(
         // The primary key's end, counted from the subkey's creation; a
         // subkey made after it ends a second after it was made.
         let sub_lasts = lasts.map(|l| {
-            let end = i64::from(made) + i64::from(l.as_secs());
+            let end = i64::from(made) + i64::from(l.as_secs().unwrap_or_default());
             let from_sub = end - i64::from(sub.key.created_at().as_secs());
-            Duration::from_secs(u32::try_from(from_sub.max(1)).unwrap_or(u32::MAX))
+            lasting(u32::try_from(from_sub.max(1)).unwrap_or(u32::MAX))
         });
         let config = resigned_subpackets(binding, created, sub_lasts)?;
         let signature = config
@@ -301,8 +310,8 @@ fn resign(
 pub fn expires(key: &SignedPublicKey) -> Option<i64> {
     let lasts = super::newest_self_signature(key)?
         .key_expiration_time()?
-        .as_secs();
-    (lasts > 0).then(|| i64::from(key.primary_key.created_at().as_secs()) + i64::from(lasts))
+        .as_secs()?;
+    Some(i64::from(key.primary_key.created_at().as_secs()) + i64::from(lasts))
 }
 
 /// `key`, just made, made to expire `lasts` after now: its self-signatures
@@ -632,7 +641,7 @@ mod tests {
                 let new = newest_of(user);
                 assert_eq!(
                     new.key_expiration_time(),
-                    Some(Duration::from_secs(lasts.as_secs() as u32))
+                    Some(lasting(lasts.as_secs() as u32))
                 );
                 assert!(new.created().unwrap().as_secs() > old.created().unwrap().as_secs());
                 new.verify_certification(&k.primary_key.public_key(), user.id.tag(), &user.id)
@@ -670,7 +679,7 @@ mod tests {
             let end = made + 2 * year.as_secs() as u32;
             assert_eq!(
                 binding.key_expiration_time(),
-                Some(Duration::from_secs(end - new.key.created_at().as_secs()))
+                Some(lasting(end - new.key.created_at().as_secs()))
             );
             assert_eq!(binding.key_flags(), before.key_flags());
             assert_eq!(
@@ -809,7 +818,7 @@ mod tests {
         let binding = newest(&sub.signatures).unwrap();
         assert_eq!(
             i64::from(sub.key.created_at().as_secs())
-                + i64::from(binding.key_expiration_time().unwrap().as_secs()),
+                + i64::from(binding.key_expiration_time().unwrap().as_secs().unwrap()),
             expires
         );
         assert!(bos.key_for("ana@example.org").is_some());
@@ -882,7 +891,11 @@ mod tests {
         assert!(key.details.users.iter().all(|u| u.signatures.len() == 1));
         assert!(key.secret_subkeys.iter().all(|s| s.signatures.len() == 1));
         for sub in &key.secret_subkeys {
-            let lasts = sub.signatures[0].key_expiration_time().unwrap().as_secs();
+            let lasts = sub.signatures[0]
+                .key_expiration_time()
+                .unwrap()
+                .as_secs()
+                .unwrap();
             assert!(
                 (i64::from(sub.key.created_at().as_secs()) + i64::from(lasts) - wanted).abs() <= 2
             );

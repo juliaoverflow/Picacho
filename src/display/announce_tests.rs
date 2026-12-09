@@ -44,7 +44,7 @@ pub(super) fn live_regions(cx: &mut VisualTestContext) -> Vec<(String, String, b
 fn listening(cx: &mut TestAppContext) -> (Entity<MailApp>, &mut VisualTestContext) {
     let (view, cx, _) = two_accounts(cx);
     cx.update(|w, _| w.activate_window());
-    cx.simulate_a11y_activation();
+    cx.simulate_accessibility_activation();
     (view, cx)
 }
 
@@ -289,7 +289,7 @@ fn the_same_notice_again_is_a_new_announcement(cx: &mut TestAppContext) {
 #[gpui::test]
 fn nothing_is_announced_without_a_window_in_front(cx: &mut TestAppContext) {
     let (view, cx, _) = two_accounts(cx);
-    cx.simulate_a11y_activation();
+    cx.simulate_accessibility_activation();
     view.update(cx, |this, cx| this.notice("Moved to Trash", false, cx));
     assert!(live_regions(cx).is_empty());
     assert!(

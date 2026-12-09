@@ -648,28 +648,31 @@ pub(super) fn decode_image_preview(
         } else {
             std::sync::Arc::new(resvg::usvg::fontdb::Database::new())
         };
+        let fonts = resvg::usvg::FontdbResolver::new(move || fontdb);
         let opt = resvg::usvg::Options {
             resources_dir: None,
-            fontdb,
-            image_href_resolver: resvg::usvg::ImageHrefResolver {
+            ..Default::default()
+        };
+        let resolvers = resvg::usvg::Resolvers {
+            image_href: resvg::usvg::ImageHrefResolver {
                 resolve_data: {
                     // Each picture inside checked as usvg reaches it, nested
                     // SVGs' too (`svg_guard::data_allowed`).
                     // Their pixels from one budget for the whole SVG.
                     let default = resvg::usvg::ImageHrefResolver::default_data_resolver();
                     let used = std::sync::atomic::AtomicU64::new(0);
-                    Box::new(move |mime, data, opts| {
+                    Box::new(move |mime, data, opts, resolvers| {
                         if !crate::display::html::svg_guard::data_allowed(&data, &used) {
                             return None;
                         }
-                        default(mime, data, opts)
+                        default(mime, data, opts, resolvers)
                     })
                 },
-                resolve_string: Box::new(|_, _| None),
+                resolve_string: Box::new(|_, _, _| None),
             },
-            ..Default::default()
+            font: &fonts,
         };
-        let tree = resvg::usvg::Tree::from_data(&bytes, &opt).map_err(|e| {
+        let tree = resvg::usvg::Tree::from_data(&bytes, &opt, &resolvers).map_err(|e| {
             anyhow::anyhow!(t!("tools-couldnt-read-svg-image", error = e.to_string()))
         })?;
         let size = tree.size();

@@ -305,7 +305,7 @@ mod tests {
             if let Some(lasts) = lasts {
                 hashed.push(
                     Subpacket::regular(SubpacketData::SignatureExpirationTime(
-                        pgp::types::Duration::from_secs(lasts),
+                        crate::manage::openpgp::keys::lasting(lasts),
                     ))
                     .unwrap(),
                 );

@@ -230,7 +230,7 @@ fn v6_keys_sign_encrypt_expire_and_revoke() {
     assert_eq!(expires(&public), Some(made + year.as_secs() as i64));
     let direct = public.details.direct_signatures.last().unwrap();
     assert_eq!(
-        direct.key_expiration_time().map(|d| d.as_secs()),
+        direct.key_expiration_time().and_then(|d| d.as_secs()),
         Some(year.as_secs() as u32)
     );
     assert!(
@@ -435,7 +435,7 @@ fn v6_keys_picacho_makes_expire_and_renew() {
         let [binding] = sub.signatures.as_slice() else {
             panic!("one binding")
         };
-        let lasts = binding.key_expiration_time().unwrap().as_secs();
+        let lasts = binding.key_expiration_time().unwrap().as_secs().unwrap();
         assert!((i64::from(sub.key.created_at().as_secs()) + i64::from(lasts) - wanted).abs() <= 2);
     }
 

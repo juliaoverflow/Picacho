@@ -58,14 +58,14 @@ pub(super) fn open(
     error: anyhow::Error,
     opener: Opener,
     cx: &mut App,
-) -> anyhow::Result<()> {
+) -> Task<anyhow::Result<()>> {
     let phone = cfg!(any(target_os = "android", target_os = "ios"));
     let bounds = Bounds::centered(None, size(px(560.), px(440.)), cx);
     let mut options = window::detached_options("Picacho".into(), bounds);
     if phone {
         options.window_bounds = None;
     }
-    cx.open_window(options, move |window, cx| {
+    let opened = cx.open_window(options, move |window, cx| {
         let pin = input(t!("applock-keys-security-key-pin"), true, window, cx);
         let needs_key = vault::security_key_needed(&error);
         let view = cx.new(|cx| {
@@ -105,9 +105,12 @@ pub(super) fn open(
             true
         });
         cx.new(|cx| Root::new(view, window, cx))
-    })?;
-    cx.activate(true);
-    Ok(())
+    });
+    cx.spawn(async move |cx| {
+        opened.await?;
+        cx.update(|cx| cx.activate(true));
+        Ok(())
+    })
 }
 
 impl Recovery {

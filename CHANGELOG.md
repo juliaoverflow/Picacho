@@ -2192,6 +2192,12 @@ same version in `Cargo.toml`.
 
 ### Security
 
+- **OpenPGP keys and messages are read more strictly.** Armored text
+  whose checksum doesn't match what it holds is refused, a key that
+  states more than one expiry expires when the last one says, and mail
+  is no longer encrypted to a malformed X25519 key that would make its
+  secret all zeros (rPGP 0.22).
+
 - **Exchange setup signs in only where your address's domain says.** An
   Autodiscover answer naming an EWS server outside your domain (or
   Microsoft's cloud) is no longer taken, so a website on your domain's

@@ -5,6 +5,11 @@ use super::composer::{ComposeWindow, ComposerEvent};
 use super::*;
 use crate::manage::composing::{self, Signature};
 
+/// What to do with a composer once it is made (`open_composer_then`), or
+/// with none when it couldn't be.
+pub(super) type ComposerMade =
+    Box<dyn FnOnce(&mut MailApp, Option<Entity<Composer>>, &mut Window, &mut Context<MailApp>)>;
+
 /// A message handed to the outbox: waiting out its undo delay, then sent.
 pub(super) struct Outgoing {
     pub(super) id: u64,
@@ -573,13 +578,15 @@ impl MailApp {
             .as_ref()
             .filter(|_| placement == Placement::Inline)
             .map(|m| m.id.clone());
-        let composer = self.open_composer(draft, placement, answers, w, cx);
         // A forward carries the original's attachments, or the original.
-        if let (Some(composer), Some(m)) = (composer, original)
-            && (mode == 4 || (mode == 3 && m.has_attachments()))
-        {
-            self.attach_forwarded(composer, m, mode == 4, cx);
-        }
+        let then: ComposerMade = Box::new(move |this, composer, _, cx| {
+            if let (Some(composer), Some(m)) = (composer, original)
+                && (mode == 4 || (mode == 3 && m.has_attachments()))
+            {
+                this.attach_forwarded(composer, m, mode == 4, cx);
+            }
+        });
+        self.open_composer_then(draft, placement, answers, then, w, cx);
     }
 
     /// Opens `m` as a new draft (Edit as New), where new messages open or
@@ -800,23 +807,40 @@ impl MailApp {
         answers: Option<String>,
         w: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Entity<Composer>> {
-        self.open_composer_with(draft, placement, answers, None, w, cx)
+    ) {
+        self.open_composer_with(draft, placement, answers, None, None, w, cx)
+    }
+
+    /// `open_composer`, then `then` with the composer once it is made
+    /// (a window of its own opens once this update is over), or with none
+    /// if it couldn't be.
+    pub(super) fn open_composer_then(
+        &mut self,
+        draft: Draft,
+        placement: Placement,
+        answers: Option<String>,
+        then: ComposerMade,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_composer_with(draft, placement, answers, None, Some(then), w, cx)
     }
 
     /// `open_composer`, the recipient rules' state carried from the
     /// composer the draft was in (`rules`, when moved to another place).
     /// A new draft gets every rule; one written before, only the
     /// encryption they require (`Composer::start_rules`).
+    #[allow(clippy::too_many_arguments)]
     fn open_composer_with(
         &mut self,
         draft: Draft,
         placement: Placement,
         answers: Option<String>,
         rules: Option<super::composer::RulesState>,
+        then: Option<ComposerMade>,
         w: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Entity<Composer>> {
+    ) {
         // Kept before (a saved draft), its format and signature were
         // settled as it was written.
         let fresh = rules.is_none() && !matches!(self.backend.store.draft(&draft.id), Ok(Some(_)));
@@ -834,88 +858,118 @@ impl MailApp {
         let options = self.compose_options.clone();
         let colors = self.colors();
         let backend = self.backend.clone();
-        let composer = if placement == Placement::Window {
+        if placement == Placement::Window {
             let made: Rc<std::cell::RefCell<Option<Entity<Composer>>>> = Rc::default();
             let out = made.clone();
             let bounds = Bounds::centered(None, size(px(680.), px(640.)), cx);
-            let handle = cx
-                .open_window(
-                    window::detached_options(
-                        SharedString::from(if draft.subject.is_empty() {
-                            t!("compose-new-message").to_string()
-                        } else {
-                            draft.subject.clone()
-                        }),
-                        bounds,
-                    ),
-                    move |window, cx| {
-                        let composer = cx.new(|cx| {
-                            Composer::new(
-                                draft, placement, accounts, aliases, contacts, options, colors,
-                                backend, window, cx,
-                            )
-                        });
-                        composer.update(cx, |c, cx| {
-                            c.window = Some(window.window_handle());
-                            if let Some(rules) = rules {
-                                c.rules = rules;
-                            }
-                            c.start_rules(fresh, window, cx);
-                            c.focus_first(window, cx);
-                        });
-                        window::detached_opened(window);
-                        *out.borrow_mut() = Some(composer.clone());
-                        let view = cx.new(|_| ComposeWindow { composer });
-                        cx.new(|cx| Root::new(view, window, cx))
-                    },
-                )
-                .ok()?;
-            let composer = made.borrow_mut().take()?;
-            // An iPad's scene for it shows the draft again should the
-            // system restore it (it is saved as it is written).
-            if self.mobile.on {
-                let link = crate::display::scenes::SceneLink::Draft {
-                    account: composer.read(cx).draft.account.clone(),
-                    id: composer.read(cx).draft.id.clone(),
-                };
-                crate::display::scenes::remember(
-                    AnyWindowHandle::from(handle).window_id(),
-                    None,
-                    Some(link.to_link()),
-                );
-            }
-            let app = cx.weak_entity();
-            let watched = composer.clone();
-            let _ = handle.update(cx, |_, window, cx| {
-                window.on_window_should_close(cx, move |_, cx| {
-                    watched.update(cx, |c, cx| c.save_now(cx));
-                    let gone = watched.clone();
-                    let _ = app.update(cx, |this, cx| {
-                        this.forget_composer(&gone);
-                        this.refresh_drafts(cx);
+            let this_weak = cx.weak_entity();
+            let opened = cx.open_window(
+                window::detached_options(
+                    SharedString::from(if draft.subject.is_empty() {
+                        t!("compose-new-message").to_string()
+                    } else {
+                        draft.subject.clone()
+                    }),
+                    bounds,
+                ),
+                move |window, cx| {
+                    let composer = cx.new(|cx| {
+                        Composer::new(
+                            draft, placement, accounts, aliases, contacts, options, colors,
+                            backend, window, cx,
+                        )
                     });
-                    true
+                    composer.update(cx, |c, cx| {
+                        c.window = Some(window.window_handle());
+                        if let Some(rules) = rules {
+                            c.rules = rules;
+                        }
+                        c.start_rules(fresh, window, cx);
+                        c.focus_first(window, cx);
+                    });
+                    window::detached_opened(window);
+                    *out.borrow_mut() = Some(composer.clone());
+                    let view = cx.new(|_| ComposeWindow { composer });
+                    cx.new(|cx| Root::new(view, window, cx))
+                },
+            );
+            cx.spawn_in(w, async move |this, cx| {
+                let handle = opened.await.ok();
+                let composer = made.borrow_mut().take();
+                let _ = this.update_in(cx, |this, w, cx| {
+                    let (Some(handle), Some(composer)) = (handle, composer) else {
+                        if let Some(then) = then {
+                            then(this, None, w, cx);
+                        }
+                        return;
+                    };
+                    // An iPad's scene for it shows the draft again should the
+                    // system restore it (it is saved as it is written).
+                    if this.mobile.on {
+                        let link = crate::display::scenes::SceneLink::Draft {
+                            account: composer.read(cx).draft.account.clone(),
+                            id: composer.read(cx).draft.id.clone(),
+                        };
+                        crate::display::scenes::remember(
+                            AnyWindowHandle::from(handle).window_id(),
+                            None,
+                            Some(link.to_link()),
+                        );
+                    }
+                    let app = this_weak.clone();
+                    let watched = composer.clone();
+                    let _ = handle.update(cx, |_, window, cx| {
+                        window.on_window_should_close(cx, move |_, cx| {
+                            watched.update(cx, |c, cx| c.save_now(cx));
+                            let gone = watched.clone();
+                            let _ = app.update(cx, |this, cx| {
+                                this.forget_composer(&gone);
+                                this.refresh_drafts(cx);
+                            });
+                            true
+                        });
+                    });
+                    this.adopt_composer(composer.clone(), None, fresh, w, cx);
+                    if let Some(then) = then {
+                        then(this, Some(composer), w, cx);
+                    }
                 });
-            });
-            composer
-        } else {
-            let composer = cx.new(|cx| {
-                Composer::new(
-                    draft, placement, accounts, aliases, contacts, options, colors, backend, w, cx,
-                )
-            });
-            let mobile = self.mobile.on;
-            composer.update(cx, |c, cx| {
-                c.answers = answers.clone();
-                c.mobile = mobile;
-                if let Some(rules) = rules {
-                    c.rules = rules;
-                }
-                c.start_rules(fresh, w, cx);
-                c.focus_first(w, cx);
-            });
-            composer
-        };
+            })
+            .detach();
+            return;
+        }
+        let composer = cx.new(|cx| {
+            Composer::new(
+                draft, placement, accounts, aliases, contacts, options, colors, backend, w, cx,
+            )
+        });
+        let mobile = self.mobile.on;
+        composer.update(cx, |c, cx| {
+            c.answers = answers.clone();
+            c.mobile = mobile;
+            if let Some(rules) = rules {
+                c.rules = rules;
+            }
+            c.start_rules(fresh, w, cx);
+            c.focus_first(w, cx);
+        });
+        self.adopt_composer(composer.clone(), answers, fresh, w, cx);
+        if let Some(then) = then {
+            then(self, Some(composer), w, cx);
+        }
+    }
+
+    /// Takes in `composer`, just made in a window of its own or in `w`:
+    /// its forwarding, writing help (replies suggested for a `fresh`
+    /// draft) and events, and the composers' list.
+    fn adopt_composer(
+        &mut self,
+        composer: Entity<Composer>,
+        answers: Option<String>,
+        fresh: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let services = Self::alias_services(&self.forwarding);
         let alias_only = self.alias_only_accounts();
         let when = self.when.clone();
@@ -952,7 +1006,6 @@ impl MailApp {
             .insert(composer.entity_id(), subscription);
         self.composers.push(composer.clone());
         cx.notify();
-        Some(composer)
     }
 
     fn on_composer_event(
@@ -1122,7 +1175,7 @@ impl MailApp {
         }
         let (draft, rules) = composer.update(cx, |c, cx| (c.snapshot(cx), c.rules.carried()));
         self.close_composer(&composer, cx);
-        self.open_composer_with(draft, placement, None, Some(rules), w, cx);
+        self.open_composer_with(draft, placement, None, Some(rules), None, w, cx);
     }
 
     /// Removes a composer from view, closing its window if it has one.

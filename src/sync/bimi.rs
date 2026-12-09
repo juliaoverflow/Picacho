@@ -420,13 +420,16 @@ pub fn rasterize(svg: &[u8]) -> Result<Vec<u8>> {
     ensure!(tiny_ps(text), t!("bimi-the-logo-isnt-svg-tiny-ps"));
     let options = resvg::usvg::Options {
         resources_dir: None,
-        image_href_resolver: resvg::usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, _, _| None),
-            resolve_string: Box::new(|_, _| None),
+        ..Default::default()
+    };
+    let resolvers = resvg::usvg::Resolvers {
+        image_href: resvg::usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _, _| None),
+            resolve_string: Box::new(|_, _, _| None),
         },
         ..Default::default()
     };
-    let tree = resvg::usvg::Tree::from_data(svg, &options)
+    let tree = resvg::usvg::Tree::from_data(svg, &options, &resolvers)
         .map_err(|_| anyhow::anyhow!(t!("bimi-the-logo-cant-be-drawn")))?;
     let size = tree.size();
     let (w, h) = (size.width().max(1.), size.height().max(1.));

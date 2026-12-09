@@ -1343,8 +1343,8 @@ fn bound(key: &SignedPublicKey, sub: &pgp::composed::SignedPublicSubKey) -> bool
 }
 /// Whether a key made at `created` that lasts `lasts` (none, or zero:
 /// forever) has expired.
-fn past(created: u32, lasts: Option<pgp::types::Duration>) -> bool {
-    let Some(lasts) = lasts.map(|d| d.as_secs()).filter(|d| *d > 0) else {
+fn past(created: u32, lasts: Option<pgp::types::ExpirationDuration>) -> bool {
+    let Some(lasts) = lasts.and_then(|d| d.as_secs()) else {
         return false;
     };
     let now = chrono::Utc::now().timestamp();
@@ -2495,13 +2495,13 @@ mod tests {
     /// for ever.
     #[test]
     fn keys_expire_when_they_say() {
-        use pgp::types::Duration;
+        use keys::lasting;
         let now = chrono::Utc::now().timestamp() as u32;
         let day = 86_400;
         assert!(!past(now - 10 * day, None));
-        assert!(!past(now - 10 * day, Some(Duration::from_secs(0))));
-        assert!(!past(now - 10 * day, Some(Duration::from_secs(30 * day))));
-        assert!(past(now - 10 * day, Some(Duration::from_secs(5 * day))));
+        assert!(!past(now - 10 * day, Some(lasting(0))));
+        assert!(!past(now - 10 * day, Some(lasting(30 * day))));
+        assert!(past(now - 10 * day, Some(lasting(5 * day))));
         // The test keys don't expire, and their signing subkey is usable.
         let ana = SignedPublicKey::from(key("Ana <ana@example.org>", ""));
         assert!(!primary_expired(&ana));

@@ -984,18 +984,20 @@ impl MailApp {
                 if busy {
                     return false;
                 }
-                let Some(composer) = this.open_composer(draft, Placement::Window, None, w, cx)
-                else {
-                    return false;
-                };
-                // Remembered for this scene (`open_composer` remembered it
-                // for none).
-                let window = composer.read(cx).window;
-                if let Some(window) = window {
-                    let link = crate::display::scenes::link_of(window.window_id());
-                    crate::display::scenes::remember(window.window_id(), Some(token), link);
-                }
-                window.is_some()
+                // Remembered for this scene once its window is open
+                // (`open_composer` remembered it for none).
+                let then: super::compose::ComposerMade = Box::new(move |_, composer, _, cx| {
+                    let window = composer.and_then(|c| c.read(cx).window);
+                    match window {
+                        Some(window) => {
+                            let link = crate::display::scenes::link_of(window.window_id());
+                            crate::display::scenes::remember(window.window_id(), Some(token), link);
+                        }
+                        None => crate::display::scenes::failed(token),
+                    }
+                });
+                this.open_composer_then(draft, Placement::Window, None, then, w, cx);
+                true
             });
             if !shown.unwrap_or(false) {
                 crate::display::scenes::failed(token);
@@ -1147,30 +1149,37 @@ impl MailApp {
                     cx.new(|cx| Root::new(view, window, cx))
                 }
             });
-            let handle = match opened {
-                Ok(handle) => AnyWindowHandle::from(handle),
-                Err(e) => {
-                    if let Some(token) = scene.and_then(|s| s.token) {
-                        crate::display::scenes::failed(token);
+            cx.spawn(async move |cx| {
+                let opened = opened.await;
+                cx.update(|cx| {
+                    let handle = match opened {
+                        Ok(handle) => AnyWindowHandle::from(handle),
+                        Err(e) => {
+                            if let Some(token) = scene.and_then(|s| s.token) {
+                                crate::display::scenes::failed(token);
+                            }
+                            let _ =
+                                this.update(cx, |this, cx| this.notice(format!("{e:#}"), true, cx));
+                            return;
+                        }
+                    };
+                    if let Some(scene) = scene {
+                        crate::display::scenes::remember(handle.window_id(), scene.token, link);
                     }
-                    let _ = this.update(cx, |this, cx| this.notice(format!("{e:#}"), true, cx));
-                    return;
-                }
-            };
-            if let Some(scene) = scene {
-                crate::display::scenes::remember(handle.window_id(), scene.token, link);
-            }
-            let view = made.borrow_mut().take();
-            let _ = this.update(cx, |this, cx| {
-                if unread {
-                    this.apply(vec![id], Change::Read(true), cx);
-                }
-                if let (Some(view), Some(a)) = (view, account)
-                    && needs_body
-                {
-                    this.fill_mail_window(view, a, mail, cx);
-                }
-            });
+                    let view = made.borrow_mut().take();
+                    let _ = this.update(cx, |this, cx| {
+                        if unread {
+                            this.apply(vec![id], Change::Read(true), cx);
+                        }
+                        if let (Some(view), Some(a)) = (view, account)
+                            && needs_body
+                        {
+                            this.fill_mail_window(view, a, mail, cx);
+                        }
+                    });
+                })
+            })
+            .detach();
         });
         true
     }

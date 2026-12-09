@@ -321,7 +321,12 @@ impl SigningKey for CardSigner {
 pub(super) fn session_keys(message: &Message<'_>, keys: &[CardKey]) -> Vec<PlainSessionKey> {
     let esk = match message {
         Message::Encrypted { esk, .. } => esk,
-        Message::Signed { reader, .. } => return session_keys(reader.get_ref(), keys),
+        Message::Signed { reader, .. } => {
+            return reader
+                .get_ref()
+                .map(|inner| session_keys(inner, keys))
+                .unwrap_or_default();
+        }
         _ => return Vec::new(),
     };
     let mut out = Vec::new();

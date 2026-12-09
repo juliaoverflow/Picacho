@@ -242,7 +242,9 @@ fn a_database_without_its_key_can_be_started_over(cx: &mut TestAppContext) {
             s.set(true);
         }) as super::recovery::Start)
     });
-    cx.update(|cx| super::recovery::open(dir.clone(), error, opener, cx).unwrap());
+    let opened = cx.update(|cx| super::recovery::open(dir.clone(), error, opener, cx));
+    cx.run_until_parked();
+    futures::executor::block_on(opened).unwrap();
     let window = cx.update(|cx| cx.windows()[0]);
     let cx = VisualTestContext::from_window(window, cx).into_mut();
     let click = |cx: &mut VisualTestContext, selector: &'static str| {
@@ -318,7 +320,7 @@ fn a_wrong_passcode_is_said_and_nothing_else_while_locked(cx: &mut TestAppContex
     use super::announce_tests::live_regions;
     let (view, cx) = open(locked_store(60), cx);
     cx.update(|w, _| w.activate_window());
-    cx.simulate_a11y_activation();
+    cx.simulate_accessibility_activation();
     // What Picacho does behind the lock isn't said.
     view.update(cx, |this, cx| {
         this.notice("Moved 3 messages to Archive", false, cx)
@@ -556,8 +558,9 @@ fn a_security_key_opens_a_database_it_keeps(cx: &mut TestAppContext) {
     });
     // A key not set up first: it says so, and nothing opens.
     plug_in(Some(SoftKey::new(3)));
-    cx.update(|cx| super::recovery::open(dir.clone(), error, opener, cx).unwrap());
+    let opened = cx.update(|cx| super::recovery::open(dir.clone(), error, opener, cx));
     cx.run_until_parked();
+    futures::executor::block_on(opened).unwrap();
     assert!(!started.get());
     let window = cx.update(|cx| cx.windows()[0]);
     let cx = VisualTestContext::from_window(window, cx).into_mut();
