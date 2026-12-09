@@ -46,7 +46,10 @@ cd relay
 cargo build --release --locked
 ```
 
-The binary is `target/release/picacho-push-relay`.
+The binary is `target/release/picacho-push-relay`. Its TLS and signatures
+use aws-lc-rs, whose AWS-LC is compiled with the build, so a C compiler is
+needed. Connections offer the post-quantum X25519MLKEM768 key exchange
+first.
 
 ## Configure
 

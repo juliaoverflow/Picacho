@@ -239,7 +239,7 @@ impl<D: Deliver> Proton<D> {
 
     fn seal(&self, kept: &Kept) -> Option<String> {
         let mut nonce = [0u8; 12];
-        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce).ok()?;
+        aws_lc_rs::rand::fill(&mut nonce).ok()?;
         let plain = serde_json::to_vec(kept).ok()?;
         let sealed = Aes256Gcm::new_from_slice(&self.keys[0])
             .ok()?

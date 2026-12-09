@@ -30,7 +30,7 @@ pub struct ServiceAccount {
     pub project_id: String,
     pub client_email: String,
     pub token_uri: String,
-    key: ring::signature::RsaKeyPair,
+    key: aws_lc_rs::signature::RsaKeyPair,
 }
 
 impl ServiceAccount {
@@ -54,7 +54,7 @@ impl ServiceAccount {
         let PrivateKeyDer::Pkcs8(der) = der else {
             return Err("the service account's private key isn't PKCS #8".into());
         };
-        let key = ring::signature::RsaKeyPair::from_pkcs8(der.secret_pkcs8_der())
+        let key = aws_lc_rs::signature::RsaKeyPair::from_pkcs8(der.secret_pkcs8_der())
             .map_err(|e| format!("the service account's private key isn't RSA: {e}"))?;
         let project_id = project.map(str::to_owned).unwrap_or(file.project_id);
         if project_id.is_empty()
@@ -91,11 +91,11 @@ impl ServiceAccount {
             .to_string(),
         );
         let signed = format!("{header}.{claims}");
-        let mut signature = vec![0u8; self.key.public().modulus_len()];
+        let mut signature = vec![0u8; self.key.public_modulus_len()];
         self.key
             .sign(
-                &ring::signature::RSA_PKCS1_SHA256,
-                &ring::rand::SystemRandom::new(),
+                &aws_lc_rs::signature::RSA_PKCS1_SHA256,
+                &aws_lc_rs::rand::SystemRandom::new(),
                 signed.as_bytes(),
                 &mut signature,
             )
@@ -335,9 +335,9 @@ mod tests {
         assert_eq!(other.project_id, "elsewhere");
         let assertion = account.assertion(1_800_000_000).unwrap();
         let (signed, signature) = assertion.rsplit_once('.').unwrap();
-        let public = ring::signature::UnparsedPublicKey::new(
-            &ring::signature::RSA_PKCS1_2048_8192_SHA256,
-            ring::signature::KeyPair::public_key(&account.key)
+        let public = aws_lc_rs::signature::UnparsedPublicKey::new(
+            &aws_lc_rs::signature::RSA_PKCS1_2048_8192_SHA256,
+            aws_lc_rs::signature::KeyPair::public_key(&account.key)
                 .as_ref()
                 .to_vec(),
         );

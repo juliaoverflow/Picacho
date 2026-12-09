@@ -28,10 +28,8 @@ pub mod vapid;
 pub mod webpush;
 pub mod webpush_out;
 
-/// The TLS provider every connection uses: rustls's *ring* one, which
-/// rustls 0.23.48 deprecates for its lack of post-quantum key exchange
-/// (aws-lc-rs's has it).
-#[allow(deprecated)]
+/// The TLS provider every connection uses: rustls's aws-lc-rs one, which
+/// offers the post-quantum X25519MLKEM768 key exchange first.
 pub fn tls_provider() -> rustls::crypto::CryptoProvider {
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
 }

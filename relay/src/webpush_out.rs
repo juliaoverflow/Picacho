@@ -213,8 +213,7 @@ pub struct WebPushOut {
 /// Random bytes from the system.
 fn random<const N: usize>() -> Result<[u8; N], String> {
     let mut out = [0u8; N];
-    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut out)
-        .map_err(|_| "no random bytes".to_owned())?;
+    aws_lc_rs::rand::fill(&mut out).map_err(|_| "no random bytes".to_owned())?;
     Ok(out)
 }
 
