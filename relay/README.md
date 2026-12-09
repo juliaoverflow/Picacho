@@ -51,6 +51,17 @@ use aws-lc-rs, whose AWS-LC is compiled with the build, so a C compiler is
 needed. Connections offer the post-quantum X25519MLKEM768 key exchange
 first.
 
+A pure-Rust TLS provider was considered (December 2026) and isn't used
+yet. The relay needs RSA (APNs serves an RSA certificate, and so may the
+operator's own) and TLS 1.2 (Web Push servers are whatever the device
+chose), which rules out rustls-pure. rustls-rustcrypto is a pre-release
+without post-quantum key exchange. rustls-provider-rustcrypto-pq covers
+all of it, but at 0.1.1 it pins a release candidate of `rsa`
+(`=0.10.0-rc.19`). Look again once it depends on a stable `rsa`. Then
+FCM's RS256 tokens (`fcm.rs`) can move to `rsa` with `sha2`, and random
+bytes (`proton.rs`, `webpush_out.rs`) to `getrandom`, so that no C is
+built. The rest of the relay's crypto is already RustCrypto.
+
 ## Configure
 
 Everything comes from the environment.
