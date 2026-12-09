@@ -346,7 +346,7 @@ fn prune(plan: &Path) -> Result<()> {
 fn list(model: &str, out: &[u8]) -> Result<()> {
     let file = format!("{model}-q8.picamt");
     let path = here().join("out").join(&file);
-    let sha256: String = Sha256::digest(&out).iter().map(|b| format!("{b:02x}")).collect();
+    let sha256: String = Sha256::digest(out).iter().map(|b| format!("{b:02x}")).collect();
     eprintln!("{} ({:.1} MB) {sha256}", path.display(), out.len() as f64 / 1e6);
 
     let mut catalog = catalog()?;
