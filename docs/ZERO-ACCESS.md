@@ -338,6 +338,10 @@ The app signs in to Pinal as a native developer app (`Service::Pinal`).
   when opened.
 - **Tasks**: VTODOs in the sealed calendars are read with the events (open
   ones in the Tasks view, done ones in its history) and saved sealed.
+- **Notes**: once turned on for the calendar source (off by default),
+  sealed calendars taking VJOURNAL are the Notes view's notebooks; each
+  entry is opened and sealed here like an event, and new notebooks are
+  collections made with `components: VJOURNAL`.
 - **Calendars and contacts**: the REST routes need `calendar.write` /
   `contacts.write`, asked for (in the browser, with a new grant) when they
   are set up for the account. Objects get random names (names are readable

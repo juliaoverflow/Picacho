@@ -926,6 +926,9 @@ pub struct Session {
     pass_tokens: Arc<Mutex<Option<SessionTokens>>>,
     /// The account's Proton Drive client, made on first use (`drive.rs`).
     drive: Mutex<Option<Arc<protected_email_bridge::drive::DriveClient>>>,
+    /// Where Picacho's folders for tasks and notes are in it, once found
+    /// (`drive_pim.rs`).
+    drive_areas: drive::pim::Areas,
 }
 
 /// A folder or label of the account.
@@ -1002,6 +1005,7 @@ impl Session {
             pass_unlocked: AtomicBool::new(false),
             pass_tokens: Arc::new(Mutex::new(None)),
             drive: Mutex::new(None),
+            drive_areas: Default::default(),
         })
     }
     /// New tokens to save, if Proton issued any since the last call.

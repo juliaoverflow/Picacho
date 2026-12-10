@@ -16,7 +16,8 @@ manage-journal-that-name-cant-be-used = O nome de um caderno é uma linha de no 
 manage-journal-that-note-is-no-longer-there = Essa nota não existe mais.
 manage-journal-that-notebook-is-no-longer-there = Esse caderno não existe mais.
 manage-journal-that-notebook-cant-take-notes = Esse caderno não aceita notas: é somente leitura.
-manage-journal-that-server-cant-keep-notebooks = Os cadernos são mantidos neste computador ou em um servidor CalDAV configurado em Ajustes → Agenda.
+manage-journal-that-server-cant-keep-notebooks = Os cadernos são mantidos neste computador, em um servidor CalDAV configurado em Ajustes → Agenda ou em uma conta Pinal ou Proton com Notas ativado lá.
+manage-journal-notes-still-to-write = As notas alteradas aqui ainda não foram gravadas na conta. Tente de novo quando ela puder ser acessada.
 manage-journal-this-notebook-stays = O caderno Notas deste computador não pode ser excluído.
 manage-journal-shared-notebooks-cant-be-read = Não é possível ler os cadernos compartilhados pelos seus outros computadores.
 

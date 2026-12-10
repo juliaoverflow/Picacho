@@ -11,8 +11,11 @@ use super::*;
 use crate::sync::caldav::{self, Stored};
 use crate::sync::ical::{self, Event, PartStat};
 
+#[path = "proton_pim.rs"]
+mod proton_pim;
 #[path = "tasks.rs"]
 pub mod tasks;
+use proton_pim::PREFIX as DRIVE_PREFIX;
 
 const SERVER: &str = "calendar_server";
 const CALENDARS: &str = "calendars";
@@ -67,6 +70,10 @@ const TASK_EXTRAS: &str = "calendar_task_extras";
 /// read with its events, incrementally (`sync_pinal_calendar`); the open
 /// ones are `TASKS`, the done ones its Completed history.
 const PINAL_TASKS: &str = "calendar_pinal_tasks";
+/// "1" where the source's account keeps notes too (notebooks,
+/// `journal.rs`): a zero-access Pinal account's sealed calendars, a
+/// Proton account's Proton Drive. Off until turned on for the source.
+const NOTES: &str = "calendar_notes";
 /// Reminders already shown: "uid@start@before".
 const REMINDED: &str = "calendar_reminded";
 #[cfg_attr(test, allow(dead_code))]
@@ -105,6 +112,9 @@ const SOURCE_KEYS: &[&str] = &[
     FEED_STATE,
     FEED_TRIED,
     PINAL_TASKS,
+    NOTES,
+    proton_pim::DRIVE_TASKS,
+    proton_pim::DRIVE_KEPT,
     CLIENT_CERTIFICATE,
 ];
 
@@ -482,7 +492,8 @@ impl Backend {
         // of their own.
         if server.as_ref().is_some_and(|s| {
             !s.jmap_account.is_empty() || !s.ews_account.is_empty() || s.tasks_only
-        }) {
+        }) || self.drive_tasks_on()
+        {
             let lists = self.task_lists();
             let chosen = self.cal_pref(DEFAULT).unwrap_or_default();
             return lists
@@ -936,11 +947,11 @@ impl Backend {
         self.calendar_account(&server.google_account)
     }
     /// The Proton account calendars come from (Proton Calendar), if any.
-    fn calendar_proton(&self, server: &caldav::Server) -> Result<Option<Account>> {
+    pub(super) fn calendar_proton(&self, server: &caldav::Server) -> Result<Option<Account>> {
         self.calendar_account(&server.proton_account)
     }
     /// The zero-access Pinal account calendars come from, if any.
-    fn calendar_pinal(&self, server: &caldav::Server) -> Result<Option<Account>> {
+    pub(super) fn calendar_pinal(&self, server: &caldav::Server) -> Result<Option<Account>> {
         self.calendar_account(&server.pinal_account)
     }
     /// What a calendar source is called in Settings and messages: the name
@@ -974,10 +985,23 @@ impl Backend {
     /// Starts a source afresh for `server`: what the last one kept goes.
     fn start_source(&self, server: &caldav::Server) -> Result<()> {
         self.set_cal_pref(SERVER, &serde_json::to_string(server)?)?;
-        for base in [CALENDARS, TASKS, TASK_LISTS, PINAL_TASKS] {
+        for base in [
+            CALENDARS,
+            TASKS,
+            TASK_LISTS,
+            PINAL_TASKS,
+            proton_pim::DRIVE_KEPT,
+        ] {
             self.set_cal_pref(base, "[]")?;
         }
-        for base in [DEFAULT, TASK_STATE, JMAP_STATE, FEED_STATE] {
+        for base in [
+            DEFAULT,
+            TASK_STATE,
+            JMAP_STATE,
+            FEED_STATE,
+            NOTES,
+            proton_pim::DRIVE_TASKS,
+        ] {
             self.set_cal_pref(base, "")?;
         }
         Ok(())
@@ -1335,6 +1359,14 @@ impl Backend {
             schedule_tag: String::new(),
         })
     }
+    /// Whether this source's account keeps notes too: a Pinal or Proton
+    /// source with notes turned on (`journal.rs`).
+    pub(super) fn account_notes_on(&self) -> bool {
+        self.cal_pref(NOTES).as_deref() == Some("1")
+    }
+    pub(super) fn set_account_notes_on(&self, on: bool) -> Result<()> {
+        self.set_cal_pref(NOTES, if on { "1" } else { "" })
+    }
     /// A zero-access account's tasks done since `since`, as last read.
     pub(super) fn pinal_done_tasks(&self, since: i64) -> Vec<Stored> {
         self.pinal_tasks()
@@ -1364,7 +1396,17 @@ impl Backend {
                 .and_then(|k| k.state.sync_token.parse().ok())
                 .unwrap_or(0);
             let mut token = since;
-            if since == 0 || since != c.sync_token {
+            let components: Vec<String> = c
+                .components
+                .split(',')
+                .map(|x| x.trim().to_owned())
+                .filter(|x| !x.is_empty())
+                .collect();
+            // A calendar for notes alone (`journal.rs` reads it) holds no
+            // events or tasks: listed, not read.
+            let notes_only =
+                !components.is_empty() && !components.iter().any(|k| k == "VEVENT" || k == "VTODO");
+            if !notes_only && (since == 0 || since != c.sync_token) {
                 let delta = self.za_dav_changes(&s, c, since)?;
                 token = delta.token;
                 let replaced: HashSet<String> = delta
@@ -1399,12 +1441,7 @@ impl Backend {
                     sync_token: token.to_string(),
                     ctag: String::new(),
                 },
-                components: c
-                    .components
-                    .split(',')
-                    .map(|x| x.trim().to_owned())
-                    .filter(|x| !x.is_empty())
-                    .collect(),
+                components,
                 ..Default::default()
             });
         }
@@ -1420,10 +1457,13 @@ impl Backend {
         caldav::sort_tasks(&mut open);
         self.set_cal_pref(PINAL_TASKS, &serde_json::to_string(&tasks)?)?;
         self.set_cal_pref(TASKS, &serde_json::to_string(&open)?)?;
-        if let Some(first) = calendars.iter().find(|c| c.writable)
-            && self
-                .cal_pref(DEFAULT)
-                .is_none_or(|d| d.is_empty() || !hrefs.contains(d.as_str()))
+        let takes_events = |c: &caldav::Calendar| {
+            c.writable && (c.components.is_empty() || c.components.iter().any(|k| k == "VEVENT"))
+        };
+        if let Some(first) = calendars.iter().find(|c| takes_events(c))
+            && self.cal_pref(DEFAULT).is_none_or(|d| {
+                d.is_empty() || !calendars.iter().any(|c| c.href == d && takes_events(c))
+            })
         {
             self.set_cal_pref(DEFAULT, &first.href)?;
         }
@@ -1788,6 +1828,13 @@ impl Backend {
         if server.tasks_only {
             return self.save_remote_task(server, calendar, stored);
         }
+        // A Proton account's tasks are in its Proton Drive (where turned
+        // on), never Proton Calendar.
+        if (stored.event.task || calendar.starts_with(DRIVE_PREFIX))
+            && let Some(a) = self.calendar_proton(server)?
+        {
+            return self.drive_save_task(&a, calendar, stored);
+        }
         if let Some(a) = self.calendar_google(server)? {
             let invite = !stored.event.attendees.is_empty() && self.tells_attendees(&stored.event);
             return self.google_save_event(&a, calendar, stored, invite);
@@ -1998,6 +2045,11 @@ impl Backend {
         if server.tasks_only {
             return self.delete_remote_task(server, stored);
         }
+        if (stored.event.task || stored.href.starts_with(DRIVE_PREFIX))
+            && let Some(a) = self.calendar_proton(server)?
+        {
+            return self.drive_delete_task(&a, stored);
+        }
         if let Some(a) = self.calendar_google(server)? {
             let Some(id) = stored
                 .href
@@ -2095,7 +2147,9 @@ impl Backend {
             }
         } else if let Some(a) = self.calendar_pinal(&server)? {
             let (s, _, _) = self.za_collections(&a, "calendar")?;
-            let c = s.api.create_collection("calendar", name.trim(), color)?;
+            let c = s
+                .api
+                .create_collection("calendar", name.trim(), color, "VEVENT,VTODO")?;
             caldav::Calendar {
                 href: format!("za:{}", c.id),
                 name: c.name,
@@ -2362,6 +2416,12 @@ impl Backend {
         if let Some(a) = self.calendar_pinal(&server)? {
             self.sync_pinal_calendar(&a)?;
             return Ok(self.calendar_tasks().len());
+        }
+        // A Proton account's, in its Proton Drive where turned on.
+        if self.drive_tasks_on()
+            && let Some(a) = self.calendar_proton(&server)?
+        {
+            return self.sync_drive_tasks(&a);
         }
         // Google's and Proton's tasks aren't kept here; feeds have none.
         if !server.dav() {
@@ -2918,7 +2978,11 @@ impl Backend {
             return self.sync_google_calendar(&a);
         }
         if let Some(a) = self.calendar_proton(&server)? {
-            return self.sync_proton_calendar(&a);
+            let count = self.sync_proton_calendar(&a)?;
+            if self.drive_tasks_on() {
+                self.sync_drive_tasks(&a)?;
+            }
+            return Ok(count);
         }
         if let Some(a) = self.calendar_pinal(&server)? {
             return self.sync_pinal_calendar(&a);

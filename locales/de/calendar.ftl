@@ -457,3 +457,19 @@ calendar-repeat-deleted = Diese Wiederholung wurde gelöscht
 calendar-task-done = Aufgabe erledigt
 
 calendar-task-deleted = Aufgabe gelöscht
+
+calendar-account-notes = Notizen
+calendar-pinal-notes-caption = Speichert Notizbücher in den Ende-zu-Ende-verschlüsselten Kalendern dieses Kontos, auf diesem Gerät versiegelt wie seine Termine. Ausgeschaltet bleiben sie im Konto und werden von diesem Gerät entfernt.
+calendar-account-notes-on = { $n ->
+        [one] { $n } Notiz gelesen
+       *[other] { $n } Notizen gelesen
+    }
+calendar-account-notes-off = Die Notizen dieses Kontos wurden von diesem Gerät entfernt
+calendar-proton-tasks = Aufgaben
+calendar-proton-tasks-caption = Speichert Aufgabenlisten im Proton Drive dieses Kontos, Ende-zu-Ende-verschlüsselt, eine Datei pro Aufgabe in Picacho/Tasks. Die Apps von Proton zeigen sie nicht an. Ausgeschaltet bleiben sie in Drive und werden von diesem Gerät entfernt.
+calendar-proton-tasks-on = { $n ->
+        [one] { $n } Aufgabe gelesen
+       *[other] { $n } Aufgaben gelesen
+    }
+calendar-proton-tasks-off = Die Aufgaben dieses Kontos wurden von diesem Gerät entfernt
+calendar-proton-notes-caption = Speichert Notizbücher im Proton Drive dieses Kontos, Ende-zu-Ende-verschlüsselt, eine Datei pro Notiz in Picacho/Notes. Die Apps von Proton zeigen sie nicht an. Ausgeschaltet bleiben sie in Drive und werden von diesem Gerät entfernt.

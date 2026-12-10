@@ -7,7 +7,8 @@ use anyhow::{Context, Result, bail, ensure};
 mod journal;
 mod share;
 pub use journal::{
-    Journal, create_notebook, delete_journal, journal_notebooks, read_journals, save_journal,
+    Journal, JournalRead, MAX_ENTRIES as MAX_JOURNAL_ENTRIES, create_notebook, delete_journal,
+    journal_notebooks, parse as parse_journal, read_journals, save_journal,
     to_text as journal_text,
 };
 pub use share::{Share, availability, find_people, set_availability, share, shares};

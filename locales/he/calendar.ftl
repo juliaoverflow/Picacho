@@ -258,3 +258,19 @@ calendar-repeat-changed = החזרה הזו שונתה
 calendar-repeat-deleted = החזרה הזו נמחקה
 calendar-task-done = המשימה הושלמה
 calendar-task-deleted = המשימה נמחקה
+
+calendar-account-notes = הערות
+calendar-pinal-notes-caption = שומר מחברות ביומנים של החשבון הזה, המוצפנים מקצה לקצה, חתומים במכשיר הזה כמו האירועים שלו. כשהאפשרות כבויה, הן נשארות בחשבון ומוסרות מהמכשיר הזה.
+calendar-account-notes-on = { $n ->
+        [one] נקראה הערה אחת
+       *[other] נקראו { $n } הערות
+    }
+calendar-account-notes-off = ההערות של החשבון הזה הוסרו מהמכשיר הזה
+calendar-proton-tasks = משימות
+calendar-proton-tasks-caption = שומר רשימות משימות ב-Proton Drive של החשבון הזה, מוצפנות מקצה לקצה, קובץ לכל משימה ב-Picacho/Tasks. האפליקציות של Proton לא מציגות אותן. כשהאפשרות כבויה, הן נשארות ב-Drive ומוסרות מהמכשיר הזה.
+calendar-proton-tasks-on = { $n ->
+        [one] נקראה משימה אחת
+       *[other] נקראו { $n } משימות
+    }
+calendar-proton-tasks-off = המשימות של החשבון הזה הוסרו מהמכשיר הזה
+calendar-proton-notes-caption = שומר מחברות ב-Proton Drive של החשבון הזה, מוצפנות מקצה לקצה, קובץ לכל הערה ב-Picacho/Notes. האפליקציות של Proton לא מציגות אותן. כשהאפשרות כבויה, הן נשארות ב-Drive ומוסרות מהמכשיר הזה.

@@ -468,3 +468,19 @@ calendar-repeat-deleted = Cette occurrence a été supprimée
 calendar-task-done = Tâche terminée
 
 calendar-task-deleted = Tâche supprimée
+
+calendar-account-notes = Notes
+calendar-pinal-notes-caption = Conserve des carnets dans les agendas chiffrés de bout en bout de ce compte, scellés sur cet appareil comme ses événements. Désactivé, ils restent dans le compte et quittent cet appareil.
+calendar-account-notes-on = { $n ->
+        [one] { $n } note lue
+       *[other] { $n } notes lues
+    }
+calendar-account-notes-off = Les notes de ce compte ont été retirées de cet appareil
+calendar-proton-tasks = Tâches
+calendar-proton-tasks-caption = Conserve des listes de tâches dans le Proton Drive de ce compte, chiffrées de bout en bout, un fichier par tâche dans Picacho/Tasks. Les apps de Proton ne les affichent pas. Désactivé, elles restent dans Drive et quittent cet appareil.
+calendar-proton-tasks-on = { $n ->
+        [one] { $n } tâche lue
+       *[other] { $n } tâches lues
+    }
+calendar-proton-tasks-off = Les tâches de ce compte ont été retirées de cet appareil
+calendar-proton-notes-caption = Conserve des carnets dans le Proton Drive de ce compte, chiffrés de bout en bout, un fichier par note dans Picacho/Notes. Les apps de Proton ne les affichent pas. Désactivé, ils restent dans Drive et quittent cet appareil.

@@ -223,3 +223,13 @@ calendar-repeat-changed = 這個重複項目已變更
 calendar-repeat-deleted = 這個重複項目已刪除
 calendar-task-done = 工作已完成
 calendar-task-deleted = 工作已刪除
+
+calendar-account-notes = 筆記
+calendar-pinal-notes-caption = 將筆記本保存在此帳號端對端加密的行事曆中，像其中的活動一樣在這部裝置上加密封存。關閉後，筆記本仍保留在帳號中，但會從這部裝置上移除。
+calendar-account-notes-on = 已讀取 { $n } 則筆記
+calendar-account-notes-off = 已從這部裝置移除此帳號的筆記
+calendar-proton-tasks = 任務
+calendar-proton-tasks-caption = 將任務清單保存在此帳號的 Proton Drive 中，端對端加密，每個任務一個檔案，位於 Picacho/Tasks。Proton 自己的 App 不會顯示它們。關閉後，它們仍保留在 Drive 中，但會從這部裝置上移除。
+calendar-proton-tasks-on = 已讀取 { $n } 個任務
+calendar-proton-tasks-off = 已從這部裝置移除此帳號的任務
+calendar-proton-notes-caption = 將筆記本保存在此帳號的 Proton Drive 中，端對端加密，每則筆記一個檔案，位於 Picacho/Notes。Proton 自己的 App 不會顯示它們。關閉後，它們仍保留在 Drive 中，但會從這部裝置上移除。

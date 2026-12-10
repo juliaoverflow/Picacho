@@ -15,7 +15,8 @@ manage-journal-that-name-cant-be-used = ノートブックの名前は 255 文�
 manage-journal-that-note-is-no-longer-there = そのメモはもうありません。
 manage-journal-that-notebook-is-no-longer-there = そのノートブックはもうありません。
 manage-journal-that-notebook-cant-take-notes = そのノートブックは読み取り専用のため、メモを追加できません。
-manage-journal-that-server-cant-keep-notebooks = ノートブックは、このコンピューター上か、設定 → カレンダー で設定した CalDAV サーバー上に保存されます。
+manage-journal-that-server-cant-keep-notebooks = ノートブックは、このコンピューター上、設定 → カレンダー で設定した CalDAV サーバー上、またはメモをオンにした Pinal や Proton のアカウントに保存されます。
+manage-journal-notes-still-to-write = ここで変更したメモはまだアカウントに書き込まれていません。接続できるようになってから、もう一度お試しください。
 manage-journal-this-notebook-stays = このコンピューター上の「メモ」ノートブックは削除できません。
 manage-journal-shared-notebooks-cant-be-read = ほかのコンピューターが共有したノートブックを読み取れません。
 

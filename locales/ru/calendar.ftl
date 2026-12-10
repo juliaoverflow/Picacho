@@ -438,3 +438,13 @@ calendar-repeat-deleted = Этот повтор удалён
 calendar-task-done = Задача выполнена
 
 calendar-task-deleted = Задача удалена
+
+calendar-account-notes = Заметки
+calendar-pinal-notes-caption = Хранит блокноты в календарях этого аккаунта со сквозным шифрованием, запечатанными на этом устройстве, как и его события. Если выключить, они останутся в аккаунте и будут удалены с этого устройства.
+calendar-account-notes-on = Прочитано заметок: { $n }
+calendar-account-notes-off = Заметки этого аккаунта удалены с этого устройства
+calendar-proton-tasks = Задачи
+calendar-proton-tasks-caption = Хранит списки задач в Proton Drive этого аккаунта со сквозным шифрованием, по файлу на задачу в Picacho/Tasks. Приложения Proton их не показывают. Если выключить, они останутся в Drive и будут удалены с этого устройства.
+calendar-proton-tasks-on = Прочитано задач: { $n }
+calendar-proton-tasks-off = Задачи этого аккаунта удалены с этого устройства
+calendar-proton-notes-caption = Хранит блокноты в Proton Drive этого аккаунта со сквозным шифрованием, по файлу на заметку в Picacho/Notes. Приложения Proton их не показывают. Если выключить, они останутся в Drive и будут удалены с этого устройства.

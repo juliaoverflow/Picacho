@@ -57,6 +57,8 @@ struct FakeCollection {
     id: i64,
     kind: String,
     name: String,
+    /// What a calendar takes; empty: events and tasks.
+    components: String,
     objects: BTreeMap<String, (String, Vec<u8>)>,
     /// (token, name, deleted)
     changes: Vec<(i64, String, bool)>,
@@ -508,13 +510,38 @@ fn respond(f: &mut Fake, r: &Request) -> test_server::Answer {
             200,
             json!({"accountId": account, "collections": f.collections.iter().map(|c| {
             let mut o = json!({
-            "id": format!("c{}", c.id), "kind": c.kind, "name": c.name, "color": "", "components": if c.kind == "calendar" { "VEVENT,VTODO" } else { "" },
+            "id": format!("c{}", c.id), "kind": c.kind, "name": c.name, "color": "", "components": if c.kind != "calendar" { "" } else if c.components.is_empty() { "VEVENT,VTODO" } else { c.components.as_str() },
             "syncToken": c.changes.last().map(|x| x.0).unwrap_or(0)});
             if f.folder_keys {
                 o["sealTo"] = f.seal_to_json(&format!("c{}", c.id));
             }
             o}).collect::<Vec<_>>()}),
         ),
+        ("POST", ["v1", "dav", "za", "collections"]) => {
+            let b = r.json();
+            let id = f.add_collection(b["kind"].as_str().unwrap(), b["name"].as_str().unwrap());
+            let components = b["components"].as_str().unwrap_or_default().to_owned();
+            let c = f.collections.iter_mut().find(|c| c.id == id).unwrap();
+            c.components = components;
+            answer(
+                201,
+                json!({"id": format!("c{id}"), "kind": c.kind, "name": c.name, "color": "",
+                    "components": if c.components.is_empty() { "VEVENT,VTODO" } else { c.components.as_str() }, "syncToken": 0}),
+            )
+        }
+        ("PATCH", ["v1", "dav", "za", "collections", id]) => {
+            let name = r.json()["name"].as_str().map(str::to_owned);
+            let c = f.collections.iter_mut().find(|c| c.id == num(id)).unwrap();
+            if let Some(name) = name {
+                c.name = name;
+            }
+            answer(200, json!({}))
+        }
+        ("DELETE", ["v1", "dav", "za", "collections", id]) => {
+            let id = num(id);
+            f.collections.retain(|c| c.id != id);
+            (204, "application/json".into(), vec![])
+        }
         ("GET", ["v1", "dav", "za", "collections", id, "objects"]) => {
             let c = f.collections.iter().find(|c| c.id == num(id)).unwrap();
             let since: i64 = q.get("since").and_then(|s| s.parse().ok()).unwrap_or(0);

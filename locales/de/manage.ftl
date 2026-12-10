@@ -1695,3 +1695,9 @@ manage-delegation-copy-access-declined = Microsoft hat Picacho keinen Zugriff zu
 manage-delegation-no-shared-list = Nur Exchange-Konten können die freigegebenen Postfächer auflisten, die Sie öffnen dürfen.
 
 manage-subaddress-refused = Der Postausgangsserver hat das Senden von der Plus-Adresse { $address } abgelehnt.
+
+manage-calendar-proton-tasks-only-proton = Aufgaben in Proton Drive gibt es für die Kalender eines Proton-Kontos.
+manage-calendar-proton-first-list = Aufgaben
+manage-calendar-proton-tasks-waiting = Hier geänderte Aufgaben haben Proton Drive noch nicht erreicht. Versuchen Sie es erneut, sobald es erreichbar ist.
+manage-calendar-proton-tasks-turned-off = Schalten Sie zuerst Aufgaben für dieses Proton-Konto unter Einstellungen → Kalender ein.
+manage-calendar-proton-task-too-large = Die Aufgabe ist zu groß, um sie in Proton Drive zu speichern.

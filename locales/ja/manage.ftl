@@ -1638,3 +1638,9 @@ manage-delegation-copy-access-declined = Microsoft が Picacho に共有メー�
 manage-delegation-no-shared-list = 開ける共有メールボックスを一覧表示できるのは Exchange アカウントだけです。
 
 manage-subaddress-refused = 送信サーバーがプラスアドレス { $address } からの送信を拒否しました。
+
+manage-calendar-proton-tasks-only-proton = Proton Drive のタスクは Proton アカウントのカレンダー用です。
+manage-calendar-proton-first-list = タスク
+manage-calendar-proton-tasks-waiting = ここで変更したタスクはまだ Proton Drive に届いていません。接続できるようになってから、もう一度お試しください。
+manage-calendar-proton-tasks-turned-off = 先に 設定 → カレンダー で、この Proton アカウントのタスクをオンにしてください。
+manage-calendar-proton-task-too-large = タスクが大きすぎて Proton Drive に保存できません。

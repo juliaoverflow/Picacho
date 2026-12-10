@@ -420,3 +420,13 @@ calendar-repeat-deleted = この回は削除されています
 calendar-task-done = タスクを完了しました
 
 calendar-task-deleted = タスクを削除しました
+
+calendar-account-notes = メモ
+calendar-pinal-notes-caption = このアカウントのエンドツーエンド暗号化されたカレンダーにノートブックを保存します。予定と同じく、このデバイス上で封印されます。オフにすると、ノートブックはアカウントに残り、このデバイスからは削除されます。
+calendar-account-notes-on = { $n } 件のメモを読み込みました
+calendar-account-notes-off = このアカウントのメモをこのデバイスから削除しました
+calendar-proton-tasks = タスク
+calendar-proton-tasks-caption = このアカウントの Proton Drive にタスクリストをエンドツーエンド暗号化して保存します。タスクごとに 1 つのファイルとして Picacho/Tasks に置かれます。Proton のアプリには表示されません。オフにすると、Drive に残り、このデバイスからは削除されます。
+calendar-proton-tasks-on = { $n } 件のタスクを読み込みました
+calendar-proton-tasks-off = このアカウントのタスクをこのデバイスから削除しました
+calendar-proton-notes-caption = このアカウントの Proton Drive にノートブックをエンドツーエンド暗号化して保存します。メモごとに 1 つのファイルとして Picacho/Notes に置かれます。Proton のアプリには表示されません。オフにすると、Drive に残り、このデバイスからは削除されます。

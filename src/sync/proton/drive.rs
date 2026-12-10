@@ -17,6 +17,9 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll};
 
+#[path = "drive_pim.rs"]
+pub mod pim;
+
 /// Where Proton Drive's public links are opened.
 const PUBLIC_LINK_BASE: &str = "https://drive.proton.me";
 /// The notation that carries a signature's context (Proton's).

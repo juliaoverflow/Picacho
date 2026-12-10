@@ -1169,6 +1169,26 @@ impl MailApp {
                     self.calendar_error = Some(format!("{e:#}"));
                 }
             }
+            Action::AccountNotes(id, on) => {
+                self.calendar_run(cx, move |b| {
+                    b.set_account_notes(&id, on)?;
+                    if !on {
+                        return Ok(t!("calendar-account-notes-off").into());
+                    }
+                    let n = b.sync_notes()?;
+                    Ok(t!("calendar-account-notes-on", n = n))
+                });
+            }
+            Action::ProtonTasks(id, on) => {
+                self.calendar_run(cx, move |b| {
+                    b.set_proton_tasks(&id, on)?;
+                    if !on {
+                        return Ok(t!("calendar-proton-tasks-off").into());
+                    }
+                    let n = b.in_calendar_source(&id, || b.sync_tasks())?;
+                    Ok(t!("calendar-proton-tasks-on", n = n))
+                });
+            }
             Action::SyncCalendarSource(id) => {
                 self.calendar_run(cx, move |b| {
                     let n = b.in_calendar_source(&id, || b.sync_calendar())?;
@@ -1617,6 +1637,45 @@ impl MailApp {
         ]
     }
 
+    /// The switches keeping tasks and notes in a source's account where it
+    /// can (each off until turned on): a zero-access Pinal account's sealed
+    /// calendars keep notes; a Proton account's Proton Drive tasks and
+    /// notes.
+    fn account_switches(
+        &self,
+        id: &str,
+        server: &crate::sync::caldav::Server,
+        cx: &Context<Self>,
+    ) -> Vec<Div> {
+        let mut rows = Vec::new();
+        let notes_caption = if !server.pinal_account.is_empty() {
+            t!("calendar-pinal-notes-caption")
+        } else if !server.proton_account.is_empty() {
+            let on = self.backend.proton_tasks(id);
+            rows.push(self.switch_setting(
+                t!("calendar-proton-tasks"),
+                t!("calendar-proton-tasks-caption"),
+                format!("calendar-proton-tasks-{id}"),
+                on,
+                Action::ProtonTasks(id.to_owned(), !on),
+                cx,
+            ));
+            t!("calendar-proton-notes-caption")
+        } else {
+            return rows;
+        };
+        let on = self.backend.account_notes(id);
+        rows.push(self.switch_setting(
+            t!("calendar-account-notes"),
+            notes_caption,
+            format!("calendar-account-notes-{id}"),
+            on,
+            Action::AccountNotes(id.to_owned(), !on),
+            cx,
+        ));
+        rows
+    }
+
     /// Settings → Calendar: the sources beside the first (other accounts'
     /// calendars, subscribed feeds), each to read again or remove, and
     /// where more are added.
@@ -1694,6 +1753,7 @@ impl MailApp {
                 &caption,
                 controls,
             ));
+            rows = rows.rows(self.account_switches(&id, &server, cx));
         }
         // Another account, beside the first: as the first is set up.
         if first {
@@ -2881,6 +2941,7 @@ impl MailApp {
                     )),
             ),
         );
+        server_rows = server_rows.rows(self.account_switches("", &server, cx));
         // Changes made offline waiting, and what couldn't be done of them.
         if let Some(rows) = self.offline_rows(
             "calendar-offline".into(),

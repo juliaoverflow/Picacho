@@ -5,7 +5,11 @@
 //! server that takes journal entries (VJOURNAL, RFC 5545 §3.6.3), in any
 //! of the calendar sources set up (`pim_sources`): its notes are that
 //! calendar's entries, which other apps that keep journals show too (and
-//! Picacho shows theirs). A notebook "Notes" on this computer is always
+//! Picacho shows theirs). A zero-access Pinal account's sealed calendars
+//! keep notebooks the same way where notes are turned on for its source
+//! (off until then, `set_account_notes`): each entry sealed here, as its
+//! events are (`pinal.rs`); so does a Proton account's Proton Drive, a
+//! folder per notebook and a file per note (`proton_pim.rs`). A notebook "Notes" on this computer is always
 //! there, so a note can be written before any server is set up.
 //!
 //! Every change is made here first, at once, and written to its server
@@ -26,6 +30,8 @@ use super::*;
 use crate::manage::store::{JournalRow, JournalState};
 use crate::sync::caldav::{self, Journal};
 
+#[path = "journal_pinal.rs"]
+mod pinal;
 #[path = "journal_share.rs"]
 mod share;
 pub use share::SharedNote;
@@ -57,6 +63,17 @@ const MAX_NOTEBOOKS: usize = 200;
 static EDITS: Mutex<()> = Mutex::new(());
 /// Held while the notebooks on servers are read and written.
 static SYNCING: Mutex<()> = Mutex::new(());
+
+/// How a calendar source keeps notebooks.
+enum NoteServer {
+    /// Its CalDAV server, password and TLS settings.
+    Dav(caldav::Server, String, crate::sync::trust::Tls),
+    /// A zero-access Pinal account's sealed calendars, and the session
+    /// that reaches them once one is opened.
+    Pinal(Box<Account>, pinal::Session),
+    /// A Proton account's Proton Drive.
+    Drive(Box<Account>),
+}
 
 /// A notebook: on this computer, or a calendar on a CalDAV server.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -347,15 +364,89 @@ impl Backend {
     pub fn notebook(&self, id: &str) -> Option<Notebook> {
         self.notebooks().into_iter().find(|nb| nb.id == id)
     }
-    /// The calendar sources whose server is CalDAV's own: where notebooks
-    /// can be (`Server::dav`).
+    /// The calendar sources where notebooks can be: those whose server is
+    /// CalDAV's own (`Server::dav`), and zero-access Pinal ones with notes
+    /// turned on.
     fn note_server_sources(&self) -> Vec<String> {
         self.calendar_source_ids()
             .into_iter()
             .filter(|id| {
-                self.in_calendar_source(id, || self.calendar_server().is_some_and(|s| s.dav()))
+                self.in_calendar_source(id, || {
+                    self.calendar_server().is_some_and(|s| {
+                        s.dav()
+                            || ((!s.pinal_account.is_empty() || !s.proton_account.is_empty())
+                                && self.account_notes_on())
+                    })
+                })
             })
             .collect()
+    }
+    /// The calendar sources whose accounts can keep notes once turned on
+    /// (`set_account_notes`): zero-access Pinal accounts (in their sealed
+    /// calendars) and Proton accounts (in their Proton Drive).
+    pub fn note_account_sources(&self) -> Vec<String> {
+        self.calendar_source_ids()
+            .into_iter()
+            .filter(|id| {
+                self.in_calendar_source(id, || {
+                    self.calendar_server().is_some_and(|s| {
+                        !s.pinal_account.is_empty() || !s.proton_account.is_empty()
+                    })
+                })
+            })
+            .collect()
+    }
+    /// Whether calendar source `source` keeps notes in its sealed calendars.
+    pub fn account_notes(&self, source: &str) -> bool {
+        self.note_account_sources().iter().any(|s| s == source)
+            && self.in_calendar_source(source, || self.account_notes_on())
+    }
+    /// Turns notes in zero-access calendar source `source`'s sealed
+    /// calendars on (its notebooks read with the next sync) or off. Off,
+    /// the notebooks there leave this device, the account's own left as
+    /// they are; changes made here not yet written are written first, and
+    /// it stays on where that fails, so nothing typed is lost.
+    pub fn set_account_notes(&self, source: &str, on: bool) -> Result<()> {
+        ensure!(
+            self.note_account_sources().iter().any(|s| s == source),
+            t!("manage-journal-that-server-cant-keep-notebooks")
+        );
+        if on {
+            return self.in_calendar_source(source, || self.set_account_notes_on(true));
+        }
+        let _syncing = SYNCING.lock().unwrap_or_else(|e| e.into_inner());
+        let books: Vec<String> = self
+            .store
+            .journal_notebooks()
+            .into_iter()
+            .filter(|(_, s, _)| s == source)
+            .map(|(id, _, _)| id)
+            .collect();
+        if books
+            .iter()
+            .any(|id| !self.store.journal_waiting(id).is_empty())
+        {
+            self.sync_note_source(source)
+                .with_context(|| t!("manage-journal-notes-still-to-write"))?;
+        }
+        if books
+            .iter()
+            .any(|id| !self.store.journal_waiting(id).is_empty())
+        {
+            bail!(t!("manage-journal-notes-still-to-write"));
+        }
+        self.in_calendar_source(source, || self.set_account_notes_on(false))?;
+        let _held = EDITS.lock().unwrap_or_else(|e| e.into_inner());
+        for id in &books {
+            self.store.remove_journal_notebook(id)?;
+        }
+        if books
+            .iter()
+            .any(|id| self.store.preference(DEFAULT_NOTEBOOK).as_deref() == Some(id))
+        {
+            self.store.remove_preference(DEFAULT_NOTEBOOK)?;
+        }
+        Ok(())
     }
     /// Where notebooks can be made: (source, what it's called), this
     /// computer first.
@@ -549,9 +640,7 @@ impl Backend {
                 self.note_server_sources().iter().any(|s| s == source),
                 t!("manage-journal-that-server-cant-keep-notebooks")
             );
-            let cal = self.on_note_server(source, |server, password, tls| {
-                caldav::create_notebook(server, password, tls, &name)
-            })?;
+            let cal = self.on_note_server(source, |ns| self.ns_create(ns, &name))?;
             Notebook {
                 id: cal.href.clone(),
                 name: cal.name.clone(),
@@ -577,9 +666,7 @@ impl Backend {
             .notebook(id)
             .with_context(|| t!("manage-journal-that-notebook-is-no-longer-there"))?;
         if !nb.local() {
-            self.on_note_server(&nb.source, |server, password, tls| {
-                caldav::rename_calendar(server, password, tls, &nb.id, &name, "")
-            })?;
+            self.on_note_server(&nb.source, |ns| self.ns_rename(ns, &nb.id, &name))?;
             if let Some(cal) = nb.calendar.as_mut() {
                 cal.name = name.clone();
             }
@@ -600,9 +687,7 @@ impl Backend {
             .notebook(id)
             .with_context(|| t!("manage-journal-that-notebook-is-no-longer-there"))?;
         if !nb.local() {
-            self.on_note_server(&nb.source, |server, password, tls| {
-                caldav::delete_calendar(server, password, tls, &nb.id)
-            })?;
+            self.on_note_server(&nb.source, |ns| self.ns_remove(ns, &nb.id))?;
         }
         let _held = EDITS.lock().unwrap_or_else(|e| e.into_inner());
         if nb.local() {
@@ -614,22 +699,120 @@ impl Backend {
         }
         Ok(())
     }
-    /// Runs `work` with calendar source `source`'s CalDAV server, its
-    /// password and TLS settings.
+    /// Runs `work` with how calendar source `source` keeps notebooks: its
+    /// CalDAV server (with its password and TLS settings), or its sealed
+    /// Pinal calendars where notes are turned on there.
     fn on_note_server<T>(
         &self,
         source: &str,
-        work: impl FnOnce(&caldav::Server, &str, crate::sync::trust::Tls) -> Result<T>,
+        work: impl FnOnce(&NoteServer) -> Result<T>,
     ) -> Result<T> {
         self.in_calendar_source(source, || {
             let server = self
                 .calendar_server()
-                .filter(|s| s.dav())
                 .with_context(|| t!("manage-journal-that-server-cant-keep-notebooks"))?;
-            let password = self.calendar_password()?;
-            let tls = self.calendar_tls(&server)?;
-            work(&server, &password, tls)
+            if server.dav() {
+                let password = self.calendar_password()?;
+                let tls = self.calendar_tls(&server)?;
+                return work(&NoteServer::Dav(server, password, tls));
+            }
+            ensure!(
+                (!server.pinal_account.is_empty() || !server.proton_account.is_empty())
+                    && self.account_notes_on(),
+                t!("manage-journal-that-server-cant-keep-notebooks")
+            );
+            if let Some(a) = self.calendar_proton(&server)? {
+                return work(&NoteServer::Drive(Box::new(a)));
+            }
+            let a = self
+                .calendar_pinal(&server)?
+                .with_context(|| t!("manage-journal-that-server-cant-keep-notebooks"))?;
+            work(&NoteServer::Pinal(Box::new(a), pinal::Session::default()))
         })
+    }
+    /// The calendars of `ns` that take journal entries.
+    fn ns_notebooks(&self, ns: &NoteServer) -> Result<Vec<caldav::Calendar>> {
+        match ns {
+            NoteServer::Dav(server, password, tls) => {
+                caldav::journal_notebooks(server, password, tls.clone())
+            }
+            NoteServer::Pinal(a, s) => self.pinal_notebooks(a, s),
+            NoteServer::Drive(a) => self.drive_notebooks(a),
+        }
+    }
+    /// `caldav::read_journals`, for `ns`.
+    fn ns_read(
+        &self,
+        ns: &NoteServer,
+        cal: &caldav::Calendar,
+        previous: Option<&crate::sync::dav::State>,
+        known: &[(String, String)],
+    ) -> Result<caldav::JournalRead> {
+        match ns {
+            NoteServer::Dav(server, password, tls) => {
+                caldav::read_journals(server, password, tls.clone(), cal, previous, known)
+            }
+            NoteServer::Pinal(a, s) => self.pinal_read_journals(a, s, cal, previous, known),
+            NoteServer::Drive(a) => self.drive_read_journals(a, cal, known),
+        }
+    }
+    /// `caldav::save_journal`, for `ns`: refused with `dav::Changed` where
+    /// the entry changed there since `etag`.
+    fn ns_save(
+        &self,
+        ns: &NoteServer,
+        cal: &caldav::Calendar,
+        href: &str,
+        etag: &str,
+        j: &Journal,
+    ) -> Result<(String, String, Journal)> {
+        match ns {
+            NoteServer::Dav(server, password, tls) => {
+                caldav::save_journal(server, password, tls.clone(), cal, href, etag, j)
+            }
+            NoteServer::Pinal(a, s) => self.pinal_save_journal(a, s, cal, href, etag, j),
+            NoteServer::Drive(a) => self.drive_save_journal(a, cal, href, etag, j),
+        }
+    }
+    /// `caldav::delete_journal`, for `ns`.
+    fn ns_delete(&self, ns: &NoteServer, collection: &str, href: &str, etag: &str) -> Result<()> {
+        match ns {
+            NoteServer::Dav(server, password, tls) => {
+                caldav::delete_journal(server, password, tls.clone(), collection, href, etag)
+            }
+            NoteServer::Pinal(a, s) => self.pinal_delete_journal(a, s, collection, href, etag),
+            NoteServer::Drive(a) => self.drive_delete_journal(a, href, etag),
+        }
+    }
+    /// Makes a calendar for notes alone named `name` on `ns`.
+    fn ns_create(&self, ns: &NoteServer, name: &str) -> Result<caldav::Calendar> {
+        match ns {
+            NoteServer::Dav(server, password, tls) => {
+                caldav::create_notebook(server, password, tls.clone(), name)
+            }
+            NoteServer::Pinal(a, s) => self.pinal_create_notebook(a, s, name),
+            NoteServer::Drive(a) => self.drive_create_notebook(a, name),
+        }
+    }
+    /// Renames notebook `id` on `ns`.
+    fn ns_rename(&self, ns: &NoteServer, id: &str, name: &str) -> Result<()> {
+        match ns {
+            NoteServer::Dav(server, password, tls) => {
+                caldav::rename_calendar(server, password, tls.clone(), id, name, "")
+            }
+            NoteServer::Pinal(a, s) => self.pinal_rename_notebook(a, s, id, name),
+            NoteServer::Drive(a) => self.drive_rename_notebook(a, id, name),
+        }
+    }
+    /// Deletes notebook `id` on `ns`.
+    fn ns_remove(&self, ns: &NoteServer, id: &str) -> Result<()> {
+        match ns {
+            NoteServer::Dav(server, password, tls) => {
+                caldav::delete_calendar(server, password, tls.clone(), id)
+            }
+            NoteServer::Pinal(a, s) => self.pinal_delete_notebook(a, s, id),
+            NoteServer::Drive(a) => self.drive_delete_notebook(a, id),
+        }
     }
     /// Reads the notebooks on servers again when it's time (`SYNC_EVERY`):
     /// whether it did.
@@ -685,8 +868,8 @@ impl Backend {
     }
     /// `sync_notes` for one calendar source.
     fn sync_note_source(&self, source: &str) -> Result<usize> {
-        self.on_note_server(source, |server, password, tls| {
-            let found = caldav::journal_notebooks(server, password, tls.clone())?;
+        self.on_note_server(source, |ns| {
+            let found = self.ns_notebooks(ns)?;
             let kept: Vec<Notebook> = self
                 .notebooks()
                 .into_iter()
@@ -706,7 +889,7 @@ impl Backend {
             let mut failed = None;
             for cal in found.into_iter().take(MAX_NOTEBOOKS) {
                 let before = kept.iter().find(|nb| nb.id == cal.href).cloned();
-                match self.sync_notebook(server, password, &tls, source, cal, before) {
+                match self.sync_notebook(ns, source, cal, before) {
                     Ok(n) => count += n,
                     Err(e) => failed = Some(e),
                 }
@@ -720,9 +903,7 @@ impl Backend {
     /// Writes what waits of one notebook to its server, then reads it.
     fn sync_notebook(
         &self,
-        server: &caldav::Server,
-        password: &str,
-        tls: &crate::sync::trust::Tls,
+        ns: &NoteServer,
         source: &str,
         cal: caldav::Calendar,
         before: Option<Notebook>,
@@ -741,7 +922,7 @@ impl Backend {
         nb.color = cal.color.clone();
         // Written first, so what's read next has it.
         let conflicted = if cal.writable {
-            self.push_notebook(server, password, tls, &cal, &nb.id)?
+            self.push_notebook(ns, &cal, &nb.id)?
         } else {
             false
         };
@@ -764,14 +945,7 @@ impl Backend {
                 }
             }
         }
-        let read = caldav::read_journals(
-            server,
-            password,
-            tls.clone(),
-            &cal,
-            previous.as_ref(),
-            &known,
-        )?;
+        let read = self.ns_read(ns, &cal, previous.as_ref(), &known)?;
         let fetched_hrefs: HashSet<&str> =
             read.fetched.iter().map(|(h, _, _)| h.as_str()).collect();
         let removed: Vec<String> = known
@@ -822,9 +996,7 @@ impl Backend {
     /// here as a note of its own).
     fn push_notebook(
         &self,
-        server: &caldav::Server,
-        password: &str,
-        tls: &crate::sync::trust::Tls,
+        ns: &NoteServer,
         cal: &caldav::Calendar,
         notebook: &str,
     ) -> Result<bool> {
@@ -840,14 +1012,7 @@ impl Backend {
             match row.state {
                 JournalState::Clean => {}
                 JournalState::Deleted => {
-                    match caldav::delete_journal(
-                        server,
-                        password,
-                        tls.clone(),
-                        &cal.href,
-                        &note.href,
-                        &note.etag,
-                    ) {
+                    match self.ns_delete(ns, &cal.href, &note.href, &note.etag) {
                         Ok(()) => {}
                         // Changed there since: the server's stays, and is
                         // read again.
@@ -864,15 +1029,7 @@ impl Backend {
                     }
                 }
                 JournalState::Dirty => {
-                    let saved = caldav::save_journal(
-                        server,
-                        password,
-                        tls.clone(),
-                        cal,
-                        &note.href,
-                        &note.etag,
-                        &note.journal,
-                    );
+                    let saved = self.ns_save(ns, cal, &note.href, &note.etag, &note.journal);
                     match saved {
                         Ok((href, etag, stored)) => {
                             let _held = EDITS.lock().unwrap_or_else(|e| e.into_inner());

@@ -13,6 +13,22 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Tasks and notes in Proton accounts, end-to-end encrypted.** Proton
+  Calendar keeps no tasks or notes, so Picacho can keep them in the
+  account's Proton Drive: turn on **Tasks** and **Notes** for its calendars
+  in Settings → Calendar (each is off until you do). Task lists and
+  notebooks are folders in Picacho/Tasks and Picacho/Notes, each task or
+  note a file of its own, and they work like any other account's. Proton's
+  own apps don't show them. Turning one off removes it from this device;
+  it stays in Drive.
+- **Notes in Pinal accounts, end-to-end encrypted.** A zero-access Pinal
+  account's calendars can keep notebooks too: turn on **Notes** for it in
+  Settings → Calendar (it's off until you do). Its notebooks then appear
+  in the Notes view beside the others, each note sealed on your device
+  before it leaves, and you can make, rename and delete notebooks there.
+  A note changed on two devices at once keeps both versions. Turning Notes
+  off removes those notebooks from this device; they stay in the account.
+
 - **Search Settings.** A field above Settings' pages finds any setting by
   its name or description, and any button, choice or note on a page, on
   every page and every mailbox's page. Settings that appear only once

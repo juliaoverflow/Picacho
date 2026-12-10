@@ -272,3 +272,27 @@ calendar-repeat-changed = تغيّر هذا التكرار
 calendar-repeat-deleted = حُذف هذا التكرار
 calendar-task-done = أُنجزت المهمة
 calendar-task-deleted = حُذفت المهمة
+
+calendar-account-notes = الملاحظات
+calendar-pinal-notes-caption = يحفظ الدفاتر في تقويمات هذا الحساب المشفّرة من طرف إلى طرف، مختومة على هذا الجهاز مثل أحداثه. عند إيقافه، تبقى في الحساب وتُزال من هذا الجهاز.
+calendar-account-notes-on = { $n ->
+        [zero] لم تُقرأ أي ملاحظة
+        [one] قُرئت ملاحظة واحدة
+        [two] قُرئت ملاحظتان
+        [few] قُرئت { $n } ملاحظات
+        [many] قُرئت { $n } ملاحظة
+       *[other] قُرئت { $n } ملاحظة
+    }
+calendar-account-notes-off = أُزيلت ملاحظات هذا الحساب من هذا الجهاز
+calendar-proton-tasks = المهام
+calendar-proton-tasks-caption = يحفظ قوائم المهام في Proton Drive الخاص بهذا الحساب، مشفّرة من طرف إلى طرف، ملف لكل مهمة في Picacho/Tasks. لا تعرضها تطبيقات Proton. عند إيقافه، تبقى في Drive وتُزال من هذا الجهاز.
+calendar-proton-tasks-on = { $n ->
+        [zero] لم تُقرأ أي مهمة
+        [one] قُرئت مهمة واحدة
+        [two] قُرئت مهمتان
+        [few] قُرئت { $n } مهام
+        [many] قُرئت { $n } مهمة
+       *[other] قُرئت { $n } مهمة
+    }
+calendar-proton-tasks-off = أُزيلت مهام هذا الحساب من هذا الجهاز
+calendar-proton-notes-caption = يحفظ الدفاتر في Proton Drive الخاص بهذا الحساب، مشفّرة من طرف إلى طرف، ملف لكل ملاحظة في Picacho/Notes. لا تعرضها تطبيقات Proton. عند إيقافه، تبقى في Drive وتُزال من هذا الجهاز.

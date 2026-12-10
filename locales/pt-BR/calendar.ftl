@@ -445,3 +445,19 @@ calendar-repeat-deleted = Esta repetição foi excluída
 calendar-task-done = Tarefa concluída
 
 calendar-task-deleted = Tarefa excluída
+
+calendar-account-notes = Notas
+calendar-pinal-notes-caption = Mantém cadernos nas agendas com criptografia de ponta a ponta desta conta, seladas neste dispositivo como os eventos. Desativado, eles continuam na conta e saem deste dispositivo.
+calendar-account-notes-on = { $n ->
+        [one] { $n } nota lida
+       *[other] { $n } notas lidas
+    }
+calendar-account-notes-off = As notas desta conta foram removidas deste dispositivo
+calendar-proton-tasks = Tarefas
+calendar-proton-tasks-caption = Mantém listas de tarefas no Proton Drive desta conta, com criptografia de ponta a ponta, um arquivo por tarefa em Picacho/Tasks. Os apps da Proton não as mostram. Desativado, elas continuam no Drive e saem deste dispositivo.
+calendar-proton-tasks-on = { $n ->
+        [one] { $n } tarefa lida
+       *[other] { $n } tarefas lidas
+    }
+calendar-proton-tasks-off = As tarefas desta conta foram removidas deste dispositivo
+calendar-proton-notes-caption = Mantém cadernos no Proton Drive desta conta, com criptografia de ponta a ponta, um arquivo por nota em Picacho/Notes. Os apps da Proton não os mostram. Desativado, eles continuam no Drive e saem deste dispositivo.

@@ -446,3 +446,19 @@ calendar-repeat-deleted = This repeat was deleted
 calendar-task-done = Task done
 
 calendar-task-deleted = Task deleted
+
+calendar-account-notes = Notes
+calendar-pinal-notes-caption = Keeps notebooks in this account's end-to-end encrypted calendars, sealed on this device like its events. Turned off, they stay in the account and leave this device.
+calendar-account-notes-on = { $n ->
+        [one] Read { $n } note
+       *[other] Read { $n } notes
+    }
+calendar-account-notes-off = This account's notes were removed from this device
+calendar-proton-tasks = Tasks
+calendar-proton-tasks-caption = Keeps task lists in this account's Proton Drive, end-to-end encrypted, a file per task in Picacho/Tasks. Proton's own apps don't show them. Turned off, they stay in Drive and leave this device.
+calendar-proton-tasks-on = { $n ->
+        [one] Read { $n } task
+       *[other] Read { $n } tasks
+    }
+calendar-proton-tasks-off = This account's tasks were removed from this device
+calendar-proton-notes-caption = Keeps notebooks in this account's Proton Drive, end-to-end encrypted, a file per note in Picacho/Notes. Proton's own apps don't show them. Turned off, they stay in Drive and leave this device.

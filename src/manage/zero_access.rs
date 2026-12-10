@@ -2651,12 +2651,16 @@ pub(super) fn dav_component(text: &str, kind: &str) -> String {
     if kind != "calendar" {
         return String::new();
     }
-    for comp in ["VEVENT", "VTODO", "VJOURNAL"] {
-        if text.contains(&format!("BEGIN:{comp}")) {
-            return comp.to_owned();
-        }
-    }
-    "VEVENT".to_owned()
+    // The first component begun on a line of its own: text inside a
+    // property (a note quoting iCalendar) is escaped onto its line.
+    text.lines()
+        .filter_map(|l| {
+            let (name, value) = l.trim_end().split_once(':')?;
+            name.eq_ignore_ascii_case("BEGIN")
+                .then(|| value.to_ascii_uppercase())
+        })
+        .find(|comp| matches!(comp.as_str(), "VEVENT" | "VTODO" | "VJOURNAL"))
+        .unwrap_or_else(|| "VEVENT".to_owned())
 }
 
 #[cfg(test)]
@@ -2742,6 +2746,8 @@ mod tests {
         assert_eq!(dav_uid(text), "abc-123");
         assert_eq!(dav_component(text, "calendar"), "VTODO");
         assert_eq!(dav_component("BEGIN:VCARD", "addressbook"), "");
+        let note = "BEGIN:VCALENDAR\r\nBEGIN:VJOURNAL\r\nUID:n1\r\nDESCRIPTION:paste BEGIN:VEVENT here\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\n";
+        assert_eq!(dav_component(note, "calendar"), "VJOURNAL");
         assert_eq!(dav_uid("BEGIN:VCARD\r\nUID;VALUE=text:c1\r\n"), "c1");
     }
 }

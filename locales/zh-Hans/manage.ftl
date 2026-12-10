@@ -1725,3 +1725,9 @@ manage-delegation-copy-access-declined = Microsoft 没有授予 Picacho 从共�
 manage-delegation-no-shared-list = 只有 Exchange 账户才能列出你可以打开的共享邮箱。
 
 manage-subaddress-refused = 发件服务器拒绝从加号地址 { $address } 发送。
+
+manage-calendar-proton-tasks-only-proton = Proton Drive 中的任务仅用于 Proton 账户的日历。
+manage-calendar-proton-first-list = 任务
+manage-calendar-proton-tasks-waiting = 在这里更改的任务尚未写入 Proton Drive。请在能连接后重试。
+manage-calendar-proton-tasks-turned-off = 请先在“设置 → 日历”中为此 Proton 账户开启“任务”。
+manage-calendar-proton-task-too-large = 任务太大，无法保存在 Proton Drive 中。

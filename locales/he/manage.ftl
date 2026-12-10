@@ -997,3 +997,9 @@ manage-delegation-copy-access-declined = מיקרוסופט לא נתנה ל-Pic
 manage-delegation-no-shared-list = רק חשבונות Exchange יכולים להציג רשימה של התיבות המשותפות שמותר לכם לפתוח.
 
 manage-subaddress-refused = שרת הדואר היוצא סירב לשלוח מכתובת הפלוס { $address }.
+
+manage-calendar-proton-tasks-only-proton = משימות ב-Proton Drive מיועדות ליומנים של חשבון Proton.
+manage-calendar-proton-first-list = משימות
+manage-calendar-proton-tasks-waiting = שינויים במשימות שבוצעו כאן עדיין לא הגיעו ל-Proton Drive. נסו שוב כשאפשר יהיה להתחבר אליו.
+manage-calendar-proton-tasks-turned-off = הפעילו קודם את המשימות לחשבון Proton הזה בהגדרות ← יומן.
+manage-calendar-proton-task-too-large = המשימה גדולה מכדי להישמר ב-Proton Drive.

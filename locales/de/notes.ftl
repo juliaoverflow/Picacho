@@ -29,7 +29,8 @@ manage-journal-that-notebook-is-no-longer-there = Dieses Notizbuch ist nicht meh
 
 manage-journal-that-notebook-cant-take-notes = Dieses Notizbuch kann keine Notizen aufnehmen: Es ist schreibgeschützt.
 
-manage-journal-that-server-cant-keep-notebooks = Notizbücher werden auf diesem Computer oder auf einem CalDAV-Server gespeichert, der unter Einstellungen → Kalender eingerichtet ist.
+manage-journal-that-server-cant-keep-notebooks = Notizbücher werden auf diesem Computer, auf einem unter Einstellungen → Kalender eingerichteten CalDAV-Server oder in einem Pinal- oder Proton-Konto gespeichert, für das dort Notizen eingeschaltet sind.
+manage-journal-notes-still-to-write = Hier geänderte Notizen wurden noch nicht in das Konto geschrieben. Versuchen Sie es erneut, sobald es erreichbar ist.
 
 manage-journal-this-notebook-stays = Das Notizbuch „Notizen“ auf diesem Computer kann nicht gelöscht werden.
 

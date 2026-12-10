@@ -29,7 +29,8 @@ manage-journal-that-notebook-is-no-longer-there = Этого блокнота б
 
 manage-journal-that-notebook-cant-take-notes = В этот блокнот нельзя добавлять заметки: он только для чтения.
 
-manage-journal-that-server-cant-keep-notebooks = Блокноты хранятся на этом устройстве или на сервере CalDAV, настроенном в «Настройки → Календарь».
+manage-journal-that-server-cant-keep-notebooks = Блокноты хранятся на этом устройстве, на сервере CalDAV, настроенном в «Настройки → Календарь», или в аккаунте Pinal или Proton, где включены заметки.
+manage-journal-notes-still-to-write = Заметки, изменённые здесь, ещё не записаны в аккаунт. Повторите попытку, когда он станет доступен.
 
 manage-journal-this-notebook-stays = Блокнот «Заметки» на этом устройстве нельзя удалить.
 

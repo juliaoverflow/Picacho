@@ -30,7 +30,8 @@ manage-journal-that-notebook-is-no-longer-there = Ce carnet n'existe plus.
 
 manage-journal-that-notebook-cant-take-notes = Ce carnet ne peut pas recevoir de notes : il est en lecture seule.
 
-manage-journal-that-server-cant-keep-notebooks = Les carnets sont conservés sur cet ordinateur ou sur un serveur CalDAV configuré dans Réglages → Agenda.
+manage-journal-that-server-cant-keep-notebooks = Les carnets sont conservés sur cet ordinateur, sur un serveur CalDAV configuré dans Réglages → Agenda, ou dans un compte Pinal ou Proton dont les Notes y sont activées.
+manage-journal-notes-still-to-write = Les notes modifiées ici n'ont pas encore été écrites dans le compte. Réessayez quand il sera joignable.
 
 manage-journal-this-notebook-stays = Le carnet Notes de cet ordinateur ne peut pas être supprimé.
 

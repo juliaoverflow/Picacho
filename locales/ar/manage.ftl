@@ -952,3 +952,9 @@ manage-delegation-copy-access-declined = لم تمنح Microsoft تطبيق Pica
 manage-delegation-no-shared-list = حسابات Exchange وحدها يمكنها سرد الصناديق المشتركة التي يمكنك فتحها.
 
 manage-subaddress-refused = رفض خادم البريد الصادر الإرسال من العنوان بعلامة + { $address }.
+
+manage-calendar-proton-tasks-only-proton = المهام في Proton Drive مخصّصة لتقويمات حساب Proton.
+manage-calendar-proton-first-list = المهام
+manage-calendar-proton-tasks-waiting = لم تصل تغييرات المهام التي أُجريت هنا إلى Proton Drive بعد. حاول مجددًا عندما يمكن الوصول إليه.
+manage-calendar-proton-tasks-turned-off = فعّل المهام لحساب Proton هذا في الإعدادات ← التقويم أولًا.
+manage-calendar-proton-task-too-large = المهمة أكبر من أن تُحفظ في Proton Drive.

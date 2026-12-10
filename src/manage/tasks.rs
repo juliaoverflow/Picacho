@@ -509,7 +509,11 @@ impl Backend {
         if server.feed {
             return Vec::new();
         }
-        if !server.jmap_account.is_empty() || !server.ews_account.is_empty() || server.tasks_only {
+        if !server.jmap_account.is_empty()
+            || !server.ews_account.is_empty()
+            || server.tasks_only
+            || self.drive_tasks_on()
+        {
             return self
                 .task_lists()
                 .into_iter()
@@ -876,10 +880,13 @@ impl Backend {
             .filter(|t| t.event.parent == uid && t.calendar == task.calendar)
             .collect();
         // A JMAP server changes a task's lists in place; Exchange moves it
-        // to the other folder, keeping all it has.
-        let in_place = self
-            .in_calendar_source(&target, || self.calendar_server())
-            .is_some_and(|s| !s.jmap_account.is_empty() || !s.ews_account.is_empty());
+        // to the other folder, keeping all it has; Proton Drive's file goes
+        // to the other list's folder (`drive_save_task`).
+        let in_place = self.in_calendar_source(&target, || {
+            self.calendar_server()
+                .is_some_and(|s| !s.jmap_account.is_empty() || !s.ews_account.is_empty())
+                || self.drive_tasks_on()
+        });
         if from == target && in_place {
             // Its list changed in place (`taskListIds`, MoveItem); its
             // subtasks with it.
@@ -1006,6 +1013,9 @@ impl Backend {
         } else if !server.pinal_account.is_empty() {
             // Read with the sealed calendars' events (`sync_pinal_calendar`).
             self.pinal_done_tasks(since)
+        } else if !server.proton_account.is_empty() {
+            // Read with the tasks still to do (`sync_drive_tasks`).
+            self.drive_done_tasks(since)
         } else if server.dav() {
             let calendars: Vec<caldav::Calendar> = self
                 .calendars()
@@ -1096,7 +1106,8 @@ impl Backend {
             && ((!s.ews_account.is_empty()
                 && (s.tasks_only || !self.ews_tasks_elsewhere(&s.ews_account)))
                 || (!s.jmap_account.is_empty() && !self.task_lists().is_empty())
-                || (s.tasks_only && (!s.graph_account.is_empty() || !s.google_account.is_empty())))
+                || (s.tasks_only && (!s.graph_account.is_empty() || !s.google_account.is_empty()))
+                || self.drive_tasks_on())
     }
     /// The sources a new task list can be made in (their ids; each's name
     /// is `calendar_source_label`'s).
@@ -1195,6 +1206,8 @@ impl Backend {
                 components: vec!["VTODO".into()],
                 ..Default::default()
             }
+        } else if let Some(a) = self.calendar_proton(&server)? {
+            self.drive_create_task_list(&a, &name)?
         } else {
             bail!(t!("manage-tasks-this-account-cant-make-task-lists"));
         };
@@ -1237,6 +1250,8 @@ impl Backend {
                 .strip_prefix("gtasks:")
                 .with_context(|| t!("manage-tasks-not-a-task-list"))?;
             self.with_google(&a, |s| s.rename_task_list(id, &name))?;
+        } else if let Some(a) = self.calendar_proton(&server)? {
+            self.drive_rename_task_list(&a, href, &name)?;
         } else {
             bail!(t!("manage-tasks-this-list-cant-be-changed"));
         }
@@ -1283,6 +1298,8 @@ impl Backend {
                 .strip_prefix("gtasks:")
                 .with_context(|| t!("manage-tasks-not-a-task-list"))?;
             self.with_google(&a, |s| s.delete_task_list(id))?;
+        } else if let Some(a) = self.calendar_proton(&server)? {
+            self.drive_delete_task_list(&a, href)?;
         } else {
             bail!(t!("manage-tasks-this-list-cant-be-changed"));
         }
@@ -1320,7 +1337,7 @@ impl Backend {
         history.truncate(MOST_DONE);
         self.set_cal_pref(TASKS_DONE, &serde_json::to_string(&history)?)
     }
-    fn own_done(&self) -> Vec<Stored> {
+    pub(super) fn own_done(&self) -> Vec<Stored> {
         self.parsed_cal_pref::<Vec<Stored>>(TASKS_DONE)
             .as_ref()
             .clone()

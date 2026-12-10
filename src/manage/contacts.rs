@@ -638,7 +638,9 @@ impl Backend {
         );
         if let Some(a) = self.contacts_pinal(&server)? {
             let (s, _, _) = self.za_collections(&a, "addressbook")?;
-            let made = s.api.create_collection("addressbook", name.trim(), "")?;
+            let made = s
+                .api
+                .create_collection("addressbook", name.trim(), "", "")?;
             server.book = format!("za:{}", made.id);
             return self.set_card_pref(SERVER, &serde_json::to_string(&server)?);
         }

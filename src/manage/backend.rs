@@ -675,6 +675,9 @@ pub struct Backend {
     /// Pinal Mail's API for zero-access accounts in tests (a loopback server).
     #[cfg(test)]
     test_za_base: Mutex<Option<String>>,
+    /// Proton Drive's folders for tasks and notes in tests (in memory).
+    #[cfg(test)]
+    test_drive: Mutex<Option<Arc<dyn crate::sync::proton::drive::pim::PimStore + Send + Sync>>>,
 }
 /// See `Backend::wait_for`.
 struct Waiting<'a> {
@@ -751,6 +754,8 @@ impl Backend {
             test_dmarc_pass: Vec::new(),
             #[cfg(test)]
             test_za_base: Mutex::new(None),
+            #[cfg(test)]
+            test_drive: Mutex::new(None),
         }
     }
     /// Notes that someone is waiting for `id`'s connection until the

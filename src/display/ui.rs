@@ -1395,6 +1395,12 @@ enum Action {
     NewFeedInterval(u32),
     /// How often a subscribed feed (its source id) is read again (minutes).
     FeedInterval(String, u32),
+    /// Whether a Pinal or Proton calendar source (its id) keeps notes in its
+    /// account (sealed calendars, Proton Drive).
+    AccountNotes(String, bool),
+    /// Whether a Proton calendar source (its id) keeps tasks in the
+    /// account's Proton Drive.
+    ProtonTasks(String, bool),
     /// Reads one calendar source (its id) again, or disconnects it.
     SyncCalendarSource(String),
     RemoveCalendarSource(String),
@@ -11515,6 +11521,8 @@ impl MailApp {
             | Action::SubscribeCalendarFeed
             | Action::NewFeedInterval(_)
             | Action::FeedInterval(..)
+            | Action::AccountNotes(..)
+            | Action::ProtonTasks(..)
             | Action::SyncCalendarSource(_)
             | Action::RemoveCalendarSource(_)
             | Action::CreateCalendar

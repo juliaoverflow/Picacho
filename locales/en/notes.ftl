@@ -15,7 +15,8 @@ manage-journal-that-name-cant-be-used = A notebook's name is one line of at most
 manage-journal-that-note-is-no-longer-there = That note is no longer there.
 manage-journal-that-notebook-is-no-longer-there = That notebook is no longer there.
 manage-journal-that-notebook-cant-take-notes = That notebook can't take notes: it's read-only.
-manage-journal-that-server-cant-keep-notebooks = Notebooks are kept on this computer or on a CalDAV server set up in Settings → Calendar.
+manage-journal-that-server-cant-keep-notebooks = Notebooks are kept on this computer, on a CalDAV server set up in Settings → Calendar, or in a Pinal or Proton account with Notes turned on there.
+manage-journal-notes-still-to-write = Notes changed here haven't been written to the account yet. Try again once it can be reached.
 manage-journal-this-notebook-stays = The Notes notebook on this computer can't be deleted.
 manage-journal-shared-notebooks-cant-be-read = The notebooks shared by your other computers can't be read.
 

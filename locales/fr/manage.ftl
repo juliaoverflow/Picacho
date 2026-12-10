@@ -1712,3 +1712,9 @@ manage-delegation-copy-access-declined = Microsoft n'a pas donné à Picacho l'a
 manage-delegation-no-shared-list = Seuls les comptes Exchange peuvent lister les boîtes partagées que vous pouvez ouvrir.
 
 manage-subaddress-refused = Le serveur d’envoi a refusé d’envoyer depuis l’adresse plus { $address }.
+
+manage-calendar-proton-tasks-only-proton = Les tâches dans Proton Drive sont pour les agendas d'un compte Proton.
+manage-calendar-proton-first-list = Tâches
+manage-calendar-proton-tasks-waiting = Les modifications de tâches faites ici n'ont pas encore atteint Proton Drive. Réessayez quand il sera joignable.
+manage-calendar-proton-tasks-turned-off = Activez d'abord les Tâches pour ce compte Proton dans Réglages → Agenda.
+manage-calendar-proton-task-too-large = La tâche est trop grande pour être conservée dans Proton Drive.

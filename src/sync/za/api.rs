@@ -799,10 +799,23 @@ impl Api {
         });
         Ok((account_number(&answer.account_id)?, list))
     }
-    pub fn create_collection(&self, kind: &str, name: &str, color: &str) -> Result<Collection> {
+    /// Makes a calendar (`kind` "calendar") or address book
+    /// ("addressbook"). `components` lists what a calendar takes
+    /// (`VEVENT,VTODO`, `VJOURNAL` for notes alone); empty: the server's
+    /// default, events and tasks.
+    pub fn create_collection(
+        &self,
+        kind: &str,
+        name: &str,
+        color: &str,
+        components: &str,
+    ) -> Result<Collection> {
         let mut body = json!({"kind": kind, "name": name});
         if !color.is_empty() {
             body["color"] = json!(color);
+        }
+        if !components.is_empty() {
+            body["components"] = json!(components);
         }
         let c: Collection = serde_json::from_value(self.with_body(
             reqwest::Method::POST,

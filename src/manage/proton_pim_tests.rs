@@ -1,0 +1,422 @@
+// A Proton account's tasks and notes in its Proton Drive, against Drive
+// kept in memory (`FakeDrive`, a `PimStore` as Proton Drive's folders are
+// to Picacho): each turned on apart, off by default; lists, tasks,
+// notebooks and notes as folders and files; changes over the revision
+// read; and what other apps wrote kept.
+use super::*;
+use crate::manage::backend::calendar::tasks::TaskDraft;
+use crate::manage::backend::journal::{LOCAL_SOURCE, NoteDraft};
+use std::sync::Mutex as M;
+
+struct FakeFile {
+    link: String,
+    folder: String,
+    name: String,
+    revision: String,
+    data: Vec<u8>,
+}
+
+#[derive(Default)]
+struct Inner {
+    next: u64,
+    folders: Vec<(Area, String, String)>,
+    files: Vec<FakeFile>,
+}
+
+impl Inner {
+    fn id(&mut self, kind: &str) -> String {
+        self.next += 1;
+        format!("{kind}{}", self.next)
+    }
+}
+
+#[derive(Default)]
+struct FakeDrive(M<Inner>);
+
+impl FakeDrive {
+    /// A file put there by another device: its link.
+    fn put(&self, folder: &str, name: &str, text: &str) -> String {
+        let mut d = self.0.lock().unwrap();
+        let link = d.id("f");
+        let revision = d.id("r");
+        d.files.push(FakeFile {
+            link: link.clone(),
+            folder: folder.into(),
+            name: name.into(),
+            revision,
+            data: text.as_bytes().to_vec(),
+        });
+        link
+    }
+    /// A file changed by another device.
+    fn change(&self, link: &str, text: &str) {
+        let mut d = self.0.lock().unwrap();
+        let revision = d.id("r");
+        let f = d.files.iter_mut().find(|f| f.link == link).unwrap();
+        f.revision = revision;
+        f.data = text.as_bytes().to_vec();
+    }
+    fn text(&self, link: &str) -> String {
+        let d = self.0.lock().unwrap();
+        let f = d.files.iter().find(|f| f.link == link).unwrap();
+        String::from_utf8(f.data.clone()).unwrap()
+    }
+    fn files_in(&self, folder: &str) -> Vec<(String, String)> {
+        let d = self.0.lock().unwrap();
+        d.files
+            .iter()
+            .filter(|f| f.folder == folder)
+            .map(|f| (f.link.clone(), f.name.clone()))
+            .collect()
+    }
+    fn folder_named(&self, area: Area, name: &str) -> Option<String> {
+        let d = self.0.lock().unwrap();
+        d.folders
+            .iter()
+            .find(|(a, _, n)| *a == area && n == name)
+            .map(|(_, l, _)| l.clone())
+    }
+}
+
+impl PimStore for FakeDrive {
+    fn folders(&self, area: Area) -> Result<Vec<Entry>> {
+        let d = self.0.lock().unwrap();
+        Ok(d.folders
+            .iter()
+            .filter(|(a, _, _)| *a == area)
+            .map(|(_, link, name)| Entry {
+                link: link.clone(),
+                name: name.clone(),
+                revision: String::new(),
+            })
+            .collect())
+    }
+    fn create_folder(&self, area: Area, name: &str) -> Result<Entry> {
+        if let Some(link) = self.folder_named(area, name) {
+            return Ok(Entry {
+                link,
+                name: name.into(),
+                revision: String::new(),
+            });
+        }
+        let mut d = self.0.lock().unwrap();
+        let link = d.id("d");
+        d.folders.push((area, link.clone(), name.into()));
+        Ok(Entry {
+            link,
+            name: name.into(),
+            revision: String::new(),
+        })
+    }
+    fn rename_folder(&self, link: &str, name: &str) -> Result<()> {
+        let mut d = self.0.lock().unwrap();
+        let f = d.folders.iter_mut().find(|(_, l, _)| l == link).unwrap();
+        f.2 = name.into();
+        Ok(())
+    }
+    fn trash_folder(&self, link: &str) -> Result<()> {
+        let mut d = self.0.lock().unwrap();
+        d.folders.retain(|(_, l, _)| l != link);
+        d.files.retain(|f| f.folder != link);
+        Ok(())
+    }
+    fn files(&self, folder: &str) -> Result<Vec<Entry>> {
+        let d = self.0.lock().unwrap();
+        Ok(d.files
+            .iter()
+            .filter(|f| f.folder == folder)
+            .map(|f| Entry {
+                link: f.link.clone(),
+                name: f.name.clone(),
+                revision: f.revision.clone(),
+            })
+            .collect())
+    }
+    fn read(&self, link: &str) -> Result<Vec<u8>> {
+        let d = self.0.lock().unwrap();
+        Ok(d.files
+            .iter()
+            .find(|f| f.link == link)
+            .unwrap()
+            .data
+            .clone())
+    }
+    fn create_file(&self, folder: &str, name: &str, data: &[u8]) -> Result<Entry> {
+        let mut d = self.0.lock().unwrap();
+        if d.files.iter().any(|f| f.folder == folder && f.name == name) {
+            return Err(anyhow::Error::new(crate::sync::dav::Changed));
+        }
+        let link = d.id("f");
+        let revision = d.id("r");
+        d.files.push(FakeFile {
+            link: link.clone(),
+            folder: folder.into(),
+            name: name.into(),
+            revision: revision.clone(),
+            data: data.to_vec(),
+        });
+        Ok(Entry {
+            link,
+            name: name.into(),
+            revision,
+        })
+    }
+    fn replace_file(&self, link: &str, revision: &str, data: &[u8]) -> Result<String> {
+        let mut d = self.0.lock().unwrap();
+        let next = d.id("r");
+        match d.files.iter_mut().find(|f| f.link == link) {
+            Some(f) if f.revision == revision => {
+                f.revision = next.clone();
+                f.data = data.to_vec();
+                Ok(next)
+            }
+            _ => Err(anyhow::Error::new(crate::sync::dav::Changed)),
+        }
+    }
+    fn trash_file(&self, link: &str, revision: &str) -> Result<()> {
+        let mut d = self.0.lock().unwrap();
+        match d.files.iter().find(|f| f.link == link) {
+            None => Ok(()),
+            Some(f) if !revision.is_empty() && f.revision != revision => {
+                Err(anyhow::Error::new(crate::sync::dav::Changed))
+            }
+            Some(_) => {
+                d.files.retain(|f| f.link != link);
+                Ok(())
+            }
+        }
+    }
+}
+
+/// A backend with a Proton account's calendars as its first source, its
+/// Proton Drive in memory.
+fn setup() -> Result<(Backend, Arc<FakeDrive>, std::path::PathBuf)> {
+    let path = std::env::temp_dir().join(format!("picacho-proton-pim-{}", uuid::Uuid::new_v4()));
+    let store =
+        Store::open_with_keys(&path, Arc::new(crate::manage::vault::MemoryKeys::default()))?;
+    let b = Backend::new(Arc::new(store));
+    let mut a = Account::new(Provider::Proton);
+    a.id = "proton1".into();
+    a.email = "amy@proton.me".into();
+    a.name = "Amy".into();
+    b.store.save_account(&a)?;
+    b.start_source(&caldav::Server {
+        url: "https://calendar.proton.me".into(),
+        user: a.email.clone(),
+        proton_account: a.id.clone(),
+        ..Default::default()
+    })?;
+    let drive = Arc::new(FakeDrive::default());
+    *b.test_drive.lock().unwrap() = Some(drive.clone());
+    Ok((b, drive, path))
+}
+
+#[test]
+fn file_names_tell_nothing_and_are_the_same_everywhere() {
+    let name = item_name("call-amy@picacho");
+    assert_eq!(name, item_name("call-amy@picacho"));
+    assert_ne!(name, item_name("call-bo@picacho"));
+    assert!(name.ends_with(".ics") && name.len() == 36);
+    assert!(!name.contains("amy"));
+    assert_eq!(drive_link("pdrive:abc=="), Some("abc=="));
+    assert_eq!(drive_link("pdrive:"), None);
+    assert_eq!(drive_link("pdrive:a/b"), None);
+    assert_eq!(drive_link("jmap:x"), None);
+}
+
+#[test]
+fn proton_tasks_live_in_proton_drive_once_turned_on() -> Result<()> {
+    let (b, drive, path) = setup()?;
+    // Off until turned on: nowhere to put a task.
+    assert_eq!(b.proton_task_sources(), [""]);
+    assert!(!b.proton_tasks(""));
+    assert!(b.task_calendar().is_none());
+    assert!(b.task_list_sources().is_empty());
+    assert!(b.create_task_list("", "Errands").is_err());
+    assert!(drive.folders(Area::Tasks)?.is_empty());
+
+    // On: a first list, where Drive has none.
+    b.set_proton_tasks("", true)?;
+    assert!(b.proton_tasks(""));
+    let first = drive
+        .folder_named(Area::Tasks, "Tasks")
+        .expect("a first list");
+    assert_eq!(b.sync_tasks()?, 0);
+    assert_eq!(b.task_lists().len(), 1);
+    assert_eq!(b.task_lists()[0].href, format!("pdrive:{first}"));
+    assert_eq!(b.task_list_sources(), [""]);
+
+    // A task added here: a file of its own, named by a hash of its UID.
+    let added = b.add_task("Buy stamps", 0)?;
+    assert_eq!(added.calendar, format!("pdrive:{first}"));
+    let files = drive.files_in(&first);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].1, item_name(&added.event.uid));
+    assert_eq!(added.href, format!("pdrive:{}", files[0].0));
+    let text = drive.text(&files[0].0);
+    assert!(text.contains("BEGIN:VTODO") && text.contains("SUMMARY:Buy stamps"));
+
+    // One added on another device, with what its app keeps.
+    let other = drive.put(
+        &first,
+        &item_name("t2"),
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:t2\r\nSUMMARY:Call Amy\r\nSTATUS:NEEDS-ACTION\r\nX-OTHER-APP:kept\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
+    );
+    assert_eq!(b.sync_tasks()?, 2);
+    b.complete_task("t2", true)?;
+    let text = drive.text(&other);
+    assert!(text.contains("STATUS:COMPLETED"));
+    assert!(text.contains("X-OTHER-APP:kept"));
+    assert_eq!(b.sync_tasks()?, 1);
+    assert!(b.sync_completed_tasks()? >= 1);
+    assert!(b.completed_tasks().iter().any(|t| t.event.uid == "t2"));
+
+    // Changed elsewhere since it was read: not written over.
+    let stamps = added.href.strip_prefix(PREFIX).unwrap().to_owned();
+    drive.change(
+        &stamps,
+        &drive
+            .text(&stamps)
+            .replace("Buy stamps", "Buy stamps and envelopes"),
+    );
+    assert!(
+        b.edit_task(&added.event.uid, "Buy two stamps", "", 0, false)
+            .is_err()
+    );
+    assert!(drive.text(&stamps).contains("envelopes"));
+    b.sync_tasks()?;
+    assert!(
+        b.calendar_tasks()
+            .iter()
+            .any(|t| t.event.summary == "Buy stamps and envelopes")
+    );
+
+    // A list made, the task moved there (its file with it), renamed.
+    let errands = b.create_task_list("", "Errands")?;
+    let errands_link = drive.folder_named(Area::Tasks, "Errands").unwrap();
+    assert_eq!(errands.href, format!("pdrive:{errands_link}"));
+    let moved = b.edit_task_draft(
+        &added.event.uid,
+        &TaskDraft {
+            summary: "Buy stamps and envelopes".into(),
+            list: errands.href.clone(),
+            ..Default::default()
+        },
+    )?;
+    assert_eq!(moved.calendar, errands.href);
+    assert!(drive.files_in(&first).iter().all(|(l, _)| *l != stamps));
+    assert_eq!(drive.files_in(&errands_link).len(), 1);
+    b.rename_task_list(&errands.href, "Out and about")?;
+    assert!(drive.folder_named(Area::Tasks, "Out and about").is_some());
+
+    // Deleted here: out of Drive.
+    b.delete_task(&added.event.uid)?;
+    assert!(drive.files_in(&errands_link).is_empty());
+    b.delete_task_list(&errands.href)?;
+    assert!(drive.folder_named(Area::Tasks, "Out and about").is_none());
+
+    // Off: the lists and tasks leave this device; Drive keeps them.
+    b.add_task("Water plants", 0)?;
+    b.set_proton_tasks("", false)?;
+    assert!(!b.proton_tasks(""));
+    assert!(b.task_lists().is_empty());
+    assert!(b.calendar_tasks().is_empty());
+    assert!(
+        b.completed_tasks()
+            .iter()
+            .all(|t| !t.calendar.starts_with(PREFIX))
+    );
+    assert!(b.add_task("Anything", 0).is_err());
+    assert_eq!(drive.files_in(&first).len(), 2);
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+#[test]
+fn proton_notes_live_in_proton_drive_once_turned_on() -> Result<()> {
+    let (b, drive, path) = setup()?;
+    assert!(!b.account_notes(""));
+    assert_eq!(b.note_account_sources(), [""]);
+    assert!(b.create_notebook("", "Journal").is_err());
+    assert!(b.notebooks().iter().all(|nb| nb.source == LOCAL_SOURCE));
+
+    b.set_account_notes("", true)?;
+    b.sync_notes()?;
+    assert!(b.notebooks().iter().all(|nb| nb.source == LOCAL_SOURCE));
+    let journal = b.create_notebook("", "Journal")?;
+    let folder = drive.folder_named(Area::Notes, "Journal").unwrap();
+    assert_eq!(journal.id, format!("pdrive:{folder}"));
+
+    // A note written here: written to Drive with the next sync.
+    let note = b.add_user_note(&NoteDraft {
+        title: "Ideas".into(),
+        body: "A garden".into(),
+        notebook: journal.id.clone(),
+        ..Default::default()
+    })?;
+    assert!(note.waiting);
+    b.sync_notes()?;
+    let files = drive.files_in(&folder);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].1, item_name(note.uid()));
+    let text = drive.text(&files[0].0);
+    assert!(text.contains("BEGIN:VJOURNAL") && text.contains("SUMMARY:Ideas"));
+    assert!(!b.user_note(&journal.id, note.uid()).unwrap().waiting);
+
+    // One from another device is read; changed on both, both are kept.
+    drive.put(
+        &folder,
+        &item_name("n2"),
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VJOURNAL\r\nUID:n2\r\nSUMMARY:Groceries\r\nDESCRIPTION:Milk\r\nX-OTHER-APP:kept\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\n",
+    );
+    b.sync_notes()?;
+    assert_eq!(b.user_notes(Some(&journal.id)).len(), 2);
+    drive.change(&files[0].0, &text.replace("A garden", "A pond"));
+    b.edit_user_note(
+        &journal.id,
+        note.uid(),
+        &NoteDraft {
+            title: "Ideas".into(),
+            body: "A garden and a pond".into(),
+            ..Default::default()
+        },
+    )?;
+    b.sync_notes()?;
+    let notes = b.user_notes(Some(&journal.id));
+    assert_eq!(notes.len(), 3);
+    assert!(notes.iter().any(|n| n.journal.description == "A pond"));
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.journal.description == "A garden and a pond")
+    );
+    // An edit writes back what other apps put in the note.
+    b.edit_user_note(
+        &journal.id,
+        "n2",
+        &NoteDraft {
+            title: "Groceries".into(),
+            body: "Oat milk".into(),
+            ..Default::default()
+        },
+    )?;
+    b.sync_notes()?;
+    let groceries = b.user_note(&journal.id, "n2").unwrap();
+    let written = drive.text(groceries.href.strip_prefix(PREFIX).unwrap());
+    assert!(written.contains("DESCRIPTION:Oat milk") && written.contains("X-OTHER-APP:kept"));
+
+    // Deleted here, then out of Drive.
+    b.delete_user_note(&journal.id, "n2")?;
+    b.sync_notes()?;
+    assert_eq!(drive.files_in(&folder).len(), 2);
+
+    b.rename_notebook(&journal.id, "Diary")?;
+    assert!(drive.folder_named(Area::Notes, "Diary").is_some());
+
+    // Off: the notebooks leave this device; Drive keeps them.
+    b.set_account_notes("", false)?;
+    assert!(b.notebooks().iter().all(|nb| nb.source == LOCAL_SOURCE));
+    assert_eq!(drive.files_in(&folder).len(), 2);
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
