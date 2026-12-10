@@ -421,3 +421,4 @@ applock-keys-rename = Переименовать
 applock-policy-sets-no-dav-server = Приложения на этом устройстве не могут подключаться к календарям, контактам, задачам и заметкам Picacho.
 applock-policy-sets-no-system-bridges = Календари, контакты, задачи и заметки Picacho не показываются в собственных приложениях телефона.
 applock-policy-android-managed = управляемая конфигурация Android
+applock-policy-ios-managed = управляемая конфигурация приложения iOS

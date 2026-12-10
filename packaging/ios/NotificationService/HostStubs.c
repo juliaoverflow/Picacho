@@ -1,8 +1,10 @@
-// The Notification Service Extension links the same Rust library as the
-// app (libpicacho.a), which calls functions the app's Swift implements
-// (src/ios.rs, src/ios/keys.rs, src/manage/{translate,summarize}/system.rs,
+// The Notification Service Extension and the Contact Provider extension
+// link the same Rust library as the app (libpicacho.a), which calls
+// functions the app's Swift implements (src/ios.rs, src/ios/keys.rs,
+// src/ios/bridge.rs, src/manage/{translate,summarize}/system.rs,
 // src/manage/speech/engine/apple.rs, src/manage/speech/dictation/apple.rs).
-// None of them is reached while a push is handled; these stand in for them
+// None of them is reached while a push is handled or contacts are listed;
+// these stand in for them
 // here (weak, should the extension ever implement one itself). A test (src/manage/apns_push.rs,
 // `the_extension_has_every_host_function`) keeps this list complete: a
 // function the library gains is a link error here otherwise.
@@ -54,6 +56,8 @@ WEAK bool picacho_ios_verify_start(int32_t id, const uint8_t *url, size_t len, c
 }
 WEAK void picacho_ios_verify_close(int32_t id) { (void)id; }
 WEAK void picacho_ios_open_app_settings(void) {}
+// The iPhone's own apps are the app's to bring up to date.
+WEAK void picacho_ios_bridge_changed(void) {}
 WEAK void picacho_ios_write_begin(void) {}
 WEAK void picacho_ios_write_end(void) {}
 // No print dialog in an extension (1: printing isn't available).

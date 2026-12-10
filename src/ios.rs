@@ -46,10 +46,31 @@ use std::{
     time::Duration,
 };
 
+mod bridge;
 pub(crate) mod keys;
 mod push;
 mod requests;
 pub(crate) mod scenes;
+
+/// The app's managed configuration (an organization's device management
+/// sets it), as JSON: read as a policy source. Before anything else, as
+/// the policy is read once.
+///
+/// # Safety
+/// `json` is null or points to `len` readable bytes for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn picacho_ios_set_managed(json: *const u8, len: usize) {
+    guarded("picacho_ios_set_managed", (), move || {
+        if json.is_null() || len == 0 {
+            return;
+        }
+        // Safety: as the caller promises.
+        let bytes = unsafe { std::slice::from_raw_parts(json, len) };
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            manage::policy::set_ios_managed(text.to_owned());
+        }
+    })
+}
 
 /// Writes log records to standard error, which Xcode's console and
 /// `xcrun devicectl device process launch --console` show.
@@ -124,6 +145,8 @@ fn backend() -> anyhow::Result<Arc<Backend>> {
     drop(opened);
     // Instant notifications: the push relay as JMAP push's distributor.
     push::opened(&backend);
+    // The iPhone's own apps (Contacts, Calendar, Reminders).
+    bridge::opened(&backend);
     Ok(backend)
 }
 

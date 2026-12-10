@@ -1703,5 +1703,7 @@ manage-android-bridge-off = Primeiro ative mostrar nos apps deste telefone.
 manage-android-bridge-wrong-app = Esse app não pode mostrar esta coleção.
 manage-android-bridge-on-this-phone = Neste celular
 manage-android-bridge-policy = Sua organização não permite isso.
+manage-ios-bridge-off = Primeiro ative mostrar nos apps deste iPhone.
+manage-ios-bridge-unavailable = O iOS não permite isso agora.
 manage-pim-move-wrong-kind = Escolha uma coleção do mesmo tipo.
 manage-pim-move-read-only = Essa coleção é somente leitura.

@@ -328,3 +328,4 @@ applock-keys-rename = 重命名
 applock-policy-sets-no-dav-server = 这部设备上的应用无法连接到 Picacho 的日历、联系人、任务和笔记。
 applock-policy-sets-no-system-bridges = Picacho 的日历、联系人、任务和笔记不会显示在手机自带的应用中。
 applock-policy-android-managed = Android 托管配置
+applock-policy-ios-managed = iOS 托管应用配置

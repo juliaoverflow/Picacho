@@ -602,7 +602,9 @@ impl MailApp {
             Page::Backup,
             Page::Storage,
         ];
-        if crate::manage::backend::dav_server::AVAILABLE {
+        if crate::manage::backend::dav_server::AVAILABLE
+            || crate::manage::backend::ios_bridge::AVAILABLE
+        {
             pages.push(Page::ConnectedApps);
         }
         if self.shows_shortcuts() {

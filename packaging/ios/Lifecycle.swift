@@ -5,13 +5,15 @@ import Foundation
 /// The app is launching (in front, or in the background for a refresh or a
 /// notification's button): before it finishes, where the store is (the App
 /// Group container, shared with the Notification Service Extension), the
-/// notification center's delegate, the background refresh's handler, and
-/// the device's push token asked for (instant notifications).
+/// notification center's delegate, the background refresh's handler, the
+/// device's push token asked for (instant notifications), and the copies
+/// in the iPhone's own apps watched.
 @_cdecl("picacho_ios_app_launched")
 public func picachoIosAppLaunched() {
     PicachoShared.prepare()
     PicachoNotifications.install()
     PicachoBackground.register()
+    PicachoSystemBridge.shared.start()
     MainActor.assumeIsolated {
         PicachoPush.register()
         PicachoKeyboards.watch()

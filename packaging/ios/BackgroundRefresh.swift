@@ -5,7 +5,8 @@
 // screen. While checking in the background is on (Settings → General),
 // Picacho asks to be woken from time to time; when iOS grants a moment, Rust
 // checks each inbox once, sends scheduled mail that's due, brings back
-// snoozed mail and announces what's new. iOS decides when, by how Picacho is
+// snoozed mail and announces what's new, then brings the copies in the
+// iPhone's own apps up to date (SystemBridge.swift). iOS decides when, by how Picacho is
 // used, and never while Background App Refresh is off for it.
 
 import BackgroundTasks
@@ -48,8 +49,14 @@ enum PicachoBackground {
                 once.run { task.setTaskCompleted(success: false) }
             }
         }
+        // Then the iPhone's own apps are brought up to date: what was
+        // changed in them while Picacho was away goes to the accounts.
         let completion = PicachoCompletion { ok in
-            once.run { task.setTaskCompleted(success: ok) }
+            PicachoSystemBridge.shared.passNow {
+                DispatchQueue.main.async {
+                    once.run { task.setTaskCompleted(success: ok) }
+                }
+            }
         }
         picacho_ios_background_refresh(picachoDone, completion.retained())
     }

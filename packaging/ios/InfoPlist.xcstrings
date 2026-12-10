@@ -217,6 +217,150 @@
         }
       }
     },
+    "NSCalendarsFullAccessUsageDescription" : {
+      "comment" : "Why Picacho asks for Calendar (copies of calendars, Settings → Connected Apps)",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ينسخ Picacho التقويمات التي تختارها إلى التقويم ويعيد التغييرات التي تُجرى هناك."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho kopiert die gewählten Kalender in Kalender und übernimmt die Änderungen, die dort gemacht werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Picacho copies the calendars you choose to Calendar and brings back changes made there."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho copia los calendarios que elijas en Calendario y trae los cambios que hagas ahí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho copie les calendriers choisis dans Calendrier et récupère les modifications qui y sont faites."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho מעתיק את לוחות השנה שתבחרו ללוח השנה ומחזיר שינויים שנעשו שם."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho は選んだカレンダーをカレンダーにコピーし、そこでの変更を取り込みます。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Picacho copia os calendários que você escolher para o Calendário e traz de volta as mudanças feitas lá."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho копирует выбранные календари в Календарь и забирает сделанные там изменения."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho 会把你选择的日历复制到“日历”，并同步在那里所做的更改。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho 會把你選擇的行事曆複製到「行事曆」，並同步在那裡所做的變更。"
+          }
+        }
+      }
+    },
+    "NSContactsUsageDescription" : {
+      "comment" : "Why Picacho asks for Contacts (copies of address books, Settings → Connected Apps)",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ينسخ Picacho دفاتر العناوين التي تختارها إلى جهات الاتصال ويعيد التغييرات التي تُجرى هناك."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho kopiert die gewählten Adressbücher in Kontakte und übernimmt die Änderungen, die dort gemacht werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Picacho copies the address books you choose to Contacts and brings back changes made there."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho copia las libretas de direcciones que elijas en Contactos y trae los cambios que hagas ahí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho copie les carnets d’adresses choisis dans Contacts et récupère les modifications qui y sont faites."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho מעתיק את פנקסי הכתובות שתבחרו לאנשי קשר ומחזיר שינויים שנעשו שם."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho は選んだアドレス帳を連絡先にコピーし、そこでの変更を取り込みます。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Picacho copia os catálogos de endereços que você escolher para o Contatos e traz de volta as mudanças feitas lá."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho копирует выбранные адресные книги в Контакты и забирает сделанные там изменения."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho 会把你选择的通讯录复制到“通讯录”，并同步在那里所做的更改。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho 會把你選擇的通訊錄複製到「聯絡人」，並同步在那裡所做的變更。"
+          }
+        }
+      }
+    },
     "NSFaceIDUsageDescription" : {
       "comment" : "Why Picacho asks to use Face ID (the app lock)",
       "extractionState" : "extracted_with_value",
@@ -357,6 +501,78 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在你聽寫郵件時，Picacho 會使用麥克風。"
+          }
+        }
+      }
+    },
+    "NSRemindersFullAccessUsageDescription" : {
+      "comment" : "Why Picacho asks for Reminders (copies of task lists, Settings → Connected Apps)",
+      "extractionState" : "extracted_with_value",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ينسخ Picacho قوائم المهام التي تختارها إلى التذكيرات ويعيد التغييرات التي تُجرى هناك."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho kopiert die gewählten Aufgabenlisten in Erinnerungen und übernimmt die Änderungen, die dort gemacht werden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "new",
+            "value" : "Picacho copies the task lists you choose to Reminders and brings back changes made there."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho copia las listas de tareas que elijas en Recordatorios y trae los cambios que hagas ahí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho copie les listes de tâches choisies dans Rappels et récupère les modifications qui y sont faites."
+          }
+        },
+        "he" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho מעתיק את רשימות המשימות שתבחרו לתזכורות ומחזיר שינויים שנעשו שם."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho は選んだタスクリストをリマインダーにコピーし、そこでの変更を取り込みます。"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O Picacho copia as listas de tarefas que você escolher para o Lembretes e traz de volta as mudanças feitas lá."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho копирует выбранные списки задач в Напоминания и забирает сделанные там изменения."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho 会把你选择的任务列表复制到“提醒事项”，并同步在那里所做的更改。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Picacho 會把你選擇的待辦清單複製到「提醒事項」，並同步在那裡所做的變更。"
           }
         }
       }

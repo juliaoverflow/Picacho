@@ -209,8 +209,11 @@ impl Backend {
         else {
             return failed(t!("manage-dav-server-no-such-collection"));
         };
-        let repo =
-            super::dav_server::bridge_repo(self.clone(), settings.chosen.keys().cloned().collect());
+        let repo = super::dav_server::bridge_repo(
+            self.clone(),
+            "Android",
+            settings.chosen.keys().cloned().collect(),
+        );
         let answer = match op {
             "items" => self.bridge_items(&*repo, &offered),
             "put" => self.bridge_put(&*repo, &offered, &asked),
@@ -280,64 +283,114 @@ impl Backend {
     }
 
     fn bridge_put(&self, repo: &dyn Repository, o: &Offered, asked: &Value) -> Result<Value> {
-        let fields = &asked["fields"];
-        let name = asked["name"].as_str().filter(|n| !n.is_empty());
-        let etag = asked["etag"].as_str().filter(|e| !e.is_empty());
-        let kind = if o.holds == Holds::Contacts {
-            Kind::AddressBook
-        } else {
-            Kind::Calendar
-        };
-        let current = match name {
-            Some(n) => repo.read(&o.id, n)?,
-            None => None,
-        };
-        // Changed in Picacho meanwhile: Picacho's stays; the phone's
-        // change is an item of its own beside it.
-        let conflict = match (&current, etag) {
-            (Some((now, _)), Some(had)) => now != had,
-            (None, Some(_)) => true,
-            _ => false,
-        };
-        let (base, name, when) = if conflict {
-            (None, None, Condition::New)
-        } else {
-            match (&current, name) {
-                (Some((now, text)), Some(n)) => {
-                    (Some(text.as_str()), Some(n), Condition::Match(now.clone()))
-                }
-                _ => (None, None, Condition::New),
-            }
-        };
-        let text = rows::apply(o.holds, base, fields)?;
-        let uid = match o.holds {
-            Holds::Contacts => crate::sync::carddav::parse_vcards(&text)
-                .into_iter()
-                .next()
-                .map(|c| c.uid)
-                .unwrap_or_default(),
-            _ => super::zero_access::dav_uid(&text),
-        };
-        let name = name
-            .map(str::to_owned)
-            .unwrap_or_else(|| super::dav_server::default_name(&uid, kind));
-        let new_etag = repo.write(&o.id, &name, &text, &when)?;
-        Ok(json!({ "name": name, "etag": new_etag, "conflict": conflict }))
+        let put = put_item(
+            repo,
+            o,
+            asked["name"].as_str().filter(|n| !n.is_empty()),
+            asked["etag"].as_str().filter(|e| !e.is_empty()),
+            &|_| asked["fields"].clone(),
+        )?;
+        Ok(json!({ "name": put.name, "etag": put.etag, "conflict": put.conflict }))
     }
 
     fn bridge_delete(&self, repo: &dyn Repository, o: &Offered, asked: &Value) -> Result<Value> {
-        let name = asked["name"].as_str().unwrap_or_default();
-        let etag = asked["etag"].as_str().filter(|e| !e.is_empty());
-        let Some((now, _)) = repo.read(&o.id, name)? else {
-            return Ok(json!({}));
-        };
-        // Changed in Picacho since the phone had it: it stays, and comes back.
-        if etag.is_some_and(|e| e != now) {
-            return Ok(json!({ "conflict": true }));
-        }
-        repo.remove(&o.id, name, Some(&now))?;
-        Ok(json!({}))
+        let conflict = delete_item(
+            repo,
+            o,
+            asked["name"].as_str().unwrap_or_default(),
+            asked["etag"].as_str().filter(|e| !e.is_empty()),
+        )?;
+        Ok(if conflict {
+            json!({ "conflict": true })
+        } else {
+            json!({})
+        })
     }
+}
+
+/// What a change from a phone's app came to.
+pub(super) struct Put {
+    pub name: String,
+    pub etag: String,
+    /// Changed in Picacho meanwhile: Picacho's stays, and the phone's
+    /// change is the item `name`, beside it.
+    pub conflict: bool,
+}
+
+/// Writes the fields a phone's app changed (`fields`, given the item as
+/// Picacho keeps it now, if there is one) onto item `name` of `o` at the
+/// version the phone had (`etag`), or as a new item. An item changed in
+/// Picacho meanwhile keeps Picacho's version; the phone's change becomes an
+/// item of its own beside it.
+pub(super) fn put_item(
+    repo: &dyn Repository,
+    o: &Offered,
+    name: Option<&str>,
+    etag: Option<&str>,
+    fields: &dyn Fn(Option<&str>) -> Value,
+) -> Result<Put> {
+    let kind = if o.holds == Holds::Contacts {
+        Kind::AddressBook
+    } else {
+        Kind::Calendar
+    };
+    let current = match name {
+        Some(n) => repo.read(&o.id, n)?,
+        None => None,
+    };
+    let conflict = match (&current, etag) {
+        (Some((now, _)), Some(had)) => now != had,
+        (None, Some(_)) => true,
+        _ => false,
+    };
+    let fields = fields(current.as_ref().map(|(_, text)| text.as_str()));
+    let (base, name, when) = if conflict {
+        (None, None, Condition::New)
+    } else {
+        match (&current, name) {
+            (Some((now, text)), Some(n)) => {
+                (Some(text.as_str()), Some(n), Condition::Match(now.clone()))
+            }
+            _ => (None, None, Condition::New),
+        }
+    };
+    let text = rows::apply(o.holds, base, &fields)?;
+    let uid = match o.holds {
+        Holds::Contacts => crate::sync::carddav::parse_vcards(&text)
+            .into_iter()
+            .next()
+            .map(|c| c.uid)
+            .unwrap_or_default(),
+        _ => super::zero_access::dav_uid(&text),
+    };
+    let name = name
+        .map(str::to_owned)
+        .unwrap_or_else(|| super::dav_server::default_name(&uid, kind));
+    let etag = repo.write(&o.id, &name, &text, &when)?;
+    Ok(Put {
+        name,
+        etag,
+        conflict,
+    })
+}
+
+/// Removes item `name` of `o`, removed on the phone, if it's still the
+/// version the phone had (`etag`). True if it was changed in Picacho
+/// meanwhile: then it stays, and goes back to the phone.
+pub(super) fn delete_item(
+    repo: &dyn Repository,
+    o: &Offered,
+    name: &str,
+    etag: Option<&str>,
+) -> Result<bool> {
+    let Some((now, _)) = repo.read(&o.id, name)? else {
+        return Ok(false);
+    };
+    if etag.is_some_and(|e| e != now) {
+        return Ok(true);
+    }
+    repo.remove(&o.id, name, Some(&now))?;
+    Ok(false)
 }
 
 /// Watches what Picacho keeps and tells the platform when it changed, so

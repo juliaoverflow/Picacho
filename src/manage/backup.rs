@@ -149,6 +149,9 @@ const NOT_BACKED_UP: &[&str] = &[
     "calendar_drive_tasks_kept",
     // What this phone shows in its own apps (`android_bridge`).
     "android_bridge",
+    // What this iPhone shows in its own apps, and the copies there
+    // (`ios_bridge`).
+    "ios_bridge",
 ];
 
 /// What a backup holds.

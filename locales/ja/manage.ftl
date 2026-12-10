@@ -1663,5 +1663,7 @@ manage-android-bridge-off = 先に「このスマートフォンのアプリに�
 manage-android-bridge-wrong-app = そのアプリではこのコレクションを表示できません。
 manage-android-bridge-on-this-phone = このスマートフォン上
 manage-android-bridge-policy = 組織のポリシーで許可されていません。
+manage-ios-bridge-off = 先に「この iPhone のアプリに表示」をオンにしてください。
+manage-ios-bridge-unavailable = 現在 iOS で許可されていません。
 manage-pim-move-wrong-kind = 同じ種類のコレクションを選んでください。
 manage-pim-move-read-only = そのコレクションは読み取り専用です。

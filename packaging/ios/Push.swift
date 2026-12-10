@@ -15,6 +15,7 @@ enum PicachoShared {
     /// a copy of it outside this device. Before anything opens the store or
     /// reads the keychain.
     static func prepare() {
+        handOverManagedConfiguration()
         let bundle = Bundle.main.bundleIdentifier ?? ""
         let container = picachoGroupContainer()?.path ?? ""
         let keychain = Bundle.main.infoDictionary?["PicachoKeychainGroup"] as? String ?? ""
@@ -38,6 +39,33 @@ enum PicachoShared {
             try data.setResourceValues(values)
         } catch {
             NSLog("Couldn't keep the mail cache out of backups: %@", error.localizedDescription)
+        }
+    }
+}
+
+extension PicachoShared {
+    /// The app's managed configuration, which an organization's device
+    /// management sends with the app, as JSON for Rust's policy
+    /// (src/manage/policy.rs), before it's first read. Values JSON has no
+    /// form for (dates, data) are left out.
+    static func handOverManagedConfiguration() {
+        guard let managed = UserDefaults.standard.dictionary(forKey: "com.apple.configuration.managed"),
+              !managed.isEmpty
+        else { return }
+        let usable = managed.compactMapValues(jsonValue)
+        guard let data = try? JSONSerialization.data(withJSONObject: usable) else { return }
+        data.withUnsafeBytes { raw in
+            picacho_ios_set_managed(raw.bindMemory(to: UInt8.self).baseAddress, raw.count)
+        }
+    }
+
+    private static func jsonValue(_ value: Any) -> Any? {
+        switch value {
+        case let v as String: return v
+        case let v as NSNumber: return v
+        case let v as [Any]: return v.compactMap(jsonValue)
+        case let v as [String: Any]: return v.compactMapValues(jsonValue)
+        default: return nil
         }
     }
 }

@@ -167,14 +167,19 @@ impl MailApp {
                         row("mobile-settings-storage", "archive", Page::Storage),
                     ]
                     .into_iter()
-                    // Apps on this phone connect to its CalDAV/CardDAV server.
-                    .chain(crate::manage::backend::dav_server::AVAILABLE.then(|| {
-                        row(
-                            "mobile-settings-connected-apps",
-                            "link",
-                            Page::ConnectedApps,
-                        )
-                    }))
+                    // Apps on this phone connect to its CalDAV/CardDAV
+                    // server, or (iOS) get a copy.
+                    .chain(
+                        (crate::manage::backend::dav_server::AVAILABLE
+                            || crate::manage::backend::ios_bridge::AVAILABLE)
+                            .then(|| {
+                                row(
+                                    "mobile-settings-connected-apps",
+                                    "link",
+                                    Page::ConnectedApps,
+                                )
+                            }),
+                    )
                     // A tablet with a keyboard has shortcuts to change.
                     .chain(
                         self.shows_shortcuts()

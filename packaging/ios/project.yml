@@ -53,6 +53,10 @@ targets:
       - Keyboards.swift
       # Announcements for VoiceOver: notices, sync progress and errors.
       - Accessibility.swift
+      # The iPhone's own apps (src/ios/bridge.rs): copies in Calendar,
+      # Reminders and Contacts, and the Contact Provider extension turned on.
+      - SystemBridge.swift
+      - Shared/PicachoContactFields.swift
       # Apple's Translation framework, for translating mail on the device
       # (src/manage/translate/system.rs); shared with the macOS app.
       - path: ../apple/translation.swift
@@ -80,6 +84,12 @@ targets:
       # elsewhere summaries come from Picacho's own model.
       - sdk: FoundationModels.framework
         weak: true
+      # ContactProvider.framework is iOS 18 and later (SystemBridge.swift
+      # turns the extension on only there).
+      - sdk: ContactProvider.framework
+        weak: true
+      - sdk: EventKit.framework
+      - sdk: Contacts.framework
       - target: PicachoWidgets
         embed: true
       - target: PicachoShare
@@ -87,6 +97,10 @@ targets:
       # Instant notifications: checks the account a push names, and shows
       # what arrived (NotificationService/).
       - target: PicachoNotificationService
+        embed: true
+      # Address books in Contacts, read-only there (iOS 18 and later;
+      # ContactProvider/).
+      - target: PicachoContacts
         embed: true
     entitlements:
       path: Picacho.entitlements
@@ -230,6 +244,12 @@ targets:
         # A passkey on another device, by QR code: Bluetooth tells it's
         # nearby (caBLE, src/sync/fido.rs).
         NSBluetoothAlwaysUsageDescription: Picacho uses Bluetooth to check that the phone or tablet with your passkey is nearby when you sign in with it.
+        # The iPhone's own apps (SystemBridge.swift): asked only once a
+        # collection is chosen for Calendar, Reminders or a copy in
+        # Contacts (Settings → Connected Apps).
+        NSCalendarsFullAccessUsageDescription: Picacho copies the calendars you choose to Calendar and brings back changes made there.
+        NSRemindersFullAccessUsageDescription: Picacho copies the task lists you choose to Reminders and brings back changes made there.
+        NSContactsUsageDescription: Picacho copies the address books you choose to Contacts and brings back changes made there.
     settings:
       base:
         PRODUCT_NAME: Picacho
@@ -398,6 +418,102 @@ targets:
           - CoreSpotlight
     dependencies:
       - sdk: UserNotifications.framework
+
+  # Address books chosen for Contacts in Settings → Connected Apps, shown
+  # read-only in Contacts, Phone and Messages (iOS 18 and later): iOS runs
+  # it to list them, and the Rust library (the app's own, libpicacho.a)
+  # answers from the store in the App Group container
+  # (ContactProvider/ContactProviderExtension.swift, src/ios/bridge.rs).
+  # An ExtensionKit extension: embedded in the app's Extensions folder.
+  PicachoContacts:
+    type: extensionkit-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: ContactProvider
+        excludes:
+          - "*.entitlements"
+          - "*.h"
+      - Shared/PicachoContactFields.swift
+      # What the library calls in the app's Swift, unused here.
+      - NotificationService/HostStubs.c
+    entitlements:
+      path: ContactProvider/PicachoContacts.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.$(PICACHO_BUNDLE_ID)
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)$(PICACHO_BUNDLE_ID)
+    info:
+      path: ContactProvider/Info.plist
+      properties:
+        CFBundleDisplayName: Picacho
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        PicachoAppBundleID: $(PICACHO_BUNDLE_ID)
+        PicachoKeychainGroup: $(AppIdentifierPrefix)$(PICACHO_BUNDLE_ID)
+        EXAppExtensionAttributes:
+          EXExtensionPointIdentifier: com.apple.contact.provider.extension
+    settings:
+      base:
+        PRODUCT_NAME: PicachoContacts
+        PRODUCT_BUNDLE_IDENTIFIER: $(PICACHO_BUNDLE_ID).contacts
+        MARKETING_VERSION: 0.2.0
+        CURRENT_PROJECT_VERSION: 1
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTED_PLATFORMS: iphoneos iphonesimulator
+        SUPPORTS_MACCATALYST: NO
+        CODE_SIGN_STYLE: Automatic
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        CLANG_ENABLE_OBJC_ARC: YES
+        # Only what listing contacts reaches of the Rust library is kept.
+        DEAD_CODE_STRIPPING: YES
+        SWIFT_OBJC_BRIDGING_HEADER: ContactProvider/ContactProviderBridge.h
+        LIBRARY_SEARCH_PATHS: $(PROJECT_DIR)/../../target/aarch64-apple-ios/$(RUST_PROFILE)
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": $(PROJECT_DIR)/../../target/aarch64-apple-ios-sim/$(RUST_PROFILE)
+        "ARCHS[sdk=iphonesimulator*]": arm64
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+          - "@executable_path/../../Frameworks"
+        # What the Rust library links against, as the Notification Service
+        # Extension's.
+        OTHER_LDFLAGS:
+          - -lpicacho
+          - -lc++
+          - -lresolv
+          - -framework
+          - UIKit
+          - -framework
+          - QuartzCore
+          - -framework
+          - Metal
+          - -framework
+          - CoreText
+          - -framework
+          - CoreGraphics
+          - -framework
+          - CoreFoundation
+          - -framework
+          - CoreVideo
+          - -framework
+          - Security
+          - -framework
+          - SystemConfiguration
+          - -framework
+          - AudioToolbox
+          - -framework
+          - LocalAuthentication
+          - -framework
+          - UserNotifications
+          - -framework
+          - CoreBluetooth
+          - -framework
+          - CoreSpotlight
+    dependencies:
+      - sdk: ContactProvider.framework
+      - sdk: Contacts.framework
 
   # The Share sheet's Picacho: shared text, links and files start a message
   # (ShareExtension/ShareViewController.swift, Shares.swift).

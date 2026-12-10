@@ -977,5 +977,7 @@ manage-android-bridge-off = فعّل العرض في تطبيقات هذا ال�
 manage-android-bridge-wrong-app = لا يمكن لهذا التطبيق عرض هذه المجموعة.
 manage-android-bridge-on-this-phone = على هذا الهاتف
 manage-android-bridge-policy = لا تسمح مؤسستك بذلك.
+manage-ios-bridge-off = فعّل العرض في تطبيقات هذا الـ iPhone أولًا.
+manage-ios-bridge-unavailable = لا يسمح iOS بذلك الآن.
 manage-pim-move-wrong-kind = اختر مجموعة من النوع نفسه.
 manage-pim-move-read-only = هذه المجموعة للقراءة فقط.

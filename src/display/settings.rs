@@ -836,15 +836,19 @@ impl MailApp {
                 Page::Storage,
                 cx,
             ))
-            .when(crate::manage::backend::dav_server::AVAILABLE, |nav| {
-                nav.child(self.settings_nav(
-                    "settings-connected-apps".into(),
-                    t!("dav-server-title").into(),
-                    icon_el("link", 15., c.muted).into_any_element(),
-                    Page::ConnectedApps,
-                    cx,
-                ))
-            })
+            .when(
+                crate::manage::backend::dav_server::AVAILABLE
+                    || crate::manage::backend::ios_bridge::AVAILABLE,
+                |nav| {
+                    nav.child(self.settings_nav(
+                        "settings-connected-apps".into(),
+                        t!("dav-server-title").into(),
+                        icon_el("link", 15., c.muted).into_any_element(),
+                        Page::ConnectedApps,
+                        cx,
+                    ))
+                },
+            )
             .when(self.shows_shortcuts(), |nav| {
                 nav.child(self.settings_nav(
                     "settings-shortcuts".into(),

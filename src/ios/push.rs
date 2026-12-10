@@ -108,6 +108,16 @@ pub(super) fn data_dir() -> Option<PathBuf> {
         .clone()
 }
 
+/// Whether the store is in the App Group container, where extensions
+/// open it (it isn't while it's encrypted, `app_group`).
+pub(super) fn store_in_group() -> bool {
+    let shared = SHARED
+        .get()
+        .and_then(|s| s.container.as_deref())
+        .map(app_group::data_dir_in);
+    shared.is_some() && data_dir() == shared
+}
+
 /// Writes the data directory's path to `out` (at most `cap` bytes) and
 /// returns its length; 0 if there is none or it doesn't fit. The app keeps
 /// the folder out of iCloud and computer backups (Push.swift).
@@ -235,6 +245,12 @@ const NSE_TIME: Duration = Duration::from_secs(24);
 /// connections, caches and a Proton account's session stayed in the
 /// extension's memory (24 MB in all) while iOS kept it alive.
 fn nse_backend() -> anyhow::Result<Arc<Backend>> {
+    group_backend()
+}
+
+/// A backend on the store in the App Group container, opened beside the
+/// app's (an extension's: notifications, contacts).
+pub(super) fn group_backend() -> anyhow::Result<Arc<Backend>> {
     let container = SHARED
         .get()
         .and_then(|s| s.container.as_deref())

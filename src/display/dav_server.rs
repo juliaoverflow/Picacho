@@ -3,11 +3,14 @@
 //! shows where apps connect; each collection is chosen to be served (none
 //! until then; those of Pinal and Proton accounts say apps read them
 //! decrypted); each app is given a password of its own, shown once, which
-//! can be read-only and revoked. What the page shows is read off the
+//! can be read-only and revoked. Below it, the phone's own apps: Android's
+//! (`android_bridge`) or the iPhone's (`ios_bridge`), which has the page to
+//! itself, as iOS offers no server. What the page shows is read off the
 //! window's thread (`load_dav`) when it opens and after each change.
 use super::*;
 use crate::manage::backend::android_bridge::{self as bridge, BridgeSettings, Target};
 use crate::manage::backend::dav_server::{self as server, App, Holds, Offered, Settings, Status};
+use crate::manage::backend::ios_bridge::{self as ios, Unavailable};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum DavAction {
@@ -40,6 +43,11 @@ pub(super) enum DavAction {
     /// goes there (None: nowhere).
     BridgeEnabled(bool),
     BridgeCollection(String, Option<Target>),
+    /// The iPhone's own apps: on or off, and where a collection goes there.
+    IosEnabled(bool),
+    IosCollection(String, Option<ios::Target>),
+    /// Opens Picacho's page in iOS's Settings, to allow what was refused.
+    OpenIosSettings,
 }
 
 pub(super) struct DavUi {
@@ -63,6 +71,11 @@ pub(super) struct DavUi {
     /// and note apps installed.
     bridge: BridgeSettings,
     installed: Vec<Target>,
+    /// The iPhone's own apps: the bridge's settings, what iOS allows, and
+    /// whether the store is where the Contact Provider extension opens it.
+    ios: ios::BridgeSettings,
+    ios_state: ios::State,
+    ios_shared: bool,
     pub(super) app_name: LazyInput,
     pub(super) port: LazyInput,
 }
@@ -83,6 +96,9 @@ impl Default for DavUi {
             editing: None,
             bridge: BridgeSettings::default(),
             installed: Vec::new(),
+            ios: ios::BridgeSettings::default(),
+            ios_state: ios::State::default(),
+            ios_shared: false,
             app_name: LazyInput::new(|| t!("dav-server-app-name-placeholder").to_owned(), false),
             port: LazyInput::new(|| "5232".to_owned(), false),
         }
@@ -106,12 +122,14 @@ fn installed_apps() -> Vec<Target> {
 
 /// What the page reads: the server's settings, whether the database opens
 /// only with a security key and whether DAVx⁵ is installed; what can be
-/// served; the phone's own apps' settings and the task apps installed.
+/// served; the phone's own apps' settings and the task apps installed;
+/// the iPhone's.
 type Loaded = (
     (Settings, bool, bool),
     Vec<Offered>,
     BridgeSettings,
     Vec<Target>,
+    ios::BridgeSettings,
 );
 
 /// Where apps connect, on `port`.
@@ -140,18 +158,23 @@ impl MailApp {
                     b.dav_offered(),
                     b.android_bridge(),
                     installed,
+                    b.ios_bridge(),
                 ))
             },
             |this, result: anyhow::Result<Loaded>, cx| {
-                if let Ok(((settings, keys_only, davx5), offered, bridge, installed)) = result {
+                if let Ok(((settings, keys_only, davx5), offered, bridge, installed, ios)) = result
+                {
                     this.dav_ui.keys_only = keys_only;
                     this.dav_ui.davx5 = davx5;
                     this.dav_ui.settings = settings;
                     this.dav_ui.offered = offered;
                     this.dav_ui.bridge = bridge;
                     this.dav_ui.installed = installed;
+                    this.dav_ui.ios = ios;
                     this.dav_ui.loaded = true;
                 }
+                this.dav_ui.ios_state = ios::state();
+                this.dav_ui.ios_shared = ios::store_shared();
                 this.dav_ui.status = server::status();
                 this.dav_ui.forbidden = crate::manage::policy::current().disable_dav_server;
                 this.dav_ui.bridge_forbidden =
@@ -292,6 +315,17 @@ impl MailApp {
             DavAction::BridgeCollection(id, target) => {
                 self.dav_change(cx, move |b| b.set_android_bridge_collection(&id, target));
             }
+            DavAction::IosEnabled(on) => {
+                self.dav_change(cx, move |b| b.set_ios_bridge(on));
+            }
+            DavAction::IosCollection(id, target) => {
+                self.dav_change(cx, move |b| b.set_ios_bridge_collection(&id, target));
+            }
+            DavAction::OpenIosSettings =>
+            {
+                #[cfg(target_os = "ios")]
+                crate::ios::open_app_settings()
+            }
             DavAction::EditApp(id) => {
                 self.dav_ui.editing = (self.dav_ui.editing.as_deref() != Some(&id)).then_some(id);
             }
@@ -406,12 +440,17 @@ impl MailApp {
         let mut page = self
             .settings_column()
             .id("dav-server-page")
-            .debug_selector(|| "dav-server-page".into())
-            .child(self.settings_group(t!("dav-server-title"), rows));
+            .debug_selector(|| "dav-server-page".into());
+        if server::AVAILABLE {
+            page = page.child(self.settings_group(t!("dav-server-title"), rows));
+        }
         if bridge::AVAILABLE {
             page = page.child(self.bridge_group(cx));
         }
-        if !on {
+        if ios::AVAILABLE {
+            page = page.child(self.ios_group(cx));
+        }
+        if !on || !server::AVAILABLE {
             return page.into_any_element();
         }
 
@@ -721,5 +760,143 @@ impl MailApp {
             rows
         });
         self.settings_group(t!("dav-server-phone-title"), rows)
+    }
+
+    /// The iPhone's own apps: on or off, and where each collection goes
+    /// there, or why iOS doesn't allow it.
+    fn ios_group(&self, cx: &Context<Self>) -> Div {
+        let ui = &self.dav_ui;
+        let on = ui.ios.enabled && !ui.bridge_forbidden && !ui.keys_only;
+        let mut rows = Rows::new().row(self.switch_setting(
+            t!("dav-server-iphone-enable"),
+            if ui.bridge_forbidden {
+                t!("dav-server-enable-policy")
+            } else if ui.keys_only {
+                t!("dav-server-security-keys")
+            } else {
+                t!("dav-server-iphone-enable-caption")
+            },
+            "dav-server-iphone-enable".into(),
+            on,
+            Action::Dav(DavAction::IosEnabled(!on)),
+            cx,
+        ));
+        rows = self.shown_with(rows, on, t!("dav-server-iphone-enable"), |mut rows| {
+            let state = &ui.ios_state;
+            if !state.known {
+                return rows.row(self.setting_label(
+                    t!("dav-server-iphone-waiting"),
+                    t!("dav-server-iphone-waiting-caption"),
+                ));
+            }
+            rows = rows.row(self.setting_label(
+                t!("dav-server-iphone-later"),
+                t!("dav-server-iphone-later-caption"),
+            ));
+            if !state.denied.is_empty() {
+                rows = rows.row(self.setting_row(
+                    t!("dav-server-iphone-denied"),
+                    t!("dav-server-iphone-denied-caption"),
+                    self.button(
+                        "dav-server-iphone-settings",
+                        t!("dav-server-iphone-open-settings"),
+                        "external",
+                        Action::Dav(DavAction::OpenIosSettings),
+                        false,
+                        cx,
+                    ),
+                ));
+            }
+            let reason = |why: Unavailable| match why {
+                Unavailable::OldIos => t!("dav-server-iphone-old-ios"),
+                Unavailable::Encrypted => t!("dav-server-iphone-encrypted"),
+                Unavailable::ICloudContacts => t!("dav-server-iphone-icloud-contacts"),
+                Unavailable::ICloudCalendars => t!("dav-server-iphone-icloud-calendars"),
+                Unavailable::ICloudReminders => t!("dav-server-iphone-icloud-reminders"),
+                Unavailable::Denied => t!("dav-server-iphone-not-allowed"),
+            };
+            let target_name = |t: ios::Target| match t {
+                ios::Target::Calendar => t!("dav-server-target-calendar"),
+                ios::Target::Reminders => t!("dav-server-target-reminders"),
+                ios::Target::Contacts => t!("dav-server-target-contacts"),
+                ios::Target::ContactsCopy => t!("dav-server-target-contacts-copy"),
+            };
+            for o in &ui.offered {
+                let targets = ios::Target::for_holds(o.holds);
+                if targets.is_empty() {
+                    continue;
+                }
+                let chosen = ui.ios.chosen.get(&o.id).copied();
+                let offered: Vec<ios::Target> = targets
+                    .iter()
+                    .copied()
+                    .filter(|t| Some(*t) == chosen || t.unavailable(state, ui.ios_shared).is_none())
+                    .collect();
+                let mut caption = o.place.clone();
+                if o.holds == Holds::Contacts {
+                    caption.push_str(" — ");
+                    caption.push_str(t!("dav-server-iphone-contacts-caption"));
+                }
+                if o.sealed {
+                    caption.push_str(" — ");
+                    caption.push_str(t!("dav-server-phone-sealed"));
+                }
+                let row = match offered.as_slice() {
+                    [] => {
+                        let why = targets
+                            .iter()
+                            .filter_map(|t| t.unavailable(state, ui.ios_shared))
+                            .map(reason)
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        self.setting(&o.name, &caption, div().child(why))
+                    }
+                    [only] if targets.len() == 1 => self.switch_setting(
+                        &o.name,
+                        &caption,
+                        format!("dav-server-iphone-{}", o.id),
+                        chosen.is_some(),
+                        Action::Dav(DavAction::IosCollection(
+                            o.id.clone(),
+                            chosen.is_none().then_some(*only),
+                        )),
+                        cx,
+                    ),
+                    several => {
+                        let mut options = vec![(
+                            t!("dav-server-phone-off").to_owned(),
+                            Action::Dav(DavAction::IosCollection(o.id.clone(), None)),
+                            chosen.is_none(),
+                        )];
+                        options.extend(several.iter().map(|t| {
+                            (
+                                target_name(*t).to_owned(),
+                                Action::Dav(DavAction::IosCollection(o.id.clone(), Some(*t))),
+                                chosen == Some(*t),
+                            )
+                        }));
+                        // What isn't offered says why.
+                        let why: Vec<&str> = targets
+                            .iter()
+                            .filter(|t| !several.contains(t))
+                            .filter_map(|t| t.unavailable(state, ui.ios_shared))
+                            .map(reason)
+                            .collect();
+                        if !why.is_empty() {
+                            caption.push_str(" — ");
+                            caption.push_str(&why.join(" "));
+                        }
+                        self.setting(
+                            &o.name,
+                            &caption,
+                            self.segmented(&format!("dav-server-iphone-{}", o.id), options, cx),
+                        )
+                    }
+                };
+                rows = rows.row(row);
+            }
+            rows
+        });
+        self.settings_group(t!("dav-server-iphone-title"), rows)
     }
 }

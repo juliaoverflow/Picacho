@@ -77,6 +77,10 @@ pub mod dav_accounts;
 pub mod dav_server;
 #[path = "detach.rs"]
 pub mod detach;
+#[path = "ios_bridge.rs"]
+pub mod ios_bridge;
+#[path = "ios_rows.rs"]
+pub(crate) mod ios_rows;
 #[path = "local_folders.rs"]
 pub mod local_folders;
 /// Focus time blocked out for mail and tasks, time zones, and free times.

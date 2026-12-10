@@ -1,6 +1,6 @@
 # Design note: calendars, contacts, tasks and notes on every app and device
 
-Status: proposal. Phase 1 is built: Pinal notes (`manage/journal_pinal.rs`) and Proton tasks and notes in Proton Drive (`manage/proton_pim.rs`, `sync/proton/drive_pim.rs`). Phase 2, the local CalDAV/CardDAV server, is built (`sync/dav_server`, `manage/dav_server.rs`, Settings → Connected Apps), with per-app collections, MKCALENDAR/MKCOL, time ranges and sync tokens kept across restarts; checked with Picacho's own DAV clients and, by `scripts/dav/real-clients.py`, python-caldav and vdirsyncer. Phase 3, the Android bridge, is built (`manage/android_bridge.rs`, `manage/android_rows.rs`, `Bridge*.java`; Settings → Connected Apps → This Phone's Apps) and was tried on an Android 14 emulator both ways with Contacts, Calendar, OpenTasks and jtx Board, against Radicale; Tasks.org takes the rows but shows only lists of account types it knows (`OpenTaskProvider.SUPPORTED_TYPES` in its source), so Picacho's don't appear there until it lists `tech.pinal.picacho`. What phases 1–3 left open is built too: apps' properties an account can't keep kept aside (`manage/dav_overlay.rs`), `DisableSystemBridges` and Android's managed configuration read as policy, neither the server nor the bridge offered while the database opens only with a security key, set-up in one go for macOS (a configuration profile) and DAVx⁵, **Move Calendars and Contacts** (Settings → Backup & Sync), and DAVx⁵'s requests recorded and replayed in tests. The iOS bridge (phase 4) isn't built yet; recordings of Thunderbird, Evolution and macOS are still to make (`scripts/dav/record.py`).
+Status: proposal. Phase 1 is built: Pinal notes (`manage/journal_pinal.rs`) and Proton tasks and notes in Proton Drive (`manage/proton_pim.rs`, `sync/proton/drive_pim.rs`). Phase 2, the local CalDAV/CardDAV server, is built (`sync/dav_server`, `manage/dav_server.rs`, Settings → Connected Apps), with per-app collections, MKCALENDAR/MKCOL, time ranges and sync tokens kept across restarts; checked with Picacho's own DAV clients and, by `scripts/dav/real-clients.py`, python-caldav and vdirsyncer. Phase 3, the Android bridge, is built (`manage/android_bridge.rs`, `manage/android_rows.rs`, `Bridge*.java`; Settings → Connected Apps → This Phone's Apps) and was tried on an Android 14 emulator both ways with Contacts, Calendar, OpenTasks and jtx Board, against Radicale; Tasks.org takes the rows but shows only lists of account types it knows (`OpenTaskProvider.SUPPORTED_TYPES` in its source), so Picacho's don't appear there until it lists `tech.pinal.picacho`. What phases 1–3 left open is built too: apps' properties an account can't keep kept aside (`manage/dav_overlay.rs`), `DisableSystemBridges` and Android's managed configuration read as policy, neither the server nor the bridge offered while the database opens only with a security key, set-up in one go for macOS (a configuration profile) and DAVx⁵, **Move Calendars and Contacts** (Settings → Backup & Sync), and DAVx⁵'s requests recorded and replayed in tests. Phase 4, the iOS bridge, is built (`manage/ios_bridge.rs`, `manage/ios_rows.rs`, `packaging/ios/SystemBridge.swift`, `packaging/ios/ContactProvider/`; Settings → Connected Apps → This iPhone's Apps), with iOS's managed app configuration read as policy; it hasn't run on a device yet (this machine can't build for iOS), so its Swift is untried. Recordings of Thunderbird, Evolution and macOS are still to make (`scripts/dav/record.py`).
 
 Goal: replace what EteSync and SilentSuite give people. Calendars,
 address books, task lists and notes stay in step across devices, and with
@@ -214,7 +214,7 @@ a plain warning for Pinal and Proton sources.
 
 ### iOS / iPadOS
 
-A later phase. iOS lets an app read and write the system's stores, but not
+iOS lets an app read and write the system's stores, but not
 register as an account the way Android's sync adapters do, so each kind
 is handled differently.
 
@@ -242,7 +242,10 @@ is handled differently.
 - Per address book, off, for people who want to edit in Apple's apps.
   The contacts are written into a group in the device's **local**
   container, mixed with the person's own contacts there (no domain of
-  their own). Changes are read back through the store's change history.
+  their own). Changes are found as for EventKit below, by a fingerprint
+  of each contact's fields kept in the map: the change history's
+  enumerator isn't callable from Swift, and a group is small enough to
+  read whole.
 - If the only container is iCloud, it's refused for every source and says
   why: copying there would put the contacts in iCloud.
 - An address book uses one or the other, never both, so contacts aren't
@@ -254,9 +257,18 @@ is handled differently.
   local source ("On My iPhone"). iOS hides that source while iCloud
   Calendars is on; then the bridge isn't offered and says why, rather
   than falling back to iCloud.
-- EventKit has no change history, so changes are found from
-  `lastModifiedDate` and a stored map of item to
-  `calendarItemIdentifier`, at each pass and on `EKEventStoreChanged`.
+- EventKit has no change history, so changes are found from a stored
+  map of item to `calendarItemIdentifier`, with a fingerprint of the
+  fields as iOS last held them, at each pass and on
+  `EKEventStoreChanged`. Events are read from a year back to three years
+  ahead (EventKit lists events only by dates), plus those copied before.
+  A repeating event changed in Picacho is made again in Calendar, so its
+  changed and removed occurrences are Picacho's; a single occurrence
+  removed in Calendar isn't told to Picacho (EventKit doesn't say).
+- A copy's calendar, list or group deleted in Apple's apps turns the
+  collection off for the bridge rather than deleting its items from the
+  account; every one of more than five copied items gone at once is
+  taken for iOS's store reset and copied back.
 - Runs while Picacho is open, on `EKEventStoreChanged`, and in background
   refresh. iOS gives no guarantee about background time, so edits made in
   Apple's apps may wait until Picacho next runs. Settings says so.
@@ -303,7 +315,7 @@ four kinds rather than a menu on each.
 2. **Local DAV server**, off by default, on desktops and Android.
 3. **Android bridge**: contacts and calendars, then tasks and notes
    through OpenTasks and jtx Board.
-4. **iOS bridge** (later): ContactProvider for contacts (iOS 18+, read-only
+4. **iOS bridge**: ContactProvider for contacts (iOS 18+, read-only
    in Apple's apps), optional two-way `CNContactStore` copy into the local
    container, EventKit copy of calendars and Reminders into "On My
    iPhone" where it exists.
@@ -352,6 +364,10 @@ behaviour changes.
   source removes its account.
 - **iOS 17** (Picacho's oldest): contacts only through the two-way
   `CNContactStore` copy; ContactProvider from iOS 18.
+- **ContactProvider and an encrypted database**: the extension opens the
+  store in the App Group container, where an encrypted one isn't kept
+  (`app_group`), so Contacts isn't offered then and Settings says why;
+  the two-way copy still is.
 - **Settings**: a new page, Settings → Connected Apps, for the DAV
   server, app passwords and the system bridges. An account's notes and
   tasks switches stay with the account under Calendar and Contacts.

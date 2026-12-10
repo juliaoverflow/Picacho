@@ -53,3 +53,14 @@ void picacho_ios_launch(const uint8_t *request, size_t len);
 
 // Whether a hardware keyboard is connected (Keyboards.swift; src/ios.rs).
 void picacho_ios_hardware_keyboard(bool connected);
+
+// The app's managed configuration (an organization's device management),
+// as JSON, read as policy (src/ios.rs); before anything else.
+void picacho_ios_set_managed(const uint8_t *json, size_t len);
+
+// The iPhone's own apps (src/ios/bridge.rs): a request of a pass (JSON);
+// `answer` is called with the reply (JSON) before this returns. Off the
+// main thread: it reads and writes the store.
+void picacho_ios_bridge_call(const uint8_t *request, size_t len,
+                             void (*answer)(void *context, const uint8_t *json, size_t len),
+                             void *context);

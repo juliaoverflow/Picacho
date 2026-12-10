@@ -1305,15 +1305,19 @@ impl Repository for AppRepo {
 }
 
 /// A repository of collections `served` as Picacho keeps them, for the
-/// phone's own apps (`android_bridge`): read and written as an app of the
-/// server's is, all of them seen.
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
-pub(super) fn bridge_repo(backend: Arc<Backend>, served: Vec<String>) -> Box<dyn Repository> {
+/// phone's own apps (`android_bridge`, `ios_bridge`; `app` names the
+/// bridge): read and written as an app of the server's is, all of them seen.
+#[cfg_attr(not(any(target_os = "android", target_os = "ios")), allow(dead_code))]
+pub(super) fn bridge_repo(
+    backend: Arc<Backend>,
+    app: &str,
+    served: Vec<String>,
+) -> Box<dyn Repository> {
     Box::new(AppRepo {
         backend,
         app: App {
-            id: "android".into(),
-            name: "Android".into(),
+            id: app.to_lowercase(),
+            name: app.into(),
             ..Default::default()
         },
         served: served.into_iter().collect(),

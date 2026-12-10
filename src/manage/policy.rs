@@ -59,7 +59,11 @@
 //!   (`set_android_managed`, from `ManagedConfig.java`), read as the same
 //!   document. A change applies when Picacho next starts.
 //!
-//! iOS's managed app configuration isn't read yet.
+//! - iOS: the app's managed configuration (`com.apple.configuration.managed`
+//!   in its defaults), which a device management server sends with the app;
+//!   handed over as JSON as the app launches (`set_ios_managed`, from
+//!   Push.swift), read as the same document. A change applies when Picacho
+//!   next starts.
 use crate::manage::automation::{Client, Scope};
 use crate::manage::composing::CloudKind;
 use serde_json::{Map, Value};
@@ -179,7 +183,7 @@ pub struct Policy {
     /// on (`dav_server`).
     pub disable_dav_server: bool,
     /// The phone's own apps can't be given Picacho's calendars, contacts,
-    /// tasks and notes (`android_bridge`; iOS's, once there is one).
+    /// tasks and notes (`android_bridge`, `ios_bridge`).
     pub disable_system_bridges: bool,
     /// The only tiers programs may be given (`automation::Scope`), where
     /// named: `off` always is.
@@ -1098,7 +1102,7 @@ fn read_trusted(path: &Path) -> Result<Vec<u8>, Problem> {
 }
 
 /// A policy document read from JSON text.
-#[cfg_attr(any(not(unix), target_os = "ios"), allow(dead_code))]
+#[cfg_attr(not(unix), allow(dead_code))]
 fn json_document(source: &str, data: &[u8]) -> Result<Value, Problem> {
     let value: Value = serde_json::from_slice(data).map_err(|e| Problem::Unreadable {
         source: source.to_owned(),
@@ -1253,8 +1257,33 @@ fn read_sources(policy: &mut Policy) -> Vec<Value> {
             Err(problem) => policy.problem(problem),
         }
     }
+    #[cfg(target_os = "ios")]
+    if let Some(json) = IOS_MANAGED.get().filter(|j| !j.trim().is_empty()) {
+        let shown = t!("applock-policy-ios-managed").to_owned();
+        match json_document(&shown, json.as_bytes()) {
+            Ok(document) => {
+                policy.sources.push(shown);
+                documents.push(document);
+            }
+            Err(problem) => policy.problem(problem),
+        }
+    }
     let _ = &policy;
     documents
+}
+
+/// The app's managed configuration on iOS, as JSON (empty: none).
+#[cfg(target_os = "ios")]
+static IOS_MANAGED: OnceLock<String> = OnceLock::new();
+
+/// Hands over the app's managed configuration (iOS), read as a policy
+/// source. Before the policy is first read (`picacho_ios_set_managed`);
+/// later ones are left out until the next start.
+#[cfg(target_os = "ios")]
+pub fn set_ios_managed(json: String) {
+    if json.len() <= MAX_POLICY_BYTES as usize {
+        let _ = IOS_MANAGED.set(json);
+    }
 }
 
 /// The app's managed configuration on Android, as JSON (empty: none).

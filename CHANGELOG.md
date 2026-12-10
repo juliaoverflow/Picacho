@@ -36,6 +36,18 @@ same version in `Cargo.toml`.
   Tasks.org doesn't show Picacho's lists yet. Organizations can turn it off
   with `DisableSystemBridges`, set from Android's managed configuration,
   which Picacho now reads as its policy.
+- **Your calendars, tasks and contacts in the iPhone's own apps.**
+  Settings → Connected Apps → This iPhone's Apps puts the address books you
+  choose in Contacts, Phone and Messages (iOS 18 and later; read-only
+  there, in a list of their own), or a copy you can edit among the
+  contacts on the iPhone; calendars in Calendar and task lists in
+  Reminders, both ways, under "On My iPhone". It's off until you turn it
+  on, and so is each collection. An item changed in both places keeps
+  both versions. Calendar and Reminders copies need iCloud turned off for
+  them, as iOS hides "On My iPhone" otherwise; Settings says so. Changes
+  made in Apple's apps reach Picacho while it's open or when iOS next lets
+  it run in the background. iOS's managed app configuration is now read as
+  Picacho's policy, `DisableSystemBridges` included.
 - **Move Calendars and Contacts.** Settings → Backup & Sync copies a
   calendar, task list, notebook or address book to another account, or
   moves it there: to leave a service such as EteSync, or to keep it
