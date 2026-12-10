@@ -2060,6 +2060,10 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Picacho no longer closes now and then as it opens on Android.** The
+  colors of the status and navigation bars were changed while Android was
+  drawing them, which could crash the app as its window appeared.
+
 - **A tab shows Calendar, Tasks, Notes, Contacts, Attachments or Local
   Folders while it's open,** with its name and icon, instead of the
   mailbox behind it. Each tab keeps the view it showed, and switching back

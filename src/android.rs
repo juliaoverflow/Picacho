@@ -1510,6 +1510,24 @@ pub fn set_back_enabled(on: bool) {
     });
 }
 
+/// Colors the status and navigation bars `rgb` (0xRRGGBB), their icons
+/// dark on a light background. Java applies it on the UI thread: the
+/// window's views can't be touched from the render thread.
+pub fn set_system_bars(rgb: u32, dark_icons: bool) {
+    with_java("PicachoActivity.setSystemBars", |env, java| {
+        env.call_static_method(
+            &java.activity,
+            jni_str!("setSystemBars"),
+            jni_sig!("(IZ)V"),
+            &[
+                JValue::Int((rgb & 0x00ff_ffff) as i32),
+                JValue::Bool(dark_icons),
+            ],
+        )
+        .map(drop)
+    });
+}
+
 /// When `drawing` last told Java, in milliseconds since `DRAWING_EPOCH`.
 static DRAWING_TOLD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 static DRAWING_EPOCH: OnceLock<std::time::Instant> = OnceLock::new();

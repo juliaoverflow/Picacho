@@ -393,6 +393,41 @@ public final class PicachoActivity extends GpuiInputActivity {
     }
 
     /**
+     * Called from Rust, on any thread: the status and navigation bars take
+     * {@code rgb}, their icons dark on a light one. Done on the UI thread,
+     * as the window's views must be: changed from another while Android
+     * laid them out, its decor view crashed.
+     */
+    public static void setSystemBars(int rgb, boolean darkIcons) {
+        PicachoActivity activity = current;
+        if (activity != null) {
+            activity.runOnUiThread(() -> activity.applySystemBars(0xFF000000 | rgb, darkIcons));
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applySystemBars(int argb, boolean darkIcons) {
+        android.view.Window window = getWindow();
+        window.setStatusBarColor(argb);
+        window.setNavigationBarColor(argb);
+        if (Build.VERSION.SDK_INT >= 30) {
+            int light =
+                    android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            android.view.WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsAppearance(darkIcons ? light : 0, light);
+            }
+        } else {
+            View decor = window.getDecorView();
+            int light =
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            int flags = decor.getSystemUiVisibility() & ~light;
+            decor.setSystemUiVisibility(darkIcons ? flags | light : flags);
+        }
+    }
+
+    /**
      * Called from Rust when Back reaches Picacho's first screen as a key
      * (before Android 13): Picacho goes to the background, as Back does
      * there. Later Androids do it themselves (the callback is off then).

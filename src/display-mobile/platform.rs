@@ -124,7 +124,11 @@ pub(super) fn haptic(kind: Haptic) {
 /// Draws the status bar's text light on dark backgrounds and dark on
 /// light ones, and colors Android's navigation bar like the app.
 pub(super) fn system_chrome(dark: bool, background: u32) {
-    #[cfg(any(target_os = "ios", target_os = "android"))]
+    // Not gpui-mobile's on Android: it changes the window from the render
+    // thread, which raced Android's layout of the bars and crashed it.
+    #[cfg(target_os = "android")]
+    crate::android::set_system_bars(background, !dark);
+    #[cfg(target_os = "ios")]
     gpui_mobile::set_system_chrome(&gpui_mobile::SystemChromeStyle {
         status_bar_color: Some(background),
         status_bar_style: if dark {
