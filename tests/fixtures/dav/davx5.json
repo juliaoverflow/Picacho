@@ -1,0 +1,523 @@
+{
+ "agent": "DAVx5/4.5.22-ose (at.bitfire.davdroid)",
+ "seed": [
+  {
+   "collection": "cal1",
+   "name": "a7c73f631276b8ba8eeacf43c2bccc19.ics",
+   "text": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Pinal Technologies//Picacho 0.2.0//EN\r\nBEGIN:VEVENT\r\nUID:rec-1\r\nDTSTART:20261215T090000Z\r\nDTEND:20261215T100000Z\r\nDTSTAMP:20000101T000000Z\r\nSUMMARY:Review\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+  },
+  {
+   "collection": "book1",
+   "name": "c7df3bfa0acd029ab129976d60ae4460.vcf",
+   "text": "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:amy-1\r\nFN:Amy Adams\r\nEMAIL:amy@example.org\r\nX-OTHER-APP:kept\r\nN:Adams;Amy;;;\r\nEND:VCARD\r\n\r\n"
+  }
+ ],
+ "exchanges": [
+  {
+   "method": "PROPFIND",
+   "path": "/dav/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><resourcetype /><displayname /><current-user-principal /><CARD:addressbook-home-set /><CARD:addressbook-description /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype><d:displayname>Picacho</d:displayname><d:current-user-principal><d:href>/dav/principal/</d:href></d:current-user-principal><card:addressbook-home-set><d:href>/dav/addressbooks/</d:href></card:addressbook-home-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:addressbook-description xmlns:x0=\"urn:ietf:params:xml:ns:carddav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "OPTIONS",
+   "path": "/dav/principal/",
+   "depth": null,
+   "if_match": null,
+   "if_none_match": null,
+   "body": "",
+   "status": 200,
+   "etag": null,
+   "answer": ""
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><resourcetype /><displayname /><current-user-principal /><current-user-privilege-set /><CAL:calendar-home-set /><CAL:supported-calendar-component-set /><n0:calendar-color xmlns:n0=\"http://apple.com/ns/ical/\" /><CAL:calendar-description /><CAL:calendar-timezone /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype><d:displayname>Picacho</d:displayname><d:current-user-principal><d:href>/dav/principal/</d:href></d:current-user-principal><d:current-user-privilege-set><d:privilege><d:read/></d:privilege></d:current-user-privilege-set><c:calendar-home-set><d:href>/dav/calendars/</d:href></c:calendar-home-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:supported-calendar-component-set xmlns:x0=\"urn:ietf:params:xml:ns:caldav\"/><x1:calendar-color xmlns:x1=\"http://apple.com/ns/ical/\"/><x2:calendar-description xmlns:x2=\"urn:ietf:params:xml:ns:caldav\"/><x3:calendar-timezone xmlns:x3=\"urn:ietf:params:xml:ns:caldav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "OPTIONS",
+   "path": "/dav/principal/",
+   "depth": null,
+   "if_match": null,
+   "if_none_match": null,
+   "body": "",
+   "status": 200,
+   "etag": null,
+   "answer": ""
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/principal/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><CAL:calendar-user-address-set /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/principal/</d:href><d:propstat><d:prop><x0:calendar-user-address-set xmlns:x0=\"urn:ietf:params:xml:ns:caldav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/principal/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><displayname /><group-membership /><resourcetype /><CARD:addressbook-home-set /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/principal/</d:href><d:propstat><d:prop><d:displayname>Picacho</d:displayname><d:resourcetype><d:collection/><d:principal/></d:resourcetype><card:addressbook-home-set><d:href>/dav/addressbooks/</d:href></card:addressbook-home-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:group-membership xmlns:x0=\"DAV:\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/principal/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><displayname /><group-membership /><resourcetype /><CAL:calendar-home-set /><n0:calendar-proxy-read-for xmlns:n0=\"http://calendarserver.org/ns/\" /><n1:calendar-proxy-write-for xmlns:n1=\"http://calendarserver.org/ns/\" /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/principal/</d:href><d:propstat><d:prop><d:displayname>Picacho</d:displayname><d:resourcetype><d:collection/><d:principal/></d:resourcetype><c:calendar-home-set><d:href>/dav/calendars/</d:href></c:calendar-home-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:group-membership xmlns:x0=\"DAV:\"/><x1:calendar-proxy-read-for xmlns:x1=\"http://calendarserver.org/ns/\"/><x2:calendar-proxy-write-for xmlns:x2=\"http://calendarserver.org/ns/\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/addressbooks/",
+   "depth": "1",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><current-user-privilege-set /><displayname /><owner /><resourcetype /><n0:transports xmlns:n0=\"https://bitfire.at/webdav-push\" /><n1:topic xmlns:n1=\"https://bitfire.at/webdav-push\" /><CARD:addressbook-description /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/addressbooks/</d:href><d:propstat><d:prop><d:current-user-privilege-set><d:privilege><d:read/></d:privilege></d:current-user-privilege-set><d:displayname>Picacho</d:displayname><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:owner xmlns:x0=\"DAV:\"/><x1:transports xmlns:x1=\"https://bitfire.at/webdav-push\"/><x2:topic xmlns:x2=\"https://bitfire.at/webdav-push\"/><x3:addressbook-description xmlns:x3=\"urn:ietf:params:xml:ns:carddav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response><d:response><d:href>/dav/addressbooks/book1/</d:href><d:propstat><d:prop><d:current-user-privilege-set><d:privilege><d:read/></d:privilege><d:privilege><d:write/></d:privilege><d:privilege><d:write-content/></d:privilege><d:privilege><d:bind/></d:privilege><d:privilege><d:unbind/></d:privilege></d:current-user-privilege-set><d:displayname>On this computer</d:displayname><d:resourcetype><d:collection/><card:addressbook/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:owner xmlns:x0=\"DAV:\"/><x1:transports xmlns:x1=\"https://bitfire.at/webdav-push\"/><x2:topic xmlns:x2=\"https://bitfire.at/webdav-push\"/><x3:addressbook-description xmlns:x3=\"urn:ietf:params:xml:ns:carddav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/calendars/",
+   "depth": "1",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><current-user-privilege-set /><displayname /><owner /><resourcetype /><n0:transports xmlns:n0=\"https://bitfire.at/webdav-push\" /><n1:topic xmlns:n1=\"https://bitfire.at/webdav-push\" /><n2:calendar-color xmlns:n2=\"http://apple.com/ns/ical/\" /><CAL:calendar-description /><CAL:calendar-timezone /><CAL:calendar-timezone-id /><CAL:supported-calendar-component-set /><n3:source xmlns:n3=\"http://calendarserver.org/ns/\" /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/</d:href><d:propstat><d:prop><d:current-user-privilege-set><d:privilege><d:read/></d:privilege></d:current-user-privilege-set><d:displayname>Picacho</d:displayname><d:resourcetype><d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:owner xmlns:x0=\"DAV:\"/><x1:transports xmlns:x1=\"https://bitfire.at/webdav-push\"/><x2:topic xmlns:x2=\"https://bitfire.at/webdav-push\"/><x3:calendar-color xmlns:x3=\"http://apple.com/ns/ical/\"/><x4:calendar-description xmlns:x4=\"urn:ietf:params:xml:ns:caldav\"/><x5:calendar-timezone xmlns:x5=\"urn:ietf:params:xml:ns:caldav\"/><x6:calendar-timezone-id xmlns:x6=\"urn:ietf:params:xml:ns:caldav\"/><x7:supported-calendar-component-set xmlns:x7=\"urn:ietf:params:xml:ns:caldav\"/><x8:source xmlns:x8=\"http://calendarserver.org/ns/\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response><d:response><d:href>/dav/calendars/cal1/</d:href><d:propstat><d:prop><d:current-user-privilege-set><d:privilege><d:read/></d:privilege><d:privilege><d:write/></d:privilege><d:privilege><d:write-content/></d:privilege><d:privilege><d:bind/></d:privilege><d:privilege><d:unbind/></d:privilege></d:current-user-privilege-set><d:displayname>calendar (127.0.0.1)</d:displayname><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><c:supported-calendar-component-set><c:comp name=\"VEVENT\"/><c:comp name=\"VTODO\"/></c:supported-calendar-component-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:owner xmlns:x0=\"DAV:\"/><x1:transports xmlns:x1=\"https://bitfire.at/webdav-push\"/><x2:topic xmlns:x2=\"https://bitfire.at/webdav-push\"/><x3:calendar-color xmlns:x3=\"http://apple.com/ns/ical/\"/><x4:calendar-description xmlns:x4=\"urn:ietf:params:xml:ns:caldav\"/><x5:calendar-timezone xmlns:x5=\"urn:ietf:params:xml:ns:caldav\"/><x6:calendar-timezone-id xmlns:x6=\"urn:ietf:params:xml:ns:caldav\"/><x7:source xmlns:x7=\"http://calendarserver.org/ns/\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/calendars/cal1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><c:calendar-query/></d:report></d:supported-report><d:supported-report><d:report><c:calendar-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:ac20798d2e79:0</d:sync-token><cs:getctag>urn:picacho:sync:ac20798d2e79:0</cs:getctag><c:max-resource-size>4194304</c:max-resource-size></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:carddav\"/><x1:supported-address-data xmlns:x1=\"urn:ietf:params:xml:ns:carddav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/calendars/cal1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><c:calendar-query/></d:report></d:supported-report><d:supported-report><d:report><c:calendar-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:ac20798d2e79:0</d:sync-token><cs:getctag>urn:picacho:sync:ac20798d2e79:0</cs:getctag><c:max-resource-size>4194304</c:max-resource-size></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:carddav\"/><x1:supported-address-data xmlns:x1=\"urn:ietf:params:xml:ns:carddav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "REPORT",
+   "path": "/dav/calendars/cal1/",
+   "depth": "1",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><CAL:calendar-query xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\"><prop><getetag /></prop><CAL:filter><CAL:comp-filter name=\"VCALENDAR\"><CAL:comp-filter name=\"VTODO\" /></CAL:comp-filter></CAL:filter></CAL:calendar-query>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"></d:multistatus>"
+  },
+  {
+   "method": "REPORT",
+   "path": "/dav/calendars/cal1/",
+   "depth": "1",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><CAL:calendar-query xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\"><prop><getetag /></prop><CAL:filter><CAL:comp-filter name=\"VCALENDAR\"><CAL:comp-filter name=\"VEVENT\"><CAL:time-range start=\"20260911T155244Z\" /></CAL:comp-filter></CAL:comp-filter></CAL:filter></CAL:calendar-query>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/a7c73f631276b8ba8eeacf43c2bccc19.ics</d:href><d:propstat><d:prop><d:getetag>&quot;56e26b8757636f2469fc5fe5e0a4f68d&quot;</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "REPORT",
+   "path": "/dav/calendars/cal1/",
+   "depth": null,
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><CAL:calendar-multiget xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\"><prop><getcontenttype /><getetag /><CAL:schedule-tag /><CAL:calendar-data /></prop><href>/dav/calendars/cal1/a7c73f631276b8ba8eeacf43c2bccc19.ics</href></CAL:calendar-multiget>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/a7c73f631276b8ba8eeacf43c2bccc19.ics</d:href><d:propstat><d:prop><d:getcontenttype>text/calendar; charset=utf-8</d:getcontenttype><d:getetag>&quot;56e26b8757636f2469fc5fe5e0a4f68d&quot;</d:getetag><c:calendar-data>BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Pinal Technologies//Picacho 0.2.0//EN\r\nBEGIN:VEVENT\r\nUID:rec-1\r\nDTSTART:20261215T090000Z\r\nDTEND:20261215T100000Z\r\nDTSTAMP:20000101T000000Z\r\nSUMMARY:Review\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:schedule-tag xmlns:x0=\"urn:ietf:params:xml:ns:caldav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/calendars/cal1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><c:calendar-query/></d:report></d:supported-report><d:supported-report><d:report><c:calendar-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:ac20798d2e79:0</d:sync-token><cs:getctag>urn:picacho:sync:ac20798d2e79:0</cs:getctag><c:max-resource-size>4194304</c:max-resource-size></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:carddav\"/><x1:supported-address-data xmlns:x1=\"urn:ietf:params:xml:ns:carddav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/calendars/cal1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><c:calendar-query/></d:report></d:supported-report><d:supported-report><d:report><c:calendar-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:ac20798d2e79:0</d:sync-token><cs:getctag>urn:picacho:sync:ac20798d2e79:0</cs:getctag><c:max-resource-size>4194304</c:max-resource-size></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:carddav\"/><x1:supported-address-data xmlns:x1=\"urn:ietf:params:xml:ns:carddav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/calendars/cal1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><c:calendar-query/></d:report></d:supported-report><d:supported-report><d:report><c:calendar-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:ac20798d2e79:0</d:sync-token><cs:getctag>urn:picacho:sync:ac20798d2e79:0</cs:getctag><c:max-resource-size>4194304</c:max-resource-size></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:carddav\"/><x1:supported-address-data xmlns:x1=\"urn:ietf:params:xml:ns:carddav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/addressbooks/book1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/addressbooks/book1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><card:addressbook-query/></d:report></d:supported-report><d:supported-report><d:report><card:addressbook-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:682e7a510800:0</d:sync-token><cs:getctag>urn:picacho:sync:682e7a510800:0</cs:getctag><card:max-resource-size>4194304</card:max-resource-size><card:supported-address-data><card:address-data-type content-type=\"text/vcard\" version=\"3.0\"/><card:address-data-type content-type=\"text/vcard\" version=\"4.0\"/></card:supported-address-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:caldav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "REPORT",
+   "path": "/dav/addressbooks/book1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><sync-collection xmlns=\"DAV:\"><sync-token /><sync-level>1</sync-level><prop><getetag /><resourcetype /></prop></sync-collection>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/addressbooks/book1/c7df3bfa0acd029ab129976d60ae4460.vcf</d:href><d:propstat><d:prop><d:getetag>&quot;eec22748589be3cda265816596b9494f&quot;</d:getetag><d:resourcetype/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:sync-token>urn:picacho:sync:682e7a510800:0</d:sync-token></d:multistatus>"
+  },
+  {
+   "method": "REPORT",
+   "path": "/dav/addressbooks/book1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><CARD:addressbook-multiget xmlns=\"DAV:\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><getcontenttype /><getetag /><CARD:address-data content-type=\"text/vcard\" version=\"4.0\" /></prop><href>/dav/addressbooks/book1/c7df3bfa0acd029ab129976d60ae4460.vcf</href></CARD:addressbook-multiget>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/addressbooks/book1/c7df3bfa0acd029ab129976d60ae4460.vcf</d:href><d:propstat><d:prop><d:getcontenttype>text/vcard; charset=utf-8</d:getcontenttype><d:getetag>&quot;eec22748589be3cda265816596b9494f&quot;</d:getetag><card:address-data>BEGIN:VCARD\r\nVERSION:4.0\r\nUID:amy-1\r\nFN:Amy Adams\r\nEMAIL:amy@example.org\r\nX-OTHER-APP:kept\r\nN:Adams;Amy;;;\r\nEND:VCARD\r\n\r\n</card:address-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/addressbooks/book1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/addressbooks/book1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><card:addressbook-query/></d:report></d:supported-report><d:supported-report><d:report><card:addressbook-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:682e7a510800:0</d:sync-token><cs:getctag>urn:picacho:sync:682e7a510800:0</cs:getctag><card:max-resource-size>4194304</card:max-resource-size><card:supported-address-data><card:address-data-type content-type=\"text/vcard\" version=\"3.0\"/><card:address-data-type content-type=\"text/vcard\" version=\"4.0\"/></card:supported-address-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:caldav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/calendars/cal1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><c:calendar-query/></d:report></d:supported-report><d:supported-report><d:report><c:calendar-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:ac20798d2e79:0</d:sync-token><cs:getctag>urn:picacho:sync:ac20798d2e79:0</cs:getctag><c:max-resource-size>4194304</c:max-resource-size></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:carddav\"/><x1:supported-address-data xmlns:x1=\"urn:ietf:params:xml:ns:carddav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/addressbooks/book1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/addressbooks/book1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><card:addressbook-query/></d:report></d:supported-report><d:supported-report><d:report><card:addressbook-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:682e7a510800:0</d:sync-token><cs:getctag>urn:picacho:sync:682e7a510800:0</cs:getctag><card:max-resource-size>4194304</card:max-resource-size><card:supported-address-data><card:address-data-type content-type=\"text/vcard\" version=\"3.0\"/><card:address-data-type content-type=\"text/vcard\" version=\"4.0\"/></card:supported-address-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:caldav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/calendars/cal1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><c:calendar-query/></d:report></d:supported-report><d:supported-report><d:report><c:calendar-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:ac20798d2e79:0</d:sync-token><cs:getctag>urn:picacho:sync:ac20798d2e79:0</cs:getctag><c:max-resource-size>4194304</c:max-resource-size></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:carddav\"/><x1:supported-address-data xmlns:x1=\"urn:ietf:params:xml:ns:carddav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/calendars/cal1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><c:calendar-query/></d:report></d:supported-report><d:supported-report><d:report><c:calendar-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:ac20798d2e79:0</d:sync-token><cs:getctag>urn:picacho:sync:ac20798d2e79:0</cs:getctag><c:max-resource-size>4194304</c:max-resource-size></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:carddav\"/><x1:supported-address-data xmlns:x1=\"urn:ietf:params:xml:ns:carddav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/addressbooks/book1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/addressbooks/book1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><card:addressbook-query/></d:report></d:supported-report><d:supported-report><d:report><card:addressbook-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:682e7a510800:0</d:sync-token><cs:getctag>urn:picacho:sync:682e7a510800:0</cs:getctag><card:max-resource-size>4194304</card:max-resource-size><card:supported-address-data><card:address-data-type content-type=\"text/vcard\" version=\"3.0\"/><card:address-data-type content-type=\"text/vcard\" version=\"4.0\"/></card:supported-address-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:caldav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/calendars/cal1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><c:calendar-query/></d:report></d:supported-report><d:supported-report><d:report><c:calendar-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:ac20798d2e79:0</d:sync-token><cs:getctag>urn:picacho:sync:ac20798d2e79:0</cs:getctag><c:max-resource-size>4194304</c:max-resource-size></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:carddav\"/><x1:supported-address-data xmlns:x1=\"urn:ietf:params:xml:ns:carddav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PUT",
+   "path": "/dav/addressbooks/book1/c7df3bfa0acd029ab129976d60ae4460.vcf",
+   "depth": null,
+   "if_match": "\"eec22748589be3cda265816596b9494f\"",
+   "if_none_match": null,
+   "body": "BEGIN:VCARD\r\nVERSION:4.0\r\nPRODID:+//IDN bitfire.at//DAVx5/4.5.22-ose ez-vcard/0.12.2\r\nUID:amy-1\r\nFN:Amy Adams\r\nN:Adams;Amy;;;\r\nEMAIL:amy.new@example.org\r\nX-OTHER-APP:kept\r\nREV:20261210T155408Z\r\nEND:VCARD\r\n",
+   "status": 204,
+   "etag": "\"f5108e106fceceabf5a3b88443da81b0\"",
+   "answer": ""
+  },
+  {
+   "method": "REPORT",
+   "path": "/dav/addressbooks/book1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><sync-collection xmlns=\"DAV:\"><sync-token>urn:picacho:sync:682e7a510800:0</sync-token><sync-level>1</sync-level><prop><getetag /><resourcetype /></prop></sync-collection>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/addressbooks/book1/c7df3bfa0acd029ab129976d60ae4460.vcf</d:href><d:propstat><d:prop><d:getetag>&quot;f5108e106fceceabf5a3b88443da81b0&quot;</d:getetag><d:resourcetype/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:sync-token>urn:picacho:sync:682e7a510800:1</d:sync-token></d:multistatus>"
+  },
+  {
+   "method": "PUT",
+   "path": "/dav/calendars/cal1/2b3c6113-d5a1-40ea-ab86-688a01911eaa.ics",
+   "depth": null,
+   "if_match": null,
+   "if_none_match": "*",
+   "body": "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:DAVx5/4.5.22-ose ical4j/4.4.0\r\nBEGIN:VTIMEZONE\r\nTZID:Europe/Berlin\r\nBEGIN:STANDARD\r\nTZNAME:CET\r\nTZOFFSETFROM:+0200\r\nTZOFFSETTO:+0100\r\nDTSTART:19961027T030000\r\nRRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU\r\nEND:STANDARD\r\nBEGIN:DAYLIGHT\r\nTZNAME:CEST\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0200\r\nDTSTART:19810329T020000\r\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU\r\nEND:DAYLIGHT\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nDTSTAMP:20261210T155408Z\r\nUID:2b3c6113-d5a1-40ea-ab86-688a01911eaa\r\nSUMMARY:From DAVx5\r\nDTSTART;TZID=Europe/Berlin:20261212T160000\r\nDTEND;TZID=Europe/Berlin:20261212T170000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+   "status": 201,
+   "etag": "\"883efb14734dbed7d185c695549c2ece\"",
+   "answer": ""
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/calendars/cal1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><sync-token /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/</d:href><d:propstat><d:prop><cs:getctag>urn:picacho:sync:ac20798d2e79:1</cs:getctag><d:sync-token>urn:picacho:sync:ac20798d2e79:1</d:sync-token></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "REPORT",
+   "path": "/dav/calendars/cal1/",
+   "depth": "1",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><CAL:calendar-query xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\"><prop><getetag /></prop><CAL:filter><CAL:comp-filter name=\"VCALENDAR\"><CAL:comp-filter name=\"VEVENT\"><CAL:time-range start=\"20260911T155408Z\" /></CAL:comp-filter></CAL:comp-filter></CAL:filter></CAL:calendar-query>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/2b3c6113-d5a1-40ea-ab86-688a01911eaa.ics</d:href><d:propstat><d:prop><d:getetag>&quot;883efb14734dbed7d185c695549c2ece&quot;</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response><d:response><d:href>/dav/calendars/cal1/a7c73f631276b8ba8eeacf43c2bccc19.ics</d:href><d:propstat><d:prop><d:getetag>&quot;56e26b8757636f2469fc5fe5e0a4f68d&quot;</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/addressbooks/book1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/addressbooks/book1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><card:addressbook-query/></d:report></d:supported-report><d:supported-report><d:report><card:addressbook-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:682e7a510800:1</d:sync-token><cs:getctag>urn:picacho:sync:682e7a510800:1</cs:getctag><card:max-resource-size>4194304</card:max-resource-size><card:supported-address-data><card:address-data-type content-type=\"text/vcard\" version=\"3.0\"/><card:address-data-type content-type=\"text/vcard\" version=\"4.0\"/></card:supported-address-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:caldav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/calendars/cal1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><c:calendar-query/></d:report></d:supported-report><d:supported-report><d:report><c:calendar-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:ac20798d2e79:1</d:sync-token><cs:getctag>urn:picacho:sync:ac20798d2e79:1</cs:getctag><c:max-resource-size>4194304</c:max-resource-size></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:carddav\"/><x1:supported-address-data xmlns:x1=\"urn:ietf:params:xml:ns:carddav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/addressbooks/book1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/addressbooks/book1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><card:addressbook-query/></d:report></d:supported-report><d:supported-report><d:report><card:addressbook-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:682e7a510800:1</d:sync-token><cs:getctag>urn:picacho:sync:682e7a510800:1</cs:getctag><card:max-resource-size>4194304</card:max-resource-size><card:supported-address-data><card:address-data-type content-type=\"text/vcard\" version=\"3.0\"/><card:address-data-type content-type=\"text/vcard\" version=\"4.0\"/></card:supported-address-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:caldav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/calendars/cal1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><c:calendar-query/></d:report></d:supported-report><d:supported-report><d:report><c:calendar-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:ac20798d2e79:1</d:sync-token><cs:getctag>urn:picacho:sync:ac20798d2e79:1</cs:getctag><c:max-resource-size>4194304</c:max-resource-size></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:carddav\"/><x1:supported-address-data xmlns:x1=\"urn:ietf:params:xml:ns:carddav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/calendars/cal1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><c:calendar-query/></d:report></d:supported-report><d:supported-report><d:report><c:calendar-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:ac20798d2e79:1</d:sync-token><cs:getctag>urn:picacho:sync:ac20798d2e79:1</cs:getctag><c:max-resource-size>4194304</c:max-resource-size></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:carddav\"/><x1:supported-address-data xmlns:x1=\"urn:ietf:params:xml:ns:carddav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "DELETE",
+   "path": "/dav/calendars/cal1/2b3c6113-d5a1-40ea-ab86-688a01911eaa.ics",
+   "depth": null,
+   "if_match": "\"883efb14734dbed7d185c695549c2ece\"",
+   "if_none_match": null,
+   "body": "",
+   "status": 204,
+   "etag": null,
+   "answer": ""
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/calendars/cal1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><sync-token /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/</d:href><d:propstat><d:prop><cs:getctag>urn:picacho:sync:ac20798d2e79:2</cs:getctag><d:sync-token>urn:picacho:sync:ac20798d2e79:2</d:sync-token></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "REPORT",
+   "path": "/dav/calendars/cal1/",
+   "depth": "1",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><CAL:calendar-query xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\"><prop><getetag /></prop><CAL:filter><CAL:comp-filter name=\"VCALENDAR\"><CAL:comp-filter name=\"VTODO\" /></CAL:comp-filter></CAL:filter></CAL:calendar-query>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"></d:multistatus>"
+  },
+  {
+   "method": "REPORT",
+   "path": "/dav/calendars/cal1/",
+   "depth": "1",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><CAL:calendar-query xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\"><prop><getetag /></prop><CAL:filter><CAL:comp-filter name=\"VCALENDAR\"><CAL:comp-filter name=\"VEVENT\"><CAL:time-range start=\"20260911T155449Z\" /></CAL:comp-filter></CAL:comp-filter></CAL:filter></CAL:calendar-query>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/a7c73f631276b8ba8eeacf43c2bccc19.ics</d:href><d:propstat><d:prop><d:getetag>&quot;56e26b8757636f2469fc5fe5e0a4f68d&quot;</d:getetag></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/addressbooks/book1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/addressbooks/book1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><card:addressbook-query/></d:report></d:supported-report><d:supported-report><d:report><card:addressbook-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:682e7a510800:1</d:sync-token><cs:getctag>urn:picacho:sync:682e7a510800:1</cs:getctag><card:max-resource-size>4194304</card:max-resource-size><card:supported-address-data><card:address-data-type content-type=\"text/vcard\" version=\"3.0\"/><card:address-data-type content-type=\"text/vcard\" version=\"4.0\"/></card:supported-address-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:caldav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/calendars/cal1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><c:calendar-query/></d:report></d:supported-report><d:supported-report><d:report><c:calendar-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:ac20798d2e79:2</d:sync-token><cs:getctag>urn:picacho:sync:ac20798d2e79:2</cs:getctag><c:max-resource-size>4194304</c:max-resource-size></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:carddav\"/><x1:supported-address-data xmlns:x1=\"urn:ietf:params:xml:ns:carddav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/calendars/cal1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><c:calendar-query/></d:report></d:supported-report><d:supported-report><d:report><c:calendar-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:ac20798d2e79:2</d:sync-token><cs:getctag>urn:picacho:sync:ac20798d2e79:2</cs:getctag><c:max-resource-size>4194304</c:max-resource-size></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:carddav\"/><x1:supported-address-data xmlns:x1=\"urn:ietf:params:xml:ns:carddav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  },
+  {
+   "method": "REPORT",
+   "path": "/dav/calendars/cal1/",
+   "depth": "1",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><CAL:calendar-query xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\"><prop><getetag /></prop><CAL:filter><CAL:comp-filter name=\"VCALENDAR\"><CAL:comp-filter name=\"VTODO\" /></CAL:comp-filter></CAL:filter></CAL:calendar-query>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"></d:multistatus>"
+  },
+  {
+   "method": "PROPFIND",
+   "path": "/dav/calendars/cal1/",
+   "depth": "0",
+   "if_match": null,
+   "if_none_match": null,
+   "body": "<?xml version='1.0' encoding='UTF-8' ?><propfind xmlns=\"DAV:\" xmlns:CAL=\"urn:ietf:params:xml:ns:caldav\" xmlns:CARD=\"urn:ietf:params:xml:ns:carddav\"><prop><supported-report-set /><sync-token /><n0:getctag xmlns:n0=\"http://calendarserver.org/ns/\" /><CAL:max-resource-size /><CARD:max-resource-size /><CARD:supported-address-data /></prop></propfind>",
+   "status": 207,
+   "etag": null,
+   "answer": "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:multistatus xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:card=\"urn:ietf:params:xml:ns:carddav\" xmlns:cs=\"http://calendarserver.org/ns/\" xmlns:ic=\"http://apple.com/ns/ical/\"><d:response><d:href>/dav/calendars/cal1/</d:href><d:propstat><d:prop><d:supported-report-set><d:supported-report><d:report><c:calendar-query/></d:report></d:supported-report><d:supported-report><d:report><c:calendar-multiget/></d:report></d:supported-report><d:supported-report><d:report><d:sync-collection/></d:report></d:supported-report></d:supported-report-set><d:sync-token>urn:picacho:sync:ac20798d2e79:2</d:sync-token><cs:getctag>urn:picacho:sync:ac20798d2e79:2</cs:getctag><c:max-resource-size>4194304</c:max-resource-size></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat><d:propstat><d:prop><x0:max-resource-size xmlns:x0=\"urn:ietf:params:xml:ns:carddav\"/><x1:supported-address-data xmlns:x1=\"urn:ietf:params:xml:ns:carddav\"/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat></d:response></d:multistatus>"
+  }
+ ]
+}

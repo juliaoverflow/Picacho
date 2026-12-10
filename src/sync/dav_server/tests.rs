@@ -613,3 +613,122 @@ fn queries_keep_to_the_time_range_asked_never_giving_less() {
         "tasks aren't left out by their dates"
     );
 }
+
+/// The `(href, ETag)` pairs of a multistatus answer, and its sync tokens
+/// and collection tags, in order, ETags unescaped as headers carry them.
+fn answered_tags(text: &str) -> (Vec<(String, String)>, Vec<String>) {
+    let between = |s: &str, open: &str, close: &str| -> Option<String> {
+        let start = s.find(open)? + open.len();
+        let end = s[start..].find(close)? + start;
+        Some(s[start..end].replace("&quot;", "\""))
+    };
+    let mut pairs = Vec::new();
+    for part in text.split("<d:response>").skip(1) {
+        if let (Some(href), Some(etag)) = (
+            between(part, "<d:href>", "</d:href>"),
+            between(part, "<d:getetag>", "</d:getetag>"),
+        ) {
+            pairs.push((href, etag));
+        }
+    }
+    let mut tokens = Vec::new();
+    for (open, close) in [
+        ("<d:sync-token>", "</d:sync-token>"),
+        ("<cs:getctag>", "</cs:getctag>"),
+    ] {
+        let mut rest = text;
+        while let Some(at) = rest.find(open) {
+            rest = &rest[at..];
+            if let Some(t) = between(rest, open, close) {
+                tokens.push(t);
+            }
+            rest = &rest[open.len()..];
+        }
+    }
+    (pairs, tokens)
+}
+
+/// What real apps asked Picacho's server, recorded with
+/// `scripts/dav/record.py` and made fixtures by `scripts/dav/fixture.py`
+/// (`tests/fixtures/dav/`), asked again of the repository in memory, in
+/// order: each request gets the status the app got then. ETags and sync
+/// tokens differ from the recording's; the replay learns which stands for
+/// which from the answers, and asks with its own.
+#[test]
+fn recorded_apps_get_the_answers_they_got() {
+    for (app, json) in [(
+        "DAVx⁵",
+        include_str!("../../../tests/fixtures/dav/davx5.json"),
+    )] {
+        let fixture: serde_json::Value = serde_json::from_str(json).unwrap();
+        let seed: Vec<(String, String, String)> = fixture["seed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                let text = |k: &str| s[k].as_str().unwrap().to_owned();
+                (text("collection"), text("name"), text("text"))
+            })
+            .collect();
+        let refs: Vec<(&str, &str, &str)> = seed
+            .iter()
+            .map(|(c, n, t)| (c.as_str(), n.as_str(), t.as_str()))
+            .collect();
+        let repo = Repo::with(&refs);
+        let mut seen: BTreeMap<String, String> = BTreeMap::new();
+        for (i, x) in fixture["exchanges"].as_array().unwrap().iter().enumerate() {
+            let swap = |s: &str| -> String {
+                seen.iter()
+                    .fold(s.to_owned(), |out, (was, now)| out.replace(was, now))
+            };
+            let raw = x["path"].as_str().unwrap();
+            let path = percent_encoding::percent_decode_str(raw.split('?').next().unwrap())
+                .decode_utf8_lossy()
+                .into_owned();
+            let request = Request {
+                method: x["method"].as_str().unwrap().to_owned(),
+                path: path.clone(),
+                depth: x["depth"].as_str().map(|d| match d.trim() {
+                    "0" => 0,
+                    "1" => 1,
+                    _ => u8::MAX,
+                }),
+                if_match: x["if_match"].as_str().map(swap),
+                if_none_match: x["if_none_match"].as_str().map(swap),
+                body: swap(x["body"].as_str().unwrap()).into_bytes(),
+            };
+            let answer = handle(&repo, &request);
+            let body = String::from_utf8_lossy(&answer.body).into_owned();
+            assert_eq!(
+                u64::from(answer.status),
+                x["status"].as_u64().unwrap(),
+                "{app} #{i}: {} {path}\n{body}",
+                request.method
+            );
+            // What the app got then stands for what was answered now.
+            let (was_pairs, was_tokens) = answered_tags(x["answer"].as_str().unwrap());
+            let (now_pairs, now_tokens) = answered_tags(&body);
+            for (href, etag) in was_pairs {
+                if let Some((_, now)) = now_pairs.iter().find(|(h, _)| *h == href)
+                    && *now != etag
+                {
+                    seen.insert(etag, now.clone());
+                }
+            }
+            for (was, now) in was_tokens.into_iter().zip(now_tokens) {
+                if was != now {
+                    seen.insert(was, now);
+                }
+            }
+            if let (Some(was), Some((_, now))) = (
+                x["etag"].as_str(),
+                answer
+                    .headers
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case("etag")),
+            ) {
+                seen.insert(was.to_owned(), now.clone());
+            }
+        }
+    }
+}

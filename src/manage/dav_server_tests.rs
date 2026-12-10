@@ -628,3 +628,69 @@ fn macs_get_a_profile_setting_up_calendar_and_contacts() {
     }
     assert!(open.is_empty());
 }
+
+/// Serves a calendar and an address book for recording what a real app
+/// asks (`scripts/dav/record.py` between the app and this): the calendar
+/// of the CalDAV server at `PICACHO_RECORD_CALDAV` (one called "calendar",
+/// signed in as `ana`), this computer's address book with a contact, on
+/// port `PICACHO_RECORD_PORT`, for `PICACHO_RECORD_SECONDS`. The app's user
+/// name and password, and the items served at the start, are written to
+/// `PICACHO_RECORD_OUT` (JSON).
+#[test]
+#[ignore = "serves for recording an app: PICACHO_RECORD_*"]
+fn serve_for_recording_an_app() -> Result<()> {
+    let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k}"));
+    let path = std::env::temp_dir().join(format!("picacho-record-{}", uuid::Uuid::new_v4()));
+    let store = Store::open_with_keys(&path, Arc::new(MemoryKeys::default()))?;
+    let mut b = Backend::new(Arc::new(store));
+    b.test_secret = Some(crate::manage::model::Secret {
+        password: "x".into(),
+        ..Default::default()
+    });
+    let b = Arc::new(b);
+    b.connect_calendar(
+        crate::sync::caldav::Server {
+            url: var("PICACHO_RECORD_CALDAV"),
+            user: "ana".into(),
+            ..Default::default()
+        },
+        "x",
+    )?;
+    let mut card = crate::sync::carddav::parse_vcards(CARD).remove(0);
+    card.href.clear();
+    b.save_contact(card)?;
+    b.set_dav_enabled(true)?;
+    b.set_dav_port(var("PICACHO_RECORD_PORT").parse()?)?;
+    let mut items = serde_json::Map::new();
+    for o in b.dav_offered() {
+        if matches!(o.holds, Holds::Contacts) || o.name == "calendar" {
+            b.set_dav_served(&o.id, true)?;
+            let listed: Vec<serde_json::Value> = b
+                .dav_items(&o)
+                .into_iter()
+                .map(|i| serde_json::json!({"name": i.name, "text": i.text}))
+                .collect();
+            items.insert(
+                o.id.clone(),
+                serde_json::json!({"holds": format!("{:?}", o.holds), "items": listed}),
+            );
+        }
+    }
+    let (app, password) = b.add_dav_app("Recorded", false, Vec::new())?;
+    std::fs::write(
+        var("PICACHO_RECORD_OUT"),
+        serde_json::to_string_pretty(&serde_json::json!({
+            "user": app.user, "password": password, "collections": items,
+        }))?,
+    )?;
+    let server = crate::sync::dav_server::http::serve(
+        b.dav_settings().port,
+        Arc::new(Doors::new(b.clone())),
+    )?;
+    println!("serving on {}", server.port());
+    std::thread::sleep(std::time::Duration::from_secs(
+        var("PICACHO_RECORD_SECONDS").parse()?,
+    ));
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
