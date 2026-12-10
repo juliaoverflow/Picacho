@@ -37,7 +37,7 @@ overview-brief-all-read = Всё во { $inbox } прочитано.
 
 overview-brief-inbox-word = входящих
 
-overview-brief-all-quiet = Всё прочитано. Сегодня ничего не требует вашего внимания.
+overview-brief-all-quiet = Сегодня ничего не требует вашего внимания.
 
 overview-brief-replies = { $count ->
     [one] { $count } ответ

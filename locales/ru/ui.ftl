@@ -677,7 +677,7 @@ ui-choose-where-your-mail-lives = Выберите, где живёт ваша �
 
 ui-another-provider = Другой провайдер
 
-ui-enter-your-address-and-well-find = Введите свой адрес, и мы найдём его настройки.
+ui-enter-your-address-and-well-find = Введите свой адрес, и Picacho найдёт его настройки.
 
 ui-sign-in-to = Вход в { $label }
 
@@ -689,7 +689,7 @@ ui-sign-in-with-your-browser-picacho = Войдите через браузер.
 
 ui-sign-in = Войти
 
-ui-we-couldnt-find-your-settings-enter = Нам не удалось найти ваши настройки. Введите их ниже.
+ui-we-couldnt-find-your-settings-enter = Picacho не удалось найти ваши настройки. Введите их ниже.
 
 ui-connect-with-an-app-password-from = Подключитесь с паролем приложения из настроек безопасности вашей учётной записи.
 
@@ -909,7 +909,7 @@ ui-desktop-widget = Виджет рабочего стола
 
 ui-help = Справка
 
-ui-something-went-wrong-while-doing-this = При выполнении этого что-то пошло не так. Повторите попытку.
+ui-something-went-wrong-while-doing-this = Не получилось. Повторите попытку.
 
 ui-thousands-separator = {"\u00A0"}
 

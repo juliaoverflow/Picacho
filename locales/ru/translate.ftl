@@ -15,7 +15,7 @@ manage-translate-key-needed = { $service } требует ключ API: зада
 
 manage-translate-quota = Ключ API { $service } пока исчерпал свою квоту.
 
-manage-translate-busy = { $service } сейчас получает слишком много запросов. Повторите попытку позже.
+manage-translate-busy = { $service } получает слишком много запросов. Повторите попытку позже.
 
 manage-translate-answered = { $service } ответил ошибкой { $status }.
 

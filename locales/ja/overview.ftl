@@ -14,7 +14,7 @@ overview-brief-inbox-and-needs = 受信トレイで{ $unread }が待っていま
 overview-brief-read-but-needs = すべて確認済みですが、最新のダイジェストでは{ $needs }が見つかりました。
 overview-brief-all-read = { $inbox }のメールはすべて既読です。
 overview-brief-inbox-word = 受信トレイ
-overview-brief-all-quiet = すべて確認済みです。今日対応を待っているものはありません。
+overview-brief-all-quiet = 今日対応を待っているものはありません。
 
 overview-brief-replies = { $count } 件の返信
 overview-brief-overdue = { $count } 件は期限切れです

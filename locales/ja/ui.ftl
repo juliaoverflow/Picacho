@@ -662,7 +662,7 @@ ui-choose-where-your-mail-lives = メールの場所を選んでください。
 
 ui-another-provider = 別のプロバイダー
 
-ui-enter-your-address-and-well-find = アドレスを入力すると、設定を探します。
+ui-enter-your-address-and-well-find = アドレスを入力すると、Picacho が設定を探します。
 
 ui-sign-in-to = { $label } にサインイン
 
@@ -674,7 +674,7 @@ ui-sign-in-with-your-browser-picacho = ブラウザーでサインインして�
 
 ui-sign-in = サインイン
 
-ui-we-couldnt-find-your-settings-enter = 設定が見つかりませんでした。下に入力してください。
+ui-we-couldnt-find-your-settings-enter = Picacho は設定を見つけられませんでした。下に入力してください。
 
 ui-connect-with-an-app-password-from = アカウントのセキュリティ設定で作成したアプリパスワードで接続します。
 
@@ -894,7 +894,7 @@ ui-desktop-widget = デスクトップウィジェット
 
 ui-help = ヘルプ
 
-ui-something-went-wrong-while-doing-this = 処理中に問題が発生しました。もう一度お試しください。
+ui-something-went-wrong-while-doing-this = うまくいきませんでした。もう一度お試しください。
 
 ui-thousands-separator = ,
 

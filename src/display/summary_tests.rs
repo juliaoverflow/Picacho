@@ -1104,10 +1104,7 @@ fn the_briefing_says_whats_there_and_each_fact_leads_where_its_found(cx: &mut Te
         this.receipts.clear();
     });
     let (text, links) = brief(&view, cx);
-    assert_eq!(
-        text,
-        "You're all caught up. Nothing is waiting on you today."
-    );
+    assert_eq!(text, "Nothing is waiting on you today.");
     assert!(links.is_empty());
 }
 

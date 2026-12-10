@@ -721,7 +721,7 @@ ui-choose-where-your-mail-lives = Choisissez où vit votre courrier.
 
 ui-another-provider = Un autre fournisseur
 
-ui-enter-your-address-and-well-find = Saisissez votre adresse et nous trouverons ses réglages.
+ui-enter-your-address-and-well-find = Saisissez votre adresse et Picacho trouve ses réglages.
 
 ui-sign-in-to = Se connecter à { $label }
 
@@ -733,7 +733,7 @@ ui-sign-in-with-your-browser-picacho = Connectez-vous avec votre navigateur. Pic
 
 ui-sign-in = Se connecter
 
-ui-we-couldnt-find-your-settings-enter = Nous n'avons pas trouvé vos réglages. Saisissez-les ci-dessous.
+ui-we-couldnt-find-your-settings-enter = Picacho n'a pas trouvé vos réglages. Saisissez-les ci-dessous.
 
 ui-connect-with-an-app-password-from = Connectez-vous avec un mot de passe d'application issu des réglages de sécurité de votre compte.
 
@@ -953,7 +953,7 @@ ui-desktop-widget = Widget de bureau
 
 ui-help = Aide
 
-ui-something-went-wrong-while-doing-this = Un problème est survenu. Veuillez réessayer.
+ui-something-went-wrong-while-doing-this = Cela n'a pas fonctionné. Réessayez.
 
 ui-thousands-separator = {"\u202F"}
 

@@ -12,7 +12,7 @@ manage-translate-key-needed = { $service } pide una clave de API: define { $vari
 
 manage-translate-quota = La clave de API de { $service } ha agotado su cuota por ahora.
 
-manage-translate-busy = { $service } está recibiendo demasiadas solicitudes ahora mismo. Inténtalo más tarde.
+manage-translate-busy = { $service } está recibiendo demasiadas solicitudes. Inténtalo más tarde.
 
 manage-translate-answered = { $service } respondió con el error { $status }.
 

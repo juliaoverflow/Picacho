@@ -34,7 +34,7 @@ tools-exported-wkd-files-for-address-put = { $n ->
        *[other] صُدّرت ملفات WKD لـ { $n } عنوان
     }: ضع محتويات مجلد كل نطاق ({ $domains }) في جذر الويب لذلك النطاق.
 tools-publishing-your-public-key-on = جارٍ نشر مفتاحك العام على { $server }…
-tools-published-your-public-key-on-it = نُشر مفتاحك العام على { $host } — وهو مُدرج فورًا.
+tools-published-your-public-key-on-it = نُشر مفتاحك العام على { $host }، وهو مُدرج فورًا.
 tools-hide = إخفاء
 tools-preview = معاينة
 tools-open = فتح
@@ -45,7 +45,7 @@ tools-save = حفظ…
 tools-detach = فصل…
 tools-delete-attachment = حذف المرفق…
 tools-more = المزيد
-tools-opened-windows-default-apps-to-picacho = فُتحت التطبيقات الافتراضية في Windows عند Picacho — انقر «تعيين كافتراضي» هناك للإكمال.
+tools-opened-windows-default-apps-to-picacho = فُتحت التطبيقات الافتراضية في Windows عند Picacho. انقر «تعيين كافتراضي» هناك للإكمال.
 tools-picacho-is-now-your-default-email = Picacho الآن تطبيق البريد الإلكتروني الافتراضي لروابط mailto: وملفات ‎.eml و‎.msg.
 tools-in-apple-mail-choose-settings-general = في Apple Mail، اختر الإعدادات ← عام ← قارئ البريد الإلكتروني الافتراضي ← Picacho.
 tools-couldnt-read-svg-image = تعذّرت قراءة صورة SVG: { $error }

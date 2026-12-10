@@ -73,11 +73,11 @@ sync-dav-the-servers-answer-couldnt-be-read = The server's answer couldn't be re
 
 sync-dav-couldnt-reach = Couldn't reach { $host }
 
-sync-dav-the-server-is-out-of-storage = The server is out of storage for your account. Free some space there and retry.
+sync-dav-the-server-is-out-of-storage = The server is out of storage for your account. Free some space there and try again.
 
 sync-dav-the-server-didnt-accept-the-user = The server didn't accept the user name and password.
 
-sync-dav-this-was-changed-on-the-server = This was changed on the server meanwhile. Read it again and retry.
+sync-dav-this-was-changed-on-the-server = This was changed on the server meanwhile. Read it again and try again.
 
 sync-dav-the-server-sent-picacho-to-an = The server sent Picacho to an address without encryption.
 
@@ -269,9 +269,9 @@ sync-forwarding-enter-an-api-key = Enter an API key.
 
 sync-forwarding-the-api-key-has-a-line = The API key has a line break in it.
 
-sync-forwarding-could-not-reach = Could not reach { $label }
+sync-forwarding-could-not-reach = Couldn't reach { $label }
 
-sync-forwarding-did-not-accept-the-api-key = { $label } did not accept the API key. Check it and try again.
+sync-forwarding-did-not-accept-the-api-key = { $label } didn't accept the API key. Check it and try again.
 
 sync-forwarding-answered = { $label } answered { $status }{ $detail }
 
@@ -289,7 +289,7 @@ sync-forwarding-the-new-alias-was-made-but = The new alias was made, but its add
 
 sync-forwarding-answered-2 = { $label } answered { $status }
 
-sync-forwarding-simplelogin-did-not-change-the-alias = SimpleLogin did not change the alias
+sync-forwarding-simplelogin-did-not-change-the-alias = SimpleLogin didn't change the alias
 
 sync-forwarding-only-simplelogin-has-reverse-aliases = Only SimpleLogin has reverse aliases
 
@@ -301,11 +301,11 @@ sync-forwarding-reading-the-aliass-activity-failed = Reading the alias's activit
 
 sync-forwarding-only-simplelogin-contacts-can-be-blocked = Only SimpleLogin contacts can be blocked
 
-sync-forwarding-simplelogin-did-not-say-whether-the = SimpleLogin did not say whether the contact is blocked
+sync-forwarding-simplelogin-did-not-say-whether-the = SimpleLogin didn't say whether the contact is blocked
 
 sync-forwarding-only-simplelogin-contacts-can-be-deleted = Only SimpleLogin contacts can be deleted
 
-sync-forwarding-simplelogin-did-not-give-an-address = SimpleLogin did not give an address for the contact
+sync-forwarding-simplelogin-did-not-give-an-address = SimpleLogin didn't give an address for the contact
 
 sync-forwarding-firefox-relay-aliases-have-no-display = Firefox Relay aliases have no display name
 
@@ -317,7 +317,7 @@ sync-forwarding-firefox-relay-forwards-to-your-accounts = Firefox Relay forwards
 
 sync-forwarding-only-simplelogin-encrypts-forwarded-mail-per = Only SimpleLogin encrypts forwarded mail per alias
 
-sync-forwarding-simplelogin-did-not-give-an-address-2 = SimpleLogin did not give an address for writing to { $contact }
+sync-forwarding-simplelogin-did-not-give-an-address-2 = SimpleLogin didn't give an address for writing to { $contact }
 
 # src/sync/gss.rs
 
@@ -564,13 +564,13 @@ sync-imap-the-server-doesnt-allow-folders-inside = The server doesn't allow fold
 
 sync-imap-is-one-of-the-mailboxs-standard-2 = “{ $folder }” is one of the mailbox's standard folders and can't be renamed.
 
-sync-imap-all-mail-is-not-a-folder = All Mail is not a folder on the server.
+sync-imap-all-mail-is-not-a-folder = All Mail isn't a folder on the server.
 
 sync-imap-the-server-has-no-folder = The server has no { $label } folder.
 
 sync-imap-invalid-imap-starttls-response = Invalid IMAP STARTTLS response
 
-sync-imap-imap-starttls-was-rejected-credentials-were = IMAP STARTTLS was rejected; credentials were not sent
+sync-imap-imap-starttls-was-rejected-credentials-were = IMAP STARTTLS was refused; your password wasn't sent
 
 sync-imap-unexpected-data-following-starttls = Unexpected data following STARTTLS
 
@@ -578,7 +578,7 @@ sync-imap-rights-are-written-as-letters-rfc = Rights are written as letters (RFC
 
 sync-imap-enter-a-name-for-the-label = Enter a name for the label.
 
-sync-imap-labels-on-this-server-cant-contain = Labels on this server can't contain spaces, accents or ( ) {"{"} {"}"} % * " \ ] — try “{ $suggestion }”.
+sync-imap-labels-on-this-server-cant-contain = Labels on this server can't contain spaces, accents or ( ) {"{"} {"}"} % * " \ ]. Try “{ $suggestion }”.
 
 sync-imap-is-used-by-mail-apps-themselves = “{ $label }” is used by mail apps themselves. Choose another name.
 
@@ -586,7 +586,7 @@ sync-imap-is-one-of-gmails-own-labels = “{ $label }” is one of Gmail's own l
 
 sync-imap-invalid-mailbox-name-from-the-server = Invalid mailbox name from the server
 
-sync-imap-the-server-did-not-supply-a = The server did not supply a valid UIDVALIDITY; cached mail has been kept.
+sync-imap-the-server-did-not-supply-a = The server sent no valid UIDVALIDITY; mail here is kept.
 
 sync-imap-invalid-imap-fetch = Invalid IMAP FETCH
 
@@ -1082,7 +1082,7 @@ sync-mime-attachment-detached-note = The attachment "{ $name }" ({ $size }, { $k
 
 sync-mime-choose-attachments-to-remove = Choose the attachments to remove.
 
-sync-mime-the-attachment-is-no-longer-in = The attachment is no longer in this message. Open the message again and try again.
+sync-mime-the-attachment-is-no-longer-in = The attachment is no longer in this message. Open the message again.
 
 sync-mime-only-attachments-can-be-removed = Only attachments can be removed from a message, not its text.
 
@@ -1200,11 +1200,11 @@ sync-oauth-tokens-are-only-given-up-over = Tokens are only given up over https.
 
 sync-oauth-unexpected-profile-picture-address = Unexpected profile picture address
 
-sync-oauth-could-not-open-the-system-browser = Could not open the system browser
+sync-oauth-could-not-open-the-system-browser = Couldn't open the system browser
 
 sync-oauth-sign-in-cancelled = Sign-in cancelled.
 
-sync-oauth-sign-in-timed-out-please-try = Sign-in timed out. Please try again.
+sync-oauth-sign-in-timed-out-please-try = Sign-in timed out. Try again.
 
 sync-oauth-the-sign-in-answered-for-another = The sign-in answered for another server ({ $given }); nothing was signed in.
 
@@ -1232,9 +1232,9 @@ sync-oauth-your-organizations-sign-in-doesnt-let = Your organization's sign-in d
 
 sync-oauth-the-sign-in-didnt-allow-everything = The sign-in didn't allow everything Picacho asked for ({ $scopes } wasn't granted). Sign in again and allow it.
 
-sync-oauth-could-not-reach-pinal-accounts-check = Could not reach Pinal Accounts. Check your connection.
+sync-oauth-could-not-reach-pinal-accounts-check = Couldn't reach Pinal Accounts. Check your connection.
 
-sync-oauth-pinal-accounts-is-not-answering-sign = Pinal Accounts is not answering sign-in requests right now.
+sync-oauth-pinal-accounts-is-not-answering-sign = Pinal Accounts isn't answering sign-in requests.
 
 sync-oauth-pinal-accounts-is-misconfigured = Pinal Accounts is misconfigured
 
@@ -1244,11 +1244,11 @@ sync-oauth-pinal-accounts-answered-for-another-account = Pinal Accounts answered
 
 sync-oauth-has-no-pinal-mail-address-pinal = { $account } has no Pinal Mail address. Pinal Mail is for accounts made with a @{ $domain } address.
 
-sync-oauth-pinal-did-not-let-picacho-stay = Pinal did not let Picacho stay signed in. Please try again.
+sync-oauth-pinal-did-not-let-picacho-stay = Pinal didn't let Picacho stay signed in. Try again.
 
-sync-oauth-sign-in-failed-at-the-token = Sign-in failed at the token step ({ $status }: { $code }{ $aadsts }). Please try again.
+sync-oauth-sign-in-failed-at-the-token = Sign-in failed at the token step ({ $status }: { $code }{ $aadsts }). Try again.
 
-sync-oauth-provider-did-not-return-an-access = Provider did not return an access token
+sync-oauth-provider-did-not-return-an-access = The provider sent no access token
 
 sync-oauth-the-sign-in-issued-a-token = The sign-in issued { $kind ->
         [untyped] an untyped token
@@ -1263,9 +1263,9 @@ sync-oauth-sign-in-was-cancelled = Sign-in was cancelled.
 
 sync-oauth-sign-in-was-declined = Sign-in was declined: { $error }
 
-sync-oauth-sign-in-complete-you-can-return = Sign-in complete. You can return to Picacho.
+sync-oauth-sign-in-complete-you-can-return = Signed in. Return to Picacho.
 
-sync-oauth-sign-in-could-not-be-completed = Sign-in could not be completed. Return to Picacho and try again.
+sync-oauth-sign-in-could-not-be-completed = Sign-in failed. Return to Picacho and try again.
 
 sync-oauth-none-named = none named
 
@@ -1305,7 +1305,7 @@ sync-pop-duplicate-pop3-uidl-identity-or-message = Duplicate POP3 UIDL identity 
 
 sync-pop-doesnt-offer-encryption-stls-on-port = { $host } doesn't offer encryption (STLS) on port { $port }; Picacho won't sign in to it. Use port 995 with TLS from the start.
 
-sync-pop-the-pop3-server-refused-to-start = The POP3 server refused to start encryption (STLS); credentials were not sent
+sync-pop-the-pop3-server-refused-to-start = The POP3 server refused to start encryption (STLS); your password wasn't sent
 
 sync-pop-unexpected-data-from-the-pop3-server = Unexpected data from the POP3 server before encryption started
 
@@ -1798,7 +1798,7 @@ sync-smtp-the-server-refused-the-message = The server refused the message: { $ex
 
 sync-smtp-the-server-couldnt-fetch-the-message = The server couldn't fetch the message to send: { $explained }
 
-sync-smtp-smtp-delivery-failed-your-draft-has = SMTP delivery failed. Your draft has been kept; check the server and account settings.
+sync-smtp-smtp-delivery-failed-your-draft-has = SMTP sending failed. Your draft is kept; check the server and account settings.
 
 sync-smtp-the-server-refused-to-send-from-2 = The server refused to send from { $from }: { $explained }
 

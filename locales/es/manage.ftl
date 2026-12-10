@@ -101,7 +101,7 @@ manage-backend-this-accounts-mail-is-not-encrypted = El correo de esta cuenta no
 
 manage-backend-this-message-is-encrypted-remove-this = Este mensaje está cifrado. Quita esta cuenta de Pinal y vuelve a añadirla para que Picacho reciba tus claves de cifrado.
 
-manage-backend-the-server-omitted-requested-headers-cached = El servidor omitió cabeceras solicitadas; se conservó el correo en caché. Actualiza para reintentarlo.
+manage-backend-the-server-omitted-requested-headers-cached = El servidor no envió algunas cabeceras; el correo de aquí se conserva. Actualiza para volver a intentarlo.
 
 manage-backend-the-server-reset-this-mailboxs-message = El servidor restableció las identidades de los mensajes de este buzón. Actualiza este buzón.
 
@@ -543,7 +543,7 @@ manage-detach-the-original-message-was-put-back = No se pudo añadir la copia si
 
 manage-detach-the-original-couldnt-be-put-back = No se pudo añadir la copia sin adjuntos ni volver a poner el original. Sigue en la copia del mensaje de este ordenador, si se descargó: guarda sus adjuntos desde ahí.
 
-manage-detach-this-message-isnt-from-this-account = Este mensaje no es de esta cuenta. Vuelve a comprobar la cuenta e inténtalo de nuevo.
+manage-detach-this-message-isnt-from-this-account = Este mensaje no es de esta cuenta. Comprueba la cuenta e inténtalo de nuevo.
 
 # src/manage/extras.rs
 
@@ -1171,7 +1171,7 @@ manage-status-connecting-to-your-mailbox = Conectando con tu buzón…
 
 manage-status-finish-protons-check-in-the-window = Termina la comprobación de Proton en la ventana que se abrió…
 
-manage-status-cannot-access-saved-credentials = No se puede acceder a las credenciales guardadas
+manage-status-cannot-access-saved-credentials = No se puede leer el inicio de sesión guardado
 
 manage-status-sign-in-needs-attention = El inicio de sesión necesita atención
 
@@ -1191,15 +1191,15 @@ manage-status-push-notifications = Notificaciones push
 
 manage-status-this-mailbox-gets-no-new-mail = Este buzón no recibe notificaciones de correo nuevo hasta que Proton acepte este dispositivo: con las notificaciones push activadas, las búsquedas de correo nuevo no lo anuncian. Elige Reintentar o desactiva las notificaciones push para que las búsquedas vuelvan a anunciar el correo nuevo.
 
-manage-status-your-draft-has-been-kept-check = Se ha conservado tu borrador. Comprueba tu inicio de sesión, los destinatarios y los ajustes del servidor de salida antes de volver a enviarlo.
+manage-status-your-draft-has-been-kept-check = Tu borrador se conserva. Comprueba tu inicio de sesión, los destinatarios y el servidor de salida, y vuelve a enviarlo.
 
-manage-status-the-server-is-limiting-how-much = El servidor está limitando cuánto puede descargar esta cuenta, algo que Gmail hace tras un uso intenso. Las comprobaciones y descargas en segundo plano se pausan y se reanudan solas; el correo en caché sigue disponible y abrir un mensaje sigue funcionando.
+manage-status-the-server-is-limiting-how-much = El servidor está limitando cuánto puede descargar esta cuenta, como hace Gmail tras un uso intenso. Las comprobaciones y descargas se pausan y se reanudan solas; el correo de aquí y abrir mensajes siguen funcionando.
 
-manage-status-allow-picacho-to-access-your-system = Permite que Picacho acceda al llavero del sistema y elige Reintentar. Si faltan las credenciales guardadas, vuelve a iniciar sesión. Las comprobaciones automáticas están en pausa para este buzón.
+manage-status-allow-picacho-to-access-your-system = Permite que Picacho use el llavero del sistema y elige Reintentar. Si falta el inicio de sesión guardado, vuelve a iniciar sesión. Las comprobaciones están en pausa para este buzón.
 
-manage-status-the-server-could-not-accept-your = El servidor no pudo aceptar tu inicio de sesión. Vuelve a iniciar sesión con tu proveedor o actualiza tu contraseña de aplicación. Las comprobaciones automáticas están en pausa para este buzón.
+manage-status-the-server-could-not-accept-your = El servidor rechazó tu inicio de sesión. Vuelve a iniciar sesión o actualiza tu contraseña de aplicación. Las comprobaciones están en pausa para este buzón.
 
-manage-status-check-your-connection-and-server-settings = Comprueba tu conexión y los ajustes del servidor y vuelve a intentarlo. Tu correo en caché sigue disponible. Las comprobaciones automáticas se reintentarán según el calendario de este buzón.
+manage-status-check-your-connection-and-server-settings = Comprueba tu conexión y los ajustes del servidor y vuelve a intentarlo. El correo de aquí se puede seguir leyendo, y las comprobaciones siguen el calendario de este buzón.
 
 manage-status-todays-background-download-allowance = Se agotó la cuota de descarga en segundo plano de hoy para esta cuenta; se reanuda a las { $local }
 
@@ -1248,17 +1248,17 @@ manage-store-cannot-access-the-system-keychain-2 = No se puede acceder al llaver
 
 manage-store-the-keychain-entry-is-missing-locked = Falta la entrada del llavero, está bloqueada o se denegó el acceso
 
-manage-store-saved-credentials-could-not-be-read = No se pudieron leer las credenciales guardadas
+manage-store-saved-credentials-could-not-be-read = No se pudo leer el inicio de sesión guardado
 
 manage-store-a-part-of-a-keychain-entry = Falta una parte de una entrada del llavero
 
 manage-store-the-keychain-entry-is-locked-or = La entrada del llavero está bloqueada o se denegó el acceso
 
-manage-store-could-not-securely-save-to-the = No se pudo guardar de forma segura en el llavero del sistema
+manage-store-could-not-securely-save-to-the = No se pudo guardar en el llavero del sistema
 
 manage-store-could-not-remove-a-keychain-entry = No se pudo quitar una entrada del llavero
 
-manage-store-could-not-securely-save-credentials-to = No se pudieron guardar de forma segura las credenciales en el llavero del sistema
+manage-store-could-not-securely-save-credentials-to = No se pudo guardar el inicio de sesión en el llavero del sistema
 
 # src/manage/subscriptions.rs
 

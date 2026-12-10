@@ -55,7 +55,7 @@ tools-exported-wkd-files-for-address-put = { $n ->
 
 tools-publishing-your-public-key-on = Publishing your public key on { $server }…
 
-tools-published-your-public-key-on-it = Published your public key on { $host } — it is listed right away.
+tools-published-your-public-key-on-it = Published your public key on { $host }. It's listed right away.
 
 tools-hide = Hide
 
@@ -80,7 +80,7 @@ tools-delete-attachment = Delete Attachment…
 
 tools-more = More
 
-tools-opened-windows-default-apps-to-picacho = Opened Windows Default apps to Picacho — click Set default there to finish.
+tools-opened-windows-default-apps-to-picacho = Opened Windows Default apps to Picacho. Click Set default there to finish.
 
 tools-picacho-is-now-your-default-email = Picacho is now your default email app for mailto: links, .eml and .msg files.
 
@@ -102,7 +102,7 @@ tools-you-have-no-openpgp-key-of = You have no OpenPGP key of your own to publis
 
 tools-you-have-no-openpgp-key-of-2 = You have no OpenPGP key of your own to export.
 
-tools-could-not-set-default-email-app = Could not set default email app (xdg-mime / xdg-settings not available).
+tools-could-not-set-default-email-app = Couldn't set the default email app (xdg-mime / xdg-settings not available).
 
 tools-choose-your-default-email-app-in = Choose your default email app in your phone's Settings.
 

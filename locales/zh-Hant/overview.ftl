@@ -18,7 +18,7 @@ overview-brief-inbox-and-needs = 收件匣中有 { $unread } 等待處理，而�
 overview-brief-read-but-needs = 你已處理完所有郵件，不過最新的摘要找到 { $needs }。
 overview-brief-all-read = { $inbox }中的郵件都已讀。
 overview-brief-inbox-word = 收件匣
-overview-brief-all-quiet = 你已處理完所有郵件，今天沒有需要你處理的事。
+overview-brief-all-quiet = 今天沒有需要你處理的事。
 overview-brief-replies = { $count ->
     [one] 一封回覆
    *[other] { $count } 封回覆

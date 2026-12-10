@@ -92,7 +92,7 @@ manage-backend-this-accounts-mail-is-not-encrypted = Os e-mails desta conta não
 
 manage-backend-this-message-is-encrypted-remove-this = Esta mensagem está criptografada. Remova esta conta Pinal e adicione-a novamente para que o Picacho receba suas chaves de criptografia.
 
-manage-backend-the-server-omitted-requested-headers-cached = O servidor omitiu cabeçalhos solicitados; os e-mails em cache foram mantidos. Atualize para tentar de novo.
+manage-backend-the-server-omitted-requested-headers-cached = O servidor deixou de fora alguns cabeçalhos; os e-mails daqui são mantidos. Atualize para tentar de novo.
 
 manage-backend-the-server-reset-this-mailboxs-message = O servidor redefiniu as identidades das mensagens desta caixa de correio. Atualize esta caixa de correio.
 
@@ -492,7 +492,7 @@ manage-detach-the-original-message-was-put-back = Não foi possível adicionar a
 
 manage-detach-the-original-couldnt-be-put-back = Não foi possível adicionar a cópia sem anexos, nem recolocar o original. Ele ainda está na cópia da mensagem deste computador, se foi baixada: salve os anexos de lá.
 
-manage-detach-this-message-isnt-from-this-account = Esta mensagem não é desta conta. Verifique a conta novamente e tente de novo.
+manage-detach-this-message-isnt-from-this-account = Esta mensagem não é desta conta. Verifique a conta e tente de novo.
 
 manage-extras-the-sender-didnt-ask-for-a = O remetente não pediu confirmação de leitura.
 
@@ -1073,7 +1073,7 @@ manage-status-connecting-to-your-mailbox = Conectando à sua caixa de correio…
 
 manage-status-finish-protons-check-in-the-window = Conclua a verificação do Proton na janela que abriu…
 
-manage-status-cannot-access-saved-credentials = Não foi possível acessar as credenciais salvas
+manage-status-cannot-access-saved-credentials = Não foi possível ler o login salvo
 
 manage-status-sign-in-needs-attention = O login precisa de atenção
 
@@ -1093,15 +1093,15 @@ manage-status-push-notifications = Notificações push
 
 manage-status-this-mailbox-gets-no-new-mail = Esta caixa de correio não recebe notificações de novos e-mails até o Proton aceitar este dispositivo: com as notificações push ativadas, as verificações de novos e-mails não os anunciam. Escolha Tentar novamente, ou desative as Notificações push para que as verificações voltem a anunciar novos e-mails.
 
-manage-status-your-draft-has-been-kept-check = Seu rascunho foi mantido. Verifique seu login, o destinatário e os ajustes do servidor de saída antes de enviar novamente.
+manage-status-your-draft-has-been-kept-check = Seu rascunho está mantido. Verifique seu login, os destinatários e o servidor de saída e envie novamente.
 
-manage-status-the-server-is-limiting-how-much = O servidor está limitando quanto esta conta pode baixar, o que o Gmail faz após uso intenso. As verificações e downloads em segundo plano pausam e retomam sozinhos; os e-mails em cache continuam disponíveis, e abrir uma mensagem ainda funciona.
+manage-status-the-server-is-limiting-how-much = O servidor está limitando quanto esta conta pode baixar, como o Gmail faz após uso intenso. As verificações e downloads pausam e retomam sozinhos; os e-mails daqui e abrir mensagens continuam funcionando.
 
-manage-status-allow-picacho-to-access-your-system = Permita que o Picacho acesse o chaveiro do seu sistema e escolha Tentar novamente. Se as credenciais salvas estiverem ausentes, entre novamente. As verificações automáticas estão pausadas para esta caixa de correio.
+manage-status-allow-picacho-to-access-your-system = Permita que o Picacho use o chaveiro do sistema e escolha Tentar novamente. Se o login salvo estiver ausente, entre novamente. As verificações estão pausadas para esta caixa de correio.
 
-manage-status-the-server-could-not-accept-your = O servidor não conseguiu aceitar seu login. Entre novamente com seu provedor ou atualize sua senha de app. As verificações automáticas estão pausadas para esta caixa de correio.
+manage-status-the-server-could-not-accept-your = O servidor recusou seu login. Entre novamente ou atualize sua senha de app. As verificações estão pausadas para esta caixa de correio.
 
-manage-status-check-your-connection-and-server-settings = Verifique sua conexão e os ajustes do servidor e tente novamente. Seus e-mails em cache continuam disponíveis. As verificações automáticas tentarão de novo no horário desta caixa de correio.
+manage-status-check-your-connection-and-server-settings = Verifique sua conexão e os ajustes do servidor e tente novamente. Os e-mails daqui continuam legíveis, e as verificações seguem o horário desta caixa de correio.
 
 manage-status-todays-background-download-allowance = A cota de download em segundo plano de hoje para esta conta acabou; ela retoma em { $local }
 
@@ -1148,17 +1148,17 @@ manage-store-cannot-access-the-system-keychain-2 = Não foi possível acessar o 
 
 manage-store-the-keychain-entry-is-missing-locked = A entrada do chaveiro está ausente, bloqueada, ou o acesso foi negado
 
-manage-store-saved-credentials-could-not-be-read = Não foi possível ler as credenciais salvas
+manage-store-saved-credentials-could-not-be-read = Não foi possível ler o login salvo
 
 manage-store-a-part-of-a-keychain-entry = Uma parte de uma entrada do chaveiro está ausente
 
 manage-store-the-keychain-entry-is-locked-or = A entrada do chaveiro está bloqueada, ou o acesso foi negado
 
-manage-store-could-not-securely-save-to-the = Não foi possível salvar com segurança no chaveiro do sistema
+manage-store-could-not-securely-save-to-the = Não foi possível salvar no chaveiro do sistema
 
 manage-store-could-not-remove-a-keychain-entry = Não foi possível remover uma entrada do chaveiro
 
-manage-store-could-not-securely-save-credentials-to = Não foi possível salvar as credenciais com segurança no chaveiro do sistema
+manage-store-could-not-securely-save-credentials-to = Não foi possível salvar o login no chaveiro do sistema
 
 manage-subscriptions-the-senders-request-to-unsubscribe-couldnt = Não foi possível verificar a solicitação de cancelamento de assinatura do remetente.
 

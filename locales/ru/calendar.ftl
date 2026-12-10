@@ -87,7 +87,7 @@ calendar-note = Учесть
 
 calendar-you-answered = Вы ответили: { $verb }
 
-calendar-the-organizer-was-told = { $verb } — организатор уведомлён
+calendar-the-organizer-was-told = { $verb }, и организатор уведомлён
 
 calendar-removed-from-your-calendar = Удалено из вашего календаря
 

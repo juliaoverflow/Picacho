@@ -30,7 +30,7 @@ tools-exported-wkd-files-for-address-put =
        *[other] קובצי WKD עבור { $n } כתובות יוצאו
     }: העבירו את תוכן התיקייה של כל דומיין ({ $domains }) לשורש האינטרנט של אותו דומיין.
 tools-publishing-your-public-key-on = מפרסם את המפתח הציבורי שלכם ב-{ $server }…
-tools-published-your-public-key-on-it = המפתח הציבורי שלכם פורסם ב-{ $host } — הוא רשום מיד.
+tools-published-your-public-key-on-it = המפתח הציבורי שלכם פורסם ב-{ $host }. הוא רשום מיד.
 tools-hide = הסתרה
 tools-preview = תצוגה מקדימה
 tools-open = פתיחה
@@ -43,7 +43,7 @@ tools-detach = ניתוק…
 
 tools-delete-attachment = מחיקת הקובץ המצורף…
 tools-more = עוד
-tools-opened-windows-default-apps-to-picacho = אפליקציות ברירת המחדל של Windows נפתחו על Picacho — לחצו שם על "הגדרה כברירת מחדל" כדי לסיים.
+tools-opened-windows-default-apps-to-picacho = אפליקציות ברירת המחדל של Windows נפתחו על Picacho. לחצו שם על "הגדרה כברירת מחדל" כדי לסיים.
 tools-picacho-is-now-your-default-email = Picacho הוא עכשיו אפליקציית הדואר המוגדרת כברירת מחדל שלכם עבור קישורי mailto: וקובצי ‎.eml ו-‎.msg.
 tools-in-apple-mail-choose-settings-general = ב-Apple Mail, בחרו Settings ← General ← Default email reader ← Picacho.
 tools-couldnt-read-svg-image = לא ניתן לקרוא את תמונת ה-SVG: { $error }

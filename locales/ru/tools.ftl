@@ -53,7 +53,7 @@ tools-exported-wkd-files-for-address-put = Экспортированы файл
 
 tools-publishing-your-public-key-on = Публикация вашего открытого ключа на { $server }…
 
-tools-published-your-public-key-on-it = Ваш открытый ключ опубликован на { $host } — он сразу внесён в список.
+tools-published-your-public-key-on-it = Ваш открытый ключ опубликован на { $host }. Он сразу внесён в список.
 
 tools-hide = Скрыть
 
@@ -75,7 +75,7 @@ tools-delete-attachment = Удалить вложение…
 
 tools-more = Ещё
 
-tools-opened-windows-default-apps-to-picacho = Открыты «Приложения по умолчанию» Windows на Picacho — нажмите там «Установить по умолчанию», чтобы завершить.
+tools-opened-windows-default-apps-to-picacho = Открыты «Приложения по умолчанию» Windows на Picacho. Нажмите там «Установить по умолчанию», чтобы завершить.
 
 tools-picacho-is-now-your-default-email = Теперь Picacho — ваша почтовая программа по умолчанию для ссылок mailto: и файлов .eml и .msg.
 

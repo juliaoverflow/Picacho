@@ -31,7 +31,7 @@ android-saving-isnt-available-yet = Saving isn't available yet
 
 android-couldnt-save-the-file = Couldn't save the file
 
-android-could-not-open-the-browser = Could not open the browser
+android-could-not-open-the-browser = Couldn't open the browser
 
 android-proton-wants-to-check-that-its = Proton wants to check that it's you, but its check couldn't be shown.
 
@@ -68,7 +68,7 @@ ios-verify-that-its-you = Verify that it's you
 
 ios-sign-in-cancelled = Sign-in cancelled.
 
-main-cannot-find-the-application-data-directory = Cannot find the application data directory
+main-cannot-find-the-application-data-directory = Can't find the app's data folder
 
 main-picacho-is-already-running-but-isnt = Picacho is already running but isn't responding. Quit it, then open Picacho again.
 main-no-such-profile = There is no profile called “{ $name }”. The profiles are: { $profiles }.

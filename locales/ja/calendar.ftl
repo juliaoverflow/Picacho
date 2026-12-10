@@ -87,7 +87,7 @@ calendar-note = メモ
 
 calendar-you-answered = 回答: { $verb }
 
-calendar-the-organizer-was-told = { $verb } — 主催者に通知しました
+calendar-the-organizer-was-told = { $verb }、主催者に通知しました
 
 calendar-removed-from-your-calendar = カレンダーから削除しました
 

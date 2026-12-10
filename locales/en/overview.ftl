@@ -30,7 +30,7 @@ overview-brief-read-but-needs = You're all caught up, though the latest digest f
 # $inbox is the link "inbox"
 overview-brief-all-read = Everything in your { $inbox } is read.
 overview-brief-inbox-word = inbox
-overview-brief-all-quiet = You're all caught up. Nothing is waiting on you today.
+overview-brief-all-quiet = Nothing is waiting on you today.
 
 # "2 replies"
 overview-brief-replies = { $count ->

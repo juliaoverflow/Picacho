@@ -127,7 +127,7 @@ fn a_server_cannot_weaken_the_password_settings() {
         let mut b = f.bundle.clone();
         change(b.slots[0].kdf.as_mut().unwrap());
         let error = unlock_with_password(&b, &f.password).unwrap_err();
-        assert!(error.to_string().contains("not allowed"), "{error}");
+        assert!(error.to_string().contains("aren't allowed"), "{error}");
     }
 }
 

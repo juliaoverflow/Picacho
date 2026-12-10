@@ -23,7 +23,7 @@ overview-brief-inbox-and-needs = { $count ->
 overview-brief-read-but-needs = Estás al día, aunque el último resumen diario encontró { $needs }.
 overview-brief-all-read = Todo lo de tu { $inbox } está leído.
 overview-brief-inbox-word = bandeja de entrada
-overview-brief-all-quiet = Estás al día. Hoy no hay nada esperándote.
+overview-brief-all-quiet = Hoy no hay nada esperándote.
 
 overview-brief-replies = { $count ->
     [one] una respuesta

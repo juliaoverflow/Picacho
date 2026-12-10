@@ -543,7 +543,7 @@ sync-imap-the-server-has-no-folder = На сервере нет папки «{ $
 
 sync-imap-invalid-imap-starttls-response = Недопустимый ответ IMAP STARTTLS
 
-sync-imap-imap-starttls-was-rejected-credentials-were = IMAP STARTTLS отклонён; учётные данные не отправлялись
+sync-imap-imap-starttls-was-rejected-credentials-were = IMAP STARTTLS отклонён; ваш пароль не отправлялся
 
 sync-imap-unexpected-data-following-starttls = Неожиданные данные после STARTTLS
 
@@ -551,7 +551,7 @@ sync-imap-rights-are-written-as-letters-rfc = Права записываютс�
 
 sync-imap-enter-a-name-for-the-label = Введите название метки.
 
-sync-imap-labels-on-this-server-cant-contain = Метки на этом сервере не могут содержать пробелы, диакритические знаки и ( ) {"{"} {"}"} % * " \ ] — попробуйте «{ $suggestion }».
+sync-imap-labels-on-this-server-cant-contain = Метки на этом сервере не могут содержать пробелы, диакритические знаки и ( ) {"{"} {"}"} % * " \ ]. Попробуйте «{ $suggestion }».
 
 sync-imap-is-used-by-mail-apps-themselves = «{ $label }» используется самими почтовыми приложениями. Выберите другое название.
 
@@ -559,7 +559,7 @@ sync-imap-is-one-of-gmails-own-labels = «{ $label }» — одна из соб�
 
 sync-imap-invalid-mailbox-name-from-the-server = Недопустимое имя почтового ящика от сервера
 
-sync-imap-the-server-did-not-supply-a = Сервер не передал допустимый UIDVALIDITY; кэшированная почта сохранена.
+sync-imap-the-server-did-not-supply-a = Сервер не прислал допустимый UIDVALIDITY; почта здесь сохранена.
 
 sync-imap-invalid-imap-fetch = Недопустимый IMAP FETCH
 
@@ -1036,7 +1036,7 @@ sync-mime-attachment-detached-note = Вложение «{ $name }» ({ $size }, 
 
 sync-mime-choose-attachments-to-remove = Выберите вложения для удаления.
 
-sync-mime-the-attachment-is-no-longer-in = Вложения больше нет в этом сообщении. Откройте сообщение снова и повторите попытку.
+sync-mime-the-attachment-is-no-longer-in = Вложения больше нет в этом сообщении. Откройте сообщение снова.
 
 sync-mime-only-attachments-can-be-removed = Из сообщения можно удалять только вложения, а не его текст.
 
@@ -1180,7 +1180,7 @@ sync-oauth-the-sign-in-didnt-allow-everything = Вход не разрешил �
 
 sync-oauth-could-not-reach-pinal-accounts-check = Не удалось связаться с Pinal Accounts. Проверьте подключение.
 
-sync-oauth-pinal-accounts-is-not-answering-sign = Pinal Accounts сейчас не отвечает на запросы входа.
+sync-oauth-pinal-accounts-is-not-answering-sign = Pinal Accounts не отвечает на запросы входа.
 
 sync-oauth-pinal-accounts-is-misconfigured = Pinal Accounts настроен неверно
 
@@ -1209,9 +1209,9 @@ sync-oauth-sign-in-was-cancelled = Вход был отменён.
 
 sync-oauth-sign-in-was-declined = Вход отклонён: { $error }
 
-sync-oauth-sign-in-complete-you-can-return = Вход выполнен. Можно вернуться в Picacho.
+sync-oauth-sign-in-complete-you-can-return = Вход выполнен. Вернитесь в Picacho.
 
-sync-oauth-sign-in-could-not-be-completed = Не удалось завершить вход. Вернитесь в Picacho и повторите попытку.
+sync-oauth-sign-in-could-not-be-completed = Вход не удался. Вернитесь в Picacho и повторите попытку.
 
 sync-oauth-none-named = не названы
 
@@ -1249,7 +1249,7 @@ sync-pop-duplicate-pop3-uidl-identity-or-message = Повторяющийся и
 
 sync-pop-doesnt-offer-encryption-stls-on-port = { $host } не предлагает шифрование (STLS) на порту { $port }; Picacho не будет входить на него. Используйте порт 995 с TLS с самого начала.
 
-sync-pop-the-pop3-server-refused-to-start = Сервер POP3 отказался начать шифрование (STLS); учётные данные не отправлялись
+sync-pop-the-pop3-server-refused-to-start = Сервер POP3 отказался начать шифрование (STLS); ваш пароль не отправлялся
 
 sync-pop-unexpected-data-from-the-pop3-server = Неожиданные данные от сервера POP3 до начала шифрования
 
@@ -1724,7 +1724,7 @@ sync-smtp-the-server-refused-the-message = Сервер отклонил соо�
 
 sync-smtp-the-server-couldnt-fetch-the-message = Серверу не удалось получить сообщение для отправки: { $explained }
 
-sync-smtp-smtp-delivery-failed-your-draft-has = Не удалась доставка SMTP. Ваш черновик сохранён; проверьте настройки сервера и учётной записи.
+sync-smtp-smtp-delivery-failed-your-draft-has = Не удалась отправка по SMTP. Черновик сохранён; проверьте настройки сервера и учётной записи.
 
 sync-smtp-the-server-refused-to-send-from-2 = Сервер отказался отправлять с { $from }: { $explained }
 

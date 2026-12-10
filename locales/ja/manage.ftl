@@ -73,7 +73,7 @@ manage-backend-this-accounts-mail-is-not-encrypted = このアカウントのメ
 
 manage-backend-this-message-is-encrypted-remove-this = このメッセージは暗号化されています。Picacho が暗号化鍵を受け取れるよう、この Pinal アカウントを削除してもう一度追加してください。
 
-manage-backend-the-server-omitted-requested-headers-cached = サーバーが要求したヘッダーを返しませんでした。キャッシュされたメールは保持されています。再試行するには更新してください。
+manage-backend-the-server-omitted-requested-headers-cached = サーバーが一部のヘッダーを返しませんでした。ここにあるメールは保持されています。更新してもう一度お試しください。
 
 manage-backend-the-server-reset-this-mailboxs-message = サーバーがこのメールボックスのメッセージ ID をリセットしました。このメールボックスを更新してください。
 
@@ -467,7 +467,7 @@ manage-detach-the-original-message-was-put-back = 添付ファイルなしのコ
 
 manage-detach-the-original-couldnt-be-put-back = 添付ファイルなしのコピーを追加できず、元のメッセージも戻せませんでした。ダウンロード済みであれば、このコンピューター上のメッセージのコピーに残っているので、そこから添付ファイルを保存してください。
 
-manage-detach-this-message-isnt-from-this-account = このメッセージはこのアカウントのものではありません。アカウントをもう一度確認してから、再試行してください。
+manage-detach-this-message-isnt-from-this-account = このメッセージはこのアカウントのものではありません。アカウントを確認してから、もう一度お試しください。
 
 manage-extras-the-sender-didnt-ask-for-a = 差出人は開封確認を求めていません。
 
@@ -1048,7 +1048,7 @@ manage-status-connecting-to-your-mailbox = メールボックスに接続中…
 
 manage-status-finish-protons-check-in-the-window = 開いたウィンドウで Proton の確認を完了してください…
 
-manage-status-cannot-access-saved-credentials = 保存された認証情報にアクセスできません
+manage-status-cannot-access-saved-credentials = 保存されたサインイン情報を読み取れません
 
 manage-status-sign-in-needs-attention = サインインに対応が必要です
 
@@ -1068,15 +1068,15 @@ manage-status-push-notifications = プッシュ通知
 
 manage-status-this-mailbox-gets-no-new-mail = Proton がこのデバイスを受け入れるまで、このメールボックスには新着メールの通知が届きません。プッシュ通知がオンの間は、メールの確認で新着が通知されないためです。「再試行」を選ぶか、プッシュ通知をオフにして、確認時に再び新着メールが通知されるようにしてください。
 
-manage-status-your-draft-has-been-kept-check = 下書きは保持されています。もう一度送信する前に、サインイン、宛先、送信サーバーの設定を確認してください。
+manage-status-your-draft-has-been-kept-check = 下書きは保持されています。サインイン、宛先、送信サーバーを確認してから、もう一度送信してください。
 
-manage-status-the-server-is-limiting-how-much = サーバーがこのアカウントのダウンロード量を制限しています。Gmail では大量に使用した後にこうなります。バックグラウンドでの確認とダウンロードは自動的に一時停止・再開されます。キャッシュされたメールは引き続き利用でき、メッセージを開くこともできます。
+manage-status-the-server-is-limiting-how-much = Gmail が大量の使用後に行うように、サーバーがこのアカウントのダウンロード量を制限しています。確認とダウンロードは自動的に一時停止・再開されます。ここにあるメールやメッセージを開く操作はそのまま使えます。
 
-manage-status-allow-picacho-to-access-your-system = Picacho にシステムのキーチェーンへのアクセスを許可してから、「再試行」を選んでください。保存された認証情報がない場合は、もう一度サインインしてください。このメールボックスの自動確認は一時停止しています。
+manage-status-allow-picacho-to-access-your-system = Picacho にシステムのキーチェーンの使用を許可してから、「再試行」を選んでください。保存されたサインイン情報がない場合は、もう一度サインインしてください。このメールボックスの確認は一時停止しています。
 
-manage-status-the-server-could-not-accept-your = サーバーがサインインを受け付けませんでした。プロバイダーでもう一度サインインするか、アプリパスワードを更新してください。このメールボックスの自動確認は一時停止しています。
+manage-status-the-server-could-not-accept-your = サーバーがサインインを拒否しました。もう一度サインインするか、アプリパスワードを更新してください。このメールボックスの確認は一時停止しています。
 
-manage-status-check-your-connection-and-server-settings = 接続とサーバーの設定を確認してから、もう一度お試しください。キャッシュされたメールは引き続き利用できます。自動確認はこのメールボックスのスケジュールに従って再試行されます。
+manage-status-check-your-connection-and-server-settings = 接続とサーバーの設定を確認してから、もう一度お試しください。ここにあるメールは引き続き読めます。確認はこのメールボックスのスケジュールどおりに続きます。
 
 manage-status-todays-background-download-allowance = このアカウントの今日のバックグラウンドダウンロード量の上限に達しました。{ $local } に再開します
 
@@ -1120,17 +1120,17 @@ manage-store-cannot-access-the-system-keychain-2 = システムのキーチェ�
 
 manage-store-the-keychain-entry-is-missing-locked = キーチェーンの項目がないか、ロックされているか、アクセスが拒否されました
 
-manage-store-saved-credentials-could-not-be-read = 保存された認証情報を読み取れませんでした
+manage-store-saved-credentials-could-not-be-read = 保存されたサインイン情報を読み取れませんでした
 
 manage-store-a-part-of-a-keychain-entry = キーチェーンの項目の一部がありません
 
 manage-store-the-keychain-entry-is-locked-or = キーチェーンの項目がロックされているか、アクセスが拒否されました
 
-manage-store-could-not-securely-save-to-the = システムのキーチェーンに安全に保存できませんでした
+manage-store-could-not-securely-save-to-the = システムのキーチェーンに保存できませんでした
 
 manage-store-could-not-remove-a-keychain-entry = キーチェーンの項目を削除できませんでした
 
-manage-store-could-not-securely-save-credentials-to = システムのキーチェーンに認証情報を安全に保存できませんでした
+manage-store-could-not-securely-save-credentials-to = システムのキーチェーンにサインイン情報を保存できませんでした
 
 manage-subscriptions-the-senders-request-to-unsubscribe-couldnt = 差出人の配信停止リクエストを検証できませんでした。
 

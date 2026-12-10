@@ -17,7 +17,7 @@ manage-translate-key-needed = { $service } asks for an API key: set { $variable 
 
 manage-translate-quota = The { $service } API key has used up its quota for now.
 
-manage-translate-busy = { $service } is taking too many requests right now. Try again later.
+manage-translate-busy = { $service } is getting too many requests. Try again later.
 
 manage-translate-answered = { $service } answered with error { $status }.
 

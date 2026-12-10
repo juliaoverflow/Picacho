@@ -16,7 +16,7 @@ manage-translate-key-needed = { $service } demande une clé d'API : définissez 
 
 manage-translate-quota = La clé d'API de { $service } a épuisé son quota pour le moment.
 
-manage-translate-busy = { $service } reçoit trop de requêtes en ce moment. Réessayez plus tard.
+manage-translate-busy = { $service } reçoit trop de requêtes. Réessayez plus tard.
 
 manage-translate-answered = { $service } a répondu avec l'erreur { $status }.
 

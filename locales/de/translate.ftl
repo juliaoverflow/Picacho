@@ -15,7 +15,7 @@ manage-translate-key-needed = { $service } verlangt einen API-Schlüssel: Setzen
 
 manage-translate-quota = Der API-Schlüssel für { $service } hat sein Kontingent vorerst aufgebraucht.
 
-manage-translate-busy = { $service } erhält gerade zu viele Anfragen. Versuchen Sie es später erneut.
+manage-translate-busy = { $service } erhält zu viele Anfragen. Versuchen Sie es später erneut.
 
 manage-translate-answered = { $service } antwortete mit Fehler { $status }.
 

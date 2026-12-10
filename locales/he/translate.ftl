@@ -8,7 +8,7 @@ manage-translate-key-refused = { $service } דחה את מפתח ה-API שלו.
 
 manage-translate-key-needed = { $service } דורש מפתח API: הגדירו את { $variable } בהגדרות ← מפתחים.
 manage-translate-quota = מפתח ה-API של { $service } מיצה את המכסה שלו לעת עתה.
-manage-translate-busy = { $service } מקבל יותר מדי בקשות כרגע. נסו שוב מאוחר יותר.
+manage-translate-busy = { $service } מקבל יותר מדי בקשות. נסו שוב מאוחר יותר.
 manage-translate-answered = { $service } השיב עם שגיאה { $status }.
 
 manage-translate-answered-with = { $service } השיב עם שגיאה { $status }: { $message }

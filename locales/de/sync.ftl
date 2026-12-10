@@ -531,7 +531,7 @@ sync-imap-the-server-has-no-folder = Der Server hat keinen Ordner { $label }.
 
 sync-imap-invalid-imap-starttls-response = Ungültige IMAP-STARTTLS-Antwort
 
-sync-imap-imap-starttls-was-rejected-credentials-were = IMAP STARTTLS wurde abgelehnt; Zugangsdaten wurden nicht gesendet
+sync-imap-imap-starttls-was-rejected-credentials-were = IMAP STARTTLS wurde abgelehnt; Ihr Passwort wurde nicht gesendet
 
 sync-imap-unexpected-data-following-starttls = Unerwartete Daten nach STARTTLS
 
@@ -539,7 +539,7 @@ sync-imap-rights-are-written-as-letters-rfc = Rechte werden als Buchstaben gesch
 
 sync-imap-enter-a-name-for-the-label = Geben Sie einen Namen für das Label ein.
 
-sync-imap-labels-on-this-server-cant-contain = Labels auf diesem Server dürfen keine Leerzeichen, Akzente oder ( ) {"{"} {"}"} % * " \ ] enthalten — versuchen Sie „{ $suggestion }“.
+sync-imap-labels-on-this-server-cant-contain = Labels auf diesem Server dürfen keine Leerzeichen, Akzente oder ( ) {"{"} {"}"} % * " \ ] enthalten. Versuchen Sie „{ $suggestion }“.
 
 sync-imap-is-used-by-mail-apps-themselves = „{ $label }“ wird von E-Mail-Apps selbst verwendet. Wählen Sie einen anderen Namen.
 
@@ -547,7 +547,7 @@ sync-imap-is-one-of-gmails-own-labels = „{ $label }“ ist eines der eigenen L
 
 sync-imap-invalid-mailbox-name-from-the-server = Ungültiger Postfachname vom Server
 
-sync-imap-the-server-did-not-supply-a = Der Server hat keine gültige UIDVALIDITY geliefert; zwischengespeicherte E-Mails wurden behalten.
+sync-imap-the-server-did-not-supply-a = Der Server hat keine gültige UIDVALIDITY gesendet; die E-Mails hier bleiben erhalten.
 
 sync-imap-invalid-imap-fetch = Ungültiges IMAP FETCH
 
@@ -1030,7 +1030,7 @@ sync-mime-attachment-detached-note = Der Anhang „{ $name }“ ({ $size }, { $k
 
 sync-mime-choose-attachments-to-remove = Wählen Sie die zu entfernenden Anhänge.
 
-sync-mime-the-attachment-is-no-longer-in = Der Anhang ist nicht mehr in dieser Nachricht. Öffnen Sie die Nachricht erneut und versuchen Sie es noch einmal.
+sync-mime-the-attachment-is-no-longer-in = Der Anhang ist nicht mehr in dieser Nachricht. Öffnen Sie die Nachricht erneut.
 
 sync-mime-only-attachments-can-be-removed = Nur Anhänge können aus einer Nachricht entfernt werden, nicht ihr Text.
 
@@ -1144,7 +1144,7 @@ sync-oauth-could-not-open-the-system-browser = Der Browser des Systems konnte ni
 
 sync-oauth-sign-in-cancelled = Anmeldung abgebrochen.
 
-sync-oauth-sign-in-timed-out-please-try = Zeitüberschreitung bei der Anmeldung. Bitte versuchen Sie es erneut.
+sync-oauth-sign-in-timed-out-please-try = Zeitüberschreitung bei der Anmeldung. Versuchen Sie es erneut.
 
 sync-oauth-the-sign-in-answered-for-another = Die Anmeldung antwortete für einen anderen Server ({ $given }); es wurde nichts angemeldet.
 
@@ -1174,7 +1174,7 @@ sync-oauth-the-sign-in-didnt-allow-everything = Die Anmeldung hat nicht alles er
 
 sync-oauth-could-not-reach-pinal-accounts-check = Pinal Accounts war nicht erreichbar. Prüfen Sie Ihre Verbindung.
 
-sync-oauth-pinal-accounts-is-not-answering-sign = Pinal Accounts beantwortet gerade keine Anmeldeanfragen.
+sync-oauth-pinal-accounts-is-not-answering-sign = Pinal Accounts beantwortet keine Anmeldeanfragen.
 
 sync-oauth-pinal-accounts-is-misconfigured = Pinal Accounts ist falsch konfiguriert
 
@@ -1184,9 +1184,9 @@ sync-oauth-pinal-accounts-answered-for-another-account = Pinal Accounts hat für
 
 sync-oauth-has-no-pinal-mail-address-pinal = { $account } hat keine Pinal-Mail-Adresse. Pinal Mail ist für Konten, die mit einer @{ $domain }-Adresse erstellt wurden.
 
-sync-oauth-pinal-did-not-let-picacho-stay = Pinal hat Picacho nicht angemeldet bleiben lassen. Bitte versuchen Sie es erneut.
+sync-oauth-pinal-did-not-let-picacho-stay = Pinal hat Picacho nicht angemeldet bleiben lassen. Versuchen Sie es erneut.
 
-sync-oauth-sign-in-failed-at-the-token = Die Anmeldung ist beim Token-Schritt fehlgeschlagen ({ $status }: { $code }{ $aadsts }). Bitte versuchen Sie es erneut.
+sync-oauth-sign-in-failed-at-the-token = Die Anmeldung ist beim Token-Schritt fehlgeschlagen ({ $status }: { $code }{ $aadsts }). Versuchen Sie es erneut.
 
 sync-oauth-provider-did-not-return-an-access = Der Anbieter hat kein Zugriffstoken zurückgegeben
 
@@ -1203,9 +1203,9 @@ sync-oauth-sign-in-was-cancelled = Die Anmeldung wurde abgebrochen.
 
 sync-oauth-sign-in-was-declined = Die Anmeldung wurde abgelehnt: { $error }
 
-sync-oauth-sign-in-complete-you-can-return = Anmeldung abgeschlossen. Sie können zu Picacho zurückkehren.
+sync-oauth-sign-in-complete-you-can-return = Angemeldet. Kehren Sie zu Picacho zurück.
 
-sync-oauth-sign-in-could-not-be-completed = Die Anmeldung konnte nicht abgeschlossen werden. Kehren Sie zu Picacho zurück und versuchen Sie es erneut.
+sync-oauth-sign-in-could-not-be-completed = Die Anmeldung ist fehlgeschlagen. Kehren Sie zu Picacho zurück und versuchen Sie es erneut.
 
 sync-oauth-none-named = keiner genannt
 
@@ -1243,7 +1243,7 @@ sync-pop-duplicate-pop3-uidl-identity-or-message = Doppelte POP3-UIDL-Kennung od
 
 sync-pop-doesnt-offer-encryption-stls-on-port = { $host } bietet auf Port { $port } keine Verschlüsselung (STLS) an; Picacho meldet sich dort nicht an. Verwenden Sie Port 995 mit TLS von Anfang an.
 
-sync-pop-the-pop3-server-refused-to-start = Der POP3-Server hat abgelehnt, die Verschlüsselung (STLS) zu starten; Zugangsdaten wurden nicht gesendet
+sync-pop-the-pop3-server-refused-to-start = Der POP3-Server hat abgelehnt, die Verschlüsselung (STLS) zu starten; Ihr Passwort wurde nicht gesendet
 
 sync-pop-unexpected-data-from-the-pop3-server = Unerwartete Daten vom POP3-Server vor Beginn der Verschlüsselung
 
@@ -1718,7 +1718,7 @@ sync-smtp-the-server-refused-the-message = Der Server hat die Nachricht abgelehn
 
 sync-smtp-the-server-couldnt-fetch-the-message = Der Server konnte die zu sendende Nachricht nicht abrufen: { $explained }
 
-sync-smtp-smtp-delivery-failed-your-draft-has = SMTP-Zustellung fehlgeschlagen. Ihr Entwurf wurde behalten; prüfen Sie die Server- und Kontoeinstellungen.
+sync-smtp-smtp-delivery-failed-your-draft-has = SMTP-Versand fehlgeschlagen. Ihr Entwurf bleibt erhalten; prüfen Sie die Server- und Kontoeinstellungen.
 
 sync-smtp-the-server-refused-to-send-from-2 = Der Server hat abgelehnt, von { $from } zu senden: { $explained }
 

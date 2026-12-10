@@ -699,7 +699,7 @@ ui-choose-where-your-mail-lives = Wählen Sie, wo Ihre E-Mails liegen.
 
 ui-another-provider = Anderer Anbieter
 
-ui-enter-your-address-and-well-find = Geben Sie Ihre Adresse ein, und wir finden die Einstellungen.
+ui-enter-your-address-and-well-find = Geben Sie Ihre Adresse ein, und Picacho findet die Einstellungen.
 
 ui-sign-in-to = Bei { $label } anmelden
 
@@ -711,7 +711,7 @@ ui-sign-in-with-your-browser-picacho = Melden Sie sich in Ihrem Browser an. Pica
 
 ui-sign-in = Anmelden
 
-ui-we-couldnt-find-your-settings-enter = Wir konnten Ihre Einstellungen nicht finden. Geben Sie sie unten ein.
+ui-we-couldnt-find-your-settings-enter = Picacho konnte Ihre Einstellungen nicht finden. Geben Sie sie unten ein.
 
 ui-connect-with-an-app-password-from = Verbinden Sie sich mit einem App-Passwort aus den Sicherheitseinstellungen Ihres Kontos.
 
@@ -931,7 +931,7 @@ ui-desktop-widget = Desktop-Widget
 
 ui-help = Hilfe
 
-ui-something-went-wrong-while-doing-this = Dabei ist etwas schiefgegangen. Bitte versuchen Sie es erneut.
+ui-something-went-wrong-while-doing-this = Das hat nicht geklappt. Versuchen Sie es erneut.
 
 ui-thousands-separator = .
 

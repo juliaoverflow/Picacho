@@ -88,7 +88,7 @@ calendar-note = Noter
 
 calendar-you-answered = Vous avez répondu : { $verb }
 
-calendar-the-organizer-was-told = { $verb } — l'organisateur a été prévenu
+calendar-the-organizer-was-told = { $verb }, et l'organisateur a été prévenu
 
 calendar-removed-from-your-calendar = Retiré de votre agenda
 

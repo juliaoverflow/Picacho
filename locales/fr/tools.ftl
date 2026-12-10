@@ -58,7 +58,7 @@ tools-exported-wkd-files-for-address-put =
 
 tools-publishing-your-public-key-on = Publication de votre clé publique sur { $server }…
 
-tools-published-your-public-key-on-it = Votre clé publique est publiée sur { $host } — elle est listée immédiatement.
+tools-published-your-public-key-on-it = Votre clé publique est publiée sur { $host }. Elle est listée immédiatement.
 
 tools-hide = Masquer
 
@@ -80,7 +80,7 @@ tools-delete-attachment = Supprimer la pièce jointe…
 
 tools-more = Plus
 
-tools-opened-windows-default-apps-to-picacho = Applications par défaut de Windows ouvertes sur Picacho — cliquez sur Définir par défaut pour terminer.
+tools-opened-windows-default-apps-to-picacho = Applications par défaut de Windows ouvertes sur Picacho. Cliquez sur Définir par défaut pour terminer.
 
 tools-picacho-is-now-your-default-email = Picacho est désormais votre app de messagerie par défaut pour les liens mailto: et les fichiers .eml et .msg.
 

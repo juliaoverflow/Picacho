@@ -73,7 +73,7 @@ manage-backend-this-accounts-mail-is-not-encrypted = Почта этой учё�
 
 manage-backend-this-message-is-encrypted-remove-this = Это сообщение зашифровано. Удалите эту учётную запись Pinal и добавьте её снова, чтобы Picacho получил ваши ключи шифрования.
 
-manage-backend-the-server-omitted-requested-headers-cached = Сервер не передал запрошенные заголовки; кэшированная почта сохранена. Обновите, чтобы повторить.
+manage-backend-the-server-omitted-requested-headers-cached = Сервер не передал некоторые заголовки; почта здесь сохранена. Обновите, чтобы повторить.
 
 manage-backend-the-server-reset-this-mailboxs-message = Сервер сбросил идентификаторы сообщений этого почтового ящика. Обновите этот почтовый ящик.
 
@@ -1063,7 +1063,7 @@ manage-status-connecting-to-your-mailbox = Подключение к вашем�
 
 manage-status-finish-protons-check-in-the-window = Завершите проверку Proton в открывшемся окне…
 
-manage-status-cannot-access-saved-credentials = Нет доступа к сохранённым учётным данным
+manage-status-cannot-access-saved-credentials = Не удаётся прочитать сохранённые данные входа
 
 manage-status-sign-in-needs-attention = Вход требует внимания
 
@@ -1083,15 +1083,15 @@ manage-status-push-notifications = Push-уведомления
 
 manage-status-this-mailbox-gets-no-new-mail = Этот почтовый ящик не получает уведомлений о новой почте, пока Proton не примет это устройство: при включённых push-уведомлениях проверки новой почты о ней не сообщают. Нажмите «Повторить» или выключите push-уведомления, чтобы проверки снова сообщали о новой почте.
 
-manage-status-your-draft-has-been-kept-check = Ваш черновик сохранён. Проверьте вход, получателя и настройки сервера исходящей почты, прежде чем отправлять снова.
+manage-status-your-draft-has-been-kept-check = Черновик сохранён. Проверьте вход, получателей и сервер исходящей почты, затем отправьте снова.
 
-manage-status-the-server-is-limiting-how-much = Сервер ограничивает объём, который эта учётная запись может загружать, — Gmail делает так после интенсивного использования. Фоновые проверки и загрузки приостанавливаются и возобновляются сами; кэшированная почта остаётся доступной, а открытие сообщения по-прежнему работает.
+manage-status-the-server-is-limiting-how-much = Сервер ограничивает объём загрузки для этой учётной записи, как Gmail делает после интенсивного использования. Проверки и загрузки приостанавливаются и возобновляются сами; почта здесь и открытие сообщений по-прежнему работают.
 
-manage-status-allow-picacho-to-access-your-system = Разрешите Picacho доступ к системной связке ключей, затем нажмите «Повторить». Если сохранённых учётных данных нет, войдите снова. Автоматические проверки для этого почтового ящика приостановлены.
+manage-status-allow-picacho-to-access-your-system = Разрешите Picacho использовать системную связку ключей, затем нажмите «Повторить». Если сохранённых данных входа нет, войдите снова. Проверки для этого почтового ящика приостановлены.
 
-manage-status-the-server-could-not-accept-your = Сервер не смог принять ваш вход. Войдите снова у своего провайдера или обновите пароль приложения. Автоматические проверки для этого почтового ящика приостановлены.
+manage-status-the-server-could-not-accept-your = Сервер отклонил ваш вход. Войдите снова или обновите пароль приложения. Проверки для этого почтового ящика приостановлены.
 
-manage-status-check-your-connection-and-server-settings = Проверьте подключение и настройки сервера и повторите попытку. Кэшированная почта остаётся доступной. Автоматические проверки будут повторяться по расписанию этого почтового ящика.
+manage-status-check-your-connection-and-server-settings = Проверьте подключение и настройки сервера и повторите попытку. Почту здесь можно читать, а проверки идут по расписанию этого почтового ящика.
 
 manage-status-todays-background-download-allowance = Сегодняшний лимит фоновой загрузки для этой учётной записи исчерпан; она возобновится { $local }
 
@@ -1135,17 +1135,17 @@ manage-store-cannot-access-the-system-keychain-2 = Нет доступа к си
 
 manage-store-the-keychain-entry-is-missing-locked = Запись в связке ключей отсутствует, заблокирована или доступ к ней запрещён
 
-manage-store-saved-credentials-could-not-be-read = Не удалось прочитать сохранённые учётные данные
+manage-store-saved-credentials-could-not-be-read = Не удалось прочитать сохранённые данные входа
 
 manage-store-a-part-of-a-keychain-entry = Часть записи в связке ключей отсутствует
 
 manage-store-the-keychain-entry-is-locked-or = Запись в связке ключей заблокирована или доступ к ней запрещён
 
-manage-store-could-not-securely-save-to-the = Не удалось безопасно сохранить в системной связке ключей
+manage-store-could-not-securely-save-to-the = Не удалось сохранить в системной связке ключей
 
 manage-store-could-not-remove-a-keychain-entry = Не удалось удалить запись из связки ключей
 
-manage-store-could-not-securely-save-credentials-to = Не удалось безопасно сохранить учётные данные в системной связке ключей
+manage-store-could-not-securely-save-credentials-to = Не удалось сохранить данные входа в системной связке ключей
 
 manage-subscriptions-the-senders-request-to-unsubscribe-couldnt = Не удалось проверить запрос отправителя на отписку.
 

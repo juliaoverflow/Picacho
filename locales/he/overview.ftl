@@ -31,7 +31,7 @@ overview-brief-read-but-needs = אין חדש אצלכם, אם כי התקציר
 
 overview-brief-all-read = { $inbox } שלכם נקי: הכול נקרא.
 overview-brief-inbox-word = הדואר הנכנס
-overview-brief-all-quiet = אין חדש אצלכם. דבר אינו ממתין לכם היום.
+overview-brief-all-quiet = דבר אינו ממתין לכם היום.
 
 overview-brief-replies =
     { $count ->

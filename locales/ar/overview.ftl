@@ -30,7 +30,7 @@ overview-brief-inbox-and-needs = { $count ->
 overview-brief-read-but-needs = لا جديد لديك، لكن آخر ملخص وجد { $needs }.
 overview-brief-all-read = كل ما في { $inbox } مقروء.
 overview-brief-inbox-word = الوارد
-overview-brief-all-quiet = لا جديد لديك. لا شيء بانتظارك اليوم.
+overview-brief-all-quiet = لا شيء بانتظارك اليوم.
 overview-brief-replies = { $count ->
     [one] ردًّا
     [two] ردّين

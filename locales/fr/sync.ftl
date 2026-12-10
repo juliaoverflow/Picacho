@@ -551,7 +551,7 @@ sync-imap-the-server-has-no-folder = Le serveur n'a pas de dossier { $label }.
 
 sync-imap-invalid-imap-starttls-response = Réponse IMAP STARTTLS non valide
 
-sync-imap-imap-starttls-was-rejected-credentials-were = IMAP STARTTLS a été rejeté ; les identifiants n'ont pas été envoyés
+sync-imap-imap-starttls-was-rejected-credentials-were = IMAP STARTTLS a été refusé ; votre mot de passe n'a pas été envoyé
 
 sync-imap-unexpected-data-following-starttls = Données inattendues après STARTTLS
 
@@ -559,7 +559,7 @@ sync-imap-rights-are-written-as-letters-rfc = Les droits s'écrivent sous forme 
 
 sync-imap-enter-a-name-for-the-label = Saisissez un nom pour l'étiquette.
 
-sync-imap-labels-on-this-server-cant-contain = Les étiquettes de ce serveur ne peuvent pas contenir d'espaces, d'accents ni ( ) {"{"} {"}"} % * " \ ] — essayez « { $suggestion } ».
+sync-imap-labels-on-this-server-cant-contain = Les étiquettes de ce serveur ne peuvent pas contenir d'espaces, d'accents ni ( ) {"{"} {"}"} % * " \ ]. Essayez « { $suggestion } ».
 
 sync-imap-is-used-by-mail-apps-themselves = « { $label } » est utilisé par les apps de messagerie elles-mêmes. Choisissez un autre nom.
 
@@ -567,7 +567,7 @@ sync-imap-is-one-of-gmails-own-labels = « { $label } » est l'une des étiquett
 
 sync-imap-invalid-mailbox-name-from-the-server = Nom de boîte aux lettres non valide provenant du serveur
 
-sync-imap-the-server-did-not-supply-a = Le serveur n'a pas fourni de UIDVALIDITY valide ; le courrier en cache a été conservé.
+sync-imap-the-server-did-not-supply-a = Le serveur n'a envoyé aucun UIDVALIDITY valide ; le courrier ici est conservé.
 
 sync-imap-invalid-imap-fetch = IMAP FETCH non valide
 
@@ -1056,7 +1056,7 @@ sync-mime-attachment-detached-note = La pièce jointe « { $name } » ({ $size }
 
 sync-mime-choose-attachments-to-remove = Choisissez les pièces jointes à supprimer.
 
-sync-mime-the-attachment-is-no-longer-in = La pièce jointe n'est plus dans ce message. Rouvrez le message et réessayez.
+sync-mime-the-attachment-is-no-longer-in = La pièce jointe n'est plus dans ce message. Rouvrez le message.
 
 sync-mime-only-attachments-can-be-removed = Seules les pièces jointes peuvent être retirées d'un message, pas son texte.
 
@@ -1170,7 +1170,7 @@ sync-oauth-could-not-open-the-system-browser = Impossible d'ouvrir le navigateur
 
 sync-oauth-sign-in-cancelled = Connexion annulée.
 
-sync-oauth-sign-in-timed-out-please-try = La connexion a expiré. Veuillez réessayer.
+sync-oauth-sign-in-timed-out-please-try = La connexion a expiré. Réessayez.
 
 sync-oauth-the-sign-in-answered-for-another = La connexion a répondu pour un autre serveur ({ $given }) ; personne n'a été connecté.
 
@@ -1200,7 +1200,7 @@ sync-oauth-the-sign-in-didnt-allow-everything = La connexion n'a pas autorisé t
 
 sync-oauth-could-not-reach-pinal-accounts-check = Impossible de joindre Pinal Accounts. Vérifiez votre connexion.
 
-sync-oauth-pinal-accounts-is-not-answering-sign = Pinal Accounts ne répond pas aux demandes de connexion pour le moment.
+sync-oauth-pinal-accounts-is-not-answering-sign = Pinal Accounts ne répond pas aux demandes de connexion.
 
 sync-oauth-pinal-accounts-is-misconfigured = Pinal Accounts est mal configuré
 
@@ -1210,9 +1210,9 @@ sync-oauth-pinal-accounts-answered-for-another-account = Pinal Accounts a répon
 
 sync-oauth-has-no-pinal-mail-address-pinal = { $account } n'a pas d'adresse Pinal Mail. Pinal Mail est destiné aux comptes créés avec une adresse @{ $domain }.
 
-sync-oauth-pinal-did-not-let-picacho-stay = Pinal n'a pas permis à Picacho de rester connecté. Veuillez réessayer.
+sync-oauth-pinal-did-not-let-picacho-stay = Pinal n'a pas permis à Picacho de rester connecté. Réessayez.
 
-sync-oauth-sign-in-failed-at-the-token = La connexion a échoué à l'étape du jeton ({ $status } : { $code }{ $aadsts }). Veuillez réessayer.
+sync-oauth-sign-in-failed-at-the-token = La connexion a échoué à l'étape du jeton ({ $status } : { $code }{ $aadsts }). Réessayez.
 
 sync-oauth-provider-did-not-return-an-access = Le fournisseur n'a pas renvoyé de jeton d'accès
 
@@ -1230,9 +1230,9 @@ sync-oauth-sign-in-was-cancelled = La connexion a été annulée.
 
 sync-oauth-sign-in-was-declined = La connexion a été refusée : { $error }
 
-sync-oauth-sign-in-complete-you-can-return = Connexion terminée. Vous pouvez retourner dans Picacho.
+sync-oauth-sign-in-complete-you-can-return = Connexion établie. Retournez dans Picacho.
 
-sync-oauth-sign-in-could-not-be-completed = La connexion n'a pas pu être terminée. Retournez dans Picacho et réessayez.
+sync-oauth-sign-in-could-not-be-completed = La connexion a échoué. Retournez dans Picacho et réessayez.
 
 sync-oauth-none-named = aucun nommé
 
@@ -1270,7 +1270,7 @@ sync-pop-duplicate-pop3-uidl-identity-or-message = Identité POP3 UIDL ou numér
 
 sync-pop-doesnt-offer-encryption-stls-on-port = { $host } ne propose pas le chiffrement (STLS) sur le port { $port } ; Picacho ne s'y connectera pas. Utilisez le port 995 avec TLS dès le départ.
 
-sync-pop-the-pop3-server-refused-to-start = Le serveur POP3 a refusé de démarrer le chiffrement (STLS) ; les identifiants n'ont pas été envoyés
+sync-pop-the-pop3-server-refused-to-start = Le serveur POP3 a refusé de démarrer le chiffrement (STLS) ; votre mot de passe n'a pas été envoyé
 
 sync-pop-unexpected-data-from-the-pop3-server = Données inattendues du serveur POP3 avant le début du chiffrement
 
@@ -1746,7 +1746,7 @@ sync-smtp-the-server-refused-the-message = Le serveur a refusé le message : { $
 
 sync-smtp-the-server-couldnt-fetch-the-message = Le serveur n'a pas pu récupérer le message à envoyer : { $explained }
 
-sync-smtp-smtp-delivery-failed-your-draft-has = La remise SMTP a échoué. Votre brouillon a été conservé ; vérifiez les réglages du serveur et du compte.
+sync-smtp-smtp-delivery-failed-your-draft-has = L'envoi SMTP a échoué. Votre brouillon est conservé ; vérifiez les réglages du serveur et du compte.
 
 sync-smtp-the-server-refused-to-send-from-2 = Le serveur a refusé d'envoyer depuis { $from } : { $explained }
 

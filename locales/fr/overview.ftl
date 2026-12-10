@@ -38,7 +38,7 @@ overview-brief-all-read = Tout ce qui est dans votre { $inbox } est lu.
 
 overview-brief-inbox-word = boîte de réception
 
-overview-brief-all-quiet = Vous êtes à jour. Rien ne vous attend aujourd'hui.
+overview-brief-all-quiet = Rien ne vous attend aujourd'hui.
 
 overview-brief-replies =
     { $count ->

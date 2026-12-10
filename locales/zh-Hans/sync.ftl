@@ -307,7 +307,7 @@ sync-imap-the-server-has-no-folder = 服务器没有 { $label } 文件夹。
 
 sync-imap-invalid-imap-starttls-response = 无效的 IMAP STARTTLS 回应
 
-sync-imap-imap-starttls-was-rejected-credentials-were = IMAP STARTTLS 遭拒绝，未发送登录凭证
+sync-imap-imap-starttls-was-rejected-credentials-were = IMAP STARTTLS 遭拒绝，未发送你的密码
 
 sync-imap-unexpected-data-following-starttls = STARTTLS 之后出现非预期的数据
 
@@ -323,7 +323,7 @@ sync-imap-is-one-of-gmails-own-labels = “{ $label }”是 Gmail 本身的标�
 
 sync-imap-invalid-mailbox-name-from-the-server = 服务器传来无效的邮箱名称
 
-sync-imap-the-server-did-not-supply-a = 服务器未提供有效的 UIDVALIDITY，已保留缓存的邮件。
+sync-imap-the-server-did-not-supply-a = 服务器未发送有效的 UIDVALIDITY，这里的邮件已保留。
 
 sync-imap-invalid-imap-fetch = 无效的 IMAP FETCH
 
@@ -806,7 +806,7 @@ sync-mime-attachment-detached-note = 附件“{ $name }”（{ $size }，{ $kind
 
 sync-mime-choose-attachments-to-remove = 请选择要移除的附件。
 
-sync-mime-the-attachment-is-no-longer-in = 此附件已不在这封邮件中，请重新打开邮件后再试一次。
+sync-mime-the-attachment-is-no-longer-in = 此附件已不在这封邮件中，请重新打开邮件。
 
 sync-mime-only-attachments-can-be-removed = 只能移除邮件中的附件，无法移除邮件内文。
 
@@ -957,7 +957,7 @@ sync-oauth-the-sign-in-didnt-allow-everything = 这次登录没有允许 Picacho
 
 sync-oauth-could-not-reach-pinal-accounts-check = 无法连接到 Pinal Accounts，请检查网络连接。
 
-sync-oauth-pinal-accounts-is-not-answering-sign = Pinal Accounts 目前没有回应登录要求。
+sync-oauth-pinal-accounts-is-not-answering-sign = Pinal Accounts 没有回应登录要求。
 
 sync-oauth-pinal-accounts-is-misconfigured = Pinal Accounts 设置有误
 
@@ -986,9 +986,9 @@ sync-oauth-sign-in-was-cancelled = 登录已取消。
 
 sync-oauth-sign-in-was-declined = 登录遭拒：{ $error }
 
-sync-oauth-sign-in-complete-you-can-return = 登录完成，您可以回到 Picacho。
+sync-oauth-sign-in-complete-you-can-return = 已登录，请回到 Picacho。
 
-sync-oauth-sign-in-could-not-be-completed = 无法完成登录，请回到 Picacho 再试一次。
+sync-oauth-sign-in-could-not-be-completed = 登录失败，请回到 Picacho 再试一次。
 
 sync-oauth-none-named = 未指定
 
@@ -1028,7 +1028,7 @@ sync-pop-duplicate-pop3-uidl-identity-or-message = 重复的 POP3 UIDL 识别码
 
 sync-pop-doesnt-offer-encryption-stls-on-port = { $host } 在连接端口 { $port } 上不提供加密（STLS），Picacho 不会登录。请使用连接端口 995 并从一开始就使用 TLS。
 
-sync-pop-the-pop3-server-refused-to-start = POP3 服务器拒绝启动加密（STLS），未发送认证数据
+sync-pop-the-pop3-server-refused-to-start = POP3 服务器拒绝启动加密（STLS），未发送你的密码
 
 sync-pop-unexpected-data-from-the-pop3-server = 加密启动前收到 POP3 服务器传来的非预期数据
 
@@ -1455,7 +1455,7 @@ sync-smtp-the-outgoing-server-refused-ehlo = 发件服务器拒绝 EHLO：{ $exp
 sync-smtp-refused-the-sign-in-with = { $host } 拒绝以 { $name } 登录：{ $why }
 sync-smtp-the-server-refused-the-message = 服务器拒绝了这封邮件：{ $explained }
 sync-smtp-the-server-couldnt-fetch-the-message = 服务器无法取得要发送的邮件：{ $explained }
-sync-smtp-smtp-delivery-failed-your-draft-has = SMTP 投递失败。你的草稿已保留；请检查服务器和账号设置。
+sync-smtp-smtp-delivery-failed-your-draft-has = SMTP 发送失败。你的草稿已保留；请检查服务器和账号设置。
 sync-smtp-the-server-refused-to-send-from-2 = 服务器拒绝以 { $from } 发信：{ $explained }
 sync-smtp-encrypted-mail-with-bcc-cant-be = 含有密件副本的加密邮件无法透过 { $service } 发送，否则会泄漏谁收到密件副本。请分别发送给他们，或关闭加密。
 sync-stream-mail-server-response-exceeds-the-32 = 邮件服务器的回应超过 32 MB 的工作阶段指令上限

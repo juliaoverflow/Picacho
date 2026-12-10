@@ -93,7 +93,7 @@ manage-backend-this-accounts-mail-is-not-encrypted = Die E-Mails dieses Kontos s
 
 manage-backend-this-message-is-encrypted-remove-this = Diese Nachricht ist verschlüsselt. Entfernen Sie dieses Pinal-Konto und fügen Sie es erneut hinzu, damit Picacho Ihre Verschlüsselungsschlüssel erhält.
 
-manage-backend-the-server-omitted-requested-headers-cached = Der Server hat angeforderte Header ausgelassen; zwischengespeicherte E-Mails wurden behalten. Aktualisieren Sie, um es erneut zu versuchen.
+manage-backend-the-server-omitted-requested-headers-cached = Der Server hat einige Header ausgelassen; die E-Mails hier bleiben erhalten. Aktualisieren Sie, um es erneut zu versuchen.
 
 manage-backend-the-server-reset-this-mailboxs-message = Der Server hat die Nachrichtenkennungen dieses Postfachs zurückgesetzt. Aktualisieren Sie dieses Postfach.
 
@@ -516,7 +516,7 @@ manage-detach-the-original-message-was-put-back = Die Kopie ohne Anhänge konnte
 
 manage-detach-the-original-couldnt-be-put-back = Die Kopie ohne Anhänge konnte nicht hinzugefügt werden, und das Original konnte nicht zurückgelegt werden. Es ist noch in der Kopie der Nachricht auf diesem Computer, falls sie heruntergeladen wurde: Sichern Sie ihre Anhänge von dort.
 
-manage-detach-this-message-isnt-from-this-account = Diese Nachricht stammt nicht aus diesem Konto. Prüfen Sie das Konto erneut und versuchen Sie es noch einmal.
+manage-detach-this-message-isnt-from-this-account = Diese Nachricht stammt nicht aus diesem Konto. Prüfen Sie das Konto und versuchen Sie es erneut.
 
 manage-extras-the-sender-didnt-ask-for-a = Der Absender hat keine Lesebestätigung angefordert.
 
@@ -1098,7 +1098,7 @@ manage-status-connecting-to-your-mailbox = Verbindung mit Ihrem Postfach wird he
 
 manage-status-finish-protons-check-in-the-window = Schließen Sie die Prüfung von Proton im geöffneten Fenster ab …
 
-manage-status-cannot-access-saved-credentials = Kein Zugriff auf gespeicherte Zugangsdaten
+manage-status-cannot-access-saved-credentials = Die gespeicherte Anmeldung kann nicht gelesen werden
 
 manage-status-sign-in-needs-attention = Anmeldung braucht Aufmerksamkeit
 
@@ -1118,15 +1118,15 @@ manage-status-push-notifications = Push-Benachrichtigungen
 
 manage-status-this-mailbox-gets-no-new-mail = Dieses Postfach erhält keine Benachrichtigungen über neue E-Mails, bis Proton dieses Gerät akzeptiert: Mit eingeschalteten Push-Benachrichtigungen melden Abrufe neue E-Mails nicht. Wählen Sie „Erneut versuchen“, oder schalten Sie Push-Benachrichtigungen aus, damit Abrufe neue E-Mails wieder melden.
 
-manage-status-your-draft-has-been-kept-check = Ihr Entwurf wurde behalten. Prüfen Sie Ihre Anmeldung, die Empfänger und die Einstellungen des Postausgangsservers, bevor Sie erneut senden.
+manage-status-your-draft-has-been-kept-check = Ihr Entwurf bleibt erhalten. Prüfen Sie Ihre Anmeldung, die Empfänger und den Postausgangsserver und senden Sie dann erneut.
 
-manage-status-the-server-is-limiting-how-much = Der Server begrenzt, wie viel dieses Konto herunterladen kann, was Gmail nach starker Nutzung tut. Abrufe und Downloads im Hintergrund pausieren und laufen von selbst weiter; zwischengespeicherte E-Mails bleiben verfügbar, und das Öffnen einer Nachricht funktioniert weiterhin.
+manage-status-the-server-is-limiting-how-much = Der Server begrenzt, wie viel dieses Konto herunterladen kann, wie Gmail es nach starker Nutzung tut. Abrufe und Downloads pausieren und laufen von selbst weiter; die E-Mails hier und das Öffnen von Nachrichten funktionieren weiterhin.
 
-manage-status-allow-picacho-to-access-your-system = Erlauben Sie Picacho den Zugriff auf den Schlüsselbund Ihres Systems und wählen Sie dann „Erneut versuchen“. Falls die gespeicherten Zugangsdaten fehlen, melden Sie sich erneut an. Automatische Abrufe sind für dieses Postfach pausiert.
+manage-status-allow-picacho-to-access-your-system = Erlauben Sie Picacho, den Schlüsselbund des Systems zu verwenden, und wählen Sie dann „Erneut versuchen“. Falls die gespeicherte Anmeldung fehlt, melden Sie sich erneut an. Abrufe sind für dieses Postfach pausiert.
 
-manage-status-the-server-could-not-accept-your = Der Server konnte Ihre Anmeldung nicht annehmen. Melden Sie sich erneut bei Ihrem Anbieter an oder aktualisieren Sie Ihr App-Passwort. Automatische Abrufe sind für dieses Postfach pausiert.
+manage-status-the-server-could-not-accept-your = Der Server hat Ihre Anmeldung abgelehnt. Melden Sie sich erneut an oder aktualisieren Sie Ihr App-Passwort. Abrufe sind für dieses Postfach pausiert.
 
-manage-status-check-your-connection-and-server-settings = Prüfen Sie Ihre Verbindung und die Servereinstellungen und versuchen Sie es dann erneut. Ihre zwischengespeicherten E-Mails bleiben verfügbar. Automatische Abrufe versuchen es nach dem Zeitplan dieses Postfachs erneut.
+manage-status-check-your-connection-and-server-settings = Prüfen Sie Ihre Verbindung und die Servereinstellungen und versuchen Sie es dann erneut. Die E-Mails hier bleiben lesbar, und Abrufe laufen nach dem Zeitplan dieses Postfachs weiter.
 
 manage-status-todays-background-download-allowance = Das heutige Download-Kontingent im Hintergrund für dieses Konto ist aufgebraucht; es geht weiter um { $local }
 
@@ -1173,17 +1173,17 @@ manage-store-cannot-access-the-system-keychain-2 = Kein Zugriff auf den Schlüss
 
 manage-store-the-keychain-entry-is-missing-locked = Der Schlüsselbundeintrag fehlt, ist gesperrt, oder der Zugriff wurde verweigert
 
-manage-store-saved-credentials-could-not-be-read = Gespeicherte Zugangsdaten konnten nicht gelesen werden
+manage-store-saved-credentials-could-not-be-read = Die gespeicherte Anmeldung konnte nicht gelesen werden
 
 manage-store-a-part-of-a-keychain-entry = Ein Teil eines Schlüsselbundeintrags fehlt
 
 manage-store-the-keychain-entry-is-locked-or = Der Schlüsselbundeintrag ist gesperrt, oder der Zugriff wurde verweigert
 
-manage-store-could-not-securely-save-to-the = Konnte nicht sicher im Schlüsselbund des Systems speichern
+manage-store-could-not-securely-save-to-the = Konnte nicht im Schlüsselbund des Systems speichern
 
 manage-store-could-not-remove-a-keychain-entry = Ein Schlüsselbundeintrag konnte nicht entfernt werden
 
-manage-store-could-not-securely-save-credentials-to = Zugangsdaten konnten nicht sicher im Schlüsselbund des Systems gespeichert werden
+manage-store-could-not-securely-save-credentials-to = Die Anmeldung konnte nicht im Schlüsselbund des Systems gespeichert werden
 
 manage-subscriptions-the-senders-request-to-unsubscribe-couldnt = Die Abmeldeanfrage des Absenders konnte nicht verifiziert werden.
 

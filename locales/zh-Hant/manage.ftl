@@ -86,7 +86,7 @@ manage-backend-this-accounts-mail-is-not-encrypted = 此帳號的郵件未加密
 
 manage-backend-this-message-is-encrypted-remove-this = 此郵件已加密。請移除此 Pinal 帳號後重新新增，讓 Picacho 取得您的加密金鑰。
 
-manage-backend-the-server-omitted-requested-headers-cached = 伺服器省略了要求的標頭；已保留快取的郵件。請重新整理以重試。
+manage-backend-the-server-omitted-requested-headers-cached = 伺服器漏掉了部分標頭；這裡的郵件已保留。請重新整理以重試。
 
 manage-backend-the-server-reset-this-mailboxs-message = 伺服器重設了此信箱的郵件識別資訊。請重新整理此信箱。
 
@@ -526,7 +526,7 @@ manage-detach-the-original-message-was-put-back = 無法新增不含附件的副
 
 manage-detach-the-original-couldnt-be-put-back = 無法新增不含附件的副本，也無法還原原始郵件。如果已下載，它仍在這部裝置的郵件副本中：請從該處儲存其附件。
 
-manage-detach-this-message-isnt-from-this-account = 此郵件不是來自這個帳號。請再次確認帳號後重試。
+manage-detach-this-message-isnt-from-this-account = 此郵件不是來自這個帳號。請確認帳號後重試。
 
 ## src/manage/extras.rs
 
@@ -1148,7 +1148,7 @@ manage-status-connecting-to-your-mailbox = 正在連線到信箱…
 
 manage-status-finish-protons-check-in-the-window = 請在開啟的視窗中完成 Proton 的驗證…
 
-manage-status-cannot-access-saved-credentials = 無法存取已儲存的憑證
+manage-status-cannot-access-saved-credentials = 無法讀取已儲存的登入資訊
 
 manage-status-sign-in-needs-attention = 登入需要處理
 
@@ -1168,15 +1168,15 @@ manage-status-push-notifications = 推播通知
 
 manage-status-this-mailbox-gets-no-new-mail = 在 Proton 接受這部裝置之前，這個信箱不會收到新郵件通知：開啟推播通知時，檢查郵件不會提示有新郵件。請選擇「重試」，或關閉推播通知，讓檢查郵件時再次提示新郵件。
 
-manage-status-your-draft-has-been-kept-check = 您的草稿已保留。再次寄送前，請檢查登入、收件人與寄件伺服器設定。
+manage-status-your-draft-has-been-kept-check = 草稿已保留。請檢查登入、收件人與寄件伺服器，然後再次寄送。
 
-manage-status-the-server-is-limiting-how-much = 伺服器正在限制這個帳號的下載量，Gmail 在大量使用後會這麼做。背景檢查與下載會暫停並自動恢復；快取的郵件仍可使用，開啟郵件也不受影響。
+manage-status-the-server-is-limiting-how-much = 伺服器正在限制這個帳號的下載量，就像 Gmail 在大量使用後那樣。檢查與下載會暫停並自動恢復；這裡的郵件和開啟郵件不受影響。
 
-manage-status-allow-picacho-to-access-your-system = 請允許 Picacho 存取系統鑰匙圈，然後選擇「重試」。如果已儲存的憑證遺失，請重新登入。這個信箱的自動檢查已暫停。
+manage-status-allow-picacho-to-access-your-system = 請允許 Picacho 使用系統鑰匙圈，然後選擇「重試」。如果已儲存的登入資訊遺失，請重新登入。這個信箱的檢查已暫停。
 
-manage-status-the-server-could-not-accept-your = 伺服器無法接受您的登入。請使用您的服務供應商重新登入，或更新應用程式密碼。這個信箱的自動檢查已暫停。
+manage-status-the-server-could-not-accept-your = 伺服器拒絕了您的登入。請重新登入，或更新應用程式密碼。這個信箱的檢查已暫停。
 
-manage-status-check-your-connection-and-server-settings = 請檢查網路連線與伺服器設定，然後再試一次。快取的郵件仍可使用。自動檢查會依這個信箱的排程重試。
+manage-status-check-your-connection-and-server-settings = 請檢查網路連線與伺服器設定，然後再試一次。這裡的郵件仍可閱讀，檢查會依這個信箱的排程繼續。
 
 manage-status-todays-background-download-allowance = 這個帳號今天的背景下載額度已用完，將於 { $local } 恢復
 
@@ -1223,17 +1223,17 @@ manage-store-cannot-access-the-system-keychain-2 = 無法存取系統鑰匙圈�
 
 manage-store-the-keychain-entry-is-missing-locked = 鑰匙圈項目遺失、已鎖定，或存取遭拒
 
-manage-store-saved-credentials-could-not-be-read = 無法讀取已儲存的憑證
+manage-store-saved-credentials-could-not-be-read = 無法讀取已儲存的登入資訊
 
 manage-store-a-part-of-a-keychain-entry = 鑰匙圈項目的一部分遺失
 
 manage-store-the-keychain-entry-is-locked-or = 鑰匙圈項目已鎖定，或存取遭拒
 
-manage-store-could-not-securely-save-to-the = 無法安全地儲存到系統鑰匙圈
+manage-store-could-not-securely-save-to-the = 無法儲存到系統鑰匙圈
 
 manage-store-could-not-remove-a-keychain-entry = 無法移除鑰匙圈項目
 
-manage-store-could-not-securely-save-credentials-to = 無法將憑證安全地儲存到系統鑰匙圈
+manage-store-could-not-securely-save-credentials-to = 無法將登入資訊儲存到系統鑰匙圈
 
 manage-subscriptions-the-senders-request-to-unsubscribe-couldnt = 無法驗證寄件人的取消訂閱要求。
 

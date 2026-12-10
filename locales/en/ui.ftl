@@ -360,7 +360,7 @@ ui-enter-your = Enter your { $to_lowercase }.
 
 ui-added = Added { $email }
 
-ui-this-messages-account-is-not-available = This message's account is not available.
+ui-this-messages-account-is-not-available = This message's account isn't available.
 
 ui-raw-message-saved = Raw message saved
 
@@ -705,7 +705,7 @@ ui-choose-where-your-mail-lives = Choose where your mail lives.
 
 ui-another-provider = Another provider
 
-ui-enter-your-address-and-well-find = Enter your address and we'll find its settings.
+ui-enter-your-address-and-well-find = Enter your address and Picacho finds its settings.
 
 ui-sign-in-to = Sign in to { $label }
 
@@ -717,7 +717,7 @@ ui-sign-in-with-your-browser-picacho = Sign in with your browser. Picacho never 
 
 ui-sign-in = Sign in
 
-ui-we-couldnt-find-your-settings-enter = We couldn't find your settings. Enter them below.
+ui-we-couldnt-find-your-settings-enter = Picacho couldn't find your settings. Enter them below.
 
 ui-connect-with-an-app-password-from = Connect with an app password from your account's security settings.
 
@@ -937,7 +937,7 @@ ui-desktop-widget = Desktop Widget
 
 ui-help = Help
 
-ui-something-went-wrong-while-doing-this = Something went wrong while doing this. Please try again.
+ui-something-went-wrong-while-doing-this = That didn't work. Try again.
 
 # Between each three digits of a large number ("1,234,567"). For a space,
 # write {"\u202F"} (a narrow no-break space) or {"\u00A0"}.

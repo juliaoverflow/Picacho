@@ -61,7 +61,7 @@ manage-automation-too-many-settings = Too many folders are kept from programs to
 
 # src/manage/avatar.rs
 
-manage-avatar-this-image-could-not-be-read = This image could not be read.
+manage-avatar-this-image-could-not-be-read = This image couldn't be read.
 
 # src/manage/backend.rs
 
@@ -106,11 +106,11 @@ manage-backend-client-certificates-are-for-imap-pop3 = Client certificates are f
 
 manage-backend-this-account-signs-in-as-sign = This account signs in as { $owner }: sign in again there.
 
-manage-backend-this-accounts-mail-is-not-encrypted = This account's mail is not encrypted.
+manage-backend-this-accounts-mail-is-not-encrypted = This account's mail isn't encrypted.
 
 manage-backend-this-message-is-encrypted-remove-this = This message is encrypted. Remove this Pinal account and add it again so Picacho receives your encryption keys.
 
-manage-backend-the-server-omitted-requested-headers-cached = The server omitted requested headers; cached mail has been kept. Refresh to retry.
+manage-backend-the-server-omitted-requested-headers-cached = The server left out some headers; mail here is kept. Refresh to try again.
 
 manage-backend-the-server-reset-this-mailboxs-message = The server reset this mailbox's message identities. Refresh this mailbox.
 
@@ -124,7 +124,7 @@ manage-backend-this-message-is-no-longer-on = This message is no longer on the P
 
 manage-backend-a-download-failed = A download failed.
 
-manage-backend-the-original-message-is-not-available = The original message is not available offline.
+manage-backend-the-original-message-is-not-available = The original message isn't available offline.
 
 manage-backend-message-no-longer-exists-on-the = Message no longer exists on the server
 
@@ -144,7 +144,7 @@ manage-backend-the-folder-is-no-longer-on = The folder “{ $folder }” is no l
 
 manage-backend-this-server-doesnt-allow-new-labels = This server doesn't allow new labels in “{ $folder }”.
 
-manage-backend-could-not-download-messages-from-their = Could not download messages from their mailbox. Refresh that mailbox first.
+manage-backend-could-not-download-messages-from-their = Couldn't download messages from their mailbox. Refresh that mailbox first.
 
 manage-backend-this-sender-offers-no-way-to = This sender offers no way to unsubscribe.
 
@@ -496,7 +496,7 @@ manage-crl-files-theres-no-such-revocation-list = There's no such revocation lis
 
 manage-crl-files-its-issuers-certificate-isnt-here = { $who }: its issuer's certificate isn't here
 
-manage-crl-files-revoked-s-certificate-has-been-revoked = Revoked: { $who }'s certificate has been revoked.
+manage-crl-files-revoked-s-certificate-has-been-revoked = Revoked: { $who }'s certificate is revoked.
 
 manage-crl-files-revocation-couldnt-be-checked = Revocation couldn't be checked ({ $reasons }).
 
@@ -504,7 +504,7 @@ manage-crl-files-not-revoked-checked-with-the-certificates = Not revoked: checke
 
 # src/manage/crypto.rs
 
-manage-crypto-these-key-settings-are-not-allowed = These key settings are not allowed.
+manage-crypto-these-key-settings-are-not-allowed = These key settings aren't allowed.
 
 manage-crypto-the-password-slot-has-no-key = The password slot has no key settings.
 
@@ -512,17 +512,17 @@ manage-crypto-bad-salt = Bad salt.
 
 manage-crypto-check-the-recovery-key-it-has = Check the recovery key. It has 56 letters and numbers.
 
-manage-crypto-a-mail-key-could-not-be = A mail key could not be read.
+manage-crypto-a-mail-key-could-not-be = A mail key couldn't be read.
 
-manage-crypto-a-mail-keys-public-half-could = A mail key's public half could not be read.
+manage-crypto-a-mail-keys-public-half-could = A mail key's public half couldn't be read.
 
-manage-crypto-a-mail-key-does-not-match = A mail key does not match its public key.
+manage-crypto-a-mail-key-does-not-match = A mail key doesn't match its public key.
 
 manage-crypto-this-message-is-too-large-to = This message is too large to open.
 
 manage-crypto-this-mail-is-encrypted-enter-your = This mail is encrypted. Enter your Pinal password to read it on this device.
 
-manage-crypto-that-does-not-unlock-your-mail = That does not unlock your mail. If you changed your Pinal password recently, use your previous password or your recovery key.
+manage-crypto-that-does-not-unlock-your-mail = That doesn't unlock your mail. If you changed your Pinal password recently, use your previous password or your recovery key.
 
 # src/manage/dav_accounts.rs
 
@@ -560,7 +560,7 @@ manage-detach-the-original-message-was-put-back = The copy without attachments c
 
 manage-detach-the-original-couldnt-be-put-back = The copy without attachments couldn't be added, and the original couldn't be put back. It's still in this computer's copy of the message, if it was downloaded: save its attachments from there.
 
-manage-detach-this-message-isnt-from-this-account = This message isn't from this account. Check the account again and try again.
+manage-detach-this-message-isnt-from-this-account = This message isn't from this account. Check the account and try again.
 
 # src/manage/extras.rs
 
@@ -610,9 +610,9 @@ manage-forwarding-reading-the-aliass-activity-failed = Reading the alias's activ
 
 manage-forwarding-is-turned-off-at-turn-it = { $email } is turned off at { $label }. Turn it on in Forwarding settings, or choose another address in From.
 
-manage-forwarding-is-not-an-email-address = { $alias } is not an email address
+manage-forwarding-is-not-an-email-address = { $alias } isn't an email address
 
-manage-forwarding-is-not-an-email-address-2 = { $recipient } is not an email address
+manage-forwarding-is-not-an-email-address-2 = { $recipient } isn't an email address
 
 manage-forwarding-mailboxes = Mailboxes
 
@@ -1068,7 +1068,7 @@ manage-smime-signed-by-s-mime-with-a = Signed by { $who } (S/MIME), with a certi
 
 manage-smime-signed-by-s-mime-who-isnt = Signed by { $who } (S/MIME), who isn't the sender shown
 
-manage-smime-signed-by-s-mime-whose-certificate = Signed by { $who } (S/MIME), whose certificate has been revoked
+manage-smime-signed-by-s-mime-whose-certificate = Signed by { $who } (S/MIME), whose certificate is revoked
 
 manage-smime-signed-with-s-mime-by-a = Signed with S/MIME, by a certificate the message doesn't include: it couldn't be checked
 
@@ -1188,7 +1188,7 @@ manage-status-connecting-to-your-mailbox = Connecting to your mailbox…
 
 manage-status-finish-protons-check-in-the-window = Finish Proton's check in the window that opened…
 
-manage-status-cannot-access-saved-credentials = Cannot access saved credentials
+manage-status-cannot-access-saved-credentials = Can't read the saved sign-in
 
 manage-status-sign-in-needs-attention = Sign-in needs attention
 
@@ -1208,15 +1208,15 @@ manage-status-push-notifications = Push notifications
 
 manage-status-this-mailbox-gets-no-new-mail = This mailbox gets no new-mail notifications until Proton accepts this device: with push notifications on, checks for new mail don't announce it. Choose Try Again, or turn Push notifications off to have checks announce new mail again.
 
-manage-status-your-draft-has-been-kept-check = Your draft has been kept. Check your sign-in, recipient, and outgoing server settings before sending again.
+manage-status-your-draft-has-been-kept-check = Your draft is kept. Check your sign-in, recipients and outgoing server, then send again.
 
-manage-status-the-server-is-limiting-how-much = The server is limiting how much this account can download, which Gmail does after heavy use. Background checks and downloads pause and resume on their own; cached mail stays available, and opening a message still works.
+manage-status-the-server-is-limiting-how-much = The server is limiting how much this account can download, as Gmail does after heavy use. Checks and downloads pause and resume on their own; mail here and opening messages still work.
 
-manage-status-allow-picacho-to-access-your-system = Allow Picacho to access your system keychain, then choose Try Again. If the saved credentials are missing, sign in again. Automatic checks are paused for this mailbox.
+manage-status-allow-picacho-to-access-your-system = Allow Picacho to use the system keychain, then choose Try Again. If the saved sign-in is missing, sign in again. Checks are paused for this mailbox.
 
-manage-status-the-server-could-not-accept-your = The server could not accept your sign-in. Sign in again with your provider or update your app password. Automatic checks are paused for this mailbox.
+manage-status-the-server-could-not-accept-your = The server refused your sign-in. Sign in again, or update your app password. Checks are paused for this mailbox.
 
-manage-status-check-your-connection-and-server-settings = Check your connection and server settings, then try again. Your cached mail remains available. Automatic checks will retry on this mailbox's schedule.
+manage-status-check-your-connection-and-server-settings = Check your connection and server settings, then try again. Mail here stays readable, and checks go on at this mailbox's schedule.
 
 manage-status-todays-background-download-allowance = Today's background download allowance for this account is used up; it resumes at { $local }
 
@@ -1245,7 +1245,7 @@ manage-sealed-files-some-files-couldnt-follow = { $count ->
 
 manage-sealed-files-couldnt-keep-track = Couldn't keep track of converting the drafts' files
 
-manage-store-the-server-did-not-supply-a = The server did not supply a valid UIDVALIDITY
+manage-store-the-server-did-not-supply-a = The server sent no valid UIDVALIDITY
 
 manage-store-invalid-mailbox-snapshot = Invalid mailbox snapshot
 
@@ -1261,23 +1261,23 @@ manage-store-a-saved-message-source-is-damaged = A saved message source is damag
 
 manage-store-a-saved-message-source-is-damaged-2 = A saved message source is damaged: it inflates past { $limit } bytes
 
-manage-store-cannot-access-the-system-keychain = Cannot access the system keychain
+manage-store-cannot-access-the-system-keychain = Can't open the system keychain
 
-manage-store-cannot-access-the-system-keychain-2 = Cannot access the system keychain: { $error }
+manage-store-cannot-access-the-system-keychain-2 = Can't open the system keychain: { $error }
 
 manage-store-the-keychain-entry-is-missing-locked = The keychain entry is missing, locked, or access was denied
 
-manage-store-saved-credentials-could-not-be-read = Saved credentials could not be read
+manage-store-saved-credentials-could-not-be-read = The saved sign-in couldn't be read
 
 manage-store-a-part-of-a-keychain-entry = A part of a keychain entry is missing
 
 manage-store-the-keychain-entry-is-locked-or = The keychain entry is locked, or access was denied
 
-manage-store-could-not-securely-save-to-the = Could not securely save to the system keychain
+manage-store-could-not-securely-save-to-the = Couldn't save to the system keychain
 
-manage-store-could-not-remove-a-keychain-entry = Could not remove a keychain entry
+manage-store-could-not-remove-a-keychain-entry = Couldn't remove a keychain entry
 
-manage-store-could-not-securely-save-credentials-to = Could not securely save credentials to the system keychain
+manage-store-could-not-securely-save-credentials-to = Couldn't save the sign-in to the system keychain
 
 # src/manage/subscriptions.rs
 

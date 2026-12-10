@@ -514,7 +514,7 @@ sync-imap-the-server-has-no-folder = サーバーに { $label } フォルダー�
 
 sync-imap-invalid-imap-starttls-response = IMAP の STARTTLS の応答が無効です
 
-sync-imap-imap-starttls-was-rejected-credentials-were = IMAP の STARTTLS が拒否されました。認証情報は送信していません
+sync-imap-imap-starttls-was-rejected-credentials-were = IMAP の STARTTLS が拒否されました。パスワードは送信していません
 
 sync-imap-unexpected-data-following-starttls = STARTTLS の後に予期しないデータがありました
 
@@ -530,7 +530,7 @@ sync-imap-is-one-of-gmails-own-labels = 「{ $label }」は Gmail 独自のラ�
 
 sync-imap-invalid-mailbox-name-from-the-server = サーバーからのメールボックス名が無効です
 
-sync-imap-the-server-did-not-supply-a = サーバーが有効な UIDVALIDITY を返しませんでした。キャッシュされたメールは保持されています。
+sync-imap-the-server-did-not-supply-a = サーバーが有効な UIDVALIDITY を送りませんでした。ここにあるメールは保持されています。
 
 sync-imap-invalid-imap-fetch = IMAP の FETCH が無効です
 
@@ -1001,7 +1001,7 @@ sync-mime-attachment-detached-note = 添付ファイル「{ $name }」（{ $size
 
 sync-mime-choose-attachments-to-remove = 削除する添付ファイルを選んでください。
 
-sync-mime-the-attachment-is-no-longer-in = その添付ファイルはもうこのメッセージにありません。メッセージを開き直してから、もう一度お試しください。
+sync-mime-the-attachment-is-no-longer-in = その添付ファイルはもうこのメッセージにありません。メッセージを開き直してください。
 
 sync-mime-only-attachments-can-be-removed = メッセージから削除できるのは添付ファイルだけで、本文は削除できません。
 
@@ -1145,7 +1145,7 @@ sync-oauth-the-sign-in-didnt-allow-everything = サインインで Picacho が�
 
 sync-oauth-could-not-reach-pinal-accounts-check = Pinal Accounts に接続できませんでした。接続を確認してください。
 
-sync-oauth-pinal-accounts-is-not-answering-sign = Pinal Accounts は現在サインインのリクエストに応答していません。
+sync-oauth-pinal-accounts-is-not-answering-sign = Pinal Accounts がサインインのリクエストに応答していません。
 
 sync-oauth-pinal-accounts-is-misconfigured = Pinal Accounts の設定が正しくありません
 
@@ -1174,9 +1174,9 @@ sync-oauth-sign-in-was-cancelled = サインインはキャンセルされまし
 
 sync-oauth-sign-in-was-declined = サインインが拒否されました: { $error }
 
-sync-oauth-sign-in-complete-you-can-return = サインインが完了しました。Picacho に戻ってください。
+sync-oauth-sign-in-complete-you-can-return = サインインしました。Picacho に戻ってください。
 
-sync-oauth-sign-in-could-not-be-completed = サインインを完了できませんでした。Picacho に戻って、もう一度お試しください。
+sync-oauth-sign-in-could-not-be-completed = サインインに失敗しました。Picacho に戻って、もう一度お試しください。
 
 sync-oauth-none-named = 指定なし
 
@@ -1214,7 +1214,7 @@ sync-pop-duplicate-pop3-uidl-identity-or-message = POP3 の UIDL の識別子ま
 
 sync-pop-doesnt-offer-encryption-stls-on-port = { $host } はポート { $port } で暗号化（STLS）を提供していないため、Picacho はサインインしません。最初から TLS を使うポート 995 を使ってください。
 
-sync-pop-the-pop3-server-refused-to-start = POP3 サーバーが暗号化（STLS）の開始を拒否しました。認証情報は送信していません
+sync-pop-the-pop3-server-refused-to-start = POP3 サーバーが暗号化（STLS）の開始を拒否しました。パスワードは送信していません
 
 sync-pop-unexpected-data-from-the-pop3-server = 暗号化の開始前に POP3 サーバーから予期しないデータがありました
 
@@ -1689,7 +1689,7 @@ sync-smtp-the-server-refused-the-message = サーバーがメッセージを拒�
 
 sync-smtp-the-server-couldnt-fetch-the-message = サーバーが送信するメッセージを取得できませんでした: { $explained }
 
-sync-smtp-smtp-delivery-failed-your-draft-has = SMTP での配信に失敗しました。下書きは保持されています。サーバーとアカウントの設定を確認してください。
+sync-smtp-smtp-delivery-failed-your-draft-has = SMTP での送信に失敗しました。下書きは保持されています。サーバーとアカウントの設定を確認してください。
 
 sync-smtp-the-server-refused-to-send-from-2 = サーバーが { $from } からの送信を拒否しました: { $explained }
 

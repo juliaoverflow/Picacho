@@ -549,7 +549,7 @@ sync-imap-the-server-has-no-folder = El servidor no tiene ninguna carpeta { $lab
 
 sync-imap-invalid-imap-starttls-response = Respuesta IMAP STARTTLS no válida
 
-sync-imap-imap-starttls-was-rejected-credentials-were = Se rechazó IMAP STARTTLS; no se enviaron las credenciales
+sync-imap-imap-starttls-was-rejected-credentials-were = Se rechazó IMAP STARTTLS; tu contraseña no se envió
 
 sync-imap-unexpected-data-following-starttls = Datos inesperados tras STARTTLS
 
@@ -557,7 +557,7 @@ sync-imap-rights-are-written-as-letters-rfc = Los derechos se escriben como letr
 
 sync-imap-enter-a-name-for-the-label = Introduce un nombre para la etiqueta.
 
-sync-imap-labels-on-this-server-cant-contain = Las etiquetas de este servidor no pueden contener espacios, tildes ni ( ) {"{"} {"}"} % * " \ ]; prueba con «{ $suggestion }».
+sync-imap-labels-on-this-server-cant-contain = Las etiquetas de este servidor no pueden contener espacios, tildes ni ( ) {"{"} {"}"} % * " \ ]. Prueba con «{ $suggestion }».
 
 sync-imap-is-used-by-mail-apps-themselves = «{ $label }» lo usan las propias aplicaciones de correo. Elige otro nombre.
 
@@ -565,7 +565,7 @@ sync-imap-is-one-of-gmails-own-labels = «{ $label }» es una de las etiquetas p
 
 sync-imap-invalid-mailbox-name-from-the-server = Nombre de buzón no válido del servidor
 
-sync-imap-the-server-did-not-supply-a = El servidor no proporcionó un UIDVALIDITY válido; se conservó el correo en caché.
+sync-imap-the-server-did-not-supply-a = El servidor no envió un UIDVALIDITY válido; el correo de aquí se conserva.
 
 sync-imap-invalid-imap-fetch = IMAP FETCH no válido
 
@@ -1057,7 +1057,7 @@ sync-mime-attachment-detached-note = El adjunto "{ $name }" ({ $size }, { $kind 
 
 sync-mime-choose-attachments-to-remove = Elige los adjuntos que quieres quitar.
 
-sync-mime-the-attachment-is-no-longer-in = El adjunto ya no está en este mensaje. Vuelve a abrir el mensaje e inténtalo de nuevo.
+sync-mime-the-attachment-is-no-longer-in = El adjunto ya no está en este mensaje. Vuelve a abrir el mensaje.
 
 sync-mime-only-attachments-can-be-removed = De un mensaje solo se pueden quitar los adjuntos, no su texto.
 
@@ -1209,7 +1209,7 @@ sync-oauth-the-sign-in-didnt-allow-everything = El inicio de sesión no permiti�
 
 sync-oauth-could-not-reach-pinal-accounts-check = No se pudo conectar con Pinal Accounts. Comprueba tu conexión.
 
-sync-oauth-pinal-accounts-is-not-answering-sign = Pinal Accounts no está respondiendo a las solicitudes de inicio de sesión en este momento.
+sync-oauth-pinal-accounts-is-not-answering-sign = Pinal Accounts no está respondiendo a las solicitudes de inicio de sesión.
 
 sync-oauth-pinal-accounts-is-misconfigured = Pinal Accounts está mal configurado
 
@@ -1238,9 +1238,9 @@ sync-oauth-sign-in-was-cancelled = Se canceló el inicio de sesión.
 
 sync-oauth-sign-in-was-declined = Se rechazó el inicio de sesión: { $error }
 
-sync-oauth-sign-in-complete-you-can-return = Inicio de sesión completado. Puedes volver a Picacho.
+sync-oauth-sign-in-complete-you-can-return = Sesión iniciada. Vuelve a Picacho.
 
-sync-oauth-sign-in-could-not-be-completed = No se pudo completar el inicio de sesión. Vuelve a Picacho e inténtalo de nuevo.
+sync-oauth-sign-in-could-not-be-completed = Falló el inicio de sesión. Vuelve a Picacho e inténtalo de nuevo.
 
 sync-oauth-none-named = ninguno indicado
 
@@ -1280,7 +1280,7 @@ sync-pop-duplicate-pop3-uidl-identity-or-message = Identidad POP3 UIDL o número
 
 sync-pop-doesnt-offer-encryption-stls-on-port = { $host } no ofrece cifrado (STLS) en el puerto { $port }; Picacho no iniciará sesión en él. Usa el puerto 995 con TLS desde el principio.
 
-sync-pop-the-pop3-server-refused-to-start = El servidor POP3 se negó a iniciar el cifrado (STLS); no se enviaron las credenciales
+sync-pop-the-pop3-server-refused-to-start = El servidor POP3 se negó a iniciar el cifrado (STLS); tu contraseña no se envió
 
 sync-pop-unexpected-data-from-the-pop3-server = Datos inesperados del servidor POP3 antes de que empezara el cifrado
 
@@ -1769,7 +1769,7 @@ sync-smtp-the-server-refused-the-message = El servidor rechazó el mensaje: { $e
 
 sync-smtp-the-server-couldnt-fetch-the-message = El servidor no pudo obtener el mensaje que enviar: { $explained }
 
-sync-smtp-smtp-delivery-failed-your-draft-has = Falló la entrega SMTP. Se conservó tu borrador; comprueba los ajustes del servidor y de la cuenta.
+sync-smtp-smtp-delivery-failed-your-draft-has = Falló el envío SMTP. Tu borrador se conserva; comprueba los ajustes del servidor y de la cuenta.
 
 sync-smtp-the-server-refused-to-send-from-2 = El servidor se negó a enviar desde { $from }: { $explained }
 

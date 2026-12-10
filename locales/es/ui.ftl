@@ -696,7 +696,7 @@ ui-choose-where-your-mail-lives = Elige dónde está tu correo.
 
 ui-another-provider = Otro proveedor
 
-ui-enter-your-address-and-well-find = Introduce tu dirección y buscaremos sus ajustes.
+ui-enter-your-address-and-well-find = Introduce tu dirección y Picacho buscará sus ajustes.
 
 ui-sign-in-to = Iniciar sesión en { $label }
 
@@ -708,7 +708,7 @@ ui-sign-in-with-your-browser-picacho = Inicia sesión con tu navegador. Picacho 
 
 ui-sign-in = Iniciar sesión
 
-ui-we-couldnt-find-your-settings-enter = No encontramos tus ajustes. Introdúcelos abajo.
+ui-we-couldnt-find-your-settings-enter = Picacho no encontró tus ajustes. Introdúcelos abajo.
 
 ui-connect-with-an-app-password-from = Conéctate con una contraseña de aplicación de los ajustes de seguridad de tu cuenta.
 
@@ -928,7 +928,7 @@ ui-desktop-widget = Widget de escritorio
 
 ui-help = Ayuda
 
-ui-something-went-wrong-while-doing-this = Algo salió mal al hacer esto. Vuelve a intentarlo.
+ui-something-went-wrong-while-doing-this = Eso no funcionó. Vuelve a intentarlo.
 
 ui-thousands-separator = {"\u00A0"}
 

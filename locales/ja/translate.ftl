@@ -15,7 +15,7 @@ manage-translate-key-needed = { $service } には API キーが必要です。�
 
 manage-translate-quota = { $service } の API キーは現在、割り当てを使い切っています。
 
-manage-translate-busy = { $service } は現在リクエストが多すぎます。後でもう一度お試しください。
+manage-translate-busy = { $service } へのリクエストが多すぎます。後でもう一度お試しください。
 
 manage-translate-answered = { $service } がエラー { $status } を返しました。
 

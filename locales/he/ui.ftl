@@ -407,13 +407,13 @@ ui-welcome-to-picacho = ברוכים הבאים ל-Picacho
 ui-add-your-email = הוספת הדואר שלכם
 ui-choose-where-your-mail-lives = בחרו היכן הדואר שלכם נמצא.
 ui-another-provider = ספק אחר
-ui-enter-your-address-and-well-find = הזינו את הכתובת שלכם ואנחנו נמצא את ההגדרות שלה.
+ui-enter-your-address-and-well-find = הזינו את הכתובת שלכם ו-Picacho ימצא את ההגדרות שלה.
 ui-sign-in-to = כניסה ל-{ $label }
 ui-picacho-has-your-sign-in-and = ל-Picacho יש את הכניסה שלכם והוא מגדיר את החשבון.
 ui-continue-in-the-browser-window-that = המשיכו בחלון הדפדפן שנפתח הרגע.
 ui-sign-in-with-your-browser-picacho = היכנסו דרך הדפדפן. Picacho לעולם אינו רואה את הסיסמה שלכם.
 ui-sign-in = כניסה
-ui-we-couldnt-find-your-settings-enter = לא הצלחנו למצוא את ההגדרות שלכם. הזינו אותן למטה.
+ui-we-couldnt-find-your-settings-enter = Picacho לא מצא את ההגדרות שלכם. הזינו אותן למטה.
 ui-connect-with-an-app-password-from = התחברו עם סיסמת אפליקציה מהגדרות האבטחה של החשבון שלכם.
 ui-connect-with-an-instead-of-the = התחברו עם { $what } במקום הדפדפן. הוא נשמר במחזיק המפתחות של המערכת.
 ui-youre-all-set = הכול מוכן
@@ -523,7 +523,7 @@ ui-minimize = מזעור
 ui-zoom = זום
 ui-desktop-widget = ווידג'ט שולחן עבודה
 ui-help = עזרה
-ui-something-went-wrong-while-doing-this = משהו השתבש בעת הביצוע. נסו שוב.
+ui-something-went-wrong-while-doing-this = זה לא עבד. נסו שוב.
 
 ui-thousands-separator = ,
 

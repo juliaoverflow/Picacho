@@ -69,4 +69,4 @@ widget-window-tomorrow = Tomorrow
 
 widget-window-picacho-widget = Picacho Widget
 
-widget-window-could-not-open-desktop-widget = Could not open Desktop Widget: { $e }
+widget-window-could-not-open-desktop-widget = Couldn't open Desktop Widget: { $e }

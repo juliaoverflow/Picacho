@@ -11,12 +11,12 @@ sync-proxy-garbled = the proxy's answer wasn't one Picacho understands
 sync-proxy-unsendable = the server's name or the credentials can't be sent to the proxy
 sync-proxy-closed-early = the proxy closed the connection
 sync-proxy-timed-out = timed out
-sync-proxy-proxy-unresolved = the proxy's name could not be resolved
-sync-proxy-unresolved = { $host } could not be resolved
+sync-proxy-proxy-unresolved = the proxy's name couldn't be resolved
+sync-proxy-unresolved = { $host } couldn't be resolved
 sync-proxy-inside = { $host } leads to this computer or its network, which this connection may not reach
-sync-proxy-could-not-connect = Could not connect to { $host }:{ $port }: { $error }
+sync-proxy-could-not-connect = Couldn't connect to { $host }:{ $port }: { $error }
 sync-proxy-proxied-inside = { $host } wasn't asked for through the proxy, which might reach this computer or its network (see Settings → Reading)
-sync-proxy-through-failed = Could not connect to { $host }:{ $port } through the proxy { $proxy }: { $error }
+sync-proxy-through-failed = Couldn't connect to { $host }:{ $port } through the proxy { $proxy }: { $error }
 sync-proxy-unsupported = The proxy { $proxy } is reached over TLS, which mail connections can't use
 
 ## SOCKS replies (RFC 1928)

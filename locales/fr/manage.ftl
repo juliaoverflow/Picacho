@@ -99,7 +99,7 @@ manage-backend-this-accounts-mail-is-not-encrypted = Le courrier de ce compte n'
 
 manage-backend-this-message-is-encrypted-remove-this = Ce message est chiffré. Supprimez ce compte Pinal et ajoutez-le de nouveau pour que Picacho reçoive vos clés de chiffrement.
 
-manage-backend-the-server-omitted-requested-headers-cached = Le serveur a omis des en-têtes demandés ; le courrier en cache a été conservé. Actualisez pour réessayer.
+manage-backend-the-server-omitted-requested-headers-cached = Le serveur n'a pas envoyé certains en-têtes ; le courrier ici est conservé. Actualisez pour réessayer.
 
 manage-backend-the-server-reset-this-mailboxs-message = Le serveur a réinitialisé les identités des messages de cette boîte aux lettres. Actualisez cette boîte aux lettres.
 
@@ -525,7 +525,7 @@ manage-detach-the-original-message-was-put-back = La copie sans pièces jointes 
 
 manage-detach-the-original-couldnt-be-put-back = La copie sans pièces jointes n'a pas pu être ajoutée, et l'original n'a pas pu être remis. Il est toujours dans la copie du message sur cet ordinateur, s'il a été téléchargé : enregistrez-en les pièces jointes à partir de là.
 
-manage-detach-this-message-isnt-from-this-account = Ce message ne provient pas de ce compte. Vérifiez de nouveau le compte et réessayez.
+manage-detach-this-message-isnt-from-this-account = Ce message ne provient pas de ce compte. Vérifiez le compte et réessayez.
 
 manage-extras-the-sender-didnt-ask-for-a = L'expéditeur n'a pas demandé d'accusé de lecture.
 
@@ -1107,7 +1107,7 @@ manage-status-connecting-to-your-mailbox = Connexion à votre boîte aux lettres
 
 manage-status-finish-protons-check-in-the-window = Terminez la vérification de Proton dans la fenêtre qui s'est ouverte…
 
-manage-status-cannot-access-saved-credentials = Impossible d'accéder aux identifiants enregistrés
+manage-status-cannot-access-saved-credentials = Impossible de lire les informations de connexion enregistrées
 
 manage-status-sign-in-needs-attention = La connexion demande votre attention
 
@@ -1127,15 +1127,15 @@ manage-status-push-notifications = Notifications push
 
 manage-status-this-mailbox-gets-no-new-mail = Cette boîte aux lettres ne reçoit aucune notification de nouveau courrier tant que Proton n'a pas accepté cet appareil : avec les notifications push activées, les vérifications du nouveau courrier ne le signalent pas. Choisissez Réessayer, ou désactivez les notifications push pour que les vérifications signalent de nouveau le nouveau courrier.
 
-manage-status-your-draft-has-been-kept-check = Votre brouillon a été conservé. Vérifiez votre connexion, le destinataire et les réglages du serveur d'envoi avant de renvoyer.
+manage-status-your-draft-has-been-kept-check = Votre brouillon est conservé. Vérifiez votre connexion, les destinataires et le serveur d'envoi, puis renvoyez-le.
 
-manage-status-the-server-is-limiting-how-much = Le serveur limite la quantité que ce compte peut télécharger, ce que Gmail fait après une utilisation intensive. Les vérifications et téléchargements en arrière-plan se suspendent et reprennent d'eux-mêmes ; le courrier en cache reste disponible, et l'ouverture d'un message fonctionne toujours.
+manage-status-the-server-is-limiting-how-much = Le serveur limite ce que ce compte peut télécharger, comme Gmail après une utilisation intensive. Les vérifications et téléchargements se suspendent et reprennent d'eux-mêmes ; le courrier ici et l'ouverture des messages fonctionnent toujours.
 
-manage-status-allow-picacho-to-access-your-system = Autorisez Picacho à accéder au trousseau de votre système, puis choisissez Réessayer. Si les identifiants enregistrés sont manquants, reconnectez-vous. Les vérifications automatiques sont suspendues pour cette boîte aux lettres.
+manage-status-allow-picacho-to-access-your-system = Autorisez Picacho à utiliser le trousseau du système, puis choisissez Réessayer. Si les informations de connexion enregistrées manquent, reconnectez-vous. Les vérifications sont suspendues pour cette boîte aux lettres.
 
-manage-status-the-server-could-not-accept-your = Le serveur n'a pas pu accepter votre connexion. Reconnectez-vous avec votre fournisseur ou mettez à jour votre mot de passe d'application. Les vérifications automatiques sont suspendues pour cette boîte aux lettres.
+manage-status-the-server-could-not-accept-your = Le serveur a refusé votre connexion. Reconnectez-vous ou mettez à jour votre mot de passe d'application. Les vérifications sont suspendues pour cette boîte aux lettres.
 
-manage-status-check-your-connection-and-server-settings = Vérifiez votre connexion et les réglages du serveur, puis réessayez. Votre courrier en cache reste disponible. Les vérifications automatiques réessaieront selon le calendrier de cette boîte aux lettres.
+manage-status-check-your-connection-and-server-settings = Vérifiez votre connexion et les réglages du serveur, puis réessayez. Le courrier ici reste lisible, et les vérifications continuent selon le calendrier de cette boîte aux lettres.
 
 manage-status-todays-background-download-allowance = Le quota de téléchargement en arrière-plan de ce compte pour aujourd'hui est épuisé ; il reprend à { $local }
 
@@ -1183,17 +1183,17 @@ manage-store-cannot-access-the-system-keychain-2 = Impossible d'accéder au trou
 
 manage-store-the-keychain-entry-is-missing-locked = L'entrée du trousseau est manquante, verrouillée, ou l'accès a été refusé
 
-manage-store-saved-credentials-could-not-be-read = Les identifiants enregistrés n'ont pas pu être lus
+manage-store-saved-credentials-could-not-be-read = Les informations de connexion enregistrées n'ont pas pu être lues
 
 manage-store-a-part-of-a-keychain-entry = Une partie d'une entrée du trousseau est manquante
 
 manage-store-the-keychain-entry-is-locked-or = L'entrée du trousseau est verrouillée, ou l'accès a été refusé
 
-manage-store-could-not-securely-save-to-the = Impossible d'enregistrer de façon sécurisée dans le trousseau du système
+manage-store-could-not-securely-save-to-the = Impossible d'enregistrer dans le trousseau du système
 
 manage-store-could-not-remove-a-keychain-entry = Impossible de supprimer une entrée du trousseau
 
-manage-store-could-not-securely-save-credentials-to = Impossible d'enregistrer de façon sécurisée les identifiants dans le trousseau du système
+manage-store-could-not-securely-save-credentials-to = Impossible d'enregistrer les informations de connexion dans le trousseau du système
 
 manage-subscriptions-the-senders-request-to-unsubscribe-couldnt = La demande de désabonnement de l'expéditeur n'a pas pu être vérifiée.
 
