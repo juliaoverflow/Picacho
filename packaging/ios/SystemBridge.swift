@@ -36,10 +36,11 @@ final class PicachoSystemBridge: @unchecked Sendable {
     /// the manager, which registers the domain, is made only then.
     private static let providerKey = "PicachoContactProviderOn"
 
-    /// The days around today whose occurrences are read: EventKit lists
-    /// events only by dates, at most four years at once.
-    private static let past: TimeInterval = 365 * 86_400
-    private static let ahead: TimeInterval = 3 * 365 * 86_400
+    /// The years around today whose events are read: EventKit lists events
+    /// only by dates, at most four years at once, so in spans (`chunk`).
+    private static let yearsBack = 5
+    private static let yearsAhead = 10
+    private static let chunk: TimeInterval = (4 * 365 - 1) * 86_400
     /// Passes in a row while Rust has more to write.
     private static let mostRounds = 20
 
@@ -269,11 +270,9 @@ final class PicachoSystemBridge: @unchecked Sendable {
 
     private func syncCalendar(_ c: [String: Any], _ entity: EKEntityType) {
         guard let id = c["id"] as? String, authorized(entity), let calendar = copyCalendar(for: c, entity) else { return }
-        let window = (Date().addingTimeInterval(-Self.past), Date().addingTimeInterval(Self.ahead))
+        var known = c["ids"] as? [String] ?? []
         for _ in 0..<Self.mostRounds {
-            let held = entity == .event
-                ? heldEvents(calendar, window: window, known: c["ids"] as? [String] ?? [])
-                : heldReminders(calendar)
+            let held = entity == .event ? heldEvents(calendar, known: known) : heldReminders(calendar)
             var request: [String: Any] = [
                 "op": "sync", "collection": id, "container": calendar.calendarIdentifier,
                 "items": held.map { ["id": $0.key, "fp": picachoFingerprint($0.value)] },
@@ -289,19 +288,16 @@ final class PicachoSystemBridge: @unchecked Sendable {
                 answer = call(request)
             }
             guard answer["error"] == nil else { return }
-            var written: [[String: Any]] = []
+            var made: [(id: String, name: Any, etag: Any)] = []
             var removed: [String] = []
             for w in answer["writes"] as? [[String: Any]] ?? [] {
                 guard let fields = w["fields"] as? [String: Any] else { continue }
-                let made = entity == .event
+                let written = entity == .event
                     ? writeEvent(w["id"] as? String, fields, calendar)
                     : writeReminder(w["id"] as? String, fields, calendar)
-                guard let made else { continue }
-                let back = entity == .event ? eventFields(id: made, window: window) : reminderFields(id: made)
-                written.append([
-                    "id": made, "name": w["name"] ?? "", "etag": w["etag"] ?? "",
-                    "fp": back.map(picachoFingerprint) ?? "",
-                ])
+                if let written {
+                    made.append((written, w["name"] ?? "", w["etag"] ?? ""))
+                }
             }
             for gone in answer["removes"] as? [String] ?? [] {
                 if let item = events.calendarItem(withIdentifier: gone) {
@@ -319,44 +315,90 @@ final class PicachoSystemBridge: @unchecked Sendable {
                 removed.append(gone)
             }
             try? events.commit()
-            if !written.isEmpty || !removed.isEmpty {
+            known = Array(Set(known).subtracting(removed).union(made.map { $0.id }))
+            if !made.isEmpty || !removed.isEmpty {
+                // Read back all at once: the fingerprints of what iOS made
+                // of each.
+                let back = entity == .event ? heldEvents(calendar, known: known) : heldReminders(calendar)
+                let written: [[String: Any]] = made.map {
+                    ["id": $0.id, "name": $0.name, "etag": $0.etag,
+                     "fp": back[$0.id].map(picachoFingerprint) ?? ""]
+                }
                 _ = call(["op": "written", "collection": id, "written": written, "removed": removed])
             }
             guard answer["more"] as? Bool == true else { return }
         }
     }
 
+    /// The events of `calendar` from `start` to `end`, in spans EventKit
+    /// takes, each occurrence once.
+    private func occurrencesIn(_ calendar: EKCalendar, from start: Date, to end: Date) -> [EKEvent] {
+        var out: [EKEvent] = []
+        var seen = Set<String>()
+        var from = start
+        while from < end {
+            let to = min(from.addingTimeInterval(Self.chunk), end)
+            for e in events.events(matching: events.predicateForEvents(withStart: from, end: to, calendars: [calendar])) {
+                let key = "\(e.calendarItemIdentifier)|\(e.occurrenceDate.timeIntervalSince1970)"
+                if seen.insert(key).inserted {
+                    out.append(e)
+                }
+            }
+            from = to
+        }
+        return out
+    }
+
+    /// The years events are read in.
+    private func span() -> (Date, Date) {
+        let now = Date()
+        let calendar = Calendar.current
+        return (calendar.date(byAdding: .year, value: -Self.yearsBack, to: now) ?? now,
+                calendar.date(byAdding: .year, value: Self.yearsAhead, to: now) ?? now)
+    }
+
+    /// Where a repeating event's occurrences are listed for Picacho to tell
+    /// those removed: from the first of the month a year ago, for 47
+    /// months, so it moves once a month rather than every day.
+    private func occurrenceWindow() -> (Date, Date) {
+        let calendar = Calendar.current
+        let now = Date()
+        let month = calendar.date(from: calendar.dateComponents([.year, .month], from: now)) ?? now
+        let start = calendar.date(byAdding: .month, value: -12, to: month) ?? month
+        return (start, calendar.date(byAdding: .month, value: 47, to: start) ?? now)
+    }
+
     /// The events of `calendar`, by identifier: those with occurrences in
-    /// `window`, and those Picacho copied (`known`) outside it.
-    private func heldEvents(_ calendar: EKCalendar, window: (Date, Date), known: [String]) -> [String: [String: Any]] {
-        let found = events.events(matching: events.predicateForEvents(withStart: window.0, end: window.1, calendars: [calendar]))
-        var ids = Set(found.map(\.calendarItemIdentifier))
-        for id in known where !ids.contains(id) {
+    /// the years read, and those Picacho copied (`known`) outside them.
+    private func heldEvents(_ calendar: EKCalendar, known: [String]) -> [String: [String: Any]] {
+        let (from, to) = span()
+        let found = occurrencesIn(calendar, from: from, to: to)
+        var byId: [String: [EKEvent]] = [:]
+        for e in found {
+            byId[e.calendarItemIdentifier, default: []].append(e)
+        }
+        for id in known where byId[id] == nil {
             if let e = events.calendarItem(withIdentifier: id) as? EKEvent, e.calendar?.calendarIdentifier == calendar.calendarIdentifier {
-                ids.insert(id)
+                byId[id] = []
             }
         }
+        let window = occurrenceWindow()
         var out: [String: [String: Any]] = [:]
-        for id in ids {
-            let detached = found.filter { $0.calendarItemIdentifier == id && $0.isDetached }
-            if let fields = eventFields(id: id, detached: detached) {
+        for (id, occurrences) in byId {
+            if let fields = eventFields(id: id, occurrences: occurrences, window: window) {
                 out[id] = fields
             }
         }
         return out
     }
 
-    private func eventFields(id: String, window: (Date, Date)) -> [String: Any]? {
-        guard let e = events.calendarItem(withIdentifier: id) as? EKEvent, let calendar = e.calendar else { return nil }
-        let detached = events.events(matching: events.predicateForEvents(withStart: window.0, end: window.1, calendars: [calendar]))
-            .filter { $0.calendarItemIdentifier == id && $0.isDetached }
-        return eventFields(id: id, detached: detached)
-    }
-
-    private func eventFields(id: String, detached: [EKEvent]) -> [String: Any]? {
+    /// Event `id` as Picacho's bridge describes it, from its series and the
+    /// `occurrences` read of it.
+    private func eventFields(id: String, occurrences: [EKEvent], window: (Date, Date)) -> [String: Any]? {
         guard let e = events.calendarItem(withIdentifier: id) as? EKEvent else { return nil }
         let allDay = e.isAllDay
-        let exceptions: [[String: Any]] = detached
+        let exceptions: [[String: Any]] = occurrences
+            .filter(\.isDetached)
             .sorted { $0.occurrenceDate < $1.occurrenceDate }
             .map { d in
                 [
@@ -367,10 +409,11 @@ final class PicachoSystemBridge: @unchecked Sendable {
                     "allDay": d.isAllDay,
                 ]
             }
-        return [
+        var fields: [String: Any] = [
             "title": e.title ?? "",
             "notes": e.notes ?? "",
             "location": e.location ?? "",
+            "url": e.url?.absoluteString ?? "",
             "start": PicachoTime.ms(e.startDate, allDay: allDay),
             "end": PicachoTime.endMs(e.endDate, allDay: allDay),
             "allDay": allDay,
@@ -382,28 +425,45 @@ final class PicachoSystemBridge: @unchecked Sendable {
             "rule": PicachoRule.describe(e.recurrenceRules?.first, allDay: allDay) ?? NSNull(),
             "exceptions": exceptions,
         ]
+        if e.hasRecurrenceRules {
+            // Occurrences removed here are told by their absence.
+            fields["occurrences"] = occurrences
+                .filter { $0.occurrenceDate >= window.0 && $0.occurrenceDate < window.1 }
+                .map { PicachoTime.ms($0.occurrenceDate, allDay: allDay) }
+                .sorted()
+            fields["occurrenceWindow"] = [
+                "start": PicachoTime.ms(window.0, allDay: false),
+                "end": PicachoTime.ms(window.1, allDay: false),
+            ]
+        }
+        return fields
     }
 
     /// Writes an event; its identifier, or nil if it couldn't be.
     private func writeEvent(_ id: String?, _ f: [String: Any], _ calendar: EKCalendar) -> String? {
-        let rule = PicachoRule.make(f["rule"] as? [String: Any], allDay: f["allDay"] as? Bool ?? false)
+        let allDay = f["allDay"] as? Bool ?? false
+        let rule = PicachoRule.make(f["rule"] as? [String: Any], allDay: allDay)
         var event = EKEvent(eventStore: events)
         if let id, let kept = events.calendarItem(withIdentifier: id) as? EKEvent,
            kept.calendar?.calendarIdentifier == calendar.calendarIdentifier
         {
-            if kept.hasRecurrenceRules || rule != nil {
-                // A series is made again, so its changed and removed
-                // occurrences are Picacho's alone.
-                try? events.remove(kept, span: .futureEvents, commit: true)
-            } else {
+            if !kept.hasRecurrenceRules && rule == nil {
                 event = kept
+            } else if sameSeries(kept, f, calendar) {
+                // The same times and rule: changed in place, keeping its
+                // identifier; its occurrences are brought to Picacho's below.
+                event = kept
+            } else {
+                // Made again, so its changed and removed occurrences are
+                // Picacho's alone.
+                try? events.remove(kept, span: .futureEvents, commit: true)
             }
         }
         event.calendar = calendar
-        let allDay = f["allDay"] as? Bool ?? false
         event.title = f["title"] as? String ?? ""
         event.notes = (f["notes"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         event.location = (f["location"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        event.url = (f["url"] as? String).flatMap { $0.isEmpty ? nil : URL(string: $0) }
         event.isAllDay = allDay
         event.timeZone = allDay ? nil : PicachoTime.zone(f["tz"] as? String ?? "")
         let start = PicachoTime.date(f["start"], allDay: allDay) ?? Date()
@@ -441,6 +501,26 @@ final class PicachoSystemBridge: @unchecked Sendable {
         }
         try? events.commit()
         return made
+    }
+
+    /// Whether repeating event `kept` has the times and rule of `f`, and
+    /// no occurrence changed on its own that Picacho's lacks (EventKit can't
+    /// undo one): then it's changed in place.
+    private func sameSeries(_ kept: EKEvent, _ f: [String: Any], _ calendar: EKCalendar) -> Bool {
+        let allDay = f["allDay"] as? Bool ?? false
+        guard kept.hasRecurrenceRules, kept.isAllDay == allDay,
+              let rule = f["rule"] as? [String: Any],
+              let keptRule = PicachoRule.describe(kept.recurrenceRules?.first, allDay: allDay),
+              NSDictionary(dictionary: keptRule).isEqual(to: rule),
+              (f["start"] as? NSNumber)?.int64Value == PicachoTime.ms(kept.startDate, allDay: allDay),
+              (f["end"] as? NSNumber)?.int64Value == PicachoTime.endMs(kept.endDate, allDay: allDay),
+              allDay || PicachoTime.zone(kept.timeZone) == (f["tz"] as? String ?? "")
+        else { return false }
+        let picachos = Set((f["exceptions"] as? [[String: Any]] ?? []).compactMap { ($0["occurrence"] as? NSNumber)?.int64Value })
+        let (from, to) = span()
+        return occurrencesIn(calendar, from: from, to: to)
+            .filter { $0.calendarItemIdentifier == kept.calendarItemIdentifier && $0.isDetached }
+            .allSatisfy { picachos.contains(PicachoTime.ms($0.occurrenceDate, allDay: allDay)) }
     }
 
     /// The occurrence of series `id` that falls at `when`.

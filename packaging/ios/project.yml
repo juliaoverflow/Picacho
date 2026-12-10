@@ -19,6 +19,10 @@ settings:
     # request); NO for a team without it (scripts/bundle-ios.sh,
     # PICACHO_IOS_PUSH_FILTERING=0): such a push then shows quietly.
     PICACHO_PUSH_FILTERING: "YES"
+    # Whether copies in Contacts carry each contact's note (Apple's contact
+    # notes entitlement, granted on request); NO for a team without it
+    # (scripts/bundle-ios.sh, PICACHO_IOS_CONTACT_NOTES=0).
+    PICACHO_CONTACT_NOTES: "YES"
     SWIFT_VERSION: "5.9"
 targets:
   Picacho:
@@ -135,6 +139,10 @@ targets:
           - iCloud.$(PICACHO_BUNDLE_ID)
         com.apple.developer.icloud-services:
           - CloudDocuments
+        # Contacts' notes, in copies in Contacts (SystemBridge.swift). A
+        # managed entitlement Apple grants on request; a team without it
+        # builds with PICACHO_IOS_CONTACT_NOTES=0 (scripts/bundle-ios.sh).
+        com.apple.developer.contacts.notes: true
     info:
       path: Info.plist
       properties:
@@ -147,6 +155,9 @@ targets:
         # The iCloud container (entitlements above), for Rust, and how
         # iCloud Drive shows its Documents folder: as "Picacho".
         PicachoICloudContainer: iCloud.$(PICACHO_BUNDLE_ID)
+        # Whether Contacts' notes may be read and written (the entitlement
+        # above), for SystemBridge.swift.
+        PicachoContactNotes: $(PICACHO_CONTACT_NOTES)
         NSUbiquitousContainers:
           iCloud.$(PICACHO_BUNDLE_ID):
             NSUbiquitousContainerIsDocumentScopePublic: true

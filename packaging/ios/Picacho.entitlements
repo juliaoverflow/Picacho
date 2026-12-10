@@ -8,6 +8,8 @@
     <array>
         <string>iCloud.$(PICACHO_BUNDLE_ID)</string>
     </array>
+    <key>com.apple.developer.contacts.notes</key>
+    <true/>
     <key>com.apple.developer.icloud-services</key>
     <array>
         <string>CloudDocuments</string>

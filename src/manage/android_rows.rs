@@ -8,7 +8,7 @@
 //! Fields:
 //!
 //! - an event: `title`, `description`, `location`, `dtstart`, `dtend`,
-//!   `allDay`, `tz` (empty: the device's), `rrule`, `rdate` and `exdate`
+//!   `allDay`, `tz` (empty: the device's), `url`, `rrule`, `rdate` and `exdate`
 //!   (lists of times), `status` (`TENTATIVE`, `CONFIRMED`, `CANCELLED`),
 //!   `reminders` (minutes before), `organizer` and `attendees` (to show:
 //!   not taken back), `exceptions` (changed or cancelled occurrences, each
@@ -16,7 +16,9 @@
 //! - a task: `title`, `description`, `location`, `url`, `due`, `allDay`,
 //!   `tz`, `priority`, `status` (OpenTasks': 0 to do, 1 under way, 2 done,
 //!   3 cancelled), `completed`, `rrule`;
-//! - a note: `summary`, `description`, `dtstart`, `categories`, `url`;
+//! - a note: `summary`, `description`, `dtstart`, `journal` (about a day
+//!   of its own, rather than dated the day it was made: jtx Board files it
+//!   among journal entries, not notes), `categories`, `url`;
 //! - a card: `name`, `emails`, `phones`, `org`, `title`, `note`,
 //!   `addresses`, `birthday` (`YYYY-MM-DD` or `--MM-DD`), `nicknames`,
 //!   `photo` (base64; empty for none, or one kept elsewhere).
@@ -123,6 +125,7 @@ fn event_times(e: &Event) -> Value {
 
 fn event_fields(series: &Event, overrides: &[Event]) -> Value {
     let mut v = event_times(series);
+    v["url"] = json!(series.url);
     v["rrule"] = json!(series.recurrence);
     v["rdate"] = json!(series.rdates.iter().map(|t| t * 1000).collect::<Vec<_>>());
     v["exdate"] = json!(series.exdates.iter().map(|t| t * 1000).collect::<Vec<_>>());
@@ -191,10 +194,18 @@ fn task_fields(t: &Event) -> Value {
     })
 }
 
+/// Whether a note is a journal entry, about a day of its own, rather than
+/// a note dated the day it was made (as Picacho dates its notes).
+fn dated(j: &Journal) -> bool {
+    let day = |t: i64| t.div_euclid(86_400);
+    j.date != 0 && (j.created == 0 || day(j.date) != day(j.created))
+}
+
 fn note_fields(j: &Journal) -> Value {
     json!({
         "summary": j.summary,
         "description": j.description,
+        "journal": dated(j),
         "dtstart": ms(j.date),
         "categories": j.categories,
         "url": j.url,
@@ -303,6 +314,9 @@ fn apply_event(base: Option<(Event, Vec<Event>)>, f: &Value) -> String {
         )
     });
     apply_times(&mut series, f);
+    if let Some(url) = f.get("url") {
+        series.url = text(url);
+    }
     series.sequence = series.sequence.saturating_add(1);
     series.recurrence = text(&f["rrule"])
         .lines()

@@ -3,7 +3,9 @@
 // (`sync`, `written`) and the Contact Provider extension's pages against
 // contacts on this computer.
 use super::*;
-use crate::manage::backend::ios_rows::{fields_of, from_ios, rule_from_ios, rule_to_ios};
+use crate::manage::backend::ios_rows::{
+    fields_of, from_ios, removed_occurrences, rule_from_ios, rule_to_ios,
+};
 use crate::manage::vault::MemoryKeys;
 use serde_json::{Value, json};
 
@@ -71,6 +73,37 @@ fn events_go_to_eventkit_and_back_keeping_what_it_cant_hold() {
 }
 
 #[test]
+fn an_occurrence_removed_in_calendar_is_removed_in_picacho() {
+    let f = fields_of(Holds::Calendar, EVENT).unwrap();
+    let week = 7 * 86_400_000i64;
+    let start = f["start"].as_i64().unwrap();
+    // Weekly, five times, the third removed already: 4 Jan, 11 Jan (moved
+    // on its own), 25 Jan and 1 Feb.
+    let window = json!({"start": start - 10 * 86_400_000, "end": start + 60 * 86_400_000});
+    let mut read = f.clone();
+    read["occurrenceWindow"] = window.clone();
+    read["occurrences"] = json!([start, start + week, start + 4 * week]);
+    assert_eq!(removed_occurrences(&read, EVENT), vec![start + 3 * week]);
+    let merged = from_ios(Holds::Calendar, &read, Some(EVENT));
+    assert_eq!(merged["exdate"].as_array().unwrap().len(), 2);
+    // The one moved on its own, removed: its change goes too.
+    read["occurrences"] = json!([start, start + 3 * week, start + 4 * week]);
+    let merged = from_ios(Holds::Calendar, &read, Some(EVENT));
+    assert_eq!(merged["exceptions"], json!([]), "{merged}");
+    // All there: none removed.
+    read["occurrences"] = json!([start, start + week, start + 3 * week, start + 4 * week]);
+    assert!(removed_occurrences(&read, EVENT).is_empty());
+    // One Picacho doesn't expect: EventKit repeats it otherwise; nothing
+    // is taken.
+    read["occurrences"] = json!([start, start + 2 * week]);
+    assert!(removed_occurrences(&read, EVENT).is_empty());
+    // The rule changed there: nothing is taken either.
+    read["occurrences"] = json!([start]);
+    read["rule"]["interval"] = 2.into();
+    assert!(removed_occurrences(&read, EVENT).is_empty());
+}
+
+#[test]
 fn reminders_and_contacts_go_to_ios_and_back() {
     let todo = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:t-1\r\nSUMMARY:Stamps\r\nDUE;VALUE=DATE:20270110\r\nPRIORITY:1\r\nSTATUS:IN-PROCESS\r\nX-OTHER:kept\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
     let f = fields_of(Holds::Tasks, todo).unwrap();
@@ -103,8 +136,16 @@ fn reminders_and_contacts_go_to_ios_and_back() {
     let merged = from_ios(Holds::Contacts, &edited, Some(card));
     assert_eq!(merged["name"], "Amy Jo Adams-Lee");
     assert_eq!(merged["nicknames"], json!(["Amy", "Ames"]));
-    // A note iOS doesn't give Picacho stays.
+    // A note iOS doesn't give Picacho stays; one it gives is taken.
+    assert_eq!(f["note"], "Met in Lisbon");
+    edited.as_object_mut().unwrap().remove("note");
+    let merged = from_ios(Holds::Contacts, &edited, Some(card));
     assert_eq!(merged["note"], "Met in Lisbon");
+    edited["note"] = "Met in Porto".into();
+    assert_eq!(
+        from_ios(Holds::Contacts, &edited, Some(card))["note"],
+        "Met in Porto"
+    );
 }
 
 fn store() -> (std::path::PathBuf, Arc<Backend>) {
@@ -176,6 +217,20 @@ fn a_contacts_copy_goes_both_ways() -> Result<()> {
         "items": [{"id": "ios-1", "fp": "fp-1"}]}));
     assert_eq!(quiet["writes"], json!([]));
     assert_eq!(quiet["removes"], json!([]));
+
+    // Rewritten in Contacts without a change Picacho keeps: nothing is
+    // written to the account.
+    let before = b.contacts().into_iter().find(|c| c.uid == "amy-1").unwrap();
+    let same = call(json!({"op": "sync", "collection": book.id, "items": [
+        {"id": "ios-1", "fp": "fp-1b", "fields": {"given": "Amy", "family": "Adams",
+            "emails": ["amy@example.org"]}},
+    ]}));
+    assert_eq!(same["writes"], json!([]), "{same}");
+    assert_eq!(
+        b.contacts().into_iter().find(|c| c.uid == "amy-1").unwrap(),
+        before
+    );
+    assert_eq!(Map::load(&b.store, &book.id).items["ios-1"].seen, "fp-1b");
 
     // Changed in Contacts: its fields asked for, then saved in Picacho.
     let asked = call(json!({"op": "sync", "collection": book.id,

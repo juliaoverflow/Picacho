@@ -91,7 +91,7 @@ final class PicachoContactEnumerator: ContactItemEnumerator, @unchecked Sendable
         (list as? [[String: Any]] ?? []).compactMap { item in
             guard let id = item["id"] as? String, let fields = item["fields"] as? [String: Any] else { return nil }
             let contact = CNMutableContact()
-            PicachoContactFields.fill(contact, from: fields)
+            PicachoContactFields.fill(contact, from: fields, withNote: true)
             return .contact(contact, ContactItem.Identifier(id))
         }
     }

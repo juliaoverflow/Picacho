@@ -37,7 +37,7 @@
 //! and Proton collections.
 // Called by the Swift side alone.
 #![cfg_attr(not(target_os = "ios"), allow(dead_code))]
-use super::android_bridge::{delete_item, put_item};
+use super::android_bridge::{delete_item, put_item, rows};
 use super::dav_server::{Holds, Offered};
 use super::ios_rows;
 use super::*;
@@ -714,6 +714,20 @@ fn ios_sync(repo: &dyn Repository, o: &Offered, map: &mut Map, asked: &Value) ->
                 m.seen = (*fp).to_owned();
                 map.items.insert((*id).to_owned(), m);
             }
+            continue;
+        }
+        // Nothing Picacho keeps changed (iOS rewrote it, or changed what
+        // Picacho doesn't hold): nothing is written to the account.
+        if let Some(m) = &had
+            && !m.etag.is_empty()
+            && let Ok(Some((now, text))) = repo.read(&o.id, &m.name)
+            && now == m.etag
+            && rows::fields_of(o.holds, &text)
+                == Some(ios_rows::from_ios(o.holds, fields, Some(&text)))
+        {
+            let mut m = m.clone();
+            m.seen = (*fp).to_owned();
+            map.items.insert((*id).to_owned(), m);
             continue;
         }
         let put = put_item(

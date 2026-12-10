@@ -183,7 +183,13 @@ final class BridgeJtx implements RowStore {
         return f;
     }
 
-    private ContentValues values(Place place, String name, String etag, JSONObject f) {
+    /**
+     * The row's columns. A notebook's item is a journal entry where {@code journal} says so
+     * (Picacho's is: about a day of its own) and a note otherwise, without a date; null keeps
+     * the module an existing row has, as jtx Board lets one be turned into the other.
+     */
+    private ContentValues values(
+            Place place, String name, String etag, JSONObject f, Boolean journal) {
         ContentValues v = new ContentValues();
         v.put("collectionId", place.container);
         v.put("filename", name);
@@ -193,8 +199,14 @@ final class BridgeJtx implements RowStore {
         v.put("url", f.optString("url").isEmpty() ? null : f.optString("url"));
         if (notes) {
             Long start = RowStore.millis(f, "dtstart");
+            boolean dated = journal != null ? journal : f.optBoolean("journal", start != null);
+            if (!dated) {
+                start = null;
+            }
             v.put("component", "VJOURNAL");
-            v.put("module", start == null ? "NOTE" : "JOURNAL");
+            if (journal == null) {
+                v.put("module", dated ? "JOURNAL" : "NOTE");
+            }
             v.put("summary", f.optString("summary"));
             v.put("dtstart", start);
             v.put("dtstarttimezone", start == null ? null : ALL_DAY);
@@ -242,7 +254,7 @@ final class BridgeJtx implements RowStore {
 
     @Override
     public void insert(Place place, String name, String etag, JSONObject fields) throws Exception {
-        ContentValues v = values(place, name, etag, fields);
+        ContentValues v = values(place, name, etag, fields, null);
         v.put("uid", name.endsWith(".ics") ? name.substring(0, name.length() - 4) : name);
         long id = Long.parseLong(client.insert(objects(place.account), v).getLastPathSegment());
         categories(place, id, fields);
@@ -253,10 +265,23 @@ final class BridgeJtx implements RowStore {
             throws Exception {
         client.update(
                 objects(place.account),
-                values(place, name, etag, fields),
+                values(place, name, etag, fields, notes ? isJournal(place, id) : null),
                 "_id=?",
                 new String[] {String.valueOf(id)});
         categories(place, id, fields);
+    }
+
+    /** Whether row {@code id} is a journal entry in jtx Board (else a note). */
+    private boolean isJournal(Place place, long id) throws Exception {
+        try (Cursor c =
+                client.query(
+                        objects(place.account),
+                        new String[] {"module"},
+                        "_id=?",
+                        new String[] {String.valueOf(id)},
+                        null)) {
+            return c != null && c.moveToFirst() && "JOURNAL".equals(c.getString(0));
+        }
     }
 
     @Override

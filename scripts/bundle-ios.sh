@@ -38,6 +38,10 @@
 #                          attachments from iCloud Drive; 0 for a team
 #                          without the iCloud capability (a free account):
 #                          iCloud Drive then isn't usable
+#   PICACHO_IOS_CONTACT_NOTES  1 (default) signs Picacho with Apple's contact
+#                          notes entitlement, so copies in Contacts carry
+#                          each contact's note both ways; 0 for a team
+#                          Apple hasn't granted it to: notes stay in Picacho
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -64,8 +68,10 @@ mail_client="${PICACHO_IOS_MAIL_CLIENT:-1}"
 push="${PICACHO_IOS_PUSH:-1}"
 push_filtering="${PICACHO_IOS_PUSH_FILTERING:-1}"
 icloud="${PICACHO_IOS_ICLOUD:-1}"
+contact_notes="${PICACHO_IOS_CONTACT_NOTES:-1}"
 for setting in "PICACHO_IOS_MAIL_CLIENT=$mail_client" "PICACHO_IOS_PUSH=$push" \
-    "PICACHO_IOS_PUSH_FILTERING=$push_filtering" "PICACHO_IOS_ICLOUD=$icloud"; do
+    "PICACHO_IOS_PUSH_FILTERING=$push_filtering" "PICACHO_IOS_ICLOUD=$icloud" \
+    "PICACHO_IOS_CONTACT_NOTES=$contact_notes"; do
     case "${setting#*=}" in
         0|1) ;;
         *) echo "${setting%%=*} must be 0 or 1." >&2; exit 2 ;;
@@ -107,7 +113,8 @@ bundle_id="${PICACHO_IOS_BUNDLE_ID:-tech.pinal.picacho}"
 # files are put back however the build ends.
 app_entitlements=packaging/ios/Picacho.entitlements
 nse_entitlements=packaging/ios/NotificationService/PicachoNotificationService.entitlements
-if [ "$mail_client" = 0 ] || [ "$push" = 0 ] || [ "$push_filtering" = 0 ] || [ "$icloud" = 0 ]; then
+if [ "$mail_client" = 0 ] || [ "$push" = 0 ] || [ "$push_filtering" = 0 ] || [ "$icloud" = 0 ] \
+    || [ "$contact_notes" = 0 ]; then
     mkdir -p target/ios-build
     cp "$app_entitlements" target/ios-build/Picacho.entitlements.kept
     cp "$nse_entitlements" target/ios-build/PicachoNotificationService.entitlements.kept
@@ -127,6 +134,11 @@ if [ "$icloud" = 0 ]; then
         /usr/libexec/PlistBuddy -c "Delete :$key" "$app_entitlements"
     done
 fi
+notes=YES
+if [ "$contact_notes" = 0 ]; then
+    plutil -remove com.apple.developer.contacts.notes "$app_entitlements"
+    notes=NO
+fi
 filtering=YES
 if [ "$push_filtering" = 0 ]; then
     plutil -remove com.apple.developer.usernotifications.filtering "$nse_entitlements"
@@ -143,6 +155,7 @@ if ! xcodebuild \
     DEVELOPMENT_TEAM="$team" \
     PICACHO_BUNDLE_ID="$bundle_id" \
     PICACHO_PUSH_FILTERING="$filtering" \
+    PICACHO_CONTACT_NOTES="$notes" \
     RUST_PROFILE="$profile" \
     build; then
     if [ "$mail_client" = 1 ]; then
@@ -156,6 +169,10 @@ if ! xcodebuild \
     if [ "$push" = 1 ]; then
         echo "If signing failed for aps-environment (Push Notifications), build with" >&2
         echo "PICACHO_IOS_PUSH=0." >&2
+    fi
+    if [ "$contact_notes" = 1 ]; then
+        echo "If signing failed for com.apple.developer.contacts.notes, your team hasn't been" >&2
+        echo "granted it: build with PICACHO_IOS_CONTACT_NOTES=0." >&2
     fi
     if [ "$icloud" = 1 ]; then
         echo "If signing failed for the iCloud container (iCloud.$bundle_id), build with" >&2

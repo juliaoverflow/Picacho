@@ -2116,6 +2116,17 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Android: Picacho's notes are notes in jtx Board.** Notes dated the day
+  they were made, as Picacho dates them, went in among jtx Board's journal
+  entries; now only notes about a day of their own do, and one turned into
+  a journal entry in jtx Board (or back) stays as it was turned.
+
+- **Android: the keyboard stays up moving from one field to the next.**
+  It used to go down and often not come back.
+
+- **Android: every icon draws in debug builds.** Settings' General,
+  Appearance, Calendar and Network, and the menu button, were blank.
+
 - **Picacho no longer closes now and then as it opens on Android.** The
   colors of the status and navigation bars were changed while Android was
   drawing them, which could crash the app as its window appeared.

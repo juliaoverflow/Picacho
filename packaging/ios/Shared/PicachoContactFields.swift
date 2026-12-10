@@ -1,7 +1,7 @@
 // A contact as Picacho's iOS bridge describes it (src/manage/ios_rows.rs):
 // `given`, `family`, `org`, `title`, `emails`, `phones`, `addresses` (one
-// line each), `birthday` (YYYY-MM-DD or --MM-DD), `nickname`, `photo`
-// (base64). Shared by the app's copy in Contacts (SystemBridge.swift) and
+// line each), `birthday` (YYYY-MM-DD or --MM-DD), `nickname`, `note`,
+// `photo` (base64). Shared by the app's copy in Contacts (SystemBridge.swift) and
 // the Contact Provider extension.
 
 import Contacts
@@ -9,20 +9,31 @@ import CryptoKit
 import Foundation
 
 enum PicachoContactFields {
+    /// Whether this build may read and write Contacts' notes (Apple's
+    /// contact notes entitlement: Info.plist's PicachoContactNotes). Reading
+    /// the note without it fails the whole fetch.
+    static let notes: Bool = {
+        switch Bundle.main.infoDictionary?["PicachoContactNotes"] {
+        case let on as Bool: return on
+        case let on as String: return ["yes", "true", "1"].contains(on.lowercased())
+        default: return false
+        }
+    }()
+
     /// What's read of a contact to describe it.
-    static let keys: [CNKeyDescriptor] = [
+    static let keys: [CNKeyDescriptor] = ([
         CNContactGivenNameKey, CNContactFamilyNameKey, CNContactOrganizationNameKey,
         CNContactJobTitleKey, CNContactEmailAddressesKey, CNContactPhoneNumbersKey,
         CNContactPostalAddressesKey, CNContactBirthdayKey, CNContactNicknameKey,
         CNContactImageDataKey, CNContactImageDataAvailableKey,
-    ].map { $0 as CNKeyDescriptor }
+    ] + (notes ? [CNContactNoteKey] : [])).map { $0 as CNKeyDescriptor }
 
     static func describe(_ c: CNContact) -> [String: Any] {
         var photo = ""
         if c.imageDataAvailable, let data = c.imageData {
             photo = data.base64EncodedString()
         }
-        return [
+        var fields: [String: Any] = [
             "given": c.givenName,
             "family": c.familyName,
             "org": c.organizationName,
@@ -34,10 +45,16 @@ enum PicachoContactFields {
             "nickname": c.nickname,
             "photo": photo,
         ]
+        if notes {
+            fields["note"] = c.note
+        }
+        return fields
     }
 
-    /// Fills `c` from `f`, keeping the labels of values that stay.
-    static func fill(_ c: CNMutableContact, from f: [String: Any]) {
+    /// Fills `c` from `f`, keeping the labels of values that stay; its note
+    /// too where `withNote` (a contact the Contact Provider extension
+    /// lists, which goes into no store, needs no entitlement for it).
+    static func fill(_ c: CNMutableContact, from f: [String: Any], withNote: Bool = notes) {
         let text = { (key: String) in f[key] as? String ?? "" }
         let list = { (key: String) in (f[key] as? [String] ?? []).filter { !$0.isEmpty } }
         c.givenName = text("given")
@@ -45,6 +62,9 @@ enum PicachoContactFields {
         c.organizationName = text("org")
         c.jobTitle = text("title")
         c.nickname = text("nickname")
+        if withNote {
+            c.note = text("note")
+        }
         let emails = c.emailAddresses
         c.emailAddresses = list("emails").map { value -> CNLabeledValue<NSString> in
             let label = emails.first { ($0.value as String) == value }?.label ?? CNLabelOther

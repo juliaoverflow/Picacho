@@ -93,6 +93,13 @@ fn tasks_notes_and_cards_go_to_their_apps_columns_and_back() {
     let note = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VJOURNAL\r\nUID:n-1\r\nSUMMARY:Ideas\r\nDESCRIPTION:A garden\r\nCATEGORIES:home\r\nX-OTHER:kept\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\n";
     let f = fields_of(Holds::Notes, note).unwrap();
     assert_eq!(f["categories"], serde_json::json!(["home"]));
+    // Dated, but not the day it was made (it says none): a journal entry.
+    // One dated the day it was made, as Picacho's are, is a note.
+    assert_eq!(f["journal"], false);
+    let made = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VJOURNAL\r\nUID:n-2\r\nCREATED:20261101T100000Z\r\nDTSTART;VALUE=DATE:20261101\r\nSUMMARY:Idea\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\n";
+    assert_eq!(fields_of(Holds::Notes, made).unwrap()["journal"], false);
+    let diary = made.replace("DTSTART;VALUE=DATE:20261101", "DTSTART;VALUE=DATE:20261024");
+    assert_eq!(fields_of(Holds::Notes, &diary).unwrap()["journal"], true);
     let mut edited = f.clone();
     edited["description"] = "A pond".into();
     let text = apply(Holds::Notes, Some(note), &edited).unwrap();

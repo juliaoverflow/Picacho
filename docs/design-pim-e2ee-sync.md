@@ -260,11 +260,16 @@ is handled differently.
 - EventKit has no change history, so changes are found from a stored
   map of item to `calendarItemIdentifier`, with a fingerprint of the
   fields as iOS last held them, at each pass and on
-  `EKEventStoreChanged`. Events are read from a year back to three years
-  ahead (EventKit lists events only by dates), plus those copied before.
-  A repeating event changed in Picacho is made again in Calendar, so its
-  changed and removed occurrences are Picacho's; a single occurrence
-  removed in Calendar isn't told to Picacho (EventKit doesn't say).
+  `EKEventStoreChanged`. Events are read from five years back to ten
+  ahead, in spans of under four years (EventKit lists events only by
+  dates), plus those copied before. EventKit doesn't say which
+  occurrences were removed, so a repeating event's occurrences from a
+  year back are listed with it, and those Picacho's own expansion of the
+  rule expects that iOS no longer has are removed in Picacho (at most five
+  at once, and only where iOS has none Picacho doesn't expect). A
+  repeating event changed in Picacho is changed in place where its times
+  and rule are the same, else made again, so its changed and removed
+  occurrences are Picacho's.
 - A copy's calendar, list or group deleted in Apple's apps turns the
   collection off for the bridge rather than deleting its items from the
   account; every one of more than five copied items gone at once is

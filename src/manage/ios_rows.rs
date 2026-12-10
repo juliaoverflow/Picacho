@@ -8,18 +8,22 @@
 //! of its date; the Swift side puts it at the date's local midnight.
 //! Fields:
 //!
-//! - an event: `title`, `notes`, `location`, `start`, `end`, `allDay`, `tz`
-//!   (empty: floating), `alarms` (minutes before), `rule` (`recurrence`),
-//!   `exdates` (occurrences removed, written but never read back: EventKit
+//! - an event: `title`, `notes`, `location`, `url`, `start`, `end`,
+//!   `allDay`, `tz` (empty: floating), `alarms` (minutes before), `rule`,
+//!   `exdates` (occurrences removed: written, never read back, as EventKit
 //!   doesn't tell them), `exceptions` (changed occurrences, each its
 //!   `occurrence`, the time it replaces, and `title`, `notes`, `location`,
-//!   `start`, `end`, `allDay`);
+//!   `start`, `end`, `allDay`). Read back, a repeating event also gives
+//!   `occurrences`, the times it happens on in `occurrenceWindow` (`start`,
+//!   `end`): one Picacho expects there that iOS no longer has was removed
+//!   there (`removed_occurrences`);
 //! - a reminder: `title`, `notes`, `location`, `url`, `due`, `allDay`, `tz`,
 //!   `priority` (0 to 9, as iCalendar's), `completed`, `completedAt`,
 //!   `rule`;
 //! - a contact: `given`, `family`, `org`, `title`, `emails`, `phones`,
 //!   `addresses` (one line each), `birthday` (`YYYY-MM-DD` or `--MM-DD`),
-//!   `nickname`, `photo` (base64).
+//!   `nickname`, `note` (written and read only by a build with Apple's
+//!   contact notes entitlement), `photo` (base64).
 //!
 //! A rule: `freq` (`daily`, `weekly`, `monthly`, `yearly`), `interval`,
 //! `count` (0: none), `until` (a time or null), `days` (each `day`, 1 for
@@ -29,8 +33,13 @@
 #![cfg_attr(not(target_os = "ios"), allow(dead_code))]
 use super::android_bridge::rows;
 use super::dav_server::Holds;
-use crate::sync::ical::Rule;
+use crate::sync::ical::{self, Rule};
 use serde_json::{Value, json};
+
+/// The most occurrences taken as removed in iOS at once; more is more
+/// likely EventKit expanding the rule otherwise than the person removing
+/// each, and nothing is taken.
+const MOST_REMOVED_OCCURRENCES: usize = 5;
 
 /// The fields of item `text` as iOS holds them, for a collection holding
 /// `holds`; None where iOS doesn't take it (notes; a calendar's tasks).
@@ -47,15 +56,83 @@ pub fn fields_of(holds: Holds, text: &str) -> Option<Value> {
 /// Android's fields of an item changed on iOS (`ios`), over those of the
 /// item as kept (`base`), so what iOS doesn't hold stays.
 pub fn from_ios(holds: Holds, ios: &Value, base: Option<&str>) -> Value {
-    let base = base
+    let fields = base
         .and_then(|b| rows::fields_of(holds, b))
         .unwrap_or_else(|| json!({}));
     match holds {
-        Holds::Calendar => event_from_ios(ios, base),
-        Holds::Tasks => task_from_ios(ios, base),
-        Holds::Contacts => card_from_ios(ios, base),
-        Holds::Notes => base,
+        Holds::Calendar => {
+            let removed = base
+                .map(|b| removed_occurrences(ios, b))
+                .unwrap_or_default();
+            let mut f = event_from_ios(ios, fields);
+            if !removed.is_empty() {
+                let mut all = f["exdate"].as_array().cloned().unwrap_or_default();
+                all.extend(removed.iter().map(|t| json!(t)));
+                f["exdate"] = json!(all);
+                if let Some(x) = f["exceptions"].as_array_mut() {
+                    x.retain(|x| !removed.iter().any(|t| x["recurrenceId"] == json!(t)));
+                }
+            }
+            f
+        }
+        Holds::Tasks => task_from_ios(ios, fields),
+        Holds::Contacts => card_from_ios(ios, fields),
+        Holds::Notes => fields,
     }
+}
+
+/// The occurrences (milliseconds) of repeating event `base` removed in iOS:
+/// those Picacho expects in the `occurrenceWindow` iOS read, a day in from
+/// its ends, that its `occurrences` lack. Nothing where iOS changed the
+/// rule, can't hold it, or has an occurrence Picacho doesn't expect (it
+/// expands the rule otherwise), nor where too many are missing.
+pub fn removed_occurrences(ios: &Value, base: &str) -> Vec<i64> {
+    let (Some(seen), Some(window)) = (
+        ios.get("occurrences").and_then(Value::as_array),
+        ios.get("occurrenceWindow"),
+    ) else {
+        return Vec::new();
+    };
+    let Some((series, overrides)) = ical::files::grouped(ical::parse(base).events)
+        .into_iter()
+        .next()
+    else {
+        return Vec::new();
+    };
+    if series.recurrence.is_empty()
+        || !representable(&series.recurrence)
+        || ios.get("rule") != Some(&rule_to_ios(&series.recurrence))
+    {
+        return Vec::new();
+    }
+    const DAY: i64 = 86_400;
+    let (Some(from), Some(to)) = (window["start"].as_i64(), window["end"].as_i64()) else {
+        return Vec::new();
+    };
+    let (from, to) = (from.div_euclid(1000) + DAY, to.div_euclid(1000) - DAY);
+    if to <= from {
+        return Vec::new();
+    }
+    let expected: std::collections::BTreeSet<i64> =
+        ical::occurrences(&series, &overrides, from, to)
+            .iter()
+            .map(|o| o.recurrence_id.unwrap_or(o.start))
+            .filter(|t| (from..to).contains(t))
+            .collect();
+    let there: std::collections::BTreeSet<i64> = seen
+        .iter()
+        .filter_map(Value::as_i64)
+        .map(|ms| ms.div_euclid(1000))
+        .filter(|t| (from..to).contains(t))
+        .collect();
+    if !there.is_subset(&expected) {
+        return Vec::new();
+    }
+    let missing: Vec<i64> = expected.difference(&there).map(|t| t * 1000).collect();
+    if missing.len() > MOST_REMOVED_OCCURRENCES {
+        return Vec::new();
+    }
+    missing
 }
 
 /// Copies `ios[from]`, where iOS gave it, to `f[to]`.
@@ -89,6 +166,7 @@ fn event_to_ios(f: &Value) -> Value {
         "title": f["title"],
         "notes": f["description"],
         "location": f["location"],
+        "url": f["url"],
         "start": f["dtstart"],
         "end": f["dtend"],
         "allDay": f["allDay"],
@@ -104,6 +182,7 @@ fn event_from_ios(ios: &Value, mut f: Value) -> Value {
     take(&mut f, "title", ios, "title");
     take(&mut f, "description", ios, "notes");
     take(&mut f, "location", ios, "location");
+    take(&mut f, "url", ios, "url");
     take(&mut f, "dtstart", ios, "start");
     take(&mut f, "dtend", ios, "end");
     take(&mut f, "allDay", ios, "allDay");
@@ -224,6 +303,7 @@ fn card_to_ios(f: &Value) -> Value {
         "addresses": f["addresses"],
         "birthday": f["birthday"],
         "nickname": f["nicknames"].get(0).cloned().unwrap_or_else(|| json!("")),
+        "note": f["note"],
         "photo": f["photo"],
     })
 }
@@ -245,6 +325,7 @@ fn card_from_ios(ios: &Value, mut f: Value) -> Value {
     take(&mut f, "addresses", ios, "addresses");
     take(&mut f, "birthday", ios, "birthday");
     take(&mut f, "photo", ios, "photo");
+    take(&mut f, "note", ios, "note");
     if let Some(nick) = ios.get("nickname").and_then(Value::as_str) {
         // iOS holds one; the others stay.
         let mut all: Vec<Value> = f["nicknames"].as_array().cloned().unwrap_or_default();
