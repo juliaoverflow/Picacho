@@ -80,4 +80,10 @@
     <string name="widget_all_day">All day</string>
     <!-- An account in the widget settings. %1$s: its name; %2$s: its address -->
     <string name="widget_config_account_name">%1$s (%2$s)</string>
+
+    <!-- Managed configuration: what an organization's device management can set -->
+    <string name="restriction_dav_server">Turn off apps\' access to calendars and contacts</string>
+    <string name="restriction_dav_server_description">Apps on the phone (DAVx⁵, jtx Board) can\'t connect to Picacho\'s calendars, contacts, tasks and notes over CalDAV and CardDAV.</string>
+    <string name="restriction_system_bridges">Keep Picacho\'s collections out of the phone\'s apps</string>
+    <string name="restriction_system_bridges_description">Picacho\'s calendars, contacts, tasks and notes can\'t be shown in the phone\'s Calendar, Contacts, OpenTasks, Tasks.org or jtx Board.</string>
 </resources>

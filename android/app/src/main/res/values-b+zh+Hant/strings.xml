@@ -59,4 +59,9 @@
     <plurals name="widget_view_all">
         <item quantity="other">檢視全部 %1$d</item>
     </plurals>
+
+    <string name="restriction_dav_server">關閉 App 對行事曆和聯絡人的存取</string>
+    <string name="restriction_dav_server_description">手機上的 App（DAVx⁵、jtx Board）無法透過 CalDAV 和 CardDAV 連線到 Picacho 的行事曆、聯絡人、待辦事項和筆記。</string>
+    <string name="restriction_system_bridges">不在手機 App 中顯示 Picacho 的集合</string>
+    <string name="restriction_system_bridges_description">Picacho 的行事曆、聯絡人、待辦事項和筆記無法顯示在手機的日曆、聯絡人、OpenTasks、Tasks.org 或 jtx Board 中。</string>
 </resources>

@@ -532,6 +532,24 @@ fn the_dav_server_can_be_forbidden() {
 }
 
 #[test]
+fn the_phones_own_apps_can_be_kept_from_picachos_collections() {
+    let policy = parse(json!({ "disableSystemBridges": true }), &no_files);
+    assert!(policy.problems.is_empty(), "{:?}", policy.problems);
+    assert!(policy.disable_system_bridges && policy.sets_anything());
+    assert!(!policy.disable_dav_server);
+    assert_eq!(policy.summary().len(), 1);
+    let unclear = parse(json!({ "DisableSystemBridges": 7 }), &no_files);
+    assert!(unclear.disable_system_bridges && !unclear.problems.is_empty());
+    // Android's managed configuration holds switches as booleans, read as
+    // any source's are.
+    let android = parse(
+        json!({ "DisableSystemBridges": false, "DisableDavServer": true }),
+        &no_files,
+    );
+    assert!(!android.disable_system_bridges && android.disable_dav_server);
+}
+
+#[test]
 fn a_mistaken_list_of_tiers_or_switch_allows_none() {
     use crate::manage::automation::Scope;
     let policy = parse(

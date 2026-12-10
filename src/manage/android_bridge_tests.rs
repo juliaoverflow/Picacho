@@ -227,6 +227,20 @@ fn android_asks_for_its_collections_and_items_and_hands_back_changes() -> Result
             .any(|n| n.journal.summary == "From jtx")
     );
 
+    // Forbidden by the organization: the phone is told of no accounts (and
+    // removes them), nothing is answered, and it can't be turned on; what
+    // was chosen comes back once the policy allows it again.
+    {
+        let _policy = crate::manage::policy::testing::set(crate::manage::policy::Policy {
+            disable_system_bridges: true,
+            ..Default::default()
+        });
+        assert_eq!(call(json!({"op": "plan"}))["accounts"], json!([]));
+        assert!(call(json!({"op": "items", "collection": notes.id}))["error"].is_string());
+        assert!(b.set_android_bridge(true).is_err());
+    }
+    assert!(b.android_bridge().chosen.contains_key(&notes.id));
+
     // Off: nothing more is answered, and nothing is chosen.
     b.set_android_bridge(false)?;
     assert!(call(json!({"op": "items", "collection": notes.id}))["error"].is_string());

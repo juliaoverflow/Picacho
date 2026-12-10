@@ -25,6 +25,11 @@ pub(super) enum DavAction {
     CopyAddress,
     /// Forgets the password shown once.
     DismissPassword,
+    /// Opens a configuration profile setting up macOS's Calendar and
+    /// Contacts for the app just added (macOS).
+    AppleProfile,
+    /// Opens DAVx⁵'s login filled in for the app just added (Android).
+    OpenDavx5,
     /// Shows (or hides) which collections an app sees.
     EditApp(String),
     /// Whether an app sees every collection served, or those chosen.
@@ -43,6 +48,12 @@ pub(super) struct DavUi {
     status: Status,
     loaded: bool,
     forbidden: bool,
+    /// The organization's policy forbids the phone's own apps.
+    bridge_forbidden: bool,
+    /// The database opens only with a security key: neither is offered.
+    keys_only: bool,
+    /// DAVx⁵ is installed (Android), to be set up in one go.
+    davx5: bool,
     new_read_only: bool,
     /// The app just added and its password, shown this once.
     made: Option<(App, String)>,
@@ -64,6 +75,9 @@ impl Default for DavUi {
             status: Status::default(),
             loaded: false,
             forbidden: false,
+            bridge_forbidden: false,
+            keys_only: false,
+            davx5: false,
             new_read_only: false,
             made: None,
             editing: None,
@@ -90,6 +104,16 @@ fn installed_apps() -> Vec<Target> {
     }
 }
 
+/// What the page reads: the server's settings, whether the database opens
+/// only with a security key and whether DAVx⁵ is installed; what can be
+/// served; the phone's own apps' settings and the task apps installed.
+type Loaded = (
+    (Settings, bool, bool),
+    Vec<Offered>,
+    BridgeSettings,
+    Vec<Target>,
+);
+
 /// Where apps connect, on `port`.
 fn address(port: u16) -> String {
     format!("http://127.0.0.1:{port}/dav/")
@@ -107,17 +131,21 @@ impl MailApp {
                 } else {
                     Vec::new()
                 };
+                #[cfg(target_os = "android")]
+                let davx5 = crate::android::davx5_installed();
+                #[cfg(not(target_os = "android"))]
+                let davx5 = false;
                 Ok((
-                    b.dav_settings(),
+                    (b.dav_settings(), b.store_on_security_keys(), davx5),
                     b.dav_offered(),
                     b.android_bridge(),
                     installed,
                 ))
             },
-            |this,
-             result: anyhow::Result<(Settings, Vec<Offered>, BridgeSettings, Vec<Target>)>,
-             cx| {
-                if let Ok((settings, offered, bridge, installed)) = result {
+            |this, result: anyhow::Result<Loaded>, cx| {
+                if let Ok(((settings, keys_only, davx5), offered, bridge, installed)) = result {
+                    this.dav_ui.keys_only = keys_only;
+                    this.dav_ui.davx5 = davx5;
                     this.dav_ui.settings = settings;
                     this.dav_ui.offered = offered;
                     this.dav_ui.bridge = bridge;
@@ -126,6 +154,8 @@ impl MailApp {
                 }
                 this.dav_ui.status = server::status();
                 this.dav_ui.forbidden = crate::manage::policy::current().disable_dav_server;
+                this.dav_ui.bridge_forbidden =
+                    crate::manage::policy::current().disable_system_bridges;
                 cx.notify();
             },
         );
@@ -218,7 +248,44 @@ impl MailApp {
                 )));
                 self.notice(t!("dav-server-address-copied"), false, cx);
             }
-            DavAction::DismissPassword => self.dav_ui.made = None,
+            DavAction::DismissPassword => {
+                self.dav_ui.made = None;
+                // The profile holds the password: it goes with it.
+                if cfg!(target_os = "macos") {
+                    self.task(
+                        cx,
+                        |b| {
+                            b.forget_apple_profiles();
+                            Ok(())
+                        },
+                        |_, _, _| {},
+                    );
+                }
+            }
+            DavAction::OpenDavx5 =>
+            {
+                #[cfg(target_os = "android")]
+                if let Some((app, password)) = &self.dav_ui.made {
+                    let port = self.dav_ui.settings.port;
+                    if !crate::android::open_davx5(port, &app.user, password) {
+                        self.notice(t!("dav-server-davx5-failed"), true, cx);
+                    }
+                }
+            }
+            DavAction::AppleProfile => {
+                if let Some((app, password)) = self.dav_ui.made.clone() {
+                    self.task(
+                        cx,
+                        move |b| b.write_apple_profile(&app, &password),
+                        |this, result, cx| match result.and_then(|path| {
+                            open::that_detached(&path).map_err(anyhow::Error::from)
+                        }) {
+                            Ok(()) => this.notice(t!("dav-server-apple-opened"), false, cx),
+                            Err(e) => this.notice(format!("{e:#}"), true, cx),
+                        },
+                    );
+                }
+            }
             DavAction::BridgeEnabled(on) => {
                 self.dav_change(cx, move |b| b.set_android_bridge(on));
             }
@@ -261,7 +328,7 @@ impl MailApp {
         let c = self.colors();
         let ui = &self.dav_ui;
         let s = &ui.settings;
-        let on = s.enabled && !ui.forbidden;
+        let on = s.enabled && !ui.forbidden && !ui.keys_only;
         let small = |text: String| {
             div()
                 .text_size(c.ts(12.))
@@ -274,6 +341,8 @@ impl MailApp {
             t!("dav-server-enable"),
             if ui.forbidden {
                 t!("dav-server-enable-policy")
+            } else if ui.keys_only {
+                t!("dav-server-security-keys")
             } else {
                 t!("dav-server-enable-caption")
             },
@@ -412,6 +481,7 @@ impl MailApp {
                     .child(
                         div()
                             .flex()
+                            .flex_wrap()
                             .gap_2()
                             .child(self.button(
                                 "dav-server-copy-password",
@@ -421,6 +491,26 @@ impl MailApp {
                                 true,
                                 cx,
                             ))
+                            .when(ui.davx5, |d| {
+                                d.child(self.button(
+                                    "dav-server-davx5",
+                                    t!("dav-server-davx5-setup"),
+                                    "external",
+                                    Action::Dav(DavAction::OpenDavx5),
+                                    false,
+                                    cx,
+                                ))
+                            })
+                            .when(cfg!(target_os = "macos"), |d| {
+                                d.child(self.button(
+                                    "dav-server-apple-profile",
+                                    t!("dav-server-apple-setup"),
+                                    "calendar",
+                                    Action::Dav(DavAction::AppleProfile),
+                                    false,
+                                    cx,
+                                ))
+                            })
                             .child(self.button(
                                 "dav-server-dismiss-password",
                                 t!("dav-server-done"),
@@ -543,10 +633,16 @@ impl MailApp {
     /// collection goes there.
     fn bridge_group(&self, cx: &Context<Self>) -> Div {
         let ui = &self.dav_ui;
-        let on = ui.bridge.enabled;
+        let on = ui.bridge.enabled && !ui.bridge_forbidden && !ui.keys_only;
         let mut rows = Rows::new().row(self.switch_setting(
             t!("dav-server-phone-enable"),
-            t!("dav-server-phone-enable-caption"),
+            if ui.bridge_forbidden {
+                t!("dav-server-enable-policy")
+            } else if ui.keys_only {
+                t!("dav-server-security-keys")
+            } else {
+                t!("dav-server-phone-enable-caption")
+            },
             "dav-server-phone-enable".into(),
             on,
             Action::Dav(DavAction::BridgeEnabled(!on)),

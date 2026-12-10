@@ -299,6 +299,42 @@ pub fn bridge_installed() -> Vec<String> {
     .unwrap_or_default()
 }
 
+/// Whether DAVx⁵ is installed, to be set up for the CalDAV/CardDAV server.
+pub fn davx5_installed() -> bool {
+    call_java("DavSetup.hasDavx5", |env, java| {
+        env.call_static_method(
+            &java.dav_setup,
+            jni_str!("hasDavx5"),
+            jni_sig!("(Landroid/content/Context;)Z"),
+            &[JValue::Object(java.context.as_obj())],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
+/// Opens DAVx⁵'s login filled in for app user `user` (password `password`)
+/// of the server on `port`. Whether it opened.
+pub fn open_davx5(port: u16, user: &str, password: &str) -> bool {
+    call_java("DavSetup.openDavx5", |env, java| {
+        let user = env.new_string(user)?;
+        let password = env.new_string(password)?;
+        env.call_static_method(
+            &java.dav_setup,
+            jni_str!("openDavx5"),
+            jni_sig!("(Landroid/content/Context;ILjava/lang/String;Ljava/lang/String;)Z"),
+            &[
+                JValue::Object(java.context.as_obj()),
+                JValue::Int(i32::from(port)),
+                JValue::Object(&user),
+                JValue::Object(&password),
+            ],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
 /// `Native.bridgeCall(String dataDir, String request)`: a request of the
 /// phone's apps' bridge (JSON), answered (JSON). Blocks, on a sync
 /// adapter's thread.
@@ -1913,6 +1949,8 @@ struct Java {
     dictation: Global<JClass<'static>>,
     /// The phone's own apps, both ways (`Bridge`).
     bridge: Global<JClass<'static>>,
+    /// Apps set up for the CalDAV/CardDAV server (`DavSetup`).
+    dav_setup: Global<JClass<'static>>,
     /// The app's package name (`tech.pinal.picacho`, or the beta's).
     package: String,
 }
@@ -2017,6 +2055,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_attach<'caller>(
         let speech = env.find_class(jni_str!("tech/pinal/picacho/Speech"))?;
         let dictation = env.find_class(jni_str!("tech/pinal/picacho/Dictation"))?;
         let bridge = env.find_class(jni_str!("tech/pinal/picacho/Bridge"))?;
+        let dav_setup = env.find_class(jni_str!("tech/pinal/picacho/DavSetup"))?;
         let package = env
             .call_method(
                 &context,
@@ -2026,6 +2065,18 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_attach<'caller>(
             )?
             .l()?;
         let package = rust_string(env, package).unwrap_or_default();
+        // The organization's policy on Android (its managed configuration),
+        // before anything reads the policy (the store's opening does).
+        let managed = env.find_class(jni_str!("tech/pinal/picacho/ManagedConfig"))?;
+        let config = env
+            .call_static_method(
+                &managed,
+                jni_str!("read"),
+                jni_sig!("(Landroid/content/Context;)Ljava/lang/String;"),
+                &[JValue::Object(&context)],
+            )?
+            .l()?;
+        crate::manage::policy::set_android_managed(rust_string(env, config).unwrap_or_default());
         let java = Java {
             vm: env.get_java_vm()?,
             context: env.new_global_ref(&context)?,
@@ -2051,6 +2102,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_attach<'caller>(
             speech: env.new_global_ref(&speech)?,
             dictation: env.new_global_ref(&dictation)?,
             bridge: env.new_global_ref(&bridge)?,
+            dav_setup: env.new_global_ref(&dav_setup)?,
             package,
         };
         let _ = JAVA.set(java);

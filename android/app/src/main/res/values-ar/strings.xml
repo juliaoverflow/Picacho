@@ -67,4 +67,9 @@
     <string name="widget_tomorrow">غدًا</string>
     <string name="widget_all_day">طوال اليوم</string>
     <string name="widget_config_account_name">%1$s (%2$s)</string>
+
+    <string name="restriction_dav_server">إيقاف وصول التطبيقات إلى التقويمات وجهات الاتصال</string>
+    <string name="restriction_dav_server_description">لا يمكن لتطبيقات الهاتف (DAVx⁵ وjtx Board) الاتصال بتقويمات Picacho وجهات الاتصال والمهام والملاحظات عبر CalDAV وCardDAV.</string>
+    <string name="restriction_system_bridges">إبقاء مجموعات Picacho خارج تطبيقات الهاتف</string>
+    <string name="restriction_system_bridges_description">لا يمكن عرض تقويمات Picacho وجهات الاتصال والمهام والملاحظات في تطبيقات التقويم وجهات الاتصال وOpenTasks وTasks.org وjtx Board على الهاتف.</string>
 </resources>

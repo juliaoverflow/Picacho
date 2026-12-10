@@ -59,4 +59,9 @@
     <plurals name="widget_view_all">
         <item quantity="other">查看全部 %1$d</item>
     </plurals>
+
+    <string name="restriction_dav_server">关闭应用对日历和联系人的访问</string>
+    <string name="restriction_dav_server_description">手机上的应用（DAVx⁵、jtx Board）无法通过 CalDAV 和 CardDAV 连接 Picacho 的日历、联系人、任务和笔记。</string>
+    <string name="restriction_system_bridges">不在手机应用中显示 Picacho 的集合</string>
+    <string name="restriction_system_bridges_description">Picacho 的日历、联系人、任务和笔记无法显示在手机的日历、通讯录、OpenTasks、Tasks.org 或 jtx Board 中。</string>
 </resources>

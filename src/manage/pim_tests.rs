@@ -541,3 +541,81 @@ fn contacts_changed_offline_wait_for_the_connection() -> Result<()> {
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
+
+/// What an app wrote that Google Calendar doesn't keep (its own property,
+/// categories, a location's coordinates) comes back with the item after a
+/// sync, while what Google keeps is Google's: changed there later, it isn't
+/// undone, and an alarm Google rewrote is served as Google has it.
+#[test]
+fn what_an_app_wrote_that_the_account_drops_is_kept_aside() -> Result<()> {
+    use crate::manage::backend::dav_server::{Doors, Holds};
+    use crate::sync::dav_server::{Condition, http::Gate};
+    let (b, path) = backend()?;
+    let google_events = Arc::new(M::new(Vec::new()));
+    let google = google_calendar(google_events.clone());
+    let a = gmail(&b, google.port)?;
+    b.connect_google_calendar(&a)?;
+    let b = Arc::new(b);
+    b.set_dav_enabled(true)?;
+    let cal = b
+        .dav_offered()
+        .into_iter()
+        .find(|o| o.holds == Holds::Calendar)
+        .unwrap();
+    b.set_dav_served(&cal.id, true)?;
+    let (app, password) = b.add_dav_app("Thunderbird", false, Vec::new())?;
+    let repo = || Doors::new(b.clone()).open(&app.user, &password).unwrap();
+    let text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:fid-1\r\nDTSTART:20270104T090000Z\r\nDTEND:20270104T100000Z\r\nSUMMARY:Planning\r\nDESCRIPTION:Bring notes\r\nX-APP-THING:kept\r\nCATEGORIES:Work\r\nGEO:1.5;2.5\r\nBEGIN:VALARM\r\nACTION:AUDIO\r\nTRIGGER:-PT10M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let etag = repo().write(&cal.id, "fid-1.ics", text, &Condition::New)?;
+    assert_eq!(repo().read(&cal.id, "fid-1.ics")?.unwrap().0, etag);
+
+    // Read back from Google, which keeps neither of them.
+    b.sync_calendar()?;
+    let (after, served) = repo().read(&cal.id, "fid-1.ics")?.unwrap();
+    for kept in [
+        "X-APP-THING:kept",
+        "CATEGORIES:Work",
+        "GEO:1.5;2.5",
+        "DESCRIPTION:Bring notes",
+    ] {
+        assert!(served.contains(kept), "{kept} in {served}");
+    }
+    // One alarm: Google's, which it keeps (rewritten).
+    assert_eq!(served.matches("BEGIN:VALARM").count(), 1, "{served}");
+    assert_eq!(
+        repo().read(&cal.id, "fid-1.ics")?.unwrap().0,
+        after,
+        "stable"
+    );
+
+    // Google's description changed elsewhere: Google's wins from now on.
+    for e in google_events.lock().unwrap().iter_mut() {
+        e["description"] = "Bring the slides".into();
+        e["etag"] = "\"2\"".into();
+    }
+    b.sync_calendar()?;
+    let served = repo().read(&cal.id, "fid-1.ics")?.unwrap().1;
+    assert!(served.contains("DESCRIPTION:Bring the slides"), "{served}");
+    assert!(!served.contains("Bring notes"), "{served}");
+    assert!(served.contains("X-APP-THING:kept"), "{served}");
+
+    // Written again without its own property: it's gone.
+    let now = repo().read(&cal.id, "fid-1.ics")?.unwrap();
+    let again = now.1.replace("X-APP-THING:kept\r\n", "");
+    repo().write(&cal.id, "fid-1.ics", &again, &Condition::Match(now.0))?;
+    b.sync_calendar()?;
+    let served = repo().read(&cal.id, "fid-1.ics")?.unwrap().1;
+    assert!(!served.contains("X-APP-THING"), "{served}");
+    assert!(served.contains("CATEGORIES:Work"), "{served}");
+
+    // Removed: its overlay goes with it.
+    let etag = repo().read(&cal.id, "fid-1.ics")?.unwrap().0;
+    repo().remove(&cal.id, "fid-1.ics", Some(&etag))?;
+    assert!(
+        b.store
+            .preference(&format!("dav_server_overlay@{}", cal.id))
+            .is_none()
+    );
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}

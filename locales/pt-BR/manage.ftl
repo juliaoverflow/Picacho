@@ -1686,6 +1686,7 @@ manage-calendar-proton-tasks-turned-off = Primeiro ative Tarefas para esta conta
 manage-calendar-proton-task-too-large = A tarefa é grande demais para ser mantida no Proton Drive.
 
 manage-dav-server-policy = Sua organização não permite que apps se conectem ao Picacho.
+manage-dav-server-security-keys = Indisponível enquanto o banco de dados só abre com uma chave de segurança.
 manage-dav-server-port = Escolha uma porta de 1024 a 65535.
 manage-dav-server-no-such-collection = Essa agenda ou catálogo de endereços não é servido.
 manage-dav-server-app-name = Dê um nome ao app (uma linha, no máximo 64 caracteres).
@@ -1701,3 +1702,4 @@ manage-dav-server-not-made = A nova agenda ou catálogo de endereços não foi e
 manage-android-bridge-off = Primeiro ative mostrar nos apps deste telefone.
 manage-android-bridge-wrong-app = Esse app não pode mostrar esta coleção.
 manage-android-bridge-on-this-phone = Neste celular
+manage-android-bridge-policy = Sua organização não permite isso.

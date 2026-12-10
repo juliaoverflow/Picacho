@@ -64,4 +64,9 @@
     <string name="widget_tomorrow">מחר</string>
     <string name="widget_all_day">כל היום</string>
     <string name="widget_config_account_name">%1$s (%2$s)</string>
+
+    <string name="restriction_dav_server">כיבוי הגישה של אפליקציות ללוחות שנה ולאנשי קשר</string>
+    <string name="restriction_dav_server_description">אפליקציות בטלפון (DAVx⁵, jtx Board) לא יכולות להתחבר ללוחות השנה, לאנשי הקשר, למשימות ולהערות של Picacho דרך CalDAV ו-CardDAV.</string>
+    <string name="restriction_system_bridges">לא להציג את האוספים של Picacho באפליקציות של הטלפון</string>
+    <string name="restriction_system_bridges_description">לא ניתן להציג את לוחות השנה, אנשי הקשר, המשימות וההערות של Picacho ביומן, באנשי הקשר, ב-OpenTasks, ב-Tasks.org או ב-jtx Board של הטלפון.</string>
 </resources>

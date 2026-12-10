@@ -62,4 +62,9 @@
     <string name="widget_tomorrow">明日</string>
     <string name="widget_all_day">終日</string>
     <string name="widget_config_account_name">%1$s（%2$s）</string>
+
+    <string name="restriction_dav_server">アプリからのカレンダーと連絡先へのアクセスをオフにする</string>
+    <string name="restriction_dav_server_description">スマートフォン上のアプリ（DAVx⁵、jtx Board）は CalDAV と CardDAV で Picacho のカレンダー、連絡先、タスク、メモに接続できません。</string>
+    <string name="restriction_system_bridges">Picacho のコレクションをスマートフォンのアプリに表示しない</string>
+    <string name="restriction_system_bridges_description">Picacho のカレンダー、連絡先、タスク、メモをスマートフォンのカレンダー、連絡先、OpenTasks、Tasks.org、jtx Board に表示できません。</string>
 </resources>

@@ -134,12 +134,28 @@ fn failed(e: impl std::fmt::Display) -> String {
 }
 
 impl Backend {
+    /// The bridge's settings, off while the organization's policy forbids
+    /// it (`DisableSystemBridges`) or the database opens only with a
+    /// security key (`store_on_security_keys`): then the phone is told of
+    /// no accounts, and removes them, whatever was chosen before.
     pub fn android_bridge(&self) -> BridgeSettings {
+        if crate::manage::policy::current().disable_system_bridges || self.store_on_security_keys()
+        {
+            return BridgeSettings::default();
+        }
         BridgeSettings::load(&self.store)
     }
     /// Turns the bridge on or off. Off, every collection leaves the phone
     /// (its accounts are removed there), Picacho's left as they are.
     pub fn set_android_bridge(&self, on: bool) -> Result<()> {
+        ensure!(
+            !on || !crate::manage::policy::current().disable_system_bridges,
+            t!("manage-android-bridge-policy")
+        );
+        ensure!(
+            !on || !self.store_on_security_keys(),
+            t!("manage-dav-server-security-keys")
+        );
         let mut s = self.android_bridge();
         s.enabled = on;
         if !on {
@@ -337,8 +353,9 @@ pub fn watch(backend: Arc<Backend>) {
             .name("android-bridge".into())
             .spawn(move || {
                 // Brought up to date once at start (an update, a restore,
-                // accounts removed meanwhile), then as things change.
-                if backend.android_bridge().enabled {
+                // accounts removed meanwhile, a policy now forbidding it:
+                // what was on is told it's off), then as things change.
+                if BridgeSettings::load(&backend.store).enabled {
                     tell_platform();
                 }
                 let mut seen = (

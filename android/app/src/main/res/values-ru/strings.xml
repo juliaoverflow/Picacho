@@ -65,4 +65,9 @@
     <string name="widget_tomorrow">Завтра</string>
     <string name="widget_all_day">Весь день</string>
     <string name="widget_config_account_name">%1$s (%2$s)</string>
+
+    <string name="restriction_dav_server">Отключить доступ приложений к календарям и контактам</string>
+    <string name="restriction_dav_server_description">Приложения на телефоне (DAVx⁵, jtx Board) не могут подключаться к календарям, контактам, задачам и заметкам Picacho по CalDAV и CardDAV.</string>
+    <string name="restriction_system_bridges">Не показывать коллекции Picacho в приложениях телефона</string>
+    <string name="restriction_system_bridges_description">Календари, контакты, задачи и заметки Picacho нельзя показать в Календаре, Контактах, OpenTasks, Tasks.org или jtx Board на телефоне.</string>
 </resources>

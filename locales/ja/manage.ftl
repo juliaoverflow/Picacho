@@ -1646,6 +1646,7 @@ manage-calendar-proton-tasks-turned-off = 先に 設定 → カレンダー で�
 manage-calendar-proton-task-too-large = タスクが大きすぎて Proton Drive に保存できません。
 
 manage-dav-server-policy = 組織の設定により、アプリは Picacho に接続できません。
+manage-dav-server-security-keys = データベースがセキュリティキーでのみ開く間は使えません。
 manage-dav-server-port = 1024 から 65535 までのポートを選んでください。
 manage-dav-server-no-such-collection = そのカレンダーまたはアドレス帳は提供されていません。
 manage-dav-server-app-name = アプリの名前を入力してください（1 行、64 文字以内）。
@@ -1661,3 +1662,4 @@ manage-dav-server-not-made = 作成した新しいカレンダーまたはアド
 manage-android-bridge-off = 先に「このスマートフォンのアプリに表示」をオンにしてください。
 manage-android-bridge-wrong-app = そのアプリではこのコレクションを表示できません。
 manage-android-bridge-on-this-phone = このスマートフォン上
+manage-android-bridge-policy = 組織のポリシーで許可されていません。

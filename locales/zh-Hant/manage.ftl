@@ -1739,6 +1739,7 @@ manage-calendar-proton-tasks-turned-off = 請先在「設定 → 行事曆」中
 manage-calendar-proton-task-too-large = 任務太大，無法保存在 Proton Drive 中。
 
 manage-dav-server-policy = 你的組織不允許 App 連線到 Picacho。
+manage-dav-server-security-keys = 資料庫只能用安全金鑰開啟時無法使用。
 manage-dav-server-port = 請選擇 1024 到 65535 之間的連接埠。
 manage-dav-server-no-such-collection = 未提供該行事曆或通訊錄。
 manage-dav-server-app-name = 請為 App 命名（一行，最多 64 個字元）。
@@ -1754,3 +1755,4 @@ manage-dav-server-not-made = 建立後找不到新的行事曆或通訊錄。
 manage-android-bridge-off = 請先開啟在這支手機的 App 中顯示。
 manage-android-bridge-wrong-app = 該 App 無法顯示此集合。
 manage-android-bridge-on-this-phone = 在這支手機上
+manage-android-bridge-policy = 你的組織不允許此操作。

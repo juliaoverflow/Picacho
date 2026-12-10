@@ -63,4 +63,9 @@
     <string name="widget_tomorrow">Morgen</string>
     <string name="widget_all_day">Ganztägig</string>
     <string name="widget_config_account_name">%1$s (%2$s)</string>
+
+    <string name="restriction_dav_server">Zugriff von Apps auf Kalender und Kontakte ausschalten</string>
+    <string name="restriction_dav_server_description">Apps auf dem Telefon (DAVx⁵, jtx Board) können sich nicht per CalDAV und CardDAV mit Kalendern, Kontakten, Aufgaben und Notizen aus Picacho verbinden.</string>
+    <string name="restriction_system_bridges">Sammlungen aus Picacho nicht in den Apps des Telefons zeigen</string>
+    <string name="restriction_system_bridges_description">Kalender, Kontakte, Aufgaben und Notizen aus Picacho können nicht in Kalender, Kontakte, OpenTasks, Tasks.org oder jtx Board des Telefons gezeigt werden.</string>
 </resources>

@@ -93,6 +93,22 @@ fn everything_is_off_until_chosen() -> Result<()> {
         b.set_dav_enabled(false)?;
         assert!(b.set_dav_enabled(true).is_err());
     }
+
+    // The database opening only with a security key: neither apps nor the
+    // phone's own apps are offered, and an app with a password is refused.
+    b.set_dav_enabled(true)?;
+    let (app, password) = b.add_dav_app("Evolution", false, Vec::new())?;
+    assert!(doors.open(&app.user, &password).is_some());
+    let wrapped = path.join(crate::manage::vault_keys::FILE);
+    std::fs::write(&wrapped, b"{}")?;
+    assert!(b.store_on_security_keys());
+    assert!(doors.open(&app.user, &password).is_none());
+    b.set_dav_enabled(false)?;
+    assert!(b.set_dav_enabled(true).is_err());
+    assert!(b.set_android_bridge(true).is_err());
+    assert!(!b.android_bridge().enabled);
+    std::fs::remove_file(&wrapped)?;
+    b.set_dav_enabled(true)?;
     let _ = std::fs::remove_dir_all(path);
     Ok(())
 }
@@ -528,4 +544,87 @@ fn picachos_own_dav_clients_sync_with_it() -> Result<()> {
     drop(server);
     let _ = std::fs::remove_dir_all(path);
     Ok(())
+}
+
+#[test]
+fn an_overlay_keeps_what_says_nothing_of_when_and_adds_what_is_missing() {
+    // The series, not an occurrence; core properties left out; a VALARM whole.
+    let text = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nRECURRENCE-ID:20270111T090000Z\r\nX-OCC:no\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20270104T090000Z\r\nRRULE:FREQ=WEEKLY\r\nX-SERIES:yes\r\nBEGIN:VALARM\r\nACTION:AUDIO\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let kept = overlay::kept_aside(text);
+    let names: Vec<&str> = kept.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["X-SERIES", "VALARM"]);
+    assert_eq!(kept[1].lines.len(), 4);
+
+    // A vCard's grouped properties are known by their names.
+    let card = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:c\r\nFN:Amy\r\nitem1.X-ABLABEL:Gym\r\nitem1.TEL:+1 555\r\nEND:VCARD\r\n";
+    let kept = overlay::kept_aside(card);
+    let names: Vec<&str> = kept.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["FN", "X-ABLABEL", "TEL"]);
+
+    // An inline attachment too large is left out.
+    let big = format!(
+        "BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:t\r\nATTACH;VALUE=BINARY:{}\r\nX-SMALL:1\r\nEND:VTODO\r\nEND:VCALENDAR\r\n",
+        "A".repeat(20_000)
+    );
+    let kept = overlay::kept_aside(&big);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].name, "X-SMALL");
+
+    // Merged: what the copy lacks is added before its END; while it reads
+    // as written, nothing leaves the overlay; once it doesn't, what it
+    // holds does.
+    let ov = overlay::Overlay {
+        uid: "c".into(),
+        written: "\"w\"".into(),
+        props: overlay::kept_aside(card),
+    };
+    let account = "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:c\r\nFN:Amy\r\nTEL:+1 555\r\nEND:VCARD\r\n";
+    let (text, left) = overlay::merged(account, "\"w\"", &ov);
+    assert!(
+        text.ends_with("item1.X-ABLABEL:Gym\r\nEND:VCARD\r\n"),
+        "{text}"
+    );
+    assert_eq!(left, ov);
+    let (again, left) = overlay::merged(account, "\"other\"", &ov);
+    assert_eq!(again, text);
+    assert_eq!(left.props.len(), 1);
+    // Nothing to add: the text is as it was.
+    let (same, _) = overlay::merged(card, "\"other\"", &ov);
+    assert_eq!(same, card);
+}
+
+#[test]
+fn macs_get_a_profile_setting_up_calendar_and_contacts() {
+    let app = App {
+        id: "a1".into(),
+        name: "Mail & <Calendar>".into(),
+        user: "mail".into(),
+        ..Default::default()
+    };
+    let profile = apple_profile(&app, "p&ss<word>", 41234);
+    assert!(profile.starts_with("<?xml version=\"1.0\""), "{profile}");
+    for wanted in [
+        "<key>CalDAVPort</key><integer>41234</integer>",
+        "<key>CardDAVUseSSL</key><false/>",
+        "<string>http://127.0.0.1:41234/dav/principal/</string>",
+        "<string>com.apple.carddav.account</string>",
+        "<key>CalDAVPassword</key><string>p&amp;ss&lt;word&gt;</string>",
+        "Mail &amp; &lt;Calendar&gt;",
+    ] {
+        assert!(profile.contains(wanted), "{wanted} in {profile}");
+    }
+    // Every element opened is closed, in order.
+    let mut open = Vec::new();
+    for tag in profile.split('<').skip(1) {
+        let tag = tag.split('>').next().unwrap();
+        if tag.starts_with('?') || tag.starts_with('!') || tag.ends_with('/') {
+            continue;
+        }
+        if let Some(name) = tag.strip_prefix('/') {
+            assert_eq!(open.pop().as_deref(), Some(name), "{profile}");
+        } else {
+            open.push(tag.split(' ').next().unwrap().to_owned());
+        }
+    }
+    assert!(open.is_empty());
 }

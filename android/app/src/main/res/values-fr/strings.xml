@@ -64,4 +64,9 @@
     <string name="widget_tomorrow">Demain</string>
     <string name="widget_all_day">Toute la journée</string>
     <string name="widget_config_account_name">%1$s (%2$s)</string>
+
+    <string name="restriction_dav_server">Désactiver l\'accès des apps aux agendas et contacts</string>
+    <string name="restriction_dav_server_description">Les apps du téléphone (DAVx⁵, jtx Board) ne peuvent pas se connecter aux agendas, contacts, tâches et notes de Picacho par CalDAV et CardDAV.</string>
+    <string name="restriction_system_bridges">Garder les collections de Picacho hors des apps du téléphone</string>
+    <string name="restriction_system_bridges_description">Les agendas, contacts, tâches et notes de Picacho ne peuvent pas être affichés dans l\'Agenda, les Contacts, OpenTasks, Tasks.org ou jtx Board du téléphone.</string>
 </resources>

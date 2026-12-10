@@ -34,6 +34,7 @@
 //!   "DisableCliAutomation": false,
 //!   "DisableMcp": true,
 //!   "DisableDavServer": true,
+//!   "DisableSystemBridges": true,
 //!   "AllowedAutomationScopes": ["read_metadata", "read_body"],
 //!   "Proxy": { "Mode": "pac", "PacUrl": "https://wpad.corp.example/proxy.pac",
 //!              "Bypass": "*.corp.example, 10.0.0.0/8", "Locked": true },
@@ -50,8 +51,15 @@
 //! applying; keys Picacho doesn't know are named the same way. The policy
 //! is read once as the process starts (`current`), and put in effect for
 //! connections (`install`: the proxy, the authorities) wherever a store is
-//! opened. Phones read none: Android's and iOS's managed app configuration
-//! isn't read yet.
+//! opened.
+//!
+//! - Android: the app's managed configuration (app restrictions), which a
+//!   device management console sets from `res/xml/app_restrictions.xml`;
+//!   handed over as JSON when the process first attaches
+//!   (`set_android_managed`, from `ManagedConfig.java`), read as the same
+//!   document. A change applies when Picacho next starts.
+//!
+//! iOS's managed app configuration isn't read yet.
 use crate::manage::automation::{Client, Scope};
 use crate::manage::composing::CloudKind;
 use serde_json::{Map, Value};
@@ -170,6 +178,9 @@ pub struct Policy {
     /// The CalDAV/CardDAV server for apps on this device can't be turned
     /// on (`dav_server`).
     pub disable_dav_server: bool,
+    /// The phone's own apps can't be given Picacho's calendars, contacts,
+    /// tasks and notes (`android_bridge`; iOS's, once there is one).
+    pub disable_system_bridges: bool,
     /// The only tiers programs may be given (`automation::Scope`), where
     /// named: `off` always is.
     pub allowed_automation_scopes: Option<Vec<Scope>>,
@@ -192,6 +203,7 @@ impl Policy {
             || self.disable_cli_automation
             || self.disable_mcp
             || self.disable_dav_server
+            || self.disable_system_bridges
             || self.allowed_automation_scopes.is_some()
             || self.proxy.is_some()
             || !self.authorities.is_empty()
@@ -309,6 +321,9 @@ impl Policy {
         }
         if self.disable_dav_server {
             lines.push(t!("applock-policy-sets-no-dav-server").to_owned());
+        }
+        if self.disable_system_bridges {
+            lines.push(t!("applock-policy-sets-no-system-bridges").to_owned());
         }
         if let Some(allowed) = &self.allowed_automation_scopes {
             let names: Vec<&str> = Scope::ALL
@@ -616,6 +631,15 @@ pub fn parse(document: Value, read_file: &dyn Fn(&Path) -> Result<Vec<u8>, Probl
             None => {
                 policy.disable_dav_server = true;
                 restricting!(keys, "DisableDavServer");
+            }
+        }
+    }
+    if let Some(v) = keys.take("DisableSystemBridges") {
+        match as_bool(&v) {
+            Some(on) => policy.disable_system_bridges = on,
+            None => {
+                policy.disable_system_bridges = true;
+                restricting!(keys, "DisableSystemBridges");
             }
         }
     }
@@ -1074,10 +1098,7 @@ fn read_trusted(path: &Path) -> Result<Vec<u8>, Problem> {
 }
 
 /// A policy document read from JSON text.
-#[cfg_attr(
-    any(not(unix), target_os = "android", target_os = "ios"),
-    allow(dead_code)
-)]
+#[cfg_attr(any(not(unix), target_os = "ios"), allow(dead_code))]
 fn json_document(source: &str, data: &[u8]) -> Result<Value, Problem> {
     let value: Value = serde_json::from_slice(data).map_err(|e| Problem::Unreadable {
         source: source.to_owned(),
@@ -1221,8 +1242,33 @@ fn read_sources(policy: &mut Policy) -> Vec<Value> {
         policy.sources.push(name);
         documents.push(registry_json(&key));
     }
+    #[cfg(target_os = "android")]
+    if let Some(json) = ANDROID_MANAGED.get().filter(|j| !j.trim().is_empty()) {
+        let shown = t!("applock-policy-android-managed").to_owned();
+        match json_document(&shown, json.as_bytes()) {
+            Ok(document) => {
+                policy.sources.push(shown);
+                documents.push(document);
+            }
+            Err(problem) => policy.problem(problem),
+        }
+    }
     let _ = &policy;
     documents
+}
+
+/// The app's managed configuration on Android, as JSON (empty: none).
+#[cfg(target_os = "android")]
+static ANDROID_MANAGED: OnceLock<String> = OnceLock::new();
+
+/// Hands over the app's managed configuration (Android), read as a policy
+/// source. Before the policy is first read (`Native.attach`); later ones
+/// are left out until the next start.
+#[cfg(target_os = "android")]
+pub fn set_android_managed(json: String) {
+    if json.len() <= MAX_POLICY_BYTES as usize {
+        let _ = ANDROID_MANAGED.set(json);
+    }
 }
 
 /// Reads this computer's policy.

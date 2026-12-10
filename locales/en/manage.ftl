@@ -1805,6 +1805,7 @@ manage-calendar-proton-tasks-turned-off = Turn on Tasks for this Proton account 
 manage-calendar-proton-task-too-large = The task is too large to keep in Proton Drive.
 
 manage-dav-server-policy = Your organization doesn't allow apps to connect to Picacho.
+manage-dav-server-security-keys = Not available while the database opens only with a security key.
 manage-dav-server-port = Choose a port from 1024 to 65535.
 manage-dav-server-no-such-collection = That calendar or address book isn't served.
 manage-dav-server-app-name = Name the app (one line, at most 64 characters).
@@ -1820,3 +1821,4 @@ manage-dav-server-not-made = The new calendar or address book couldn't be found 
 manage-android-bridge-off = Turn on showing in this phone's apps first.
 manage-android-bridge-wrong-app = That app can't show this collection.
 manage-android-bridge-on-this-phone = On this phone
+manage-android-bridge-policy = Your organization doesn't allow this.

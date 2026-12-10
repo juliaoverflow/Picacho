@@ -22,15 +22,20 @@ same version in `Cargo.toml`.
   list, notebook and address book, and each app, which gets its own
   password (shown once, read-only if you like, revocable). Only apps on
   the device can connect, never web pages. Changes they make reach your
-  accounts the way Picacho's own do. Organizations can turn it off with
-  the `DisableDavServer` policy.
+  accounts the way Picacho's own do, and what an app writes that your
+  account can't keep (its own fields, extra alarms, categories) stays with
+  the item on this device. On a Mac, **Set Up macOS Calendar and Contacts**
+  does it in one go; on Android, **Set Up in DAVx⁵**. Organizations can
+  turn it off with the `DisableDavServer` policy.
 - **Your calendars, tasks, notes and contacts in the phone's own apps
   (Android).** Settings → Connected Apps → This Phone's Apps puts the
   collections you choose in the system's Calendar and Contacts, and task
   lists and notebooks in OpenTasks or jtx Board, both ways: what you change
   there reaches your accounts. It's off until you turn it on, and so is
   each collection. An item changed in both places keeps both versions.
-  Tasks.org doesn't show Picacho's lists yet.
+  Tasks.org doesn't show Picacho's lists yet. Organizations can turn it off
+  with `DisableSystemBridges`, set from Android's managed configuration,
+  which Picacho now reads as its policy.
 - **Tasks and notes in Proton accounts, end-to-end encrypted.** Proton
   Calendar keeps no tasks or notes, so Picacho can keep them in the
   account's Proton Drive: turn on **Tasks** and **Notes** for its calendars

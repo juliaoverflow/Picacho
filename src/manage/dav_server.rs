@@ -38,6 +38,9 @@ use crate::sync::dav_server::{
 use crate::sync::ical;
 use std::collections::BTreeMap;
 
+#[path = "dav_overlay.rs"]
+mod overlay;
+
 /// Whether this build offers it: not on iOS, where it would serve only
 /// while Picacho is in front.
 pub const AVAILABLE: bool = cfg!(not(target_os = "ios"));
@@ -212,6 +215,75 @@ fn stable_stamps(text: &str, kept: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\r\n")
+}
+
+/// A macOS configuration profile setting up Calendar and Contacts for app
+/// `app` (its password `password`), connecting to the server on `port`:
+/// opened, System Settings offers to install it (General → Device
+/// Management; Privacy & Security → Profiles before macOS 15). It holds the password, so it's written where only this
+/// user reads and removed once the password is dismissed
+/// (`write_apple_profile`, `forget_apple_profiles`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn apple_profile(app: &App, password: &str, port: u16) -> String {
+    let x = |t: &str| {
+        t.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    };
+    let id = format!("tech.pinal.picacho.dav.{}", x(&app.user));
+    let principal = format!("http://127.0.0.1:{port}/dav/principal/");
+    let account = |kind: &str, label: &str, payload: &str| {
+        format!(
+            "    <dict>\n\
+             \x20     <key>{kind}AccountDescription</key><string>{label}</string>\n\
+             \x20     <key>{kind}HostName</key><string>127.0.0.1</string>\n\
+             \x20     <key>{kind}Port</key><integer>{port}</integer>\n\
+             \x20     <key>{kind}PrincipalURL</key><string>{principal}</string>\n\
+             \x20     <key>{kind}UseSSL</key><false/>\n\
+             \x20     <key>{kind}Username</key><string>{user}</string>\n\
+             \x20     <key>{kind}Password</key><string>{password}</string>\n\
+             \x20     <key>PayloadType</key><string>{payload}</string>\n\
+             \x20     <key>PayloadIdentifier</key><string>{id}.{kind}</string>\n\
+             \x20     <key>PayloadUUID</key><string>{uuid}</string>\n\
+             \x20     <key>PayloadVersion</key><integer>1</integer>\n\
+             \x20     <key>PayloadDisplayName</key><string>{label}</string>\n\
+             \x20   </dict>\n",
+            label = x(label),
+            user = x(&app.user),
+            password = x(password),
+            uuid = uuid::Uuid::new_v4().to_string().to_uppercase(),
+        )
+    };
+    let calendars = t!("dav-server-apple-calendars");
+    let contacts = t!("dav-server-apple-contacts");
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n\
+         <dict>\n\
+         \x20 <key>PayloadContent</key>\n\
+         \x20 <array>\n\
+         {cal}{card}\
+         \x20 </array>\n\
+         \x20 <key>PayloadDisplayName</key><string>{name}</string>\n\
+         \x20 <key>PayloadDescription</key><string>{description}</string>\n\
+         \x20 <key>PayloadIdentifier</key><string>{id}</string>\n\
+         \x20 <key>PayloadType</key><string>Configuration</string>\n\
+         \x20 <key>PayloadUUID</key><string>{uuid}</string>\n\
+         \x20 <key>PayloadVersion</key><integer>1</integer>\n\
+         \x20 <key>PayloadRemovalDisallowed</key><false/>\n\
+         </dict>\n\
+         </plist>\n",
+        cal = account("CalDAV", calendars, "com.apple.caldav.account"),
+        card = account("CardDAV", contacts, "com.apple.carddav.account"),
+        name = x(&t!(
+            "dav-server-apple-profile-name",
+            name = app.name.as_str()
+        )),
+        description = x(t!("dav-server-apple-profile-description")),
+        uuid = uuid::Uuid::new_v4().to_string().to_uppercase(),
+    )
 }
 
 /// What an item is, to change or remove it.
@@ -405,6 +477,44 @@ impl Backend {
     pub fn dav_settings(&self) -> Settings {
         Settings::load(&self.store)
     }
+    /// Writes app `app`'s macOS configuration profile (`apple_profile`)
+    /// where only this user reads, for System Settings to open.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn write_apple_profile(&self, app: &App, password: &str) -> Result<std::path::PathBuf> {
+        let port = self.dav_settings().port;
+        ensure!(port >= 1024, t!("manage-dav-server-off"));
+        let dir = crate::manage::paths::cache_dir_for(&self.store.path).join("apple-profiles");
+        std::fs::create_dir_all(&dir)?;
+        crate::manage::attachment_files::protect(&dir);
+        let user: String = app
+            .user
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
+        let path = dir.join(format!("Picacho {user}.mobileconfig"));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        std::io::Write::write_all(
+            &mut options.open(&path)?,
+            apple_profile(app, password, port).as_bytes(),
+        )?;
+        Ok(path)
+    }
+    /// Removes the profiles written (the passwords in them).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn forget_apple_profiles(&self) {
+        let dir = crate::manage::paths::cache_dir_for(&self.store.path).join("apple-profiles");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    /// Whether the database's key is kept only on security keys
+    /// (`vault_keys`): then neither this server nor the phone's own apps
+    /// are offered, as they'd work only while a security key had unlocked
+    /// it, and nothing decrypted is kept aside to work around that.
+    pub fn store_on_security_keys(&self) -> bool {
+        crate::manage::vault_keys::is_on(&self.store.path)
+    }
     fn change_dav(&self, change: impl FnOnce(&mut Settings) -> Result<()>) -> Result<Settings> {
         let mut s = Settings::load(&self.store);
         change(&mut s)?;
@@ -418,6 +528,10 @@ impl Backend {
         ensure!(
             !on || !crate::manage::policy::current().disable_dav_server,
             t!("manage-dav-server-policy")
+        );
+        ensure!(
+            !on || !self.store_on_security_keys(),
+            t!("manage-dav-server-security-keys")
         );
         self.change_dav(|s| {
             s.enabled = on;
@@ -698,7 +812,36 @@ impl Backend {
         // Two items can't share a name: the first keeps it.
         let mut names_seen = HashSet::new();
         out.retain(|i| names_seen.insert(i.name.clone()));
+        self.overlaid(o, &mut out);
         out
+    }
+
+    // Saves the overlays as they stand now: names the account's copy holds
+    // leave them, and items gone take theirs.
+    fn overlaid(&self, o: &Offered, items: &mut [Item]) {
+        let before = overlay::load(&self.store, &o.id);
+        if before.is_empty() {
+            return;
+        }
+        let mut now = BTreeMap::new();
+        for item in items.iter_mut() {
+            let Some(kept) = before.get(&item.uid) else {
+                continue;
+            };
+            let (text, left) = overlay::merged(&item.text, &item.etag, kept);
+            if text != item.text {
+                item.etag = etag_of(&text);
+                item.text = text;
+            }
+            if !left.props.is_empty() {
+                now.insert(item.uid.clone(), left);
+            }
+        }
+        if now != before
+            && let Err(e) = overlay::save(&self.store, &o.id, &now)
+        {
+            eprintln!("Picacho: apps' properties kept aside weren't saved: {e:#}");
+        }
     }
 
     /// Writes item text `text` (an app's) into collection `o`.
@@ -756,6 +899,24 @@ impl Backend {
                 Ok(uid)
             }
         }
+    }
+
+    // Compared against the item as it reads now, its earlier overlay left
+    // out.
+    fn keep_aside(&self, o: &Offered, uid: &str, text: &str) -> Result<()> {
+        overlay::put(&self.store, &o.id, uid, None)?;
+        let props = overlay::kept_aside(text);
+        if !props.is_empty()
+            && let Some(now) = self.dav_items(o).into_iter().find(|i| i.uid == uid)
+        {
+            let kept = overlay::Overlay {
+                uid: uid.to_owned(),
+                written: now.etag,
+                props,
+            };
+            overlay::put(&self.store, &o.id, uid, Some(kept))?;
+        }
+        Ok(())
     }
 
     fn dav_remove(&self, o: &Offered, item: &Item) -> Result<()> {
@@ -945,6 +1106,7 @@ impl Repository for AppRepo {
         }
         let uid = self.backend.dav_write(&o, text)?;
         self.backend.name_dav_item(&o.id, &uid, name, o.kind())?;
+        self.backend.keep_aside(&o, &uid, text)?;
         self.items.borrow_mut().remove(collection);
         Ok(self
             .listed(collection)?
@@ -967,6 +1129,7 @@ impl Repository for AppRepo {
             return Err(Precondition.into());
         }
         self.backend.dav_remove(&o, item)?;
+        overlay::put(&self.backend.store, &o.id, &item.uid, None)?;
         self.items.borrow_mut().remove(collection);
         Ok(())
     }
@@ -1048,7 +1211,10 @@ impl Doors {
 impl dav::http::Gate for Doors {
     fn open(&self, user: &str, password: &str) -> Option<Box<dyn Repository>> {
         let settings = Settings::load(&self.backend.store);
-        if !settings.enabled || crate::manage::policy::current().disable_dav_server {
+        if !settings.enabled
+            || crate::manage::policy::current().disable_dav_server
+            || self.backend.store_on_security_keys()
+        {
             return None;
         }
         let app = settings.apps.iter().find(|a| a.user == user)?.clone();
@@ -1118,9 +1284,11 @@ fn watch(backend: Arc<Backend>) {
     let mut running: Option<dav::http::Server> = None;
     loop {
         let s = Settings::load(&backend.store);
-        let wanted =
-            (s.enabled && s.port >= 1024 && !crate::manage::policy::current().disable_dav_server)
-                .then_some(s.port);
+        let wanted = (s.enabled
+            && s.port >= 1024
+            && !crate::manage::policy::current().disable_dav_server
+            && !backend.store_on_security_keys())
+        .then_some(s.port);
         if running.as_ref().map(|r| r.port()) != wanted {
             running = None;
             let mut status = Status::default();

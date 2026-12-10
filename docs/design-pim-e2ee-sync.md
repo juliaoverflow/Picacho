@@ -1,6 +1,6 @@
 # Design note: calendars, contacts, tasks and notes on every app and device
 
-Status: proposal. Phase 1 is built: Pinal notes (`manage/journal_pinal.rs`) and Proton tasks and notes in Proton Drive (`manage/proton_pim.rs`, `sync/proton/drive_pim.rs`). Phase 2, the local CalDAV/CardDAV server, is built (`sync/dav_server`, `manage/dav_server.rs`, Settings → Connected Apps), with per-app collections, MKCALENDAR/MKCOL, time ranges and sync tokens kept across restarts; checked with Picacho's own DAV clients and, by `scripts/dav/real-clients.py`, python-caldav and vdirsyncer. Phase 3, the Android bridge, is built (`manage/android_bridge.rs`, `manage/android_rows.rs`, `Bridge*.java`; Settings → Connected Apps → This Phone's Apps) and was tried on an Android 14 emulator both ways with Contacts, Calendar, OpenTasks and jtx Board, against Radicale; Tasks.org takes the rows but shows only lists of account types it knows (`OpenTaskProvider.SUPPORTED_TYPES` in its source), so Picacho's don't appear there until it lists `tech.pinal.picacho`. The iOS bridge isn't built yet.
+Status: proposal. Phase 1 is built: Pinal notes (`manage/journal_pinal.rs`) and Proton tasks and notes in Proton Drive (`manage/proton_pim.rs`, `sync/proton/drive_pim.rs`). Phase 2, the local CalDAV/CardDAV server, is built (`sync/dav_server`, `manage/dav_server.rs`, Settings → Connected Apps), with per-app collections, MKCALENDAR/MKCOL, time ranges and sync tokens kept across restarts; checked with Picacho's own DAV clients and, by `scripts/dav/real-clients.py`, python-caldav and vdirsyncer. Phase 3, the Android bridge, is built (`manage/android_bridge.rs`, `manage/android_rows.rs`, `Bridge*.java`; Settings → Connected Apps → This Phone's Apps) and was tried on an Android 14 emulator both ways with Contacts, Calendar, OpenTasks and jtx Board, against Radicale; Tasks.org takes the rows but shows only lists of account types it knows (`OpenTaskProvider.SUPPORTED_TYPES` in its source), so Picacho's don't appear there until it lists `tech.pinal.picacho`. What phases 1–3 left open is built too: apps' properties an account can't keep kept aside (`manage/dav_overlay.rs`), `DisableSystemBridges` and Android's managed configuration read as policy, neither the server nor the bridge offered while the database opens only with a security key, set-up in one go for macOS (a configuration profile) and DAVx⁵. The iOS bridge (phase 4) isn't built yet.
 
 Goal: replace what EteSync and SilentSuite give people. Calendars,
 address books, task lists and notes stay in step across devices, and with
@@ -269,9 +269,11 @@ Each of these is off by default and chosen per collection, as on Android.
 ### Desktops
 
 The local DAV server is the bridge. Settings shows the address and each
-app's password, with one-click set-up where an app takes one (a
-`.mobileconfig` profile on macOS; a `webcal`/`davs`-style link where
-GNOME Online Accounts or KDE takes it).
+app's password. On a Mac, an app's password panel offers a configuration
+profile (`apple_profile`) setting up Calendar and Contacts in one go. GNOME
+Online Accounts and KDE's PIM take no set-up link, so there the address,
+user name and password are entered by hand. On Android, DAVx⁵ is opened
+with its login filled in (`DavSetup.java`).
 
 ## Migrating from EteSync
 
@@ -329,10 +331,12 @@ behaviour changes.
   cached to work around it.
 - **App passwords**: each covers the collections chosen for it, and may be
   read-only.
-- **Managed policy**: keys to forbid the DAV server and the system bridges
-  (`policy.rs`, `docs/usage/managed.md`).
-- **Profiles**: each profile has its own DAV server port and its own
-  Android accounts, named after the profile.
+- **Managed policy**: `DisableDavServer` and `DisableSystemBridges`
+  (`policy.rs`, `docs/usage/managed.md`); on Android read from the app's
+  managed configuration (`ManagedConfig.java`), the same document.
+- **Profiles** (desktops; Android has none): each profile is a store of
+  its own, so its own DAV server settings and port; two that pick the same
+  port get the server's "port taken" notice.
 - **Settings sync and backups**: bridge choices, app passwords, overlays
   and system-store mappings are this device's; neither shares nor backs
   them up (`NOT_BACKED_UP`).

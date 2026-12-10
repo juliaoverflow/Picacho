@@ -7426,12 +7426,14 @@ const FIELDS: &str = "@fields";
 
 /// The lists kept a row each, by the key's name before any `@source`:
 /// a source's contacts, a calendar's events (and a feed's), open tasks and
-/// those done lately.
-const RECORD_KEYS: [&str; 4] = [
+/// those done lately, and what apps wrote that a collection's account
+/// can't keep (`dav_overlay`, by collection).
+const RECORD_KEYS: [&str; 5] = [
     "contacts",
     "calendar_events",
     "calendar_tasks",
     "calendar_tasks_done",
+    "dav_server_overlay",
 ];
 
 /// Objects whose lists are kept a row an item: the keyring of other

@@ -1005,6 +1005,7 @@ manage-calendar-proton-tasks-turned-off = הפעילו קודם את המשימ�
 manage-calendar-proton-task-too-large = המשימה גדולה מכדי להישמר ב-Proton Drive.
 
 manage-dav-server-policy = הארגון שלכם לא מתיר לאפליקציות להתחבר ל-Picacho.
+manage-dav-server-security-keys = לא זמין כל עוד מסד הנתונים נפתח רק עם מפתח אבטחה.
 manage-dav-server-port = בחרו פורט בין 1024 ל-65535.
 manage-dav-server-no-such-collection = היומן או פנקס הכתובות הזה לא מוגש.
 manage-dav-server-app-name = תנו שם לאפליקציה (שורה אחת, עד 64 תווים).
@@ -1020,3 +1021,4 @@ manage-dav-server-not-made = היומן או פנקס הכתובות החדש ל
 manage-android-bridge-off = הפעילו קודם הצגה באפליקציות של הטלפון הזה.
 manage-android-bridge-wrong-app = האפליקציה הזו לא יכולה להציג את האוסף הזה.
 manage-android-bridge-on-this-phone = בטלפון הזה
+manage-android-bridge-policy = הארגון שלך לא מאפשר זאת.

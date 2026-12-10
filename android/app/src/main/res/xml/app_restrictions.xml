@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The settings an organization's device management can set for Picacho
+  (Android's managed configuration). Picacho reads them as its policy
+  (ManagedConfig.java, src/manage/policy.rs), keys named as in a
+  computer's policy file (docs/usage/managed.md). A change applies when
+  Picacho next starts.
+-->
+<restrictions xmlns:android="http://schemas.android.com/apk/res/android">
+    <restriction
+        android:key="DisableDavServer"
+        android:restrictionType="bool"
+        android:defaultValue="false"
+        android:title="@string/restriction_dav_server"
+        android:description="@string/restriction_dav_server_description" />
+    <restriction
+        android:key="DisableSystemBridges"
+        android:restrictionType="bool"
+        android:defaultValue="false"
+        android:title="@string/restriction_system_bridges"
+        android:description="@string/restriction_system_bridges_description" />
+</restrictions>

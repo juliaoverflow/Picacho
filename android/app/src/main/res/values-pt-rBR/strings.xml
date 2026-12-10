@@ -78,4 +78,9 @@
     <string name="widget_all_day">Dia inteiro</string>
     <!-- An account in the widget settings. %1$s: its name; %2$s: its address -->
     <string name="widget_config_account_name">%1$s (%2$s)</string>
+
+    <string name="restriction_dav_server">Desativar o acesso de apps a agendas e contatos</string>
+    <string name="restriction_dav_server_description">Os apps do celular (DAVx⁵, jtx Board) não podem se conectar às agendas, contatos, tarefas e notas do Picacho por CalDAV e CardDAV.</string>
+    <string name="restriction_system_bridges">Manter as coleções do Picacho fora dos apps do celular</string>
+    <string name="restriction_system_bridges_description">As agendas, contatos, tarefas e notas do Picacho não podem aparecer na Agenda, Contatos, OpenTasks, Tasks.org ou jtx Board do celular.</string>
 </resources>
