@@ -1,6 +1,6 @@
 # Design note: calendars, contacts, tasks and notes on every app and device
 
-Status: proposal. Phase 1 is built: Pinal notes (`manage/journal_pinal.rs`) and Proton tasks and notes in Proton Drive (`manage/proton_pim.rs`, `sync/proton/drive_pim.rs`). Phase 2, the local CalDAV/CardDAV server, is built (`sync/dav_server`, `manage/dav_server.rs`, Settings → Connected Apps), with per-app collections, MKCALENDAR/MKCOL, time ranges and sync tokens kept across restarts; checked with Picacho's own DAV clients and, by `scripts/dav/real-clients.py`, python-caldav and vdirsyncer. Phase 3, the Android bridge, is built (`manage/android_bridge.rs`, `manage/android_rows.rs`, `Bridge*.java`; Settings → Connected Apps → This Phone's Apps) and was tried on an Android 14 emulator both ways with Contacts, Calendar, OpenTasks and jtx Board, against Radicale; Tasks.org takes the rows but shows only lists of account types it knows (`OpenTaskProvider.SUPPORTED_TYPES` in its source), so Picacho's don't appear there until it lists `tech.pinal.picacho`. What phases 1–3 left open is built too: apps' properties an account can't keep kept aside (`manage/dav_overlay.rs`), `DisableSystemBridges` and Android's managed configuration read as policy, neither the server nor the bridge offered while the database opens only with a security key, set-up in one go for macOS (a configuration profile) and DAVx⁵. The iOS bridge (phase 4) isn't built yet.
+Status: proposal. Phase 1 is built: Pinal notes (`manage/journal_pinal.rs`) and Proton tasks and notes in Proton Drive (`manage/proton_pim.rs`, `sync/proton/drive_pim.rs`). Phase 2, the local CalDAV/CardDAV server, is built (`sync/dav_server`, `manage/dav_server.rs`, Settings → Connected Apps), with per-app collections, MKCALENDAR/MKCOL, time ranges and sync tokens kept across restarts; checked with Picacho's own DAV clients and, by `scripts/dav/real-clients.py`, python-caldav and vdirsyncer. Phase 3, the Android bridge, is built (`manage/android_bridge.rs`, `manage/android_rows.rs`, `Bridge*.java`; Settings → Connected Apps → This Phone's Apps) and was tried on an Android 14 emulator both ways with Contacts, Calendar, OpenTasks and jtx Board, against Radicale; Tasks.org takes the rows but shows only lists of account types it knows (`OpenTaskProvider.SUPPORTED_TYPES` in its source), so Picacho's don't appear there until it lists `tech.pinal.picacho`. What phases 1–3 left open is built too: apps' properties an account can't keep kept aside (`manage/dav_overlay.rs`), `DisableSystemBridges` and Android's managed configuration read as policy, neither the server nor the bridge offered while the database opens only with a security key, set-up in one go for macOS (a configuration profile) and DAVx⁵, **Move Calendars and Contacts** (Settings → Backup & Sync). The iOS bridge (phase 4) isn't built yet.
 
 Goal: replace what EteSync and SilentSuite give people. Calendars,
 address books, task lists and notes stay in step across devices, and with
@@ -278,9 +278,12 @@ with its login filled in (`DavSetup.java`).
 ## Migrating from EteSync
 
 EteSync's own DAV bridge, or its `.ics`/`.vcf` export, into a Pinal or
-Proton source, through what Picacho already imports. A **Move to…** on a
-calendar, task list, address book or notebook copies it to another source
-and optionally deletes the original.
+Proton source, through what Picacho already imports. **Move Calendars and
+Contacts** (Settings → Backup & Sync, `move_collection`) copies a
+calendar, task list, address book or notebook to another source, and
+optionally removes it from the original (only once every item is copied,
+then deleting the collection where its account allows). One page for all
+four kinds rather than a menu on each.
 
 ## Threat model
 

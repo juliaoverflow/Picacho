@@ -286,6 +286,43 @@ pub fn apple_profile(app: &App, password: &str, port: u16) -> String {
     )
 }
 
+/// The collections of `offered` that collection `from` (an `Offered::id`)
+/// can be copied or moved to: the writable ones of its kind but itself.
+pub fn move_targets<'a>(offered: &'a [Offered], from: &str) -> Vec<&'a Offered> {
+    let Some(f) = offered.iter().find(|o| o.id == from) else {
+        return Vec::new();
+    };
+    offered
+        .iter()
+        .filter(|o| o.id != from && o.holds == f.holds && o.writable)
+        .collect()
+}
+
+/// What `move_collection` did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Moved {
+    pub copied: usize,
+    pub failed: usize,
+    pub first_error: Option<String>,
+    /// The collection moved from was deleted.
+    pub removed: bool,
+}
+
+fn with_new_uid(text: &str) -> String {
+    let uid = format!("{}@picacho", uuid::Uuid::new_v4());
+    ical::unfold(text)
+        .into_iter()
+        .map(|l| {
+            let name = l.split([';', ':']).next().unwrap_or_default();
+            if name.eq_ignore_ascii_case("UID") {
+                ical::fold(&format!("UID:{uid}"))
+            } else {
+                ical::fold(&l)
+            }
+        })
+        .collect()
+}
+
 /// What an item is, to change or remove it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum What {
@@ -901,6 +938,83 @@ impl Backend {
         }
     }
 
+    /// Copies collection `from`'s items (an `Offered::id`) into collection
+    /// `to`, as an app writing them would (what its account can't keep is
+    /// kept aside here, `overlay`); with `remove`, then removes them from
+    /// `from` and deletes it where it can be. Within one account the copies
+    /// get UIDs of their own (else the account would take each for the one
+    /// it has); between accounts they keep theirs, so replies to
+    /// invitations still find them. Nothing is removed unless every item
+    /// was copied.
+    pub fn move_collection(&self, from: &str, to: &str, remove: bool) -> Result<Moved> {
+        let offered = self.dav_offered();
+        let find = |id: &str| {
+            offered
+                .iter()
+                .find(|o| o.id == id)
+                .cloned()
+                .with_context(|| t!("manage-dav-server-no-such-collection"))
+        };
+        let (from, to) = (find(from)?, find(to)?);
+        ensure!(
+            from.id != to.id && from.holds == to.holds,
+            t!("manage-pim-move-wrong-kind")
+        );
+        ensure!(to.writable, t!("manage-pim-move-read-only"));
+        debug_assert!(
+            move_targets(&offered, &from.id)
+                .iter()
+                .any(|o| o.id == to.id)
+        );
+        ensure!(!remove || from.writable, t!("manage-pim-move-read-only"));
+        let fresh_uids = from.source == to.source;
+        let mut moved = Moved::default();
+        let mut copied = Vec::new();
+        for item in self.dav_items(&from) {
+            let text = if fresh_uids {
+                with_new_uid(&item.text)
+            } else {
+                item.text.clone()
+            };
+            match self
+                .dav_write(&to, &text)
+                .and_then(|uid| self.keep_aside(&to, &uid, &text))
+            {
+                Ok(()) => {
+                    moved.copied += 1;
+                    copied.push(item);
+                }
+                Err(e) => {
+                    moved.failed += 1;
+                    moved.first_error.get_or_insert_with(|| format!("{e:#}"));
+                }
+            }
+        }
+        if !remove || moved.failed > 0 {
+            return Ok(moved);
+        }
+        for item in &copied {
+            self.dav_remove_within(&from, item)?;
+        }
+        overlay::save(&self.store, &from.id, &BTreeMap::new())?;
+        let deleted = match from.holds {
+            Holds::Calendar => {
+                self.in_calendar_source(&from.source, || self.delete_calendar(&from.href))
+            }
+            Holds::Tasks => {
+                self.in_calendar_source(&from.source, || self.delete_task_list(&from.href))
+            }
+            Holds::Notes => self.delete_notebook(&from.href),
+            Holds::Contacts => self
+                .in_contacts_source(&from.source, || self.delete_address_book(&from.href))
+                .map(drop),
+        };
+        // A collection that can't be deleted (an account's first, this
+        // computer's address book) stays, empty.
+        moved.removed = deleted.is_ok();
+        Ok(moved)
+    }
+
     // Compared against the item as it reads now, its earlier overlay left
     // out.
     fn keep_aside(&self, o: &Offered, uid: &str, text: &str) -> Result<()> {
@@ -917,6 +1031,18 @@ impl Backend {
             overlay::put(&self.store, &o.id, uid, Some(kept))?;
         }
         Ok(())
+    }
+
+    // Within `o`'s source: the same UID in another source (a copy just made
+    // there) is another item.
+    fn dav_remove_within(&self, o: &Offered, item: &Item) -> Result<()> {
+        match o.holds {
+            Holds::Notes => self.dav_remove(o, item),
+            Holds::Contacts => self.in_contacts_source(&o.source, || self.dav_remove(o, item)),
+            Holds::Calendar | Holds::Tasks => {
+                self.in_calendar_source(&o.source, || self.dav_remove(o, item))
+            }
+        }
     }
 
     fn dav_remove(&self, o: &Offered, item: &Item) -> Result<()> {

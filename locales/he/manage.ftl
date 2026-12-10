@@ -1022,3 +1022,5 @@ manage-android-bridge-off = הפעילו קודם הצגה באפליקציות 
 manage-android-bridge-wrong-app = האפליקציה הזו לא יכולה להציג את האוסף הזה.
 manage-android-bridge-on-this-phone = בטלפון הזה
 manage-android-bridge-policy = הארגון שלך לא מאפשר זאת.
+manage-pim-move-wrong-kind = יש לבחור אוסף מאותו סוג.
+manage-pim-move-read-only = האוסף הזה לקריאה בלבד.

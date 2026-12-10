@@ -158,6 +158,10 @@ pub(crate) mod motion;
 mod multi_input;
 #[path = "network.rs"]
 mod network;
+/// Settings → Backup & Sync: a calendar, task list, notebook or address book
+/// copied or moved to another account.
+#[path = "pim_move.rs"]
+mod pim_move;
 #[path = "remote_folders.rs"]
 mod remote_folders;
 #[path = "rich_editor.rs"]
@@ -2149,6 +2153,8 @@ enum Action {
     Diagnostics(account_diagnostics::DiagAction),
     /// Settings → Connected Apps.
     Dav(dav_server::DavAction),
+    /// Settings → Backup & Sync → Move Calendars and Contacts.
+    PimMove(pim_move::MoveAction),
     /// Settings → Network: certificates trusted beyond the system's.
     Certificates(certificates::CertificatesAction),
     /// Settings → Backup & Sync.
@@ -2770,6 +2776,7 @@ pub struct MailApp {
     /// Settings → Developer → Sync Diagnostics: the reports read, the checks run.
     diag: account_diagnostics::DiagUi,
     dav_ui: dav_server::DavUi,
+    pim_move: pim_move::MoveUi,
     /// Settings → Network: certificate authorities and server exceptions.
     certificates: certificates::CertificatesUi,
     /// Calendar or Contacts shown in place of the list and reader.
@@ -5062,6 +5069,7 @@ impl MailApp {
             developer,
             diag: Default::default(),
             dav_ui: Default::default(),
+            pim_move: Default::default(),
             certificates,
             migration,
             lock,
@@ -12347,6 +12355,9 @@ impl MailApp {
                 if page == Page::ConnectedApps {
                     self.load_dav(cx);
                 }
+                if page == Page::Backup {
+                    self.load_pim_move(cx);
+                }
                 if page == Page::Storage {
                     self.load_storage(cx);
                 } else {
@@ -13197,6 +13208,7 @@ impl MailApp {
             Action::Developer(action) => self.dev_action(action, w, cx),
             Action::Diagnostics(action) => self.diag_action(action, w, cx),
             Action::Dav(action) => self.dav_action(action, w, cx),
+            Action::PimMove(action) => self.pim_move_action(action, cx),
             Action::Certificates(action) => self.certificates_action(action, w, cx),
             Action::Migration(action) => self.migration_action(action, w, cx),
             Action::Calendar(action) => self.cal_action(action, w, cx),

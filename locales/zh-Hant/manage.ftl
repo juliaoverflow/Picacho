@@ -1756,3 +1756,5 @@ manage-android-bridge-off = 請先開啟在這支手機的 App 中顯示。
 manage-android-bridge-wrong-app = 該 App 無法顯示此集合。
 manage-android-bridge-on-this-phone = 在這支手機上
 manage-android-bridge-policy = 你的組織不允許此操作。
+manage-pim-move-wrong-kind = 請選擇同類的集合。
+manage-pim-move-read-only = 該集合為唯讀。

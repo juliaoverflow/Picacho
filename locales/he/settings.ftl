@@ -377,3 +377,28 @@ dav-server-target-contacts = אנשי קשר
 dav-server-target-open-tasks = OpenTasks
 dav-server-target-tasks-org = Tasks.org
 dav-server-target-jtx = jtx Board
+pim-move-title = העברת לוחות שנה ואנשי קשר
+pim-move-caption = העתקה או העברה של אוסף לחשבון אחר.
+pim-move-from = מ
+pim-move-to = אל
+pim-move-nowhere = לאף חשבון אחר אין אוסף מהסוג הזה שאפשר לכתוב בו.
+pim-move-remove = להסיר מהמקום הקודם
+pim-move-remove-caption = רק אחרי שכל הפריטים הועתקו.
+pim-move-copy = העתקה
+pim-move-move = העברה
+pim-move-moving = בעבודה…
+pim-move-confirm-title = להעביר?
+pim-move-confirm-body = כל מה שב-{ $from } עובר אל { $to }.
+pim-move-copied = { $n ->
+        [one] הועתק פריט אחד
+       *[other] הועתקו { $n } פריטים
+    }
+pim-move-moved = { $n ->
+        [one] הועבר פריט אחד
+       *[other] הועברו { $n } פריטים
+    }
+pim-move-moved-kept = { $n ->
+        [one] הועבר פריט אחד; האוסף הריק נשאר
+       *[other] הועברו { $n } פריטים; האוסף הריק נשאר
+    }
+pim-move-some-failed = חלק מהפריטים לא הועתקו: { $error }

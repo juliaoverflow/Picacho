@@ -36,6 +36,11 @@ same version in `Cargo.toml`.
   Tasks.org doesn't show Picacho's lists yet. Organizations can turn it off
   with `DisableSystemBridges`, set from Android's managed configuration,
   which Picacho now reads as its policy.
+- **Move Calendars and Contacts.** Settings → Backup & Sync copies a
+  calendar, task list, notebook or address book to another account, or
+  moves it there: to leave a service such as EteSync, or to keep it
+  end-to-end encrypted in a Pinal or Proton account. Nothing is removed
+  unless everything was copied.
 - **Tasks and notes in Proton accounts, end-to-end encrypted.** Proton
   Calendar keeps no tasks or notes, so Picacho can keep them in the
   account's Proton Drive: turn on **Tasks** and **Notes** for its calendars

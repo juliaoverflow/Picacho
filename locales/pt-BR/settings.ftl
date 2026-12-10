@@ -618,3 +618,28 @@ dav-server-target-contacts = Contatos
 dav-server-target-open-tasks = OpenTasks
 dav-server-target-tasks-org = Tasks.org
 dav-server-target-jtx = jtx Board
+pim-move-title = Mover agendas e contatos
+pim-move-caption = Copie ou mova uma coleção para outra conta.
+pim-move-from = De
+pim-move-to = Para
+pim-move-nowhere = Nenhuma outra conta tem uma coleção desse tipo em que se possa escrever.
+pim-move-remove = Remover de onde estava
+pim-move-remove-caption = Só depois que cada item for copiado.
+pim-move-copy = Copiar
+pim-move-move = Mover
+pim-move-moving = Trabalhando…
+pim-move-confirm-title = Mover?
+pim-move-confirm-body = Tudo em { $from } vai para { $to }.
+pim-move-copied = { $n ->
+        [one] { $n } item copiado
+       *[other] { $n } itens copiados
+    }
+pim-move-moved = { $n ->
+        [one] { $n } item movido
+       *[other] { $n } itens movidos
+    }
+pim-move-moved-kept = { $n ->
+        [one] { $n } item movido; a coleção vazia continua
+       *[other] { $n } itens movidos; a coleção vazia continua
+    }
+pim-move-some-failed = Alguns itens não puderam ser copiados: { $error }

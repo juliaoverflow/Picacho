@@ -582,3 +582,69 @@ fn real_dav_clients_sync_with_it() -> Result<()> {
     let _ = std::fs::remove_dir_all(path);
     Ok(())
 }
+
+/// A notebook moved: within this computer its notes are copied with UIDs
+/// of their own, and to a Proton account's Drive with theirs; moved (not
+/// copied), the notes leave where they were, and nothing does unless every
+/// one was copied.
+#[test]
+fn a_notebook_is_copied_or_moved_to_another_account() -> Result<()> {
+    use crate::manage::backend::dav_server::Holds;
+    let (b, drive, path) = setup()?;
+    b.set_account_notes("", true)?;
+    b.sync_notes()?;
+    let home = b.create_notebook(LOCAL_SOURCE, "Home")?;
+    let note = b.add_user_note(&NoteDraft {
+        title: "Ideas".into(),
+        body: "A garden".into(),
+        notebook: home.id.clone(),
+        ..Default::default()
+    })?;
+    let archive = b.create_notebook(LOCAL_SOURCE, "Archive")?;
+    let journal = b.create_notebook("", "Journal")?;
+    let id_of = |name: &str| {
+        b.dav_offered()
+            .into_iter()
+            .find(|o| o.holds == Holds::Notes && o.name == name)
+            .unwrap()
+            .id
+    };
+    let (home_id, archive_id, journal_id) = (id_of("Home"), id_of("Archive"), id_of("Journal"));
+    let offered = b.dav_offered();
+    let targets: Vec<String> = crate::manage::backend::dav_server::move_targets(&offered, &home_id)
+        .into_iter()
+        .map(|o| o.id.clone())
+        .collect();
+    assert!(targets.contains(&archive_id) && targets.contains(&journal_id));
+    assert!(!targets.contains(&home_id));
+
+    // Copied within this computer: a UID of its own, the original stays.
+    let done = b.move_collection(&home_id, &archive_id, false)?;
+    assert_eq!((done.copied, done.failed, done.removed), (1, 0, false));
+    let copy = &b.user_notes(Some(&archive.id))[0];
+    assert_eq!(copy.journal.summary, "Ideas");
+    assert_ne!(copy.journal.uid, note.uid());
+    assert_eq!(b.user_notes(Some(&home.id)).len(), 1);
+
+    // Moved to Proton Drive: its UID kept, written with the next sync, and
+    // gone from here with its notebook.
+    let done = b.move_collection(&home_id, &journal_id, true)?;
+    assert_eq!((done.copied, done.failed, done.removed), (1, 0, true));
+    let moved = &b.user_notes(Some(&journal.id))[0];
+    assert_eq!(moved.journal.uid, note.uid());
+    assert!(b.notebooks().iter().all(|nb| nb.id != home.id));
+    b.sync_notes()?;
+    let folder = drive.folder_named(Area::Notes, "Journal").unwrap();
+    assert_eq!(drive.files_in(&folder).len(), 1);
+
+    // Another kind, or itself: refused.
+    let book = b
+        .dav_offered()
+        .into_iter()
+        .find(|o| o.holds == Holds::Contacts)
+        .unwrap();
+    assert!(b.move_collection(&archive_id, &book.id, false).is_err());
+    assert!(b.move_collection(&archive_id, &archive_id, false).is_err());
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}

@@ -1720,3 +1720,5 @@ manage-android-bridge-off = Schalten Sie zuerst das Zeigen in den Apps dieses Te
 manage-android-bridge-wrong-app = Diese App kann diese Sammlung nicht zeigen.
 manage-android-bridge-on-this-phone = Auf diesem Telefon
 manage-android-bridge-policy = Ihre Organisation erlaubt das nicht.
+manage-pim-move-wrong-kind = Wählen Sie eine Sammlung derselben Art.
+manage-pim-move-read-only = Diese Sammlung ist schreibgeschützt.

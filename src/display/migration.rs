@@ -1531,6 +1531,7 @@ impl MailApp {
             column = column
                 .child(self.settings_group(t!("migration-other-apps"), self.other_app_rows(cx)));
         }
+        column = column.child(self.settings_group(t!("pim-move-title"), self.pim_move_rows(cx)));
         column =
             column.child(self.settings_group(t!("migration-settings-sync"), self.sync_rows(cx)));
         // Storage.

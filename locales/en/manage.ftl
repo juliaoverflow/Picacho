@@ -1822,3 +1822,5 @@ manage-android-bridge-off = Turn on showing in this phone's apps first.
 manage-android-bridge-wrong-app = That app can't show this collection.
 manage-android-bridge-on-this-phone = On this phone
 manage-android-bridge-policy = Your organization doesn't allow this.
+manage-pim-move-wrong-kind = Choose a collection of the same kind.
+manage-pim-move-read-only = That collection is read-only.

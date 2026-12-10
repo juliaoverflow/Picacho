@@ -372,3 +372,40 @@ dav-server-target-contacts = جهات الاتصال
 dav-server-target-open-tasks = OpenTasks
 dav-server-target-tasks-org = Tasks.org
 dav-server-target-jtx = jtx Board
+pim-move-title = نقل التقويمات وجهات الاتصال
+pim-move-caption = انسخ مجموعة إلى حساب آخر أو انقلها إليه.
+pim-move-from = من
+pim-move-to = إلى
+pim-move-nowhere = لا يوجد في أي حساب آخر مجموعة من هذا النوع قابلة للكتابة.
+pim-move-remove = إزالته من مكانه السابق
+pim-move-remove-caption = فقط بعد نسخ كل العناصر.
+pim-move-copy = نسخ
+pim-move-move = نقل
+pim-move-moving = جارٍ العمل…
+pim-move-confirm-title = هل تريد نقله؟
+pim-move-confirm-body = يُنقل كل ما في { $from } إلى { $to }.
+pim-move-copied = { $n ->
+        [zero] لم يُنسخ أي عنصر
+        [one] نُسخ عنصر واحد
+        [two] نُسخ عنصران
+        [few] نُسخت { $n } عناصر
+        [many] نُسخ { $n } عنصرًا
+       *[other] نُسخ { $n } عنصر
+    }
+pim-move-moved = { $n ->
+        [zero] لم يُنقل أي عنصر
+        [one] نُقل عنصر واحد
+        [two] نُقل عنصران
+        [few] نُقلت { $n } عناصر
+        [many] نُقل { $n } عنصرًا
+       *[other] نُقل { $n } عنصر
+    }
+pim-move-moved-kept = { $n ->
+        [zero] لم يُنقل أي عنصر
+        [one] نُقل عنصر واحد؛ تبقى المجموعة الفارغة
+        [two] نُقل عنصران؛ تبقى المجموعة الفارغة
+        [few] نُقلت { $n } عناصر؛ تبقى المجموعة الفارغة
+        [many] نُقل { $n } عنصرًا؛ تبقى المجموعة الفارغة
+       *[other] نُقل { $n } عنصر؛ تبقى المجموعة الفارغة
+    }
+pim-move-some-failed = تعذّر نسخ بعض العناصر: { $error }
