@@ -108,7 +108,7 @@ remote content was enabled. Reading settings and reader scrolling were checked
 at 1440×1000, 640×480 and 360×320. No real mail account was connected. Native
 macOS/Windows builds and OS browser/Keychain integration were not exercised here.
 
-The renderer embeds Blitz 0.3.0-beta.6's DOM/HTML/paint crates without its standalone
+The renderer embeds Blitz 0.3.0-beta.7's DOM/HTML/paint crates without its standalone
 shell or unrestricted network client. The scoped Stylo derive patch needed to
 compile alongside GPUI is documented in
 [Picacho-Patches](https://github.com/pinaltech/Picacho-Patches/tree/HEAD/stylo_derive); Linux's

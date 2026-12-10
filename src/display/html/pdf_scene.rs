@@ -904,7 +904,7 @@ impl PaintScene for PdfScene<'_, '_> {
         &'s mut self,
         font: &'a FontData,
         font_size: f32,
-        _hint: bool,
+        _hint: anyrender::GlyphPixelSnap,
         normalized_coords: &'a [NormalizedCoord],
         embolden: kurbo::Vec2,
         style: impl Into<StyleRef<'a>>,

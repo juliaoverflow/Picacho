@@ -41,20 +41,20 @@ bytes = "1"
 # `complex-scripts`: word and line breaks for Chinese, Japanese, Thai, Khmer,
 # Lao and Burmese (ICU4X's dictionaries and models), without which a long
 # press selected whole lines of Japanese and Thai text didn't wrap.
-blitz-dom = { version = "=0.3.0-beta.6", default-features = false, features = ["system-fonts", "svg", "woff", "floats", "complex-scripts"] }
-blitz-html = { version = "=0.3.0-beta.6", default-features = false }
-blitz-paint = { version = "=0.3.0-beta.6", default-features = false, features = ["svg"] }
-blitz-traits = "=0.3.0-beta.6"
+blitz-dom = { version = "=0.3.0-beta.7", default-features = false, features = ["system-fonts", "svg", "woff", "floats", "complex-scripts"] }
+blitz-html = { version = "=0.3.0-beta.7", default-features = false }
+blitz-paint = { version = "=0.3.0-beta.7", default-features = false, features = ["svg"] }
+blitz-traits = "=0.3.0-beta.7"
 # Computed styles of the email's elements (positions, overflow, backgrounds).
-style = { package = "stylo", version = "=0.24.0" }
+style = { package = "stylo", version = "=0.25.0" }
 percent-encoding = "2"
 encoding_rs = "0.8"
 idna = "1"
 rustls-native-certs = "0.8"
 # Words of Chinese, Japanese, Thai and other scripts written without spaces,
 # for the reader's word selection (the same dictionaries Blitz's text uses).
-icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
-anyrender = "0.15"
+icu_segmenter = { version = "2.4", default-features = false, features = ["compiled_data"] }
+anyrender = "0.16"
 # Print and Save as PDF (display/html/print.rs): the email, laid out and
 # painted by Blitz as the reader shows it, written as vector PDF pages with
 # its fonts (subset) and images.
@@ -62,11 +62,11 @@ krilla = { version = "0.8", default-features = false, features = ["raster-images
 # Fonts' character maps, so text in those PDFs can be copied and searched;
 # the version krilla uses.
 skrifa = "0.42"
-anyrender_vello_cpu = { version = "0.19", default-features = false }
+anyrender_vello_cpu = { version = "0.20", default-features = false }
 peniko = "0.6"
 # The font collection the HTML reader shares across emails (see
 # display/html/document.rs); blitz's `system-fonts` already builds its backends.
-fontique = { version = "0.13", default-features = false }
+fontique = { version = "0.14", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "tga", "pnm", "qoi", "hdr"] }
 # Previewing PDF attachments in Picacho's own preview pane
 # (manage/preview/pdf.rs): a pure-Rust rasterizer that forbids unsafe code,
@@ -212,7 +212,7 @@ protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-B
 # (sync/relay_fcm.rs): the same crate and revision Proton's push uses, with
 # the same patch (see [patch] below).
 fcm_receiver_rs = { git = "https://github.com/agusibrahim/fcm_receiver.rs", rev = "fc4309843e7cc8220d382b5fe09b3e7697e08d83" }
-webauthn-rs-proto = "=0.6.2"
+webauthn-rs-proto = "=0.6.3"
 # The QR code a phone scans to sign in with its passkey.
 qrcode = { version = "0.15", default-features = false }
 rand = "0.10"
@@ -253,7 +253,7 @@ http-body-util = "0.1"
 # ordinary SQLite files, so unencrypted databases are unchanged. Its crypto is
 # the system's: OpenSSL's libcrypto on Linux, CommonCrypto on macOS and iOS;
 # Android and Windows build OpenSSL in (below).
-rusqlite = { version = "0.43", features = ["bundled-sqlcipher", "fallible_uint", "functions"] }
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher", "fallible_uint", "functions"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha1 = "0.11"
@@ -297,9 +297,8 @@ half = { version = "2", default-features = false, optional = true }
 # Qwen3's tokenizer, read from its GGUF file by candle-core (which builds
 # this same version), for summarizing mail with it (`qwen3` feature).
 tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"], optional = true }
-# 2.3, not 2.4: parley 0.13 (Blitz) holds ICU4X at ~2.3, and the components
-# share their data crates.
-icu_calendar = { version = "2.3", default-features = false, features = ["compiled_data"] }
+# The components share their data crates: the ICU4X version parley (Blitz) uses.
+icu_calendar = { version = "2.4", default-features = false, features = ["compiled_data"] }
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }
@@ -478,7 +477,7 @@ tao = "0.38"
 wry = "0.58"
 # Proton sign-in with a security key or passkey (WebAuthn/FIDO2): USB keys,
 # and a phone's passkey by QR code and Bluetooth (caBLE); Windows Hello below.
-webauthn-authenticator-rs = { version = "0.6.2", features = ["usb", "cable"] }
+webauthn-authenticator-rs = { version = "0.6.3", features = ["usb", "cable"] }
 # The clipboard's HTML, for pasting with formatting: GPUI reads only its text.
 # Wayland's data-control protocol where the compositor has it, else X11.
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
@@ -523,7 +522,7 @@ libc = "0.2"
 # Android has no system OpenSSL; build it into the app.
 native-tls = { version = "0.2", features = ["vendored"] }
 # SQLCipher's crypto from that same built-in OpenSSL.
-rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"] }
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
 # keyring's own Entry has no Android store; credentials go to the app's
 # SharedPreferences, encrypted with an Android Keystore key, through
 # keyring-core directly (manage/store.rs).
@@ -536,7 +535,7 @@ jni = "0.22"
 ndk-context = "0.1"
 # Proton's security keys over USB and NFC: CTAP2 here, the USB and NFC I/O
 # through the Java side (sync/fido/android.rs).
-webauthn-authenticator-rs = { version = "0.6.2", features = ["ctap2"] }
+webauthn-authenticator-rs = { version = "0.6.3", features = ["ctap2"] }
 # Its `Token` trait, implemented for those keys.
 async-trait = "0.1"
 
@@ -565,7 +564,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 # Proton's security keys over NFC (Core NFC, packaging/ios/SecurityKeys.swift)
 # and a passkey on another phone by QR code and Bluetooth (caBLE): CTAP2
 # here, the NFC I/O through the Swift side (ios/keys.rs).
-webauthn-authenticator-rs = { version = "0.6.2", features = ["ctap2", "cable"] }
+webauthn-authenticator-rs = { version = "0.6.3", features = ["ctap2", "cable"] }
 # Its `Token` trait, implemented for those keys.
 async-trait = "0.1"
 # S/MIME's OpenSSL (manage/smime.rs), built in: iOS has no system OpenSSL
@@ -612,12 +611,12 @@ mac-notification-sys = "0.6.16"
 # call back, with no thread waiting on each.
 tauri-winrt-notification = "0.8"
 # Windows Hello: the system's own passkeys and security keys.
-webauthn-authenticator-rs = { version = "0.6.2", features = ["win10"] }
+webauthn-authenticator-rs = { version = "0.6.3", features = ["win10"] }
 # Windows has no system OpenSSL (S/MIME and Proton's push encryption use
 # it): build it into the app, as on Android.
 openssl = { version = "0.10", features = ["vendored"] }
 # SQLCipher's crypto from that same built-in OpenSSL.
-rusqlite = { version = "0.43", features = ["bundled-sqlcipher-vendored-openssl"] }
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
 # display/windows.rs: the AppUserModelID, the delay-loaded DLLs' checks,
 # the animations setting and the data directory's access list. The
 # versions GPUI and keyring already use.
@@ -714,7 +713,7 @@ tray-icon = { version = "0.28", default-features = false }
 
 [target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
 # GPUI enables Fontconfig's dlopen API; select the matching API in Blitz's font backend.
-fontique = { version = "0.13", features = ["fontconfig-dlopen"] }
+fontique = { version = "0.14", features = ["fontconfig-dlopen"] }
 # The tray icon while Picacho runs in the background (display/tray.rs):
 # a StatusNotifierItem over D-Bus, without GTK.
 ksni = { version = "0.3", features = ["blocking"] }
@@ -760,12 +759,6 @@ blitz-dom =  { path = "../Picacho-Patches/blitz-dom/crate" }
 # Inline boxes paint gradient backgrounds (emails' dark styles); SVG images
 # are drawn in layers the dark recoloring recognizes (`is_image_layer`).
 blitz-paint = { path = "../Picacho-Patches/blitz-paint/crate" }
-# prefers-reduced-motion and prefers-contrast media queries (Media Queries 5
-# §11.3, §11.4), which blitz-dom's `set_media_preferences` sets.
-# TEMPORARY, as blitz-dom above: the fix/blitz-table-block-children
-# branch, pinned, until it is merged; then the git dependency like stylo_derive's.
-stylo = { path = "../Picacho-Patches/stylo/crate" }
-stylo_atoms =  { path = "../Picacho-Patches/stylo_atoms/crate" }
 # ToCss error inference with GPUI's log/serde feature.
 stylo_derive = { path = "../Picacho-Patches/stylo_derive/crate" }
 # Parses Gmail's X-GM-MSGID and thread ids, OBJECTID, PREVIEW, SAVEDATE,
@@ -829,6 +822,11 @@ schannel = { path = "../Picacho-Patches/schannel/crate" }
 # `TlsInfo` says the version (`version`, which native-tls left unset) and
 # the cipher suite (`cipher`) each connection settled on.
 reqwest = { path = "../Picacho-Patches/reqwest/crate" }
+
+# PAC files' JavaScript engine (sync/proxy/pac.rs): ICU4X 2.4 accepted
+# (upstream pins ~2.3), the version parley (Blitz) needs, so there is one.
+boa_engine = { path = "../Picacho-Patches/boa_engine/crate" }
+boa_parser = { path = "../Picacho-Patches/boa_parser/crate" }
 
 # Proton push notifications: Android messaging tokens registered against
 # their Firebase installation (see the folder's README). A [patch] only

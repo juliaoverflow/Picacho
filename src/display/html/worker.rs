@@ -8,7 +8,7 @@ use crate::manage::model::InlineParts;
 use blitz_dom::Document;
 use blitz_traits::events::{
     BlitzKeyEvent, BlitzPointerEvent, BlitzWheelDelta, BlitzWheelEvent, MouseEventButtons,
-    PointerCoords, UiEvent,
+    PointerCoords, UiEvent, UiEventData,
 };
 use futures::channel::mpsc::UnboundedSender;
 use std::sync::Arc;
@@ -89,7 +89,7 @@ pub enum Command {
         height: u32,
         scale: f32,
     },
-    Pointer(UiEvent),
+    Pointer(UiEventData),
     Key(BlitzKeyEvent),
     /// Select all of the email's text.
     SelectAll,
@@ -201,7 +201,7 @@ pub enum Output {
 }
 
 /// A pointer event's coordinates in the document's own pixels.
-fn unzoom(event: UiEvent, zoom: f32) -> UiEvent {
+fn unzoom(event: UiEventData, zoom: f32) -> UiEventData {
     if zoom == 1. {
         return event;
     }
@@ -218,11 +218,11 @@ fn unzoom(event: UiEvent, zoom: f32) -> UiEvent {
         e
     };
     match event {
-        UiEvent::PointerMove(e) => UiEvent::PointerMove(scaled(e)),
-        UiEvent::PointerUp(e) => UiEvent::PointerUp(scaled(e)),
-        UiEvent::PointerDown(e) => UiEvent::PointerDown(scaled(e)),
-        UiEvent::PointerCancel(e) => UiEvent::PointerCancel(scaled(e)),
-        UiEvent::PointerLeave(e) => UiEvent::PointerLeave(scaled(e)),
+        UiEventData::PointerMove(e) => UiEventData::PointerMove(scaled(e)),
+        UiEventData::PointerUp(e) => UiEventData::PointerUp(scaled(e)),
+        UiEventData::PointerDown(e) => UiEventData::PointerDown(scaled(e)),
+        UiEventData::PointerCancel(e) => UiEventData::PointerCancel(scaled(e)),
+        UiEventData::PointerLeave(e) => UiEventData::PointerLeave(scaled(e)),
         other => other,
     }
 }
@@ -344,6 +344,14 @@ fn run(
     out: UnboundedSender<Update>,
 ) {
     let send = |output| out.unbounded_send(Update { generation, output }).is_ok();
+    // Blitz counts double clicks by the events' times.
+    let started = Instant::now();
+    let stamped = |data| {
+        UiEvent::new(
+            data,
+            blitz_traits::time::Timestamp::from_duration(started.elapsed()),
+        )
+    };
     let mut doc = EmailDocument::with_policy(&html, inline.clone(), blocked, tone, policy.clone());
     // Whether the pointer passing over an element can change how it looks:
     // only through a `:hover` rule, in the email's styles or a stylesheet it
@@ -424,11 +432,11 @@ fn run(
                 Command::Pointer(event) => {
                     let event = unzoom(event, zoom);
                     pointed = true;
-                    left = matches!(event, UiEvent::PointerLeave(_));
-                    let interactive = !matches!(event, UiEvent::PointerMove(_))
-                        || matches!(&event, UiEvent::PointerMove(e) if e.buttons != MouseEventButtons::None);
+                    left = matches!(event, UiEventData::PointerLeave(_));
+                    let interactive = !matches!(event, UiEventData::PointerMove(_))
+                        || matches!(&event, UiEventData::PointerMove(e) if e.buttons != MouseEventButtons::None);
                     let mut presses = 0;
-                    if let UiEvent::PointerDown(e) = &event {
+                    if let UiEventData::PointerDown(e) = &event {
                         let (x, y) = (e.coords.page_x, e.coords.page_y);
                         // Shift-click extends the selection.
                         if e.mods.contains(keyboard_types::Modifiers::SHIFT)
@@ -440,19 +448,19 @@ fn run(
                         }
                         presses = Clicks::press(&mut clicks, x, y);
                     }
-                    if matches!(event, UiEvent::PointerUp(_)) {
+                    if matches!(event, UiEventData::PointerUp(_)) {
                         fragment = doc
                             .hovered_href()
                             .and_then(|href| href.trim().strip_prefix('#').map(String::from))
                             .or(fragment);
                     }
                     let at = match &event {
-                        UiEvent::PointerDown(e) => Some((e.coords.page_x, e.coords.page_y)),
+                        UiEventData::PointerDown(e) => Some((e.coords.page_x, e.coords.page_y)),
                         _ => None,
                     };
                     let hover = doc.doc.get_hover_node_id();
                     let cursor = doc.cursor();
-                    doc.doc.handle_ui_event(event);
+                    doc.doc.handle_ui_event(stamped(event));
                     // Blitz scrolls its viewport to a `#` link's target; the
                     // reader scrolls instead (`Output::Reveal`).
                     doc.doc
@@ -471,11 +479,13 @@ fn run(
                 }
                 Command::Key(event) => {
                     let focused = doc.focused();
-                    doc.doc.handle_ui_event(UiEvent::KeyDown(event.clone()));
-                    doc.doc.handle_ui_event(UiEvent::KeyUp(BlitzKeyEvent {
-                        state: blitz_traits::events::KeyState::Released,
-                        ..event
-                    }));
+                    doc.doc
+                        .handle_ui_event(stamped(UiEventData::KeyDown(event.clone())));
+                    doc.doc
+                        .handle_ui_event(stamped(UiEventData::KeyUp(BlitzKeyEvent {
+                            state: blitz_traits::events::KeyState::Released,
+                            ..event
+                        })));
                     doc.doc
                         .set_viewport_scroll(blitz_dom::Point { x: 0., y: 0. });
                     focus_moved |= doc.focused() != focused;
@@ -497,15 +507,16 @@ fn run(
                         screen_x: x / zoom,
                         screen_y: y / zoom,
                     };
-                    doc.doc.handle_ui_event(UiEvent::Wheel(BlitzWheelEvent {
-                        delta: BlitzWheelDelta::Pixels((dx / zoom) as f64, (dy / zoom) as f64),
-                        phase: Default::default(),
-                        source: Default::default(),
-                        coords,
-                        buttons: MouseEventButtons::None,
-                        mods: Default::default(),
-                        element: Default::default(),
-                    }));
+                    doc.doc
+                        .handle_ui_event(stamped(UiEventData::Wheel(BlitzWheelEvent {
+                            delta: BlitzWheelDelta::Pixels((dx / zoom) as f64, (dy / zoom) as f64),
+                            phase: Default::default(),
+                            source: Default::default(),
+                            coords,
+                            buttons: MouseEventButtons::None,
+                            mods: Default::default(),
+                            element: Default::default(),
+                        })));
                     // A box scrolled to its end passes the rest to the
                     // viewport, which is not scrolled here.
                     doc.doc

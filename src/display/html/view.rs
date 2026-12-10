@@ -567,10 +567,10 @@ impl HtmlView {
             active_pointers: Default::default(),
         };
         self.send(Command::Pointer(match kind {
-            1 => UiEvent::PointerDown(event),
-            2 => UiEvent::PointerUp(event),
-            3 => UiEvent::PointerLeave(event),
-            _ => UiEvent::PointerMove(event),
+            1 => UiEventData::PointerDown(event),
+            2 => UiEventData::PointerUp(event),
+            3 => UiEventData::PointerLeave(event),
+            _ => UiEventData::PointerMove(event),
         }));
     }
     /// A long press on a touch screen, where there is no drag to select:

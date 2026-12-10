@@ -297,10 +297,8 @@ impl<'de> serde::Deserialize<'de> for SharedStr {
 }
 
 impl rusqlite::ToSql for SharedStr {
-    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-        Ok(rusqlite::types::ToSqlOutput::Borrowed(
-            rusqlite::types::ValueRef::Text(self.0.as_bytes()),
-        ))
+    fn to_sql(&self, a: rusqlite::types::Assign) -> rusqlite::Result<()> {
+        self.0.to_sql(a)
     }
 }
 

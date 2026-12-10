@@ -337,6 +337,10 @@ fn attr_name(name: &str) -> QualName {
 /// usually its resting state, rather than its first.
 const SETTLE: f64 = 3600. - 0.001;
 
+fn settled_at(clock: f64) -> blitz_traits::time::Timestamp {
+    blitz_traits::time::Timestamp::from_duration(std::time::Duration::from_secs_f64(clock))
+}
+
 /// A scrollable box in the email, in document coordinates, and the ways it
 /// can still scroll.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -997,13 +1001,13 @@ impl EmailDocument {
     /// own (see `SETTLE`).
     pub(super) fn resolve(&mut self) {
         self.clock += SETTLE;
-        self.doc.resolve(self.clock);
+        self.doc.resolve_frame(settled_at(self.clock));
         for _ in 0..3 {
             if !self.doc.is_animating() {
                 break;
             }
             self.clock += SETTLE;
-            self.doc.resolve(self.clock);
+            self.doc.resolve_frame(settled_at(self.clock));
         }
         self.place_fixed_boxes();
     }
@@ -1039,7 +1043,7 @@ impl EmailDocument {
             }
         }
         self.clock += SETTLE;
-        self.doc.resolve(self.clock);
+        self.doc.resolve_frame(settled_at(self.clock));
     }
     /// Lays the email out `width` CSS pixels wide and returns its height in
     /// document pixels. An email whose content is wider (a fixed 700-pixel

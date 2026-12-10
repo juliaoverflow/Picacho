@@ -110,7 +110,9 @@ fn animations_and_transitions_settle_at_their_end() {
     );
     email
         .doc
-        .handle_ui_event(UiEvent::PointerMove(mouse(50., 20., false)));
+        .handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(mouse(
+            50., 20., false,
+        ))));
     email.resolve();
     assert_eq!(
         rgb(&mut email, 50., 20.),
@@ -601,16 +603,20 @@ fn the_emails_own_scrollable_boxes_scroll() {
     assert!(scrollers[0].down && !scrollers[0].up);
     email
         .doc
-        .handle_ui_event(UiEvent::PointerMove(mouse(50., 50., false)));
-    email.doc.handle_ui_event(UiEvent::Wheel(BlitzWheelEvent {
-        delta: BlitzWheelDelta::Pixels(0., -60.),
-        phase: Default::default(),
-        source: Default::default(),
-        coords: mouse(50., 50., false).coords,
-        buttons: MouseEventButtons::None,
-        mods: Default::default(),
-        element: Default::default(),
-    }));
+        .handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(mouse(
+            50., 50., false,
+        ))));
+    email
+        .doc
+        .handle_ui_event(UiEvent::untimed(UiEventData::Wheel(BlitzWheelEvent {
+            delta: BlitzWheelDelta::Pixels(0., -60.),
+            phase: Default::default(),
+            source: Default::default(),
+            coords: mouse(50., 50., false).coords,
+            buttons: MouseEventButtons::None,
+            mods: Default::default(),
+            element: Default::default(),
+        })));
     email.resolve();
     let node = email
         .doc
@@ -650,9 +656,9 @@ fn a_hash_link_and_tab_bring_their_targets_into_view() {
     );
     wait_for(&mut rx, page_of).unwrap();
     for event in [
-        UiEvent::PointerMove(mouse(10., 20., false)),
-        UiEvent::PointerDown(mouse(10., 20., true)),
-        UiEvent::PointerUp(mouse(10., 20., false)),
+        UiEventData::PointerMove(mouse(10., 20., false)),
+        UiEventData::PointerDown(mouse(10., 20., true)),
+        UiEventData::PointerUp(mouse(10., 20., false)),
     ] {
         commands.send(Command::Pointer(event)).unwrap();
     }
@@ -672,7 +678,7 @@ fn a_hash_link_and_tab_bring_their_targets_into_view() {
         state: KeyState::Pressed,
         text: None,
     };
-    commands.send(Command::Key(tab.clone())).unwrap();
+    // The click focused the link it pressed, as browsers do.
     commands.send(Command::Key(tab)).unwrap();
     let reveal = wait_for(&mut rx, |o| match o {
         Output::Reveal { top, start, .. } if top > 2000. => Some(start),
@@ -870,12 +876,31 @@ fn text_zoom_maps_paint_hits_selection_and_extents_through_one_factor() {
         );
         assert_eq!(bgr(1100., edge + 3.), [0, 255, 0], "{zoom}: green below it");
 
+        // Tab to the link: it is brought into view where it is painted.
+        commands
+            .send(Command::Key(BlitzKeyEvent {
+                key: keyboard_types::Key::Named(keyboard_types::NamedKey::Tab),
+                code: keyboard_types::Code::Tab,
+                modifiers: keyboard_types::Modifiers::empty(),
+                location: keyboard_types::Location::Standard,
+                is_auto_repeating: false,
+                is_composing: false,
+                state: KeyState::Pressed,
+                text: None,
+            }))
+            .unwrap();
+        let reveal = wait_for(&mut rx, |o| match o {
+            Output::Reveal { top, bottom, .. } => Some((top, bottom)),
+            _ => None,
+        });
+        assert_eq!(reveal, Some((100. * zoom, 140. * zoom)), "{zoom}");
+
         // A click 20 CSS pixels into the link, in view pixels, opens it.
         let (x, y) = (300., (100. + 20.) * zoom);
         for event in [
-            UiEvent::PointerMove(mouse(x, y, false)),
-            UiEvent::PointerDown(mouse(x, y, true)),
-            UiEvent::PointerUp(mouse(x, y, false)),
+            UiEventData::PointerMove(mouse(x, y, false)),
+            UiEventData::PointerDown(mouse(x, y, true)),
+            UiEventData::PointerUp(mouse(x, y, false)),
         ] {
             commands.send(Command::Pointer(event)).unwrap();
         }
@@ -904,30 +929,13 @@ fn text_zoom_maps_paint_hits_selection_and_extents_through_one_factor() {
         });
         assert_eq!(selected.as_deref(), Some("beta"), "{zoom}");
 
-        // Tab to the link: it is brought into view where it is painted.
-        commands
-            .send(Command::Key(BlitzKeyEvent {
-                key: keyboard_types::Key::Named(keyboard_types::NamedKey::Tab),
-                code: keyboard_types::Code::Tab,
-                modifiers: keyboard_types::Modifiers::empty(),
-                location: keyboard_types::Location::Standard,
-                is_auto_repeating: false,
-                is_composing: false,
-                state: KeyState::Pressed,
-                text: None,
-            }))
-            .unwrap();
-        let reveal = wait_for(&mut rx, |o| match o {
-            Output::Reveal { top, bottom, .. } => Some((top, bottom)),
-            _ => None,
-        });
-        assert_eq!(reveal, Some((100. * zoom, 140. * zoom)), "{zoom}");
-
         // The wheel over the box scrolls it by view pixels: 190 of its 200
         // CSS pixels leave it short of its end, and 10 more reach it.
         let (x, y) = (300., 190. * zoom);
         commands
-            .send(Command::Pointer(UiEvent::PointerMove(mouse(x, y, false))))
+            .send(Command::Pointer(UiEventData::PointerMove(mouse(
+                x, y, false,
+            ))))
             .unwrap();
         let down_after = |rx: &mut _, dy: f32| {
             commands.send(Command::Wheel { x, y, dx: 0., dy }).unwrap();
@@ -975,9 +983,9 @@ fn labels_toggle_hidden_inputs_and_checked_styles_follow() {
     assert_eq!(closed, 130.);
     let click = |y: f32| {
         for event in [
-            UiEvent::PointerMove(mouse(10., y, false)),
-            UiEvent::PointerDown(mouse(10., y, true)),
-            UiEvent::PointerUp(mouse(10., y, false)),
+            UiEventData::PointerMove(mouse(10., y, false)),
+            UiEventData::PointerDown(mouse(10., y, true)),
+            UiEventData::PointerUp(mouse(10., y, false)),
         ] {
             commands.send(Command::Pointer(event)).unwrap();
         }
@@ -1001,7 +1009,7 @@ fn labels_toggle_hidden_inputs_and_checked_styles_follow() {
     assert_eq!(paint(&mut rx, 70), [255, 0, 0], "tab A's panel");
     // A label shows it can be clicked.
     commands
-        .send(Command::Pointer(UiEvent::PointerMove(mouse(
+        .send(Command::Pointer(UiEventData::PointerMove(mouse(
             10., 45., false,
         ))))
         .unwrap();

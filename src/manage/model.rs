@@ -1245,11 +1245,8 @@ impl From<&str> for OptText {
     }
 }
 impl rusqlite::ToSql for OptText {
-    fn to_sql(&self) -> rusqlite::Result<rusqlite::types::ToSqlOutput<'_>> {
-        Ok(match self.as_deref() {
-            Some(text) => rusqlite::types::ToSqlOutput::Borrowed(text.into()),
-            None => rusqlite::types::ToSqlOutput::Owned(rusqlite::types::Value::Null),
-        })
+    fn to_sql(&self, a: rusqlite::types::Assign) -> rusqlite::Result<()> {
+        self.as_deref().to_sql(a)
     }
 }
 impl From<OptText> for Option<String> {

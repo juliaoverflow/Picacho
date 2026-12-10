@@ -61,13 +61,17 @@ fn blitz_paints_html_and_details_expand_with_real_pointer_events() {
     let y = pos.y + node.final_layout().size.height / 2.;
     email
         .doc
-        .handle_ui_event(UiEvent::PointerMove(mouse(x, y, false)));
+        .handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(mouse(
+            x, y, false,
+        ))));
     email
         .doc
-        .handle_ui_event(UiEvent::PointerDown(mouse(x, y, true)));
+        .handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(mouse(
+            x, y, true,
+        ))));
     email
         .doc
-        .handle_ui_event(UiEvent::PointerUp(mouse(x, y, false)));
+        .handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(mouse(x, y, false))));
     let after = email.layout(500);
     assert!(email.doc.query_selector("details[open]").unwrap().is_some());
     assert!(
@@ -837,7 +841,7 @@ fn clicking_an_emails_links_opens_them() {
         1.,
         blitz_traits::shell::ColorScheme::Light,
     ));
-    doc.resolve(0.);
+    doc.resolve_at_time_origin();
     let mut click = |id: &str| {
         // A link is an inline box, with no layout box of its own: find a
         // point on its line that hits it.
@@ -868,9 +872,13 @@ fn clicking_an_emails_links_opens_them() {
             })
             .find(|&(x, y)| within(&doc, x, y))
             .unwrap_or_else(|| panic!("{id} can be hit"));
-        doc.handle_ui_event(UiEvent::PointerMove(mouse(x, y, false)));
-        doc.handle_ui_event(UiEvent::PointerDown(mouse(x, y, true)));
-        doc.handle_ui_event(UiEvent::PointerUp(mouse(x, y, false)));
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(mouse(
+            x, y, false,
+        ))));
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(mouse(
+            x, y, true,
+        ))));
+        doc.handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(mouse(x, y, false))));
     };
     // A button made of a span in a link, and a link that opens a new tab.
     click("mailbox-url-link");
@@ -925,13 +933,19 @@ fn emails_declaring_xhtml_are_parsed_as_html() {
 fn drag_select(email: &mut EmailDocument, from: (f32, f32), to: (f32, f32)) -> Option<String> {
     email
         .doc
-        .handle_ui_event(UiEvent::PointerDown(mouse(from.0, from.1, true)));
+        .handle_ui_event(UiEvent::untimed(UiEventData::PointerDown(mouse(
+            from.0, from.1, true,
+        ))));
     email
         .doc
-        .handle_ui_event(UiEvent::PointerMove(mouse(to.0, to.1, true)));
+        .handle_ui_event(UiEvent::untimed(UiEventData::PointerMove(mouse(
+            to.0, to.1, true,
+        ))));
     email
         .doc
-        .handle_ui_event(UiEvent::PointerUp(mouse(to.0, to.1, false)));
+        .handle_ui_event(UiEvent::untimed(UiEventData::PointerUp(mouse(
+            to.0, to.1, false,
+        ))));
     email.doc.get_selected_text()
 }
 
