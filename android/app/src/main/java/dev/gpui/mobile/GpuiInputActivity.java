@@ -1,9 +1,11 @@
 // From gpui-mobile (https://github.com/itsbalamurali/gpui-mobile, commit
 // 5fd54f4, example/android/.../GpuiInputActivity.java), Apache-2.0; copyright
-// Balamurali Pandranki and the gpui-mobile authors. Unchanged: gpui-mobile's
-// Rust side (libpicacho.so) calls gpuiShowKeyboard, gpuiHideKeyboard and
+// Balamurali Pandranki and the gpui-mobile authors. gpui-mobile's Rust side
+// (libpicacho.so) calls gpuiShowKeyboard, gpuiHideKeyboard and
 // gpuiResetComposition on the activity, and this class's native nativeIme is
-// exported under this package and name. PicachoActivity extends it.
+// exported under this package and name. PicachoActivity extends it. Changed:
+// a hide waits a moment and a show cancels it, as gpui-mobile's iOS side
+// does, so moving from one field to the next keeps the keyboard up.
 package dev.gpui.mobile;
 
 import android.app.NativeActivity;
@@ -25,6 +27,14 @@ import android.widget.EditText;
 /** NativeActivity with a UI-thread InputConnection for multistage IMEs. */
 public class GpuiInputActivity extends NativeActivity {
     private InputProxy input;
+    /** A hide asked for, not done yet: a show meanwhile cancels it. */
+    private Runnable pendingHide;
+    /**
+     * How long a hide waits. Moving between fields, the field left is told it lost focus just
+     * before the next is focused; hiding at once, the keyboard went down and the show that
+     * followed was often dropped by the input method.
+     */
+    private static final long HIDE_DELAY_MS = 120;
 
     @Override protected void onCreate(Bundle state) {
         // NativeActivity's dlopen alone does not register JNI native methods.
@@ -45,6 +55,10 @@ public class GpuiInputActivity extends NativeActivity {
                 input.setAlpha(0f);
                 input.setPadding(0, 0, 0, 0);
                 addContentView(input, new ViewGroup.LayoutParams(1, 1));
+            }
+            if (pendingHide != null) {
+                input.removeCallbacks(pendingHide);
+                pendingHide = null;
             }
             input.reset(session);
             int type = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
@@ -69,16 +83,30 @@ public class GpuiInputActivity extends NativeActivity {
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
             imm.restartInput(input);
             imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+            // Asked again once the view has taken focus: the input method
+            // ignores a show for a view still gaining it.
+            final InputProxy shown = input;
+            shown.post(() -> {
+                if (shown.hasFocus() && pendingHide == null) {
+                    imm.showSoftInput(shown, InputMethodManager.SHOW_IMPLICIT);
+                }
+            });
         });
     }
 
     public void gpuiHideKeyboard(long session) {
         runOnUiThread(() -> {
             if (input == null) return;
-            input.reset(session);
-            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
-            input.clearFocus();
+            if (pendingHide != null) input.removeCallbacks(pendingHide);
+            final InputProxy hidden = input;
+            pendingHide = () -> {
+                pendingHide = null;
+                hidden.reset(session);
+                InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                imm.hideSoftInputFromWindow(hidden.getWindowToken(), 0);
+                hidden.clearFocus();
+            };
+            hidden.postDelayed(pendingHide, HIDE_DELAY_MS);
         });
     }
 

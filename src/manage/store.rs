@@ -39,7 +39,9 @@ fn constrained() -> bool {
 static LEAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Opens stores from now on as for a process in the background (checking
-/// mail while the window is closed): page caches a phone's size.
+/// mail while the window is closed): page caches a phone's size. Phones
+/// have no such process (`display::resident`).
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub fn set_lean() {
     LEAN.store(true, std::sync::atomic::Ordering::Relaxed);
 }

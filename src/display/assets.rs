@@ -336,14 +336,137 @@ impl AssetSource for Assets {
         if let Some(svg) = ExtraIcons.load(path)? {
             return Ok(Some(svg));
         }
+        if let Some(svg) = BundleIcons.load(path)? {
+            return Ok(Some(svg));
+        }
         gpui_component_assets::Assets.load(path)
     }
     fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
-        let mut paths = gpui_component_assets::Assets.list(path)?;
+        let mut paths = BundleIcons.list(path)?;
         paths.extend(ExtraIcons.list(path)?);
+        paths.sort();
+        paths.dedup();
         Ok(paths)
     }
 }
+
+// The component bundle's own icons (`gpui_component_assets::Assets`), in
+// the binary whatever the build: that bundle is rust-embed's, which a debug
+// build reads from the computer that built it, so a debug build on a phone
+// drew none of them (Settings' General, Appearance, Calendar and Network,
+// the menu button). `tests::the_bundle_is_in_the_binary` keeps the list
+// whole.
+gpui_component_assets::icon_assets!(
+    BundleIcons,
+    [
+        ALargeSmall,
+        ArrowDown,
+        ArrowLeft,
+        ArrowRight,
+        ArrowUp,
+        Asterisk,
+        Ban,
+        BatteryCharging,
+        BatteryFull,
+        BatteryLow,
+        BatteryMedium,
+        BatteryWarning,
+        Battery,
+        Bell,
+        BookOpen,
+        Bot,
+        Building2,
+        Calendar,
+        CaseSensitive,
+        ChartPie,
+        Check,
+        ChevronDown,
+        ChevronLeft,
+        ChevronRight,
+        ChevronUp,
+        ChevronsUpDown,
+        CircleAlert,
+        CircleCheck,
+        CircleUser,
+        CircleX,
+        Close,
+        Copy,
+        Cpu,
+        Dash,
+        Delete,
+        EllipsisVertical,
+        Ellipsis,
+        ExternalLink,
+        EyeOff,
+        Eye,
+        FileText,
+        File,
+        FolderClosed,
+        FolderOpen,
+        Folder,
+        Frame,
+        GalleryVerticalEnd,
+        Github,
+        Globe,
+        HardDrive,
+        HeartOff,
+        Heart,
+        Inbox,
+        Info,
+        Inspector,
+        LayoutDashboard,
+        LoaderCircle,
+        Loader,
+        Map,
+        Maximize,
+        MemoryStick,
+        Menu,
+        Mic,
+        Minimize,
+        Minus,
+        Moon,
+        Network,
+        Palette,
+        PanelBottomOpen,
+        PanelBottom,
+        PanelLeftClose,
+        PanelLeftOpen,
+        PanelLeft,
+        PanelRightClose,
+        PanelRightOpen,
+        PanelRight,
+        Pause,
+        Play,
+        Plus,
+        Redo2,
+        Redo,
+        RefreshCw,
+        Replace,
+        ResizeCorner,
+        RotateCw,
+        Search,
+        Settings2,
+        Settings,
+        SortAscending,
+        SortDescending,
+        SquareTerminal,
+        Square,
+        StarFill,
+        StarOff,
+        Star,
+        Sun,
+        ThumbsDown,
+        ThumbsUp,
+        TriangleAlert,
+        Undo2,
+        Undo,
+        User,
+        WindowClose,
+        WindowMaximize,
+        WindowMinimize,
+        WindowRestore,
+    ]
+);
 
 // The Lucide icons the interface draws beyond those the component bundle
 // (`gpui_component_assets::Assets`) embeds: without them an icon is drawn
@@ -598,6 +721,20 @@ mod tests {
             } else if path.extension().is_some_and(|e| e == "rs") {
                 out.push(path);
             }
+        }
+    }
+
+    /// Every icon of the component bundle is in the binary, not read from
+    /// the bundle's folder (a debug build's rust-embed).
+    #[test]
+    fn the_bundle_is_in_the_binary() {
+        let bundled = gpui_component_assets::Assets.list("icons/").unwrap();
+        assert!(bundled.len() > 50, "{bundled:?}");
+        for path in bundled {
+            assert!(
+                matches!(BundleIcons.load(&path), Ok(Some(_))),
+                "BundleIcons lacks {path}"
+            );
         }
     }
 
