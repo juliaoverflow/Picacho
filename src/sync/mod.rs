@@ -35,6 +35,7 @@ pub(crate) mod ctap_nfc;
 /// DNSSEC, matched against the certificates it shows.
 pub(crate) mod dane;
 pub mod dav;
+pub mod dav_server;
 pub mod discover;
 pub(crate) mod dmarc_report;
 pub(crate) mod domain_audit;

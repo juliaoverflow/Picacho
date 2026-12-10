@@ -324,3 +324,5 @@ applock-keys-name-it = 请为安全密钥命名。
 applock-keys-save = 保存
 
 applock-keys-rename = 重命名
+
+applock-policy-sets-no-dav-server = 这部设备上的应用无法连接到 Picacho 的日历、联系人、任务和笔记。

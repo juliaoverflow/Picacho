@@ -186,6 +186,14 @@ fn open_backend(path: &Path) -> anyhow::Result<Arc<Backend>> {
 impl Process {
     fn install(&mut self, backend: Arc<Backend>) {
         self.backend = Some(backend.clone());
+        // The phone's own apps (Settings → Connected Apps): told when the
+        // bridge's settings or Picacho's items change.
+        crate::manage::backend::android_bridge::set_platform(bridge_changed);
+        crate::manage::backend::android_bridge::watch(backend.clone());
+        // The CalDAV/CardDAV server for apps on this phone (DAVx⁵, jtx
+        // Board), while turned on: served by whichever of the window and
+        // the service holds the backend.
+        crate::manage::backend::dav_server::start(backend.clone());
         // JMAP accounts subscribe to pushes through a UnifiedPush
         // distributor, where one is installed (`manage::jmap_push`).
         crate::manage::backend::jmap_push::set_distributor(Box::new(UnifiedPushDistributor));
@@ -252,6 +260,67 @@ pub fn set_background(on: bool) {
         )
         .map(drop)
     });
+}
+
+/// Tells `Bridge.java` the bridge's settings or Picacho's items changed:
+/// it makes or removes the accounts and asks for a sync.
+fn bridge_changed() {
+    with_java("Bridge.changed", |env, java| {
+        env.call_static_method(
+            &java.bridge,
+            jni_str!("changed"),
+            jni_sig!("(Landroid/content/Context;)V"),
+            &[JValue::Object(java.context.as_obj())],
+        )
+        .map(drop)
+    });
+}
+
+/// The task and note apps installed (`Bridge.installed`): Rust's target
+/// names (`open_tasks`, `tasks_org`, `jtx`).
+pub fn bridge_installed() -> Vec<String> {
+    call_java("Bridge.installed", |env, java| {
+        let found = env
+            .call_static_method(
+                &java.bridge,
+                jni_str!("installed"),
+                jni_sig!("(Landroid/content/Context;)Ljava/lang/String;"),
+                &[JValue::Object(java.context.as_obj())],
+            )?
+            .l()?;
+        Ok(rust_string(env, found).unwrap_or_default())
+    })
+    .map(|s| {
+        s.split(',')
+            .filter(|n| !n.is_empty())
+            .map(str::to_owned)
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// `Native.bridgeCall(String dataDir, String request)`: a request of the
+/// phone's apps' bridge (JSON), answered (JSON). Blocks, on a sync
+/// adapter's thread.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_tech_pinal_picacho_Native_bridgeCall<'caller>(
+    env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    data_dir: JString<'caller>,
+    request: JString<'caller>,
+) -> jni::sys::jstring {
+    let mut out: jni::sys::jstring = std::ptr::null_mut();
+    native(env, |env| {
+        let path = std::path::PathBuf::from(data_dir.to_string());
+        let request = request.to_string();
+        let answer = match open_backend(&path) {
+            Ok(backend) => backend.bridge_call(&request),
+            Err(e) => serde_json::json!({ "error": format!("{e:#}") }).to_string(),
+        };
+        out = env.new_string(&answer)?.into_raw();
+        Ok(())
+    });
+    out
 }
 
 /// UnifiedPush (`UnifiedPush.java`) as `jmap_push`'s distributor.
@@ -1842,6 +1911,8 @@ struct Java {
     speech: Global<JClass<'static>>,
     /// Dictating a message (`Dictation`).
     dictation: Global<JClass<'static>>,
+    /// The phone's own apps, both ways (`Bridge`).
+    bridge: Global<JClass<'static>>,
     /// The app's package name (`tech.pinal.picacho`, or the beta's).
     package: String,
 }
@@ -1945,6 +2016,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_attach<'caller>(
         let accessibility = env.find_class(jni_str!("tech/pinal/picacho/Accessibility"))?;
         let speech = env.find_class(jni_str!("tech/pinal/picacho/Speech"))?;
         let dictation = env.find_class(jni_str!("tech/pinal/picacho/Dictation"))?;
+        let bridge = env.find_class(jni_str!("tech/pinal/picacho/Bridge"))?;
         let package = env
             .call_method(
                 &context,
@@ -1978,6 +2050,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_attach<'caller>(
             accessibility: env.new_global_ref(&accessibility)?,
             speech: env.new_global_ref(&speech)?,
             dictation: env.new_global_ref(&dictation)?,
+            bridge: env.new_global_ref(&bridge)?,
             package,
         };
         let _ = JAVA.set(java);

@@ -597,6 +597,47 @@ impl Backend {
         self.keep_note(&nb, &note)?;
         Ok(note)
     }
+    /// Keeps note entry `j` as another app wrote it (the local CalDAV
+    /// server's apps), every property of its kept (`Journal::source`): in
+    /// place of the note of its UID in `notebook`, or new there. Written to
+    /// its server with the next sync, as a change made here is.
+    pub fn put_note_entry(&self, notebook: &str, mut j: Journal) -> Result<UserNote> {
+        let nb = self.writable_notebook(notebook)?;
+        ensure!(
+            !j.uid.trim().is_empty(),
+            t!("sync-caldav-the-event-has-no-identifier")
+        );
+        ensure!(
+            j.summary.len() <= MAX_TITLE && j.description.len() <= MAX_BODY,
+            t!("manage-journal-the-note-is-too-long")
+        );
+        j.categories.truncate(MAX_TAGS);
+        let _held = EDITS.lock().unwrap_or_else(|e| e.into_inner());
+        let at = now();
+        let note = match self.user_note(&nb.id, &j.uid) {
+            Some(mut kept) => {
+                j.modified = j.modified.max(at).max(kept.journal.modified + 1);
+                j.sequence = j.sequence.max(kept.journal.sequence);
+                kept.journal = j;
+                kept.waiting = !nb.local();
+                kept
+            }
+            None => {
+                if j.created <= 0 {
+                    j.created = at;
+                }
+                j.modified = j.modified.max(at);
+                UserNote {
+                    notebook: nb.id.clone(),
+                    journal: j,
+                    waiting: !nb.local(),
+                    ..Default::default()
+                }
+            }
+        };
+        self.keep_note(&nb, &note)?;
+        Ok(note)
+    }
     /// Deletes note `uid` of `notebook`: at once on this computer, else
     /// with the next sync. Callers hold `EDITS`.
     fn forget_note(&self, notebook: &str, uid: &str) -> Result<()> {

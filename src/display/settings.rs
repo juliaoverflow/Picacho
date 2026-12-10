@@ -836,6 +836,15 @@ impl MailApp {
                 Page::Storage,
                 cx,
             ))
+            .when(crate::manage::backend::dav_server::AVAILABLE, |nav| {
+                nav.child(self.settings_nav(
+                    "settings-connected-apps".into(),
+                    t!("dav-server-title").into(),
+                    icon_el("link", 15., c.muted).into_any_element(),
+                    Page::ConnectedApps,
+                    cx,
+                ))
+            })
             .when(self.shows_shortcuts(), |nav| {
                 nav.child(self.settings_nav(
                     "settings-shortcuts".into(),
@@ -3710,6 +3719,7 @@ impl MailApp {
             Page::Workspace(id) => self.workspace_page(id, cx),
             Page::Backup => self.migration_page(cx),
             Page::Storage => self.storage_page(cx),
+            Page::ConnectedApps => self.dav_server_page(cx),
             Page::Shortcuts => self.shortcuts_page(cx),
             Page::About if self.mobile.on => self.mobile_about_page(cx),
             Page::About => self.general_page(cx),

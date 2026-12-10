@@ -1182,3 +1182,17 @@ fido-secret-this-security-key-no-longer-verifies = أُعدّ مفتاح الأ�
 fido-secret-the-security-key-didnt-answer = لم يستجب مفتاح الأمان. حاول مرة أخرى.
 
 sync-smtp-the-plus-address-tag-isnt-valid = لا يمكن أن يكون «{ $tag }» وسمًا لعنوان بعلامة +: استخدم الحروف والأرقام و«-» و«_» و«.» حتى 40، على عنوان ليس فيه «+».
+
+sync-dav-server-collections-made-elsewhere = تُنشأ التقويمات وقوائم المهام والدفاتر ودفاتر العناوين في Picacho أو في حسابها.
+sync-dav-server-collections-deleted-elsewhere = تُحذف التقويمات وقوائم المهام والدفاتر ودفاتر العناوين في Picacho أو في حسابها.
+sync-dav-server-read-only = هذه المجموعة للقراءة فقط لهذا التطبيق.
+sync-dav-server-utf8 = تُرسَل العناصر نصًا بترميز UTF-8.
+sync-dav-server-wrong-kind = ليس هذا عنصرًا من نوع هذه المجموعة.
+sync-dav-server-report-of-collection = تُطلب التقارير من تقويم أو دفتر عناوين.
+sync-dav-server-report-not-offered = هذا التقرير غير متاح.
+sync-dav-server-this-device-only = يمكن لتطبيقات هذا الجهاز وحدها الاتصال.
+sync-dav-server-no-web-pages = لا يمكن لصفحات الويب الاتصال.
+sync-dav-server-sign-in = سجّل الدخول باسم المستخدم وكلمة مرور التطبيق اللذين أعطاهما Picacho لهذا التطبيق.
+sync-dav-server-too-large = هذا أكبر من أن يُقبل.
+sync-dav-server-wrong-password = هذه ليست كلمة مرور تطبيق أعطاها Picacho، أو أُلغيت.
+sync-dav-server-not-answered = تعذّر الرد على الطلب.

@@ -348,3 +348,5 @@ applock-keys-name-it = أعطِ مفتاح الأمان اسمًا.
 applock-keys-save = حفظ
 
 applock-keys-rename = إعادة تسمية
+
+applock-policy-sets-no-dav-server = لا يمكن لتطبيقات هذا الجهاز الاتصال بتقويمات Picacho وجهات اتصاله ومهامه وملاحظاته.

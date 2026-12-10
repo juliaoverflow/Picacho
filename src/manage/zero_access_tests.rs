@@ -667,7 +667,11 @@ fn serve(fake: Fake) -> (test_server::Server, Arc<M<Fake>>) {
 
 fn setup(base: &str, ring: &KeyRing) -> Result<(Backend, Account, std::path::PathBuf)> {
     let path = std::env::temp_dir().join(format!("picacho-za-{}", uuid::Uuid::new_v4()));
-    let mut b = Backend::new(Arc::new(Store::open(&path)?));
+    // Keys in memory: what tests keep in the keychain (an app password's
+    // hash) never reaches the person's.
+    let store =
+        Store::open_with_keys(&path, Arc::new(crate::manage::vault::MemoryKeys::default()))?;
+    let mut b = Backend::new(Arc::new(store));
     b.test_secret = Some(Secret {
         access_token: "token".into(),
         expires_at: chrono::Utc::now().timestamp() + 3600,
@@ -1070,6 +1074,303 @@ fn zero_access_calendars_and_contacts_are_sealed_here() -> Result<()> {
             .objects
             .len(),
         1
+    );
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+#[test]
+fn apps_on_this_device_read_and_write_sealed_events_over_caldav() -> Result<()> {
+    use crate::manage::backend::dav_server::{Doors, Holds};
+    use crate::sync::dav_server::{self as dav, http::Gate};
+    let (private, public) = crypto::keypair();
+    let mut ring = KeyRing::default();
+    ring.insert(1, private);
+    let mut fake = Fake::new(public);
+    let cal = fake.add_collection("calendar", "Calendar");
+    let series = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:ev1\r\nDTSTART:20270101T100000Z\r\nDTEND:20270101T110000Z\r\nRRULE:FREQ=WEEKLY;COUNT=4\r\nSUMMARY:Standup\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    fake.put_object(
+        cal,
+        "ev1.ics",
+        crypto::seal_dav(&public, &KeyRef::Service(1), series.as_bytes())?,
+    );
+    let (server, fake) = serve(fake);
+    let (b, a, path) = setup(&server.base, &ring)?;
+    let a = {
+        b.sync(&a, Folder::Inbox, 10)?;
+        saved(&b, &a)
+    };
+    b.connect_pinal_calendar(&a)?;
+    let b = Arc::new(b);
+    b.set_dav_enabled(true)?;
+    let calendar = b
+        .dav_offered()
+        .into_iter()
+        .find(|o| o.holds == Holds::Calendar)
+        .expect("the sealed calendar is offered");
+    assert!(calendar.sealed);
+    b.set_dav_served(&calendar.id, true)?;
+    let (app, password) = b.add_dav_app("Thunderbird", false, Vec::new())?;
+    let doors = Doors::new(b.clone());
+    let ask = |method: &str, path: &str, body: &str| {
+        dav::handle(
+            &*doors.open(&app.user, &password).unwrap(),
+            &dav::Request {
+                method: method.into(),
+                path: path.into(),
+                depth: Some(1),
+                body: body.as_bytes().to_vec(),
+                ..Default::default()
+            },
+        )
+    };
+    let base = format!("/dav/calendars/{}/", calendar.id);
+    // Read as it's kept: the series, opened here.
+    let query = r#"<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:getetag/><c:calendar-data/></d:prop><c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"/></c:comp-filter></c:filter></c:calendar-query>"#;
+    let listed = String::from_utf8(ask("REPORT", &base, query).body).unwrap();
+    assert!(listed.contains("SUMMARY:Standup") && listed.contains("RRULE:FREQ=WEEKLY"));
+    // An event with a changed occurrence, written by the app: sealed here
+    // before it leaves, the occurrence with it.
+    let lunch = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Mozilla//EN\r\nBEGIN:VEVENT\r\nUID:tb-1\r\nDTSTART:20270105T120000Z\r\nDTEND:20270105T130000Z\r\nRRULE:FREQ=DAILY;COUNT=3\r\nSUMMARY:Lunch\r\nX-MOZ-GENERATION:1\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:tb-1\r\nRECURRENCE-ID:20270106T120000Z\r\nDTSTART:20270106T123000Z\r\nDTEND:20270106T133000Z\r\nSUMMARY:Late lunch\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let put = ask("PUT", &format!("{base}tb-1.ics"), lunch);
+    assert_eq!(put.status, 201, "{}", String::from_utf8_lossy(&put.body));
+    let kept = b
+        .calendar_events()
+        .into_iter()
+        .find(|e| e.event.uid == "tb-1")
+        .unwrap();
+    assert_eq!(kept.overrides.len(), 1);
+    assert_eq!(kept.overrides[0].summary, "Late lunch");
+    {
+        let f = fake.lock().unwrap();
+        let c = f.collections.iter().find(|c| c.id == cal).unwrap();
+        assert_eq!(c.objects.len(), 2);
+        assert!(
+            c.objects
+                .values()
+                .all(|(_, d)| !d.windows(5).any(|w| w == b"Lunch"))
+        );
+        let opened: Vec<String> = c
+            .objects
+            .values()
+            .map(|(_, d)| String::from_utf8(crypto::open_dav(&ring, d).unwrap()).unwrap())
+            .collect();
+        assert!(
+            opened
+                .iter()
+                .any(|t| t.contains("SUMMARY:Late lunch") && t.contains("RECURRENCE-ID"))
+        );
+    }
+    let got = ask("GET", &format!("{base}tb-1.ics"), "");
+    assert_eq!(got.status, 200);
+    let text = String::from_utf8(got.body).unwrap();
+    assert!(text.contains("SUMMARY:Lunch") && text.contains("SUMMARY:Late lunch"));
+    // Removed by the app: removed at Pinal Mail.
+    assert_eq!(ask("DELETE", &format!("{base}tb-1.ics"), "").status, 204);
+    assert!(b.calendar_events().iter().all(|e| e.event.uid != "tb-1"));
+    assert_eq!(
+        fake.lock()
+            .unwrap()
+            .collections
+            .iter()
+            .find(|c| c.id == cal)
+            .unwrap()
+            .objects
+            .len(),
+        1
+    );
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+#[test]
+fn zero_access_notes_are_kept_sealed_once_turned_on() -> Result<()> {
+    use crate::manage::backend::journal::{LOCAL_SOURCE, NoteDraft};
+    let (private, public) = crypto::keypair();
+    let mut ring = KeyRing::default();
+    ring.insert(1, private);
+    let mut fake = Fake::new(public);
+    let cal = fake.add_collection("calendar", "Calendar");
+    let journal = fake.add_collection("calendar", "Journal");
+    fake.collections
+        .iter_mut()
+        .find(|c| c.id == journal)
+        .unwrap()
+        .components = "VJOURNAL".into();
+    let entry = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Other//EN\r\nBEGIN:VJOURNAL\r\nUID:j1\r\nDTSTART;VALUE=DATE:20261201\r\nSUMMARY:Groceries\r\nDESCRIPTION:Milk\r\nX-OTHER-APP:kept\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\n";
+    fake.put_object(
+        journal,
+        "j1.ics",
+        crypto::seal_dav(&public, &KeyRef::Service(1), entry.as_bytes())?,
+    );
+    let (server, fake) = serve(fake);
+    let (b, a, path) = setup(&server.base, &ring)?;
+    let a = {
+        b.sync(&a, Folder::Inbox, 10)?;
+        saved(&b, &a)
+    };
+    b.connect_pinal_calendar(&a)?;
+    // The notes calendar holds no events, and isn't where events go.
+    assert!(b.calendar_events().is_empty());
+    assert_eq!(
+        b.default_calendar().map(|c| c.href),
+        Some(format!("za:c{cal}"))
+    );
+
+    // Off until turned on: no notebooks there.
+    assert!(!b.account_notes(""));
+    assert_eq!(b.note_account_sources(), [""]);
+    assert!(b.notebooks().iter().all(|nb| nb.source == LOCAL_SOURCE));
+    assert!(b.create_notebook("", "Ideas").is_err());
+    b.sync_notes()?;
+    assert!(b.notebooks().iter().all(|nb| nb.source == LOCAL_SOURCE));
+
+    b.set_account_notes("", true)?;
+    assert!(b.account_notes(""));
+    b.sync_notes()?;
+    let book = format!("za:c{journal}");
+    let nb = b.notebook(&book).expect("the notes calendar is a notebook");
+    assert_eq!(nb.name, "Journal");
+    assert!(nb.writable);
+    assert!(
+        b.notebook(&format!("za:c{cal}")).is_none(),
+        "a calendar of events and tasks isn't a notebook"
+    );
+    let notes = b.user_notes(Some(&book));
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].journal.summary, "Groceries");
+
+    // A new note: sealed here, under a random name.
+    let added = b.add_user_note(&NoteDraft {
+        title: "Sealed thought".into(),
+        body: "secret words".into(),
+        notebook: book.clone(),
+        ..Default::default()
+    })?;
+    assert!(added.waiting);
+    b.sync_notes()?;
+    let added_href = {
+        let f = fake.lock().unwrap();
+        let c = f.collections.iter().find(|c| c.id == journal).unwrap();
+        assert_eq!(c.objects.len(), 2);
+        let (name, (_, data)) = c.objects.iter().find(|(n, _)| *n != "j1.ics").unwrap();
+        assert!(!name.contains("picacho"), "names carry nothing readable");
+        assert!(!data.windows(6).any(|w| w == b"secret"));
+        let opened = String::from_utf8(crypto::open_dav(&ring, data)?)?;
+        assert!(opened.contains("BEGIN:VJOURNAL") && opened.contains("SUMMARY:Sealed thought"));
+        format!("za:c{journal}/{name}")
+    };
+    let kept = b.user_note(&book, added.uid()).unwrap();
+    assert!(!kept.waiting);
+    assert_eq!(kept.href, added_href);
+
+    // Changed here and elsewhere at once: the account's stays, and the
+    // change made here is kept beside it.
+    fake.lock().unwrap().put_object(
+        journal,
+        "j1.ics",
+        crypto::seal_dav(
+            &public,
+            &KeyRef::Service(1),
+            entry.replace("Milk", "Oat milk").as_bytes(),
+        )?,
+    );
+    b.edit_user_note(
+        &book,
+        "j1",
+        &NoteDraft {
+            title: "Groceries".into(),
+            body: "Milk, eggs".into(),
+            ..Default::default()
+        },
+    )?;
+    b.sync_notes()?;
+    let notes = b.user_notes(Some(&book));
+    assert_eq!(notes.len(), 3);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.uid() == "j1" && n.journal.description == "Oat milk")
+    );
+    assert!(notes.iter().any(|n| n.journal.description == "Milk, eggs"));
+    // An edit is written back with what other apps put in the entry.
+    b.edit_user_note(
+        &book,
+        "j1",
+        &NoteDraft {
+            title: "Groceries".into(),
+            body: "Oat milk, bread".into(),
+            ..Default::default()
+        },
+    )?;
+    b.sync_notes()?;
+    {
+        let f = fake.lock().unwrap();
+        let c = f.collections.iter().find(|c| c.id == journal).unwrap();
+        assert_eq!(c.objects.len(), 3);
+        let opened = String::from_utf8(crypto::open_dav(&ring, &c.objects["j1.ics"].1)?)?;
+        assert!(opened.contains("DESCRIPTION:Oat milk\\, bread"));
+        assert!(opened.contains("X-OTHER-APP:kept"));
+    }
+
+    // Deleted here: deleted there.
+    b.delete_user_note(&book, added.uid())?;
+    b.sync_notes()?;
+    assert_eq!(
+        fake.lock()
+            .unwrap()
+            .collections
+            .iter()
+            .find(|c| c.id == journal)
+            .unwrap()
+            .objects
+            .len(),
+        2
+    );
+
+    // Notebooks made, renamed and deleted there, for notes alone.
+    let ideas = b.create_notebook("", "Ideas")?;
+    assert!(ideas.id.starts_with("za:c"));
+    {
+        let f = fake.lock().unwrap();
+        let c = f.collections.iter().find(|c| c.name == "Ideas").unwrap();
+        assert_eq!(c.components, "VJOURNAL");
+    }
+    b.rename_notebook(&ideas.id, "Better ideas")?;
+    assert!(
+        fake.lock()
+            .unwrap()
+            .collections
+            .iter()
+            .any(|c| c.name == "Better ideas")
+    );
+    b.sync_notes()?;
+    assert_eq!(b.notebook(&ideas.id).unwrap().name, "Better ideas");
+    b.delete_notebook(&ideas.id)?;
+    assert!(
+        !fake
+            .lock()
+            .unwrap()
+            .collections
+            .iter()
+            .any(|c| c.name == "Better ideas")
+    );
+
+    // Off again: the notebooks leave this device, the account keeps them.
+    b.set_account_notes("", false)?;
+    assert!(!b.account_notes(""));
+    assert!(b.notebooks().iter().all(|nb| nb.source == LOCAL_SOURCE));
+    assert!(b.store.journal_notes_all(&book).is_empty());
+    assert_eq!(
+        fake.lock()
+            .unwrap()
+            .collections
+            .iter()
+            .find(|c| c.id == journal)
+            .unwrap()
+            .objects
+            .len(),
+        2
     );
     let _ = std::fs::remove_dir_all(path);
     Ok(())

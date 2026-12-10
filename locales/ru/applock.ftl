@@ -417,3 +417,5 @@ applock-keys-name-it = Дайте ключу безопасности назва
 applock-keys-save = Сохранить
 
 applock-keys-rename = Переименовать
+
+applock-policy-sets-no-dav-server = Приложения на этом устройстве не могут подключаться к календарям, контактам, задачам и заметкам Picacho.

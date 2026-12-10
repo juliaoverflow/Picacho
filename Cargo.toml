@@ -118,7 +118,7 @@ hmac = "0.13"
 # Tokio runs mail-auth's DNS lookups (hickory) for checking senders.
 # `sync`: the channel that feeds an attachment to Proton Drive's upload
 # (sync/proton/drive.rs) as it is read.
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "net", "time"] }
 imap = "2.4"
 # Parses responses that imap 2.4 cannot (CONDSTORE SELECT, Gmail ids, extensions); patched below.
 imap-proto = "=0.10.2"
@@ -236,13 +236,17 @@ boa_engine = { version = "0.22", default-features = false }
 # The proxy settings reqwest follows (`system-proxy`), read the same way, so
 # email images can tell a corporate proxy from a local address
 # (display/html/resources.rs).
-hyper-util = { version = "0.1.21", default-features = false, features = ["client-proxy", "client-proxy-system", "client-legacy"] }
+hyper-util = { version = "0.1.21", default-features = false, features = ["client-proxy", "client-proxy-system", "client-legacy", "tokio"] }
 # The connector layer that checks web connections against Settings →
 # Network → Certificates' exceptions (sync/trust/http.rs): the traits
 # reqwest's `connector_layer` takes, the versions it already links.
 tower-layer = "0.3"
 tower-service = "0.3"
 http = "1"
+# The CalDAV/CardDAV server for apps on this device (manage/dav_server,
+# off by default): HTTP/1.1 served on loopback, the versions reqwest links.
+hyper = { version = "1", default-features = false, features = ["server", "http1"] }
+http-body-util = "0.1"
 # fallible_uint: sizes and counts bind as integers, failing rather than wrapping when too large.
 # SQLCipher rather than plain SQLite, for the optional encrypted database
 # (Settings → Privacy, manage/vault.rs). Without a key it reads and writes

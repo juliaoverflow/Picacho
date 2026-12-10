@@ -420,3 +420,165 @@ fn proton_notes_live_in_proton_drive_once_turned_on() -> Result<()> {
     let _ = std::fs::remove_dir_all(path);
     Ok(())
 }
+
+#[test]
+fn apps_on_this_device_read_and_write_proton_tasks_over_caldav() -> Result<()> {
+    use crate::sync::dav_server::{self as dav, http::Gate};
+    let (b, drive, path) = setup()?;
+    let b = Arc::new(b);
+    b.set_proton_tasks("", true)?;
+    b.sync_tasks()?;
+    let list = drive.folder_named(Area::Tasks, "Tasks").unwrap();
+    b.add_task("Buy stamps", 0)?;
+    b.set_dav_enabled(true)?;
+    let offered = b.dav_offered();
+    let tasks = offered
+        .iter()
+        .find(|o| o.name == "Tasks")
+        .expect("the Proton Drive list is offered")
+        .clone();
+    assert!(tasks.sealed, "said to be end-to-end encrypted");
+    b.set_dav_served(&tasks.id, true)?;
+    let (app, password) = b.add_dav_app("jtx Board", false, Vec::new())?;
+    let doors = crate::manage::backend::dav_server::Doors::new(b.clone());
+    let repo = doors.open(&app.user, &password).unwrap();
+    let ask = |method: &str, path: &str, body: &str| {
+        dav::handle(
+            &*repo,
+            &dav::Request {
+                method: method.into(),
+                path: path.into(),
+                depth: Some(1),
+                body: body.as_bytes().to_vec(),
+                ..Default::default()
+            },
+        )
+    };
+    let base = format!("/dav/calendars/{}/", tasks.id);
+    let listing = ask("PROPFIND", &base, "");
+    assert_eq!(listing.status, 207);
+    let text = String::from_utf8(listing.body).unwrap();
+    assert!(text.contains(".ics"), "the task added in Picacho is listed");
+    let todo = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:jtx-1\r\nSUMMARY:Call Amy\r\nX-JTX:kept\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+    let put = ask("PUT", &format!("{base}jtx-1.ics"), todo);
+    assert_eq!(put.status, 201, "{}", String::from_utf8_lossy(&put.body));
+    assert!(
+        b.calendar_tasks()
+            .iter()
+            .any(|t| t.event.summary == "Call Amy")
+    );
+    let written = drive
+        .files_in(&list)
+        .into_iter()
+        .find(|(_, n)| *n == item_name("jtx-1"))
+        .expect("a file of its own in Proton Drive");
+    assert!(drive.text(&written.0).contains("X-JTX:kept"));
+    let got = ask("GET", &format!("{base}jtx-1.ics"), "");
+    assert_eq!(got.status, 200);
+    assert!(
+        String::from_utf8(got.body)
+            .unwrap()
+            .contains("SUMMARY:Call Amy")
+    );
+    // Done in Picacho: still listed, from the Completed history; the app
+    // opens it again, then removes it once done.
+    b.complete_task("jtx-1", true)?;
+    // A request each, as apps send them.
+    let ask = |method: &str, path: &str, body: &str| {
+        dav::handle(
+            &*doors.open(&app.user, &password).unwrap(),
+            &dav::Request {
+                method: method.into(),
+                path: path.into(),
+                depth: Some(1),
+                body: body.as_bytes().to_vec(),
+                ..Default::default()
+            },
+        )
+    };
+    let done = ask("GET", &format!("{base}jtx-1.ics"), "");
+    assert_eq!(done.status, 200);
+    assert!(String::from_utf8(done.body).unwrap().contains("COMPLETED"));
+    let reopened = todo.replace(
+        "SUMMARY:Call Amy",
+        "SUMMARY:Call Amy again\r\nSTATUS:NEEDS-ACTION",
+    );
+    assert_eq!(
+        ask("PUT", &format!("{base}jtx-1.ics"), &reopened).status,
+        204
+    );
+    assert!(
+        b.calendar_tasks()
+            .iter()
+            .any(|t| t.event.summary == "Call Amy again")
+    );
+    assert!(b.completed_tasks().iter().all(|t| t.event.uid != "jtx-1"));
+    b.complete_task("jtx-1", true)?;
+    assert!(b.completed_tasks().iter().any(|t| t.event.uid == "jtx-1"));
+    assert_eq!(ask("DELETE", &format!("{base}jtx-1.ics"), "").status, 204);
+    assert!(b.completed_tasks().iter().all(|t| t.event.uid != "jtx-1"));
+    assert!(b.calendar_tasks().iter().all(|t| t.event.uid != "jtx-1"));
+    assert!(
+        drive
+            .files_in(&list)
+            .iter()
+            .all(|(_, n)| *n != item_name("jtx-1"))
+    );
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+/// Two clients other apps are built on (python-caldav; vdirsyncer, khal's
+/// sync) against the server, run from `scripts/dav/real-clients.py` by the
+/// command in `PICACHO_DAV_CLIENTS` (see the script for setting them up).
+#[test]
+#[ignore = "needs python-caldav and vdirsyncer: PICACHO_DAV_CLIENTS"]
+fn real_dav_clients_sync_with_it() -> Result<()> {
+    let command = std::env::var("PICACHO_DAV_CLIENTS").expect("PICACHO_DAV_CLIENTS");
+    let (b, drive, path) = setup()?;
+    let b = Arc::new(b);
+    b.set_proton_tasks("", true)?;
+    b.sync_tasks()?;
+    b.set_dav_enabled(true)?;
+    for o in b.dav_offered() {
+        b.set_dav_served(&o.id, true)?;
+    }
+    let (app, password) = b.add_dav_app("Real clients", false, Vec::new())?;
+    let server = crate::sync::dav_server::http::serve(
+        0,
+        Arc::new(crate::manage::backend::dav_server::Doors::new(b.clone())),
+    )?;
+    let mut parts = command.split_whitespace();
+    let program = parts.next().unwrap();
+    let status = std::process::Command::new(program)
+        .args(parts)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env("DAV_URL", format!("http://127.0.0.1:{}/", server.port()))
+        .env("DAV_USER", &app.user)
+        .env("DAV_PASSWORD", &password)
+        .status()?;
+    assert!(status.success(), "the clients said what failed");
+    // What they wrote is Picacho's, and its account's.
+    let done = b.completed_tasks();
+    let task = done
+        .iter()
+        .find(|t| t.event.uid == "py-1")
+        .expect("python-caldav's task, done");
+    assert_eq!(task.event.summary, "From python-caldav");
+    let list = drive.folder_named(Area::Tasks, "Tasks").unwrap();
+    assert!(
+        drive
+            .files_in(&list)
+            .iter()
+            .any(|(l, _)| drive.text(l).contains("X-PYTHON:kept"))
+    );
+    assert!(
+        b.user_notes(None)
+            .iter()
+            .any(|n| n.journal.summary == "From python-caldav")
+    );
+    assert!(b.contacts().iter().any(|c| c.name == "Vera Dirsyncer"));
+    drop(server);
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}

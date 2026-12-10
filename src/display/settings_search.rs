@@ -602,6 +602,9 @@ impl MailApp {
             Page::Backup,
             Page::Storage,
         ];
+        if crate::manage::backend::dav_server::AVAILABLE {
+            pages.push(Page::ConnectedApps);
+        }
         if self.shows_shortcuts() {
             pages.push(Page::Shortcuts);
         }
@@ -644,6 +647,7 @@ impl MailApp {
             Page::Shortcuts => t!("settings-keyboard-shortcuts").into(),
             Page::Backup => t!("settings-backup-sync").into(),
             Page::Storage => t!("storage-title").into(),
+            Page::ConnectedApps => t!("dav-server-title").into(),
             Page::About => t!("settings-about-picacho").into(),
             Page::Account(id) => self
                 .accounts

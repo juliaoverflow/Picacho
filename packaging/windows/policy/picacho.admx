@@ -90,6 +90,14 @@
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
+    <policy name="DisableDavServer" class="Both" displayName="$(string.DisableDavServer)"
+            explainText="$(string.DisableDavServer_Explain)"
+            key="Software\Policies\PinalTech\Picacho" valueName="DisableDavServer">
+      <parentCategory ref="Picacho" />
+      <supportedOn ref="SUPPORTED_Picacho" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
     <policy name="AllowedAutomationScopes" class="Both" displayName="$(string.AllowedAutomationScopes)"
             explainText="$(string.AllowedAutomationScopes_Explain)"
             key="Software\Policies\PinalTech\Picacho\AllowedAutomationScopes" presentation="$(presentation.AllowedAutomationScopes)">

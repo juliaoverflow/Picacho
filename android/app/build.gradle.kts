@@ -47,6 +47,10 @@ android {
         versionName = if (beta) "Beta Build" else cargoVersion
         versionCode = versionBase * 10
         manifestPlaceholders["appLabel"] = if (beta) "Picacho Beta" else "Picacho"
+        // The accounts Picacho's sources show as in the system's apps
+        // (Bridge.java): of this app's own type, so the beta's are apart.
+        resValue("string", "bridge_account_type", applicationId!!)
+        resValue("string", "bridge_account_label", if (beta) "Picacho Beta" else "Picacho")
     }
 
     // Release signing comes from the environment (CI secrets); without it
@@ -69,6 +73,11 @@ android {
     // installed, and its GenAI summarization (Gemini Nano) for summarizing
     // mail on phones with AICore (src/play/java/.../Translation.java and
     // Summarize.java; src/fdroid has the same classes without them).
+    // The account type and name the bridge's accounts have (resValue above).
+    buildFeatures {
+        resValues = true
+    }
+
     flavorDimensions += "store"
     productFlavors {
         create("fdroid") {

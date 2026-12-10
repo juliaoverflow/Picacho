@@ -304,6 +304,9 @@ pub(super) fn launch(store: Arc<Store>, listener: Option<instance::Listener>, cx
     // Microsoft 365, Outlook and Gmail accounts' pushes (and on Windows and
     // macOS, JMAP's) through a self-hosted push relay, where one is set.
     crate::manage::backend::relay_push::start(&backend);
+    // The CalDAV/CardDAV server for apps on this computer, while turned
+    // on (Settings → Connected Apps).
+    crate::manage::backend::dav_server::start(backend.clone());
     // Mail in Spotlight or Windows Search, when turned on (Settings → Privacy).
     crate::manage::system_search::start(backend.store.clone(), |link| {
         if let Some(request) = crate::display::launch::request(&link) {

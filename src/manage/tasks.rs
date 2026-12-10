@@ -694,6 +694,27 @@ impl Backend {
         list: Option<&str>,
         cancel: Option<&AtomicBool>,
     ) -> Result<crate::manage::backend::calendar_files::Imported> {
+        self.import_tasks_as(read, list, cancel, false)
+    }
+
+    /// `import_tasks` for an app's change (the local CalDAV server's): a
+    /// task in the Completed history is changed where it is too (opened
+    /// again where the change says it's to do), rather than left alone.
+    pub(in crate::manage::backend) fn import_tasks_reviving(
+        &self,
+        read: Vec<Event>,
+        list: Option<&str>,
+    ) -> Result<crate::manage::backend::calendar_files::Imported> {
+        self.import_tasks_as(read, list, None, true)
+    }
+
+    fn import_tasks_as(
+        &self,
+        read: Vec<Event>,
+        list: Option<&str>,
+        cancel: Option<&AtomicBool>,
+        revive: bool,
+    ) -> Result<crate::manage::backend::calendar_files::Imported> {
         let list = list
             .filter(|l| !l.is_empty())
             .map(str::to_owned)
@@ -710,8 +731,9 @@ impl Backend {
                         .find(takes)
                         .unwrap_or(first)
                 });
-            return self
-                .in_calendar_source(&id, || self.import_tasks(read, list.as_deref(), cancel));
+            return self.in_calendar_source(&id, || {
+                self.import_tasks_as(read, list.as_deref(), cancel, revive)
+            });
         }
         let server = self
             .calendar_server()
@@ -758,7 +780,15 @@ impl Backend {
             if !repeats || task.recurrence.len() > MOST_RULE {
                 task.recurrence.clear();
             }
-            let existing = open.iter().find(|t| t.event.uid == task.uid).cloned();
+            let mut existing = open.iter().find(|t| t.event.uid == task.uid).cloned();
+            let mut from_history = false;
+            if existing.is_none() && revive {
+                existing = self
+                    .own_done()
+                    .into_iter()
+                    .find(|t| t.event.uid == task.uid);
+                from_history = existing.is_some();
+            }
             if existing.is_none() && done_here.contains(&task.uid) {
                 done.already += 1;
                 continue;
@@ -781,6 +811,11 @@ impl Backend {
             match self.calendar_save(&server, &stored.calendar, &stored) {
                 Ok(saved) => {
                     open.retain(|t| t.event.uid != saved.event.uid);
+                    if from_history && !saved.event.completed {
+                        let mut history = self.own_done();
+                        history.retain(|t| t.event.uid != saved.event.uid);
+                        self.set_cal_pref(TASKS_DONE, &serde_json::to_string(&history)?)?;
+                    }
                     if saved.event.completed {
                         self.remember_done(saved)?;
                     } else {
@@ -1324,6 +1359,30 @@ impl Backend {
         Ok(())
     }
 
+    /// Deletes task `uid` of the Completed history, from its server too
+    /// where it's there (an app's removal, the local CalDAV server's).
+    pub fn delete_done_task(&self, uid: &str) -> Result<()> {
+        if !within_one() {
+            let id = self.calendar_source_ids().into_iter().find(|id| {
+                self.in_calendar_source(id, || self.own_done().iter().any(|t| t.event.uid == uid))
+            });
+            return match id {
+                Some(id) => self.in_calendar_source(&id, || self.delete_done_task(uid)),
+                None => Ok(()),
+            };
+        }
+        let server = self
+            .calendar_server()
+            .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
+        let mut history = self.own_done();
+        if let Some(t) = history.iter().find(|t| t.event.uid == uid)
+            && !t.href.is_empty()
+        {
+            self.calendar_delete(&server, t)?;
+        }
+        history.retain(|t| t.event.uid != uid);
+        self.set_cal_pref(TASKS_DONE, &serde_json::to_string(&history)?)
+    }
     /// Keeps a task just done in the Completed history.
     pub(super) fn remember_done(&self, mut done: Stored) -> Result<()> {
         let now = chrono::Utc::now().timestamp();

@@ -288,6 +288,9 @@ public final class PicachoActivity extends GpuiInputActivity {
         if (requestCode == Dictation.PERMISSION_REQUEST) {
             Dictation.permissionResult(grantResults);
         }
+        if (requestCode == Bridge.PERMISSION_REQUEST) {
+            Bridge.permissionResult(getApplicationContext());
+        }
     }
 
     @Override

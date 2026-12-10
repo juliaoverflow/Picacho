@@ -519,6 +519,19 @@ fn programs_are_bounded_by_the_policy() {
 }
 
 #[test]
+fn the_dav_server_can_be_forbidden() {
+    let policy = parse(json!({ "disableDavServer": true }), &no_files);
+    assert!(policy.problems.is_empty(), "{:?}", policy.problems);
+    assert!(policy.disable_dav_server && policy.sets_anything());
+    assert_eq!(policy.summary().len(), 1);
+    // A value that can't be read forbids it, and says so.
+    let unclear = parse(json!({ "DisableDavServer": "maybe" }), &no_files);
+    assert!(unclear.disable_dav_server);
+    assert!(!unclear.problems.is_empty());
+    assert!(!parse(json!({}), &no_files).disable_dav_server);
+}
+
+#[test]
 fn a_mistaken_list_of_tiers_or_switch_allows_none() {
     use crate::manage::automation::Scope;
     let policy = parse(

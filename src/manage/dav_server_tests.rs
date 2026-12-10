@@ -1,0 +1,531 @@
+// The CalDAV/CardDAV server end to end: settings off by default, apps and
+// their passwords, collections served one by one, contacts and notes on
+// this computer read and written by an app over loopback, sync tokens, a
+// read-only app, revoking.
+use super::*;
+use crate::manage::vault::MemoryKeys;
+use crate::sync::dav_server::http::Gate;
+use std::io::{Read, Write};
+
+fn backend() -> Result<(Arc<Backend>, std::path::PathBuf)> {
+    let path = std::env::temp_dir().join(format!("picacho-dav-server-{}", uuid::Uuid::new_v4()));
+    let store = Store::open_with_keys(&path, Arc::new(MemoryKeys::default()))?;
+    Ok((Arc::new(Backend::new(Arc::new(store))), path))
+}
+
+/// One request over a connection of its own: status, headers, body.
+fn http(
+    port: u16,
+    auth: &str,
+    method: &str,
+    path: &str,
+    headers: &str,
+    body: &str,
+) -> (u16, String, String) {
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nHost: localhost:{port}\r\nAuthorization: Basic {auth}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    s.write_all(request.as_bytes()).unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    let (head, body) = out.split_once("\r\n\r\n").unwrap_or((&out, ""));
+    let status = head
+        .split_whitespace()
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    (status, head.to_owned(), body.to_owned())
+}
+
+fn basic(user: &str, password: &str) -> String {
+    base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        format!("{user}:{password}"),
+    )
+}
+
+const CARD: &str = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:amy-1\r\nFN:Amy Adams\r\nEMAIL:amy@example.org\r\nX-OTHER-APP:kept\r\nEND:VCARD\r\n";
+const NOTE: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Other//EN\r\nBEGIN:VJOURNAL\r\nUID:note-1\r\nSUMMARY:Ideas\r\nDESCRIPTION:A garden\r\nX-OTHER-APP:kept\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\n";
+
+#[test]
+fn everything_is_off_until_chosen() -> Result<()> {
+    let (b, path) = backend()?;
+    let s = b.dav_settings();
+    assert!(!s.enabled && s.served.is_empty() && s.apps.is_empty());
+    // No app without the server on.
+    assert!(b.add_dav_app("Thunderbird", false, Vec::new()).is_err());
+    b.set_dav_enabled(true)?;
+    let port = b.dav_settings().port;
+    assert!(PORTS.contains(&port));
+    assert!(b.set_dav_port(80).is_err());
+    let (app, password) = b.add_dav_app("Thunderbird 128", false, Vec::new())?;
+    assert_eq!(app.user, "thunderbird128");
+    assert_eq!(password.len(), 24);
+    assert!(!b.store.preference(PREFERENCE).unwrap().contains(&password));
+    let (second, _) = b.add_dav_app("Thunderbird 128", false, Vec::new())?;
+    assert_eq!(second.user, "thunderbird1282");
+
+    let doors = Doors::new(b.clone());
+    assert!(doors.open(&app.user, "guess").is_none());
+    let repo = doors
+        .open(&app.user, &password)
+        .expect("its password opens it");
+    // Nothing is served until chosen.
+    assert!(repo.collections()?.is_empty());
+    assert!(b.set_dav_served("nope", true).is_err());
+
+    // Off: every app is revoked; on again, none are back.
+    b.set_dav_enabled(false)?;
+    assert!(doors.open(&app.user, &password).is_none());
+    b.set_dav_enabled(true)?;
+    assert!(b.dav_settings().apps.is_empty());
+    assert_eq!(b.dav_settings().port, port, "the port stays");
+    assert!(doors.open(&app.user, &password).is_none());
+
+    // A policy forbids it.
+    {
+        let _policy = crate::manage::policy::testing::set(crate::manage::policy::Policy {
+            disable_dav_server: true,
+            ..Default::default()
+        });
+        b.set_dav_enabled(false)?;
+        assert!(b.set_dav_enabled(true).is_err());
+    }
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+#[test]
+fn apps_read_and_write_contacts_and_notes_on_this_computer() -> Result<()> {
+    let (b, path) = backend()?;
+    b.set_dav_enabled(true)?;
+    let offered = b.dav_offered();
+    let book = offered
+        .iter()
+        .find(|o| o.holds == Holds::Contacts)
+        .expect("contacts on this computer")
+        .clone();
+    let notes = offered
+        .iter()
+        .find(|o| o.holds == Holds::Notes)
+        .expect("Notes on this computer")
+        .clone();
+    assert!(!book.sealed && book.writable);
+    b.set_dav_served(&book.id, true)?;
+    b.set_dav_served(&notes.id, true)?;
+    let (app, password) = b.add_dav_app("DAVx5", false, Vec::new())?;
+    let auth = basic(&app.user, &password);
+
+    let server = crate::sync::dav_server::http::serve(0, Arc::new(Doors::new(b.clone())))?;
+    let port = server.port();
+
+    // Discovery, as an app walks it.
+    let (status, head, _) = http(
+        port,
+        &auth,
+        "PROPFIND",
+        "/.well-known/carddav",
+        "Depth: 0\r\n",
+        "",
+    );
+    assert_eq!(status, 207, "{head}");
+    let (status, _, body) = http(
+        port,
+        &auth,
+        "PROPFIND",
+        "/dav/addressbooks/",
+        "Depth: 1\r\n",
+        "",
+    );
+    assert_eq!(status, 207);
+    assert!(body.contains(&format!("/dav/addressbooks/{}/", book.id)));
+    let (_, _, body) = http(
+        port,
+        &auth,
+        "PROPFIND",
+        "/dav/calendars/",
+        "Depth: 1\r\n",
+        "",
+    );
+    assert!(body.contains(&format!("/dav/calendars/{}/", notes.id)));
+
+    // A card written by the app: in Picacho's contacts, what its app put
+    // in it kept; read back under the name it gave.
+    let card_path = format!("/dav/addressbooks/{}/amy.vcf", book.id);
+    let (status, head, _) = http(port, &auth, "PUT", &card_path, "If-None-Match: *\r\n", CARD);
+    assert_eq!(status, 201, "{head}");
+    assert!(b.contacts().iter().any(|c| c.name == "Amy Adams"));
+    let (status, head, body) = http(port, &auth, "GET", &card_path, "", "");
+    assert_eq!(status, 200);
+    assert!(body.contains("FN:Amy Adams") && body.contains("X-OTHER-APP:kept"));
+    let etag = head
+        .lines()
+        .find_map(|l| {
+            l.strip_prefix("etag: ")
+                .or_else(|| l.strip_prefix("ETag: "))
+        })
+        .unwrap()
+        .trim()
+        .to_owned();
+    // Again: the same ETag.
+    let (_, head2, _) = http(port, &auth, "GET", &card_path, "", "");
+    assert!(head2.contains(&etag));
+
+    // A sync token, nothing changed, then a change made in Picacho.
+    let sync = |token: &str| {
+        http(
+            port,
+            &auth,
+            "REPORT",
+            &format!("/dav/addressbooks/{}/", book.id),
+            "Depth: 0\r\n",
+            &format!(
+                r#"<d:sync-collection xmlns:d="DAV:"><d:sync-token>{token}</d:sync-token><d:prop><d:getetag/></d:prop></d:sync-collection>"#
+            ),
+        )
+    };
+    let (_, _, first) = sync("");
+    assert!(first.contains("amy.vcf"));
+    let token = first
+        .split("<d:sync-token>")
+        .nth(1)
+        .unwrap()
+        .split('<')
+        .next()
+        .unwrap()
+        .to_owned();
+    let (_, _, same) = sync(&token);
+    assert!(!same.contains("amy.vcf"));
+    b.save_contact(crate::sync::carddav::Card {
+        uid: "bo-1".into(),
+        name: "Bo Brown".into(),
+        emails: vec!["bo@example.org".into()],
+        ..Default::default()
+    })?;
+    let (_, _, changed) = sync(&token);
+    assert!(changed.contains(".vcf") && !changed.contains("amy.vcf"));
+
+    // A stale version isn't written over.
+    let (status, _, _) = http(
+        port,
+        &auth,
+        "PUT",
+        &card_path,
+        "If-Match: \"stale\"\r\n",
+        CARD,
+    );
+    assert_eq!(status, 412);
+    let edited = CARD.replace("Amy Adams", "Amy Adams-Lee");
+    let (status, _, _) = http(
+        port,
+        &auth,
+        "PUT",
+        &card_path,
+        &format!("If-Match: {etag}\r\n"),
+        &edited,
+    );
+    assert_eq!(status, 204);
+    assert!(b.contacts().iter().any(|c| c.name == "Amy Adams-Lee"));
+    // Its UID under another name is refused.
+    let (status, _, _) = http(
+        port,
+        &auth,
+        "PUT",
+        &format!("/dav/addressbooks/{}/copy.vcf", book.id),
+        "",
+        &edited,
+    );
+    assert_eq!(status, 403);
+
+    // A note.
+    let note_path = format!("/dav/calendars/{}/note-1.ics", notes.id);
+    let (status, _, _) = http(port, &auth, "PUT", &note_path, "", NOTE);
+    assert_eq!(status, 201);
+    let kept = b.user_note(&notes.href, "note-1").expect("in Notes");
+    assert_eq!(kept.journal.summary, "Ideas");
+    let (_, _, body) = http(port, &auth, "GET", &note_path, "", "");
+    assert!(body.contains("X-OTHER-APP:kept") && body.contains("SUMMARY:Ideas"));
+    let multiget = format!(
+        r#"<c:calendar-multiget xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><d:getetag/><c:calendar-data/></d:prop><d:href>{note_path}</d:href></c:calendar-multiget>"#
+    );
+    let (status, _, body) = http(
+        port,
+        &auth,
+        "REPORT",
+        &format!("/dav/calendars/{}/", notes.id),
+        "Depth: 1\r\n",
+        &multiget,
+    );
+    assert_eq!(status, 207);
+    assert!(body.contains("SUMMARY:Ideas"));
+    let (status, _, _) = http(port, &auth, "DELETE", &note_path, "", "");
+    assert_eq!(status, 204);
+    assert!(b.user_note(&notes.href, "note-1").is_none());
+
+    // A read-only app limited to the address book.
+    let (reader, reader_password) = b.add_dav_app("Reader", true, vec![book.id.clone()])?;
+    let reader_auth = basic(&reader.user, &reader_password);
+    let (_, _, body) = http(
+        port,
+        &reader_auth,
+        "PROPFIND",
+        "/dav/calendars/",
+        "Depth: 1\r\n",
+        "",
+    );
+    assert!(!body.contains(&notes.id));
+    let (status, _, _) = http(port, &reader_auth, "GET", &card_path, "", "");
+    assert_eq!(status, 200);
+    let (status, _, _) = http(port, &reader_auth, "DELETE", &card_path, "", "");
+    assert_eq!(status, 403);
+
+    // A collection no longer served disappears; an app revoked is refused.
+    b.set_dav_served(&book.id, false)?;
+    let (status, _, _) = http(port, &auth, "GET", &card_path, "", "");
+    assert_eq!(status, 404);
+    b.remove_dav_app(&app.id)?;
+    let (status, _, _) = http(port, &auth, "PROPFIND", "/dav/", "Depth: 0\r\n", "");
+    assert_eq!(status, 401);
+
+    // Not refused while locked unless chosen: no lock here anyway.
+    let doors = Doors::new(b.clone());
+    assert!(doors.refusal().is_none());
+    b.set_dav_refuse_locked(true)?;
+    assert!(b.dav_settings().refuse_locked);
+    drop(server);
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+#[test]
+fn calendar_text_is_the_same_however_often_it_is_read() {
+    let text = "BEGIN:VEVENT\r\nUID:a\r\nDTSTAMP:20261209T101010Z\r\nLAST-MODIFIED:20261201T000000Z\r\nEND:VEVENT\r\n";
+    let stable = stable_stamps(text, text);
+    assert!(stable.contains("DTSTAMP:20261201T000000Z"));
+    assert_eq!(
+        stable,
+        stable_stamps(&text.replace("101010", "111111"), text)
+    );
+    // A task's text is written anew each time it's read, both stamps at
+    // that moment: they're the kept item's, or a fixed time without one.
+    let kept = "BEGIN:VTODO\r\nUID:t\r\nLAST-MODIFIED:20261205T080000Z\r\nEND:VTODO\r\n";
+    let read = |at: &str| {
+        format!("BEGIN:VTODO\r\nDTSTAMP:{at}\r\nLAST-MODIFIED:{at}\r\nUID:t\r\nEND:VTODO\r\n")
+    };
+    let once = stable_stamps(&read("20261210T142327Z"), kept);
+    assert_eq!(once, stable_stamps(&read("20261210T142328Z"), kept));
+    assert!(once.contains("LAST-MODIFIED:20261205T080000Z"), "{once}");
+    assert_eq!(
+        stable_stamps(&read("20261210T142327Z"), ""),
+        stable_stamps(&read("20261210T142328Z"), "")
+    );
+    assert_eq!(
+        default_name("uid-1", Kind::Calendar),
+        default_name("uid-1", Kind::Calendar)
+    );
+    assert!(default_name("uid-1", Kind::AddressBook).ends_with(".vcf"));
+    assert!(same("abc", "abc") && !same("abc", "abd") && !same("abc", "ab"));
+}
+
+#[test]
+fn sync_tokens_hold_across_restarts_and_apps_make_notebooks() -> Result<()> {
+    use crate::sync::dav_server as dav;
+    let (b, path) = backend()?;
+    b.set_dav_enabled(true)?;
+    let notes = b
+        .dav_offered()
+        .into_iter()
+        .find(|o| o.holds == Holds::Notes)
+        .unwrap();
+    b.set_dav_served(&notes.id, true)?;
+    let (app, password) = b.add_dav_app("jtx", false, vec![notes.id.clone()])?;
+    let token = {
+        let repo = Doors::new(b.clone()).open(&app.user, &password).unwrap();
+        repo.sync_token(&notes.id)?
+    };
+    // Picacho starts again (a new server); a note is added meanwhile.
+    b.add_user_note(&crate::manage::backend::journal::NoteDraft {
+        title: "Later".into(),
+        body: "Written while the app was away".into(),
+        notebook: notes.href.clone(),
+        ..Default::default()
+    })?;
+    let repo = Doors::new(b.clone()).open(&app.user, &password).unwrap();
+    let changes = repo
+        .changes(&notes.id, &token)?
+        .expect("the token is still known");
+    assert_eq!(changes.changed.len(), 1);
+    assert!(changes.removed.is_empty());
+    assert_ne!(changes.token, token);
+    // Nothing since.
+    let again = repo.changes(&notes.id, &changes.token)?.unwrap();
+    assert!(again.changed.is_empty() && again.removed.is_empty());
+    assert!(
+        repo.changes(&notes.id, "urn:picacho:sync:other:1")?
+            .is_none()
+    );
+
+    // The app makes a notebook where it asks: one on this computer, served
+    // there, and seen by this app though it sees chosen collections alone.
+    let mk = r#"<c:mkcalendar xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:set><d:prop><d:displayname>Diary</d:displayname><c:supported-calendar-component-set><c:comp name="VJOURNAL"/></c:supported-calendar-component-set></d:prop></d:set></c:mkcalendar>"#;
+    let made = dav::handle(
+        &*repo,
+        &dav::Request {
+            method: "MKCALENDAR".into(),
+            path: "/dav/calendars/diary-1/".into(),
+            body: mk.as_bytes().to_vec(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(made.status, 201, "{}", String::from_utf8_lossy(&made.body));
+    let diary = b
+        .notebooks()
+        .into_iter()
+        .find(|nb| nb.name == "Diary")
+        .expect("made in Notes");
+    assert!(diary.local());
+    let repo = Doors::new(b.clone()).open(&app.user, &password).unwrap();
+    let seen = repo.collections()?;
+    assert!(
+        seen.iter()
+            .any(|c| c.id == "diary-1" && c.name.starts_with("Diary"))
+    );
+    let put = dav::handle(
+        &*repo,
+        &dav::Request {
+            method: "PUT".into(),
+            path: "/dav/calendars/diary-1/n1.ics".into(),
+            body: NOTE.as_bytes().to_vec(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(put.status, 201);
+    assert!(b.user_note(&diary.id, "note-1").is_some());
+    // A read-only app makes nothing.
+    let (reader, reader_password) = b.add_dav_app("Reader", true, Vec::new())?;
+    let reading = Doors::new(b.clone())
+        .open(&reader.user, &reader_password)
+        .unwrap();
+    let refused = dav::handle(
+        &*reading,
+        &dav::Request {
+            method: "MKCALENDAR".into(),
+            path: "/dav/calendars/other/".into(),
+            body: mk.as_bytes().to_vec(),
+            ..Default::default()
+        },
+    );
+    assert_eq!(refused.status, 403);
+
+    // Which collections an app sees, chosen afterwards.
+    b.set_dav_app_collections(&reader.id, vec![notes.id.clone()])?;
+    let reading = Doors::new(b.clone())
+        .open(&reader.user, &reader_password)
+        .unwrap();
+    assert_eq!(reading.collections()?.len(), 1);
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+/// Picacho's own CalDAV and CardDAV clients (the ones it syncs Nextcloud,
+/// iCloud, Fastmail and the rest with) against the server: discovery as
+/// they walk it, reading whole and then only what changed, writing and
+/// removing.
+#[test]
+fn picachos_own_dav_clients_sync_with_it() -> Result<()> {
+    use crate::sync::{caldav, carddav};
+    let (b, path) = backend()?;
+    b.set_dav_enabled(true)?;
+    for o in b.dav_offered() {
+        b.set_dav_served(&o.id, true)?;
+    }
+    b.save_contact(carddav::Card {
+        uid: "amy-1".into(),
+        name: "Amy Adams".into(),
+        emails: vec!["amy@example.org".into()],
+        ..Default::default()
+    })?;
+    let (app, password) = b.add_dav_app("Client", false, Vec::new())?;
+    let server = crate::sync::dav_server::http::serve(0, Arc::new(Doors::new(b.clone())))?;
+    let url = format!("http://127.0.0.1:{}", server.port());
+    let tls = || crate::sync::trust::Tls::new(native_tls::TlsConnector::new().unwrap());
+
+    // Contacts: found from the server's address, read whole.
+    let mut card_server = carddav::Server {
+        url: url.clone(),
+        user: app.user.clone(),
+        ..Default::default()
+    };
+    let fetched = carddav::fetch_changes(&card_server, &password, tls(), &[])?;
+    assert!(
+        fetched.cards.iter().any(|c| c.name == "Amy Adams"),
+        "{:?}",
+        fetched.cards
+    );
+    assert!(!fetched.book.is_empty());
+    card_server.book = fetched.book.clone();
+    card_server.states = fetched.states.clone();
+    // Written by the client: in Picacho.
+    let saved = carddav::save(
+        &card_server,
+        &password,
+        tls(),
+        &carddav::Card {
+            uid: "cy-1".into(),
+            name: "Cy Chan".into(),
+            emails: vec!["cy@example.net".into()],
+            ..Default::default()
+        },
+    )?;
+    assert!(!saved.href.is_empty() && !saved.etag.is_empty());
+    assert!(b.contacts().iter().any(|c| c.name == "Cy Chan"));
+    // Changed in Picacho: read again, only what changed.
+    let mut known = fetched.cards.clone();
+    known.push(saved.clone());
+    let mut amy = b.contacts().into_iter().find(|c| c.uid == "amy-1").unwrap();
+    amy.name = "Amy Adams-Lee".into();
+    b.save_contact(amy)?;
+    let again = carddav::fetch_changes(&card_server, &password, tls(), &known)?;
+    assert!(again.cards.iter().any(|c| c.name == "Amy Adams-Lee"));
+    assert!(again.cards.iter().any(|c| c.name == "Cy Chan"));
+    // Removed by the client.
+    carddav::delete(&card_server, &password, tls(), &saved)?;
+    assert!(b.contacts().iter().all(|c| c.uid != "cy-1"));
+
+    // Notes: the notebook found as a calendar of journal entries, read,
+    // written and removed.
+    let cal_server = caldav::Server {
+        url,
+        user: app.user.clone(),
+        ..Default::default()
+    };
+    let books = caldav::journal_notebooks(&cal_server, &password, tls())?;
+    let notes = books.first().expect("Notes is a notebook there");
+    let read = caldav::read_journals(&cal_server, &password, tls(), notes, None, &[])?;
+    assert!(read.fetched.is_empty());
+    let j = caldav::parse_journal(NOTE).unwrap();
+    let (href, etag, _) = caldav::save_journal(&cal_server, &password, tls(), notes, "", "", &j)?;
+    assert!(!etag.is_empty());
+    let kept = b.user_notes(None);
+    assert!(kept.iter().any(|n| n.journal.summary == "Ideas"));
+    let read = caldav::read_journals(&cal_server, &password, tls(), notes, None, &[])?;
+    assert_eq!(read.fetched.len(), 1);
+    caldav::delete_journal(
+        &cal_server,
+        &password,
+        tls(),
+        &notes.href,
+        &href,
+        &read.fetched[0].1,
+    )?;
+    assert!(
+        b.user_notes(None)
+            .iter()
+            .all(|n| n.journal.summary != "Ideas")
+    );
+    drop(server);
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}

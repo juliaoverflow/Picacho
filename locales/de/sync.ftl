@@ -2149,3 +2149,17 @@ fido-secret-this-security-key-no-longer-verifies = Dieser Sicherheitsschlüssel 
 fido-secret-the-security-key-didnt-answer = Der Sicherheitsschlüssel hat nicht geantwortet. Versuchen Sie es noch einmal.
 
 sync-smtp-the-plus-address-tag-isnt-valid = „{ $tag }“ kann kein Plus-Adressen-Tag sein: Buchstaben, Ziffern, „-“, „_“ oder „.“ verwenden, bis zu 40, an einer Adresse ohne eigenes „+“.
+
+sync-dav-server-collections-made-elsewhere = Kalender, Aufgabenlisten, Notizbücher und Adressbücher werden in Picacho oder bei ihrem Konto angelegt.
+sync-dav-server-collections-deleted-elsewhere = Kalender, Aufgabenlisten, Notizbücher und Adressbücher werden in Picacho oder bei ihrem Konto gelöscht.
+sync-dav-server-read-only = Diese Sammlung ist für diese App schreibgeschützt.
+sync-dav-server-utf8 = Einträge werden als UTF-8-Text gesendet.
+sync-dav-server-wrong-kind = Das ist kein Eintrag von der Art dieser Sammlung.
+sync-dav-server-report-of-collection = Berichte werden bei einem Kalender oder Adressbuch angefragt.
+sync-dav-server-report-not-offered = Dieser Bericht wird nicht angeboten.
+sync-dav-server-this-device-only = Nur Apps auf diesem Gerät dürfen sich verbinden.
+sync-dav-server-no-web-pages = Webseiten dürfen sich nicht verbinden.
+sync-dav-server-sign-in = Melden Sie sich mit dem Benutzernamen und App-Passwort an, die Picacho dieser App gegeben hat.
+sync-dav-server-too-large = Das ist zu groß.
+sync-dav-server-wrong-password = Das ist kein App-Passwort von Picacho, oder es wurde widerrufen.
+sync-dav-server-not-answered = Die Anfrage konnte nicht beantwortet werden.

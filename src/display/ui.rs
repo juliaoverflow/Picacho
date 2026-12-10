@@ -124,6 +124,9 @@ mod compose_tests;
 mod composer;
 #[path = "contact_panel.rs"]
 mod contact_panel;
+/// Settings → Connected Apps: the CalDAV/CardDAV server for apps on this device.
+#[path = "dav_server.rs"]
+mod dav_server;
 /// Settings → Developer: its Config section, the values builds take from
 /// `.env`.
 #[path = "developer.rs"]
@@ -1173,6 +1176,9 @@ enum Page {
     /// Storage: what mail takes on its servers and here, and what to
     /// clean up first (`storage`).
     Storage,
+    /// Connected Apps: the CalDAV/CardDAV server for apps on this device
+    /// (`dav_server`).
+    ConnectedApps,
     /// Keyboard Shortcuts: every shortcut, changed by pressing new keys.
     Shortcuts,
     Account(String),
@@ -2141,6 +2147,8 @@ enum Action {
     Developer(diagnostics::DevAction),
     /// Settings → Developer → Sync Diagnostics: an account's servers, syncs and checks.
     Diagnostics(account_diagnostics::DiagAction),
+    /// Settings → Connected Apps.
+    Dav(dav_server::DavAction),
     /// Settings → Network: certificates trusted beyond the system's.
     Certificates(certificates::CertificatesAction),
     /// Settings → Backup & Sync.
@@ -2761,6 +2769,7 @@ pub struct MailApp {
     developer: diagnostics::DevUi,
     /// Settings → Developer → Sync Diagnostics: the reports read, the checks run.
     diag: account_diagnostics::DiagUi,
+    dav_ui: dav_server::DavUi,
     /// Settings → Network: certificate authorities and server exceptions.
     certificates: certificates::CertificatesUi,
     /// Calendar or Contacts shown in place of the list and reader.
@@ -5052,6 +5061,7 @@ impl MailApp {
             configuration,
             developer,
             diag: Default::default(),
+            dav_ui: Default::default(),
             certificates,
             migration,
             lock,
@@ -5738,8 +5748,10 @@ impl MailApp {
         drawn
     }
     /// The text fields made when first needed (`LazyInput`).
-    fn lazy_inputs(&self) -> [&LazyInput; 38] {
+    fn lazy_inputs(&self) -> [&LazyInput; 40] {
         [
+            &self.dav_ui.app_name,
+            &self.dav_ui.port,
             &self.autocrypt_reset,
             &self.calendar_url,
             &self.calendar_user,
@@ -12332,6 +12344,9 @@ impl MailApp {
                         self.load_diagnostics(cx);
                     }
                 }
+                if page == Page::ConnectedApps {
+                    self.load_dav(cx);
+                }
                 if page == Page::Storage {
                     self.load_storage(cx);
                 } else {
@@ -13181,6 +13196,7 @@ impl MailApp {
             Action::Configuration(action) => self.config_action(action, w, cx),
             Action::Developer(action) => self.dev_action(action, w, cx),
             Action::Diagnostics(action) => self.diag_action(action, w, cx),
+            Action::Dav(action) => self.dav_action(action, w, cx),
             Action::Certificates(action) => self.certificates_action(action, w, cx),
             Action::Migration(action) => self.migration_action(action, w, cx),
             Action::Calendar(action) => self.cal_action(action, w, cx),

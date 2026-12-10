@@ -1684,3 +1684,17 @@ fido-secret-this-security-key-no-longer-verifies = 此安全密钥设置时使�
 fido-secret-the-security-key-didnt-answer = 安全密钥没有响应。请重试。
 
 sync-smtp-the-plus-address-tag-isnt-valid = “{ $tag }”不能作为加号地址标签：请使用字母、数字、“-”、“_”或“.”，最多 40 个，且地址本身不含“+”。
+
+sync-dav-server-collections-made-elsewhere = 日历、任务列表、笔记本和通讯录需在 Picacho 或其账户中创建。
+sync-dav-server-collections-deleted-elsewhere = 日历、任务列表、笔记本和通讯录需在 Picacho 或其账户中删除。
+sync-dav-server-read-only = 此集合对此应用为只读。
+sync-dav-server-utf8 = 项目须以 UTF-8 文本发送。
+sync-dav-server-wrong-kind = 这不是此集合类型的项目。
+sync-dav-server-report-of-collection = 报告须向日历或通讯录请求。
+sync-dav-server-report-not-offered = 不提供该报告。
+sync-dav-server-this-device-only = 只有这部设备上的应用可以连接。
+sync-dav-server-no-web-pages = 网页不能连接。
+sync-dav-server-sign-in = 请使用 Picacho 为此应用提供的用户名和应用密码登录。
+sync-dav-server-too-large = 太大，无法接收。
+sync-dav-server-wrong-password = 这不是 Picacho 提供的应用密码，或已被撤销。
+sync-dav-server-not-answered = 无法响应此请求。

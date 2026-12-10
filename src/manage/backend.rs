@@ -55,6 +55,8 @@ pub mod retention;
 #[path = "server_thread.rs"]
 pub mod server_thread;
 pub use remote_search::ServerResults;
+#[path = "android_bridge.rs"]
+pub mod android_bridge;
 #[path = "archive.rs"]
 pub mod archive;
 #[path = "backup.rs"]
@@ -71,6 +73,8 @@ pub mod contacts;
 pub mod crl_files;
 #[path = "dav_accounts.rs"]
 pub mod dav_accounts;
+#[path = "dav_server.rs"]
+pub mod dav_server;
 #[path = "detach.rs"]
 pub mod detach;
 #[path = "local_folders.rs"]

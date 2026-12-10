@@ -113,4 +113,11 @@ final class Native {
      * event's kind, and its text (or why it failed).
      */
     static native void dictationEvent(long id, int kind, String text);
+
+    /**
+     * A request of the phone's apps' bridge ({@link Bridge}), JSON; its
+     * answer, JSON. Opens the store at {@code dataDir} where it isn't yet.
+     * Blocks.
+     */
+    static native String bridgeCall(String dataDir, String request);
 }

@@ -558,3 +558,63 @@ settings-search-under = Under “{ $parent }”
 
 # Said after opening such a result; $parent shows $setting once changed
 settings-search-change-to-show = Change “{ $parent }” to show “{ $setting }”.
+
+dav-server-title = Connected Apps
+dav-server-enable = Let apps on this device connect
+dav-server-enable-caption = Serves your calendars, tasks, notes and contacts over CalDAV and CardDAV to apps on this device only (Thunderbird, Evolution, KDE, macOS Calendar and Contacts, DAVx⁵, jtx Board). Off until you turn it on; turning it off revokes every app's password.
+dav-server-enable-policy = Your organization doesn't allow it.
+dav-server-address = Address
+dav-server-serving = Apps connect to { $address }
+dav-server-starting = Starting…
+dav-server-copy = Copy
+dav-server-port = Port
+dav-server-port-caption = Picacho listens on port { $port } of this device alone.
+dav-server-change-port = Change
+dav-server-refuse-locked = Refuse while Picacho is locked
+dav-server-refuse-locked-caption = Apps get nothing while the lock is on, nor in the background until Picacho is opened and unlocked.
+dav-server-collections = Served
+dav-server-nothing-to-serve = No calendars, task lists, notebooks or address books yet.
+dav-server-holds-calendar = Calendar
+dav-server-holds-tasks = Task list
+dav-server-holds-notes = Notebook
+dav-server-holds-contacts = Address book
+dav-server-sealed = end-to-end encrypted: apps read it decrypted
+dav-server-read-only-collection = read-only
+dav-server-apps = Apps
+dav-server-made = Password for { $name }
+dav-server-made-caption = Shown this once. Enter it in the app's CalDAV or CardDAV account.
+dav-server-made-address = Server: { $address }
+dav-server-made-user = User name: { $user }
+dav-server-copy-password = Copy Password
+dav-server-done = Done
+dav-server-app-read-only = Signs in as { $user } · may only read
+dav-server-app-read-write = Signs in as { $user } · may read and change
+dav-server-revoke = Revoke
+dav-server-add-app = Add an app
+dav-server-add-app-caption = Each app gets a user name and password of its own, revocable here. It sees every collection served.
+dav-server-add = Add
+dav-server-app-name-placeholder = Thunderbird
+dav-server-new-read-only = Read-only
+dav-server-new-read-only-caption = The app added next may read but not change anything.
+dav-server-password-copied = Password copied
+dav-server-address-copied = Address copied
+dav-server-app-sees-something = An app sees at least one collection. Revoke it instead.
+dav-server-app-sees-all = Every collection served
+dav-server-app-sees-all-caption = Off, it sees only the collections chosen below.
+dav-server-app-sees-some = { $n ->
+        [one] sees { $n } collection
+       *[other] sees { $n } collections
+    }
+dav-server-choose-collections = Collections
+dav-server-phone-title = This Phone's Apps
+dav-server-phone-enable = Show in this phone's apps
+dav-server-phone-enable-caption = Puts the collections you choose below in the phone's Calendar and Contacts, and in OpenTasks, Tasks.org or jtx Board, both ways: changes made there reach your accounts. What the phone keeps there isn't end-to-end encrypted. Off until you turn it on; turning it off removes them from the phone's apps.
+dav-server-phone-off = Off
+dav-server-phone-sealed = end-to-end encrypted in your account, not on the phone
+dav-server-phone-needs-jtx = Install jtx Board to show notebooks in the phone's apps.
+dav-server-phone-needs-task-app = Install OpenTasks, Tasks.org or jtx Board to show task lists in the phone's apps.
+dav-server-target-calendar = Calendar
+dav-server-target-contacts = Contacts
+dav-server-target-open-tasks = OpenTasks
+dav-server-target-tasks-org = Tasks.org
+dav-server-target-jtx = jtx Board

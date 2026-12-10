@@ -4,6 +4,7 @@
   "DisableExternalAI": true,
   "AllowedCloudStorage": ["nextcloud", "webdav"],
   "DisableMcp": true,
+  "DisableDavServer": true,
   "AllowedAutomationScopes": ["read_metadata", "read_body"],
   "Proxy": {
     "Mode": "pac",

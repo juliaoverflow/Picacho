@@ -238,6 +238,9 @@ fn run_as(dir: &Path, pushed: bool, ensured: bool) -> anyhow::Result<()> {
     crate::manage::unified_push::start(&backend_for_push, super::push_activation::set);
     // And those a self-hosted push relay pushes for (`relay_push`).
     crate::manage::backend::relay_push::start(&backend_for_push);
+    // The CalDAV/CardDAV server for apps on this computer keeps serving
+    // while the window is closed (Settings → Connected Apps).
+    crate::manage::backend::dav_server::start(backend_for_push.clone());
     let launches = commands.clone();
     let host = Arc::new(BackgroundHost {
         store: store.clone(),

@@ -2097,3 +2097,17 @@ fido-secret-this-security-key-no-longer-verifies = このセキュリティキ�
 fido-secret-the-security-key-didnt-answer = セキュリティキーが応答しませんでした。もう一度お試しください。
 
 sync-smtp-the-plus-address-tag-isnt-valid = 「{ $tag }」はプラスアドレスのタグにできません。英数字、「-」「_」「.」を 40 文字まで、「+」を含まないアドレスで使えます。
+
+sync-dav-server-collections-made-elsewhere = カレンダー、タスクリスト、ノートブック、アドレス帳は Picacho かそのアカウントで作成します。
+sync-dav-server-collections-deleted-elsewhere = カレンダー、タスクリスト、ノートブック、アドレス帳は Picacho かそのアカウントで削除します。
+sync-dav-server-read-only = このコレクションは、このアプリでは読み取り専用です。
+sync-dav-server-utf8 = 項目は UTF-8 テキストで送信してください。
+sync-dav-server-wrong-kind = このコレクションの種類の項目ではありません。
+sync-dav-server-report-of-collection = レポートはカレンダーかアドレス帳に対して要求してください。
+sync-dav-server-report-not-offered = そのレポートには対応していません。
+sync-dav-server-this-device-only = 接続できるのはこのデバイスのアプリだけです。
+sync-dav-server-no-web-pages = ウェブページは接続できません。
+sync-dav-server-sign-in = Picacho がこのアプリに発行したユーザー名とアプリパスワードでサインインしてください。
+sync-dav-server-too-large = 大きすぎて受け付けられません。
+sync-dav-server-wrong-password = Picacho が発行したアプリパスワードではないか、取り消されています。
+sync-dav-server-not-answered = 要求に応答できませんでした。

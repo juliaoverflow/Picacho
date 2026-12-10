@@ -1388,6 +1388,12 @@ impl MailApp {
         ] {
             add(state, Keys::Text);
         }
+        if let Some(state) = self.dav_ui.port.made() {
+            add(state, Keys::Number);
+        }
+        if let Some(state) = self.dav_ui.app_name.made() {
+            add(state, Keys::Text);
+        }
         for state in [
             self.event_title.made(),
             self.event_start.made(),

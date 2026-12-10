@@ -337,3 +337,5 @@ applock-keys-name-it = תנו שם למפתח האבטחה.
 applock-keys-save = שמירה
 
 applock-keys-rename = שינוי שם
+
+applock-policy-sets-no-dav-server = אפליקציות במכשיר הזה לא יכולות להתחבר ליומנים, לאנשי הקשר, למשימות ולהערות של Picacho.

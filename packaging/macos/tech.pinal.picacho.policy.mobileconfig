@@ -40,6 +40,8 @@
       </array>
       <key>DisableMcp</key>
       <true/>
+      <key>DisableDavServer</key>
+      <true/>
       <key>AllowedAutomationScopes</key>
       <array>
         <string>read_metadata</string>

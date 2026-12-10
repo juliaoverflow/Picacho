@@ -299,3 +299,67 @@ settings-search-a-page = صفحة في الإعدادات
 settings-search-under = ضمن «{ $parent }»
 
 settings-search-change-to-show = غيّر «{ $parent }» لإظهار «{ $setting }».
+
+dav-server-title = التطبيقات المتصلة
+dav-server-enable = السماح لتطبيقات هذا الجهاز بالاتصال
+dav-server-enable-caption = يقدّم تقويماتك ومهامك وملاحظاتك وجهات اتصالك عبر CalDAV وCardDAV لتطبيقات هذا الجهاز فقط (Thunderbird وEvolution وKDE وتقويم وجهات اتصال macOS وDAVx⁵ وjtx Board). يبقى متوقفًا حتى تفعّله؛ وإيقافه يلغي كلمة مرور كل تطبيق.
+dav-server-enable-policy = لا تسمح مؤسستك بذلك.
+dav-server-address = العنوان
+dav-server-serving = تتصل التطبيقات بـ { $address }
+dav-server-starting = جارٍ البدء…
+dav-server-copy = نسخ
+dav-server-port = المنفذ
+dav-server-port-caption = يستمع Picacho على المنفذ { $port } لهذا الجهاز فقط.
+dav-server-change-port = تغيير
+dav-server-refuse-locked = الرفض ما دام Picacho مقفلًا
+dav-server-refuse-locked-caption = لا تحصل التطبيقات على شيء ما دام القفل مفعّلًا، ولا في الخلفية حتى يُفتح Picacho ويُلغى قفله.
+dav-server-collections = المتاح للتطبيقات
+dav-server-nothing-to-serve = لا توجد تقويمات أو قوائم مهام أو دفاتر أو دفاتر عناوين بعد.
+dav-server-holds-calendar = تقويم
+dav-server-holds-tasks = قائمة مهام
+dav-server-holds-notes = دفتر
+dav-server-holds-contacts = دفتر عناوين
+dav-server-sealed = مشفّر من طرف إلى طرف: تقرؤه التطبيقات مفكوك التشفير
+dav-server-read-only-collection = للقراءة فقط
+dav-server-apps = التطبيقات
+dav-server-made = كلمة مرور { $name }
+dav-server-made-caption = تظهر هذه المرة فقط. أدخلها في حساب CalDAV أو CardDAV في التطبيق.
+dav-server-made-address = الخادم: { $address }
+dav-server-made-user = اسم المستخدم: { $user }
+dav-server-copy-password = نسخ كلمة المرور
+dav-server-done = تم
+dav-server-app-read-only = يسجّل الدخول باسم { $user } · للقراءة فقط
+dav-server-app-read-write = يسجّل الدخول باسم { $user } · للقراءة والتغيير
+dav-server-revoke = إلغاء
+dav-server-add-app = إضافة تطبيق
+dav-server-add-app-caption = يحصل كل تطبيق على اسم مستخدم وكلمة مرور خاصين به يمكن إلغاؤهما هنا. ويرى كل مجموعة متاحة.
+dav-server-add = إضافة
+dav-server-app-name-placeholder = Thunderbird
+dav-server-new-read-only = للقراءة فقط
+dav-server-new-read-only-caption = يمكن للتطبيق المضاف التالي القراءة دون تغيير أي شيء.
+dav-server-password-copied = نُسخت كلمة المرور
+dav-server-address-copied = نُسخ العنوان
+dav-server-app-sees-something = يرى التطبيق مجموعة واحدة على الأقل. ألغِه بدلًا من ذلك.
+dav-server-app-sees-all = كل مجموعة متاحة
+dav-server-app-sees-all-caption = عند إيقافه، يرى المجموعات المختارة أدناه فقط.
+dav-server-app-sees-some = { $n ->
+        [zero] لا يرى أي مجموعة
+        [one] يرى مجموعة واحدة
+        [two] يرى مجموعتين
+        [few] يرى { $n } مجموعات
+        [many] يرى { $n } مجموعة
+       *[other] يرى { $n } مجموعة
+    }
+dav-server-choose-collections = المجموعات
+dav-server-phone-title = تطبيقات هذا الهاتف
+dav-server-phone-enable = العرض في تطبيقات هذا الهاتف
+dav-server-phone-enable-caption = يضع المجموعات التي تختارها أدناه في تقويم الهاتف وجهات اتصاله، وفي OpenTasks أو Tasks.org أو jtx Board، في الاتجاهين: تصل التغييرات التي تُجرى هناك إلى حساباتك. ما يحفظه الهاتف هناك ليس مشفّرًا من طرف إلى طرف. يبقى متوقفًا حتى تفعّله؛ وإيقافه يزيلها من تطبيقات الهاتف.
+dav-server-phone-off = متوقف
+dav-server-phone-sealed = مشفّر من طرف إلى طرف في حسابك، لا على الهاتف
+dav-server-phone-needs-jtx = ثبّت jtx Board لعرض الدفاتر في تطبيقات الهاتف.
+dav-server-phone-needs-task-app = ثبّت OpenTasks أو Tasks.org أو jtx Board لعرض قوائم المهام في تطبيقات الهاتف.
+dav-server-target-calendar = التقويم
+dav-server-target-contacts = جهات الاتصال
+dav-server-target-open-tasks = OpenTasks
+dav-server-target-tasks-org = Tasks.org
+dav-server-target-jtx = jtx Board

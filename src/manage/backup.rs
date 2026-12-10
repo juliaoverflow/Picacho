@@ -141,6 +141,14 @@ const NOT_BACKED_UP: &[&str] = &[
     "open_tabs",
     "last_place",
     "system_search",
+    // The CalDAV/CardDAV server for apps on this device: its apps' passwords
+    // (in this computer's keychain), what it serves and the names apps
+    // gave items. A backup restored mustn't open it to anything.
+    "dav_server",
+    // Proton Drive's tasks as last read: read again.
+    "calendar_drive_tasks_kept",
+    // What this phone shows in its own apps (`android_bridge`).
+    "android_bridge",
 ];
 
 /// What a backup holds.

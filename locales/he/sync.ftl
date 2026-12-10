@@ -1254,3 +1254,17 @@ fido-secret-this-security-key-no-longer-verifies = מפתח האבטחה הזה 
 fido-secret-the-security-key-didnt-answer = מפתח האבטחה לא ענה. נסו שוב.
 
 sync-smtp-the-plus-address-tag-isnt-valid = „{ $tag }” לא יכולה להיות תגית של כתובת פלוס: יש להשתמש באותיות, ספרות, „-”, „_” או „.”, עד 40, בכתובת שאין בה „+”.
+
+sync-dav-server-collections-made-elsewhere = יומנים, רשימות משימות, מחברות ופנקסי כתובות נוצרים ב-Picacho או בחשבון שלהם.
+sync-dav-server-collections-deleted-elsewhere = יומנים, רשימות משימות, מחברות ופנקסי כתובות נמחקים ב-Picacho או בחשבון שלהם.
+sync-dav-server-read-only = האוסף הזה לקריאה בלבד עבור האפליקציה הזו.
+sync-dav-server-utf8 = פריטים נשלחים כטקסט UTF-8.
+sync-dav-server-wrong-kind = זה לא פריט מהסוג של האוסף הזה.
+sync-dav-server-report-of-collection = דוחות מבקשים מיומן או מפנקס כתובות.
+sync-dav-server-report-not-offered = הדוח הזה לא זמין.
+sync-dav-server-this-device-only = רק אפליקציות במכשיר הזה יכולות להתחבר.
+sync-dav-server-no-web-pages = דפי אינטרנט לא יכולים להתחבר.
+sync-dav-server-sign-in = התחברו עם שם המשתמש וסיסמת האפליקציה ש-Picacho נתן לאפליקציה הזו.
+sync-dav-server-too-large = זה גדול מדי.
+sync-dav-server-wrong-password = זו לא סיסמת אפליקציה ש-Picacho נתן, או שהיא בוטלה.
+sync-dav-server-not-answered = לא ניתן היה לענות לבקשה.

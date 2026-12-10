@@ -13,6 +13,24 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Connected Apps: your calendars, tasks, notes and contacts in other
+  apps on the same device.** Settings → Connected Apps lets Thunderbird,
+  Evolution, KDE, macOS Calendar and Contacts, DAVx⁵, jtx Board and other
+  CalDAV and CardDAV apps on this computer or Android phone use what
+  Picacho has, from every account, end-to-end encrypted ones included.
+  Everything is off until you turn it on: the server, each calendar, task
+  list, notebook and address book, and each app, which gets its own
+  password (shown once, read-only if you like, revocable). Only apps on
+  the device can connect, never web pages. Changes they make reach your
+  accounts the way Picacho's own do. Organizations can turn it off with
+  the `DisableDavServer` policy.
+- **Your calendars, tasks, notes and contacts in the phone's own apps
+  (Android).** Settings → Connected Apps → This Phone's Apps puts the
+  collections you choose in the system's Calendar and Contacts, and task
+  lists and notebooks in OpenTasks or jtx Board, both ways: what you change
+  there reaches your accounts. It's off until you turn it on, and so is
+  each collection. An item changed in both places keeps both versions.
+  Tasks.org doesn't show Picacho's lists yet.
 - **Tasks and notes in Proton accounts, end-to-end encrypted.** Proton
   Calendar keeps no tasks or notes, so Picacho can keep them in the
   account's Proton Drive: turn on **Tasks** and **Notes** for its calendars

@@ -33,6 +33,7 @@
 //!   "AllowedCloudStorage": ["nextcloud", "webdav", "s3"],
 //!   "DisableCliAutomation": false,
 //!   "DisableMcp": true,
+//!   "DisableDavServer": true,
 //!   "AllowedAutomationScopes": ["read_metadata", "read_body"],
 //!   "Proxy": { "Mode": "pac", "PacUrl": "https://wpad.corp.example/proxy.pac",
 //!              "Bypass": "*.corp.example, 10.0.0.0/8", "Locked": true },
@@ -166,6 +167,9 @@ pub struct Policy {
     /// Model Context Protocol servers (AI agents) are answered nothing
     /// about mail.
     pub disable_mcp: bool,
+    /// The CalDAV/CardDAV server for apps on this device can't be turned
+    /// on (`dav_server`).
+    pub disable_dav_server: bool,
     /// The only tiers programs may be given (`automation::Scope`), where
     /// named: `off` always is.
     pub allowed_automation_scopes: Option<Vec<Scope>>,
@@ -187,6 +191,7 @@ impl Policy {
             || self.allowed_cloud_storage.is_some()
             || self.disable_cli_automation
             || self.disable_mcp
+            || self.disable_dav_server
             || self.allowed_automation_scopes.is_some()
             || self.proxy.is_some()
             || !self.authorities.is_empty()
@@ -301,6 +306,9 @@ impl Policy {
         }
         if self.disable_mcp {
             lines.push(t!("applock-policy-sets-no-mcp").to_owned());
+        }
+        if self.disable_dav_server {
+            lines.push(t!("applock-policy-sets-no-dav-server").to_owned());
         }
         if let Some(allowed) = &self.allowed_automation_scopes {
             let names: Vec<&str> = Scope::ALL
@@ -599,6 +607,15 @@ pub fn parse(document: Value, read_file: &dyn Fn(&Path) -> Result<Vec<u8>, Probl
             None => {
                 policy.disable_mcp = true;
                 restricting!(keys, "DisableMcp");
+            }
+        }
+    }
+    if let Some(v) = keys.take("DisableDavServer") {
+        match as_bool(&v) {
+            Some(on) => policy.disable_dav_server = on,
+            None => {
+                policy.disable_dav_server = true;
+                restricting!(keys, "DisableDavServer");
             }
         }
     }

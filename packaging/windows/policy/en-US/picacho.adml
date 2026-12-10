@@ -29,6 +29,8 @@ Disabled or not configured: each person chooses in Settings → Privacy.</string
       <string id="DisableCliAutomation_Explain">Enabled: the command line (picacho unread, search, sync, compose) answers nothing about mail. picacho lock and picacho capabilities still work.</string>
       <string id="DisableMcp">Turn off AI agents' access to mail</string>
       <string id="DisableMcp_Explain">Enabled: Model Context Protocol servers (AI agents) that ask Picacho are answered nothing about mail. The command line keeps what Settings allows.</string>
+      <string id="DisableDavServer">Turn off apps' access to calendars and contacts</string>
+      <string id="DisableDavServer_Explain">Enabled: Connected Apps can't be turned on, so apps on this computer can't connect to Picacho's calendars, contacts, tasks and notes over CalDAV and CardDAV.</string>
       <string id="AllowedAutomationScopes">What programs may be allowed to ask</string>
       <string id="AllowedAutomationScopes_Explain">Only the tiers listed are offered in Settings, Privacy, Programs on This Computer: read_metadata, read_body, triage_and_drafts, pim_write (off always is). A tier chosen beyond them comes down to the highest listed below it. An empty list, or one with a name that isn't a tier, allows only off.</string>
       <string id="Proxy">Proxy</string>
