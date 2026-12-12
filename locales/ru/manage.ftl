@@ -1713,3 +1713,19 @@ manage-ios-bridge-off = Сначала включите показ в прило
 manage-ios-bridge-unavailable = Сейчас iOS этого не разрешает.
 manage-pim-move-wrong-kind = Выберите коллекцию того же вида.
 manage-pim-move-read-only = Эта коллекция доступна только для чтения.
+
+manage-model-tuta-password = Пароль Tuta
+manage-model-picacho-signs-in-to-tuta = Picacho входит в Tuta напрямую. Почта расшифровывается на этом устройстве.
+manage-backend-sign-in-to-tuta-with-its = Войдите в Tuta с помощью её собственных шагов.
+manage-tuta-the-folder-no-longer-exists-at = Папки «{ $name }» больше нет в Tuta.
+manage-tuta-enter-your-tuta-password = Введите пароль Tuta.
+manage-tuta-that-tuta-account-doesnt-have = В этом аккаунте Tuta нет { $email }. Войдите в аккаунт, которому он принадлежит.
+manage-tuta-this-message-isnt-from-tuta = Это сообщение не из Tuta.
+manage-tuta-tuta-doesnt-move-mail-to = Tuta не перемещает почту в { $label }.
+manage-tuta-a-draft-at-tuta-is-too = Черновик в Tuta слишком велик, чтобы открыть его здесь.
+
+manage-calendar-tuta-doesnt-send-invitations = Серверы Tuta не отправляют приглашения: Picacho отправляет их с вашего адреса Tuta.
+manage-calendar-not-a-tuta-calendar = Это не календарь Tuta.
+manage-contacts-only-tuta-accounts = Только аккаунты Tuta хранят здесь календари и контакты таким образом.
+
+manage-calendar-tuta-shares-to-read-or-change = Tuta делится календарями для чтения или изменения, но не только сведениями о занятости.

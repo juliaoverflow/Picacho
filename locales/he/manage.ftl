@@ -1026,3 +1026,19 @@ manage-ios-bridge-off = הפעילו קודם הצגה באפליקציות של
 manage-ios-bridge-unavailable = iOS לא מאפשר זאת כרגע.
 manage-pim-move-wrong-kind = יש לבחור אוסף מאותו סוג.
 manage-pim-move-read-only = האוסף הזה לקריאה בלבד.
+
+manage-model-tuta-password = סיסמת Tuta
+manage-model-picacho-signs-in-to-tuta = Picacho מתחבר ישירות ל-Tuta. הדואר מפוענח במכשיר הזה.
+manage-backend-sign-in-to-tuta-with-its = יש להתחבר ל-Tuta בשלבים שלה.
+manage-tuta-the-folder-no-longer-exists-at = התיקייה „{ $name }” כבר לא קיימת ב-Tuta.
+manage-tuta-enter-your-tuta-password = יש להזין את סיסמת Tuta.
+manage-tuta-that-tuta-account-doesnt-have = בחשבון Tuta הזה אין את { $email }. יש להתחבר לחשבון שהכתובת שייכת אליו.
+manage-tuta-this-message-isnt-from-tuta = ההודעה הזו אינה מ-Tuta.
+manage-tuta-tuta-doesnt-move-mail-to = Tuta לא מעבירה דואר אל { $label }.
+manage-tuta-a-draft-at-tuta-is-too = טיוטה ב-Tuta גדולה מדי לפתיחה כאן.
+
+manage-calendar-tuta-doesnt-send-invitations = השרתים של Tuta לא שולחים הזמנות: Picacho שולח אותן מכתובת ה-Tuta שלך.
+manage-calendar-not-a-tuta-calendar = זה אינו לוח שנה של Tuta.
+manage-contacts-only-tuta-accounts = רק חשבונות Tuta שומרים כאן לוחות שנה ואנשי קשר בדרך הזו.
+
+manage-calendar-tuta-shares-to-read-or-change = ‏Tuta משתפת לוחות שנה לקריאה או לשינוי, לא רק פנוי/תפוס.

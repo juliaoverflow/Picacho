@@ -137,3 +137,14 @@ developer-preview-bad-inset = The room above and below must each be a number of 
 developer-tab-general = General
 developer-tab-logs = Logs
 developer-logs-title = Logs
+
+app-config-group-tuta = Tuta Mail
+app-config-tuta-client-version = Client version
+app-config-tuta-client-name = Client name
+app-config-tuta-platform = Platform override
+app-config-tuta-api = API server
+app-config-tuta-mail-namespace = Mail namespace
+app-config-tuta-system-sender = System sender
+app-config-invalid-mail-namespace = isn't lower-case letters only.
+app-config-invalid-address = isn't an email address.
+app-config-invalid-tuta-platform = isn't linux, macos, windows, android, ios or web.

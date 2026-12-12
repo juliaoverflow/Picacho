@@ -423,6 +423,10 @@ impl Backend {
     fn contacts_proton(&self, server: &carddav::Server) -> Result<Option<Account>> {
         self.contacts_account(&server.proton_account)
     }
+    /// The Tuta account contacts come from, if any.
+    fn contacts_tuta(&self, server: &carddav::Server) -> Result<Option<Account>> {
+        self.contacts_account(&server.tuta_account)
+    }
     /// The zero-access Pinal account contacts come from, if any.
     fn contacts_pinal(&self, server: &carddav::Server) -> Result<Option<Account>> {
         self.contacts_account(&server.pinal_account)
@@ -434,6 +438,7 @@ impl Backend {
             || !server.ews_account.is_empty()
             || !server.google_account.is_empty()
             || !server.proton_account.is_empty()
+            || !server.tuta_account.is_empty()
             || server.ldap.is_some())
         .then_some(())
     }
@@ -488,6 +493,23 @@ impl Backend {
             user: a.email.clone(),
             proton_account: a.id.clone(),
             book: "proton:contacts".into(),
+            ..Default::default()
+        };
+        self.set_card_pref(SERVER, &serde_json::to_string(&server)?)?;
+        self.sync_contacts()
+    }
+    /// Uses the contacts of a Tuta account: end-to-end encrypted with the
+    /// account's own keys.
+    pub fn connect_tuta_contacts(&self, a: &Account) -> Result<usize> {
+        if let Some(id) = self.route_first_book() {
+            return self.in_contacts_source(&id, || self.connect_tuta_contacts(a));
+        }
+        ensure!(a.tuta(), t!("manage-contacts-only-tuta-accounts"));
+        let server = carddav::Server {
+            url: crate::sync::tuta::api_origin(),
+            user: a.email.clone(),
+            tuta_account: a.id.clone(),
+            book: "tuta:contacts".into(),
             ..Default::default()
         };
         self.set_card_pref(SERVER, &serde_json::to_string(&server)?)?;
@@ -676,14 +698,19 @@ impl Backend {
                 false,
             )]);
         }
-        if !server.google_account.is_empty() || !server.proton_account.is_empty() {
+        if !server.google_account.is_empty()
+            || !server.proton_account.is_empty()
+            || !server.tuta_account.is_empty()
+        {
             return Ok(vec![(
                 format!(
                     "{}:contacts",
-                    if server.google_account.is_empty() {
-                        "proton"
-                    } else {
+                    if !server.google_account.is_empty() {
                         "google"
+                    } else if !server.tuta_account.is_empty() {
+                        "tuta"
+                    } else {
+                        "proton"
                     }
                 ),
                 t!("manage-contacts-contacts").into(),
@@ -758,6 +785,7 @@ impl Backend {
                 .is_some_and(|a| self.google_directory_searchable(&a));
         }
         server.proton_account.is_empty()
+            && server.tuta_account.is_empty()
             && server.pinal_account.is_empty()
             && (server.jmap_account.is_empty() || self.jmap_has_directory(&server.jmap_account))
     }
@@ -887,6 +915,7 @@ impl Backend {
             &server.ews_account,
             &server.google_account,
             &server.proton_account,
+            &server.tuta_account,
             &server.pinal_account,
         ];
         if api.iter().any(|a| !a.is_empty()) || server.ldap.is_some() {
@@ -1053,6 +1082,10 @@ impl Backend {
         if let Some(a) = self.contacts_proton(&server)? {
             let known: Vec<Card> = self.contacts().into_iter().filter(from_server).collect();
             let cards = self.with_proton_contacts(&a, |s| s.contacts(&known))?;
+            return self.replace_server_cards(cards);
+        }
+        if let Some(a) = self.contacts_tuta(&server)? {
+            let cards = self.with_tuta_locked(&a, |s| s.contacts())?;
             return self.replace_server_cards(cards);
         }
         if let Some(a) = self.contacts_pinal(&server)? {
@@ -1330,6 +1363,9 @@ impl Backend {
         if let Some(a) = self.contacts_proton(server)? {
             return self.with_proton_contacts(&a, |s| s.save_contact(card));
         }
+        if let Some(a) = self.contacts_tuta(server)? {
+            return self.with_tuta_locked(&a, |s| s.save_contact(card));
+        }
         if let Some(a) = self.contacts_pinal(server)? {
             return self.pinal_save_contact(&a, card, &server.book);
         }
@@ -1382,6 +1418,9 @@ impl Backend {
         }
         if let Some(a) = self.contacts_proton(server)? {
             return self.with_proton_contacts(&a, |s| s.delete_contact(card));
+        }
+        if let Some(a) = self.contacts_tuta(server)? {
+            return self.with_tuta_locked(&a, |s| s.delete_contact(card));
         }
         if let Some(a) = self.contacts_pinal(server)? {
             return self.pinal_delete_contact(&a, card);
@@ -1854,9 +1893,13 @@ impl Backend {
             return Ok(SharedOn::Graph(Box::new(a)));
         }
         ensure!(
-            [&server.proton_account, &server.pinal_account]
-                .iter()
-                .all(|a| a.is_empty())
+            [
+                &server.proton_account,
+                &server.tuta_account,
+                &server.pinal_account
+            ]
+            .iter()
+            .all(|a| a.is_empty())
                 && server.ldap.is_none(),
             t!("manage-contacts-these-address-books-arent-shared-from-here")
         );

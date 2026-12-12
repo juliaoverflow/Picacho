@@ -175,6 +175,10 @@ impl Backend {
             let lock = self.account_lock(&a.id);
             let _operation = lock.lock().unwrap();
             self.send_proton(a, &a.email, &to_all, &raw)?;
+        } else if a.tuta() {
+            let lock = self.account_lock(&a.id);
+            let _operation = lock.lock().unwrap();
+            self.send_tuta(a, &a.email, &to_all, &raw)?;
         } else if a.zero_access() {
             let lock = self.account_lock(&a.id);
             let _operation = lock.lock().unwrap();

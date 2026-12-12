@@ -108,3 +108,14 @@ developer-preview-bad-inset = המקום מעל ומתחת חייב להיות �
 developer-tab-general = כללי
 developer-tab-logs = יומנים
 developer-logs-title = יומנים
+
+app-config-group-tuta = Tuta Mail
+app-config-tuta-client-version = גרסת לקוח
+app-config-tuta-client-name = שם לקוח
+app-config-tuta-platform = עקיפת פלטפורמה
+app-config-tuta-api = שרת API
+app-config-tuta-mail-namespace = מרחב שמות של הדואר
+app-config-tuta-system-sender = שולח המערכת
+app-config-invalid-mail-namespace = אינו מורכב מאותיות קטנות בלבד.
+app-config-invalid-address = אינו כתובת דוא״ל.
+app-config-invalid-tuta-platform = אינו linux,‏ macos,‏ windows,‏ android,‏ ios או web.

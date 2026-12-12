@@ -974,6 +974,9 @@ impl Backend {
         if a.provider == Provider::Proton {
             return self.replay_offline_proton(a);
         }
+        if a.tuta() {
+            return self.replay_offline_tuta(a);
+        }
         if a.zero_access() {
             return self.replay_offline_za(a);
         }

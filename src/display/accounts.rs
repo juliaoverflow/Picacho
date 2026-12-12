@@ -44,7 +44,7 @@ impl MailApp {
         let Some(mut a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
             return;
         };
-        if a.service == Service::Proton {
+        if a.service.sign_in().stepped() {
             return self.proton_continue(Some(id), cx);
         }
         // An API token or app password instead of the browser, or the
@@ -227,7 +227,7 @@ impl MailApp {
         let Some(a) = self.accounts.iter().find(|a| a.id == id) else {
             return div().into_any_element();
         };
-        if a.service == Service::Proton
+        if a.service.sign_in().stepped()
             && let Some(step) = self.proton_step_view(true, cx)
         {
             return div()

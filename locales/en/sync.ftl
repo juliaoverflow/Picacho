@@ -2258,3 +2258,28 @@ sync-dav-server-sign-in = Sign in with the user name and app password Picacho ga
 sync-dav-server-too-large = That's too large to take.
 sync-dav-server-wrong-password = That isn't an app password Picacho gave, or it was revoked.
 sync-dav-server-not-answered = The request couldn't be answered.
+
+sync-tuta-tuta-ended-this-session-sign-in = Tuta ended this session. Sign in again.
+sync-tuta-couldnt-reach-tuta = Couldn't reach Tuta: { $why }
+sync-tuta-tuta-doesnt-accept-this-version = Tuta doesn't accept this version of Picacho. Update Picacho.
+sync-tuta-tuta-says-this-account-cant = Tuta says this account can't be used right now.
+sync-tuta-tuta-didnt-accept-that-email = Tuta didn't accept that email address and password.
+sync-tuta-this-sign-in-has-ended = This sign-in has ended. Start again.
+sync-tuta-this-account-asks-for-a-security = This account asks for a security key, which Picacho can't use with Tuta. Add an authenticator app in Tuta's settings.
+sync-tuta-enter-the-code-from-your = Enter the code from your authenticator app.
+sync-tuta-tuta-didnt-accept-that-code = Tuta didn't accept that code. Enter the current one.
+sync-tuta-this-tuta-account-has-no = This Tuta account has no mailbox.
+sync-tuta-that-folder-no-longer-exists = That folder no longer exists at Tuta.
+sync-tuta-that-attachment-is-no-longer = That attachment is no longer at Tuta.
+sync-tuta-the-message-couldnt-be-read = The message couldn't be read.
+sync-tuta-isnt-one-of-this-tuta = { $from } isn't one of this Tuta account's addresses.
+sync-tuta-these-addresses-dont-exist = These addresses don't exist: { $addresses }
+sync-tuta-this-message-is-no-longer = This message is no longer at Tuta.
+
+sync-tuta-unavailable = This copy of Picacho has no Tuta client version, so Tuta Mail can't be added. One can be set in Settings → Developer.
+
+sync-tuta-the-contact-couldnt-be-read = The contact couldn't be read.
+sync-tuta-that-calendar-no-longer-exists = That calendar no longer exists at Tuta.
+sync-tuta-the-event-couldnt-be-read = The event couldn't be read.
+
+sync-tuta-only-shares-with-tuta-users = { $address } isn't a Tuta address. Tuta shares calendars with Tuta users only.

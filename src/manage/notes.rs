@@ -147,6 +147,8 @@ impl Backend {
             self.read_notes_jmap(a, kind)?
         } else if a.provider == Provider::Proton {
             self.read_notes_proton(a, kind)?
+        } else if a.tuta() {
+            self.read_notes_tuta(a, kind)?
         } else if a.zero_access() {
             self.read_notes_za(a, kind)?
         } else {
@@ -181,6 +183,8 @@ impl Backend {
             self.write_note_jmap(a, &raw, old)
         } else if a.provider == Provider::Proton {
             self.write_note_proton(a, &raw, old)
+        } else if a.tuta() {
+            self.write_note_tuta(a, &raw, old)
         } else if a.zero_access() {
             self.write_note_za(a, &raw, old)
         } else {

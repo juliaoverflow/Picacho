@@ -1760,3 +1760,19 @@ manage-ios-bridge-off = 請先開啟在這支 iPhone 的 App 中顯示。
 manage-ios-bridge-unavailable = iOS 目前不允許此操作。
 manage-pim-move-wrong-kind = 請選擇同類的集合。
 manage-pim-move-read-only = 該集合為唯讀。
+
+manage-model-tuta-password = Tuta 密碼
+manage-model-picacho-signs-in-to-tuta = Picacho 直接登入 Tuta。郵件在此裝置上解密。
+manage-backend-sign-in-to-tuta-with-its = 請依照 Tuta 自己的步驟登入。
+manage-tuta-the-folder-no-longer-exists-at = 資料夾「{ $name }」在 Tuta 上已不存在。
+manage-tuta-enter-your-tuta-password = 輸入你的 Tuta 密碼。
+manage-tuta-that-tuta-account-doesnt-have = 該 Tuta 帳號沒有 { $email }。請登入該地址所屬的帳號。
+manage-tuta-this-message-isnt-from-tuta = 此郵件不是來自 Tuta。
+manage-tuta-tuta-doesnt-move-mail-to = Tuta 不會將郵件移至{ $label }。
+manage-tuta-a-draft-at-tuta-is-too = Tuta 上有一份草稿太大，無法在此開啟。
+
+manage-calendar-tuta-doesnt-send-invitations = Tuta 的伺服器不會傳送邀請：Picacho 會從你的 Tuta 地址傳送。
+manage-calendar-not-a-tuta-calendar = 那不是 Tuta 行事曆。
+manage-contacts-only-tuta-accounts = 只有 Tuta 帳號能以這種方式在此保留行事曆與聯絡人。
+
+manage-calendar-tuta-shares-to-read-or-change = Tuta 共用行事曆可供檢視或編輯，不能只共用空閒狀態。

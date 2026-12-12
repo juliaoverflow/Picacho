@@ -149,6 +149,7 @@ impl Backend {
                 .iter()
                 .find(|x| x.part == part && !x.section.is_empty())
                 && a.provider != Provider::Proton
+                && !a.tuta()
                 && !self.store.has_raw(&m.id)?
             {
                 let lock = self.account_lock(&a.id);

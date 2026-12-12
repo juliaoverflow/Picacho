@@ -1196,3 +1196,28 @@ sync-dav-server-sign-in = سجّل الدخول باسم المستخدم وكل
 sync-dav-server-too-large = هذا أكبر من أن يُقبل.
 sync-dav-server-wrong-password = هذه ليست كلمة مرور تطبيق أعطاها Picacho، أو أُلغيت.
 sync-dav-server-not-answered = تعذّر الرد على الطلب.
+
+sync-tuta-tuta-ended-this-session-sign-in = أنهت Tuta هذه الجلسة. سجّل الدخول مجددًا.
+sync-tuta-couldnt-reach-tuta = تعذّر الوصول إلى Tuta: { $why }
+sync-tuta-tuta-doesnt-accept-this-version = لا تقبل Tuta هذا الإصدار من Picacho. حدّث Picacho.
+sync-tuta-tuta-says-this-account-cant = تقول Tuta إن هذا الحساب لا يمكن استخدامه الآن.
+sync-tuta-tuta-didnt-accept-that-email = لم تقبل Tuta عنوان البريد وكلمة المرور هذين.
+sync-tuta-this-sign-in-has-ended = انتهى تسجيل الدخول هذا. ابدأ من جديد.
+sync-tuta-this-account-asks-for-a-security = يطلب هذا الحساب مفتاح أمان، ولا يستطيع Picacho استخدامه مع Tuta. أضف تطبيق مصادقة في إعدادات Tuta.
+sync-tuta-enter-the-code-from-your = أدخل الرمز من تطبيق المصادقة.
+sync-tuta-tuta-didnt-accept-that-code = لم تقبل Tuta هذا الرمز. أدخل الرمز الحالي.
+sync-tuta-this-tuta-account-has-no = لا يحتوي حساب Tuta هذا على صندوق بريد.
+sync-tuta-that-folder-no-longer-exists = لم يعد ذلك المجلد موجودًا في Tuta.
+sync-tuta-that-attachment-is-no-longer = لم يعد ذلك المرفق موجودًا في Tuta.
+sync-tuta-the-message-couldnt-be-read = تعذّرت قراءة الرسالة.
+sync-tuta-isnt-one-of-this-tuta = { $from } ليس أحد عناوين حساب Tuta هذا.
+sync-tuta-these-addresses-dont-exist = هذه العناوين غير موجودة: { $addresses }
+sync-tuta-this-message-is-no-longer = لم تعد هذه الرسالة موجودة في Tuta.
+
+sync-tuta-unavailable = لا تحتوي نسخة Picacho هذه على إصدار عميل Tuta، لذا لا يمكن إضافة Tuta Mail. يمكن تعيينه في الإعدادات ← المطوّر.
+
+sync-tuta-the-contact-couldnt-be-read = تعذّرت قراءة جهة الاتصال.
+sync-tuta-that-calendar-no-longer-exists = لم يعد ذلك التقويم موجودًا في Tuta.
+sync-tuta-the-event-couldnt-be-read = تعذّرت قراءة الحدث.
+
+sync-tuta-only-shares-with-tuta-users = { $address } ليس عنوان Tuta. تشارك Tuta التقاويم مع مستخدمي Tuta فقط.

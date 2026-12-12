@@ -110,3 +110,14 @@ developer-preview-bad-inset = يجب أن تكون المساحة في الأع�
 developer-tab-general = عام
 developer-tab-logs = السجلات
 developer-logs-title = السجلات
+
+app-config-group-tuta = Tuta Mail
+app-config-tuta-client-version = إصدار العميل
+app-config-tuta-client-name = اسم العميل
+app-config-tuta-platform = تجاوز المنصة
+app-config-tuta-api = خادم API
+app-config-tuta-mail-namespace = نطاق أسماء البريد
+app-config-tuta-system-sender = مُرسِل النظام
+app-config-invalid-mail-namespace = ليست أحرفًا صغيرة فقط.
+app-config-invalid-address = ليس عنوان بريد إلكتروني.
+app-config-invalid-tuta-platform = ليست linux أو macos أو windows أو android أو ios أو web.

@@ -1698,3 +1698,28 @@ sync-dav-server-sign-in = 請使用 Picacho 為此 App 提供的使用者名稱�
 sync-dav-server-too-large = 太大，無法接收。
 sync-dav-server-wrong-password = 這不是 Picacho 提供的 App 密碼，或已被撤銷。
 sync-dav-server-not-answered = 無法回應此要求。
+
+sync-tuta-tuta-ended-this-session-sign-in = Tuta 已結束此工作階段。請重新登入。
+sync-tuta-couldnt-reach-tuta = 無法連線至 Tuta：{ $why }
+sync-tuta-tuta-doesnt-accept-this-version = Tuta 不接受此版本的 Picacho。請更新 Picacho。
+sync-tuta-tuta-says-this-account-cant = Tuta 表示此帳號目前無法使用。
+sync-tuta-tuta-didnt-accept-that-email = Tuta 不接受該電子郵件地址與密碼。
+sync-tuta-this-sign-in-has-ended = 此登入已結束。請重新開始。
+sync-tuta-this-account-asks-for-a-security = 此帳號要求使用安全金鑰，但 Picacho 無法在 Tuta 上使用安全金鑰。請在 Tuta 設定中新增驗證器 App。
+sync-tuta-enter-the-code-from-your = 輸入驗證器 App 中的代碼。
+sync-tuta-tuta-didnt-accept-that-code = Tuta 不接受該代碼。請輸入目前的代碼。
+sync-tuta-this-tuta-account-has-no = 此 Tuta 帳號沒有信箱。
+sync-tuta-that-folder-no-longer-exists = 該資料夾在 Tuta 上已不存在。
+sync-tuta-that-attachment-is-no-longer = 該附件在 Tuta 上已不存在。
+sync-tuta-the-message-couldnt-be-read = 無法讀取該郵件。
+sync-tuta-isnt-one-of-this-tuta = { $from } 不是此 Tuta 帳號的地址。
+sync-tuta-these-addresses-dont-exist = 以下地址不存在：{ $addresses }
+sync-tuta-this-message-is-no-longer = 此郵件在 Tuta 上已不存在。
+
+sync-tuta-unavailable = 此 Picacho 副本沒有 Tuta 用戶端版本，因此無法新增 Tuta Mail。可在「設定 → 開發者」中設定。
+
+sync-tuta-the-contact-couldnt-be-read = 無法讀取該聯絡人。
+sync-tuta-that-calendar-no-longer-exists = 該行事曆在 Tuta 上已不存在。
+sync-tuta-the-event-couldnt-be-read = 無法讀取該活動。
+
+sync-tuta-only-shares-with-tuta-users = { $address } 不是 Tuta 地址。Tuta 只與 Tuta 使用者共用行事曆。

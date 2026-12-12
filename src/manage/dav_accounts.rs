@@ -40,6 +40,8 @@ pub enum MailProvider {
     Proton,
     /// A zero-access Pinal account's sealed calendars and contacts.
     Pinal,
+    /// A Tuta account's calendars and contacts, through its session.
+    Tuta,
     /// The domain's CalDAV and CardDAV, with the account's password.
     Dav,
 }
@@ -56,6 +58,7 @@ impl MailProvider {
             Provider::Ews => Some(Self::Ews),
             Provider::Gmail if a.sso.is_none() => Some(Self::Google),
             Provider::Proton => Some(Self::Proton),
+            Provider::Tuta => Some(Self::Tuta),
             Provider::Outlook => None,
             Provider::Imap | Provider::Pop3 if !a.oauth && !a.kerberos => Some(Self::Dav),
             _ => None,
@@ -98,6 +101,7 @@ impl Backend {
             MailProvider::Pinal => {
                 bail!("Pinal calendars are set up with connect_pinal_calendar.")
             }
+            MailProvider::Tuta => bail!("Tuta calendars are set up with connect_tuta_calendar."),
             MailProvider::Dav => caldav::Server {
                 url: mail_domain(a)?,
                 user: a.login().to_owned(),
@@ -127,6 +131,7 @@ impl Backend {
             MailProvider::Pinal => {
                 bail!("Pinal contacts are set up with connect_pinal_contacts.")
             }
+            MailProvider::Tuta => bail!("Tuta contacts are set up with connect_tuta_contacts."),
             MailProvider::Dav => carddav::Server {
                 url: mail_domain(a)?,
                 user: a.login().to_owned(),
@@ -185,6 +190,7 @@ impl Backend {
                 self.connect_google_calendar(a)
             }
             Some(MailProvider::Proton) => self.connect_proton_calendar(a),
+            Some(MailProvider::Tuta) => self.connect_tuta_calendar(a),
             Some(MailProvider::Pinal) => {
                 self.grant_pinal_pim(a, cancel)?;
                 self.connect_pinal_calendar(a)
@@ -212,6 +218,7 @@ impl Backend {
                 self.connect_google_contacts(a)
             }
             Some(MailProvider::Proton) => self.connect_proton_contacts(a),
+            Some(MailProvider::Tuta) => self.connect_tuta_contacts(a),
             Some(MailProvider::Pinal) => {
                 self.grant_pinal_pim(a, cancel)?;
                 self.connect_pinal_contacts(a)

@@ -126,6 +126,8 @@ pub fn incoming_protocol(a: &Account) -> Protocol {
         Protocol::Pop3
     } else if a.provider == Provider::Proton {
         Protocol::ProtonApi
+    } else if a.tuta() {
+        Protocol::TutaApi
     } else if a.zero_access() {
         Protocol::PinalApi
     } else if a.provider == Provider::Jmap {
@@ -192,6 +194,11 @@ pub fn endpoints(a: &Account) -> Vec<Endpoint> {
             Role::Api,
             Protocol::ProtonApi,
             crate::sync::proton::API_BASE_URL,
+        ),
+        Protocol::TutaApi => Endpoint::web(
+            Role::Api,
+            Protocol::TutaApi,
+            &crate::sync::tuta::api_origin(),
         ),
         Protocol::PinalApi => {
             Endpoint::web(Role::Api, Protocol::PinalApi, &crate::sync::za::api::base())
@@ -430,6 +437,8 @@ pub fn calendar_source(server: &crate::sync::caldav::Server) -> PimSource {
         ("Google Calendar API", None)
     } else if !server.proton_account.is_empty() {
         ("Proton API", None)
+    } else if !server.tuta_account.is_empty() {
+        ("Tuta API", None)
     } else if !server.pinal_account.is_empty() {
         ("Pinal Mail API", None)
     } else if !server.jmap_account.is_empty() {
@@ -460,6 +469,8 @@ pub fn contacts_source(server: &crate::sync::carddav::Server) -> PimSource {
         ("Google People API", None)
     } else if !server.proton_account.is_empty() {
         ("Proton API", None)
+    } else if !server.tuta_account.is_empty() {
+        ("Tuta API", None)
     } else if !server.pinal_account.is_empty() {
         ("Pinal Mail API", None)
     } else if !server.jmap_account.is_empty() {

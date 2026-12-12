@@ -963,3 +963,5 @@ ui-remote-content-loads-for = O conteúdo remoto de { $sender } é carregado de 
 ui-thats-not-an-address-or-domain = Isso não é um endereço nem um domínio.
 
 ui-text-encoding = Codificação de texto…
+
+ui-open-your-tuta-account = Abrir sua conta do Tuta

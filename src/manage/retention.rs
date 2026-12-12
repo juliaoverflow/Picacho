@@ -779,7 +779,12 @@ impl Backend {
         if a.provider == Provider::Jmap {
             return self.dated_folder_jmap(a, segments);
         }
-        if a.provider == Provider::Proton || a.native_api() || a.ews() || a.zero_access() {
+        if a.provider == Provider::Proton
+            || a.tuta()
+            || a.native_api()
+            || a.ews()
+            || a.zero_access()
+        {
             return self.dated_folder_own(a, segments);
         }
         self.dated_folder_imap(a, segments)

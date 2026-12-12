@@ -64,6 +64,9 @@ impl Backend {
         if a.provider == Provider::Proton {
             return self.search_proton(a, mailbox, query, limit);
         }
+        if a.tuta() {
+            return self.search_tuta(a, mailbox, query, limit);
+        }
         if a.zero_access() {
             return self.search_za(a, mailbox, query, limit);
         }

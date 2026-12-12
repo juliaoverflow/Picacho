@@ -60,7 +60,7 @@ fn proton_draft(r: &RemoteDraft) -> Option<&str> {
 /// `m` with what only its source (`raw`) says: Proton's message list
 /// doesn't carry its attachments, preview, list headers and the like.
 /// None when the source doesn't parse.
-fn with_source_headers(a: &Account, m: &Mail, raw: &[u8]) -> Option<Mail> {
+pub(super) fn with_source_headers(a: &Account, m: &Mail, raw: &[u8]) -> Option<Mail> {
     let mut parsed =
         crate::sync::mime::parse_message_summary(raw, a, &m.id, m.folder, &m.remote_folder, m.uid)
             .ok()?;

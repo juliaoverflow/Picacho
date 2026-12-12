@@ -29,7 +29,8 @@ const KNOWN_FOLDERS: usize = 10;
 /// Whether `a`'s server can be asked for the conversation `thread` (as
 /// `Mail::thread_id` keeps it).
 pub fn asks_server(a: &Account, thread: &str) -> bool {
-    if a.provider == Provider::Pop3 || a.provider == Provider::Proton || a.zero_access() {
+    if a.provider == Provider::Pop3 || a.provider == Provider::Proton || a.tuta() || a.zero_access()
+    {
         return false;
     }
     let id = |prefix: &str| {

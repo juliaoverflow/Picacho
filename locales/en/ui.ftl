@@ -631,7 +631,7 @@ ui-messages-2 = { $count ->
 
 ui-recommended = Recommended
 
-ui-private-email-designed-for-picacho-sign = Private email designed for Picacho. Sign in once, with no passwords to copy.
+ui-private-email-designed-for-picacho-sign = Private email designed for Picacho.
 
 ui-use-another-provider = Use another provider
 
@@ -973,3 +973,5 @@ ui-remote-content-loads-for = Remote content loads for { $sender } from now on
 ui-thats-not-an-address-or-domain = That's not an address or a domain.
 
 ui-text-encoding = Text Encoding…
+
+ui-open-your-tuta-account = Open your Tuta account

@@ -542,3 +542,5 @@ ui-certificate-password-if-any = הסיסמה של קובץ התעודה, אם �
 ui-remote-content-loads-for = תוכן מרוחק יטען עבור { $sender } מעתה
 ui-thats-not-an-address-or-domain = זו אינה כתובת או דומיין.
 ui-text-encoding = קידוד טקסט…
+
+ui-open-your-tuta-account = פתיחת חשבון Tuta שלך

@@ -1826,3 +1826,19 @@ manage-ios-bridge-off = Turn on showing in this iPhone's apps first.
 manage-ios-bridge-unavailable = iOS doesn't allow that right now.
 manage-pim-move-wrong-kind = Choose a collection of the same kind.
 manage-pim-move-read-only = That collection is read-only.
+
+manage-model-tuta-password = Tuta password
+manage-model-picacho-signs-in-to-tuta = Picacho signs in to Tuta directly. Mail is decrypted on this device.
+manage-backend-sign-in-to-tuta-with-its = Sign in to Tuta with its own steps.
+manage-tuta-the-folder-no-longer-exists-at = The folder “{ $name }” no longer exists at Tuta.
+manage-tuta-enter-your-tuta-password = Enter your Tuta password.
+manage-tuta-that-tuta-account-doesnt-have = That Tuta account doesn't have { $email }. Sign in to the account it belongs to.
+manage-tuta-this-message-isnt-from-tuta = This message isn't from Tuta.
+manage-tuta-tuta-doesnt-move-mail-to = Tuta doesn't move mail to { $label }.
+manage-tuta-a-draft-at-tuta-is-too = A draft at Tuta is too large to open here.
+
+manage-calendar-tuta-doesnt-send-invitations = Tuta's servers don't send invitations: Picacho emails them from your Tuta address.
+manage-calendar-not-a-tuta-calendar = That isn't a Tuta calendar.
+manage-contacts-only-tuta-accounts = Only Tuta accounts keep calendars and contacts here this way.
+
+manage-calendar-tuta-shares-to-read-or-change = Tuta shares calendars to read or to change, not free/busy alone.

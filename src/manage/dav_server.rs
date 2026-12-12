@@ -412,7 +412,9 @@ impl Backend {
                 let Some(server) = self.calendar_server() else {
                     return;
                 };
-                let sealed = !server.pinal_account.is_empty() || !server.proton_account.is_empty();
+                let sealed = !server.pinal_account.is_empty()
+                    || !server.proton_account.is_empty()
+                    || !server.tuta_account.is_empty();
                 for c in self.calendars() {
                     let mut components: Vec<String> = if c.components.is_empty() {
                         vec!["VEVENT".into(), "VTODO".into()]
@@ -487,8 +489,11 @@ impl Backend {
         }
         for b in self.address_book_list() {
             let sealed = self.in_contacts_source(&b.source, || {
-                self.contacts_server()
-                    .is_some_and(|s| !s.pinal_account.is_empty() || !s.proton_account.is_empty())
+                self.contacts_server().is_some_and(|s| {
+                    !s.pinal_account.is_empty()
+                        || !s.proton_account.is_empty()
+                        || !s.tuta_account.is_empty()
+                })
             });
             out.push(Offered {
                 id: collection_id("contacts", &b.source, &b.href),

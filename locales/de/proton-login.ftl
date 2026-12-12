@@ -56,3 +56,5 @@ proton-login-hold-your-security-key-near-the = Halten Sie Ihren Sicherheitsschl�
 proton-login-plug-in-your-security-key = Stecken Sie Ihren Sicherheitsschlüssel ein …
 
 proton-login-the-qr-code-couldnt-be-made = Der QR-Code konnte nicht erstellt werden.
+
+proton-login-enter-your-tuta-password = Geben Sie Ihr Tuta-Passwort ein.

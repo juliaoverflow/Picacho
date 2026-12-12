@@ -137,3 +137,14 @@ developer-preview-bad-inset = 上下の余白は、それぞれ 0〜200 のポ�
 developer-tab-general = 一般
 developer-tab-logs = ログ
 developer-logs-title = ログ
+
+app-config-group-tuta = Tuta Mail
+app-config-tuta-client-version = クライアントのバージョン
+app-config-tuta-client-name = クライアント名
+app-config-tuta-platform = プラットフォームの上書き
+app-config-tuta-api = API サーバー
+app-config-tuta-mail-namespace = メール名前空間
+app-config-tuta-system-sender = システム送信者
+app-config-invalid-mail-namespace = 英小文字だけではありません。
+app-config-invalid-address = メールアドレスではありません。
+app-config-invalid-tuta-platform = linux、macos、windows、android、ios、web のいずれでもありません。

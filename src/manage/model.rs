@@ -15,6 +15,8 @@ pub enum Provider {
     /// Exchange Web Services: Exchange Server in an organization's own
     /// data center, for mail, calendars and contacts (`sync/ews.rs`).
     Ews,
+    /// Tuta's own API (`sync/tuta.rs`).
+    Tuta,
 }
 impl Provider {
     pub fn label(self) -> &'static str {
@@ -26,16 +28,20 @@ impl Provider {
             Self::Proton => "Proton API",
             Self::Jmap => "JMAP",
             Self::Ews => "Exchange",
+            Self::Tuta => "Tuta API",
         }
     }
-    /// Whether its mail comes over IMAP (anything but POP3, Proton's API
-    /// and JMAP).
+    /// Whether its mail comes over IMAP (anything but POP3, Proton's and
+    /// Tuta's APIs, JMAP and Exchange).
     pub fn imap(self) -> bool {
-        !matches!(self, Self::Pop3 | Self::Proton | Self::Jmap | Self::Ews)
+        !matches!(
+            self,
+            Self::Pop3 | Self::Proton | Self::Jmap | Self::Ews | Self::Tuta
+        )
     }
     /// Whether it sends through its own API rather than SMTP.
     pub fn api_sending(self) -> bool {
-        matches!(self, Self::Proton | Self::Jmap | Self::Ews)
+        matches!(self, Self::Proton | Self::Jmap | Self::Ews | Self::Tuta)
     }
 }
 /// The mail services offered when adding an account. `Provider` is the
@@ -53,6 +59,8 @@ pub enum Service {
     ProtonBridge,
     /// Proton Mail directly through Proton's API, without Bridge.
     Proton,
+    /// Tuta Mail through Tuta's API.
+    Tuta,
     /// An organization's own Exchange Server, through Exchange Web Services.
     Exchange,
     /// Any other server, found by autoconfiguration or entered by hand.
@@ -66,6 +74,9 @@ pub enum SignIn {
     /// Proton's own sign-in (SRP), with a two-factor code and mailbox
     /// password where the account has them.
     Proton,
+    /// Tuta's own sign-in, with an authenticator code where the account
+    /// has one.
+    Tuta,
     /// The provider's OAuth consent in the browser.
     Browser,
     /// A password made for mail apps, as named by `password_label`.
@@ -75,7 +86,12 @@ impl SignIn {
     /// Whether the sign-in is typed into the form (a password, and for
     /// Proton maybe a two-factor code), rather than done in the browser.
     pub fn typed(self) -> bool {
-        matches!(self, Self::Password | Self::Proton)
+        matches!(self, Self::Password | Self::Proton | Self::Tuta)
+    }
+    /// Whether the sign-in goes in steps after the password (a second
+    /// factor), which the backend keeps between them (`display/proton_login.rs`).
+    pub fn stepped(self) -> bool {
+        matches!(self, Self::Proton | Self::Tuta)
     }
 }
 impl Service {
@@ -90,6 +106,7 @@ impl Service {
         Self::Zoho,
         // Its Bridge sign-in is a tab of its own.
         Self::Proton,
+        Self::Tuta,
         Self::Exchange,
     ];
     pub fn label(self) -> &'static str {
@@ -102,6 +119,7 @@ impl Service {
             Self::Zoho => "Zoho Mail",
             Self::ProtonBridge => "Proton Mail Bridge",
             Self::Proton => "Proton Mail",
+            Self::Tuta => "Tuta Mail",
             Self::Exchange => "Exchange Server",
             Self::Other => t!("manage-model-other"),
         }
@@ -111,6 +129,7 @@ impl Service {
             Self::Gmail => Provider::Gmail,
             Self::Outlook => Provider::Outlook,
             Self::Proton => Provider::Proton,
+            Self::Tuta => Provider::Tuta,
             // Fastmail made JMAP, and offers it to mail apps.
             Self::Fastmail => Provider::Jmap,
             Self::Exchange => Provider::Ews,
@@ -121,6 +140,7 @@ impl Service {
         match self {
             Self::Pinal => SignIn::Pinal,
             Self::Proton => SignIn::Proton,
+            Self::Tuta => SignIn::Tuta,
             Self::Gmail | Self::Outlook if crate::sync::oauth::configured(self.provider()) => {
                 SignIn::Browser
             }
@@ -155,6 +175,7 @@ impl Service {
             Self::ICloud => t!("manage-model-app-specific-password"),
             Self::ProtonBridge => t!("manage-model-bridge-password"),
             Self::Proton => t!("manage-model-proton-password"),
+            Self::Tuta => t!("manage-model-tuta-password"),
             _ => t!("manage-model-password"),
         }
     }
@@ -198,6 +219,10 @@ impl Service {
                 t!("manage-model-picacho-signs-in-to-proton-directly"),
                 "https://account.proton.me/",
             )),
+            Self::Tuta => Some((
+                t!("manage-model-picacho-signs-in-to-tuta"),
+                "https://app.tuta.com/",
+            )),
             Self::Outlook => Some((
                 t!("manage-model-turn-on-two-step-verification-in"),
                 "https://account.live.com/proofs/AppPassword",
@@ -239,6 +264,14 @@ impl Service {
             }
             // No mail servers: everything goes through Proton's API.
             Self::Proton => ("mail-api.proton.me", 443, "mail-api.proton.me", 443),
+            // Nor for Tuta: its API, wherever the build points it.
+            Self::Tuta => {
+                a.incoming_host = crate::sync::tuta::api_host();
+                a.smtp_host = a.incoming_host.clone();
+                a.incoming_port = 443;
+                a.smtp_port = 443;
+                return Some(a);
+            }
             // Found by Autodiscover when it signs in; `mail.` the domain
             // until then.
             Self::Exchange => {
@@ -669,6 +702,11 @@ impl Account {
             Provider::Proton => ("mail-api.proton.me", "mail-api.proton.me"),
             _ => ("", ""),
         };
+        let tuta_host = (provider == Provider::Tuta).then(crate::sync::tuta::api_host);
+        let (host, smtp) = match &tuta_host {
+            Some(h) => (h.as_str(), h.as_str()),
+            None => (host, smtp),
+        };
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             email: String::new(),
@@ -678,7 +716,7 @@ impl Account {
             incoming_host: host.into(),
             incoming_port: match provider {
                 Provider::Pop3 => 995,
-                Provider::Proton | Provider::Jmap | Provider::Ews => 443,
+                Provider::Proton | Provider::Jmap | Provider::Ews | Provider::Tuta => 443,
                 _ => 993,
             },
             smtp_host: smtp.into(),
@@ -690,6 +728,7 @@ impl Account {
                 Provider::Gmail => Service::Gmail,
                 Provider::Outlook => Service::Outlook,
                 Provider::Proton => Service::Proton,
+                Provider::Tuta => Service::Tuta,
                 _ => Service::Other,
             },
             incoming_starttls: false,
@@ -783,6 +822,10 @@ impl Account {
     /// Whether it is an Exchange Server account (Exchange Web Services).
     pub fn ews(&self) -> bool {
         self.provider == Provider::Ews
+    }
+    /// Whether it is a Tuta account, read and sent through Tuta's API.
+    pub fn tuta(&self) -> bool {
+        self.provider == Provider::Tuta
     }
     /// Whether it can present a TLS client certificate to its servers
     /// (`sync::client_tls`): IMAP, POP3, JMAP and Exchange Server accounts,
@@ -916,7 +959,7 @@ impl Account {
             !self.incoming_starttls
                 || !matches!(
                     self.provider,
-                    Provider::Proton | Provider::Jmap | Provider::Ews
+                    Provider::Proton | Provider::Jmap | Provider::Ews | Provider::Tuta
                 ),
             t!("manage-model-starttls-is-only-used-for-imap")
         );
@@ -2235,6 +2278,17 @@ pub struct Secret {
     /// grant was signed with; later grants must be signed with it too.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub za_identity: String,
+    /// Tuta: the user's id. The session's access token is `access_token`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tuta_user: String,
+    /// Tuta: the passphrase key (base64), wrapped with a key only Tuta's
+    /// record of the session holds. The password itself isn't kept.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tuta_key: String,
+    /// Tuta: recipients' identity keys seen so far (JSON), so a changed
+    /// key is noticed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tuta_trust: String,
 }
 /// Says which secrets are there, never what they are: one printed for
 /// debugging (`{:?}`, an error's details) would otherwise put passwords
@@ -2254,6 +2308,8 @@ impl std::fmt::Debug for Secret {
             .field("proton_key", &kept(&self.proton_key))
             .field("za_keys", &kept(&self.za_keys))
             .field("za_identity", &self.za_identity)
+            .field("tuta_user", &self.tuta_user)
+            .field("tuta_key", &kept(&self.tuta_key))
             .finish()
     }
 }
@@ -2271,6 +2327,20 @@ impl Secret {
         self.access_token = saved.access_token.clone();
         self.refresh_token = saved.refresh_token.clone();
         self.proton_key = saved.key.clone();
+    }
+    pub(crate) fn tuta(&self) -> crate::sync::tuta::Saved {
+        crate::sync::tuta::Saved {
+            user_id: self.tuta_user.clone(),
+            access_token: self.access_token.clone(),
+            key: self.tuta_key.clone(),
+            trust: self.tuta_trust.clone(),
+        }
+    }
+    pub(crate) fn set_tuta(&mut self, saved: &crate::sync::tuta::Saved) {
+        self.tuta_user = saved.user_id.clone();
+        self.access_token = saved.access_token.clone();
+        self.tuta_key = saved.key.clone();
+        self.tuta_trust = saved.trust.clone();
     }
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -2808,6 +2878,7 @@ mod tests {
             Service::ICloud,
             Service::Zoho,
             Service::Proton,
+            Service::Tuta,
             Service::Other,
         ] {
             assert_eq!(none.token_offer(true), None, "{none:?}");

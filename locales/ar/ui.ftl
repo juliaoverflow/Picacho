@@ -555,3 +555,5 @@ ui-certificate-password-if-any = كلمة مرور ملف الشهادة، إن 
 ui-remote-content-loads-for = يُحمَّل المحتوى البعيد لـ { $sender } من الآن فصاعدًا
 ui-thats-not-an-address-or-domain = هذا ليس عنوانًا ولا نطاقًا.
 ui-text-encoding = ترميز النص…
+
+ui-open-your-tuta-account = افتح حساب Tuta الخاص بك

@@ -2111,3 +2111,28 @@ sync-dav-server-sign-in = Picacho がこのアプリに発行したユーザー�
 sync-dav-server-too-large = 大きすぎて受け付けられません。
 sync-dav-server-wrong-password = Picacho が発行したアプリパスワードではないか、取り消されています。
 sync-dav-server-not-answered = 要求に応答できませんでした。
+
+sync-tuta-tuta-ended-this-session-sign-in = Tuta がこのセッションを終了しました。もう一度サインインしてください。
+sync-tuta-couldnt-reach-tuta = Tuta に接続できませんでした: { $why }
+sync-tuta-tuta-doesnt-accept-this-version = Tuta はこのバージョンの Picacho を受け付けません。Picacho をアップデートしてください。
+sync-tuta-tuta-says-this-account-cant = Tuta によると、このアカウントは現在使用できません。
+sync-tuta-tuta-didnt-accept-that-email = Tuta はそのメールアドレスとパスワードを受け付けませんでした。
+sync-tuta-this-sign-in-has-ended = このサインインは終了しました。最初からやり直してください。
+sync-tuta-this-account-asks-for-a-security = このアカウントはセキュリティキーを求めていますが、Picacho は Tuta でセキュリティキーを使えません。Tuta の設定で認証アプリを追加してください。
+sync-tuta-enter-the-code-from-your = 認証アプリのコードを入力してください。
+sync-tuta-tuta-didnt-accept-that-code = Tuta はそのコードを受け付けませんでした。現在のコードを入力してください。
+sync-tuta-this-tuta-account-has-no = この Tuta アカウントにはメールボックスがありません。
+sync-tuta-that-folder-no-longer-exists = そのフォルダーは Tuta にもうありません。
+sync-tuta-that-attachment-is-no-longer = その添付ファイルは Tuta にもうありません。
+sync-tuta-the-message-couldnt-be-read = メッセージを読み取れませんでした。
+sync-tuta-isnt-one-of-this-tuta = { $from } はこの Tuta アカウントのアドレスではありません。
+sync-tuta-these-addresses-dont-exist = 次のアドレスは存在しません: { $addresses }
+sync-tuta-this-message-is-no-longer = このメッセージは Tuta にもうありません。
+
+sync-tuta-unavailable = この Picacho には Tuta のクライアントバージョンがないため、Tuta Mail を追加できません。設定 → 開発者で設定できます。
+
+sync-tuta-the-contact-couldnt-be-read = 連絡先を読み取れませんでした。
+sync-tuta-that-calendar-no-longer-exists = そのカレンダーは Tuta にもうありません。
+sync-tuta-the-event-couldnt-be-read = 予定を読み取れませんでした。
+
+sync-tuta-only-shares-with-tuta-users = { $address } は Tuta のアドレスではありません。Tuta はカレンダーを Tuta ユーザーとのみ共有します。

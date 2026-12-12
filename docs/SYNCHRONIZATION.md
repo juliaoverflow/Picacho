@@ -318,6 +318,20 @@ An account with `api` set reaches Gmail or Microsoft 365 through their APIs alon
 - Scheduled sending (Graph): a draft with PR_DEFERRED_SEND_TIME (`SystemTime 0x3FEF`), sent at once; Exchange holds it until then.
 - Import and sent copies (Graph): made as items from their parts with PR_MESSAGE_FLAGS set (no MSGFLAG_UNSENT) and the dates in PR_CLIENT_SUBMIT_TIME and PR_MESSAGE_DELIVERY_TIME, so they aren't drafts; signed or encrypted ones go as MIME.
 
+## Tuta
+
+- Identity: a mail's `IdTuple` (`{account}:tuta:{list}/{element}`), unchanged by moves; folder from its mail sets (system kind or custom folder), labels from label sets; thread `tuta:{conversation list}`.
+- Listing: a folder's mail-set entries, newest first, 100 a request (`folder_mails`); cached rows within the listed range that weren't listed are loaded by id, and removed when Tuta no longer has them.
+- Changes: read state, moves (system folders by kind, custom folders by id), labels, answered/forwarded (reply type), permanent delete. Stars, receipts and pins are local. Changes made offline queue and replay first.
+- Sending: the raw message goes through the library's submission pipeline (draft, then send; confidential when every recipient has Tuta keys). Copies sent through another server are imported into Sent; the import is asynchronous, so the copy appears with a later sync.
+- Push: the account's watcher holds Tuta's event channel (§9) open, through the account's proxy (`ProxyConnector`). Each batch says which folders gained or lost entries and which mails changed; those mailboxes are announced, and calendar events or contacts changing mark the account's PIM sources to be read again (`jmap_push::note_pim`, `refresh_pushed_pim`). The last batch per group is kept across reconnections, so batches missed meanwhile arrive first. A channel that fails three times within a minute gives way to asking for the inbox's newest entry every 30 seconds (`mailbox_signature`).
+- Drafts: as Proton's (`tuta:{list}/{element}` remote ids); a draft changed here is uploaded as a new draft and its old copy deleted.
+- Snoozes and notes: Picacho/Snoozed and Picacho at Tuta. A note is replaced only once Tuta filed the new one (imports are asynchronous).
+- Calendars: each calendar group the user is a member of (`tuta:{group}`), named by its group info, coloured by the user's settings root ({M}#972 group settings, written back when a colour is chosen here); events in the shown range (repeating and long ones always), grouped by UID into the series and its changed occurrences, exchanged as iCalendar (`calendar::ics`), versioned by the export's digest without `DTSTAMP`. Saving updates the series in place (Tuta recreates it when the start moves) and writes its changed occurrences again; a move deletes it from the old calendar. Invitations go by mail (iMIP). Sharing: the user's own calendars are shared with other Tuta users by group invitation (read, or read and write); the members listed are the group's members with a capability (their addresses read unencrypted from their group infos); changing someone's access removes and invites them again. Pending invitations aren't listed.
+- Contacts: the contact list, exchanged as vCard (`contacts::export_vcards`/`parse_vcards`), versioned by digest.
+- Quota: the customer's included and promotional storage (decimal GB) and the user's storage counter; not shown where the user can't read the customer (a member of another's).
+- Not offered by Tuta's protocol: free/busy, tasks, sharing address books, server-side search of encrypted mail.
+
 ## Exchange Web Services
 
 - Requests are SOAP with `RequestServerVersion` Exchange2010_SP2. NTLM and Negotiate authenticate a connection, so the client keeps one idle connection per host and each request carries its own handshake (NTLM: an empty-bodied NEGOTIATE, then AUTHENTICATE with the body), one request at a time per session so another thread can't take the connection between the legs. Only NTLMv2 answers are sent.

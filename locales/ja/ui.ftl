@@ -927,3 +927,5 @@ ui-remote-content-loads-for = 今後、{ $sender } からのリモートコン�
 ui-thats-not-an-address-or-domain = アドレスでもドメインでもありません。
 
 ui-text-encoding = テキストエンコーディング…
+
+ui-open-your-tuta-account = Tuta アカウントを開く

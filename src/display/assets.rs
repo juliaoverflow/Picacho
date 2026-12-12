@@ -593,6 +593,10 @@ fn brand(name: &str) -> Option<&'static [u8]> {
         "proton.svg" => {
             "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'><rect width='48' height='48' rx='12' fill='#6D4AFF'/><path d='M15 36V12h11a8 8 0 0 1 0 16h-5v8Z' fill='#fff'/><path d='M21 17h5a3 3 0 0 1 0 6h-5Z' fill='#6D4AFF'/></svg>"
         }
+        // Tuta's red with an envelope, not Tuta's own mark.
+        "tuta.svg" => {
+            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'><rect width='48' height='48' rx='12' fill='#D93951'/><rect x='10' y='14' width='28' height='20' rx='3' fill='#fff'/><path d='M11 16l13 10 13-10' fill='none' stroke='#D93951' stroke-width='2.6' stroke-linejoin='round'/></svg>"
+        }
         "other.svg" => {
             "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'><rect width='48' height='48' rx='12' fill='#8A94A6'/><circle cx='24' cy='24' r='5.5' fill='none' stroke='#fff' stroke-width='3'/><path d='M29.5 24v2.5a4 4 0 0 0 8 0V24a13.5 13.5 0 1 0-5.3 10.7' fill='none' stroke='#fff' stroke-width='3' stroke-linecap='round'/></svg>"
         }

@@ -130,6 +130,14 @@ impl Backend {
         // The Gmail API and Microsoft Graph: their pushes reach Picacho only
         // through a push relay (`relay_push`), so a small question every
         // half minute stands in, or every ten while the relay's pushes come.
+        // Tuta: its event channel, Tuta's own push.
+        if a.tuta() {
+            self.stop_watching(&a.id);
+            if let Some(w) = self.spawn_tuta_watch(a, Arc::new(changed)) {
+                self.keep_watcher(&self.watchers, &a.id, w);
+            }
+            return;
+        }
         // So for zero-access Pinal Mail: its inbox's mod-sequence.
         if a.native_api() || a.zero_access() {
             self.stop_watching(&a.id);
@@ -478,6 +486,121 @@ impl Backend {
             });
         spawned.ok().map(|handle| watcher.on(handle.thread()))
     }
+    /// Tuta: its event channel stands in for IDLE. One watcher per account
+    /// hears about every mailbox. A channel that keeps failing at once (a
+    /// proxy that won't hold it open) gives way to asking for the inbox's
+    /// newest mail every half minute.
+    fn spawn_tuta_watch(self: &Arc<Self>, a: &Account, changed: Changed) -> Option<Watcher> {
+        #[cfg(not(test))]
+        const POLL: Duration = Duration::from_secs(30);
+        #[cfg(test)]
+        const POLL: Duration = Duration::from_millis(50);
+        let watcher = Watcher {
+            stop: Arc::new(AtomicBool::new(false)),
+            socket: Arc::new(Mutex::new(None)),
+            mailbox: Mailbox::Standard(Folder::Inbox),
+            notifying: Arc::new(AtomicBool::new(true)),
+            thread: None,
+        };
+        let stop = watcher.stop.clone();
+        let backend = self.clone();
+        let a = a.clone();
+        let spawned = std::thread::Builder::new()
+            .name(format!("tuta-events-{}", a.id))
+            .spawn(move || {
+                let _route = crate::sync::proxy::scope(&a.id);
+                let mut state = Default::default();
+                let mut retry = FIRST_RETRY;
+                let mut quick_failures = 0;
+                while !stop.load(Ordering::Acquire) {
+                    let started = std::time::Instant::now();
+                    let followed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        backend.tuta_events(&a, &mut state, &stop, &*changed)
+                    }))
+                    .unwrap_or_else(|_| Err(anyhow::anyhow!("Tuta's events failed")));
+                    let Err(error) = followed else {
+                        break;
+                    };
+                    if stop.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let signed_out = error.downcast_ref::<AccessFailure>().is_some();
+                    if started.elapsed() > Duration::from_secs(60) {
+                        retry = FIRST_RETRY;
+                        quick_failures = 0;
+                    } else if !signed_out {
+                        quick_failures += 1;
+                    }
+                    if quick_failures >= 3 {
+                        backend.poll_signature(&a, &stop, &changed, POLL);
+                        return;
+                    }
+                    let wait = if signed_out { LONGEST_RETRY } else { retry };
+                    retry = (retry * 2).min(LONGEST_RETRY);
+                    if pause(&stop, wait) {
+                        break;
+                    }
+                    // Batches missed meanwhile come first when it reconnects;
+                    // the inbox is checked in case they don't.
+                    changed(Mailbox::Standard(Folder::Inbox));
+                }
+            });
+        spawned.ok().map(|handle| watcher.on(handle.thread()))
+    }
+    /// Follows a Tuta account's event channel until `stop`, saying which
+    /// mailboxes changed. Like IDLE, it only notices: the regular check syncs.
+    fn tuta_events(
+        &self,
+        a: &Account,
+        state: &mut safe_email_bridge::events::SyncState,
+        stop: &AtomicBool,
+        changed: &(dyn Fn(Mailbox) + Send + Sync),
+    ) -> Result<()> {
+        self.with_tuta(a, |s| {
+            s.follow_events(state, stop, &mut |heard| {
+                // Calendars and contacts kept on this account: read again on
+                // the window's next tick (`refresh_pushed_pim`).
+                super::jmap_push::note_pim(
+                    &a.id,
+                    crate::sync::jmap::Heard {
+                        calendars: heard.calendars,
+                        contacts: heard.contacts,
+                        ..Default::default()
+                    },
+                );
+                let mut boxes: Vec<Mailbox> = Vec::new();
+                if heard.sets_changed {
+                    boxes.push(Mailbox::Standard(Folder::Inbox));
+                }
+                let folders = s.folders();
+                for list in &heard.entry_lists {
+                    if let Some(b) = folders
+                        .iter()
+                        .find(|f| &f.entries == list)
+                        .and_then(super::tuta::mailbox_of)
+                    {
+                        boxes.push(b);
+                    }
+                }
+                // Where changed or deleted mails were (their rows alone).
+                let rows: Vec<String> = heard
+                    .mails
+                    .iter()
+                    .map(|id| super::tuta::row_id(a, id))
+                    .collect();
+                if let Ok(old) = self.store.summaries_by_ids(&rows) {
+                    boxes.extend(old.iter().map(|m| m.mailbox()));
+                }
+                let mut told: Vec<Mailbox> = Vec::new();
+                for b in boxes {
+                    if !told.contains(&b) && !stop.load(Ordering::Acquire) {
+                        changed(b.clone());
+                        told.push(b);
+                    }
+                }
+            })
+        })
+    }
     /// Something that changes whenever an API account's mail does.
     fn mailbox_signature(&self, a: &Account) -> Result<String> {
         if a.zero_access() {
@@ -486,6 +609,8 @@ impl Backend {
             self.with_gmail(a, |s| Ok(s.profile()?.history_id))
         } else if a.ews() {
             self.with_ews(a, |s| s.inbox_signature())
+        } else if a.tuta() {
+            self.with_tuta(a, |s| s.inbox_signature())
         } else {
             self.with_graph(a, |s| s.inbox_signature())
         }

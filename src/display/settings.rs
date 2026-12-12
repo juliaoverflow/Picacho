@@ -2454,8 +2454,8 @@ impl MailApp {
                 cx,
             ))
             // A JMAP server takes it as its submissions' BY parameter
-            // (RFC 8621 §7); Proton has no such option.
-            .when(a.provider != Provider::Proton, |rows| {
+            // (RFC 8621 §7); Proton and Tuta have no such option.
+            .when(a.provider != Provider::Proton && !a.tuta(), |rows| {
                 rows.row(
                     self.setting_row(
                         t!("settings-give-up-on-delivery-after"),
@@ -2483,7 +2483,7 @@ impl MailApp {
             // RFC 2852 §4: what a late message does, and a trace of its
             // way; only with a time limit.
             .when(
-                a.provider != Provider::Proton && a.deliver_within_hours > 0,
+                a.provider != Provider::Proton && !a.tuta() && a.deliver_within_hours > 0,
                 |rows| {
                     rows.row(
                         self.setting_row(
@@ -2517,16 +2517,19 @@ impl MailApp {
                     ))
                 },
             )
-            .when(a.provider != Provider::Proton && !a.gmail_api(), |rows| {
-                rows.row(self.switch_setting(
-                    t!("settings-let-the-server-send-scheduled-messages"),
-                    "",
-                    format!("server-send-later-{}", a.id),
-                    a.server_send_later,
-                    Action::ToggleServerSendLater(a.id.clone()),
-                    cx,
-                ))
-            });
+            .when(
+                a.provider != Provider::Proton && !a.tuta() && !a.gmail_api(),
+                |rows| {
+                    rows.row(self.switch_setting(
+                        t!("settings-let-the-server-send-scheduled-messages"),
+                        "",
+                        format!("server-send-later-{}", a.id),
+                        a.server_send_later,
+                        Action::ToggleServerSendLater(a.id.clone()),
+                        cx,
+                    ))
+                },
+            );
 
         let storage = Rows::new().when(a.provider != Provider::Pop3, |rows| {
             rows.row(

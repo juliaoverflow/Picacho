@@ -731,6 +731,11 @@ impl Backend {
                 s.import(raw, &label, mailbox.folder() == Folder::Sent)
                     .map(|_| ())
             }),
+            Provider::Tuta => self.with_tuta(a, |s| {
+                let folder = super::tuta::folder_for(&s.folders(), mailbox)?;
+                s.import(raw, &folder, mailbox.folder() == Folder::Sent)
+                    .map(drop)
+            }),
             Provider::Pop3 => {
                 let id = format!("{}:import:{}", a.id, uuid::Uuid::new_v4());
                 let mut m = parse_message(raw, a, &id, mailbox.folder(), "", 0)?;

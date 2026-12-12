@@ -57,6 +57,7 @@ pub enum Protocol {
     Graph,
     GmailApi,
     ProtonApi,
+    TutaApi,
     PinalApi,
     CalDav,
     CardDav,
@@ -80,6 +81,7 @@ impl Protocol {
             Self::Graph => "Microsoft Graph",
             Self::GmailApi => "Gmail API",
             Self::ProtonApi => "Proton API",
+            Self::TutaApi => "Tuta API",
             Self::PinalApi => "Pinal Mail API",
             Self::CalDav => "CalDAV",
             Self::CardDav => "CardDAV",
@@ -101,7 +103,12 @@ impl Protocol {
             Self::WebDav => Some(4918),
             Self::Ldap => Some(4511),
             Self::Feed => Some(5545),
-            Self::Ews | Self::Graph | Self::GmailApi | Self::ProtonApi | Self::PinalApi => None,
+            Self::Ews
+            | Self::Graph
+            | Self::GmailApi
+            | Self::ProtonApi
+            | Self::TutaApi
+            | Self::PinalApi => None,
         }
     }
 }

@@ -673,6 +673,8 @@ impl Backend {
                     thread.strip_prefix("graph:")
                 } else if a.ews() {
                     thread.strip_prefix("ews:")
+                } else if a.tuta() {
+                    thread.strip_prefix("tuta:")
                 } else {
                     None
                 };
@@ -684,6 +686,8 @@ impl Backend {
                     self.gmail_conversation(a, conversation)?
                 } else if a.graph() {
                     self.graph_conversation(a, conversation)?
+                } else if a.tuta() {
+                    self.tuta_conversation(a, conversation)?
                 } else {
                     self.ews_conversation(a, conversation)?
                 };

@@ -56,3 +56,5 @@ proton-login-hold-your-security-key-near-the = Поднесите ключ бе�
 proton-login-plug-in-your-security-key = Подключите ключ безопасности…
 
 proton-login-the-qr-code-couldnt-be-made = Не удалось создать QR-код.
+
+proton-login-enter-your-tuta-password = Введите пароль Tuta.

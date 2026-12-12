@@ -1667,3 +1667,19 @@ manage-ios-bridge-off = 先に「この iPhone のアプリに表示」をオン
 manage-ios-bridge-unavailable = 現在 iOS で許可されていません。
 manage-pim-move-wrong-kind = 同じ種類のコレクションを選んでください。
 manage-pim-move-read-only = そのコレクションは読み取り専用です。
+
+manage-model-tuta-password = Tuta のパスワード
+manage-model-picacho-signs-in-to-tuta = Picacho は Tuta に直接サインインします。メールはこのデバイス上で復号されます。
+manage-backend-sign-in-to-tuta-with-its = Tuta 独自の手順でサインインしてください。
+manage-tuta-the-folder-no-longer-exists-at = フォルダー「{ $name }」は Tuta にもうありません。
+manage-tuta-enter-your-tuta-password = Tuta のパスワードを入力してください。
+manage-tuta-that-tuta-account-doesnt-have = その Tuta アカウントには { $email } がありません。このアドレスが属するアカウントにサインインしてください。
+manage-tuta-this-message-isnt-from-tuta = このメッセージは Tuta のものではありません。
+manage-tuta-tuta-doesnt-move-mail-to = Tuta はメールを { $label } に移動しません。
+manage-tuta-a-draft-at-tuta-is-too = Tuta 上の下書きが大きすぎて、ここでは開けません。
+
+manage-calendar-tuta-doesnt-send-invitations = Tuta のサーバーは招待を送信しません。Picacho が Tuta のアドレスから送信します。
+manage-calendar-not-a-tuta-calendar = Tuta のカレンダーではありません。
+manage-contacts-only-tuta-accounts = この方法でカレンダーと連絡先をここに保持できるのは Tuta アカウントだけです。
+
+manage-calendar-tuta-shares-to-read-or-change = Tuta はカレンダーを閲覧または編集用に共有します。空き時間のみの共有はできません。

@@ -329,6 +329,9 @@ impl Backend {
         if a.provider == Provider::Proton {
             return self.snooze_proton(a, &current, until);
         }
+        if a.tuta() {
+            return self.snooze_tuta(a, &current, until);
+        }
         if a.zero_access() {
             return self.snooze_za(a, &current, until);
         }
@@ -463,6 +466,9 @@ impl Backend {
         let _operation = lock.lock().unwrap();
         if a.provider == Provider::Proton {
             return self.wake_due_proton(a);
+        }
+        if a.tuta() {
+            return self.wake_due_tuta(a);
         }
         if a.zero_access() {
             return self.wake_due_za(a);

@@ -56,3 +56,5 @@ proton-login-hold-your-security-key-near-the = セキュリティキーを iPhon
 proton-login-plug-in-your-security-key = セキュリティキーを差し込んでください…
 
 proton-login-the-qr-code-couldnt-be-made = QR コードを作成できませんでした。
+
+proton-login-enter-your-tuta-password = Tuta のパスワードを入力してください。

@@ -942,3 +942,5 @@ ui-remote-content-loads-for = Теперь внешнее содержимое �
 ui-thats-not-an-address-or-domain = Это не адрес и не домен.
 
 ui-text-encoding = Кодировка текста…
+
+ui-open-your-tuta-account = Открыть аккаунт Tuta

@@ -964,3 +964,5 @@ ui-remote-content-loads-for = Externe Inhalte werden ab jetzt für { $sender } g
 ui-thats-not-an-address-or-domain = Das ist keine Adresse und keine Domain.
 
 ui-text-encoding = Textkodierung …
+
+ui-open-your-tuta-account = Ihr Tuta-Konto öffnen

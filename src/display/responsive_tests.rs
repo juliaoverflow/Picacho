@@ -550,10 +550,10 @@ fn tokens_chosen_instead_of_the_browser_sign_in_with_them(cx: &mut TestAppContex
     }
 }
 
-/// The services are rows of three equal cards; Exchange, alone on the last
-/// row, is as wide as the others and centered under them.
+/// The services are rows of three equal cards; a shorter last row (Tuta and
+/// Exchange) keeps the cards' width and is centered under the others.
 #[gpui::test]
-fn a_service_alone_on_its_row_keeps_the_cards_width_centered(cx: &mut TestAppContext) {
+fn a_short_last_row_keeps_the_cards_width_centered(cx: &mut TestAppContext) {
     let (view, cx) = open(store(), cx);
     act(&view, Action::Start, cx);
     for (w, h) in [(1440., 1000.), (640., 480.), (360., 320.)] {
@@ -561,14 +561,18 @@ fn a_service_alone_on_its_row_keeps_the_cards_width_centered(cx: &mut TestAppCon
         let gmail = bounds(cx, "service-Gmail");
         let outlook = bounds(cx, "service-Outlook");
         let icloud = bounds(cx, "service-ICloud");
+        let tuta = bounds(cx, "service-Tuta");
         let exchange = bounds(cx, "service-Exchange");
+        for card in [tuta, exchange] {
+            assert!(
+                (card.size.width - gmail.size.width).abs() <= px(1.),
+                "{w}: {card:?} is not as wide as Gmail {gmail:?}"
+            );
+        }
+        let middle = (tuta.center().x + exchange.center().x) / 2.;
         assert!(
-            (exchange.size.width - gmail.size.width).abs() <= px(1.),
-            "{w}: Exchange {exchange:?} is not as wide as Gmail {gmail:?}"
-        );
-        assert!(
-            (exchange.center().x - outlook.center().x).abs() <= px(1.),
-            "{w}: Exchange {exchange:?} is not centered under {outlook:?}"
+            (middle - outlook.center().x).abs() <= px(1.),
+            "{w}: Tuta {tuta:?} and Exchange {exchange:?} aren't centered under {outlook:?}"
         );
         // The outer cards line up with the rows' edges.
         let fastmail = bounds(cx, "service-Fastmail");

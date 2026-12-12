@@ -13,6 +13,15 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Tuta Mail.** Add a Tuta account from the account list: Picacho signs
+  in to Tuta's API with your password and, if you use one, an
+  authenticator code. Mail is decrypted on your device, and mail you send
+  to other Tuta users is end-to-end encrypted. Folders, labels, read
+  state, moves, deleting, search, drafts, snoozing and sending work as in
+  Tuta's own apps, and new mail arrives as Tuta pushes it. Tuta's
+  calendars and contacts can be used too, with Tuta's colours, and your
+  calendars can be shared with other Tuta users. Storage used shows in the
+  account's settings. Stars stay on your device.
 - **Connected Apps: your calendars, tasks, notes and contacts in other
   apps on the same device.** Settings → Connected Apps lets Thunderbird,
   Evolution, KDE, macOS Calendar and Contacts, DAVx⁵, jtx Board and other

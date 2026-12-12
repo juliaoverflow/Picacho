@@ -216,3 +216,14 @@ developer-tab-general = Общие
 developer-tab-logs = Журналы
 
 developer-logs-title = Журналы
+
+app-config-group-tuta = Tuta Mail
+app-config-tuta-client-version = Версия клиента
+app-config-tuta-client-name = Имя клиента
+app-config-tuta-platform = Переопределение платформы
+app-config-tuta-api = Сервер API
+app-config-tuta-mail-namespace = Пространство имён почты
+app-config-tuta-system-sender = Системный отправитель
+app-config-invalid-mail-namespace = содержит не только строчные латинские буквы.
+app-config-invalid-address = не является адресом электронной почты.
+app-config-invalid-tuta-platform = не linux, macos, windows, android, ios или web.

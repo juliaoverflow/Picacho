@@ -986,3 +986,5 @@ ui-remote-content-loads-for = Le contenu distant se charge désormais pour { $se
 ui-thats-not-an-address-or-domain = Ce n'est ni une adresse ni un domaine.
 
 ui-text-encoding = Encodage du texte…
+
+ui-open-your-tuta-account = Ouvrir votre compte Tuta

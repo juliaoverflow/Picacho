@@ -216,3 +216,14 @@ developer-tab-general = Allgemein
 developer-tab-logs = Protokolle
 
 developer-logs-title = Protokolle
+
+app-config-group-tuta = Tuta Mail
+app-config-tuta-client-version = Client-Version
+app-config-tuta-client-name = Client-Name
+app-config-tuta-platform = Plattform überschreiben
+app-config-tuta-api = API-Server
+app-config-tuta-mail-namespace = Mail-Namensraum
+app-config-tuta-system-sender = Systemabsender
+app-config-invalid-mail-namespace = besteht nicht nur aus Kleinbuchstaben.
+app-config-invalid-address = ist keine E-Mail-Adresse.
+app-config-invalid-tuta-platform = ist nicht linux, macos, windows, android, ios oder web.

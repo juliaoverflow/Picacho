@@ -106,6 +106,7 @@ fn provider_name(provider: Provider) -> &'static str {
         Provider::Proton => "proton",
         Provider::Jmap => "jmap",
         Provider::Ews => "ews",
+        Provider::Tuta => "tuta",
     }
 }
 

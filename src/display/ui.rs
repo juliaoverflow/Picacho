@@ -10404,7 +10404,7 @@ impl MailApp {
                 a.api = self.setup_api && matches!(a.provider, Provider::Gmail | Provider::Outlook);
                 a
             }
-            SignIn::Password | SignIn::Proton => {
+            SignIn::Password | SignIn::Proton | SignIn::Tuta => {
                 let mut a = self
                     .service
                     .account(&email)
@@ -10504,7 +10504,7 @@ impl MailApp {
         if self.connecting {
             return;
         }
-        if self.service == Service::Proton {
+        if self.service.sign_in().stepped() {
             return self.proton_continue(None, cx);
         }
         let a = self.setup_account(cx);
@@ -15905,6 +15905,7 @@ impl MailApp {
             Service::Fastmail => "fastmail",
             Service::Zoho => "zoho",
             Service::ProtonBridge | Service::Proton => "proton",
+            Service::Tuta => "tuta",
             Service::Exchange => "exchange",
             _ => "other",
         };
@@ -16059,10 +16060,14 @@ impl MailApp {
                 .into_any_element();
         }
         // Proton's steps after the password replace the form.
-        if self.service == Service::Proton
+        if self.service.sign_in().stepped()
             && let Some(step) = self.proton_step_view(false, cx)
         {
             return step;
+        }
+        // A build without a Tuta client version: why, and nothing to fill in.
+        if self.service == Service::Tuta && !crate::sync::tuta::available() {
+            return notice_box(crate::sync::tuta::unavailable(), c).into_any_element();
         }
         let mut content = div().flex().flex_col().gap_4();
         if matches!(self.service, Service::Proton | Service::ProtonBridge) {
@@ -16305,6 +16310,8 @@ impl MailApp {
                                 "password-help",
                                 if self.service == Service::Proton {
                                     t!("ui-open-your-proton-account")
+                                } else if self.service == Service::Tuta {
+                                    t!("ui-open-your-tuta-account")
                                 } else {
                                     t!("ui-make-one-now")
                                 },
@@ -16324,7 +16331,7 @@ impl MailApp {
             );
         }
         // Proton's API has no server settings to change.
-        if !self.manual && self.service != Service::Proton {
+        if !self.manual && !self.service.sign_in().stepped() {
             content = content.child(div().flex().justify_end().child(self.link(
                 "setup-manual",
                 t!("ui-server-settings"),
@@ -16462,7 +16469,7 @@ impl MailApp {
             ),
             // Proton's steps after the password name themselves.
             Step::Credentials
-                if self.service == Service::Proton && self.proton_heading().is_some() =>
+                if self.service.sign_in().stepped() && self.proton_heading().is_some() =>
             {
                 let (title, about) = self.proton_heading().unwrap_or_default();
                 (title.into(), about.into())
@@ -16652,9 +16659,15 @@ impl MailApp {
             ),
             Step::Provider => None,
             Step::Credentials if browser && self.connecting => None,
+            // Nothing to submit: the form is only the notice why.
+            Step::Credentials
+                if self.service == Service::Tuta && !crate::sync::tuta::available() =>
+            {
+                None
+            }
             // A security key alone: its own buttons.
             Step::Credentials
-                if self.service == Service::Proton && self.proton_submit_label().is_none() =>
+                if self.service.sign_in().stepped() && self.proton_submit_label().is_none() =>
             {
                 None
             }
@@ -17180,7 +17193,7 @@ impl MailApp {
             (
                 if let Some(label) = self
                     .proton_submit_label()
-                    .filter(|_| self.service == Service::Proton)
+                    .filter(|_| self.service.sign_in().stepped())
                 {
                     label
                 } else if self.connecting && self.sign_in_step == SignInStep::Verifying {

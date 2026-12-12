@@ -21,11 +21,11 @@ pub(super) enum ShareKind {
 
 impl ShareKind {
     /// The access it can be given where it's shared: free-busy is a
-    /// calendar's, and some services share address books only to read and
-    /// write.
-    fn choices(self, backend: &crate::manage::backend::Backend) -> Vec<Access> {
+    /// calendar's (where its service has it), and some services share
+    /// address books only to read and write.
+    fn choices(self, backend: &crate::manage::backend::Backend, href: &str) -> Vec<Access> {
         match self {
-            Self::Calendar => vec![Access::FreeBusy, Access::Read, Access::ReadWrite],
+            Self::Calendar => backend.calendar_access(href),
             Self::AddressBook => backend.address_book_access(),
         }
     }
@@ -445,7 +445,7 @@ impl MailApp {
                     // Share again closes it.
                     self.sharing = None;
                 } else {
-                    let choices = kind.choices(&self.backend);
+                    let choices = kind.choices(&self.backend, &href);
                     let access = if choices.contains(&Access::Read) {
                         Access::Read
                     } else {

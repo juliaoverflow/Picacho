@@ -138,3 +138,14 @@ developer-preview-bad-inset = 上方和下方的留白都必须是 0 到 200 之
 developer-tab-general = 一般
 developer-tab-logs = 记录
 developer-logs-title = 记录
+
+app-config-group-tuta = Tuta Mail
+app-config-tuta-client-version = 客户端版本
+app-config-tuta-client-name = 客户端名称
+app-config-tuta-platform = 平台覆盖
+app-config-tuta-api = API 服务器
+app-config-tuta-mail-namespace = 邮件命名空间
+app-config-tuta-system-sender = 系统发件人
+app-config-invalid-mail-namespace = 不全是小写字母。
+app-config-invalid-address = 不是电子邮件地址。
+app-config-invalid-tuta-platform = 不是 linux、macos、windows、android、ios 或 web。

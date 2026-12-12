@@ -1185,6 +1185,10 @@ pub struct Server {
     /// mail account's session and keys: that account's id.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub proton_account: String,
+    /// Contacts kept by Tuta, reached through a Tuta mail account's session
+    /// and keys: that account's id.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tuta_account: String,
     /// Contacts kept sealed by Pinal Mail, reached through a zero-access
     /// Pinal account's sign-in and keys (`sync::za`): that account's id.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -1206,6 +1210,7 @@ impl Server {
             &self.ews_account,
             &self.google_account,
             &self.proton_account,
+            &self.tuta_account,
             &self.pinal_account,
         ]
         .into_iter()

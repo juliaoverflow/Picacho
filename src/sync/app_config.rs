@@ -1,6 +1,6 @@
 //! Settings → Developer → Config: the values a build normally takes from
 //! its environment (`.env`, see `.env.example`) — sign-in registrations,
-//! Pinal's servers, Proton's app registrations, the Firebase project for
+//! Pinal's servers, Proton's and Tuta's app registrations, the Firebase project for
 //! Proton's push, and the translation services' keys — set or changed in the
 //! app.
 //!
@@ -10,7 +10,8 @@
 //!    empty, it is turned off, even where the build has one);
 //! 2. else the environment's when the app runs, where that is read (always
 //!    for the translation services, as before; in development builds only
-//!    for sign-ins, servers and Firebase; never for Proton's registrations);
+//!    for sign-ins, servers and Firebase; never for Proton's and Tuta's
+//!    registrations);
 //! 3. else the value compiled in when the app was built (`option_env!`).
 //!
 //! So the build's (and environment's) value is each setting's default,
@@ -42,13 +43,14 @@ pub enum Group {
     Proton,
     ProtonPush,
     ProtonPass,
+    Tuta,
     Firebase,
     Translation,
     LocalAi,
 }
 
 impl Group {
-    pub const ALL: [Group; 12] = [
+    pub const ALL: [Group; 13] = [
         Group::Google,
         Group::Microsoft,
         Group::Fastmail,
@@ -58,6 +60,7 @@ impl Group {
         Group::Proton,
         Group::ProtonPush,
         Group::ProtonPass,
+        Group::Tuta,
         Group::Firebase,
         Group::Translation,
         Group::LocalAi,
@@ -304,6 +307,57 @@ pub static KEYS: &[Key] = &[
         Never,
         false,
         "web"
+    ),
+    // Tuta Mail (`sync::tuta`): the client version Tuta sees (`cv`), which
+    // Tuta refuses when it finds it too old, so it's the build's to set;
+    // without one, Tuta Mail isn't offered. The name and platform it sees,
+    // and in development builds the server, its mail namespace and its
+    // system sender, for a test deployment.
+    key!(
+        "PICACHO_TUTA_CLIENT_VERSION",
+        Tuta,
+        Never,
+        false,
+        "300.250901.0"
+    ),
+    key!(
+        "PICACHO_TUTA_CLIENT_NAME",
+        Tuta,
+        Never,
+        false,
+        "Picacho",
+        Some("Picacho")
+    ),
+    key!(
+        "PICACHO_TUTA_PLATFORM_OVERRIDE",
+        Tuta,
+        Never,
+        false,
+        "linux"
+    ),
+    key!(
+        "PICACHO_TUTA_API",
+        Tuta,
+        Development,
+        false,
+        "https://app.tuta.com",
+        Some("https://app.tuta.com")
+    ),
+    key!(
+        "PICACHO_TUTA_MAIL_NAMESPACE",
+        Tuta,
+        Development,
+        false,
+        "tutanota",
+        Some("tutanota")
+    ),
+    key!(
+        "PICACHO_TUTA_SYSTEM_SENDER",
+        Tuta,
+        Development,
+        false,
+        "system@tutanota.de",
+        Some("system@tutanota.de")
     ),
     key!(
         "PICACHO_PROTON_FCM_API_KEY",
@@ -592,7 +646,10 @@ pub fn check(name: &str, value: &str) -> Result<()> {
         bail!("{name}: {}", t!("app-config-invalid-text"));
     }
     match name {
-        "PICACHO_PINAL_ACCOUNTS" | "PICACHO_PINAL_MAIL_API" | "PICACHO_MODELS_URL" => {
+        "PICACHO_PINAL_ACCOUNTS"
+        | "PICACHO_PINAL_MAIL_API"
+        | "PICACHO_MODELS_URL"
+        | "PICACHO_TUTA_API" => {
             let url = url::Url::parse(value)
                 .map_err(|_| anyhow::anyhow!("{name}: {}", t!("app-config-invalid-url")))?;
             if !matches!(url.scheme(), "https" | "http") || url.host_str().is_none() {
@@ -611,6 +668,27 @@ pub fn check(name: &str, value: &str) -> Result<()> {
         "PICACHO_PUSH_RELAY" => {
             if crate::sync::push_relay::relay_origin(value).is_err() {
                 bail!("{name}: {}", t!("app-config-invalid-push-relay"));
+            }
+        }
+        // It's in the paths and the keys' derivation context: lower-case
+        // letters only (§3.2).
+        "PICACHO_TUTA_MAIL_NAMESPACE" => {
+            if value.len() > 32 || !value.chars().all(|c| c.is_ascii_lowercase()) {
+                bail!("{name}: {}", t!("app-config-invalid-mail-namespace"));
+            }
+        }
+        "PICACHO_TUTA_SYSTEM_SENDER" => {
+            let ok = value
+                .split_once('@')
+                .is_some_and(|(user, domain)| !user.is_empty() && domain.contains('.'))
+                && !value.contains(char::is_whitespace);
+            if !ok {
+                bail!("{name}: {}", t!("app-config-invalid-address"));
+            }
+        }
+        "PICACHO_TUTA_PLATFORM_OVERRIDE" => {
+            if crate::sync::tuta::platform_named(value).is_none() {
+                bail!("{name}: {}", t!("app-config-invalid-tuta-platform"));
             }
         }
         // An app key is letters and digits.

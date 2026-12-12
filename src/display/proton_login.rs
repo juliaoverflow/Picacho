@@ -6,6 +6,9 @@
 //!
 //! "Proton Mail" in the service list has two tabs: Direct (Proton's API,
 //! these steps) and Bridge (Proton Mail Bridge's password).
+//!
+//! Tuta Mail signs in with the same steps: the password, then an
+//! authenticator's code where the account has one.
 use super::*;
 use crate::manage::backend::{KeyMethod, KeyPrompt, NeedsPin, ProtonNext};
 
@@ -53,12 +56,25 @@ impl MailApp {
                         (a, taken)
                     }
                 };
+                let tuta = account.tuta();
                 if password.is_empty() {
-                    self.notice(t!("proton-login-enter-your-proton-password"), true, cx);
+                    self.notice(
+                        if tuta {
+                            t!("proton-login-enter-your-tuta-password")
+                        } else {
+                            t!("proton-login-enter-your-proton-password")
+                        },
+                        true,
+                        cx,
+                    );
                     return;
                 }
                 self.start_proton(reconnect, cx, move |b, cancel| {
-                    b.proton_begin(&account, password, &taken, cancel)
+                    if tuta {
+                        b.tuta_begin(&account, password, &taken, cancel)
+                    } else {
+                        b.proton_begin(&account, password, &taken, cancel)
+                    }
                 });
             }
             Some(ProtonStage::SecondFactor { code, key, .. }) => {
@@ -78,7 +94,14 @@ impl MailApp {
                     );
                     return;
                 }
-                self.start_proton(reconnect, cx, move |b, cancel| b.proton_code(typed, cancel));
+                let tuta = self.stepping_tuta(reconnect.as_deref());
+                self.start_proton(reconnect, cx, move |b, cancel| {
+                    if tuta {
+                        b.tuta_code(typed, cancel)
+                    } else {
+                        b.proton_code(typed, cancel)
+                    }
+                });
             }
             Some(ProtonStage::MailboxPassword) => {
                 let password = value(MAILBOX_PASSWORD, cx);
@@ -142,6 +165,7 @@ impl MailApp {
                 cx,
                 |b| {
                     b.proton_abandon();
+                    b.tuta_abandon();
                     Ok(())
                 },
                 |_, _, _| {},
@@ -155,11 +179,19 @@ impl MailApp {
                 if self
                     .accounts
                     .iter()
-                    .any(|a| &a.id == id && a.service == Service::Proton) =>
+                    .any(|a| &a.id == id && a.service.sign_in().stepped()) =>
             {
                 Some(id.clone())
             }
             _ => None,
+        }
+    }
+    /// Whether the stepped sign-in on screen is Tuta's (the account being
+    /// signed in to again, or the service being added).
+    fn stepping_tuta(&self, reconnect: Option<&str>) -> bool {
+        match reconnect {
+            Some(id) => self.accounts.iter().any(|a| a.id == id && a.tuta()),
+            None => self.service == Service::Tuta,
         }
     }
     pub(super) fn start_proton(

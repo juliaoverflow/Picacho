@@ -1268,3 +1268,28 @@ sync-dav-server-sign-in = התחברו עם שם המשתמש וסיסמת הא�
 sync-dav-server-too-large = זה גדול מדי.
 sync-dav-server-wrong-password = זו לא סיסמת אפליקציה ש-Picacho נתן, או שהיא בוטלה.
 sync-dav-server-not-answered = לא ניתן היה לענות לבקשה.
+
+sync-tuta-tuta-ended-this-session-sign-in = Tuta סיימה את ההפעלה הזו. יש להתחבר שוב.
+sync-tuta-couldnt-reach-tuta = לא ניתן להגיע ל-Tuta: { $why }
+sync-tuta-tuta-doesnt-accept-this-version = Tuta לא מקבלת את הגרסה הזו של Picacho. יש לעדכן את Picacho.
+sync-tuta-tuta-says-this-account-cant = לפי Tuta, אי אפשר להשתמש בחשבון הזה כרגע.
+sync-tuta-tuta-didnt-accept-that-email = Tuta לא קיבלה את כתובת הדוא״ל והסיסמה האלה.
+sync-tuta-this-sign-in-has-ended = ההתחברות הזו הסתיימה. יש להתחיל מחדש.
+sync-tuta-this-account-asks-for-a-security = החשבון הזה דורש מפתח אבטחה, ש-Picacho לא יכול להשתמש בו עם Tuta. יש להוסיף אפליקציית אימות בהגדרות של Tuta.
+sync-tuta-enter-the-code-from-your = יש להזין את הקוד מאפליקציית האימות.
+sync-tuta-tuta-didnt-accept-that-code = Tuta לא קיבלה את הקוד הזה. יש להזין את הקוד הנוכחי.
+sync-tuta-this-tuta-account-has-no = לחשבון Tuta הזה אין תיבת דואר.
+sync-tuta-that-folder-no-longer-exists = התיקייה הזו כבר לא קיימת ב-Tuta.
+sync-tuta-that-attachment-is-no-longer = הקובץ המצורף הזה כבר לא נמצא ב-Tuta.
+sync-tuta-the-message-couldnt-be-read = לא ניתן לקרוא את ההודעה.
+sync-tuta-isnt-one-of-this-tuta = { $from } אינה אחת מהכתובות של חשבון Tuta הזה.
+sync-tuta-these-addresses-dont-exist = הכתובות האלה לא קיימות: { $addresses }
+sync-tuta-this-message-is-no-longer = ההודעה הזו כבר לא נמצאת ב-Tuta.
+
+sync-tuta-unavailable = בעותק הזה של Picacho אין גרסת לקוח של Tuta, ולכן אי אפשר להוסיף את Tuta Mail. אפשר להגדיר אותה בהגדרות ← מפתחים.
+
+sync-tuta-the-contact-couldnt-be-read = לא ניתן לקרוא את איש הקשר.
+sync-tuta-that-calendar-no-longer-exists = לוח השנה הזה כבר לא קיים ב-Tuta.
+sync-tuta-the-event-couldnt-be-read = לא ניתן לקרוא את האירוע.
+
+sync-tuta-only-shares-with-tuta-users = { $address } אינה כתובת Tuta. ‏Tuta משתפת לוחות שנה רק עם משתמשי Tuta.

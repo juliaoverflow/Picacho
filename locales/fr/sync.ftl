@@ -2192,3 +2192,28 @@ sync-dav-server-sign-in = Connectez-vous avec le nom d'utilisateur et le mot de 
 sync-dav-server-too-large = C'est trop volumineux.
 sync-dav-server-wrong-password = Ce n'est pas un mot de passe d'app donné par Picacho, ou il a été révoqué.
 sync-dav-server-not-answered = La requête n'a pas pu recevoir de réponse.
+
+sync-tuta-tuta-ended-this-session-sign-in = Tuta a mis fin à cette session. Reconnectez-vous.
+sync-tuta-couldnt-reach-tuta = Impossible de joindre Tuta : { $why }
+sync-tuta-tuta-doesnt-accept-this-version = Tuta n'accepte pas cette version de Picacho. Mettez Picacho à jour.
+sync-tuta-tuta-says-this-account-cant = Selon Tuta, ce compte ne peut pas être utilisé pour l'instant.
+sync-tuta-tuta-didnt-accept-that-email = Tuta n'a pas accepté cette adresse e-mail et ce mot de passe.
+sync-tuta-this-sign-in-has-ended = Cette connexion est terminée. Recommencez.
+sync-tuta-this-account-asks-for-a-security = Ce compte demande une clé de sécurité, que Picacho ne peut pas utiliser avec Tuta. Ajoutez une application d'authentification dans les réglages de Tuta.
+sync-tuta-enter-the-code-from-your = Saisissez le code de votre application d'authentification.
+sync-tuta-tuta-didnt-accept-that-code = Tuta n'a pas accepté ce code. Saisissez le code actuel.
+sync-tuta-this-tuta-account-has-no = Ce compte Tuta n'a pas de boîte aux lettres.
+sync-tuta-that-folder-no-longer-exists = Ce dossier n'existe plus chez Tuta.
+sync-tuta-that-attachment-is-no-longer = Cette pièce jointe n'est plus chez Tuta.
+sync-tuta-the-message-couldnt-be-read = Le message n'a pas pu être lu.
+sync-tuta-isnt-one-of-this-tuta = { $from } n'est pas une adresse de ce compte Tuta.
+sync-tuta-these-addresses-dont-exist = Ces adresses n'existent pas : { $addresses }
+sync-tuta-this-message-is-no-longer = Ce message n'est plus chez Tuta.
+
+sync-tuta-unavailable = Cette copie de Picacho n'a pas de version de client Tuta : Tuta Mail ne peut pas être ajouté. Vous pouvez en définir une dans Réglages → Développeur.
+
+sync-tuta-the-contact-couldnt-be-read = Le contact n'a pas pu être lu.
+sync-tuta-that-calendar-no-longer-exists = Ce calendrier n'existe plus chez Tuta.
+sync-tuta-the-event-couldnt-be-read = L'événement n'a pas pu être lu.
+
+sync-tuta-only-shares-with-tuta-users = { $address } n'est pas une adresse Tuta. Tuta partage les calendriers avec ses utilisateurs uniquement.

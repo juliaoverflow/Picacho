@@ -480,3 +480,5 @@ ui-certificate-password-if-any = 凭证文件的密码（如果有）
 ui-remote-content-loads-for = 之后会加载 { $sender } 的远程内容
 ui-thats-not-an-address-or-domain = 这不是地址或域名。
 ui-text-encoding = 文字编码…
+
+ui-open-your-tuta-account = 打开你的 Tuta 账户

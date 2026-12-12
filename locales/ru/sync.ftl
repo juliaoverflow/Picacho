@@ -2169,3 +2169,28 @@ sync-dav-server-sign-in = Войдите с именем пользовател�
 sync-dav-server-too-large = Слишком большой объём.
 sync-dav-server-wrong-password = Это не пароль приложения от Picacho, или он отозван.
 sync-dav-server-not-answered = Не удалось ответить на запрос.
+
+sync-tuta-tuta-ended-this-session-sign-in = Tuta завершила этот сеанс. Войдите снова.
+sync-tuta-couldnt-reach-tuta = Не удалось связаться с Tuta: { $why }
+sync-tuta-tuta-doesnt-accept-this-version = Tuta не принимает эту версию Picacho. Обновите Picacho.
+sync-tuta-tuta-says-this-account-cant = По словам Tuta, этот аккаунт сейчас нельзя использовать.
+sync-tuta-tuta-didnt-accept-that-email = Tuta не приняла этот адрес и пароль.
+sync-tuta-this-sign-in-has-ended = Этот вход завершён. Начните заново.
+sync-tuta-this-account-asks-for-a-security = Этот аккаунт требует ключ безопасности, который Picacho не может использовать с Tuta. Добавьте приложение-аутентификатор в настройках Tuta.
+sync-tuta-enter-the-code-from-your = Введите код из приложения-аутентификатора.
+sync-tuta-tuta-didnt-accept-that-code = Tuta не приняла этот код. Введите текущий.
+sync-tuta-this-tuta-account-has-no = У этого аккаунта Tuta нет почтового ящика.
+sync-tuta-that-folder-no-longer-exists = Этой папки больше нет в Tuta.
+sync-tuta-that-attachment-is-no-longer = Этого вложения больше нет в Tuta.
+sync-tuta-the-message-couldnt-be-read = Не удалось прочитать сообщение.
+sync-tuta-isnt-one-of-this-tuta = { $from } не является адресом этого аккаунта Tuta.
+sync-tuta-these-addresses-dont-exist = Этих адресов не существует: { $addresses }
+sync-tuta-this-message-is-no-longer = Этого сообщения больше нет в Tuta.
+
+sync-tuta-unavailable = В этой копии Picacho нет версии клиента Tuta, поэтому Tuta Mail нельзя добавить. Её можно задать в Настройки → Разработчик.
+
+sync-tuta-the-contact-couldnt-be-read = Не удалось прочитать контакт.
+sync-tuta-that-calendar-no-longer-exists = Этого календаря больше нет в Tuta.
+sync-tuta-the-event-couldnt-be-read = Не удалось прочитать событие.
+
+sync-tuta-only-shares-with-tuta-users = { $address } — не адрес Tuta. Tuta делится календарями только с пользователями Tuta.

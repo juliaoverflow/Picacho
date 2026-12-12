@@ -58,7 +58,7 @@ impl Backend {
         }
         if matches!(
             a.provider,
-            Provider::Proton | Provider::Jmap | Provider::Ews
+            Provider::Proton | Provider::Jmap | Provider::Ews | Provider::Tuta
         ) || a.native_api()
             || a.zero_access()
         {

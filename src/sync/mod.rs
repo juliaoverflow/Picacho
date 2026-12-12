@@ -96,6 +96,8 @@ pub(crate) mod transport;
 /// Certificate authorities and server exceptions trusted beyond the
 /// system's (Settings → Network → Certificates).
 pub mod trust;
+/// Tuta Mail through Tuta's own API.
+pub(crate) mod tuta;
 pub(crate) mod tzdist;
 pub(crate) mod webpush;
 pub(crate) mod websocket;

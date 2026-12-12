@@ -116,6 +116,8 @@ mod pim_sharing;
 pub mod pim_sources;
 #[path = "proton.rs"]
 mod proton;
+#[path = "tuta.rs"]
+mod tuta;
 pub use proton::ProtonDriveSharer;
 #[path = "proton_push.rs"]
 mod proton_push;
@@ -659,6 +661,11 @@ pub struct Backend {
     proton_push_failures: Mutex<HashMap<String, String>>,
     /// Called when those change; see `on_proton_push_change`.
     proton_push_change: Mutex<Option<proton_push::ProtonPushChange>>,
+    /// Signed-in Tuta sessions (keys unlocked) by account, in memory only;
+    /// see `tuta.rs`.
+    tuta: Mutex<HashMap<String, Arc<crate::sync::tuta::Session>>>,
+    /// A Tuta sign-in waiting for its second factor; see `tuta_begin`.
+    tuta_login: Mutex<Option<tuta::TutaLogin>>,
     /// Signed-in JMAP sessions by account, in memory only, with when their
     /// access token expires (0 for a password); see `jmap.rs`.
     jmap: Mutex<HashMap<String, (Arc<crate::sync::jmap::Session>, i64)>>,
@@ -743,6 +750,8 @@ impl Backend {
             proton: Mutex::new(HashMap::new()),
             proton_opening: Mutex::new(HashMap::new()),
             proton_login: Mutex::new(None),
+            tuta: Mutex::new(HashMap::new()),
+            tuta_login: Mutex::new(None),
             proton_pass_session: Mutex::new(None),
             proton_prompt: Arc::new(Mutex::new(KeyPrompt::Idle)),
             proton_notice: Mutex::new(None),
@@ -940,6 +949,10 @@ impl Backend {
         ensure!(
             account.provider != Provider::Proton,
             t!("manage-backend-sign-in-to-proton-with-its")
+        );
+        ensure!(
+            account.provider != Provider::Tuta,
+            t!("manage-backend-sign-in-to-tuta-with-its")
         );
         if account.service == crate::manage::model::Service::Pinal {
             let before = account.clone();
@@ -1417,6 +1430,15 @@ impl Backend {
             .filter(|a| a.provider == Provider::Proton)
         {
             self.forget_proton(&a);
+        }
+        if let Some(a) = self
+            .store
+            .accounts()
+            .ok()
+            .and_then(|all| all.into_iter().find(|a| a.id == id))
+            .filter(|a| a.tuta())
+        {
+            self.forget_tuta(&a);
         }
         self.gmail.lock().unwrap().remove(id);
         self.graph.lock().unwrap().remove(id);
@@ -2268,6 +2290,9 @@ impl Backend {
         if a.provider == Provider::Proton {
             return self.sync_proton(a, mailbox, limit);
         }
+        if a.tuta() {
+            return self.sync_tuta(a, mailbox, limit);
+        }
         if a.zero_access() {
             return self.sync_za(a, mailbox, limit);
         }
@@ -2773,6 +2798,9 @@ impl Backend {
         }
         if a.provider == Provider::Proton {
             return self.catalog_proton(a, mailbox, batch);
+        }
+        if a.tuta() {
+            return self.catalog_tuta(a, mailbox, batch);
         }
         if a.zero_access() {
             return self.catalog_za(a, mailbox, batch);
@@ -3545,6 +3573,7 @@ impl Backend {
                 Prefetch::Whole => mails,
                 Prefetch::Text
                     if a.provider == Provider::Proton
+                        || a.tuta()
                         || a.provider == Provider::Jmap
                         || a.native_api()
                         || a.ews() =>
@@ -3563,7 +3592,7 @@ impl Backend {
             let limit = match a.provider {
                 // Read one at a time (`read`), as the APIs give them.
                 _ if a.native_api() || a.ews() || a.zero_access() => 0,
-                Provider::Proton | Provider::Jmap => MAX_MESSAGE,
+                Provider::Proton | Provider::Jmap | Provider::Tuta => MAX_MESSAGE,
                 _ => large::CHUNK,
             };
             let (small, large): (Vec<Mail>, Vec<Mail>) =
@@ -3572,6 +3601,7 @@ impl Backend {
             let fetched = match a.provider {
                 _ if a.native_api() || a.ews() || a.zero_access() => Ok(0),
                 Provider::Proton => self.fetch_sources_proton(a, &small, cancel),
+                Provider::Tuta => self.fetch_sources_tuta(a, &small, cancel),
                 Provider::Jmap => self.fetch_sources_jmap(a, &small, cancel),
                 _ => self.fetch_sources_for_parcels(a, &small, cancel),
             };
@@ -3652,8 +3682,9 @@ impl Backend {
                 }
                 _ if a.native_api() || a.ews() => None,
                 Provider::Proton if m.has_attachments => Some(self.read_proton_parts(a, m)?),
+                Provider::Tuta if m.has_attachments => Some(self.read_tuta_parts(a, m)?),
                 Provider::Jmap if m.has_attachments => Some(self.read_jmap_parts(a, m)?),
-                Provider::Proton | Provider::Jmap => None,
+                Provider::Proton | Provider::Jmap | Provider::Tuta => None,
                 _ => self.with_imap(a, |c| {
                     c.select_for(m)?;
                     // A structure that can't be read: the message
@@ -4169,6 +4200,23 @@ impl Backend {
                 return Ok(next);
             }
             self.download_proton(a, m)?
+        } else if a.tuta() {
+            // Tuta doesn't list sizes: a mail is read whole, and its text
+            // alone only where the whole of it is past the limit.
+            if m.partial && m.body.is_some() {
+                return Ok(m.clone());
+            }
+            match self.download_tuta(a, m) {
+                Ok(raw) => raw,
+                Err(e)
+                    if e.to_string() == t!("manage-proton-message-exceeds-the-download-limit") =>
+                {
+                    let next = self.read_tuta_parts(a, m)?;
+                    self.store.save_messages(std::slice::from_ref(&next))?;
+                    return Ok(next);
+                }
+                Err(e) => return Err(e),
+            }
         } else if a.provider == Provider::Jmap {
             if m.size as usize > large::MAX_DOWNLOAD {
                 if m.partial && m.body.is_some() {
@@ -4443,6 +4491,7 @@ impl Backend {
     /// Web Services) rather than IMAP or POP3.
     pub(super) fn uses_api(a: &Account) -> bool {
         a.provider == Provider::Proton
+            || a.tuta()
             || a.zero_access()
             || a.provider == Provider::Jmap
             || a.gmail_api()
@@ -4479,6 +4528,9 @@ impl Backend {
     ) -> Result<FolderChange> {
         if a.provider == Provider::Proton {
             return self.create_folder_proton(a, parent, leaf);
+        }
+        if a.tuta() {
+            return self.create_folder_tuta(a, parent, leaf);
         }
         if a.zero_access() {
             return self.create_folder_za(a, parent, leaf);
@@ -4578,6 +4630,9 @@ impl Backend {
     ) -> Result<FolderChange> {
         if a.provider == Provider::Proton {
             return self.rename_folder_proton(a, name, leaf);
+        }
+        if a.tuta() {
+            return self.rename_folder_tuta(a, name, leaf);
         }
         if a.zero_access() {
             return self.rename_folder_za(a, name, leaf);
@@ -4789,6 +4844,9 @@ impl Backend {
         if a.provider == Provider::Proton {
             return self.delete_folder_proton(a, name);
         }
+        if a.tuta() {
+            return self.delete_folder_tuta(a, name);
+        }
         if a.zero_access() {
             return self.delete_folder_za(a, name);
         }
@@ -4897,6 +4955,9 @@ impl Backend {
     pub(super) fn delete_api(&self, a: &Account, mails: &[Mail]) -> Result<()> {
         if a.provider == Provider::Proton {
             return self.delete_proton(a, mails);
+        }
+        if a.tuta() {
+            return self.delete_tuta(a, mails);
         }
         if a.zero_access() {
             return self.delete_za(a, mails);
@@ -5014,6 +5075,9 @@ impl Backend {
     fn empty_api(&self, a: &Account, folder: Folder) -> Result<usize> {
         if a.provider == Provider::Proton {
             return self.empty_proton(a, folder);
+        }
+        if a.tuta() {
+            return self.empty_tuta(a, folder);
         }
         if a.zero_access() {
             return self.empty_za(a, folder);
@@ -5150,6 +5214,15 @@ impl Backend {
         let _operation = lock.lock().unwrap();
         if a.provider == Provider::Proton {
             return self.quota_proton(a);
+        }
+        if a.tuta() {
+            return self.with_tuta(a, |s| {
+                Ok(s.quota()?.map(|(used, limit)| Quota {
+                    used_kib: used / 1024,
+                    limit_kib: limit / 1024,
+                    ..Quota::default()
+                }))
+            });
         }
         // Pinal Mail's ciphertext routes don't say.
         if a.zero_access() {
@@ -5357,6 +5430,17 @@ impl Backend {
                 Err(e) => Err(e),
                 // The message keeps its id at Proton wherever it is: its row
                 // changes rather than going.
+                Ok(()) => self.commit_change(&current, change, false),
+            };
+        }
+        if a.tuta() {
+            let result = self
+                .replay_offline_tuta(a)
+                .and_then(|()| self.change_tuta(a, &current, &change));
+            return match result {
+                Err(e) if crate::sync::retry::later(&e) => self.queue_offline(a, &current, &change),
+                Err(e) => Err(e),
+                // The mail keeps its id wherever it is: its row changes.
                 Ok(()) => self.commit_change(&current, change, false),
             };
         }
@@ -5764,6 +5848,11 @@ impl Backend {
             let _operation = lock.lock().unwrap();
             return self.mark_all_read_proton(a, mailbox);
         }
+        if a.tuta() && mailbox.folder() != Folder::Drafts {
+            let lock = self.account_lock(&a.id);
+            let _operation = lock.lock().unwrap();
+            return self.mark_all_read_tuta(a, mailbox);
+        }
         // Zero-access Pinal Mail: every unread message of the mailbox.
         if a.zero_access() && mailbox.folder() != Folder::Drafts {
             let lock = self.account_lock(&a.id);
@@ -5870,6 +5959,9 @@ impl Backend {
         self.ensure_background(a)?;
         if a.provider == Provider::Proton {
             return self.download_batch_proton(a, max, plan);
+        }
+        if a.tuta() {
+            return self.download_batch_tuta(a, max, plan);
         }
         if a.zero_access() {
             return self.download_batch_za(a, max, plan);
@@ -6159,7 +6251,7 @@ impl Backend {
             return Ok(false);
         };
         // Exchange holds scheduled mail (deferred delivery); Gmail's API can't.
-        if !a.server_send_later || a.provider == Provider::Proton || a.gmail_api() {
+        if !a.server_send_later || a.provider == Provider::Proton || a.tuta() || a.gmail_api() {
             return Ok(false);
         }
         match self.send_held(a, &d, Some(at)) {
@@ -6521,7 +6613,11 @@ impl Backend {
         // the same.
         let own_smtp = d.send_as.trim().is_empty()
             && a.identity(&d.identity).is_some_and(|i| i.smtp.is_some());
-        if (a.provider == Provider::Proton || a.native_api() || a.ews() || a.zero_access())
+        if (a.provider == Provider::Proton
+            || a.tuta()
+            || a.native_api()
+            || a.ews()
+            || a.zero_access())
             && !own_smtp
             && d.encrypt
             && !crate::sync::smtp::recipients(&d.bcc)?.is_empty()
@@ -6712,6 +6808,9 @@ impl Backend {
                 } else if a.zero_access() {
                     self.send_za(a, &from, &to, &raw, hold_until)?;
                     false
+                } else if a.tuta() {
+                    self.send_tuta(a, &from, &to, &raw)?;
+                    false
                 } else {
                     self.send_proton(a, &from, &to, &raw)?;
                     false
@@ -6786,6 +6885,7 @@ impl Backend {
         // app's copy.
         let proton_copy = a.provider == Provider::Proton && own_server.is_some();
         let jmap_copy = a.provider == Provider::Jmap && own_server.is_some();
+        let tuta_copy = a.tuta() && own_server.is_some();
         let gmail_copy = a.gmail_api() && own_server.is_some();
         let graph_copy = a.graph() && own_server.is_some();
         let ews_copy = a.ews() && own_server.is_some();
@@ -6797,6 +6897,7 @@ impl Backend {
                 || (a.imap() && own_server.is_some())
                 || za_copy
                 || proton_copy
+                || tuta_copy
                 || jmap_copy
                 || gmail_copy
                 || graph_copy
@@ -6809,6 +6910,8 @@ impl Backend {
                 self.file_sent_copy_za(a, raw)
             } else if proton_copy {
                 self.file_sent_copy_proton(a, raw)
+            } else if tuta_copy {
+                self.file_sent_copy_tuta(a, raw)
             } else if jmap_copy {
                 self.file_sent_copy_jmap(a, raw)
             } else if gmail_copy {
@@ -7468,6 +7571,9 @@ impl Backend {
         if a.provider == Provider::Proton {
             return self.sync_drafts_proton(a);
         }
+        if a.tuta() {
+            return self.sync_drafts_tuta(a);
+        }
         if a.zero_access() {
             return self.sync_drafts_za(a);
         }
@@ -7882,6 +7988,9 @@ impl Backend {
             let attachment = attachment.clone();
             if a.provider == Provider::Proton {
                 return self.proton_attachment(a, m, &attachment.section);
+            }
+            if a.tuta() {
+                return self.tuta_attachment(a, m, &attachment.section);
             }
             if a.provider == Provider::Jmap {
                 return self.jmap_attachment(a, &attachment);
