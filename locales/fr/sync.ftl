@@ -2210,6 +2210,7 @@ sync-tuta-isnt-one-of-this-tuta = { $from } n'est pas une adresse de ce compte T
 sync-tuta-these-addresses-dont-exist = Ces adresses n'existent pas : { $addresses }
 sync-tuta-this-message-is-no-longer = Ce message n'est plus chez Tuta.
 
+sync-proton-unavailable = Cette copie de Picacho n'a pas d'enregistrement d'app Proton : Proton Mail ne se connecte que par Proton Mail Bridge. Vous pouvez en ajouter un dans Réglages → Développeur.
 sync-tuta-unavailable = Cette copie de Picacho n'a pas de version de client Tuta : Tuta Mail ne peut pas être ajouté. Vous pouvez en définir une dans Réglages → Développeur.
 
 sync-tuta-the-contact-couldnt-be-read = Le contact n'a pas pu être lu.

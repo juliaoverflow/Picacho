@@ -97,7 +97,9 @@ fn registered_as(token: &str, version: &str) -> bool {
     registered(set(token).as_deref(), set(version).as_deref())
 }
 /// Why Direct isn't offered, when it isn't.
-pub const UNAVAILABLE: &str = "This copy of Picacho has no Proton app registration, so Proton Mail Bridge is the only way to connect Proton Mail. A registration can be added in Settings → Developer.";
+pub fn unavailable() -> &'static str {
+    t!("sync-proton-unavailable")
+}
 
 /// Whether this build offers Proton without Bridge (Direct). Without its
 /// app token and version, only Proton Mail Bridge is offered. Tests always

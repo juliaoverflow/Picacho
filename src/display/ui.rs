@@ -16074,7 +16074,7 @@ impl MailApp {
             content = content.child(if self.proton_direct {
                 self.proton_tabs(cx)
             } else {
-                notice_box(crate::sync::proton::UNAVAILABLE, c)
+                notice_box(crate::sync::proton::unavailable(), c)
             });
         }
         if self.service == Service::Other {

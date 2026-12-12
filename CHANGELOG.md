@@ -2125,6 +2125,10 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Proton's "no app registration" notice is in your language.** When a
+  copy of Picacho can only connect Proton Mail through Bridge, Add Account
+  now says so in the app's language instead of always in English.
+
 - **Summaries take far less memory.** Writing a summary of a long
   conversation with the on-device model used to take Picacho past 3.5 GB,
   and 1.2 GB of it stayed until the model was let go. It now peaks around

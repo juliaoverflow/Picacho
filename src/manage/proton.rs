@@ -203,7 +203,7 @@ impl Backend {
     ) -> Result<ProtonNext> {
         let _route = crate::sync::proxy::scope(&account.id);
         self.proton_abandon();
-        ensure!(proton::available(), "{}", proton::UNAVAILABLE);
+        ensure!(proton::available(), "{}", proton::unavailable());
         ensure!(
             !password.is_empty(),
             t!("manage-proton-enter-your-proton-password")

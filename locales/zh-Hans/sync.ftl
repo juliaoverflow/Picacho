@@ -1716,6 +1716,7 @@ sync-tuta-isnt-one-of-this-tuta = { $from } 不是此 Tuta 账户的地址。
 sync-tuta-these-addresses-dont-exist = 以下地址不存在：{ $addresses }
 sync-tuta-this-message-is-no-longer = 此邮件在 Tuta 上已不存在。
 
+sync-proton-unavailable = 此 Picacho 副本没有 Proton 应用注册，因此 Proton Mail 只能通过 Proton Mail Bridge 连接。可在“设置 → 开发者”中添加。
 sync-tuta-unavailable = 此 Picacho 副本没有 Tuta 客户端版本，因此无法添加 Tuta Mail。可在“设置 → 开发者”中设置。
 
 sync-tuta-the-contact-couldnt-be-read = 无法读取该联系人。

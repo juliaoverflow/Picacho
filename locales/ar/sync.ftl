@@ -1214,6 +1214,7 @@ sync-tuta-isnt-one-of-this-tuta = { $from } ليس أحد عناوين حساب 
 sync-tuta-these-addresses-dont-exist = هذه العناوين غير موجودة: { $addresses }
 sync-tuta-this-message-is-no-longer = لم تعد هذه الرسالة موجودة في Tuta.
 
+sync-proton-unavailable = لا تحتوي نسخة Picacho هذه على تسجيل تطبيق Proton، لذا لا يتصل Proton Mail إلا عبر Proton Mail Bridge. يمكن إضافته في الإعدادات ← المطوّر.
 sync-tuta-unavailable = لا تحتوي نسخة Picacho هذه على إصدار عميل Tuta، لذا لا يمكن إضافة Tuta Mail. يمكن تعيينه في الإعدادات ← المطوّر.
 
 sync-tuta-the-contact-couldnt-be-read = تعذّرت قراءة جهة الاتصال.
