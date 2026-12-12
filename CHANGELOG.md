@@ -2121,6 +2121,10 @@ same version in `Cargo.toml`.
   and 1.2 GB of it stayed until the model was let go. It now peaks around
   1.4 GB less and lets go of what it used once the summary is written.
 
+- **Linux: the window's corners are rounded.** On KDE and other
+  desktops where Picacho draws its own title bar, the window had square
+  white corners and a square shadow around its rounded frame.
+
 - **Android: Picacho's notes are notes in jtx Board.** Notes dated the day
   they were made, as Picacho dates them, went in among jtx Board's journal
   entries; now only notes about a day of their own do, and one turned into

@@ -15,7 +15,7 @@ use gpui::{prelude::*, *};
 use gpui_component::tooltip::Tooltip;
 
 /// Corner radius of a client-decorated window, matching Breeze and Adwaita.
-const WINDOW_RADIUS: f32 = 10.;
+pub(super) const WINDOW_RADIUS: f32 = 10.;
 
 /// Whether this window draws its own title bar.
 pub(super) fn is_client_decorated(w: &Window) -> bool {

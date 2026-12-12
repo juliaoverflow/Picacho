@@ -7933,29 +7933,34 @@ impl MailApp {
                 cx.notify();
             });
         }
-        let theme = Theme::global_mut(cx);
-        theme.colors.background = rgb(c.bg).into();
-        theme.colors.foreground = rgb(c.text).into();
-        theme.colors.input = rgb(c.border).into();
-        theme.colors.border = rgb(c.border).into();
-        theme.colors.primary = rgb(c.accent).into();
-        theme.colors.ring = rgb(c.accent).into();
-        theme.colors.muted_foreground = rgb(c.muted).into();
-        theme.colors.accent = rgb(c.soft).into();
-        // The app root draws its own rounded window outline and background
-        // (`window::window_frame`); `Root`'s square fill would show past its
-        // corners. Text fields set their background through `field`.
-        theme.colors.window_border = transparent_black();
-        // Scrollable areas always show a slim, quiet scrollbar.
-        theme.scrollbar_mode = ScrollbarMode::Always;
-        theme.colors.scrollbar = transparent_black();
-        theme.colors.scrollbar_thumb = rgba((c.muted << 8) | 0x55).into();
-        theme.colors.scrollbar_thumb_hover = rgba((c.muted << 8) | 0xa0).into();
-        if cfg!(any(target_os = "linux", target_os = "freebsd")) {
-            theme.colors.background = transparent_black();
-        }
-        theme::style_components(theme);
-        cx.refresh_windows();
+        // Through `update`, not `global_mut`: gpui-component paints from
+        // `tokens`, which only `update` brings in step with `colors`.
+        Theme::update(cx, |theme| {
+            theme.colors.background = rgb(c.bg).into();
+            theme.colors.foreground = rgb(c.text).into();
+            theme.colors.input = rgb(c.border).into();
+            theme.colors.border = rgb(c.border).into();
+            theme.colors.primary = rgb(c.accent).into();
+            theme.colors.ring = rgb(c.accent).into();
+            theme.colors.muted_foreground = rgb(c.muted).into();
+            theme.colors.accent = rgb(c.soft).into();
+            // The app root draws its own rounded window outline and background
+            // (`window::window_frame`); `Root`'s square fill would show past its
+            // corners. Text fields set their background through `field`.
+            theme.colors.window_border = transparent_black();
+            // Scrollable areas always show a slim, quiet scrollbar.
+            theme.scrollbar_mode = ScrollbarMode::Always;
+            theme.colors.scrollbar = transparent_black();
+            theme.colors.scrollbar_thumb = rgba((c.muted << 8) | 0x55).into();
+            theme.colors.scrollbar_thumb_hover = rgba((c.muted << 8) | 0xa0).into();
+            if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+                theme.colors.background = transparent_black();
+                // Rounds `Root`'s frame, its shadow and the corners the
+                // compositor treats as transparent, as `window_frame` does.
+                theme.window_radius = px(window::WINDOW_RADIUS);
+            }
+            theme::style_components(theme);
+        });
     }
     fn refresh(&mut self, cx: &mut Context<Self>) {
         // A virtual folder checks its own folders.
