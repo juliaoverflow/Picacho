@@ -1,7 +1,7 @@
 use super::*;
 use candle_core::quantized::gguf_file::Value;
 use candle_core::quantized::{GgmlDType, QTensor};
-use candle_core::{Device, Tensor};
+use candle_core::{DType, Device, Tensor};
 
 const HIDDEN: usize = 32;
 const HEADS: usize = 4;
@@ -191,6 +191,41 @@ fn reading_at_once_in_steps_or_token_by_token_agrees() {
         .forward(&ids[ids.len() - 1..], &mut cache)
         .unwrap();
     assert!(whole.iter().zip(&alone).any(|(a, b)| (a - b).abs() > 1e-3));
+}
+
+/// A long request's keys and values are kept as f16: what the next token
+/// is drawn from stays close to f32's, read at once or token by token.
+/// (On the 1.7B model at full context, at most 0.03 apart, the likeliest
+/// token the same.)
+#[test]
+fn half_caches_agree_with_full_ones() {
+    let (_dir, runner) = tiny();
+    let ids: Vec<u32> = (0..40).map(|i| (i * 7 % 250) as u32).collect();
+    let mut cache = runner.net.cache(ids.len());
+    let full = runner.net.forward(&ids, &mut cache).unwrap();
+    let mut cache = runner.net.cache_as(ids.len(), DType::F16);
+    let whole = runner.net.forward(&ids, &mut cache).unwrap();
+    let mut cache = runner.net.cache_as(ids.len(), DType::F16);
+    let mut single = Vec::new();
+    for id in &ids {
+        single = runner.net.forward(&[*id], &mut cache).unwrap();
+    }
+    let probabilities = |logits: &[f32]| {
+        let top = logits.iter().fold(f32::MIN, |m, x| m.max(*x));
+        let e: Vec<f32> = logits.iter().map(|x| (x - top).exp()).collect();
+        let total: f32 = e.iter().sum();
+        e.into_iter().map(|x| x / total).collect::<Vec<_>>()
+    };
+    let full = probabilities(&full);
+    for (name, other) in [("whole", &whole), ("tokens", &single)] {
+        let apart: f32 = full
+            .iter()
+            .zip(probabilities(other))
+            .map(|(a, b)| (a - b).abs())
+            .sum::<f32>()
+            / 2.;
+        assert!(apart < 0.05, "{name}: {apart}");
+    }
 }
 
 #[test]
@@ -494,4 +529,57 @@ fn a_lower_temperature_keeps_closer_to_the_likeliest_token() {
         let mut s = Sampler::with_temperature(1, t);
         assert!(s.sample(&mut [1f32, 0.5], &[]).is_some());
     }
+}
+
+/// The published model, where it has been downloaded, over a prompt as
+/// long as the context: what it holds while answering, and that nothing
+/// stays after (candle's repacked copy of every matrix, 1.2 GB for 1.7B,
+/// used to stay for as long as the model was loaded).
+///
+/// Alone, as it counts the whole process's allocations:
+/// `PICACHO_QWEN3_GGUF=/path/to/Qwen3-1.7B-Q4_K_M.gguf cargo test --release
+/// qwen3_model_memory -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn qwen3_model_memory() {
+    let Some(path) = std::env::var_os("PICACHO_QWEN3_GGUF") else {
+        eprintln!("PICACHO_QWEN3_GGUF isn't set");
+        return;
+    };
+    use crate::sync::proxy::{allocated_since_limit as live, limit_process_memory};
+    use std::sync::atomic::AtomicIsize;
+    static PEAK: AtomicIsize = AtomicIsize::new(0);
+    static DONE: AtomicBool = AtomicBool::new(false);
+    // Counts allocations; never reached.
+    limit_process_memory(usize::MAX / 4);
+    let watcher = std::thread::spawn(|| {
+        while !DONE.load(Ordering::Relaxed) {
+            PEAK.fetch_max(live(), Ordering::Relaxed);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    });
+    let mb = |n: isize| n / (1 << 20);
+    let mut runner = Runner::load(Path::new(&path)).unwrap();
+    let loaded = live();
+    let mail: String = (0..4000)
+        .map(|i| format!("Line {i} of the meeting notes about budgets. "))
+        .collect();
+    let prompt = runner.prompt("Summarize the mail.", &mail, 64).unwrap();
+    PEAK.store(0, Ordering::Relaxed);
+    let started = Instant::now();
+    let answer = runner.answer(&prompt, 64, &AtomicBool::new(false)).unwrap();
+    let peak = PEAK.load(Ordering::Relaxed);
+    let after = live();
+    DONE.store(true, Ordering::Relaxed);
+    watcher.join().unwrap();
+    eprintln!(
+        "{} tokens in {:.1}s: {} MB loaded, {} MB at most, {} MB after\n{answer}",
+        prompt.len(),
+        started.elapsed().as_secs_f64(),
+        mb(loaded),
+        mb(peak),
+        mb(after),
+    );
+    // About 80 MB stays after an answer; the repacked copy was 1.2 GB.
+    assert!(after - loaded < 256 << 20, "{} MB kept", mb(after - loaded));
 }

@@ -24,7 +24,7 @@ use candle_core::quantized::k_quants::{
     BlockQ2K, BlockQ3K, BlockQ4_0, BlockQ4_1, BlockQ4K, BlockQ5_0, BlockQ5_1, BlockQ5K, BlockQ6K,
     BlockQ8_0, BlockQ8_1, BlockQ8K, GgmlType,
 };
-use candle_core::quantized::{GgmlDType, QStorage, QTensor, QuantizedType, gguf_file};
+use candle_core::quantized::{GgmlDType, QMatMul, QStorage, QTensor, QuantizedType, gguf_file};
 use candle_core::{CpuStorage, Device, Result, bail};
 use half::{bf16, f16};
 use std::io::{Read, Seek};
@@ -144,7 +144,11 @@ impl TensorSource for Gguf {
             bail!("{name} lies past the end of the model file")
         };
         let storage = match device {
-            Device::Cpu => mapped_storage(&self.map, self.start + at, dtype, bytes),
+            Device::Cpu => {
+                let owner: Arc<dyn Send + Sync> = self.map.clone();
+                let ptr = self.map.as_ptr() as usize + self.start + at;
+                borrowed_storage(owner, ptr, dtype, bytes)
+            }
             _ => None,
         };
         match storage {
@@ -155,55 +159,177 @@ impl TensorSource for Gguf {
     }
 }
 
-/// `bytes` bytes of `map` from `at`, blocks of `dtype`, without a copy;
-/// `None` if they aren't at the block type's alignment.
-fn mapped_storage(
-    map: &Arc<memmap2::Mmap>,
+/// A quantized matrix multiplied with candle's plain kernels, straight from
+/// its blocks. `QMatMul` repacks a matrix into a layout of its own the first
+/// time it's used (x86 with AVX2, ARM) and keeps that for as long as the
+/// matrix: anonymous memory as large as the weights again, on top of the
+/// file's pages it was read from (2.3 GB for the 1.7B summary model rather
+/// than 1.1 GB). The repacked kernels are twice as fast over many rows,
+/// so a pass over a long prompt takes `packed` for the while it runs.
+pub struct Matrix {
+    tensor: Arc<QTensor>,
+    rows: usize,
+    cols: usize,
+}
+
+impl Matrix {
+    pub fn new(tensor: QTensor) -> Result<Matrix> {
+        let (rows, cols) = tensor.shape().dims2()?;
+        if !cols.is_multiple_of(tensor.dtype().block_size()) {
+            bail!("a matrix's rows aren't whole blocks");
+        }
+        Ok(Matrix {
+            tensor: Arc::new(tensor),
+            rows,
+            cols,
+        })
+    }
+
+    pub fn rows(&self) -> usize {
+        self.rows
+    }
+
+    /// The matrix as `QMatMul`, whose repacked copy goes when it's dropped.
+    pub fn packed(&self) -> Result<QMatMul> {
+        let bytes = self.tensor.data()?;
+        let at = bytes.as_ptr() as usize;
+        let len = bytes.len();
+        drop(bytes);
+        let owner: Arc<dyn Send + Sync> = self.tensor.clone();
+        let Some(storage) = borrowed_storage(owner, at, self.tensor.dtype(), len) else {
+            bail!("a matrix's blocks aren't where they should be");
+        };
+        let tensor = QTensor::new(QStorage::Cpu(storage), self.tensor.shape().clone())?;
+        QMatMul::from_arc(Arc::new(tensor))
+    }
+
+    pub fn tensor(&self) -> &Arc<QTensor> {
+        &self.tensor
+    }
+
+    /// `x` (… × cols) times the matrix's transpose: … × rows.
+    pub fn forward(&self, x: &candle_core::Tensor) -> Result<candle_core::Tensor> {
+        let x = x.to_dtype(candle_core::DType::F32)?.contiguous()?;
+        let mut dims = x.dims().to_vec();
+        let Some(last) = dims.last_mut() else {
+            bail!("a matrix times a scalar")
+        };
+        if *last != self.cols {
+            bail!("a matrix of {} columns times rows of {}", self.cols, *last);
+        }
+        *last = self.rows;
+        let m = x.elem_count() / self.cols;
+        let mut dst = vec![0f32; m * self.rows];
+        {
+            let (storage, layout) = x.storage_and_layout();
+            let candle_core::Storage::Cpu(CpuStorage::F32(data)) = &*storage else {
+                bail!("a matrix times rows not on the CPU")
+            };
+            let lhs = &data[layout.start_offset()..layout.start_offset() + m * self.cols];
+            let blocks = self.tensor.data()?;
+            let mkn = (m, self.cols, self.rows);
+            multiply(self.tensor.dtype(), &blocks, mkn, lhs, &mut dst)?;
+        }
+        candle_core::Tensor::from_vec(dst, dims, &Device::Cpu)
+    }
+}
+
+fn multiply(
+    dtype: GgmlDType,
+    bytes: &[u8],
+    mkn: (usize, usize, usize),
+    lhs: &[f32],
+    dst: &mut [f32],
+) -> Result<()> {
+    fn of<T: GgmlType>(
+        bytes: &[u8],
+        mkn: (usize, usize, usize),
+        lhs: &[f32],
+        dst: &mut [f32],
+    ) -> Result<()> {
+        let (_, k, n) = mkn;
+        let size = std::mem::size_of::<T>();
+        if !(bytes.as_ptr() as usize).is_multiple_of(std::mem::align_of::<T>())
+            || bytes.len() != n * (k / T::BLCK_SIZE) * size
+        {
+            bail!("a matrix's blocks aren't where they should be");
+        }
+        // Safety: aligned and sized for `T` (checked above), and blocks are
+        // plain data, valid for any bits.
+        let blocks =
+            unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast::<T>(), bytes.len() / size) };
+        candle_core::quantized::k_quants::matmul(mkn, lhs, blocks, dst)
+    }
+    match dtype {
+        GgmlDType::F32 => of::<f32>(bytes, mkn, lhs, dst),
+        GgmlDType::F16 => of::<f16>(bytes, mkn, lhs, dst),
+        GgmlDType::BF16 => of::<bf16>(bytes, mkn, lhs, dst),
+        GgmlDType::Q4_0 => of::<BlockQ4_0>(bytes, mkn, lhs, dst),
+        GgmlDType::Q4_1 => of::<BlockQ4_1>(bytes, mkn, lhs, dst),
+        GgmlDType::Q5_0 => of::<BlockQ5_0>(bytes, mkn, lhs, dst),
+        GgmlDType::Q5_1 => of::<BlockQ5_1>(bytes, mkn, lhs, dst),
+        GgmlDType::Q8_0 => of::<BlockQ8_0>(bytes, mkn, lhs, dst),
+        GgmlDType::Q8_1 => of::<BlockQ8_1>(bytes, mkn, lhs, dst),
+        GgmlDType::Q2K => of::<BlockQ2K>(bytes, mkn, lhs, dst),
+        GgmlDType::Q3K => of::<BlockQ3K>(bytes, mkn, lhs, dst),
+        GgmlDType::Q4K => of::<BlockQ4K>(bytes, mkn, lhs, dst),
+        GgmlDType::Q5K => of::<BlockQ5K>(bytes, mkn, lhs, dst),
+        GgmlDType::Q6K => of::<BlockQ6K>(bytes, mkn, lhs, dst),
+        GgmlDType::Q8K => of::<BlockQ8K>(bytes, mkn, lhs, dst),
+    }
+}
+
+/// `bytes` bytes at address `at`, blocks of `dtype` that `owner` keeps
+/// (a mapping, or a tensor), without a copy; `None` if they aren't at the
+/// block type's alignment. The caller vouches that `owner` holds those
+/// bytes, unchanging, for as long as it lives.
+fn borrowed_storage(
+    owner: Arc<dyn Send + Sync>,
     at: usize,
     dtype: GgmlDType,
     bytes: usize,
 ) -> Option<Box<dyn QuantizedType>> {
     fn of<T: GgmlType + 'static>(
-        map: &Arc<memmap2::Mmap>,
+        owner: Arc<dyn Send + Sync>,
         at: usize,
         bytes: usize,
     ) -> Option<Box<dyn QuantizedType>> {
-        let ptr = map.as_ptr().wrapping_add(at);
-        if !(ptr as usize).is_multiple_of(std::mem::align_of::<T>())
+        if !at.is_multiple_of(std::mem::align_of::<T>())
             || !bytes.is_multiple_of(std::mem::size_of::<T>())
         {
             return None;
         }
         Some(Box::new(Mapped::<T> {
-            map: map.clone(),
+            _owner: owner,
             at,
             len: bytes / std::mem::size_of::<T>(),
             kind: PhantomData,
         }))
     }
     match dtype {
-        GgmlDType::F32 => of::<f32>(map, at, bytes),
-        GgmlDType::F16 => of::<f16>(map, at, bytes),
-        GgmlDType::BF16 => of::<bf16>(map, at, bytes),
-        GgmlDType::Q4_0 => of::<BlockQ4_0>(map, at, bytes),
-        GgmlDType::Q4_1 => of::<BlockQ4_1>(map, at, bytes),
-        GgmlDType::Q5_0 => of::<BlockQ5_0>(map, at, bytes),
-        GgmlDType::Q5_1 => of::<BlockQ5_1>(map, at, bytes),
-        GgmlDType::Q8_0 => of::<BlockQ8_0>(map, at, bytes),
-        GgmlDType::Q8_1 => of::<BlockQ8_1>(map, at, bytes),
-        GgmlDType::Q2K => of::<BlockQ2K>(map, at, bytes),
-        GgmlDType::Q3K => of::<BlockQ3K>(map, at, bytes),
-        GgmlDType::Q4K => of::<BlockQ4K>(map, at, bytes),
-        GgmlDType::Q5K => of::<BlockQ5K>(map, at, bytes),
-        GgmlDType::Q6K => of::<BlockQ6K>(map, at, bytes),
-        GgmlDType::Q8K => of::<BlockQ8K>(map, at, bytes),
+        GgmlDType::F32 => of::<f32>(owner, at, bytes),
+        GgmlDType::F16 => of::<f16>(owner, at, bytes),
+        GgmlDType::BF16 => of::<bf16>(owner, at, bytes),
+        GgmlDType::Q4_0 => of::<BlockQ4_0>(owner, at, bytes),
+        GgmlDType::Q4_1 => of::<BlockQ4_1>(owner, at, bytes),
+        GgmlDType::Q5_0 => of::<BlockQ5_0>(owner, at, bytes),
+        GgmlDType::Q5_1 => of::<BlockQ5_1>(owner, at, bytes),
+        GgmlDType::Q8_0 => of::<BlockQ8_0>(owner, at, bytes),
+        GgmlDType::Q8_1 => of::<BlockQ8_1>(owner, at, bytes),
+        GgmlDType::Q2K => of::<BlockQ2K>(owner, at, bytes),
+        GgmlDType::Q3K => of::<BlockQ3K>(owner, at, bytes),
+        GgmlDType::Q4K => of::<BlockQ4K>(owner, at, bytes),
+        GgmlDType::Q5K => of::<BlockQ5K>(owner, at, bytes),
+        GgmlDType::Q6K => of::<BlockQ6K>(owner, at, bytes),
+        GgmlDType::Q8K => of::<BlockQ8K>(owner, at, bytes),
     }
 }
 
-/// `len` blocks of `T` at `at` in `map`, kept mapped while any tensor
-/// uses them. What candle does with its own `Vec<T>`, on these.
+/// `len` blocks of `T` at address `at`, which `_owner` (a mapping, or a
+/// tensor) keeps while any tensor uses them. What candle does with its own
+/// `Vec<T>`, on these.
 struct Mapped<T> {
-    map: Arc<memmap2::Mmap>,
+    _owner: Arc<dyn Send + Sync>,
     at: usize,
     len: usize,
     kind: PhantomData<T>,
@@ -211,11 +337,12 @@ struct Mapped<T> {
 
 impl<T: GgmlType> Mapped<T> {
     fn blocks(&self) -> &[T] {
-        // Safety: `mapped_storage` checked that the range is in the mapping
-        // (`Gguf::tensor`) and at `T`'s alignment and size; the blocks are
-        // plain data (bytes, f16s and f32s), valid for any bits; and the
-        // mapping is read-only and lives as long as `self`.
-        unsafe { std::slice::from_raw_parts(self.map.as_ptr().add(self.at).cast::<T>(), self.len) }
+        // Safety: `borrowed_storage`'s callers vouch that `_owner` holds
+        // the range unchanging (a read-only mapping, the range checked to
+        // be in it by `Gguf::tensor`; a tensor's own blocks), and it
+        // checked `T`'s alignment and size; the blocks are plain data
+        // (bytes, f16s and f32s), valid for any bits.
+        unsafe { std::slice::from_raw_parts(self.at as *const T, self.len) }
     }
 }
 
@@ -342,10 +469,20 @@ mod tests {
             assert_eq!(mapped.shape(), copied.shape());
             assert_eq!(mapped.data()?, copied.data()?, "{name}");
             if name != "bias" {
+                let matrix = Matrix::new(gguf.tensor(&content, name, &device)?)?;
+                let plain = matrix.forward(&x)?.to_vec2::<f32>()?;
+                let packed = matrix.packed()?.forward(&x)?.to_vec2::<f32>()?;
                 let (mapped, copied) = (Arc::new(mapped), Arc::new(copied));
                 let a = candle_core::quantized::QMatMul::from_arc(mapped.clone())?.forward(&x)?;
                 let b = candle_core::quantized::QMatMul::from_arc(copied.clone())?.forward(&x)?;
-                assert_eq!(a.to_vec2::<f32>()?, b.to_vec2::<f32>()?, "{name}");
+                let a = a.to_vec2::<f32>()?;
+                assert_eq!(a, b.to_vec2::<f32>()?, "{name}");
+                // Candle's kernels, plain or repacked, sum in their own order.
+                for (other, kind) in [(&plain, "plain"), (&packed, "packed")] {
+                    for (r, s) in a.iter().flatten().zip(other.iter().flatten()) {
+                        assert!((r - s).abs() <= 1e-3 * r.abs().max(1.), "{name} {kind}");
+                    }
+                }
                 let ids = Tensor::new(&[3u32, 0, 63], &device)?;
                 assert_eq!(
                     mapped.embedding(&ids)?.to_vec2::<f32>()?,

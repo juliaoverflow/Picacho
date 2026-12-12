@@ -2116,6 +2116,11 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Summaries take far less memory.** Writing a summary of a long
+  conversation with the on-device model used to take Picacho past 3.5 GB,
+  and 1.2 GB of it stayed until the model was let go. It now peaks around
+  1.4 GB less and lets go of what it used once the summary is written.
+
 - **Android: Picacho's notes are notes in jtx Board.** Notes dated the day
   they were made, as Picacho dates them, went in among jtx Board's journal
   entries; now only notes about a day of their own do, and one turned into

@@ -49,9 +49,6 @@ const _: () = assert!(CONTEXT_TOKENS <= net::MAX_POSITIONS);
 const IDLE: Duration = Duration::from_secs(180);
 /// How often the idle model is looked at.
 const IDLE_CHECK: Duration = Duration::from_secs(15);
-/// Prompt tokens read in one step (attention's scores for a step are
-/// `heads × PREFILL_CHUNK × context` floats: 64 MB at most here).
-const PREFILL_CHUNK: usize = 256;
 /// Qwen's sampling without thinking.
 const TEMPERATURE: f32 = 0.7;
 const TOP_K: usize = 20;
@@ -221,13 +218,12 @@ impl Runner {
     ) -> Result<String> {
         ensure!(!prompt.is_empty(), "nothing to read");
         let mut cache = self.net.cache(prompt.len() + max_tokens);
-        let mut logits = Vec::new();
-        for chunk in prompt.chunks(PREFILL_CHUNK) {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(Stopped.into());
-            }
-            logits = self.net.forward(chunk, &mut cache)?;
-        }
+        let Some(mut logits) = self
+            .net
+            .forward_until(prompt, &mut cache, || cancel.load(Ordering::Relaxed))?
+        else {
+            return Err(Stopped.into());
+        };
         let mut sampler = Sampler::with_temperature(seed, temperature);
         let mut out: Vec<u32> = Vec::with_capacity(max_tokens);
         while out.len() < max_tokens {
