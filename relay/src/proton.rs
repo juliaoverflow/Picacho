@@ -19,12 +19,9 @@
 //! makes it again every few hours), and goes once FCM refuses its login or
 //! the device's push service says it's gone.
 use crate::deliver::{Deliver, Delivery, Outcome};
+use crate::kept::Keeper;
 use crate::mcs::{self, Connection, Credentials};
-use crate::seal::{Registration, Sealer, derive};
-use aes_gcm::aead::{Aead, KeyInit};
-use aes_gcm::{Aes256Gcm, Nonce};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as B64;
+use crate::seal::{Registration, Sealer};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -101,10 +98,8 @@ pub struct Proton<D> {
     tls: tokio_rustls::TlsConnector,
     /// Where FCM is reached (replaceable for tests).
     address: (String, u16),
-    /// The keys entries are written under: the current seal key's first.
-    keys: Vec<[u8; 32]>,
+    kept: Keeper,
     entries: Mutex<HashMap<Id, Entry>>,
-    path: PathBuf,
     most: usize,
     dirty: AtomicBool,
 }
@@ -172,29 +167,24 @@ impl<D: Deliver> Proton<D> {
         address: (String, u16),
         resolve: impl Fn(&Registration) -> Result<Option<String>, &'static str>,
     ) -> Result<Arc<Self>, String> {
-        let keys = std::iter::once(seal_key)
-            .chain(old_seal_keys)
-            .map(|k| derive(k, b"picacho-push-relay proton state key"))
-            .collect::<Vec<_>>();
         let proton = Arc::new(Self {
             deliver,
             tls,
             address,
-            keys,
+            kept: Keeper::new(
+                &state_dir,
+                "proton.json",
+                b"picacho-push-relay proton state key",
+                seal_key,
+                old_seal_keys,
+            ),
             entries: Mutex::new(HashMap::new()),
-            path: state_dir.join("proton.json"),
             most,
             dirty: AtomicBool::new(false),
         });
-        let kept = match std::fs::read(&proton.path) {
-            Ok(bytes) => serde_json::from_slice::<Vec<String>>(&bytes)
-                .map_err(|_| format!("{}: not the relay's Proton state", proton.path.display()))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(e) => return Err(format!("{}: {e}", proton.path.display())),
-        };
         let now = now_unix();
-        for blob in kept {
-            let Some(k) = proton.open(&blob) else {
+        for blob in proton.kept.read()? {
+            let Some(k) = proton.kept.open::<Kept>(&blob) else {
                 continue;
             };
             let Some(registration) = sealer.open(&k.token) else {
@@ -220,34 +210,6 @@ impl<D: Deliver> Proton<D> {
             }
         }
         Ok(proton)
-    }
-
-    fn open(&self, blob: &str) -> Option<Kept> {
-        let bytes = B64.decode(blob).ok()?;
-        if bytes.len() < 12 + 16 {
-            return None;
-        }
-        let nonce = Nonce::from(<[u8; 12]>::try_from(&bytes[..12]).ok()?);
-        self.keys.iter().find_map(|key| {
-            let plain = Aes256Gcm::new_from_slice(key)
-                .ok()?
-                .decrypt(&nonce, &bytes[12..])
-                .ok()?;
-            serde_json::from_slice(&plain).ok()
-        })
-    }
-
-    fn seal(&self, kept: &Kept) -> Option<String> {
-        let mut nonce = [0u8; 12];
-        aws_lc_rs::rand::fill(&mut nonce).ok()?;
-        let plain = serde_json::to_vec(kept).ok()?;
-        let sealed = Aes256Gcm::new_from_slice(&self.keys[0])
-            .ok()?
-            .encrypt(&Nonce::from(nonce), plain.as_slice())
-            .ok()?;
-        let mut out = nonce.to_vec();
-        out.extend_from_slice(&sealed);
-        Some(B64.encode(out))
     }
 
     /// Keeps (or renews) a device's registration until `LIFETIME` from now,
@@ -560,23 +522,12 @@ impl<D: Deliver> Proton<D> {
                 })
                 .collect::<Vec<_>>()
         };
-        let blobs: Vec<String> = blobs.into_iter().filter_map(|k| self.seal(&k)).collect();
-        let json = serde_json::to_string(&blobs).expect("JSON of strings");
-        let temporary = self.path.with_extension("json.new");
-        let written = (|| {
-            use std::io::Write as _;
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create(true).truncate(true);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            let mut file = options.open(&temporary)?;
-            file.write_all(json.as_bytes())?;
-            file.sync_all()?;
-            std::fs::rename(&temporary, &self.path)
-        })();
-        written.map_err(|e| {
+        let blobs: Vec<String> = blobs
+            .into_iter()
+            .filter_map(|k| self.kept.seal(&k))
+            .collect();
+        self.kept.write(&blobs).inspect_err(|_| {
             self.dirty.store(true, Ordering::Release);
-            format!("{}: {e}", self.path.display())
         })
     }
 }

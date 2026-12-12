@@ -9,6 +9,8 @@
 //! through the relay's Pub/Sub topic, `gmail_push`) is subscribed to an
 //! endpoint of a self-hosted push relay (`sync::push_relay`), which passes
 //! each push on through APNs as a notification with `mutable-content`.
+//! For Tuta the relay follows the account's notification stream itself
+//! (`tuta_push`).
 //! iOS then runs Picacho's Notification Service Extension
 //! (packaging/ios/NotificationService), which hands the push to `receive`:
 //! the message, encrypted to this device's keys (RFC 8291), is decrypted
@@ -50,7 +52,7 @@ pub const PREFERENCE: &str = relay_push::PREFERENCE;
 const DEVICE: &str = "apns_device";
 /// The relay's endpoints, by the distributor's instance
 /// (`relay_push::Cached`).
-const ENDPOINTS: &str = "apns_endpoints";
+const ENDPOINTS: &str = relay_push::APNS_ENDPOINTS;
 /// How often every account is registered again: subscriptions are
 /// extended before they expire, and made again where they were lost.
 #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
@@ -198,12 +200,7 @@ impl Shared {
         if let Err(e) = register_now(&backend, &relay, &self.topic, instance, vapid, kind) {
             eprintln!("Picacho: instant notifications: couldn't register an account: {e:#}");
             forget(&backend.store, ENDPOINTS, instance);
-            let failed = match kind {
-                Kind::WebPush => backend.jmap_push_registration_failed(instance),
-                Kind::Graph => backend.graph_push_registration_failed(instance),
-                Kind::Gmail => backend.gmail_push_registration_failed(instance),
-                Kind::Proton => Ok(()),
-            };
+            let failed = backend.relayed_registration_failed(instance, kind);
             if let Err(e) = failed {
                 eprintln!("Picacho: instant notifications: {e:#}");
             }
@@ -264,11 +261,30 @@ pub fn reconcile(backend: &Arc<Backend>) {
                     Err(e) => eprintln!("Picacho: instant notifications: {e:#}"),
                 }
             }
+            // Tuta's, where the relay follows Tuta's own deployment.
+            let tuta = backend.tuta_push_accounts();
+            if !tuta.is_empty()
+                && let Some(relay) = push_relay::configured()
+            {
+                match relay_push::relay_info(&relay) {
+                    Ok(info) if info.takes(Kind::Tuta) => {
+                        for a in tuta {
+                            match backend.tuta_push_token(&a.id) {
+                                Ok(token) => shared.queue(&token, None, Kind::Tuta),
+                                Err(e) => eprintln!("Picacho: instant notifications: {e:#}"),
+                            }
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(e) => eprintln!("Picacho: instant notifications: {e:#}"),
+                }
+            }
         }
     } else {
         backend.jmap_push_disable_all();
         backend.graph_push_disable_all();
         backend.gmail_push_disable_all();
+        backend.tuta_push_disable_all();
     }
 }
 

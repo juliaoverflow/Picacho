@@ -30,7 +30,9 @@ pub struct Config {
     /// Proton's pushes, where the relay takes them: the most devices it
     /// holds FCM connections for.
     pub proton: Option<usize>,
-    /// Where Gmail's and Proton's registrations are kept.
+    /// Tuta's pushes, where the relay takes them.
+    pub tuta: Option<TutaConfig>,
+    /// Where Gmail's, Proton's and Tuta's registrations are kept.
     pub state_dir: Option<PathBuf>,
     /// Serves HTTPS itself with this certificate chain and key (PEM);
     /// otherwise plain HTTP, behind a proxy that terminates TLS.
@@ -50,6 +52,13 @@ pub struct Config {
     pub sender_limit: (u32, u32),
     /// How many connections are served at once.
     pub max_connections: usize,
+}
+
+/// Tuta's settings: the most accounts whose streams the relay follows,
+/// and Tuta's origin.
+pub struct TutaConfig {
+    pub most: usize,
+    pub origin: String,
 }
 
 /// APNs' settings: the key (`.p8`), its id and the team's.
@@ -322,6 +331,34 @@ impl Config {
             }
             Some(_) => return Err("RELAY_PROTON must be 0 or 1".into()),
         };
+        let tuta = match var("RELAY_TUTA").as_deref() {
+            None | Some("0") => None,
+            Some("1") => {
+                if state_dir.is_none() {
+                    return Err(
+                        "RELAY_TUTA needs RELAY_STATE_DIR: the relay keeps the accounts whose streams it follows"
+                            .into(),
+                    );
+                }
+                let most = var("RELAY_TUTA_MAX")
+                    .map(|v| {
+                        v.parse::<usize>()
+                            .map_err(|_| "RELAY_TUTA_MAX must be a number")
+                    })
+                    .transpose()?
+                    .unwrap_or(10_000)
+                    .max(1);
+                let origin = parse_origin(
+                    var("RELAY_TUTA_ORIGIN")
+                        .as_deref()
+                        .unwrap_or("https://app.tuta.com"),
+                    false,
+                )
+                .map_err(|e| format!("RELAY_TUTA_ORIGIN: {e}"))?;
+                Some(TutaConfig { most, origin })
+            }
+            Some(_) => return Err("RELAY_TUTA must be 0 or 1".into()),
+        };
         if apns.is_none() && webpush.is_none() && fcm.is_none() {
             return Err(
                 "the relay delivers no way: configure APNs (APNS_KEY_FILE), FCM (FCM_SERVICE_ACCOUNT_FILE) or Web Push (RELAY_WEBPUSH=1)"
@@ -347,6 +384,7 @@ impl Config {
             fcm,
             gmail,
             proton,
+            tuta,
             state_dir,
             tls,
             trust_proxy: var("RELAY_TRUST_PROXY").as_deref() == Some("1"),

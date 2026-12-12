@@ -16,7 +16,8 @@
 //! Keys rotate: endpoints are sealed with the current key and opened with
 //! it or any older key still configured, named by a key id in front.
 //!
-//! Format 3 adds the transports besides APNs and Gmail's kind. Format 2
+//! Format 3 adds the transports besides APNs and Gmail's kind; its flags'
+//! seventh bit is the kind's third (Tuta's), which relays before it refuse. Format 2
 //! (APNs only) and format 1 (which named the topic by its place in
 //! APNS_TOPICS: they still open, as long as the list keeps its order)
 //! still open; they are never sealed again.
@@ -74,6 +75,9 @@ pub enum Kind {
     /// Proton's pushes, through an FCM connection the relay holds for the
     /// device (`proton`): passed on still encrypted to the device's key.
     Proton,
+    /// Tuta's notification stream (SSE), which the relay follows for the
+    /// account (`tuta`): passed on as a bare "check the account".
+    Tuta,
 }
 
 impl Kind {
@@ -83,6 +87,7 @@ impl Kind {
             Self::Graph => 1,
             Self::Gmail => 2,
             Self::Proton => 3,
+            Self::Tuta => 4,
         }
     }
 
@@ -92,6 +97,7 @@ impl Kind {
             1 => Some(Self::Graph),
             2 => Some(Self::Gmail),
             3 => Some(Self::Proton),
+            4 => Some(Self::Tuta),
             _ => None,
         }
     }
@@ -295,8 +301,9 @@ impl Registration {
         let sandbox = matches!(self.target, Target::Apns { sandbox: true, .. });
         let flags = u8::from(sandbox)
             | (u8::from(self.vapid.is_some()) << 1)
-            | (self.kind.bits() << 2)
-            | (self.target.transport().bits() << 4);
+            | ((self.kind.bits() & 0b11) << 2)
+            | (self.target.transport().bits() << 4)
+            | ((self.kind.bits() >> 2) << 6);
         out.push(flags);
         match &self.target {
             Target::Apns {
@@ -346,10 +353,11 @@ impl Registration {
         };
         let flags = *take(1)?.first()?;
         let (kind, transport) = if version == VERSION {
-            if flags & 0b1100_0000 != 0 {
+            if flags & 0b1000_0000 != 0 {
                 return None;
             }
-            (Kind::from_bits((flags >> 2) & 0b11)?, (flags >> 4) & 0b11)
+            let kind = ((flags >> 2) & 0b11) | (((flags >> 6) & 1) << 2);
+            (Kind::from_bits(kind)?, (flags >> 4) & 0b11)
         } else {
             // Formats 1 and 2: APNs, and a flag for Graph.
             if flags & !0b111 != 0 {
@@ -747,6 +755,25 @@ mod tests {
             sealer.open(&sealer.seal(&gmail).unwrap()),
             Some(gmail.clone())
         );
+        // Tuta's kind takes the flags' seventh bit; every kind with every
+        // transport comes back as it went.
+        for kind in [
+            Kind::WebPush,
+            Kind::Graph,
+            Kind::Gmail,
+            Kind::Proton,
+            Kind::Tuta,
+        ] {
+            for target in [webpush.target.clone(), fcm.target.clone()] {
+                let r = Registration {
+                    target,
+                    kind,
+                    vapid: None,
+                    instance: "acct".into(),
+                };
+                assert_eq!(sealer.open(&sealer.seal(&r).unwrap()), Some(r));
+            }
+        }
         // Each a device of its own.
         assert_ne!(webpush.target.device_key(), fcm.target.device_key());
         assert_eq!(gmail.target.device_key(), fcm.target.device_key());

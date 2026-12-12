@@ -14,7 +14,7 @@ use picacho_push_relay::fcm::{Fcm, ServiceAccount};
 use picacho_push_relay::gmail::Gmail;
 use picacho_push_relay::mcs;
 use picacho_push_relay::proton::Proton;
-use picacho_push_relay::server::{ProtonSettings, Relay, Settings};
+use picacho_push_relay::server::{ProtonSettings, Relay, Settings, TutaSettings};
 use picacho_push_relay::webpush_out::WebPushOut;
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -324,6 +324,15 @@ async fn serve(config: Config) -> Result<(), String> {
         }),
         _ => None,
     };
+    let tuta = match (&config.tuta, &config.state_dir) {
+        (Some(t), Some(dir)) => Some(TutaSettings {
+            state_dir: dir.clone(),
+            most: t.most,
+            client: picacho_push_relay::deliver::https_client(load_roots(config.ca.as_deref())?)?,
+            origin: t.origin.clone(),
+        }),
+        _ => None,
+    };
     let tls = config
         .tls
         .as_ref()
@@ -344,19 +353,21 @@ async fn serve(config: Config) -> Result<(), String> {
             sender_limit: config.sender_limit,
             gmail,
             proton,
+            tuta,
         },
         outlets,
     )?);
     let gmail = relay.gmail();
     let proton = relay.proton();
-    if gmail.is_some() || proton.is_some() {
-        let (gmail, proton) = (gmail.clone(), proton.clone());
+    let tuta = relay.tuta();
+    if gmail.is_some() || proton.is_some() || tuta.is_some() {
+        let (gmail, proton, tuta) = (gmail.clone(), proton.clone(), tuta.clone());
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(SAVE_EVERY).await;
                 // Written and synced to disk on the blocking pool, not on
                 // a worker serving requests.
-                let (gmail, proton) = (gmail.clone(), proton.clone());
+                let (gmail, proton, tuta) = (gmail.clone(), proton.clone(), tuta.clone());
                 let saved = tokio::task::spawn_blocking(move || {
                     if let Some(gmail) = &gmail
                         && let Err(e) = gmail.save(now_unix())
@@ -367,6 +378,11 @@ async fn serve(config: Config) -> Result<(), String> {
                         && let Err(e) = proton.save(now_unix())
                     {
                         eprintln!("relay: couldn't keep Proton's registrations: {e}");
+                    }
+                    if let Some(tuta) = &tuta
+                        && let Err(e) = tuta.save(now_unix())
+                    {
+                        eprintln!("relay: couldn't keep Tuta's registrations: {e}");
                     }
                 })
                 .await;
@@ -385,13 +401,11 @@ async fn serve(config: Config) -> Result<(), String> {
         config.listen,
         if tls.is_some() { " (TLS)" } else { "" },
         ways.join(", "),
-        match (gmail.is_some(), proton.as_ref()) {
-            (true, Some(p)) =>
-                format!("; taking Gmail's and Proton's pushes ({} devices)", p.len()),
-            (true, None) => "; taking Gmail's pushes".to_owned(),
-            (false, Some(p)) => format!("; taking Proton's pushes ({} devices)", p.len()),
-            (false, None) => String::new(),
-        }
+        taking(
+            gmail.is_some(),
+            proton.as_ref().map(|p| p.len()),
+            tuta.as_ref().map(|t| t.len())
+        )
     );
     let connections = Arc::new(tokio::sync::Semaphore::new(config.max_connections));
     let graceful = hyper_util::server::graceful::GracefulShutdown::new();
@@ -483,11 +497,34 @@ async fn serve(config: Config) -> Result<(), String> {
     {
         eprintln!("relay: couldn't keep Proton's registrations: {e}");
     }
+    if let Some(tuta) = &tuta
+        && let Err(e) = tuta.save(now_unix())
+    {
+        eprintln!("relay: couldn't keep Tuta's registrations: {e}");
+    }
     tokio::select! {
         _ = graceful.shutdown() => {}
         _ = tokio::time::sleep(SHUTDOWN_GRACE) => eprintln!("relay: connections cut off"),
     }
     Ok(())
+}
+
+/// What the relay takes besides Web Push and Graph, for its start-up line.
+fn taking(gmail: bool, proton: Option<usize>, tuta: Option<usize>) -> String {
+    let mut parts = Vec::new();
+    if gmail {
+        parts.push("Gmail's".to_owned());
+    }
+    if let Some(n) = proton {
+        parts.push(format!("Proton's ({n} devices)"));
+    }
+    if let Some(n) = tuta {
+        parts.push(format!("Tuta's ({n} accounts)"));
+    }
+    if parts.is_empty() {
+        return String::new();
+    }
+    format!("; taking {} pushes", parts.join(", "))
 }
 
 fn main() -> std::process::ExitCode {

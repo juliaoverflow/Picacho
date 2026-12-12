@@ -26,6 +26,7 @@ servers can't push to a device's distributor themselves
 | Microsoft 365, Outlook (Graph) | relay → APNs | relay → the distributor | relay → FCM |
 | Gmail (its API) | relay → APNs | relay → the distributor | relay → FCM |
 | Proton Mail (Direct) | relay (its FCM connection for the device) → APNs | relay (the same) → the distributor | Picacho's own FCM connection to Proton's project |
+| Tuta Mail | relay (Tuta's stream it follows) → APNs | relay (the same) → the distributor; Tuta's event channel while Picacho runs | Tuta's event channel while Picacho runs; relay → FCM |
 | IMAP, POP3, Exchange | — | IMAP IDLE, Exchange's streaming, polling | the same |
 
 The pushes only say that something changed; the account is then checked
@@ -410,6 +411,54 @@ receive what's sent to it, and nothing else), the Proton session id each
 push names, and when pushes arrive; never what they say, nor anything that
 signs in to Proton. What Google sees: the registration connecting from the
 relay rather than the device.
+
+## Tuta Mail through the relay
+
+Tuta pushes to its own apps through FCM and APNs with keys only Tuta
+holds, and otherwise to a **notification stream** (server-sent events,
+§17.3 of `SPECIFICATION_SAFE.md`): `GET <Tuta>/sse?_body=…` held open for a
+push identifier the user registered says `data: notification` whenever
+Tuta would push. While Picacho runs (the window, the background process,
+Android's mail service), each Tuta account's watcher follows its event
+channel instead, which says more. The stream is for when Picacho doesn't
+run, so the relay follows it (`src/manage/tuta_push.rs`,
+`relay/src/tuta.rs`):
+
+```
+Tuta ──SSE (data: notification)──▶ the relay, following the account's stream ──▶
+   APNs ──▶ the Notification Service Extension: the account checked
+   or the distributor (Web Push, encrypted to the installation) ──▶ Picacho:
+       the account checked (Android), or Picacho started to check (Linux)
+   or FCM ──▶ Picacho's own FCM connection (while it runs)
+```
+
+1. **A push identifier.** Picacho registers a random identifier (32 bytes,
+   in hexadecimal) with Tuta as one of the user's push identifiers, of type
+   SSE, named after Picacho (`Session::register_sse`). It's kept with the
+   relay's token for the account (`tuta_push:<account>`, never backed up),
+   asked about once a day, and registered again where Tuta no longer has
+   it.
+2. **Registering.** The relay is given, with how the device is reached
+   (as for Graph's and Gmail's accounts: APNs, the distributor, the relay's
+   FCM), the stream's request: the identifier, its `_body` naming the
+   identifier and the user, and the `v`, `cv` and `cp` headers
+   (`Session::sse`). Only a relay that says it follows the deployment
+   Picacho talks to is used (`/v1/info`'s `tuta_origin`). The relay keeps
+   it 30 days, so it's registered again each time everything is (at start
+   and every six hours).
+3. **Hearing pushes.** The relay opens the stream and passes each
+   notification on as a bare "check the account" (several within 10
+   seconds make one). On iOS the extension checks the account, applying
+   every filter; on Android, the distributor's push has the accounts
+   checked where no monitor runs; on Linux, the session bus starts
+   Picacho's background process for it where it may run in the background.
+4. **Going.** Removing the account, or turning instant notifications off,
+   drops the registration from the relay and the push identifier from Tuta.
+
+What the relay learns: the push identifier and user id (with them it could
+also ask Tuta what each notification was, which it doesn't), Picacho's
+client version, and when mail arrives. It never signs in to Tuta. What
+Tuta sees: the account's stream opened from the relay's address.
 
 ## Where it isn't offered
 

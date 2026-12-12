@@ -217,6 +217,7 @@ impl Backend {
                 kind: Kind::Proton,
                 account: None,
                 credentials: Some((credentials.android_id, credentials.security_token)),
+                tuta: None,
             },
         )?;
         let mut state = self.proton_relay_state();

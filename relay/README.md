@@ -18,6 +18,7 @@ learns.
 | Microsoft 365 and Outlook (`graph`) | Microsoft Graph's change notifications |
 | Gmail (`gmail`) | Gmail's `users.watch` → your Cloud Pub/Sub topic → a push subscription to the relay |
 | Proton Mail (`proton`) | Proton → FCM → a connection the relay holds for the device, logged in with the device's own FCM registration |
+| Tuta Mail (`tuta`) | Tuta's notification stream (SSE), which the relay follows for the account with the push identifier the device registered |
 
 | How the device is reached (transport) | For |
 | --- | --- |
@@ -26,7 +27,7 @@ learns.
 | `fcm`: Firebase Cloud Messaging | Picacho's own FCM connection: Windows, macOS, Linux and Android without a distributor |
 
 **Everything is off until you turn it on**: each transport and each of
-Gmail and Proton. Turn on what your users need; the relay refuses to start
+Gmail, Proton and Tuta. Turn on what your users need; the relay refuses to start
 with no transport, and refuses registrations for what it doesn't serve
 (`GET /v1/info` says what it does, and Picacho uses only that).
 
@@ -36,8 +37,9 @@ like behind a load balancer, with the same key. Gmail and Proton are the
 exceptions, kept in `RELAY_STATE_DIR` (encrypted, or as HMACs): Gmail's
 notifications name only the mailbox's address, so the relay keeps which
 endpoints are registered for each address; for Proton it holds an FCM
-connection per device, which it must open again after a restart. One
-instance takes Gmail's and Proton's pushes.
+connection per device, and for Tuta a stream per account, which it must
+open again after a restart. One instance takes Gmail's, Proton's and
+Tuta's pushes.
 
 ## Build
 
@@ -125,7 +127,7 @@ the Android app's ID and the project ID (`PICACHO_RELAY_FCM_*` below).
 | --- | --- |
 | `GMAIL_PUBSUB_TOPIC` | `projects/<project>/topics/<topic>`: the Cloud Pub/Sub topic apps have Gmail push to. Without it, the relay doesn't take Gmail's pushes. |
 | `GMAIL_PUSH_SECRET` or `GMAIL_PUSH_SECRET_FILE` | What the push subscription's URL carries, at least 24 letters, digits, `-` or `_`: `picacho-push-relay generate-secret`. |
-| `RELAY_STATE_DIR` | Where Gmail's registrations are written (`gmail.json`, readable by the relay's user only; Proton's go beside them, `proton.json`); otherwise they last until the relay stops, and Gmail's pushes stop reaching devices until their apps register again. |
+| `RELAY_STATE_DIR` | Where Gmail's registrations are written (`gmail.json`, readable by the relay's user only; Proton's and Tuta's go beside them, `proton.json` and `tuta.json`); otherwise they last until the relay stops, and Gmail's pushes stop reaching devices until their apps register again. |
 
 To set it up, in the Google Cloud project of **the OAuth client your build
 of Picacho signs in to Gmail with** (`PICACHO_GOOGLE_CLIENT_ID`: Gmail only
@@ -177,6 +179,44 @@ connection would show it, without that connection). Elsewhere, and
 without a distributor, Picacho keeps its own connection to Proton's
 project, as without a relay.
 
+### Tuta Mail
+
+| Variable | |
+| --- | --- |
+| `RELAY_TUTA` | `1` takes Tuta's pushes. Needs `RELAY_STATE_DIR`, and a transport for the devices (APNs for iPhones and iPads, Web Push for Android and Linux with a distributor). |
+| `RELAY_TUTA_MAX` | Accounts the relay follows streams for, at most (default 10000): one HTTPS connection each, to Tuta. |
+| `RELAY_TUTA_ORIGIN` | The Tuta deployment (default `https://app.tuta.com`). Picacho registers only with a relay that follows the one it talks to. |
+
+How it works: Tuta pushes to its own apps through Google's and Apple's
+services, with keys only Tuta holds. Its other way is a notification
+stream (server-sent events): anyone who holds `GET <Tuta>/sse` open for a
+push identifier the account registered hears `data: notification` when
+Tuta would push. Picacho registers a random identifier with Tuta as one of
+the account's push identifiers, from the device, and gives the relay the
+stream's request (the identifier, the request's `_body` naming it and the
+user, and the `v`, `cv` and `cp` headers). The relay follows the stream and
+passes each notification on as a bare "check the account"; several within
+10 seconds make one. **The relay never signs in to Tuta**, and doesn't ask
+what a notification was (Tuta's missed notification would name the address
+and the mail): Picacho checks the account itself.
+
+What the relay learns: the account's push identifier and Tuta user id, the
+client version Picacho tells Tuta, and when mail arrives. It keeps the
+registrations encrypted under a key derived from the seal key
+(`tuta.json`), 30 days after the device last made them (Picacho makes them
+again every few hours); one Tuta refuses (401 or 403: the identifier or the
+user is gone), or whose device's push service says it's gone, goes.
+Reconnecting waits a minute, doubling up to 40 minutes, as Tuta's own
+clients do.
+
+What Tuta sees: many accounts' streams opened from your relay's address,
+under Picacho's client version.
+
+Picacho registers Tuta accounts the way it registers Graph's and Gmail's
+(APNs on iOS, the distributor on Android and Linux, the relay's FCM
+elsewhere). It's what reaches the device while Picacho isn't running:
+while it runs, it follows each account's event channel itself.
+
 ### Keys and service
 
 Keep the APNs key, the FCM service account, the VAPID key, the Gmail secret
@@ -200,6 +240,7 @@ Environment=GMAIL_PUBSUB_TOPIC=projects/my-project/topics/gmail
 Environment=GMAIL_PUSH_SECRET_FILE=/etc/picacho-relay/gmail.secret
 Environment=RELAY_WEBPUSH=1
 Environment=RELAY_PROTON=1
+Environment=RELAY_TUTA=1
 Environment=RELAY_STATE_DIR=/var/lib/picacho-relay
 StateDirectory=picacho-relay
 DynamicUser=yes
@@ -227,22 +268,27 @@ otherwise.
 ## API
 
 - `GET /v1/info` → `{"transports": ["apns", "webpush", "fcm"], "kinds":
-  ["webpush", "graph", "gmail", "proton"], "vapid": "<base64url key>" |
-  null, "gmail_topic": "<topic>" | null}`: what the relay serves.
+  ["webpush", "graph", "gmail", "proton", "tuta"], "vapid": "<base64url
+  key>" | null, "gmail_topic": "<topic>" | null, "tuta_origin": "<origin>"
+  | null}`: what the relay serves.
 - `POST /v1/register`, JSON with where the device is reached:
   `"transport": "apns"` (the default) with `"device_token": "<hex>"`,
   `"topic": "<bundle ID>"`, `"sandbox": false`; `"transport": "webpush"`
   with `"endpoint": "<https URL>"`, `"p256dh"` and `"auth"` (base64url);
   `"transport": "fcm"` with `"token"`. Then `"instance": "<id>"`,
   `"vapid": "<base64url P-256 key>" | null`, `"kind": "webpush" | "graph"
-  | "gmail" | "proton"`, for Gmail `"account": "<address>"`, and for Proton
-  the device's FCM `"android_id"` and `"security_token"` (decimal strings)
-  → `200 {"endpoint": "<url>"}`, with `"topic"` for Gmail; `403` for a
-  transport, app or kind the relay doesn't serve; `503` when it holds as
-  many Proton devices as it may.
+  | "gmail" | "proton" | "tuta"`, for Gmail `"account": "<address>"`, for
+  Proton the device's FCM `"android_id"` and `"security_token"` (decimal
+  strings), and for Tuta `"tuta": {"identifier", "body", "version",
+  "client", "platform"}` (the push identifier, letters, digits, `-` and
+  `_`; the stream's `_body`, a JSON object naming the identifier; the `v`,
+  `cv` and `cp` headers) → `200 {"endpoint": "<url>"}`, with `"topic"` for
+  Gmail; `403` for a transport, app or kind the relay doesn't serve; `503`
+  when it holds as many Proton devices or Tuta accounts as it may.
 - `POST /v1/unregister`, JSON `{"endpoint", "account"}`: drops a Gmail
   registration; `{"android_id", "security_token"}` a Proton one (its
-  connection closes).
+  connection closes); `{"endpoint", "tuta_identifier"}` a Tuta one (its
+  stream closes).
 - `POST /v1/push/<token>`: a Web Push message (RFC 8030 §5; `TTL`,
   `Urgency`, `Topic`; body `aes128gcm`, at most 4096 bytes; VAPID per RFC
   8292 where the registration has a key) → `201 Created` with `Location`,
@@ -266,7 +312,7 @@ Push and FCM, the same object (encrypted to the device's subscription for
 Web Push; FCM's data field `picacho`). `b` is the sender's message,
 base64url, still encrypted to the device (for Proton, the JSON
 `{"UID", "encryptedMessage"}`); `x: 1` in its place says it was too large
-to carry; neither, for Graph and Gmail.
+to carry; neither, for Graph, Gmail and Tuta.
 
 Endpoints name their app by a hash of its bundle ID, so `APNS_TOPICS` can be
 edited freely. Endpoints made before that (format 1) named it by its place

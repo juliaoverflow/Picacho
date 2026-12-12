@@ -1123,6 +1123,90 @@ pub struct TutaEvent {
     pub ics: String,
 }
 
+/// What the push relay needs to follow Tuta's notification stream for an
+/// account (§17.3): the push identifier, and the stream request's `_body`
+/// and `v`, `cv` and `cp` headers, as `push::sse_request` makes them. Opened
+/// without a session: the identifier is what lets it in.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Sse {
+    pub identifier: String,
+    pub body: String,
+    pub version: u64,
+    pub client: String,
+    pub platform: u8,
+}
+
+// This device's push identifier, for the push relay (`manage::tuta_push`).
+impl Session {
+    /// Registers `identifier` as one of the user's push identifiers, for
+    /// the notification stream (SSE), named after Picacho in Tuta's list of
+    /// them. Returns its id.
+    pub fn register_sse(&self, identifier: &str) -> Result<IdTuple> {
+        use safe_email_bridge::push::{PushApp, PushServiceType, register_push_identifier};
+        let registered = block_on(register_push_identifier(
+            &self.ctx.entities,
+            PushServiceType::Sse,
+            identifier,
+            crate::i18n::language(),
+            &client_name(),
+            PushApp::Mail,
+        ))
+        .explained()?;
+        Ok(registered.id)
+    }
+    /// Whether the push identifier `id` is still the user's.
+    pub fn has_push_identifier(&self, id: &IdTuple) -> Result<bool> {
+        let entities = &self.ctx.entities;
+        let model = entities
+            .models()
+            .require("sys", 625)
+            .map_err(explain)?
+            .clone();
+        match block_on(
+            entities
+                .rest()
+                .load(&model, Some(&id.list_id), &id.element_id),
+        ) {
+            Ok(_) => Ok(true),
+            Err(e) if matches!(e.status(), Some(404 | 410)) => Ok(false),
+            Err(e) => Err(explain(e)),
+        }
+    }
+    /// Removes the push identifier `id` (already gone is as good).
+    pub fn delete_push_identifier(&self, id: &IdTuple) -> Result<()> {
+        match block_on(safe_email_bridge::push::delete_push_identifier(
+            &self.ctx.entities,
+            id,
+        )) {
+            Err(e) if !matches!(e.status(), Some(404 | 410)) => Err(explain(e)),
+            _ => Ok(()),
+        }
+    }
+    /// The notification stream's request for `identifier` and this user.
+    pub fn sse(&self, identifier: &str) -> Result<Sse> {
+        let rest = self.ctx.entities.rest();
+        let user = self.ctx.entities.keys().user_id().to_owned();
+        let request =
+            safe_email_bridge::push::sse_request(rest, &api_origin(), identifier, &[user])
+                .map_err(explain)?;
+        let body = request
+            .query
+            .iter()
+            .find(|(name, _)| name == "_body")
+            .map(|(_, value)| value.clone())
+            .context("the stream's request has no body")?;
+        Ok(Sse {
+            identifier: identifier.to_owned(),
+            body,
+            version: request
+                .version
+                .context("the stream's request has no version")?,
+            client: rest.config().client_version.clone(),
+            platform: rest.config().platform as u8,
+        })
+    }
+}
+
 // Storage, and calendars' colours in the user's settings.
 impl Session {
     /// Storage used and allowed, in bytes, where this user may read them

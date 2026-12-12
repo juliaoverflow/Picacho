@@ -9,8 +9,10 @@
 //! account and announces the mail. For Proton, whose pushes go only to FCM
 //! tokens of its own project, the relay holds an FCM connection for the
 //! device and passes on what Proton sends it, still encrypted to the
-//! device's key. Every one of these is off until the relay is configured
-//! for it.
+//! device's key. For Tuta, which pushes to its own apps only, the relay
+//! follows the account's notification stream (SSE) with the push
+//! identifier the device registered, and tells the device to check the
+//! account. Every one of these is off until the relay is configured for it.
 //!
 //! The relay is for self-hosting: Pinal doesn't run one. See
 //! relay/README.md for running it and docs/PUSH.md for the whole path.
@@ -19,11 +21,13 @@ pub mod config;
 pub mod deliver;
 pub mod fcm;
 pub mod gmail;
+pub mod kept;
 pub mod limit;
 pub mod mcs;
 pub mod proton;
 pub mod seal;
 pub mod server;
+pub mod tuta;
 pub mod vapid;
 pub mod webpush;
 pub mod webpush_out;

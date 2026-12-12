@@ -169,6 +169,9 @@ pub mod jmap_push;
 /// distributor's callbacks for every account it pushes for.
 #[path = "relay_push.rs"]
 pub mod relay_push;
+/// Tuta's notification stream, followed by the push relay.
+#[path = "tuta_push.rs"]
+pub mod tuta_push;
 pub use crate::sync::fido::{Method as KeyMethod, NeedsPin, Prompt as KeyPrompt};
 pub use extras::{KeptSearch, ServerNotes};
 pub use jmap::HeldSubmission;

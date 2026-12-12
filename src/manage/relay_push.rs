@@ -8,9 +8,12 @@
 //!   VAPID key changes, and the account's server is subscribed to it: a JMAP
 //!   push subscription, a Microsoft Graph change notification subscription
 //!   (`graph_push`), or Gmail's watch on the relay's Pub/Sub topic
-//!   (`gmail_push`).
+//!   (`gmail_push`). A Tuta account's push identifier is registered with
+//!   Tuta first, and the relay given its notification stream to follow
+//!   (`tuta_push`); that registration is made again each time, as the
+//!   relay keeps it only 30 days after the last.
 //! - **Reaching the device** away from iOS (`Route`): Microsoft 365 and
-//!   Outlook (Graph) and Gmail API accounts go through the relay to the
+//!   Outlook (Graph), Gmail API and Tuta accounts go through the relay to the
 //!   platform's UnifiedPush distributor where there is one (Android, a
 //!   Linux desktop with one on its session bus: `Transport::WebPush`, the
 //!   distributor's endpoint with this installation's Web Push keys), else
@@ -43,6 +46,8 @@ use std::time::{Duration, Instant};
 pub const PREFERENCE: &str = "instant_notifications";
 /// The relay's endpoints for this installation away from iOS, by instance.
 const ENDPOINTS: &str = "relay_endpoints";
+/// iOS's (`apns_push`), by instance too.
+pub(crate) const APNS_ENDPOINTS: &str = "apns_endpoints";
 /// How many endpoints are remembered (one per account).
 const MOST_ENDPOINTS: usize = 64;
 /// How often everything is registered again.
@@ -122,6 +127,21 @@ pub(crate) fn keep_endpoints(
     }
 }
 
+/// The endpoint kept for `instance`, wherever it was registered from (the
+/// relay's way away from iOS, or APNs).
+pub(crate) fn endpoint_for(store: &crate::manage::store::Store, instance: &str) -> Option<Cached> {
+    [ENDPOINTS, APNS_ENDPOINTS]
+        .into_iter()
+        .find_map(|key| endpoints(store, key).remove(instance))
+}
+
+/// Forgets the endpoints kept for `instance`, wherever they were.
+pub(crate) fn forget_everywhere(store: &crate::manage::store::Store, instance: &str) {
+    for key in [ENDPOINTS, APNS_ENDPOINTS] {
+        forget(store, key, instance);
+    }
+}
+
 /// Forgets the endpoint kept under `key` for `instance`.
 pub(crate) fn forget(store: &crate::manage::store::Store, key: &str, instance: &str) {
     let mut kept = endpoints(store, key);
@@ -157,12 +177,19 @@ pub(crate) fn register_with(
         Kind::Gmail => Some(backend.gmail_push_account(instance)?.email),
         _ => None,
     };
+    let tuta = match kind {
+        Kind::Tuta => Some(backend.tuta_push_sse(instance)?),
+        _ => None,
+    };
     let mut kept = endpoints(store, key);
+    // Tuta's is made again each time: the relay keeps it 30 days after the
+    // last, and the stream's request changes with Tuta's schema.
     let wanted = |c: &Cached| {
         c.relay == relay
             && c.device == device
             && c.vapid == vapid.unwrap_or_default()
             && (kind != Kind::Gmail || !c.topic.is_empty())
+            && kind != Kind::Tuta
     };
     let cached = match kept.get(instance).filter(|c| wanted(c)) {
         Some(c) => c.clone(),
@@ -176,6 +203,7 @@ pub(crate) fn register_with(
                     kind,
                     account: account.as_deref(),
                     credentials: None,
+                    tuta: tuta.as_ref(),
                 },
             )?;
             let cached = Cached {
@@ -193,6 +221,13 @@ pub(crate) fn register_with(
             {
                 let _ = push_relay::unregister(&old.relay, &old.endpoint, account);
             }
+            // So is Tuta's, whose stream the relay would follow for the old
+            // way to the device too.
+            if let (Some(sse), Some(old)) = (&tuta, kept.get(instance))
+                && (old.endpoint != cached.endpoint || old.relay != relay)
+            {
+                let _ = push_relay::unregister_tuta(&old.relay, &old.endpoint, &sse.identifier);
+            }
             kept.insert(instance.to_owned(), cached.clone());
             keep_endpoints(store, key, kept);
             cached
@@ -206,6 +241,8 @@ pub(crate) fn register_with(
         }
         // Registered apart (`proton_relay`): nothing subscribes to it.
         Kind::Proton => Ok(()),
+        // The push identifier was registered with Tuta before.
+        Kind::Tuta => Ok(()),
     }
 }
 
@@ -239,9 +276,9 @@ enum Route {
 }
 
 impl Backend {
-    /// The accounts the relay pushes for away from iOS's own path: Graph
-    /// and Gmail API accounts, with their tokens and kinds.
-    fn relayed(&self) -> Vec<(Account, Kind)> {
+    /// The accounts the relay pushes for away from iOS's own path: Graph,
+    /// Gmail API and Tuta accounts, with their tokens and kinds.
+    pub(crate) fn relayed(&self) -> Vec<(Account, Kind)> {
         let mut out: Vec<(Account, Kind)> = self
             .graph_push_accounts()
             .into_iter()
@@ -252,12 +289,18 @@ impl Backend {
                 .into_iter()
                 .map(|a| (a, Kind::Gmail)),
         );
+        out.extend(
+            self.tuta_push_accounts()
+                .into_iter()
+                .map(|a| (a, Kind::Tuta)),
+        );
         out
     }
 
     fn relayed_token(&self, account: &Account, kind: Kind) -> Result<String> {
         match kind {
             Kind::Gmail => self.gmail_push_token(&account.id),
+            Kind::Tuta => self.tuta_push_token(&account.id),
             _ => self.graph_push_token(&account.id),
         }
     }
@@ -266,6 +309,9 @@ impl Backend {
     pub(crate) fn relayed_account(&self, token: &str) -> Result<(Account, Kind)> {
         if let Ok(a) = self.graph_push_account(token) {
             return Ok((a, Kind::Graph));
+        }
+        if let Ok(a) = self.tuta_push_account(token) {
+            return Ok((a, Kind::Tuta));
         }
         Ok((self.gmail_push_account(token)?, Kind::Gmail))
     }
@@ -440,10 +486,13 @@ impl Backend {
         }
     }
 
-    fn relayed_registration_failed(&self, token: &str, kind: Kind) -> Result<()> {
+    pub(crate) fn relayed_registration_failed(&self, token: &str, kind: Kind) -> Result<()> {
         match kind {
             Kind::Gmail => self.gmail_push_registration_failed(token),
-            _ => self.graph_push_registration_failed(token),
+            Kind::Tuta => self.tuta_push_registration_failed(token),
+            Kind::Graph => self.graph_push_registration_failed(token),
+            Kind::WebPush => self.jmap_push_registration_failed(token),
+            Kind::Proton => Ok(()),
         }
     }
 
@@ -483,6 +532,7 @@ impl Backend {
         }
         self.graph_push_disable_all();
         self.gmail_push_disable_all();
+        self.tuta_push_disable_all();
         let _ = self.store.remove_preference(ENDPOINTS);
         #[cfg(not(target_os = "ios"))]
         crate::sync::relay_fcm::stop();
@@ -565,10 +615,7 @@ impl Backend {
         }
         let (_, kind) = self.relayed_account(token)?;
         forget(&self.store, ENDPOINTS, token);
-        match kind {
-            Kind::Gmail => self.gmail_push_registration_failed(token),
-            _ => self.graph_push_registration_failed(token),
-        }
+        self.relayed_registration_failed(token, kind)
     }
 
     /// The distributor couldn't register the account `token` names.

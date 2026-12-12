@@ -87,6 +87,7 @@ const NOT_BACKED_UP: &[&str] = &[
     // iOS's APNs token and relay endpoints: this device's.
     "jmap_push:",
     "graph_push:",
+    "tuta_push:",
     "apns_",
     // The desktop's UnifiedPush distributor registered with, and whether
     // Picacho was quit (so pushes don't start it): this computer's.

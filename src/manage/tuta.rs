@@ -342,6 +342,8 @@ impl Backend {
     }
     /// Ends the account's Tuta session (it is being removed).
     pub(super) fn forget_tuta(&self, a: &Account) {
+        // Its push identifier first, while the session can still remove it.
+        self.tuta_push_forget(a);
         self.tuta.lock().unwrap().remove(&a.id);
         if let Ok(secret) = self.saved_credentials(&a.id) {
             tuta::sign_out(&secret.tuta());

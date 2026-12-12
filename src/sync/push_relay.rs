@@ -13,10 +13,12 @@
 //! or its push service's endpoint), the app's random name for each
 //! account's registration (never the account), the server's VAPID key where
 //! it signs its pushes, when pushes arrive, and for Gmail the account's
-//! address (Gmail's notifications name only that). JMAP's pushes are
-//! encrypted to this device's keys (RFC 8291): the relay can't read them.
-//! It keeps nothing but Gmail's registrations; each other endpoint carries
-//! its own registration, sealed with the relay's key.
+//! address (Gmail's notifications name only that), and for Tuta the
+//! account's push identifier and user id (with which it follows Tuta's
+//! notification stream). JMAP's pushes are encrypted to this device's keys
+//! (RFC 8291): the relay can't read them. It keeps nothing but Gmail's,
+//! Proton's and Tuta's registrations; each other endpoint carries its own
+//! registration, sealed with the relay's key.
 use anyhow::{Context, Result, bail, ensure};
 use std::io::Read;
 use std::time::Duration;
@@ -49,6 +51,10 @@ pub enum Kind {
     /// device (`Registration::credentials`).
     #[serde(rename = "proton")]
     Proton,
+    /// Tuta's notification stream, which the relay follows for the account
+    /// (`Registration::tuta`).
+    #[serde(rename = "tuta")]
+    Tuta,
 }
 
 /// How the relay reaches the device.
@@ -88,6 +94,8 @@ pub struct Registration<'a> {
     /// Proton: this device's FCM check-in (Android ID, security token),
     /// with which the relay logs in to FCM for it.
     pub credentials: Option<(u64, u64)>,
+    /// Tuta: the account's notification stream.
+    pub tuta: Option<&'a crate::sync::tuta::Sse>,
 }
 
 /// What the relay gave for a registration.
@@ -114,6 +122,9 @@ pub struct Info {
     pub vapid: Option<String>,
     #[serde(default)]
     pub gmail_topic: Option<String>,
+    /// The Tuta deployment whose streams it follows.
+    #[serde(default)]
+    pub tuta_origin: Option<String>,
 }
 
 impl Info {
@@ -127,8 +138,13 @@ impl Info {
             Kind::Graph => "graph",
             Kind::Gmail => "gmail",
             Kind::Proton => "proton",
+            Kind::Tuta => "tuta",
         };
-        self.kinds.iter().any(|k| k == name)
+        // Tuta's only for the deployment Picacho talks to.
+        let deployment = kind != Kind::Tuta
+            || self.tuta_origin.as_deref().map(|o| o.trim_end_matches('/'))
+                == Some(crate::sync::tuta::api_origin().as_str());
+        deployment && self.kinds.iter().any(|k| k == name)
     }
 }
 
@@ -316,6 +332,13 @@ pub fn register(relay: &str, registration: &Registration<'_>) -> Result<Register
         body["android_id"] = android_id.to_string().into();
         body["security_token"] = security_token.to_string().into();
     }
+    if registration.kind == Kind::Tuta {
+        body["tuta"] = serde_json::to_value(
+            registration
+                .tuta
+                .context("a Tuta registration gives the account's stream")?,
+        )?;
+    }
     let response = client(&origin)?
         .post(origin.join("v1/register")?)
         .json(&body)
@@ -356,6 +379,23 @@ pub fn unregister(relay: &str, endpoint: &str, account: &str) -> Result<()> {
         .json(&serde_json::json!({ "endpoint": endpoint, "account": account }))
         .send()
         .context("couldn't reach the push relay")?;
+    answer(response, "request").map(drop)
+}
+
+/// Drops a Tuta registration (`endpoint`, for the push identifier
+/// `identifier`) from the relay: its stream there closes.
+pub fn unregister_tuta(relay: &str, endpoint: &str, identifier: &str) -> Result<()> {
+    let origin = relay_origin(relay)?;
+    let endpoint = checked_endpoint(&origin, endpoint)?;
+    let response = client(&origin)?
+        .post(origin.join("v1/unregister")?)
+        .json(&serde_json::json!({ "endpoint": endpoint, "tuta_identifier": identifier }))
+        .send()
+        .context("couldn't reach the push relay")?;
+    // Already gone is as good.
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(());
+    }
     answer(response, "request").map(drop)
 }
 
@@ -495,6 +535,7 @@ pub(crate) mod tests {
             kind: Kind::WebPush,
             account: None,
             credentials: None,
+            tuta: None,
         }
     }
 
@@ -562,6 +603,7 @@ pub(crate) mod tests {
                 kind: Kind::Gmail,
                 account: Some("someone@gmail.com"),
                 credentials: None,
+                tuta: None,
             },
         )
         .unwrap();
@@ -591,6 +633,7 @@ pub(crate) mod tests {
             kind: Kind::Gmail,
             account: Some("a@b.c"),
             credentials: None,
+            tuta: None,
         };
         assert!(register(&address, &fcm).is_err());
         served.join().unwrap();
@@ -605,6 +648,50 @@ pub(crate) mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn tuta_registrations_carry_the_stream() {
+        let (address, served) = relay("200 OK", |address| {
+            serde_json::json!({ "endpoint": format!("{address}/v1/push/sealed") }).to_string()
+        });
+        let sse = crate::sync::tuta::Sse {
+            identifier: "abc".into(),
+            body: r#"{"1354":"abc"}"#.into(),
+            version: 160,
+            client: "300.1.0".into(),
+            platform: 1,
+        };
+        let tuta = Registration {
+            transport: Transport::Fcm {
+                token: "fcm-token-1234567890",
+            },
+            instance: "i",
+            vapid: None,
+            kind: Kind::Tuta,
+            account: None,
+            credentials: None,
+            tuta: Some(&sse),
+        };
+        register(&address, &tuta).unwrap();
+        let sent = served.join().unwrap();
+        let body: serde_json::Value =
+            serde_json::from_str(&sent[sent.find("\r\n\r\n").unwrap() + 4..]).unwrap();
+        assert_eq!(body["kind"], "tuta");
+        assert_eq!(body["tuta"]["identifier"], "abc");
+        assert_eq!(body["tuta"]["body"], r#"{"1354":"abc"}"#);
+        assert_eq!(body["tuta"]["version"], 160);
+        // Without it, nothing is sent.
+        assert!(register("http://127.0.0.1:9", &Registration { tuta: None, ..tuta }).is_err());
+        // Taken only from a relay that follows Tuta's own deployment.
+        let mut info = Info {
+            kinds: vec!["tuta".into()],
+            tuta_origin: Some(format!("{}/", crate::sync::tuta::api_origin())),
+            ..Default::default()
+        };
+        assert!(info.takes(Kind::Tuta));
+        info.tuta_origin = Some("https://tuta.test".into());
+        assert!(!info.takes(Kind::Tuta));
     }
 
     #[test]

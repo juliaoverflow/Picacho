@@ -12,11 +12,17 @@
 //!   With `"kind": "proton"` and the device's FCM `android_id` and
 //!   `security_token`, the relay holds an FCM connection for the device and
 //!   passes Proton's pushes to it on (`proton`).
+//!   With `"kind": "tuta"` and the account's notification stream (`tuta`:
+//!   its `identifier`, `body`, `version`, `client` and `platform`), the
+//!   relay follows Tuta's stream and passes each notification on as a bare
+//!   "check the account" (`tuta`).
 //! - `POST /v1/unregister` (the app): `{"endpoint", "account"}` drops a
-//!   Gmail registration, `{"android_id", "security_token"}` a Proton one
-//!   (others keep nothing to drop).
+//!   Gmail registration, `{"android_id", "security_token"}` a Proton one,
+//!   `{"endpoint", "tuta_identifier"}` a Tuta one (others keep nothing to
+//!   drop).
 //! - `GET /v1/info`: the transports and kinds the relay serves, its VAPID
-//!   key for devices' push services, and Gmail's topic.
+//!   key for devices' push services, Gmail's topic, and the Tuta origin
+//!   whose streams it follows.
 //! - `POST /v1/push/<token>` (the push sender, RFC 8030 §5): the encrypted
 //!   message, passed on to the device. `201 Created` once the device's push
 //!   service took it; `404` for an endpoint this relay didn't make, `410`
@@ -32,8 +38,8 @@
 //!   registration for the address it names; `204` once read.
 //! - `GET /healthz`: `ok`.
 //!
-//! Nothing is kept but Gmail's and Proton's registrations (`gmail`,
-//! `proton`): neither the other
+//! Nothing is kept but Gmail's, Proton's and Tuta's registrations
+//! (`gmail`, `proton`, `tuta`): neither the other
 //! registrations (they're in the endpoints) nor the messages (the device's
 //! push service holds what waits for it). The log names endpoints by a
 //! fingerprint, never by their token.
@@ -44,6 +50,7 @@ use crate::limit::{Limiter, network_of};
 use crate::mcs::Credentials;
 use crate::proton::Proton;
 use crate::seal::{self, AUTH_LEN, Kind, Registration, Sealer, Target, Topic, Transport};
+use crate::tuta::{self, Tuta};
 use crate::{vapid, webpush};
 use base64::Engine as _;
 use bytes::Bytes;
@@ -82,6 +89,7 @@ pub struct Relay<D> {
     deliver: Arc<D>,
     gmail: Option<Arc<Gmail>>,
     proton: Option<Arc<Proton<D>>>,
+    tuta: Option<Arc<Tuta<D>>>,
     /// Graph's notifications are passed on after they're answered.
     deliveries: Arc<tokio::sync::Semaphore>,
     /// Web Push messages on their way to APNs.
@@ -119,6 +127,19 @@ pub struct Settings {
     pub gmail: Option<Gmail>,
     /// Proton's pushes, where the relay takes them.
     pub proton: Option<ProtonSettings>,
+    /// Tuta's, where the relay takes them.
+    pub tuta: Option<TutaSettings>,
+}
+
+/// How the relay follows Tuta's notification streams.
+pub struct TutaSettings {
+    /// Where the registrations are kept.
+    pub state_dir: std::path::PathBuf,
+    /// Accounts it follows streams for, at most.
+    pub most: usize,
+    pub client: tuta::Client,
+    /// Tuta's origin.
+    pub origin: String,
 }
 
 /// How the relay holds FCM connections for Proton's pushes.
@@ -170,6 +191,9 @@ struct RegisterRequest {
     android_id: Option<String>,
     #[serde(default)]
     security_token: Option<String>,
+    /// Tuta: the account's notification stream.
+    #[serde(default)]
+    tuta: Option<tuta::Stream>,
 }
 
 #[derive(serde::Deserialize)]
@@ -183,6 +207,8 @@ struct UnregisterRequest {
     android_id: Option<String>,
     #[serde(default)]
     security_token: Option<String>,
+    #[serde(default)]
+    tuta_identifier: Option<String>,
 }
 
 /// A device's FCM credentials, as the app sends them.
@@ -416,6 +442,27 @@ impl<D: Deliver> Relay<D> {
             }
             None => None,
         };
+        let tuta = match settings.tuta {
+            Some(t) => {
+                let (topics, allow_sandbox, serves) = (
+                    settings.topics.clone(),
+                    settings.allow_sandbox,
+                    deliver.clone(),
+                );
+                Some(Tuta::new(
+                    deliver.clone(),
+                    &sealer,
+                    &settings.seal_key,
+                    &settings.old_seal_keys,
+                    t.state_dir,
+                    t.most,
+                    t.client,
+                    t.origin,
+                    move |r| resolve_topic(&*serves, &topics, allow_sandbox, r),
+                )?)
+            }
+            None => None,
+        };
         Ok(Self {
             origin: settings.origin,
             topics: settings.topics,
@@ -423,6 +470,7 @@ impl<D: Deliver> Relay<D> {
             deliver,
             gmail: settings.gmail.map(Arc::new),
             proton,
+            tuta,
             deliveries: Arc::new(tokio::sync::Semaphore::new(GRAPH_DELIVERIES)),
             push_deliveries: tokio::sync::Semaphore::new(PUSH_DELIVERIES),
             trust_proxy: settings.trust_proxy,
@@ -440,6 +488,12 @@ impl<D: Deliver> Relay<D> {
     /// out now and then).
     pub fn proton(&self) -> Option<Arc<Proton<D>>> {
         self.proton.clone()
+    }
+
+    /// Tuta's streams, where the relay follows them (for writing them out
+    /// now and then).
+    pub fn tuta(&self) -> Option<Arc<Tuta<D>>> {
+        self.tuta.clone()
     }
 
     /// Gmail's registrations, where the relay takes Gmail's pushes (for
@@ -510,6 +564,9 @@ impl<D: Deliver> Relay<D> {
         if self.proton.is_some() {
             kinds.push("proton");
         }
+        if self.tuta.is_some() {
+            kinds.push("tuta");
+        }
         kinds
     }
 
@@ -528,6 +585,7 @@ impl<D: Deliver> Relay<D> {
                 "kinds": kinds,
                 "vapid": self.deliver.vapid(),
                 "gmail_topic": self.gmail.as_ref().map(|g| g.topic.clone()),
+                "tuta_origin": self.tuta.as_ref().map(|t| t.origin().to_owned()),
             }),
         )
     }
@@ -636,12 +694,38 @@ impl<D: Deliver> Relay<D> {
             Some("graph") => Kind::Graph,
             Some("gmail") => Kind::Gmail,
             Some("proton") => Kind::Proton,
+            Some("tuta") => Kind::Tuta,
             Some(_) => {
                 return text(
                     StatusCode::BAD_REQUEST,
-                    "the kind must be webpush, graph, gmail or proton",
+                    "the kind must be webpush, graph, gmail, proton or tuta",
                 );
             }
+        };
+        let tuta = match (kind, &self.tuta, asked.tuta.clone()) {
+            (Kind::Tuta, None, _) => {
+                return text(
+                    StatusCode::FORBIDDEN,
+                    "this relay doesn't take Tuta's pushes",
+                );
+            }
+            (Kind::Tuta, Some(t), Some(stream)) => match stream.check() {
+                Ok(()) => Some((t.clone(), stream)),
+                Err(why) => return text(StatusCode::BAD_REQUEST, why),
+            },
+            (Kind::Tuta, Some(_), None) => {
+                return text(
+                    StatusCode::BAD_REQUEST,
+                    "a Tuta registration gives the account's stream",
+                );
+            }
+            (_, _, Some(_)) => {
+                return text(
+                    StatusCode::BAD_REQUEST,
+                    "only Tuta's registrations give a stream",
+                );
+            }
+            _ => None,
         };
         let proton_credentials =
             credentials(asked.android_id.as_deref(), asked.security_token.as_deref());
@@ -724,7 +808,7 @@ impl<D: Deliver> Relay<D> {
                 Ok(t) => t,
                 Err(why) => return text(StatusCode::FORBIDDEN, why),
             };
-            match p.add(c, token.clone(), registration, topic) {
+            match p.add(c, token.clone(), registration.clone(), topic) {
                 crate::proton::Added::Kept => {}
                 crate::proton::Added::Full => {
                     return retry_after(
@@ -741,6 +825,21 @@ impl<D: Deliver> Relay<D> {
                         "the device is registered with other credentials",
                     );
                 }
+            }
+        }
+        if let Some((t, stream)) = tuta {
+            let topic = match self.resolve(&registration) {
+                Ok(t) => t,
+                Err(why) => return text(StatusCode::FORBIDDEN, why),
+            };
+            if t.add(stream, token.clone(), registration, topic) == tuta::Added::Full {
+                return retry_after(
+                    text(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "no room for more Tuta accounts",
+                    ),
+                    Duration::from_secs(3600),
+                );
             }
         }
         let mut answer =
@@ -796,6 +895,12 @@ impl<D: Deliver> Relay<D> {
         };
         let prefix = format!("{}{PUSH_PATH}", self.origin);
         let token = endpoint.strip_prefix(&prefix).unwrap_or(endpoint);
+        if let Some(identifier) = asked.tuta_identifier.as_deref() {
+            return match &self.tuta {
+                Some(t) if t.remove(identifier, token) => text(StatusCode::OK, ""),
+                _ => text(StatusCode::NOT_FOUND, "no such registration"),
+            };
+        }
         let Some(registration) = self.sealer.open(token) else {
             return text(StatusCode::NOT_FOUND, "no such registration");
         };
@@ -930,9 +1035,10 @@ impl<D: Deliver> Relay<D> {
         let Some(registration) = self.sealer.open(token) else {
             return text(StatusCode::NOT_FOUND, "no such subscription");
         };
-        if matches!(registration.kind, Kind::Gmail | Kind::Proton) {
+        if matches!(registration.kind, Kind::Gmail | Kind::Proton | Kind::Tuta) {
             // Gmail's pushes come through Pub/Sub (`/v1/gmail`), Proton's
-            // through the relay's FCM connections.
+            // through the relay's FCM connections, Tuta's through its
+            // streams.
             return text(StatusCode::NOT_FOUND, "no such subscription");
         }
         let topic = match self.resolve(&registration) {
@@ -1250,6 +1356,7 @@ mod tests {
                 device_push_limit: (100, 600),
                 sender_limit: (100, 600),
                 proton: None,
+                tuta: None,
                 gmail: Some(
                     Gmail::new(
                         "projects/p/topics/gmail".into(),
@@ -2094,6 +2201,8 @@ mod tests {
                     // Nowhere: the connection fails and is tried again.
                     address: ("127.0.0.1".into(), 1),
                 }),
+
+                tuta: None,
             },
             fake,
         );
@@ -2149,6 +2258,113 @@ mod tests {
         let status = relay.handle(unregister("4660", "77"), PEER).await.status();
         assert_eq!(status, StatusCode::OK);
         assert!(relay.proton().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn tuta_registrations_follow_the_accounts_stream() {
+        let (relay, _) = relay();
+        let stream = crate::tuta::tests::stream("abc123");
+        let base = serde_json::json!({
+            "transport": "fcm", "token": "device-fcm-token-123", "instance": "tuta-1",
+            "kind": "tuta", "tuta": stream,
+        });
+        // Off unless configured.
+        assert_eq!(
+            register(&relay, base.clone()).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        let dir = std::env::temp_dir().join(format!("relay-tuta-server-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = std::sync::Arc::new(Fake {
+            sent: Mutex::new(Vec::new()),
+            answer: Mutex::new(Outcome::Delivered(String::new())),
+            refused: Mutex::new(Vec::new()),
+        });
+        let (client, _) = crate::tuta::tests::tls();
+        let relay = Relay::new(
+            Settings {
+                origin: ORIGIN.into(),
+                topics: vec!["tech.pinal.picacho".into()],
+                seal_key: [5; 32],
+                old_seal_keys: Vec::new(),
+                trust_proxy: false,
+                trusted_proxies: Vec::new(),
+                allow_sandbox: true,
+                register_limit: (100, 600),
+                push_limit: (3, 60),
+                device_push_limit: (100, 600),
+                sender_limit: (100, 600),
+                gmail: None,
+                proton: None,
+                tuta: Some(TutaSettings {
+                    state_dir: dir.clone(),
+                    most: 1,
+                    client,
+                    // Nowhere: the stream fails and is tried again.
+                    origin: "https://127.0.0.1:1".into(),
+                }),
+            },
+            fake,
+        );
+        let response = register(&relay, base.clone()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let v: serde_json::Value = serde_json::from_str(&body(response).await).unwrap();
+        let endpoint = v["endpoint"].as_str().unwrap().to_owned();
+        let path = endpoint[ORIGIN.len()..].to_owned();
+        assert_eq!(relay.tuta().unwrap().len(), 1);
+        assert!(relay.info_kinds().contains(&"tuta"));
+        // Another account has no room (most 1).
+        let mut other = base.clone();
+        other["tuta"] = serde_json::to_value(crate::tuta::tests::stream("other")).unwrap();
+        assert_eq!(
+            register(&relay, other).await.status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        // Nobody pushes to the endpoint itself.
+        let status = relay
+            .handle(request(Method::POST, &path, &[], vec![]), PEER)
+            .await
+            .status();
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        // The stream is needed, checked, and only Tuta gives one.
+        let mut bare = base.clone();
+        bare.as_object_mut().unwrap().remove("tuta");
+        assert_eq!(
+            register(&relay, bare).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+        let mut bad = base.clone();
+        bad["tuta"]["client"] = "1; evil".into();
+        assert_eq!(
+            register(&relay, bad).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+        let mut graph = base.clone();
+        graph["kind"] = "graph".into();
+        assert_eq!(
+            register(&relay, graph).await.status(),
+            StatusCode::BAD_REQUEST
+        );
+        // Dropped with its endpoint only.
+        let unregister = |endpoint: &str| {
+            request(
+                Method::POST,
+                "/v1/unregister",
+                &[("content-type", "application/json")],
+                serde_json::json!({ "endpoint": endpoint, "tuta_identifier": "abc123" })
+                    .to_string()
+                    .into_bytes(),
+            )
+        };
+        let status = relay
+            .handle(unregister(&format!("{ORIGIN}/v1/push/other")), PEER)
+            .await
+            .status();
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let status = relay.handle(unregister(&endpoint), PEER).await.status();
+        assert_eq!(status, StatusCode::OK);
+        assert!(relay.tuta().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

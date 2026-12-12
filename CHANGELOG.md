@@ -22,6 +22,15 @@ same version in `Cargo.toml`.
   calendars and contacts can be used too, with Tuta's colours, and your
   calendars can be shared with other Tuta users. Storage used shows in the
   account's settings. Stars stay on your device.
+- **Tuta Mail's new mail announced while Picacho isn't running.** With a
+  push relay that takes Tuta's pushes (`RELAY_TUTA=1`), iPhones and iPads
+  announce Tuta mail as it arrives, and so do Android phones and Linux
+  desktops with a UnifiedPush distributor. Picacho registers a push
+  identifier with your Tuta account, listed in Tuta's settings as
+  Picacho, and the relay follows Tuta's notification stream for it. The
+  relay learns when mail arrives, not what it is, and never signs in to
+  Tuta. Removing the account or turning off instant notifications removes
+  the identifier.
 - **Connected Apps: your calendars, tasks, notes and contacts in other
   apps on the same device.** Settings → Connected Apps lets Thunderbird,
   Evolution, KDE, macOS Calendar and Contacts, DAVx⁵, jtx Board and other
