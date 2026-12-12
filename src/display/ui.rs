@@ -186,8 +186,11 @@ mod later;
 mod redirect;
 #[path = "save_to.rs"]
 mod save_to;
+#[path = "scroll_box.rs"]
+mod scroll_box;
 use datetime::{DateTimePicker, PickerEvent};
 use save_to::DetachDest;
+use scroll_box::ScrollBoxes;
 #[path = "local_ai.rs"]
 mod ai;
 #[cfg(test)]
@@ -2832,6 +2835,8 @@ pub struct MailApp {
     /// the list (`list_table`).
     table_scroll: ScrollHandle,
     reader_scroll: ScrollHandle,
+    /// Boxes that scroll inside a scrolling page (`scroll_box`).
+    scroll_boxes: ScrollBoxes,
     /// Renders left that scroll the reader to its end (see `scroll_reader_to_end`).
     reader_to_end: std::cell::Cell<u8>,
     reading_defaults: ReadingOptions,
@@ -4701,6 +4706,7 @@ impl MailApp {
             list_scroll: UniformListScrollHandle::new(),
             table_scroll: ScrollHandle::new(),
             reader_scroll: ScrollHandle::new(),
+            scroll_boxes: Default::default(),
             reader_to_end: Default::default(),
             reading_defaults,
             remote_senders,

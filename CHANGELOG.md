@@ -2125,6 +2125,11 @@ same version in `Cargo.toml`.
   desktops where Picacho draws its own title bar, the window had square
   white corners and a square shadow around its rounded frame.
 
+- **Scrolling a box inside a page scrolls only the box.** The Developer
+  logs, the mailbox list when importing from another app and writing
+  help's text no longer move the whole page along with them. A box whose
+  text fits lets the page scroll.
+
 - **Android: Picacho's notes are notes in jtx Board.** Notes dated the day
   they were made, as Picacho dates them, went in among jtx Board's journal
   entries; now only notes about a day of their own do, and one turned into

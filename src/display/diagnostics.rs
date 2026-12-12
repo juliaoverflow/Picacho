@@ -435,11 +435,10 @@ impl MailApp {
                             .child(format!("{name}.log")),
                     )
                     .child(
-                        div()
-                            .id(id)
+                        self.scroll_boxes
+                            .column(id)
                             .debug_selector(move || selector)
                             .max_h(px(220.))
-                            .overflow_y_scroll()
                             .p_2()
                             .rounded(px(radius_sm()))
                             .bg(rgb(c.bg))

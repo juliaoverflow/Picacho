@@ -2348,10 +2348,9 @@ impl MailApp {
                             .flex_col()
                             .gap_2()
                             .child(
-                                div()
-                                    .id(SharedString::from(format!("migration-mailbox-list-{p}")))
+                                self.scroll_boxes
+                                    .column(format!("migration-mailbox-list-{p}"))
                                     .max_h(px(220.))
-                                    .overflow_y_scroll()
                                     .child(list),
                             )
                             .child(div().flex().justify_end().child(self.button(

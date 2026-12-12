@@ -93,6 +93,7 @@ pub(in crate::display::ui) struct Assist {
     /// Its menu is open.
     pub(in crate::display::ui) menu_open: bool,
     pub(in crate::display::ui) job: Option<AssistJob>,
+    scroll_boxes: crate::display::ui::ScrollBoxes,
     /// Numbers the tasks: an answer is for the task still shown.
     next: u64,
     /// Tests: tasks wait for the answer a test hands them, rather than
@@ -835,11 +836,11 @@ impl Composer {
         let c = self.colors;
         let task = job.task;
         let text_box = || {
-            div()
-                .id("assist-text")
+            self.assist
+                .scroll_boxes
+                .column("assist-text")
                 .debug_selector(|| "assist-text".into())
                 .max_h(px(260.))
-                .overflow_y_scroll()
                 .p_2()
                 .rounded(px(radius_sm()))
                 .bg(rgb(c.surface))
