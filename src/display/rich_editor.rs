@@ -27,6 +27,8 @@ pub(super) enum RichEvent {
     Changed,
     /// A slash command for the composer to carry out (at the caret).
     Slash(SlashCommand),
+    /// A link ⌘/Ctrl-clicked, where links open (`opens_links`).
+    OpenLink(String),
 }
 
 /// A selection: where it started and where it is now.
@@ -252,6 +254,13 @@ pub(super) struct RichEditor {
     slash: Option<authoring::Slash>,
     /// What the slash menu offers besides its blocks (templates).
     pub(super) slash_extra: Vec<SlashItem>,
+    /// The slash menu offers the composer's own entries (emoji, available
+    /// times); a note's editor doesn't.
+    pub(super) composer_entries: bool,
+    /// `[[` asks for a link to something (`SlashCommand::LinkTo`): a note's.
+    pub(super) wiki_links: bool,
+    /// A link ⌘/Ctrl-clicked is opened (`RichEvent::OpenLink`): a note's.
+    pub(super) opens_links: bool,
     /// A table column's edge being dragged.
     column_drag: Option<authoring::ColumnDrag>,
     /// The text, caret and selection as assistive technology reads them
@@ -325,6 +334,9 @@ impl RichEditor {
             highlights: Vec::new(),
             slash: None,
             slash_extra: Vec::new(),
+            composer_entries: true,
+            wiki_links: false,
+            opens_links: false,
             column_drag: None,
             a11y: Rc::default(),
         }
@@ -968,6 +980,82 @@ impl RichEditor {
             .restyle(self.sel.start(), self.sel.end(), &|s| s.link = url.clone());
         self.finish(EditKind::Other, window, cx);
     }
+    /// Writes `label` linked to `url` in place of the selection (or the
+    /// selection linked, when `label` is empty), typing going on unlinked.
+    pub(super) fn insert_linked(
+        &mut self,
+        label: &str,
+        url: &str,
+        window: Option<&Window>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.disabled {
+            return;
+        }
+        if label.is_empty() && !self.sel.is_empty() {
+            return self.set_link(Some(url.to_owned()), window, cx);
+        }
+        let label: String = label.chars().filter(|c| !c.is_control()).collect();
+        let label = if label.trim().is_empty() {
+            url.to_owned()
+        } else {
+            label
+        };
+        self.begin(EditKind::Other);
+        let at = self.delete_selection();
+        let plain = (*self.typing_style()).clone();
+        let style = Rc::new(rt::Style {
+            link: Some(url.to_owned()),
+            ..plain.clone()
+        });
+        let end = self.doc.insert_text(at, &label, style);
+        let end = self.doc.insert_text(
+            end,
+            " ",
+            Rc::new(rt::Style {
+                link: None,
+                ..plain.clone()
+            }),
+        );
+        self.sel = Selection::caret(end);
+        self.pending = Some(Rc::new(rt::Style {
+            link: None,
+            ..plain
+        }));
+        self.finish(EditKind::Other, window, cx);
+    }
+    /// The link at `p`, if its text is one.
+    fn link_at(&self, p: Pos) -> Option<String> {
+        let b = self.doc.blocks.get(p.block)?;
+        let after = (p.offset < b.len())
+            .then(|| b.style_at(p.offset + 1).link.clone())
+            .flatten();
+        after.or_else(|| {
+            (p.offset > 0)
+                .then(|| b.style_at(p.offset).link.clone())
+                .flatten()
+        })
+    }
+    /// The links written, in order: each address once, with its text.
+    pub(super) fn links(&self) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
+        for b in &self.doc.blocks {
+            let mut last: Option<&str> = None;
+            for run in &b.runs {
+                let Some(url) = run.style.link.as_deref() else {
+                    last = None;
+                    continue;
+                };
+                match out.iter_mut().find(|(_, u)| u == url) {
+                    Some((text, _)) if last == Some(url) => text.push_str(&run.text),
+                    Some(_) => {}
+                    None => out.push((run.text.clone(), url.to_owned())),
+                }
+                last = Some(url);
+            }
+        }
+        out
+    }
     /// The link at the caret, if any: its whole extent.
     fn link_range(&self) -> Option<(Pos, Pos)> {
         let p = self.sel.head;
@@ -1597,6 +1685,15 @@ impl RichEditor {
             return;
         }
         let p = layout.hit(&self.doc, local);
+        if self.opens_links
+            && !touch
+            && event.click_count == 1
+            && event.modifiers.secondary(cx)
+            && let Some(url) = self.link_at(p)
+        {
+            cx.emit(RichEvent::OpenLink(url));
+            return;
+        }
         // A click on a picture selects it.
         if let Some((image, _)) = layout.image_at(local) {
             self.sel = Selection {

@@ -129,3 +129,15 @@ notes-has-a-note = есть заметка
 notes-share-message-notes = Делиться заметками к сообщениям
 
 notes-share-message-notes-caption = Заметки, которые вы добавляете к сообщениям в окне чтения, попадают на ваши другие компьютеры и телефоны через сервер каждой учётной записи. Если выключено, они остаются на этом устройстве.
+
+note-links-related-email = Связанные письма
+notes-link-to = Связать с…
+notes-link-to-detail = Связать с письмом, событием, задачей, контактом или заметкой
+notes-link-to-placeholder = Найдите письмо, событие, задачу, контакт или заметку
+notes-link-gone = Этого больше нет.
+notes-links-heading = Ссылки
+notes-linked-from = Ссылаются
+notes-new-linked-note = Новая заметка
+notes-about-event = { $event } · { $day }
+notes-open-link = Открыть ссылку
+notes-start-note = Новая заметка «{ $title }»

@@ -344,7 +344,9 @@ impl Criteria {
 
     fn tagged(&self, labels: &[crate::manage::shared_str::SharedStr]) -> bool {
         if self.tags.is_empty() {
-            !labels.is_empty()
+            labels
+                .iter()
+                .any(|l| !crate::manage::backend::team::is_team_label(l))
         } else {
             labels
                 .iter()
@@ -751,6 +753,9 @@ impl MailApp {
         let mut counts: HashMap<&str, (usize, &super::ListEntry)> = HashMap::new();
         for m in self.messages.entries().iter().filter(|m| !m.pending()) {
             for l in m.labels() {
+                if crate::manage::backend::team::is_team_label(l) {
+                    continue;
+                }
                 counts.entry(l.as_str()).or_insert((0, m)).0 += 1;
             }
         }

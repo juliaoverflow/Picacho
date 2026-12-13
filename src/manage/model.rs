@@ -1649,6 +1649,13 @@ impl Mail {
     pub fn set_shared_labels(&mut self, labels: &[SharedStr]) {
         self.change_extra(labels.is_empty(), |e| e.labels = labels.into());
     }
+    /// Its labels as a person set them, without a team inbox's status,
+    /// assignee and replying marks (`team::is_team_label`).
+    pub fn shown_labels(&self) -> impl Iterator<Item = &SharedStr> {
+        self.labels()
+            .iter()
+            .filter(|l| !crate::manage::backend::team::is_team_label(l))
+    }
     /// Whether it has the label `label`.
     pub fn has_label(&self, label: &str) -> bool {
         self.labels().iter().any(|l| *l == *label)

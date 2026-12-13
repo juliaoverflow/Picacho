@@ -517,8 +517,26 @@ pub fn search_with_model(store: &Store, query: &str, scope: Scope) -> Result<Fou
     )
 }
 
+/// `query`'s words without the time they name, and that time, read as
+/// `search_with_model` reads them: as of now in this computer's time zone
+/// and hemisphere, in any language the date model reads where it is
+/// installed. Asking Your Inbox reads questions this way.
+pub fn split_time(store: &Store, query: &str) -> (String, Option<period::Period>) {
+    let dates = crate::manage::local_ai::when_labeller(store);
+    let label = |text: &str| -> Vec<period::Labelled> {
+        dates
+            .as_ref()
+            .map_or_else(Vec::new, |parser| labels(parser, text))
+    };
+    let reader = period::Reader {
+        hemisphere: period::Hemisphere::here(),
+        labeller: dates.is_some().then_some(&label as &period::Labeller),
+    };
+    let query: String = query.chars().take(QUERY_CHARS).collect();
+    period::split_with(&query, &chrono::Local::now(), &reader)
+}
+
 /// The date model's labels for `text`, as the period reader takes them.
-#[cfg(feature = "semantic")]
 fn labels(parser: &crate::manage::local_ai::when::Parser, text: &str) -> Vec<period::Labelled> {
     parser
         .label(text)

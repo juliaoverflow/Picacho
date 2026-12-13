@@ -304,6 +304,7 @@ impl MailApp {
         self.start_replies(cx);
         self.start_sort_ai(cx);
         self.start_semantic(cx);
+        self.load_ask_inbox(cx);
         // Who summarizes, for Settings (asked off the window's thread).
         self.plan_summaries(cx);
         self.start_attachment_ocr(cx);
@@ -958,6 +959,7 @@ impl MailApp {
             self.stop_extracting();
             self.set_summaries(false, cx);
             self.set_writing_help(false, cx);
+            self.set_ask_inbox(false, cx);
             self.model_error = None;
             self.when_error = None;
             self.parcel_error = None;
@@ -1192,6 +1194,7 @@ impl MailApp {
             })
             .child(self.settings_group(t!("summarize-summaries"), self.summaries_group(cx)))
             .child(self.settings_group(t!("local-ai-writing-help"), self.writing_group(cx)))
+            .child(self.settings_group(t!("ask-inbox-ask-your-inbox"), self.ask_inbox_group(cx)))
             // Picacho's own translation models run here too; Translation
             // keeps and manages them (Local AI's switch leaves them).
             .child(self.settings_group(

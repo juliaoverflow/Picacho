@@ -51,6 +51,8 @@
     "operation.tasks_list",
     "operation.tasks_add",
     "operation.tasks_complete",
+    "operation.ask",
+    "operation.find",
     "search.paging",
     "search.body",
     "action_items_extract.add_tasks",
@@ -606,6 +608,94 @@
       "pages": false,
       "scope": "read_body",
       "summary": "The summary kept of the conversation a message is in",
+      "tier": "content",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.ask",
+      "changes_something": false,
+      "command": "ask",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "question",
+          "max": 2000,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "account",
+          "max": 320,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "answer.text",
+          "max": 16000,
+          "min": 0,
+          "over": "cut",
+          "unit": "characters"
+        },
+        {
+          "field": "answer.sources",
+          "max": 32,
+          "min": 0,
+          "over": "cut",
+          "unit": "items"
+        }
+      ],
+      "pages": false,
+      "scope": "read_body",
+      "summary": "A question answered from mail, attachments and events, citing its sources",
+      "tier": "content",
+      "transport": "socket",
+      "typed": true
+    },
+    {
+      "capability": "operation.find",
+      "changes_something": false,
+      "command": "find",
+      "compact_fields": [],
+      "dry_run": true,
+      "fields": [],
+      "limits": [
+        {
+          "field": "query",
+          "max": 500,
+          "min": 1,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "account",
+          "max": 320,
+          "min": 0,
+          "over": "refused",
+          "unit": "bytes"
+        },
+        {
+          "field": "limit",
+          "max": 50,
+          "min": 1,
+          "over": "clamped",
+          "unit": "items"
+        },
+        {
+          "field": "results[].snippet",
+          "max": 300,
+          "min": 0,
+          "over": "cut",
+          "unit": "characters"
+        }
+      ],
+      "pages": false,
+      "scope": "read_body",
+      "summary": "Mail, attachments, events, tasks and contacts holding the words, ranked together",
       "tier": "content",
       "transport": "socket",
       "typed": true

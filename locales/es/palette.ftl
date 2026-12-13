@@ -93,3 +93,5 @@ palette-open-local-folders = Abrir Carpetas locales
 palette-add-account = Añadir cuenta…
 
 palette-about-picacho = Acerca de Picacho
+
+palette-search-everything-for = Buscar «{ $query }» en todo

@@ -1268,7 +1268,7 @@ where
         let wait = system_wait(deadline);
         let readers = super::services(store)
             .into_iter()
-            .map(|s| (s, super::model_version_within(s, wait)))
+            .map(|s| (s, super::model_version_within(store, s, wait)))
             .collect();
         Self {
             store,
@@ -1327,6 +1327,10 @@ where
         }
         let services = self.services.clone();
         for (service, version) in services {
+            // What's read from encrypted mail goes to no server elsewhere.
+            if memory_only && !super::keeps_private(self.store, service) {
+                continue;
+            }
             let deadline = self.deadline;
             let cancel = self.cancel;
             let ask = &mut self.ask;

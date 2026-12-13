@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The values app_restrictions.xml's choices give manage/policy.rs, as a
+     computer's policy file names them. Not translated. -->
+<resources>
+    <string-array name="restriction_model_servers_values" translatable="false">
+        <item>off</item>
+        <item>loopback</item>
+        <item>network</item>
+    </string-array>
+</resources>

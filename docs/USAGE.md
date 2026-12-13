@@ -42,11 +42,11 @@ Each page is a reference for one area. Read only the one you need.
 | [Settings, privacy and network](usage/settings.md) | General, background checking, app lock, encrypted database, proxies, error display |
 | [Managed deployment](usage/managed.md) | Organization policies: required encryption and app lock, AI and cloud storage, proxies, authorities, single sign-on |
 | [Sync, providers and servers](usage/sync.md) | POP3, IMAP, JMAP, Gmail API, Graph, Exchange, Sieve, push, aliases, diagnostics |
-| [Folders, list, search and organizing](usage/mailbox.md) | Sidebar, filters, search, conversations, junk, archiving, Local Folders, notes, snooze |
+| [Folders, list, search and organizing](usage/mailbox.md) | Sidebar, filters, search, Search Everything, conversations, junk, archiving, Local Folders, notes and their links, snooze |
 | [Reading, printing and attachments](usage/reading.md) | Reader, HTML, tracking protection, printing, attachments, accessibility, Read Aloud |
 | [Composing and sending](usage/composing.md) | Composer, dictation, send options, signatures, replies, forwards, reminders |
 | [OpenPGP, S/MIME and security keys](usage/encryption.md) | Keys, certificates, signing and encrypting |
-| [Local AI, translation, summaries](usage/ai.md) | On-device models, daily digest, writing help, suggested replies, search by meaning |
+| [Local AI, translation, summaries](usage/ai.md) | On-device models, daily digest, writing help, suggested replies, search by meaning, Ask Your Inbox, model servers |
 | [Inbox control, categories, workspaces](usage/inbox-control.md) | VIPs, Screener, quiet hours, scheduled delivery, workspaces |
 | [Calendar, contacts and tasks](usage/pim.md) | Sources, sharing, time-blocking, meetings, tasks |
 | [Appearance, shortcuts, widgets, platforms](usage/appearance.md) | Themes, toolbars, default email app, iPad windows, palette, widgets |

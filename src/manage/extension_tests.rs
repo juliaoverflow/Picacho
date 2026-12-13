@@ -79,7 +79,7 @@ impl Peer {
     pub(super) fn send(&mut self, text: &str) {
         self.send_bytes(text.as_bytes());
     }
-    fn send_bytes(&mut self, data: &[u8]) {
+    pub(super) fn send_bytes(&mut self, data: &[u8]) {
         match &mut self.deflate {
             None => self.tls.write_all(data).unwrap(),
             Some((deflate, _)) => {

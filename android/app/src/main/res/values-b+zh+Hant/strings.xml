@@ -64,4 +64,11 @@
     <string name="restriction_dav_server_description">手機上的 App（DAVx⁵、jtx Board）無法透過 CalDAV 和 CardDAV 連線到 Picacho 的行事曆、聯絡人、待辦事項和筆記。</string>
     <string name="restriction_system_bridges">不在手機 App 中顯示 Picacho 的集合</string>
     <string name="restriction_system_bridges_description">Picacho 的行事曆、聯絡人、待辦事項和筆記無法顯示在手機的日曆、聯絡人、OpenTasks、Tasks.org 或 jtx Board 中。</string>
+    <string name="restriction_model_servers">限制「問問收件匣」把郵件傳送到哪些模型伺服器</string>
+    <string name="restriction_model_servers_description">「問問收件匣」可以把郵件傳送到手機上或私人網路中的語言模型伺服器（Ollama、llama.cpp、LM Studio），也可以不傳送。從不使用網際網路上的伺服器。</string>
+    <string-array name="restriction_model_servers_entries">
+        <item>不使用</item>
+        <item>僅此手機</item>
+        <item>此手機和私人網路</item>
+    </string-array>
 </resources>

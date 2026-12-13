@@ -13,6 +13,54 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Team inboxes.** Turn on **Use as Team Inbox** in a shared folder's
+  menu (support@, billing@, ops@) and each conversation gets a status
+  (Unassigned, Assigned, Waiting, Resolved) and an assignee, kept on the
+  server as labels so the whole team sees them. A reply from the customer
+  reopens a waiting or resolved conversation. **Internal Notes** in the
+  reader are for the team only and never sent. While a teammate writes a
+  reply, the conversation says "Alex is replying", and opening a second
+  reply warns you first. On IMAP servers the notes are kept in the shared
+  folder itself, so teammates see them however the folder is shared.
+- **Ask Your Inbox.** Ask a question about your mail ("When does my car
+  insurance renew?", "Compare the three contractor quotes from last
+  month") from the command palette, and get an answer from your mail,
+  attachments, calendar and notes on this device, each fact linked to
+  the message, PDF page, event or note it comes from. Turn it on in
+  Settings → Local AI. Mail is handed to the model as untrusted content,
+  the way `picacho message get` hands it to AI agents.
+- **Your own model server for Ask Your Inbox.** Ollama, llama.cpp, LM
+  Studio or another OpenAI-compatible server on this computer or your own
+  network (a LAN or a Tailscale tailnet) can answer instead of the small
+  on-device models. Servers on the internet are refused, encrypted mail
+  goes only to a server on this computer, and an organization's policy can
+  keep it to this computer or turn it off (`ModelServers`), on Android's
+  managed configuration too. It can also write summaries and help you
+  write, each turned on apart; encrypted mail and drafts stay with the
+  models on this device unless the server is on this computer.
+- **`picacho ask` and the MCP tool `ask`.** Programs and AI agents can ask
+  a question too, answered from the mail and events they may read, with
+  the sources it cites. Notes, encrypted mail and accounts kept from
+  programs are left out.
+- **Search Everything.** One search finds your mail, attachments,
+  events, tasks, contacts and notes on this device, ranked together, each
+  with the text around the words you typed. Open it from the command
+  palette, where typing also lists the best emails, attachments, events,
+  tasks and notes found, from the sidebar, or from Mailboxes on phones.
+  Programs and AI agents search the same way with `picacho find` and the
+  MCP tool `find`, notes and encrypted mail left out.
+- **Formatted notes that link to your mail, events, tasks and contacts.**
+  Notes are written with headings, lists, bold, quotes and code, and kept
+  as Markdown that other apps read as plain text. Type `[[` or use **Link
+  To…** to link an email, event, task, contact or another note, or name a
+  note by its title as `[[Title]]`. ⌘-click (Ctrl-click) a link, or put
+  the cursor on it and choose **Open Link**, to open it. Whatever a
+  note links to lists it: an event's notes show in the event editor for
+  every time it repeats (**New Note** starts one for that day, with links
+  to the event's invitation emails), and the reader shows the notes on
+  a conversation or the event it invites you to. Tasks, contacts and
+  other notes list theirs too.
+
 - **Tuta Mail.** Add a Tuta account from the account list: Picacho signs
   in to Tuta's API with your password and, if you use one, an
   authenticator code. Mail is decrypted on your device, and mail you send

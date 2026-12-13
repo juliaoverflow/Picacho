@@ -62,3 +62,15 @@ notes-added-to-notes = 已将“{ $title }”加入笔记
 notes-has-a-note = 有笔记
 notes-share-message-notes = 共用邮件笔记
 notes-share-message-notes-caption = 你在阅读窗口中加到邮件上的笔记，会透过各账号的服务器同步到你的其他电脑和手机。关闭时，它们只会留在这部设备上。
+
+note-links-related-email = 相关邮件
+notes-link-to = 链接到…
+notes-link-to-detail = 链接邮件、日程、任务、联系人或笔记
+notes-link-to-placeholder = 查找邮件、日程、任务、联系人或笔记
+notes-link-gone = 该项已不存在。
+notes-links-heading = 链接
+notes-linked-from = 被以下笔记链接
+notes-new-linked-note = 新建笔记
+notes-about-event = { $event } · { $day }
+notes-open-link = 打开链接
+notes-start-note = 新建笔记“{ $title }”

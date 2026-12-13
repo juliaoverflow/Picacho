@@ -55,3 +55,5 @@ palette-open-notes = فتح الملاحظات
 palette-open-local-folders = فتح المجلدات المحلية
 palette-add-account = إضافة حساب…
 palette-about-picacho = حول Picacho
+
+palette-search-everything-for = البحث عن «{ $query }» في كل شيء

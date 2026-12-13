@@ -47,7 +47,7 @@ pub(super) fn line_of(text: &str) -> String {
 /// Whether programs may read what `m` says here: it is in an account they
 /// see, not in a folder kept from them, not being sent, and not kept only
 /// in memory (as listed: `zero_access`, ciphertext).
-fn readable_by_programs(
+pub(super) fn readable_by_programs(
     store: &Store,
     gate: &Gate,
     m: &Mail,

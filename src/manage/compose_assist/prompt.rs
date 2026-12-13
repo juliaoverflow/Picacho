@@ -202,6 +202,7 @@ pub fn examples(task: Task, language: &str, has_message: bool) -> Vec<(String, S
             draft: draft.to_owned(),
             message: message.map(str::to_owned),
             attempt: 0,
+            private: false,
         }))
     };
     let one = |draft: &str, message: Option<&str>, answer: &str| {

@@ -93,3 +93,5 @@ palette-open-local-folders = ローカルフォルダーを開く
 palette-add-account = アカウントを追加…
 
 palette-about-picacho = Picacho について
+
+palette-search-everything-for = 「{ $query }」をすべてから検索

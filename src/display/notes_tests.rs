@@ -52,14 +52,21 @@ fn notes_are_written_found_edited_and_deleted(cx: &mut TestAppContext) {
     frame(cx);
     assert!(cx.debug_bounds("notes-editor").is_some());
     type_in(&view, |this| this.notes.title.clone(), "Groceries", cx);
-    type_in(&view, |this| this.notes.body.clone(), "Milk\nEggs", cx);
+    view.update_in(cx, |this, w, cx| {
+        this.notes
+            .editor
+            .update(cx, |r, cx| r.insert_text("Milk\nEggs", Some(w), cx))
+    });
     type_in(&view, |this| this.notes.tags.clone(), "home, #weekly", cx);
     act(&view, Action::Notes(notes::NoteAction::Save), cx);
     assert_eq!(items(cx), 1);
     let (nb, uid) = view.read_with(cx, |this, _| {
         let n = this.backend.user_notes(None).remove(0);
         assert_eq!(n.journal.categories, ["home", "weekly"]);
-        assert_eq!(n.journal.description, "Milk\nEggs");
+        assert_eq!(
+            crate::manage::note_links::plain(&n.journal.description),
+            "Milk\nEggs"
+        );
         (n.notebook, n.journal.uid)
     });
     // Found by its words.

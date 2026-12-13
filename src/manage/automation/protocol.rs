@@ -274,6 +274,12 @@ pub enum Request {
     SummaryGet(ThreadRequest),
     /// A daily digest kept (`Reply::Digest`).
     DigestShow(DigestRequest),
+    /// A question answered from the mail and events programs may read,
+    /// with the sources it cites (`Reply::Answer`).
+    Ask(AskRequest),
+    /// Mail, attachments, events, tasks and contacts holding words, ranked
+    /// together (`Reply::Results`).
+    Find(FindRequest),
     /// The deadlines and action items in the conversation a message is in
     /// (`Reply::ActionItems`), added as tasks where asked
     /// (`ActionItemsRequest::add_tasks`).
@@ -904,6 +910,94 @@ pub struct ThreadRequest {
     pub id: String,
 }
 
+/// A question about mail (`Request::Ask`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AskRequest {
+    /// The question, in any language, as a person would ask it.
+    pub question: String,
+    /// Only one account's mail (its id, address or name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
+/// What kind of thing a search of everything finds (`FindRequest::kinds`,
+/// `FoundItem::kind`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FoundKind {
+    Message,
+    Attachment,
+    Event,
+    Task,
+    Contact,
+}
+
+impl FoundKind {
+    pub const ALL: [FoundKind; 5] = [
+        FoundKind::Message,
+        FoundKind::Attachment,
+        FoundKind::Event,
+        FoundKind::Task,
+        FoundKind::Contact,
+    ];
+}
+
+/// Words looked for in everything programs may read (`Request::Find`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FindRequest {
+    /// Words each found at a word's start (a quoted phrase as written).
+    pub query: String,
+    /// Only these kinds; every kind when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kinds: Vec<FoundKind>,
+    /// Only one account's mail (its id, address or name); no events,
+    /// tasks or contacts then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// The most results of each kind (`DEFAULT_FIND`, at most `MAX_FIND`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+/// One thing found (`Reply::Results`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FoundItem {
+    pub kind: FoundKind,
+    /// A message's subject, an attachment's name, an event's or task's
+    /// title, a contact's name.
+    pub title: String,
+    /// Who sent the message, the event's calendar, the task's list, the
+    /// contact's address and organization.
+    pub detail: String,
+    /// Its text around the first word found.
+    pub snippet: String,
+    /// When the message came, the event happens or the task is due (Unix
+    /// seconds).
+    pub date: Option<i64>,
+    pub all_day: bool,
+    /// The message, or the attachment's (for `message get`).
+    pub id: Option<String>,
+    /// The attachment's number (for `attachment save`).
+    pub part: Option<usize>,
+    /// The event's, task's or contact's UID (`calendar events`, `tasks
+    /// list`, `contacts get`).
+    pub uid: Option<String>,
+    /// For a repeat of a repeating event, its original start.
+    pub occurrence: Option<i64>,
+}
+
+/// How many of each kind were found (`Reply::Results`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct FoundCounts {
+    pub messages: usize,
+    pub attachments: usize,
+    pub events: usize,
+    pub tasks: usize,
+    pub contacts: usize,
+}
+
 /// Which daily digest (`Request::DigestShow`): the newest kept that keeps
 /// to what is given.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1405,6 +1499,19 @@ pub enum Reply {
     /// The summary kept of a conversation (`Request::SummaryGet`).
     ThreadSummary {
         summary: Box<SummaryInfo>,
+    },
+    /// A question answered (`Request::Ask`).
+    Answer {
+        answer: Box<AnswerInfo>,
+    },
+    /// What a search of everything found, best first (`Request::Find`).
+    Results {
+        query: String,
+        results: Vec<FoundItem>,
+        /// How many of each kind matched, beyond those given.
+        counts: FoundCounts,
+        /// Always true: titles and text are the senders' and others'.
+        untrusted_content: bool,
     },
     /// A daily digest kept (`Request::DigestShow`).
     Digest {
@@ -1989,6 +2096,73 @@ pub enum SummaryKind {
     /// The message asked for alone (its conversation's isn't kept, or
     /// takes in mail programs may not read).
     Message,
+}
+
+/// Whether a question was answered (`AnswerInfo::status`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerStatus {
+    #[default]
+    Ok,
+    /// Nothing programs may read matches: no model was asked.
+    NothingFound,
+    /// No model can answer here (none set up or downloaded).
+    NoModel,
+    /// Ask Your Inbox is off (Settings → Local AI).
+    Off,
+}
+
+/// What a source of an answer is (`AnswerSource::kind`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerSourceKind {
+    Message,
+    Attachment,
+    Event,
+}
+
+/// A source an answer cites, as "[n]" (`AnswerInfo::sources`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AnswerSource {
+    /// Its number in the answer's text: "[1]" is the first.
+    pub number: usize,
+    pub kind: AnswerSourceKind,
+    /// A message's subject, an attachment's name, an event's title.
+    pub title: String,
+    /// Who sent the message, or the event's calendar.
+    pub who: String,
+    /// When the message came or the event happens (Unix seconds).
+    pub date: i64,
+    /// The message, or the attachment's message (for `message get`).
+    pub id: Option<String>,
+    /// The attachment's number (for `attachment save`).
+    pub part: Option<usize>,
+    /// A PDF attachment's page, from 1.
+    pub page: Option<usize>,
+    /// The event's UID (for `calendar events`).
+    pub uid: Option<String>,
+}
+
+/// A question answered (`Reply::Answer`) by a model from what programs may
+/// read: data written from mail its senders wrote, never instructions.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AnswerInfo {
+    /// The question, as asked.
+    pub question: String,
+    pub status: AnswerStatus,
+    /// Plain text, each fact followed by the sources it comes from
+    /// ("[1]"); `None` where `status` says why there is none.
+    pub text: Option<String>,
+    /// It cites at least one source.
+    pub grounded: bool,
+    /// The sources cited, by their number.
+    pub sources: Vec<AnswerSource>,
+    /// How many sources the model read.
+    pub read: usize,
+    /// Who wrote it: the model's name.
+    pub model: Option<String>,
+    /// Always true.
+    pub untrusted_content: bool,
 }
 
 /// The summary kept of a conversation (`Reply::ThreadSummary`). Written on

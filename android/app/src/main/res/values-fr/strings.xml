@@ -69,4 +69,11 @@
     <string name="restriction_dav_server_description">Les apps du téléphone (DAVx⁵, jtx Board) ne peuvent pas se connecter aux agendas, contacts, tâches et notes de Picacho par CalDAV et CardDAV.</string>
     <string name="restriction_system_bridges">Garder les collections de Picacho hors des apps du téléphone</string>
     <string name="restriction_system_bridges_description">Les agendas, contacts, tâches et notes de Picacho ne peuvent pas être affichés dans l\'Agenda, les Contacts, OpenTasks, Tasks.org ou jtx Board du téléphone.</string>
+    <string name="restriction_model_servers">Limiter l\'envoi de courrier aux serveurs de modèles par Interroger la boîte</string>
+    <string name="restriction_model_servers_description">Interroger la boîte peut envoyer du courrier à un serveur de modèles de langage (Ollama, llama.cpp, LM Studio) sur le téléphone, aussi sur un réseau privé, ou à aucun. Un serveur sur internet n\'est jamais utilisé.</string>
+    <string-array name="restriction_model_servers_entries">
+        <item>Aucun</item>
+        <item>Ce téléphone seulement</item>
+        <item>Ce téléphone et les réseaux privés</item>
+    </string-array>
 </resources>

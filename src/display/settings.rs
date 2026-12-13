@@ -1819,6 +1819,7 @@ impl MailApp {
                 ),
             )
             .child(self.settings_group(t!("settings-large-attachments"), self.cloud_settings(cx)))
+            .child(self.settings_group(t!("team-settings-group"), self.team_settings()))
             .child(
                 self.settings_group(
                     t!("settings-signature"),

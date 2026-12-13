@@ -1005,6 +1005,8 @@ impl MailApp {
         self.composer_subscriptions
             .insert(composer.entity_id(), subscription);
         self.composers.push(composer.clone());
+        // A reply in a team inbox: the team is told.
+        self.team_replies_tick(cx);
         cx.notify();
     }
 
@@ -1058,6 +1060,13 @@ impl MailApp {
                 self.handle(Action::Settings, w, cx);
                 self.handle(Action::SettingsPage(Page::LocalAi), w, cx);
             }
+        }
+        // A reply closed or sent: the team is told it no longer is.
+        if matches!(
+            event,
+            ComposerEvent::Close | ComposerEvent::Discard | ComposerEvent::Send
+        ) {
+            self.team_replies_tick(cx);
         }
         cx.notify();
     }

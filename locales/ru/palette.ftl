@@ -99,3 +99,5 @@ palette-open-local-folders = Открыть локальные папки
 palette-add-account = Добавить учётную запись…
 
 palette-about-picacho = О программе Picacho
+
+palette-search-everything-for = Искать «{ $query }» везде

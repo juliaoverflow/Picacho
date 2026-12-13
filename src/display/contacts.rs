@@ -1498,7 +1498,27 @@ impl MailApp {
             .to_owned(),
             title,
             mark,
-            fields,
+            fields: fields.children(
+                (!uid.is_empty())
+                    .then(|| {
+                        use crate::manage::note_links::Linked;
+                        let to: Vec<Linked> = std::iter::once(Linked::Contact(uid.clone()))
+                            .chain(
+                                self.contact_emails
+                                    .values(cx)
+                                    .into_iter()
+                                    .map(|e| Linked::Address(e.trim().to_lowercase())),
+                            )
+                            .collect();
+                        self.linked_notes(
+                            "contact",
+                            &to,
+                            Some(notes::About::Contact(uid.clone())),
+                            cx,
+                        )
+                    })
+                    .flatten(),
+            ),
             footer,
             error: self.contacts_error.clone(),
         })

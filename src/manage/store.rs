@@ -2173,6 +2173,16 @@ impl Store {
     pub fn summaries(&self, account: &str, mailbox: impl Into<Mailbox>) -> Result<Vec<Mail>> {
         self.query_messages(account, mailbox.into(), usize::MAX >> 1, true)
     }
+    /// The newest `limit` cached messages of a mailbox, newest first,
+    /// without bodies.
+    pub fn newest_summaries(
+        &self,
+        account: &str,
+        mailbox: impl Into<Mailbox>,
+        limit: usize,
+    ) -> Result<Vec<Mail>> {
+        self.query_messages(account, mailbox.into(), limit, true)
+    }
     /// `summaries`, oldest first, given to `each` `batch` at a time rather
     /// than all at once: for work that goes through a whole mailbox one
     /// message after another (exporting it, emptying it), which held every
@@ -4069,6 +4079,23 @@ impl Store {
             .collect::<rusqlite::Result<_>>()?;
         Ok(ids)
     }
+    /// The attachments' text read for each of `ids` (`index_attachments`),
+    /// where some was: what a search result shows around its words.
+    pub fn attachment_texts(&self, ids: &[String]) -> Result<HashMap<String, String>> {
+        let mut out = HashMap::new();
+        let db = self.read();
+        for chunk in ids.chunks(500) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let mut q = db.prepare(&format!(
+                "SELECT id, text FROM message_attachment_text WHERE id IN ({marks}) AND text<>''"
+            ))?;
+            let mut rows = q.query(rusqlite::params_from_iter(chunk.iter()))?;
+            while let Some(row) = rows.next()? {
+                out.insert(row.get(0)?, row.get(1)?);
+            }
+        }
+        Ok(out)
+    }
     /// The messages whose downloaded text (the body column of the
     /// full-text index, not their subjects, people or attachments) holds
     /// every one of `words`, each a phrase, its last word's start enough:
@@ -5682,9 +5709,15 @@ impl Store {
     fn read_labels(&self, account: &str) -> Result<Vec<String>> {
         let db = self.read();
         let mut q = db.prepare(LABELS)?;
-        q.query_map([account], |r| r.get::<_, String>(0))?
-            .map(|r| Ok(r?))
-            .collect()
+        let mut out = Vec::new();
+        for label in q.query_map([account], |r| r.get::<_, String>(0))? {
+            let label = label?;
+            // A team inbox's status, assignee and replying marks.
+            if !crate::manage::backend::team::is_team_label(&label) {
+                out.push(label);
+            }
+        }
+        Ok(out)
     }
     /// Unread counts keyed by (account, mailbox key).
     pub fn unread_counts(&self) -> Result<HashMap<(String, String), usize>> {

@@ -81,6 +81,17 @@ struct TaskList {
     zero_access: bool,
 }
 
+/// The task lists programs see whose tasks' text they may read (not kept
+/// end-to-end encrypted), by href.
+pub(super) fn readable_lists(backend: &Backend, gate: &Gate) -> HashSet<String> {
+    seen(backend, gate)
+        .lists
+        .into_iter()
+        .filter(|l| !l.zero_access)
+        .map(|l| l.href)
+        .collect()
+}
+
 /// The task lists and tasks programs see: every calendar source's but
 /// those of a source signed in as an account the gate doesn't see (and
 /// feeds, which have none).

@@ -72,4 +72,11 @@
     <string name="restriction_dav_server_description">لا يمكن لتطبيقات الهاتف (DAVx⁵ وjtx Board) الاتصال بتقويمات Picacho وجهات الاتصال والمهام والملاحظات عبر CalDAV وCardDAV.</string>
     <string name="restriction_system_bridges">إبقاء مجموعات Picacho خارج تطبيقات الهاتف</string>
     <string name="restriction_system_bridges_description">لا يمكن عرض تقويمات Picacho وجهات الاتصال والمهام والملاحظات في تطبيقات التقويم وجهات الاتصال وOpenTasks وTasks.org وjtx Board على الهاتف.</string>
+    <string name="restriction_model_servers">تقييد إرسال «اسأل بريدك» للبريد إلى خوادم النماذج</string>
+    <string name="restriction_model_servers_description">يمكن لـ«اسأل بريدك» إرسال البريد إلى خادم نماذج لغوية (Ollama وllama.cpp وLM Studio) على الهاتف، أو على شبكة خاصة أيضًا، أو عدم إرساله. لا يُستخدم خادم على الإنترنت أبدًا.</string>
+    <string-array name="restriction_model_servers_entries">
+        <item>لا شيء</item>
+        <item>هذا الهاتف فقط</item>
+        <item>هذا الهاتف والشبكات الخاصة</item>
+    </string-array>
 </resources>

@@ -42,6 +42,8 @@ pub(crate) mod notes;
 pub mod settings_sync;
 #[path = "shared.rs"]
 pub(crate) mod shared;
+#[path = "team.rs"]
+pub mod team;
 pub use follow_up::FollowUp;
 #[path = "undo.rs"]
 mod undo;

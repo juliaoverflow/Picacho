@@ -107,3 +107,6 @@ palette-open-local-folders = Open Local Folders
 palette-add-account = Add Account…
 
 palette-about-picacho = About Picacho
+
+# The palette's last result while typing: opens Search Everything with what's typed.
+palette-search-everything-for = Search Everything for “{ $query }”

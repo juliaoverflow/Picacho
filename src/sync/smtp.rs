@@ -3288,7 +3288,7 @@ fn html_content(markdown: &str) -> String {
 
 /// Ends each line inside a paragraph with Markdown's hard break, so a single
 /// newline stays a new line. Lists, quotes, headings and code are left alone.
-fn hard_breaks(text: &str) -> String {
+pub(crate) fn hard_breaks(text: &str) -> String {
     let lines: Vec<&str> = text.lines().collect();
     let mut out = String::with_capacity(text.len() + lines.len() * 2);
     let mut fenced = false;

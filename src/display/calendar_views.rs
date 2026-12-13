@@ -36,6 +36,8 @@ pub(super) enum AppView {
     Attachments,
     /// Local Folders, mail kept on this computer (`local_folders.rs`).
     LocalFolders,
+    /// Search Everything (`everywhere.rs`).
+    Search,
 }
 
 impl AppView {
@@ -48,6 +50,7 @@ impl AppView {
             AppView::Contacts => t!("calendar-views-contacts"),
             AppView::Attachments => t!("attachments-attachments"),
             AppView::LocalFolders => t!("local-folders-title"),
+            AppView::Search => t!("everywhere-title"),
         }
     }
     /// Its icon, as the sidebar and a tab showing it draw.
@@ -59,6 +62,7 @@ impl AppView {
             AppView::Contacts => "contact",
             AppView::Attachments => "paperclip",
             AppView::LocalFolders => "hard-drive",
+            AppView::Search => "search",
         }
     }
 }
@@ -1252,6 +1256,9 @@ impl MailApp {
                 }
                 if view == AppView::LocalFolders {
                     self.load_local(cx);
+                }
+                if view == AppView::Search {
+                    self.everywhere.input.update(cx, |s, cx| s.focus(w, cx));
                 }
             }
             CalAction::Close => {
@@ -3089,6 +3096,7 @@ impl MailApp {
             AppView::Contacts => (t!("calendar-views-contacts"), self.contacts_page(cx)),
             AppView::Tasks => (t!("calendar-views-tasks"), self.tasks_page(cx)),
             AppView::Notes => (t!("notes-notes"), self.notes_page(cx)),
+            AppView::Search => (t!("everywhere-title"), self.everywhere_page(cx)),
             // A list and a preview of its own, which scroll themselves.
             AppView::Attachments => return self.attachments_page(corners, false, cx),
             AppView::LocalFolders => return self.local_folders_page(corners, false, cx),
@@ -3258,6 +3266,12 @@ impl MailApp {
                 AppView::LocalFolders.label(),
                 AppView::LocalFolders.icon(),
                 AppView::LocalFolders,
+            ))
+            .child(item(
+                "open-search-everything",
+                AppView::Search.label(),
+                AppView::Search.icon(),
+                AppView::Search,
             ))
             .into_any_element()
     }

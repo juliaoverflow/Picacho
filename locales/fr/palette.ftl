@@ -99,3 +99,5 @@ palette-open-local-folders = Ouvrir les dossiers locaux
 palette-add-account = Ajouter un compte…
 
 palette-about-picacho = À propos de Picacho
+
+palette-search-everything-for = Tout rechercher pour « { $query } »

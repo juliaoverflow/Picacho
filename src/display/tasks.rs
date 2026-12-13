@@ -3478,7 +3478,15 @@ impl MailApp {
             label: title.clone(),
             title,
             mark: ItemMark::Icon("tasks"),
-            fields,
+            fields: fields.children(match &editing {
+                Editing::Task(uid) => self.linked_notes(
+                    "task",
+                    &[crate::manage::note_links::Linked::Task(uid.clone())],
+                    Some(super::notes::About::Task(uid.clone())),
+                    cx,
+                ),
+                Editing::New => None,
+            }),
             footer: buttons,
             error: self.tasks.error.clone(),
         })

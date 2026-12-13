@@ -156,6 +156,8 @@ pub fn named_account(request: &Request) -> Option<String> {
         Request::Compose(c) => c.from.as_deref(),
         Request::Folders(f) => f.account.as_deref(),
         Request::DigestShow(d) => d.account.as_deref(),
+        Request::Ask(a) => a.account.as_deref(),
+        Request::Find(f) => f.account.as_deref(),
         Request::ParcelsList(l) | Request::ReceiptsList(l) => l.account.as_deref(),
         Request::TripsList(t) => t.account.as_deref(),
         Request::DraftCreate(d) => d.from.as_deref(),

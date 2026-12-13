@@ -10,8 +10,13 @@
 //! choices open), and filtered as you type with [`fuzzy`]: the letters typed
 //! in order, each word of the query anywhere in a result, words and their
 //! starts counting most.
+//!
+//! Typing also searches what's on this computer (`manage::everywhere`):
+//! the best emails, attachments, events, tasks and notes found are listed
+//! after what matches best by name, with Search Everything for the rest.
 use super::*;
 use crate::manage::composing::{describe_later, snooze_choices};
+use crate::manage::everywhere as found;
 use calendar_views::{AppView, CalAction};
 use unicode_normalization::UnicodeNormalization;
 
@@ -26,6 +31,15 @@ const HINTS: f32 = 34.;
 const ROWS_SHOWN: usize = 10;
 /// The panel's width, where the window has room.
 const WIDTH: f32 = 640.;
+/// How long typing pauses before what's on this computer is searched.
+const FOUND_PAUSE: std::time::Duration = std::time::Duration::from_millis(180);
+/// The fewest characters searched for.
+const FOUND_FROM: usize = 2;
+/// The most results of each kind listed.
+const FOUND_PER_KIND: usize = 3;
+/// Where found results rank among the others: after a good match of a
+/// command's or folder's name, before a weak one.
+const FOUND_SCORE: i32 = 30;
 
 /// What the palette lists: everything, or one quick action's choices.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +66,8 @@ pub(super) enum Kind {
     Label,
     Template,
     Contact,
+    /// Found on this computer by its text.
+    Found(found::Kind),
     /// One of a quick action's choices.
     Choice,
 }
@@ -66,6 +82,7 @@ impl Kind {
             Self::Label => t!("palette-kind-label"),
             Self::Template => t!("palette-kind-template"),
             Self::Contact => t!("palette-kind-contact"),
+            Self::Found(kind) => everywhere::kind_label(kind),
             Self::Choice => "",
         }
     }
@@ -85,6 +102,10 @@ pub(super) enum Run {
     Snooze(i64),
     /// Shows a quick action's choices.
     Mode(Mode),
+    /// Opens what was found.
+    Open(Box<found::Target>),
+    /// Search Everything for this.
+    Everywhere(String),
 }
 
 impl Run {
@@ -106,6 +127,9 @@ pub(super) struct Item {
     keys: Option<String>,
     /// A label the messages all have already.
     checked: bool,
+    /// Its place among the results whatever its name matches (found by
+    /// its text instead).
+    fixed: Option<i32>,
     pub(super) run: Run,
 }
 impl Item {
@@ -118,6 +142,7 @@ impl Item {
             icon,
             keys: None,
             checked: false,
+            fixed: None,
             run,
         }
     }
@@ -153,6 +178,12 @@ pub(super) struct Palette {
     pub(super) chosen: usize,
     /// The messages quick actions act on, as the palette opened.
     target: Option<MoveTarget>,
+    /// How many of `items` are the mode's own, before those found for
+    /// what's typed.
+    listed: usize,
+    /// What was found on this computer, and for which search.
+    hits: Option<std::rc::Rc<found::Found>>,
+    searches: u64,
     scroll: UniformListScrollHandle,
     anim: u64,
 }
@@ -166,6 +197,9 @@ impl Palette {
             found: Vec::new(),
             chosen: 0,
             target: None,
+            listed: 0,
+            hits: None,
+            searches: 0,
             scroll: UniformListScrollHandle::new(),
             anim: 0,
         }
@@ -261,6 +295,8 @@ impl MailApp {
                 {
                     let chosen = this.palette.chosen;
                     this.palette.items = this.palette_items(Mode::All, cx);
+                    this.palette.listed = this.palette.items.len();
+                    this.add_found_items(cx);
                     let query = Self::value(&this.palette.input, cx);
                     this.palette.found = rank(&this.palette.items, &query);
                     this.palette.chosen = chosen.min(this.palette.found.len().saturating_sub(1));
@@ -278,6 +314,8 @@ impl MailApp {
         self.palette.open = false;
         self.palette.items.clear();
         self.palette.found.clear();
+        self.palette.hits = None;
+        self.palette.searches += 1;
         self.palette.target = None;
         self.focus.focus(w, cx);
         cx.notify();
@@ -301,6 +339,8 @@ impl MailApp {
     fn palette_mode(&mut self, mode: Mode, w: &mut Window, cx: &mut Context<Self>) {
         self.palette.mode = mode;
         self.palette.items = self.palette_items(mode, cx);
+        self.palette.listed = self.palette.items.len();
+        self.palette.hits = None;
         self.palette.input.update(cx, |s, cx| {
             s.set_placeholder(
                 match mode {
@@ -332,6 +372,7 @@ impl MailApp {
         match event {
             InputEvent::Change => {
                 self.refilter_palette(cx);
+                self.search_from_palette(cx);
                 cx.notify();
             }
             InputEvent::PressEnter { .. } => {
@@ -344,10 +385,102 @@ impl MailApp {
 
     /// The results for what's typed now, the best highlighted.
     fn refilter_palette(&mut self, cx: &App) {
+        self.add_found_items(cx);
         let query = Self::value(&self.palette.input, cx);
         self.palette.found = rank(&self.palette.items, &query);
         self.palette.chosen = 0;
         self.palette.scroll.scroll_to_item(0, ScrollStrategy::Top);
+    }
+
+    /// After the mode's own items: Search Everything for what's typed, and
+    /// what was found for it.
+    fn add_found_items(&mut self, cx: &App) {
+        let listed = self.palette.listed.min(self.palette.items.len());
+        self.palette.items.truncate(listed);
+        let query = Self::value(&self.palette.input, cx);
+        let query = query.trim();
+        if self.palette.mode != Mode::All || query.chars().count() < FOUND_FROM {
+            return;
+        }
+        let mut items = Vec::new();
+        if let Some(hits) = self
+            .palette
+            .hits
+            .as_ref()
+            .filter(|h| h.query.trim() == query)
+        {
+            for (i, hit) in hits.hits.iter().enumerate() {
+                let mut item = Item::new(
+                    Kind::Found(hit.kind),
+                    hit.title.text.clone(),
+                    everywhere::kind_icon(hit.kind),
+                    Run::Open(Box::new(hit.target.clone())),
+                )
+                .detail(hit.detail.clone());
+                item.fixed = Some(FOUND_SCORE - i as i32);
+                items.push(item);
+            }
+        }
+        let mut more = Item::new(
+            Kind::Command,
+            t!("palette-search-everything-for", query = query),
+            "search",
+            Run::Everywhere(query.to_owned()),
+        );
+        more.fixed = Some(FOUND_SCORE - 20);
+        items.push(more);
+        self.palette.items.extend(items);
+    }
+
+    /// Searches what's on this computer for what's typed, once typing
+    /// pauses: the best of each kind, listed as they come.
+    fn search_from_palette(&mut self, cx: &mut Context<Self>) {
+        self.palette.searches += 1;
+        let generation = self.palette.searches;
+        let query = Self::value(&self.palette.input, cx).trim().to_owned();
+        if self.palette.mode != Mode::All || query.chars().count() < FOUND_FROM {
+            return;
+        }
+        let backend = self.backend.clone();
+        let accounts = self.everywhere_accounts();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FOUND_PAUSE).await;
+            let stale = this
+                .update(cx, |this, _| {
+                    !this.palette.open || this.palette.searches != generation
+                })
+                .unwrap_or(true);
+            if stale {
+                return;
+            }
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut scope = found::Scope::new(FOUND_PER_KIND);
+                    scope.accounts = Some(accounts);
+                    // Contacts are listed already, by name and address.
+                    scope.kinds = found::Kind::ALL
+                        .into_iter()
+                        .filter(|k| *k != found::Kind::Contact)
+                        .collect();
+                    found::search(&backend, &query, &scope)
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if !this.palette.open || this.palette.searches != generation {
+                    return;
+                }
+                let Ok(found) = result else { return };
+                this.palette.hits = Some(std::rc::Rc::new(found));
+                let chosen = this.palette.chosen;
+                this.add_found_items(cx);
+                let query = Self::value(&this.palette.input, cx);
+                this.palette.found = rank(&this.palette.items, &query);
+                this.palette.chosen = chosen.min(this.palette.found.len().saturating_sub(1));
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The messages quick actions act on: those selected, else the open one.
@@ -425,6 +558,10 @@ impl MailApp {
                 }
             }
             Run::Mode(_) => {}
+            Run::Open(target) => self.open_found(*target, w, cx),
+            Run::Everywhere(query) => {
+                self.everywhere_action(everywhere::EverywhereAction::Show(Some(query)), w, cx)
+            }
         }
     }
 
@@ -730,7 +867,7 @@ impl MailApp {
             item.keys = shortcuts::current(b.name, cx);
             items.push(item);
         }
-        let more: [(&'static str, &'static str, Run); 15] = [
+        let more: [(&'static str, &'static str, Run); 16] = [
             (
                 t!("palette-mark-all-as-read"),
                 "mail-open",
@@ -797,6 +934,11 @@ impl MailApp {
                 Run::action(Action::Calendar(CalAction::Open(AppView::LocalFolders))),
             ),
             (
+                t!("everywhere-title"),
+                "search",
+                Run::action(Action::Everywhere(everywhere::EverywhereAction::Show(None))),
+            ),
+            (
                 t!("palette-add-account"),
                 "plus",
                 Run::Command(Box::new(AddAccount)),
@@ -811,6 +953,17 @@ impl MailApp {
             more.into_iter()
                 .map(|(title, icon, run)| Item::new(Kind::Command, title, icon, run)),
         );
+        if self.ask_inbox.on {
+            items.push(
+                Item::new(
+                    Kind::Command,
+                    t!("ask-inbox-ask-your-inbox"),
+                    "sparkles",
+                    Run::action(Action::AskInbox(ask_inbox::AskInboxAction::Open)),
+                )
+                .keywords(t!("ask-inbox-palette-keywords")),
+            );
+        }
         // Scheduled delivery's Deliver now (`manage::delivery`), while on.
         let delivery = &self.control.delivery;
         if delivery.active() {
@@ -1516,6 +1669,16 @@ pub(super) fn rank(items: &[Item], query: &str) -> Vec<Found> {
         .iter()
         .enumerate()
         .filter_map(|(i, item)| {
+            if let Some(score) = item.fixed {
+                let (_, title_hits, detail_hits) =
+                    fuzzy(query, &item.title, &item.detail, &item.keywords).unwrap_or_default();
+                return Some(Found {
+                    item: i,
+                    score,
+                    title_hits,
+                    detail_hits,
+                });
+            }
             let (score, title_hits, detail_hits) =
                 fuzzy(query, &item.title, &item.detail, &item.keywords)?;
             Some(Found {

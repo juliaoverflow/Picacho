@@ -207,8 +207,7 @@ impl MailApp {
     /// order, each with its color.
     fn row_label_list(&self, m: &Mail) -> Vec<(String, Option<u32>)> {
         let mut labels: Vec<(Option<usize>, String, Option<u32>)> = m
-            .labels()
-            .iter()
+            .shown_labels()
             .map(|l| {
                 let shown = self.shown_label(&m.account, l);
                 let rank = self.labels.rank(&shown);
@@ -225,10 +224,17 @@ impl MailApp {
     /// (`usize::MAX`: as many as the table's cell holds); none where rows
     /// don't show labels.
     pub(super) fn row_labels(&self, m: &Mail, size: f32, limit: usize) -> Option<AnyElement> {
-        if !self.labels.show_in_list || m.pending || m.labels().is_empty() {
+        // In a team inbox, where its conversation stands comes first.
+        let team = self.team_chip(m, size);
+        let shown = self.labels.show_in_list && m.shown_labels().next().is_some();
+        if m.pending || (team.is_none() && !shown) {
             return None;
         }
-        let labels = self.row_label_list(m);
+        let labels = if shown {
+            self.row_label_list(m)
+        } else {
+            Vec::new()
+        };
         let more = labels.len().saturating_sub(limit);
         let selector = format!("row-labels-{}", m.id);
         let c = self.colors();
@@ -243,7 +249,8 @@ impl MailApp {
             .overflow_hidden()
             .flex()
             .items_center()
-            .gap(px(4.));
+            .gap(px(4.))
+            .children(team);
         for (name, color) in labels.into_iter().take(limit) {
             let (bg, fg, dot) = self.chip_colors(color);
             row = row.child(
@@ -286,9 +293,7 @@ impl MailApp {
 
     /// What a screen reader says of a row's labels, if it has any.
     pub(super) fn spoken_labels(&self, m: &Mail) -> Option<String> {
-        if m.labels().is_empty() {
-            return None;
-        }
+        m.shown_labels().next()?;
         let names: Vec<String> = self.row_label_list(m).into_iter().map(|(l, _)| l).collect();
         Some(t!("label-colors-spoken", labels = names.join(", ")))
     }

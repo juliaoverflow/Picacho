@@ -70,4 +70,11 @@
     <string name="restriction_dav_server_description">Приложения на телефоне (DAVx⁵, jtx Board) не могут подключаться к календарям, контактам, задачам и заметкам Picacho по CalDAV и CardDAV.</string>
     <string name="restriction_system_bridges">Не показывать коллекции Picacho в приложениях телефона</string>
     <string name="restriction_system_bridges_description">Календари, контакты, задачи и заметки Picacho нельзя показать в Календаре, Контактах, OpenTasks, Tasks.org или jtx Board на телефоне.</string>
+    <string name="restriction_model_servers">Ограничить, куда «Спросить почту» отправляет письма серверам моделей</string>
+    <string name="restriction_model_servers_description">«Спросить почту» может отправлять письма серверу языковых моделей (Ollama, llama.cpp, LM Studio) на телефоне, также в частной сети, или никуда. Сервер в интернете никогда не используется.</string>
+    <string-array name="restriction_model_servers_entries">
+        <item>Никуда</item>
+        <item>Только этот телефон</item>
+        <item>Этот телефон и частные сети</item>
+    </string-array>
 </resources>

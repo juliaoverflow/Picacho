@@ -125,3 +125,15 @@ notes-has-a-note = hat eine Notiz
 notes-share-message-notes = Notizen zu Nachrichten teilen
 
 notes-share-message-notes-caption = Notizen, die Sie im Lesebereich zu Nachrichten hinzufügen, gelangen über den Server jedes Kontos auf Ihre anderen Computer und Telefone. Ausgeschaltet bleiben sie auf diesem Computer.
+
+note-links-related-email = Zugehörige E-Mails
+notes-link-to = Verknüpfen mit…
+notes-link-to-detail = Eine E-Mail, einen Termin, eine Aufgabe, einen Kontakt oder eine Notiz verknüpfen
+notes-link-to-placeholder = E-Mail, Termin, Aufgabe, Kontakt oder Notiz suchen
+notes-link-gone = Das gibt es nicht mehr.
+notes-links-heading = Links
+notes-linked-from = Verlinkt von
+notes-new-linked-note = Neue Notiz
+notes-about-event = { $event } · { $day }
+notes-open-link = Link öffnen
+notes-start-note = Neue Notiz „{ $title }“

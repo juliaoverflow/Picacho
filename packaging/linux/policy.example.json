@@ -2,6 +2,7 @@
   "RequireDatabaseEncryption": true,
   "AppLock": { "Required": true, "MaxTimeoutMinutes": 5 },
   "DisableExternalAI": true,
+  "ModelServers": "loopback",
   "AllowedCloudStorage": ["nextcloud", "webdav"],
   "DisableMcp": true,
   "DisableDavServer": true,

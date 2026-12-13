@@ -671,3 +671,42 @@ fn another_program_is_held_to_both_switches() {
         assert_eq!(policy.automation_cap(Client::Other), Scope::Off);
     }
 }
+
+#[test]
+fn model_servers_reach_only_as_far_as_allowed() {
+    use crate::sync::model_server::Reach;
+    let read = |doc: Value| parse(doc, &no_files);
+    assert_eq!(read(json!({})).model_server_reach(), Reach::Network);
+    for (value, reach) in [
+        ("off", Reach::Off),
+        ("Loopback", Reach::Loopback),
+        ("this_computer", Reach::Loopback),
+        ("network", Reach::Network),
+        ("Private Network", Reach::Network),
+    ] {
+        let policy = read(json!({ "modelservers": value }));
+        assert_eq!(policy.model_servers, Some(reach), "{value}");
+        assert!(policy.problems.is_empty());
+        assert!(policy.sets_anything());
+    }
+    // An organization keeping mail off other computers keeps it off
+    // model servers there too, whatever else it says.
+    let policy = read(json!({ "DisableExternalAI": true, "ModelServers": "network" }));
+    assert_eq!(policy.model_server_reach(), Reach::Loopback);
+    let policy = read(json!({ "DisableExternalAI": true }));
+    assert_eq!(policy.model_server_reach(), Reach::Loopback);
+    let policy = read(json!({ "DisableExternalAI": true, "ModelServers": "off" }));
+    assert_eq!(policy.model_server_reach(), Reach::Off);
+    // One that can't be read allows nothing, and says so.
+    let policy = read(json!({ "ModelServers": "everywhere" }));
+    assert_eq!(policy.model_server_reach(), Reach::Off);
+    assert_eq!(
+        policy.problems,
+        vec![Problem::ModelServersOff {
+            key: "ModelServers".into()
+        }]
+    );
+    assert!(policy.problems[0].message().contains("ModelServers"));
+    let lines = read(json!({ "ModelServers": "loopback" })).summary();
+    assert_eq!(lines.len(), 1);
+}

@@ -2771,7 +2771,18 @@ impl MailApp {
             .to_owned(),
             title: title.to_owned(),
             mark: ItemMark::Icon("calendar"),
-            fields,
+            fields: fields.children(
+                (!uid.is_empty())
+                    .then(|| {
+                        self.linked_notes(
+                            "event",
+                            &[crate::manage::note_links::Linked::Event(uid.clone())],
+                            Some(notes::About::Event(uid.clone(), self.event_occurrence)),
+                            cx,
+                        )
+                    })
+                    .flatten(),
+            ),
             footer,
             error: self.calendar_error.clone(),
         })

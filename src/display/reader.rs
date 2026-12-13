@@ -694,7 +694,8 @@ impl MailApp {
                 m,
                 super::window::content_size(window).width < px(900.),
                 cx,
-            ));
+            ))
+            .children(self.team_panel(m, cx));
         let locked = m.body.is_none() && self.locked.contains(&*m.account);
         let options = self.reading_options(m);
         let dark = self.email_dark(options);
@@ -735,6 +736,7 @@ impl MailApp {
                 self.parcel_banners(m, cx)
             })
             .children((!locked).then(|| self.invitation_card(m, cx)).flatten())
+            .children((!locked).then(|| self.linked_notes_card(m, cx)).flatten())
             .children(
                 (!locked)
                     .then(|| self.delivery_report_card(m, cx))
@@ -773,6 +775,17 @@ impl MailApp {
             let view = cx.entity().downgrade();
             cx.defer(move |cx| {
                 let _ = view.update(cx, |this, cx| this.read_familiar(cx));
+            });
+        }
+        // A team inbox's conversation: its notes and who is replying.
+        if self.team_check_due(m) {
+            let view = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| {
+                    if let Some(m) = this.selected_ref().cloned() {
+                        this.check_team(&m, cx);
+                    }
+                });
             });
         }
         // A note on the message, where its server keeps them (ANNOTATE).
@@ -3409,9 +3422,7 @@ impl MailApp {
     /// A message's labels, each removable and in its color; choosing one
     /// shows the mail that has it, right-clicking it offers its colors.
     fn label_chips(&self, m: &Mail, cx: &Context<Self>) -> Option<Stateful<Div>> {
-        if m.labels().is_empty() {
-            return None;
-        }
+        m.shown_labels().next()?;
         let c = self.colors();
         let mut row = div()
             .id("reader-labels")
@@ -3419,7 +3430,7 @@ impl MailApp {
             .flex()
             .flex_wrap()
             .gap_1();
-        for (i, label) in m.labels().iter().enumerate() {
+        for (i, label) in m.shown_labels().enumerate() {
             let shown = self.shown_label(&m.account, label).into_owned();
             let name = label_colors::label_name(&shown).into_owned();
             let color = self.labels.color_of(&shown);

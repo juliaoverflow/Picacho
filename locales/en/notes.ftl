@@ -69,3 +69,31 @@ notes-added-to-notes = Added “{ $title }” to Notes
 notes-has-a-note = has a note
 notes-share-message-notes = Share notes on messages
 notes-share-message-notes-caption = Notes you add to messages in the reader go to your other computers and phones through each account's server. Off, they stay on this computer.
+
+# A heading in a note made about an event, above links to emails about it.
+note-links-related-email = Related email
+
+# The note editor's button and slash command that link to an email, event, task, contact or note.
+notes-link-to = Link To…
+notes-link-to-detail = Link an email, event, task, contact or note
+
+notes-link-to-placeholder = Find an email, event, task, contact or note
+
+# A link in a note to something deleted since.
+notes-link-gone = That's no longer here.
+
+# Below a note: what it links to, and the notes that link to it.
+notes-links-heading = Links
+notes-linked-from = Linked from
+
+# In the event, task and contact editors: a new note linking to what's open.
+notes-new-linked-note = New Note
+
+# A new note's title for an event: its name and the day.
+notes-about-event = { $event } · { $day }
+
+# Under the note editor's toolbar, while the cursor is on a link.
+notes-open-link = Open Link
+
+# A note named in a note as [[Title]] that doesn't exist yet: starts it.
+notes-start-note = New note “{ $title }”

@@ -112,7 +112,7 @@ fn keep(store: &Store, id: &str, text: &str) {
     let key = cache::Key::new(
         &subject,
         Service::Local,
-        &summaries::model_version(Service::Local),
+        &summaries::model_version(store, Service::Local),
         "en",
     );
     cache::put(
@@ -509,7 +509,7 @@ fn keep_thread(store: &Store, ids: &[&str], text: &str) {
     let key = cache::Key::new(
         &subject,
         Service::Local,
-        &summaries::model_version(Service::Local),
+        &summaries::model_version(store, Service::Local),
         "en",
     );
     cache::put(

@@ -27,6 +27,9 @@ pub(in crate::display::ui) enum SlashCommand {
     /// The composer's: writing help (`manage::compose_assist`), on the
     /// selection or what was written.
     Assist(crate::manage::compose_assist::Task),
+    /// A note's: a link to an email, event, task, contact or note, chosen
+    /// by searching for it (also typed as `[[`).
+    LinkTo,
 }
 
 /// An entry of the slash menu.
@@ -342,6 +345,10 @@ impl RichEditor {
     /// After `typed` was typed: a "/" at a line's start or after a space
     /// opens the slash menu.
     pub(super) fn maybe_open_slash(&mut self, typed: &str, cx: &mut Context<Self>) {
+        if typed == "[" && self.wiki_links {
+            self.maybe_link_to(cx);
+            return;
+        }
         if typed != "/" || self.disabled || !self.sel.is_empty() {
             return;
         }
@@ -359,6 +366,25 @@ impl RichEditor {
             });
             cx.notify();
         }
+    }
+    /// `[[` typed in a note: taken out, and a link to something asked for.
+    fn maybe_link_to(&mut self, cx: &mut Context<Self>) {
+        let head = self.sel.head;
+        if self.disabled || !self.sel.is_empty() || head.offset < 2 {
+            return;
+        }
+        if self.doc.block(head.block).is_pre() {
+            return;
+        }
+        let text = self.block_text(head.block);
+        if text.get(head.offset - 2..head.offset) != Some("[[") {
+            return;
+        }
+        self.begin(EditKind::Other);
+        let at = self.doc.delete(Pos::new(head.block, head.offset - 2), head);
+        self.sel = Selection::caret(at);
+        self.finish(EditKind::Other, None, cx);
+        cx.emit(RichEvent::Slash(SlashCommand::LinkTo));
     }
     /// What was typed after the "/", while the menu stands.
     pub(super) fn slash_query(&self) -> Option<String> {
@@ -388,6 +414,13 @@ impl RichEditor {
         };
         let mut all: Vec<(u8, usize, SlashItem)> = builtin()
             .into_iter()
+            .filter(|item| {
+                self.composer_entries
+                    || !matches!(
+                        item.command,
+                        SlashCommand::Emoji | SlashCommand::AvailableTimes
+                    )
+            })
             .chain(self.slash_extra.iter().cloned())
             .enumerate()
             .filter_map(|(i, item)| {
@@ -501,6 +534,7 @@ impl RichEditor {
                 | SlashCommand::Assist(_)
                 | SlashCommand::Template(_)
                 | SlashCommand::Snippet(_)
+                | SlashCommand::LinkTo
         ) {
             cx.emit(RichEvent::Slash(item.command));
         }

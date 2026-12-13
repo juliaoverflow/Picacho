@@ -196,7 +196,8 @@ fn change(command: &str) -> Option<(bool, bool, bool)> {
 /// Whether a tool that only reads asks a server too: free and busy times
 /// of others come from the calendar server.
 fn reads_servers(command: &str) -> bool {
-    command == "calendar_freebusy"
+    // `ask` may ask the person's model server on their network.
+    matches!(command, "calendar_freebusy" | "ask")
 }
 
 /// Whether `operation` may change something through its tool: its tier

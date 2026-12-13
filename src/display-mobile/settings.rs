@@ -537,6 +537,11 @@ impl MailApp {
             calendar_views::AppView::Notes => {
                 ("mobile-notes", t!("notes-notes"), self.notes_page(cx))
             }
+            calendar_views::AppView::Search => (
+                "mobile-search-everything",
+                t!("everywhere-title"),
+                self.everywhere_page(cx),
+            ),
             calendar_views::AppView::Attachments | calendar_views::AppView::LocalFolders => {
                 unreachable!("drawn above")
             }

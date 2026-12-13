@@ -68,3 +68,15 @@ notes-added-to-notes = “{ $title }” נוספה להערות
 notes-has-a-note = יש הערה
 notes-share-message-notes = שיתוף הערות על הודעות
 notes-share-message-notes-caption = הערות שאתם מוסיפים להודעות בקורא מגיעות למחשבים ולטלפונים האחרים שלכם דרך השרת של כל חשבון. כשהאפשרות כבויה, הן נשארות במכשיר הזה.
+
+note-links-related-email = דואר קשור
+notes-link-to = קישור אל…
+notes-link-to-detail = קישור להודעה, אירוע, משימה, איש קשר או הערה
+notes-link-to-placeholder = חיפוש הודעה, אירוע, משימה, איש קשר או הערה
+notes-link-gone = זה כבר לא כאן.
+notes-links-heading = קישורים
+notes-linked-from = מקושרת מ־
+notes-new-linked-note = הערה חדשה
+notes-about-event = { $event } · { $day }
+notes-open-link = פתיחת קישור
+notes-start-note = הערה חדשה “{ $title }”

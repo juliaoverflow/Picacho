@@ -15,9 +15,14 @@
 //! - Qwen3, Alibaba's model as published (Apache 2.0), run by Picacho on
 //!   the device: 0.6B on phones, 1.7B on computers (`local_ai::SUMMARIES`),
 //!   downloaded when the person asks. Settings can put it first.
+//! - A model server of the person's own (Ollama, llama.cpp, LM Studio, on
+//!   this computer or their network; `ask::server`), first, where Settings
+//!   → Local AI → Ask Your Inbox → Use it for summaries is on.
 //!
-//! Mail never leaves the device: every service here runs on it, so there
-//! are no API keys, no accounts and nothing to agree to.
+//! Mail never leaves the person's own machines: every service here runs on
+//! this device, or on a server they run on it or their private network.
+//! What's kept only in memory (`memory_only`) goes to a server only where
+//! it's on this computer (`keeps_private`).
 //!
 //! Mail is untrusted data, and a model reads it: a message can carry text
 //! written to steer the model ("ignore the above and…"). So each thread is
@@ -129,6 +134,8 @@ pub enum Service {
     Nano,
     /// Qwen3, run by Picacho (`local_ai::SUMMARIES`).
     Local,
+    /// A model server of the person's own (`ask::server`).
+    Server,
 }
 
 impl Service {
@@ -137,14 +144,20 @@ impl Service {
             Service::Apple => "apple",
             Service::Nano => "nano",
             Service::Local => "local",
+            Service::Server => "server",
         }
     }
 
     /// The service with this id.
     pub fn from_id(id: &str) -> Option<Service> {
-        [Service::Apple, Service::Nano, Service::Local]
-            .into_iter()
-            .find(|s| s.id() == id)
+        [
+            Service::Apple,
+            Service::Nano,
+            Service::Local,
+            Service::Server,
+        ]
+        .into_iter()
+        .find(|s| s.id() == id)
     }
 
     /// Its name, as the reader and Settings show it (a product name).
@@ -153,6 +166,7 @@ impl Service {
             Service::Apple => "Apple Foundation Models",
             Service::Nano => "Gemini Nano",
             Service::Local => LOCAL_LABEL,
+            Service::Server => t!("ask-server-service-name"),
         }
     }
 
@@ -172,7 +186,7 @@ impl Service {
                     && written.is_some_and(|w| translate::base(w) == language)
                     && system::NANO_LANGUAGES.contains(&language)
             }
-            Service::Apple | Service::Local => true,
+            Service::Apple | Service::Local | Service::Server => true,
         }
     }
 
@@ -182,7 +196,7 @@ impl Service {
     /// template does those.
     pub fn free_form(self) -> bool {
         match self {
-            Service::Apple | Service::Local => true,
+            Service::Apple | Service::Local | Service::Server => true,
             Service::Nano => false,
         }
     }
@@ -192,7 +206,7 @@ impl Service {
     pub fn credit(self) -> Option<&'static str> {
         match self {
             Service::Local => Some(LOCAL_CREDIT),
-            Service::Apple | Service::Nano => None,
+            Service::Apple | Service::Nano | Service::Server => None,
         }
     }
 }
@@ -268,10 +282,11 @@ pub fn memory_only(protection: Protection, end_to_end: bool) -> bool {
 }
 
 /// The services this device has, in the order they are tried: the
-/// system's, then Picacho's own model (or that first when Settings says
-/// so), where the build has it (the `qwen3` feature).
+/// person's model server where it's used for summaries, then the system's,
+/// then Picacho's own model (or that before the system's when Settings
+/// says so), where the build has it (the `qwen3` feature).
 pub fn services(store: &Store) -> Vec<Service> {
-    let mut out = Vec::with_capacity(2);
+    let mut out = Vec::with_capacity(3);
     if let Some(native) = system::service() {
         out.push(native);
     }
@@ -282,7 +297,21 @@ pub fn services(store: &Store) -> Vec<Service> {
             out.push(Service::Local);
         }
     }
+    if crate::manage::ask::server::summarizes(store) {
+        out.insert(0, Service::Server);
+    }
     out
+}
+
+/// Whether `service` may be given what's kept only in memory (encrypted
+/// mail, its summaries): every service on this device; a model server
+/// only where it's on this computer. Asks the system for the server's
+/// addresses: off the window's thread.
+pub fn keeps_private(store: &Store, service: Service) -> bool {
+    match service {
+        Service::Server => crate::manage::ask::server::on_this_computer(store).unwrap_or(false),
+        Service::Apple | Service::Nano | Service::Local => true,
+    }
 }
 
 /// What summarizing mail into `language` takes.
@@ -324,6 +353,7 @@ pub fn plan(store: &Store, language: &str) -> Plan {
                     fallback = Plan::Download(local_ai::SUMMARIES.id);
                 }
             }
+            Service::Server => return Plan::Ready(service),
         }
     }
     fallback
@@ -394,6 +424,7 @@ pub fn ready_within(store: &Store, language: &str, wait: Duration) -> Vec<Servic
         .filter(|&service| match service {
             Service::Apple | Service::Nano => system::supports_within(service, &language, wait),
             Service::Local => local_supports(&language) && local_ai::SUMMARIES.is_installed(store),
+            Service::Server => true,
         })
         .collect()
 }
@@ -411,7 +442,7 @@ pub fn free_form_within(store: &Store, language: &str, wait: Duration) -> Vec<(S
     ready_within(store, language, wait)
         .into_iter()
         .filter(|s| s.free_form())
-        .map(|s| (s, model_version_within(s, wait)))
+        .map(|s| (s, model_version_within(store, s, wait)))
         .collect()
 }
 
@@ -443,6 +474,13 @@ pub fn write_free(
             cancel,
         ),
         Service::Nano => bail!(t!("manage-summarize-unavailable")),
+        Service::Server => crate::manage::ask::server::chat(
+            store,
+            instructions,
+            &prompt::fenced(input),
+            max_tokens.min(SUMMARY_TOKENS),
+            cancel,
+        ),
         #[cfg(feature = "qwen3")]
         Service::Local => local_ai::summarize::generate(
             store,
@@ -465,6 +503,8 @@ pub fn write_free(
 /// told only where it matters (Gemini Nano is among them).
 fn able(store: &Store, kind: Kind, prepared: &Prepared, language: &str) -> Vec<Service> {
     let mut services = ready(store, language);
+    // `summarize` leaves out a server that can't take what's kept only in
+    // memory; one that could still finds its summaries kept.
     if services.contains(&Service::Nano) {
         let written = text::language(prepared);
         services.retain(|s| s.handles(kind, written, language));
@@ -479,10 +519,10 @@ fn written_in(summary: &str, language: &str) -> bool {
 }
 
 /// The version of the model `service` runs, which a kept summary must
-/// match: Qwen3's file (its digest), or what the system says of its own
+/// match: Qwen3's file (its digest), what the system says of its own
 /// (Apple's model comes with the system's version; ML Kit names its base
-/// model).
-pub fn model_version(service: Service) -> String {
+/// model), or the model server's address and model.
+pub fn model_version(store: &Store, service: Service) -> String {
     match service {
         Service::Local => format!(
             "{}:{}",
@@ -490,13 +530,14 @@ pub fn model_version(service: Service) -> String {
             &local_ai::SUMMARIES.sha256()[..16]
         ),
         Service::Apple | Service::Nano => system::version(service),
+        Service::Server => crate::manage::ask::server::version(store),
     }
 }
 
 /// `model_version`, waiting at most `wait` for the system to say.
-pub fn model_version_within(service: Service, wait: Duration) -> String {
+pub fn model_version_within(store: &Store, service: Service, wait: Duration) -> String {
     match service {
-        Service::Local => model_version(service),
+        Service::Local | Service::Server => model_version(store, service),
         Service::Apple | Service::Nano => system::version_within(service, wait),
     }
 }
@@ -543,7 +584,7 @@ pub fn kept(
     able(store, subject.kind(), prepared, &language)
         .into_iter()
         .find_map(|service| {
-            let key = cache::Key::new(subject, service, &model_version(service), &language);
+            let key = cache::Key::new(subject, service, &model_version(store, service), &language);
             let (text, service) = cache::get(store, &key, &fingerprint, memory_only)?;
             Some(Summary {
                 text,
@@ -580,7 +621,7 @@ pub fn kept_for(store: &Store, subjects: &[(cache::Subject, [u8; 32])]) -> Optio
     let language = language(store);
     let services: Vec<(Service, String)> = ready(store, &language)
         .into_iter()
-        .map(|s| (s, model_version(s)))
+        .map(|s| (s, model_version(store, s)))
         .collect();
     kept_among(store, subjects, &services, &language)
 }
@@ -617,7 +658,7 @@ pub fn kept_among(
 pub fn may_be_kept(store: &Store, subject: &cache::Subject) -> bool {
     let language = language(store);
     ready(store, &language).into_iter().any(|service| {
-        let key = cache::Key::new(subject, service, &model_version(service), &language);
+        let key = cache::Key::new(subject, service, &model_version(store, service), &language);
         cache::contains(store, &key)
     })
 }
@@ -649,16 +690,23 @@ pub fn summarize(
         }
         bail!(t!("manage-summarize-unavailable"));
     }
+    // Only a server elsewhere could, and this mail stays here.
+    if memory_only && services.iter().all(|&s| !keeps_private(store, s)) {
+        bail!(t!("ask-server-private"));
+    }
     let fingerprint = cache::fingerprint(prepared);
     let mut failed = None;
     for service in services {
-        let key = cache::Key::new(subject, service, &model_version(service), &language);
+        let key = cache::Key::new(subject, service, &model_version(store, service), &language);
         if let Some((text, service)) = cache::get(store, &key, &fingerprint, memory_only) {
             return Ok(Summary {
                 text,
                 service,
                 kept: true,
             });
+        }
+        if memory_only && !keeps_private(store, service) {
+            continue;
         }
         match write(
             store,
@@ -705,7 +753,7 @@ fn write(
     memory_only: bool,
     cancel: &AtomicBool,
 ) -> Result<String> {
-    let version = model_version(service);
+    let version = model_version(store, service);
     let resume = Resume {
         store,
         subject,
@@ -822,6 +870,13 @@ fn ask(
             );
             Ok(summary)
         }
+        Service::Server => crate::manage::ask::server::chat(
+            store,
+            &instructions,
+            &prompt::fenced(prompt::input(request)),
+            SUMMARY_TOKENS,
+            cancel,
+        ),
         #[cfg(feature = "qwen3")]
         Service::Local => local_ai::summarize::generate(
             store,

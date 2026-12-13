@@ -12,6 +12,9 @@ pub mod apns_push;
 pub mod app_group;
 /// The app lock's passcode, biometrics setting and wrong tries.
 pub mod applock;
+/// Ask Your Inbox: questions answered from mail, attachments, events and
+/// notes on this computer, with citations.
+pub mod ask;
 /// Files other programs name: those they attach to new messages, and
 /// where attachments they save go, with the rules both keep to.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
@@ -69,6 +72,9 @@ pub mod developer;
 /// Settings → Developer → Sync Diagnostics: each account's servers, their capabilities and
 /// TLS, recent syncs, security checks and the redacted diagnostic bundle.
 pub mod diagnostics;
+/// Search Everything: mail, attachments, events, tasks, contacts and
+/// notes found by one query, ranked together.
+pub mod everywhere;
 pub mod forwarding;
 /// The macOS App Group container Picacho shares with its widgets and Share
 /// extension.
@@ -111,6 +117,9 @@ pub mod mcp;
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub mod memory;
 pub mod model;
+/// Notes' Markdown, and the links between notes and emails, events,
+/// tasks, contacts and other notes (backlinks).
+pub mod note_links;
 /// Optional local OCR of pictures and scanned PDFs for the index (Tesseract).
 pub mod ocr;
 /// What each folder keeps for reading offline: how far back, with or

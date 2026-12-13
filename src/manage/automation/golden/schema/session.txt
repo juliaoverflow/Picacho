@@ -5,7 +5,7 @@ input.asked.dry_run {"type":"boolean"}
 input.asked.idempotency_key {"pattern":"^[A-Za-z0-9._:-]{1,128}$","type":"string"}
 input.asked.non_interactive {"type":"boolean"}
 input.asked.request! {}
-input.asked.request!|* {"command":["status","unread","search","accounts","folders","workspaces","message_get","thread_get","attachment_list","attachment_save","summary_get","digest_show","action_items_extract","parcels_list","receipts_list","trips_list","draft_list","draft_create","draft_update","draft_delete","message_mark","message_move","message_archive","message_trash","message_snooze","message_undo","calendar_list","calendar_events","calendar_freebusy","calendar_event_create","calendar_event_update","contacts_search","contacts_get","tasks_list","tasks_add","tasks_complete","sync","lock","compose","open","hello"]}
+input.asked.request!|* {"command":["status","unread","search","accounts","folders","workspaces","message_get","thread_get","attachment_list","attachment_save","summary_get","ask","find","digest_show","action_items_extract","parcels_list","receipts_list","trips_list","draft_list","draft_create","draft_update","draft_delete","message_mark","message_move","message_archive","message_trash","message_snooze","message_undo","calendar_list","calendar_events","calendar_freebusy","calendar_event_create","calendar_event_update","contacts_search","contacts_get","tasks_list","tasks_add","tasks_complete","sync","lock","compose","open","hello"]}
 input.asked.requires {"maxItems":32,"type":"array"}
 input.asked.requires[] {"maxLength":64,"pattern":"^[a-z0-9_.]{1,64}$","type":"string"}
 input.asked.v! {"const":1}
@@ -18,7 +18,7 @@ input|0.asked!.dry_run {"type":"boolean"}
 input|0.asked!.idempotency_key {"pattern":"^[A-Za-z0-9._:-]{1,128}$","type":"string"}
 input|0.asked!.non_interactive {"type":"boolean"}
 input|0.asked!.request! {}
-input|0.asked!.request!|* {"command":["status","unread","search","accounts","folders","workspaces","message_get","thread_get","attachment_list","attachment_save","summary_get","digest_show","action_items_extract","parcels_list","receipts_list","trips_list","draft_list","draft_create","draft_update","draft_delete","message_mark","message_move","message_archive","message_trash","message_snooze","message_undo","calendar_list","calendar_events","calendar_freebusy","calendar_event_create","calendar_event_update","contacts_search","contacts_get","tasks_list","tasks_add","tasks_complete","sync","lock","compose","open","hello"]}
+input|0.asked!.request!|* {"command":["status","unread","search","accounts","folders","workspaces","message_get","thread_get","attachment_list","attachment_save","summary_get","ask","find","digest_show","action_items_extract","parcels_list","receipts_list","trips_list","draft_list","draft_create","draft_update","draft_delete","message_mark","message_move","message_archive","message_trash","message_snooze","message_undo","calendar_list","calendar_events","calendar_freebusy","calendar_event_create","calendar_event_update","contacts_search","contacts_get","tasks_list","tasks_add","tasks_complete","sync","lock","compose","open","hello"]}
 input|0.asked!.requires {"maxItems":32,"type":"array"}
 input|0.asked!.requires[] {"maxLength":64,"pattern":"^[a-z0-9_.]{1,64}$","type":"string"}
 input|0.asked!.v! {"const":1}
@@ -60,7 +60,7 @@ output|2.answered! {"additionalProperties":false,"type":"object"}
 output|2.answered!.capabilities {"type":"array"}
 output|2.answered!.capabilities[] {"maxLength":64,"pattern":"^[a-z0-9_.]{1,64}$","type":"string"}
 output|2.answered!.reply! {}
-output|2.answered!.reply!|* {"reply":["status","unread","found","accounts","folders","workspaces","message","thread","attachments","attachment_saved","thread_summary","digest","action_items","parcels","receipts","trips","drafts","draft_created","draft_updated","draft_deleted","marked","moved","archived","trashed","snoozed","undone","calendars","events","free_busy","calendar_event_created","calendar_event_updated","contacts","contact","tasks","task_added","task_completed","synced","locked","composing","opened","hello","dry_run","failed"]}
+output|2.answered!.reply!|* {"reply":["status","unread","found","accounts","folders","workspaces","message","thread","attachments","attachment_saved","thread_summary","answer","results","digest","action_items","parcels","receipts","trips","drafts","draft_created","draft_updated","draft_deleted","marked","moved","archived","trashed","snoozed","undone","calendars","events","free_busy","calendar_event_created","calendar_event_updated","contacts","contact","tasks","task_added","task_completed","synced","locked","composing","opened","hello","dry_run","failed"]}
 output|2.answered!.v! {"const":1}
 output|2.frame! {"const":"answer"}
 output|2.id! {"minimum":0,"type":"integer"}
@@ -69,7 +69,7 @@ output|3.answered! {"additionalProperties":false,"type":"object"}
 output|3.answered!.capabilities {"type":"array"}
 output|3.answered!.capabilities[] {"maxLength":64,"pattern":"^[a-z0-9_.]{1,64}$","type":"string"}
 output|3.answered!.reply! {}
-output|3.answered!.reply!|* {"reply":["status","unread","found","accounts","folders","workspaces","message","thread","attachments","attachment_saved","thread_summary","digest","action_items","parcels","receipts","trips","drafts","draft_created","draft_updated","draft_deleted","marked","moved","archived","trashed","snoozed","undone","calendars","events","free_busy","calendar_event_created","calendar_event_updated","contacts","contact","tasks","task_added","task_completed","synced","locked","composing","opened","hello","dry_run","failed"]}
+output|3.answered!.reply!|* {"reply":["status","unread","found","accounts","folders","workspaces","message","thread","attachments","attachment_saved","thread_summary","answer","results","digest","action_items","parcels","receipts","trips","drafts","draft_created","draft_updated","draft_deleted","marked","moved","archived","trashed","snoozed","undone","calendars","events","free_busy","calendar_event_created","calendar_event_updated","contacts","contact","tasks","task_added","task_completed","synced","locked","composing","opened","hello","dry_run","failed"]}
 output|3.answered!.v! {"const":1}
 output|3.frame! {"const":"refused"}
 records.answer {"additionalProperties":false,"type":"object"}
@@ -77,7 +77,7 @@ records.answer.answered! {"additionalProperties":false,"type":"object"}
 records.answer.answered!.capabilities {"type":"array"}
 records.answer.answered!.capabilities[] {"maxLength":64,"pattern":"^[a-z0-9_.]{1,64}$","type":"string"}
 records.answer.answered!.reply! {}
-records.answer.answered!.reply!|* {"reply":["status","unread","found","accounts","folders","workspaces","message","thread","attachments","attachment_saved","thread_summary","digest","action_items","parcels","receipts","trips","drafts","draft_created","draft_updated","draft_deleted","marked","moved","archived","trashed","snoozed","undone","calendars","events","free_busy","calendar_event_created","calendar_event_updated","contacts","contact","tasks","task_added","task_completed","synced","locked","composing","opened","hello","dry_run","failed"]}
+records.answer.answered!.reply!|* {"reply":["status","unread","found","accounts","folders","workspaces","message","thread","attachments","attachment_saved","thread_summary","answer","results","digest","action_items","parcels","receipts","trips","drafts","draft_created","draft_updated","draft_deleted","marked","moved","archived","trashed","snoozed","undone","calendars","events","free_busy","calendar_event_created","calendar_event_updated","contacts","contact","tasks","task_added","task_completed","synced","locked","composing","opened","hello","dry_run","failed"]}
 records.answer.answered!.v! {"const":1}
 records.answer.frame! {"const":"answer"}
 records.answer.id! {"minimum":0,"type":"integer"}
@@ -114,6 +114,6 @@ records.refused.answered! {"additionalProperties":false,"type":"object"}
 records.refused.answered!.capabilities {"type":"array"}
 records.refused.answered!.capabilities[] {"maxLength":64,"pattern":"^[a-z0-9_.]{1,64}$","type":"string"}
 records.refused.answered!.reply! {}
-records.refused.answered!.reply!|* {"reply":["status","unread","found","accounts","folders","workspaces","message","thread","attachments","attachment_saved","thread_summary","digest","action_items","parcels","receipts","trips","drafts","draft_created","draft_updated","draft_deleted","marked","moved","archived","trashed","snoozed","undone","calendars","events","free_busy","calendar_event_created","calendar_event_updated","contacts","contact","tasks","task_added","task_completed","synced","locked","composing","opened","hello","dry_run","failed"]}
+records.refused.answered!.reply!|* {"reply":["status","unread","found","accounts","folders","workspaces","message","thread","attachments","attachment_saved","thread_summary","answer","results","digest","action_items","parcels","receipts","trips","drafts","draft_created","draft_updated","draft_deleted","marked","moved","archived","trashed","snoozed","undone","calendars","events","free_busy","calendar_event_created","calendar_event_updated","contacts","contact","tasks","task_added","task_completed","synced","locked","composing","opened","hello","dry_run","failed"]}
 records.refused.answered!.v! {"const":1}
 records.refused.frame! {"const":"refused"}

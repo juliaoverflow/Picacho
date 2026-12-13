@@ -30,6 +30,12 @@ const TAG_BYTES: usize = 256;
 /// `raw`, a model's answer, as display text (see the module's notes);
 /// empty where nothing is left.
 pub fn display_text(raw: &str) -> String {
+    display_text_within(raw, SUMMARY_TOKENS, SUMMARY_BYTES)
+}
+
+/// `display_text`, cut to `tokens` and `bytes` rather than a summary's:
+/// a longer answer (Ask Your Inbox).
+pub fn display_text_within(raw: &str, tokens: usize, bytes: usize) -> String {
     let raw = head(raw, ANSWER_BYTES);
     let text = without_thinking(raw);
     let text = without_tags(&text);
@@ -38,8 +44,8 @@ pub fn display_text(raw: &str) -> String {
         .map(|line| without_links(&markdown_line(line)))
         .collect();
     let text = clean(&lines.join("\n"));
-    let text = cut_to_tokens(&text, SUMMARY_TOKENS);
-    let text = head(&text, SUMMARY_BYTES);
+    let text = cut_to_tokens(&text, tokens);
+    let text = head(&text, bytes);
     // A line left as a bare bullet, or only punctuation, says nothing.
     let kept: Vec<&str> = text
         .lines()

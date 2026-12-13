@@ -74,3 +74,15 @@ notes-added-to-notes = أُضيفت «{ $title }» إلى الملاحظات
 notes-has-a-note = لها ملاحظة
 notes-share-message-notes = مشاركة الملاحظات على الرسائل
 notes-share-message-notes-caption = تنتقل الملاحظات التي تضيفها إلى الرسائل في القارئ إلى أجهزتك الأخرى وهواتفك عبر خادم كل حساب. وعند الإيقاف تبقى على هذا الجهاز.
+
+note-links-related-email = بريد ذو صلة
+notes-link-to = ربط بـ…
+notes-link-to-detail = اربط رسالة أو حدثًا أو مهمة أو جهة اتصال أو ملاحظة
+notes-link-to-placeholder = ابحث عن رسالة أو حدث أو مهمة أو جهة اتصال أو ملاحظة
+notes-link-gone = لم يعد هذا موجودًا.
+notes-links-heading = الروابط
+notes-linked-from = مرتبطة من
+notes-new-linked-note = ملاحظة جديدة
+notes-about-event = { $event } · { $day }
+notes-open-link = فتح الرابط
+notes-start-note = ملاحظة جديدة «{ $title }»

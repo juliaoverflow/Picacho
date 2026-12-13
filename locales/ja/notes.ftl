@@ -63,3 +63,15 @@ notes-added-to-notes = 「{ $title }」をメモに追加しました
 notes-has-a-note = メモあり
 notes-share-message-notes = メッセージのメモを共有
 notes-share-message-notes-caption = 閲覧画面でメッセージに付けたメモが、各アカウントのサーバーを通じてほかのコンピューターやスマートフォンに届きます。オフの場合はこのコンピューターに残ります。
+
+note-links-related-email = 関連するメール
+notes-link-to = リンク…
+notes-link-to-detail = メール、予定、タスク、連絡先、メモにリンク
+notes-link-to-placeholder = メール、予定、タスク、連絡先、メモを検索
+notes-link-gone = すでに存在しません。
+notes-links-heading = リンク
+notes-linked-from = リンク元
+notes-new-linked-note = 新しいメモ
+notes-about-event = { $event } · { $day }
+notes-open-link = リンクを開く
+notes-start-note = 新しいメモ「{ $title }」

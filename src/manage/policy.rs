@@ -29,6 +29,7 @@
 //!   "RequireDatabaseEncryption": true,
 //!   "AppLock": { "Required": true, "MaxTimeoutMinutes": 5 },
 //!   "DisableExternalAI": true,
+//!   "ModelServers": "loopback",
 //!   "DisableCloudStorage": false,
 //!   "AllowedCloudStorage": ["nextcloud", "webdav", "s3"],
 //!   "DisableCliAutomation": false,
@@ -124,6 +125,9 @@ pub enum Problem {
     /// left out, it limits them the most (`DisableCliAutomation`,
     /// `DisableMcp` on, `AllowedAutomationScopes` allowing `off` alone).
     Restricting { key: String },
+    /// `ModelServers` whose value isn't valid: nothing is sent to model
+    /// servers rather than as far as Settings says.
+    ModelServersOff { key: String },
     /// A key Picacho doesn't know.
     Unknown { key: String },
     /// A certificate that couldn't be read or isn't an authority.
@@ -142,6 +146,9 @@ impl Problem {
             Problem::Invalid { key } => t!("applock-policy-invalid", key = key.as_str()),
             Problem::Restricting { key } => {
                 t!("applock-policy-invalid-restricting", key = key.as_str())
+            }
+            Problem::ModelServersOff { key } => {
+                t!("ask-policy-invalid-model-servers", key = key.as_str())
             }
             Problem::Unknown { key } => t!("applock-policy-unknown", key = key.as_str()),
             Problem::Certificate { entry, error } => t!(
@@ -169,6 +176,10 @@ pub struct Policy {
     /// Mail is never sent to services off the device for translation or
     /// other AI (DeepL, LibreTranslate): they aren't offered.
     pub disable_external_ai: bool,
+    /// How far mail may go to a language model server of the person's own
+    /// (Ask Your Inbox): nowhere, this computer, or this computer and
+    /// private networks; `None`: as far as Settings says.
+    pub model_servers: Option<crate::sync::model_server::Reach>,
     /// Large attachments are never shared from cloud storage.
     pub disable_cloud_storage: bool,
     /// The only cloud storages offered, where named.
@@ -202,6 +213,7 @@ impl Policy {
             || self.app_lock_required
             || self.app_lock_max_after.is_some()
             || self.disable_external_ai
+            || self.model_servers.is_some()
             || self.disable_cloud_storage
             || self.allowed_cloud_storage.is_some()
             || self.disable_cli_automation
@@ -269,6 +281,20 @@ impl Policy {
             .unwrap_or(Scope::Off)
     }
 
+    /// How far mail may go to a model server: `ModelServers` where set,
+    /// else private networks; this computer alone under
+    /// `DisableExternalAI` (a server elsewhere, even the organization's,
+    /// is off the device).
+    pub fn model_server_reach(&self) -> crate::sync::model_server::Reach {
+        use crate::sync::model_server::Reach;
+        let reach = self.model_servers.unwrap_or(Reach::Network);
+        if self.disable_external_ai {
+            reach.min(Reach::Loopback)
+        } else {
+            reach
+        }
+    }
+
     /// Whether some cloud storage is kept from being offered.
     pub fn limits_cloud_storage(&self) -> bool {
         self.disable_cloud_storage || self.allowed_cloud_storage.is_some()
@@ -303,6 +329,15 @@ impl Policy {
         }
         if self.disable_external_ai {
             lines.push(t!("applock-policy-sets-no-external-ai").to_owned());
+        }
+        match self.model_servers {
+            Some(crate::sync::model_server::Reach::Off) => {
+                lines.push(t!("ask-policy-sets-no-model-servers").to_owned())
+            }
+            Some(crate::sync::model_server::Reach::Loopback) => {
+                lines.push(t!("ask-policy-sets-model-servers-here").to_owned())
+            }
+            _ => {}
         }
         if self.disable_cloud_storage {
             lines.push(t!("applock-policy-sets-no-cloud").to_owned());
@@ -383,6 +418,24 @@ fn cloud_name(kind: CloudKind) -> &'static str {
         CloudKind::S3 => "S3",
         k => k.service_name().unwrap_or_default(),
     }
+}
+
+/// How far `ModelServers` lets mail go: `off`, `loopback` (or `local`,
+/// `this_computer`), `network` (or `private`, `lan`), without regard to
+/// case, spaces, dashes or underscores.
+fn model_reach(name: &str) -> Option<crate::sync::model_server::Reach> {
+    use crate::sync::model_server::Reach;
+    let name: String = name
+        .chars()
+        .filter(|c| !matches!(c, '_' | '-' | ' '))
+        .collect::<String>()
+        .to_ascii_lowercase();
+    Some(match name.as_str() {
+        "off" | "none" | "disabled" => Reach::Off,
+        "loopback" | "local" | "localhost" | "thiscomputer" => Reach::Loopback,
+        "network" | "private" | "privatenetwork" | "lan" => Reach::Network,
+        _ => return None,
+    })
 }
 
 /// A cloud storage named in the policy: Picacho's names for them, without
@@ -588,6 +641,19 @@ pub fn parse(document: Value, read_file: &dyn Fn(&Path) -> Result<Vec<u8>, Probl
         match as_bool(&v) {
             Some(on) => policy.disable_external_ai = on,
             None => invalid!(keys, "DisableExternalAI"),
+        }
+    }
+    // A value that can't be read allows nothing, as for the switches
+    // below: whoever wrote it meant to limit where mail goes.
+    if let Some(v) = keys.take("ModelServers") {
+        match as_text(&v, MAX_TEXT, false).and_then(|t| model_reach(&t)) {
+            Some(reach) => policy.model_servers = Some(reach),
+            None => {
+                policy.model_servers = Some(crate::sync::model_server::Reach::Off);
+                policy.problem(Problem::ModelServersOff {
+                    key: keys.name("ModelServers"),
+                });
+            }
         }
     }
     if let Some(v) = keys.take("DisableCloudStorage") {

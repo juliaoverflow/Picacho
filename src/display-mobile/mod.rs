@@ -1134,7 +1134,8 @@ impl MailApp {
             calendar_views::AppView::Calendar
             | calendar_views::AppView::Contacts
             | calendar_views::AppView::Tasks
-            | calendar_views::AppView::Notes => None,
+            | calendar_views::AppView::Notes
+            | calendar_views::AppView::Search => None,
         }
     }
 
@@ -1335,6 +1336,9 @@ impl MailApp {
         for state in self.notes.lines() {
             add(state, Keys::Text);
         }
+        for (state, url) in self.ask_inbox.fields() {
+            add(state, if url { Keys::Url } else { Keys::Text });
+        }
         for state in self.lock.fields() {
             add(state, Keys::Password);
         }
@@ -1452,12 +1456,16 @@ impl MailApp {
             }
         }
         add(&self.contact_filter, Keys::Search);
+        add(&self.everywhere.input, Keys::Search);
+        add(&self.team.assign_input, Keys::Email);
+        add(&self.team.member_input, Keys::Email);
         out.push((self.signature_input.read(cx).focus_handle(cx), Keys::Text));
         out.push((
             self.message_note_input.read(cx).focus_handle(cx),
             Keys::Text,
         ));
-        out.push((self.notes.body.read(cx).focus_handle(cx), Keys::Text));
+        out.push((self.team.note_input.read(cx).focus_handle(cx), Keys::Text));
+        out.push((self.notes.editor.read(cx).focus_handle_ref(), Keys::Text));
         // Events' and tasks' notes (multi-line: Return starts a line).
         for notes in [&self.event_notes, &self.tasks.notes, &self.task_notes] {
             out.push((notes.read(cx).focus_handle(cx), Keys::Text));

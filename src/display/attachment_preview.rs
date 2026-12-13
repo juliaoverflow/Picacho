@@ -190,6 +190,8 @@ pub(super) struct AttachmentPreview {
     blocks: ListState,
     lines: UniformListScrollHandle,
     rows: UniformListScrollHandle,
+    /// The PDF page to show first (from 0): a citation's.
+    start_page: Option<usize>,
 }
 impl EventEmitter<PreviewEvent> for AttachmentPreview {}
 
@@ -240,7 +242,25 @@ impl AttachmentPreview {
             blocks: ListState::new(0, ListAlignment::Top, px(800.)),
             lines: UniformListScrollHandle::new(),
             rows: UniformListScrollHandle::new(),
+            start_page: None,
         }
+    }
+
+    /// Shows PDF page `page` (from 0) first, once the PDF is open.
+    pub(super) fn start_at_page(&mut self, page: usize) {
+        self.start_page = Some(page);
+        if let Some(Ok((info, _))) = self.pages.as_ref().map(|p| &p.open) {
+            self.page_list.scroll_to(ListOffset {
+                item_ix: page.min(info.count.saturating_sub(1)),
+                offset_in_item: px(0.),
+            });
+        }
+    }
+
+    /// The page shown first (for tests).
+    #[cfg(test)]
+    pub(super) fn first_page(&self) -> Option<usize> {
+        self.start_page
     }
 
     /// The attachment's name as shown, the dialog's title.
@@ -329,6 +349,12 @@ impl AttachmentPreview {
                 let open = pages;
                 if let Ok((info, _)) = &open {
                     self.page_list.reset(page_rows(info));
+                    if let Some(page) = self.start_page {
+                        self.page_list.scroll_to(ListOffset {
+                            item_ix: page.min(info.count.saturating_sub(1)),
+                            offset_in_item: px(0.),
+                        });
+                    }
                 }
                 // Pages that can't be shown (but not for want of a
                 // password): their text instead.

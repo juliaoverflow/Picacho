@@ -94,6 +94,46 @@
       "ok": true,
       "schema_version": 1
     },
+    "ask": {
+      "command": "ask",
+      "data": {
+        "answer": {
+          "grounded": true,
+          "model": "qwen3:32b",
+          "question": "When does my car insurance renew?",
+          "read": 6,
+          "sources": [
+            {
+              "date": 1700000000,
+              "id": "m2",
+              "kind": "message",
+              "number": 1,
+              "page": null,
+              "part": null,
+              "title": "Your car insurance renewal",
+              "uid": null,
+              "who": "Insurer"
+            },
+            {
+              "date": 1700000000,
+              "id": "m2",
+              "kind": "attachment",
+              "number": 2,
+              "page": 3,
+              "part": 2,
+              "title": "quote.pdf",
+              "uid": null,
+              "who": "Insurer"
+            }
+          ],
+          "status": "ok",
+          "text": "It renews on 1 May 2026[1], as the quote says[2].",
+          "untrusted_content": true
+        }
+      },
+      "ok": true,
+      "schema_version": 1
+    },
     "attachment_list": {
       "command": "attachment_list",
       "data": {
@@ -583,6 +623,48 @@
           "to": "Bo <bo@example.org>",
           "untrusted_content": true
         }
+      },
+      "ok": true,
+      "schema_version": 1
+    },
+    "find": {
+      "command": "find",
+      "data": {
+        "counts": {
+          "attachments": 0,
+          "contacts": 0,
+          "events": 1,
+          "messages": 3,
+          "tasks": 0
+        },
+        "query": "car insurance",
+        "results": [
+          {
+            "all_day": false,
+            "date": 1700000000,
+            "detail": "Insurer",
+            "id": "m2",
+            "kind": "message",
+            "occurrence": null,
+            "part": null,
+            "snippet": "…your car insurance renews on 1 May…",
+            "title": "Your car insurance renewal",
+            "uid": null
+          },
+          {
+            "all_day": false,
+            "date": 1700100000,
+            "detail": "Work",
+            "id": null,
+            "kind": "event",
+            "occurrence": 1700100000,
+            "part": null,
+            "snippet": "",
+            "title": "Car insurance call",
+            "uid": "e1@example.org"
+          }
+        ],
+        "untrusted_content": true
       },
       "ok": true,
       "schema_version": 1
@@ -1436,6 +1518,19 @@
       "ok": true,
       "schema_version": 1
     },
+    "ask": {
+      "command": "ask",
+      "data": {
+        "request": {
+          "account": "ana@example.com",
+          "command": "ask",
+          "question": "When does my car insurance renew?"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
     "attachment_list": {
       "command": "attachment_list",
       "data": {
@@ -1725,6 +1820,24 @@
           "command": "draft_update",
           "id": "d1",
           "subject": "Notes"
+        }
+      },
+      "dry_run": true,
+      "ok": true,
+      "schema_version": 1
+    },
+    "find": {
+      "command": "find",
+      "data": {
+        "request": {
+          "account": "ana@example.com",
+          "command": "find",
+          "kinds": [
+            "message",
+            "event"
+          ],
+          "limit": 5,
+          "query": "car insurance"
         }
       },
       "dry_run": true,

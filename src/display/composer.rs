@@ -2425,7 +2425,7 @@ fn rich_doc(draft: &mut Draft) -> rt::Doc {
 }
 
 /// The formatted editor's look from the composer's colors.
-fn look_of(c: Colors, mobile: bool) -> Look {
+pub(super) fn look_of(c: Colors, mobile: bool) -> Look {
     let lum = |v: u32| ((v >> 16) & 0xff) + ((v >> 8) & 0xff) + (v & 0xff);
     Look {
         text: c.text,

@@ -93,6 +93,34 @@ impl Request {
             Request::AttachmentList(r) => r.checked().map(Request::AttachmentList),
             Request::AttachmentSave(r) => r.checked().map(Request::AttachmentSave),
             Request::SummaryGet(r) => r.checked().map(Request::SummaryGet),
+            Request::Ask(mut a) => {
+                a.question = a.question.trim().to_owned();
+                if a.question.is_empty() || !one_line(&a.question, MAX_QUESTION) {
+                    return bad("question");
+                }
+                if !account_ok(&a.account) {
+                    return bad("account");
+                }
+                Ok(Request::Ask(a))
+            }
+            Request::Find(mut f) => {
+                f.query = f.query.trim().to_owned();
+                if f.query.is_empty() || !one_line(&f.query, MAX_FIND_QUERY) {
+                    return bad("query");
+                }
+                if !account_ok(&f.account) {
+                    return bad("account");
+                }
+                f.limit = f.limit.map(|n| n.clamp(1, MAX_FIND));
+                let mut kinds = Vec::new();
+                for k in f.kinds {
+                    if !kinds.contains(&k) {
+                        kinds.push(k);
+                    }
+                }
+                f.kinds = kinds;
+                Ok(Request::Find(f))
+            }
             Request::ActionItemsExtract(r) => r.checked().map(Request::ActionItemsExtract),
             Request::DigestShow(d) => d.checked().map(Request::DigestShow),
             Request::ParcelsList(mut l) => {

@@ -25,9 +25,14 @@
 //! - Qwen3, Picacho's own model (`local_ai::SUMMARIES`, shared with
 //!   summaries), once downloaded; first where Settings → Local AI →
 //!   Summaries puts it first (`summarize::local_first`).
+//! - A model server of the person's own (`ask::server`), first of all,
+//!   where Settings → Local AI → Ask Your Inbox → Use it for writing help
+//!   is on; never for a draft to be sent encrypted or a reply to mail kept
+//!   only in memory (`Request::private`) unless it's on this computer.
 //!
-//! Mail and drafts never leave the device: every service here runs on it,
-//! and nothing is kept. Suggestions live in the composer until used or
+//! Mail and drafts never leave the person's own machines (this device, or
+//! a server they run on it or their private network), and nothing is
+//! kept. Suggestions live in the composer until used or
 //! let go; nothing is written to the disk, and a suggestion is never put
 //! in the message unless the person chooses it (one step to undo).
 //!
@@ -166,6 +171,9 @@ pub struct Request {
     pub message: Option<String>,
     /// Counts Try Again: another attempt samples differently.
     pub attempt: u32,
+    /// The draft is to be sent encrypted, or answers mail kept only in
+    /// memory: no model server elsewhere gets it.
+    pub private: bool,
 }
 
 /// What came back.
@@ -254,10 +262,11 @@ pub fn language(store: &Store, request: &Request) -> String {
 }
 
 /// The services this device has for writing help, in the order they are
-/// tried: the system's, then Picacho's own model where the build has it
-/// (first where Settings puts it first, as for summaries).
+/// tried: the person's model server where it's used for writing help, the
+/// system's, then Picacho's own model where the build has it (before the
+/// system's where Settings puts it first, as for summaries).
 pub fn services(store: &Store) -> Vec<Service> {
-    let mut out = Vec::with_capacity(2);
+    let mut out = Vec::with_capacity(3);
     if let Some(native) = system::service() {
         out.push(native);
     }
@@ -267,6 +276,9 @@ pub fn services(store: &Store) -> Vec<Service> {
         } else {
             out.push(Service::Local);
         }
+    }
+    if crate::manage::ask::server::writes(store) {
+        out.insert(0, Service::Server);
     }
     out
 }
@@ -356,6 +368,7 @@ pub fn handles(service: Service, task: Task, language: &str, size: Size) -> bool
         Service::Apple => true,
         Service::Nano => nano_way(task, language, size).is_some(),
         Service::Local => summarize::local_supports(language),
+        Service::Server => true,
     }
 }
 
@@ -487,6 +500,7 @@ pub fn ready_within(
             Service::Nano => nano_way(task, &language, size)
                 .is_some_and(|w| system::supports_writing_within(service, w, &language, wait)),
             Service::Local => local_ai::SUMMARIES.is_installed(store),
+            Service::Server => true,
         })
         .collect()
 }
@@ -562,6 +576,7 @@ pub fn prepared(request: &Request) -> Result<Request> {
         draft,
         message,
         attempt: request.attempt,
+        private: request.private,
     })
 }
 
@@ -604,7 +619,10 @@ pub fn write(store: &Store, request: &Request, cancel: &AtomicBool) -> Result<Wr
     ensure!(enabled(store), t!("manage-compose-assist-turn-on-first"));
     let request = prepared(request)?;
     let language = language(store, &request);
-    let services = ready(store, request.task, &language, Size::of(&request));
+    let mut services = ready(store, request.task, &language, Size::of(&request));
+    if request.private {
+        services.retain(|&s| summarize::keeps_private(store, s));
+    }
     if services.is_empty() {
         if cfg!(feature = "qwen3")
             && summarize::local_supports(&language)
@@ -770,6 +788,12 @@ fn ask(
             let instructions = prompt::instructions(request.task, language, has_message);
             let text = prompt::joined(&prompt::parts(request));
             system::write(service, &instructions, &text, language, max_tokens, cancel)
+        }
+        Service::Server => {
+            let has_message = request.message.is_some();
+            let instructions = prompt::instructions(request.task, language, has_message);
+            let text = prompt::joined(&prompt::parts(request));
+            crate::manage::ask::server::chat(store, &instructions, &text, max_tokens, cancel)
         }
         Service::Nano => match nano_way(request.task, language, Size::of(request)) {
             None => bail!(t!("manage-compose-assist-unavailable")),

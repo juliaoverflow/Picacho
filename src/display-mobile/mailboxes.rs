@@ -252,6 +252,19 @@ impl MailApp {
                 cx,
             )
             .into_any_element(),
+            self.cell(
+                "mobile-open-search-everything",
+                icon_el("search", 22., c.accent).into_any_element(),
+                t!("everywhere-title"),
+                None,
+                true,
+                false,
+                super::chrome::push(Action::Calendar(calendar_views::CalAction::Open(
+                    calendar_views::AppView::Search,
+                ))),
+                cx,
+            )
+            .into_any_element(),
         ])));
         body = body.child(div().pt_6().child(self.group(vec![
                     self.cell(

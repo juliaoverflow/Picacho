@@ -316,9 +316,14 @@ fn commands_contacts_and_templates_run_from_the_palette(cx: &mut TestAppContext)
         assert!(draft.body.contains("thanks for applying"), "{}", draft.body);
     });
 
-    // Nothing matching says so; the highlight wraps around.
+    // Nothing matching offers Search Everything alone; the highlight
+    // wraps around.
     act(&view, palette(PaletteAction::Toggle), cx);
     typed(&view, "zzqqxx", cx);
+    let found = shown(&view, cx);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].1.contains("zzqqxx"), "{found:?}");
+    typed(&view, "§", cx);
     frame(cx);
     assert!(cx.debug_bounds("palette-empty").is_some());
     typed(&view, "", cx);

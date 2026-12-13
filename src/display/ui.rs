@@ -170,7 +170,14 @@ mod rich_editor;
 mod server_extras;
 #[path = "sharing.rs"]
 mod sharing;
+#[path = "team.rs"]
+mod team;
+#[cfg(test)]
+#[path = "team_tests.rs"]
+mod team_tests;
 use composer::{Composer, ComposerDrag, Placement};
+#[path = "ask_inbox.rs"]
+mod ask_inbox;
 #[path = "datetime.rs"]
 mod datetime;
 #[cfg(all(debug_assertions, target_os = "macos"))]
@@ -298,6 +305,11 @@ mod digest;
 #[cfg(test)]
 #[path = "digest_tests.rs"]
 mod digest_tests;
+#[path = "everywhere.rs"]
+mod everywhere;
+#[cfg(test)]
+#[path = "everywhere_tests.rs"]
+mod everywhere_tests;
 #[path = "migration.rs"]
 mod migration;
 #[cfg(test)]
@@ -1000,6 +1012,9 @@ enum Modal {
     MailboxSharing,
     /// Messages sent offline, waiting for a connection (`outbox`).
     Outbox,
+    /// A question about mail on this device, and its answer
+    /// (`ask_inbox`).
+    AskInbox,
 }
 /// A question before an action that can't be undone: its title, what
 /// happens, the confirming button's label and the action it runs.
@@ -1489,6 +1504,8 @@ enum Action {
     /// What some servers add (folder and message notes, the filter on
     /// Junk, saved searches on the server, relayed mail, TLS reports).
     ServerExtras(server_extras::ExtraAction),
+    /// Team inboxes (`team`).
+    Team(team::TeamAction),
     /// Opens (or closes) who a calendar or address book is shared with:
     /// (kind, href, name); closes it.
     OpenSharing(sharing::ShareKind, String, String),
@@ -2128,6 +2145,8 @@ enum Action {
     /// The Outbox: messages sent offline, waiting for a connection
     /// (`outbox`).
     Outbox(outbox::OutboxAction),
+    /// Ask Your Inbox and its settings (`ask_inbox`).
+    AskInbox(ask_inbox::AskInboxAction),
     /// What folders keep for reading offline (`offline_policy`).
     OfflinePolicy(offline_policy::OfflineAction),
     /// Moving server folders under others and subscribing to them
@@ -2168,6 +2187,8 @@ enum Action {
     Tasks(tasks::TaskAction),
     /// The Notes view, and notes made from email (`notes.rs`).
     Notes(notes::NoteAction),
+    /// Search Everything (`everywhere.rs`).
+    Everywhere(everywhere::EverywhereAction),
     /// The app lock and the encrypted database (Settings → Privacy).
     Lock(applock::LockAction),
     /// Tabs in the title bar (`tabs.rs`).
@@ -2816,6 +2837,9 @@ pub struct MailApp {
     label_input: Entity<InputState>,
     /// The Redirect dialog, and redirects waiting out their Undo delay.
     redirect: redirect::RedirectDialog,
+    /// Ask Your Inbox: the question, its answer, the model server's
+    /// settings.
+    ask_inbox: ask_inbox::AskInbox,
     /// The Sharing dialog of a server folder.
     mailbox_acl: mailbox_sharing::AclDialog,
     /// The server folder being named in the sidebar: (account, edit).
@@ -3157,6 +3181,9 @@ pub struct MailApp {
     message_notes: HashMap<String, server_extras::NoteState>,
     note_editing: Option<String>,
     message_note_input: Entity<TextareaState>,
+    /// Team inboxes: their folders, the open conversation's notes and who
+    /// is replying, and the replies open here (`team`).
+    team: team::Team,
     /// The keys of each account's notes on messages, for the list's rows
     /// (`has_message_note`): read once, until notes change.
     note_keys: std::cell::RefCell<HashMap<String, HashSet<String>>>,
@@ -3268,6 +3295,8 @@ pub struct MailApp {
     tasks: tasks::TasksView,
     /// The Notes view (`notes.rs`).
     notes: notes::NotesView,
+    /// Search Everything (`everywhere.rs`).
+    everywhere: everywhere::EverywhereView,
     task_title: LazyInput,
     task_due: LazyInput,
     task_notes: Entity<TextareaState>,
@@ -3812,6 +3841,14 @@ impl MailApp {
             }),
         );
         let redirect = redirect::RedirectDialog::new(window, cx);
+        let ask_inbox = ask_inbox::AskInbox::new(&backend.store, window, cx);
+        subscriptions.push(
+            cx.subscribe_in(&ask_inbox.input, window, |this, _, event, w, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.handle(Action::AskInbox(ask_inbox::AskInboxAction::Submit), w, cx);
+                }
+            }),
+        );
         subscriptions.push(
             cx.subscribe_in(&redirect.input, window, |this, _, event, w, cx| {
                 this.redirect_input_event(event, w, cx)
@@ -3885,6 +3922,22 @@ impl MailApp {
         let contact_org = LazyInput::new(|| (t!("ui-organization-optional")).to_string(), false);
         let contact_note = LazyInput::new(|| (t!("ui-note-optional")).to_string(), false);
         let notes_view = notes::NotesView::new(window, cx);
+        subscriptions.push(cx.subscribe_in(
+            &notes_view.editor,
+            window,
+            |this, _, event: &rich_editor::RichEvent, w, cx| this.note_editor_event(event, w, cx),
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &notes_view.link_input,
+            window,
+            |this, _, event, w, cx| this.link_input_event(event, w, cx),
+        ));
+        let everywhere_view = everywhere::EverywhereView::new(window, cx);
+        subscriptions.push(cx.subscribe_in(
+            &everywhere_view.input,
+            window,
+            |this, _, event, w, cx| this.everywhere_input(event, w, cx),
+        ));
         subscriptions.push(cx.subscribe(&notes_view.search, |_, _, event, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -4467,6 +4520,16 @@ impl MailApp {
         .detach();
         let mut listed: Listed = messages.into();
         listed.set_loader(Some(listed::Loader::of(&backend)));
+        let team_state = team::Team::new(&backend, window, cx);
+        subscriptions.push(cx.subscribe_in(
+            &team_state.member_input,
+            window,
+            |this, _, e, w, cx| {
+                if matches!(e, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                    this.save_team_member(w, cx);
+                }
+            },
+        ));
         let mut this = Self {
             backend,
             accounts,
@@ -4694,6 +4757,7 @@ impl MailApp {
             draft_synced: HashMap::new(),
             label_input,
             redirect,
+            ask_inbox,
             mailbox_acl,
             palette,
             folder_edit: None,
@@ -4863,6 +4927,7 @@ impl MailApp {
             message_notes: HashMap::new(),
             note_editing: None,
             message_note_input: textarea(t!("server-extras-note"), window, cx),
+            team: team_state,
             note_keys: Default::default(),
             sharing: None,
             share_search: LazyInput::new(|| (t!("sharing-name-or-address")).to_string(), false),
@@ -4971,6 +5036,7 @@ impl MailApp {
             task_editing: None,
             tasks,
             notes: notes_view,
+            everywhere: everywhere_view,
             task_title: LazyInput::new(|| (t!("ui-task")).to_string(), false),
             task_due: LazyInput::new(|| (t!("ui-2026-11-24-17-00-a")).to_string(), false),
             task_notes: notes_field::notes_area(t!("ui-notes"), window, cx),
@@ -5150,6 +5216,7 @@ impl MailApp {
         this.start_local_ai(cx);
         // The extensions a message's menu offers.
         this.load_extensions(cx);
+        this.start_team(cx);
         // What waits in the Outbox, for the sidebar (sent by `send_due`).
         this.load_outbox(cx);
         cx.spawn(async move |this, cx| {
@@ -5166,6 +5233,11 @@ impl MailApp {
                     this.send_due(cx);
                     this.share_snoozed(cx);
                     this.share_notes(cx);
+                    this.team_replies_tick(cx);
+                    this.carry_team_folders(cx);
+                    if let Some(m) = this.selected_ref().cloned() {
+                        this.check_team(&m, cx);
+                    }
                     this.migration_tick(cx);
                     this.retention_tick(cx);
                     this.wake_snoozed(cx);
@@ -5959,6 +6031,8 @@ impl MailApp {
                 // only an alias's mail.
                 // A subscription's mail is listed whole, as its counts are.
                 && (e.pending() || subs_open || v.admitted())
+                // A team folder's notes message, which Picacho keeps there.
+                && !crate::manage::backend::team::is_notes_message(e.labels())
         };
         self.visible = (0..entries.len()).filter(|&i| keep(i)).collect();
         self.find_tag_choices();
@@ -6890,6 +6964,7 @@ impl MailApp {
                 Action::Retention(retention::RetentionAction::Edit(id.into(), mailbox.clone())),
             ));
         }
+        entries.extend(self.team_entry(id, &mailbox));
         if self.shares_mailbox(id, &mailbox) {
             entries.push(entry(
                 t!("mailbox-sharing-menu"),
@@ -9501,7 +9576,9 @@ impl MailApp {
         known.extend(
             mails
                 .iter()
-                .flat_map(|m| m.labels().iter().map(|l| l.to_string())),
+                .flat_map(|m| m.labels().iter())
+                .filter(|l| !crate::manage::backend::team::is_team_label(l))
+                .map(|l| l.to_string()),
         );
         known.sort_by_key(|l| l.to_lowercase());
         known.dedup();
@@ -11490,6 +11567,7 @@ impl MailApp {
             | Action::RenameAddressBook(_)
             | Action::DeleteAddressBook(_)) => self.contacts_action(action, w, cx),
             Action::ServerExtras(action) => self.server_extra_action(action, w, cx),
+            Action::Team(action) => self.team_action(action, w, cx),
             action @ (Action::OpenSharing(..)
             | Action::CloseSharing
             | Action::FindSharePeople
@@ -13189,6 +13267,7 @@ impl MailApp {
             Action::Toolbar(action) => self.toolbar_action(action, w, cx),
             Action::Tasks(action) => self.tasks_action(action, w, cx),
             Action::Notes(action) => self.notes_action(action, w, cx),
+            Action::Everywhere(action) => self.everywhere_action(action, w, cx),
             Action::Workspaces(action) => self.workspace_action(action, w, cx),
             Action::Attachments(action) => self.library_action(action, w, cx),
             Action::Local(action) => self.local_action(action, w, cx),
@@ -13206,6 +13285,7 @@ impl MailApp {
             Action::Retention(action) => self.retention_action(action, w, cx),
             Action::Storage(action) => self.storage_action(action, w, cx),
             Action::Outbox(action) => self.outbox_action(action, w, cx),
+            Action::AskInbox(action) => self.ask_inbox_action(action, w, cx),
             Action::OfflinePolicy(action) => self.offline_policy_action(action, w, cx),
             Action::RemoteFolders(action) => self.remote_folder_action(action, w, cx),
             Action::MailboxSharing(action) => self.mailbox_sharing_action(action, w, cx),
@@ -17242,6 +17322,7 @@ impl MailApp {
             Modal::Redirect => t!("redirect-title"),
             Modal::MailboxSharing => t!("mailbox-sharing-title"),
             Modal::Outbox => t!("outbox-title"),
+            Modal::AskInbox => t!("ask-inbox-ask-your-inbox"),
             Modal::Original => match self.source_view {
                 SourceView::Headers => t!("ui-message-headers"),
                 SourceView::Html => t!("ui-message-html"),
@@ -17281,6 +17362,7 @@ impl MailApp {
             Modal::Redirect => self.redirect_modal(cx),
             Modal::MailboxSharing => self.mailbox_sharing_modal(cx),
             Modal::Outbox => self.outbox_modal(cx),
+            Modal::AskInbox => self.ask_inbox_modal(cx),
             Modal::Local(m) => self.local_modal(m, cx),
             Modal::Original => self.original_modal(cx),
             Modal::AvatarPresets(id) => self.presets_modal(id, cx),
@@ -17321,6 +17403,7 @@ impl MailApp {
                 Modal::Snooze(_) | Modal::FollowUp(_) => 600.,
                 Modal::Redirect | Modal::Local(local_folders::LocalModal::Archive) => 460.,
                 Modal::MailboxSharing | Modal::Outbox => 560.,
+                Modal::AskInbox => 640.,
                 Modal::Local(_) => 400.,
                 Modal::RemoveAccount(_)
                 | Modal::DeleteFolder(..)

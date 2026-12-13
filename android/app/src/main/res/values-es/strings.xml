@@ -69,4 +69,11 @@
     <string name="restriction_dav_server_description">Las apps del teléfono (DAVx⁵, jtx Board) no pueden conectarse a los calendarios, contactos, tareas y notas de Picacho por CalDAV y CardDAV.</string>
     <string name="restriction_system_bridges">Mantener las colecciones de Picacho fuera de las apps del teléfono</string>
     <string name="restriction_system_bridges_description">Los calendarios, contactos, tareas y notas de Picacho no pueden mostrarse en Calendario, Contactos, OpenTasks, Tasks.org ni jtx Board del teléfono.</string>
+    <string name="restriction_model_servers">Limitar adónde envía correo Pregunta a tu bandeja a servidores de modelos</string>
+    <string name="restriction_model_servers_description">Pregunta a tu bandeja puede enviar correo a un servidor de modelos de lenguaje (Ollama, llama.cpp, LM Studio) en el teléfono, también en una red privada, o a ninguno. Nunca se usa un servidor en internet.</string>
+    <string-array name="restriction_model_servers_entries">
+        <item>Ninguno</item>
+        <item>Solo este teléfono</item>
+        <item>Este teléfono y redes privadas</item>
+    </string-array>
 </resources>

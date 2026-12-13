@@ -20,7 +20,12 @@ Disabled or not configured: each person chooses in Settings → Privacy.</string
       <string id="AppLockMaxTimeout">Longest time away before the app lock locks</string>
       <string id="AppLockMaxTimeout_Explain">The longest Picacho may be away (none of its windows in front) before the app lock asks for the passcode again, in minutes (0: as soon as it's left; at most 1440). Longer choices aren't offered, and a longer one already chosen is cut to this.</string>
       <string id="DisableExternalAI">Keep mail away from AI services outside the device</string>
-      <string id="DisableExternalAI_Explain">Enabled: translation and other AI services that run elsewhere (DeepL, LibreTranslate, even a server of the organization's own) aren't offered, and nothing is sent to them. The system's on-device translation and Picacho's own models still work.</string>
+      <string id="DisableExternalAI_Explain">Enabled: translation and other AI services that run elsewhere (DeepL, LibreTranslate, even a server of the organization's own) aren't offered, and nothing is sent to them. The system's on-device translation and Picacho's own models still work. Ask Your Inbox may use a model server on this computer only.</string>
+      <string id="ModelServers">Limit where Ask Your Inbox sends mail to model servers</string>
+      <string id="ModelServers_Explain">Enabled: how far Ask Your Inbox may send mail to a language model server someone runs (Ollama, llama.cpp, LM Studio): to none, to one on this computer only, or to one on this computer or a private network (LAN, Tailscale). A server on the internet is never used. Not configured: private networks are allowed, unless "Keep mail away from AI services outside the device" is enabled, which allows this computer only.</string>
+      <string id="ModelServersOff">None</string>
+      <string id="ModelServersLoopback">This computer only</string>
+      <string id="ModelServersNetwork">This computer and private networks</string>
       <string id="DisableCloudStorage">Turn off cloud storage for large attachments</string>
       <string id="DisableCloudStorage_Explain">Enabled: large attachments are never shared as links from cloud storage (Nextcloud, WebDAV, Google Drive, OneDrive, Proton Drive, Dropbox, S3, iCloud Drive), and backups don't go there.</string>
       <string id="AllowedCloudStorage">Cloud storages allowed for large attachments</string>
@@ -57,6 +62,9 @@ Manual needs the server and port; Proxy auto-configuration needs the PAC file's 
       </presentation>
       <presentation id="AllowedCloudStorage">
         <listBox refId="AllowedCloudStorageList">Storages:</listBox>
+      </presentation>
+      <presentation id="ModelServers">
+        <dropdownList refId="ModelServers" defaultItem="1">Model servers allowed:</dropdownList>
       </presentation>
       <presentation id="AllowedAutomationScopes">
         <listBox refId="AllowedAutomationScopesList">Tiers:</listBox>

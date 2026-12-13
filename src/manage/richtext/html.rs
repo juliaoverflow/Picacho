@@ -115,7 +115,20 @@ fn safe_href(url: &str) -> bool {
         Some((scheme, _)) if !scheme.contains(['/', '?', '#']) => {
             matches!(
                 scheme,
-                "http" | "https" | "mailto" | "tel" | "sms" | "cid" | "ftp"
+                "http"
+                    | "https"
+                    | "mailto"
+                    | "tel"
+                    | "sms"
+                    | "cid"
+                    | "ftp"
+                    // Notes link to emails and to Picacho's own items
+                    // (`note_links`); nothing else opens them.
+                    | "mid"
+                    | "picacho-event"
+                    | "picacho-task"
+                    | "picacho-contact"
+                    | "picacho-note"
             )
         }
         _ => true,

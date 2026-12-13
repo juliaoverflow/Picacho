@@ -69,3 +69,15 @@ notes-added-to-notes = Se añadió «{ $title }» a Notas
 notes-has-a-note = tiene una nota
 notes-share-message-notes = Compartir las notas de los mensajes
 notes-share-message-notes-caption = Las notas que añades a los mensajes en el lector llegan a tus otros equipos y teléfonos a través del servidor de cada cuenta. Desactivado, se quedan en este equipo.
+
+note-links-related-email = Correo relacionado
+notes-link-to = Enlazar con…
+notes-link-to-detail = Enlaza un correo, evento, tarea, contacto o nota
+notes-link-to-placeholder = Busca un correo, evento, tarea, contacto o nota
+notes-link-gone = Eso ya no está aquí.
+notes-links-heading = Enlaces
+notes-linked-from = Enlazada desde
+notes-new-linked-note = Nueva nota
+notes-about-event = { $event } · { $day }
+notes-open-link = Abrir enlace
+notes-start-note = Nueva nota «{ $title }»

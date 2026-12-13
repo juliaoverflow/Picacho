@@ -49,3 +49,5 @@ palette-open-notes = 打开笔记
 palette-open-local-folders = 打开本机文件夹
 palette-add-account = 添加账号…
 palette-about-picacho = 关于 Picacho
+
+palette-search-everything-for = 在全部内容中搜索“{ $query }”

@@ -62,3 +62,15 @@ notes-added-to-notes = 已將「{ $title }」加入筆記
 notes-has-a-note = 有筆記
 notes-share-message-notes = 共用郵件筆記
 notes-share-message-notes-caption = 你在閱讀視窗中加到郵件上的筆記，會透過各帳號的伺服器同步到你的其他電腦和手機。關閉時，它們只會留在這部裝置上。
+
+note-links-related-email = 相關郵件
+notes-link-to = 連結到…
+notes-link-to-detail = 連結郵件、行程、待辦事項、聯絡人或筆記
+notes-link-to-placeholder = 尋找郵件、行程、待辦事項、聯絡人或筆記
+notes-link-gone = 該項目已不存在。
+notes-links-heading = 連結
+notes-linked-from = 被以下筆記連結
+notes-new-linked-note = 新增筆記
+notes-about-event = { $event } · { $day }
+notes-open-link = 開啟連結
+notes-start-note = 新增筆記「{ $title }」

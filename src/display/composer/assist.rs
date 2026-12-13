@@ -128,6 +128,32 @@ fn task_icon(task: Task) -> &'static str {
 /// copy (as this process decrypted it), never downloaded or decrypted for
 /// this, nor ciphertext; what it adds, without its quote, after a line
 /// naming its sender.
+/// Whether a draft of `account` answering `original` (an id, or empty)
+/// works with what's kept only in memory: the account's mailbox keeps its
+/// mail encrypted, or the message answered was encrypted end to end.
+/// Reads the keychain and the saved source: off the window's thread.
+fn private_mail(b: &Backend, account: &str, original: &str) -> bool {
+    let zero_access = b
+        .store
+        .accounts()
+        .unwrap_or_default()
+        .iter()
+        .find(|a| a.id == account)
+        .is_some_and(|a| sources::zero_access(b, a));
+    if zero_access {
+        return true;
+    }
+    if original.is_empty() {
+        return false;
+    }
+    match b.store.message(original) {
+        Ok(Some(m)) => sources::keep_in_memory(b, &m, false),
+        Ok(None) => false,
+        // Unknown: kept to this device.
+        Err(_) => true,
+    }
+}
+
 fn original_text(b: &Backend, id: &str) -> Option<String> {
     let m = b.store.message(id).ok().flatten()?;
     let m = sources::readable(b, m, None, Reading::Ahead { fetch: false });
@@ -435,6 +461,8 @@ impl Composer {
         let reads_message = self.answers_message();
         let quoted = reads_message.then(|| self.quoted_message(cx)).flatten();
         let original = self.draft.original.clone();
+        let encrypted = self.draft.encrypt;
+        let account = self.draft.account.clone();
         let Some(job) = self.assist.job.as_mut() else {
             return;
         };
@@ -449,6 +477,7 @@ impl Composer {
             draft: job.text.clone(),
             message: None,
             attempt: job.attempt,
+            private: encrypted,
         };
         #[cfg(test)]
         if self.assist.hold {
@@ -469,7 +498,13 @@ impl Composer {
                         };
                         let task = request.task;
                         let taken = request.draft.clone();
-                        let request = ca::Request { message, ..request };
+                        let private =
+                            request.private || private_mail(&backend, &account, &original);
+                        let request = ca::Request {
+                            message,
+                            private,
+                            ..request
+                        };
                         ca::write(&backend.store, &request, &flag).map(|written| {
                             let pieces = changes_of(task, &taken, &written);
                             (written, pieces)

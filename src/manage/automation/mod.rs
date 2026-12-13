@@ -100,12 +100,14 @@
 //! - `audit`: the log of what was asked (its table: `audit_store.rs`, a
 //!   child of `store`).
 mod address_book;
+mod asking;
 mod attachments;
 mod audit;
 mod calendars;
 mod checks;
 mod drafts;
 mod extracts;
+mod finding;
 mod intelligence;
 mod listings;
 pub mod operations;
@@ -121,12 +123,14 @@ mod tasks;
 mod triage;
 
 pub use address_book::*;
+pub use asking::*;
 pub use attachments::*;
 pub use audit::*;
 pub use calendars::*;
 pub use checks::*;
 pub use drafts::*;
 pub use extracts::*;
+pub use finding::*;
 pub use intelligence::*;
 pub use listings::*;
 pub use operations::*;
@@ -230,6 +234,20 @@ pub const MAX_TRIP_SEGMENTS: usize = 40;
 pub const MAX_EXTRACT_PAGE_BYTES: usize = 4 * 1024 * 1024;
 /// The longest summary given, in characters.
 pub const MAX_SUMMARY_CHARS: usize = 8000;
+/// The longest search of everything (`Request::Find`), in bytes.
+pub const MAX_FIND_QUERY: usize = 500;
+/// The most results of each kind a search of everything gives, and how
+/// many unless asked.
+pub const MAX_FIND: usize = 50;
+pub const DEFAULT_FIND: usize = 10;
+/// The longest stretch of text a result shows, in characters.
+pub const MAX_FIND_SNIPPET_CHARS: usize = 300;
+/// The longest question asked (`Request::Ask`), in bytes.
+pub const MAX_QUESTION: usize = 2000;
+/// The longest answer given, in characters.
+pub const MAX_ANSWER_CHARS: usize = 16_000;
+/// The most sources an answer cites.
+pub const MAX_ANSWER_SOURCES: usize = 32;
 /// The longest day a digest is asked for by (`YYYY-MM-DD`), in bytes.
 pub const MAX_DAY: usize = 10;
 /// The most messages a triage command (`message mark`, `move`, `archive`,
@@ -602,6 +620,14 @@ fn plan(
             reading_allowed(store, gate)?;
             d.account.as_deref()
         }
+        Request::Ask(a) => {
+            reading_allowed(store, gate)?;
+            a.account.as_deref()
+        }
+        Request::Find(f) => {
+            reading_allowed(store, gate)?;
+            f.account.as_deref()
+        }
         Request::ParcelsList(l) | Request::ReceiptsList(l) => {
             reading_allowed(store, gate)?;
             l.account.as_deref()
@@ -729,6 +755,8 @@ fn perform(
         }
         Request::SummaryGet(asked) => summary_get(store, gate, &asked).unwrap_or_else(|e| e),
         Request::DigestShow(asked) => digest_show(store, gate, &asked).unwrap_or_else(|e| e),
+        Request::Ask(asked) => ask_inbox(host, gate, &asked, watch).unwrap_or_else(|e| e),
+        Request::Find(asked) => find(host, gate, &asked).unwrap_or_else(|e| e),
         Request::ActionItemsExtract(asked) if asked.add_tasks => {
             action_items_add_tasks(host, gate, &asked).unwrap_or_else(|e| e)
         }

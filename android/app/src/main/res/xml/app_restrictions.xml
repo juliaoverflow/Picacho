@@ -19,4 +19,13 @@
         android:defaultValue="false"
         android:title="@string/restriction_system_bridges"
         android:description="@string/restriction_system_bridges_description" />
+    <!-- No default: unset, Ask Your Inbox's model server may be on the
+         phone or a private network, as on a computer. -->
+    <restriction
+        android:key="ModelServers"
+        android:restrictionType="choice"
+        android:title="@string/restriction_model_servers"
+        android:description="@string/restriction_model_servers_description"
+        android:entries="@array/restriction_model_servers_entries"
+        android:entryValues="@array/restriction_model_servers_values" />
 </restrictions>

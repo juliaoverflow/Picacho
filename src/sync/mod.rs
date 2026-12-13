@@ -64,6 +64,9 @@ pub mod keys;
 pub mod ldap;
 pub(crate) mod masked_email;
 pub mod mime;
+/// A language model server of the person's own (Ollama, llama.cpp, LM
+/// Studio), on this computer or their network.
+pub mod model_server;
 pub mod models;
 pub mod msg;
 pub(crate) mod mta_sts;

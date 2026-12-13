@@ -68,4 +68,11 @@
     <string name="restriction_dav_server_description">Apps auf dem Telefon (DAVx⁵, jtx Board) können sich nicht per CalDAV und CardDAV mit Kalendern, Kontakten, Aufgaben und Notizen aus Picacho verbinden.</string>
     <string name="restriction_system_bridges">Sammlungen aus Picacho nicht in den Apps des Telefons zeigen</string>
     <string name="restriction_system_bridges_description">Kalender, Kontakte, Aufgaben und Notizen aus Picacho können nicht in Kalender, Kontakte, OpenTasks, Tasks.org oder jtx Board des Telefons gezeigt werden.</string>
+    <string name="restriction_model_servers">Begrenzen, wohin „Postfach fragen“ E-Mails an Modellserver sendet</string>
+    <string name="restriction_model_servers_description">„Postfach fragen“ darf E-Mails an einen Sprachmodell-Server (Ollama, llama.cpp, LM Studio) auf dem Telefon, auch in einem privaten Netzwerk oder an keinen senden. Ein Server im Internet wird nie verwendet.</string>
+    <string-array name="restriction_model_servers_entries">
+        <item>Keiner</item>
+        <item>Nur dieses Telefon</item>
+        <item>Dieses Telefon und private Netzwerke</item>
+    </string-array>
 </resources>

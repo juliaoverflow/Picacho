@@ -29,7 +29,7 @@ fn backend_of(host: &dyn Host) -> Result<&Backend, Reply> {
 /// The contacts sources programs see (ids, `""` for the first): this
 /// computer's cards, and sources neither signed in as an account they
 /// don't see nor zero access.
-fn sources_seen(backend: &Backend, gate: &Gate) -> HashSet<String> {
+pub(super) fn sources_seen(backend: &Backend, gate: &Gate) -> HashSet<String> {
     backend
         .contacts_source_ids()
         .into_iter()

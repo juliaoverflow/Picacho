@@ -276,7 +276,7 @@ fn a_kept_summary_is_shown_without_asking_the_model() {
     let key = cache::Key::new(
         &subject,
         Service::Local,
-        &model_version(Service::Local),
+        &model_version(&store, Service::Local),
         "en",
     );
     let fingerprint = cache::fingerprint(&prepared);
@@ -332,9 +332,12 @@ fn stopping_ends_a_summary() {
 
 #[test]
 fn the_model_version_names_qwens_file() {
-    let version = model_version(Service::Local);
+    let (store, p) = enabled_store();
+    let version = model_version(&store, Service::Local);
     assert!(version.starts_with(local_ai::SUMMARIES.file));
     assert_eq!(version.len(), local_ai::SUMMARIES.file.len() + 17);
+    drop(store);
+    std::fs::remove_dir_all(p).unwrap();
 }
 
 #[test]

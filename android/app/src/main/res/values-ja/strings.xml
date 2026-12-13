@@ -67,4 +67,11 @@
     <string name="restriction_dav_server_description">スマートフォン上のアプリ（DAVx⁵、jtx Board）は CalDAV と CardDAV で Picacho のカレンダー、連絡先、タスク、メモに接続できません。</string>
     <string name="restriction_system_bridges">Picacho のコレクションをスマートフォンのアプリに表示しない</string>
     <string name="restriction_system_bridges_description">Picacho のカレンダー、連絡先、タスク、メモをスマートフォンのカレンダー、連絡先、OpenTasks、Tasks.org、jtx Board に表示できません。</string>
+    <string name="restriction_model_servers">「受信箱に質問」がメールを送るモデルサーバーを制限する</string>
+    <string name="restriction_model_servers_description">「受信箱に質問」は、スマートフォン上、またはプライベートネットワーク上の言語モデルサーバー（Ollama、llama.cpp、LM Studio）にメールを送れます。送らない設定もできます。インターネット上のサーバーは使われません。</string>
+    <string-array name="restriction_model_servers_entries">
+        <item>なし</item>
+        <item>このスマートフォンのみ</item>
+        <item>このスマートフォンとプライベートネットワーク</item>
+    </string-array>
 </resources>

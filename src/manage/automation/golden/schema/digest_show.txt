@@ -61,7 +61,7 @@ output.digest!|0.travel![].text! {"maxLength":500,"pattern":"^[^\\u0000-\\u0008\
 output.digest!|0.travel![].vip! {"type":"boolean"}
 output.digest!|0.travel![].written! {"type":"boolean"}
 output.digest!|0.until! {"type":"integer"}
-output.digest!|0.written_by! {"enum":["local","apple","nano",null],"type":["string","null"]}
+output.digest!|0.written_by! {"enum":["local","apple","nano","server",null],"type":["string","null"]}
 output.digest!|1 {"type":"null"}
 output.kept! {"type":"array"}
 output.kept![] {"additionalProperties":false,"type":"object"}
@@ -135,7 +135,7 @@ records.summary.digest!|0.travel![].text! {"maxLength":500,"pattern":"^[^\\u0000
 records.summary.digest!|0.travel![].vip! {"type":"boolean"}
 records.summary.digest!|0.travel![].written! {"type":"boolean"}
 records.summary.digest!|0.until! {"type":"integer"}
-records.summary.digest!|0.written_by! {"enum":["local","apple","nano",null],"type":["string","null"]}
+records.summary.digest!|0.written_by! {"enum":["local","apple","nano","server",null],"type":["string","null"]}
 records.summary.digest!|1 {"type":"null"}
 records.summary.kept! {"type":"array"}
 records.summary.kept![] {"additionalProperties":false,"type":"object"}

@@ -60,6 +60,16 @@ pub(crate) fn sample_requests() -> Vec<Request> {
             ..AttachmentSaveRequest::default()
         }),
         Request::SummaryGet(ThreadRequest { id: "m1".into() }),
+        Request::Ask(AskRequest {
+            question: "When does my car insurance renew?".into(),
+            account: Some("ana@example.com".into()),
+        }),
+        Request::Find(FindRequest {
+            query: "car insurance".into(),
+            kinds: vec![FoundKind::Message, FoundKind::Event],
+            account: Some("ana@example.com".into()),
+            limit: Some(5),
+        }),
         Request::DigestShow(DigestRequest::default()),
         Request::ActionItemsExtract(ActionItemsRequest {
             id: "m1".into(),
@@ -891,6 +901,8 @@ fn the_running_picacho_is_described_from_its_answer() {
             "operation.tasks_list",
             "operation.tasks_add",
             "operation.tasks_complete",
+            "operation.ask",
+            "operation.find",
             "search.paging",
             "search.body",
             "action_items_extract.add_tasks",

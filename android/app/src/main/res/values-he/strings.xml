@@ -69,4 +69,11 @@
     <string name="restriction_dav_server_description">אפליקציות בטלפון (DAVx⁵, jtx Board) לא יכולות להתחבר ללוחות השנה, לאנשי הקשר, למשימות ולהערות של Picacho דרך CalDAV ו-CardDAV.</string>
     <string name="restriction_system_bridges">לא להציג את האוספים של Picacho באפליקציות של הטלפון</string>
     <string name="restriction_system_bridges_description">לא ניתן להציג את לוחות השנה, אנשי הקשר, המשימות וההערות של Picacho ביומן, באנשי הקשר, ב-OpenTasks, ב-Tasks.org או ב-jtx Board של הטלפון.</string>
+    <string name="restriction_model_servers">להגביל לאילו שרתי מודלים „לשאול את תיבת הדואר” שולח דואר</string>
+    <string name="restriction_model_servers_description">„לשאול את תיבת הדואר” יכול לשלוח דואר לשרת מודל שפה (Ollama, ‏llama.cpp, ‏LM Studio) בטלפון, גם ברשת פרטית, או לאף שרת. שרת באינטרנט אף פעם לא משמש.</string>
+    <string-array name="restriction_model_servers_entries">
+        <item>אף אחד</item>
+        <item>רק הטלפון הזה</item>
+        <item>הטלפון הזה ורשתות פרטיות</item>
+    </string-array>
 </resources>

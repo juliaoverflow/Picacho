@@ -60,3 +60,5 @@ palette-open-notes = פתיחת הערות
 palette-open-local-folders = פתיחת תיקיות מקומיות
 palette-add-account = הוספת חשבון…
 palette-about-picacho = אודות Picacho
+
+palette-search-everything-for = חיפוש “{ $query }” בהכול

@@ -57,6 +57,19 @@
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
+    <policy name="ModelServers" class="Both" displayName="$(string.ModelServers)"
+            explainText="$(string.ModelServers_Explain)"
+            key="Software\Policies\PinalTech\Picacho" presentation="$(presentation.ModelServers)">
+      <parentCategory ref="Picacho" />
+      <supportedOn ref="SUPPORTED_Picacho" />
+      <elements>
+        <enum id="ModelServers" valueName="ModelServers" required="true">
+          <item displayName="$(string.ModelServersOff)"><value><string>off</string></value></item>
+          <item displayName="$(string.ModelServersLoopback)"><value><string>loopback</string></value></item>
+          <item displayName="$(string.ModelServersNetwork)"><value><string>network</string></value></item>
+        </enum>
+      </elements>
+    </policy>
     <policy name="DisableCloudStorage" class="Both" displayName="$(string.DisableCloudStorage)"
             explainText="$(string.DisableCloudStorage_Explain)"
             key="Software\Policies\PinalTech\Picacho" valueName="DisableCloudStorage">

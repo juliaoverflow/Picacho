@@ -86,4 +86,11 @@
     <string name="restriction_dav_server_description">Apps on the phone (DAVx⁵, jtx Board) can\'t connect to Picacho\'s calendars, contacts, tasks and notes over CalDAV and CardDAV.</string>
     <string name="restriction_system_bridges">Keep Picacho\'s collections out of the phone\'s apps</string>
     <string name="restriction_system_bridges_description">Picacho\'s calendars, contacts, tasks and notes can\'t be shown in the phone\'s Calendar, Contacts, OpenTasks, Tasks.org or jtx Board.</string>
+    <string name="restriction_model_servers">Limit where Ask Your Inbox sends mail to model servers</string>
+    <string name="restriction_model_servers_description">Ask Your Inbox may send mail to a language model server (Ollama, llama.cpp, LM Studio) on the phone, or also on a private network, or to none. A server on the internet is never used.</string>
+    <string-array name="restriction_model_servers_entries">
+        <item>None</item>
+        <item>This phone only</item>
+        <item>This phone and private networks</item>
+    </string-array>
 </resources>
