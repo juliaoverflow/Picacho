@@ -1428,6 +1428,8 @@ manage-organize-the-command-isnt-valid = La commande n'est pas complète : véri
 manage-organize-run-extension = Envoyer à l'extension « { $extension } »
 
 manage-organize-choose-an-extension = Choisissez l'extension à laquelle l'envoyer
+manage-organize-run-plugin = Faire faire « { $action } » au plugin « { $plugin } »
+manage-organize-choose-a-plugin = Choisissez ce qu'un plugin doit faire
 
 manage-organize-type-valid-addresses = Saisissez les adresses auxquelles envoyer, séparées par des virgules
 

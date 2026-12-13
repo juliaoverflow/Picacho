@@ -608,7 +608,19 @@ pub enum RuleAction {
     /// and does what its answer may do (`rule_effects::extensions`). Runs
     /// only once allowed on this computer.
     RunExtension(String),
+    /// Hands the message to a plugin, to do one of the things its
+    /// manifest offers rules (`manage::plugins`). Runs only once the plugin
+    /// is allowed on this device, with what it's granted there.
+    RunPlugin(PluginRule),
 }
+
+/// A plugin and the rule action of its manifest (`RuleSlot`) a rule runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PluginRule {
+    pub plugin: String,
+    pub action: String,
+}
+
 impl RuleAction {
     pub fn label(&self) -> String {
         match self {
@@ -637,6 +649,11 @@ impl RuleAction {
                 t!("manage-organize-run-command", command = shown)
             }
             Self::RunExtension(id) => t!("manage-organize-run-extension", extension = id.trim()),
+            Self::RunPlugin(p) => t!(
+                "manage-organize-run-plugin",
+                plugin = p.plugin.trim(),
+                action = p.action.trim()
+            ),
         }
     }
     /// The change it makes on the server, if any.
@@ -673,6 +690,7 @@ impl RuleAction {
                 | Self::PlaySound(_)
                 | Self::RunCommand(_)
                 | Self::RunExtension(_)
+                | Self::RunPlugin(_)
         )
     }
     /// Whether Apply Rules Now does it to mail already here: not answers
@@ -709,6 +727,12 @@ impl RuleAction {
             Self::RunExtension(id) if !crate::manage::rule_effects::extensions::check_id(id) => {
                 Some(t!("manage-organize-choose-an-extension"))
             }
+            Self::RunPlugin(p)
+                if !crate::manage::plugins::manifest::check_id(&p.plugin)
+                    || p.action.trim().is_empty() =>
+            {
+                Some(t!("manage-organize-choose-a-plugin"))
+            }
             _ => None,
         }
     }
@@ -716,6 +740,13 @@ impl RuleAction {
     pub fn command(&self) -> Option<&str> {
         match self {
             Self::RunCommand(c) => Some(c),
+            _ => None,
+        }
+    }
+    /// The plugin it runs, if it runs one.
+    pub fn plugin(&self) -> Option<&PluginRule> {
+        match self {
+            Self::RunPlugin(p) => Some(p),
             _ => None,
         }
     }
@@ -950,6 +981,10 @@ impl Rule {
     /// The extensions it runs (their ids).
     pub fn extensions(&self) -> impl Iterator<Item = &str> {
         self.actions.iter().filter_map(RuleAction::extension)
+    }
+    /// The plugins it runs.
+    pub fn plugins(&self) -> impl Iterator<Item = &PluginRule> {
+        self.actions.iter().filter_map(RuleAction::plugin)
     }
 }
 
@@ -2522,6 +2557,24 @@ mod tests {
         } else {
             assert!(ext.problem().is_some());
         }
+        let plugin = RuleAction::RunPlugin(PluginRule {
+            plugin: "tracker".into(),
+            action: "file".into(),
+        });
+        assert!(plugin.is_effect() && !plugin.moves() && plugin.problem().is_none());
+        assert!(
+            RuleAction::RunPlugin(PluginRule {
+                plugin: "../up".into(),
+                action: "file".into()
+            })
+            .problem()
+            .is_some()
+        );
+        let json = serde_json::to_string(&plugin).unwrap();
+        assert_eq!(
+            json,
+            r#"{"run_plugin":{"plugin":"tracker","action":"file"}}"#
+        );
         let rule = Rule::simple(RuleField::Subject, "invoice", ext.clone());
         assert_eq!(rule.extensions().collect::<Vec<_>>(), vec!["logseq"]);
         let json = serde_json::to_string(&rule).unwrap();

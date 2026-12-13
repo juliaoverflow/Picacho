@@ -153,6 +153,7 @@ macro_rules! files {
             "panes.ftl",
             "pins.ftl",
             "platform.ftl",
+            "plugins.ftl",
             "preview.ftl",
             "print.ftl",
             "profiles.ftl",

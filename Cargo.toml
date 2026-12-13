@@ -167,6 +167,13 @@ outlook-pst = "1.2"
 # disk: no extended attributes.
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 tar = { version = "0.4", default-features = false }
+# Plugins (manage/plugins): WebAssembly run by an interpreter, so they run
+# alike on every system, phones included, where nothing may be compiled at
+# run time. Validated before running; fuel bounds their work.
+# `auto-dispatch`: the interpreter's loop where the build can't make its
+# handlers tail calls (debug builds, some targets), which otherwise grew the
+# stack at every instruction.
+wasmi = { version = "2", default-features = false, features = ["std", "validate", "stable", "auto-dispatch"] }
 # Finding a forwarded original in an outgoing message (already a
 # dependency of several crates here).
 memchr = "2"
@@ -307,6 +314,8 @@ icu_calendar = { version = "2.4", default-features = false, features = ["compile
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }
+# Plugins' tests are written in WebAssembly's text format.
+wasmi = { version = "2", default-features = false, features = ["std", "validate", "stable", "auto-dispatch", "wat"] }
 
 [features]
 # Offers a fictional sample inbox from onboarding, for development and screenshots.

@@ -1,0 +1,26 @@
+{
+  "manifest_version": 1,
+  "id": "github-issues",
+  "name": "GitHub Issues",
+  "version": "0.2.0",
+  "min_picacho_version": "0.2.0",
+  "author": "Picacho",
+  "description": "Shows the issue or pull request a GitHub notification is about, and files issues from mail.",
+  "slots": {
+    "panel": { "title": "GitHub" },
+    "badges": true,
+    "composer": [
+      { "id": "insert-issue", "label": "Insert the last issue filed", "icon": "github" }
+    ],
+    "rules": [
+      { "id": "file", "label": "File as a GitHub issue" }
+    ]
+  },
+  "permissions": ["message.text", "message.label", "message.note"],
+  "optional_permissions": ["draft.write"],
+  "host_permissions": ["api.github.com"],
+  "settings": [
+    { "key": "repo", "label": "Repository", "placeholder": "owner/name" },
+    { "key": "token", "label": "Access token", "secret": true, "placeholder": "Fine-grained, with Issues: write" }
+  ]
+}

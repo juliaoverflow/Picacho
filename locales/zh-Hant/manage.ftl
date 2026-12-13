@@ -1467,6 +1467,8 @@ manage-organize-the-command-isnt-valid = 命令不完整：請檢查引號
 manage-organize-run-extension = 傳送給擴充功能「{ $extension }」
 
 manage-organize-choose-an-extension = 請選擇要傳送給哪個擴充功能
+manage-organize-run-plugin = 讓外掛程式「{ $plugin }」執行「{ $action }」
+manage-organize-choose-a-plugin = 請選擇外掛程式要執行的動作
 
 manage-organize-type-valid-addresses = 請輸入要寄送的位址，以逗號分隔
 

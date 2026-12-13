@@ -443,25 +443,34 @@ impl MailApp {
     }
 
     /// The panel beside (or, in a narrow reader, over) the email `m`; the
-    /// reader is `width` wide.
-    pub(super) fn contact_panel(&self, m: &Mail, width: f32, cx: &Context<Self>) -> AnyElement {
+    /// reader is `width` wide. With plugins drawing panels, it has tabs:
+    /// the contact's, then each plugin's (`plugins.rs`).
+    pub(super) fn contact_panel(
+        &self,
+        m: &Mail,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = self.colors();
         let over = width < BESIDE;
+        let plugin = self.plugins.shown_tab();
         let loading = self.contact_panel.loading.as_deref() == Some(m.id.as_str());
         let person = self
             .contact_panel
             .person
             .as_ref()
             .filter(|_| self.contact_panel.for_message == m.id || loading);
-        let content: AnyElement = match person {
-            Some(p) => self.panel_person(p, cx).into_any_element(),
-            None if loading || self.contact_panel.for_message != m.id => div()
+        let content: AnyElement = match (plugin, person) {
+            (Some(plugin), _) => self.plugin_panel(plugin, m, window, cx),
+            (None, Some(p)) => self.panel_person(p, cx).into_any_element(),
+            (None, None) if loading || self.contact_panel.for_message != m.id => div()
                 .flex()
                 .justify_center()
                 .py_8()
                 .child(spinner(18., c.muted))
                 .into_any_element(),
-            None => div()
+            (None, None) => div()
                 .py_6()
                 .text_size(px(12.))
                 .text_color(rgb(c.muted))
@@ -497,16 +506,17 @@ impl MailApp {
                     .gap_2()
                     .border_b_1()
                     .border_color(rgb(c.border))
-                    .child(
+                    .child(self.side_panel_tabs(cx).unwrap_or_else(|| {
                         div()
+                            .id("contact-panel-title")
                             .flex_1()
                             .min_w_0()
                             .text_size(px(12.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(c.muted))
-                            .child(t!("contact-panel-contact")),
-                    )
-                    .when(loading && person.is_some(), |d| {
+                            .child(t!("contact-panel-contact"))
+                    }))
+                    .when(plugin.is_none() && loading && person.is_some(), |d| {
                         d.child(spinner(12., c.muted))
                     })
                     .child(

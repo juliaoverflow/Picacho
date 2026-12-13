@@ -1612,6 +1612,8 @@ manage-compose-assist-system-too-long = このテキストは { $service } に�
 manage-organize-run-extension = 拡張機能「{ $extension }」に送信
 
 manage-organize-choose-an-extension = 送信先の拡張機能を選択
+manage-organize-run-plugin = プラグイン「{ $plugin }」で「{ $action }」を実行
+manage-organize-choose-a-plugin = プラグインに実行させる内容を選択
 
 manage-outgoing-cloud-not-allowed = 組織は、このクラウドストレージを許可していません。
 

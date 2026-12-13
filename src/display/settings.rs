@@ -809,6 +809,13 @@ impl MailApp {
                 cx,
             ))
             .child(self.settings_nav(
+                "settings-plugins".into(),
+                t!("plugins-title").into(),
+                icon_el("plug", 15., c.muted).into_any_element(),
+                Page::Plugins,
+                cx,
+            ))
+            .child(self.settings_nav(
                 "settings-inbox-control".into(),
                 t!("settings-inbox-control").into(),
                 icon_el("vip", 15., c.muted).into_any_element(),
@@ -3722,6 +3729,7 @@ impl MailApp {
             Page::Developer => self.developer_page(cx),
             Page::LocalAi => self.local_ai_page(cx),
             Page::Organizing => self.organizing_page(cx),
+            Page::Plugins => self.plugins_page(cx),
             Page::InboxControl => self.inbox_control_page(cx),
             Page::Workspaces => self.workspaces_page(cx),
             Page::Workspace(id) => self.workspace_page(id, cx),

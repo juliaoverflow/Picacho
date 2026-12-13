@@ -410,5 +410,6 @@ applock-keys-rename = Renomear
 
 applock-policy-sets-no-dav-server = Apps deste dispositivo não podem se conectar às agendas, contatos, tarefas e notas do Picacho.
 applock-policy-sets-no-system-bridges = As agendas, contatos, tarefas e notas do Picacho não aparecem nos apps do próprio celular.
+applock-policy-sets-no-plugins = Os plugins não são executados e nenhum pode ser instalado.
 applock-policy-android-managed = configuração gerenciada do Android
 applock-policy-ios-managed = configuração gerenciada do iOS

@@ -926,6 +926,8 @@ manage-compose-assist-system-too-long = هذا النص أطول مما يقبل
 manage-organize-run-extension = إرسال إلى الامتداد «{ $extension }»
 
 manage-organize-choose-an-extension = اختر الامتداد الذي سيُرسل إليه
+manage-organize-run-plugin = جعل الإضافة «{ $plugin }» تنفّذ «{ $action }»
+manage-organize-choose-a-plugin = اختر ما يجب أن تفعله الإضافة
 
 manage-outgoing-cloud-not-allowed = لا تسمح مؤسستك بهذا التخزين السحابي.
 

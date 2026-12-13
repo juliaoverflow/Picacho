@@ -1658,6 +1658,8 @@ manage-compose-assist-system-too-long = Этот текст слишком дл�
 manage-organize-run-extension = Отправить расширению «{ $extension }»
 
 manage-organize-choose-an-extension = Выберите расширение, которому отправить
+manage-organize-run-plugin = Плагин «{ $plugin }»: «{ $action }»
+manage-organize-choose-a-plugin = Выберите, что должен сделать плагин
 
 manage-outgoing-cloud-not-allowed = Ваша организация не разрешает это облачное хранилище.
 

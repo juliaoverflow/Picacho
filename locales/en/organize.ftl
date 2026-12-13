@@ -337,6 +337,11 @@ organize-extension-caption = The extension gets the message's sender, recipients
 organize-extension-not-installed-here = Its extension isn't installed on this computer
 
 organize-extension-not-allowed-here = Its extension doesn't run on this computer until you allow it
+organize-run-plugin = Send to plugin
+organize-no-plugin-rules = No allowed plugin offers anything for rules yet: see Settings → Plugins.
+organize-plugin-caption = The plugin gets the message's sender, recipients, subject and date, and what Settings → Plugins lets it read. Its answer can only mark, star, label or add a note, as you allowed it.
+organize-plugin-not-installed-here = Its plugin isn't installed on this device
+organize-plugin-not-allowed-here = Its plugin isn't allowed on this device: see Settings → Plugins
 
 organize-extensions-title = Extensions
 

@@ -127,6 +127,11 @@ const NOT_BACKED_UP: &[&str] = &[
     "rule_commands",
     // The extensions allowed here (each installed on this computer alone).
     "rule_extensions",
+    // Plugins are installed on this device alone: what's allowed, their
+    // settings and what they keep stay with them.
+    "plugins_allowed",
+    "plugin_settings:",
+    "plugin_storage:",
     // What programs on this computer (the command line, AI agents over
     // MCP) may do: a backup restored mustn't open it to them.
     "automation",
@@ -1010,6 +1015,9 @@ mod tests {
             "automation_task_keys",
             "rule_commands",
             "rule_extensions",
+            "plugins_allowed",
+            "plugin_settings:acme",
+            "plugin_storage:acme",
             "app_lock",
         ] {
             assert!(!backed_up(key), "{key}");

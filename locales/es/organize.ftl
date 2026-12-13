@@ -331,6 +331,11 @@ organize-extension-caption = La extensión recibe el remitente, los destinatario
 organize-extension-not-installed-here = Su extensión no está instalada en este ordenador
 
 organize-extension-not-allowed-here = Su extensión no se ejecuta en este ordenador hasta que la permitas
+organize-run-plugin = Enviar a un complemento
+organize-no-plugin-rules = Ningún complemento permitido ofrece aún algo para las reglas: consulta Ajustes → Complementos.
+organize-plugin-caption = El complemento recibe el remitente, los destinatarios, el asunto y la fecha del mensaje, y lo que Ajustes → Complementos le deja leer. Su respuesta solo puede marcar, destacar, etiquetar o añadir una nota, según lo que permitiste.
+organize-plugin-not-installed-here = Su complemento no está instalado en este dispositivo
+organize-plugin-not-allowed-here = Su complemento no está permitido en este dispositivo: consulta Ajustes → Complementos
 
 organize-extensions-title = Extensiones
 

@@ -1699,6 +1699,8 @@ manage-compose-assist-system-too-long = 这段文字对 { $service } 来说太�
 manage-organize-run-extension = 发送到扩展“{ $extension }”
 
 manage-organize-choose-an-extension = 请选择要发送到的扩展
+manage-organize-run-plugin = 让插件“{ $plugin }”执行“{ $action }”
+manage-organize-choose-a-plugin = 请选择插件要执行的操作
 
 manage-outgoing-cloud-not-allowed = 你的组织不允许使用这个云端存储。
 

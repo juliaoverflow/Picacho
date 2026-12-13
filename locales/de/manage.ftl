@@ -1417,6 +1417,8 @@ manage-organize-the-command-isnt-valid = Der Befehl ist unvollständig: Prüfen 
 manage-organize-run-extension = An Erweiterung „{ $extension }“ senden
 
 manage-organize-choose-an-extension = Wählen Sie die Erweiterung, an die es gesendet werden soll
+manage-organize-run-plugin = Plugin „{ $plugin }“ „{ $action }“ ausführen lassen
+manage-organize-choose-a-plugin = Wähle, was ein Plugin tun soll
 
 manage-organize-type-valid-addresses = Geben Sie die Empfängeradressen ein, durch Kommas getrennt
 

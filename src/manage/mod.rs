@@ -142,6 +142,9 @@ pub mod patch;
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub mod paths;
 pub mod pins;
+/// Plugins: WebAssembly modules filling the reader's side panel, messages'
+/// badges and the composer's buttons, run confined on every system.
+pub mod plugins;
 /// An organization's read-only policy (`/etc/picacho/policy.json`, MDM
 /// managed preferences, Group Policy).
 pub mod policy;

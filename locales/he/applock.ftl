@@ -340,5 +340,6 @@ applock-keys-rename = שינוי שם
 
 applock-policy-sets-no-dav-server = אפליקציות במכשיר הזה לא יכולות להתחבר ליומנים, לאנשי הקשר, למשימות ולהערות של Picacho.
 applock-policy-sets-no-system-bridges = לוחות השנה, אנשי הקשר, המשימות וההערות של Picacho לא מוצגים באפליקציות של הטלפון עצמו.
+applock-policy-sets-no-plugins = תוספים לא רצים, ואי אפשר להתקין אף אחד.
 applock-policy-android-managed = התצורה המנוהלת של Android
 applock-policy-ios-managed = תצורת האפליקציה המנוהלת של iOS

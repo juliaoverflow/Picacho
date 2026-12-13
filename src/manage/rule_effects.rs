@@ -25,6 +25,7 @@ use crate::manage::{
     composing::{self, ComposeOptions},
     model::{Account, Draft, Folder, Mail},
     organize::{self, Facts, Organizing, RuleAction, header_in, mail_key},
+    plugins,
 };
 use anyhow::{Context, Result, anyhow, ensure};
 use serde::{Deserialize, Serialize};
@@ -137,6 +138,7 @@ pub fn carry_out(
         }
     }
     failures.note(extensions_for(backend, a, &effects));
+    failures.note(plugins_for(backend, a, &effects));
     failures.note(organize::apply_changes(backend, a, without_deleted(moves)));
     let doomed: Vec<Mail> = effects
         .iter()
@@ -434,6 +436,47 @@ fn extensions_for(
     failures.result()
 }
 
+/// Has the plugins `effects` name do their rule actions (each once per
+/// message and action), and does what each answer may do. A plugin not
+/// installed or allowed here is left for a later check, unclaimed; one
+/// that ran keeps its claim even when it failed, as an extension does.
+fn plugins_for(backend: &Backend, a: &Account, effects: &[(Mail, Vec<RuleAction>)]) -> Result<()> {
+    let store = &backend.store;
+    let mut failures = Failures::default();
+    for (m, actions) in effects {
+        for action in actions {
+            let RuleAction::RunPlugin(run) = action else {
+                continue;
+            };
+            if let Err(e) = plugins::ready(store, &run.plugin) {
+                failures.note(Err(e));
+                continue;
+            }
+            let key = effect_key("plg", &a.id, action, &mail_key(m));
+            match store.claim_rule_effect(&key, now(), None) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(e) => {
+                    failures.note(Err(e));
+                    continue;
+                }
+            }
+            let event = plugins::Event::Rule {
+                account: a.clone(),
+                mail: m.clone(),
+                action: run.action.clone(),
+                sent: false,
+                text: None,
+            };
+            failures.note(
+                plugins::run(backend, &run.plugin, event)
+                    .and_then(|answer| plugins::apply(backend, a, m, &answer.actions)),
+            );
+        }
+    }
+    failures.result()
+}
+
 /// What after-sending rules do to the copy in Sent, kept until it is
 /// listed here.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -563,6 +606,33 @@ pub fn after_sending(backend: &Backend, a: &Account, d: &Draft, raw: &[u8]) -> V
                 }
                 answered_changes.extend(reply.changes());
                 answered_notes.extend(reply.notes());
+                Ok(())
+            })()),
+            RuleAction::RunPlugin(run) => note((|| {
+                plugins::ready(&backend.store, &run.plugin)?;
+                let key = effect_key("plg", &a.id, action, &message);
+                if !backend.store.claim_rule_effect(&key, now(), None)? {
+                    return Ok(());
+                }
+                let text = crate::sync::mime::parse_message(raw, a, &sent.id, sent.folder, "", 0)
+                    .ok()
+                    .and_then(|p| p.body.into_option());
+                let answer = plugins::run(
+                    backend,
+                    &run.plugin,
+                    plugins::Event::Rule {
+                        account: a.clone(),
+                        mail: sent.clone(),
+                        action: run.action.clone(),
+                        sent: true,
+                        text,
+                    },
+                )?;
+                answered_changes.extend(answer.actions.iter().filter_map(|x| x.change()));
+                answered_notes.extend(answer.actions.iter().filter_map(|x| match x {
+                    extensions::ReplyAction::Note { text } => Some(text.clone()),
+                    _ => None,
+                }));
                 Ok(())
             })()),
             RuleAction::PlaySound(sound) => crate::manage::sounds::play(sound, false),

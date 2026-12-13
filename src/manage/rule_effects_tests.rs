@@ -325,3 +325,97 @@ fn after_sending_rules_see_the_message_as_sent() -> Result<()> {
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
+
+/// A plugin module answering every event with `answer` (JSON without `"`
+/// escapes beyond WebAssembly text's).
+fn plugin_responder(answer: &str) -> String {
+    let data: String = answer
+        .bytes()
+        .map(|b| match b {
+            b'"' | b'\\' => format!("\\{b:02x}"),
+            _ => (b as char).to_string(),
+        })
+        .collect();
+    format!(
+        r#"(module
+  (import "picacho" "respond" (func $respond (param i32 i32)))
+  (memory (export "memory") 1)
+  (global $heap (mut i32) (i32.const 16384))
+  (data (i32.const 0) "{data}")
+  (func (export "picacho_alloc") (param $n i32) (result i32)
+    (local $p i32)
+    (local.set $p (global.get $heap))
+    (global.set $heap (i32.add (global.get $heap) (local.get $n)))
+    (local.get $p))
+  (func (export "picacho_handle") (param i32 i32) (result i32)
+    (call $respond (i32.const 0) (i32.const {len}))
+    (i32.const 0)))"#,
+        len = answer.len()
+    )
+}
+
+#[test]
+fn rules_hand_arriving_mail_to_a_plugin_once_it_is_allowed() -> Result<()> {
+    use crate::manage::organize::PluginRule;
+    use crate::manage::plugins;
+    let fixture = SmtpFixture::start("250-fixture\r\n250 AUTH PLAIN\r\n", no_script())?;
+    let (b, a, path) = smtp_account(&fixture)?;
+    let dir = plugins::dir_for(&b.store).join("tracker");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(
+        dir.join(plugins::MANIFEST),
+        r#"{"manifest_version": 1, "id": "tracker", "name": "Tracker",
+            "slots": {"rules": [{"id": "file", "label": "File as an issue"}]},
+            "permissions": ["message.note"]}"#,
+    )?;
+    std::fs::write(
+        dir.join(plugins::MODULE),
+        plugin_responder(
+            r#"{"actions": [{"type": "note", "text": "Filed as #7"}, {"type": "star"}]}"#,
+        ),
+    )?;
+    let run = RuleAction::RunPlugin(PluginRule {
+        plugin: "tracker".into(),
+        action: "file".into(),
+    });
+    assert!(run.is_effect() && run.problem().is_none());
+    Organizing {
+        rules: vec![rule(RuleWhen::Arriving, vec![run])],
+        ..Organizing::default()
+    }
+    .save(&b.store);
+    let m = arrived(&b, &a, 1, "ann@example.net", "")?;
+    // Not allowed yet: nothing happens, and nothing is claimed.
+    assert!(
+        crate::manage::organize::apply_to_arrivals(
+            &b,
+            &a,
+            std::slice::from_ref(&m),
+            &Default::default()
+        )
+        .is_err()
+    );
+    assert_eq!(b.message_note_here(&a.id, &m), None);
+    plugins::allow(
+        &b.store,
+        &plugins::find(&plugins::dir_for(&b.store), "tracker")?,
+    )?;
+    for _ in 0..2 {
+        crate::manage::organize::apply_to_arrivals(
+            &b,
+            &a,
+            std::slice::from_ref(&m),
+            &Default::default(),
+        )?;
+    }
+    // Its note once, and not the star it wasn't granted.
+    assert_eq!(
+        b.message_note_here(&a.id, &m).as_deref(),
+        Some("Filed as #7")
+    );
+    assert!(!b.store.message(&m.id)?.unwrap().starred);
+    fixture.finish();
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}

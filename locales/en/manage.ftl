@@ -1534,6 +1534,8 @@ manage-organize-the-command-isnt-valid = The command isn't complete: check its q
 manage-organize-run-extension = Send to extension “{ $extension }”
 
 manage-organize-choose-an-extension = Choose the extension to send it to
+manage-organize-run-plugin = Have plugin “{ $plugin }” do “{ $action }”
+manage-organize-choose-a-plugin = Choose what a plugin should do
 
 manage-organize-type-valid-addresses = Type the addresses to send to, separated by commas
 

@@ -766,6 +766,7 @@ impl MailApp {
                         .truncate()
                         .child(self.hide_codes(m, &m.subject).into_owned()),
                 )
+                .children(self.plugin_badges(m, 10.))
                 .children(self.row_category(m, 10.))
                 .child(self.row_marks(index, m))
                 .when(m.answered, |d| d.child(icon_el("answered", 13., c.muted)))

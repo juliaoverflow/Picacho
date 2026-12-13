@@ -44,6 +44,8 @@
       <true/>
       <key>DisableDavServer</key>
       <true/>
+      <key>DisablePlugins</key>
+      <false/>
       <key>AllowedAutomationScopes</key>
       <array>
         <string>read_metadata</string>

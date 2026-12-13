@@ -73,6 +73,8 @@ pub(crate) mod mta_sts;
 pub mod oauth;
 /// PC/SC, for OpenPGP cards.
 pub(crate) mod pcsc;
+/// Web requests made by plugins: HTTPS to the hosts they name, bounded.
+pub(crate) mod plugin_http;
 mod pop;
 pub(crate) mod proton;
 pub(crate) mod proton_push;

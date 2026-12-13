@@ -161,6 +161,7 @@ impl MailApp {
                         ),
                         row("mobile-settings-local-ai", "sparkle", Page::LocalAi),
                         row("mobile-settings-organizing", "filter", Page::Organizing),
+                        row("mobile-settings-plugins", "plug", Page::Plugins),
                         row("mobile-settings-inbox-control", "vip", Page::InboxControl),
                         row("mobile-settings-workspaces", "workspace", Page::Workspaces),
                         row("mobile-settings-backup", "cloud", Page::Backup),

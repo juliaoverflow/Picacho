@@ -52,6 +52,7 @@ Each page is a reference for one area. Read only the one you need.
 | [Appearance, shortcuts, widgets, platforms](usage/appearance.md) | Themes, toolbars, default email app, iPad windows, palette, widgets |
 | [Backup, import and settings sync](usage/backup.md) | Backups, archives, importers, Settings Sync, Maildir, Mbox |
 | [Performance and storage](usage/storage.md) | Responsiveness, where data lives |
+| [Plugins](usage/plugins.md) | WebAssembly add-ons: the side panel's tabs, badges, composer buttons, permissions, what confines them |
 | [The command line and the MCP server](usage/cli-mcp.md) | `picacho` commands, JSON for programs, tiers for programs, MCP setup for Claude Desktop, Cursor, VS Code and Antigravity, what agents never get |
 
 ## Platform status

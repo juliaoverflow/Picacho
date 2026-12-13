@@ -1060,6 +1060,9 @@ impl MailApp {
                 self.handle(Action::Settings, w, cx);
                 self.handle(Action::SettingsPage(Page::LocalAi), w, cx);
             }
+            ComposerEvent::PluginAsk(id, asks) => {
+                self.ask_plugin_permissions(id.clone(), asks.clone(), cx)
+            }
         }
         // A reply closed or sent: the team is told it no longer is.
         if matches!(
@@ -1995,6 +1998,9 @@ impl MailApp {
                 ComposerEvent::SaveSnippet(snippet) => this.save_snippet(snippet.clone(), cx),
                 // Opening Settings needs the window; the next render does it.
                 ComposerEvent::AssistSettings => this.pending_assist_settings = true,
+                ComposerEvent::PluginAsk(id, asks) => {
+                    this.ask_plugin_permissions(id.clone(), asks.clone(), cx)
+                }
             }
             cx.notify();
         });

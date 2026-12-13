@@ -6,6 +6,7 @@
   "AllowedCloudStorage": ["nextcloud", "webdav"],
   "DisableMcp": true,
   "DisableDavServer": true,
+  "DisablePlugins": false,
   "AllowedAutomationScopes": ["read_metadata", "read_body"],
   "Proxy": {
     "Mode": "pac",

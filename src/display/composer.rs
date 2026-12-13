@@ -21,6 +21,8 @@ mod available_times;
 mod dictation;
 #[path = "composer/message_options.rs"]
 mod message_options;
+#[path = "composer/plugins.rs"]
+mod plugins;
 #[path = "composer/preview.rs"]
 mod preview;
 #[path = "composer/rules.rs"]
@@ -89,6 +91,9 @@ pub(super) enum ComposerEvent {
     /// Send these messages, one after another: a mail merge's, one per
     /// row of its spreadsheet. The draft goes once they're all sent.
     Merge(Vec<Draft>),
+    /// A plugin's button asked for optional permissions (plugin, what):
+    /// the app asks the person.
+    PluginAsk(String, Vec<crate::manage::plugins::Ask>),
 }
 impl EventEmitter<ComposerEvent> for Composer {}
 
@@ -290,6 +295,10 @@ pub(super) struct Composer {
     pub(super) rules: rules::RulesState,
     /// Writing help (`assist`): whether it's on, its menu and its task.
     pub(super) assist: assist::Assist,
+    /// The plugin button whose plugin is being asked (`plugins`), and
+    /// what a plugin last said.
+    plugin_running: Option<String>,
+    pub(super) plugin_notice: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -574,6 +583,8 @@ impl Composer {
             autocrypt: Default::default(),
             rules: Default::default(),
             assist: Default::default(),
+            plugin_running: None,
+            plugin_notice: None,
             _subscriptions: subscriptions,
         }
     }
@@ -4001,6 +4012,7 @@ impl Composer {
                 },
             ))
             .child(div().flex_1())
+            .children(self.plugin_buttons(cx))
             .child(self.icon_button(
                 "find",
                 "search",
@@ -4312,6 +4324,16 @@ impl Composer {
                 .truncate()
                 .text_color(rgb(c.danger))
                 .child(error.clone())
+        } else if let Some(notice) = &self.plugin_notice {
+            div()
+                .id("composer-plugin-notice")
+                .role(Role::Label)
+                .aria_value(notice.clone())
+                .aria_live(Live::Polite)
+                .min_w_0()
+                .truncate()
+                .text_color(rgb(c.muted))
+                .child(notice.clone())
         } else {
             div()
                 .id("composer-status")

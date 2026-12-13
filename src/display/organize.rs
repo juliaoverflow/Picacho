@@ -97,6 +97,7 @@ pub(super) enum RuleKind {
     PlaySound,
     RunCommand,
     RunExtension,
+    RunPlugin,
 }
 /// The field a kind of action is given its value in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,7 +109,7 @@ enum KindInput {
     Command,
 }
 impl RuleKind {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 17] = [
         Self::MarkRead,
         Self::Star,
         Self::Archive,
@@ -125,6 +126,7 @@ impl RuleKind {
         Self::PlaySound,
         Self::RunCommand,
         Self::RunExtension,
+        Self::RunPlugin,
     ];
     fn label(self) -> &'static str {
         match self {
@@ -144,6 +146,7 @@ impl RuleKind {
             Self::PlaySound => t!("organize-play-sound"),
             Self::RunCommand => t!("organize-run-command"),
             Self::RunExtension => t!("organize-run-extension"),
+            Self::RunPlugin => t!("organize-run-plugin"),
         }
     }
     /// The field its value is typed in, if it has one.
@@ -253,6 +256,8 @@ pub(super) enum OrgAction {
     RuleSound(Builtin),
     /// The extension a rule sends mail to (its id).
     RuleExtension(String),
+    /// The plugin and its rule action a rule runs.
+    RulePlugin(crate::manage::organize::PluginRule),
     /// Allows a rule's commands and extensions on this computer.
     AllowCommands(usize),
     /// Adds the condition typed to the rule being put together.
@@ -300,6 +305,8 @@ pub(super) struct OrgUi {
     pub(super) sound: Builtin,
     /// The extension chosen for Send to Extension (its id).
     pub(super) extension: String,
+    /// The plugin and rule action chosen for Send to Plugin.
+    pub(super) plugin: Option<crate::manage::organize::PluginRule>,
     /// The rule being put together: its conditions and actions so far.
     pub(super) draft: Rule,
     /// Where the rule being changed was, when one is.
@@ -340,6 +347,7 @@ impl OrgUi {
             template: String::new(),
             sound: Builtin::Chime,
             extension: String::new(),
+            plugin: None,
             draft: Rule {
                 enabled: true,
                 ..Rule::default()
@@ -1542,6 +1550,11 @@ impl MailApp {
                 if k == RuleKind::RunExtension {
                     self.load_extensions(cx);
                 }
+                // The first plugin's first rule action, until another is
+                // chosen.
+                if k == RuleKind::RunPlugin && self.org_ui.plugin.is_none() {
+                    self.org_ui.plugin = self.plugin_rule_choices().into_iter().next().map(|c| c.0);
+                }
                 // The first template, until another is chosen.
                 if k == RuleKind::AutoReply
                     && !self
@@ -1577,6 +1590,10 @@ impl MailApp {
             }
             OrgAction::RuleExtension(id) => {
                 self.org_ui.extension = id;
+                cx.notify();
+            }
+            OrgAction::RulePlugin(chosen) => {
+                self.org_ui.plugin = Some(chosen);
                 cx.notify();
             }
             OrgAction::AllowCommands(i) => {
@@ -1804,6 +1821,10 @@ impl MailApp {
                 return Err(t!("manage-organize-choose-an-extension"));
             }
             RuleKind::RunExtension => RuleAction::RunExtension(ui.extension.clone()),
+            RuleKind::RunPlugin => match &ui.plugin {
+                Some(p) => RuleAction::RunPlugin(p.clone()),
+                None => return Err(t!("manage-organize-choose-a-plugin")),
+            },
         };
         if let Some(problem) = action.problem() {
             return Err(problem);
@@ -2628,6 +2649,11 @@ impl MailApp {
             && r.extensions()
                 .any(|id| !view.installed.iter().any(|e| e.id == id));
         let blocked = view.loaded && !r.extensions().all(|id| view.allowed(id));
+        // Plugins are allowed in Settings → Plugins, after their
+        // permissions are seen: never from a rule.
+        if let Some(why) = self.rule_plugin_problem(r) {
+            return Some((why, false));
+        }
         if !(commands_blocked || blocked) {
             return None;
         }
@@ -2835,6 +2861,27 @@ impl MailApp {
             RuleKind::RunExtension if self.ext_view.installed.is_empty() => {
                 Some(small(t!("organize-no-extensions-yet").into()).into_any_element())
             }
+            RuleKind::RunPlugin => {
+                let choices = self.plugin_rule_choices();
+                if choices.is_empty() {
+                    Some(small(t!("organize-no-plugin-rules").into()).into_any_element())
+                } else {
+                    Some(
+                        self.dropdown(
+                            "rule-plugin",
+                            choices
+                                .into_iter()
+                                .map(|(rule, label)| {
+                                    let on = ui.plugin.as_ref() == Some(&rule);
+                                    (label, act(OrgAction::RulePlugin(rule)), on)
+                                })
+                                .collect(),
+                            cx,
+                        )
+                        .into_any_element(),
+                    )
+                }
+            }
             RuleKind::RunExtension => Some(
                 self.dropdown(
                     "rule-extension",
@@ -2880,6 +2927,9 @@ impl MailApp {
             RuleKind::RunCommand => Some(t!("organize-command-caption")),
             RuleKind::RunExtension if !self.ext_view.installed.is_empty() => {
                 Some(t!("organize-extension-caption"))
+            }
+            RuleKind::RunPlugin if !self.plugin_rule_choices().is_empty() => {
+                Some(t!("organize-plugin-caption"))
             }
             RuleKind::CopyTo => Some(t!("organize-copy-caption")),
             _ => None,

@@ -528,6 +528,10 @@ gpui_component_assets::icon_assets!(
         NotebookPen,
         Pencil,
         Phone,
+        // Plugins' own (Settings → Plugins, and buttons they name).
+        Plug,
+        Bug,
+        GitPullRequest,
         Presentation,
         RemoveFormatting,
         ReplaceAll,

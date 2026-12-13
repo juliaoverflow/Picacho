@@ -334,6 +334,11 @@ organize-extension-caption = Die Erweiterung erhält Absender, Empfänger, Betre
 organize-extension-not-installed-here = Ihre Erweiterung ist auf diesem Computer nicht installiert
 
 organize-extension-not-allowed-here = Ihre Erweiterung läuft auf diesem Computer erst, wenn Sie sie erlauben
+organize-run-plugin = An Plugin senden
+organize-no-plugin-rules = Noch kein erlaubtes Plugin bietet etwas für Regeln an: siehe Einstellungen → Plugins.
+organize-plugin-caption = Das Plugin bekommt Absender, Empfänger, Betreff und Datum der Nachricht und was Einstellungen → Plugins es lesen lässt. Seine Antwort kann nur markieren, mit Stern versehen, Labels setzen oder eine Notiz ergänzen, wie du es erlaubt hast.
+organize-plugin-not-installed-here = Sein Plugin ist auf diesem Gerät nicht installiert
+organize-plugin-not-allowed-here = Sein Plugin ist auf diesem Gerät nicht erlaubt: siehe Einstellungen → Plugins
 
 organize-extensions-title = Erweiterungen
 

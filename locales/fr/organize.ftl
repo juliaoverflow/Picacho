@@ -341,6 +341,11 @@ organize-extension-caption = L'extension reçoit l'expéditeur, les destinataire
 organize-extension-not-installed-here = Son extension n'est pas installée sur cet ordinateur
 
 organize-extension-not-allowed-here = Son extension ne s'exécute pas sur cet ordinateur tant que vous ne l'autorisez pas
+organize-run-plugin = Envoyer à un plugin
+organize-no-plugin-rules = Aucun plugin autorisé ne propose encore d'action pour les règles : voir Réglages → Plugins.
+organize-plugin-caption = Le plugin reçoit l'expéditeur, les destinataires, l'objet et la date du message, et ce que Réglages → Plugins lui permet de lire. Sa réponse peut seulement marquer, suivre d'une étoile, ajouter un libellé ou une note, comme vous l'avez autorisé.
+organize-plugin-not-installed-here = Son plugin n'est pas installé sur cet appareil
+organize-plugin-not-allowed-here = Son plugin n'est pas autorisé sur cet appareil : voir Réglages → Plugins
 
 organize-extensions-title = Extensions
 

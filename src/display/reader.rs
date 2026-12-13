@@ -471,7 +471,8 @@ impl MailApp {
                     .child(self.contact_panel_toggle(cx))
             });
         let panel = self.shows_contact_panel(single);
-        if panel {
+        // A plugin's tab shows instead of the contact: nothing to read.
+        if panel && self.plugins.shown_tab().is_none() {
             self.request_contact_panel(m, m.body.is_some() || m.html.is_some(), cx);
         }
         // The reader's width: the pane's, or the window's less the sidebar
@@ -512,7 +513,9 @@ impl MailApp {
                             .h_full()
                             .child(self.reader_body(m, window, cx)),
                     )
-                    .when(panel, |d| d.child(self.contact_panel(m, reader_width, cx))),
+                    .when(panel, |d| {
+                        d.child(self.contact_panel(m, reader_width, window, cx))
+                    }),
             )
             .into_any_element()
     }
@@ -1060,6 +1063,7 @@ impl MailApp {
             }
             content = content.children(self.delivery_line(m, cx));
             content = content.children(self.message_note_line(m, cx));
+            content = content.children(self.plugin_cards(m, window, cx));
             let later = self.thread_cards(m, false, cx);
             if !later.is_empty() {
                 content = content.child(div().mt_8().children(later));

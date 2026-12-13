@@ -36,6 +36,7 @@
 //!   "DisableMcp": true,
 //!   "DisableDavServer": true,
 //!   "DisableSystemBridges": true,
+//!   "DisablePlugins": true,
 //!   "AllowedAutomationScopes": ["read_metadata", "read_body"],
 //!   "Proxy": { "Mode": "pac", "PacUrl": "https://wpad.corp.example/proxy.pac",
 //!              "Bypass": "*.corp.example, 10.0.0.0/8", "Locked": true },
@@ -196,6 +197,8 @@ pub struct Policy {
     /// The phone's own apps can't be given Picacho's calendars, contacts,
     /// tasks and notes (`android_bridge`, `ios_bridge`).
     pub disable_system_bridges: bool,
+    /// Plugins don't run, and none can be installed (`plugins`).
+    pub disable_plugins: bool,
     /// The only tiers programs may be given (`automation::Scope`), where
     /// named: `off` always is.
     pub allowed_automation_scopes: Option<Vec<Scope>>,
@@ -220,6 +223,7 @@ impl Policy {
             || self.disable_mcp
             || self.disable_dav_server
             || self.disable_system_bridges
+            || self.disable_plugins
             || self.allowed_automation_scopes.is_some()
             || self.proxy.is_some()
             || !self.authorities.is_empty()
@@ -363,6 +367,9 @@ impl Policy {
         }
         if self.disable_system_bridges {
             lines.push(t!("applock-policy-sets-no-system-bridges").to_owned());
+        }
+        if self.disable_plugins {
+            lines.push(t!("applock-policy-sets-no-plugins").to_owned());
         }
         if let Some(allowed) = &self.allowed_automation_scopes {
             let names: Vec<&str> = Scope::ALL
@@ -710,6 +717,15 @@ pub fn parse(document: Value, read_file: &dyn Fn(&Path) -> Result<Vec<u8>, Probl
             None => {
                 policy.disable_system_bridges = true;
                 restricting!(keys, "DisableSystemBridges");
+            }
+        }
+    }
+    if let Some(v) = keys.take("DisablePlugins") {
+        match as_bool(&v) {
+            Some(on) => policy.disable_plugins = on,
+            None => {
+                policy.disable_plugins = true;
+                restricting!(keys, "DisablePlugins");
             }
         }
     }

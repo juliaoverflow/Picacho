@@ -597,6 +597,7 @@ impl MailApp {
             Page::Translation,
             Page::LocalAi,
             Page::Organizing,
+            Page::Plugins,
             Page::InboxControl,
             Page::Workspaces,
             Page::Backup,
@@ -639,6 +640,7 @@ impl MailApp {
             Page::Developer => t!("developer-title").into(),
             Page::LocalAi => t!("settings-local-ai").into(),
             Page::Organizing => t!("settings-rules-layout").into(),
+            Page::Plugins => t!("plugins-title").into(),
             Page::InboxControl => t!("settings-inbox-control").into(),
             Page::Workspaces => t!("settings-workspaces").into(),
             Page::Workspace(id) => self

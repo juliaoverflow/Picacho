@@ -532,6 +532,17 @@ fn the_dav_server_can_be_forbidden() {
 }
 
 #[test]
+fn plugins_can_be_turned_off() {
+    let policy = parse(json!({ "disablePlugins": true }), &no_files);
+    assert!(policy.problems.is_empty(), "{:?}", policy.problems);
+    assert!(policy.disable_plugins && policy.sets_anything());
+    assert_eq!(policy.summary().len(), 1);
+    let unclear = parse(json!({ "DisablePlugins": "maybe" }), &no_files);
+    assert!(unclear.disable_plugins && !unclear.problems.is_empty());
+    assert!(!parse(json!({}), &no_files).disable_plugins);
+}
+
+#[test]
 fn the_phones_own_apps_can_be_kept_from_picachos_collections() {
     let policy = parse(json!({ "disableSystemBridges": true }), &no_files);
     assert!(policy.problems.is_empty(), "{:?}", policy.problems);

@@ -1652,6 +1652,8 @@ manage-compose-assist-system-too-long = Este texto é longo demais para { $servi
 manage-organize-run-extension = Enviar à extensão “{ $extension }”
 
 manage-organize-choose-an-extension = Escolha a extensão para a qual enviar
+manage-organize-run-plugin = Fazer o plugin “{ $plugin }” executar “{ $action }”
+manage-organize-choose-a-plugin = Escolha o que um plugin deve fazer
 
 manage-outgoing-cloud-not-allowed = Sua organização não permite este armazenamento na nuvem.
 

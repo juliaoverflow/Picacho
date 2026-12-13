@@ -316,6 +316,11 @@ organize-extension-caption = 拡張機能には、メッセージの差出人、
 organize-extension-not-installed-here = この拡張機能はこのコンピューターにインストールされていません
 
 organize-extension-not-allowed-here = この拡張機能は、許可するまでこのコンピューターでは実行されません
+organize-run-plugin = プラグインに送信
+organize-no-plugin-rules = ルールに使える許可済みのプラグインはまだありません。設定 → プラグインを参照してください。
+organize-plugin-caption = プラグインはメッセージの差出人・宛先・件名・日付と、設定 → プラグインで読むことを許可した内容を受け取ります。応答でできるのは、許可した範囲での既読/未読、スター、ラベル、メモの追加だけです。
+organize-plugin-not-installed-here = このデバイスにはそのプラグインがインストールされていません
+organize-plugin-not-allowed-here = このデバイスではそのプラグインが許可されていません。設定 → プラグインを参照してください
 
 organize-extensions-title = 拡張機能
 

@@ -1,0 +1,27 @@
+# An example plugin for Picacho (docs/PLUGINS.md): the GitHub issue or pull
+# request a notification is about, beside the message; badges on GitHub's
+# notifications; filing an issue from a message; a composer button that
+# writes in the link to the last one filed. Not part of Picacho's build.
+[package]
+name = "picacho-github-issues"
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Its own project, not one of Picacho's.
+[workspace]

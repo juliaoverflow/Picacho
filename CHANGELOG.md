@@ -13,6 +13,24 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Plugins.** Add-ons written in WebAssembly add a tab beside the
+  message (a CRM's card, the GitHub, Jira or Linear issue a notification
+  is about and a form to file one, an order's status), badges on
+  messages' rows, and buttons in the composer's toolbar. They work the
+  same on macOS, Linux, Windows, Android, iPhone and iPad, with nothing
+  else to install: Settings → Plugins → **Install Plugin…** takes a
+  plugin's `.zip`. Each runs sealed off from your files and apps, and
+  only once you allow it on that device, after seeing what it asks for:
+  reading the open message's text or your draft, marking, starring,
+  labeling or noting a message after you press its button, writing into
+  your draft, and which web hosts it may reach. You can keep a plugin to
+  some of your accounts, and turn each permission on or off on its own:
+  what a plugin marks optional stays off until you turn it on, or allow
+  it when the plugin asks after you press one of its buttons. Rules can
+  send mail to a plugin too ("File as a GitHub issue"). An updated
+  plugin, or one asking for more, waits until you allow it again; one
+  made for a newer Picacho says so. `plugins/github-issues` is an
+  example, and docs/PLUGINS.md shows how to write one.
 - **Team inboxes.** Turn on **Use as Team Inbox** in a shared folder's
   menu (support@, billing@, ops@) and each conversation gets a status
   (Unassigned, Assigned, Waiting, Resolved) and an assignee, kept on the

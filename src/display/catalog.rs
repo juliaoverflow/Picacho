@@ -122,6 +122,7 @@ impl MailApp {
     /// Asks for the placeholders around the visible rows to be listed now.
     /// Called while the list draws; only the latest request is kept.
     pub(super) fn want_rows(&mut self, range: std::ops::Range<usize>, cx: &mut Context<Self>) {
+        self.want_plugin_badges(range.clone(), cx);
         let reach = range.len().max(1);
         let from = range.start.saturating_sub(reach);
         let to = (range.end + reach).min(self.visible.len());

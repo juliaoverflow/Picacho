@@ -971,6 +971,8 @@ manage-compose-assist-system-too-long = הטקסט הזה ארוך מדי עבו
 manage-organize-run-extension = שליחה להרחבה “{ $extension }”
 
 manage-organize-choose-an-extension = בחרו את ההרחבה שאליה לשלוח
+manage-organize-run-plugin = להפעיל בתוסף “{ $plugin }” את “{ $action }”
+manage-organize-choose-a-plugin = בחרו מה התוסף יעשה
 
 manage-outgoing-cloud-not-allowed = הארגון שלכם אינו מתיר את האחסון בענן הזה.
 

@@ -580,6 +580,7 @@ impl MailApp {
                                     .child(self.hide_codes(m, &m.subject).into_owned()),
                             )
                             .children(self.row_labels(m, 12., 2))
+                            .children(self.plugin_badges(m, 12.))
                             .children(self.row_category(m, 12.))
                             // Pinned, muted or watched and the conversation's
                             // length, as on the desktop: Pin, Mute and Watch

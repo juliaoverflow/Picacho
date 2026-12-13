@@ -192,6 +192,11 @@ organize-extension-caption = ההרחבה מקבלת את השולח, הנמענ
 organize-extension-not-installed-here = ההרחבה שלו אינה מותקנת במחשב הזה
 
 organize-extension-not-allowed-here = ההרחבה שלו אינה רצה במחשב הזה עד שתתירו אותה
+organize-run-plugin = שליחה לתוסף
+organize-no-plugin-rules = אף תוסף מותר עדיין לא מציע משהו לכללים: ראו הגדרות ← תוספים.
+organize-plugin-caption = התוסף מקבל את השולח, הנמענים, הנושא והתאריך של ההודעה, ואת מה שהגדרות ← תוספים מאפשרות לו לקרוא. התשובה שלו יכולה רק לסמן, לסמן בכוכב, להוסיף תווית או הערה, כפי שאפשרתם.
+organize-plugin-not-installed-here = התוסף שלו לא מותקן במכשיר הזה
+organize-plugin-not-allowed-here = התוסף שלו לא מותר במכשיר הזה: ראו הגדרות ← תוספים
 
 organize-extensions-title = הרחבות
 

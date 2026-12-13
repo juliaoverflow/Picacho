@@ -577,6 +577,42 @@ pub struct Request {
     pub source: Option<String>,
 }
 
+/// `s` cut at a character boundary at most `max` bytes in.
+fn bounded(s: &str, max: usize) -> String {
+    let mut end = s.len().min(max);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    s[..end].to_owned()
+}
+
+/// `m`'s envelope as extensions and plugins are told it, each part bounded.
+pub fn envelope(m: &Mail) -> MessageInfo {
+    let date = chrono::DateTime::from_timestamp(m.date, 0)
+        .filter(|_| m.date > 0)
+        .map(|d| d.to_rfc3339())
+        .unwrap_or_default();
+    MessageInfo {
+        id: m.id.clone(),
+        message_id: bounded(m.message_id.trim(), 998),
+        from: bounded(&m.from, 2048),
+        sender: bounded(&m.sender, 2048),
+        to: bounded(&m.to, 16 << 10),
+        cc: bounded(m.cc(), 16 << 10),
+        reply_to: bounded(&m.reply_to, 2048),
+        subject: bounded(&m.subject, 4096),
+        date,
+        folder: m.folder.key().to_owned(),
+        size: m.size,
+        unread: m.unread,
+        starred: m.starred,
+        answered: m.answered,
+        labels: m.labels().iter().take(256).map(|l| l.to_string()).collect(),
+        has_attachments: m.has_attachments,
+        thread_id: bounded(m.thread_id(), 998),
+    }
+}
+
 /// A request for `m` of `a`, given `text` and `source` only where `e` may
 /// read them (each bounded: text cut at `MAX_TEXT`, a larger source left
 /// out).
@@ -592,17 +628,6 @@ pub fn request(
     source: Option<&[u8]>,
 ) -> Request {
     use base64::Engine as _;
-    let bounded = |s: &str, max: usize| -> String {
-        let mut end = s.len().min(max);
-        while !s.is_char_boundary(end) {
-            end -= 1;
-        }
-        s[..end].to_owned()
-    };
-    let date = chrono::DateTime::from_timestamp(m.date, 0)
-        .filter(|_| m.date > 0)
-        .map(|d| d.to_rfc3339())
-        .unwrap_or_default();
     Request {
         protocol: PROTOCOL,
         event: "message",
@@ -615,25 +640,7 @@ pub fn request(
             id: a.id.clone(),
             email: a.email.clone(),
         },
-        message: MessageInfo {
-            id: m.id.clone(),
-            message_id: bounded(m.message_id.trim(), 998),
-            from: bounded(&m.from, 2048),
-            sender: bounded(&m.sender, 2048),
-            to: bounded(&m.to, 16 << 10),
-            cc: bounded(m.cc(), 16 << 10),
-            reply_to: bounded(&m.reply_to, 2048),
-            subject: bounded(&m.subject, 4096),
-            date,
-            folder: m.folder.key().to_owned(),
-            size: m.size,
-            unread: m.unread,
-            starred: m.starred,
-            answered: m.answered,
-            labels: m.labels().iter().take(256).map(|l| l.to_string()).collect(),
-            has_attachments: m.has_attachments,
-            thread_id: bounded(m.thread_id(), 998),
-        },
+        message: envelope(m),
         may: e.write.clone(),
         text: text
             .filter(|_| e.read.contains(&Read::Text))
@@ -685,7 +692,7 @@ impl ReplyAction {
     }
     /// It as it may be done, checked: a label of one line, not empty, at
     /// most `MAX_LABEL` bytes; a note as notes are kept (`clean_note`).
-    fn checked(self) -> Option<Self> {
+    pub fn checked(self) -> Option<Self> {
         match self {
             Self::Label { name } => {
                 let name = name.trim();
@@ -1054,7 +1061,7 @@ fn run_raw(e: &Extension, input: Vec<u8>, timeout: Duration) -> Result<Vec<u8>> 
 
 /// The text `e` is given of `m`: the plain text, else the HTML's text, at
 /// most `MAX_TEXT`; downloaded first where only headers are here.
-fn text_of(backend: &Backend, a: &Account, m: &Mail) -> Option<String> {
+pub fn text_of(backend: &Backend, a: &Account, m: &Mail) -> Option<String> {
     let read = backend.read(a, m).ok()?;
     match read.body.as_deref().filter(|b| !b.trim().is_empty()) {
         Some(body) => Some(body.to_owned()),

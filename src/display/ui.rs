@@ -162,6 +162,8 @@ mod network;
 /// copied or moved to another account.
 #[path = "pim_move.rs"]
 mod pim_move;
+#[path = "plugins.rs"]
+mod plugins;
 #[path = "remote_folders.rs"]
 mod remote_folders;
 #[path = "rich_editor.rs"]
@@ -1186,6 +1188,8 @@ enum Page {
     /// Rules & Layout: blocked senders, rules applied here, saved
     /// searches, list density, the reader's place.
     Organizing,
+    /// Plugins: installed, allowed, their settings (`plugins.rs`).
+    Plugins,
     /// Inbox Control: VIPs, the Screener, notifications and quiet hours.
     InboxControl,
     /// Workspaces: sets of accounts and calendars shown together.
@@ -2201,6 +2205,8 @@ enum Action {
     Local(local_folders::LocalAction),
     /// Extensions' settings and Send to entries (`extensions.rs`).
     Extension(extensions::ExtAction),
+    /// Plugins' settings, panels and badges (`plugins.rs`).
+    Plugin(plugins::PluginAction),
     /// The reader's contact panel (`contact_panel.rs`).
     ContactPanel(contact_panel::PanelAction),
     /// Where the contact, task and event editors are shown
@@ -2814,6 +2820,9 @@ pub struct MailApp {
     local_view: local_folders::LocalView,
     /// The extensions installed and allowed, as last read (`extensions.rs`).
     ext_view: extensions::ExtView,
+    /// The plugins installed and allowed, their panels and badges
+    /// (`plugins.rs`).
+    plugins: plugins::PluginView,
     /// The reader's contact panel (`contact_panel.rs`).
     contact_panel: contact_panel::ContactPanel,
     /// Where the contact, task and event editors are shown
@@ -3790,6 +3799,7 @@ impl MailApp {
             }
         }));
         let contact_panel = contact_panel::ContactPanel::new(&backend.store);
+        let plugins = plugins::PluginView::new(&backend.store);
         let quick = quick_filter::QuickFilter::new(&backend.store, window, cx);
         subscriptions.push(cx.subscribe(&quick.input, |this, _, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -5150,6 +5160,7 @@ impl MailApp {
             library,
             local_view,
             ext_view: extensions::ExtView::default(),
+            plugins,
             contact_panel,
             item_editors,
             server_notes: HashMap::new(),
@@ -5216,6 +5227,8 @@ impl MailApp {
         this.start_local_ai(cx);
         // The extensions a message's menu offers.
         this.load_extensions(cx);
+        // The plugins' panels, badges and composer buttons.
+        this.load_plugins(cx);
         this.start_team(cx);
         // What waits in the Outbox, for the sidebar (sent by `send_due`).
         this.load_outbox(cx);
@@ -12444,6 +12457,9 @@ impl MailApp {
                 if page == Page::ConnectedApps {
                     self.load_dav(cx);
                 }
+                if page == Page::Plugins {
+                    self.load_plugins(cx);
+                }
                 if page == Page::Backup {
                     self.load_pim_move(cx);
                 }
@@ -13272,6 +13288,7 @@ impl MailApp {
             Action::Attachments(action) => self.library_action(action, w, cx),
             Action::Local(action) => self.local_action(action, w, cx),
             Action::Extension(action) => self.extension_action(action, w, cx),
+            Action::Plugin(action) => self.plugin_action(action, w, cx),
             Action::ContactPanel(action) => self.panel_action(action, w, cx),
             Action::Items(action) => self.item_action(action, w, cx),
             Action::Categories(action) => self.cat_action(action, w, cx),
@@ -15686,6 +15703,7 @@ impl MailApp {
                                     .child(self.hide_codes(m, &m.subject).into_owned()),
                             )
                             .children(self.row_labels(m, 10., label_colors::ROW_CHIPS))
+                            .children(self.plugin_badges(m, 10.))
                             .children(self.row_category(m, 10.))
                             .child(self.row_marks(index, m))
                             // Replied to, forwarded (here or in other apps)
@@ -15856,6 +15874,7 @@ impl MailApp {
         // app reading the screen (accessibility) in full.
         parts.push(self.hide_codes(m, &m.subject).into_owned());
         parts.extend(self.spoken_labels(m));
+        parts.extend(self.spoken_plugin_badges(m));
         parts.push(date_short(m.date).to_string());
         if m.has_attachments {
             parts.push(t!("ui-has-attachments-2").to_owned());
