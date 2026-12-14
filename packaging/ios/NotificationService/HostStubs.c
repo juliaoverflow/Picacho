@@ -1,7 +1,7 @@
 // The Notification Service Extension and the Contact Provider extension
 // link the same Rust library as the app (libpicacho.a), which calls
 // functions the app's Swift implements (src/ios.rs, src/ios/keys.rs,
-// src/ios/bridge.rs, src/manage/{translate,summarize}/system.rs,
+// src/ios/cards.rs, src/ios/bridge.rs, src/manage/{translate,summarize}/system.rs,
 // src/manage/speech/engine/apple.rs, src/manage/speech/dictation/apple.rs).
 // None of them is reached while a push is handled or contacts are listed;
 // these stand in for them
@@ -105,6 +105,29 @@ WEAK void picacho_ios_nfc_end(const uint8_t *error, size_t len) {
     (void)len;
 }
 
+// src/ios/cards.rs: no security key is plugged in here.
+WEAK bool picacho_ios_cards_available(void) { return false; }
+WEAK intptr_t picacho_ios_cards_slots(uint8_t *out, size_t cap) {
+    (void)out;
+    (void)cap;
+    return 0;
+}
+WEAK int64_t picacho_ios_cards_open(const uint8_t *name, size_t len) {
+    (void)name;
+    (void)len;
+    return 0;
+}
+WEAK intptr_t picacho_ios_cards_transmit(int64_t id, const uint8_t *apdu, size_t len,
+                                         uint8_t *out, size_t cap) {
+    (void)id;
+    (void)apdu;
+    (void)len;
+    (void)out;
+    (void)cap;
+    return -1;
+}
+WEAK void picacho_ios_cards_close(int64_t id) { (void)id; }
+
 // src/manage/translate/system.rs and src/manage/summarize/system.rs: the
 // system's models aren't offered here; a request is answered with nothing.
 WEAK bool picacho_translation_available(void) { return false; }
@@ -161,6 +184,16 @@ WEAK bool picacho_dictation_start(uint64_t id, const uint8_t *language, size_t l
     return false;
 }
 WEAK void picacho_dictation_stop(uint64_t id) { (void)id; }
+
+// src/manage/voice_note.rs: no recording in an extension.
+typedef void (*PicachoVoiceNoteCallback)(uint64_t id, int32_t kind, const float *samples,
+                                         size_t len, uint32_t rate);
+WEAK bool picacho_voice_note_start(uint64_t id, PicachoVoiceNoteCallback callback) {
+    (void)id;
+    (void)callback;
+    return false;
+}
+WEAK void picacho_voice_note_stop(uint64_t id) { (void)id; }
 
 // src/ios/scenes.rs: the extension has no windows, let alone scenes.
 WEAK bool picacho_ios_supports_multiple_windows(void) { return false; }

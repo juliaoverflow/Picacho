@@ -288,6 +288,9 @@ public final class PicachoActivity extends GpuiInputActivity {
         if (requestCode == Dictation.PERMISSION_REQUEST) {
             Dictation.permissionResult(grantResults);
         }
+        if (requestCode == VoiceRecorder.PERMISSION_REQUEST) {
+            VoiceRecorder.permissionResult(grantResults);
+        }
         if (requestCode == Bridge.PERMISSION_REQUEST) {
             Bridge.permissionResult(getApplicationContext());
         }
@@ -304,6 +307,7 @@ public final class PicachoActivity extends GpuiInputActivity {
         super.onResume();
         // NFC reader mode is the resumed activity's, and ends with a pause.
         SecurityKeys.resumed(this);
+        SmartCards.resumed(this);
     }
 
     /**

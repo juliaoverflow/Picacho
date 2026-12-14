@@ -1042,3 +1042,15 @@ manage-calendar-not-a-tuta-calendar = זה אינו לוח שנה של Tuta.
 manage-contacts-only-tuta-accounts = רק חשבונות Tuta שומרים כאן לוחות שנה ואנשי קשר בדרך הזו.
 
 manage-calendar-tuta-shares-to-read-or-change = ‏Tuta משתפת לוחות שנה לקריאה או לשינוי, לא רק פנוי/תפוס.
+manage-mail-move-stopped = נעצר.
+manage-mail-move-already-running = ההעברה הזו כבר פועלת.
+manage-mail-move-account-gone = אחד מהחשבונות של ההעברה הזו הוסר.
+manage-mail-move-source-unsupported = אי אפשר להעביר דואר מחשבון מהסוג הזה.
+manage-mail-move-destination-keeps-nothing = החשבון הזה שומר דואר במכשיר הזה, לא בשרת.
+manage-mail-move-no-folders = צריך לבחור לפחות תיקייה אחת.
+manage-mail-move-under-way = העברה מהחשבון הזה לא הסתיימה. קודם צריך להמשיך אותה או לשכוח אותה.
+manage-mail-move-nothing-kept = אין העברה להמשיך.
+manage-mail-move-filters-unsupported = לאחד מהחשבונות האלה אין מסנני שרת.
+manage-mail-move-filters-by-hand = המסננים של החשבון החדש נכתבו ידנית. יש להוסיף את הכללים האלה שם בעצמך.
+manage-mail-move-filters-other-app = החשבון החדש מריץ מסננים של אפליקציה אחרת. יש לקחת עליהם שליטה בהגדרות המסננים שלו קודם.
+manage-mail-move-filters-failed = מסננים: { $error }

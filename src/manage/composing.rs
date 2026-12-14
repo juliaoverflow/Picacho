@@ -108,6 +108,9 @@ pub struct ComposeOptions {
     /// How large pictures attached to new messages are sent (each
     /// message can choose otherwise).
     pub image_size: ImageSize,
+    /// Pictures are sent without their metadata (where a photo was taken,
+    /// the camera, comments), even those not made smaller.
+    pub strip_picture_details: bool,
     /// Where attachments too large to send go instead, shared as links.
     pub cloud: CloudStorage,
     /// Code blocks in formatted messages are sent colored by language, in
@@ -339,6 +342,7 @@ impl Default for ComposeOptions {
             spellcheck: true,
             markdown_shortcuts: true,
             image_size: ImageSize::Large,
+            strip_picture_details: true,
             cloud: CloudStorage::default(),
             highlight_code: true,
             code_theme: crate::manage::typeset::CodeTheme::default(),

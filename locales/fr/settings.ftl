@@ -507,6 +507,8 @@ settings-render-math-caption = Les équations entre $…$ ou \(…\) dans le tex
 settings-send-pictures-at = Envoyer les images à
 
 settings-send-pictures-at-caption = Les photos plus grandes que cela sont réduites à l'envoi, sans le lieu de prise de vue. Chaque message peut choisir autrement.
+settings-strip-picture-details = Retirer les détails des images
+settings-strip-picture-details-caption = Les images sont envoyées sans le lieu de prise de vue, l’appareil ni les commentaires. Leurs pixels ne changent pas.
 
 settings-large-attachments = Grosses pièces jointes
 
@@ -663,3 +665,31 @@ pim-move-moved-kept = { $n ->
        *[other] { $n } éléments déplacés ; la collection vide reste
     }
 pim-move-some-failed = Certains éléments n’ont pas pu être copiés : { $error }
+mail-move-title = Déplacer le courrier
+mail-move-caption = Copiez chaque dossier d’un compte vers un autre, avec ses marques et ses dates.
+mail-move-from = De
+mail-move-to = Vers
+mail-move-none-to-move-out = Aucun de vos comptes ne garde de courrier déplaçable.
+mail-move-nowhere = Aucun autre compte ne garde le courrier sur un serveur.
+mail-move-listing = Liste des dossiers…
+mail-move-folders = Dossiers
+mail-move-folders-caption = Le courrier déjà présent n’est pas recopié.
+mail-move-remove = Retirer de l’ancien compte
+mail-move-remove-caption = Chaque message, une fois copié. Sur Gmail, les libellés sont retirés et Tous les messages va dans la corbeille.
+mail-move-filters = Copier les filtres du serveur
+mail-move-filters-caption = Les règles que le nouveau serveur ne sait pas suivre sont ignorées. La réponse d’absence n’est pas copiée.
+mail-move-copy = Copier
+mail-move-move = Déplacer
+mail-move-confirm-title = Déplacer ce courrier ?
+mail-move-confirm-body = Le courrier des dossiers choisis passe de { $from } à { $to }.
+mail-move-route = De { $from } à { $to }
+mail-move-running = { $folder } : { $handled } sur { $total }
+mail-move-outcome = Copiés : { $copied }. Déjà là : { $already }. Laissés de côté : { $skipped }.
+mail-move-outcome-with-filters = { $mail } Filtres copiés : { $copied }. Déjà présents : { $already }. Ignorés : { $skipped }.
+mail-move-copying-filters = Copie des filtres…
+mail-move-stopped = Arrêté. { $outcome }
+mail-move-stopped-short = Arrêté avant la fin : { $error }
+mail-move-resume = Reprendre
+mail-move-forget = Oublier
+mail-move-dismiss = Fermer
+mail-move-removed-account = Un compte supprimé

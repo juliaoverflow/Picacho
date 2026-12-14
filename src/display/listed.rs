@@ -47,6 +47,8 @@ const PENDING: u8 = 1 << 2;
 const ATTACHMENTS: u8 = 1 << 3;
 /// Pinned at its server (`Mail::pinned`).
 const PINNED: u8 = 1 << 6;
+/// From a subscription (`subscriptions::offers`).
+const SUBSCRIPTION: u8 = 1 << 7;
 /// Two bits: `Priority` as 0 (low), 1 (normal) or 2 (high).
 const PRIORITY_SHIFT: u8 = 4;
 
@@ -77,6 +79,7 @@ impl ListEntry {
                 | flag(m.pending, PENDING)
                 | flag(m.has_attachments(), ATTACHMENTS)
                 | flag(m.pinned(), PINNED)
+                | flag(crate::manage::subscriptions::offers(m), SUBSCRIPTION)
                 | (priority(m.priority()) << PRIORITY_SHIFT),
         }
     }
@@ -126,6 +129,10 @@ impl ListEntry {
     /// counts pins kept here too.
     pub(super) fn pinned_at_server(&self) -> bool {
         self.flags & PINNED != 0
+    }
+    /// From a subscription (`subscriptions::offers`).
+    pub(super) fn subscription(&self) -> bool {
+        self.flags & SUBSCRIPTION != 0
     }
     /// Its priority, as 0 (low), 1 (normal) or 2 (high).
     pub(super) fn priority(&self) -> u8 {

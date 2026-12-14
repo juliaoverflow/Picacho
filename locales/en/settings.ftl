@@ -526,6 +526,10 @@ settings-send-pictures-at = Send pictures at
 
 settings-send-pictures-at-caption = Photos larger than this are made smaller as they’re sent, without where they were taken. Each message can choose otherwise.
 
+settings-strip-picture-details = Remove picture details
+
+settings-strip-picture-details-caption = Pictures are sent without where they were taken, the camera and comments. Their pixels stay the same.
+
 settings-large-attachments = Large attachments
 settings-backup-sync = Backup & Sync
 
@@ -671,3 +675,34 @@ pim-move-moved-kept = { $n ->
        *[other] Moved { $n } items; the empty collection stays
     }
 pim-move-some-failed = Some items couldn't be copied: { $error }
+mail-move-title = Move Mail
+# Settings → Backup & Sync. Moves mail between two of the person's accounts.
+mail-move-caption = Copy every folder of one account to another, keeping marks and dates.
+mail-move-from = From
+mail-move-to = To
+mail-move-none-to-move-out = None of your accounts keeps mail that can be moved out.
+mail-move-nowhere = No other account keeps mail on a server.
+mail-move-listing = Listing folders…
+mail-move-folders = Folders
+mail-move-folders-caption = Mail already there isn't copied again.
+mail-move-remove = Remove from the old account
+mail-move-remove-caption = Each message, once it's copied. On Gmail, labels come off and All Mail goes to Trash.
+mail-move-filters = Copy server filters
+mail-move-filters-caption = Rules the new server can't follow are left out. The away reply stays.
+mail-move-copy = Copy
+mail-move-move = Move
+mail-move-confirm-title = Move this mail?
+mail-move-confirm-body = Mail in the chosen folders moves from { $from } to { $to }.
+mail-move-route = From { $from } to { $to }
+# While a move runs: the folder, messages handled so far, and how many it has.
+mail-move-running = { $folder }: { $handled } of { $total }
+mail-move-outcome = Copied: { $copied }. Already there: { $already }. Left out: { $skipped }.
+# $mail is mail-move-outcome; the rest count filter rules.
+mail-move-outcome-with-filters = { $mail } Filters copied: { $copied }. Already there: { $already }. Left out: { $skipped }.
+mail-move-copying-filters = Copying filters…
+mail-move-stopped = Stopped. { $outcome }
+mail-move-stopped-short = Stopped short: { $error }
+mail-move-resume = Resume
+mail-move-forget = Forget
+mail-move-dismiss = Dismiss
+mail-move-removed-account = A removed account

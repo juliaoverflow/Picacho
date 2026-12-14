@@ -81,3 +81,37 @@ security-keys-piv-yubikey = YubiKey { $serial }
 security-keys-piv-card = بطاقة PIV { $serial }
 
 security-keys-already-added = شهادات مفاتيح الأمان المتصلة مضافة بالفعل. لإضافة مفتاح آخر، صِله بالجهاز.
+
+security-keys-no-answer = توقف مفتاح الأمان عن الاستجابة.
+
+security-keys-connection-lost = انقطع الاتصال بمفتاح الأمان. صِله مرة أخرى.
+
+security-keys-reader-error = أبلغ قارئ البطاقات عن خطأ ({ $code }).
+
+security-keys-reader-unsupported = قارئ البطاقات هذا غير مدعوم. مفاتيح الأمان مثل YubiKey وNitrokey مدعومة.
+
+security-keys-busy = مفتاح الأمان مشغول. حاول مرة أخرى.
+
+security-keys-cancelled = أُلغي.
+
+security-keys-hold-to-device = قرّب مفتاح الأمان من أعلى جهاز iPhone.
+
+security-keys-none-found = لم يُعثر على مفتاح أمان. قرّبه من الهاتف أو صِله، ثم حاول مرة أخرى.
+
+security-keys-none-found-nfc-off = لم يُعثر على مفتاح أمان. صِله، أو شغّل NFC وقرّبه من الهاتف.
+
+security-keys-waiting-hold = ضع مفتاح الأمان مسطحًا على ظهر الهاتف، أو صِله.
+
+security-keys-waiting-plug-in = صِل مفتاح الأمان.
+
+security-keys-cancel = إلغاء
+
+security-keys-openpgp-cards-caption-phone = YubiKey وNitrokey وبطاقات OpenPGP الأخرى، موصولة أو مقرّبة من الهاتف. يُبحث عن شهادة مفتاحك هنا، أو في عنوان URL الخاص بالبطاقة، أو على keys.openpgp.org.
+
+security-keys-piv = شهادات S/MIME (PIV)
+
+security-keys-piv-caption-phone = شهادات S/MIME على PIV في YubiKey أو على بطاقة PIV أخرى، موصولة أو مقرّبة من الهاتف.
+
+security-keys-read-with-key = القراءة بمفتاح الأمان
+
+security-keys-message-needs-tap = هذه الرسالة مشفّرة لمفتاح الأمان الخاص بك. صِله أو قرّبه من الهاتف لقراءتها.

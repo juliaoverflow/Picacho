@@ -7,6 +7,7 @@
 //! protocol's own way of adding a message (IMAP APPEND, JMAP Email/import,
 //! Proton's import), so they are kept on the server like any other mail; a
 //! POP3 account keeps them on this computer.
+use super::connection::Arrived;
 use super::*;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -709,7 +710,12 @@ impl Backend {
             Provider::Jmap => self.with_jmap(a, |s| {
                 let places = self.jmap_places(a, s, false)?;
                 let target = super::jmap::mailbox_id(&places, mailbox)?;
-                s.import(raw, &[&target], &item.keywords()).map(|_| ())
+                let at = match item.received {
+                    Arrived::At(t) => Some(crate::sync::jmap::utc_date(t)),
+                    _ => None,
+                };
+                s.import_received(raw, &[&target], &item.keywords(), at.as_deref())
+                    .map(|_| ())
             }),
             _ if a.zero_access() => {
                 let flags: Vec<String> = item
@@ -888,7 +894,12 @@ impl Backend {
 
     /// Adds several messages to `mailbox` on an IMAP server in one command
     /// where it can (MULTIAPPEND): all are added, or none.
-    fn import_batch(&self, a: &Account, mailbox: &Mailbox, raws: &[Imported]) -> Result<()> {
+    pub(super) fn import_batch(
+        &self,
+        a: &Account,
+        mailbox: &Mailbox,
+        raws: &[Imported],
+    ) -> Result<()> {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.with_imap(a, |c| {
@@ -896,7 +907,7 @@ impl Backend {
             let wire = c.wire(&remote);
             let flags: Vec<Vec<imap::types::Flag<'static>>> =
                 raws.iter().map(Imported::flags).collect();
-            let items: Vec<(&[u8], &[imap::types::Flag<'_>], Option<i64>)> = raws
+            let items: Vec<(&[u8], &[imap::types::Flag<'_>], Arrived)> = raws
                 .iter()
                 .zip(&flags)
                 .map(|(m, f)| (&m.raw[..], &f[..], m.received))
@@ -926,20 +937,28 @@ impl Backend {
     }
 }
 
+/// A message's read, answered and starred marks on its server.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ServerMarks {
+    pub(super) read: bool,
+    pub(super) answered: bool,
+    pub(super) flagged: bool,
+}
+
 /// A message to import, with the marks its mbox file gave it.
 pub(super) struct Imported {
     raw: Vec<u8>,
     status: MboxStatus,
-    /// When it arrived, from its `From ` line, for an APPEND date where
-    /// the message has no usable Date.
-    received: Option<i64>,
+    /// When it arrived: from its `From ` line, for an APPEND date where
+    /// the message has no usable Date, or another server's.
+    received: Arrived,
 }
 impl From<MboxMessage> for Imported {
     fn from(m: MboxMessage) -> Self {
         Self {
             status: m.status.unwrap_or_else(|| MboxStatus::of(&m.raw)),
             raw: m.raw,
-            received: m.received,
+            received: m.received.into(),
         }
     }
 }
@@ -956,7 +975,23 @@ impl Imported {
                 deleted: false,
                 draft: false,
             },
-            received: (m.date > 0).then_some(m.date),
+            received: (m.date > 0).then_some(m.date).into(),
+        }
+    }
+    /// A message from another account's server, with its marks there and
+    /// when it arrived there (`at`, its INTERNALDATE).
+    pub(super) fn of_server(raw: Vec<u8>, marks: ServerMarks, at: Option<i64>) -> Self {
+        Self {
+            raw,
+            status: MboxStatus {
+                known: true,
+                read: marks.read,
+                answered: marks.answered,
+                flagged: marks.flagged,
+                deleted: false,
+                draft: false,
+            },
+            received: at.map_or(Arrived::Unknown, Arrived::At),
         }
     }
     /// Read where the file says so, or says nothing (as imports always

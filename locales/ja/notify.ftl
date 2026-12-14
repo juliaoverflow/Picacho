@@ -72,3 +72,9 @@ notify-its-in-the-outbox-2 = { $subject }: { $error } 送信トレイで待機�
 notify-picacho-is-locked-with-a-security-key = Picacho はセキュリティキーでロックされています
 
 notify-open-picacho-and-unlock-it = Picacho を開いてセキュリティキーでロックを解除するまで、メールは確認されません。
+
+notify-keep-in-touch = 連絡を保つ
+notify-keep-in-touch-one = { $name } さんに連絡する時期です
+notify-keep-in-touch-many = 連絡する時期の人が { $count } 人います
+notify-keep-in-touch-someone = 連絡を保っている人に連絡する時期です
+notify-contacts = 連絡先

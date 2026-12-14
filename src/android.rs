@@ -929,6 +929,90 @@ pub fn dictation_stop(id: u64) {
     });
 }
 
+/// Starts recording voice note session `id`, in place of any
+/// (`VoiceRecorder.start`); what it hears comes back through
+/// `Native.voiceNoteSamples` and `Native.voiceNoteEvent`. False where it
+/// couldn't be asked.
+pub fn voice_note_start(id: u64) -> bool {
+    let Ok(id) = i64::try_from(id) else {
+        return false;
+    };
+    call_java("VoiceRecorder.start", |env, java| {
+        env.call_static_method(
+            &java.voice_recorder,
+            jni_str!("start"),
+            jni_sig!("(Landroid/content/Context;J)Z"),
+            &[JValue::Object(java.context.as_obj()), JValue::Long(id)],
+        )?
+        .z()
+    })
+    .unwrap_or(false)
+}
+
+/// Stops voice note session `id` (`VoiceRecorder.stop`).
+pub fn voice_note_stop(id: u64) {
+    let Ok(id) = i64::try_from(id) else {
+        return;
+    };
+    with_java("VoiceRecorder.stop", |env, java| {
+        env.call_static_method(
+            &java.voice_recorder,
+            jni_str!("stop"),
+            jni_sig!("(J)V"),
+            &[JValue::Long(id)],
+        )?;
+        Ok(())
+    });
+}
+
+/// `Native.voiceNoteSamples(id, pcm, length, rate)`: 16-bit mono PCM a
+/// voice note's recording heard (`manage::voice_note`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_tech_pinal_picacho_Native_voiceNoteSamples<'caller>(
+    env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    id: jni::sys::jlong,
+    pcm: JByteArray<'caller>,
+    length: jni::sys::jint,
+    rate: jni::sys::jint,
+) {
+    native(env, |env| {
+        let (Ok(id), Ok(rate), Ok(length)) = (
+            u64::try_from(id),
+            u32::try_from(rate),
+            usize::try_from(length),
+        ) else {
+            return Ok(());
+        };
+        let bytes = env.convert_byte_array(&pcm)?;
+        let samples: Vec<f32> = bytes[..length.min(bytes.len())]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| f32::from(i16::from_le_bytes(*b)) / 32768.)
+            .collect();
+        crate::manage::voice_note::heard(id, rate, &samples);
+        Ok(())
+    });
+}
+
+/// `Native.voiceNoteEvent(id, kind)`: a voice note's recording let go of
+/// the microphone (`manage::voice_note::ended`).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_tech_pinal_picacho_Native_voiceNoteEvent<'caller>(
+    env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    id: jni::sys::jlong,
+    kind: jni::sys::jint,
+) {
+    native(env, |_| {
+        if let Ok(id) = u64::try_from(id) {
+            crate::manage::voice_note::ended(id, kind);
+        }
+        Ok(())
+    });
+}
+
 /// `Native.dictationEvent(id, kind, text)`: what a dictation session heard
 /// (`manage::speech::dictation`).
 #[unsafe(no_mangle)]
@@ -1921,6 +2005,8 @@ struct Java {
     keys: Global<JClass<'static>>,
     /// Passkeys, through Android's Credential Manager.
     passkeys: Global<JClass<'static>>,
+    /// OpenPGP cards and PIV keys over USB and NFC (`SmartCards`).
+    cards: Global<JClass<'static>>,
     /// Opens links in the browser (or mail app).
     browser: Global<JClass<'static>>,
     /// "Save as", with the system's document picker.
@@ -1947,6 +2033,8 @@ struct Java {
     speech: Global<JClass<'static>>,
     /// Dictating a message (`Dictation`).
     dictation: Global<JClass<'static>>,
+    /// Recording voice notes (`VoiceRecorder`).
+    voice_recorder: Global<JClass<'static>>,
     /// The phone's own apps, both ways (`Bridge`).
     bridge: Global<JClass<'static>>,
     /// Apps set up for the CalDAV/CardDAV server (`DavSetup`).
@@ -2041,6 +2129,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_attach<'caller>(
         let verify = env.find_class(jni_str!("tech/pinal/picacho/VerifyActivity"))?;
         let keys = env.find_class(jni_str!("tech/pinal/picacho/SecurityKeys"))?;
         let passkeys = env.find_class(jni_str!("tech/pinal/picacho/Passkeys"))?;
+        let cards = env.find_class(jni_str!("tech/pinal/picacho/SmartCards"))?;
         let browser = env.find_class(jni_str!("tech/pinal/picacho/Browser"))?;
         let save_file = env.find_class(jni_str!("tech/pinal/picacho/SaveFile"))?;
         let print_file = env.find_class(jni_str!("tech/pinal/picacho/PrintFile"))?;
@@ -2054,6 +2143,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_attach<'caller>(
         let accessibility = env.find_class(jni_str!("tech/pinal/picacho/Accessibility"))?;
         let speech = env.find_class(jni_str!("tech/pinal/picacho/Speech"))?;
         let dictation = env.find_class(jni_str!("tech/pinal/picacho/Dictation"))?;
+        let voice_recorder = env.find_class(jni_str!("tech/pinal/picacho/VoiceRecorder"))?;
         let bridge = env.find_class(jni_str!("tech/pinal/picacho/Bridge"))?;
         let dav_setup = env.find_class(jni_str!("tech/pinal/picacho/DavSetup"))?;
         let package = env
@@ -2088,6 +2178,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_attach<'caller>(
             verify: env.new_global_ref(&verify)?,
             keys: env.new_global_ref(&keys)?,
             passkeys: env.new_global_ref(&passkeys)?,
+            cards: env.new_global_ref(&cards)?,
             browser: env.new_global_ref(&browser)?,
             save_file: env.new_global_ref(&save_file)?,
             print_file: env.new_global_ref(&print_file)?,
@@ -2101,6 +2192,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_attach<'caller>(
             accessibility: env.new_global_ref(&accessibility)?,
             speech: env.new_global_ref(&speech)?,
             dictation: env.new_global_ref(&dictation)?,
+            voice_recorder: env.new_global_ref(&voice_recorder)?,
             bridge: env.new_global_ref(&bridge)?,
             dav_setup: env.new_global_ref(&dav_setup)?,
             package,
@@ -2279,6 +2371,7 @@ pub extern "system" fn Java_tech_pinal_picacho_Native_shutdown<'caller>(
     });
 }
 
+pub(crate) mod cards;
 mod keys;
 mod requests;
 

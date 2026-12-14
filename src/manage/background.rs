@@ -143,6 +143,9 @@ pub enum Announcement<'a> {
         subject: &'a str,
         count: usize,
     },
+    /// People kept in touch with are due: the most overdue's name (or
+    /// address), and how many.
+    KeepInTouch { name: &'a str, count: usize },
     /// A scheduled message went, or one waiting in the Outbox (`outbox`).
     ScheduledSent {
         account: &'a str,
@@ -485,6 +488,7 @@ pub fn check_once(backend: Arc<Backend>, announce: &Announce, cancel: Arc<Atomic
         return false;
     }
     remind_follow_ups(&shared, &accounts, &mut later, &mut codes, announce);
+    nudge_keep_in_touch(&shared, &mut later, announce);
     upkeep(&shared);
     // Mail a delivery surfaced while Picacho slept, before the checks.
     deliver(&shared, &mut codes, announce);
@@ -846,6 +850,13 @@ fn run(
             return;
         }
         remind_follow_ups(shared, &accounts, &mut later, &mut codes, &announce);
+        nudge_keep_in_touch(shared, &mut later, &announce);
+        // Answers to meeting polls; a settled poll's invitation goes out.
+        if let Ok(check) = backend.check_meeting_polls() {
+            for (title, why) in check.failed {
+                eprintln!("Picacho: the meeting poll {title:?} couldn't be sent: {why}");
+            }
+        }
         upkeep(shared);
         // Mail a delivery surfaced, announced before the checks; the
         // widgets' and the app icon's counts follow.
@@ -1131,6 +1142,35 @@ struct Later {
     /// Each account's mail as last looked through for replies to what it
     /// waits on (`Backend::list_revision`), and when.
     replies: HashMap<String, ((u64, u64), Instant)>,
+    /// When keep-in-touch reminders were last looked at.
+    touch: Option<Instant>,
+}
+
+/// How often the monitor looks for people to keep in touch with.
+const TOUCH_EVERY: Duration = Duration::from_secs(30 * 60);
+
+/// Nudges about people kept in touch with who are due
+/// (`MailApp::keep_in_touch_tick`), now and then. Only the cache is read.
+fn nudge_keep_in_touch(shared: &Shared, later: &mut Later, announce: &Announce) {
+    if later.touch.is_some_and(|t| t.elapsed() < TOUCH_EVERY) || shared.stopped() {
+        return;
+    }
+    later.touch = Some(Instant::now());
+    let now = chrono::Utc::now().timestamp();
+    let Ok((nudged, _)) = shared.backend.claim_nudges(now) else {
+        return;
+    };
+    if let Some(first) = nudged.first() {
+        let c = &first.cadence;
+        announce(Announcement::KeepInTouch {
+            name: if c.name.is_empty() {
+                &c.address
+            } else {
+                &c.name
+            },
+            count: nudged.len(),
+        });
+    }
 }
 
 /// How often the monitor looks for replies to what's waited on even when

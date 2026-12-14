@@ -266,3 +266,48 @@ contacts-ldap-live-hint = 输入收件人时，除了保留在这部设备上的
 contacts-ldap-live-on = 输入时会向目录查找。
 
 contacts-ldap-live-off = 输入时不再向目录查找。
+
+crm-people = 联系人
+crm-companies = 公司
+crm-keep-in-touch = 保持联系
+crm-keep-in-touch-due = 保持联系 · { $count } 位待联系
+crm-cadence-7 = 每周
+crm-cadence-14 = 每 2 周
+crm-cadence-30 = 每月
+crm-cadence-90 = 每 3 个月
+crm-cadence-180 = 每 6 个月
+crm-cadence-365 = 每年
+crm-cadence-other = { $days ->
+       *[other] 每 { $days } 天
+    }
+crm-off = 关闭
+crm-never-written = 尚未发过邮件
+crm-last-written = { $days ->
+        [0] 今天发过邮件
+        [1] 昨天发过邮件
+       *[other] { $days } 天前发过邮件
+    }
+crm-due-today = 今天到期
+crm-overdue = { $days ->
+       *[other] 已逾期 { $days } 天
+    }
+crm-due-in = { $days ->
+       *[other] { $days } 天后到期
+    }
+crm-snooze = 推迟一周
+crm-done = 标记为已联系
+crm-stop = 不再保持联系
+crm-keep-in-touch-empty = 还没有人。请在联系人中选择联系频率。
+crm-no-companies = 还没有公司。输入域名即可打开。
+crm-open-domain = 打开 { $domain }
+crm-people-count = { $count ->
+       *[other] { $count } 人
+    }
+crm-everyone-at = { $domain } 的所有人
+crm-all-companies = 所有公司
+crm-conversations = 会话
+crm-meetings = 会议
+crm-company-no-people = 还没有人
+crm-company-no-mail = 没有往来邮件
+crm-company-no-attachments = 没有共享的附件
+crm-company-no-meetings = 没有与他们的会议

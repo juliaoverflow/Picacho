@@ -4774,6 +4774,11 @@ impl Backend {
         self.save_events(events)?;
         Ok(count)
     }
+    /// Invites `event`'s guests by mail from `a`, the event kept in no
+    /// calendar here (a meeting poll settled without one).
+    pub(crate) fn mail_invitation(&self, a: &Account, event: &Event) -> Result<usize> {
+        self.invite(a, event, &[], false)
+    }
     /// Tells an event's guests it's cancelled (before deleting it).
     pub fn cancel_invitations(&self, a: &Account, uid: &str) -> Result<usize> {
         if let Some(id) = self.route_event(uid) {

@@ -308,3 +308,58 @@ contacts-ldap-live-hint = Запрашивать у каталога людей 
 contacts-ldap-live-on = Каталог опрашивается при вводе.
 
 contacts-ldap-live-off = Каталог больше не опрашивается при вводе.
+
+crm-people = Люди
+crm-companies = Компании
+crm-keep-in-touch = Поддерживать связь
+crm-keep-in-touch-due = Поддерживать связь · { $count } пора
+crm-cadence-7 = Раз в неделю
+crm-cadence-14 = Раз в 2 недели
+crm-cadence-30 = Раз в месяц
+crm-cadence-90 = Раз в 3 месяца
+crm-cadence-180 = Раз в 6 месяцев
+crm-cadence-365 = Раз в год
+crm-cadence-other = { $days ->
+        [one] Каждые { $days } день
+        [few] Каждые { $days } дня
+       *[other] Каждые { $days } дней
+    }
+crm-off = Выкл.
+crm-never-written = Писем ещё не было
+crm-last-written = { $days ->
+        [0] Последнее письмо сегодня
+        [1] Последнее письмо вчера
+        [one] Последнее письмо { $days } день назад
+        [few] Последнее письмо { $days } дня назад
+       *[other] Последнее письмо { $days } дней назад
+    }
+crm-due-today = Пора сегодня
+crm-overdue = { $days ->
+        [one] Просрочено на { $days } день
+        [few] Просрочено на { $days } дня
+       *[other] Просрочено на { $days } дней
+    }
+crm-due-in = { $days ->
+        [one] Через { $days } день
+        [few] Через { $days } дня
+       *[other] Через { $days } дней
+    }
+crm-snooze = Отложить на неделю
+crm-done = Отметить: на связи
+crm-stop = Больше не напоминать
+crm-keep-in-touch-empty = Пока никого. Выберите у контакта, как часто поддерживать связь.
+crm-no-companies = Компаний пока нет. Введите домен, чтобы открыть компанию.
+crm-open-domain = Открыть { $domain }
+crm-people-count = { $count ->
+        [one] { $count } человек
+        [few] { $count } человека
+       *[other] { $count } человек
+    }
+crm-everyone-at = Все из { $domain }
+crm-all-companies = Все компании
+crm-conversations = Переписка
+crm-meetings = Встречи
+crm-company-no-people = Пока никого
+crm-company-no-mail = Писем с ними нет
+crm-company-no-attachments = Общих вложений нет
+crm-company-no-meetings = Встреч с ними нет

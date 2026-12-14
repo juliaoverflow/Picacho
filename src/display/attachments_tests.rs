@@ -390,6 +390,10 @@ fn the_contact_panel_shows_the_person_their_mail_files_and_card(cx: &mut TestApp
     assert!(cx.debug_bounds("contact-panel-mail-0").is_some());
     assert!(cx.debug_bounds("contact-panel-attachment-1").is_some());
     assert!(cx.debug_bounds("contact-panel-browse").is_some());
+    // Her company's page, and how often to keep in touch.
+    assert!(cx.debug_bounds("contact-panel-company").is_some());
+    assert!(cx.debug_bounds("contact-panel-last-written").is_some());
+    assert!(cx.debug_bounds("contact-panel-cadence-30").is_some());
     // Kept open for the next message, and the person follows it.
     act(&view, Action::Select(format!("{first}:minutes")), cx);
     frame(cx);

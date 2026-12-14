@@ -10,7 +10,7 @@
 //! Each reader with a card is offered to openpgp-card as a `CardBackend`;
 //! APDUs go through `SCardTransmit` inside a PC/SC transaction, so other
 //! programs (GnuPG's scdaemon) can share the card between operations.
-// Phones have no PC/SC: only `cards`, saying so, is used there. The
+// Phones have no PC/SC: `cards` hands over `phone_cards`' there. The
 // platforms' DWORD is u32 on some, so casts to it are needed only on others.
 #![cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 #![allow(clippy::unnecessary_cast)]
@@ -231,11 +231,22 @@ pub fn cards() -> Result<Vec<Box<dyn CardBackend + Send + Sync>>, SmartcardError
     Ok(out)
 }
 
+/// The keys plugged in or held to the phone (`phone_cards`).
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub fn cards() -> Result<Vec<Box<dyn CardBackend + Send + Sync>>, SmartcardError> {
-    Err(SmartcardError::ContextError(
-        t!("security-keys-not-on-this-device").into(),
-    ))
+    super::phone_cards::cards()
+}
+
+/// What went wrong reaching cards, in words: the reason alone, without
+/// card-backend's "Failed to …" around it.
+pub fn said(e: SmartcardError) -> anyhow::Error {
+    match e {
+        SmartcardError::ContextError(s)
+        | SmartcardError::ReaderError(s)
+        | SmartcardError::SmartCardConnectionError(s)
+        | SmartcardError::Error(s) => anyhow::anyhow!(s),
+        e => anyhow::anyhow!("{e}"),
+    }
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

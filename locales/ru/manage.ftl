@@ -1729,3 +1729,15 @@ manage-calendar-not-a-tuta-calendar = Это не календарь Tuta.
 manage-contacts-only-tuta-accounts = Только аккаунты Tuta хранят здесь календари и контакты таким образом.
 
 manage-calendar-tuta-shares-to-read-or-change = Tuta делится календарями для чтения или изменения, но не только сведениями о занятости.
+manage-mail-move-stopped = Остановлено.
+manage-mail-move-already-running = Этот перенос уже идёт.
+manage-mail-move-account-gone = Одна из учётных записей этого переноса удалена.
+manage-mail-move-source-unsupported = Из учётной записи такого типа почту перенести нельзя.
+manage-mail-move-destination-keeps-nothing = Эта учётная запись хранит почту на устройстве, а не на сервере.
+manage-mail-move-no-folders = Выберите хотя бы одну папку.
+manage-mail-move-under-way = Перенос из этой учётной записи не завершён. Сначала продолжите или забудьте его.
+manage-mail-move-nothing-kept = Нет переноса, который можно продолжить.
+manage-mail-move-filters-unsupported = У одного из этих аккаунтов нет фильтров на сервере.
+manage-mail-move-filters-by-hand = Фильтры нового аккаунта написаны вручную. Добавьте эти правила туда сами.
+manage-mail-move-filters-other-app = В новом аккаунте работают фильтры другого приложения. Сначала заберите их в его настройках фильтров.
+manage-mail-move-filters-failed = Фильтры: { $error }

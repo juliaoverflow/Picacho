@@ -125,3 +125,29 @@ subscriptions-back-to-the-list = @Volver a la lista
 subscriptions-subscriptions-2 = Suscripciones › { $name }
 
 subscriptions-last-email = Último correo { $date }
+
+# The stream of newsletters from the Inbox, read one article at a time
+subscriptions-reading = Lectura
+
+# Button over the subscriptions that opens Reading
+subscriptions-read = Leer
+
+subscriptions-read-newsletters = Leer boletines
+
+subscriptions-back-to-reading = @Volver a Lectura
+
+subscriptions-reading-archive = @Archivar
+
+subscriptions-reading-nothing = No hay boletines esperando en la bandeja de entrada
+
+subscriptions-reading-no-subject = (Sin asunto)
+
+subscriptions-reading-articles = { $count ->
+        [one] { $shown } artículo
+       *[other] { $shown } artículos
+    } · { $unread } sin leer
+
+# Switch in Reading and in Settings → Rules & Layout; off at first
+subscriptions-reading-hide-inbox = Ocultar boletines de la bandeja de entrada
+
+subscriptions-reading-hide-inbox-caption = Los boletines de remitentes a los que estás suscrito solo aparecen en Lectura.

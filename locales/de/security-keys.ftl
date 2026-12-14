@@ -128,3 +128,37 @@ security-keys-piv-yubikey = YubiKey { $serial }
 security-keys-piv-card = PIV-Karte { $serial }
 
 security-keys-already-added = Die Zertifikate der angeschlossenen Sicherheitsschlüssel sind bereits hinzugefügt. Um einen weiteren Schlüssel hinzuzufügen, schließen Sie ihn an.
+
+security-keys-no-answer = Der Sicherheitsschlüssel antwortet nicht mehr.
+
+security-keys-connection-lost = Die Verbindung zum Sicherheitsschlüssel ist abgebrochen. Verbinden Sie ihn erneut.
+
+security-keys-reader-error = Das Kartenlesegerät hat einen Fehler gemeldet ({ $code }).
+
+security-keys-reader-unsupported = Dieses Kartenlesegerät wird nicht unterstützt. Sicherheitsschlüssel wie YubiKey oder Nitrokey schon.
+
+security-keys-busy = Der Sicherheitsschlüssel ist beschäftigt. Versuchen Sie es erneut.
+
+security-keys-cancelled = Abgebrochen.
+
+security-keys-hold-to-device = Halten Sie Ihren Sicherheitsschlüssel an den oberen Rand Ihres iPhone.
+
+security-keys-none-found = Kein Sicherheitsschlüssel gefunden. Halten Sie ihn an das Telefon oder stecken Sie ihn ein und versuchen Sie es erneut.
+
+security-keys-none-found-nfc-off = Kein Sicherheitsschlüssel gefunden. Stecken Sie ihn ein, oder schalten Sie NFC ein und halten Sie ihn an das Telefon.
+
+security-keys-waiting-hold = Halten Sie den Sicherheitsschlüssel flach an die Rückseite des Telefons, oder stecken Sie ihn ein.
+
+security-keys-waiting-plug-in = Stecken Sie Ihren Sicherheitsschlüssel ein.
+
+security-keys-cancel = Abbrechen
+
+security-keys-openpgp-cards-caption-phone = YubiKey, Nitrokey und andere OpenPGP-Karten, eingesteckt oder an das Telefon gehalten. Das Zertifikat Ihres Schlüssels wird hier, unter der URL der Karte oder auf keys.openpgp.org gesucht.
+
+security-keys-piv = S/MIME-Zertifikate (PIV)
+
+security-keys-piv-caption-phone = S/MIME-Zertifikate im PIV eines YubiKey oder auf einer anderen PIV-Karte, eingesteckt oder an das Telefon gehalten.
+
+security-keys-read-with-key = Mit Sicherheitsschlüssel lesen
+
+security-keys-message-needs-tap = Diese Nachricht ist für Ihren Sicherheitsschlüssel verschlüsselt. Stecken Sie ihn ein oder halten Sie ihn an das Telefon, um sie zu lesen.

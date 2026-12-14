@@ -420,7 +420,7 @@ migration-sync-reading-caption = Sprache, Sortierung, Linkbereinigung und Warnun
 
 migration-sync-organizing = Regeln & Posteingangskontrolle
 
-migration-sync-organizing-caption = Regeln, blockierte Absender, gespeicherte Suchen, VIPs, der Filter für neue Absender und Posteingangskategorien.
+migration-sync-organizing-caption = Regeln, blockierte Absender, gespeicherte Suchen, VIPs, der Filter für neue Absender, Posteingangskategorien und In-Kontakt-bleiben-Erinnerungen.
 
 migration-sync-last = Zuletzt synchronisiert { $when }
 

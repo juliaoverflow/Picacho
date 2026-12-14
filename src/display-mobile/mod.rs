@@ -68,6 +68,12 @@ pub(super) const SPLIT_LIST: f32 = 360.;
 pub(super) const TABLET_SIDE: f32 = 600.;
 /// How long screens take to slide in.
 const PUSH: Duration = Duration::from_millis(260);
+/// On a tablet whose window is at least this wide, an event, task or
+/// contact editor opens beside Calendar, Tasks, Contacts or Notes, the view
+/// keeping the rest; narrower, it covers the screen as on a phone.
+const EDITOR_BESIDE: f32 = 960.;
+/// The editor's width beside a view.
+const EDITOR_PANE: f32 = 400.;
 
 /// Whether this build shows the phone presentation on a desktop: as
 /// Settings → Developer chose, else as `PICACHO_MOBILE` says.
@@ -184,9 +190,18 @@ pub(super) struct Mobile {
     /// Stands in for the system's insets in tests.
     #[cfg(test)]
     pub(super) fake_insets: Option<Insets>,
+    /// On a split screen, the open composer covers it rather than sitting
+    /// beside the list (its expand button).
+    pub(super) composer_full: bool,
+    /// The open editor sits beside the view this frame
+    /// (`mobile_editor_beside`), not covering it.
+    pub(super) editor_beside: bool,
     /// Stands in for the system's word on a hardware keyboard in tests.
     #[cfg(test)]
     pub(super) fake_hardware_keyboard: Option<bool>,
+    /// Stands in for whether this phone reaches security keys, in tests.
+    #[cfg(test)]
+    pub(super) fake_phone_keys: Option<bool>,
 }
 
 impl Mobile {
@@ -235,10 +250,14 @@ impl Mobile {
             filters_scroll: ScrollHandle::new(),
             categories_scroll: ScrollHandle::new(),
             mail_file: None,
+            composer_full: false,
+            editor_beside: false,
             #[cfg(test)]
             fake_insets: None,
             #[cfg(test)]
             fake_hardware_keyboard: None,
+            #[cfg(test)]
+            fake_phone_keys: None,
         }
     }
 }
@@ -439,12 +458,33 @@ impl MailApp {
         } else {
             0.
         };
+        // An editor beside the view takes its room from the view's panes.
+        let editor_beside = self.mobile_editor_beside(screen);
+        self.mobile.editor_beside = editor_beside;
+        if editor_beside {
+            self.mobile.pane_room = (self.mobile.pane_room - EDITOR_PANE).max(0.);
+        }
         self.follow_split_slide(screen);
         let content = match screen {
             Screen::Setup => self.mobile_setup(insets, window, cx),
             Screen::Settings => self.mobile_settings(insets, window, cx),
             Screen::Subscriptions => self.mobile_subscriptions(insets, window, cx),
             Screen::Summary => self.mobile_summary(insets, cx),
+            Screen::AppView(view) if editor_beside => div()
+                .size_full()
+                .flex()
+                .child(div().flex_1().min_w_0().h_full().flex().flex_col().child(
+                    self.mobile_app_view(
+                        view,
+                        Insets {
+                            right: 0.,
+                            ..insets
+                        },
+                        cx,
+                    ),
+                ))
+                .children(self.mobile_item_editor_pane(insets, cx))
+                .into_any_element(),
             Screen::AppView(view) => self.mobile_app_view(view, insets, cx),
             _ if split => self.mobile_split_view(screen, insets, window, cx),
             Screen::Mailboxes => self.mobile_mailboxes(insets, cx),
@@ -636,6 +676,8 @@ impl MailApp {
             .children(self.mobile_toast(insets, screen, cx))
             // A tablet's keyboard opens the command palette too.
             .children(self.palette_layer(window, cx))
+            // Over everything while a security key is waited for.
+            .children(self.key_prompt(cx))
     }
 
     /// The system's insets: safe area and keyboard. Their sides are the
@@ -743,7 +785,9 @@ impl MailApp {
             return false;
         }
         match self.mobile_screen() {
-            Screen::Subscriptions if self.selected.is_none() && self.subs_sender.is_none() => {
+            Screen::Subscriptions
+                if self.selected.is_none() && (!self.subs_mail_open() || self.reading_direct) =>
+            {
                 // Subscriptions were opened from the mailboxes.
                 self.open_mailbox(self.account.clone(), Folder::Inbox.into(), w, cx);
                 self.mobile.mailboxes = true;
@@ -1110,7 +1154,9 @@ impl MailApp {
             Screen::Settings => {
                 self.fwd_reverse.is_none() && !matches!(self.page, Page::Workspace(_))
             }
-            Screen::Subscriptions => self.selected.is_none() && self.subs_sender.is_none(),
+            Screen::Subscriptions => {
+                self.selected.is_none() && (!self.subs_mail_open() || self.reading_direct)
+            }
             // Not while going back stays within the view.
             Screen::AppView(view) => self.mobile_app_view_back(view).is_none(),
             Screen::Summary => true,
@@ -1339,6 +1385,19 @@ impl MailApp {
         for (state, url) in self.ask_inbox.fields() {
             add(state, if url { Keys::Url } else { Keys::Text });
         }
+        let patches = &self.patch_series;
+        for state in patches.fields() {
+            add(
+                state,
+                if state == &patches.to || state == &patches.cc {
+                    Keys::Email
+                } else if state == &patches.version {
+                    Keys::Number
+                } else {
+                    Keys::Text
+                },
+            );
+        }
         for state in self.lock.fields() {
             add(state, Keys::Password);
         }
@@ -1397,6 +1456,20 @@ impl MailApp {
         }
         if let Some(state) = self.dav_ui.app_name.made() {
             add(state, Keys::Text);
+        }
+        for (field, keys) in [
+            (&self.meetings.poll_people, Keys::Email),
+            (&self.meetings.service_server, Keys::Url),
+            (&self.meetings.link_url, Keys::Url),
+            (&self.meetings.poll_title, Keys::Text),
+            (&self.meetings.poll_place, Keys::Text),
+            (&self.meetings.service_user, Keys::Text),
+            (&self.meetings.service_secret, Keys::Password),
+            (&self.meetings.link_title, Keys::Text),
+        ] {
+            if let Some(state) = field.made() {
+                add(state, keys);
+            }
         }
         for state in [
             self.event_title.made(),
@@ -1718,23 +1791,26 @@ impl MailApp {
             )
         };
         let list = self.mobile_pane_motion(SplitPane::Leading, list);
-        let reader = if self.selected.is_some() {
-            self.mobile_reader(Insets { left: 0., ..insets }, false, window, cx)
-        } else {
-            div()
-                .id("mobile-reader-empty")
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .bg(rgb(c.surface))
-                .text_color(rgb(c.muted))
-                .child(icon_el("mail", 44., c.border))
-                .child(t!("mobile-mod-no-message-selected"))
-                .into_any_element()
-        };
+        let reader =
+            if let Some(composer) = self.mobile_composer_pane(Insets { left: 0., ..insets }, cx) {
+                composer
+            } else if self.selected.is_some() {
+                self.mobile_reader(Insets { left: 0., ..insets }, false, window, cx)
+            } else {
+                div()
+                    .id("mobile-reader-empty")
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .bg(rgb(c.surface))
+                    .text_color(rgb(c.muted))
+                    .child(icon_el("mail", 44., c.border))
+                    .child(t!("mobile-mod-no-message-selected"))
+                    .into_any_element()
+            };
         let reader = self.mobile_pane_motion(SplitPane::Reader, reader);
         div()
             .size_full()

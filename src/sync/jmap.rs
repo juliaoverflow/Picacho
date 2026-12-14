@@ -726,6 +726,8 @@ const SESSION_LIMIT: u64 = 16 * 1024 * 1024;
 /// The most others' accounts read for shared calendars, task lists and
 /// address books (each costs requests on every refresh).
 pub const MAX_SHARED_ACCOUNTS: usize = 50;
+/// Messages `Session::message_ids_in` lists at most.
+pub const MAX_LISTED_IDS: usize = 2_000_000;
 /// The most read of a method call's reply: a page of messages' properties,
 /// which is far less however many it lists.
 const REPLY_LIMIT: u64 = 256 * 1024 * 1024;
@@ -1849,6 +1851,36 @@ impl Session {
             let list: Vec<Email> = serde_json::from_value(v["list"].clone())
                 .with_context(|| t!("sync-jmap-the-jmap-servers-messages-arent-in"))?;
             out.extend(list);
+        }
+        Ok(out)
+    }
+    /// The Message-IDs of every message in `mailbox` (an id), at most
+    /// `MAX_LISTED_IDS` of them: for telling which messages a mailbox
+    /// already has before adding more.
+    pub fn message_ids_in(&self, mailbox: &str) -> Result<Vec<String>> {
+        let page = self.max_get.clamp(1, 1_000);
+        let filter = json!({ "inMailbox": mailbox });
+        let mut out = Vec::new();
+        let mut position = 0;
+        while position < MAX_LISTED_IDS {
+            let ids = self.query_ids(&filter, position, page)?;
+            if ids.is_empty() {
+                break;
+            }
+            position += ids.len();
+            let v = self.one(
+                "Email/get",
+                json!({ "accountId": self.account_id, "ids": ids, "properties": ["messageId"] }),
+            )?;
+            for email in v["list"].as_array().into_iter().flatten() {
+                let first = email["messageId"].as_array().and_then(|l| l.first());
+                if let Some(id) = first.and_then(Value::as_str).filter(|i| i.len() <= 998) {
+                    out.push(id.to_owned());
+                }
+            }
+            if ids.len() < page {
+                break;
+            }
         }
         Ok(out)
     }

@@ -964,6 +964,15 @@ impl MailApp {
                 .keywords(t!("ask-inbox-palette-keywords")),
             );
         }
+        items.push(
+            Item::new(
+                Kind::Command,
+                t!("patch-series-palette"),
+                "send",
+                Run::action(Action::PatchSeries(patch_series::PatchSeriesAction::Open)),
+            )
+            .keywords(t!("patch-series-palette-keywords")),
+        );
         // Scheduled delivery's Deliver now (`manage::delivery`), while on.
         let delivery = &self.control.delivery;
         if delivery.active() {

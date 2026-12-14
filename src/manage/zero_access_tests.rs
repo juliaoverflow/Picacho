@@ -24,8 +24,8 @@ struct FakeBox {
 }
 
 #[derive(Clone)]
-struct FakeMessage {
-    id: i64,
+pub(super) struct FakeMessage {
+    pub(super) id: i64,
     mailbox: i64,
     uid: i64,
     blob: String,
@@ -65,11 +65,11 @@ struct FakeCollection {
 }
 
 #[derive(Default)]
-struct Fake {
+pub(super) struct Fake {
     /// Public keys by version (the server never has a private one).
     keys: BTreeMap<u64, [u8; 32]>,
     boxes: Vec<FakeBox>,
-    messages: Vec<FakeMessage>,
+    pub(super) messages: Vec<FakeMessage>,
     /// (mailbox, uid, modseq)
     expunged: Vec<(i64, i64, i64)>,
     sent: Vec<(String, Vec<String>, Vec<u8>)>,
@@ -92,7 +92,7 @@ struct Fake {
 }
 
 impl Fake {
-    fn new(public: [u8; 32]) -> Self {
+    pub(super) fn new(public: [u8; 32]) -> Self {
         let mut f = Self {
             keys: BTreeMap::from([(1, public)]),
             mode: "private".into(),
@@ -152,7 +152,7 @@ impl Fake {
     }
     /// Mail arriving, sealed as the server seals it (to key `version`, or
     /// with folder keys to its mailbox's).
-    fn deliver(&mut self, mailbox: &str, raw: &[u8], version: u64) -> i64 {
+    pub(super) fn deliver(&mut self, mailbox: &str, raw: &[u8], version: u64) -> i64 {
         let mailbox = self.box_id(mailbox);
         let blob = crypto::blob_id();
         let (folder, version, public) = if self.folder_keys {
@@ -628,7 +628,7 @@ fn respond(f: &mut Fake, r: &Request) -> test_server::Answer {
     }
 }
 
-fn serve(fake: Fake) -> (test_server::Server, Arc<M<Fake>>) {
+pub(super) fn serve(fake: Fake) -> (test_server::Server, Arc<M<Fake>>) {
     let fake = Arc::new(M::new(fake));
     let shared = fake.clone();
     let server = test_server::start_raw(move |r| {
@@ -665,7 +665,7 @@ fn serve(fake: Fake) -> (test_server::Server, Arc<M<Fake>>) {
     (server, fake)
 }
 
-fn setup(base: &str, ring: &KeyRing) -> Result<(Backend, Account, std::path::PathBuf)> {
+pub(super) fn setup(base: &str, ring: &KeyRing) -> Result<(Backend, Account, std::path::PathBuf)> {
     let path = std::env::temp_dir().join(format!("picacho-za-{}", uuid::Uuid::new_v4()));
     // Keys in memory: what tests keep in the keychain (an app password's
     // hash) never reaches the person's.
@@ -700,7 +700,7 @@ fn saved(b: &Backend, a: &Account) -> Account {
         .unwrap()
 }
 
-fn mail(subject: &str, body: &str) -> Vec<u8> {
+pub(super) fn mail(subject: &str, body: &str) -> Vec<u8> {
     format!("From: Amy <amy@example.org>\r\nTo: bob@sonoran.exchange\r\nSubject: {subject}\r\nMessage-ID: <{subject}@example.org>\r\nDate: Mon, 30 Nov 2026 10:00:00 +0000\r\n\r\n{body}\r\n").into_bytes()
 }
 

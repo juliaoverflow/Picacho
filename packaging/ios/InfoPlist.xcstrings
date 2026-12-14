@@ -80,67 +80,67 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يقرأ Picacho مفتاح الأمان لديك عندما تقرّبه من جهاز iPhone لتسجيل الدخول."
+            "value" : "يقرأ Picacho مفتاح الأمان لديك عندما تقرّبه من جهاز iPhone، لتسجيل الدخول أو لتوقيع البريد وفك تشفيره."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Picacho liest Ihren Sicherheitsschlüssel, wenn Sie ihn zum Anmelden an Ihr iPhone halten."
+            "value" : "Picacho liest Ihren Sicherheitsschlüssel, wenn Sie ihn an Ihr iPhone halten, zum Anmelden oder um E-Mails zu signieren und zu entschlüsseln."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Picacho reads your security key when you hold it to your iPhone to sign in."
+            "value" : "Picacho reads your security key when you hold it to your iPhone, to sign in or to sign and decrypt mail."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Picacho lee tu llave de seguridad cuando la acercas a tu iPhone para iniciar sesión."
+            "value" : "Picacho lee tu llave de seguridad cuando la acercas a tu iPhone, para iniciar sesión o para firmar y descifrar correo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Picacho lit votre clé de sécurité lorsque vous l’approchez de votre iPhone pour vous connecter."
+            "value" : "Picacho lit votre clé de sécurité lorsque vous l’approchez de votre iPhone, pour vous connecter ou pour signer et déchiffrer vos e-mails."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Picacho קורא את מפתח האבטחה שלכם כשאתם מחזיקים אותו מול ה-iPhone כדי להיכנס."
+            "value" : "Picacho קורא את מפתח האבטחה שלכם כשאתם מחזיקים אותו מול ה-iPhone, כדי להיכנס או כדי לחתום על דואר ולפענח אותו."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Picacho は、サインインのためにセキュリティキーを iPhone にかざしたときに、そのキーを読み取ります。"
+            "value" : "Picacho は、セキュリティキーを iPhone にかざしたときにそのキーを読み取り、サインインやメールの署名と復号に使います。"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Picacho lê sua chave de segurança quando você a aproxima do iPhone para entrar."
+            "value" : "O Picacho lê sua chave de segurança quando você a aproxima do iPhone, para entrar ou para assinar e descriptografar e-mails."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Picacho считывает ваш ключ безопасности, когда вы подносите его к iPhone для входа."
+            "value" : "Picacho считывает ваш ключ безопасности, когда вы подносите его к iPhone, чтобы войти или подписать и расшифровать почту."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "当你将安全密钥靠近 iPhone 以登录时，Picacho 会读取该密钥。"
+            "value" : "当你将安全密钥靠近 iPhone 时，Picacho 会读取该密钥，用于登录或签名和解密邮件。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "當你將安全金鑰靠近 iPhone 以登入時，Picacho 會讀取該金鑰。"
+            "value" : "當你將安全金鑰靠近 iPhone 時，Picacho 會讀取該金鑰，用於登入或簽署和解密郵件。"
           }
         }
       }
@@ -434,73 +434,73 @@
       }
     },
     "NSMicrophoneUsageDescription" : {
-      "comment" : "Why Picacho asks to use the microphone (dictating a message)",
+      "comment" : "Why Picacho asks to use the microphone (dictating a message, recording a voice note)",
       "extractionState" : "extracted_with_value",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يستمع Picacho إلى الميكروفون أثناء إملائك رسالة."
+            "value" : "يستخدم Picacho الميكروفون أثناء إملائك رسالة أو تسجيلك ملاحظة صوتية."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Picacho hört über das Mikrofon zu, während Sie eine Nachricht diktieren."
+            "value" : "Picacho verwendet das Mikrofon, während Sie eine Nachricht diktieren oder eine Sprachnachricht aufnehmen."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "new",
-            "value" : "Picacho listens to the microphone while you dictate a message."
+            "value" : "Picacho uses the microphone while you dictate a message or record a voice note."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Picacho escucha el micrófono mientras dictas un mensaje."
+            "value" : "Picacho usa el micrófono mientras dictas un mensaje o grabas una nota de voz."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Picacho écoute le micro pendant que vous dictez un message."
+            "value" : "Picacho utilise le micro pendant que vous dictez un message ou enregistrez une note vocale."
           }
         },
         "he" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Picacho מאזין למיקרופון בזמן שאתה מכתיב הודעה."
+            "value" : "Picacho משתמש במיקרופון בזמן הכתבת הודעה או הקלטת הודעה קולית."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "メッセージを音声入力している間、Picacho はマイクを使います。"
+            "value" : "メッセージの音声入力中やボイスメモの録音中に、Picacho はマイクを使います。"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O Picacho escuta o microfone enquanto você dita uma mensagem."
+            "value" : "O Picacho usa o microfone enquanto você dita uma mensagem ou grava uma nota de voz."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Picacho слушает микрофон, пока вы диктуете письмо."
+            "value" : "Picacho использует микрофон, пока вы диктуете письмо или записываете голосовое сообщение."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在你听写邮件时，Picacho 会使用麦克风。"
+            "value" : "在你听写邮件或录制语音留言时，Picacho 会使用麦克风。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在你聽寫郵件時，Picacho 會使用麥克風。"
+            "value" : "在你聽寫郵件或錄製語音留言時，Picacho 會使用麥克風。"
           }
         }
       }

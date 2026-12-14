@@ -13,6 +13,68 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Reading: newsletters as one stream.** Subscriptions has **Read**,
+  which gathers the newsletters in your Inbox into a column of articles,
+  newest first, with the sender, date, headline and opening lines. Open
+  one to read it on its own; **Archive** takes it out of the Inbox and
+  the stream. Reading is in the sidebar under Subscriptions.
+  **Hide newsletters from the Inbox** (off by default, in Reading and in
+  Settings → Rules & Layout) keeps them in Reading only.
+- **Company pages and Keep in Touch.** Contacts has **Companies**: every
+  company your contacts work at, by their address's domain. A company's
+  page lists the people there (from Contacts and from mail), the latest
+  conversations, shared attachments and meetings with them. Type a
+  domain to open any company, or use **Everyone at …** in the contact
+  panel or a contact's editor. **Keep in Touch** reminds you to write to
+  someone every week, month, quarter or year: choose how often in the
+  contact panel or the contact's editor. Contacts' **Keep in Touch** tab
+  lists who's due, with **Snooze a Week** and **Mark as In Touch** for a
+  call or a meeting, and a notification tells you when someone falls due. Settings Sync's
+  Rules & Inbox Control shares the list with your other computers.
+- **Send patch series.** **Send Patches…** in the command palette sends
+  Git patches as `git send-email` does: choose the files `git
+  format-patch` wrote, or on a computer a repository and a range of
+  commits. Subjects are numbered (`[PATCH v2 1/3]`), a cover letter
+  starts with the short log, and each patch goes as a message of its own,
+  unwrapped so `git am` applies it, threaded under the first. With a
+  message open, the series can answer it, such as the last version's
+  cover letter. Undo works as for a message, a series that stops
+  partway can be sent on from where it stopped, and with a key or
+  certificate of yours each patch can be signed.
+- **Security keys on phones and tablets.** Your OpenPGP key on a
+  YubiKey, Nitrokey or other OpenPGP card, and S/MIME certificates on a
+  PIV key, now sign and decrypt mail on Android, iPhone and iPad: plug the
+  key into the USB-C port or hold it to the phone when Picacho asks.
+  A message encrypted to your key shows **Read with Security Key**.
+- **Tablets use their room for Calendar, Tasks and writing.** The
+  calendar is laid out as on a computer, with 4 Weeks and the planner
+  beside the grid; Tasks keep their lists beside the tasks; event, task
+  and contact editors open beside the view instead of covering it; and a
+  new message takes the reader's place beside the list, with a button to
+  write full screen.
+- **Mark up pictures before sending.** The pencil on a picture
+  attachment (or on the formatting toolbar, with a picture in the text
+  selected) opens it to redact, highlight, draw arrows and crop. Redacted
+  parts are blacked out in the file itself, and the picture goes without
+  its metadata.
+- **Pictures go without their details.** Photos and screenshots are sent
+  without where they were taken, the camera or comments, even when not
+  made smaller. Settings → Composing → Sending → **Remove picture
+  details** turns it off.
+- **Voice notes.** The composer's waveform button records a short voice
+  note from the microphone and attaches it as an Opus file, on computers,
+  Android and iPhone; phones ask for the microphone the first time. Voice
+  notes you receive play in the reader with their waveform on Windows,
+  macOS and Linux; phones open them in the system's player.
+- **Meeting polls.** Settings → Calendar → **New poll** proposes a few
+  of your free times by mail to people outside your calendar. They answer
+  by replying, from any mail app, and once everyone has (or the poll
+  closes) the best time goes out as an invitation by itself, or waits for
+  you to pick.
+- **Booking links.** Settings → Calendar → **Booking links** lists, makes
+  and deletes booking pages at Cal.com, Nextcloud Appointments and Proton
+  Calendar, and keeps links you made elsewhere. Insert Available Times in
+  the composer offers them to insert.
 - **Team inboxes.** Turn on **Use as Team Inbox** in a shared folder's
   menu (support@, billing@, ops@) and each conversation gets a status
   (Unassigned, Assigned, Waiting, Resolved) and an assignee, kept on the
@@ -114,6 +176,17 @@ same version in `Cargo.toml`.
   made in Apple's apps reach Picacho while it's open or when iOS next lets
   it run in the background. iOS's managed app configuration is now read as
   Picacho's policy, `DisableSystemBridges` included.
+- **Move Mail to another account.** Settings → Backup & Sync → Move Mail
+  copies or moves every folder of an account to another, server to
+  server: IMAP, Gmail, Microsoft 365, Exchange, JMAP, Proton, Tuta and
+  zero-access Pinal Mail. Read, starred and
+  replied marks and arrival dates are kept, mail already there isn't
+  copied again, and Gmail's archived mail lands in Archive once. A move
+  that stops, or meets a server limiting requests, waits and picks up
+  where it left off. **Copy server filters** adds the old account's
+  filters to the new one's (Gmail filters, Microsoft 365 and Exchange
+  inbox rules, Sieve), filing into the folders the mail went to; rules
+  the new server can't follow are left out and counted.
 - **Move Calendars and Contacts.** Settings → Backup & Sync copies a
   calendar, task list, notebook or address book to another account, or
   moves it there: to leave a service such as EteSync, or to keep it

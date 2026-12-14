@@ -91,3 +91,33 @@ subscriptions-no-messages = لا رسائل
 subscriptions-back-to-the-list = @العودة إلى القائمة
 subscriptions-subscriptions-2 = الاشتراكات ‹ { $name }
 subscriptions-last-email = آخر رسالة { $date }
+
+# The stream of newsletters from the Inbox, read one article at a time
+subscriptions-reading = القراءة
+
+# Button over the subscriptions that opens Reading
+subscriptions-read = اقرأ
+
+subscriptions-read-newsletters = قراءة النشرات
+
+subscriptions-back-to-reading = @العودة إلى القراءة
+
+subscriptions-reading-archive = @أرشفة
+
+subscriptions-reading-nothing = لا توجد نشرات في البريد الوارد
+
+subscriptions-reading-no-subject = (بلا موضوع)
+
+subscriptions-reading-articles = { $count ->
+        [zero] لا مقالات
+        [one] مقال واحد
+        [two] مقالان
+        [few] { $shown } مقالات
+        [many] { $shown } مقالًا
+       *[other] { $shown } مقال
+    } · { $unread } غير مقروءة
+
+# Switch in Reading and in Settings → Rules & Layout; off at first
+subscriptions-reading-hide-inbox = إخفاء النشرات من البريد الوارد
+
+subscriptions-reading-hide-inbox-caption = تظهر النشرات من المرسلين المشترك فيهم في القراءة فقط.

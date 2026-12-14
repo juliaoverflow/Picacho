@@ -2226,10 +2226,10 @@ fn a_key_only_a_hardware_keyboard_sends_shows_there_is_one(cx: &mut TestAppConte
     });
 }
 
-/// Security keys need a smart card service or PKCS#11 module, which
-/// phones and tablets don't have: Settings → Encryption leaves them out.
+/// The desktop's preview of a phone reaches no security keys (it has no
+/// USB or NFC of a phone's): Settings → Encryption leaves them out.
 #[gpui::test]
-fn security_keys_are_left_out_of_mobile_settings(cx: &mut TestAppContext) {
+fn security_keys_are_left_out_of_the_desktops_preview(cx: &mut TestAppContext) {
     let (view, cx) = phone(TABLET, cx);
     act(&view, Action::Settings, cx);
     act(&view, Action::SettingsPage(Page::Encryption), cx);
@@ -2237,6 +2237,179 @@ fn security_keys_are_left_out_of_mobile_settings(cx: &mut TestAppContext) {
     assert!(!shown(cx, "security-key-pin"));
     assert!(!shown(cx, "security-keys-find"));
     view.read_with(cx, |this, _| assert!(!this.security_keys_available()));
+}
+
+/// A phone reaches security keys plugged in or held to it: Settings →
+/// Encryption lists them, without the PKCS#11 module's field (a phone
+/// loads none; PIV cards are read themselves).
+#[gpui::test]
+fn a_phone_offers_security_keys_without_modules(cx: &mut TestAppContext) {
+    let (view, cx) = phone(PHONE, cx);
+    view.update(cx, |this, cx| {
+        this.mobile.fake_phone_keys = Some(true);
+        cx.notify();
+    });
+    act(&view, Action::Settings, cx);
+    act(&view, Action::SettingsPage(Page::Encryption), cx);
+    assert!(shown(cx, "security-key-pin"));
+    touchable(cx, "security-keys-find");
+    assert!(shown(cx, "security-keys-add-token"));
+    assert!(!shown(cx, "security-key-module"));
+    // Nothing is waited for: no prompt over the screen.
+    assert!(!shown(cx, "security-key-prompt"));
+    view.update(cx, |this, cx| {
+        this.hw.waiting = Some(crate::sync::phone_cards::Waiting::PlugIn);
+        cx.notify();
+    });
+    assert!(shown(cx, "security-key-prompt"));
+    touchable(cx, "security-key-prompt-cancel");
+    act(
+        &view,
+        Action::SecurityKey(super::super::security_keys::SecurityKeyAction::CancelWait),
+        cx,
+    );
+}
+
+/// On a tablet a new message takes the reader's place beside the list, as
+/// the desktop's docked composer does; its button covers the screen with
+/// it, and back. A phone's covers the screen, with no such button.
+#[gpui::test]
+fn a_tablet_writes_beside_the_list(cx: &mut TestAppContext) {
+    let (view, cx) = phone(TABLET, cx);
+    act(&view, Action::Compose, cx);
+    let panel = bounds(cx, "compose-panel");
+    assert!(shown(cx, "mobile-list"), "the list stays");
+    assert!(
+        panel.left() >= px(SPLIT_LIST - 0.5) && panel.right() <= px(TABLET.0 + 0.5),
+        "beside the list: {panel:?}"
+    );
+    touchable(cx, "compose-full-screen");
+    let full = bounds(cx, "compose-full-screen");
+    cx.simulate_click(full.center(), Modifiers::none());
+    cx.run_until_parked();
+    let panel = bounds(cx, "compose-panel");
+    assert_eq!(panel.size, size(px(TABLET.0), px(TABLET.1)));
+    // And back beside the list.
+    let back = bounds(cx, "compose-full-screen");
+    cx.simulate_click(back.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(bounds(cx, "compose-panel").left() >= px(SPLIT_LIST - 0.5));
+    // Back closes it, keeping the draft, and the reader's place is empty.
+    view.update_in(cx, |this, w, cx| this.close(w, cx));
+    settle(cx);
+    view.read_with(cx, |this, cx| assert!(this.mobile_composer(cx).is_none()));
+
+    let (view, cx) = phone(PHONE, cx);
+    act(&view, Action::Compose, cx);
+    assert_eq!(
+        bounds(cx, "compose-panel").size,
+        size(px(PHONE.0), px(PHONE.1))
+    );
+    assert!(!shown(cx, "compose-full-screen"));
+    let _ = view;
+}
+
+/// On a tablet with room, an editor opens beside Calendar, Tasks or
+/// Contacts, the view keeping the rest of the screen; upright on a small
+/// tablet, and on a phone, it covers the screen.
+#[gpui::test]
+fn a_tablet_edits_beside_the_view(cx: &mut TestAppContext) {
+    use calendar_views::{AppView, CalAction};
+    for (size_, beside) in [
+        ((1366., 1024.), true),
+        (TABLET, true),
+        ((768., 1024.), false),
+    ] {
+        let (view, cx) = phone(size_, cx);
+        act(
+            &view,
+            Action::Calendar(CalAction::Open(AppView::Contacts)),
+            cx,
+        );
+        act(&view, Action::NewContact, cx);
+        settle(cx);
+        let editor = bounds(cx, "contact-editor-panel");
+        if beside {
+            let contacts = bounds(cx, "mobile-contacts");
+            assert!(
+                contacts.right() <= editor.left() + px(0.5),
+                "{size_:?}: Contacts {contacts:?} beside the editor {editor:?}"
+            );
+            assert!(editor.right() <= px(size_.0 + 0.5));
+            assert!(editor.size.width < px(size_.0 / 2.));
+        } else {
+            assert_eq!(editor.size, size(px(size_.0), px(size_.1)), "{size_:?}");
+        }
+        // Back closes it, leaving the view.
+        view.update(cx, |this, _| this.mobile.keyboard_for = None);
+        view.update_in(cx, |this, w, cx| this.close(w, cx));
+        settle(cx);
+        view.read_with(cx, |this, _| assert!(this.contact_editing.is_none()));
+        assert_eq!(
+            screen(&view, cx),
+            Screen::AppView(AppView::Contacts),
+            "{size_:?}"
+        );
+    }
+}
+
+/// A tablet's calendar is the desktop's: a week's seven columns side by
+/// side rather than scrolling sideways, and 4 Weeks offered. A phone's
+/// keeps its own.
+#[gpui::test]
+fn a_tablet_lays_the_calendar_out_as_the_desktop(cx: &mut TestAppContext) {
+    use calendar_views::{AppView, CalAction, CalendarView};
+    for (size_, compact) in [(TABLET, false), ((768., 1024.), false), (PHONE, true)] {
+        let (view, cx) = phone(size_, cx);
+        // A calendar server out of reach, so the views show.
+        view.update(cx, |this, _| {
+            let server = crate::sync::caldav::Server {
+                url: "http://127.0.0.1:9".into(),
+                user: "ana".into(),
+                ..Default::default()
+            };
+            this.backend
+                .store
+                .set_preference("calendar_server", &serde_json::to_string(&server).unwrap())
+                .unwrap();
+        });
+        act(
+            &view,
+            Action::Calendar(CalAction::Open(AppView::Calendar)),
+            cx,
+        );
+        act(
+            &view,
+            Action::Calendar(CalAction::View(CalendarView::Week)),
+            cx,
+        );
+        settle(cx);
+        view.read_with(cx, |this, _| {
+            assert_eq!(this.calendar_compact(), compact, "{size_:?}")
+        });
+        assert!(shown(cx, "calendar-time-grid"));
+        assert_eq!(shown(cx, "calendar-week-scroll"), compact, "{size_:?}");
+        if !compact {
+            let grid = bounds(cx, "calendar-time-grid");
+            assert!(grid.right() <= px(size_.0), "{size_:?}: {grid:?}");
+        }
+    }
+}
+
+/// A tablet's Tasks keep their rail beside the tasks, with fingertip rows,
+/// as a wide window does; a phone's choices sit above them.
+#[gpui::test]
+fn a_tablet_keeps_the_tasks_rail(cx: &mut TestAppContext) {
+    use calendar_views::{AppView, CalAction};
+    for (size_, rail) in [(TABLET, true), (PHONE, false)] {
+        let (view, cx) = phone(size_, cx);
+        act(&view, Action::Calendar(CalAction::Open(AppView::Tasks)), cx);
+        assert_eq!(shown(cx, "tasks-rail"), rail, "{size_:?}");
+        if rail {
+            touchable(cx, "tasks-filter-0");
+        }
+        let _ = view;
+    }
 }
 
 /// Reading a message aloud on a phone: the player sits above the

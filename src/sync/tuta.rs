@@ -887,7 +887,8 @@ impl Session {
     /// Sends a finished MIME message from one of the mailbox's addresses.
     /// Tuta encrypts it end to end for other Tuta users; other mail leaves
     /// Tuta as it would from Tuta's own apps. It's filed in Sent.
-    pub fn send(&self, from: &str, recipients: &[String], raw: &[u8]) -> Result<()> {
+    /// Sends a finished message; the sent mail's id at Tuta.
+    pub fn send(&self, from: &str, recipients: &[String], raw: &[u8]) -> Result<IdTuple> {
         ensure!(
             self.mailbox.owns(from),
             t!("sync-tuta-isnt-one-of-this-tuta", from = from)
@@ -910,7 +911,21 @@ impl Session {
             )),
             e => anyhow!("{e}"),
         })
-        .map(drop)
+    }
+    /// The Message-ID Tuta sent mail `sent` with (it writes its own), from
+    /// its conversation entry; empty where that has none yet.
+    pub fn sent_message_id(&self, sent: &IdTuple) -> Result<String> {
+        block_on(async {
+            let client = self.ctx.mail();
+            let (mail, _) = client.mail(sent).await?;
+            let entries = client.conversation(&mail).await?;
+            Ok(entries
+                .into_iter()
+                .find(|e| e.mail.as_ref() == Some(sent))
+                .map(|e| e.message_id.trim().to_owned())
+                .unwrap_or_default())
+        })
+        .explained()
     }
 }
 

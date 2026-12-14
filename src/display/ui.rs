@@ -150,6 +150,10 @@ mod item_editors_tests;
 mod jmap_extras;
 #[path = "local_folders.rs"]
 mod local_folders;
+/// Settings → Backup & Sync: a calendar, task list, notebook or address book
+/// copied or moved to another account.
+#[path = "mail_move.rs"]
+mod mail_move;
 #[path = "mailbox_sharing.rs"]
 mod mailbox_sharing;
 #[path = "motion.rs"]
@@ -158,10 +162,14 @@ pub(crate) mod motion;
 mod multi_input;
 #[path = "network.rs"]
 mod network;
-/// Settings → Backup & Sync: a calendar, task list, notebook or address book
-/// copied or moved to another account.
 #[path = "pim_move.rs"]
 mod pim_move;
+/// Contacts' Companies and Keep in Touch.
+#[path = "relationships.rs"]
+mod relationships;
+#[cfg(test)]
+#[path = "relationships_tests.rs"]
+mod relationships_tests;
 #[path = "remote_folders.rs"]
 mod remote_folders;
 #[path = "rich_editor.rs"]
@@ -189,6 +197,8 @@ mod filters;
 mod follow_up;
 #[path = "later.rs"]
 mod later;
+#[path = "patch_series.rs"]
+mod patch_series;
 #[path = "redirect.rs"]
 mod redirect;
 #[path = "save_to.rs"]
@@ -286,6 +296,8 @@ mod list_table;
 #[cfg(test)]
 #[path = "list_table_tests.rs"]
 mod list_table_tests;
+#[path = "meetings.rs"]
+mod meetings;
 #[cfg(test)]
 #[path = "pins_tests.rs"]
 mod pins_tests;
@@ -315,6 +327,11 @@ mod migration;
 #[cfg(test)]
 #[path = "migration_tests.rs"]
 mod migration_tests;
+#[path = "newsletters.rs"]
+mod newsletters;
+#[cfg(test)]
+#[path = "newsletters_tests.rs"]
+mod newsletters_tests;
 #[path = "notes.rs"]
 mod notes;
 /// Events' and tasks' notes: multi-line fields (`notes_field.rs`).
@@ -445,6 +462,12 @@ mod virtual_folders;
 #[cfg(test)]
 #[path = "virtual_folders_tests.rs"]
 mod virtual_folders_tests;
+/// Playing voice notes in the reader (`manage::voice_note`).
+#[path = "voice_notes.rs"]
+mod voice_notes;
+#[cfg(test)]
+#[path = "voice_notes_tests.rs"]
+mod voice_notes_tests;
 #[path = "window.rs"]
 mod window;
 #[path = "workspaces.rs"]
@@ -1015,6 +1038,8 @@ enum Modal {
     /// A question about mail on this device, and its answer
     /// (`ask_inbox`).
     AskInbox,
+    /// Sending a patch series with its cover letter (`patch_series`).
+    PatchSeries,
 }
 /// A question before an action that can't be undone: its title, what
 /// happens, the confirming button's label and the action it runs.
@@ -1249,6 +1274,8 @@ pub(super) enum Undo {
     NoteAdded(String, String),
     /// A redirect waiting out its delay (its token): not sent.
     Redirect(u64),
+    /// A patch series waiting out its delay (its token): not sent.
+    PatchSeries(u64),
     /// Focus time just blocked out (its events' UIDs): taken away again.
     FocusAdded(Vec<String>),
 }
@@ -1465,6 +1492,8 @@ enum Action {
     CheckFreeBusy,
     /// The event editor's Find a Time grid (`find_time.rs`).
     FindTime(find_time::FindTimeAction),
+    /// Meeting polls and booking links (`meetings.rs`).
+    Meetings(meetings::MeetingsAction),
     /// Sends the edited event's invitations again (its uid), for guests
     /// the server couldn't reach (RFC 6638 SCHEDULE-STATUS).
     ResendInvitations(String),
@@ -1838,8 +1867,15 @@ enum Action {
     Unsubscribe(MailSubscription),
     /// Lists a subscription's mail in place of the subscriptions.
     OpenSubscription(MailSubscription),
-    /// Back from a subscription's mail to the subscriptions.
+    /// Back from a subscription's mail (or the Reading stream) to the
+    /// subscriptions.
     CloseSubscription,
+    /// Lists the newsletters in the Inbox as one stream to read.
+    OpenReadingStream,
+    /// Opens an account's (or All Accounts') Reading from the sidebar.
+    OpenReading(String),
+    /// Leaves the newsletters Reading lists out of the Inbox, or not.
+    ToggleReadingHidesInbox,
     /// Shows subscribed (false) or unsubscribed (true) senders.
     SubscriptionsTab(bool),
     /// Marks or moves all of a subscription's mail.
@@ -2131,6 +2167,8 @@ enum Action {
     Digest(digest::DigestAction),
     /// Reading a message or a digest aloud, and its player (`read_aloud.rs`).
     ReadAloud(read_aloud::ReadAloudAction),
+    /// Playing a voice note attached to the open message (`voice_notes.rs`).
+    VoiceNote(voice_notes::VoiceAction),
     /// The junk filter's settings and training (`junk`).
     Junk(junk::JunkAction),
     /// Labels' colors and how the list shows labels (`label_colors`).
@@ -2147,6 +2185,8 @@ enum Action {
     Outbox(outbox::OutboxAction),
     /// Ask Your Inbox and its settings (`ask_inbox`).
     AskInbox(ask_inbox::AskInboxAction),
+    /// Sending a patch series (`patch_series`).
+    PatchSeries(patch_series::PatchSeriesAction),
     /// What folders keep for reading offline (`offline_policy`).
     OfflinePolicy(offline_policy::OfflineAction),
     /// Moving server folders under others and subscribing to them
@@ -2177,6 +2217,8 @@ enum Action {
     Dav(dav_server::DavAction),
     /// Settings → Backup & Sync → Move Calendars and Contacts.
     PimMove(pim_move::MoveAction),
+    /// Settings → Backup & Sync → Move Mail.
+    MailMove(mail_move::MailMoveAction),
     /// Settings → Network: certificates trusted beyond the system's.
     Certificates(certificates::CertificatesAction),
     /// Settings → Backup & Sync.
@@ -2203,6 +2245,8 @@ enum Action {
     Extension(extensions::ExtAction),
     /// The reader's contact panel (`contact_panel.rs`).
     ContactPanel(contact_panel::PanelAction),
+    /// Companies and Keep in Touch (`relationships.rs`).
+    Crm(relationships::CrmAction),
     /// Where the contact, task and event editors are shown
     /// (`item_editors.rs`).
     Items(item_editors::ItemAction),
@@ -2632,6 +2676,13 @@ pub struct MailApp {
     subs_tab: subscriptions::SubsTab,
     /// The subscription whose mail is listed, in place of the subscriptions.
     subs_sender: Option<MailSubscription>,
+    /// The Reading stream is listed in place of a subscription's mail.
+    subs_stream: bool,
+    /// Newsletters Reading lists are left out of the Inbox.
+    reading_hides_inbox: bool,
+    /// Reading was opened by itself (the sidebar), not from Subscriptions:
+    /// a phone's Back leaves it for the mailboxes.
+    reading_direct: bool,
     subs_sender_loading: bool,
     /// Subscriptions whose mail is being marked or moved, by key.
     subs_busy: HashSet<String>,
@@ -2758,6 +2809,11 @@ pub struct MailApp {
     find: tools::Find,
     /// Attached images shown in the reader: (message, attachment index).
     image_previews: HashMap<(String, usize), Arc<gpui::Image>>,
+    /// The voice note loaded in the reader, and whether its player is
+    /// being drawn again as it plays (`voice_notes.rs`).
+    voice_note: Option<voice_notes::VoiceNote>,
+    #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+    voice_note_ticking: bool,
     /// Messages found in the local full-text index for a search: (query,
     /// ids), or the query being looked up.
     body_matches: Option<(String, Option<Arc<crate::manage::search::TextHits>>)>,
@@ -2801,6 +2857,7 @@ pub struct MailApp {
     diag: account_diagnostics::DiagUi,
     dav_ui: dav_server::DavUi,
     pim_move: pim_move::MoveUi,
+    mail_move: mail_move::MailMoveUi,
     /// Settings → Network: certificate authorities and server exceptions.
     certificates: certificates::CertificatesUi,
     /// Calendar or Contacts shown in place of the list and reader.
@@ -2816,6 +2873,8 @@ pub struct MailApp {
     ext_view: extensions::ExtView,
     /// The reader's contact panel (`contact_panel.rs`).
     contact_panel: contact_panel::ContactPanel,
+    /// Companies and Keep in Touch (`relationships.rs`).
+    crm: relationships::Crm,
     /// Where the contact, task and event editors are shown
     /// (`item_editors.rs`).
     item_editors: item_editors::ItemEditors,
@@ -2837,6 +2896,8 @@ pub struct MailApp {
     label_input: Entity<InputState>,
     /// The Redirect dialog, and redirects waiting out their Undo delay.
     redirect: redirect::RedirectDialog,
+    /// The Send Patches dialog.
+    patch_series: patch_series::PatchSeriesDialog,
     /// Ask Your Inbox: the question, its answer, the model server's
     /// settings.
     ask_inbox: ask_inbox::AskInbox,
@@ -3307,6 +3368,8 @@ pub struct MailApp {
     event_server: event_server::EventServer,
     /// The event editor's Find a Time grid, while it's open.
     free_busy: Option<find_time::FindTime>,
+    /// Meeting polls and booking links, as last read (`meetings.rs`).
+    meetings: meetings::MeetingsUi,
     held: Option<(String, Vec<crate::manage::backend::HeldSubmission>)>,
     /// A JMAP account's identities on its server, as last loaded.
     server_identities: Option<jmap_extras::ServerIdentities>,
@@ -3790,6 +3853,7 @@ impl MailApp {
             }
         }));
         let contact_panel = contact_panel::ContactPanel::new(&backend.store);
+        let crm = relationships::Crm::new(&backend);
         let quick = quick_filter::QuickFilter::new(&backend.store, window, cx);
         subscriptions.push(cx.subscribe(&quick.input, |this, _, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -3854,6 +3918,17 @@ impl MailApp {
                 this.redirect_input_event(event, w, cx)
             }),
         );
+        let patch_series = patch_series::PatchSeriesDialog::new(window, cx);
+        subscriptions.push(cx.subscribe_in(
+            &patch_series.range,
+            window,
+            |this, _, event, w, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    let load = patch_series::PatchSeriesAction::LoadRange;
+                    this.handle(Action::PatchSeries(load), w, cx);
+                }
+            },
+        ));
         let mailbox_acl = mailbox_sharing::AclDialog::new(window, cx);
         subscriptions.push(
             cx.subscribe_in(&mailbox_acl.input, window, |this, _, event, w, cx| {
@@ -4065,6 +4140,7 @@ impl MailApp {
         subscriptions.push(cx.on_app_quit(|this, cx| {
             this.discard_pending_drafts();
             this.redirect_pending_on_quit();
+            this.patch_series_pending_on_quit();
             this.persist_draft(cx);
             this.save_unsaved_account(cx);
             // Preferences changed just before quitting are still written.
@@ -4126,6 +4202,7 @@ impl MailApp {
             .and_then(|w| w.parse::<f32>().ok())
             .map(|w| w.max(panes::READER_MIN));
         let reader_collapsed = backend.store.preference("reader").as_deref() == Some("collapsed");
+        let reading_hides_inbox = newsletters::hides_inbox(&backend.store);
         let reading_defaults = backend
             .store
             .preference("reading_defaults")
@@ -4745,6 +4822,9 @@ impl MailApp {
             subs_scroll: UniformListScrollHandle::new(),
             subs_tab: subscriptions::SubsTab::Subscribed,
             subs_sender: None,
+            subs_stream: false,
+            reading_hides_inbox,
+            reading_direct: false,
             subs_sender_loading: false,
             subs_busy: HashSet::new(),
             deleting_folders: HashSet::new(),
@@ -4757,6 +4837,7 @@ impl MailApp {
             draft_synced: HashMap::new(),
             label_input,
             redirect,
+            patch_series,
             ask_inbox,
             mailbox_acl,
             palette,
@@ -5043,6 +5124,7 @@ impl MailApp {
             event_alarm: None,
             event_server: Default::default(),
             free_busy: None,
+            meetings: Default::default(),
             held: None,
             server_identities: None,
             threads_completed: Default::default(),
@@ -5125,6 +5207,8 @@ impl MailApp {
             open_threads,
             find,
             image_previews: HashMap::new(),
+            voice_note: None,
+            voice_note_ticking: false,
             body_matches: None,
             undownloaded_search: None,
             indexing: false,
@@ -5142,6 +5226,7 @@ impl MailApp {
             diag: Default::default(),
             dav_ui: Default::default(),
             pim_move: Default::default(),
+            mail_move: Default::default(),
             certificates,
             migration,
             lock,
@@ -5151,6 +5236,7 @@ impl MailApp {
             local_view,
             ext_view: extensions::ExtView::default(),
             contact_panel,
+            crm,
             item_editors,
             server_notes: HashMap::new(),
             jmap_shared: HashMap::new(),
@@ -5242,6 +5328,8 @@ impl MailApp {
                     this.retention_tick(cx);
                     this.wake_snoozed(cx);
                     this.check_follow_ups(cx);
+                    this.keep_in_touch_tick(cx);
+                    this.meetings_tick(cx);
                     this.digest_tick(cx);
                     this.refresh_aliases_due(views::ALIAS_REFRESH, cx);
                     this.show_due_reminders(cx);
@@ -5326,6 +5414,7 @@ impl MailApp {
         self.digests.stop();
         // Nothing is read aloud from a window that's gone.
         self.read_aloud.halt();
+        self.voice_note = None;
         // Nor are action items read for it.
         self.stop_extracting();
     }
@@ -5828,7 +5917,11 @@ impl MailApp {
             return drawn;
         }
         drop(drawn);
-        LazyInput::realize_all(self.lazy_inputs(), w, cx);
+        LazyInput::realize_all(
+            self.lazy_inputs().into_iter().chain(self.meetings.inputs()),
+            w,
+            cx,
+        );
         let drawn = draw(self, w, cx);
         LazyInput::any_wanted();
         drawn
@@ -6014,6 +6107,7 @@ impl MailApp {
             body: quick_body,
         };
         let subs_open = self.subs_open;
+        let hides_reading = self.hides_reading(&query);
         let extras = &self.thread_extras;
         let listed = &self.messages;
         let entries = listed.entries();
@@ -6033,6 +6127,7 @@ impl MailApp {
                 && (e.pending() || subs_open || v.admitted())
                 // A team folder's notes message, which Picacho keeps there.
                 && !crate::manage::backend::team::is_notes_message(e.labels())
+                && !(hides_reading && self.in_reading(e))
         };
         self.visible = (0..entries.len()).filter(|&i| keep(i)).collect();
         self.find_tag_choices();
@@ -6091,7 +6186,10 @@ impl MailApp {
             .enumerate()
             .filter(|&(i, e)| {
                 let v = listed.verdict(i);
-                e.unread() && v.admitted() && !holding.as_ref().is_some_and(|h| held(h, e, v))
+                e.unread()
+                    && v.admitted()
+                    && !holding.as_ref().is_some_and(|h| held(h, e, v))
+                    && !(hides_reading && self.in_reading(e))
             })
             .count();
         self.list_revision += 1;
@@ -8348,6 +8446,7 @@ impl MailApp {
         self.app_view = None;
         self.leave_summary();
         self.subs_sender = None;
+        self.subs_stream = false;
         self.subs_return.set(None);
         self.account = account;
         self.folder = mailbox.folder();
@@ -8673,10 +8772,12 @@ impl MailApp {
         let meeting = target
             .meeting()
             .filter(|_| target.action.as_deref() == Some(crate::display::notify::JOIN));
+        let touch = target.keeps_in_touch();
         if self.onboarding
             || self.retired
             || (reminded.is_none()
                 && meeting.is_none()
+                && !touch
                 && !self.accounts.iter().any(|a| a.id == target.account))
         {
             return;
@@ -8694,6 +8795,10 @@ impl MailApp {
         if let Some(reminded) = reminded {
             w.activate_window();
             self.open_reminded(reminded, w, cx);
+            return;
+        }
+        if touch {
+            self.open_keep_in_touch(w, cx);
             return;
         }
         // A digest's notification: its inbox's Summary's Daily digest.
@@ -8907,6 +9012,10 @@ impl MailApp {
                 crate::display::textures::retire_image(image);
             }
         }
+        // A voice note playing stops.
+        if self.voice_note.as_ref().is_some_and(|v| v.message() != id) {
+            self.voice_note = None;
+        }
         // The previous message's source, as Show Raw read it (the source
         // whole, its headers and HTML, laid out in lines): only shown for
         // the open message, so not kept past it.
@@ -9049,6 +9158,7 @@ impl MailApp {
         for (_, image) in self.image_previews.drain() {
             crate::display::textures::retire_image(image);
         }
+        self.voice_note = None;
         self.details = None;
         self.quote_cache.take();
         self.prepared_html.take();
@@ -9152,12 +9262,13 @@ impl MailApp {
                 pins.forget(id);
             }
         }
-        // A subscription lists its mail in every folder but Spam and Trash.
+        // A subscription lists its mail in every folder but Spam and Trash;
+        // the Reading stream only the Inbox's.
         let leaves = match change {
-            Change::Move(folder) if self.subs_open => {
+            Change::Move(folder) if self.subs_open && !self.subs_stream => {
                 matches!(folder, Folder::Junk | Folder::Trash)
             }
-            Change::MoveTo(_) if self.subs_open => false,
+            Change::MoveTo(_) if self.subs_open && !self.subs_stream => false,
             // All Mail lists every mailbox: moved mail stays where it is.
             Change::Move(_) | Change::MoveTo(_) if self.folder == Folder::All => false,
             Change::Move(_) | Change::MoveTo(_) => true,
@@ -9293,6 +9404,7 @@ impl MailApp {
             Undo::TaskPriority(uid, priority) => self.restore_task_priority(uid, priority, cx),
             Undo::NoteAdded(notebook, uid) => self.remove_added_note(notebook, uid, cx),
             Undo::Redirect(token) => self.cancel_redirect(token, cx),
+            Undo::PatchSeries(token) => self.cancel_patch_series(token, cx),
             Undo::FocusAdded(uids) => self.remove_focus_blocks(uids, cx),
             Undo::Draft(id) => {
                 if self.discarding.remove(&id) && self.folder == Folder::Drafts {
@@ -10156,7 +10268,7 @@ impl MailApp {
                 self.close_search(w, cx);
             } else if self.subs_open && self.selected.is_some() {
                 self.handle(Action::BackToList, w, cx);
-            } else if self.subs_open && self.subs_sender.is_some() {
+            } else if self.subs_open && self.subs_mail_open() {
                 self.close_subscription(w, cx);
             } else if self.summary_open && self.summary_packages && self.summary_search {
                 self.search_parcels(false, w, cx);
@@ -11874,6 +11986,9 @@ impl MailApp {
             Action::RetrySignIn => self.retry_sign_in(cx),
             Action::OpenSubscription(sub) => self.open_subscription(sub, cx),
             Action::CloseSubscription => self.close_subscription(w, cx),
+            Action::OpenReadingStream => self.open_reading_stream(cx),
+            Action::OpenReading(id) => self.open_reading(id, w, cx),
+            Action::ToggleReadingHidesInbox => self.toggle_reading_hides_inbox(cx),
             Action::SubscriptionsTab(unsubscribed) => {
                 self.subs_tab = if unsubscribed {
                     subscriptions::SubsTab::Unsubscribed
@@ -12417,6 +12532,9 @@ impl MailApp {
                     self.plan_summaries(cx);
                     self.replan_writing(cx);
                 }
+                if page == Page::Calendar {
+                    self.load_meetings(cx);
+                }
                 if page == Page::Privacy {
                     // What programs asked since it was last shown.
                     self.load_agent_activity(cx);
@@ -12446,6 +12564,7 @@ impl MailApp {
                 }
                 if page == Page::Backup {
                     self.load_pim_move(cx);
+                    self.load_mail_moves(cx);
                 }
                 if page == Page::Storage {
                     self.load_storage(cx);
@@ -13273,12 +13392,14 @@ impl MailApp {
             Action::Local(action) => self.local_action(action, w, cx),
             Action::Extension(action) => self.extension_action(action, w, cx),
             Action::ContactPanel(action) => self.panel_action(action, w, cx),
+            Action::Crm(action) => self.crm_action(action, w, cx),
             Action::Items(action) => self.item_action(action, w, cx),
             Action::Categories(action) => self.cat_action(action, w, cx),
             Action::Summary(action) => self.summary_action(action, w, cx),
             Action::Writing(action) => self.writing_action(action, cx),
             Action::Digest(action) => self.digest_action(action, w, cx),
             Action::ReadAloud(action) => self.read_aloud_action(action, w, cx),
+            Action::VoiceNote(action) => self.voice_note_action(action, cx),
             Action::Junk(action) => self.junk_action(action, cx),
             Action::Labels(action) => self.label_action(action, w, cx),
             Action::SettingsSearch(action) => self.settings_search_action(action, w, cx),
@@ -13286,6 +13407,7 @@ impl MailApp {
             Action::Storage(action) => self.storage_action(action, w, cx),
             Action::Outbox(action) => self.outbox_action(action, w, cx),
             Action::AskInbox(action) => self.ask_inbox_action(action, w, cx),
+            Action::PatchSeries(action) => self.patch_series_action(action, w, cx),
             Action::OfflinePolicy(action) => self.offline_policy_action(action, w, cx),
             Action::RemoteFolders(action) => self.remote_folder_action(action, w, cx),
             Action::MailboxSharing(action) => self.mailbox_sharing_action(action, w, cx),
@@ -13300,10 +13422,12 @@ impl MailApp {
             Action::Diagnostics(action) => self.diag_action(action, w, cx),
             Action::Dav(action) => self.dav_action(action, w, cx),
             Action::PimMove(action) => self.pim_move_action(action, cx),
+            Action::MailMove(action) => self.mail_move_action(action, cx),
             Action::Certificates(action) => self.certificates_action(action, w, cx),
             Action::Migration(action) => self.migration_action(action, w, cx),
             Action::Calendar(action) => self.cal_action(action, w, cx),
             Action::FindTime(action) => self.find_time_action(action, w, cx),
+            Action::Meetings(action) => self.meetings_action(action, w, cx),
             Action::Lock(action) => self.lock_action(action, w, cx),
             Action::Tabs(action) => self.tabs_action(action, w, cx),
             Action::Palette(action) => self.palette_action(action, w, cx),
@@ -17323,6 +17447,7 @@ impl MailApp {
             Modal::MailboxSharing => t!("mailbox-sharing-title"),
             Modal::Outbox => t!("outbox-title"),
             Modal::AskInbox => t!("ask-inbox-ask-your-inbox"),
+            Modal::PatchSeries => t!("patch-series-title"),
             Modal::Original => match self.source_view {
                 SourceView::Headers => t!("ui-message-headers"),
                 SourceView::Html => t!("ui-message-html"),
@@ -17363,6 +17488,7 @@ impl MailApp {
             Modal::MailboxSharing => self.mailbox_sharing_modal(cx),
             Modal::Outbox => self.outbox_modal(cx),
             Modal::AskInbox => self.ask_inbox_modal(cx),
+            Modal::PatchSeries => self.patch_series_modal(cx),
             Modal::Local(m) => self.local_modal(m, cx),
             Modal::Original => self.original_modal(cx),
             Modal::AvatarPresets(id) => self.presets_modal(id, cx),
@@ -17403,7 +17529,7 @@ impl MailApp {
                 Modal::Snooze(_) | Modal::FollowUp(_) => 600.,
                 Modal::Redirect | Modal::Local(local_folders::LocalModal::Archive) => 460.,
                 Modal::MailboxSharing | Modal::Outbox => 560.,
-                Modal::AskInbox => 640.,
+                Modal::AskInbox | Modal::PatchSeries => 640.,
                 Modal::Local(_) => 400.,
                 Modal::RemoveAccount(_)
                 | Modal::DeleteFolder(..)
@@ -17724,6 +17850,8 @@ impl MailApp {
             footer = self.local_modal_footer(footer, m, cx);
         } else if *modal == Modal::MailboxSharing {
             footer = self.mailbox_sharing_footer(footer, cx);
+        } else if *modal == Modal::PatchSeries {
+            footer = self.patch_series_footer(footer, cx);
         } else if matches!(modal, Modal::NewLabel(_)) {
             footer = footer
                 .child(div().flex_1())
@@ -18499,7 +18627,7 @@ impl MailApp {
         // Subscriptions list senders in the middle and one sender's mail
         // (or a message of it) on the right.
         let open = if self.subs_open {
-            self.subs_sender.is_some()
+            self.subs_mail_open()
         } else {
             self.selected.is_some()
         };

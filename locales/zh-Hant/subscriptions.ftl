@@ -56,3 +56,28 @@ subscriptions-no-messages = 沒有郵件
 subscriptions-back-to-the-list = @返回列表
 subscriptions-subscriptions-2 = 訂閱 › { $name }
 subscriptions-last-email = 最後一封郵件：{ $date }
+
+# The stream of newsletters from the Inbox, read one article at a time
+subscriptions-reading = 閱讀
+
+# Button over the subscriptions that opens Reading
+subscriptions-read = 閱讀
+
+subscriptions-read-newsletters = 閱讀電子報
+
+subscriptions-back-to-reading = @返回閱讀
+
+subscriptions-reading-archive = @封存
+
+subscriptions-reading-nothing = 收件匣中沒有電子報
+
+subscriptions-reading-no-subject = (無主旨)
+
+subscriptions-reading-articles = { $count ->
+       *[other] { $shown } 篇文章
+    } · { $unread } 封未讀
+
+# Switch in Reading and in Settings → Rules & Layout; off at first
+subscriptions-reading-hide-inbox = 在收件匣中隱藏電子報
+
+subscriptions-reading-hide-inbox-caption = 已訂閱寄件者的電子報只會顯示在「閱讀」中。

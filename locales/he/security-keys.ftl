@@ -78,3 +78,37 @@ security-keys-piv-yubikey = YubiKey { $serial }
 security-keys-piv-card = כרטיס PIV { $serial }
 
 security-keys-already-added = האישורים שבמפתחות האבטחה המחוברים כבר נוספו. כדי להוסיף מפתח נוסף, חברו אותו.
+
+security-keys-no-answer = מפתח האבטחה הפסיק להגיב.
+
+security-keys-connection-lost = החיבור למפתח האבטחה אבד. חברו אותו שוב.
+
+security-keys-reader-error = קורא הכרטיסים דיווח על שגיאה ({ $code }).
+
+security-keys-reader-unsupported = קורא הכרטיסים הזה לא נתמך. מפתחות אבטחה כמו YubiKey או Nitrokey נתמכים.
+
+security-keys-busy = מפתח האבטחה עסוק. נסו שוב.
+
+security-keys-cancelled = בוטל.
+
+security-keys-hold-to-device = קרבו את מפתח האבטחה לחלק העליון של ה-iPhone.
+
+security-keys-none-found = לא נמצא מפתח אבטחה. קרבו אותו לטלפון או חברו אותו, ונסו שוב.
+
+security-keys-none-found-nfc-off = לא נמצא מפתח אבטחה. חברו אותו, או הפעילו NFC וקרבו אותו לטלפון.
+
+security-keys-waiting-hold = הניחו את מפתח האבטחה על גב הטלפון, או חברו אותו.
+
+security-keys-waiting-plug-in = חברו את מפתח האבטחה.
+
+security-keys-cancel = ביטול
+
+security-keys-openpgp-cards-caption-phone = YubiKey, ‏Nitrokey וכרטיסי OpenPGP אחרים, מחוברים או מקורבים לטלפון. האישור של המפתח שלכם נמצא כאן, בכתובת ה-URL של הכרטיס או ב-keys.openpgp.org.
+
+security-keys-piv = אישורי S/MIME‏ (PIV)
+
+security-keys-piv-caption-phone = אישורי S/MIME ב-PIV של YubiKey או בכרטיס PIV אחר, מחובר או מקורב לטלפון.
+
+security-keys-read-with-key = קריאה עם מפתח האבטחה
+
+security-keys-message-needs-tap = ההודעה הזו מוצפנת למפתח האבטחה שלכם. חברו אותו או קרבו אותו לטלפון כדי לקרוא אותה.

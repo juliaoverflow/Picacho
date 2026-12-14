@@ -283,3 +283,86 @@ contacts-ldap-live-hint = Ask the directory for people as recipients are typed, 
 contacts-ldap-live-on = The directory is asked as you type.
 
 contacts-ldap-live-off = The directory is no longer asked as you type.
+
+# Contacts' tabs.
+crm-people = People
+
+crm-companies = Companies
+
+crm-keep-in-touch = Keep in Touch
+
+crm-keep-in-touch-due = Keep in Touch · { $count } due
+
+# How often to keep in touch with someone.
+crm-cadence-7 = Weekly
+
+crm-cadence-14 = Every 2 weeks
+
+crm-cadence-30 = Monthly
+
+crm-cadence-90 = Every 3 months
+
+crm-cadence-180 = Every 6 months
+
+crm-cadence-365 = Yearly
+
+crm-cadence-other = { $days ->
+        [one] Every day
+       *[other] Every { $days } days
+    }
+
+crm-off = Off
+
+crm-never-written = Not emailed yet
+
+crm-last-written = { $days ->
+        [0] Last emailed today
+        [1] Last emailed yesterday
+       *[other] Last emailed { $days } days ago
+    }
+
+crm-due-today = Due today
+
+crm-overdue = { $days ->
+        [one] { $days } day overdue
+       *[other] { $days } days overdue
+    }
+
+crm-due-in = { $days ->
+        [one] Due in { $days } day
+       *[other] Due in { $days } days
+    }
+
+crm-snooze = Snooze a Week
+
+crm-done = Mark as In Touch
+
+crm-stop = Stop Keeping in Touch
+
+crm-keep-in-touch-empty = No one yet. Choose how often to keep in touch on a contact.
+
+crm-no-companies = No companies yet. Type a domain to open one.
+
+# A row that opens the company page of a domain typed ("Open acme.com").
+crm-open-domain = Open { $domain }
+
+crm-people-count = { $count ->
+        [one] { $count } person
+       *[other] { $count } people
+    }
+
+crm-everyone-at = Everyone at { $domain }
+
+crm-all-companies = All companies
+
+crm-conversations = Conversations
+
+crm-meetings = Meetings
+
+crm-company-no-people = No one here yet
+
+crm-company-no-mail = No mail with them
+
+crm-company-no-attachments = No attachments shared
+
+crm-company-no-meetings = No meetings with them

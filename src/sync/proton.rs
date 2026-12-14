@@ -264,6 +264,8 @@ fn explain_sign_in(e: ProtonError, step: &str) -> anyhow::Error {
 }
 
 mod aliases;
+/// Proton Calendar's booking pages.
+pub mod booking;
 mod calendar;
 /// Large attachments shared from the account's Proton Drive.
 pub mod drive;
@@ -1420,7 +1422,8 @@ impl Session {
     /// Sends a finished MIME message from one of the account's addresses.
     /// Proton encrypts it for each recipient it can (other Proton users, and
     /// anyone with a trusted public key), signs it, and files it in Sent.
-    pub fn send(&self, from: &str, recipients: &[String], raw: &[u8]) -> Result<()> {
+    /// Sends a finished message; the sent message's id at Proton.
+    pub fn send(&self, from: &str, recipients: &[String], raw: &[u8]) -> Result<String> {
         let sender = self
             .ctx
             .owned_address(from)
@@ -1430,12 +1433,21 @@ impl Session {
             recipients: recipients.to_vec(),
             data: raw.to_vec(),
         };
-        block_on(pipeline::submit(Some(&self.ctx), &sender.id, submission))
-            .map_err(|e| match e {
-                pipeline::SubmitError::AuthFailed => explain(ProtonError::Deauthenticated),
-                e => anyhow!("{e}"),
-            })
-            .map(|_| ())
+        block_on(pipeline::submit(Some(&self.ctx), &sender.id, submission)).map_err(|e| match e {
+            pipeline::SubmitError::AuthFailed => explain(ProtonError::Deauthenticated),
+            e => anyhow!("{e}"),
+        })
+    }
+    /// The Message-ID message `id` (Proton's) was sent with: its
+    /// ExternalID, `<…>`; empty where Proton has none.
+    pub fn sent_message_id(&self, id: &str) -> Result<String> {
+        let msg = block_on(self.ctx.client.get_message(id)).explained()?;
+        let external = msg.metadata.external_id.trim().trim_matches(['<', '>']);
+        Ok(if external.is_empty() {
+            String::new()
+        } else {
+            format!("<{external}>")
+        })
     }
 }
 

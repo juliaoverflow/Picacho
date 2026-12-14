@@ -1177,6 +1177,7 @@ impl MailApp {
             }
         }
         block = add(block, self.subscriptions_nav(id, cx));
+        block = add(block, self.reading_nav(id, cx));
         if let Some(nav) = self.waiting_nav(id, cx) {
             block = add(block, nav);
         }
@@ -1586,11 +1587,17 @@ impl MailApp {
                             div().child(self.stagger(button, Self::next_row(row))),
                             Folder::ALL.len() + 1,
                         ));
+                        let button = self.reading_rail(id, cx);
+                        block = block.child(self.reveal(
+                            id,
+                            div().child(self.stagger(button, Self::next_row(row))),
+                            Folder::ALL.len() + 2,
+                        ));
                         if let Some(button) = self.waiting_rail(id, cx) {
                             block = block.child(self.reveal(
                                 id,
                                 div().child(self.stagger(button, Self::next_row(row))),
-                                Folder::ALL.len() + 2,
+                                Folder::ALL.len() + 3,
                             ));
                         }
                     }

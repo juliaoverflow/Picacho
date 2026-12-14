@@ -78,3 +78,9 @@ notify-its-in-the-outbox-2 = { $subject }: { $error } Sie wartet im Postausgang.
 notify-picacho-is-locked-with-a-security-key = Picacho ist mit einem Sicherheitsschlüssel gesperrt
 
 notify-open-picacho-and-unlock-it = Post wird erst abgerufen, wenn Sie Picacho öffnen und mit Ihrem Sicherheitsschlüssel entsperren.
+
+notify-keep-in-touch = In Kontakt bleiben
+notify-keep-in-touch-one = Zeit, { $name } zu schreiben
+notify-keep-in-touch-many = { $count } Personen, bei denen du dich melden wolltest
+notify-keep-in-touch-someone = Zeit, jemandem zu schreiben, mit dem du in Kontakt bleibst
+notify-contacts = Kontakte

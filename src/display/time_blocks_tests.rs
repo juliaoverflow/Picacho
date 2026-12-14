@@ -407,3 +407,56 @@ fn available_times_are_inserted_where_the_cursor_is(cx: &mut TestAppContext) {
     assert!(written.contains("JST"), "{written}");
     assert!(written.contains("09:00 – 10:00"), "{written}");
 }
+
+#[gpui::test]
+fn booking_links_are_offered_and_inserted_beside_available_times(cx: &mut TestAppContext) {
+    use crate::manage::backend::booking_links::{BookingLink, BookingService, PREFERENCE};
+    let (view, cx, store) = two_accounts(cx);
+    let services = vec![BookingService {
+        id: "kept".into(),
+        links: vec![
+            BookingLink {
+                id: "1".into(),
+                title: "Office hours".into(),
+                url: "https://book.example.org/rae".into(),
+                minutes: 30,
+                hidden: false,
+            },
+            // Hidden from visitors: not offered.
+            BookingLink {
+                id: "2".into(),
+                title: "Old".into(),
+                url: "https://book.example.org/old".into(),
+                minutes: 30,
+                hidden: true,
+            },
+        ],
+        ..Default::default()
+    }];
+    store
+        .set_preference(PREFERENCE, &serde_json::to_string(&services).unwrap())
+        .unwrap();
+    view.update_in(cx, |this, w, cx| this.new_compose(0, w, cx));
+    let composer = view.read_with(cx, |this, _| this.composers[0].clone());
+    composer.update_in(cx, |c, w, cx| c.toggle_available(w, cx));
+    cx.run_until_parked();
+    frame(cx);
+    assert!(cx.debug_bounds("available-booking-0").is_some());
+    assert!(cx.debug_bounds("available-booking-1").is_none());
+    let at = super::tests::center(cx, "available-booking-0");
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    let written = composer.read_with(cx, |c, cx| {
+        assert!(!c.available_open());
+        if c.draft.formatted {
+            c.rich.read(cx).html()
+        } else {
+            c.body.read(cx).value().to_string()
+        }
+    });
+    assert!(written.contains("Office hours"), "{written}");
+    assert!(
+        written.contains("https://book.example.org/rae"),
+        "{written}"
+    );
+}

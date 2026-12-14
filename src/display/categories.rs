@@ -258,6 +258,7 @@ impl MailApp {
     pub(super) fn count_tabs(&mut self, holding: Option<&crate::manage::delivery::Holding>) {
         let extras = &self.thread_extras;
         let listed = &self.messages;
+        let hides_reading = self.hides_reading("");
         let mut unread = [0; Category::ALL.len()];
         let mut all = 0;
         for (i, e) in listed.entries().iter().enumerate() {
@@ -270,6 +271,7 @@ impl MailApp {
                 && v.admitted()
                 && !holding.is_some_and(|h| super::held(h, e, v))
                 && !v.screened()
+                && !(hides_reading && self.in_reading(e))
             {
                 unread[v.tab as usize] += 1;
                 all += 1;
@@ -1162,6 +1164,17 @@ impl MailApp {
             .flex_col()
             .gap_6()
             .child(self.settings_group(t!("categories-section"), rows))
+            .child(self.settings_group(
+                t!("subscriptions-reading"),
+                Rows::new().row(self.switch_setting(
+                    t!("subscriptions-reading-hide-inbox"),
+                    t!("subscriptions-reading-hide-inbox-caption"),
+                    "reading-hides-inbox-setting".into(),
+                    self.reading_hides_inbox,
+                    Action::ToggleReadingHidesInbox,
+                    cx,
+                )),
+            ))
             .child(self.settings_group(t!("categories-senders"), senders))
     }
 }

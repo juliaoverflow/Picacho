@@ -358,6 +358,9 @@ impl TasksView {
 
 /// The narrowest window the Tasks view puts its rail beside the tasks in.
 const TASKS_RAIL_WINDOW: f32 = 1100.;
+/// On a tablet, the room across (it has no sidebar) the rail goes beside
+/// the tasks from.
+const TASKS_RAIL_TABLET: f32 = 820.;
 
 /// A field drawn without its own frame, inside a frame of the page's.
 fn quiet_field(input: Input, c: Colors) -> Input {
@@ -1275,10 +1278,10 @@ impl MailApp {
             .on_click(cx.listener(move |this, _, w, cx| this.handle(action.clone(), w, cx)))
     }
 
-    /// The Tasks view's page. On a wide window a rail beside the tasks
-    /// picks what's shown (Today, Upcoming, …, a list, a tag), as the
-    /// sidebar picks a mailbox; on a narrow one, and on phones, the same
-    /// choices sit above the tasks.
+    /// The Tasks view's page. On a wide window (or tablet) a rail beside
+    /// the tasks picks what's shown (Today, Upcoming, …, a list, a tag), as
+    /// the sidebar picks a mailbox; on a narrow one, and on phones, the
+    /// same choices sit above the tasks.
     pub(super) fn tasks_page(&self, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
         let act = |a: TaskAction| Action::Tasks(a);
@@ -1327,7 +1330,11 @@ impl MailApp {
         let nowhere = lists.is_empty() && open.is_empty();
         let services = self.tasks.services || nowhere;
         // The rail, where the window has room for it beside the tasks.
-        let rail = !self.mobile.on && self.window_width.get() >= TASKS_RAIL_WINDOW;
+        let rail = if self.mobile.on {
+            self.mobile.pane_room >= TASKS_RAIL_TABLET
+        } else {
+            self.window_width.get() >= TASKS_RAIL_WINDOW
+        };
 
         let mut shown_lists: Vec<(String, String)> = lists
             .iter()
@@ -1856,6 +1863,7 @@ impl MailApp {
         }
 
         // The rail: what's shown, then lists and tags.
+        let touch = self.mobile.on;
         let item = |id: String,
                     icon: &'static str,
                     label: String,
@@ -1877,14 +1885,15 @@ impl MailApp {
                 .focusable()
                 .tab_stop(true)
                 .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
-                .h(px(32.))
+                // A fingertip's on a tablet.
+                .h(px(if touch { super::mobile::TOUCH } else { 32. }))
                 .px_2()
                 .flex()
                 .items_center()
                 .gap_2()
                 .rounded(px(radius_sm()))
                 .cursor_pointer()
-                .text_size(c.ts(13.))
+                .text_size(c.ts(if touch { 15. } else { 13. }))
                 .text_color(rgb(if on { c.text } else { c.muted }))
                 .when(on, |d| d.bg(rgb(c.soft)).font_weight(FontWeight::MEDIUM))
                 .when(!on, |d| d.hover(move |s| s.bg(rgb(c.raised))))
@@ -1931,7 +1940,7 @@ impl MailApp {
         let mut side = div()
             .id("tasks-rail")
             .debug_selector(|| "tasks-rail".into())
-            .w(px(212.))
+            .w(px(if touch { 240. } else { 212. }))
             .flex_shrink_0()
             .flex()
             .flex_col()

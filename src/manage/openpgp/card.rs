@@ -91,7 +91,7 @@ pub struct CardInfo {
 
 /// The OpenPGP cards connected now.
 pub fn connected() -> Result<Vec<CardInfo>> {
-    let backends = crate::sync::pcsc::cards().map_err(|e| anyhow::anyhow!("{e}"))?;
+    let backends = crate::sync::pcsc::cards().map_err(crate::sync::pcsc::said)?;
     let mut out = Vec::new();
     for backend in backends {
         // Cards without the OpenPGP application (a bank card, a PIV-only
@@ -189,7 +189,7 @@ pub fn card_key(card: &CardInfo, certificate: &SignedPublicKey) -> Result<CardKe
 
 /// Opens the card `ident`, among those connected.
 fn open(ident: &str) -> Result<Card<Open>> {
-    let backends = crate::sync::pcsc::cards().map_err(|e| anyhow::anyhow!("{e}"))?;
+    let backends = crate::sync::pcsc::cards().map_err(crate::sync::pcsc::said)?;
     Card::open_by_ident(backends.into_iter().map(Ok), ident).map_err(|_| {
         anyhow::anyhow!(t!(
             "security-keys-insert-the-card",

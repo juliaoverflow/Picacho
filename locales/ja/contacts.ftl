@@ -257,3 +257,48 @@ contacts-ldap-live-hint = このデバイスに保存している人に加えて
 contacts-ldap-live-on = 入力中にディレクトリに問い合わせます。
 
 contacts-ldap-live-off = 入力中にディレクトリに問い合わせなくなりました。
+
+crm-people = 人
+crm-companies = 会社
+crm-keep-in-touch = 連絡を保つ
+crm-keep-in-touch-due = 連絡を保つ · 期限 { $count } 件
+crm-cadence-7 = 毎週
+crm-cadence-14 = 2週間ごと
+crm-cadence-30 = 毎月
+crm-cadence-90 = 3か月ごと
+crm-cadence-180 = 6か月ごと
+crm-cadence-365 = 毎年
+crm-cadence-other = { $days ->
+       *[other] { $days } 日ごと
+    }
+crm-off = オフ
+crm-never-written = まだメールしていません
+crm-last-written = { $days ->
+        [0] 最後のメール: 今日
+        [1] 最後のメール: 昨日
+       *[other] 最後のメール: { $days } 日前
+    }
+crm-due-today = 今日が期限
+crm-overdue = { $days ->
+       *[other] { $days } 日超過
+    }
+crm-due-in = { $days ->
+       *[other] あと { $days } 日
+    }
+crm-snooze = 1週間後に通知
+crm-done = 連絡済みにする
+crm-stop = 連絡の管理をやめる
+crm-keep-in-touch-empty = まだ誰もいません。連絡先で連絡する頻度を選んでください。
+crm-no-companies = まだ会社はありません。ドメインを入力すると開けます。
+crm-open-domain = { $domain } を開く
+crm-people-count = { $count ->
+       *[other] { $count } 人
+    }
+crm-everyone-at = { $domain } のすべての人
+crm-all-companies = すべての会社
+crm-conversations = 会話
+crm-meetings = ミーティング
+crm-company-no-people = まだ誰もいません
+crm-company-no-mail = やり取りしたメールはありません
+crm-company-no-attachments = 共有された添付ファイルはありません
+crm-company-no-meetings = ミーティングはありません

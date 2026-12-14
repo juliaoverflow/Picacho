@@ -107,3 +107,28 @@ subscriptions-back-to-the-list = @一覧に戻る
 subscriptions-subscriptions-2 = 購読 › { $name }
 
 subscriptions-last-email = 最終メール: { $date }
+
+# The stream of newsletters from the Inbox, read one article at a time
+subscriptions-reading = 読み物
+
+# Button over the subscriptions that opens Reading
+subscriptions-read = 読む
+
+subscriptions-read-newsletters = ニュースレターを読む
+
+subscriptions-back-to-reading = @読み物に戻る
+
+subscriptions-reading-archive = @アーカイブ
+
+subscriptions-reading-nothing = 受信トレイにニュースレターはありません
+
+subscriptions-reading-no-subject = (件名なし)
+
+subscriptions-reading-articles = { $count ->
+       *[other] 記事 { $shown } 件
+    } · 未読 { $unread }
+
+# Switch in Reading and in Settings → Rules & Layout; off at first
+subscriptions-reading-hide-inbox = ニュースレターを受信トレイに表示しない
+
+subscriptions-reading-hide-inbox-caption = 購読中の送信者からのニュースレターは「読み物」にだけ表示されます。

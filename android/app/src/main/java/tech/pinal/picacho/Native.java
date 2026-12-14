@@ -115,6 +115,19 @@ final class Native {
     static native void dictationEvent(long id, int kind, String text);
 
     /**
+     * What a voice note's recording heard ({@link VoiceRecorder}): its id,
+     * the first {@code length} bytes of {@code pcm} (16-bit mono,
+     * little-endian) at {@code rate} Hz.
+     */
+    static native void voiceNoteSamples(long id, byte[] pcm, int length, int rate);
+
+    /**
+     * A voice note's recording let go of the microphone ({@link
+     * VoiceRecorder}): its id and how it ended.
+     */
+    static native void voiceNoteEvent(long id, int kind);
+
+    /**
      * A request of the phone's apps' bridge ({@link Bridge}), JSON; its
      * answer, JSON. Opens the store at {@code dataDir} where it isn't yet.
      * Blocks.

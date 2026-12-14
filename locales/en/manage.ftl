@@ -1842,3 +1842,16 @@ manage-calendar-not-a-tuta-calendar = That isn't a Tuta calendar.
 manage-contacts-only-tuta-accounts = Only Tuta accounts keep calendars and contacts here this way.
 
 manage-calendar-tuta-shares-to-read-or-change = Tuta shares calendars to read or to change, not free/busy alone.
+manage-mail-move-stopped = Stopped.
+manage-mail-move-already-running = This move is already running.
+manage-mail-move-account-gone = One of this move's accounts was removed.
+manage-mail-move-source-unsupported = Mail can't be moved out of this kind of account.
+manage-mail-move-destination-keeps-nothing = This account keeps mail on this device, not on a server.
+manage-mail-move-no-folders = Choose at least one folder.
+manage-mail-move-under-way = A move out of this account hasn't finished. Resume or forget it first.
+manage-mail-move-nothing-kept = There's no move to resume.
+manage-mail-move-filters-unsupported = One of these accounts has no server filters.
+manage-mail-move-filters-by-hand = The new account's filters are written by hand. Add these rules there yourself.
+manage-mail-move-filters-other-app = The new account runs another app's filters. Take them over in its Filters settings first.
+# $error is why copying the server filters failed.
+manage-mail-move-filters-failed = Filters: { $error }

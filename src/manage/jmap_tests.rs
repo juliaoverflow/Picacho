@@ -6222,3 +6222,92 @@ fn jmap_pushes_refresh_calendars_tasks_and_contacts() -> Result<()> {
     assert_eq!(server.lock().unwrap().calls.len(), before);
     Ok(())
 }
+
+/// Moving mail out of a JMAP account into another: a copy in each mailbox
+/// it's in, keywords and dates kept, then each taken out of the mailbox it
+/// was copied from (destroyed once in none).
+#[test]
+fn jmap_mail_moves_to_another_jmap_account() -> Result<()> {
+    use super::mail_move::{MoveProgress, Pace};
+    let (cert, tls) = tls_fixture()?;
+    let mut started = Vec::new();
+    for _ in 0..2 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
+        let server = Arc::new(Mutex::new(Server {
+            port,
+            state: 1,
+            ..Default::default()
+        }));
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let (server, stop, tls) = (server.clone(), stop.clone(), tls.clone());
+            std::thread::spawn(move || serve(listener, tls, server, stop))
+        };
+        started.push((port, server, Running(stop, Some(thread))));
+    }
+    {
+        let mut s = started[0].1.lock().unwrap();
+        for (id, boxes, keywords, received) in [
+            ("M1", vec!["i"], vec![], "2026-10-24T10:00:00Z"),
+            (
+                "M2",
+                vec!["i", "w"],
+                vec!["$seen", "$flagged"],
+                "2026-10-23T10:00:00Z",
+            ),
+        ] {
+            let raw = String::from_utf8(MESSAGE.to_vec())?
+                .replace("<jmap-1@example.com>", &format!("<{id}@example.com>"));
+            s.blobs.insert(format!("B-{id}"), raw.into_bytes());
+            s.emails.push(Message {
+                id: id.into(),
+                blob: format!("B-{id}"),
+                mailboxes: boxes.into_iter().map(str::to_owned).collect(),
+                keywords: keywords.into_iter().map(str::to_owned).collect(),
+                subject: id.into(),
+                received: received.into(),
+            });
+        }
+    }
+    let (b, mut from, path) = backend(&cert)?;
+    let _cleanup = Cleanup(path);
+    from.provider = Provider::Jmap;
+    from.incoming_port = started[0].0;
+    let mut to = from.clone();
+    to.id = uuid::Uuid::new_v4().to_string();
+    to.incoming_port = started[1].0;
+    b.store.save_account(&from)?;
+    b.store.save_account(&to)?;
+    let folders: Vec<_> = b
+        .mail_move_folders(&from)?
+        .into_iter()
+        .filter(|f| f.standard == Some(Folder::Inbox) || f.path == ["Work"])
+        .collect();
+    assert_eq!(folders.len(), 2, "{folders:?}");
+    b.start_mail_move(&from, &to, folders, true, false)?;
+    let quick = Pace {
+        first: Duration::from_millis(10),
+        longest: Duration::from_millis(40),
+        tries: 3,
+    };
+    let done = b.run_mail_move(
+        &from.id,
+        &MoveProgress::default(),
+        &AtomicBool::new(false),
+        quick,
+    )?;
+    assert!(done.finished(), "{:?}", done.first_error());
+    assert_eq!(done.copied(), 3);
+    {
+        let d = started[1].1.lock().unwrap();
+        let in_box = |b: &str| d.emails.iter().filter(|e| e.mailboxes == [b]).count();
+        assert_eq!((in_box("i"), in_box("w")), (2, 1));
+        let flagged = d.emails.iter().find(|e| e.mailboxes == ["w"]).unwrap();
+        assert!(flagged.keywords.contains(&"$flagged".to_owned()));
+        assert_eq!(flagged.received, "2026-10-23T10:00:00Z");
+    }
+    assert!(started[0].1.lock().unwrap().emails.is_empty());
+    Ok(())
+}

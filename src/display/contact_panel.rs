@@ -376,6 +376,7 @@ impl MailApp {
                 let mail = b
                     .store
                     .mail_with(&address, &accounts, lib::PANEL_RECENT * 6)?;
+                let last_written = b.store.last_written_to(&address, &accounts)?;
                 anyhow::ensure!(!overtaken(), "overtaken");
                 let now = chrono::Utc::now().timestamp();
                 let until = now + lib::PANEL_EVENT_DAYS * 86_400;
@@ -399,6 +400,7 @@ impl MailApp {
                 anyhow::ensure!(!overtaken(), "overtaken");
                 let mut person = Person::from_mail(address, name, card, mail, &open, events);
                 person.suggestion = suggestion;
+                person.last_written = last_written;
                 Ok(person)
             },
             move |this, result, cx| {
@@ -718,8 +720,32 @@ impl MailApp {
                         )
                     }),
             )
+            .children(
+                crate::manage::backend::relationships::company_domain(&p.address).map(|domain| {
+                    div().mt_2().child(self.link(
+                        "contact-panel-company",
+                        &t!("crm-everyone-at", domain = domain.clone()),
+                        Action::Crm(super::relationships::CrmAction::OpenCompany(domain)),
+                        cx,
+                    ))
+                }),
+            )
             // What their signature adds.
             .children(suggestion.map(|s| self.signature_suggestion(s, cx)))
+            .child(label(t!("crm-keep-in-touch")))
+            .child(
+                div()
+                    .id("contact-panel-last-written")
+                    .debug_selector(|| "contact-panel-last-written".into())
+                    .mb_1()
+                    .text_size(px(12.))
+                    .text_color(rgb(c.muted))
+                    .child(super::relationships::last_written_text(
+                        p.last_written,
+                        chrono::Utc::now().timestamp(),
+                    )),
+            )
+            .child(self.cadence_chips("contact-panel-cadence", &p.address, &p.name, cx))
             // Their latest mail.
             .child(label(t!("contact-panel-recent-mail")))
             .when(p.recent.is_empty(), |d| {
@@ -1051,7 +1077,7 @@ fn suggestion_rows(s: &Suggestion) -> Vec<(&'static str, String)> {
 
 /// When an event is, as the panel lists it: its day, and its time unless
 /// it lasts all day.
-fn event_when(e: &crate::sync::ical::Event) -> String {
+pub(super) fn event_when(e: &crate::sync::ical::Event) -> String {
     use crate::i18n::dates::format;
     let Some(start) = chrono::DateTime::from_timestamp(e.start, 0) else {
         return String::new();

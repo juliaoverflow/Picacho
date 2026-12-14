@@ -191,15 +191,15 @@ impl Connection {
     }
     /// As `append_heard`, keeping the message's own date as when it
     /// arrived (APPEND's date-time, RFC 3501 §6.3.11): imported mail sorts
-    /// by when it was sent, not when it was imported. `received` (UTC
-    /// seconds; an mbox `From ` line's) is used where it has no usable Date.
+    /// by when it was sent, not when it was imported. See `Arrived`.
     pub(super) fn append_dated(
         &mut self,
         mailbox: &str,
         raw: &[u8],
         flags: &[imap::types::Flag<'_>],
-        received: Option<i64>,
+        received: impl Into<Arrived>,
     ) -> imap::error::Result<Vec<u8>> {
+        let received = received.into();
         if let Some(tap) = &self.tap {
             tap.start();
         }
@@ -244,7 +244,7 @@ impl Connection {
     pub(super) fn append_many(
         &mut self,
         mailbox: &str,
-        messages: &[(&[u8], &[imap::types::Flag<'_>], Option<i64>)],
+        messages: &[(&[u8], &[imap::types::Flag<'_>], Arrived)],
     ) -> Result<Vec<Vec<u8>>> {
         use crate::sync::stream::Part;
         // UTF-8 headers go one at a time, so one a server refuses plainly
@@ -299,7 +299,7 @@ impl Connection {
             return Ok(None);
         }
         let date = received
-            .and_then(|r| append_date(raw, Some(r)))
+            .and_then(|r| append_date(raw, Arrived::Around(r)))
             .map(|d| format!("\"{}\" ", d.format("%d-%b-%Y %H:%M:%S %z")))
             .unwrap_or_default();
         let head = format!(
@@ -1097,16 +1097,36 @@ fn connection_failed(error: &anyhow::Error) -> bool {
 /// APPEND's date-time for a message: its Date header, if it has a sane
 /// one, else `received` (UTC seconds) where sane; else none, and the
 /// server dates it now.
-fn append_date(raw: &[u8], received: Option<i64>) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+/// When an appended message arrived, for APPEND's date-time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Arrived {
+    #[default]
+    Unknown,
+    /// UTC seconds (an mbox `From ` line's, a cached message's date), used
+    /// only where the message has no usable Date.
+    Around(i64),
+    /// UTC seconds the other server gave (its INTERNALDATE), kept as is:
+    /// mail moved between accounts keeps when it arrived.
+    At(i64),
+}
+impl From<Option<i64>> for Arrived {
+    fn from(at: Option<i64>) -> Self {
+        at.map_or(Self::Unknown, Self::Around)
+    }
+}
+
+fn append_date(raw: &[u8], received: Arrived) -> Option<chrono::DateTime<chrono::FixedOffset>> {
     // Not before 1971 nor in the future: a server refuses those.
     let now = chrono::Utc::now().timestamp();
     let sane = |t: i64| (31_536_000..=now + 86_400).contains(&t);
-    message_date(raw)
-        .filter(|d| sane(d.timestamp()))
-        .or_else(|| {
-            let at = received.filter(|t| sane(*t))?;
-            Some(chrono::DateTime::from_timestamp(at, 0)?.fixed_offset())
-        })
+    let at = |t: i64| Some(chrono::DateTime::from_timestamp(t, 0)?.fixed_offset());
+    match received {
+        Arrived::At(t) if sane(t) => at(t),
+        Arrived::Around(t) => message_date(raw)
+            .filter(|d| sane(d.timestamp()))
+            .or_else(|| at(t).filter(|d| sane(d.timestamp()))),
+        _ => message_date(raw).filter(|d| sane(d.timestamp())),
+    }
 }
 /// A message's Date header, if it reads as one.
 fn message_date(raw: &[u8]) -> Option<chrono::DateTime<chrono::FixedOffset>> {
@@ -1252,17 +1272,28 @@ mod url_tests {
         // APPEND's date: Date where it reads, else the mbox line's time.
         let dated = b"Date: Mon, 1 Jan 2024 10:00:00 +0100\r\n\r\nx";
         assert_eq!(
-            append_date(dated, Some(1)).unwrap().timestamp(),
+            append_date(dated, Arrived::Around(1)).unwrap().timestamp(),
             1_704_099_600
         );
-        let undated = b"Date: someday\r\n\r\nx";
+        // Another server's INTERNALDATE wins over Date.
         assert_eq!(
-            append_date(undated, Some(1_704_103_200))
+            append_date(dated, Arrived::At(1_704_103_200))
                 .unwrap()
                 .timestamp(),
             1_704_103_200
         );
-        assert_eq!(append_date(undated, None), None);
-        assert_eq!(append_date(undated, Some(5)), None);
+        let undated = b"Date: someday\r\n\r\nx";
+        assert_eq!(
+            append_date(undated, Arrived::Around(1_704_103_200))
+                .unwrap()
+                .timestamp(),
+            1_704_103_200
+        );
+        assert_eq!(append_date(undated, Arrived::Unknown), None);
+        assert_eq!(append_date(undated, Arrived::Around(5)), None);
+        assert_eq!(
+            append_date(dated, Arrived::At(5)).unwrap().timestamp(),
+            1_704_099_600
+        );
     }
 }

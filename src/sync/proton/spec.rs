@@ -43,6 +43,11 @@ pub const CALENDAR_PUBLIC_LINK_BASE_URL: &str = "https://calendar.proton.me/api"
 /// bookingsOrigin.ts`, `crypto/bookingEncryptionHelpers.ts`).
 pub const BOOKING_PAGE_BASE_URL: &str = "https://calendar.proton.me";
 
+/// The key of a booking page's "make a Proton Meet link" flag, the last of
+/// the four sorted keys of its encrypted content (`withProtonMeetLink`,
+/// `packages/calendar/bookings/crypto/bookingEncryptionHelpers.ts`).
+pub const BOOKING_CONFERENCE_FLAG_KEY: &str = "withProtonMeetLink";
+
 /// The API base for calendar paths (`/calendar/…`): each Proton app calls
 /// the API under its own subdomain, `/api`, as its app configuration says
 /// (`packages/pack/lib/config.ts`); Calendar's is this one.

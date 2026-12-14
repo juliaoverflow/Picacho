@@ -1432,7 +1432,7 @@ impl Backend {
             bcc: String::new(),
             ..d.clone()
         };
-        let message_id = smtp::new_message_id(&smtp::from_address(a, d)?);
+        let message_id = smtp::message_id_for(a, d)?;
         let (ring, certs) = (self.keyring(), self.certificates());
         let keys = smtp::Keys {
             ring: &ring,

@@ -1,6 +1,9 @@
 //! Security keys (`manage/hardware.rs`): Settings → Encryption's list of
 //! OpenPGP cards and PKCS#11 tokens, adding them, unlocking them with their
 //! PIN, and the reader's offer to unlock one for a message encrypted to it.
+//! On phones and tablets each of these runs inside a `phone_cards::Tap`, so
+//! a key may be held to the device or plugged in meanwhile; the prompt
+//! asking for it is `key_prompt`.
 use super::*;
 use crate::manage::hardware::{Kind, SecurityKey};
 use crate::manage::openpgp::card::CardInfo;
@@ -16,6 +19,11 @@ pub(crate) enum SecurityKeyAction {
     AddToken,
     /// Unlocks a key (its PIN's id) with the PIN field.
     Unlock(String),
+    /// Reads the open message again with the keys unlocked (a phone's key
+    /// held to it or plugged in).
+    Read,
+    /// Stops waiting for a key to be held to the phone or plugged in.
+    CancelWait,
     Lock(String),
     Remove(String),
 }
@@ -27,18 +35,129 @@ pub(super) struct SecurityKeys {
     pub cards: Option<Result<Vec<CardInfo>, String>>,
     pub busy: bool,
     pub error: Option<String>,
-    /// The open message, when it is encrypted to a locked security key.
+    /// The open message, when it is encrypted to a locked security key
+    /// (on a phone, to any: an unlocked one may not be held to it).
     pub needed: Option<String>,
+    /// What a phone asks for while it waits for a key
+    /// (`phone_cards::waiting`), and whether that's being followed.
+    pub waiting: Option<crate::sync::phone_cards::Waiting>,
+    pub watching: bool,
 }
 
 impl MailApp {
-    /// Whether security keys can be used here: OpenPGP cards need the
-    /// system's smart card service (PC/SC) and S/MIME tokens a PKCS#11
-    /// module, which only desktops have. Phones and tablets (and the
-    /// desktop's preview of them) neither list them in Settings nor offer
-    /// to unlock one for a message.
+    /// Whether security keys can be used here: computers through the
+    /// smart card service (PC/SC) and PKCS#11 modules, phones and tablets
+    /// over USB and NFC (`phone_cards`). The desktop's preview of a phone
+    /// reaches none.
     pub(super) fn security_keys_available(&self) -> bool {
-        !self.mobile.on
+        #[cfg(test)]
+        if let Some(on) = self.mobile.fake_phone_keys {
+            return on;
+        }
+        !self.mobile.on || crate::sync::phone_cards::supported()
+    }
+
+    /// `task`, with a key that may be held to the phone or plugged in
+    /// meanwhile (`phone_cards::Tap`): someone is waiting on this.
+    pub(super) fn key_task<T: Send + 'static>(
+        &mut self,
+        cx: &mut Context<Self>,
+        job: impl FnOnce(Arc<Backend>) -> anyhow::Result<T> + Send + 'static,
+        done: impl FnOnce(&mut Self, anyhow::Result<T>, &mut Context<Self>) + 'static,
+    ) {
+        self.watch_key_prompt(cx);
+        self.task(
+            cx,
+            move |b| {
+                let _tap = crate::sync::phone_cards::Tap::new();
+                job(b)
+            },
+            done,
+        );
+    }
+
+    /// Follows what a phone asks for while it waits for a key, for
+    /// `key_prompt`: once, for as long as Picacho runs.
+    fn watch_key_prompt(&mut self, cx: &mut Context<Self>) {
+        if !self.mobile.on || self.hw.watching || cfg!(test) {
+            return;
+        }
+        self.hw.watching = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(200))
+                    .await;
+                let now = crate::sync::phone_cards::waiting();
+                let alive = this.update(cx, |this, cx| {
+                    if this.hw.waiting != now {
+                        this.hw.waiting = now;
+                        cx.notify();
+                    }
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// On a phone, while a key is waited for: what to do, with Cancel. Not
+    /// where the system shows its own sheet (iOS's NFC sheet).
+    pub(super) fn key_prompt(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        use crate::sync::phone_cards::Waiting;
+        let waiting = self.hw.waiting?;
+        if waiting == Waiting::Hold && crate::sync::phone_cards::system_sheet() {
+            return None;
+        }
+        let c = self.colors();
+        let text = match waiting {
+            Waiting::Hold => t!("security-keys-waiting-hold"),
+            Waiting::PlugIn => t!("security-keys-waiting-plug-in"),
+        };
+        Some(
+            div()
+                .id("security-key-prompt")
+                .debug_selector(|| "security-key-prompt".into())
+                .absolute()
+                .inset_0()
+                .occlude()
+                .bg(rgba(0x0a121c66))
+                .flex()
+                .items_end()
+                .justify_center()
+                .child(
+                    div()
+                        .id("security-key-prompt-card")
+                        .role(Role::Alert)
+                        .aria_label(text)
+                        .m_4()
+                        .mb_8()
+                        .p_5()
+                        .w_full()
+                        .max_w(px(420.))
+                        .rounded(px(radius_lg()))
+                        .bg(rgb(c.raised))
+                        .border_1()
+                        .border_color(rgb(c.border))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_4()
+                        .child(icon_el("lock", 32., c.accent))
+                        .child(div().text_size(c.ts(16.)).text_center().child(text))
+                        .child(self.button(
+                            "security-key-prompt-cancel",
+                            t!("security-keys-cancel"),
+                            "x",
+                            Action::SecurityKey(SecurityKeyAction::CancelWait),
+                            false,
+                            cx,
+                        )),
+                )
+                .into_any_element(),
+        )
     }
 
     /// Settings → Encryption's Security keys section.
@@ -129,9 +248,15 @@ impl MailApp {
                     .into_any_element(),
             ),
         };
+        // A phone loads no PKCS#11 module: PIV cards are read themselves.
+        let phone = self.mobile.on;
         let openpgp = self.setting(
             t!("security-keys-openpgp-cards"),
-            t!("security-keys-openpgp-cards-caption"),
+            if phone {
+                t!("security-keys-openpgp-cards-caption-phone")
+            } else {
+                t!("security-keys-openpgp-cards-caption")
+            },
             div()
                 .flex()
                 .flex_col()
@@ -155,8 +280,14 @@ impl MailApp {
         );
         let suggested = crate::manage::smime::token::suggested_modules();
         let pkcs11 = self.setting(
-            t!("security-keys-pkcs11"),
-            &if suggested.is_empty() {
+            if phone {
+                t!("security-keys-piv")
+            } else {
+                t!("security-keys-pkcs11")
+            },
+            &if phone {
+                t!("security-keys-piv-caption-phone").to_owned()
+            } else if suggested.is_empty() {
                 t!("security-keys-pkcs11-caption").to_owned()
             } else {
                 t!("security-keys-pkcs11-found", modules = suggested.join(", "))
@@ -166,13 +297,15 @@ impl MailApp {
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .child(
-                    div()
-                        .id("security-key-module")
-                        .w(px(320.))
-                        .max_w_full()
-                        .child(field(Input::new(self.hw_module.shown(cx)), c, busy)),
-                )
+                .when(!phone, |d| {
+                    d.child(
+                        div()
+                            .id("security-key-module")
+                            .w(px(320.))
+                            .max_w_full()
+                            .child(field(Input::new(self.hw_module.shown(cx)), c, busy)),
+                    )
+                })
                 .child(self.button(
                     "security-keys-add-token",
                     t!("security-keys-add-from-token"),
@@ -313,7 +446,9 @@ impl MailApp {
         }
         let c = self.colors();
         let locked: Vec<SecurityKey> = self.backend.locked_security_keys();
-        if locked.is_empty() {
+        // A phone's unlocked key may just not be held to it: it's asked for.
+        let tap = locked.is_empty() && self.mobile.on;
+        if locked.is_empty() && !tap {
             return None;
         }
         Some(
@@ -337,7 +472,11 @@ impl MailApp {
                         .text_size(c.ts(13.))
                         .font_weight(FontWeight::MEDIUM)
                         .child(icon_el("lock", 14., c.accent))
-                        .child(t!("security-keys-message-needs-key")),
+                        .child(if tap {
+                            t!("security-keys-message-needs-tap")
+                        } else {
+                            t!("security-keys-message-needs-key")
+                        }),
                 )
                 .child(
                     div()
@@ -345,11 +484,23 @@ impl MailApp {
                         .flex_wrap()
                         .items_center()
                         .gap_2()
-                        .child(div().w(px(200.)).max_w_full().child(field(
-                            Input::new(self.hw_pin.shown(cx)),
-                            c,
-                            self.hw.busy,
-                        )))
+                        .when(!tap, |d| {
+                            d.child(div().w(px(200.)).max_w_full().child(field(
+                                Input::new(self.hw_pin.shown(cx)),
+                                c,
+                                self.hw.busy,
+                            )))
+                        })
+                        .when(tap, |d| {
+                            d.child(self.button(
+                                "security-key-reader-read",
+                                t!("security-keys-read-with-key"),
+                                "lock",
+                                Action::SecurityKey(SecurityKeyAction::Read),
+                                true,
+                                cx,
+                            ))
+                        })
                         .children(locked.into_iter().map(|k| {
                             self.button(
                                 format!("security-key-reader-unlock-{}", k.id),
@@ -387,9 +538,10 @@ impl MailApp {
         }
         let id = m.id.clone();
         let mail = m.clone();
+        let unlocked_too = self.mobile.on;
         self.task(
             cx,
-            move |b| Ok(b.needs_security_key(&mail)),
+            move |b| Ok(b.needs_security_key(&mail, unlocked_too)),
             move |this, result, cx| {
                 if result.unwrap_or(false) && this.selected.as_ref() == Some(&id) {
                     this.hw.needed = Some(id);
@@ -405,19 +557,22 @@ impl MailApp {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if action == SecurityKeyAction::CancelWait {
+            crate::sync::phone_cards::cancel();
+            return;
+        }
         self.hw.error = None;
-        // Nothing on a phone or tablet offers these; nothing there could
-        // reach a key either.
         if !self.security_keys_available() {
             return;
         }
         match action {
+            SecurityKeyAction::CancelWait => {}
             SecurityKeyAction::FindCards => {
                 if self.hw.busy {
                     return;
                 }
                 self.hw.busy = true;
-                self.task(
+                self.key_task(
                     cx,
                     |b| b.connected_cards(),
                     |this, result, cx| {
@@ -441,7 +596,7 @@ impl MailApp {
                 let pin = Self::value(&self.hw_pin, cx);
                 Self::set(&self.hw_pin, "", w, cx);
                 self.hw.busy = true;
-                self.task(
+                self.key_task(
                     cx,
                     move |b| b.add_card(&card, "", &pin),
                     move |this, result, cx| {
@@ -464,7 +619,7 @@ impl MailApp {
                 let pin = Self::value(&self.hw_pin, cx);
                 Self::set(&self.hw_pin, "", w, cx);
                 self.hw.busy = true;
-                self.task(
+                self.key_task(
                     cx,
                     move |b| b.add_token_identities(&module, &pin),
                     move |this, result, cx| {
@@ -489,23 +644,41 @@ impl MailApp {
                     return;
                 }
                 self.hw.busy = true;
-                self.task(
+                // A phone's key may be held to it only now: the open message
+                // is read while it's there. A computer's stays plugged in.
+                let open = self.mobile.on.then(|| self.key_reread()).flatten();
+                self.key_task(
                     cx,
-                    move |b| b.unlock_security_key(&id, &pin),
-                    move |this, result, cx| {
-                        this.hw.busy = false;
-                        match result {
-                            Ok(()) => {
-                                this.hw.needed = None;
-                                // The open message is read again with the key.
-                                if let Some(id) = this.selected.take() {
-                                    this.select(id, cx);
-                                }
-                            }
-                            Err(e) => this.hw.error = Some(format!("{e:#}")),
+                    move |b| {
+                        b.unlock_security_key(&id, &pin)?;
+                        if let Some((a, m)) = open {
+                            let _ = b.read(&a, &m);
                         }
-                        cx.notify();
+                        Ok(())
                     },
+                    Self::key_reread_done,
+                );
+            }
+            SecurityKeyAction::Read => {
+                if self.hw.busy {
+                    return;
+                }
+                let Some((a, m)) = self.key_reread() else {
+                    return;
+                };
+                self.hw.busy = true;
+                self.key_task(
+                    cx,
+                    move |b| {
+                        b.forget_verdicts();
+                        let read = b.read(&a, &m)?;
+                        anyhow::ensure!(
+                            !b.needs_security_key(&read, true),
+                            t!("security-keys-none-found")
+                        );
+                        Ok(())
+                    },
+                    Self::key_reread_done,
                 );
             }
             SecurityKeyAction::Lock(id) => self.backend.lock_security_key(&id),
@@ -514,6 +687,29 @@ impl MailApp {
                     self.hw.error = Some(format!("{e:#}"));
                 }
             }
+        }
+        cx.notify();
+    }
+
+    /// The open message and its account, to read again once a key is
+    /// unlocked or held to the phone.
+    fn key_reread(&self) -> Option<(Account, Mail)> {
+        let m = self.selected_mail()?;
+        Some((self.account_of(&m)?, m))
+    }
+
+    /// After a key was unlocked (or held to the phone) for the open
+    /// message: it is read again with the key.
+    fn key_reread_done(&mut self, result: anyhow::Result<()>, cx: &mut Context<Self>) {
+        self.hw.busy = false;
+        match result {
+            Ok(()) => {
+                self.hw.needed = None;
+                if let Some(id) = self.selected.take() {
+                    self.select(id, cx);
+                }
+            }
+            Err(e) => self.hw.error = Some(format!("{e:#}")),
         }
         cx.notify();
     }

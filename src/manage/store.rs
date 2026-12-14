@@ -273,6 +273,8 @@ mod store_rules;
 #[path = "store_storage.rs"]
 mod store_storage;
 pub use store_storage::{AccountBytes, DatabaseBytes, SenderBytes, TopN};
+#[path = "store_mail_moves.rs"]
+mod store_mail_moves;
 #[path = "store_summaries.rs"]
 mod store_summaries;
 #[path = "store_trips.rs"]
@@ -283,6 +285,7 @@ mod store_vectors;
 mod store_za;
 pub use store_digests::DigestRow;
 pub use store_local::LocalIndexRow;
+pub use store_mail_moves::MAIL_MOVE_KEY_BYTES;
 pub use store_summaries::QueuedSummary;
 pub use store_za::ZaRow;
 
@@ -668,6 +671,12 @@ impl Store {
             CREATE TABLE IF NOT EXISTS summary_queue (key TEXT PRIMARY KEY, account TEXT NOT NULL, ids TEXT NOT NULL, tries INTEGER NOT NULL, noted INTEGER NOT NULL) WITHOUT ROWID;
             CREATE INDEX IF NOT EXISTS summary_queue_noted ON summary_queue(noted);
             CREATE INDEX IF NOT EXISTS summary_queue_account ON summary_queue(account);
+            -- Mail moving to another account (see `mail_move.rs`,
+            -- `store_mail_moves.rs`): each move by its source account, and
+            -- what each of its folders' messages were copied as.
+            CREATE TABLE IF NOT EXISTS mail_moves (account TEXT PRIMARY KEY, data TEXT NOT NULL) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS mail_move_keys (account TEXT NOT NULL, folder TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (account, folder, key)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS mail_move_done (account TEXT NOT NULL, folder TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (account, folder, id)) WITHOUT ROWID;
             -- Daily digests (see `summarize::digest`, `store_digests.rs`): one
             -- per scope (empty for every inbox), day and period; those of
             -- encrypted mail hold no data (kept in memory only).
@@ -1660,6 +1669,9 @@ impl Store {
             "summaries",
             "summary_queue",
             "digests",
+            "mail_moves",
+            "mail_move_keys",
+            "mail_move_done",
             "za_messages",
             "za_mailboxes",
             "message_notes",
@@ -3974,6 +3986,48 @@ impl Store {
         }
         Ok(out)
     }
+    /// The Reading stream: the newest `limit` messages in `accounts`'
+    /// inboxes that offer to unsubscribe and that `keep` keeps, newest
+    /// first, each once, as the message list holds them (no text).
+    pub fn reading_rows(
+        &self,
+        accounts: &[String],
+        limit: usize,
+        keep: impl Fn(&Mail) -> bool,
+    ) -> Result<Vec<MailRow>> {
+        let db = self.read();
+        // Along the `mailbox` index: only the inbox's rows are looked at.
+        let mut q = db.prepare_cached(
+            "SELECT data FROM messages WHERE account=?1 AND folder='inbox' AND json_extract(data,'$.list_unsubscribe') IS NOT NULL ORDER BY date DESC, id DESC",
+        )?;
+        let mut out: Vec<MailRow> = Vec::new();
+        for account in accounts {
+            let mut seen = HashSet::new();
+            let mut taken = 0;
+            let mut rows = q.query([account])?;
+            while taken < limit
+                && let Some(row) = rows.next()?
+            {
+                let data = row.get_ref(0)?.as_str()?;
+                let Ok(mut mail) = serde_json::from_str::<Mail>(data) else {
+                    continue;
+                };
+                if crate::manage::subscriptions::Subscription::of(&mail).is_none()
+                    || !keep(&mail)
+                    || !seen.insert(crate::manage::subscriptions::identity(&mail).to_owned())
+                {
+                    continue;
+                }
+                mail.body = crate::manage::model::OptText::NONE;
+                mail.html = crate::manage::model::OptText::NONE;
+                out.push(MailRow::read(mail, row_source(data)));
+                taken += 1;
+            }
+        }
+        out.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.id.cmp(&a.id)));
+        out.truncate(limit);
+        Ok(out)
+    }
     /// The newest `limit` messages from `address` in `account` that offer
     /// to unsubscribe, newest first, each once, outside Junk and Trash.
     pub fn subscription_messages(
@@ -4144,6 +4198,71 @@ impl Store {
             };
             if accounts.iter().any(|a| *a == mail.account)
                 && crate::manage::attachments::involves(&mail, &address)
+            {
+                mails.push(mail);
+            }
+        }
+        let mut mails = crate::manage::subscriptions::one_copy_each(mails);
+        mails.truncate(limit);
+        Ok(mails)
+    }
+    /// When `accounts` last sent `address` mail (to or copied), from what
+    /// their Sent folders hold.
+    pub fn last_written_to(&self, address: &str, accounts: &[String]) -> Result<Option<i64>> {
+        let address = address.trim().to_lowercase();
+        let Some(query) = fts_column_query("people", std::slice::from_ref(&address)) else {
+            return Ok(None);
+        };
+        let query = query.replace("\"*", "\"");
+        let db = self.read();
+        let mut q = db.prepare_cached(
+            "SELECT m.data FROM message_text f JOIN message_text_ids t ON t.rid=f.rowid JOIN messages m ON m.id=t.id
+             WHERE message_text MATCH ?1 AND m.folder='sent' ORDER BY m.date DESC, m.id DESC LIMIT 40",
+        )?;
+        let mut rows = q.query(params![query])?;
+        while let Some(row) = rows.next()? {
+            let Ok(mail) = serde_json::from_str::<Mail>(row.get_ref(0)?.as_str()?) else {
+                continue;
+            };
+            if accounts.iter().any(|a| *a == mail.account)
+                && crate::manage::attachments::involves(&mail, &address)
+            {
+                return Ok(Some(mail.date));
+            }
+        }
+        Ok(None)
+    }
+    /// The latest mail of `accounts` with anyone at `domain` (lowercase, or
+    /// a domain under it), newest first, one copy each, Drafts, Spam and
+    /// Trash aside.
+    pub fn mail_at_domain(
+        &self,
+        domain: &str,
+        accounts: &[String],
+        limit: usize,
+    ) -> Result<Vec<Mail>> {
+        let domain = domain.trim().trim_start_matches('@').to_lowercase();
+        // The domain's words as one phrase: `acme com` is found in
+        // `ana@acme.com`, and in `acme.com.evil`, which is then left out.
+        let Some(query) = fts_column_query("people", std::slice::from_ref(&domain)) else {
+            return Ok(Vec::new());
+        };
+        let query = query.replace("\"*", "\"");
+        let db = self.read();
+        let mut q = db.prepare_cached(
+            "SELECT data FROM messages WHERE id IN
+               (SELECT m.id FROM message_text f JOIN message_text_ids t ON t.rid=f.rowid JOIN messages m ON m.id=t.id
+                WHERE message_text MATCH ?1 AND m.folder NOT IN ('drafts','junk','trash') ORDER BY m.date DESC, m.id DESC LIMIT ?2)
+             ORDER BY date DESC, id DESC",
+        )?;
+        let mut rows = q.query(params![query, (limit * 3).max(60) as i64])?;
+        let mut mails = Vec::new();
+        while let Some(row) = rows.next()? {
+            let Ok(mail) = serde_json::from_str::<Mail>(row.get_ref(0)?.as_str()?) else {
+                continue;
+            };
+            if accounts.iter().any(|a| *a == mail.account)
+                && crate::manage::backend::relationships::involves_domain(&mail, &domain)
             {
                 mails.push(mail);
             }
@@ -4419,6 +4538,25 @@ impl Store {
         since: i64,
     ) -> Result<Vec<Mail>> {
         self.replies_to_any(account, &[(message_id, thread)], since)
+    }
+    /// The ids of `account`'s messages dated `since` or later whose subject
+    /// contains `needle` (in any case), newest first, at most `most`.
+    pub fn messages_with_subject(
+        &self,
+        account: &str,
+        needle: &str,
+        since: i64,
+        most: usize,
+    ) -> Result<Vec<String>> {
+        let db = self.read();
+        let mut q = db.prepare_cached(
+            "SELECT id FROM messages WHERE account=?1 AND date>=?2 AND instr(lower(coalesce(json_extract(data,'$.subject'),'')), ?3)>0 ORDER BY date DESC LIMIT ?4",
+        )?;
+        let rows = q.query_map(
+            params![account, since, needle.to_lowercase(), most as i64],
+            |r| r.get::<_, String>(0),
+        )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
     /// `replies_to` for several messages (Message-ID, server thread) at
     /// once, in one pass over what came since `since`.

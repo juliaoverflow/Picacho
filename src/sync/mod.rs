@@ -25,8 +25,11 @@ pub(crate) fn shared_runtime() -> Option<&'static tokio::runtime::Runtime> {
         .as_ref()
 }
 pub(crate) mod bimi;
+pub(crate) mod booking;
 pub mod caldav;
 pub mod carddav;
+/// USB smart card readers (CCID), for security keys plugged into a phone.
+pub(crate) mod ccid;
 pub(crate) mod client_tls;
 /// CTAP2 over NFC, for security keys held to a phone.
 #[cfg(any(target_os = "android", target_os = "ios", test))]
@@ -73,6 +76,8 @@ pub(crate) mod mta_sts;
 pub mod oauth;
 /// PC/SC, for OpenPGP cards.
 pub(crate) mod pcsc;
+/// Security keys plugged into or held to a phone or tablet.
+pub(crate) mod phone_cards;
 mod pop;
 pub(crate) mod proton;
 pub(crate) mod proton_push;

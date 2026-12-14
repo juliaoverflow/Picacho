@@ -629,7 +629,7 @@ pub(super) fn identities_on<A: Apdu + ?Sized>(
 /// card is added by asking again, with its own PIN.
 pub fn discover(pin: &str, known: &super::token::Known) -> Result<Vec<TokenIdentity>> {
     ensure!(!pin.trim().is_empty(), t!("security-keys-enter-the-pin"));
-    let mut cards = crate::sync::pcsc::cards().map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut cards = crate::sync::pcsc::cards().map_err(crate::sync::pcsc::said)?;
     ensure!(!cards.is_empty(), t!("security-keys-insert-the-token"));
     let (mut any_piv, mut any_known) = (false, false);
     for card in &mut cards {
@@ -659,7 +659,7 @@ fn with_card<T>(
     pin: &str,
     work: impl FnOnce(&mut dyn Apdu) -> Result<T>,
 ) -> Result<T> {
-    let mut cards = crate::sync::pcsc::cards().map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut cards = crate::sync::pcsc::cards().map_err(crate::sync::pcsc::said)?;
     for card in &mut cards {
         let Ok(mut tx) = card.transaction(None) else {
             continue;

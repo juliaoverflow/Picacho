@@ -2518,6 +2518,16 @@ pub struct Draft {
     /// draft's copy in Drafts keeps them.
     #[serde(skip)]
     pub typeset: crate::manage::typeset::Options,
+    /// The Message-ID it is sent with, when chosen before sending: a patch
+    /// series names its first message's in the others' In-Reply-To
+    /// (`patch_series`). Empty for a new one each time it is sent.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub message_id: String,
+    /// Plain text sent exactly as written: not format=flowed, so no line
+    /// is wrapped, space-stuffed or loses its trailing spaces. Patches,
+    /// which `git am` applies only as they were.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub verbatim: bool,
 }
 /// Delivery report options (RFC 3461 §4.1, §4.3). The defaults ask for
 /// every report and only the headers back, as Picacho always did.

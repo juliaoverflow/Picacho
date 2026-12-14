@@ -62,6 +62,7 @@ impl TabPlace {
                 mailbox: Folder::Inbox.into(),
                 subscriptions: false,
                 sender: None,
+                reading: false,
                 waiting: false,
             },
             query: String::new(),
@@ -298,6 +299,7 @@ impl MailApp {
                 mailbox: self.mailbox(),
                 subscriptions: self.subs_open,
                 sender: self.subs_open.then(|| self.subs_sender.clone()).flatten(),
+                reading: self.subs_open && self.subs_stream,
                 waiting: self.waiting_open,
             },
             server: server.is_some(),
@@ -552,6 +554,8 @@ impl MailApp {
             self.open_subscriptions(place.account, w, cx);
             if let Some(sender) = place.sender {
                 self.open_subscription(sender, cx);
+            } else if place.reading {
+                self.open_reading_stream(cx);
             }
             return;
         }

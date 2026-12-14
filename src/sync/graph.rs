@@ -807,6 +807,31 @@ impl Session {
             .map(|m| text(&m["id"]))
             .collect())
     }
+    /// The ids of a folder's messages, newest first, up to `most`.
+    pub fn ids_newest_first(&self, folder: &str, most: usize) -> Result<Vec<String>> {
+        let path = format!(
+            "/me/mailFolders/{}/messages?$top=1000&$select=id&$orderby=receivedDateTime%20desc",
+            escape(folder)
+        );
+        Ok(self
+            .all_pages(&path, most)?
+            .iter()
+            .map(|m| text(&m["id"]))
+            .collect())
+    }
+    /// The Message-IDs of a folder's messages, up to `most`.
+    pub fn message_ids_in(&self, folder: &str, most: usize) -> Result<Vec<String>> {
+        let path = format!(
+            "/me/mailFolders/{}/messages?$top=1000&$select=internetMessageId",
+            escape(folder)
+        );
+        Ok(self
+            .all_pages(&path, most)?
+            .iter()
+            .map(|m| text(&m["internetMessageId"]))
+            .filter(|i| !i.is_empty())
+            .collect())
+    }
     /// Microsoft's own search (KQL) within a folder, up to `most` results.
     pub fn search(&self, folder: &str, query: &str, most: usize) -> Result<Vec<Message>> {
         let quoted = format!("\"{}\"", query.replace('"', "'"));

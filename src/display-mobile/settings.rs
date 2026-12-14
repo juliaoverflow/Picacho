@@ -417,6 +417,11 @@ impl MailApp {
                 },
                 self.subscription_mail_pane(None, Corners::default(), true, window, cx),
             ),
+            None if self.subs_stream => (
+                self.back_icon("mobile-subs-back", cx),
+                t!("subscriptions-reading").to_owned(),
+                self.subscription_mail_pane(None, Corners::default(), true, window, cx),
+            ),
             None => (
                 self.back_icon("mobile-subs-back", cx),
                 t!("mobile-settings-subscriptions").to_owned(),

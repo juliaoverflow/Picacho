@@ -449,7 +449,7 @@ migration-sync-reading-caption = Langue, tri, nettoyage des liens et avertisseme
 
 migration-sync-organizing = Règles et contrôle de la boîte de réception
 
-migration-sync-organizing-caption = Règles, expéditeurs bloqués, recherches enregistrées, VIP, filtre des nouveaux expéditeurs et catégories de la boîte de réception.
+migration-sync-organizing-caption = Règles, expéditeurs bloqués, recherches enregistrées, VIP, filtre des nouveaux expéditeurs, catégories de la boîte de réception et Garder le contact.
 
 migration-sync-last = Dernière synchronisation { $when }
 

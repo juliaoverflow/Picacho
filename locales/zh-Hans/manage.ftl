@@ -1770,3 +1770,15 @@ manage-calendar-not-a-tuta-calendar = 那不是 Tuta 日历。
 manage-contacts-only-tuta-accounts = 只有 Tuta 账户能以这种方式在此保留日历和联系人。
 
 manage-calendar-tuta-shares-to-read-or-change = Tuta 共享日历可供查看或编辑，不能只共享忙闲。
+manage-mail-move-stopped = 已停止。
+manage-mail-move-already-running = 此迁移已在进行中。
+manage-mail-move-account-gone = 此迁移涉及的一个账户已被删除。
+manage-mail-move-source-unsupported = 无法从这种类型的账户迁移邮件。
+manage-mail-move-destination-keeps-nothing = 此账户将邮件保存在本设备上，而不是服务器上。
+manage-mail-move-no-folders = 请至少选择一个文件夹。
+manage-mail-move-under-way = 从此账户的迁移尚未完成。请先继续或忘记它。
+manage-mail-move-nothing-kept = 没有可继续的迁移。
+manage-mail-move-filters-unsupported = 其中一个账户没有服务器过滤器。
+manage-mail-move-filters-by-hand = 新账户的过滤器是手写的脚本。请自行在那里添加这些规则。
+manage-mail-move-filters-other-app = 新账户正在运行其他应用的过滤器。请先在它的过滤器设置中接管。
+manage-mail-move-filters-failed = 过滤器：{ $error }

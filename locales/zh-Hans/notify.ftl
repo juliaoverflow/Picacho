@@ -42,3 +42,9 @@ notify-its-in-the-outbox-2 = { $subject }：{ $error } 它正在发件箱中等�
 notify-picacho-is-locked-with-a-security-key = Picacho 已用安全密钥锁定
 
 notify-open-picacho-and-unlock-it = 在你打开 Picacho 并用安全密钥解锁之前，不会检查邮件。
+
+notify-keep-in-touch = 保持联系
+notify-keep-in-touch-one = 该给 { $name } 写信了
+notify-keep-in-touch-many = 有 { $count } 位需要重新联系
+notify-keep-in-touch-someone = 该给保持联系的人写信了
+notify-contacts = 通讯录

@@ -63,6 +63,9 @@ pub mod android_bridge;
 pub mod archive;
 #[path = "backup.rs"]
 pub mod backup;
+/// Booking pages at Cal.com, Nextcloud and Proton, and links kept by hand.
+#[path = "booking_links.rs"]
+pub mod booking_links;
 #[path = "calendar.rs"]
 pub mod calendar;
 #[path = "calendar_files.rs"]
@@ -85,6 +88,12 @@ pub mod ios_bridge;
 pub(crate) mod ios_rows;
 #[path = "local_folders.rs"]
 pub mod local_folders;
+/// Meeting polls answered by mail, and the invitation sent once settled.
+#[path = "meeting_polls.rs"]
+pub mod meeting_polls;
+/// Company pages and keep-in-touch reminders.
+#[path = "relationships.rs"]
+pub mod relationships;
 /// Focus time blocked out for mail and tasks, time zones, and free times.
 #[path = "scheduling.rs"]
 pub mod scheduling;
@@ -110,6 +119,8 @@ pub mod importers;
 mod large;
 #[path = "mail_files.rs"]
 pub mod mail_files;
+#[path = "mail_move.rs"]
+pub mod mail_move;
 #[path = "opened.rs"]
 pub mod opened;
 #[path = "pim_sharing.rs"]
@@ -6759,6 +6770,7 @@ impl Backend {
                     && crate::sync::graph::Session::too_large_to_send(&raw)
                     && !d.pgp_inline
                     && !d.formatted
+                    && !d.verbatim
                     && !(d.smime || !ring.has_own())
                 {
                     // The whole-message form goes before the inline one is made.
@@ -7520,6 +7532,39 @@ impl Backend {
         let name = opened::safe_file_name(name);
         let target = dir.join(distinct_name(&name, &mut used));
         crate::manage::sealed_files::write(&target, bytes)?;
+        Ok(target)
+    }
+    /// Puts `bytes` (a picture marked up) in place of the draft's file
+    /// `old`, named `name`: over it where it's the draft's own and keeps
+    /// its name, else as a new file of the draft's (the old one removed
+    /// if it was the draft's; a file of yours elsewhere is never
+    /// touched). Returns the file.
+    pub fn replace_draft_file(
+        &self,
+        id: &str,
+        old: &std::path::Path,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<std::path::PathBuf> {
+        let dir = self.draft_files(id);
+        std::fs::create_dir_all(&dir)?;
+        let name = opened::safe_file_name(name);
+        let owned = old.parent() == Some(dir.as_path());
+        if owned && old.file_name().is_some_and(|n| n.to_string_lossy() == name) {
+            // Written beside it, then over it in one step.
+            let temporary = dir.join(format!(".{}.part", uuid::Uuid::new_v4().simple()));
+            let written = crate::manage::sealed_files::write(&temporary, bytes)
+                .and_then(|()| Ok(std::fs::rename(&temporary, old)?));
+            if written.is_err() {
+                let _ = std::fs::remove_file(&temporary);
+            }
+            written?;
+            return Ok(old.to_path_buf());
+        }
+        let target = self.save_pasted(id, &name, bytes)?;
+        if owned {
+            let _ = std::fs::remove_file(old);
+        }
         Ok(target)
     }
     fn draft_removals(&self, account: &str) -> Vec<RemoteDraft> {

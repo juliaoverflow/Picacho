@@ -386,6 +386,8 @@ pub struct Person {
     pub attachments: Vec<Item>,
     /// Events with them from now on, soonest first.
     pub events: Vec<Event>,
+    /// When you last wrote to them (`Store::last_written_to`).
+    pub last_written: Option<i64>,
     /// What their signature adds to the address book, or to their card
     /// (`signature_contact`).
     pub suggestion: Option<crate::manage::signature_contact::Suggestion>,
@@ -432,6 +434,7 @@ impl Person {
             recent,
             attachments,
             events,
+            last_written: None,
             suggestion: None,
         }
     }

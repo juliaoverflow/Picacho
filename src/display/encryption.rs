@@ -484,8 +484,7 @@ impl MailApp {
                 .child(list)
         };
         self.settings_column()
-            // Phones and tablets reach no smart card service or PKCS#11
-            // module: the section is the desktop's.
+            // Not in the desktop's preview of a phone, which reaches none.
             .when(self.security_keys_available(), |page| {
                 page.child(self.security_keys_section(cx))
             })

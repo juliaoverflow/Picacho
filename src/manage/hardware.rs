@@ -256,9 +256,16 @@ impl crate::manage::backend::Backend {
         Ok(())
     }
     /// Whether a message stays encrypted for want of a locked security key:
-    /// it is encrypted, wasn't decrypted, and a security key is locked.
-    pub fn needs_security_key(&self, m: &crate::manage::model::Mail) -> bool {
-        if self.locked_security_keys().is_empty() {
+    /// it is encrypted, wasn't decrypted, and a security key is locked. With
+    /// `unlocked_too`, for want of any security key: on a phone an unlocked
+    /// one may not be held to it or plugged in.
+    pub fn needs_security_key(&self, m: &crate::manage::model::Mail, unlocked_too: bool) -> bool {
+        let keys = if unlocked_too {
+            self.security_keys()
+        } else {
+            self.locked_security_keys()
+        };
+        if keys.is_empty() {
             return false;
         }
         if self.verdict(&m.id).is_some_and(|v| v.decrypted)

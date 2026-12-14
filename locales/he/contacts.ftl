@@ -178,3 +178,52 @@ contacts-ldap-live = חיפוש תוך כדי הקלדה
 contacts-ldap-live-hint = שאילת הספרייה על אנשים תוך כדי הקלדת נמענים, לצד אלה ששמורים במכשיר הזה.
 contacts-ldap-live-on = הספרייה נשאלת תוך כדי הקלדה.
 contacts-ldap-live-off = הספרייה כבר אינה נשאלת תוך כדי הקלדה.
+
+crm-people = אנשים
+crm-companies = חברות
+crm-keep-in-touch = לשמור על קשר
+crm-keep-in-touch-due = לשמור על קשר · { $count } ממתינים
+crm-cadence-7 = כל שבוע
+crm-cadence-14 = כל שבועיים
+crm-cadence-30 = כל חודש
+crm-cadence-90 = כל 3 חודשים
+crm-cadence-180 = כל 6 חודשים
+crm-cadence-365 = כל שנה
+crm-cadence-other = { $days ->
+        [one] כל יום
+       *[other] כל { $days } ימים
+    }
+crm-off = כבוי
+crm-never-written = עוד לא נשלח דוא״ל
+crm-last-written = { $days ->
+        [0] דוא״ל אחרון היום
+        [1] דוא״ל אחרון אתמול
+       *[other] דוא״ל אחרון לפני { $days } ימים
+    }
+crm-due-today = מועד היום
+crm-overdue = { $days ->
+        [one] באיחור של יום
+       *[other] באיחור של { $days } ימים
+    }
+crm-due-in = { $days ->
+        [one] בעוד יום
+       *[other] בעוד { $days } ימים
+    }
+crm-snooze = לדחות בשבוע
+crm-done = לסמן שהיה קשר
+crm-stop = להפסיק לשמור על קשר
+crm-keep-in-touch-empty = עוד אין אף אחד. אפשר לבחור באיש קשר כל כמה זמן לשמור על קשר.
+crm-no-companies = עוד אין חברות. אפשר להקליד דומיין כדי לפתוח אחת.
+crm-open-domain = לפתוח את { $domain }
+crm-people-count = { $count ->
+        [one] אדם אחד
+       *[other] { $count } אנשים
+    }
+crm-everyone-at = כולם ב־{ $domain }
+crm-all-companies = כל החברות
+crm-conversations = שיחות
+crm-meetings = פגישות
+crm-company-no-people = עוד אין אף אחד
+crm-company-no-mail = אין דואר איתם
+crm-company-no-attachments = אין קבצים מצורפים משותפים
+crm-company-no-meetings = אין פגישות איתם

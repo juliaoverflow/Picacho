@@ -422,3 +422,33 @@ fn inline_pgp_refuses_formatted_mail_and_missing_keys() {
     let error = send(&p, stranger).unwrap_err().to_string();
     assert!(error.contains("cy@example.net"), "{error}");
 }
+
+/// A patch is never clearsigned, even asked to be: clearsigning escapes
+/// lines starting with "-" ("- -removed"), and `git am` would no longer
+/// apply it. It goes PGP/MIME, its text part as written, which `git am`
+/// reads past the signature of.
+#[test]
+fn a_signed_patch_goes_pgp_mime_with_its_lines_as_written() {
+    let p = people();
+    let patch = "Fix it\n---\n a.rs | 2 +-\n\ndiff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-old();  \n+new();\n-- \n2.47.1\n";
+    let raw = send(
+        &p,
+        Draft {
+            body: patch.into(),
+            sign: true,
+            verbatim: true,
+            ..Draft::default()
+        },
+    )
+    .unwrap();
+    let text = String::from_utf8_lossy(&raw);
+    assert!(!text.contains("BEGIN PGP SIGNED MESSAGE"), "{text}");
+    let parsed = mailparse::parse_mail(&raw).unwrap();
+    assert_eq!(parsed.ctype.mimetype, "multipart/signed");
+    let body = parsed.subparts[0].get_body().unwrap().replace("\r\n", "\n");
+    assert_eq!(body, patch);
+    assert_eq!(
+        parsed.subparts[1].ctype.mimetype,
+        "application/pgp-signature"
+    );
+}

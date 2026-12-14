@@ -330,7 +330,7 @@ migration-sync-reading-caption = Язык, сортировка, очистка 
 
 migration-sync-organizing = Правила и управление входящими
 
-migration-sync-organizing-caption = Правила, заблокированные отправители, сохранённые поиски, VIP, «Новые отправители» и категории входящих.
+migration-sync-organizing-caption = Правила, заблокированные отправители, сохранённые поиски, VIP, «Новые отправители», категории входящих и «Поддерживать связь».
 
 migration-sync-last = Последняя синхронизация: { $when }
 

@@ -1040,6 +1040,7 @@ impl MailApp {
                         )),
                 );
                 content = content.children(self.image_preview(i));
+                content = content.children(self.voice_note_player(i, a, cx));
                 if let Some(text) = preview {
                     content = content.child(
                         div()

@@ -82,6 +82,9 @@ pub mod forwarding;
 pub mod group_container;
 /// Security keys: OpenPGP cards and PKCS#11 tokens, and their PINs.
 pub mod hardware;
+/// Marking up pictures attached to drafts (crop, highlight, arrows,
+/// redaction) and taking their metadata out.
+pub mod image_edit;
 /// Look-alike senders: display names borrowed from known people, and
 /// domains that could pass for familiar ones.
 pub mod impersonation;
@@ -138,6 +141,8 @@ pub mod parcels;
 /// Exchange's pin) and on this computer where it can't.
 /// Patches (unified diffs) in mail's text, for coloring and quoting hunks.
 pub mod patch;
+/// Patch series sent as `git send-email` sends them, with a cover letter.
+pub mod patch_series;
 /// Picacho's folder on computers: its data, settings, models and logs.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub mod paths;
@@ -228,6 +233,8 @@ pub mod unified_push;
 pub mod vault;
 /// The database's key wrapped by security keys (their hmac-secret).
 pub mod vault_keys;
+/// Voice notes: recorded in the composer as Ogg Opus, played in the reader.
+pub mod voice_note;
 /// Home-screen widget snapshots and deep-link actions (Android and iOS).
 pub mod widgets;
 /// Workspaces: named sets of accounts and calendars shown together, which

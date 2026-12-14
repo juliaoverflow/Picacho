@@ -42,10 +42,7 @@ impl Subscription {
     /// Mail in Junk or Trash is not offered: unsubscribing from spam tells
     /// its sender the address is read.
     pub fn of(m: &Mail) -> Option<Self> {
-        if matches!(m.folder, Folder::Junk | Folder::Trash)
-            || m.list_unsubscribe.trim().is_empty()
-            || method(&m.list_unsubscribe, m.one_click).is_none()
-        {
+        if !offers(m) {
             return None;
         }
         Some(Self {
@@ -59,6 +56,12 @@ impl Subscription {
             latest: m.date,
         })
     }
+}
+/// Whether a message is from a subscription (`Subscription::of`).
+pub fn offers(m: &Mail) -> bool {
+    !matches!(m.folder, Folder::Junk | Folder::Trash)
+        && !m.list_unsubscribe.trim().is_empty()
+        && method(&m.list_unsubscribe, m.one_click).is_some()
 }
 pub fn key(account: &str, address: &str) -> String {
     format!("{account}\u{1f}{}", address.trim().to_lowercase())

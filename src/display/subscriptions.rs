@@ -145,6 +145,8 @@ impl MailApp {
         self.load_generation += 1;
         self.subs_open = true;
         self.subs_sender = None;
+        self.subs_stream = false;
+        self.reading_direct = false;
         self.subs.clear();
         self.subs_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.load_subscriptions(cx);
@@ -182,6 +184,8 @@ impl MailApp {
         self.load_subscriptions(cx);
         if self.subs_sender.is_some() {
             self.load_sender_mail(cx);
+        } else if self.subs_stream {
+            self.load_reading_stream(cx);
         }
     }
     /// The subscriptions on the open tab, as indexes into `subs`.
@@ -205,6 +209,7 @@ impl MailApp {
         self.load_generation += 1;
         self.read_generation += 1;
         self.subs_sender = Some(sub);
+        self.subs_stream = false;
         self.subs_return.set(None);
         self.selected = None;
         self.selection.clear();
@@ -225,6 +230,7 @@ impl MailApp {
         self.load_generation += 1;
         self.read_generation += 1;
         self.subs_sender = None;
+        self.subs_stream = false;
         self.subs_return.set(None);
         self.selected = None;
         self.selection.clear();
@@ -745,7 +751,7 @@ impl MailApp {
     /// "Subscriptions" under an account, or "All Subscriptions" under All Accounts.
     pub(super) fn subscriptions_nav(&self, id: &str, cx: &Context<Self>) -> Stateful<Div> {
         let c = self.colors();
-        let active = self.subs_open && self.account.as_deref() == Some(id);
+        let active = self.subs_open && !self.subs_stream && self.account.as_deref() == Some(id);
         let action = Action::OpenSubscriptions(id.to_owned());
         let selector = format!("nav-{id}-subscriptions");
         div()
@@ -785,7 +791,7 @@ impl MailApp {
     /// The same in the collapsed sidebar.
     pub(super) fn subscriptions_rail(&self, id: &str, cx: &Context<Self>) -> Stateful<Div> {
         let c = self.colors();
-        let active = self.subs_open && self.account.as_deref() == Some(id);
+        let active = self.subs_open && !self.subs_stream && self.account.as_deref() == Some(id);
         self.rail_button(
             format!("rail-{id}-subscriptions"),
             t!("subscriptions-subscriptions").into(),
@@ -857,6 +863,9 @@ impl MailApp {
             .rounded_bl(corners.bottom_left)
             .rounded_br(corners.bottom_right);
         let Some(sub) = self.subs_sender.clone() else {
+            if self.subs_stream {
+                return self.reading_pane(pane, corners, single, window, cx);
+            }
             return pane
                 .items_center()
                 .justify_center()
@@ -865,6 +874,17 @@ impl MailApp {
                 .text_color(rgb(c.muted))
                 .child(icon_el("subscriptions", 36., c.border))
                 .child(t!("subscriptions-choose-a-subscription-to-see-its"))
+                .child(
+                    self.button(
+                        "subs-reading-empty",
+                        t!("subscriptions-read-newsletters"),
+                        "book-open",
+                        Action::OpenReadingStream,
+                        false,
+                        cx,
+                    )
+                    .h(px(30.)),
+                )
                 .into_any_element();
         };
         if self.selected_ref().is_some() {
@@ -940,7 +960,9 @@ impl MailApp {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(t!("subscriptions-subscriptions")),
                     )
-                    .when(self.subs_loading, |d| d.child(spinner(13., c.muted))),
+                    .when(self.subs_loading, |d| d.child(spinner(13., c.muted)))
+                    .child(div().flex_1())
+                    .child(self.reading_button(cx)),
             )
             .child(
                 div()

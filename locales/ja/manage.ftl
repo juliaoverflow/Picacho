@@ -1683,3 +1683,15 @@ manage-calendar-not-a-tuta-calendar = Tuta のカレンダーではありませ�
 manage-contacts-only-tuta-accounts = この方法でカレンダーと連絡先をここに保持できるのは Tuta アカウントだけです。
 
 manage-calendar-tuta-shares-to-read-or-change = Tuta はカレンダーを閲覧または編集用に共有します。空き時間のみの共有はできません。
+manage-mail-move-stopped = 停止しました。
+manage-mail-move-already-running = この移行はすでに実行中です。
+manage-mail-move-account-gone = この移行のアカウントの一つが削除されました。
+manage-mail-move-source-unsupported = この種類のアカウントからはメールを移行できません。
+manage-mail-move-destination-keeps-nothing = このアカウントはメールをサーバーではなくこのデバイスに保存します。
+manage-mail-move-no-folders = フォルダーを一つ以上選んでください。
+manage-mail-move-under-way = このアカウントからの移行が完了していません。先に再開するか破棄してください。
+manage-mail-move-nothing-kept = 再開する移行はありません。
+manage-mail-move-filters-unsupported = どちらかのアカウントにサーバーのフィルタがありません。
+manage-mail-move-filters-by-hand = 新しいアカウントのフィルタは手書きのスクリプトです。これらのルールはそちらでご自身で追加してください。
+manage-mail-move-filters-other-app = 新しいアカウントでは別のアプリのフィルタが動いています。先にそのアカウントのフィルタ設定で引き継いでください。
+manage-mail-move-filters-failed = フィルタ：{ $error }

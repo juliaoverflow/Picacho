@@ -938,7 +938,17 @@ impl Backend {
             !to.is_empty(),
             t!("manage-proton-add-at-least-one-recipient")
         );
-        self.with_tuta(a, |s| s.send(from, to, raw))
+        let chosen = message_id_of(raw);
+        let wanted = crate::manage::patch_series::sent_id_wanted(&chosen);
+        self.with_tuta(a, |s| {
+            let sent = s.send(from, to, raw)?;
+            // Tuta writes its own Message-ID; a patch series answers its
+            // first message by it. Sent already: not knowing isn't a failure.
+            if wanted && let Ok(id) = s.sent_message_id(&sent) {
+                crate::manage::patch_series::note_sent_id(&chosen, &id);
+            }
+            Ok(())
+        })
     }
 
     pub(super) fn create_folder_tuta(

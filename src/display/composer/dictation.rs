@@ -20,6 +20,13 @@ pub(super) struct Dictating {
     pub(super) partial: String,
 }
 
+impl Dictating {
+    #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+    pub(super) fn stop(&self) {
+        self.session.stop();
+    }
+}
+
 impl Composer {
     /// The footer's Dictate button, where this system can dictate.
     pub(super) fn dictation_button(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {

@@ -19,6 +19,8 @@ mod autocrypt;
 mod available_times;
 #[path = "composer/dictation.rs"]
 mod dictation;
+#[path = "composer/markup.rs"]
+mod markup;
 #[path = "composer/message_options.rs"]
 mod message_options;
 #[path = "composer/preview.rs"]
@@ -29,6 +31,8 @@ pub(super) use rules::RulesState;
 #[path = "composer/spelling.rs"]
 mod spelling;
 pub(super) use spelling::{IgnoreSpelling, LearnSpelling, UseSpelling};
+#[path = "composer/voice.rs"]
+mod voice;
 
 actions!(
     composer,
@@ -89,6 +93,9 @@ pub(super) enum ComposerEvent {
     /// Send these messages, one after another: a mail merge's, one per
     /// row of its spreadsheet. The draft goes once they're all sent.
     Merge(Vec<Draft>),
+    /// On a phone or tablet's split screen: cover it (true), or sit beside
+    /// the list (false).
+    FullScreen(bool),
 }
 impl EventEmitter<ComposerEvent> for Composer {}
 
@@ -158,6 +165,10 @@ pub(super) struct Composer {
     /// Shown full screen on a phone or tablet, with touch-sized controls
     /// (display-mobile).
     pub(super) mobile: bool,
+    /// On a phone or tablet with the list beside the reader: whether it
+    /// sits beside the list (true) or covers the screen (false), for its
+    /// bar's button. `None` where the screen has no room for both.
+    pub(super) beside: std::cell::Cell<Option<bool>>,
     pub(super) minimized: bool,
     /// Top-left inside the main window once moved; until then it sits at the
     /// lower right.
@@ -253,6 +264,12 @@ pub(super) struct Composer {
     emoji: Option<authoring::EmojiPicker>,
     /// Dictating into the body, while a session listens (`dictation.rs`).
     dictation: Option<dictation::Dictating>,
+    /// Marking up an attached picture, while open (`markup.rs`).
+    markup: Option<markup::Markup>,
+    /// Recording a voice note (`voice.rs`).
+    voice: Option<voice::Recording>,
+    /// A voice note just recorded is being encoded and attached.
+    voice_saving: bool,
     /// The text style menu (colors, fonts, sizes) is open.
     style_open: bool,
     /// The table menu is open, with the size its grid points at.
@@ -506,6 +523,7 @@ impl Composer {
             draft,
             placement,
             mobile: false,
+            beside: std::cell::Cell::new(None),
             minimized: false,
             origin: None,
             grab: Point::default(),
@@ -560,6 +578,9 @@ impl Composer {
             find_notice: None,
             emoji: None,
             dictation: None,
+            markup: None,
+            voice: None,
+            voice_saving: false,
             style_open: false,
             table_open: None,
             more_open: false,
@@ -1534,6 +1555,11 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         if self.sending {
+            return;
+        }
+        if self.voice.is_some() || self.voice_saving {
+            self.error = Some(t!("voice-note-still-recording").into());
+            cx.notify();
             return;
         }
         self.close_later();
@@ -4000,6 +4026,7 @@ impl Composer {
                     });
                 },
             ))
+            .children(self.markup_picture_button(cx))
             .child(div().flex_1())
             .child(self.icon_button(
                 "find",
@@ -4223,6 +4250,7 @@ impl Composer {
                             .text_color(rgb(c.muted))
                             .child(human_size(size)),
                     )
+                    .children(self.markup_button(i, path, cx))
                     .child(
                         div()
                             .id(("remove-attachment", i))
@@ -4285,7 +4313,9 @@ impl Composer {
                 .build(w, cx)
             })
             .on_click(cx.listener(|this, _, w, cx| this.request_send(w, cx)));
-        let status = if let Some(listening) = self.dictation_status() {
+        let status = if let Some(recording) = self.voice_status(cx) {
+            recording
+        } else if let Some(listening) = self.dictation_status() {
             listening
         } else if let Some((sent, of)) = self.merge_progress {
             div()
@@ -4393,6 +4423,7 @@ impl Composer {
                         |t, w, cx| t.toggle_emoji(w, cx),
                     ))
                     .children(self.dictation_button(cx))
+                    .children(self.voice_button(cx))
                     .child(self.icon_button(
                         "follow-up",
                         "waiting",
@@ -4750,6 +4781,7 @@ impl Render for Composer {
             .when(self.mobile && self.later_open, |d| {
                 d.child(self.later_page(cx))
             })
+            .children(self.markup_view(cx))
     }
 }
 

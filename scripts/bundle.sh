@@ -245,6 +245,14 @@ if [ "$summarize" = yes ]; then
             "$bundle/Contents/Frameworks/libpicacho_summarize.dylib"
     fi
 fi
+# The hardened runtime needs the microphone's entitlement for voice notes,
+# with or without the extensions' group.
+if [ -z "$entitlements" ] && [ "$identity" != - ]; then
+    mkdir -p "$extensions"
+    cp packaging/macos/Picacho.entitlements "$extensions/Picacho.entitlements"
+    pb -c "Delete :com.apple.security.application-groups" "$extensions/Picacho.entitlements"
+    entitlements="$extensions/Picacho.entitlements"
+fi
 if [ "$identity" = - ]; then
     echo "Using ad-hoc signing; macOS may request Keychain access again after rebuilds."
     echo "Set PICACHO_CODESIGN_IDENTITY to a stable signing identity to preserve access."

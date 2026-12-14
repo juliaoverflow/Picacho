@@ -82,3 +82,13 @@ notify-its-in-the-outbox-2 = { $subject }: { $error } It's waiting in the Outbox
 notify-picacho-is-locked-with-a-security-key = Picacho is locked with a security key
 
 notify-open-picacho-and-unlock-it = Mail isn't checked until you open Picacho and unlock it with your security key.
+
+notify-keep-in-touch = Keep in touch
+
+notify-keep-in-touch-one = Time to write to { $name }
+
+notify-keep-in-touch-many = { $count } people to get back in touch with
+
+notify-keep-in-touch-someone = Time to write to someone you keep in touch with
+
+notify-contacts = Contacts

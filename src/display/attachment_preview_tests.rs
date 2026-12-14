@@ -76,7 +76,7 @@ fn seeded(cx: &mut TestAppContext) -> (Entity<MailApp>, &mut VisualTestContext, 
 }
 
 /// The work account's message with only `files` attached, shown.
-fn seeded_with<'a>(
+pub(super) fn seeded_with<'a>(
     cx: &'a mut TestAppContext,
     files: &[(&str, &str, Vec<u8>)],
 ) -> (Entity<MailApp>, &'a mut VisualTestContext, Mail) {

@@ -1056,6 +1056,7 @@ impl MailApp {
             ComposerEvent::SaveTemplate(t) => self.save_template(t.clone(), cx),
             ComposerEvent::Merge(drafts) => self.merge_send(composer, drafts.clone(), cx),
             ComposerEvent::SaveSnippet(snippet) => self.save_snippet(snippet.clone(), cx),
+            ComposerEvent::FullScreen(full) => self.mobile.composer_full = *full,
             ComposerEvent::AssistSettings => {
                 self.handle(Action::Settings, w, cx);
                 self.handle(Action::SettingsPage(Page::LocalAi), w, cx);
@@ -1367,7 +1368,8 @@ impl MailApp {
         self.sending = true;
         let account_id = a.id.clone();
         let follow_up = draft.follow_up;
-        self.task(
+        // Signed or encrypted with a phone's security key, it's asked for.
+        self.key_task(
             cx,
             move |b| {
                 // Its saves first: sending discards the draft, and a save
@@ -1993,6 +1995,7 @@ impl MailApp {
                 ComposerEvent::SaveTemplate(t) => this.save_template(t.clone(), cx),
                 ComposerEvent::Merge(drafts) => this.merge_send(composer, drafts.clone(), cx),
                 ComposerEvent::SaveSnippet(snippet) => this.save_snippet(snippet.clone(), cx),
+                ComposerEvent::FullScreen(full) => this.mobile.composer_full = *full,
                 // Opening Settings needs the window; the next render does it.
                 ComposerEvent::AssistSettings => this.pending_assist_settings = true,
             }

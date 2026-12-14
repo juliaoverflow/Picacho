@@ -194,3 +194,52 @@ contacts-ldap-live = البحث أثناء الكتابة
 contacts-ldap-live-hint = سؤال الدليل عن الأشخاص أثناء كتابة المستلمين، إلى جانب المحفوظين على هذا الجهاز.
 contacts-ldap-live-on = يُسأل الدليل أثناء الكتابة.
 contacts-ldap-live-off = لم يعد الدليل يُسأل أثناء الكتابة.
+
+crm-people = الأشخاص
+crm-companies = الشركات
+crm-keep-in-touch = البقاء على تواصل
+crm-keep-in-touch-due = البقاء على تواصل · { $count } مستحق
+crm-cadence-7 = أسبوعيًا
+crm-cadence-14 = كل أسبوعين
+crm-cadence-30 = شهريًا
+crm-cadence-90 = كل 3 أشهر
+crm-cadence-180 = كل 6 أشهر
+crm-cadence-365 = سنويًا
+crm-cadence-other = { $days ->
+        [one] يوميًا
+       *[other] كل { $days } يوم
+    }
+crm-off = إيقاف
+crm-never-written = لا رسائل منك بعد
+crm-last-written = { $days ->
+        [0] آخر رسالة اليوم
+        [1] آخر رسالة أمس
+       *[other] آخر رسالة قبل { $days } يوم
+    }
+crm-due-today = مستحق اليوم
+crm-overdue = { $days ->
+        [one] متأخر يومًا واحدًا
+       *[other] متأخر { $days } يوم
+    }
+crm-due-in = { $days ->
+        [one] مستحق بعد يوم واحد
+       *[other] مستحق بعد { $days } يوم
+    }
+crm-snooze = تأجيل أسبوعًا
+crm-done = وضع علامة: تم التواصل
+crm-stop = إيقاف البقاء على تواصل
+crm-keep-in-touch-empty = لا أحد بعد. اختر من جهة اتصال عدد مرات التواصل.
+crm-no-companies = لا شركات بعد. اكتب نطاقًا لفتح إحداها.
+crm-open-domain = فتح { $domain }
+crm-people-count = { $count ->
+        [one] شخص واحد
+       *[other] { $count } شخص
+    }
+crm-everyone-at = الجميع في { $domain }
+crm-all-companies = كل الشركات
+crm-conversations = المحادثات
+crm-meetings = الاجتماعات
+crm-company-no-people = لا أحد بعد
+crm-company-no-mail = لا رسائل معهم
+crm-company-no-attachments = لا مرفقات مشتركة
+crm-company-no-meetings = لا اجتماعات معهم

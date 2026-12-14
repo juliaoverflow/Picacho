@@ -370,6 +370,43 @@ impl RichEditor {
             self.files = files.to_vec();
         }
     }
+    /// The draft's picture selected alone (by a click), by file name.
+    pub(super) fn selected_file_picture(&self) -> Option<String> {
+        let at = self.selected_picture()?;
+        self.doc
+            .block(at.block)
+            .images()
+            .find(|(o, _)| *o == at.offset)
+            .and_then(|(_, image)| image.file_name().map(str::to_owned))
+    }
+    /// The picture at `path` was changed (marked up): drawn again from
+    /// its file, and shown as `name` where it was shown as `old`.
+    pub(super) fn picture_replaced(
+        &mut self,
+        path: &std::path::Path,
+        old: &str,
+        name: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(Picture::Ready(image, _)) = self.pictures.remove(&*path.to_string_lossy()) {
+            crate::display::textures::retire_rendered(image);
+        }
+        if old != name {
+            let (from, to) = (format!("file:{old}"), format!("file:{name}"));
+            for i in 0..self.doc.blocks.len() {
+                if !self.doc.block(i).images().any(|(_, im)| im.src == from) {
+                    continue;
+                }
+                for run in &mut self.doc.block_mut(i).runs {
+                    if let Some(image) = run.image.as_mut().filter(|im| im.src == from) {
+                        Rc::make_mut(image).src = to.clone();
+                    }
+                }
+            }
+            self.finish(EditKind::Other, None, cx);
+        }
+        cx.notify();
+    }
     pub(super) fn focus(&self, window: &mut Window, cx: &mut App) {
         window.focus(&self.focus, cx);
     }

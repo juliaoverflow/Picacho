@@ -290,3 +290,52 @@ contacts-ldap-live-hint = Das Verzeichnis beim Eingeben von Empfängern nach Per
 contacts-ldap-live-on = Das Verzeichnis wird beim Tippen gefragt.
 
 contacts-ldap-live-off = Das Verzeichnis wird beim Tippen nicht mehr gefragt.
+
+crm-people = Personen
+crm-companies = Firmen
+crm-keep-in-touch = In Kontakt bleiben
+crm-keep-in-touch-due = In Kontakt bleiben · { $count } fällig
+crm-cadence-7 = Wöchentlich
+crm-cadence-14 = Alle 2 Wochen
+crm-cadence-30 = Monatlich
+crm-cadence-90 = Alle 3 Monate
+crm-cadence-180 = Alle 6 Monate
+crm-cadence-365 = Jährlich
+crm-cadence-other = { $days ->
+        [one] Täglich
+       *[other] Alle { $days } Tage
+    }
+crm-off = Aus
+crm-never-written = Noch nicht angeschrieben
+crm-last-written = { $days ->
+        [0] Zuletzt heute angeschrieben
+        [1] Zuletzt gestern angeschrieben
+       *[other] Zuletzt vor { $days } Tagen angeschrieben
+    }
+crm-due-today = Heute fällig
+crm-overdue = { $days ->
+        [one] { $days } Tag überfällig
+       *[other] { $days } Tage überfällig
+    }
+crm-due-in = { $days ->
+        [one] Fällig in { $days } Tag
+       *[other] Fällig in { $days } Tagen
+    }
+crm-snooze = Eine Woche zurückstellen
+crm-done = Als kontaktiert markieren
+crm-stop = Nicht mehr in Kontakt bleiben
+crm-keep-in-touch-empty = Noch niemand. Lege bei einem Kontakt fest, wie oft du dich meldest.
+crm-no-companies = Noch keine Firmen. Gib eine Domain ein, um eine zu öffnen.
+crm-open-domain = { $domain } öffnen
+crm-people-count = { $count ->
+        [one] { $count } Person
+       *[other] { $count } Personen
+    }
+crm-everyone-at = Alle bei { $domain }
+crm-all-companies = Alle Firmen
+crm-conversations = Unterhaltungen
+crm-meetings = Termine
+crm-company-no-people = Noch niemand
+crm-company-no-mail = Keine E-Mails mit ihnen
+crm-company-no-attachments = Keine geteilten Anhänge
+crm-company-no-meetings = Keine Termine mit ihnen

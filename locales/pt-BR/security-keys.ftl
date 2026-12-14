@@ -129,3 +129,37 @@ security-keys-piv-yubikey = YubiKey { $serial }
 security-keys-piv-card = Cartão PIV { $serial }
 
 security-keys-already-added = Os certificados das chaves de segurança conectadas já foram adicionados. Para adicionar outra chave, conecte-a.
+
+security-keys-no-answer = A chave de segurança parou de responder.
+
+security-keys-connection-lost = A conexão com a chave de segurança caiu. Conecte-a de novo.
+
+security-keys-reader-error = O leitor de cartões informou um erro ({ $code }).
+
+security-keys-reader-unsupported = Este leitor de cartões não é compatível. Chaves de segurança como YubiKey ou Nitrokey são.
+
+security-keys-busy = A chave de segurança está ocupada. Tente de novo.
+
+security-keys-cancelled = Cancelado.
+
+security-keys-hold-to-device = Aproxime a chave de segurança do topo do iPhone.
+
+security-keys-none-found = Nenhuma chave de segurança encontrada. Aproxime-a do celular ou conecte-a e tente de novo.
+
+security-keys-none-found-nfc-off = Nenhuma chave de segurança encontrada. Conecte-a, ou ative o NFC e aproxime-a do celular.
+
+security-keys-waiting-hold = Encoste a chave de segurança na parte de trás do celular, ou conecte-a.
+
+security-keys-waiting-plug-in = Conecte sua chave de segurança.
+
+security-keys-cancel = Cancelar
+
+security-keys-openpgp-cards-caption-phone = YubiKey, Nitrokey e outros cartões OpenPGP, conectados ou aproximados do celular. O certificado da sua chave é procurado aqui, na URL do cartão ou em keys.openpgp.org.
+
+security-keys-piv = Certificados S/MIME (PIV)
+
+security-keys-piv-caption-phone = Certificados S/MIME no PIV de uma YubiKey ou outro cartão PIV, conectado ou aproximado do celular.
+
+security-keys-read-with-key = Ler com a chave de segurança
+
+security-keys-message-needs-tap = Esta mensagem está criptografada para a sua chave de segurança. Conecte-a ou aproxime-a do celular para lê-la.

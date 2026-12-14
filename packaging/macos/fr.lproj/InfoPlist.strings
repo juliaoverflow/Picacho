@@ -3,5 +3,8 @@
 /* Why Picacho asks to use Bluetooth: a passkey on a phone, by QR code */
 "NSBluetoothAlwaysUsageDescription" = "Picacho utilise le Bluetooth pour vérifier que votre téléphone est à proximité lorsque vous vous connectez avec une clé d’accès enregistrée sur celui-ci.";
 
+/* Why Picacho asks to use the microphone: voice notes recorded in the composer */
+"NSMicrophoneUsageDescription" = "Picacho utilise le micro pour enregistrer les messages vocaux que vous joignez à vos e-mails.";
+
 /* The kind of file an .eml or .msg file is, in Finder */
 "Email Message" = "Message e-mail";

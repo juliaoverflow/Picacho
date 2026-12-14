@@ -75,6 +75,11 @@ impl Target {
             .as_deref()
             .and_then(crate::sync::ical::meeting::joinable)
     }
+    /// Whether it's a keep-in-touch reminder's, which opens Contacts'
+    /// Keep in Touch list.
+    pub fn keeps_in_touch(&self) -> bool {
+        self.action.as_deref() == Some(KEEP_IN_TOUCH)
+    }
     /// What a reminder's notification tells of, if it's one.
     pub fn reminded(&self) -> Option<Reminded> {
         self.action.as_deref().and_then(Reminded::from_action)
@@ -86,7 +91,8 @@ impl Target {
         match self.action.as_deref() {
             None | Some("reply") => true,
             Some(action) => {
-                Reminded::from_action(action).is_some()
+                action == KEEP_IN_TOUCH
+                    || Reminded::from_action(action).is_some()
                     || crate::manage::summarize::digest::DigestId::from_action(action).is_some()
             }
         }
@@ -196,6 +202,8 @@ impl Reminded {
 
 /// A reminder's Join Meeting button's key.
 pub const JOIN: &str = "join";
+/// A keep-in-touch reminder's target action.
+const KEEP_IN_TOUCH: &str = "keep-in-touch";
 
 /// What a button other than Reply changes.
 pub fn quick_change(action: &str) -> Option<Change> {
@@ -687,6 +695,24 @@ pub fn announce(announcement: crate::manage::background::Announcement<'_>) {
                 (count == 1).then_some(message_id),
             )),
         ),
+        KeepInTouch { name, count } => {
+            let body = if count > 1 {
+                t!("notify-keep-in-touch-many", count = count)
+            } else if crate::manage::applock::hiding() {
+                t!("notify-keep-in-touch-someone").to_owned()
+            } else {
+                t!("notify-keep-in-touch-one", name = name)
+            };
+            let mut target = Target::new("", Folder::Inbox, None);
+            target.action = Some(KEEP_IN_TOUCH.to_owned());
+            show(
+                "keep-in-touch".to_owned(),
+                t!("notify-keep-in-touch").to_owned(),
+                t!("notify-contacts").to_owned(),
+                body,
+                Some(target),
+            );
+        }
         ScheduledSent {
             account,
             account_id,

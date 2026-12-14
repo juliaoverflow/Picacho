@@ -255,7 +255,7 @@ const AUTOMATIC_SUBJECTS: &[&str] = &[
 /// Mail sent by a machine rather than someone answering: out-of-office and
 /// other automatic replies, and delivery reports. Its headers say so where
 /// they were read (`Mail::automatic`); otherwise its sender or subject.
-fn automatic(m: &Mail) -> bool {
+pub(crate) fn automatic(m: &Mail) -> bool {
     if m.automatic() {
         return true;
     }

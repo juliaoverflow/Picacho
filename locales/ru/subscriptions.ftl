@@ -118,3 +118,31 @@ subscriptions-back-to-the-list = @Назад к списку
 subscriptions-subscriptions-2 = Подписки › { $name }
 
 subscriptions-last-email = Последнее письмо { $date }
+
+# The stream of newsletters from the Inbox, read one article at a time
+subscriptions-reading = Чтение
+
+# Button over the subscriptions that opens Reading
+subscriptions-read = Читать
+
+subscriptions-read-newsletters = Читать рассылки
+
+subscriptions-back-to-reading = @Назад к чтению
+
+subscriptions-reading-archive = @В архив
+
+subscriptions-reading-nothing = Во входящих нет рассылок
+
+subscriptions-reading-no-subject = (Без темы)
+
+subscriptions-reading-articles = { $count ->
+        [one] { $shown } статья
+        [few] { $shown } статьи
+        [many] { $shown } статей
+       *[other] { $shown } статьи
+    } · непрочитанных: { $unread }
+
+# Switch in Reading and in Settings → Rules & Layout; off at first
+subscriptions-reading-hide-inbox = Скрывать рассылки во входящих
+
+subscriptions-reading-hide-inbox-caption = Рассылки от отправителей, на которых вы подписаны, видны только в разделе «Чтение».

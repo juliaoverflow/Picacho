@@ -42,6 +42,12 @@
 #                          notes entitlement, so copies in Contacts carry
 #                          each contact's note both ways; 0 for a team
 #                          Apple hasn't granted it to: notes stay in Picacho
+#   PICACHO_IOS_SMARTCARD  0 (default) signs without the smart card
+#                          entitlement (com.apple.security.smartcard), which
+#                          Apple grants on request: security keys work held
+#                          to an iPhone (NFC) but not plugged into USB-C,
+#                          where CryptoTokenKit's slot manager is nil without
+#                          it; 1 for a team Apple has granted it to
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -69,9 +75,10 @@ push="${PICACHO_IOS_PUSH:-1}"
 push_filtering="${PICACHO_IOS_PUSH_FILTERING:-1}"
 icloud="${PICACHO_IOS_ICLOUD:-1}"
 contact_notes="${PICACHO_IOS_CONTACT_NOTES:-1}"
+smartcard="${PICACHO_IOS_SMARTCARD:-0}"
 for setting in "PICACHO_IOS_MAIL_CLIENT=$mail_client" "PICACHO_IOS_PUSH=$push" \
     "PICACHO_IOS_PUSH_FILTERING=$push_filtering" "PICACHO_IOS_ICLOUD=$icloud" \
-    "PICACHO_IOS_CONTACT_NOTES=$contact_notes"; do
+    "PICACHO_IOS_CONTACT_NOTES=$contact_notes" "PICACHO_IOS_SMARTCARD=$smartcard"; do
     case "${setting#*=}" in
         0|1) ;;
         *) echo "${setting%%=*} must be 0 or 1." >&2; exit 2 ;;
@@ -114,7 +121,7 @@ bundle_id="${PICACHO_IOS_BUNDLE_ID:-tech.pinal.picacho}"
 app_entitlements=packaging/ios/Picacho.entitlements
 nse_entitlements=packaging/ios/NotificationService/PicachoNotificationService.entitlements
 if [ "$mail_client" = 0 ] || [ "$push" = 0 ] || [ "$push_filtering" = 0 ] || [ "$icloud" = 0 ] \
-    || [ "$contact_notes" = 0 ]; then
+    || [ "$contact_notes" = 0 ] || [ "$smartcard" = 0 ]; then
     mkdir -p target/ios-build
     cp "$app_entitlements" target/ios-build/Picacho.entitlements.kept
     cp "$nse_entitlements" target/ios-build/PicachoNotificationService.entitlements.kept
@@ -126,6 +133,9 @@ if [ "$mail_client" = 0 ]; then
 fi
 if [ "$push" = 0 ]; then
     plutil -remove aps-environment "$app_entitlements"
+fi
+if [ "$smartcard" = 0 ]; then
+    plutil -remove com.apple.security.smartcard "$app_entitlements"
 fi
 if [ "$icloud" = 0 ]; then
     # PlistBuddy: its key paths are separated by colons, not the keys' dots.
@@ -173,6 +183,10 @@ if ! xcodebuild \
     if [ "$contact_notes" = 1 ]; then
         echo "If signing failed for com.apple.developer.contacts.notes, your team hasn't been" >&2
         echo "granted it: build with PICACHO_IOS_CONTACT_NOTES=0." >&2
+    fi
+    if [ "$smartcard" = 1 ]; then
+        echo "If signing failed for com.apple.security.smartcard, your team hasn't been" >&2
+        echo "granted it: build with PICACHO_IOS_SMARTCARD=0 (keys then work over NFC only)." >&2
     fi
     if [ "$icloud" = 1 ]; then
         echo "If signing failed for the iCloud container (iCloud.$bundle_id), build with" >&2

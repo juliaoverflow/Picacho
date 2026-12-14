@@ -520,7 +520,12 @@ impl Backend {
     }
 
     /// A stored message, opened with the key its header names.
-    fn za_open_message(&self, s: &ZaSession, blob_id: &str, data: &[u8]) -> Result<Vec<u8>> {
+    pub(super) fn za_open_message(
+        &self,
+        s: &ZaSession,
+        blob_id: &str,
+        data: &[u8],
+    ) -> Result<Vec<u8>> {
         let (key, _, _) = crypto::message_header(data)?;
         crypto::open_message(&*self.za_ring(s, &key)?, s.server_account, blob_id, data)
             .map_err(|e| s.needs_new_grant(&key, e))
@@ -712,7 +717,7 @@ impl Backend {
     /// A listed message's index, opened. None for one not sealed yet; a
     /// row saying it can't be opened for one that doesn't open (tampered
     /// with, or sealed to keys this device hasn't).
-    fn za_index(&self, s: &ZaSession, l: &Listed) -> Result<Option<Index>> {
+    pub(super) fn za_index(&self, s: &ZaSession, l: &Listed) -> Result<Option<Index>> {
         if !l.sealed {
             return Ok(None);
         }
@@ -1343,7 +1348,7 @@ impl Backend {
     /// Goes through a server mailbox's messages newest first, one page at
     /// a time (never the whole mailbox in memory), up to `MOST`; whether
     /// it went through all of them.
-    fn za_each_page(
+    pub(super) fn za_each_page(
         &self,
         s: &ZaSession,
         mb: &RemoteMailbox,

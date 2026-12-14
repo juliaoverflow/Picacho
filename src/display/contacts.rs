@@ -154,8 +154,15 @@ impl MailApp {
             .gap_5()
             .child(header)
             .children(error)
-            .children(filter)
-            .child(self.people_list(&cards, &labels, cx))
+            .child(self.contacts_tabs(cx))
+            .children(filter.filter(|_| {
+                self.crm.company.is_none()
+                    && self.crm.tab != super::relationships::ContactsTab::KeepInTouch
+            }))
+            .child(
+                self.crm_page(&cards, cx)
+                    .unwrap_or_else(|| self.people_list(&cards, &labels, cx)),
+            )
             .into_any_element()
     }
 
@@ -1349,6 +1356,7 @@ impl MailApp {
                 MultiField::ContactEmails,
                 t!("contacts-email-addresses"),
             ))
+            .children(self.contact_crm_rows(uid, cx))
             .child(multi(
                 MultiField::ContactPhones,
                 t!("contacts-phone-numbers"),
@@ -1773,35 +1781,7 @@ impl MailApp {
         shown.sort_by_key(|card| shown_name(card).to_lowercase());
         let total = shown.len();
         shown.truncate(200);
-        let search = (!cards.is_empty()).then(|| {
-            div()
-                .h(px(if self.mobile.on {
-                    super::mobile::TOUCH
-                } else {
-                    38.
-                }))
-                .px_3()
-                .flex()
-                .items_center()
-                .gap_2()
-                .rounded(px(radius_md()))
-                .border_1()
-                .border_color(rgb(c.border))
-                .bg(rgb(c.raised))
-                .child(icon_el("search", 15., c.muted))
-                .child(
-                    div()
-                        .id("contact-filter")
-                        .debug_selector(|| "contact-filter".into())
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            Input::new(&self.contact_filter)
-                                .appearance(false)
-                                .when(c.touch, |i| i.text_size(c.ts(16.))),
-                        ),
-                )
-        });
+        let search = (!cards.is_empty()).then(|| self.contact_search());
         let list = div()
             .id("contacts-list")
             .debug_selector(|| "contacts-list".into())
@@ -2035,6 +2015,40 @@ impl MailApp {
     }
 }
 
+impl MailApp {
+    /// The field Contacts finds people (and companies) by.
+    pub(super) fn contact_search(&self) -> Div {
+        let c = self.colors();
+        div()
+            .h(px(if self.mobile.on {
+                super::mobile::TOUCH
+            } else {
+                38.
+            }))
+            .px_3()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded(px(radius_md()))
+            .border_1()
+            .border_color(rgb(c.border))
+            .bg(rgb(c.raised))
+            .child(icon_el("search", 15., c.muted))
+            .child(
+                div()
+                    .id("contact-filter")
+                    .debug_selector(|| "contact-filter".into())
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        Input::new(&self.contact_filter)
+                            .appearance(false)
+                            .when(c.touch, |i| i.text_size(c.ts(16.))),
+                    ),
+            )
+    }
+}
+
 /// The side of a contact's picture as kept: twice the list's 34-point
 /// avatar, for a 2× screen.
 const PHOTO_SIDE: u32 = 68;
@@ -2156,7 +2170,7 @@ impl MailApp {
     /// only when its preferences changed since last time: the view asks as
     /// it draws. Only changes to the cards or the sources count, not the
     /// other preferences written as mail syncs.
-    fn contact_cards(&self) -> SourcedCards {
+    pub(super) fn contact_cards(&self) -> SourcedCards {
         let revision = self.backend.store.records_revision();
         if let Some((seen, cards)) = &*self.contact_cards.borrow()
             && *seen == revision

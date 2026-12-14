@@ -47,6 +47,7 @@ use std::{
 };
 
 mod bridge;
+pub(crate) mod cards;
 pub(crate) mod keys;
 mod push;
 mod requests;

@@ -22,6 +22,9 @@ pub(super) struct Place {
     pub subscriptions: bool,
     #[serde(default)]
     pub sender: Option<MailSubscription>,
+    /// The Reading stream, in place of a sender's mail.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reading: bool,
     /// Waiting For (over Sent).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waiting: bool,
@@ -409,6 +412,7 @@ impl MailApp {
             mailbox: self.mailbox(),
             subscriptions: self.subs_open,
             sender: self.subs_open.then(|| self.subs_sender.clone()).flatten(),
+            reading: self.subs_open && self.subs_stream,
             waiting: self.waiting_open,
         };
         if let Ok(json) = serde_json::to_string(&place) {
@@ -469,6 +473,8 @@ impl MailApp {
             self.open_subscriptions(place.account, w, cx);
             if let Some(sender) = place.sender {
                 self.open_subscription(sender, cx);
+            } else if place.reading {
+                self.open_reading_stream(cx);
             }
         } else if place.waiting {
             self.open_waiting(place.account, w, cx);
@@ -1121,11 +1127,17 @@ impl MailApp {
                     div().child(self.stagger(nav, Self::next_row(row))),
                     Self::view_folders(id).len() + 2,
                 ));
+                let nav = self.reading_nav(id, cx);
+                block = block.child(self.reveal(
+                    id,
+                    div().child(self.stagger(nav, Self::next_row(row))),
+                    Self::view_folders(id).len() + 3,
+                ));
                 if let Some(nav) = self.waiting_nav(id, cx) {
                     block = block.child(self.reveal(
                         id,
                         div().child(self.stagger(nav, Self::next_row(row))),
-                        Self::view_folders(id).len() + 3,
+                        Self::view_folders(id).len() + 4,
                     ));
                 }
             }
@@ -1272,11 +1284,17 @@ impl MailApp {
                     div().child(self.stagger(button, Self::next_row(row))),
                     Self::view_folders(id).len() + 1,
                 ));
+                let button = self.reading_rail(id, cx);
+                block = block.child(self.reveal(
+                    id,
+                    div().child(self.stagger(button, Self::next_row(row))),
+                    Self::view_folders(id).len() + 2,
+                ));
                 if let Some(button) = self.waiting_rail(id, cx) {
                     block = block.child(self.reveal(
                         id,
                         div().child(self.stagger(button, Self::next_row(row))),
-                        Self::view_folders(id).len() + 2,
+                        Self::view_folders(id).len() + 3,
                     ));
                 }
             }

@@ -1457,6 +1457,36 @@ impl Session {
         out.truncate(most);
         Ok(out)
     }
+    /// The Message-IDs of a folder's messages, up to `most`.
+    pub fn message_ids_in(&self, folder: &str, most: usize) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        let mut offset = 0;
+        loop {
+            let answer = self.call(
+                &format!(r#"<m:FindItem Traversal="Shallow"><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:AdditionalProperties><t:FieldURI FieldURI="message:InternetMessageId"/></t:AdditionalProperties></m:ItemShape><m:IndexedPageItemView MaxEntriesReturned="1000" Offset="{offset}" BasePoint="Beginning"/><m:ParentFolderIds>{}</m:ParentFolderIds></m:FindItem>"#, folder_id(folder)),
+                &[],
+            )?;
+            let doc = roxmltree::Document::parse(&answer)?;
+            let root = find(doc.root(), "RootFolder");
+            let mut listed = 0;
+            if let Some(items) = root.and_then(|r| child(r, "Items")) {
+                for item in items.children().filter(|n| n.is_element()) {
+                    listed += 1;
+                    let id = text(item, "InternetMessageId");
+                    if !id.is_empty() {
+                        out.push(id);
+                    }
+                }
+            }
+            offset += listed;
+            let last = root.and_then(|r| r.attribute("IncludesLastItemInRange")) != Some("false");
+            if last || listed == 0 || offset >= most {
+                break;
+            }
+        }
+        out.truncate(most);
+        Ok(out)
+    }
     /// The ids of a folder's pinned items (Exchange's pin, as Outlook pins:
     /// PR_RENEW_TIME from the year 4000 on), up to `most`.
     pub fn pinned_ids(&self, folder: &str, most: usize) -> Result<Vec<String>> {

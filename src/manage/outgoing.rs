@@ -81,30 +81,39 @@ pub fn prepare(
     // Its code colored and its math drawn as Settings → Composing says.
     prepared.draft.typeset = options.typeset();
     let size = d.image_size.unwrap_or(options.image_size);
-    if let Some(max) = size.max_side() {
-        for i in 0..prepared.draft.attachments.len() {
-            let path = prepared.draft.attachments[i].clone();
-            let Some(smaller) = smaller_picture(&path, max) else {
-                continue;
-            };
-            let folder = match &prepared.folder {
-                Some(f) => f.clone(),
-                None => {
-                    let f = dir
-                        .join("outgoing")
-                        .join(uuid::Uuid::new_v4().simple().to_string());
-                    std::fs::create_dir_all(&f)?;
-                    prepared.folder = Some(f.clone());
-                    f
-                }
-            };
-            // The same name: a formatted message's pictures name their file.
-            let Some(name) = path.file_name() else {
-                continue;
-            };
-            let target = folder.join(name);
-            crate::manage::sealed_files::write(&target, &smaller)?;
-            prepared.draft.attachments[i] = target;
+    for i in 0..prepared.draft.attachments.len() {
+        let path = prepared.draft.attachments[i].clone();
+        // Made smaller (which leaves the metadata out), or only without
+        // its metadata.
+        let smaller = size.max_side().and_then(|max| smaller_picture(&path, max));
+        let resized = smaller.is_some();
+        let Some(bytes) = smaller.or_else(|| {
+            options
+                .strip_picture_details
+                .then(|| without_details(&path))
+                .flatten()
+        }) else {
+            continue;
+        };
+        let folder = match &prepared.folder {
+            Some(f) => f.clone(),
+            None => {
+                let f = dir
+                    .join("outgoing")
+                    .join(uuid::Uuid::new_v4().simple().to_string());
+                std::fs::create_dir_all(&f)?;
+                prepared.folder = Some(f.clone());
+                f
+            }
+        };
+        // The same name: a formatted message's pictures name their file.
+        let Some(name) = path.file_name() else {
+            continue;
+        };
+        let target = folder.join(name);
+        crate::manage::sealed_files::write(&target, &bytes)?;
+        prepared.draft.attachments[i] = target;
+        if resized {
             prepared.resized += 1;
         }
     }
@@ -203,6 +212,20 @@ pub fn smaller_picture(path: &Path, max: u32) -> Option<Vec<u8>> {
     );
     reader.read_to_end(&mut bytes).ok()?;
     downscale(&bytes, max)
+}
+
+/// The picture at `path` (a JPEG, PNG or WebP) without its metadata
+/// (`image_edit::strip_details`), when it has any.
+pub fn without_details(path: &Path) -> Option<Vec<u8>> {
+    let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
+    if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp") {
+        return None;
+    }
+    if crate::manage::sealed_files::len(path).ok()? > MOST_PICTURE {
+        return None;
+    }
+    let bytes = crate::manage::sealed_files::read(path).ok()?;
+    crate::manage::image_edit::strip_details(&bytes)
 }
 
 /// The largest picture `smaller_picture` reads to make smaller: one larger
@@ -1454,6 +1477,53 @@ mod tests {
         assert_eq!(image::load_from_memory(&smaller).unwrap().height(), 600);
         assert!(downscale(&photo(400, 300), 800).is_none());
         assert!(downscale(b"not a picture", 800).is_none());
+    }
+
+    #[test]
+    fn small_pictures_go_without_their_metadata_unless_asked() {
+        let dir = std::env::temp_dir().join(format!(
+            "picacho-outgoing-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A small PNG with a comment after its header (8 + 25 bytes).
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(image::RgbImage::new(4, 4))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let mut text = 12u32.to_be_bytes().to_vec();
+        text.extend_from_slice(b"tEXtComment\0home");
+        text.extend_from_slice(&[0; 4]);
+        png.splice(33..33, text);
+        let shot = dir.join("shot.png");
+        std::fs::write(&shot, &png).unwrap();
+        let d = Draft {
+            id: "x".into(),
+            attachments: vec![shot.clone()],
+            ..Draft::default()
+        };
+        let none = |_: &Path, _: &str| -> Result<String> { unreachable!() };
+        let options = ComposeOptions::default();
+        let prepared = prepare(&dir, &options, &d, None, &none).unwrap();
+        let sent = &prepared.draft.attachments[0];
+        assert_ne!(sent, &shot);
+        assert_eq!(sent.file_name(), shot.file_name());
+        let bytes = std::fs::read(sent).unwrap();
+        assert!(!bytes.windows(4).any(|w| w == b"home"));
+        assert_eq!(prepared.resized, 0, "not made smaller");
+        assert!(
+            std::fs::read(&shot).unwrap() == png,
+            "the draft keeps its own"
+        );
+        drop(prepared);
+        let keep = ComposeOptions {
+            strip_picture_details: false,
+            ..ComposeOptions::default()
+        };
+        let prepared = prepare(&dir, &keep, &d, None, &none).unwrap();
+        assert_eq!(prepared.draft.attachments, d.attachments);
+        drop(prepared);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

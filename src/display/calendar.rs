@@ -2879,6 +2879,7 @@ impl MailApp {
                     crate::manage::backend::pim_sources::Pim::Calendar,
                     cx,
                 ))
+                .children(self.meetings_groups(cx))
                 .into_any_element();
         };
         let synced = self
@@ -3478,6 +3479,7 @@ impl MailApp {
                     cx,
                 ),
             )
+            .children(self.meetings_groups(cx))
             .child(self.settings_group(t!("calendar-held-to-send-later"), held_rows))
             .into_any_element()
     }

@@ -1776,3 +1776,15 @@ manage-calendar-not-a-tuta-calendar = 那不是 Tuta 行事曆。
 manage-contacts-only-tuta-accounts = 只有 Tuta 帳號能以這種方式在此保留行事曆與聯絡人。
 
 manage-calendar-tuta-shares-to-read-or-change = Tuta 共用行事曆可供檢視或編輯，不能只共用空閒狀態。
+manage-mail-move-stopped = 已停止。
+manage-mail-move-already-running = 此搬移已在進行中。
+manage-mail-move-account-gone = 此搬移涉及的一個帳號已被移除。
+manage-mail-move-source-unsupported = 無法從這種類型的帳號搬移郵件。
+manage-mail-move-destination-keeps-nothing = 此帳號將郵件保存在本裝置上，而非伺服器上。
+manage-mail-move-no-folders = 請至少選擇一個資料夾。
+manage-mail-move-under-way = 從此帳號的搬移尚未完成。請先繼續或忘記它。
+manage-mail-move-nothing-kept = 沒有可繼續的搬移。
+manage-mail-move-filters-unsupported = 其中一個帳號沒有伺服器篩選器。
+manage-mail-move-filters-by-hand = 新帳號的篩選器是手寫的指令碼。請自行在那裡加入這些規則。
+manage-mail-move-filters-other-app = 新帳號正在執行其他 App 的篩選器。請先在它的篩選器設定中接管。
+manage-mail-move-filters-failed = 篩選器：{ $error }

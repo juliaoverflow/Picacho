@@ -37,6 +37,9 @@ pub(super) struct AvailablePanel {
     pub(super) error: Option<String>,
     /// Which look is the latest.
     lookup: u64,
+    /// Booking links to share instead (`booking_links::shareable`): the
+    /// service's name and the link.
+    pub(super) links: Vec<(String, crate::manage::backend::booking_links::BookingLink)>,
     /// The other zone's field: typing redraws the list, Enter inserts it.
     _typed: Subscription,
 }
@@ -68,6 +71,9 @@ impl Composer {
             InputEvent::Change => cx.notify(),
             _ => {}
         });
+        let links = crate::manage::backend::booking_links::shareable(
+            &crate::manage::backend::booking_links::kept(&self.backend.store),
+        );
         self.available = Some(AvailablePanel {
             length: LENGTHS[1],
             days: SPANS[1],
@@ -75,6 +81,7 @@ impl Composer {
             found: None,
             error: None,
             lookup: 0,
+            links,
             _typed: typed,
         });
         self.look_available(cx);
@@ -170,6 +177,47 @@ impl Composer {
         }
         self.preview = false;
         let fragment = rhtml::from_markdown(&text.markdown, "");
+        self.rich.update(cx, |r, cx| {
+            r.insert_doc(&fragment, Some(window), cx);
+            r.focus(window, cx);
+        });
+    }
+
+    /// Writes booking link `i` of the panel into the message, where the
+    /// caret is: its title linked, or in plain text the title and address.
+    fn insert_booking_link(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((_, link)) = self
+            .available
+            .as_ref()
+            .and_then(|p| p.links.get(i).cloned())
+        else {
+            return;
+        };
+        self.available = None;
+        let title = if link.title.trim().is_empty() {
+            link.url.clone()
+        } else {
+            link.title.clone()
+        };
+        let markdown = format!(
+            "[{}](<{}>)",
+            title.replace(['[', ']'], ""),
+            link.url.replace(['<', '>'], "")
+        );
+        if self.editing_source() {
+            let html = rhtml::to_html(&rhtml::from_markdown(&markdown, ""));
+            return self.type_at_caret(&html, window, cx);
+        }
+        if !self.draft.formatted {
+            let lead = if self.caret_at_line_start(window, cx) {
+                ""
+            } else {
+                "\n"
+            };
+            return self.type_at_caret(&format!("{lead}{title}: {}\n", link.url), window, cx);
+        }
+        self.preview = false;
+        let fragment = rhtml::from_markdown(&markdown, "");
         self.rich.update(cx, |r, cx| {
             r.insert_doc(&fragment, Some(window), cx);
             r.focus(window, cx);
@@ -312,6 +360,58 @@ impl Composer {
             }
         };
         let can_insert = panel.found.as_ref().is_some_and(|f| !f.is_empty()) && also.is_ok();
+        let links = (!panel.links.is_empty()).then(|| {
+            let mut row = div()
+                .id("available-booking-links")
+                .debug_selector(|| "available-booking-links".into())
+                .flex()
+                .flex_wrap()
+                .gap_1();
+            for (i, (service, link)) in panel.links.iter().enumerate() {
+                let label = if link.title.trim().is_empty() {
+                    service.clone()
+                } else {
+                    link.title.clone()
+                };
+                let id = format!("available-booking-{i}");
+                row = row.child(
+                    div()
+                        .id(SharedString::from(id.clone()))
+                        .debug_selector(move || id)
+                        .role(Role::Button)
+                        .aria_label(t!("meetings-booking-insert", title = label.as_str()))
+                        .focusable()
+                        .tab_stop(true)
+                        .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
+                        .h(px(if mobile {
+                            super::super::mobile::TOUCH
+                        } else {
+                            28.
+                        }))
+                        .px_2()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .rounded(px(radius_sm()))
+                        .cursor_pointer()
+                        .text_size(px(12.))
+                        .border_1()
+                        .border_color(rgb(c.border))
+                        .bg(rgb(c.surface))
+                        .text_color(rgb(c.text))
+                        .hover(move |s| s.bg(rgb(c.soft)))
+                        .child(icon_el("link", 12., c.muted))
+                        .child(label)
+                        .on_click(cx.listener(move |t, _, w, cx| t.insert_booking_link(i, w, cx))),
+                );
+            }
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(label(t!("meetings-booking-links")))
+                .child(row)
+        });
         let zone_note = match &also {
             Err(()) => Some((
                 t!("calendar-views-second-zone-unknown").to_owned(),
@@ -403,6 +503,7 @@ impl Composer {
                     })),
             )
             .child(preview)
+            .children(links)
             .child(
                 div().flex().justify_end().child(
                     div()

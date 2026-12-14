@@ -19,6 +19,10 @@ const MIN_EVENT_HEIGHT: f32 = 22.;
 const GRID_VIEWPORT_HEIGHT: f32 = 560.;
 /// A day's column in a phone's Week view, which scrolls sideways.
 const PHONE_DAY_WIDTH: f32 = 96.;
+/// A tablet with at least this much room across lays the calendar out as
+/// the desktop does (a week's seven columns, the month's cells with their
+/// events, 4 Weeks); with less, as a phone.
+const TABLET_CALENDAR: f32 = 600.;
 /// How many weeks the Multi-week view shows.
 const MULTI_WEEKS: usize = 4;
 /// What a dragged event's times snap to, in seconds.
@@ -38,6 +42,14 @@ pub(super) enum AppView {
     LocalFolders,
     /// Search Everything (`everywhere.rs`).
     Search,
+}
+
+impl MailApp {
+    /// Whether the calendar is laid out for a phone's width: on a phone,
+    /// and on a tablet without room for the desktop's grids.
+    pub(super) fn calendar_compact(&self) -> bool {
+        self.mobile.on && self.mobile.pane_room < TABLET_CALENDAR
+    }
 }
 
 impl AppView {
@@ -1268,7 +1280,12 @@ impl MailApp {
                 self.app_view = None;
                 self.cal.manage = false;
             }
-            CalAction::Manage(on) => self.cal.manage = on,
+            CalAction::Manage(on) => {
+                self.cal.manage = on;
+                if on {
+                    self.load_meetings(cx);
+                }
+            }
             CalAction::Split(on) => {
                 self.cal.split = on;
                 self.backend
@@ -1668,6 +1685,7 @@ impl MailApp {
         // What can be dragged elsewhere: with a mouse, events of calendars
         // that can be written to, other than invitations from others.
         let phone = self.mobile.on;
+        let compact = self.calendar_compact();
         let writable: HashSet<String> = self
             .backend
             .calendar_list()
@@ -1778,7 +1796,7 @@ impl MailApp {
                             .px_2()
                             .py_1()
                             // Over a phone's centered day numbers.
-                            .when(phone, |d| d.px_0().text_center().truncate())
+                            .when(compact, |d| d.px_0().text_center().truncate())
                             .text_size(c.ts(11.))
                             .text_color(rgb(c.muted))
                             .child(n),
@@ -1797,7 +1815,7 @@ impl MailApp {
                         // is its number (today's circled) over a dot for
                         // each event, up to three; tapping it opens the day
                         // with its events, as a click on a cell does.
-                        if phone {
+                        if compact {
                             let spoken = if todays.is_empty() {
                                 day.local(t!("dates-long-date"))
                             } else {
@@ -2363,7 +2381,7 @@ impl MailApp {
                     .border_color(rgb(c.border))
                     .rounded(px(radius_sm()))
                     .overflow_hidden()
-                    .when(phone && ncols > 1, |d| {
+                    .when(compact && ncols > 1, |d| {
                         d.min_w(px(gutter_w + ncols as f32 * PHONE_DAY_WIDTH))
                     })
                     .child(day_headers)
@@ -2376,7 +2394,7 @@ impl MailApp {
                             .overflow_y_scroll()
                             .child(columns),
                     );
-                if phone && ncols > 1 {
+                if compact && ncols > 1 {
                     div()
                         .id("calendar-week-scroll")
                         .debug_selector(|| "calendar-week-scroll".into())
@@ -2396,7 +2414,7 @@ impl MailApp {
     /// strongly the more it has); a day opens it, a month's name the month.
     fn year_grid(&self, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
-        let phone = self.mobile.on;
+        let phone = self.calendar_compact();
         let (first, days) = period(CalendarView::Year, self.cal.anchor);
         let today = Local::now().date_naive();
         let mut busy: HashMap<NaiveDate, usize> = HashMap::new();
@@ -2672,6 +2690,7 @@ impl MailApp {
         let act = |a: CalAction| Action::Calendar(a);
         let view = self.cal.view;
         let phone = self.mobile.on;
+        let compact = self.calendar_compact();
         let title = self.period_title();
         // Several weeks are a grid too narrow to read on a phone.
         let views = [
@@ -2683,14 +2702,14 @@ impl MailApp {
             (t!("calendar-views-year"), CalendarView::Year),
         ];
         let switcher = div()
-            .when(!phone, |d| d.w(px(500.)))
-            .when(phone, |d| d.w_full())
+            .when(!compact, |d| d.w(px(500.)))
+            .when(compact, |d| d.w_full())
             .child(
                 self.segmented(
                     "calendar-view",
                     views
                         .into_iter()
-                        .filter(|(_, v)| !phone || *v != CalendarView::MultiWeek)
+                        .filter(|(_, v)| !compact || *v != CalendarView::MultiWeek)
                         .map(|(label, v)| (label.to_owned(), act(CalAction::View(v)), view == v))
                         .collect(),
                     cx,
@@ -2747,7 +2766,7 @@ impl MailApp {
                 ))
         });
         // A phone's views are a row of their own, under the period.
-        let (inline, below) = if phone {
+        let (inline, below) = if compact {
             (None, Some(switcher))
         } else {
             (Some(switcher), None)

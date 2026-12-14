@@ -385,7 +385,7 @@ fn build_message(
         // part, so it says nothing about the computer.
         let id = match message_id {
             Some(id) => id.to_owned(),
-            None => new_message_id(&from_address(a, d)?),
+            None => message_id_for(a, d)?,
         };
         builder = builder.message_id(Some(id));
     }
@@ -551,6 +551,15 @@ fn build_message(
         d.body.clone()
     };
     let plain = || {
+        // A patch goes as written: `git am` doesn't read format=flowed.
+        if d.verbatim && !d.formatted {
+            return SinglePart::builder()
+                .header(
+                    header::ContentType::parse("text/plain; charset=utf-8")
+                        .expect("a valid content type"),
+                )
+                .body(text_body.clone());
+        }
         SinglePart::builder()
             .header(
                 header::ContentType::parse("text/plain; charset=utf-8; format=flowed; delsp=no")
@@ -1866,7 +1875,7 @@ fn deliver_bcc_apart(
     let mut delivered = None;
     // One message, however many copies: the same Message-ID in each, so
     // replies thread together.
-    let message_id = new_message_id(&from_address(a, d)?);
+    let message_id = message_id_for(a, d)?;
     if !recipients(&d.to)?.is_empty() || !recipients(&d.cc)?.is_empty() {
         let message = build_to(a, &visible, false, None, Some(&message_id))?;
         let (bytes, envelope) = protected_alone(message, &visible, keys)?;
@@ -1910,6 +1919,24 @@ pub(crate) fn new_message_id(address: &str) -> String {
         .filter(|d| !d.is_empty() && !d.contains(['<', '>', ' ', '[', ']']))
         .unwrap_or_else(|| "localhost".into());
     format!("<{}@{domain}>", uuid::Uuid::new_v4().simple())
+}
+/// The Message-ID `d` is sent with: the one chosen for it
+/// (`Draft::message_id`) when it is one, else a new one.
+pub(crate) fn message_id_for(a: &Account, d: &Draft) -> Result<String> {
+    let chosen = d.message_id.trim();
+    let well_formed = chosen.len() > 4
+        && chosen.len() <= 250
+        && chosen.starts_with('<')
+        && chosen.ends_with('>')
+        && chosen[1..chosen.len() - 1].contains('@')
+        && chosen.chars().all(|c| c.is_ascii_graphic())
+        && chosen[1..chosen.len() - 1]
+            .chars()
+            .all(|c| !matches!(c, '<' | '>'));
+    if well_formed {
+        return Ok(chosen.to_owned());
+    }
+    Ok(new_message_id(&from_address(a, d)?))
 }
 /// The address a draft is sent from, as Message-IDs name its domain: the
 /// alias's, else the sending address's or the account's (with its plus
@@ -2506,7 +2533,9 @@ pub(crate) fn protected(message: &Built, d: &Draft, keys: &Keys) -> Result<Vec<u
             sign: d.sign,
             encrypt: d.encrypt,
             subject: d.encrypt_subject,
-            inline: d.pgp_inline,
+            // Clearsigning escapes lines starting with "-": a patch's
+            // removed lines and headers would no longer apply.
+            inline: d.pgp_inline && !d.verbatim,
             ..Default::default()
         },
         ring,
@@ -4587,6 +4616,61 @@ mod tests {
         assert!(id(&build(&a, &d, true)?).is_empty());
         assert!(new_message_id("ana@bücher.example").ends_with("@xn--bcher-kva.example>"));
         assert!(new_message_id("odd").ends_with("@localhost>"));
+        Ok(())
+    }
+
+    /// A patch series chooses its Message-IDs before sending, so each
+    /// patch can answer the first message; one that isn't a Message-ID
+    /// (or would add a header) is replaced by a new one.
+    #[test]
+    fn a_chosen_message_id_is_sent_when_well_formed() -> Result<()> {
+        let mut a = Account::new(crate::manage::model::Provider::Imap);
+        a.email = "me@example.com".into();
+        let d = |id: &str| Draft {
+            to: "ana@example.com".into(),
+            subject: "Hi".into(),
+            message_id: id.into(),
+            ..Draft::default()
+        };
+        let id = |d: Draft| -> Result<String> { Ok(message_id_of(&build(&a, &d, false)?)) };
+        assert_eq!(id(d("<cover.1@example.com>"))?, "<cover.1@example.com>");
+        for bad in [
+            "cover@example.com",
+            "<a b@example.com>",
+            "<x@y>\r\nBcc: z@q",
+            "<>",
+        ] {
+            let got = id(d(bad))?;
+            assert!(
+                got.ends_with("@example.com>") && got.len() > 40,
+                "{bad}: {got}"
+            );
+        }
+        Ok(())
+    }
+
+    /// Verbatim text (a patch) isn't format=flowed: long lines aren't
+    /// wrapped, nor trailing spaces dropped, nor lines space-stuffed.
+    #[test]
+    fn verbatim_text_goes_as_written() -> Result<()> {
+        let mut a = Account::new(crate::manage::model::Provider::Imap);
+        a.email = "me@example.com".into();
+        let long = format!("+{}", "word ".repeat(40));
+        let body = format!("Fix it\n---\n {long}\n-gone  \nFrom here\n");
+        let d = Draft {
+            to: "ana@example.com".into(),
+            subject: "[PATCH] Fix it".into(),
+            body: body.clone(),
+            verbatim: true,
+            ..Draft::default()
+        };
+        let raw = build(&a, &d, false)?.formatted()?;
+        let parsed = mailparse::parse_mail(&raw)?;
+        assert_eq!(parsed.ctype.mimetype, "text/plain");
+        assert!(!parsed.ctype.params.contains_key("format"));
+        // lettre ends a body with a line break of its own.
+        let got = parsed.get_body()?.replace("\r\n", "\n");
+        assert_eq!(got.strip_suffix('\n'), Some(body.as_str()));
         Ok(())
     }
 

@@ -15,7 +15,8 @@
     <!-- Proton's passkeys: Credential Manager, asked as a browser asks for a
          site's passkeys (src/main/java/.../Passkeys.java). -->
     <uses-permission android:name="android.permission.CREDENTIAL_MANAGER_SET_ORIGIN" />
-    <!-- Dictating a message (Dictation.java): asked for when first used. -->
+    <!-- Dictating a message (Dictation.java) and recording voice notes
+         (VoiceRecorder.java): asked for when first used. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <!-- The app lock's fingerprint or face unlock (AppLock.java). -->

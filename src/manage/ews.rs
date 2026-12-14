@@ -1049,7 +1049,7 @@ impl Backend {
     // Filters: inbox rules and Out of Office, as for Microsoft 365.
 
     /// The folders as Graph's would be, for the rule conversion.
-    fn ews_rule_folders(folders: &[MailFolder]) -> Vec<crate::sync::graph::MailFolder> {
+    pub(super) fn ews_rule_folders(folders: &[MailFolder]) -> Vec<crate::sync::graph::MailFolder> {
         folders
             .iter()
             .map(|f| crate::sync::graph::MailFolder {

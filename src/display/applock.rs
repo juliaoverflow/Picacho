@@ -528,6 +528,7 @@ impl MailApp {
         crate::manage::local_ai::unload_all();
         // Nor is mail read out from behind it.
         self.stop_reading_aloud(cx);
+        self.voice_note = None;
         self.lock.away_since = None;
         self.lock.error = None;
         self.lock.checking = false;

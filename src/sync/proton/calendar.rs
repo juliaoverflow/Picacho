@@ -575,9 +575,9 @@ impl Existing {
 }
 
 /// A calendar's keys: its own, unlocked, and its member address's.
-struct Keys {
-    calendar: UnlockedKey,
-    address: Arc<KeyRing>,
+pub(super) struct Keys {
+    pub(super) calendar: UnlockedKey,
+    pub(super) address: Arc<KeyRing>,
 }
 
 /// A part signed with the address's key, in the clear.
@@ -772,7 +772,7 @@ impl Session {
 
     /// A calendar's primary key, unlocked with the member address's keys
     /// (its passphrase's signature verified), and those keys.
-    fn calendar_keys(&self, cal: &ProtonCalendar) -> Result<Keys> {
+    pub(super) fn calendar_keys(&self, cal: &ProtonCalendar) -> Result<Keys> {
         let v = self.pim_get(
             &format!("/calendar/v1/{}/bootstrap", safe_id(&cal.id)?),
             &[],

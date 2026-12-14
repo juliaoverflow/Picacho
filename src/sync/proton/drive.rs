@@ -23,7 +23,7 @@ pub mod pim;
 /// Where Proton Drive's public links are opened.
 const PUBLIC_LINK_BASE: &str = "https://drive.proton.me";
 /// The notation that carries a signature's context (Proton's).
-const SIG_CONTEXT_NOTATION: &str = "context@proton.ch";
+pub(super) const SIG_CONTEXT_NOTATION: &str = "context@proton.ch";
 /// The longest a Proton Drive link can be set to work for.
 pub const MAX_LINK_DAYS: u32 = 90;
 /// Bytes read ahead of the upload: each piece, and how many wait.

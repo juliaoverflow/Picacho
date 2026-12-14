@@ -127,3 +127,29 @@ subscriptions-subscriptions-2 = Subscriptions › { $name }
 
 # When the latest email came, after how many there are
 subscriptions-last-email = Last email { $date }
+
+# The stream of newsletters from the Inbox, read one article at a time
+subscriptions-reading = Reading
+
+# Button over the subscriptions that opens Reading
+subscriptions-read = Read
+
+subscriptions-read-newsletters = Read Newsletters
+
+subscriptions-back-to-reading = @Back to Reading
+
+subscriptions-reading-archive = @Archive
+
+subscriptions-reading-nothing = No newsletters waiting in the Inbox
+
+subscriptions-reading-no-subject = (No subject)
+
+subscriptions-reading-articles = { $count ->
+        [one] { $shown } article
+       *[other] { $shown } articles
+    } · { $unread } unread
+
+# Switch in Reading and in Settings → Rules & Layout; off at first
+subscriptions-reading-hide-inbox = Hide newsletters from the Inbox
+
+subscriptions-reading-hide-inbox-caption = Newsletters from senders you're subscribed to show only in Reading.

@@ -99,7 +99,7 @@ pub enum Group {
     /// proxy, reading defaults, trusted sites and print options.
     Reading,
     /// Rules, blocked senders, saved searches, VIPs and the Screener,
-    /// inbox categories, label colors.
+    /// inbox categories, label colors, who's kept in touch with.
     Organizing,
     /// Workspaces: their accounts (by address), calendars, notifications
     /// and schedules. Encrypted only.
@@ -171,7 +171,14 @@ impl Group {
                 // `speech::PREFERENCE`: how fast mail is read aloud.
                 "read-aloud",
             ],
-            Self::Organizing => &["organizing", "inbox-control", "categories", "label-colors"],
+            Self::Organizing => &[
+                "organizing",
+                "inbox-control",
+                "categories",
+                "label-colors",
+                // `relationships::PREFERENCE`: who's kept in touch with.
+                "keep_in_touch",
+            ],
             Self::Workspaces => &[crate::manage::workspaces::PREFERENCE],
             Self::Cleanup => &[retention::PREFERENCE],
             Self::LocalAi => &[],
@@ -530,6 +537,7 @@ fn take_value(
         crate::manage::workspaces::PREFERENCE => portable::take_workspaces(&b.store, map(), value),
         retention::PREFERENCE => portable::take_retention(&b.store, map(), value),
         crate::manage::junk::PREFERENCE => portable::take_junk(&b.store, map(), value),
+        crate::manage::backend::relationships::PREFERENCE => b.take_shared_keep_in_touch(value),
         _ => {
             if b.store.preference(key).as_deref() == value {
                 return Ok(false);

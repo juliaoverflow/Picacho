@@ -83,3 +83,30 @@ subscriptions-back-to-the-list = @חזרה לרשימה
 subscriptions-subscriptions-2 = מנויים ‹ { $name }
 
 subscriptions-last-email = ההודעה האחרונה { $date }
+
+# The stream of newsletters from the Inbox, read one article at a time
+subscriptions-reading = קריאה
+
+# Button over the subscriptions that opens Reading
+subscriptions-read = קריאה
+
+subscriptions-read-newsletters = קריאת ניוזלטרים
+
+subscriptions-back-to-reading = @חזרה לקריאה
+
+subscriptions-reading-archive = @העברה לארכיון
+
+subscriptions-reading-nothing = אין ניוזלטרים בתיבת הדואר הנכנס
+
+subscriptions-reading-no-subject = (ללא נושא)
+
+subscriptions-reading-articles = { $count ->
+        [one] מאמר אחד
+        [two] שני מאמרים
+       *[other] { $shown } מאמרים
+    } · { $unread } שלא נקראו
+
+# Switch in Reading and in Settings → Rules & Layout; off at first
+subscriptions-reading-hide-inbox = הסתרת ניוזלטרים מתיבת הדואר הנכנס
+
+subscriptions-reading-hide-inbox-caption = ניוזלטרים משולחים שנרשמת אליהם יופיעו רק בקריאה.

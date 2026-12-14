@@ -1815,6 +1815,13 @@ impl MailApp {
                             t!("settings-send-pictures-at"),
                             t!("settings-send-pictures-at-caption"),
                             pictures,
+                        ))
+                        .row(self.toggle_row(
+                            t!("settings-strip-picture-details"),
+                            t!("settings-strip-picture-details-caption"),
+                            toggle("strip-picture-details", o.strip_picture_details, &|o| {
+                                o.strip_picture_details = !o.strip_picture_details
+                            }),
                         )),
                 ),
             )

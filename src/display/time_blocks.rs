@@ -37,6 +37,9 @@ const PLANNER_WIDTH: f32 = 290.;
 /// The window's width from which the planner sits beside the grid rather
 /// than under it.
 const PLANNER_BESIDE: f32 = 1180.;
+/// On a tablet, the room across (it has no sidebar) the planner goes
+/// beside the grid from.
+const PLANNER_BESIDE_TABLET: f32 = 940.;
 /// How far ahead the next free time is looked for, in days.
 const AHEAD_DAYS: i64 = 14;
 /// How many zones the second zone's chooser suggests as it's typed.
@@ -641,12 +644,17 @@ impl MailApp {
     }
 
     /// The grid with the planner beside it (or under it, on a narrow
-    /// window or a phone) while it's open on a grid of days.
+    /// window, a phone or a tablet upright) while it's open on a grid of
+    /// days.
     pub(super) fn with_planner(&self, grid: AnyElement, cx: &Context<Self>) -> AnyElement {
         if !self.cal.plan || matches!(self.cal.view, CalendarView::Agenda | CalendarView::Year) {
             return grid;
         }
-        let beside = !self.mobile.on && self.window_width.get() >= PLANNER_BESIDE;
+        let beside = if self.mobile.on {
+            self.mobile.pane_room >= PLANNER_BESIDE_TABLET
+        } else {
+            self.window_width.get() >= PLANNER_BESIDE
+        };
         let planner = self.planner_panel(beside, cx);
         if beside {
             div()

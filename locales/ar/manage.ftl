@@ -997,3 +997,15 @@ manage-calendar-not-a-tuta-calendar = هذا ليس تقويم Tuta.
 manage-contacts-only-tuta-accounts = حسابات Tuta وحدها تحفظ التقاويم وجهات الاتصال هنا بهذه الطريقة.
 
 manage-calendar-tuta-shares-to-read-or-change = تشارك Tuta التقاويم للقراءة أو للتعديل، لا لأوقات الانشغال وحدها.
+manage-mail-move-stopped = توقّف.
+manage-mail-move-already-running = هذا النقل قيد التشغيل بالفعل.
+manage-mail-move-account-gone = حُذف أحد حسابَي هذا النقل.
+manage-mail-move-source-unsupported = لا يمكن نقل البريد من هذا النوع من الحسابات.
+manage-mail-move-destination-keeps-nothing = يحفظ هذا الحساب البريد على هذا الجهاز لا على خادم.
+manage-mail-move-no-folders = اختر مجلدًا واحدًا على الأقل.
+manage-mail-move-under-way = لم ينتهِ نقلٌ من هذا الحساب. استأنفه أو انسَه أولًا.
+manage-mail-move-nothing-kept = لا يوجد نقل لاستئنافه.
+manage-mail-move-filters-unsupported = أحد هذين الحسابين ليس لديه عوامل تصفية على الخادم.
+manage-mail-move-filters-by-hand = عوامل تصفية الحساب الجديد مكتوبة يدويًا. أضف هذه القواعد هناك بنفسك.
+manage-mail-move-filters-other-app = يشغّل الحساب الجديد عوامل تصفية تطبيق آخر. تولَّ أمرها أولًا من إعدادات عوامل التصفية فيه.
+manage-mail-move-filters-failed = عوامل التصفية: { $error }

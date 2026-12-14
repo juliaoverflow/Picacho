@@ -81,3 +81,9 @@ notify-its-in-the-outbox-2 = { $subject }: { $error } Espera en la Bandeja de sa
 notify-picacho-is-locked-with-a-security-key = Picacho está bloqueado con una llave de seguridad
 
 notify-open-picacho-and-unlock-it = No se revisa el correo hasta que abras Picacho y lo desbloquees con tu llave de seguridad.
+
+notify-keep-in-touch = Mantener el contacto
+notify-keep-in-touch-one = Es hora de escribir a { $name }
+notify-keep-in-touch-many = { $count } personas con las que retomar el contacto
+notify-keep-in-touch-someone = Es hora de escribir a alguien con quien mantienes el contacto
+notify-contacts = Contactos

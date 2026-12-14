@@ -45,6 +45,8 @@ targets:
       - Verify.swift
       # Proton's security keys over NFC (Core NFC).
       - SecurityKeys.swift
+      # OpenPGP cards and PIV keys plugged in (CryptoTokenKit, USB-C).
+      - SmartCards.swift
       # What the Share extension hands over.
       - Shares.swift
       # Email files (.eml, .msg) opened in Picacho (CFBundleDocumentTypes).
@@ -73,6 +75,8 @@ targets:
       # Dictating a message with SFSpeechRecognizer, on the device
       # (src/manage/speech/dictation).
       - path: ../apple/dictation.swift
+      # Recording voice notes with AVAudioEngine (src/manage/voice_note.rs).
+      - path: ../apple/voice_note.swift
       - Assets.xcassets
       # The permission prompts' text (Info.plist's usage descriptions), by
       # language. The extensions' text is in their folders' Localizable.xcstrings.
@@ -123,6 +127,12 @@ targets:
         # Security keys held to the iPhone (SecurityKeys.swift).
         com.apple.developer.nfc.readersession.formats:
           - TAG
+        # OpenPGP cards and PIV keys plugged into the USB-C port
+        # (SmartCards.swift): without it TKSmartCardSlotManager.default is
+        # nil. A managed entitlement Apple grants on request, so
+        # scripts/bundle-ios.sh signs without it unless
+        # PICACHO_IOS_SMARTCARD=1; keys held to the iPhone need only NFC's.
+        com.apple.security.smartcard: true
         # Picacho as the default mail app (Settings → Apps → Default Apps →
         # Email): `mailto:` links open here (CFBundleURLTypes below). A
         # managed entitlement Apple grants on request; a team without it
@@ -237,8 +247,8 @@ targets:
         # The app lock's Face ID unlock (src/display/biometric.rs).
         NSFaceIDUsageDescription: Picacho uses Face ID to unlock your mail when the app lock is on.
         # Dictating a message (packaging/apple/dictation.swift), recognized on
-        # the device only.
-        NSMicrophoneUsageDescription: Picacho listens to the microphone while you dictate a message.
+        # the device only, and recording voice notes (voice_note.swift).
+        NSMicrophoneUsageDescription: Picacho uses the microphone while you dictate a message or record a voice note.
         NSSpeechRecognitionUsageDescription: Picacho turns what you dictate into text on your iPhone; your voice isn't sent anywhere.
         # Checking for mail in the background (BackgroundRefresh.swift).
         # audio: reading mail aloud goes on in the background and with the
@@ -247,11 +257,14 @@ targets:
         UIBackgroundModes: [fetch, audio]
         BGTaskSchedulerPermittedIdentifiers:
           - $(PICACHO_BUNDLE_ID).refresh
-        # Proton's security keys, held to the iPhone (SecurityKeys.swift):
-        # tags with the FIDO applet (CTAP 2.1 §11.3.3).
-        NFCReaderUsageDescription: Picacho reads your security key when you hold it to your iPhone to sign in.
+        # Security keys held to the iPhone (SecurityKeys.swift): tags with
+        # the FIDO applet (CTAP 2.1 §11.3.3) for Proton's sign-in, the
+        # OpenPGP card application and PIV (src/ios/cards.rs) for mail.
+        NFCReaderUsageDescription: Picacho reads your security key when you hold it to your iPhone, to sign in or to sign and decrypt mail.
         com.apple.developer.nfc.readersession.iso7816.select-identifiers:
           - A0000006472F0001
+          - D27600012401
+          - A000000308
         # A passkey on another device, by QR code: Bluetooth tells it's
         # nearby (caBLE, src/sync/fido.rs).
         NSBluetoothAlwaysUsageDescription: Picacho uses Bluetooth to check that the phone or tablet with your passkey is nearby when you sign in with it.
@@ -324,6 +337,9 @@ targets:
           # Security keys over NFC (SecurityKeys.swift); iPads have none.
           - -weak_framework
           - CoreNFC
+          # Security keys plugged in (SmartCards.swift).
+          - -framework
+          - CryptoTokenKit
           # Mail in Spotlight (src/manage/system_search/spotlight.rs, and
           # main.m's results chosen).
           - -framework

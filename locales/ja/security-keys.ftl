@@ -121,3 +121,37 @@ security-keys-piv-yubikey = YubiKey { $serial }
 security-keys-piv-card = PIV カード { $serial }
 
 security-keys-already-added = 接続中のセキュリティキーの証明書はすでに追加されています。別のキーを追加するには、接続してください。
+
+security-keys-no-answer = セキュリティキーが応答しなくなりました。
+
+security-keys-connection-lost = セキュリティキーとの接続が切れました。もう一度接続してください。
+
+security-keys-reader-error = カードリーダーがエラーを報告しました（{ $code }）。
+
+security-keys-reader-unsupported = このカードリーダーには対応していません。YubiKey や Nitrokey などのセキュリティキーには対応しています。
+
+security-keys-busy = セキュリティキーは使用中です。もう一度お試しください。
+
+security-keys-cancelled = キャンセルしました。
+
+security-keys-hold-to-device = セキュリティキーを iPhone の上部にかざしてください。
+
+security-keys-none-found = セキュリティキーが見つかりません。電話にかざすか差し込んで、もう一度お試しください。
+
+security-keys-none-found-nfc-off = セキュリティキーが見つかりません。差し込むか、NFC をオンにして電話にかざしてください。
+
+security-keys-waiting-hold = セキュリティキーを電話の背面に平らに当てるか、差し込んでください。
+
+security-keys-waiting-plug-in = セキュリティキーを差し込んでください。
+
+security-keys-cancel = キャンセル
+
+security-keys-openpgp-cards-caption-phone = YubiKey、Nitrokey などの OpenPGP カードを、差し込むか電話にかざして使います。鍵の証明書は、ここ、カードの URL、または keys.openpgp.org で探します。
+
+security-keys-piv = S/MIME 証明書（PIV）
+
+security-keys-piv-caption-phone = YubiKey の PIV やほかの PIV カード上の S/MIME 証明書を、差し込むか電話にかざして使います。
+
+security-keys-read-with-key = セキュリティキーで読む
+
+security-keys-message-needs-tap = このメッセージはセキュリティキー宛てに暗号化されています。読むにはキーを差し込むか、電話にかざしてください。

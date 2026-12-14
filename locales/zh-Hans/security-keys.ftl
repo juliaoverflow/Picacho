@@ -72,3 +72,37 @@ security-keys-piv-yubikey = YubiKey { $serial }
 security-keys-piv-card = PIV 卡 { $serial }
 
 security-keys-already-added = 已连接的安全密钥上的证书都已添加。若要添加其他密钥，请先连接它。
+
+security-keys-no-answer = 安全密钥停止响应。
+
+security-keys-connection-lost = 与安全密钥的连接已断开。请重新连接。
+
+security-keys-reader-error = 读卡器报告了一个错误（{ $code }）。
+
+security-keys-reader-unsupported = 不支持此读卡器。支持 YubiKey、Nitrokey 等安全密钥。
+
+security-keys-busy = 安全密钥正忙。请重试。
+
+security-keys-cancelled = 已取消。
+
+security-keys-hold-to-device = 将安全密钥靠近 iPhone 顶部。
+
+security-keys-none-found = 未找到安全密钥。请将其靠近手机或插入，然后重试。
+
+security-keys-none-found-nfc-off = 未找到安全密钥。请插入，或打开 NFC 后将其靠近手机。
+
+security-keys-waiting-hold = 将安全密钥平贴在手机背面，或将其插入。
+
+security-keys-waiting-plug-in = 请插入安全密钥。
+
+security-keys-cancel = 取消
+
+security-keys-openpgp-cards-caption-phone = YubiKey、Nitrokey 及其他 OpenPGP 卡，插入或靠近手机即可使用。密钥的证书会在此处、卡片的 URL 或 keys.openpgp.org 上查找。
+
+security-keys-piv = S/MIME 证书（PIV）
+
+security-keys-piv-caption-phone = YubiKey 的 PIV 或其他 PIV 卡上的 S/MIME 证书，插入或靠近手机即可使用。
+
+security-keys-read-with-key = 使用安全密钥阅读
+
+security-keys-message-needs-tap = 此邮件已加密给你的安全密钥。插入密钥或将其靠近手机即可阅读。
