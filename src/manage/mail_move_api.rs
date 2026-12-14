@@ -73,7 +73,9 @@ fn proton_folders(folders: &[crate::sync::proton::Folder]) -> Vec<SourceFolder> 
     .into_iter()
     .map(|(id, folder)| standard_folder(id, folder, false))
     .collect();
-    for f in folders {
+    // Proton's Snoozed and Scheduled are its own: their mail moves from
+    // where it belongs.
+    for f in folders.iter().filter(|f| !f.proton_place()) {
         out.extend(own_folder(f.id.clone(), &f.path, None, !f.exclusive));
     }
     out
@@ -98,7 +100,8 @@ fn tuta_folders(folders: &[crate::sync::tuta::Folder]) -> Vec<SourceFolder> {
             ));
         }
     }
-    for f in folders {
+    // A shared mailbox is others' mail too: not moved with the account's.
+    for f in folders.iter().filter(|f| f.shared.is_none()) {
         let tag = match f.kind {
             Some(MailSetKind::Custom) => false,
             Some(MailSetKind::Label) => true,
@@ -295,7 +298,12 @@ impl Backend {
                 let filter = serde_json::json!({ "inMailbox": remote });
                 let mut out = Vec::new();
                 while out.len() < MOST {
-                    let page = s.query_ids(&filter, out.len(), PAGE)?;
+                    let page = s.query_ids_after(
+                        &filter,
+                        out.last().map(String::as_str),
+                        out.len(),
+                        PAGE,
+                    )?;
                     let last = page.len() < PAGE;
                     out.extend(page);
                     if last {
@@ -804,6 +812,8 @@ mod tests {
             depth: 0,
             kind: Some(kind),
             entries: String::new(),
+            shared: None,
+            system: false,
         };
         let tuta = tuta_folders(&[
             folder("in", MailSetKind::Inbox, ""),

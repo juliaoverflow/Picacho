@@ -2792,6 +2792,7 @@ for line in sys.argv[2:]:
                 messages: vec!["msg42".into()],
                 action: Some("reply".into()),
                 join: None,
+                link: None,
             })
             .unwrap()
         );

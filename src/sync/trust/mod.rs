@@ -652,6 +652,15 @@ pub enum TlsError {
     },
     /// The server showed no certificate at all.
     NoCertificate,
+    /// The server's DANE records (RFC 6698), which DNSSEC vouches for,
+    /// name none of the certificates it showed; or DNSSEC found them
+    /// bogus (`bogus`). Neither an exception nor an authority overrides
+    /// them.
+    Dane {
+        host: String,
+        port: u16,
+        bogus: bool,
+    },
 }
 
 impl std::fmt::Display for TlsError {
@@ -671,6 +680,19 @@ impl std::fmt::Display for TlsError {
                 found = found.as_str()
             )),
             Self::NoCertificate => f.write_str(t!("trust-no-certificate")),
+            Self::Dane { host, port, bogus } => f.write_str(&if *bogus {
+                t!(
+                    "trust-dane-records-bogus",
+                    host = host.as_str(),
+                    port = port.to_string()
+                )
+            } else {
+                t!(
+                    "trust-dane-mismatch",
+                    host = host.as_str(),
+                    port = port.to_string()
+                )
+            }),
         }
     }
 }
@@ -1000,9 +1022,96 @@ where
     secured
 }
 
-/// The handshake `connect_inner` makes.
+/// The most certificates of a server's chain looked at for DANE.
+const MAX_DANE_CHAIN: usize = 16;
+
+/// The handshake `connect_inner` makes, held to the server's DANE records
+/// where DNSSEC vouches for them (`dane::policy`): the certificates it
+/// shows must match one before anything is sent (`dane::verdict`). With
+/// DANE-EE or DANE-TA records, which authenticate a server on their own
+/// (RFC 7671 §5), the handshake takes whatever certificate the server
+/// shows and the records decide, the usual verification counting for the
+/// PKIX records beside them; except with a client certificate, which goes
+/// only to a server verified within the handshake, and under an exception,
+/// whose certificate decides. Otherwise the handshake verifies as usual
+/// first. Bogus records refuse the connection before it starts.
 #[allow(clippy::too_many_arguments)]
 fn handshake<S>(
+    active: &Active,
+    tls: &native_tls::TlsConnector,
+    client: Option<&ClientCert>,
+    host: &str,
+    port: u16,
+    upgrade: Upgrade,
+    stream: S,
+    record: bool,
+) -> Result<(native_tls::TlsStream<S>, bool), TlsError>
+where
+    S: Read + Write + std::fmt::Debug + 'static,
+{
+    let name = host.trim().trim_matches(['[', ']']);
+    let normalized = normalize_host(name);
+    let refused = |bogus: bool| TlsError::Dane {
+        host: normalized.clone(),
+        port,
+        bogus,
+    };
+    let answer = match crate::sync::dane::policy(&normalized, port) {
+        crate::sync::dane::Policy::Usual => {
+            return usual_handshake(active, tls, client, host, port, upgrade, stream, record);
+        }
+        crate::sync::dane::Policy::Bogus => return Err(refused(true)),
+        crate::sync::dane::Policy::Match(answer) => answer,
+    };
+    let lenient =
+        answer.authenticates() && client.is_none() && active.pin(&normalized, port).is_none();
+    let (secured, excepted, chain, pkix) = if lenient {
+        let connector = unverified().map_err(|e| TlsError::Handshake {
+            error: e.to_string(),
+            certificate: false,
+        })?;
+        let secured = connector
+            .connect(name, stream)
+            .map_err(|e| TlsError::Handshake {
+                error: e.to_string(),
+                certificate: false,
+            })?;
+        let chain = peer_chain(&secured);
+        let pkix = answer.needs_pkix() && probe::verifies(active, &normalized, &chain);
+        (secured, false, chain, pkix)
+    } else {
+        let (secured, excepted) =
+            usual_handshake(active, tls, client, host, port, upgrade, stream, record)?;
+        let chain = peer_chain(&secured);
+        (secured, excepted, chain, !excepted)
+    };
+    match crate::sync::dane::verdict(&answer, &chain, pkix, &normalized) {
+        crate::sync::dane::Verdict::Matched { .. } => Ok((secured, excepted)),
+        _ => {
+            // Looked up again next time: the records may have changed
+            // with the certificate.
+            crate::sync::dane::forget(&normalized, port);
+            Err(refused(false))
+        }
+    }
+}
+
+/// The certificates a server showed (DER), its own first; at most
+/// `MAX_DANE_CHAIN`.
+fn peer_chain<S: Read + Write>(stream: &native_tls::TlsStream<S>) -> Vec<Vec<u8>> {
+    stream
+        .peer_certificate_chain()
+        .unwrap_or_default()
+        .iter()
+        .take(MAX_DANE_CHAIN)
+        .filter_map(|c| c.to_der().ok())
+        .collect()
+}
+
+/// The handshake without DANE: verified as usual, or by the server's
+/// exception.
+#[allow(clippy::too_many_arguments)]
+fn usual_handshake<S>(
     active: &Active,
     tls: &native_tls::TlsConnector,
     client: Option<&ClientCert>,

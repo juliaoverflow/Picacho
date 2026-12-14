@@ -62,8 +62,8 @@ public final class WidgetStore {
 
     static final class Snapshot {
         int version;
-        int accentLight = 0x246846;
-        int accentDark = 0x86cfaa;
+        int accentLight = 0x1d6b47;
+        int accentDark = 0x6fcf9d;
         int totalUnread;
         boolean calendarConnected;
         /** The workspace on, by name; empty for everything. */

@@ -132,6 +132,17 @@ pub(super) enum ItemAction {
     EventAlsoIn(String, bool),
     /// The address book a new contact goes to (source, href).
     ContactBook(String, String),
+    /// A Proton contact's sending preferences, as chosen.
+    ContactPgp(ContactPgpChoice),
+}
+
+/// One of a Proton contact's sending preferences; `None` is Proton's
+/// default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ContactPgpChoice {
+    Encrypt(Option<bool>),
+    Sign(Option<bool>),
+    Scheme(Option<crate::sync::proton::contact_pgp::Scheme>),
 }
 
 /// An open editor's place.
@@ -164,6 +175,9 @@ pub(super) struct ItemEditors {
     pub(super) event_calendar: String,
     /// The address book a new contact goes to (source, href).
     pub(super) contact_book: (String, String),
+    /// The sending preferences of the Proton contact being edited, as
+    /// chosen; `None` for a contact kept elsewhere.
+    pub(super) contact_pgp: Option<crate::sync::proton::contact_pgp::ContactPgp>,
     /// The event editor's fields' scroll, so a part opened below what's
     /// shown (Find a Time) can be brought into view.
     pub(super) event_scroll: ScrollHandle,
@@ -180,6 +194,7 @@ impl ItemEditors {
             asked: false,
             event_calendar: String::new(),
             contact_book: Default::default(),
+            contact_pgp: None,
             event_scroll: ScrollHandle::new(),
         }
     }
@@ -295,10 +310,33 @@ impl MailApp {
             }
             ItemAction::AddRow(field) => self.add_row(field, w, cx),
             ItemAction::RemoveRow(field, i) => self.remove_row(field, i, w, cx),
-            ItemAction::EventCalendar(href) => self.item_editors.event_calendar = href,
+            ItemAction::EventCalendar(href) => {
+                // A new event starts with its calendar's default reminder.
+                if self.event_editing.as_deref() == Some("") {
+                    self.event_alarm = super::calendar::calendar_defaults(&self.backend, &href)
+                        .first()
+                        .copied()
+                        .or(self.event_alarm);
+                }
+                self.item_editors.event_calendar = href;
+            }
             ItemAction::EventAlsoIn(href, on) => self.bind_open_event(href, on, cx),
             ItemAction::ContactBook(source, href) => {
+                let pgp = self.item_editors.contact_pgp.take().unwrap_or_default();
+                self.item_editors.contact_pgp = self
+                    .backend
+                    .proton_contact_pgp(&crate::sync::carddav::Card::default(), &href)
+                    .map(|_| pgp);
                 self.item_editors.contact_book = (source, href);
+            }
+            ItemAction::ContactPgp(choice) => {
+                if let Some(pgp) = self.item_editors.contact_pgp.as_mut() {
+                    match choice {
+                        ContactPgpChoice::Encrypt(v) => pgp.encrypt = v,
+                        ContactPgpChoice::Sign(v) => pgp.sign = v,
+                        ContactPgpChoice::Scheme(v) => pgp.scheme = v,
+                    }
+                }
             }
         }
         cx.notify();
@@ -711,7 +749,7 @@ impl MailApp {
         let c = self.colors();
         match mark {
             ItemMark::Person(name) => {
-                avatar(&initials(name), size, name.len(), c).into_any_element()
+                avatar(&initials(name), size, person_index(name), c).into_any_element()
             }
             ItemMark::Icon(icon) => div()
                 .size(px(size))

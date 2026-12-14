@@ -572,6 +572,8 @@ sync-imap-invalid-imap-starttls-response = Invalid IMAP STARTTLS response
 
 sync-imap-imap-starttls-was-rejected-credentials-were = IMAP STARTTLS was refused; your password wasn't sent
 
+sync-imap-preauth-before-starttls = The IMAP server skipped STARTTLS (PREAUTH), so Picacho closed the unencrypted connection
+
 sync-imap-unexpected-data-following-starttls = Unexpected data following STARTTLS
 
 sync-imap-rights-are-written-as-letters-rfc = Rights are written as letters (RFC 4314 §2.1), such as “lrs”.
@@ -640,6 +642,10 @@ sync-imap-ext-the-servers-search-result-is-too = The server's search result is t
 
 sync-imap-ext-invalid-imap-search = Invalid IMAP search
 
+sync-imap-context-no-result = The IMAP server sent no result for a search it keeps current
+
+sync-imap-context-invalid-update = Invalid IMAP search update
+
 sync-imap-ext-invalid-imap-uid-in-search-response = Invalid IMAP UID in search response
 
 sync-imap-ext-invalid-imap-sort-response = Invalid IMAP SORT response
@@ -705,7 +711,10 @@ sync-jmap-the-jmap-sessions-isnt-an-address = The JMAP session's { $key } isn't 
 
 sync-jmap-the-jmap-servers-doesnt-use-https = The JMAP server's { $key } doesn't use https://.
 
-sync-jmap-this-jmap-server-takes-only-method = This JMAP server takes only { $max_calls } method calls at a time.
+sync-jmap-this-jmap-server-takes-only-method = { $max_calls ->
+    [one] This JMAP server takes one method call at a time.
+   *[other] This JMAP server takes only { $max_calls } method calls at a time.
+}
 
 sync-jmap-this-request-is-larger-than-the = This request is larger than the JMAP server takes ({ $max_request } bytes at most).
 
@@ -728,6 +737,8 @@ sync-jmap-this-server-makes-new-folders-only = This server makes new folders onl
 sync-jmap-you-may-not-make-folders-inside = You may not make folders inside “{ $name }”.
 
 sync-jmap-this-server-takes-folders-only-deep = This server takes folders only { $most } deep.
+
+sync-jmap-this-server-cant-sort-mail-so = This server can't sort mail that way.
 
 sync-jmap-the-server-didnt-make-the-folder = The server didn't make the folder: { $error }
 
@@ -771,6 +782,13 @@ sync-jmap-the-server-didnt-delete = The server didn't delete { $count ->
 
 sync-jmap-message-no-longer-exists-on-the = Message no longer exists on the server
 
+sync-jmap-this-folder-is-no-longer-on = This folder is no longer on the server.
+
+sync-jmap-this-jmap-server-doesnt-share-folders = This JMAP server doesn't share folders: it has no directory of people.
+
+# $error: what the server said
+sync-jmap-the-server-didnt-share-the-folder = The server didn't share the folder: { $error }
+
 sync-jmap-message-exceeds-the-download-limit = Message exceeds the download limit.
 
 sync-jmap-jmap-download-failed = JMAP download failed
@@ -784,6 +802,13 @@ sync-jmap-the-jmap-server-redirected-the-download-2 = The JMAP server redirected
 sync-jmap-the-jmap-server-redirected-the-download-3 = The JMAP server redirected the download too many times.
 
 sync-jmap-the-message-is-larger-than-the = The message is larger than the server accepts.
+sync-jmap-this-jmap-server-takes-no-uploads = This JMAP server takes no uploads.
+sync-jmap-this-jmap-server-offers-no-downloads = This JMAP server offers no downloads.
+sync-jmap-this-jmap-server-keeps-no-files = This JMAP server keeps no files.
+sync-jmap-the-server-didnt-keep-the-file = The server didn't keep the file: { $error }
+sync-jmap-the-server-has-no-place-for-files = The server has no folder Picacho may put files in.
+sync-jmap-this-jmap-server-doesnt-snooze = This JMAP server doesn't snooze mail itself.
+sync-jmap-the-server-didnt-snooze = The server didn't snooze the message: { $error }
 
 sync-jmap-couldnt-read-the-jmap-servers-answer = Couldn't read the JMAP server's answer to the upload.
 
@@ -842,21 +867,15 @@ sync-jmap-the-servers-data-isnt-base64 = The server's data isn't base64.
 
 sync-jmap-the-servers-data-doesnt-match-its = The server's data doesn't match its digest; it was changed on the way.
 
-sync-jmap-this-jmap-server-cant-say-what = This JMAP server can't say what uses its data.
-
 sync-jmap-this-jmap-server-cant-send-read = This JMAP server can't send read receipts.
 
 sync-jmap-the-server-didnt-send-the-read = The server didn't send the read receipt: { $error }
-
-sync-jmap-this-jmap-server-cant-read-read = This JMAP server can't read read receipts.
 
 sync-jmap-the-jmap-servers-away-reply-isnt = The JMAP server's away reply isn't in a form Picacho can read.
 
 sync-jmap-this-jmap-server-doesnt-offer-an = This JMAP server doesn't offer an automatic reply while away.
 
 sync-jmap-the-server-didnt-save-the-away = The server didn't save the away reply: { $error }
-
-sync-jmap-this-jmap-server-doesnt-report-storage = This JMAP server doesn't report storage.
 
 sync-jmap-this-jmap-server-doesnt-push-changes = This JMAP server doesn't push changes.
 
@@ -869,14 +888,6 @@ sync-jmap-this-jmap-server-doesnt-offer-server = This JMAP server doesn't offer 
 sync-jmap-the-jmap-servers-filter-scripts-arent = The JMAP server's filter scripts aren't in a form Picacho can read.
 
 sync-jmap-these-filters-are-larger-than-the = These filters are larger than the server keeps ({ $most } bytes at most). Remove some rules.
-
-sync-jmap-a-filter-script-named-is-already = A filter script named “{ $name }” is already on the server.
-
-sync-jmap-the-server-didnt-rename-the-filters = The server didn't rename the filters: { $error }
-
-sync-jmap-these-are-the-filters-in-use = These are the filters in use; turn them off before removing them.
-
-sync-jmap-the-server-didnt-remove-the-filters = The server didn't remove the filters: { $error }
 
 sync-jmap-this-server-takes-filter-names-of = This server takes filter names of up to { $most } bytes.
 
@@ -910,31 +921,31 @@ sync-jmap-this-account-is-shared-with-you = This account is shared with you read
 
 sync-jmap-the-jmap-server-cant-say-what = The JMAP server can't say what changed ({ $method }), so everything is read again.
 
+sync-jmap-it-changed-on-the-server-meanwhile = It changed on the server meanwhile. Look at it again and try once more.
+
 # src/sync/jscal.rs
 
 sync-jscal-this-jmap-server-has-no-calendars = This JMAP server has no calendars.
 
 sync-jscal-this-jmap-server-doesnt-keep-those = This JMAP server doesn't keep those.
 
-sync-jscal-the-server-didnt-copy = The server didn't copy { $id }: { $error }
-
-sync-jscal-only-calendars-and-address-books-are = Only calendars and address books are shared this way.
+sync-jscal-only-calendars-and-address-books-are = Only calendars, task lists and address books are shared this way.
 
 sync-jscal-the-server-didnt-share-it = The server didn't share it: { $error }
 
 sync-jscal-this-jmap-server-has-no-directory = This JMAP server has no directory of people.
 
-sync-jscal-this-jmap-server-doesnt-share = This JMAP server doesn't share calendars or address books: it has no directory of people.
+sync-jscal-this-jmap-server-doesnt-share = This JMAP server doesn't share calendars, task lists or address books: it has no directory of people.
 
 sync-jscal-not-an-id-the-server-gave = That isn't an id this server gave.
 
 sync-jscal-address-books-have-no-free-busy = Address books are shared to read, or to read and write; free/busy is a calendar's.
 
+sync-jscal-task-lists-have-no-free-busy = Task lists are shared to read, or to read and write; free/busy is a calendar's.
+
 sync-jscal-the-server-no-longer-has-it = The server no longer has it. Read your calendars or address books again.
 
 sync-jscal-its-yours-already = It's yours already: share it with someone else.
-
-sync-jscal-the-server-didnt-change-it = The server didn't change it: { $error }
 
 sync-jscal-the-server-didnt-change-the-event = The server didn't change the event: { $error }
 
@@ -1021,6 +1032,13 @@ sync-jscal-you-may-not-make-task-lists = This account doesn't let you make task 
 
 # Who changed what, where a task's title isn't known: "Bo changed a task."
 sync-jscal-a-task = a task
+
+sync-jscal-enter-an-email-address = Enter an email address.
+sync-jscal-the-server-didnt-add-the-invitation-address = The server didn't add the address: { $error }
+sync-jscal-the-server-didnt-change-the-invitation-address = The server didn't change the address: { $error }
+sync-jscal-the-server-didnt-remove-the-invitation-address = The server didn't remove the address: { $error }
+sync-jscal-a-shared-calendar-cant-be-the-default = A calendar shared with you can't be your default on the server.
+sync-jscal-the-server-didnt-keep-the-default = The server didn't keep the default: { $error }
 
 # src/sync/keys.rs
 
@@ -1337,7 +1355,7 @@ sync-proton-proton-ended-this-session-sign-in = Proton ended this session. Sign 
 
 sync-proton-this-build-has-no-pass-registration = This copy of Picacho was built without a Proton Pass registration (PICACHO_PROTON_PASS_APP_TOKEN).
 
-sync-proton-proton-wants-to-check-that-its = Proton wants to check that it's you. Sign in again to this account to pass its check.
+sync-proton-proton-wants-to-check-that-its = Proton wants to check that it's you, and its check wasn't passed. Try again to see it.
 
 sync-proton-proton-didnt-accept-this-app-proton = Proton didn't accept this app ({ $message }). Proton Mail Bridge still works with this account.
 
@@ -1395,6 +1413,17 @@ sync-proton-isnt-one-of-this-proton-accounts = { $from } isn't one of this Proto
 
 sync-proton-couldnt-reach-proton = Couldn't reach Proton: { $why }
 
+# $date: when Proton's Key Transparency data in this build was taken
+sync-proton-kt-data-old = Key Transparency data in this build is from { $date }, too old to check against. Update Picacho.
+# $address: a recipient; $why: what the check found; $count: how many recipients failed
+sync-proton-kt-recipient-failed = { $count ->
+    [one] Not sent: Key Transparency couldn't verify the keys Proton gave for { $address } ({ $why }).
+   *[other] Not sent: Key Transparency couldn't verify the keys Proton gave for { $address } and { $count } others ({ $why }).
+}
+
+# $host: a server name; $why: the connection's error
+sync-proton-pin-mismatch = { $host } answered with a certificate that isn't Proton's, so Picacho didn't connect. Something on this network may be reading your connections. ({ $why })
+
 # $message: Proton's own words; $step: at which step, for example "at the password"
 sync-proton-proton-said-http-code = Proton refused this sign-in { $step }. Proton said: “{ $message }” (HTTP { $status }, code { $code }). Start again with your password.
 
@@ -1431,6 +1460,7 @@ sync-public-net-the-servers-answer-is-too-large = The server's answer is too lar
 # src/sync/sasl.rs
 
 sync-sasl-the-server-kept-asking-for-more = The server kept asking for more during sign-in.
+sync-sasl-no-sign-in-can-act-as = { $host } offers no sign-in method that can act as { $name }.
 
 sync-sasl-the-connections-channel-binding-isnt-known = The connection's channel binding isn't known.
 
@@ -1967,6 +1997,25 @@ sync-proton-calendar-uid-unusable = This event's identifier can't be kept in Pro
 sync-proton-calendar-not-an-answer = Proton Calendar takes accepting, maybe and declining as answers.
 
 sync-proton-calendar-not-a-guest = Proton Calendar doesn't list you as a guest of this event.
+sync-proton-calendar-not-a-repeat = This event doesn't repeat at that time.
+# $address: what was typed as an email address
+sync-proton-share-not-an-address = { $address } isn't an email address.
+sync-proton-share-purpose-too-long = Keep the label to { $most } characters.
+sync-proton-share-only-your-own = Only your own Proton calendars can be shared or linked to.
+sync-proton-share-not-with-yourself = This is one of your own addresses.
+sync-proton-share-too-many = A Proton calendar can be shared with { $most } people at most.
+sync-proton-share-not-a-proton-user = { $address } isn't a Proton user. Proton calendars are shared with Proton users only.
+sync-proton-share-too-many-links = A Proton calendar can have { $most } links at most.
+sync-proton-busy-bad-range = The time asked about ends before it starts.
+sync-proton-group-needs-a-name = Give the group a name.
+sync-proton-group-name-too-long = Keep the group's name to { $most } characters.
+sync-proton-group-not-a-contact = Proton keeps groups apart from contacts. Make a new contact for the group.
+sync-proton-group-gone = Proton no longer has this group. Read your contacts again.
+# $name: a contact group's name
+sync-proton-group-exists = There's a group called { $name } already.
+sync-proton-group-only-proton-contacts = A Proton group can only have your Proton contacts in it.
+# $message: Proton's reason
+sync-proton-group-not-changed = Proton didn't change the group: { $message }
 
 # src/sync/proton/aliases.rs: Proton's own aliases (hide-my-email aliases,
 # kept in Proton Pass). "Proton Pass" stays as it is.
@@ -2273,6 +2322,9 @@ sync-tuta-that-folder-no-longer-exists = That folder no longer exists at Tuta.
 sync-tuta-that-attachment-is-no-longer = That attachment is no longer at Tuta.
 sync-tuta-the-message-couldnt-be-read = The message couldn't be read.
 sync-tuta-isnt-one-of-this-tuta = { $from } isn't one of this Tuta account's addresses.
+sync-tuta-shared-folder-fixed = A shared mailbox's own folders can't be renamed or deleted.
+# $most: a number
+sync-tuta-too-many-rules = Tuta keeps at most { $most } inbox rules.
 sync-tuta-these-addresses-dont-exist = These addresses don't exist: { $addresses }
 sync-tuta-this-message-is-no-longer = This message is no longer at Tuta.
 
@@ -2284,3 +2336,91 @@ sync-tuta-that-calendar-no-longer-exists = That calendar no longer exists at Tut
 sync-tuta-the-event-couldnt-be-read = The event couldn't be read.
 
 sync-tuta-only-shares-with-tuta-users = { $address } isn't a Tuta address. Tuta shares calendars with Tuta users only.
+sync-proton-address-invalid = That isn't a valid address.
+sync-proton-already-sent = Proton already sent this message.
+sync-proton-color-invalid = Choose a color like #3366ff.
+sync-proton-domain-invalid = That isn't a valid domain name.
+sync-proton-eo-too-large = This password-protected message is too large to open here.
+sync-proton-eo-unreadable = This password-protected message couldn't be read.
+sync-proton-expiration-too-soon = Choose an expiration at least 15 minutes from now.
+# $most: a number of characters
+sync-proton-hint-too-long = Keep the password hint under { $most } characters.
+sync-proton-import-host-invalid = That isn't a valid server name.
+sync-proton-import-refused = Proton didn't start the import.
+sync-proton-no-such-recipient = { $address } doesn't exist.
+# $least: a number of characters
+sync-proton-password-too-short = Use a password of at least { $least } characters.
+sync-proton-reply-too-long = The automatic reply is too long.
+sync-proton-schedule-in-the-past = Choose a time in the future.
+sync-proton-signature-too-long = The signature is too long.
+sync-proton-undo-too-late = Too late to undo: the message was sent.
+sync-proton-wrong-password = Wrong password.
+# $line, $column: numbers; $message: Proton's words
+sync-proton-sieve-problem = Line { $line }, column { $column }: { $message }
+
+sync-proton-security-needs-password = Proton wants your password for this. Type it in the password field and try again.
+sync-proton-security-wrong-password = Proton didn't accept that password.
+sync-proton-security-needs-code = Proton wants the code from your authenticator app for this. Type it beside the password and try again.
+sync-proton-security-no-such-level = That isn't a sign-in log setting.
+sync-proton-security-not-this-session = This is Picacho's own session. Remove the account to end it.
+sync-proton-security-no-such-session = That session isn't there anymore.
+sync-proton-security-no-such-address = That address isn't this account's anymore.
+sync-proton-security-key-not-usable = That key isn't one Picacho can use. Unlock it in Proton's settings first.
+sync-proton-security-compromised-not-primary = A key marked compromised can't be the primary key.
+sync-proton-security-primary-stays = The primary key can't be marked or deleted. Make another key primary first.
+sync-proton-security-not-a-private-key = Paste an armored OpenPGP private key.
+sync-proton-security-key-passphrase-wrong = That passphrase doesn't unlock the key.
+# $why: the error from reading the key
+sync-proton-security-key-unreadable = The key couldn't be read: { $why }
+sync-proton-security-encryption-fixed = Proton doesn't let this address's encryption change.
+sync-proton-aliases-pass-has-no-pgp = Proton Pass aliases have no PGP setting: their mail is kept encrypted in your Proton mailbox.
+
+sync-proton-drive-no-such-item = That item isn't in Proton Drive anymore.
+sync-proton-drive-bad-name = That name can't be used in Proton Drive.
+sync-proton-drive-not-a-file = Only files can be uploaded.
+sync-proton-drive-download-failed = The download failed.
+sync-proton-drive-damaged = The file arrived damaged, so it wasn't saved.
+sync-proton-pass-vault = Vault
+sync-proton-pass-username = Username
+sync-proton-pass-email = Email
+sync-proton-pass-password = Password
+sync-proton-pass-passkeys = Passkeys
+sync-proton-pass-cardholder = Cardholder
+sync-proton-pass-card-number = Card number
+sync-proton-pass-expires = Expires
+sync-proton-pass-security-code = Security code
+sync-proton-pass-pin = PIN
+sync-proton-pass-full-name = Full name
+sync-proton-pass-phone = Phone
+sync-proton-pass-birthdate = Birthdate
+sync-proton-pass-organization = Organization
+sync-proton-pass-address = Address
+sync-proton-pass-postal-code = Postal code
+sync-proton-pass-city = City
+sync-proton-pass-region = State or region
+sync-proton-pass-country = Country
+sync-proton-pass-company = Company
+sync-proton-pass-job-title = Job title
+sync-proton-pass-website = Website
+sync-proton-pass-social-security = Social security number
+sync-proton-pass-passport = Passport number
+sync-proton-pass-license = License number
+sync-proton-pass-public-key = Public key
+sync-proton-pass-private-key = Private key
+sync-proton-pass-network = Network
+sync-proton-pass-alias = Alias
+sync-proton-pass-too-long = Too long to save.
+sync-proton-pass-needs-title = Give it a title.
+sync-proton-pass-no-such-item = That item isn't in Proton Pass anymore.
+sync-proton-pass-change-in-pass = Change this kind of item in Proton Pass.
+sync-tuta-bad-calendar-address = That isn't a calendar address Picacho can read.
+sync-tuta-calendar-name-too-long = Give the calendar a shorter name.
+sync-tuta-too-many-reminders = A calendar keeps at most 10 default reminders.
+sync-tuta-bad-reminder = Tuta keeps reminders in whole minutes before the start.
+# $address: someone's address; $why: what Key Transparency found
+sync-proton-kt-key-failed = Key Transparency couldn't verify the keys Proton gave for { $address } ({ $why }).
+sync-proton-drive-cant-move-there = Items can only move into another folder of the same drive.
+sync-proton-pass-totp = One-time code secret
+sync-proton-pass-bad-date = Write the date as YYYY-MM-DD.
+sync-proton-pass-bad-totp = That isn't a one-time code secret or otpauth:// address.
+sync-proton-pass-file-too-large = That file is too large to download here.

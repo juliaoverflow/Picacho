@@ -128,7 +128,18 @@ impl DevicePart {
 }
 
 /// A size as the page says it: GB from a gigabyte, else as elsewhere.
-fn size_text(bytes: u64) -> String {
+/// What a server's folders say of their mail marked deleted (STATUS
+/// DELETED-STORAGE and DELETED, RFC 9208 §4.2): its bytes, and how many
+/// messages, each summed over the folders that say.
+fn deleted_on_server(folders: Option<&[ServerFolder]>) -> (Option<u64>, Option<u64>) {
+    let folders = folders.unwrap_or_default();
+    let sum = |each: fn(&ServerFolder) -> Option<u64>| {
+        folders.iter().filter_map(each).reduce(u64::saturating_add)
+    };
+    (sum(|f| f.deleted_bytes), sum(|f| f.deleted))
+}
+
+pub(super) fn size_text(bytes: u64) -> String {
     const GIB: u64 = 1024 * 1024 * 1024;
     if bytes >= GIB {
         t!(
@@ -500,7 +511,15 @@ impl MailApp {
                     |d| d.child(self.storage(a)),
                 );
             // What deleted mail still takes there (RFC 9208's
-            // DELETED-STORAGE), freed once it's expunged.
+            // DELETED-STORAGE), freed once it's expunged: the quota's, else
+            // what the folders asked say (STATUS DELETED-STORAGE), else how
+            // many messages are marked deleted (STATUS DELETED).
+            let folders = self
+                .storage_ui
+                .server_folders
+                .get(&a.id)
+                .and_then(|f| f.as_deref());
+            let (deleted_bytes, deleted_count) = deleted_on_server(folders);
             if let Some(Some(quota)) = self.quotas.get(&a.id)
                 && let Some((deleted, _)) = quota.deleted_kib
                 && deleted > 0
@@ -508,6 +527,17 @@ impl MailApp {
                 row = row.child(small(t!(
                     "storage-deleted-storage",
                     size = size_text(deleted.saturating_mul(1024))
+                )));
+            } else if let Some(bytes) = deleted_bytes.filter(|b| *b > 0) {
+                row = row.child(small(t!(
+                    "storage-deleted-storage",
+                    size = size_text(bytes)
+                )));
+            } else if let Some(count) = deleted_count.filter(|n| *n > 0) {
+                row = row.child(small(t!(
+                    "storage-deleted-messages",
+                    count = count as usize,
+                    shown = fmt_count(count as usize)
                 )));
             }
             // Its largest mailboxes on the server.

@@ -407,9 +407,10 @@ impl MailApp {
                 } else {
                     tab.label().to_owned()
                 };
-                self.chip(
+                self.hued_chip(
                     format!("mobile-category-{}", tab.key()),
                     tab.label(),
+                    tab.hue(),
                     self.sorting.tab == tab,
                     act(Action::Categories(match tab {
                         Tab::Is(category) => CatAction::Tab(category),
@@ -477,7 +478,13 @@ impl MailApp {
                 .when(checked, |d| d.child(icon_el("check", 15., c.on_accent)))
                 .into_any_element()
         } else {
-            sender_picture(&m.initials(), self.brand_marks.get(&m.id), 40., index, c)
+            sender_picture(
+                &m.initials(),
+                self.brand_marks.get(&m.id),
+                40.,
+                person_index(&m.from),
+                c,
+            )
         };
         let weight = if unread {
             FontWeight::SEMIBOLD
@@ -577,7 +584,19 @@ impl MailApp {
                                     .truncate()
                                     .text_size(px(15.))
                                     .font_weight(weight)
-                                    .child(self.hide_codes(m, &m.subject).into_owned()),
+                                    .child(
+                                        match self
+                                            .server_snippet(m)
+                                            .and_then(|f| f.subject.as_ref())
+                                            .and_then(|f| self.marked_text(m, f))
+                                        {
+                                            Some(marked) => marked.into_any_element(),
+                                            None => self
+                                                .hide_codes(m, &m.subject)
+                                                .into_owned()
+                                                .into_any_element(),
+                                        },
+                                    ),
                             )
                             .children(self.row_labels(m, 12., 2))
                             .children(self.row_category(m, 12.))
@@ -588,14 +607,14 @@ impl MailApp {
                             .when(m.answered, |d| d.child(icon_el("answered", 14., c.muted)))
                             .when(m.forwarded, |d| d.child(icon_el("forwarded", 14., c.muted)))
                             .when(self.snoozed_until(m).is_some(), |d| {
-                                d.child(icon_el("snooze", 14., c.accent))
+                                d.child(icon_el("snooze", 14., Hue::Violet.ink(c)))
                             })
                             .when_some(self.follow_up_of(m), |d, f| {
                                 let overdue = f.overdue(chrono::Utc::now().timestamp());
                                 d.child(icon_el(
                                     "waiting",
                                     14.,
-                                    if overdue { c.danger } else { c.accent },
+                                    if overdue { c.danger } else { Hue::Blue.ink(c) },
                                 ))
                             })
                             .when(self.has_message_note(m), |d| {
@@ -611,7 +630,17 @@ impl MailApp {
                                 .truncate()
                                 .text_size(px(15.))
                                 .text_color(rgb(c.muted))
-                                .child(preview(&self.hide_codes(m, &m.snippet))),
+                                .child(
+                                    match self
+                                        .server_snippet(m)
+                                        .and_then(|f| f.preview.as_ref())
+                                        .and_then(|f| self.marked_text(m, f))
+                                    {
+                                        Some(marked) => marked.into_any_element(),
+                                        None => preview(&self.hide_codes(m, &m.snippet))
+                                            .into_any_element(),
+                                    },
+                                ),
                         )
                     }),
             );

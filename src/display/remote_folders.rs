@@ -1,7 +1,7 @@
 //! Moving a server folder under another and subscribing to folders, where
-//! the account's server keeps them that way (JMAP, RFC 8621 §2: `parentId`
-//! and `isSubscribed`; `Backend::can_move_folders`,
-//! `Backend::can_subscribe_folders`):
+//! the account's server keeps them that way (moves: JMAP, RFC 8621 §2:
+//! `parentId`, `Backend::can_move_folders`; subscriptions: JMAP's
+//! `isSubscribed` and IMAP's SUBSCRIBE, `Backend::can_subscribe_folders`):
 //!
 //! - a folder's menu in the sidebar has Move Folder To…, offering the top
 //!   level and the account's other folders that take folders inside them
@@ -9,7 +9,7 @@
 //! - Settings → account lists the account's folders, each with a switch
 //!   for its subscription, read again from the server when shown; with
 //!   Only Subscribed Folders on, the sidebar and folder pickers leave out
-//!   the folders not subscribed to, unless none is (as for IMAP).
+//!   the folders not subscribed to, unless none is.
 //!
 //! A moved folder keeps its mail, favorites, virtual folders and cleanup
 //! rules under its new path, as a renamed one does.

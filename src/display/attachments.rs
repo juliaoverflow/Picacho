@@ -1026,7 +1026,7 @@ impl MailApp {
             .gap_2()
             .border_b_1()
             .border_color(rgb(c.border))
-            .child(icon_el("paperclip", 18., c.accent))
+            .child(icon_el("paperclip", 18., Hue::Orange.ink(c)))
             .child(
                 div()
                     .text_size(c.ts(16.))
@@ -1604,16 +1604,20 @@ impl MailApp {
                             .flex()
                             .flex_wrap()
                             .gap_1()
-                            .when(super::attachment_preview::previewable(a).is_some(), |d| {
-                                d.child(self.button(
-                                    "attachment-preview-view",
-                                    t!("preview-view"),
-                                    "eye",
-                                    act(LibAction::View(item.clone())),
-                                    true,
-                                    cx,
-                                ))
-                            })
+                            .when(
+                                super::attachment_preview::previewable(a).is_some()
+                                    || self.server_previewable(m, a),
+                                |d| {
+                                    d.child(self.button(
+                                        "attachment-preview-view",
+                                        t!("preview-view"),
+                                        "eye",
+                                        act(LibAction::View(item.clone())),
+                                        true,
+                                        cx,
+                                    ))
+                                },
+                            )
                             .child(
                                 self.button(
                                     "attachment-preview-open",

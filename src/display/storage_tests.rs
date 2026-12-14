@@ -133,6 +133,8 @@ fn the_storage_page_shows_what_takes_room(cx: &mut TestAppContext) {
             Some(vec![crate::manage::backend::storage::ServerFolder {
                 name: "INBOX".into(),
                 bytes: 3 * 1024 * 1024,
+                deleted: None,
+                deleted_bytes: None,
             }]),
         );
     });

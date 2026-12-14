@@ -342,7 +342,7 @@ impl MailApp {
         entries
     }
 
-    fn save_labels(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn save_labels(&mut self, cx: &mut Context<Self>) {
         self.labels.save(&self.backend.store);
         cx.notify();
     }

@@ -25,6 +25,8 @@ mod markup;
 mod message_options;
 #[path = "composer/preview.rs"]
 mod preview;
+#[path = "composer/proton_options.rs"]
+mod proton_options;
 #[path = "composer/rules.rs"]
 mod rules;
 pub(super) use rules::RulesState;
@@ -284,6 +286,8 @@ pub(super) struct Composer {
     pub(super) merge_progress: Option<(usize, usize)>,
     /// The custom headers' editor, while open.
     headers: Option<message_options::HeadersEditor>,
+    /// A Proton message's password and expiration, while open.
+    proton_options: Option<proton_options::ProtonEditor>,
     /// While the HTML is edited by hand: the pictures it shows from the
     /// draft's files, by name (read as it changes, not each frame).
     source_files: Vec<String>,
@@ -588,6 +592,7 @@ impl Composer {
             available: None,
             merge_progress: None,
             headers: None,
+            proton_options: None,
             source_files,
             source_preview: Default::default(),
             typeset_preview: Default::default(),
@@ -698,6 +703,11 @@ impl Composer {
         } else {
             self.draft.body = self.body.read(cx).value().to_string();
             self.draft.html.clear();
+        }
+        if let Some(editor) = &self.proton_options {
+            self.draft.message_password =
+                crate::manage::model::MessagePassword::new(&value(&editor.password));
+            self.draft.password_hint = value(&editor.hint);
         }
         self.draft.clone()
     }
@@ -1600,7 +1610,7 @@ impl Composer {
         }
         // Custom headers being written that can't go: said before sending,
         // not sent without them.
-        if let Some(problem) = self.headers_problem() {
+        if let Some(problem) = self.headers_problem().or_else(|| self.proton_problem()) {
             self.error = Some(problem);
             cx.notify();
             return;
@@ -4767,6 +4777,7 @@ impl Render for Composer {
         }
         root = root.children(self.source_notice(cx));
         root = root.children(self.headers_bar(cx));
+        root = root.children(self.proton_bar(cx));
         root = root.children(self.find_bar(cx));
         let merge = self.merge_panel(cx);
         let available = self.available_panel(cx);

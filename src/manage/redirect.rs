@@ -15,9 +15,10 @@
 use super::rule_ops::{DraftFiles, forward_subject};
 use super::*;
 
-/// The most addresses one redirect goes to. A redirect is one SMTP
-/// transaction: most servers take 100 recipients at least (RFC 5321
-/// §4.5.3.1.8), and more than this is a mailing list's job.
+/// The most addresses one redirect goes to. Most servers take 100
+/// recipients a transaction at least (RFC 5321 §4.5.3.1.8), and those that
+/// take fewer get more transactions (`smtp::deliver_raw`); more than this
+/// is a mailing list's job.
 pub const MAX_REDIRECT_RECIPIENTS: usize = 50;
 
 /// Header fields left out of a message being redirected:

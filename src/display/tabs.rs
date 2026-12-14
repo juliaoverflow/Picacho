@@ -600,6 +600,7 @@ impl MailApp {
                             ids: found.ids,
                             total: found.total,
                             error: None,
+                            snippets: HashMap::new(),
                         });
                         Pending::Rows(found.rows)
                     }
@@ -627,6 +628,7 @@ impl MailApp {
                         ids: found.ids,
                         total: found.total,
                         error: None,
+                        snippets: HashMap::new(),
                     });
                     Pending::Rows(found.rows)
                 }

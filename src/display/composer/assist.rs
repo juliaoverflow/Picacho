@@ -505,10 +505,21 @@ impl Composer {
                             private,
                             ..request
                         };
-                        ca::write(&backend.store, &request, &flag).map(|written| {
-                            let pieces = changes_of(task, &taken, &written);
-                            (written, pieces)
-                        })
+                        let scribe_on = crate::manage::backend::proton_extras::scribe_on(
+                            &backend.store,
+                            &account,
+                        );
+                        let scribe = |instructions: &str, text: &str, stop: &AtomicBool| {
+                            backend.proton_scribe(&account, instructions, text, stop)
+                        };
+                        let scribe: Option<ca::Scribe<'_>> =
+                            scribe_on.then_some(&scribe as ca::Scribe<'_>);
+                        ca::write_with_scribe(&backend.store, &request, &flag, scribe).map(
+                            |written| {
+                                let pieces = changes_of(task, &taken, &written);
+                                (written, pieces)
+                            },
+                        )
                     }))
                     .unwrap_or_else(|_| {
                         Err(anyhow::anyhow!(t!(

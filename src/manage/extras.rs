@@ -5,13 +5,60 @@
 use super::*;
 use crate::sync::sieve;
 
+/// What attachments are converted to for the preview, best first.
+const CONVERT_TO: [&str; 3] = ["application/pdf", "text/plain", "text/html"];
+
+/// An attachment as its server converted it (`converted_attachment`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Converted {
+    pub bytes: Vec<u8>,
+    /// What it is now.
+    pub mime: String,
+}
+
 /// Threads are worked out for this many days of mail at most.
 const THREAD_DAYS: u32 = 90;
 /// The server-wide annotations shown in Settings (RFC 5464).
 const SERVER_NOTES: [&str; 2] = ["/shared/comment", "/shared/admin"];
 /// The most messages a server's order places: past them, the rest of a
 /// huge mailbox is ordered here (its UIDs alone would take megabytes).
-const MOST_ORDERED: usize = 200_000;
+pub(super) const MOST_ORDERED: usize = 200_000;
+/// The shortest and longest lines of base64 a part is taken to be in
+/// (RFC 2045 §6.8 lines are at most 76 characters; encoders write 60 to
+/// 76).
+const BASE64_LINES: std::ops::RangeInclusive<usize> = 60..=76;
+
+/// A part URLFETCH gave in its transfer encoding, decoded where it is
+/// unmistakably base64: two lines or more, all but the last of one length
+/// fit for base64 (`BASE64_LINES`, a multiple of 4), only its alphabet,
+/// and it decodes. Anything else (one line, text) is left as it came, not
+/// guessed at.
+fn decoded_base64(data: &[u8]) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    let text = std::str::from_utf8(data).ok()?;
+    let lines: Vec<&str> = text
+        .split('\n')
+        .map(|l| l.trim_end_matches('\r'))
+        .filter(|l| !l.is_empty())
+        .collect();
+    let (last, whole) = lines.split_last()?;
+    let width = whole.first()?.len();
+    let alphabet = |l: &&str| {
+        l.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+    };
+    let fits = BASE64_LINES.contains(&width)
+        && width % 4 == 0
+        && whole.iter().all(|l| l.len() == width)
+        && last.len() <= width
+        && lines.iter().all(alphabet);
+    if !fits {
+        return None;
+    }
+    base64::engine::general_purpose::STANDARD
+        .decode(lines.concat())
+        .ok()
+}
 
 /// A search kept on the server under a name (FILTERS, RFC 5466).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +85,9 @@ pub struct MailboxOrder {
     pub remote: String,
     /// Its messages' UIDs, in order.
     pub uids: Vec<u32>,
+    /// Its messages' ids in order, where the server orders by id rather
+    /// than UID (JMAP: `Email/query` with `sort`); `uids` is empty then.
+    pub ids: Vec<String>,
     /// Whether every message was placed (see `MOST_ORDERED`).
     pub complete: bool,
 }
@@ -58,12 +108,18 @@ pub struct ServerNotes {
     pub folder_filters: bool,
     /// Searches kept on the server (FILTERS, RFC 5466, on METADATA).
     pub server_searches: bool,
+    /// Links to messages the account authorized (URLAUTH, RFC 4467), which
+    /// can all be revoked (RESETKEY).
+    pub url_keys: bool,
+    /// Storage limits the sign-in may set (QUOTASET, RFC 9208 §4.1).
+    pub storage_limits: bool,
 }
 
 impl Backend {
     /// Gives the selected mailbox's recent messages the server's
-    /// conversation ids (THREAD=REFERENCES, RFC 5256), on servers that have
-    /// no permanent thread ids (Gmail's and OBJECTID's come with headers).
+    /// conversation ids (THREAD, RFC 5256: REFS where offered, else
+    /// REFERENCES, else ORDEREDSUBJECT), on servers that have no permanent
+    /// thread ids (Gmail's and OBJECTID's come with headers).
     pub(super) fn thread_mailbox(
         &self,
         c: &mut Connection,
@@ -72,9 +128,9 @@ impl Backend {
         validity: u32,
     ) -> Result<()> {
         let ext = c.extensions()?;
-        if !ext.thread || ext.gmail || ext.objectid {
+        let Some(algorithm) = ext.thread.filter(|_| !ext.gmail && !ext.objectid) else {
             return Ok(());
-        }
+        };
         let days = match a.sync.days {
             0 => THREAD_DAYS,
             d => d.min(THREAD_DAYS),
@@ -82,6 +138,7 @@ impl Backend {
         let since = chrono::Utc::now() - chrono::Duration::days(days.into());
         let threads = threads(
             &mut c.session,
+            algorithm,
             &format!("SINCE {}", since.format("%-d-%b-%Y")),
         )?;
         let mut ids = Vec::new();
@@ -533,16 +590,21 @@ impl Backend {
             kerberos: a.kerberos,
             client_certificate: (!a.client_certificate.is_empty()).then(|| a.id.clone()),
             route: Some(a.id.clone()),
+            act_as: a.authzid().to_owned(),
         }
     }
     /// Whether the account's provider might have a filter server. Gmail,
     /// Outlook and POP3 accounts don't offer ManageSieve; a JMAP server may
     /// offer JMAP for Sieve Scripts.
     pub fn may_filter(a: &Account) -> bool {
-        // Gmail's filters and Microsoft 365's inbox rules, through their APIs.
+        // Gmail's filters and Microsoft 365's inbox rules, through their
+        // APIs; Proton's Sieve filters and auto-responder, and Tuta's inbox
+        // rules and out-of-office reply, through theirs.
         a.native_api()
             || a.ews()
             || a.provider == Provider::Jmap
+            || a.provider == Provider::Proton
+            || a.tuta()
             || a.provider == Provider::Imap
                 && !matches!(
                     a.service,
@@ -577,6 +639,12 @@ impl Backend {
         if a.provider == Provider::Jmap {
             return self.filters_jmap(a);
         }
+        if a.provider == Provider::Proton {
+            return self.filters_proton(a);
+        }
+        if a.tuta() {
+            return self.filters_tuta(a);
+        }
         if a.gmail_api() {
             return self.filters_gmail(a);
         }
@@ -598,9 +666,12 @@ impl Backend {
             Self::may_filter(a),
             t!("manage-extras-this-mail-service-doesnt-offer-server")
         );
-        // Gmail's filters and Microsoft's inbox rules aren't Sieve.
+        // Gmail's filters and Microsoft's and Tuta's inbox rules aren't Sieve.
         ensure!(
-            filters.raw.is_none() || a.imap() || a.provider == Provider::Jmap,
+            filters.raw.is_none()
+                || a.imap()
+                || a.provider == Provider::Jmap
+                || a.provider == Provider::Proton,
             t!("manage-extras-this-server-runs-no-sieve-scripts")
         );
         let lock = self.account_lock(&a.id);
@@ -632,6 +703,9 @@ impl Backend {
         if a.provider == Provider::Jmap {
             return self.save_filters_jmap(a, filters, &addresses);
         }
+        if a.provider == Provider::Proton {
+            return self.save_filters_proton(a, filters, &addresses);
+        }
         // Gmail's filters and Microsoft's inbox rules aren't Sieve.
         ensure!(
             filters.raw.is_none() || a.imap(),
@@ -645,6 +719,9 @@ impl Backend {
         }
         if a.ews() {
             return self.save_filters_ews(a, filters);
+        }
+        if a.tuta() {
+            return self.save_filters_tuta(a, filters);
         }
         let s = self.credentials(a)?;
         let secret = if a.oauth { s.access_token } else { s.password };
@@ -672,7 +749,8 @@ impl Backend {
     /// `filters` without saving it: for a script written by hand.
     pub fn check_filters(&self, a: &Account, filters: &sieve::Filters) -> Result<sieve::Checked> {
         ensure!(
-            Self::may_filter(a) && (a.provider == Provider::Jmap || a.imap()),
+            Self::may_filter(a)
+                && (a.provider == Provider::Jmap || a.provider == Provider::Proton || a.imap()),
             t!("manage-extras-this-server-runs-no-sieve-scripts")
         );
         let lock = self.account_lock(&a.id);
@@ -680,6 +758,9 @@ impl Backend {
         let addresses = Self::filter_addresses(a);
         if a.provider == Provider::Jmap {
             return self.check_filters_jmap(a, filters, &addresses);
+        }
+        if a.provider == Provider::Proton {
+            return self.check_filters_proton(a, filters, &addresses);
         }
         let s = self.credentials(a)?;
         let secret = if a.oauth { s.access_token } else { s.password };
@@ -707,6 +788,8 @@ impl Backend {
                 message_notes: ext.annotate,
                 folder_filters: ext.imapsieve,
                 server_searches: ext.filters && ext.metadata_server,
+                url_keys: ext.urlauth,
+                storage_limits: ext.quota && ext.quota_set,
                 ..Default::default()
             };
             if !ext.metadata_server {
@@ -729,9 +812,10 @@ impl Backend {
 /// RFC 9590), filters run on a folder's events (IMAPSIEVE, RFC 6785),
 /// searches kept on the server (FILTERS, RFC 5466) and notes on single
 /// messages (ANNOTATE, RFC 5257), shown in an account's Settings and the
-/// reader; decoded parts by URL (URLAUTH=BINARY, RFC 5524) and lists sorted
-/// by the names shown (SORT=DISPLAY, RFC 5957), which nothing in the app
-/// asks for yet; and new credentials on the same connection
+/// reader; decoded parts by URL (URLAUTH=BINARY, RFC 5524), for links to
+/// them opened from mail; attachments converted by the server (CONVERT,
+/// RFC 5259), for the preview; lists sorted by the names shown
+/// (SORT=DISPLAY, RFC 5957); and new credentials on the same connection
 /// (UNAUTHENTICATE, RFC 8437), used when an account signs in again.
 impl Backend {
     /// Each folder's comment (`/shared/comment`, and the person's own
@@ -812,7 +896,13 @@ impl Backend {
             );
             let name = crate::sync::transport::resolve_in(c.names(false)?, a.provider, folder)?;
             let wire = c.wire(&name);
-            crate::sync::transport::set_mailbox_script(&mut c.session, &wire, script)
+            let (ext, literals) = (c.extensions()?, c.literals());
+            let strings = crate::sync::transport::Strings {
+                ext: &ext,
+                utf8: c.enabled.utf8,
+                literals: literals.as_ref(),
+            };
+            crate::sync::transport::set_mailbox_script(&mut c.session, &strings, &wire, script)
         })
     }
     /// Keeps a search on the server by name (FILTERS, RFC 5466), as IMAP
@@ -835,7 +925,18 @@ impl Backend {
                 None => None,
             };
             let criteria = criteria.map(|c| format!("TEXT {c}"));
-            crate::sync::transport::set_filter(&mut c.session, name, criteria.as_deref().zip(text))
+            let literals = c.literals();
+            let strings = crate::sync::transport::Strings {
+                ext: &ext,
+                utf8: c.enabled.utf8,
+                literals: literals.as_ref(),
+            };
+            crate::sync::transport::set_filter(
+                &mut c.session,
+                &strings,
+                name,
+                criteria.as_deref().zip(text),
+            )
         })
     }
     /// The searches kept on the account's server (FILTERS, RFC 5466), by
@@ -909,19 +1010,185 @@ impl Backend {
             Ok(out)
         })
     }
-    /// A part named by an authorized IMAP URL, decoded by the server
-    /// (URLFETCH … BINARY, RFC 5524). Not asked for yet: nothing in the
-    /// app is handed such URLs.
-    #[allow(dead_code)]
+    /// A part named by an authorized IMAP URL: a link to
+    /// `imap://…;URLAUTH=…` opened from mail (`url_account` chooses whose
+    /// server). Decoded by the server where it can (URLFETCH … BINARY, RFC
+    /// 5524); else as URLFETCH gives it (RFC 4467 §7), a part in its
+    /// transfer encoding, decoded here where that is unmistakably base64
+    /// (`decoded_base64`).
     pub fn fetch_url_part(&self, a: &Account, url: &str) -> Result<Option<Vec<u8>>> {
+        ensure!(
+            crate::sync::transport::fetchable_url(url),
+            t!("manage-extras-not-an-imap-link")
+        );
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        self.with_imap(a, |c| {
+            let ext = c.extensions()?;
+            if ext.urlauth_binary {
+                return crate::sync::transport::urlfetch_binary(&mut c.session, url);
+            }
+            ensure!(
+                ext.urlauth,
+                t!("manage-extras-this-server-cant-send-decoded-parts")
+            );
+            let data = crate::sync::transport::urlfetch(&mut c.session, url)?;
+            Ok(data.map(|d| {
+                if crate::sync::transport::url_names_part(url) {
+                    decoded_base64(&d).unwrap_or(d)
+                } else {
+                    d
+                }
+            }))
+        })
+    }
+    /// Revokes every link the account's IMAP server authorized (RESETKEY,
+    /// RFC 4467): links handed to other servers and people stop working.
+    pub fn reset_url_keys(&self, a: &Account) -> Result<()> {
+        ensure!(a.imap(), t!("manage-extras-this-server-cant-revoke-links"));
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.with_imap(a, |c| {
             ensure!(
-                c.extensions()?.urlauth_binary,
-                t!("manage-extras-this-server-cant-send-decoded-parts")
+                c.extensions()?.urlauth,
+                t!("manage-extras-this-server-cant-revoke-links")
             );
-            crate::sync::transport::urlfetch_binary(&mut c.session, url)
+            crate::sync::transport::reset_url_keys(&mut c.session)
+        })
+    }
+    /// The inbox's quota roots and their limits (GETQUOTAROOT, then
+    /// GETQUOTA for a root the server named without them; RFC 9208).
+    pub fn quota_roots(&self, a: &Account) -> Result<Vec<crate::sync::transport::QuotaRoot>> {
+        if !a.imap() {
+            return Ok(Vec::new());
+        }
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        self.with_imap(a, |c| {
+            if !c.extensions()?.quota {
+                return Ok(Vec::new());
+            }
+            crate::sync::transport::quota_roots(&mut c.session, "INBOX")
+        })
+    }
+    /// Sets quota root `root`'s storage limit to `kib` KiB, or lifts it
+    /// (`None`), keeping its limit on messages (SETQUOTA, RFC 9208 §4.1;
+    /// it replaces all of a root's limits). Returns the root as the server
+    /// then says it is (GETQUOTA).
+    pub fn set_storage_limit(
+        &self,
+        a: &Account,
+        root: &str,
+        kib: Option<u64>,
+    ) -> Result<crate::sync::transport::QuotaRoot> {
+        ensure!(
+            a.imap(),
+            t!("manage-extras-this-server-doesnt-let-limits-be-set")
+        );
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        self.with_imap(a, |c| {
+            let ext = c.extensions()?;
+            ensure!(
+                ext.quota && ext.quota_set,
+                t!("manage-extras-this-server-doesnt-let-limits-be-set")
+            );
+            let now = crate::sync::transport::get_quota(&mut c.session, root)?;
+            let mut limits: Vec<(&str, u64)> = Vec::new();
+            if let Some(kib) = kib {
+                limits.push(("STORAGE", kib));
+            }
+            if let Some((_, messages)) = now.and_then(|q| q.messages) {
+                limits.push(("MESSAGE", messages));
+            }
+            crate::sync::transport::set_quota(&mut c.session, root, &limits)?;
+            Ok(crate::sync::transport::QuotaRoot {
+                name: root.to_owned(),
+                quota: crate::sync::transport::get_quota(&mut c.session, root)?,
+            })
+        })
+    }
+    /// Notes whether the account's IMAP server converts parts (CONVERT),
+    /// as learned on connecting, for the reader to offer a preview of
+    /// attachments only it can convert. Memory only: the reader asks as it
+    /// draws, and an account's first connection comes with its first sync.
+    pub(super) fn note_convert_offer(&self, a: &Account, convert: bool) {
+        self.convert_offers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(a.id.clone(), convert);
+    }
+    /// Whether the account's IMAP server, when last connected to in this
+    /// session, converted parts (CONVERT, RFC 5259).
+    pub fn offers_conversion(&self, a: &Account) -> bool {
+        a.imap()
+            && self
+                .convert_offers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&a.id)
+                .copied()
+                .unwrap_or(false)
+    }
+    /// An attachment converted by its IMAP server to something the preview
+    /// shows (CONVERT, RFC 5259): a PDF where the server can make one, else
+    /// plain text (UTF-8), else HTML. `None` where it can convert it to
+    /// none of them. The message needn't be downloaded: only its part's
+    /// section is needed, asked from its structure where it isn't known.
+    pub fn converted_attachment(
+        &self,
+        a: &Account,
+        item: &crate::manage::attachments::Item,
+    ) -> Result<Option<Converted>> {
+        let m = &item.mail;
+        let attachment = item.attachment();
+        ensure!(
+            a.imap() && m.uid != 0 && !m.remote_folder.is_empty(),
+            t!("manage-extras-this-server-cant-convert")
+        );
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        self.with_imap(a, |c| {
+            ensure!(
+                c.extensions()?.convert,
+                t!("manage-extras-this-server-cant-convert")
+            );
+            c.select_for(m)?;
+            let section = if attachment.section.is_empty() {
+                let leaves = crate::sync::transport::structure(&mut c.session, m.uid)?;
+                // The part as listed here: same place, and the same type or
+                // name, so another part is never converted in its stead.
+                let leaf = leaves
+                    .get(attachment.part)
+                    .filter(|l| {
+                        l.mime.eq_ignore_ascii_case(attachment.mime.trim())
+                            || l.filename.as_deref() == Some(attachment.name.as_str())
+                    })
+                    .with_context(|| t!("manage-backend-attachment-not-found"))?;
+                leaf.section.clone()
+            } else {
+                attachment.section.clone()
+            };
+            let offered =
+                crate::sync::transport::available_conversions(&mut c.session, m.uid, &section)?;
+            let own = attachment.mime.to_ascii_lowercase();
+            let Some(to) = CONVERT_TO
+                .iter()
+                .find(|t| **t != own && offered.iter().any(|o| o == *t))
+            else {
+                return Ok(None);
+            };
+            Ok(crate::sync::transport::convert_part(
+                &mut c.session,
+                m.uid,
+                &section,
+                to,
+                crate::manage::preview::MAX_FILE,
+            )?
+            .map(|bytes| Converted {
+                bytes,
+                mime: (*to).to_owned(),
+            }))
         })
     }
     /// A mailbox's messages in the server's order `by` (SORT, RFC 5256):
@@ -930,7 +1197,8 @@ impl Backend {
     /// to A or largest first. The server knows every message the mailbox
     /// has, listed here or not, and orders names as other mail apps on the
     /// account do. `None` where the server can't sort so: by a name, a
-    /// server without SORT=DISPLAY would sort by the address instead.
+    /// server without SORT=DISPLAY would sort by the address instead. A
+    /// JMAP server is asked with Email/query's `sort` (`jmap_server_order`).
     pub fn server_order(
         &self,
         a: &Account,
@@ -938,7 +1206,13 @@ impl Backend {
         by: SortBy,
         descending: bool,
     ) -> Result<Option<MailboxOrder>> {
-        if !a.imap() || mailbox.folder().is_virtual() {
+        if mailbox.folder().is_virtual() {
+            return Ok(None);
+        }
+        if a.provider == Provider::Jmap {
+            return self.jmap_server_order(a, mailbox, by, descending);
+        }
+        if !a.imap() {
             return Ok(None);
         }
         let lock = self.account_lock(&a.id);
@@ -956,6 +1230,7 @@ impl Backend {
                     prefix,
                     remote,
                     uids: Vec::new(),
+                    ids: Vec::new(),
                     complete: true,
                 }));
             }
@@ -970,6 +1245,7 @@ impl Backend {
                 prefix,
                 remote,
                 uids,
+                ids: Vec::new(),
                 complete,
             }))
         })
@@ -986,11 +1262,19 @@ impl Backend {
             && !password.is_empty()
             && self.pooled_connection(a).is_some_and(|mut c| {
                 let again = c.extensions().is_ok_and(|e| e.unauthenticate)
-                    && crate::sync::transport::sign_in_again(&mut c.session, a.login(), password)
-                        .is_ok();
+                    && crate::sync::transport::sign_in_again(
+                        &mut c.session,
+                        a.login(),
+                        a.authzid(),
+                        password,
+                        &a.incoming_host,
+                        a.incoming_port,
+                    )
+                    .is_ok()
+                    // What was learned and turned on for the other sign-in
+                    // goes; ENABLE is sent again.
+                    && c.signed_in_again().is_ok();
                 if again {
-                    // What was cached for the other sign-in goes.
-                    c.forget_session_state();
                     self.pool_connection(a, c);
                 } else {
                     let _ = c.session.logout();
@@ -1252,5 +1536,26 @@ mod tests {
         drop(b);
         std::fs::remove_dir_all(path)?;
         Ok(())
+    }
+
+    #[test]
+    fn only_unmistakable_base64_is_decoded() {
+        use base64::Engine as _;
+        let file: Vec<u8> = (0..=255u8).cycle().take(1000).collect();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&file);
+        let lines: Vec<&str> = encoded
+            .as_bytes()
+            .chunks(76)
+            .map(|c| std::str::from_utf8(c).unwrap())
+            .collect();
+        assert_eq!(decoded_base64(lines.join("\r\n").as_bytes()), Some(file));
+        // One line, text, or lines of uneven length: left as they came.
+        assert_eq!(decoded_base64(b"Test"), None);
+        assert_eq!(
+            decoded_base64(b"Hello there,\r\nthis is plain text.\r\n"),
+            None
+        );
+        let uneven = format!("{}\r\n{}\r\n{}", lines[0], &lines[1][..72], lines[2]);
+        assert_eq!(decoded_base64(uneven.as_bytes()), None);
     }
 }

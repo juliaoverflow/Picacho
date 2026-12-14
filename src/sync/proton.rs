@@ -14,7 +14,7 @@ use protected_email_bridge::{
     Error as ProtonError,
     account::{PasswordArchive, PersistedAccount, StateStore},
     api::{
-        ApiClient, HumanVerification, SessionTokens,
+        ApiClient, HumanVerification, HumanVerifier, SessionTokens,
         mail::MessageFilter,
         types::{Label, MessageEvent, MessageMetadata, Notification, label_type},
     },
@@ -147,8 +147,9 @@ fn config() -> Arc<DeploymentConfig> {
             push_app_version: set(PUSH_APP_VERSION),
             push_app_platform: set(PUSH_APP_PLATFORM),
             product_name: "Picacho".into(),
-            api_tls_pins: Vec::new(),
-            // No pins, so no pin-violation reports.
+            api_tls_pins: routing::pins(),
+            // Mismatches are reported the account's way (`routing::
+            // on_pin_failure`): the library's own report ignores the proxy.
             tls_report_url: None,
         })
     })
@@ -206,19 +207,17 @@ fn explain(e: ProtonError) -> anyhow::Error {
         return anyhow!(t!("sync-proton-proton-ended-this-session-sign-in"))
             .context(AccessFailure::Authentication);
     }
-    // Human verification outside a sign-in: it is passed by signing in
-    // again, which shows Proton's check.
+    // Human verification outside a sign-in: its check was shown
+    // (`routing::Verifier`) and not passed; the next try shows it again.
     if matches!(e, ProtonError::HumanVerificationRequired { .. })
         || e.api().is_some_and(|a| a.code == 9001)
     {
-        return anyhow!(t!("sync-proton-proton-wants-to-check-that-its"))
-            .context(AccessFailure::Authentication);
+        return anyhow!(t!("sync-proton-proton-wants-to-check-that-its"));
     }
     if let ProtonError::Network(why) = &e {
-        return anyhow::Error::new(crate::sync::retry::Unreachable(t!(
-            "sync-proton-couldnt-reach-proton",
-            why = why
-        )));
+        let said = routing::mismatch_said(why)
+            .unwrap_or_else(|| t!("sync-proton-couldnt-reach-proton", why = why));
+        return anyhow::Error::new(crate::sync::retry::Unreachable(said));
     }
     if let Some(api) = e.api()
         && matches!(api.code, 5003 | 5005 | 2064)
@@ -264,16 +263,28 @@ fn explain_sign_in(e: ProtonError, step: &str) -> anyhow::Error {
 }
 
 mod aliases;
+pub use aliases::pass_items;
 /// Proton Calendar's booking pages.
 pub mod booking;
 mod calendar;
+/// Proton Contacts' sending preferences of a contact (`X-PM-*`).
+pub mod contact_pgp;
 /// Large attachments shared from the account's Proton Drive.
 pub mod drive;
+/// Key Transparency: recipients' keys and the account's own, against
+/// Proton's public log.
+pub mod kt;
+/// Proton's mail features beyond reading and sending.
+pub mod mail_extras;
 mod pim;
+/// Certificate pins, alternative routing and human verification mid-session.
+pub(crate) mod routing;
+/// Sentinel, sessions, the sign-in log, address keys and encryption.
+pub mod security;
 pub mod spec;
 pub use calendar::{
-    EventWrite, PROTON_INVITE, ProtonCalendar, occurrence_id as proton_occurrence_id,
-    with_prodid as with_proton_prodid,
+    CalendarShare, EventWrite, MAX_LINKS, PROTON_INVITE, ProtonCalendar, PublicLink, ShareState,
+    occurrence_id as proton_occurrence_id, with_prodid as with_proton_prodid,
 };
 
 trait Explained<T> {
@@ -366,13 +377,14 @@ pub(crate) fn verification_result(
     Ok(Some((token, kind)))
 }
 
-/// A client for Proton's API by the network of the work on this thread
-/// (`proxy::Route`): the proxy Settings → Network gives it, the profile's
-/// or the account's own, Tor included.
+/// A session's client for Proton's API by the network of the work on this
+/// thread (`proxy::Route`): the proxy Settings → Network gives it, the
+/// profile's or the account's own, Tor included; Proton's check shown
+/// should a request need it (`session_client`).
 pub(crate) fn api_client(
     config: Arc<DeploymentConfig>,
 ) -> protected_email_bridge::Result<ApiClient> {
-    api_client_for(config, crate::sync::proxy::Route::ambient())
+    session_client(config, crate::sync::proxy::Route::ambient())
 }
 
 /// `api_client` for `route`'s requests.
@@ -380,13 +392,35 @@ pub(crate) fn api_client_for(
     config: Arc<DeploymentConfig>,
     route: crate::sync::proxy::Route,
 ) -> protected_email_bridge::Result<ApiClient> {
+    client_options(config, route, false)
+}
+
+/// `api_client_for` for a session's work: Proton's human verification,
+/// should a request need it, is shown and the request repeated.
+fn session_client(
+    config: Arc<DeploymentConfig>,
+    route: crate::sync::proxy::Route,
+) -> protected_email_bridge::Result<ApiClient> {
+    client_options(config, route, true)
+}
+
+fn client_options(
+    config: Arc<DeploymentConfig>,
+    route: crate::sync::proxy::Route,
+    verify: bool,
+) -> protected_email_bridge::Result<ApiClient> {
+    let app_version = config.app_version_header();
     ApiClient::with_options(
         config,
         protected_email_bridge::api::ClientOptions {
-            proxy: Some(crate::sync::proxy::reqwest_proxy_for(route)),
+            proxy: Some(crate::sync::proxy::reqwest_proxy_for(route.clone())),
             // How its connections (and Drive storage's) were secured, for
             // Settings → Developer → Sync Diagnostics.
             connection_observer: Some(Arc::new(HealthObserver)),
+            pin_failure: Some(routing::on_pin_failure(route.clone(), app_version)),
+            route_recovery: Some(Arc::new(routing::Rerouting::new(route.clone())?)),
+            human_verifier: verify
+                .then(|| Arc::new(routing::Verifier { route }) as Arc<dyn HumanVerifier>),
             ..Default::default()
         },
     )
@@ -867,7 +901,25 @@ pub struct Events {
     pub refresh: bool,
     /// Account notices Proton shows its users (`Notifications`).
     pub notices: Vec<Notification>,
+    /// Proton Contacts changed (`Contacts`, `ContactEmails`).
+    pub contacts: bool,
+    /// The calendars themselves changed (`Calendars`, `CalendarMembers`,
+    /// `CalendarUserSettings`); their events have logs of their own
+    /// (`Session::calendar_changes`).
+    pub calendars: bool,
 }
+
+/// Whether an event's raw answer lists changes under any of `keys`.
+fn lists_changes(raw: &serde_json::Value, keys: &[&str]) -> bool {
+    keys.iter().any(|k| match &raw[*k] {
+        serde_json::Value::Array(a) => !a.is_empty(),
+        serde_json::Value::Object(o) => !o.is_empty(),
+        _ => false,
+    })
+}
+/// The core event's names for Proton Contacts' changes and for calendars'.
+const CONTACT_CHANGES: [&str; 2] = ["Contacts", "ContactEmails"];
+const CALENDAR_CHANGES: [&str; 3] = ["Calendars", "CalendarMembers", "CalendarUserSettings"];
 
 /// Ends a saved session at Proton (removing the account here), by the
 /// network of the work on this thread (the account's).
@@ -933,6 +985,15 @@ pub struct Session {
     /// Where Picacho's folders for tasks and notes are in it, once found
     /// (`drive_pim.rs`).
     drive_areas: drive::pim::Areas,
+    /// Where each calendar's own change log was last read, by calendar
+    /// (`calendar_changes`), and the calendars followed, as last listed.
+    calendar_cursors: Mutex<std::collections::HashMap<String, String>>,
+    calendars_followed: Mutex<Option<(std::time::Instant, Vec<String>)>>,
+    /// When the calendars' logs were last read (`calendar_changes`).
+    calendar_logs_read: Mutex<Option<std::time::Instant>>,
+    /// Whether Key Transparency checks run, and when that was asked
+    /// (`kt::Session::kt_on`).
+    kt_known: Mutex<Option<(std::time::Instant, bool)>>,
 }
 
 /// A folder or label of the account.
@@ -944,6 +1005,16 @@ pub struct Folder {
     pub depth: usize,
     /// A folder (where a message is) rather than a label (tags on it).
     pub exclusive: bool,
+}
+/// Proton's own places listed as folders: where its snooze keeps mail
+/// (label 16) and where messages it holds to send later wait (12). Proton
+/// refuses folders of the account's own by these names.
+pub const PROTON_PLACES: [(&str, &str); 2] = [("16", "Snoozed"), ("12", "Scheduled")];
+impl Folder {
+    /// One of `PROTON_PLACES`: not renamed, deleted or filled by hand.
+    pub fn proton_place(&self) -> bool {
+        PROTON_PLACES.iter().any(|(id, _)| *id == self.id)
+    }
 }
 
 impl Session {
@@ -963,7 +1034,7 @@ impl Session {
         let renewed = Arc::new(Mutex::new(None));
         let route = crate::sync::proxy::Route::ambient();
         let ctx = block_on(async {
-            let client = api_client_for(config(), route).explained()?;
+            let client = session_client(config(), route).explained()?;
             client.set_tokens(saved.tokens()).await;
             let slot = renewed.clone();
             client
@@ -1010,6 +1081,10 @@ impl Session {
             pass_tokens: Arc::new(Mutex::new(None)),
             drive: Mutex::new(None),
             drive_areas: Default::default(),
+            calendar_cursors: Mutex::new(Default::default()),
+            calendars_followed: Mutex::new(None),
+            calendar_logs_read: Mutex::new(None),
+            kt_known: Mutex::new(None),
         })
     }
     /// New tokens to save, if Proton issued any since the last call.
@@ -1056,6 +1131,12 @@ impl Session {
             })
             .collect();
         out.sort_by_key(|f| f.path.to_lowercase());
+        out.extend(PROTON_PLACES.iter().map(|(id, name)| Folder {
+            id: (*id).to_owned(),
+            path: (*name).to_owned(),
+            depth: 0,
+            exclusive: true,
+        }));
         out
     }
     /// Reads the folders and labels again.
@@ -1261,18 +1342,24 @@ impl Session {
     }
     /// What changed since event `since`; see `Events`.
     pub fn events_since(&self, since: &str) -> Result<Events> {
-        let events = block_on(self.ctx.client.get_events_chained(since)).explained()?;
+        let events = block_on(self.ctx.client.get_events_chained_raw(since)).explained()?;
         let latest = events
             .last()
-            .map(|e| e.event_id.clone())
+            .map(|(e, _)| e.event_id.clone())
             .unwrap_or_else(|| since.to_owned());
-        let refresh = events.iter().any(|e| e.refresh != 0);
-        if events.iter().any(|e| !e.labels.is_empty()) {
+        let refresh = events.iter().any(|(e, _)| e.refresh != 0);
+        if events.iter().any(|(e, _)| !e.labels.is_empty()) {
             let _ = self.reload_folders();
         }
+        let contacts = events
+            .iter()
+            .any(|(e, raw)| e.refresh != 0 || lists_changes(raw, &CONTACT_CHANGES));
+        let calendars = events
+            .iter()
+            .any(|(e, raw)| e.refresh != 0 || lists_changes(raw, &CALENDAR_CHANGES));
         let mut messages = Vec::new();
         let mut notices = Vec::new();
-        for e in events {
+        for (e, _) in events {
             messages.extend(e.messages);
             notices.extend(e.notifications);
         }
@@ -1281,6 +1368,8 @@ impl Session {
             messages,
             refresh,
             notices,
+            contacts,
+            calendars,
         })
     }
     /// The ids of a label's unread messages, a page at a time: only the
@@ -1428,6 +1517,7 @@ impl Session {
             .ctx
             .owned_address(from)
             .with_context(|| t!("sync-proton-isnt-one-of-this-proton-accounts", from = from))?;
+        self.refuse_contradicted(recipients)?;
         let submission = Submission {
             reverse_path: sender.email.clone(),
             recipients: recipients.to_vec(),
@@ -1437,6 +1527,21 @@ impl Session {
             pipeline::SubmitError::AuthFailed => explain(ProtonError::Deauthenticated),
             e => anyhow!("{e}"),
         })
+    }
+    /// Fails where Key Transparency contradicts a recipient's keys (with
+    /// the account's setting on): mail isn't encrypted to keys the log
+    /// doesn't vouch for.
+    pub(crate) fn refuse_contradicted(&self, recipients: &[String]) -> Result<()> {
+        let contradicted = self.verify_recipients(recipients)?;
+        let Some((first, why)) = contradicted.first() else {
+            return Ok(());
+        };
+        bail!(t!(
+            "sync-proton-kt-recipient-failed",
+            address = first.clone(),
+            why = why.clone(),
+            count = contradicted.len()
+        ))
     }
     /// The Message-ID message `id` (Proton's) was sent with: its
     /// ExternalID, `<…>`; empty where Proton has none.
@@ -1572,10 +1677,30 @@ mod tests {
         );
     }
 
+    /// Contacts and calendars changing are told apart in the core event,
+    /// whatever form Proton sends a list in.
+    #[test]
+    fn core_events_say_whether_contacts_or_calendars_changed() {
+        let raw = serde_json::json!({
+            "Contacts": [{"ID": "c1", "Action": 1}],
+            "ContactEmails": [],
+            "Calendars": null,
+            "CalendarUserSettings": {"WeekStart": 1},
+        });
+        assert!(lists_changes(&raw, &CONTACT_CHANGES));
+        assert!(lists_changes(&raw, &CALENDAR_CHANGES));
+        let quiet = serde_json::json!({"Contacts": [], "CalendarMembers": []});
+        assert!(!lists_changes(&quiet, &CONTACT_CHANGES));
+        assert!(!lists_changes(&quiet, &CALENDAR_CHANGES));
+    }
+
     #[test]
     fn deployment_config() {
         let c = config();
         assert_eq!(c.srp_salt_suffix, *b"proton");
+        // Proton's own keys for its API hosts; reports go the account's way.
+        assert_eq!(c.api_tls_pins.len(), routing::API_TLS_PINS.len());
+        assert!(c.tls_report_url.is_none());
         assert!(c.api_base_url.starts_with("https://"));
         assert!(
             c.app_version_header()

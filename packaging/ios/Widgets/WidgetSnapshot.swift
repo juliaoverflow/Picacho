@@ -79,10 +79,10 @@ struct WidgetSnapshot: Codable, Sendable {
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
         generatedAt = try c.decodeIfPresent(Int64.self, forKey: .generatedAt) ?? 0
         accentKey = try c.decodeIfPresent(String.self, forKey: .accentKey) ?? "green"
-        accentLight = try c.decodeIfPresent(UInt32.self, forKey: .accentLight) ?? 0x246846
-        accentDark = try c.decodeIfPresent(UInt32.self, forKey: .accentDark) ?? 0x86cfaa
-        accentSoftLight = try c.decodeIfPresent(UInt32.self, forKey: .accentSoftLight) ?? 0xdcebe2
-        accentSoftDark = try c.decodeIfPresent(UInt32.self, forKey: .accentSoftDark) ?? 0x30463b
+        accentLight = try c.decodeIfPresent(UInt32.self, forKey: .accentLight) ?? 0x1d6b47
+        accentDark = try c.decodeIfPresent(UInt32.self, forKey: .accentDark) ?? 0x6fcf9d
+        accentSoftLight = try c.decodeIfPresent(UInt32.self, forKey: .accentSoftLight) ?? 0xdcece3
+        accentSoftDark = try c.decodeIfPresent(UInt32.self, forKey: .accentSoftDark) ?? 0x2c4138
         totalUnread = try c.decodeIfPresent(Int.self, forKey: .totalUnread) ?? 0
         accounts = try c.decodeIfPresent([AccountSummary].self, forKey: .accounts) ?? []
         messages = try c.decodeIfPresent([WidgetMessage].self, forKey: .messages) ?? []
@@ -97,10 +97,10 @@ struct WidgetSnapshot: Codable, Sendable {
         version: 1,
         generatedAt: 0,
         accentKey: "green",
-        accentLight: 0x246846,
-        accentDark: 0x86cfaa,
-        accentSoftLight: 0xdcebe2,
-        accentSoftDark: 0x30463b,
+        accentLight: 0x1d6b47,
+        accentDark: 0x6fcf9d,
+        accentSoftLight: 0xdcece3,
+        accentSoftDark: 0x2c4138,
         totalUnread: 0,
         accounts: [],
         messages: [],
@@ -112,10 +112,10 @@ struct WidgetSnapshot: Codable, Sendable {
         version: 1,
         generatedAt: Int64(Date().timeIntervalSince1970),
         accentKey: "green",
-        accentLight: 0x246846,
-        accentDark: 0x86cfaa,
-        accentSoftLight: 0xdcebe2,
-        accentSoftDark: 0x30463b,
+        accentLight: 0x1d6b47,
+        accentDark: 0x6fcf9d,
+        accentSoftLight: 0xdcece3,
+        accentSoftDark: 0x2c4138,
         totalUnread: 3,
         accounts: [
             AccountSummary(id: "sample", name: String(localized: "Inbox", bundle: .picacho), email: "you@example.com", unread: 3)
@@ -168,7 +168,7 @@ struct WidgetSnapshot: Codable, Sendable {
                 end: Int64(Date().timeIntervalSince1970) + 5400,
                 allDay: false,
                 calendarName: String(localized: "Work", bundle: .picacho, comment: "Sample data for the widget gallery"),
-                calendarColor: "#246846"
+                calendarColor: "#3d6fd8"
             ),
             WidgetEvent(
                 uid: "evt-2",

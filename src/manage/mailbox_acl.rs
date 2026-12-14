@@ -65,6 +65,9 @@ pub struct MailboxAcl {
     pub entries: Vec<AclEntry>,
     /// The server listed more entries than `MAX_ENTRIES`.
     pub truncated: bool,
+    /// Who an identifier is, where it isn't itself what's shown: a JMAP
+    /// principal's id, by their name and address in the directory.
+    pub names: std::collections::HashMap<String, String>,
 }
 
 /// What an identifier can be given in a mailbox (LISTRIGHTS, RFC 4314
@@ -318,8 +321,13 @@ impl Backend {
         }
     }
     /// Whether the account's mailboxes can be shared from here: an IMAP
-    /// account whose server, when last connected to, had ACL.
+    /// account whose server, when last connected to, had ACL, or a JMAP
+    /// account whose server has a directory of people (`shareWith`, RFC
+    /// 9670 §3).
     pub fn offers_mailbox_sharing(&self, a: &Account) -> bool {
+        if a.provider == Provider::Jmap {
+            return self.jmap_has_directory(&a.id);
+        }
         if !a.imap() {
             return false;
         }
@@ -335,6 +343,9 @@ impl Backend {
     /// Who may do what in one of the account's server mailboxes, as this
     /// sign-in may see (MYRIGHTS, then GETACL with the `a` right).
     pub fn mailbox_acl(&self, a: &Account, mailbox: &Mailbox) -> Result<MailboxAcl> {
+        if a.provider == Provider::Jmap {
+            return self.with_jmap_mailbox(a, mailbox, jmap_read);
+        }
         self.with_acl(a, mailbox, read)
     }
     /// Sets (`Some`: letters, or `+`/`-` changes) or removes (`None`) an
@@ -350,6 +361,26 @@ impl Backend {
     ) -> Result<MailboxAcl> {
         let who = identifier(who)?;
         let change = change.map(rights).transpose()?;
+        if a.provider == Provider::Jmap {
+            return self.with_jmap_mailbox(a, mailbox, |s, id, name| {
+                let now = jmap_read(s, id, name)?;
+                let principal = jmap_principal(s, &now, &who)?;
+                let letters = match &change {
+                    None => None,
+                    Some(r) => {
+                        let before = now
+                            .entries
+                            .iter()
+                            .find(|e| e.identifier == principal)
+                            .map(|e| e.rights.as_str())
+                            .unwrap_or_default();
+                        Some(changed_rights(before, r))
+                    }
+                };
+                s.share_mailbox(id, &principal, letters.as_deref())?;
+                jmap_read(s, id, name)
+            });
+        }
         self.with_acl(a, mailbox, |c, name, wire| {
             let (ext, literals) = (c.extensions()?, c.literals());
             let strings = Strings {
@@ -374,6 +405,17 @@ impl Backend {
         who: &str,
     ) -> Result<Option<Grantable>> {
         let who = identifier(who)?;
+        if a.provider == Provider::Jmap {
+            // RFC 8621 §2's rights, each one's letters given together;
+            // nothing is always had.
+            return Ok(Some(Grantable {
+                required: String::new(),
+                groups: crate::sync::jmap::SHARE_GROUPS
+                    .iter()
+                    .map(|g| (*g).to_owned())
+                    .collect(),
+            }));
+        }
         self.with_acl(a, mailbox, |c, _, wire| {
             let (ext, literals) = (c.extensions()?, c.literals());
             let strings = Strings {
@@ -382,6 +424,35 @@ impl Backend {
                 literals: literals.as_ref(),
             };
             Ok(transport::list_rights(&mut c.session, &strings, wire, &who)?.map(clean_grantable))
+        })
+    }
+    /// Runs `work` for `mailbox` of a JMAP account whose server has a
+    /// directory of people: with the mailbox's id and path there.
+    fn with_jmap_mailbox<T>(
+        &self,
+        a: &Account,
+        mailbox: &Mailbox,
+        work: impl FnOnce(&crate::sync::jmap::Session, &str, &str) -> Result<T>,
+    ) -> Result<T> {
+        ensure!(
+            !mailbox.folder().is_virtual(),
+            t!("manage-mailbox-acl-not-a-server-folder")
+        );
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        self.with_jmap(a, |s| {
+            ensure!(
+                s.principals_account().is_some(),
+                t!("sync-jmap-this-jmap-server-doesnt-share-folders")
+            );
+            let places = self.jmap_places(a, s, false)?;
+            let id = super::jmap::mailbox_id(&places, mailbox)?;
+            let name = places
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.path.clone())
+                .unwrap_or_default();
+            work(s, &id, &name)
         })
     }
     /// Runs an ACL command for `mailbox` on an IMAP account whose server
@@ -413,6 +484,89 @@ impl Backend {
             work(c, &name, &wire)
         })
     }
+}
+
+/// A JMAP mailbox's sharing (`shareWith`) as the dialog shows IMAP's:
+/// rights as RFC 4314 letters, people by principal id with their names.
+fn jmap_read(s: &crate::sync::jmap::Session, id: &str, name: &str) -> Result<MailboxAcl> {
+    let shares = s.mailbox_shares(id)?;
+    let mut acl = MailboxAcl {
+        mailbox: name.to_owned(),
+        mine: shares.mine,
+        administers: shares.may_share,
+        truncated: shares.truncated,
+        ..Default::default()
+    };
+    if !acl.administers {
+        return Ok(acl);
+    }
+    acl.entries = shares
+        .with
+        .into_iter()
+        .take(MAX_ENTRIES)
+        .map(|(identifier, rights)| AclEntry { identifier, rights })
+        .collect();
+    let ids: Vec<String> = acl.entries.iter().map(|e| e.identifier.clone()).collect();
+    if !ids.is_empty() {
+        // Named where the directory says; by id where it can't.
+        let people = crate::sync::jscal::principals(s, Some(&ids), Some(&["id", "name", "email"]))
+            .unwrap_or_default();
+        for p in people {
+            let shown = match (p.name.is_empty(), p.email.is_empty()) {
+                (false, false) => format!("{} <{}>", p.name, p.email),
+                (false, true) => p.name,
+                (true, false) => p.email,
+                (true, true) => continue,
+            };
+            acl.names.insert(p.id, shown);
+        }
+    }
+    Ok(acl)
+}
+
+/// The principal `who` names in a JMAP server's directory: one already
+/// shared with (by id), else the one person whose address or name it is,
+/// or the only one found by it. Sharing with everyone, or taking rights
+/// away, isn't something `shareWith` can say.
+fn jmap_principal(s: &crate::sync::jmap::Session, acl: &MailboxAcl, who: &str) -> Result<String> {
+    ensure!(
+        !who.starts_with('-') && !who.eq_ignore_ascii_case(ANYONE),
+        t!("manage-mailbox-acl-jmap-shares-with-people")
+    );
+    if acl.entries.iter().any(|e| e.identifier == who) {
+        return Ok(who.to_owned());
+    }
+    let found = crate::sync::jscal::find_principals(s, who, 10)?;
+    let exact: Vec<&crate::sync::jscal::Principal> = found
+        .iter()
+        .filter(|p| p.email.eq_ignore_ascii_case(who) || p.name.eq_ignore_ascii_case(who))
+        .collect();
+    let chosen = match (exact.as_slice(), found.as_slice()) {
+        ([one], _) => *one,
+        ([], [one]) => one,
+        ([], []) => bail!(t!("manage-mailbox-acl-no-one-by-that-name", name = who)),
+        _ => bail!(t!(
+            "manage-mailbox-acl-more-than-one-by-that-name",
+            name = who
+        )),
+    };
+    ensure!(
+        chosen.shareable(),
+        t!("manage-mailbox-acl-no-one-by-that-name", name = who)
+    );
+    Ok(chosen.id.clone())
+}
+
+/// Rights after a SETACL-style change (`rights`): letters to set, or
+/// after `+` or `-`, to add or take away from `before`.
+fn changed_rights(before: &str, change: &str) -> String {
+    let have = effective(before);
+    let out: std::collections::BTreeSet<char> = match change.split_at_checked(1) {
+        Some(("+", add)) => have.into_iter().chain(add.chars()).collect(),
+        Some(("-", take)) => have.into_iter().filter(|c| !take.contains(*c)).collect(),
+        _ => change.chars().collect(),
+    };
+    RIGHTS.iter().filter(|c| out.contains(c)).collect()
 }
 
 #[cfg(test)]

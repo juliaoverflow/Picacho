@@ -41,6 +41,7 @@ ui-search-or-from-reply-to-is = Search, or from: reply-to: is:unread
 ui-password = Password
 
 ui-same-as-the-email-address = Same as the email address
+ui-your-own-mailbox = Your own mailbox
 
 ui-mailbox-password = Mailbox password
 
@@ -957,6 +958,8 @@ ui-graph-instead-of-imap = Instead of IMAP and SMTP: for work and school account
 ui-sign-in-in-the-browser-to-switch = Sign in in the browser to switch how this account is reached.
 
 ui-switched-reading-its-mail-again = Switched. Its mail is being read again the new way.
+
+ui-switching-to-jmap = Moving this account to JMAP…
 
 ui-exchange-server-or-its-ews-address = Exchange server, or its EWS address
 

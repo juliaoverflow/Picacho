@@ -19,6 +19,102 @@ pub(super) struct ServerIdentities {
     pub error: Option<String>,
 }
 
+/// A server identity open for editing (RFC 8621 §6: its name, Reply-To,
+/// Bcc and signatures), with the fields it's edited in: made when it's
+/// opened, gone when it closes.
+pub(super) struct IdentityEditor {
+    pub account: String,
+    pub identity: String,
+    pub name: Entity<InputState>,
+    pub reply_to: Entity<InputState>,
+    pub bcc: Entity<InputState>,
+    pub text_signature: Entity<TextareaState>,
+    pub html_signature: Entity<TextareaState>,
+}
+
+impl IdentityEditor {
+    fn open(
+        account: &str,
+        identity: &crate::sync::jmap::Identity,
+        w: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let listed = |list: &Option<Vec<crate::sync::jmap::Address>>| {
+            list.iter()
+                .flatten()
+                .map(crate::sync::jmap::Address::display)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let name = input(t!("jmap-extras-name"), false, w, cx);
+        let reply_to = input(t!("jmap-extras-reply-to"), false, w, cx);
+        let bcc = input(t!("jmap-extras-bcc"), false, w, cx);
+        let text_signature =
+            super::notes_field::notes_area(t!("jmap-extras-signature-as-text"), w, cx);
+        let html_signature =
+            super::notes_field::notes_area(t!("jmap-extras-signature-as-html"), w, cx);
+        MailApp::set(&name, identity.name.clone(), w, cx);
+        MailApp::set(&reply_to, listed(&identity.reply_to), w, cx);
+        MailApp::set(&bcc, listed(&identity.bcc), w, cx);
+        MailApp::set(&text_signature, identity.text_signature.clone(), w, cx);
+        MailApp::set(&html_signature, identity.html_signature.clone(), w, cx);
+        Self {
+            account: account.to_owned(),
+            identity: identity.id.clone(),
+            name,
+            reply_to,
+            bcc,
+            text_signature,
+            html_signature,
+        }
+    }
+    /// What the editor holds, as a change of the whole identity; an
+    /// address list that can't be read says why.
+    fn change(&self, cx: &App) -> anyhow::Result<crate::sync::jmap::IdentityChange> {
+        Ok(crate::sync::jmap::IdentityChange {
+            name: Some(MailApp::value(&self.name, cx).trim().to_owned()),
+            reply_to: Some(identity_addresses(&MailApp::value(&self.reply_to, cx))?),
+            bcc: Some(identity_addresses(&MailApp::value(&self.bcc, cx))?),
+            text_signature: Some(MailApp::value(&self.text_signature, cx)),
+            html_signature: Some(MailApp::value(&self.html_signature, cx)),
+        })
+    }
+    /// Its fields, for the phone's keyboard (`keyboard_fields`): the
+    /// address lists take addresses.
+    pub(super) fn fields(&self, cx: &App) -> Vec<(FocusHandle, bool)> {
+        vec![
+            (self.name.read(cx).focus_handle(cx), false),
+            (self.reply_to.read(cx).focus_handle(cx), true),
+            (self.bcc.read(cx).focus_handle(cx), true),
+            (self.text_signature.read(cx).focus_handle(cx), false),
+            (self.html_signature.read(cx).focus_handle(cx), false),
+        ]
+    }
+}
+
+/// The most addresses an identity's Reply-To or Bcc is given.
+const MOST_IDENTITY_ADDRESSES: usize = 50;
+
+/// Addresses typed for an identity's Reply-To or Bcc ("Name <a@b>, c@d"):
+/// (name, address) each; none for an empty field.
+fn identity_addresses(text: &str) -> anyhow::Result<Vec<(String, String)>> {
+    if text.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let list = crate::sync::smtp::recipients(text)?;
+    anyhow::ensure!(
+        list.len() <= MOST_IDENTITY_ADDRESSES,
+        t!(
+            "jmap-extras-too-many-addresses",
+            most = MOST_IDENTITY_ADDRESSES
+        )
+    );
+    Ok(list
+        .into_iter()
+        .map(|(name, address)| (name.unwrap_or_default(), address))
+        .collect())
+}
+
 impl MailApp {
     /// Settings → account → Sending: the server's own identities, for JMAP
     /// accounts.
@@ -71,13 +167,28 @@ impl MailApp {
                                         } else {
                                             identity.name.clone()
                                         }),
-                                ),
+                                )
+                                .children(identity_summary(identity).map(|line| {
+                                    div()
+                                        .text_size(c.ts(11.5))
+                                        .text_color(rgb(c.muted))
+                                        .truncate()
+                                        .child(line)
+                                })),
                         )
                         .child(self.button(
                             SharedString::from(format!("server-identity-name-{}-{i}", a.id)),
                             t!("jmap-extras-use-name-below"),
                             "check",
                             Action::RenameServerIdentity(a.id.clone(), identity.id.clone()),
+                            false,
+                            cx,
+                        ))
+                        .child(self.button(
+                            SharedString::from(format!("server-identity-edit-{}-{i}", a.id)),
+                            t!("jmap-extras-edit"),
+                            "compose",
+                            Action::EditServerIdentity(a.id.clone(), identity.id.clone()),
                             false,
                             cx,
                         ))
@@ -92,6 +203,13 @@ impl MailApp {
                             ))
                         }),
                 );
+                if let Some(editor) = self
+                    .server_identity_editor
+                    .as_ref()
+                    .filter(|e| e.account == a.id && e.identity == identity.id)
+                {
+                    list = list.child(self.identity_editor(editor, cx));
+                }
             }
         }
         Some(
@@ -149,6 +267,168 @@ impl MailApp {
         )
     }
 
+    /// The editor of a server identity's name, Reply-To, Bcc and
+    /// signatures, below its row.
+    fn identity_editor(&self, editor: &IdentityEditor, cx: &Context<Self>) -> AnyElement {
+        let c = self.colors();
+        let labelled = |label: &'static str, field: AnyElement| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(c.ts(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(c.muted))
+                        .child(label),
+                )
+                .child(field)
+        };
+        div()
+            .id("server-identity-editor")
+            .debug_selector(|| "server-identity-editor".into())
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_3()
+            .rounded(px(radius_md()))
+            .border_1()
+            .border_color(rgb(c.border))
+            .child(labelled(
+                t!("jmap-extras-name"),
+                field(Input::new(&editor.name), c, false).into_any_element(),
+            ))
+            .child(labelled(
+                t!("jmap-extras-reply-to"),
+                field(Input::new(&editor.reply_to), c, false).into_any_element(),
+            ))
+            .child(labelled(
+                t!("jmap-extras-bcc"),
+                field(Input::new(&editor.bcc), c, false).into_any_element(),
+            ))
+            .child(labelled(
+                t!("jmap-extras-signature-as-text"),
+                textarea_field(Textarea::new(&editor.text_signature), c, false).into_any_element(),
+            ))
+            .child(labelled(
+                t!("jmap-extras-signature-as-html"),
+                textarea_field(Textarea::new(&editor.html_signature), c, false).into_any_element(),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(self.button(
+                        "server-identity-save",
+                        t!("jmap-extras-save"),
+                        "check",
+                        Action::SaveServerIdentity,
+                        true,
+                        cx,
+                    ))
+                    .child(self.button(
+                        "server-identity-close",
+                        t!("jmap-extras-cancel"),
+                        "close",
+                        Action::CloseServerIdentity,
+                        false,
+                        cx,
+                    )),
+            )
+            .into_any_element()
+    }
+
+    /// Settings → Calendar: the addresses a JMAP calendar server knows as
+    /// yours in invitations (ParticipantIdentity), to add, name, remove
+    /// and choose the default of.
+    pub(super) fn participant_identities_setting(&self, cx: &Context<Self>) -> AnyElement {
+        let c = self.colors();
+        let people = self.backend.participant_identities();
+        let mut list = div().id("participant-identities").flex().flex_col().gap_2();
+        for (i, p) in people.iter().enumerate() {
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("participant-identity-{i}")))
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(160.))
+                            .flex()
+                            .flex_col()
+                            .child(
+                                div()
+                                    .text_size(c.ts(13.))
+                                    .truncate()
+                                    .child(p.address.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(c.ts(11.5))
+                                    .text_color(rgb(c.muted))
+                                    .truncate()
+                                    .child(match (p.name.is_empty(), p.is_default) {
+                                        (true, true) => t!("jmap-extras-default").to_owned(),
+                                        (true, false) => t!("jmap-extras-no-name").to_owned(),
+                                        (false, true) => {
+                                            t!("jmap-extras-name-default", name = p.name.clone())
+                                        }
+                                        (false, false) => p.name.clone(),
+                                    }),
+                            ),
+                    )
+                    .when(!p.is_default, |d| {
+                        d.child(self.button(
+                            SharedString::from(format!("participant-identity-default-{i}")),
+                            t!("jmap-extras-make-default"),
+                            "check",
+                            Action::DefaultParticipantIdentity(p.id.clone()),
+                            false,
+                            cx,
+                        ))
+                    })
+                    .child(self.button(
+                        SharedString::from(format!("participant-identity-name-{i}")),
+                        t!("jmap-extras-use-name-below"),
+                        "compose",
+                        Action::RenameParticipantIdentity(p.id.clone()),
+                        false,
+                        cx,
+                    ))
+                    .child(self.button(
+                        SharedString::from(format!("participant-identity-remove-{i}")),
+                        t!("jmap-extras-remove"),
+                        "trash",
+                        Action::RemoveParticipantIdentity(p.id.clone()),
+                        false,
+                        cx,
+                    )),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(self.setting(
+                t!("jmap-extras-addresses-for-invitations"),
+                t!("jmap-extras-addresses-for-invitations-explained"),
+                self.button(
+                    "participant-identity-add",
+                    t!("jmap-extras-add-address-in-field"),
+                    "plus",
+                    Action::AddParticipantIdentity,
+                    false,
+                    cx,
+                ),
+            ))
+            .child(list)
+            .into_any_element()
+    }
+
     /// Handles the server identity actions.
     pub(super) fn server_identity_action(
         &mut self,
@@ -194,6 +474,70 @@ impl MailApp {
                     .update(w, cx, |i, w, cx| i.set_text("", w, cx));
                 self.server_identity_job(a, cx, move |b, a| {
                     b.create_jmap_identity(a, &typed, &name).map(drop)
+                });
+            }
+            Action::EditServerIdentity(id, identity) => {
+                let found = self
+                    .server_identities
+                    .as_ref()
+                    .filter(|s| s.account == id)
+                    .and_then(|s| s.list.iter().find(|i| i.id == identity))
+                    .cloned();
+                if let Some(found) = found {
+                    self.server_identity_editor = Some(IdentityEditor::open(&id, &found, w, cx));
+                }
+            }
+            Action::CloseServerIdentity => self.server_identity_editor = None,
+            Action::SaveServerIdentity => {
+                let Some(editor) = &self.server_identity_editor else {
+                    return;
+                };
+                let Some(a) = account_of(self, &editor.account) else {
+                    return;
+                };
+                let identity = editor.identity.clone();
+                match editor.change(cx) {
+                    Ok(change) => {
+                        self.server_identity_editor = None;
+                        self.server_identity_job(a, cx, move |b, a| {
+                            b.update_jmap_identity(a, &identity, &change)
+                        });
+                    }
+                    Err(e) => {
+                        if let Some(s) = self.server_identities.as_mut() {
+                            s.error = Some(format!("{e:#}"));
+                        }
+                    }
+                }
+            }
+            Action::AddParticipantIdentity => {
+                let name = self
+                    .accounts
+                    .iter()
+                    .find(|a| a.email.eq_ignore_ascii_case(&typed))
+                    .map(|a| a.name.clone())
+                    .unwrap_or_default();
+                self.collection_name
+                    .update(w, cx, |i, w, cx| i.set_text("", w, cx));
+                self.participant_identity_job(cx, move |s| {
+                    crate::sync::jscal::create_participant_identity(s, &name, &typed).map(drop)
+                });
+            }
+            Action::RenameParticipantIdentity(id) => {
+                self.collection_name
+                    .update(w, cx, |i, w, cx| i.set_text("", w, cx));
+                self.participant_identity_job(cx, move |s| {
+                    crate::sync::jscal::rename_participant_identity(s, &id, &typed)
+                });
+            }
+            Action::RemoveParticipantIdentity(id) => {
+                self.participant_identity_job(cx, move |s| {
+                    crate::sync::jscal::destroy_participant_identity(s, &id)
+                });
+            }
+            Action::DefaultParticipantIdentity(id) => {
+                self.participant_identity_job(cx, move |s| {
+                    crate::sync::jscal::set_calendar_default(s, None, Some(&id))
                 });
             }
             _ => {}
@@ -425,12 +769,18 @@ impl MailApp {
                             .iter()
                             .map(|(to, delivered, _)| {
                                 let what = match delivered.as_str() {
-                                    "yes" => "delivered",
+                                    "yes" => t!("jmap-extras-delivered"),
                                     "no" => t!("jmap-extras-not-delivered"),
                                     "queued" => t!("jmap-extras-on-its-way"),
                                     _ => t!("jmap-extras-sent-no-report"),
                                 };
-                                format!("{to}: {what}")
+                                // RFC 8621 §7: their read receipt said they
+                                // displayed it.
+                                if status.displayed.iter().any(|d| d.eq_ignore_ascii_case(to)) {
+                                    format!("{to}: {what}, {}", t!("jmap-extras-read"))
+                                } else {
+                                    format!("{to}: {what}")
+                                }
                             })
                             .collect();
                         if status.undo == "pending" {
@@ -446,6 +796,38 @@ impl MailApp {
                 };
                 this.deliveries.insert(id.clone(), text);
                 cx.notify();
+            },
+        );
+    }
+
+    /// Whether the open message's attachments can be kept in its JMAP
+    /// server's files.
+    pub(super) fn keeps_server_files(&self, m: &Mail) -> bool {
+        self.accounts
+            .iter()
+            .find(|a| a.id == m.account)
+            .is_some_and(|a| self.backend.jmap_keeps_files(a))
+    }
+
+    /// Keeps an attachment of the open message in its JMAP server's files.
+    pub(super) fn save_attachment_to_server(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(m) = self.selected_mail() else {
+            return;
+        };
+        let Some(part) = m.attachments().get(index).map(|x| x.part) else {
+            return;
+        };
+        let Some(a) = self.account_of(&m) else { return };
+        self.task(
+            cx,
+            move |b| b.save_attachment_to_server(&a, &m, part),
+            |this, result, cx| match result {
+                Ok(saved) => this.notice(
+                    t!("jmap-extras-kept-in-server-files", name = saved.name),
+                    false,
+                    cx,
+                ),
+                Err(e) => this.notice(format!("{e:#}"), true, cx),
             },
         );
     }
@@ -654,6 +1036,23 @@ impl MailApp {
         );
     }
 
+    /// Changes the calendar server's participant identities off the
+    /// window's thread; what went wrong shows as the calendar's error.
+    fn participant_identity_job(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(&crate::sync::jmap::Session) -> anyhow::Result<()> + Send + 'static,
+    ) {
+        self.task(
+            cx,
+            move |b| b.change_participant_identities(work),
+            |this, result, cx| {
+                this.calendar_error = result.err().map(|e| format!("{e:#}"));
+                cx.notify();
+            },
+        );
+    }
+
     fn server_identity_job(
         &mut self,
         a: Account,
@@ -677,4 +1076,29 @@ impl MailApp {
             },
         );
     }
+}
+
+/// What an identity sends with besides its name: its Reply-To, Bcc and
+/// whether it signs (one line), where it has any of them.
+fn identity_summary(identity: &crate::sync::jmap::Identity) -> Option<String> {
+    let listed = |list: &Option<Vec<crate::sync::jmap::Address>>| {
+        list.iter()
+            .flatten()
+            .map(|a| a.email().to_owned())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut parts = Vec::new();
+    let reply_to = listed(&identity.reply_to);
+    if !reply_to.is_empty() {
+        parts.push(t!("jmap-extras-replies-to", list = reply_to));
+    }
+    let bcc = listed(&identity.bcc);
+    if !bcc.is_empty() {
+        parts.push(t!("jmap-extras-copies-to", list = bcc));
+    }
+    if !identity.text_signature.trim().is_empty() || !identity.html_signature.trim().is_empty() {
+        parts.push(t!("jmap-extras-signs").to_owned());
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
 }

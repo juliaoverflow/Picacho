@@ -26,6 +26,12 @@ storage-account-attachments = { $size } in messages with attachments
 # RFC 9208's DELETED-STORAGE: deleted mail the server keeps until it's expunged.
 storage-deleted-storage = { $size } of it is deleted mail the server still keeps.
 
+# RFC 9208's STATUS DELETED, where the server doesn't say their size.
+storage-deleted-messages = { $count ->
+        [one] { $shown } message on the server is marked deleted.
+       *[other] { $shown } messages on the server are marked deleted.
+    }
+
 # A server's largest mailboxes and their sizes, as "Inbox 1.2 GB · Archive 800 MB".
 storage-server-folders = On the server: { $folders }
 

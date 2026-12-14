@@ -354,6 +354,12 @@ impl Backend {
                 .all(|b| b.is_ascii_digit() || b == b'.'),
             t!("manage-large-invalid-imap-section")
         );
+        // Decoded by the server where it can (BINARY), a piece at a time.
+        if ext.binary
+            && let Some(written) = self.fetch_decoded_into(c, m, &leaf.section, out)?
+        {
+            return Ok(written);
+        }
         // Base64 (nearly every large attachment), quoted-printable and the
         // encodings that need none are decoded piece by piece as they
         // arrive and written on; any other is decoded whole.
@@ -443,6 +449,48 @@ impl Backend {
                 let decoded = decode_part(&raw, &leaf.encoding)?;
                 out.write_all(&decoded)?;
                 Ok(decoded.len() as u64)
+            }
+        }
+    }
+}
+
+impl Backend {
+    /// A part decoded by the server, `CHUNK` bytes at a time (`BINARY.PEEK
+    /// [section]<offset.CHUNK>`, RFC 3516), written to `out` as each comes.
+    /// Returns the decoded size, or `None` where the server can't decode
+    /// it, before anything was written.
+    fn fetch_decoded_into(
+        &self,
+        c: &mut Connection,
+        m: &Mail,
+        section: &str,
+        out: &mut dyn std::io::Write,
+    ) -> Result<Option<u64>> {
+        let mut written: u64 = 0;
+        loop {
+            let Some(piece) = crate::sync::transport::fetch_binary_range(
+                &mut c.session,
+                m.uid,
+                section,
+                written as usize,
+                CHUNK,
+            )?
+            else {
+                // Refused part-way: what was written can't be taken back.
+                ensure!(
+                    written == 0,
+                    t!("manage-large-the-message-no-longer-exists-on")
+                );
+                return Ok(None);
+            };
+            written += piece.len() as u64;
+            ensure!(
+                written <= MAX_PART as u64,
+                t!("manage-large-this-attachment-is-too-large")
+            );
+            out.write_all(&piece)?;
+            if piece.len() < CHUNK {
+                return Ok(Some(written));
             }
         }
     }

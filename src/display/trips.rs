@@ -349,7 +349,7 @@ impl MailApp {
                     .gap_2()
                     .border_b_1()
                     .border_color(rgb(c.border))
-                    .child(icon_el("plane", 15., c.accent))
+                    .child(icon_el("plane", 15., Hue::Sky.ink(c)))
                     .child(
                         div()
                             .flex_1()
@@ -556,7 +556,7 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(icon_el("plane", 16., c.accent))
+                    .child(icon_el("plane", 16., Hue::Sky.ink(c)))
                     .child(
                         div()
                             .text_size(c.ts(14.))
@@ -683,7 +683,7 @@ impl MailApp {
                     .border_color(rgb(c.border))
                     .bg(rgb(c.raised))
                     .rounded_t(px(radius_md()))
-                    .child(icon_el("luggage", 18., c.accent))
+                    .child(icon_el("luggage", 18., Hue::Sky.ink(c)))
                     .child(
                         div()
                             .flex_1()

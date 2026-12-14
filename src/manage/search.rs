@@ -119,6 +119,11 @@ enum Field {
     Before,
     /// Received at the time `value` (Unix seconds) or later.
     After,
+    /// Put in its folder before the time `value` (Unix seconds): its save
+    /// date (SAVEDATE, RFC 8514), else when it arrived.
+    SavedBefore,
+    /// Put in its folder at the time `value` (Unix seconds) or later.
+    SavedAfter,
     /// Bigger than `value` bytes.
     Larger,
     /// Smaller than `value` bytes.
@@ -184,6 +189,8 @@ impl Field {
                 | Self::Older
                 | Self::After
                 | Self::Before
+                | Self::SavedAfter
+                | Self::SavedBefore
                 | Self::Larger
                 | Self::Smaller
                 | Self::Folder
@@ -353,6 +360,14 @@ pub const OPERATORS: &[(&str, &str)] = &[
     ("older:", "Received longer ago (7d, 2w, 3m, 1y)"),
     ("after:", "Received on or after a date (2026-03-01)"),
     ("before:", "Received before a date (2026-04-01)"),
+    (
+        "saved-after:",
+        "Put in its folder on or after a date (2026-03-01)",
+    ),
+    (
+        "saved-before:",
+        "Put in its folder before a date (2026-04-01)",
+    ),
     ("larger:", "Bigger than a size (5M, 200K)"),
     ("smaller:", "Smaller than a size (5M, 200K)"),
 ];
@@ -369,6 +384,8 @@ pub struct ImapSearch {
     pub objectid: bool,
     /// Gmail's X-GM-EXT-1: X-GM-THRID is a search key.
     pub gmail: bool,
+    /// SAVEDATE (RFC 8514 §4): SAVEDBEFORE and SAVEDSINCE are search keys.
+    pub savedate: bool,
 }
 
 /// The language a server is asked in, for what it can't be asked to be
@@ -399,9 +416,14 @@ impl Dialect {
             Dialect::Imap(can) => match t.field {
                 Category | Folder | Account | Filename => false,
                 Thread => thread_criterion(&t.value, can).is_some(),
+                SavedBefore | SavedAfter => can.savedate,
                 _ => true,
             },
-            Dialect::Jmap => !matches!(t.field, Thread | Category | Folder | Account | Filename),
+            // JMAP keeps no save date (`receivedAt` is when it arrived).
+            Dialect::Jmap => !matches!(
+                t.field,
+                Thread | Category | Folder | Account | Filename | SavedBefore | SavedAfter
+            ),
             Dialect::Gmail => matches!(
                 t.field,
                 Any | From
@@ -1302,6 +1324,15 @@ fn imap_node(
     })
 }
 
+/// When a message was put in its folder: its save date (SAVEDATE), else
+/// when it arrived, as RFC 8514 §4 has servers answer without one.
+fn saved_at(m: &Mail) -> i64 {
+    match m.saved() {
+        0 => m.date,
+        saved => saved,
+    }
+}
+
 /// IMAP criteria for one term; `None` where IMAP can't ask it.
 fn imap_term(
     t: &Term,
@@ -1334,6 +1365,11 @@ fn imap_term(
             Field::Older => format!("BEFORE {}", imap_date(seconds())),
             Field::Before => format!("BEFORE {}", imap_day(t.number())),
             Field::After => format!("SINCE {}", imap_day(t.number())),
+            // RFC 8514 §4: a mailbox that keeps no save dates answers by
+            // INTERNALDATE, as `matches` does without one.
+            Field::SavedBefore if can.savedate => format!("SAVEDBEFORE {}", imap_day(t.number())),
+            Field::SavedAfter if can.savedate => format!("SAVEDSINCE {}", imap_day(t.number())),
+            Field::SavedBefore | Field::SavedAfter => return Ok(None),
             Field::Larger => format!("LARGER {}", size()),
             Field::Smaller => format!("SMALLER {}", size()),
             Field::From => format!("FROM {}", v()?),
@@ -1437,6 +1473,8 @@ fn jmap_term(t: &Term, smime_verify: bool) -> Option<Asked<serde_json::Value>> {
             // computer's categories, folders or accounts; those terms are
             // matched here, on what is found.
             Field::Thread | Field::Category | Field::Folder | Field::Account => return None,
+            // Nor a save date: matched here too.
+            Field::SavedBefore | Field::SavedAfter => return None,
             Field::Any => json!({ "text": v }),
             Field::Body => json!({ "body": v }),
             Field::From => json!({ "from": v }),
@@ -1752,6 +1790,8 @@ impl Term {
             Field::Older => m.date < ago(self.number()),
             Field::After => m.date >= self.number(),
             Field::Before => m.date < self.number(),
+            Field::SavedAfter => saved_at(m) >= self.number(),
+            Field::SavedBefore => saved_at(m) < self.number(),
             Field::Larger => i64::from(m.size) > self.number(),
             Field::Smaller => i64::from(m.size) < self.number(),
             Field::Folder => self.in_folder(m),
@@ -2085,7 +2125,8 @@ fn term(raw: &str, phrase: bool) -> Option<Node> {
             };
             return sign(leaf(field, seconds.to_string()));
         }
-        "before" | "after" | "since" | "on" | "date" => {
+        "before" | "after" | "since" | "on" | "date" | "saved-before" | "saved-after"
+        | "saved-since" | "saved-on" | "saved" => {
             if value.is_empty() {
                 return None;
             }
@@ -2093,12 +2134,17 @@ fn term(raw: &str, phrase: bool) -> Option<Node> {
                 return any();
             };
             let (start, end) = (day_start(first), day_start(next));
+            let (before, after) = if key.starts_with("saved") {
+                (Field::SavedBefore, Field::SavedAfter)
+            } else {
+                (Field::Before, Field::After)
+            };
             return sign(match key {
-                "before" => leaf(Field::Before, start.to_string()),
-                "after" | "since" => leaf(Field::After, start.to_string()),
+                "before" | "saved-before" => leaf(before, start.to_string()),
+                "after" | "since" | "saved-after" | "saved-since" => leaf(after, start.to_string()),
                 _ => Some(Node::And(vec![
-                    Node::Term(Term::new(Field::After, start.to_string())),
-                    Node::Term(Term::new(Field::Before, end.to_string())),
+                    Node::Term(Term::new(after, start.to_string())),
+                    Node::Term(Term::new(before, end.to_string())),
                 ])),
             });
         }
@@ -3386,5 +3432,42 @@ mod tests {
         let mut cleared = sent_with_file();
         cleared.set_bcc("");
         assert_eq!(cleared.bcc(), "");
+    }
+
+    #[test]
+    fn save_dates_are_asked_where_the_server_keeps_them() {
+        let quote = |s: &str| Ok(format!("\"{s}\""));
+        let s = Search::parse("saved-after:2026-03-01 saved-before:2026-04-01");
+        let can = ImapSearch {
+            savedate: true,
+            ..ImapSearch::default()
+        };
+        let asked = s.imap_criteria_with(&quote, can).unwrap();
+        assert!(
+            asked.starts_with("SAVEDSINCE ") && asked.contains(" SAVEDBEFORE "),
+            "{asked}"
+        );
+        // Elsewhere nothing is asked, and it's checked here.
+        assert_eq!(s.imap_criteria(&quote).unwrap(), "ALL");
+        assert!(s.jmap_conditions(false).is_empty());
+        // By when it was put in its folder, else when it arrived.
+        let march = day_start(days("2026-03-10").unwrap().0);
+        let january = day_start(days("2026-01-10").unwrap().0);
+        let mut m = Mail {
+            date: january,
+            ..Mail::default()
+        };
+        assert!(!s.matches(&m));
+        m.set_saved(march);
+        assert!(s.matches(&m));
+        let arrived = Mail {
+            date: march,
+            ..Mail::default()
+        };
+        assert!(s.matches(&arrived));
+        // One day.
+        assert!(Search::parse("saved:2026-03-10").matches(&m));
+        assert!(!Search::parse("saved:2026-03-11").matches(&m));
+        assert!(!Search::parse("saved-before:2026-03-10").matches(&m));
     }
 }

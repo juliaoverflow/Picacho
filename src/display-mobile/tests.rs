@@ -1430,6 +1430,7 @@ fn a_notification_opens_its_message_once_it_arrives(cx: &mut TestAppContext) {
             messages: Vec::new(),
             action: None,
             join: None,
+            link: None,
         };
         this.open_notified(target, w, cx)
     });

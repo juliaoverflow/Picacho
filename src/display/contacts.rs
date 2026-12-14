@@ -2,7 +2,7 @@
 //! own (from the sidebar), with its settings in Settings → Contacts. A
 //! CardDAV server (Fastmail, iCloud, Nextcloud, Radicale…) is read from, and
 //! vCard files can be imported and the whole book exported.
-use super::item_editors::{ItemForm, ItemKind, ItemMark};
+use super::item_editors::{ContactPgpChoice, ItemAction, ItemForm, ItemKind, ItemMark};
 use super::multi_input::MultiField;
 use super::*;
 
@@ -1008,7 +1008,20 @@ impl MailApp {
                 // A new one in the address book chosen.
                 let (source, book) = self.item_editors.contact_book.clone();
                 let new = uid.is_empty();
+                // Written where chosen or set: a card left at Proton's
+                // defaults is saved as it was.
+                let before = self.backend.proton_contact_pgp(&card, &book);
+                let pgp = self.item_editors.contact_pgp.take().filter(|p| {
+                    Some(*p) != before
+                        || p.encrypt.is_some()
+                        || p.sign.is_some()
+                        || p.scheme.is_some()
+                });
                 self.contacts_run(cx, move |b| {
+                    let card = match pgp {
+                        Some(pgp) if !card.group => b.with_contact_pgp(card, &pgp)?,
+                        _ => card,
+                    };
                     let saved = if new {
                         b.save_contact_in(card, &source, &book)
                     } else {
@@ -1295,8 +1308,102 @@ impl MailApp {
         if card.uid.is_empty() {
             self.item_editors.contact_book = self.backend.default_address_book();
         }
+        self.item_editors.contact_pgp = self
+            .backend
+            .proton_contact_pgp(&card, &self.item_editors.contact_book.1);
         self.contacts_error = None;
         self.contact_editing = Some(card.uid);
+    }
+
+    /// A Proton contact's sending preferences: whether mail to them is
+    /// encrypted and signed, and how, when it goes through Proton.
+    fn contact_pgp_rows(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        use crate::sync::proton::contact_pgp::Scheme;
+        let pgp = self.item_editors.contact_pgp?;
+        let c = self.colors();
+        let pick = |choice: ContactPgpChoice| Action::Items(ItemAction::ContactPgp(choice));
+        let three = |id: &str,
+                     current: Option<bool>,
+                     on: &str,
+                     off: &str,
+                     make: fn(Option<bool>) -> ContactPgpChoice| {
+            self.segmented(
+                id,
+                [
+                    (t!("contacts-pgp-default"), None),
+                    (on, Some(true)),
+                    (off, Some(false)),
+                ]
+                .into_iter()
+                .map(|(label, v)| (label.to_owned(), pick(make(v)), current == v))
+                .collect(),
+                cx,
+            )
+            .w_auto()
+        };
+        let schemes = self
+            .segmented(
+                "contact-pgp-scheme",
+                [
+                    (t!("contacts-pgp-default"), None),
+                    (t!("contacts-pgp-mime"), Some(Scheme::Mime)),
+                    (t!("contacts-pgp-inline"), Some(Scheme::Inline)),
+                ]
+                .into_iter()
+                .map(|(label, v)| {
+                    (
+                        label.to_owned(),
+                        pick(ContactPgpChoice::Scheme(v)),
+                        pgp.scheme == v,
+                    )
+                })
+                .collect(),
+                cx,
+            )
+            .w_auto();
+        let note = if pgp.pinned > 0 {
+            t!("contacts-pgp-pinned")
+        } else {
+            t!("contacts-pgp-pins")
+        };
+        Some(
+            div()
+                .id("contact-pgp")
+                .debug_selector(|| "contact-pgp".into())
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(c.ts(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(c.muted))
+                        .child(t!("contacts-pgp")),
+                )
+                .child(self.setting(
+                    t!("contacts-pgp-encrypt"),
+                    note,
+                    three(
+                        "contact-pgp-encrypt",
+                        pgp.encrypt,
+                        t!("contacts-pgp-always"),
+                        t!("contacts-pgp-never"),
+                        ContactPgpChoice::Encrypt,
+                    ),
+                ))
+                .child(self.setting(
+                    t!("contacts-pgp-sign"),
+                    "",
+                    three(
+                        "contact-pgp-sign",
+                        pgp.sign,
+                        t!("contacts-pgp-always"),
+                        t!("contacts-pgp-never"),
+                        ContactPgpChoice::Sign,
+                    ),
+                ))
+                .child(self.setting(t!("contacts-pgp-scheme"), "", schemes)),
+        )
     }
 
     /// The contact being added or edited, for its frame
@@ -1356,6 +1463,7 @@ impl MailApp {
                 MultiField::ContactEmails,
                 t!("contacts-email-addresses"),
             ))
+            .children(self.contact_pgp_rows(cx))
             .children(self.contact_crm_rows(uid, cx))
             .child(multi(
                 MultiField::ContactPhones,
@@ -1918,9 +2026,11 @@ impl MailApp {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(icon_el("people", 16., c.accent))
+                        .child(icon_el("people", 16., Hue::Violet.ink(c)))
                         .into_any_element(),
-                    None => avatar(&initials(&name), 34., name.len(), c).into_any_element(),
+                    None => {
+                        avatar(&initials(&name), 34., person_index(&name), c).into_any_element()
+                    }
                 };
                 list = list.child(
                     div()

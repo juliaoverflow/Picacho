@@ -240,6 +240,7 @@ impl MailApp {
                         messages: Vec::new(),
                         action: None,
                         join: None,
+                        link: None,
                     },
                     w,
                     cx,

@@ -635,6 +635,7 @@ impl MailApp {
         &self,
         id: &'static str,
         icon: &'static str,
+        hue: Hue,
         title: &str,
         meta: Option<String>,
     ) -> Stateful<Div> {
@@ -658,7 +659,7 @@ impl MailApp {
                     .gap_2()
                     .border_b_1()
                     .border_color(rgb(c.border))
-                    .child(icon_el(icon, 15., c.accent))
+                    .child(icon_el(icon, 15., hue.ink(c)))
                     .child(
                         div()
                             .flex_1()
@@ -759,7 +760,8 @@ impl MailApp {
                 last_day = Some(day);
                 body = body.child(self.overview_subhead(day_name(day, today)));
             }
-            let color = super::calendar_views::parse_color(&e.calendar_color).unwrap_or(c.accent);
+            let color = super::calendar_views::parse_color(&e.calendar_color)
+                .unwrap_or(super::calendar_views::first_calendar_color(c));
             let time = if e.all_day {
                 t!("overview-all-day").to_owned()
             } else {
@@ -900,6 +902,7 @@ impl MailApp {
             .overview_card(
                 "overview-coming-up",
                 "calendar",
+                Hue::Red,
                 t!("overview-coming-up"),
                 None,
             )
@@ -968,7 +971,7 @@ impl MailApp {
                 .child(avatar(
                     &crate::manage::model::initials(&to),
                     28.,
-                    avatar_index(&to),
+                    person_index(&to),
                     c,
                 ))
                 .child(
@@ -1033,6 +1036,7 @@ impl MailApp {
             self.overview_card(
                 "overview-waiting",
                 "waiting",
+                Hue::Blue,
                 t!("overview-waiting-for-replies"),
                 Some(meta),
             )
@@ -1101,6 +1105,7 @@ impl MailApp {
             .overview_card(
                 "overview-activity",
                 "chart-column",
+                Hue::Indigo,
                 t!("overview-inbox-activity"),
                 Some(t!("overview-last-two-weeks").to_owned()),
             )
@@ -1211,7 +1216,7 @@ impl MailApp {
                             .child(avatar(
                                 &crate::manage::model::initials(name),
                                 24.,
-                                avatar_index(name),
+                                person_index(name),
                                 c,
                             ))
                             .child(
@@ -1265,12 +1270,6 @@ pub(super) fn trend(this_week: usize, last_week: usize) -> Option<(bool, u32)> {
     }
     let change = (this_week as f64 - last_week as f64) / last_week as f64 * 100.;
     Some((change >= 0., change.abs().round().min(999.) as u32))
-}
-
-/// An avatar's color, the same for the same name.
-fn avatar_index(name: &str) -> usize {
-    name.bytes()
-        .fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize))
 }
 
 /// The local day an event falls on (an all-day event's own date).

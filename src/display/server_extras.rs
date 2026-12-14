@@ -13,9 +13,16 @@
 //! (`diagnostics::checks::check_domain`). Each shows only where the server
 //! offers it, the domain's only for accounts at a domain of their own.
 use super::*;
-use crate::manage::backend::KeptSearch;
+use crate::manage::backend::{KeptSearch, LiveEvent, LiveQuery};
 use crate::manage::model::{Folder, Service};
 use std::time::{Duration, Instant};
+
+/// The most quota roots an account's Settings lists (servers have one or
+/// two).
+const MAX_SHOWN_ROOTS: usize = 8;
+/// The largest storage limit that can be typed, in MB: 1 PB, past any
+/// mailbox.
+const MAX_LIMIT_MB: u64 = 1 << 30;
 
 /// The most searches kept on the server the filter menu offers.
 const MENU_KEPT_SEARCHES: usize = 30;
@@ -55,6 +62,22 @@ pub(super) struct ServerOrder {
     pub asked: Instant,
 }
 
+/// A list kept current by its server (`MailApp::keep_list_live`): one
+/// account's folder, in the server's order or as a server search found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct LiveKey {
+    pub account: String,
+    pub mailbox: Mailbox,
+    pub query: LiveQuery,
+}
+
+/// What a live list told, made ready off the window's thread.
+enum LiveNews {
+    Ranks(list_sort::ServerRanks),
+    Matches,
+    Unsupported,
+}
+
 /// What the reader knows of a message's note.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum NoteState {
@@ -83,6 +106,11 @@ pub(super) struct AccountExtras {
     pub kept_searches: Option<Result<Vec<KeptSearch>, String>>,
     /// They're being read.
     pub kept_loading: bool,
+    /// Every link the server authorized was revoked (RESETKEY).
+    pub links_revoked: bool,
+    /// The inbox's quota roots and their limits, once shown, or why they
+    /// couldn't be.
+    pub quota_roots: Option<Result<Vec<crate::sync::transport::QuotaRoot>, String>>,
     /// Work running for the account.
     pub busy: bool,
 }
@@ -110,11 +138,31 @@ pub(super) enum ExtraAction {
     TakeRelayed(String),
     /// Checks the account's own domain's health.
     CheckDomainHealth(String),
+    /// Revokes every link the account's server authorized (URLAUTH).
+    RevokeLinks(String),
+    /// Reads the account's storage limits (its quota roots).
+    ShowStorageLimits(String),
+    /// Sets a quota root's storage limit as typed, or lifts it (empty):
+    /// (account, root).
+    SetStorageLimit(String, String),
     /// The open message's note: edit, save as typed, remove, cancel.
     EditNote(String),
     SaveNote,
     RemoveNote,
     CancelNote,
+}
+
+/// A storage limit typed in MB as KiB for SETQUOTA: `None` (lifted) when
+/// empty, refused unless a whole number from 1 to `MAX_LIMIT_MB`.
+fn storage_limit_kib(typed: &str) -> Result<Option<u64>, ()> {
+    if typed.is_empty() {
+        return Ok(None);
+    }
+    let mb: u64 = typed.parse().map_err(|_| ())?;
+    if !(1..=MAX_LIMIT_MB).contains(&mb) {
+        return Err(());
+    }
+    Ok(Some(mb * 1024))
 }
 
 /// A note's text as kept: trimmed, none when empty.
@@ -330,7 +378,7 @@ impl MailApp {
 
     /// What the open list's server order would be for, where the list is
     /// sorted as the server can sort (`ListSort::server_sort`) and shows
-    /// one folder of an IMAP account not known to lack it. By subject or
+    /// one folder of an IMAP or JMAP account not known to lack it. By subject or
     /// size, which are ordered as well here, only while rows aren't
     /// listed yet (or the server's order is in use already, so the list
     /// doesn't change order as the last ones are filled).
@@ -344,8 +392,10 @@ impl MailApp {
             return None;
         }
         let a = self.server_searchable()?;
-        if !a.imap()
-            || a.incoming_host.is_empty()
+        // IMAP's SORT, or a JMAP server's Email/query `sort`.
+        let sorts = (a.imap() && !a.incoming_host.is_empty())
+            || a.provider == crate::manage::model::Provider::Jmap;
+        if !sorts
             || self
                 .server_order_unsupported
                 .contains(&(a.id.clone(), by.needs_display()))
@@ -460,8 +510,13 @@ impl MailApp {
             move |b| {
                 // The lookup table is made here, off the window's thread.
                 Ok(b.server_order(&a, &mailbox, by, descending)?.map(|order| {
-                    let ranks =
-                        list_sort::ServerRanks::new(&a.id, order.prefix, order.remote, &order.uids);
+                    let ranks = list_sort::ServerRanks::new(
+                        &a.id,
+                        order.prefix,
+                        order.remote,
+                        &order.uids,
+                        &order.ids,
+                    );
                     (ranks, order.complete)
                 }))
             },
@@ -490,6 +545,160 @@ impl MailApp {
                 cx.notify();
             },
         );
+    }
+
+    /// The list the open view wants kept current by its server, if any:
+    /// a server search of one IMAP folder shown (also while it's asked
+    /// again), else the server's order the list shows.
+    fn wanted_live(&self, cx: &Context<Self>) -> Option<LiveKey> {
+        if self.retired {
+            return None;
+        }
+        if let Some(s) = self.server_search.as_ref().filter(|s| {
+            s.error.is_none()
+                && Some(&s.account) == self.account.as_ref()
+                && s.mailbox == self.mailbox()
+                && !s.mailbox.folder().is_virtual()
+                && s.mailbox.folder() != Folder::Drafts
+                && !self.live_unsupported.contains(&(s.account.clone(), true))
+                && !self.account_blocked(&s.account)
+        }) {
+            let shown = match &s.filter {
+                Some(_) => self.search_open,
+                None => s.query == Self::value(&self.search, cx).trim(),
+            };
+            let imap = self
+                .accounts
+                .iter()
+                .any(|a| a.id == s.account && a.imap() && !a.incoming_host.is_empty());
+            if shown && imap {
+                return Some(LiveKey {
+                    account: s.account.clone(),
+                    mailbox: s.mailbox.clone(),
+                    query: LiveQuery::Search {
+                        query: s.query.clone(),
+                        filter: s.filter.clone(),
+                    },
+                });
+            }
+        }
+        let key = self.server_order_key()?;
+        let by = key.sort.server_sort()?;
+        let ordered = self
+            .server_order
+            .as_ref()
+            .is_some_and(|o| o.key == key && o.ranks.is_some() && !o.failed);
+        if !ordered
+            || self
+                .live_unsupported
+                .contains(&(key.account.clone(), false))
+        {
+            return None;
+        }
+        Some(LiveKey {
+            account: key.account,
+            mailbox: key.mailbox,
+            query: LiveQuery::Order {
+                by,
+                descending: key.sort.descending,
+            },
+        })
+    }
+
+    /// Keeps the list shown current through its server where it can
+    /// (CONTEXT=SORT and CONTEXT=SEARCH, RFC 5267: `Backend::keep_live`),
+    /// on a connection of its own, ending it when another list shows.
+    /// Looked at as the window draws: it compares, and asks the backend
+    /// only when the list changed.
+    pub(super) fn keep_list_live(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.wanted_live(cx);
+        let current = self.live_list.as_ref().map(|(key, _)| key);
+        if wanted.as_ref() == current && (wanted.is_none() || self.backend.keeps_live()) {
+            return;
+        }
+        // Ended first, so the new one never meets the old one's.
+        self.backend.stop_live();
+        self.live_list = None;
+        let Some(key) = wanted else {
+            return;
+        };
+        let Some(a) = self.accounts.iter().find(|a| a.id == key.account).cloned() else {
+            return;
+        };
+        self.live_lists += 1;
+        let number = self.live_lists;
+        let (news, mut heard) = futures::channel::mpsc::unbounded::<LiveNews>();
+        let account = a.id.clone();
+        self.backend
+            .keep_live(&a, key.mailbox.clone(), key.query.clone(), move |event| {
+                // The lookup table is made here, off the window's thread.
+                let told = match event {
+                    LiveEvent::Order(o) => LiveNews::Ranks(list_sort::ServerRanks::new(
+                        &account, o.prefix, o.remote, &o.uids, &o.ids,
+                    )),
+                    LiveEvent::Matches => LiveNews::Matches,
+                    LiveEvent::Unsupported => LiveNews::Unsupported,
+                };
+                drop(news.unbounded_send(told));
+            });
+        self.live_list = Some((key, number));
+        cx.spawn(async move |this, cx| {
+            use futures::StreamExt;
+            while let Some(told) = heard.next().await {
+                if this
+                    .update(cx, |this, cx| this.live_news(number, told, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// What the live list numbered `number` told.
+    fn live_news(&mut self, number: u64, told: LiveNews, cx: &mut Context<Self>) {
+        let Some((key, _)) = self.live_list.as_ref().filter(|(_, n)| *n == number) else {
+            return;
+        };
+        let key = key.clone();
+        match told {
+            LiveNews::Ranks(ranks) => {
+                let LiveQuery::Order { by, descending } = key.query else {
+                    return;
+                };
+                let Some(o) = self.server_order.as_mut().filter(|o| {
+                    o.key.account == key.account
+                        && o.key.mailbox == key.mailbox
+                        && o.key.sort.server_sort() == Some(by)
+                        && o.key.sort.descending == descending
+                }) else {
+                    return;
+                };
+                o.ranks = Some(ranks);
+                o.complete = true;
+                o.failed = false;
+                o.asked = Instant::now();
+                self.filter(cx);
+                cx.notify();
+            }
+            LiveNews::Matches => {
+                let Some(s) = self.server_search.as_ref().filter(|s| !s.running) else {
+                    return;
+                };
+                match s.filter.clone() {
+                    Some(name) => self.rerun_kept_search(s.account.clone(), name, cx),
+                    None => self.search_server(cx),
+                }
+            }
+            LiveNews::Unsupported => {
+                let search = matches!(key.query, LiveQuery::Search { .. });
+                self.live_unsupported.insert((key.account, search));
+                self.live_list = None;
+                self.backend.stop_live();
+                cx.notify();
+            }
+        }
     }
 
     /// Fills the store's record of when senders were first heard from
@@ -631,6 +840,31 @@ impl MailApp {
         if notes.server_searches {
             rows.push(self.kept_searches_row(a, &extras, cx));
         }
+        if notes.url_keys {
+            let caption = if extras.links_revoked {
+                t!("server-extras-links-revoked")
+            } else {
+                t!("server-extras-links-caption")
+            };
+            rows.push(
+                self.setting_row(
+                    t!("server-extras-links-to-your-mail"),
+                    caption,
+                    self.button(
+                        format!("revoke-links-{}", a.id),
+                        t!("server-extras-revoke-links"),
+                        "close",
+                        act(ExtraAction::RevokeLinks(a.id.clone())),
+                        false,
+                        cx,
+                    ),
+                )
+                .into_any_element(),
+            );
+        }
+        if notes.storage_limits {
+            rows.push(self.storage_limits_row(a, &extras, cx));
+        }
         let (etrn, atrn) = self.backend.relay_offer(&a.id);
         let domains = self.backend.relay_domains(&a.id);
         if etrn || atrn || !domains.is_empty() {
@@ -703,6 +937,99 @@ impl MailApp {
             rows.push(self.domain_health_row(a, &domain, &extras, cx));
         }
         rows
+    }
+
+    /// Settings' row for the storage limits the sign-in may set (QUOTASET):
+    /// a Show button, then each quota root with what it holds and allows,
+    /// a field for a new limit in MB (empty lifts it) and a Set button.
+    fn storage_limits_row(
+        &self,
+        a: &Account,
+        extras: &AccountExtras,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let c = self.colors();
+        let act = |action: ExtraAction| Action::ServerExtras(action);
+        let caption = match &extras.quota_roots {
+            Some(Ok(roots)) if roots.is_empty() => t!("server-extras-no-storage-limits"),
+            Some(Err(e)) => e.as_str(),
+            _ => t!("server-extras-storage-limits-caption"),
+        };
+        let mut row = div().flex().flex_col().gap_2().child(self.setting_row(
+            t!("server-extras-storage-limits"),
+            caption,
+            self.button(
+                format!("storage-limits-{}", a.id),
+                t!("server-extras-show"),
+                "list",
+                act(ExtraAction::ShowStorageLimits(a.id.clone())),
+                false,
+                cx,
+            ),
+        ));
+        if let Some(Ok(roots)) = &extras.quota_roots
+            && !roots.is_empty()
+        {
+            row = row.child(
+                div()
+                    .id("storage-limit-mb")
+                    .debug_selector(|| "storage-limit-mb".into())
+                    .w(px(140.))
+                    .max_w_full()
+                    .child(field(
+                        Input::new(self.storage_limit_input.shown(cx)),
+                        c,
+                        extras.busy,
+                    )),
+            );
+            row = row.children(
+                roots
+                    .iter()
+                    .take(MAX_SHOWN_ROOTS)
+                    .enumerate()
+                    .map(|(i, root)| {
+                        let name = if root.name.is_empty() {
+                            t!("server-extras-whole-account").to_owned()
+                        } else {
+                            root.name.clone()
+                        };
+                        let now = match root.quota.filter(|q| q.limit_kib > 0) {
+                            Some(q) => t!(
+                                "server-extras-storage-limit-now",
+                                used = super::storage::size_text(q.used_kib.saturating_mul(1024)),
+                                limit = super::storage::size_text(q.limit_kib.saturating_mul(1024))
+                            ),
+                            None => t!("server-extras-no-storage-limit").to_owned(),
+                        };
+                        div()
+                            .id(SharedString::from(format!("quota-root-{i}")))
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .text_size(c.ts(12.))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(name),
+                            )
+                            .child(div().min_w_0().text_color(rgb(c.muted)).child(now))
+                            .child(self.button(
+                                format!("storage-limit-set-{}-{i}", a.id),
+                                t!("server-extras-set-limit"),
+                                "check",
+                                act(ExtraAction::SetStorageLimit(
+                                    a.id.clone(),
+                                    root.name.clone(),
+                                )),
+                                false,
+                                cx,
+                            ))
+                    }),
+            );
+        }
+        row.into_any_element()
     }
 
     /// Settings' row for the account's domain's health: a Check button,
@@ -1373,6 +1700,59 @@ impl MailApp {
                 );
             }
             ExtraAction::CheckDomainHealth(id) => self.check_domain_health(&id, cx),
+            ExtraAction::RevokeLinks(id) => {
+                let key = id.clone();
+                self.extras_job(
+                    &id,
+                    cx,
+                    move |b, a| b.reset_url_keys(&a),
+                    move |this, (), cx| {
+                        this.account_extras.entry(key).or_default().links_revoked = true;
+                        this.notice(t!("server-extras-links-revoked"), false, cx);
+                    },
+                );
+            }
+            ExtraAction::ShowStorageLimits(id) => {
+                let key = id.clone();
+                let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
+                    return;
+                };
+                self.task(
+                    cx,
+                    move |b| b.quota_roots(&a),
+                    move |this, result, cx| {
+                        this.account_extras.entry(key).or_default().quota_roots =
+                            Some(result.map_err(|e| format!("{e:#}")));
+                        cx.notify();
+                    },
+                );
+            }
+            ExtraAction::SetStorageLimit(id, root) => {
+                let typed = Self::value(&self.storage_limit_input, cx).trim().to_owned();
+                let kib = match storage_limit_kib(&typed) {
+                    Ok(kib) => kib,
+                    Err(()) => {
+                        self.notice(t!("server-extras-write-a-limit-in-mb"), true, cx);
+                        return;
+                    }
+                };
+                Self::set(&self.storage_limit_input, "", w, cx);
+                let key = id.clone();
+                self.extras_job(
+                    &id,
+                    cx,
+                    move |b, a| b.set_storage_limit(&a, &root, kib),
+                    move |this, root, cx| {
+                        let extras = this.account_extras.entry(key).or_default();
+                        if let Some(Ok(roots)) = &mut extras.quota_roots
+                            && let Some(r) = roots.iter_mut().find(|r| r.name == root.name)
+                        {
+                            *r = root;
+                        }
+                        this.notice(t!("server-extras-storage-limit-set"), false, cx);
+                    },
+                );
+            }
             ExtraAction::EditNote(id) => {
                 let text = match self.message_notes.get(&id) {
                     Some(NoteState::Loaded(n)) => n.clone().unwrap_or_default(),
@@ -1712,6 +2092,7 @@ mod tests {
                     format!("{id}:INBOX:9:"),
                     "INBOX".into(),
                     &uids,
+                    &[],
                 )),
                 complete: true,
                 running: false,
@@ -1728,6 +2109,21 @@ mod tests {
                 .collect();
             assert_eq!(listed, uids);
             assert!(this.server_ordered());
+            // Kept current by the server where it can (CONTEXT=SORT); not
+            // once it said it can't.
+            let live = this.wanted_live(cx).expect("an order to keep current");
+            assert_eq!(live.account, id);
+            assert_eq!(live.mailbox, Mailbox::from(Folder::Inbox));
+            assert_eq!(
+                live.query,
+                LiveQuery::Order {
+                    by: crate::sync::transport::SortBy::Sender,
+                    descending: false
+                }
+            );
+            this.live_unsupported.insert((id.clone(), false));
+            assert!(this.wanted_live(cx).is_none());
+            this.live_unsupported.clear();
             // Nothing missing: the server isn't asked again.
             assert!(this.server_order_check);
             this.fetch_server_order(cx);
@@ -1787,6 +2183,20 @@ mod tests {
         assert_eq!(MailApp::kept_search_label(&k), "On the Server: work");
         k.shared = true;
         assert_eq!(MailApp::kept_search_label(&k), "Shared on the Server: work");
+    }
+
+    #[test]
+    fn storage_limits_are_typed_in_whole_mb() {
+        assert_eq!(storage_limit_kib(""), Ok(None));
+        assert_eq!(storage_limit_kib("2048"), Ok(Some(2048 * 1024)));
+        for bad in ["0", "-1", "1.5", "2 GB", "99999999999999999999"] {
+            assert_eq!(storage_limit_kib(bad), Err(()), "{bad}");
+        }
+        assert_eq!(
+            storage_limit_kib(&MAX_LIMIT_MB.to_string()),
+            Ok(Some(MAX_LIMIT_MB * 1024))
+        );
+        assert_eq!(storage_limit_kib(&(MAX_LIMIT_MB + 1).to_string()), Err(()));
     }
 
     #[test]

@@ -123,7 +123,8 @@ pub(super) fn remote_folders(folders: &[tuta::Folder]) -> Vec<RemoteFolder> {
             name: f.path.clone(),
             label: f.path.rsplit('/').next().unwrap_or(&f.path).to_owned(),
             depth: f.depth,
-            nestable: true,
+            // A shared mailbox's Inbox, Sent… hold no folders here.
+            nestable: !f.system,
             subscribed: None,
         })
         .collect()
@@ -288,7 +289,7 @@ impl Backend {
         Ok(account)
     }
     /// The account's Tuta session, resumed on first use, then kept.
-    fn tuta_session(&self, a: &Account) -> Result<Arc<Session>> {
+    pub(super) fn tuta_session(&self, a: &Account) -> Result<Arc<Session>> {
         if let Some(s) = self.tuta.lock().unwrap().get(&a.id) {
             return Ok(s.clone());
         }
@@ -344,6 +345,7 @@ impl Backend {
     pub(super) fn forget_tuta(&self, a: &Account) {
         // Its push identifier first, while the session can still remove it.
         self.tuta_push_forget(a);
+        self.forget_tuta_subscriptions(&a.id);
         self.tuta.lock().unwrap().remove(&a.id);
         if let Ok(secret) = self.saved_credentials(&a.id) {
             tuta::sign_out(&secret.tuta());
@@ -457,7 +459,20 @@ impl Backend {
             let folder = folder_for(&folders, mailbox)?;
             let since = (a.sync.days > 0)
                 .then(|| chrono::Utc::now().timestamp() - i64::from(a.sync.days) * 86_400);
-            let (listed, complete) = s.list_all(&folder, limit, since)?;
+            let (mut listed, mut complete) = s.list_all(&folder, limit, since)?;
+            // New mail Tuta left for a client to sort (inbox rules, spam):
+            // sorted here while this client leads, then listed again.
+            if listed.iter().any(|m| m.process_needed) && s.processes_inbox() {
+                let contacts: std::collections::HashSet<String> = self
+                    .contact_emails()
+                    .into_iter()
+                    .map(|e| e.trim().to_lowercase())
+                    .collect();
+                if s.process_inbox(Some(&contacts)).unwrap_or(0) > 0 {
+                    (listed, complete) = s.list_all(&folder, limit, since)?;
+                }
+                self.populate_tuta_spam_training(a);
+            }
             let pre = Prefetched::new(
                 &self.store,
                 listed.iter().map(|m| row_id(a, &m.id)).collect(),
@@ -1020,6 +1035,18 @@ impl Backend {
     }
 }
 
+// Tuta's shared mailboxes.
+impl Backend {
+    /// The shared mailboxes the account's user is a member of: the name
+    /// each is listed by among the folders, and its addresses.
+    pub fn tuta_shared_mailboxes(&self, a: &Account) -> Result<Vec<(String, Vec<String>)>> {
+        ensure!(a.tuta(), t!("manage-tuta-not-tuta"));
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        self.with_tuta(a, |s| Ok(s.shared_mailboxes()))
+    }
+}
+
 // Snoozing, and Picacho's notes (`snooze`, `notes`).
 impl Backend {
     /// Picacho's folder at Tuta, or one inside it (`inside`), made with
@@ -1114,6 +1141,7 @@ impl Backend {
                     .into_iter()
                     .collect(),
                 changed: 0,
+                by_server: false,
             });
         }
         self.save_snoozed(None, &a.id, &list)?;
@@ -1240,6 +1268,8 @@ mod tests {
             depth: path.matches('/').count(),
             kind: Some(kind),
             entries: format!("entries-{id}"),
+            shared: None,
+            system: false,
         }
     }
     fn folders() -> Vec<tuta::Folder> {

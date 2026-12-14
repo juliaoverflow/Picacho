@@ -1138,7 +1138,7 @@ impl MailApp {
                 }
                 State::Working { kind, .. } => (
                     "sparkle",
-                    BannerStyle::Filled,
+                    BannerStyle::Hued(Hue::Violet),
                     if *kind == Kind::Thread {
                         t!("summarize-working-thread")
                     } else {
@@ -1205,7 +1205,7 @@ impl MailApp {
                         .min(100);
                     (
                         "sparkle",
-                        BannerStyle::Filled,
+                        BannerStyle::Hued(Hue::Violet),
                         t!("summarize-downloading", model = model, percent = percent),
                         vec![spinner(14., c.muted).into_any_element()],
                     )

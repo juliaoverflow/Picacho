@@ -527,7 +527,7 @@ fn accent_palette(key: &str) -> (&'static str, u32, u32, u32, u32) {
         "pink" => ("pink", 0xa8336b, 0xf0a3c6, 0xf5dfe9, 0x53334a),
         "orange" => ("orange", 0xa64a12, 0xf2b07f, 0xf6e3d6, 0x553c2c),
         "graphite" => ("graphite", 0x444c59, 0xc2c9d4, 0xe3e6eb, 0x3a404b),
-        _ => ("green", 0x246846, 0x86cfaa, 0xdcebe2, 0x30463b),
+        _ => ("green", 0x1d6b47, 0x6fcf9d, 0xdcece3, 0x2c4138),
     }
 }
 

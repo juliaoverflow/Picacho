@@ -2442,6 +2442,7 @@ impl MailApp {
                                 messages: Vec::new(),
                                 action: None,
                                 join: None,
+                                link: None,
                             },
                             w,
                             cx,
@@ -2691,7 +2692,11 @@ impl MailApp {
                 )
                 .into_any_element(),
             );
-        } else if super::attachment_preview::previewable(a).is_some() {
+        } else if super::attachment_preview::previewable(a).is_some()
+            || self
+                .selected_ref()
+                .is_some_and(|m| self.server_previewable(m, a))
+        {
             // PDFs, text, code, tables and documents: shown inside
             // Picacho, read only, rather than opened in another app.
             buttons.push(

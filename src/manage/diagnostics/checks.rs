@@ -338,7 +338,7 @@ fn check_endpoint(endpoint: &Endpoint) -> EndpointCheck {
         })
         .map_err(|e| crate::sync::health::clip(&format!("{e:#}"), 600));
     let dane = dane::lookup(&endpoint.host, endpoint.port)
-        .map(|answer| dane_check(&answer, chain.as_ref()))
+        .map(|answer| dane_check(&answer, chain.as_ref(), &endpoint.host))
         .map_err(|e| crate::sync::health::clip(&format!("{e:#}"), 600));
     EndpointCheck {
         endpoint: endpoint.clone(),
@@ -347,14 +347,19 @@ fn check_endpoint(endpoint: &Endpoint) -> EndpointCheck {
     }
 }
 
-/// What `answer` says of the chain seen (and whether it verified as usual).
-fn dane_check(answer: &dane::Answer, chain: Option<&(Vec<Vec<u8>>, bool)>) -> DaneCheck {
+/// What `answer` says of the chain `host` showed (and whether it verified
+/// as usual).
+fn dane_check(
+    answer: &dane::Answer,
+    chain: Option<&(Vec<Vec<u8>>, bool)>,
+    host: &str,
+) -> DaneCheck {
     let verdict = match chain {
         _ if answer.validation == Validation::Bogus => DaneVerdict::Bogus,
         None if answer.records.is_empty() => DaneVerdict::NoRecords,
         None if answer.validation == Validation::Insecure => DaneVerdict::Unsigned,
         None => DaneVerdict::NotCompared,
-        Some((chain, pkix)) => match dane::verdict(answer, chain, *pkix) {
+        Some((chain, pkix)) => match dane::verdict(answer, chain, *pkix, host) {
             dane::Verdict::NoRecords => DaneVerdict::NoRecords,
             dane::Verdict::Unsigned => DaneVerdict::Unsigned,
             dane::Verdict::Bogus => DaneVerdict::Bogus,
@@ -1069,18 +1074,37 @@ mod tests {
             data: vec![7; 32],
         };
         assert_eq!(
-            dane_check(&answer(vec![], Validation::Secure), None).verdict,
+            dane_check(
+                &answer(vec![], Validation::Secure),
+                None,
+                "mail.example.com"
+            )
+            .verdict,
             DaneVerdict::NoRecords
         );
         assert_eq!(
-            dane_check(&answer(vec![record.clone()], Validation::Secure), None).verdict,
+            dane_check(
+                &answer(vec![record.clone()], Validation::Secure),
+                None,
+                "mail.example.com"
+            )
+            .verdict,
             DaneVerdict::NotCompared
         );
         assert_eq!(
-            dane_check(&answer(vec![record.clone()], Validation::Insecure), None).verdict,
+            dane_check(
+                &answer(vec![record.clone()], Validation::Insecure),
+                None,
+                "mail.example.com"
+            )
+            .verdict,
             DaneVerdict::Unsigned
         );
-        let checked = dane_check(&answer(vec![record], Validation::Bogus), None);
+        let checked = dane_check(
+            &answer(vec![record], Validation::Bogus),
+            None,
+            "mail.example.com",
+        );
         assert_eq!(checked.verdict, DaneVerdict::Bogus);
         assert_eq!(checked.dnssec, Dnssec::Bogus);
         assert_eq!(checked.records.len(), 1);

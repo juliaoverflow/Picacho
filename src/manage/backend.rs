@@ -104,6 +104,8 @@ pub mod storage;
 pub use detach::DetachTo;
 #[path = "extras.rs"]
 mod extras;
+#[path = "live_context.rs"]
+mod live_context;
 #[path = "mailbox_acl.rs"]
 pub mod mailbox_acl;
 #[path = "rule_ops.rs"]
@@ -129,8 +131,18 @@ mod pim_sharing;
 pub mod pim_sources;
 #[path = "proton.rs"]
 mod proton;
+#[path = "proton_apps.rs"]
+pub mod proton_apps;
+#[path = "proton_contacts.rs"]
+mod proton_contacts;
+#[path = "proton_extras.rs"]
+pub mod proton_extras;
+#[path = "proton_security.rs"]
+pub mod proton_security;
 #[path = "tuta.rs"]
 mod tuta;
+#[path = "tuta_filters.rs"]
+mod tuta_filters;
 pub use proton::ProtonDriveSharer;
 #[path = "proton_push.rs"]
 mod proton_push;
@@ -186,8 +198,9 @@ pub mod relay_push;
 #[path = "tuta_push.rs"]
 pub mod tuta_push;
 pub use crate::sync::fido::{Method as KeyMethod, NeedsPin, Prompt as KeyPrompt};
-pub use extras::{KeptSearch, ServerNotes};
+pub use extras::{KeptSearch, MailboxOrder, ServerNotes};
 pub use jmap::HeldSubmission;
+pub use live_context::{LiveEvent, LiveQuery};
 pub use proton::ProtonNext;
 #[cfg(test)]
 #[path = "dovecot_tests.rs"]
@@ -294,6 +307,12 @@ mod gmail_tests;
 #[cfg(test)]
 #[path = "graph_tests.rs"]
 mod graph_tests;
+#[cfg(test)]
+#[path = "imap_context_tests.rs"]
+mod imap_context_tests;
+#[cfg(test)]
+#[path = "imap_minor_tests.rs"]
+mod imap_minor_tests;
 #[cfg(test)]
 #[path = "jmap_tests.rs"]
 mod jmap_tests;
@@ -630,6 +649,12 @@ pub struct Backend {
     /// Whether each account's IMAP server has ACL, as last noted
     /// (`mailbox_acl`): kept here so connections don't read it back.
     acl_offers: Mutex<HashMap<String, bool>>,
+    /// Whether each account's IMAP server converts parts (CONVERT), as
+    /// last noted (`extras::note_convert_offer`).
+    convert_offers: Mutex<HashMap<String, bool>>,
+    /// The list the window shows, kept current by its server; see
+    /// `live_context.rs`.
+    live: Mutex<Option<live_context::Live>>,
     limits: Mutex<Limits>,
     /// Mailbox layouts by (account, mailbox key), from the latest search.
     layouts: Mutex<HashMap<(String, String), Layout>>,
@@ -753,6 +778,8 @@ impl Backend {
             event_locks: Mutex::new(HashMap::new()),
             connections: Mutex::new(HashMap::new()),
             acl_offers: Mutex::new(HashMap::new()),
+            convert_offers: Mutex::new(HashMap::new()),
+            live: Mutex::new(None),
             limits: Mutex::new(Limits::default()),
             layouts: Mutex::new(HashMap::new()),
             layout_revisions: Mutex::new(HashMap::new()),
@@ -1463,6 +1490,11 @@ impl Backend {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(id);
+        self.convert_offers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+        self.stop_live_of(id);
         self.layouts
             .lock()
             .unwrap()
@@ -2340,8 +2372,8 @@ impl Backend {
             if let Err(e) = self.follow_listed_renames(c, a, &names) {
                 eprintln!("Picacho: couldn't check for folders renamed elsewhere: {e:#}");
             }
-            let folders = custom_folders(&names);
-            let _ = self.store.save_folders(&a.id, &folders);
+            let _ = self.store.save_folders(&a.id, &custom_folders(&names));
+            let folders = shown_folders(&names);
             if folder == Folder::All {
                 return self.sync_all(c, a, &names, &folders, limit);
             }
@@ -2642,9 +2674,9 @@ impl Backend {
         let resync_from = state
             .as_ref()
             .filter(|s| c.enabled.qresync && s.days == a.sync.days && s.uid_next > 0)
-            .and_then(|s| s.modseq.map(|m| (s.validity, m)));
+            .and_then(|s| s.modseq.map(|m| (s.validity, m, s.exists)));
         let (selected, resync) = match resync_from {
-            Some((validity, modseq)) => {
+            Some((validity, modseq, exists)) => {
                 // The UIDs kept here (known-uids, RFC 7162 §3.2.5.1): only
                 // their removals are reported, not every UID ever removed.
                 let prefix = format!("{}:{remote}:{validity}:", a.id);
@@ -2655,7 +2687,23 @@ impl Backend {
                     .filter_map(|id| id.strip_prefix(&prefix)?.parse().ok())
                     .collect();
                 known.sort_unstable();
-                c.select_resync(remote, validity, modseq, &known)?
+                // Where the cache has the whole mailbox as last seen, the
+                // UIDs' places were their sequence numbers (seq-match-data).
+                let numbered = known.len() == exists as usize;
+                match c.select_resync(remote, validity, modseq, &known, numbered) {
+                    // A server refusing QRESYNC's parameters: a plain
+                    // SELECT, then the changes and removals asked with
+                    // UID FETCH (CHANGEDSINCE … VANISHED) below.
+                    Err(e)
+                        if matches!(
+                            e.downcast_ref::<imap::error::Error>(),
+                            Some(imap::error::Error::No(_) | imap::error::Error::Bad(_))
+                        ) =>
+                    {
+                        (c.select(remote)?, None)
+                    }
+                    result => result?,
+                }
             }
             None => (c.select(remote)?, None),
         };
@@ -2698,17 +2746,24 @@ impl Backend {
         } else {
             Vec::new()
         };
-        // Without removals, the count grows by exactly the new messages.
-        // QRESYNC lists removals instead, so the count needn't add up.
-        if resync.is_none() && selected.exists != state.exists.saturating_add(fresh.len() as u32) {
-            return self.full_sync(c, a, mailbox, remote, &selected, false, limit);
-        }
-        let prefix = format!("{}:{remote}:{validity}:", a.id);
         let Extensions {
             condstore, gmail, ..
         } = c.extensions()?;
+        // With QRESYNC on, a CHANGEDSINCE fetch lists removals too
+        // (VANISHED), as a resynchronizing SELECT does.
+        let fetch_vanished =
+            c.enabled.qresync && condstore && state.modseq.is_some() && selected.modseq.is_some();
+        // Without removals, the count grows by exactly the new messages.
+        // QRESYNC lists removals instead, so the count needn't add up.
+        if resync.is_none()
+            && !fetch_vanished
+            && selected.exists != state.exists.saturating_add(fresh.len() as u32)
+        {
+            return self.full_sync(c, a, mailbox, remote, &selected, false, limit);
+        }
+        let prefix = format!("{}:{remote}:{validity}:", a.id);
         let items = flag_items(gmail);
-        let (vanished, resynced) = match resync {
+        let (mut vanished, resynced) = match resync {
             Some(r) => (r.vanished, Some(r.changed)),
             None => (Vec::new(), None),
         };
@@ -2719,7 +2774,9 @@ impl Backend {
                 if new == old {
                     Vec::new()
                 } else {
-                    c.fetch_rows("1:*", &format!("{items} (CHANGEDSINCE {old})"))?
+                    let (rows, gone) = c.fetch_changes(items, old)?;
+                    vanished = gone;
+                    rows
                 }
             }
             _ => {
@@ -3230,7 +3287,7 @@ impl Backend {
         let mut result = self.list_uids(c, a, folder, remote, validity, &unknown)?;
         let gmail = c.extensions()?.gmail;
         for chunk in known.chunks(c.batch(500, false)) {
-            for row in uid_fetch_rows(&mut c.session, &uid_ranges(chunk), flag_items(gmail))? {
+            for row in c.fetch_rows(&uid_ranges(chunk), flag_items(gmail))? {
                 // Unsolicited updates for other messages are not part of this.
                 if !chunk.contains(&row.uid) || row.flags.is_none() {
                     continue;
@@ -3315,7 +3372,8 @@ impl Backend {
         result.sort_by(Mail::newest_first);
         Ok(result)
     }
-    /// Lists messages by UID, 100 per request.
+    /// Lists messages by UID, 100 per request (fewer where the server
+    /// limits how many one command names: MESSAGELIMIT, RFC 9738).
     fn list_uids(
         &self,
         c: &mut Connection,
@@ -3326,7 +3384,7 @@ impl Backend {
         uids: &[u32],
     ) -> Result<Vec<Mail>> {
         let mut result = Vec::new();
-        for chunk in uids.chunks(100) {
+        for chunk in uids.chunks(c.batch(100, false)) {
             result.extend(self.list_messages(
                 c,
                 a,
@@ -3360,7 +3418,9 @@ impl Backend {
         let gmail = ext.gmail;
         // Where the server has them: its thread and message ids (Gmail's,
         // or OBJECTID's), a preview before the body downloads, and when the
-        // message was put here.
+        // message was put here. The preview is LAZY (RFC 8970 §3.1): one the
+        // server hasn't made yet comes as NIL rather than holding up the
+        // listing, and the snippet comes with the body instead.
         let items = format!(
             "(UID FLAGS RFC822.SIZE INTERNALDATE{}{}{}{} {LIST_HEADERS})",
             if gmail {
@@ -3373,10 +3433,12 @@ impl Backend {
             } else {
                 ""
             },
-            if ext.preview { " PREVIEW" } else { "" },
+            if ext.preview { " PREVIEW (LAZY)" } else { "" },
             if ext.savedate { " SAVEDATE" } else { "" },
         );
-        let rows = uid_fetch_rows(&mut c.session, set, &items)?;
+        // Taken up where a server limiting how many messages one command
+        // names (MESSAGELIMIT, RFC 9738) stopped.
+        let rows = c.fetch_rows(set, &items)?;
         let mut result: Vec<Mail> = Vec::new();
         let mut bytes = 0;
         for row in rows {
@@ -4735,9 +4797,10 @@ impl Backend {
     }
     /// Whether the account's server keeps a subscription on each folder
     /// that is read and changed folder by folder: JMAP (RFC 8621 §2:
-    /// `isSubscribed`).
+    /// `isSubscribed`) and IMAP (SUBSCRIBE, UNSUBSCRIBE and LSUB, RFC 3501
+    /// §6.3.6–6.3.9).
     pub fn can_subscribe_folders(a: &Account) -> bool {
-        a.provider == Provider::Jmap
+        a.provider == Provider::Jmap || a.imap()
     }
     /// Moves one of the account's own folders under `parent` (another of
     /// its own), or (`None`) to the top; the folders inside it go with it,
@@ -4794,7 +4857,7 @@ impl Backend {
         let _operation = lock.lock().unwrap();
         let result = self.online(
             a,
-            |_| bail!(t!("manage-jmap-only-jmap-folders-are-subscribed-to")),
+            |c| self.subscribe_folder_imap(c, a, name, subscribed),
             || self.subscribe_folder_jmap(a, name, subscribed),
         );
         match result {
@@ -4813,7 +4876,74 @@ impl Backend {
         );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
+        if a.imap() {
+            return self.with_imap(a, |c| {
+                let subscribed = Self::subscribed_imap(c)?;
+                Ok(custom_folders(c.names(false)?)
+                    .into_iter()
+                    .filter(|f| subscribed.contains(&f.name))
+                    .map(|f| f.name)
+                    .collect())
+            });
+        }
         self.subscribed_folders_jmap(a)
+    }
+    /// The folders subscribed to over IMAP (LSUB), as the cache names them.
+    fn subscribed_imap(c: &mut Connection) -> Result<HashSet<String>> {
+        let utf8 = c.enabled.utf8;
+        let ext = c.extensions()?;
+        Ok(
+            subscribed_names(&mut c.session, ext.rev2, ext.mailbox_referrals)?
+                .iter()
+                .map(|n| crate::sync::transport::cache_name(n, utf8))
+                .collect(),
+        )
+    }
+    /// Subscribes to one of the account's own IMAP folders, or not
+    /// (SUBSCRIBE, UNSUBSCRIBE), even where the list here says so already:
+    /// another app may have changed it. Returns the account's folders
+    /// afterwards, each saying whether it is subscribed to. Callers hold
+    /// the lock.
+    fn subscribe_folder_imap(
+        &self,
+        c: &mut Connection,
+        a: &Account,
+        name: &str,
+        subscribed: bool,
+    ) -> Result<Vec<RemoteFolder>> {
+        ensure!(
+            custom_folders(c.names(true)?)
+                .iter()
+                .any(|f| f.name == name),
+            t!(
+                "sync-imap-is-no-longer-on-the-server",
+                name = decode_name(name)
+            )
+        );
+        let wire = c.mailbox(name)?;
+        let label = decode_name(name);
+        allowed(
+            c.session.run_command_and_check_ok(format!(
+                "{} {wire}",
+                if subscribed {
+                    "SUBSCRIBE"
+                } else {
+                    "UNSUBSCRIBE"
+                }
+            )),
+            || t!("manage-backend-subscribe", label = label),
+        )?;
+        let mut folders = custom_folders(c.names(true)?);
+        // A listing that doesn't say (no LIST-EXTENDED): asked apart, so
+        // every folder's check is right, not only this one's.
+        if folders.iter().any(|f| f.subscribed.is_none()) {
+            let all = Self::subscribed_imap(c)?;
+            for f in &mut folders {
+                f.subscribed = Some(all.contains(&f.name));
+            }
+        }
+        self.store.save_folders(&a.id, &folders)?;
+        Ok(folders)
     }
     /// Folders renamed or moved: their layouts are laid out again from the
     /// store, under their new names.
@@ -5531,6 +5661,74 @@ impl Backend {
         }
         self.commit_change(&current, change, false)
     }
+    /// `UID STORE … (UNCHANGEDSINCE modseq) item` (RFC 7162 §3.1.3) on
+    /// `uids`, messages of `first`'s mailbox (selected): those the server
+    /// says changed since (`[MODIFIED …]`) are left as they are there and
+    /// their marks read into the cache, but for ones this replay changed
+    /// itself (`since.ours`), which get the change as asked. `refusable`:
+    /// a refusal is no error.
+    fn store_unchanged(
+        &self,
+        c: &mut Connection,
+        a: &Account,
+        first: &Mail,
+        uids: &[u32],
+        (item, modseq, refusable): (&str, u64, bool),
+        since: &mut offline::Since<'_>,
+    ) -> Result<()> {
+        let set = uid_ranges(uids);
+        let validity = first.id.rsplit(':').nth(1).unwrap_or_default().to_owned();
+        let key = |uid: u32| format!("{}:{validity}:{uid}", first.remote_folder);
+        let heard = match c.heard(&format!("UID STORE {set} (UNCHANGEDSINCE {modseq}) {item}")) {
+            Ok(heard) => heard,
+            Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) if refusable => {
+                return Ok(());
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let modified: Vec<u32> = crate::sync::transport::modified_uids(&heard)
+            .into_iter()
+            .filter(|uid| uids.contains(uid))
+            .collect();
+        let (again, theirs): (Vec<u32>, Vec<u32>) = modified
+            .iter()
+            .partition(|uid| since.ours.contains(&key(**uid)));
+        if !again.is_empty() {
+            let result = c
+                .session
+                .run_command_and_check_ok(format!("UID STORE {} {item}", uid_ranges(&again)));
+            if refusable {
+                optional(result)?;
+            } else {
+                result?;
+            }
+        }
+        since.ours.extend(
+            uids.iter()
+                .filter(|uid| !theirs.contains(uid))
+                .map(|uid| key(*uid)),
+        );
+        if theirs.is_empty() {
+            return Ok(());
+        }
+        let gmail = c.extensions()?.gmail;
+        let flags: Vec<store::FlagUpdate> = c
+            .fetch_rows(&uid_ranges(&theirs), flag_items(gmail))?
+            .iter()
+            .filter(|r| r.flags.is_some() && theirs.contains(&r.uid))
+            .map(|r| flag_update(r, gmail))
+            .collect();
+        let prefix = format!("{}:{}:{validity}:", a.id, first.remote_folder);
+        self.store.apply_changes(
+            &Mailbox::Remote(first.remote_folder.to_string()),
+            &a.id,
+            &prefix,
+            &[],
+            &flags,
+            &[],
+            None,
+        )
+    }
     /// Sends a change to the server, one command per mailbox and chunk;
     /// with `commit`, each acknowledged chunk is committed to the cache.
     fn change_remote(
@@ -5540,6 +5738,32 @@ impl Backend {
         current: &[Mail],
         change: Change,
         commit: bool,
+    ) -> Result<()> {
+        self.change_remote_with(c, a, current, change, commit, None)
+    }
+    /// A queued change sent to the server (`change_remote`, the cache
+    /// showing it already), its marks set only on messages unchanged
+    /// elsewhere since it was made (`since`; CONDSTORE's UNCHANGEDSINCE,
+    /// RFC 7162 §3.1.3): those another app changed meanwhile keep that,
+    /// and the cache takes their marks from the server.
+    fn change_remote_since(
+        &self,
+        c: &mut Connection,
+        a: &Account,
+        current: &[Mail],
+        change: Change,
+        since: Option<offline::Since<'_>>,
+    ) -> Result<()> {
+        self.change_remote_with(c, a, current, change, false, since)
+    }
+    fn change_remote_with(
+        &self,
+        c: &mut Connection,
+        a: &Account,
+        current: &[Mail],
+        change: Change,
+        commit: bool,
+        mut since: Option<offline::Since<'_>>,
     ) -> Result<()> {
         let target = match change {
             Change::Move(folder) => Some(c.standard_folder(a.provider, folder)?),
@@ -5577,6 +5801,16 @@ impl Backend {
         }
         for (first, uids) in groups {
             let selected = c.select_for(first)?;
+            // The HIGHESTMODSEQ the cache had seen of this mailbox when a
+            // queued change was made, where the server keeps them.
+            let unchanged_since = match &since {
+                Some(s) if c.extensions()?.condstore && selected.modseq.is_some() => s
+                    .seen
+                    .iter()
+                    .find(|x| x.mailbox == first.remote_folder && x.validity == selected.validity)
+                    .map(|x| x.modseq),
+                _ => None,
+            };
             // A pin the mailbox can't keep (read-only, no `w` right, or no
             // new keywords: PERMANENTFLAGS without \*) is kept on this
             // computer instead (`manage::pins`).
@@ -5689,56 +5923,60 @@ impl Backend {
                             .map(|_| ()),
                     )?;
                 }
+                // The STORE for a change of marks; conditional where a queued
+                // change says what the cache had seen (`unchanged_since`).
+                let mut store = |c: &mut Connection, item: String, refusable: bool| -> Result<()> {
+                    match (unchanged_since, since.as_mut()) {
+                        (Some(modseq), Some(since)) => self.store_unchanged(
+                            c,
+                            a,
+                            first,
+                            chunk,
+                            (&item, modseq, refusable),
+                            since,
+                        ),
+                        _ if refusable => {
+                            optional(
+                                c.session
+                                    .run_command_and_check_ok(format!("UID STORE {set} {item}")),
+                            )?;
+                            Ok(())
+                        }
+                        _ => Ok(c
+                            .session
+                            .run_command_and_check_ok(format!("UID STORE {set} {item}"))?),
+                    }
+                };
                 match change {
                     Change::Mark(mark) => {
                         let (flag, keyword) = mark.flag();
                         // Keywords stick only where the mailbox allows new
                         // ones; elsewhere the mark stays on this computer.
                         if !keyword || selected.keywords {
-                            optional(
-                                c.session
-                                    .uid_store(&set, format!("+FLAGS.SILENT ({flag})"))
-                                    .map(|_| ()),
-                            )?;
+                            store(c, format!("+FLAGS.SILENT ({flag})"), true)?;
                         }
                     }
                     Change::Read(read) => {
-                        c.session.uid_store(
-                            &set,
-                            if read {
-                                "+FLAGS.SILENT (\\Seen)"
-                            } else {
-                                "-FLAGS.SILENT (\\Seen)"
-                            },
-                        )?;
+                        let sign = if read { '+' } else { '-' };
+                        store(c, format!("{sign}FLAGS.SILENT (\\Seen)"), false)?;
                     }
                     Change::Star(star) => {
-                        c.session.uid_store(
-                            &set,
-                            if star {
-                                "+FLAGS.SILENT (\\Flagged)"
-                            } else {
-                                "-FLAGS.SILENT (\\Flagged)"
-                            },
-                        )?;
+                        let sign = if star { '+' } else { '-' };
+                        store(c, format!("{sign}FLAGS.SILENT (\\Flagged)"), false)?;
                     }
                     // Kept on this computer once committed, below.
                     Change::Pin(_) if pin_here => {}
                     Change::Pin(pin) => {
                         let sign = if pin { '+' } else { '-' };
-                        c.session
-                            .uid_store(&set, format!("{sign}FLAGS.SILENT ({PINNED_KEYWORD})"))?;
+                        store(c, format!("{sign}FLAGS.SILENT ({PINNED_KEYWORD})"), false)?;
                     }
                     Change::Label(_, add) => {
                         let label = label.as_deref().unwrap_or_default();
                         let sign = if add { '+' } else { '-' };
                         if gmail {
-                            c.session.run_command_and_check_ok(format!(
-                                "UID STORE {set} {sign}X-GM-LABELS ({label})"
-                            ))?;
+                            store(c, format!("{sign}X-GM-LABELS ({label})"), false)?;
                         } else {
-                            c.session
-                                .uid_store(&set, format!("{sign}FLAGS.SILENT ({label})"))?;
+                            store(c, format!("{sign}FLAGS.SILENT ({label})"), false)?;
                         }
                     }
                     Change::Move(_) | Change::MoveTo(_) => {
@@ -6165,7 +6403,19 @@ impl Backend {
                 .map(|c| c.join().ok().flatten())
                 .collect()
         });
-        if let Some(plan) = checked.into_iter().flatten().next() {
+        if let Some((i, plan)) = checked
+            .into_iter()
+            .enumerate()
+            .find_map(|(i, p)| p.map(|p| (i, p)))
+        {
+            // Proton asks the sender itself, from its own servers.
+            if a.provider == Provider::Proton
+                && let crate::manage::subscriptions::Method::OneClick(url) = &plan.method
+                && let Some(m) = messages.get(i)
+                && let Some(id) = proton::proton_id(a, m)
+            {
+                proton_extras::note_one_click(url, &a.id, id);
+            }
             return Ok(plan);
         }
         let latest = messages
@@ -6181,6 +6431,16 @@ impl Backend {
         plan: &crate::manage::subscriptions::Plan,
     ) -> Result<crate::manage::subscriptions::Outcome> {
         let _route = crate::sync::proxy::scope(&a.id);
+        // A one-click request Proton makes from its servers, so the sender
+        // doesn't see this device; asked from here where Proton can't.
+        if a.provider == Provider::Proton
+            && plan.verified
+            && let crate::manage::subscriptions::Method::OneClick(url) = &plan.method
+            && let Some(message) = proton_extras::one_click_message(url, &a.id)
+            && self.proton_unsubscribe(a, &message).is_ok()
+        {
+            return Ok(crate::manage::subscriptions::Outcome::Done);
+        }
         crate::manage::subscriptions::unsubscribe(plan, &a.id, |d| self.send(a, d))
     }
     /// Sends the scheduled draft `id` if it is due. The window and the
@@ -6266,8 +6526,9 @@ impl Backend {
         let Some(at) = d.send_at.filter(|t| *t > now + 60) else {
             return Ok(false);
         };
-        // Exchange holds scheduled mail (deferred delivery); Gmail's API can't.
-        if !a.server_send_later || a.provider == Provider::Proton || a.tuta() || a.gmail_api() {
+        // Exchange and Proton hold scheduled mail (deferred delivery);
+        // Gmail's API and Tuta's can't.
+        if !a.server_send_later || a.tuta() || a.gmail_api() {
             return Ok(false);
         }
         match self.send_held(a, &d, Some(at)) {
@@ -6737,7 +6998,7 @@ impl Backend {
                     receipts: d.asks_delivery_receipt(a).then(|| d.id.clone()),
                     hold_until,
                     deliver_by: crate::sync::smtp::DeliverBy::of(a),
-                    ..Default::default()
+                    ..Self::jmap_envelope_options(a, d)
                 };
                 if let Some(at) = hold_until {
                     let ahead = (at - chrono::Utc::now().timestamp()).max(0) as u64;
@@ -6746,12 +7007,12 @@ impl Backend {
                         return Err(crate::sync::smtp::NoServerHold.into());
                     }
                 }
-                let (raw, receipts) = self.send_jmap_bcc_apart(a, d, &options)?;
+                let (raw, receipts, tracking) = self.send_jmap_bcc_apart(a, d, &options)?;
                 filed_already = true;
                 crate::sync::smtp::Delivered {
                     raw,
                     receipts_unsupported: d.asks_delivery_receipt(a) && !receipts,
-                    tracking: Vec::new(),
+                    tracking,
                     etrn: false,
                     atrn: false,
                 }
@@ -6791,6 +7052,7 @@ impl Backend {
                     .map(|f| f.to_string())
                     .with_context(|| t!("manage-backend-the-message-has-no-sender"))?;
                 let to: Vec<String> = envelope.to().iter().map(|t| t.to_string()).collect();
+                let mut jmap_tracking = Vec::new();
                 let receipts = if a.provider == Provider::Jmap {
                     // Encryption all the way and delivery reports, as SMTP
                     // asks for them, where the JMAP server can.
@@ -6799,7 +7061,8 @@ impl Backend {
                         receipts: d.asks_delivery_receipt(a).then(|| d.id.clone()),
                         hold_until,
                         deliver_by: crate::sync::smtp::DeliverBy::of(a),
-                        ..Default::default()
+                        from_parts: true,
+                        ..Self::jmap_envelope_options(a, d)
                     };
                     if let Some(at) = hold_until {
                         let ahead = (at - chrono::Utc::now().timestamp()).max(0) as u64;
@@ -6812,6 +7075,7 @@ impl Backend {
                     // Kept by Message-ID, so a sent message can show what became
                     // of it (each recipient's delivery, as the server knows it).
                     self.note_submission(a, &message_id_of(&raw), &submitted.id);
+                    jmap_tracking.extend(submitted.tracking);
                     submitted.receipts
                 } else if a.gmail_api() {
                     self.send_gmail(a, d, &raw)?;
@@ -6829,13 +7093,14 @@ impl Backend {
                     self.send_tuta(a, &from, &to, &raw)?;
                     false
                 } else {
-                    self.send_proton(a, &from, &to, &raw)?;
+                    let options = proton_extras::send_options(d, hold_until)?;
+                    self.send_proton_with(a, &from, &to, &raw, &options, &d.id)?;
                     false
                 };
                 crate::sync::smtp::Delivered {
                     raw,
                     receipts_unsupported: d.asks_delivery_receipt(a) && !receipts,
-                    tracking: Vec::new(),
+                    tracking: jmap_tracking,
                     etrn: false,
                     atrn: false,
                 }
@@ -7665,7 +7930,9 @@ impl Backend {
                     "(UID RFC822.SIZE BODY.PEEK[HEADER.FIELDS ({})])",
                     crate::sync::smtp::DRAFT_HEADER
                 );
-                for row in uid_fetch_rows(&mut c.session, &uid_ranges(&on_server), &items)? {
+                // Every draft there may be more than one command names
+                // (MESSAGELIMIT): taken up where the server stops.
+                for row in c.fetch_rows(&uid_ranges(&on_server), &items)? {
                     if let Some(size) = row.size {
                         sizes.insert(row.uid, size);
                     }

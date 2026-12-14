@@ -58,6 +58,7 @@ pub(crate) mod gss;
 pub mod health;
 pub mod ical;
 mod imap;
+pub(crate) mod imap_context;
 mod imap_ext;
 mod imap_extra;
 pub mod jcal;

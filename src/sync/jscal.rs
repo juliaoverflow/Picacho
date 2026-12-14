@@ -64,12 +64,14 @@ fn route<'a>(s: &Session, cap: &str, own: &str, id: &'a str) -> Result<(String, 
     }
 }
 /// The accounts read for `cap`: the sign-in's own, then others' sharing
-/// it, with their owners' names.
+/// it, with their owners' names: the owner's principal's where the server
+/// says who that is (RFC 9670 §1.5.2), else the account's.
 fn accounts_for(s: &Session, cap: &str, own: &str) -> Vec<(String, Option<String>)> {
     let mut out = vec![(own.to_owned(), None)];
     for (id, name) in s.shared_accounts(cap) {
         if id != own {
-            out.push((id.to_owned(), Some(name.to_owned())));
+            let owner = s.owner_name(id).unwrap_or_else(|| name.to_owned());
+            out.push((id.to_owned(), Some(owner)));
         }
     }
     out
@@ -188,15 +190,18 @@ fn get_all(
     }
     Ok((list, state))
 }
-/// Every id `Foo/query` lists for `filter`, a page (`position`) at a time,
-/// so a server's own limit on results doesn't cut the list short.
+/// Every id `Foo/query` lists for `filter`, a page at a time (each from
+/// just past the last one's final id, `Session::query_page`), so a
+/// server's own limit on results doesn't cut the list short.
 fn query_all(s: &Session, method: &str, account: &str, filter: Value) -> Result<Vec<String>> {
-    let mut ids = Vec::new();
+    let mut ids: Vec<String> = Vec::new();
     let page = s.max_get().min(500);
     loop {
-        let v = s.call_one(
+        let v = s.query_page(
             method,
-            json!({ "accountId": account, "filter": filter, "position": ids.len(), "limit": page, "calculateTotal": true }),
+            json!({ "accountId": account, "filter": filter, "limit": page, "calculateTotal": true }),
+            ids.last().map(String::as_str),
+            ids.len(),
         )?;
         let got: Vec<String> = v["ids"]
             .as_array()
@@ -308,154 +313,6 @@ fn calendars_of(v: &Value, account: &str, own: &str, owner: Option<&str>) -> Vec
         .collect()
 }
 
-/// The calendars and the address books changed since `since`
-/// (`Calendar/changes`, `AddressBook/changes`, RFC 8620 §5.2): what to
-/// read again, and what is gone. `None` where the server can't say.
-// Backend-only until the UI calls it: following calendar and address-book
-// lists by /changes.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn collection_changes(s: &Session, kind: &str, since: &str) -> Result<Option<Changed>> {
-    let account = match kind {
-        "Calendar" | "ParticipantIdentity" | "CalendarEventNotification" => s.calendars_account(),
-        "AddressBook" => s.contacts_account(),
-        "Principal" | "ShareNotification" => s.principals_account(),
-        _ => bail!("Not a kind with /changes here: {kind}"),
-    }
-    .with_context(|| t!("sync-jscal-this-jmap-server-doesnt-keep-those"))?
-    .to_owned();
-    changes(s, &format!("{kind}/changes"), &account, since)
-}
-
-/// What changed in a /query's results since `since` (`Foo/queryChanges`,
-/// RFC 8620 §5.6) for calendars' events or contact cards; `None` where the
-/// server can't say.
-// Backend-only until the UI calls it: following event and card queries by
-// /queryChanges.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn query_changes(
-    s: &Session,
-    kind: &str,
-    filter: Value,
-    since: &str,
-) -> Result<Option<crate::sync::jmap::QueryChanges>> {
-    let account = match kind {
-        "CalendarEvent" => s.calendars_account(),
-        "ContactCard" => s.contacts_account(),
-        _ => bail!("Not a kind with /queryChanges here: {kind}"),
-    }
-    .with_context(|| t!("sync-jscal-this-jmap-server-doesnt-keep-those"))?
-    .to_owned();
-    let v = match s.call_one(
-        &format!("{kind}/queryChanges"),
-        json!({ "accountId": account, "filter": filter, "sinceQueryState": since }),
-    ) {
-        Ok(v) => v,
-        Err(e) if crate::sync::jmap::must_resync(&e) => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    let ids = |k: &str| -> Vec<String> {
-        v[k].as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|i| i.as_str().map(str::to_owned))
-            .collect()
-    };
-    Ok(Some(crate::sync::jmap::QueryChanges {
-        removed: ids("removed"),
-        added: v["added"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|a| Some((a["id"].as_str()?.to_owned(), a["index"].as_u64()? as usize)))
-            .collect(),
-        total: v["total"].as_u64().map(|n| n as usize),
-        new_state: v["newQueryState"].as_str().unwrap_or_default().to_owned(),
-    }))
-}
-
-/// Copies events or cards from another account this sign-in reaches into
-/// its own (`CalendarEvent/copy`, `ContactCard/copy`, RFC 8620 §5.4), into
-/// `into` (a calendar or address book id): the new ids, by old id.
-// Backend-only until the UI calls it: copying events and cards between
-// accounts.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn copy_from(
-    s: &Session,
-    kind: &str,
-    from_account: &str,
-    ids: &[String],
-    into: &str,
-) -> Result<std::collections::HashMap<String, String>> {
-    let (account, key) = match kind {
-        "CalendarEvent" => (s.calendars_account(), "calendarIds"),
-        "ContactCard" => (s.contacts_account(), "addressBookIds"),
-        _ => bail!("Not a kind with /copy here: {kind}"),
-    };
-    let account = account
-        .with_context(|| t!("sync-jscal-this-jmap-server-doesnt-keep-those"))?
-        .to_owned();
-    let mut out = std::collections::HashMap::new();
-    for chunk in ids.chunks(s.max_set()) {
-        let create: Map<String, Value> = chunk
-            .iter()
-            .map(|id| (id.clone(), json!({ "id": id, key: { into: true } })))
-            .collect();
-        let mut args =
-            json!({ "fromAccountId": from_account, "accountId": account, "create": create });
-        if kind == "CalendarEvent" {
-            args["sendSchedulingMessages"] = json!(false);
-        }
-        let v = s.call_one(&format!("{kind}/copy"), args)?;
-        if let Some((id, e)) = v["notCreated"].as_object().and_then(|m| m.iter().next()) {
-            bail!(t!(
-                "sync-jscal-the-server-didnt-copy",
-                id = id,
-                error = e["type"].as_str().unwrap_or(t!("sync-jscal-refused"))
-            ));
-        }
-        out.extend(
-            v["created"]
-                .as_object()
-                .into_iter()
-                .flatten()
-                .filter_map(|(k, c)| Some((k.clone(), c["id"].as_str()?.to_owned()))),
-        );
-    }
-    Ok(out)
-}
-
-/// Reads iCalendar data kept as blobs as events (CalendarEvent/parse, JMAP
-/// for Calendars): the server's reading, by blob id, of each it can read.
-// Backend-only until the UI calls it: reading an attached .ics on the
-// server.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn parse_events(
-    s: &Session,
-    blobs: &[String],
-) -> Result<std::collections::HashMap<String, Vec<ical::Event>>> {
-    let account = s
-        .calendars_account()
-        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?
-        .to_owned();
-    let v = s.call_one(
-        "CalendarEvent/parse",
-        json!({ "accountId": account, "blobIds": blobs }),
-    )?;
-    Ok(v["parsed"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(blob, events)| {
-            // A blob may hold one event or several.
-            let list: Vec<ical::Event> = match events {
-                Value::Array(a) => a.iter().filter_map(from_jscalendar).collect(),
-                one => from_jscalendar(one).into_iter().collect(),
-            };
-            (blob.clone(), list)
-        })
-        .collect())
-}
-
 /// A calendars or contacts account's limits (JMAP for Calendars and RFC
 /// 9610 §1.3): how many calendars or books an event or card may be in, and
 /// whether new ones may be made.
@@ -539,6 +396,8 @@ fn sharing_account<'a>(s: &Session, kind: &str, id: &'a str) -> Result<(String, 
     let (account, cap) = match kind {
         "Calendar" => (s.calendars_account(), CALENDARS),
         "AddressBook" => (s.contacts_account(), CONTACTS),
+        // A task list (draft-ietf-jmap-tasks §2: `shareWith`, RFC 9670 §3).
+        "TaskList" => (s.tasks_account(), TASKS),
         _ => bail!(t!("sync-jscal-only-calendars-and-address-books-are")),
     };
     let own = account.with_context(|| t!("sync-jscal-this-jmap-server-doesnt-keep-those"))?;
@@ -596,6 +455,15 @@ const CALENDAR_RIGHTS: [&str; 6] = [
     "mayRSVP",
 ];
 const BOOK_RIGHTS: [&str; 2] = ["mayRead", "mayWrite"];
+/// A task list's (draft-ietf-jmap-tasks' TaskListRights), as a calendar's
+/// without free-busy.
+const TASK_LIST_RIGHTS: [&str; 5] = [
+    "mayReadItems",
+    "mayWriteAll",
+    "mayWriteOwn",
+    "mayUpdatePrivate",
+    "mayRSVP",
+];
 
 /// `access` as the rights `shareWith` gives a principal (RFC 9670 §3),
 /// over `kept`, the rights they have now. Rights Picacho doesn't show
@@ -613,6 +481,11 @@ pub fn share_rights(kind: &str, access: Access, kept: Option<&Value>) -> Result<
         ("AddressBook", Access::ReadWrite) => (&BOOK_RIGHTS, &BOOK_RIGHTS),
         ("AddressBook", Access::FreeBusy) => {
             bail!(t!("sync-jscal-address-books-have-no-free-busy"))
+        }
+        ("TaskList", Access::Read) => (&TASK_LIST_RIGHTS, &["mayReadItems", "mayUpdatePrivate"]),
+        ("TaskList", Access::ReadWrite) => (&TASK_LIST_RIGHTS, &TASK_LIST_RIGHTS),
+        ("TaskList", Access::FreeBusy) => {
+            bail!(t!("sync-jscal-task-lists-have-no-free-busy"))
         }
         _ => bail!(t!("sync-jscal-only-calendars-and-address-books-are")),
     };
@@ -643,6 +516,8 @@ pub fn access_of(kind: &str, rights: &Value) -> Option<Access> {
         "Calendar" if has("mayReadFreeBusy") => Some(Access::FreeBusy),
         "AddressBook" if has("mayWrite") => Some(Access::ReadWrite),
         "AddressBook" if has("mayRead") => Some(Access::Read),
+        "TaskList" if has("mayWriteAll") => Some(Access::ReadWrite),
+        "TaskList" if has("mayReadItems") => Some(Access::Read),
         _ => None,
     }
 }
@@ -670,15 +545,18 @@ fn share_map(
 
 /// Who a calendar or address book (`kind`, `id`) is shared with, with their
 /// names and addresses where the directory gives them, by name. The
-/// sign-in itself, and rights that give nothing Picacho shows, aren't
-/// listed.
+/// sign-in itself, the owner of another's account it's in, and rights
+/// that give nothing Picacho shows, aren't listed.
 pub fn shares(s: &Session, kind: &str, id: &str) -> Result<Vec<Share>> {
     let (account, id) = sharing_account(s, kind, id)?;
     let with = share_map(s, kind, &account, checked_id(id)?)?.unwrap_or_default();
     let me = s.current_principal();
+    // In another's account, its owner has it as theirs (RFC 9670 §1.5.2).
+    let owner = s.owner_of(&account).map(|(_, p)| p);
     let entries: Vec<(String, Access)> = with
         .iter()
-        .filter(|(p, _)| Some(p.as_str()) != me && checked_id(p).is_ok())
+        .filter(|(p, _)| Some(p.as_str()) != me && Some(p.as_str()) != owner)
+        .filter(|(p, _)| checked_id(p).is_ok())
         .filter_map(|(p, rights)| Some((p.clone(), access_of(kind, rights)?)))
         .take(MOST_SHARES)
         .collect();
@@ -969,28 +847,6 @@ pub fn directory_cards(s: &Session, text: &str, most: usize) -> Result<Vec<Card>
         .collect())
 }
 
-/// Changes the sign-in's own principal: its name and description (RFC
-/// 9670 §2.3; the server decides what else may change).
-// Backend-only until the UI calls it: editing one's own directory entry.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn update_principal(s: &Session, id: &str, patch: &Map<String, Value>) -> Result<()> {
-    let account = s
-        .principals_account()
-        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-directory"))?
-        .to_owned();
-    let v = s.call_one(
-        "Principal/set",
-        json!({ "accountId": account, "update": { id: patch } }),
-    )?;
-    if let Some(e) = v["notUpdated"].get(id) {
-        bail!(t!(
-            "sync-jscal-the-server-didnt-change-it",
-            error = refusal(e)
-        ));
-    }
-    Ok(())
-}
-
 /// An event as kept here, with where it is on the JMAP server.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct JmapEvent {
@@ -1093,13 +949,48 @@ fn utc_to_local(t: i64, zone: &str) -> String {
     }
 }
 
+/// JSCalendar's (and iCalendar's) days of the week.
+const WEEKDAYS: [&str; 7] = ["mo", "tu", "we", "th", "fr", "sa", "su"];
+/// A calendar system's name as RRULE can carry it: a CLDR name (RFC 7529
+/// §4.1), so letters, digits and dashes, never `;` or `=`.
+fn rule_token(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+/// A BYMONTH value: a month number, a leap month (`5L`, RFC 7529 §4.2).
+fn month_token(m: &str) -> bool {
+    let digits = m.strip_suffix(['L', 'l']).unwrap_or(m);
+    !digits.is_empty() && digits.len() <= 2 && digits.bytes().all(|b| b.is_ascii_digit())
+}
+
 /// JSCalendar's recurrence rule (an object) as an RRULE, for the
 /// properties the RRULE has.
 /// `zone` is the event's: a rule's `until` is a LocalDateTime in it (RFC
 /// 8984 §4.3.3), and iCalendar's UNTIL is in UTC.
 fn rrule(rule: &Value, zone: Option<&str>) -> Option<String> {
     let freq = rule["frequency"].as_str()?.to_ascii_uppercase();
-    let mut parts = vec![format!("FREQ={freq}")];
+    let mut parts = Vec::new();
+    // RFC 8984 §4.3.3 / RFC 7529: another calendar system, and what a
+    // date it lacks becomes; both RRULE parts, SKIP only with RSCALE.
+    let rscale = rule["rscale"]
+        .as_str()
+        .filter(|s| rule_token(s) && !s.eq_ignore_ascii_case("gregorian"));
+    let skip = rule["skip"]
+        .as_str()
+        .filter(|s| ["backward", "forward"].contains(&s.to_ascii_lowercase().as_str()));
+    if let Some(scale) = rscale.or(skip.map(|_| "gregorian")) {
+        parts.push(format!("RSCALE={}", scale.to_ascii_uppercase()));
+    }
+    parts.push(format!("FREQ={freq}"));
+    if let Some(skip) = skip {
+        parts.push(format!("SKIP={}", skip.to_ascii_uppercase()));
+    }
+    if let Some(day) = rule["firstDayOfWeek"]
+        .as_str()
+        .map(str::to_ascii_lowercase)
+        .filter(|d| WEEKDAYS.contains(&d.as_str()) && d != "mo")
+    {
+        parts.push(format!("WKST={}", day.to_ascii_uppercase()));
+    }
     if let Some(n) = rule["interval"].as_u64().filter(|n| *n > 1) {
         parts.push(format!("INTERVAL={n}"));
     }
@@ -1148,11 +1039,16 @@ fn rrule(rule: &Value, zone: Option<&str>) -> Option<String> {
             parts.push(format!("{name}={}", values.join(",")));
         }
     }
+    // Leap months are `5L` (RFC 7529 §4.2); anything else is left out.
     let months: Vec<String> = rule["byMonth"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|m| m.as_str().map(str::to_owned))
+        .filter_map(|m| {
+            m.as_str()
+                .filter(|m| month_token(m))
+                .map(str::to_ascii_uppercase)
+        })
         .collect();
     if !months.is_empty() {
         parts.push(format!("BYMONTH={}", months.join(",")));
@@ -1170,6 +1066,17 @@ fn write_rrule(text: &str, zone: &str) -> Option<Value> {
         match k.to_ascii_uppercase().as_str() {
             "FREQ" => {
                 rule.insert("frequency".into(), json!(v.to_ascii_lowercase()));
+            }
+            "RSCALE" if rule_token(v) => {
+                rule.insert("rscale".into(), json!(v.to_ascii_lowercase()));
+            }
+            "SKIP"
+                if ["OMIT", "BACKWARD", "FORWARD"].contains(&v.to_ascii_uppercase().as_str()) =>
+            {
+                rule.insert("skip".into(), json!(v.to_ascii_lowercase()));
+            }
+            "WKST" if WEEKDAYS.contains(&v.to_ascii_lowercase().as_str()) => {
+                rule.insert("firstDayOfWeek".into(), json!(v.to_ascii_lowercase()));
             }
             "INTERVAL" => {
                 rule.insert("interval".into(), json!(v.parse::<u64>().ok()?));
@@ -1213,7 +1120,12 @@ fn write_rrule(text: &str, zone: &str) -> Option<Value> {
                 rule.insert("byDay".into(), Value::Array(days));
             }
             "BYMONTH" => {
-                rule.insert("byMonth".into(), json!(v.split(',').collect::<Vec<_>>()));
+                let months: Vec<String> = v
+                    .split(',')
+                    .filter(|m| month_token(m))
+                    .map(str::to_ascii_uppercase)
+                    .collect();
+                rule.insert("byMonth".into(), json!(months));
             }
             k => {
                 let key = match k {
@@ -1234,10 +1146,14 @@ fn write_rrule(text: &str, zone: &str) -> Option<Value> {
     Some(Value::Object(rule))
 }
 
-/// A JSCalendar participant's address (`sendTo.imip`, `mailto:` stripped).
+/// A JSCalendar participant's address (`sendTo.imip`, a participant
+/// identity's `calendarAddress`, `mailto:` stripped).
 fn participant_email(p: &Value) -> String {
     p["sendTo"]["imip"]
         .as_str()
+        .or(p["calendarAddress"]
+            .as_str()
+            .filter(|a| a.starts_with("mailto:")))
         .or(p["email"].as_str())
         .unwrap_or_default()
         .trim_start_matches("mailto:")
@@ -1766,7 +1682,8 @@ impl Scheduling {
 /// least one participant identity (JMAP for Calendars: the addresses it
 /// schedules as). Without one, there is no one it would send them from.
 pub fn server_can_schedule(s: &Session) -> Result<bool> {
-    Ok(!participant_identities(s)?.is_empty())
+    let preferences = CalendarPreferences::default();
+    Ok(!participant_identities_given(s, &preferences)?.is_empty())
 }
 
 /// Creates or changes an event in `calendar`; returns its id. With
@@ -3162,6 +3079,7 @@ fn save_card_in(s: &Session, account: &str, card: &Card, book: &str) -> Result<C
         .ok()
         .filter(|v: &Value| v.is_object());
     let mut props = to_jscontact(card, before.as_ref());
+    photo_as_blob(s, account, &mut props);
     let existing = card.href.strip_prefix("jmap:").filter(|i| !i.is_empty());
     let mut saved = card.clone();
     match existing {
@@ -3227,6 +3145,53 @@ fn save_card_in(s: &Session, account: &str, card: &Card, book: &str) -> Result<C
         saved.etag = card_version(c);
     }
     Ok(saved)
+}
+
+/// The largest photo uploaded as a blob, in bytes; one larger stays as it
+/// was given (a `data:` URI), for the server to take or refuse.
+const MAX_PHOTO_UPLOAD: usize = 8 << 20;
+/// A card's new photo uploaded (RFC 9610 §2.2: `media` with a `blobId`)
+/// rather than written into the card as a `data:` URI, which every read of
+/// the card would carry. A server that takes no uploads keeps the URI.
+fn photo_as_blob(s: &Session, account: &str, props: &mut Map<String, Value>) {
+    let Some(media) = props.get_mut("media").and_then(Value::as_object_mut) else {
+        return;
+    };
+    for m in media.values_mut() {
+        if m["kind"].as_str() != Some("photo") {
+            continue;
+        }
+        let Some((kind, bytes)) = m["uri"].as_str().and_then(data_uri) else {
+            continue;
+        };
+        if bytes.len() > MAX_PHOTO_UPLOAD {
+            continue;
+        }
+        if let Ok(blob) = s.upload_in(account, &bytes, &kind) {
+            *m = json!({ "@type": "Media", "kind": "photo", "blobId": blob, "mediaType": kind });
+        }
+    }
+}
+/// A `data:` URI's media type (an image's, else none) and bytes, where it
+/// holds base64.
+fn data_uri(uri: &str) -> Option<(String, Vec<u8>)> {
+    let (head, _) = uri.strip_prefix("data:")?.split_once(";base64,")?;
+    let kind = head.split(';').next().unwrap_or_default().trim();
+    let fits = kind.len() <= 64
+        && kind.starts_with("image/")
+        && kind[6..]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
+        && kind.len() > 6;
+    let bytes = crate::sync::carddav::photo_data(uri)?;
+    Some((
+        if fits {
+            kind.to_ascii_lowercase()
+        } else {
+            "application/octet-stream".into()
+        },
+        bytes,
+    ))
 }
 
 /// Removes a card.
@@ -3339,10 +3304,35 @@ pub fn free_busy(
     Ok(out)
 }
 
-/// The addresses the server sends and answers invitations as for this
-/// sign-in (ParticipantIdentity/get), so an event's organizer or attendee
-/// is recognized as you. Empty where the server has none.
-pub fn participant_identities(s: &Session) -> Result<Vec<String>> {
+/// Who the sign-in is in events (JMAP Calendars §3, ParticipantIdentity):
+/// an address invitations are sent and answered as.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ParticipantIdentity {
+    pub id: String,
+    pub name: String,
+    /// The address, `mailto:` taken off.
+    pub address: String,
+    /// The one used where nothing says which (`isDefault`, or the
+    /// CalendarPreferences' `defaultParticipantIdentityId`).
+    #[serde(default)]
+    pub is_default: bool,
+}
+/// The most participant identities read: a person has a few addresses.
+const MAX_PARTICIPANT_IDENTITIES: usize = 200;
+/// The longest name or address kept of one, in bytes.
+const MAX_IDENTITY_FIELD: usize = 512;
+/// The sign-in's participant identities in its calendar account, the
+/// default first; empty where the server has none. An event's organizer
+/// or guest at one of their addresses is the sign-in.
+pub fn participant_identity_list(s: &Session) -> Result<Vec<ParticipantIdentity>> {
+    let preferences = calendar_preferences(s).unwrap_or_default();
+    participant_identities_given(s, &preferences)
+}
+/// `participant_identity_list`, the defaults read already.
+pub fn participant_identities_given(
+    s: &Session,
+    preferences: &CalendarPreferences,
+) -> Result<Vec<ParticipantIdentity>> {
     let Some(account) = s.calendars_account() else {
         return Ok(Vec::new());
     };
@@ -3354,13 +3344,265 @@ pub fn participant_identities(s: &Session) -> Result<Vec<String>> {
         Err(e) if refused(&e, "unknownMethod") => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
-    Ok(v["list"]
+    let preferred = preferences.default_identity.clone();
+    let clip = |t: &str| -> String {
+        let t: String = t.chars().filter(|c| !c.is_control()).collect();
+        let mut end = t.len().min(MAX_IDENTITY_FIELD);
+        while !t.is_char_boundary(end) {
+            end -= 1;
+        }
+        t[..end].trim().to_owned()
+    };
+    let mut out: Vec<ParticipantIdentity> = v["list"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|p| participant_email(p).into())
-        .filter(|e: &String| !e.is_empty())
-        .collect())
+        .take(MAX_PARTICIPANT_IDENTITIES)
+        .filter_map(|p| {
+            let id = p["id"].as_str().filter(|i| checked_id(i).is_ok())?;
+            let address = clip(&participant_email(p));
+            (!address.is_empty()).then(|| ParticipantIdentity {
+                id: id.to_owned(),
+                name: clip(p["name"].as_str().unwrap_or_default()),
+                is_default: match &preferred {
+                    Some(d) => d == id,
+                    None => p["isDefault"].as_bool().unwrap_or(false),
+                },
+                address,
+            })
+        })
+        .collect();
+    out.sort_by_key(|p| !p.is_default);
+    Ok(out)
+}
+/// How the server's identities name their address: `calendarAddress`
+/// (the current draft), or `sendTo` (earlier ones), as the ones it lists
+/// do; `None` where it lists none to tell by.
+fn identity_address_style(s: &Session, account: &str) -> Option<bool> {
+    let v = s
+        .call_one(
+            "ParticipantIdentity/get",
+            json!({ "accountId": account, "ids": null }),
+        )
+        .ok()?;
+    let list = v["list"].as_array()?;
+    list.iter().find_map(|p| {
+        if p["calendarAddress"].is_string() {
+            Some(true)
+        } else if p["sendTo"].is_object() {
+            Some(false)
+        } else {
+            None
+        }
+    })
+}
+/// A plain address for a participant identity, or why it can't be one.
+fn identity_address(address: &str) -> Result<String> {
+    let address = address.trim().trim_start_matches("mailto:");
+    ensure!(
+        address.len() <= MAX_IDENTITY_FIELD
+            && !address.contains(char::is_whitespace)
+            && !address.contains(char::is_control)
+            && address
+                .split_once('@')
+                .is_some_and(|(l, d)| !l.is_empty() && d.contains('.') && !d.contains('@')),
+        t!("sync-jscal-enter-an-email-address")
+    );
+    Ok(address.to_owned())
+}
+/// Adds an address the sign-in is known by in events; returns its id.
+pub fn create_participant_identity(s: &Session, name: &str, address: &str) -> Result<String> {
+    let account = s
+        .calendars_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
+    let address = identity_address(address)?;
+    let name: String = name.chars().filter(|c| !c.is_control()).take(256).collect();
+    let current = identity_address_style(s, account).unwrap_or(true);
+    // Where the server takes only the other form, it says so
+    // (`invalidProperties`): that one is tried once.
+    let mut last = None;
+    for calendar_address in [current, !current] {
+        let mut object = json!({ "name": name.trim() });
+        if calendar_address {
+            object["calendarAddress"] = json!(format!("mailto:{address}"));
+        } else {
+            object["sendTo"] = json!({ "imip": format!("mailto:{address}") });
+        }
+        let v = s.call_one(
+            "ParticipantIdentity/set",
+            json!({ "accountId": account, "create": { "p": object } }),
+        )?;
+        if let Some(id) = v["created"]["p"]["id"].as_str() {
+            return Ok(id.to_owned());
+        }
+        let e = v["notCreated"]["p"].clone();
+        let again = e["type"].as_str() == Some("invalidProperties");
+        last = Some(e);
+        if !again {
+            break;
+        }
+    }
+    bail!(t!(
+        "sync-jscal-the-server-didnt-add-the-invitation-address",
+        error = refusal(&last.unwrap_or(Value::Null))
+    ))
+}
+/// Renames a participant identity.
+pub fn rename_participant_identity(s: &Session, id: &str, name: &str) -> Result<()> {
+    let account = s
+        .calendars_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
+    let id = checked_id(id)?;
+    let name: String = name.chars().filter(|c| !c.is_control()).take(256).collect();
+    let v = s.call_one(
+        "ParticipantIdentity/set",
+        json!({ "accountId": account, "update": { id: { "name": name.trim() } } }),
+    )?;
+    if let Some(e) = v["notUpdated"].get(id) {
+        bail!(t!(
+            "sync-jscal-the-server-didnt-change-the-invitation-address",
+            error = refusal(e)
+        ));
+    }
+    Ok(())
+}
+/// Removes a participant identity.
+pub fn destroy_participant_identity(s: &Session, id: &str) -> Result<()> {
+    let account = s
+        .calendars_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
+    let id = checked_id(id)?;
+    let v = s.call_one(
+        "ParticipantIdentity/set",
+        json!({ "accountId": account, "destroy": [id] }),
+    )?;
+    if let Some(e) = v["notDestroyed"].get(id) {
+        bail!(t!(
+            "sync-jscal-the-server-didnt-remove-the-invitation-address",
+            error = refusal(e)
+        ));
+    }
+    Ok(())
+}
+
+/// What the server keeps as the sign-in's defaults for calendars: where
+/// new events go and who the sign-in is in them (CalendarPreferences,
+/// or the calendars' and identities' `isDefault`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CalendarPreferences {
+    pub default_calendar: Option<String>,
+    pub default_identity: Option<String>,
+}
+/// The sign-in's calendar defaults: `CalendarPreferences/get`'s singleton
+/// where the server has it, else the calendar and participant identity
+/// marked `isDefault` (JMAP Calendars §3, §4).
+pub fn calendar_preferences(s: &Session) -> Result<CalendarPreferences> {
+    let account = s
+        .calendars_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
+    let id_of = |v: &Value| {
+        v.as_str()
+            .filter(|i| checked_id(i).is_ok())
+            .map(str::to_owned)
+    };
+    match s.call_one(
+        "CalendarPreferences/get",
+        json!({ "accountId": account, "ids": ["singleton"] }),
+    ) {
+        Ok(v) => {
+            let p = &v["list"][0];
+            return Ok(CalendarPreferences {
+                default_calendar: id_of(&p["defaultCalendarId"]),
+                default_identity: id_of(&p["defaultParticipantIdentityId"]),
+            });
+        }
+        Err(e) if refused(&e, "unknownMethod") => {}
+        Err(e) => return Err(e),
+    }
+    // A server of an earlier draft, without `isDefault`, may refuse the
+    // property: then there's no default to tell.
+    let marked = |method: &str| -> Option<String> {
+        let v = s
+            .call_one(
+                method,
+                json!({ "accountId": account, "ids": null, "properties": ["id", "isDefault"] }),
+            )
+            .ok()?;
+        v["list"]
+            .as_array()?
+            .iter()
+            .find(|c| c["isDefault"].as_bool() == Some(true))
+            .and_then(|c| id_of(&c["id"]))
+    };
+    Ok(CalendarPreferences {
+        default_calendar: marked("Calendar/get"),
+        default_identity: marked("ParticipantIdentity/get"),
+    })
+}
+/// Makes one of the sign-in's own calendars (`calendar`) or participant
+/// identities (`identity`) the default at the server: CalendarPreferences/set
+/// where it has it, else the object's /set with `onSuccessSetIsDefault`.
+/// Calendars shared by others can't be anyone's default here.
+pub fn set_calendar_default(
+    s: &Session,
+    calendar: Option<&str>,
+    identity: Option<&str>,
+) -> Result<()> {
+    let own = s
+        .calendars_account()
+        .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?;
+    let calendar = match calendar {
+        Some(id) => {
+            let (account, id) = route(s, CALENDARS, own, id)?;
+            ensure!(
+                account == own,
+                t!("sync-jscal-a-shared-calendar-cant-be-the-default")
+            );
+            Some(checked_id(id)?.to_owned())
+        }
+        None => None,
+    };
+    let identity = identity.map(checked_id).transpose()?;
+    let mut patch = Map::new();
+    if let Some(c) = &calendar {
+        patch.insert("defaultCalendarId".into(), json!(c));
+    }
+    if let Some(i) = identity {
+        patch.insert("defaultParticipantIdentityId".into(), json!(i));
+    }
+    if patch.is_empty() {
+        return Ok(());
+    }
+    match s.call_one(
+        "CalendarPreferences/set",
+        json!({ "accountId": own, "update": { "singleton": patch } }),
+    ) {
+        Ok(v) => {
+            if let Some(e) = v["notUpdated"].get("singleton") {
+                bail!(t!(
+                    "sync-jscal-the-server-didnt-keep-the-default",
+                    error = refusal(e)
+                ));
+            }
+            return Ok(());
+        }
+        Err(e) if refused(&e, "unknownMethod") => {}
+        Err(e) => return Err(e),
+    }
+    // JMAP Calendars §3.3, §4: the default as each object's /set's
+    // `onSuccessSetIsDefault`, which a server may ignore for policy.
+    for (method, id) in [
+        ("Calendar/set", calendar.as_deref()),
+        ("ParticipantIdentity/set", identity),
+    ] {
+        if let Some(id) = id {
+            s.call_one(
+                method,
+                json!({ "accountId": own, "onSuccessSetIsDefault": id }),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// What happened to shared calendars and events, as the server tells
@@ -3373,25 +3615,86 @@ pub struct Notice {
     pub kind: String,
     pub text: String,
 }
+/// The most notices of each kind read at once: the newest, where the
+/// server can sort them; the rest come once these are dismissed.
+pub const MAX_NOTICES: usize = 100;
+/// A server's notices of `kind` (`CalendarEventNotification`…) in
+/// `account`, newest first where it can say: `/query` sorted by `created`
+/// (JMAP Calendars §7.4) and `/get` of those, else `/get` of them all.
+/// At most `MAX_NOTICES`; `None` where the server hasn't the kind.
+fn notices_of(s: &Session, kind: &str, account: &str) -> Result<Option<Vec<Value>>> {
+    let get = format!("{kind}/get");
+    if kind == "CalendarEventNotification" {
+        let query = format!("{kind}/query");
+        let answers = s.call(&[
+            (
+                query.as_str(),
+                json!({
+                    "accountId": account,
+                    "sort": [{ "property": "created", "isAscending": false }],
+                    "limit": MAX_NOTICES,
+                }),
+            ),
+            (
+                get.as_str(),
+                json!({
+                    "accountId": account,
+                    "#ids": { "resultOf": "c0", "name": query, "path": "/ids" },
+                }),
+            ),
+        ])?;
+        let queried = answers.first().map(|a| a.value().map(drop));
+        match (queried, answers.get(1)) {
+            (Some(Ok(())), Some(found)) => {
+                return match found.value() {
+                    Ok(v) => Ok(Some(bounded_list(v))),
+                    Err(e) if refused(&e, "unknownMethod") => Ok(None),
+                    Err(e) => Err(e),
+                };
+            }
+            // A server without the query, or that can't sort: as before.
+            (Some(Err(e)), _)
+                if !(refused(&e, "unknownMethod")
+                    || refused(&e, "unsupportedSort")
+                    || refused(&e, "invalidArguments")) =>
+            {
+                return Err(e);
+            }
+            _ => {}
+        }
+    }
+    match s.call_one(&get, json!({ "accountId": account, "ids": null })) {
+        Ok(v) => Ok(Some(bounded_list(&v))),
+        Err(e) if refused(&e, "unknownMethod") => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+/// A /get's `list`, at most `MAX_NOTICES` of it.
+fn bounded_list(v: &Value) -> Vec<Value> {
+    v["list"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(MAX_NOTICES)
+        .cloned()
+        .collect()
+}
 pub fn notices(s: &Session) -> Result<Vec<Notice>> {
     let mut out = Vec::new();
     let account = s.calendars_account().map(str::to_owned);
     let principals = s.principals_account().map(str::to_owned);
     let tasks = s.tasks_account().map(str::to_owned);
-    for (method, account) in [
-        ("CalendarEventNotification/get", account.as_deref()),
-        ("ShareNotification/get", principals.as_deref()),
+    for (kind, account) in [
+        ("CalendarEventNotification", account.as_deref()),
+        ("ShareNotification", principals.as_deref()),
         // draft-ietf-jmap-tasks-07 §6: tasks changed by others.
-        ("TaskNotification/get", tasks.as_deref()),
+        ("TaskNotification", tasks.as_deref()),
     ] {
         let Some(account) = account else { continue };
-        let v = match s.call_one(method, json!({ "accountId": account, "ids": null })) {
-            Ok(v) => v,
-            Err(e) if refused(&e, "unknownMethod") => continue,
-            Err(e) => return Err(e),
+        let Some(list) = notices_of(s, kind, account)? else {
+            continue;
         };
-        let kind = method.trim_end_matches("/get");
-        for n in v["list"].as_array().into_iter().flatten() {
+        for n in &list {
             let who = n["changedBy"]["name"]
                 .as_str()
                 .or(n["changedBy"]["email"].as_str())
@@ -4863,6 +5166,65 @@ mod tests {
     fn non_ascii_days_do_not_panic() {
         let _ = write_rrule("FREQ=WEEKLY;BYDAY=€,MO", "");
         let _ = write_rrule("FREQ=WEEKLY;BYDAY=1€", "");
+    }
+
+    #[test]
+    fn photos_in_data_uris_are_read_for_uploading() {
+        let (kind, bytes) = data_uri("data:image/png;base64,aGk=").unwrap();
+        assert_eq!((kind.as_str(), bytes.as_slice()), ("image/png", &b"hi"[..]));
+        // A type that isn't an image's, or a strange one, goes as bytes.
+        let (kind, _) = data_uri("data:text/html;base64,aGk=").unwrap();
+        assert_eq!(kind, "application/octet-stream");
+        let (kind, _) = data_uri("data:image/x\r\nX: y;base64,aGk=").unwrap();
+        assert_eq!(kind, "application/octet-stream");
+        assert!(data_uri("https://example.com/p.png").is_none());
+        assert!(data_uri("data:image/png,plain").is_none());
+    }
+
+    /// RFC 7529's calendar systems and SKIP, and the week's first day,
+    /// go both ways: the series repeats as the server means it.
+    #[test]
+    fn rscale_skip_and_week_start_are_read_and_written() {
+        let rule = json!({
+            "@type": "RecurrenceRule", "frequency": "yearly", "rscale": "hebrew",
+            "skip": "forward", "firstDayOfWeek": "su", "byMonth": ["5l"], "byMonthDay": [8],
+        });
+        let text = rrule(&rule, None).unwrap();
+        assert_eq!(
+            text,
+            "RSCALE=HEBREW;FREQ=YEARLY;SKIP=FORWARD;WKST=SU;BYMONTHDAY=8;BYMONTH=5L"
+        );
+        let back = write_rrule(&text, "").unwrap();
+        assert_eq!(back["rscale"], "hebrew");
+        assert_eq!(back["skip"], "forward");
+        assert_eq!(back["firstDayOfWeek"], "su");
+        assert_eq!(back["byMonth"], json!(["5L"]));
+        // Defaults say nothing; SKIP alone means Gregorian's.
+        let plain = json!({ "frequency": "weekly", "rscale": "gregorian", "skip": "omit", "firstDayOfWeek": "mo" });
+        assert_eq!(rrule(&plain, None).unwrap(), "FREQ=WEEKLY");
+        let skipping = json!({ "frequency": "yearly", "skip": "backward" });
+        assert_eq!(
+            rrule(&skipping, None).unwrap(),
+            "RSCALE=GREGORIAN;FREQ=YEARLY;SKIP=BACKWARD"
+        );
+        // What would break the RRULE apart is left out.
+        let odd = json!({ "frequency": "daily", "rscale": "x;FREQ=SECONDLY", "firstDayOfWeek": "xx", "byMonth": ["1;x"] });
+        assert_eq!(rrule(&odd, None).unwrap(), "FREQ=DAILY");
+        // An event repeating so is expanded in its calendar.
+        let v = json!({
+            "@type": "Event", "uid": "u", "title": "Purim", "start": "2013-02-24T00:00:00",
+            "showWithoutTime": true, "duration": "P1D",
+            "recurrenceRules": [{ "@type": "RecurrenceRule", "frequency": "yearly", "rscale": "hebrew", "skip": "forward" }],
+        });
+        let e = from_jscalendar(&v).unwrap();
+        assert!(
+            e.recurrence.starts_with("RSCALE=HEBREW;"),
+            "{}",
+            e.recurrence
+        );
+        let written = to_jscalendar(&e, &[]);
+        assert_eq!(written["recurrenceRules"][0]["rscale"], "hebrew");
+        assert_eq!(written["recurrenceRules"][0]["skip"], "forward");
     }
 
     #[test]

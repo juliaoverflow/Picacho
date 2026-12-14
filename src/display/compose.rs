@@ -17,6 +17,8 @@ pub(super) struct Outgoing {
     /// Where it was written, to put it back on Undo or failure.
     placement: Placement,
     pub(super) delivering: bool,
+    /// Sent, and held by Proton until then: Undo takes it back from Proton.
+    pub(super) held_until: Option<std::time::Instant>,
 }
 
 /// Floating composer sizes.
@@ -1319,15 +1321,23 @@ impl MailApp {
         }
         self.outbox_generation += 1;
         let id = self.outbox_generation;
+        // Proton holds the message for the undo delay itself (its
+        // DelaySendSeconds): it goes at once, and Undo takes it back.
+        let server_undo = self.proton_holds(&composer, cx);
         self.outbox.push(Outgoing {
             id,
             composer,
             placement,
             delivering: false,
+            held_until: None,
         });
         // The composer is gone from where focus was: what became of it.
         announce::announce(cx, t!("compose-sending"), announce::Politeness::Polite);
-        let delay = Duration::from_secs(u64::from(self.compose_options.undo_send_seconds));
+        let delay = if server_undo {
+            Duration::ZERO
+        } else {
+            Duration::from_secs(u64::from(self.compose_options.undo_send_seconds))
+        };
         let timer = cx.background_executor().timer(delay);
         cx.spawn(async move |this, cx| {
             timer.await;
@@ -1361,10 +1371,17 @@ impl MailApp {
             );
             return;
         };
+        let server_undo = if self.proton_holds(&composer, cx) {
+            self.compose_options.undo_send_seconds
+        } else {
+            0
+        };
         let draft = Draft {
             account: a.id.clone(),
+            server_undo,
             ..draft
         };
+        let draft_id = draft.id.clone();
         self.sending = true;
         let account_id = a.id.clone();
         let follow_up = draft.follow_up;
@@ -1400,6 +1417,12 @@ impl MailApp {
                     this.account_result(&account_id, IssueSource::Send, &result, cx);
                 }
                 match (result, gone) {
+                    (Ok(_), _)
+                        if server_undo > 0
+                            && crate::manage::backend::proton_extras::held(&draft_id).is_some() =>
+                    {
+                        this.held_by_proton(id, server_undo, cx);
+                    }
                     (Ok(notes), _) => {
                         // Sent as an alias: its routed addresses are known now.
                         this.alias_routes = fwd::routes(&this.backend.store);
@@ -1653,6 +1676,9 @@ impl MailApp {
             c.draft.send_at = Some(at);
             c.draft.send_error.clear();
             c.save_now(cx);
+            // A Proton message's password isn't kept with the draft: it
+            // waits in the keychain until the message is sent.
+            crate::manage::backend::proton_extras::keep_message_password(&c.draft);
         });
         let account = composer.read(cx).draft.account.clone();
         let id = composer.read(cx).draft.id.clone();
@@ -1929,11 +1955,84 @@ impl MailApp {
         self.restore_composer(out, cx);
     }
 
+    /// Whether the message in `composer` goes through Proton, which holds
+    /// it for the undo delay.
+    fn proton_holds(&self, composer: &Entity<Composer>, cx: &App) -> bool {
+        let account = &composer.read(cx).draft.account;
+        self.compose_options.undo_send_seconds > 0
+            && self
+                .accounts
+                .iter()
+                .find(|a| &a.id == account)
+                .is_some_and(|a| a.provider == Provider::Proton)
+    }
+
+    /// A message Proton sent and holds for `seconds`: Undo is offered until
+    /// then, and it's said to be sent after.
+    fn held_by_proton(&mut self, id: u64, seconds: u32, cx: &mut Context<Self>) {
+        let Some(out) = self.outbox.iter_mut().find(|o| o.id == id) else {
+            return;
+        };
+        let wait = Duration::from_secs(u64::from(seconds));
+        out.delivering = false;
+        out.held_until = Some(std::time::Instant::now() + wait);
+        let timer = cx.background_executor().timer(wait);
+        cx.spawn(async move |this, cx| {
+            timer.await;
+            let _ = this.update(cx, |this, cx| {
+                let before = this.outbox.len();
+                this.outbox.retain(|o| o.id != id || o.delivering);
+                if this.outbox.len() < before {
+                    this.notice(t!("compose-message-sent"), false, cx);
+                    this.refresh_drafts(cx);
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Puts a message whose undo delay is still running back in its composer.
     pub(super) fn undo_send(&mut self, id: u64, w: &mut Window, cx: &mut Context<Self>) {
         let Some(i) = self.outbox.iter().position(|o| o.id == id && !o.delivering) else {
             return;
         };
+        if self.outbox[i].held_until.is_some() {
+            // Taken back from Proton first; the composer comes back once
+            // it is.
+            self.outbox[i].delivering = true;
+            let draft = self.outbox[i].composer.read(cx).draft.id.clone();
+            self.task(
+                cx,
+                move |b| b.proton_undo_send(&draft),
+                move |this, result, cx| {
+                    let Some(i) = this.outbox.iter().position(|o| o.id == id) else {
+                        return;
+                    };
+                    match result {
+                        Ok(_) => {
+                            let out = this.outbox.remove(i);
+                            out.composer.update(cx, |c, cx| {
+                                c.sending = false;
+                                // Saved again here, a draft of its own.
+                                c.draft.remote = None;
+                                c.draft.uploaded.clear();
+                                c.save_now(cx);
+                                cx.notify();
+                            });
+                            this.restore_composer(out, cx);
+                        }
+                        Err(e) => {
+                            this.outbox.remove(i);
+                            this.notice(format!("{e:#}"), true, cx);
+                        }
+                    }
+                    cx.notify();
+                },
+            );
+            cx.notify();
+            return;
+        }
         let out = self.outbox.remove(i);
         out.composer.update(cx, |c, cx| {
             c.sending = false;

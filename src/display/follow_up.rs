@@ -366,7 +366,7 @@ impl MailApp {
             self.banner(
                 "follow-up-banner",
                 "waiting",
-                BannerStyle::Filled,
+                BannerStyle::Hued(Hue::Blue),
                 text,
                 actions,
             )

@@ -56,6 +56,8 @@ mailbox-sharing-who-placeholder = User name or address
 
 mailbox-sharing-who-hint = The name they sign in to this server with; some servers also take a group's name.
 
+mailbox-sharing-who-hint-directory = Their name or address in the server's directory of people.
+
 mailbox-sharing-anyone-warning = “anyone” means everyone who can reach this server, even without signing in.
 
 mailbox-sharing-share = Share

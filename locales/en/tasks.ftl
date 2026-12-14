@@ -16,6 +16,8 @@ manage-tasks-that-list-name-cant-be-used = A list's name is one line of at most 
 manage-tasks-this-list-doesnt-repeat-tasks = Tasks in this list can't repeat. Exchange's task lists repeat tasks.
 manage-tasks-this-account-cant-make-task-lists = None of your task services lets Picacho make task lists. Exchange, JMAP servers that keep tasks, Microsoft To Do and Google Tasks do.
 manage-tasks-this-list-cant-be-changed = This list can't be renamed or deleted here: it's the service's own list, or the service doesn't let Picacho change its lists.
+
+manage-tasks-this-list-isnt-shared-from-here = This list isn't shared from here.
 manage-tasks-the-service-didnt-say-which-list = The task service didn't say which list it made.
 
 ## The Tasks view.

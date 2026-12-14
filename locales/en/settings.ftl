@@ -222,6 +222,10 @@ settings-nickname = Nickname
 
 settings-sign-in-name = Sign-in name
 
+settings-act-as = Act as
+
+settings-act-as-about = A shared mailbox your sign-in may use. Leave empty for your own.
+
 settings-reply-to = Reply-To
 
 settings-this-isnt-a-valid-address-messages = Not a valid address; messages can't be sent until it's fixed.
@@ -341,6 +345,9 @@ settings-1-hour = 1 hour
 settings-manually = Manually
 
 settings-check-proton-for-changes = Check Proton for changes
+
+settings-proton-alt-routing = Reach Proton through its relays when blocked
+settings-proton-alt-routing-caption = Where Proton can't be reached directly, Picacho looks up Proton's relays through public DNS-over-HTTPS services, as Proton's apps do. Never used with a proxy or Tor.
 
 settings-15-sec = 15 sec
 
@@ -706,3 +713,249 @@ mail-move-resume = Resume
 mail-move-forget = Forget
 mail-move-dismiss = Dismiss
 mail-move-removed-account = A removed account
+
+## Settings → a Proton account → Proton, and Tuta's shared mailboxes
+
+proton-extras-title = Proton settings
+proton-extras-caption = Addresses, domains, mail settings, labels, newsletters and imports kept at Proton.
+proton-extras-refresh = Refresh
+proton-extras-show = Show
+proton-extras-addresses = Addresses
+proton-extras-addresses-caption = Mail is sent from the first address unless you choose another.
+proton-extras-default = Default
+proton-extras-make-default = Make default
+proton-extras-move-up = Move up
+proton-extras-edit = Edit
+proton-extras-cancel = Cancel
+proton-extras-remove = Remove
+proton-extras-rename = Rename
+proton-extras-display-name = Display name
+proton-extras-signature = Signature (HTML)
+proton-extras-new-address = Name
+proton-extras-new-address-title = New address
+proton-extras-new-address-caption = Type a name, then choose its domain.
+proton-extras-type-the-name = Type the address's name first.
+# $address: an email address
+proton-extras-premium = Activate { $address }
+proton-extras-activate = Activate
+proton-extras-address-made = Address added.
+proton-extras-address-saved = Address saved.
+proton-extras-order-saved = Order saved.
+proton-extras-domains = Custom domains
+proton-extras-domains-caption = Add your domain, then set the records Proton shows at your DNS provider.
+proton-extras-add-domain = Add domain
+proton-extras-check = Check
+proton-extras-domain-added = Domain added. Set its DNS records next.
+proton-extras-domain-removed = Domain removed.
+# $record: the TXT record's value
+proton-extras-verify-record = Add this TXT record: { $record }
+proton-extras-catch-all = Catch-all:
+proton-extras-catch-all-none = None
+proton-extras-catch-all-saved = Catch-all saved.
+proton-extras-settings = Mail settings
+proton-extras-sign = Sign mail to outside recipients
+proton-extras-attach-key = Attach your public key
+proton-extras-pgp-mime = Use PGP/MIME
+proton-extras-html-drafts = Write formatted drafts
+proton-extras-auto-save-contacts = Save recipients as contacts
+proton-extras-hide-remote-images = Hide remote images
+proton-extras-conversations = Group mail into conversations
+proton-extras-categories = Sort the inbox into categories
+proton-extras-scribe = Proton Scribe
+proton-extras-scribe-caption = Writing help asks Proton's servers first, for drafts that aren't encrypted or replies to mail.
+proton-extras-auto-delete = Empty Spam and Trash
+proton-extras-auto-delete-caption = Proton deletes old mail in Spam and Trash.
+proton-extras-never = Never
+proton-extras-after-30-days = After 30 days
+proton-extras-labels = Folders and labels
+proton-extras-labels-caption = Colors and label names are saved at Proton.
+proton-extras-folder = folder
+proton-extras-label = label
+# $label: a folder's or label's name
+proton-extras-color = Color for { $label }
+proton-extras-label-name = Label name
+proton-extras-label-renamed = Label renamed.
+proton-extras-label-deleted = Label deleted.
+proton-extras-newsletters = Newsletters
+proton-extras-newsletters-caption = Senders Proton found sending you newsletters.
+proton-extras-no-newsletters = No newsletters found.
+# $received, $unread: numbers
+proton-extras-newsletter-counts = { $received } received, { $unread } unread
+proton-extras-unsubscribed = Unsubscribed
+proton-extras-archive-all = Archive all
+proton-extras-newsletter-archived = Its mail goes to Archive from now on.
+proton-extras-easy-switch = Easy Switch
+proton-extras-easy-switch-caption = Proton copies mail from another account into this one. Leave the server empty to let Proton find it.
+proton-extras-import-email = Address to import from
+proton-extras-import-password = Password or app password
+proton-extras-import-start = Import
+proton-extras-import-fill-in = Type the address and its password.
+proton-extras-import-started = Import started. Proton copies the mail in the background.
+proton-extras-import-cancelled = Import cancelled.
+# $account: an email address
+proton-extras-importing = Importing { $account }
+# $account: an email address; $state: what became of it; $when: a date
+proton-extras-import-report = { $account }: { $state }, { $when }
+proton-extras-import-queued = waiting
+proton-extras-import-running = running
+proton-extras-import-done = done
+proton-extras-import-failed = failed
+proton-extras-import-paused = paused
+proton-extras-import-cancelled-state = cancelled
+proton-extras-import-delayed = delayed
+proton-extras-imports = Imports
+proton-extras-tuta-shared = Shared mailboxes
+proton-extras-tuta-shared-caption = Their folders are listed with this account's.
+proton-extras-tuta-no-shared = No mailbox is shared with you.
+proton-extras-send-as = Send from it
+proton-extras-already-sends-as = You already send from this address.
+
+proton-security-group = Proton security
+proton-security-title = Account security
+proton-security-caption = Sentinel, sessions, sign-in log, keys and Key Transparency.
+proton-security-password = Proton password
+proton-security-code = Authenticator code
+proton-security-confirm = Confirm changes
+proton-security-confirm-caption = Proton asks for your password before some changes. It's used for that change and not kept.
+proton-security-sentinel = Proton Sentinel
+proton-security-sentinel-caption = Proton's extra protection against account takeover.
+proton-security-sentinel-on = Proton Sentinel is on.
+proton-security-sentinel-off = Proton Sentinel is off.
+proton-security-kt = Verify keys with Key Transparency
+proton-security-kt-caption = Mail isn't sent to people whose keys Proton's public log doesn't match. Your own keys are checked daily.
+# $date: when the data was taken
+proton-security-kt-old = This build's Key Transparency data is from { $date }, too old to check against. Update Picacho.
+# $when: a date; $verified: addresses verified; $pending: recent key changes not in the log yet
+proton-security-kt-audited = Last checked { $when }: { $verified } addresses verified, { $pending } changes waiting for the log.
+# $when: a date; $failures: what failed
+proton-security-kt-failed = Last checked { $when }: { $failures }
+proton-security-kt-check = Check your keys
+proton-security-kt-check-now = Check now
+proton-security-audit-done = Keys checked.
+proton-security-sessions = Sessions
+proton-security-sessions-caption = Apps and browsers signed in to this account.
+proton-security-this-session = This app
+proton-security-sign-out = Sign out
+proton-security-sign-out-others = Sign out everywhere else
+proton-security-sign-out-others-body = Every other app and browser signed in to this account is signed out. Picacho stays signed in.
+proton-security-signed-out = Signed out.
+proton-security-others-signed-out = Signed out everywhere else.
+proton-security-log = Sign-in log
+proton-security-log-caption = What Proton records of sign-ins to this account.
+proton-security-log-off = Off
+proton-security-log-basic = Sign-ins
+proton-security-log-advanced = With IP addresses
+proton-security-log-empty = Nothing recorded.
+proton-security-log-clear = Clear log
+proton-security-log-cleared = Sign-in log cleared.
+proton-security-keys = Address keys
+proton-security-keys-caption = The OpenPGP keys mail to each address is encrypted to.
+proton-security-new-key = New key
+proton-security-import-key = Import key…
+proton-security-passphrase = Key passphrase
+proton-security-passphrase-caption = Passphrase of a key to import:
+proton-security-primary = Primary
+proton-security-inactive = Locked
+proton-security-compromised = Compromised
+proton-security-obsolete = Obsolete
+proton-security-no-encryption = Not for encryption
+proton-security-copy-public-key = Copy public key
+proton-security-make-primary = Make primary
+proton-security-mark-compromised = Mark compromised
+proton-security-not-compromised = Not compromised
+proton-security-mark-obsolete = Mark obsolete
+proton-security-not-obsolete = Not obsolete
+proton-security-delete-key-title = Delete this key?
+# $fingerprint: the key's fingerprint
+proton-security-delete-key-body = Mail encrypted to key { $fingerprint } can't be read after it's deleted.
+proton-security-key-made = Key made.
+proton-security-key-saved = Key saved.
+proton-security-key-deleted = Key deleted.
+proton-security-key-imported = Key imported.
+proton-security-key-copied = Public key copied.
+
+proton-drive-title = My files
+proton-drive-caption = Your Proton Drive, encrypted on this device.
+proton-drive-my-files = My files
+proton-drive-upload = Upload…
+proton-drive-folder-name = Folder name
+proton-drive-new-folder = New folder
+proton-drive-new-name = New name
+proton-drive-type-a-name = Type a name first.
+proton-drive-download = Download
+proton-drive-trash = Move to trash
+proton-drive-trash-title = Move to trash?
+# $name: a file or folder name
+proton-drive-trash-body = { $name } goes to Proton Drive's trash.
+proton-drive-empty = This folder is empty.
+proton-drive-more = More items are in this folder than shown here.
+# $count: items whose names couldn't be read
+proton-drive-unreadable = { $count ->
+    [one] One item's name couldn't be read.
+   *[other] { $count } items' names couldn't be read.
+}
+proton-drive-folder-made = Folder made.
+# $count: files uploaded
+proton-drive-uploaded = { $count ->
+    [one] File uploaded.
+   *[other] { $count } files uploaded.
+}
+# $place: where it was saved
+proton-drive-downloaded = Saved to { $place }.
+proton-drive-downloaded-unverified = Saved to { $place }. Its author couldn't be verified.
+proton-drive-downloaded-bad-signature = Saved to { $place }, but its signature doesn't match. It may not be from who it says.
+proton-drive-renamed = Renamed.
+proton-drive-trashed = Moved to trash.
+proton-drive-shared-with-me = Shared with me
+proton-drive-move = Move…
+proton-drive-unpick = Don't move
+proton-drive-move-here = Move here
+# $count: items picked to move
+proton-drive-picked = { $count ->
+    [one] One item to move: open the folder it goes to.
+   *[other] { $count } items to move: open the folder they go to.
+}
+# $count: items moved
+proton-drive-moved = { $count ->
+    [one] Moved.
+   *[other] { $count } items moved.
+}
+
+proton-pass-title = Vaults
+proton-pass-caption = Your Proton Pass items, decrypted on this device and never saved here.
+proton-pass-new = New item
+proton-pass-new-login = New login
+proton-pass-new-note = New note
+proton-pass-no-vault = No vault here can take new items.
+proton-pass-items = Items
+proton-pass-items-caption = Secrets stay hidden until shown, and leave the clipboard after a while.
+proton-pass-search = Search
+proton-pass-empty = No items.
+proton-pass-more = More items match than shown here.
+proton-pass-login = Login
+proton-pass-note = Note
+proton-pass-card = Card
+proton-pass-identity = Identity
+proton-pass-alias = Alias
+proton-pass-ssh-key = SSH key
+proton-pass-wifi = Wi-Fi
+proton-pass-other = Other
+proton-pass-show = Show
+proton-pass-hide = Hide
+proton-pass-copy = Copy
+proton-pass-copied = Copied.
+proton-pass-copied-secret = Copied. It leaves the clipboard in two minutes.
+proton-pass-too-long-to-copy = Too long to copy safely. Open it in Proton Pass.
+proton-pass-code = One-time code
+# $seconds: seconds the code still works
+proton-pass-code-left = { $seconds }s left
+proton-pass-title-field = Title
+proton-pass-website-field = Websites
+proton-pass-note-field = Note
+proton-pass-saved = Saved to Proton Pass.
+proton-pass-trash-title = Move to trash?
+# $name: an item's title
+proton-pass-trash-body = { $name } goes to Proton Pass's trash.
+proton-pass-trashed = Moved to trash.
+# $place: where it was saved
+proton-pass-file-saved = Saved to { $place }.

@@ -433,7 +433,8 @@ impl DesktopWidgetWindow {
             .gap(px(4.));
 
         for (i, ev) in self.snapshot.events.iter().enumerate() {
-            let bar_color = parse_hex_color(&ev.calendar_color).unwrap_or(c.accent);
+            let bar_color = parse_hex_color(&ev.calendar_color)
+                .unwrap_or(super::calendar_views::first_calendar_color(c));
             let time_label = format_event_time(ev);
             list = list.child(
                 div()

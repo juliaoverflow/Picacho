@@ -34,6 +34,10 @@ use crate::manage::forwarding::{
     PassSignInNeeded, ProtonAddressKind, ReverseAlias, ServiceMailbox, random_prefix,
 };
 
+/// Pass's vaults and their items beyond aliases.
+#[path = "pass_items.rs"]
+pub mod pass_items;
+
 /// Proton Pass must be signed in to (again) before Pass can be asked.
 fn sign_in_needed() -> anyhow::Error {
     anyhow::Error::new(PassSignInNeeded(
@@ -687,8 +691,32 @@ impl Session {
                 .filter_map(|a| address_alias(&a.id, &a.email, a.status, a.kind, &a.display_name))
                 .collect(),
         };
+        // Where Proton lets an address's end-to-end encryption change, its
+        // switch is the alias's PGP switch.
+        let encryption = self.address_encryption().unwrap_or_default();
+        for alias in &mut out {
+            alias.pgp = encryption
+                .iter()
+                .find(|(email, _)| *email == alias.email)
+                .map(|(_, on)| *on);
+        }
         out.sort_by(|a, b| a.email.cmp(&b.email));
         Ok(out)
+    }
+    /// An alias's PGP switch: for one of the account's own addresses, its
+    /// end-to-end encryption, where Proton lets it change. Pass's aliases
+    /// have none: their mail is kept encrypted in the Proton mailbox.
+    pub fn set_proton_alias_pgp(
+        &self,
+        alias: &Alias,
+        enabled: bool,
+        store: Option<Arc<dyn protected_email_bridge::manage::kt::pending::CommitmentStore>>,
+    ) -> Result<()> {
+        if !alias.is_address() {
+            bail!(t!("sync-proton-aliases-pass-has-no-pgp"));
+        }
+        address_id(alias)?;
+        self.set_address_encryption(&alias.email, enabled, store)
     }
     /// The address list read again, so sending (which needs an address
     /// turned on) knows of a change made here.

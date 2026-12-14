@@ -1259,6 +1259,14 @@ struct Loaded {
     managed: u64,
 }
 static LOADED: RwLock<Option<Loaded>> = RwLock::new(None);
+/// Counted each time other settings are put in effect, for connections
+/// kept open (`smtp::pool`) to be let go once their way may be stale.
+static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How many times the settings in effect have changed in this process.
+pub(crate) fn turn() -> u64 {
+    TURN.load(std::sync::atomic::Ordering::Acquire)
+}
 
 /// Settings an organization's policy sets (`manage::policy`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1463,6 +1471,7 @@ fn refresh(store: &crate::manage::store::Store, fresh: Option<Fresh>) {
         hosts: hosts_digest,
         managed: managed_turn,
     });
+    TURN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
 }
 
 /// Loads the saved settings for this process's connections, if they

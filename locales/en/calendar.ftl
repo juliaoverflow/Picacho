@@ -462,3 +462,28 @@ calendar-proton-tasks-on = { $n ->
     }
 calendar-proton-tasks-off = This account's tasks were removed from this device
 calendar-proton-notes-caption = Keeps notebooks in this account's Proton Drive, end-to-end encrypted, a file per note in Picacho/Notes. Proton's own apps don't show them. Turned off, they stay in Drive and leave this device.
+
+tuta-calendars-title = Tuta calendars
+tuta-calendars-caption = Reminders new events start with, and calendars copied from an address.
+tuta-calendars-subscribe = Subscribe in Tuta
+tuta-calendars-subscribe-caption = A calendar in your Tuta account whose events are copied from an iCalendar address every half hour while Picacho runs.
+tuta-calendars-name = Name
+tuta-calendars-subscribe-button = Subscribe
+tuta-calendars-type-an-address = Type the calendar's address first.
+tuta-calendars-subscribed = Subscribed.
+# $url: the address events are copied from
+tuta-calendars-from = Copied from { $url }
+# $when: a date
+tuta-calendars-copied = Last read { $when }.
+# $when: a date; $error: what went wrong
+tuta-calendars-copy-failed = Couldn't read it at { $when }: { $error }
+tuta-calendars-not-copied-yet = Not read yet.
+tuta-calendars-refresh = Read now
+tuta-calendars-refreshed = Calendar read again.
+tuta-calendars-shared-name = Shared with you. Rename gives it a name only you see.
+tuta-calendars-reminders = New events remind:
+tuta-calendars-at-start = At the start
+tuta-calendars-a-week-before = A week before
+# $minutes: minutes before an event
+tuta-calendars-minutes-before = { $minutes } minutes before
+tuta-calendars-reminders-saved = Reminders saved.

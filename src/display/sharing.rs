@@ -1,7 +1,7 @@
-//! Sharing calendars and address books with other people on their server
-//! (WebDAV access control, RFC 3744, on CalDAV and CardDAV servers; a
-//! calendar's or address book's `shareWith`, RFC 9670 §3, on JMAP
-//! servers; and Google's, Microsoft 365's and Exchange's own sharing,
+//! Sharing calendars, address books and task lists with other people on
+//! their server (WebDAV access control, RFC 3744, on CalDAV and CardDAV
+//! servers; a calendar's, address book's or task list's `shareWith`, RFC
+//! 9670 §3, on JMAP servers; and Google's, Microsoft 365's and Exchange's own sharing,
 //! `manage/pim_sharing.rs`), and the working hours the calendar server
 //! counts in free-busy answers (RFC 7953). Both live in Settings: a
 //! calendar's or address book's Share opens who it's shared with under
@@ -17,6 +17,8 @@ use crate::sync::dav::{Access, FoundPrincipal};
 pub(super) enum ShareKind {
     Calendar,
     AddressBook,
+    /// A JMAP task list (its `shareWith`).
+    TaskList,
 }
 
 impl ShareKind {
@@ -27,6 +29,7 @@ impl ShareKind {
         match self {
             Self::Calendar => backend.calendar_access(href),
             Self::AddressBook => backend.address_book_access(),
+            Self::TaskList => vec![Access::Read, Access::ReadWrite],
         }
     }
 }
@@ -491,6 +494,7 @@ impl MailApp {
                     move |b| match kind {
                         ShareKind::Calendar => b.find_calendar_people(&calendar, &text),
                         ShareKind::AddressBook => b.find_contacts_people(&text),
+                        ShareKind::TaskList => b.find_task_list_people(&calendar, &text),
                     },
                     move |this, result, cx| {
                         let Some(s) = this.sharing.as_mut().filter(|s| s.href == href) else {
@@ -621,11 +625,13 @@ impl MailApp {
                         ShareKind::AddressBook => {
                             b.share_address_book(&href, &principal, access)?
                         }
+                        ShareKind::TaskList => b.share_task_list(&href, &principal, access)?,
                     }
                 }
                 match kind {
                     ShareKind::Calendar => b.calendar_shares(&href),
                     ShareKind::AddressBook => b.address_book_shares(&href),
+                    ShareKind::TaskList => b.task_list_shares(&href),
                 }
             },
             move |this, result, cx| {

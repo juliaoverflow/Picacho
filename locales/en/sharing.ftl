@@ -61,3 +61,23 @@ sharing-working-hours-removed = Working hours removed.
 sharing-the-server-keeps-no-working-hours = The server keeps no working hours.
 
 sharing-read-the-working-hours = Read the working hours from the server.
+
+## A Proton calendar's public links
+
+# Button beside a Proton calendar
+public-links = Links
+# $name: a calendar's name
+public-links-of = Public links of { $name }
+public-links-about = Anyone with a link can add this calendar to their calendar app.
+public-links-none = No links yet.
+public-links-busy = Busy times only
+public-links-full = All details
+public-links-shows = New link shows
+public-links-purpose-hint = Label, like Family
+public-links-make = Make link
+public-links-made = Link made. Copy it to share it.
+public-links-copy = Copy link
+public-links-delete = Delete
+public-links-delete-title = Delete this link?
+public-links-delete-body = Apps that use it stop getting this calendar.
+public-links-unreadable = This link can't be opened here.

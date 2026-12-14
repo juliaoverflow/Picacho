@@ -1857,6 +1857,19 @@ impl Composer {
                 t.toggle_delivery_receipt(cx);
             })),
         )
+        .when(self.sends_through_proton(), |menu| {
+            menu.child(
+                row(
+                    "more-proton",
+                    "lock",
+                    t!("composer-proton-options").to_owned(),
+                )
+                .on_click(cx.listener(|t, _, w, cx| {
+                    t.more_open = false;
+                    t.open_proton_options(w, cx);
+                })),
+            )
+        })
         .child(
             row(
                 "more-headers",

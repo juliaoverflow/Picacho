@@ -116,6 +116,10 @@ pub(super) enum FilterAction {
     CheckScript(String),
     /// Starts the script written by hand from the other app's.
     ScriptFromOther(String),
+    /// The away reply a JMAP server keeps itself (set by another app):
+    /// turns it off, or takes it into Picacho's (turned off once saved).
+    ServerReplyOff(String),
+    ServerReplyTake(String),
 }
 
 impl MailApp {
@@ -125,9 +129,22 @@ impl MailApp {
         let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
             return;
         };
+        if self.account_blocked(id) {
+            return;
+        }
+        // Proton's and Tuta's filters come through their APIs, with no
+        // server notes.
+        if a.provider == Provider::Proton || a.tuta() {
+            if Backend::may_filter(&a) && !self.filters.contains_key(id) {
+                self.load_filters(id.to_owned(), cx);
+            }
+            if a.provider == Provider::Proton && !self.proton_ui.panels.contains_key(id) {
+                self.load_proton(id, cx);
+            }
+            return;
+        }
         if !(a.imap() || a.provider == Provider::Jmap || a.native_api() || a.ews())
             || a.incoming_host.is_empty()
-            || self.account_blocked(id)
         {
             return;
         }
@@ -345,6 +362,45 @@ impl MailApp {
                 self.load_filters(id, cx);
             }
             FilterAction::Save(id) => self.save_filters(id, cx),
+            FilterAction::ServerReplyOff(id) => {
+                let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
+                    return;
+                };
+                self.task(
+                    cx,
+                    move |b| b.turn_off_server_reply_jmap(&a),
+                    move |this, result, cx| {
+                        match result {
+                            Ok(()) => {
+                                if let Some(state) =
+                                    this.filters.get_mut(&id).and_then(|ui| ui.state.as_mut())
+                                {
+                                    state.server_reply = None;
+                                }
+                            }
+                            Err(e) => {
+                                if let Some(ui) = this.filters.get_mut(&id) {
+                                    ui.error = Some(format!("{e:#}"));
+                                }
+                            }
+                        }
+                        cx.notify();
+                    },
+                );
+            }
+            FilterAction::ServerReplyTake(id) => {
+                if let Some(ui) = self.filters.get_mut(&id)
+                    && let Some(reply) = ui.state.as_ref().and_then(|s| s.server_reply.clone())
+                {
+                    ui.draft.vacation = crate::sync::sieve::Vacation {
+                        days: ui.draft.vacation.days.max(1),
+                        ..reply
+                    };
+                    ui.draft.server_reply_off = true;
+                    ui.populate = true;
+                    ui.changed = true;
+                }
+            }
             FilterAction::Add(id) => {
                 let typed = Self::value(&self.filter_inputs.value, cx).trim().to_owned();
                 let Some(ui) = self.filters.get_mut(&id) else {
@@ -745,16 +801,33 @@ impl MailApp {
 
     /// The server says the same mail is reachable over JMAP (RFC 9698):
     /// worth knowing, since JMAP syncs faster and pushes changes.
-    pub(super) fn jmap_access_note(&self, a: &Account) -> Option<Div> {
+    pub(super) fn jmap_access_note(&self, a: &Account, cx: &Context<Self>) -> Option<Div> {
         let url = self.jmap_access.get(&a.id)?;
         let host = url::Url::parse(url).ok()?.host_str()?.to_owned();
         Some(
             div()
-                .text_size(self.ts(12.))
-                .text_color(rgb(self.colors().muted))
-                .child(t!(
-                    "filters-this-server-also-offers-this-mailbox",
-                    host = host
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(200.))
+                        .text_size(self.ts(12.))
+                        .text_color(rgb(self.colors().muted))
+                        .child(t!(
+                            "filters-this-server-also-offers-this-mailbox",
+                            host = host
+                        )),
+                )
+                .child(self.button(
+                    SharedString::from(format!("switch-to-jmap-{}", a.id)),
+                    t!("filters-switch-to-jmap"),
+                    "refresh",
+                    Action::SwitchToJmap(a.id.clone()),
+                    false,
+                    cx,
                 )),
         )
     }
@@ -1360,6 +1433,61 @@ impl MailApp {
         if !state.vacation_only {
             page = page.child(form);
         }
+        // The server's own away reply, set by another app.
+        if let Some(reply) = state
+            .server_reply
+            .as_ref()
+            .filter(|_| !ui.draft.server_reply_off)
+        {
+            let when = match (&reply.from, &reply.until) {
+                (Some(from), Some(until)) => {
+                    t!(
+                        "filters-server-reply-between",
+                        from = from.clone(),
+                        until = until.clone()
+                    )
+                }
+                (None, Some(until)) => t!("filters-server-reply-until", until = until.clone()),
+                _ => t!("filters-server-reply-on").to_owned(),
+            };
+            let about = if reply.subject.is_empty() {
+                when
+            } else {
+                format!(
+                    "{when} {}",
+                    t!(
+                        "filters-server-reply-subject",
+                        subject = reply.subject.clone()
+                    )
+                )
+            };
+            page = page.child(
+                self.setting(
+                    t!("filters-server-reply"),
+                    &about,
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(self.button(
+                            SharedString::from(format!("server-reply-take-{id}")),
+                            t!("filters-server-reply-edit-here"),
+                            "compose",
+                            act(FilterAction::ServerReplyTake(id.clone())),
+                            false,
+                            cx,
+                        ))
+                        .child(self.button(
+                            SharedString::from(format!("server-reply-off-{id}")),
+                            t!("filters-server-reply-turn-off"),
+                            "close",
+                            act(FilterAction::ServerReplyOff(id.clone())),
+                            false,
+                            cx,
+                        )),
+                ),
+            );
+        }
         // Vacation.
         if state.has("vacation") {
             let v = &ui.draft.vacation;
@@ -1389,14 +1517,18 @@ impl MailApp {
                     .child(
                         self.setting(
                             t!("filters-message"),
-                            "",
+                            if v.html.is_some() {
+                                t!("filters-vacation-formatted-kept")
+                            } else {
+                                ""
+                            },
                             div().h(px(110.)).child(
                                 textarea_field(Textarea::new(&self.filter_inputs.body), c, false)
                                     .h_full(),
                             ),
                         ),
                     )
-                    .when(!state.vacation_only, |page| {
+                    .when(!state.vacation_only && !state.reply_apart, |page| {
                         page.child(
                             self.setting(
                                 t!("filters-answer-each-sender-once-every"),

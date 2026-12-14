@@ -110,6 +110,10 @@ pub struct Snoozed {
     /// (milliseconds since the epoch); 0 in lists from before.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub changed: i64,
+    /// The server wakes it itself (JMAP's snooze extension): at its time
+    /// it is moved back by the server, and only looked for here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_server: bool,
 }
 
 fn is_zero(v: &i64) -> bool {
@@ -363,6 +367,7 @@ impl Backend {
                     folder: folder.clone(),
                     ids: Vec::new(),
                     changed: 0,
+                    by_server: false,
                 });
             }
             self.save_snoozed(Some(c), &a.id, &list)?;
@@ -515,10 +520,73 @@ impl Backend {
             Ok(woken)
         })
     }
+    /// Proton, with its own snooze: mail in the inbox goes, conversation
+    /// by conversation, to Proton's Snoozed, and Proton brings it back at
+    /// its time even with Picacho closed. `None` for mail elsewhere (Proton
+    /// snoozes only the inbox's), or that Proton wouldn't snooze: then
+    /// Picacho snoozes it as Bridge's mail is.
+    fn snooze_proton_natively(
+        &self,
+        a: &Account,
+        current: &[Mail],
+        until: i64,
+    ) -> Result<Option<String>> {
+        if current.iter().any(|m| m.folder != Folder::Inbox) {
+            return Ok(None);
+        }
+        let ids: Vec<String> = current
+            .iter()
+            .filter_map(|m| super::proton::proton_id(a, m).map(str::to_owned))
+            .collect();
+        if ids.len() != current.len() {
+            return Ok(None);
+        }
+        let snoozed = self.with_proton(a, |s| {
+            let mut conversations: Vec<String> = Vec::new();
+            for (_, _, c) in s.message_details(&ids)? {
+                if !c.is_empty() && !conversations.contains(&c) {
+                    conversations.push(c);
+                }
+            }
+            if conversations.is_empty() {
+                return Ok(false);
+            }
+            let refused = s.snooze_conversations(&conversations, until)?;
+            Ok(refused.len() != conversations.len())
+        })?;
+        if !snoozed {
+            return Ok(None);
+        }
+        let folder = crate::sync::proton::PROTON_PLACES[0].1.to_owned();
+        self.commit_change(current, Change::MoveTo(folder.clone()), false)?;
+        let mut list = self.snoozed(&a.id);
+        for m in current {
+            list.retain(|s| s.message_id != m.message_id);
+            list.push(Snoozed {
+                message_id: m.message_id.trim().to_owned(),
+                subject: m.subject.clone(),
+                sender: m.sender.to_string(),
+                until,
+                folder: folder.clone(),
+                ids: super::proton::proton_id(a, m)
+                    .map(str::to_owned)
+                    .into_iter()
+                    .collect(),
+                changed: 0,
+                by_server: true,
+            });
+        }
+        self.save_snoozed(None, &a.id, &list)?;
+        Ok(Some(folder))
+    }
     /// Proton: snoozed mail waits in a "Snoozed" folder at Proton, made if
     /// missing, as it would through Proton Mail Bridge; the times are kept
     /// on this computer (Bridge has no METADATA to share them either).
+    /// Mail in the inbox is snoozed by Proton itself, where it can.
     fn snooze_proton(&self, a: &Account, current: &[Mail], until: i64) -> Result<String> {
+        if let Some(folder) = self.snooze_proton_natively(a, current, until)? {
+            return Ok(folder);
+        }
         let folder = self.with_proton(a, |s| {
             let made = |id: &str| -> Result<crate::sync::proton::Folder> {
                 s.reload_folders()?;
@@ -573,6 +641,7 @@ impl Backend {
                     .into_iter()
                     .collect(),
                 changed: 0,
+                by_server: false,
             });
         }
         self.save_snoozed(None, &a.id, &list)?;
@@ -608,6 +677,7 @@ impl Backend {
                     .into_iter()
                     .collect(),
                 changed: 0,
+                by_server: false,
             });
         }
         self.save_snoozed(None, &a.id, &list)?;
@@ -710,16 +780,31 @@ impl Backend {
             else {
                 return Ok(false);
             };
-            let still: Vec<String> = p
-                .metadata(&ids)?
-                .into_iter()
+            let found = p.metadata(&ids)?;
+            let still: Vec<String> = found
+                .iter()
                 .filter(|m| m.has_label(&label))
-                .map(|m| m.id)
+                .map(|m| m.id.clone())
                 .collect();
             if still.is_empty() {
-                return Ok(false);
+                // Proton woke it already: in the inbox. Its row there
+                // comes with the next check.
+                return Ok(s.by_server && found.iter().any(|m| m.has_label(label_id::INBOX)));
             }
-            p.label_messages(label_id::INBOX, &still, true)?;
+            if s.by_server {
+                // Proton's own snooze, ended now (Unsnooze, or its time
+                // passed before Proton got to it).
+                let conversations: Vec<String> = found
+                    .iter()
+                    .map(|m| m.conversation_id.clone())
+                    .filter(|c| !c.is_empty())
+                    .collect();
+                if !conversations.is_empty() {
+                    p.unsnooze_conversations(&conversations)?;
+                }
+            } else {
+                p.label_messages(label_id::INBOX, &still, true)?;
+            }
             p.mark_read(&still, false)?;
             let mut rows = Vec::new();
             for id in &still {
@@ -806,6 +891,7 @@ impl Backend {
                 folder: folder.clone(),
                 ids: id.into_iter().collect(),
                 changed: 0,
+                by_server: false,
             });
         }
         self.save_snoozed(None, &a.id, &list)?;
@@ -888,6 +974,9 @@ impl Backend {
     /// missing; the times are kept on this computer, with the messages'
     /// ids, which stay the same when they move.
     fn snooze_jmap(&self, a: &Account, current: &[Mail], until: i64) -> Result<String> {
+        if let Some(folder) = self.snooze_jmap_at_server(a, current, until)? {
+            return Ok(folder);
+        }
         let folder = self.with_jmap(a, |s| {
             let places = super::jmap::places(&s.reload_mailboxes()?);
             let parent = match places
@@ -945,10 +1034,94 @@ impl Backend {
                     .into_iter()
                     .collect(),
                 changed: 0,
+                by_server: false,
             });
         }
         self.save_snoozed(None, &a.id, &list)?;
         Ok(folder)
+    }
+    /// JMAP, where the server snoozes mail itself (`urn:ietf:params:jmap:
+    /// mail:snooze`): the messages go to its `snoozed` mailbox (the one it
+    /// has, else Picacho/Snoozed given that role) with the time, and the
+    /// server brings them back to the inbox, unread, even while Picacho
+    /// isn't running. `None` where it doesn't, or won't give a mailbox
+    /// that role: then Picacho snoozes them as elsewhere.
+    fn snooze_jmap_at_server(
+        &self,
+        a: &Account,
+        current: &[Mail],
+        until: i64,
+    ) -> Result<Option<String>> {
+        let ids: Vec<String> = current
+            .iter()
+            .filter_map(|m| super::jmap::jmap_id(a, m).map(str::to_owned))
+            .collect();
+        if ids.is_empty() {
+            return Ok(None);
+        }
+        let folder = self.with_jmap(a, |s| {
+            if !s.snoozes() {
+                return Ok(None);
+            }
+            let places = super::jmap::places(&s.reload_mailboxes()?);
+            let has_role = s.mailboxes()?.iter().any(|m| {
+                m.role
+                    .as_deref()
+                    .is_some_and(|r| r.eq_ignore_ascii_case("snoozed"))
+            });
+            let parent = if has_role {
+                None
+            } else {
+                match places.iter().find(|p| {
+                    p.folder.is_none() && p.depth == 0 && p.path.eq_ignore_ascii_case(PARENT)
+                }) {
+                    Some(p) => Some(p.id.clone()),
+                    None => Some(s.create_mailbox(PARENT, None)?),
+                }
+            };
+            let Some(snoozed) = s.snoozed_mailbox(FOLDER, parent.as_deref())? else {
+                return Ok(None);
+            };
+            let inbox = super::jmap::mailbox_id(&places, &Mailbox::Standard(Folder::Inbox))?;
+            s.snooze(&ids, &snoozed, until, &inbox)?;
+            let places = super::jmap::places(&s.mailboxes()?);
+            self.store
+                .save_folders(&a.id, &super::jmap::remote_folders(&places))?;
+            Ok(places
+                .iter()
+                .find(|p| p.id == snoozed)
+                .map(|p| p.path.clone()))
+        })?;
+        let Some(folder) = folder else {
+            return Ok(None);
+        };
+        let moving: Vec<Mail> = current
+            .iter()
+            .filter(|m| !(m.folder == Folder::Other && m.remote_folder == folder))
+            .cloned()
+            .collect();
+        if !moving.is_empty() {
+            self.commit_change(&moving, Change::MoveTo(folder.clone()), false)?;
+        }
+        let mut list = self.snoozed(&a.id);
+        for m in current {
+            list.retain(|s| s.message_id != m.message_id);
+            list.push(Snoozed {
+                message_id: m.message_id.trim().to_owned(),
+                subject: m.subject.clone(),
+                sender: m.sender.to_string(),
+                until,
+                folder: folder.clone(),
+                ids: super::jmap::jmap_id(a, m)
+                    .map(str::to_owned)
+                    .into_iter()
+                    .collect(),
+                changed: 0,
+                by_server: true,
+            });
+        }
+        self.save_snoozed(None, &a.id, &list)?;
+        Ok(Some(folder))
     }
     /// JMAP: brings back the messages whose time has come.
     fn wake_due_jmap(&self, a: &Account) -> Result<Vec<Snoozed>> {
@@ -985,7 +1158,7 @@ impl Backend {
     /// JMAP: moves one snoozed message back to the inbox, unread. Whether
     /// it was still in the Snoozed folder.
     fn wake_jmap(&self, a: &Account, s: &Snoozed) -> Result<bool> {
-        if s.ids.is_empty() {
+        if s.ids.is_empty() && s.message_id.trim().is_empty() {
             return Ok(false);
         }
         self.with_jmap(a, |j| {
@@ -995,14 +1168,35 @@ impl Backend {
                 return Ok(false);
             };
             let inbox = super::jmap::mailbox_id(&places, &Mailbox::Standard(Folder::Inbox))?;
-            let still: Vec<String> = j
-                .emails(&s.ids)?
-                .into_iter()
+            // Snoozed over IMAP before the account moved to JMAP: found by
+            // its Message-ID in the folder.
+            let ids = if s.ids.is_empty() {
+                let bare = s.message_id.trim().trim_start_matches('<').trim_end_matches('>');
+                j.query_ids(
+                    &serde_json::json!({ "operator": "AND", "conditions": [
+                        { "inMailbox": snoozed },
+                        { "header": ["Message-ID", bare] },
+                    ] }),
+                    0,
+                    16,
+                )?
+            } else {
+                s.ids.clone()
+            };
+            let found = j.emails(&ids)?;
+            let still: Vec<String> = found
+                .iter()
                 .filter(|e| e.in_mailbox(&snoozed))
-                .map(|e| e.id)
+                .map(|e| e.id.clone())
                 .collect();
             if still.is_empty() {
-                return Ok(false);
+                // The server woke it already: in the inbox, unread. Its row
+                // there comes with the next check.
+                let woken = s.by_server
+                    && found
+                        .iter()
+                        .any(|e| e.in_mailbox(&inbox) && !e.has_keyword("$seen"));
+                return Ok(woken);
             }
             let patches: serde_json::Map<String, serde_json::Value> = still
                 .iter()
@@ -1142,6 +1336,7 @@ mod sharing_tests {
             folder: "Picacho/Snoozed".into(),
             ids: vec![],
             changed: 0,
+            by_server: false,
         }
     }
 

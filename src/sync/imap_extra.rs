@@ -117,6 +117,53 @@ pub(crate) fn set_below(set: &str, last: u32) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(","))
 }
 
+// ----- CONDSTORE's conditional STORE (RFC 7162 §3.1.3) -----
+
+/// The most UIDs a `[MODIFIED …]` code is read for: no more than one
+/// STORE names (`Connection::batch`, at most a few hundred).
+const MAX_MODIFIED: usize = 100_000;
+
+/// The messages a conditional STORE (UNCHANGEDSINCE) left alone because
+/// they changed since, as its reply's `[MODIFIED set]` names them (UIDs,
+/// for UID STORE). Empty where it changed every one, or the set can't be
+/// read; at most `MAX_MODIFIED`.
+pub(crate) fn modified_uids(heard: &[u8]) -> Vec<u32> {
+    let text = String::from_utf8_lossy(heard);
+    let upper = text.to_ascii_uppercase();
+    let Some(at) = upper.find("[MODIFIED ").map(|at| at + "[MODIFIED ".len()) else {
+        return Vec::new();
+    };
+    let Some(end) = upper[at..].find(']').map(|end| at + end) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for part in text[at..end].trim().split(',') {
+        let (lo, hi) = part.split_once(':').unwrap_or((part, part));
+        let (Ok(lo), Ok(hi)) = (lo.trim().parse::<u32>(), hi.trim().parse::<u32>()) else {
+            return Vec::new();
+        };
+        let (lo, hi) = (lo.min(hi), lo.max(hi));
+        if lo == 0 || out.len() as u64 + u64::from(hi - lo) >= MAX_MODIFIED as u64 {
+            return Vec::new();
+        }
+        out.extend(lo..=hi);
+    }
+    out
+}
+
+// ----- OBJECTID's EMAILID search key (RFC 8474 §6) -----
+
+/// The SEARCH key finding a message by its EMAILID (`EMAILID M6d99…`),
+/// where `id` is one: RFC 8474 §4's objectid, 1 to 255 of A-Z a-z 0-9
+/// `_` `-`. Anything else would be read as other search keys.
+pub(crate) fn email_id_criterion(id: &str) -> Option<String> {
+    let valid = (1..=255).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    valid.then(|| format!("EMAILID {id}"))
+}
+
 // ----- LIST-METADATA (RFC 9590) and LIST-MYRIGHTS (RFC 8440) -----
 
 /// One folder as LIST … RETURN (MYRIGHTS METADATA (…)) describes it.
@@ -297,7 +344,7 @@ pub(crate) fn sort_key(by_sender: bool, display: bool) -> &'static str {
 /// The SORT criteria for `by`, `reverse` from Z to A (or largest first):
 /// messages that tie newest first either way (RFC 5256 §3's further
 /// keys), as the message list keeps ties.
-fn sort_order(by: SortBy, reverse: bool) -> String {
+pub(crate) fn sort_order(by: SortBy, reverse: bool) -> String {
     let key = match by {
         SortBy::Sender => sort_key(true, true),
         SortBy::Recipient => sort_key(false, true),
@@ -392,14 +439,16 @@ fn filter_entries(name: &str, shared: bool) -> Result<(String, String)> {
 /// removes it. Other mail apps on the account then offer it too.
 pub(crate) fn set_filter(
     session: &mut ImapSession,
+    strings: &super::imap_ext::Strings,
     name: &str,
     criteria: Option<(&str, &str)>,
 ) -> Result<bool> {
     let (value, description) = filter_entries(name, false)?;
-    let ok = super::imap_ext::set_metadata(session, "", &value, criteria.map(|c| c.0))?;
+    let ok = super::imap_ext::set_metadata(session, strings, "", &value, criteria.map(|c| c.0))?;
     if ok {
         super::imap_ext::set_metadata(
             session,
+            strings,
             "",
             &description,
             criteria.map(|c| c.1).filter(|d| !d.is_empty()),
@@ -509,37 +558,317 @@ fn filters_from(values: Vec<(String, Option<String>)>) -> Vec<NamedFilter> {
         .collect()
 }
 
-// ----- URLFETCH with BINARY (RFC 5524) -----
+// ----- URLAUTH (RFC 4467) and URLFETCH with BINARY (RFC 5524) -----
+
+/// The longest URL sent with URLFETCH: RFC 5092 URLs with an RFC 4467
+/// token are a few hundred bytes.
+pub(crate) const MAX_URL: usize = 4096;
+
+/// Whether `url` is an IMAP URL that URLFETCH can be asked for: `imap://`,
+/// authorized (`;URLAUTH=`, RFC 4467 §3), naming a message (`;UID=`), and
+/// within `MAX_URL` without spaces, quotes or control characters.
+pub(crate) fn fetchable_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    url.len() <= MAX_URL
+        && lower.starts_with("imap://")
+        && lower.contains(";urlauth=")
+        && lower.contains(";uid=")
+        && !url
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\\'))
+}
 
 /// The content of a URLAUTH-authorized URL (URLFETCH, RFC 4467 §7), with
 /// RFC 5524's BINARY: a body part as the server decoded it, rather than in
 /// its transfer encoding. `None` where the server wouldn't give it.
 pub(crate) fn urlfetch_binary(session: &mut ImapSession, url: &str) -> Result<Option<Vec<u8>>> {
-    ensure!(
-        !url.contains(['\r', '\n', '"']),
-        t!("sync-imap-invalid-imap-fetch")
-    );
+    ensure!(fetchable_url(url), t!("sync-imap-invalid-imap-fetch"));
     let data =
         session.run_command_and_read_response(format!("URLFETCH ({} BINARY)", quote(url)?))?;
     Ok(urlfetch_data(&data))
 }
 
-/// The data in a URLFETCH reply: `* URLFETCH "url" (BINARY {n}\r\n<n bytes>)`
-/// or the RFC 4467 form `* URLFETCH "url" {n}\r\n…`; NIL gives none.
+/// The content of a URLAUTH-authorized URL (URLFETCH, RFC 4467 §7), as
+/// IMAP's FETCH BODY gives it: a message whole, a body part in its
+/// transfer encoding. `None` where the server wouldn't give it.
+pub(crate) fn urlfetch(session: &mut ImapSession, url: &str) -> Result<Option<Vec<u8>>> {
+    ensure!(fetchable_url(url), t!("sync-imap-invalid-imap-fetch"));
+    let data = session.run_command_and_read_response(format!("URLFETCH {}", quote(url)?))?;
+    Ok(urlfetch_data(&data))
+}
+
+/// Whether an IMAP URL names a part of a message (`;SECTION=…`), not the
+/// message whole.
+pub(crate) fn url_names_part(url: &str) -> bool {
+    url.to_ascii_lowercase().contains(";section=")
+}
+
+/// Stops every URL the account authorized from working (RESETKEY, RFC
+/// 4467 §6.3): the server makes new keys for all its mailboxes, so links
+/// handed to other servers (BURL submissions) and people can't be used
+/// to read the mail any more.
+pub(crate) fn reset_url_keys(session: &mut ImapSession) -> Result<()> {
+    session.run_command_and_check_ok("RESETKEY")?;
+    Ok(())
+}
+
+/// The data in a URLFETCH reply: `* URLFETCH "url" (BINARY ~{n}\r\n<n
+/// bytes>)` (RFC 5524), or the RFC 4467 form `* URLFETCH "url" {n}\r\n…`;
+/// NIL gives none. The URL is passed over whole, quoted or a literal, so
+/// nothing in it is taken for the data.
 fn urlfetch_data(data: &[u8]) -> Option<Vec<u8>> {
     let start = data
         .windows(11)
         .position(|w| w.eq_ignore_ascii_case(b"* URLFETCH "))?;
-    let rest = &data[start..];
-    let open = rest.iter().position(|b| *b == b'{')?;
-    let close = open + rest[open..].iter().position(|b| *b == b'}')?;
-    let n: usize = std::str::from_utf8(&rest[open + 1..close])
-        .ok()?
-        .trim_end_matches('+')
-        .parse()
-        .ok()?;
-    let body = close + 3;
-    rest.get(body..body + n).map(<[u8]>::to_vec)
+    let rest = &data[start + 11..];
+    let after_url = skip_string(rest)?;
+    let mut rest = trim_spaces(&rest[after_url..]);
+    if let Some(inside) = rest.strip_prefix(b"(") {
+        // Extended items (RFC 5524 §2): BINARY's value, past any other.
+        let at = inside
+            .windows(7)
+            .position(|w| w.eq_ignore_ascii_case(b"BINARY "))?;
+        rest = trim_spaces(&inside[at + 7..]);
+    }
+    nstring(rest, usize::MAX)
+}
+
+/// Where a quoted string or literal at the start of `data` ends.
+fn skip_string(data: &[u8]) -> Option<usize> {
+    match data.first()? {
+        b'"' => {
+            let mut at = 1;
+            while at < data.len() {
+                match data[at] {
+                    b'\\' => at += 2,
+                    b'"' => return Some(at + 1),
+                    b'\r' | b'\n' => return None,
+                    _ => at += 1,
+                }
+            }
+            None
+        }
+        _ => {
+            let (start, n) = literal_at(data)?;
+            start.checked_add(n).filter(|end| *end <= data.len())
+        }
+    }
+}
+
+fn trim_spaces(data: &[u8]) -> &[u8] {
+    let n = data.iter().take_while(|b| **b == b' ').count();
+    &data[n..]
+}
+
+/// A literal (`{n}`, `{n+}` or literal8's `~{n}`, then CRLF) at the start
+/// of `data`: where its bytes start, and how many.
+fn literal_at(data: &[u8]) -> Option<(usize, usize)> {
+    let data_start = usize::from(data.first() == Some(&b'~'));
+    let body = data.get(data_start..)?.strip_prefix(b"{")?;
+    let close = body.iter().position(|b| *b == b'}')?;
+    let digits = &body[..close];
+    let digits = digits.strip_suffix(b"+").unwrap_or(digits);
+    if digits.is_empty() || digits.len() > 10 || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let n: usize = std::str::from_utf8(digits).ok()?.parse().ok()?;
+    let after = data_start + 1 + close + 1;
+    data.get(after..after + 2)
+        .filter(|crlf| *crlf == b"\r\n")
+        .map(|_| (after + 2, n))
+}
+
+/// An nstring or literal8 at the start of `data`: a literal's bytes, a
+/// quoted string's text, or none for NIL, an error phrase (RFC 5259's
+/// `(ERROR …)`), a literal larger than `most` or one cut short.
+fn nstring(data: &[u8], most: usize) -> Option<Vec<u8>> {
+    match data.first()? {
+        b'"' => {
+            let end = skip_string(data)?;
+            let mut out = Vec::with_capacity(end);
+            let mut escaped = false;
+            for b in &data[1..end - 1] {
+                if escaped || *b != b'\\' {
+                    out.push(*b);
+                    escaped = false;
+                } else {
+                    escaped = true;
+                }
+            }
+            (out.len() <= most).then_some(out)
+        }
+        b'{' | b'~' => {
+            let (start, n) = literal_at(data)?;
+            if n > most {
+                return None;
+            }
+            data.get(start..start.checked_add(n)?).map(<[u8]>::to_vec)
+        }
+        _ => None,
+    }
+}
+
+// ----- CONVERT (RFC 5259) -----
+
+/// A body part's IMAP section ("2", "1.3"): what CONVERT is asked for.
+fn valid_section(section: &str) -> bool {
+    !section.is_empty()
+        && section.len() <= 64
+        && section
+            .split('.')
+            .all(|n| !n.is_empty() && n.len() <= 9 && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// A media type fit to send quoted (`type/subtype`, RFC 6838 §4.2).
+fn valid_media_type(mime: &str) -> bool {
+    let token = |t: &str| {
+        !t.is_empty()
+            && t.len() <= 127
+            && t.bytes().all(|b| {
+                b.is_ascii_alphanumeric()
+                    || matches!(
+                        b,
+                        b'!' | b'#' | b'$' | b'&' | b'-' | b'^' | b'_' | b'.' | b'+'
+                    )
+            })
+    };
+    mime.split_once('/')
+        .is_some_and(|(t, s)| token(t) && token(s))
+}
+
+/// The media types the server can convert message `uid`'s part `section`
+/// to (AVAILABLECONVERSIONS, RFC 5259 §8.4), lowercase. Empty where it
+/// can convert it to nothing (or says why not).
+pub(crate) fn available_conversions(
+    session: &mut ImapSession,
+    uid: u32,
+    section: &str,
+) -> Result<Vec<String>> {
+    ensure!(valid_section(section), t!("sync-imap-invalid-imap-fetch"));
+    let data = session.run_command_and_read_response(format!(
+        "UID CONVERT {uid} (NIL) (AVAILABLECONVERSIONS[{section}])"
+    ))?;
+    Ok(conversions_in(&data, section))
+}
+
+/// The types an AVAILABLECONVERSIONS reply lists for `section`:
+/// `(AVAILABLECONVERSIONS[2] (("image/jpeg" "application/pdf")))`.
+fn conversions_in(data: &[u8], section: &str) -> Vec<String> {
+    /// More are never offered for one part.
+    const MOST_TYPES: usize = 64;
+    let label = format!("AVAILABLECONVERSIONS[{section}]");
+    let mut out = Vec::new();
+    for reply in untagged_replies(data) {
+        if !converted_reply(&reply) {
+            continue;
+        }
+        let upper = reply.to_ascii_uppercase();
+        let Some(at) = upper.find(&label.to_ascii_uppercase()) else {
+            continue;
+        };
+        let rest = reply[at + label.len()..].trim_start();
+        // Two parentheses: a list; one: `(ERROR …)`.
+        let Some(list) = rest.strip_prefix("((") else {
+            continue;
+        };
+        let Some(end) = list.find("))") else {
+            continue;
+        };
+        for word in list[..end].split('"').skip(1).step_by(2) {
+            let mime = word.to_ascii_lowercase();
+            if valid_media_type(&mime) && !out.contains(&mime) && out.len() < MOST_TYPES {
+                out.push(mime);
+            }
+        }
+    }
+    out
+}
+
+/// Whether an untagged reply is a CONVERTED one (`2 CONVERTED (TAG …`).
+fn converted_reply(reply: &str) -> bool {
+    let mut words = reply.split_ascii_whitespace();
+    words
+        .next()
+        .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+        && words
+            .next()
+            .is_some_and(|w| w.eq_ignore_ascii_case("CONVERTED"))
+}
+
+/// Message `uid`'s part `section` converted by the server to `to`
+/// (`UID CONVERT uid ("to" (params)) BINARY[section]`, RFC 5259 §6),
+/// decoded; text asked for in UTF-8. `None` where the server couldn't
+/// convert it (an `ERROR` phrase, NO) or it would be larger than `most`.
+pub(crate) fn convert_part(
+    session: &mut ImapSession,
+    uid: u32,
+    section: &str,
+    to: &str,
+    most: usize,
+) -> Result<Option<Vec<u8>>> {
+    ensure!(
+        valid_section(section) && valid_media_type(to),
+        t!("sync-imap-invalid-imap-fetch")
+    );
+    let params = if to.starts_with("text/") {
+        " (\"charset\" \"utf-8\" \"unknown-character-replacement\" \"?\")"
+    } else {
+        ""
+    };
+    let command = format!("UID CONVERT {uid} (\"{to}\"{params}) BINARY[{section}]");
+    let data = match session.run_command_and_read_response(command) {
+        Ok(data) => data,
+        // NO: nothing converted (RFC 5259 §6), the session still fine.
+        Err(imap::error::Error::No(_)) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    Ok(converted_data(&data, section, most))
+}
+
+/// The converted part in a CONVERTED reply: `* 2 CONVERTED (TAG "a1")
+/// (UID 7 BINARY[3] ~{n}\r\n…)`.
+fn converted_data(data: &[u8], section: &str, most: usize) -> Option<Vec<u8>> {
+    let label = format!("BINARY[{section}]");
+    let mut at = 0;
+    while at < data.len() {
+        let line_end = memchr::memchr(b'\n', &data[at..]).map_or(data.len(), |p| at + p + 1);
+        let line = &data[at..line_end];
+        let reply = line.strip_prefix(b"* ").unwrap_or_default();
+        if converted_reply(&String::from_utf8_lossy(&reply[..reply.len().min(32)]))
+            && let Some(found) = line
+                .windows(label.len())
+                .position(|w| w.eq_ignore_ascii_case(label.as_bytes()))
+        {
+            let mut value = &data[at + found + label.len()..];
+            // A partial's origin (`<0>`) may follow the section.
+            if value.first() == Some(&b'<') {
+                let close = value.iter().position(|b| *b == b'>')?;
+                value = &value[close + 1..];
+            }
+            return nstring(trim_spaces(value), most);
+        }
+        // Past this line, and past a literal it announces.
+        at = match literal_end(line) {
+            Some(n) => line_end.saturating_add(n),
+            None => line_end,
+        };
+    }
+    None
+}
+
+/// The size of a literal announced at the end of `line`, if one is.
+fn literal_end(line: &[u8]) -> Option<usize> {
+    let body = line
+        .strip_suffix(b"\r\n")
+        .or_else(|| line.strip_suffix(b"\n"))?
+        .strip_suffix(b"}")?;
+    let open = body.iter().rposition(|b| *b == b'{')?;
+    let digits = &body[open + 1..];
+    let digits = digits.strip_suffix(b"+").unwrap_or(digits);
+    if digits.is_empty() || digits.len() > 10 || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(digits).ok()?.parse().ok()
 }
 
 // ----- Referrals (RFC 2221, RFC 2193) -----
@@ -689,21 +1018,26 @@ pub(crate) fn store_annotation(
 // ----- UNAUTHENTICATE (RFC 8437) -----
 
 /// Signs out without closing the connection (UNAUTHENTICATE, RFC 8437 §3),
-/// then signs in again with SASL PLAIN as `user` (with its initial
-/// response, RFC 4959): new credentials on the same TLS connection,
-/// without a new handshake. Fails where the server refuses either.
-pub(crate) fn sign_in_again(session: &mut ImapSession, user: &str, password: &str) -> Result<()> {
+/// then signs in again as `user` (acting as `authzid`, where it isn't
+/// empty) with `password` as a new connection to
+/// `host`:`port` would (`sign_in_session`: SCRAM, LOGIN, PLAIN, NTLM… as
+/// the server now offers): new credentials on the same TLS connection,
+/// without a new handshake. Everything the session had turned on (ENABLE,
+/// LANGUAGE, the selected mailbox) is gone after, for the caller to turn
+/// on again; COMPRESS stays (§3).
+/// Fails where the server refuses either.
+pub(crate) fn sign_in_again(
+    session: &mut ImapSession,
+    user: &str,
+    authzid: &str,
+    password: &str,
+    host: &str,
+    port: u16,
+) -> Result<()> {
     session
         .run_command_and_check_ok("UNAUTHENTICATE")
         .context(t!("sync-imap-extra-the-server-didnt-sign-out"))?;
-    let plain = super::sasl::encode(format!("\0{user}\0{password}").as_bytes());
-    session
-        .run_command_and_check_ok(format!("AUTHENTICATE PLAIN {plain}"))
-        .map_err(|e| {
-            anyhow::Error::new(e)
-                .context(crate::manage::status::AccessFailure::Authentication)
-                .context(t!("sync-imap-imap-authentication-failed"))
-        })
+    super::imap::sign_in_session(session, user, authzid, password, host, port)
 }
 
 // ----- IMAPSIEVE (RFC 6785) -----
@@ -740,6 +1074,7 @@ pub(crate) fn mailbox_script(session: &mut ImapSession, mailbox: &str) -> Result
 /// it. A server without IMAPSIEVE refuses.
 pub(crate) fn set_mailbox_script(
     session: &mut ImapSession,
+    strings: &super::imap_ext::Strings,
     mailbox: &str,
     script: Option<&str>,
 ) -> Result<()> {
@@ -749,7 +1084,13 @@ pub(crate) fn set_mailbox_script(
             t!("sync-imap-extra-that-filter-name-cant-be-used")
         );
     }
-    if !super::imap_ext::set_metadata(session, mailbox, "/shared/imapsieve/script", script)? {
+    if !super::imap_ext::set_metadata(
+        session,
+        strings,
+        mailbox,
+        "/shared/imapsieve/script",
+        script,
+    )? {
         bail!(t!("sync-imap-extra-the-server-wont-run-scripts-for"));
     }
     Ok(())
@@ -926,6 +1267,75 @@ mod tests {
     }
 
     #[test]
+    fn urlfetch_replies_and_urls_are_read_strictly() {
+        // RFC 5524's literal8, and a URL holding what looks like a literal.
+        let data = b"* URLFETCH \"imap://a@b/INBOX/;UID=2/;SECTION=1;URLAUTH=anonymous:internal:{9}\" (BINARY ~{3}\r\n\x00\xffz)\r\na1 OK\r\n";
+        assert_eq!(urlfetch_data(data).as_deref(), Some(&b"\x00\xffz"[..]));
+        // The URL as a literal.
+        let data = b"* URLFETCH {8}\r\nimap://x (BINARY {2}\r\nhi)\r\n";
+        assert_eq!(urlfetch_data(data).as_deref(), Some(&b"hi"[..]));
+        // RFC 4467's own form, a quoted value, and NIL.
+        assert_eq!(
+            urlfetch_data(b"* URLFETCH \"imap://x\" \"a\\\"b\"\r\n").as_deref(),
+            Some(&b"a\"b"[..])
+        );
+        assert_eq!(
+            urlfetch_data(b"* URLFETCH \"imap://x\" (BINARY NIL)\r\n"),
+            None
+        );
+        // A literal longer than the reply is no data.
+        assert_eq!(urlfetch_data(b"* URLFETCH \"imap://x\" {99}\r\nab"), None);
+        let url = "imap://joe@example.com/INBOX/;UID=20/;SECTION=1.2;URLAUTH=anonymous:internal:91354a473744909de610943775f92038";
+        assert!(fetchable_url(url));
+        assert!(!fetchable_url("imap://joe@example.com/INBOX/;UID=20"));
+        assert!(!fetchable_url("https://example.com/;UID=1;URLAUTH=x"));
+        assert!(!fetchable_url(&format!("{url}\r\nA1 LOGOUT")));
+        assert!(!fetchable_url(&format!("{url}\"")));
+        assert!(!fetchable_url(&format!("{url}{}", "a".repeat(MAX_URL))));
+    }
+
+    #[test]
+    fn conversions_are_read_and_bounded() {
+        let offered = b"* 2 CONVERTED (TAG \"a5\") (UID 7 AVAILABLECONVERSIONS[2] ((\"APPLICATION/PDF\" \"text/plain\" \"bad type\")))\r\na5 OK\r\n";
+        assert_eq!(
+            conversions_in(offered, "2"),
+            ["application/pdf", "text/plain"]
+        );
+        // Another part's, or an error phrase: nothing.
+        assert!(conversions_in(offered, "3").is_empty());
+        assert!(
+            conversions_in(
+                b"* 2 CONVERTED (TAG \"a5\") (AVAILABLECONVERSIONS[2] (ERROR \"no\" TEMPFAIL))\r\n",
+                "2"
+            )
+            .is_empty()
+        );
+        let pdf =
+            b"* 2 CONVERTED (TAG \"a6\") (UID 7 BINARY[1.2] ~{8}\r\n%PDF-1.7)\r\na6 OK done\r\n";
+        assert_eq!(
+            converted_data(pdf, "1.2", 100).as_deref(),
+            Some(&b"%PDF-1.7"[..])
+        );
+        assert_eq!(converted_data(pdf, "1.2", 4), None, "larger than allowed");
+        assert_eq!(converted_data(pdf, "2", 100), None);
+        // An earlier reply's literal that holds the label isn't taken.
+        let tricky = b"* 1 FETCH (UID 1 BODY[1] {29}\r\n* 2 CONVERTED BINARY[1] {1}\r\n)\r\n* 2 CONVERTED (TAG \"a7\") (UID 7 BINARY[1] {2}\r\nok)\r\n";
+        assert_eq!(
+            converted_data(tricky, "1", 100).as_deref(),
+            Some(&b"ok"[..])
+        );
+        let failed = b"* 2 CONVERTED (TAG \"b1\") (BINARY[3] (ERROR \"Source text has non us-ascii\" BADPARAMETERS \"text/html\" \"text/plain\" (\"charset\" \"us-ascii\")))\r\n";
+        assert_eq!(converted_data(failed, "3", 100), None);
+        assert!(valid_section("1.2.10"));
+        assert!(!valid_section("1..2"));
+        assert!(!valid_section("1.2]x"));
+        assert!(!valid_section(""));
+        assert!(valid_media_type("application/vnd.oasis.opendocument.text"));
+        assert!(!valid_media_type("text/plain\" x"));
+        assert!(!valid_media_type("text"));
+    }
+
+    #[test]
     fn urlfetch_referrals_annotations_and_imapsieve() {
         let data = b"* URLFETCH \"imap://a@b/INBOX;UIDVALIDITY=1/;UID=2/;SECTION=2;urlauth=anonymous:internal:x\" (BINARY {5}\r\nhello)\r\n";
         assert_eq!(urlfetch_data(data).as_deref(), Some(&b"hello"[..]));
@@ -954,5 +1364,46 @@ mod tests {
             Some(("sieve.example.com".into(), 4190))
         );
         assert_eq!(imapsieve_server("IMAPSIEVE=http://x"), None);
+    }
+
+    #[test]
+    fn conditional_stores_say_what_changed_since() {
+        assert_eq!(
+            modified_uids(b"* 1 FETCH (UID 4 MODSEQ (9))\r\na1 OK [MODIFIED 7,9:11] Conditional STORE failed\r\n"),
+            [7, 9, 10, 11]
+        );
+        assert!(modified_uids(b"a1 OK done\r\n").is_empty());
+        // Unreadable or absurd: nothing taken for changed.
+        assert!(modified_uids(b"a1 OK [MODIFIED 7,x] no\r\n").is_empty());
+        assert!(modified_uids(b"a1 OK [MODIFIED 1:4000000000] no\r\n").is_empty());
+        assert!(modified_uids(b"a1 OK [MODIFIED 0] no\r\n").is_empty());
+    }
+
+    #[test]
+    fn email_ids_search_only_as_objectids() {
+        assert_eq!(
+            email_id_criterion("M6d99ac3275bb4e").as_deref(),
+            Some("EMAILID M6d99ac3275bb4e")
+        );
+        for bad in ["", "a b", "x) OR (ALL", "M\"1", &"a".repeat(256)] {
+            assert_eq!(email_id_criterion(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn urlfetch_gives_a_part_as_it_is_or_decoded() {
+        let url = "imap://qa@h/INBOX;UIDVALIDITY=5/;UID=7/;SECTION=2;URLAUTH=anonymous:internal:00";
+        assert!(url_names_part(url));
+        assert!(!url_names_part(
+            "imap://qa@h/INBOX;UIDVALIDITY=5/;UID=7;URLAUTH=anonymous:internal:00"
+        ));
+        // RFC 4467's form: the URL, then the data.
+        let reply = format!("* URLFETCH \"{url}\" {{5}}\r\nabcde\r\nt1 OK done\r\n");
+        assert_eq!(
+            urlfetch_data(reply.as_bytes()).as_deref(),
+            Some(&b"abcde"[..])
+        );
+        let none = format!("* URLFETCH \"{url}\" NIL\r\n");
+        assert_eq!(urlfetch_data(none.as_bytes()), None);
     }
 }

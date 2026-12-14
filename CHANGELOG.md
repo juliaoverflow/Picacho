@@ -13,6 +13,209 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Proton account security.** Settings → the account → Proton security
+  turns Proton Sentinel on and off, lists the apps signed in to the
+  account (sign one out, or all but Picacho), shows the sign-in log and
+  how much it keeps, and manages each address's keys: make a new one, make
+  one primary, mark one compromised or obsolete, delete or import one, and
+  copy a public key. Changes Proton protects ask for your password there,
+  used once and not kept.
+- **Key Transparency for Proton.** With **Verify keys with Key
+  Transparency** on, mail through Proton isn't sent to someone whose keys
+  Proton's public log contradicts, and your own addresses' keys are checked
+  against the log every day, with a notification if something is wrong.
+  Proton calendar guests and people you share a calendar with are checked
+  the same way.
+- **Proton Drive in Picacho.** Settings → the account → Proton Drive
+  browses My files and what others shared with you: open folders,
+  download and upload files (encrypted on this device), make folders,
+  rename, move things between folders, and move them to the trash.
+- **Proton Pass items.** Settings → the account → Proton Pass lists your
+  logins, notes, cards, identities and other items, shows their fields
+  with secrets hidden until shown, copies them so they leave the
+  clipboard after two minutes, shows logins' one-time codes, downloads
+  their attached files, makes logins and notes, and edits any item's
+  fields.
+- **Encryption switch for Proton addresses.** Forwarding's **Encrypt with
+  PGP** now turns end-to-end encryption on or off for your own Proton
+  addresses where Proton allows it (an address elsewhere, or at your
+  domain when its mail doesn't reach Proton).
+- **Proton calendars and contacts update as they change.** While Picacho
+  follows a Proton account's changes, edits made in Proton's apps to its
+  calendars, events and contacts show here without waiting for the next
+  check.
+- **Proton notices open their page.** A Proton push notice with a link
+  opens it in the browser when tapped.
+- **Reach Proton when it's blocked.** Where Proton can't be reached
+  directly, Picacho finds Proton's relays as Proton's apps do (Settings →
+  the account → **Reach Proton through its relays when blocked**, on by
+  default; never used with a proxy or Tor).
+- **Subscribe to calendars in Tuta.** Settings → Calendar → Subscribe in
+  Tuta makes a calendar in your Tuta account whose events are copied from
+  an iCalendar address, as Tuta's apps do, also while only Picacho's
+  background process runs, with **Read now** to copy them again.
+- **Default reminders for Tuta calendars.** Settings → Calendar sets the
+  reminders new events in each Tuta calendar start with, and new events
+  start with them.
+- **Your own name for shared Tuta calendars.** Rename on a Tuta calendar
+  someone shared with you gives it a name only you see.
+- **Pending Tuta calendar invitations.** Share lists the people invited to
+  a Tuta calendar who haven't answered yet; their invitation can be taken
+  back or sent again with other access.
+
+- **Share Proton calendars.** Settings → Calendar → Share on a Proton
+  calendar you own invites other Proton users to see it or change it,
+  lists who has it and who hasn't answered yet, and changes or stops it.
+- **Proton calendar links.** Settings → Calendar → Links makes, copies and
+  deletes a Proton calendar's public links, with busy times only or every
+  event's details.
+- **When Proton users are busy.** With Proton calendars, the event editor
+  and Find a Time show when guests who use Proton are busy.
+- **Answer one repeat of a Proton invitation.** Answering one repeat of a
+  series makes it an event of its own in your Proton calendar with your
+  answer, instead of keeping the series' answer.
+- **More from Proton booking pages.** A Proton booking page can add a
+  Proton Meet link to each booking, says how soon people may book, and
+  takes busy time from the calendars you choose. Edit changes these on a
+  page already made.
+- **Proton contact groups.** A Proton account's contact groups show as
+  groups in Contacts; members added or taken out, renames and deletions
+  change them at Proton.
+- **Encryption settings for Proton contacts.** A Proton contact's editor
+  sets whether mail to them is encrypted and signed through Proton, and
+  as PGP/MIME or inline; turning encryption on pins the key Picacho has
+  for them.
+- **Proton filters and automatic reply.** For Proton accounts signed in
+  without Bridge, Settings → Filters & vacation edits Proton's server
+  filters, as rules or a Sieve script Proton checks, and Proton's
+  automatic reply.
+- **Proton message options.** The composer's More → Password and
+  expiration protects a message with a password for recipients outside
+  Proton and can make it delete itself for everyone. Undo takes a message
+  back from Proton, scheduled mail can be handed to Proton, and a
+  scheduled message can be taken back to Drafts.
+- **Proton snooze.** Mail snoozed from a Proton inbox comes back at its
+  time even with Picacho closed.
+- **Proton settings.** Settings → the account → Proton manages addresses
+  (default, order, names, signatures, new ones and pm.me), custom domains
+  and catch-all, mail settings, folder and label colors, labels,
+  newsletters, Easy Switch imports and Proton Scribe for writing help.
+- **Password-protected Proton messages.** A message linking to one shows
+  a password field that opens it in a window of its own.
+- **Tuta shared mailboxes.** Mailboxes shared with you at Tuta show with
+  the account's folders, and you can send from their addresses.
+- **Tuta inbox rules and out-of-office reply.** Settings → Filters &
+  vacation edits them for Tuta accounts. Picacho sorts new Tuta mail by
+  the rules and its spam filter when Tuta asks it to.
+
+- **JMAP over a WebSocket.** Where a JMAP server offers it, requests go
+  over a WebSocket kept open rather than one HTTPS request each. If the
+  WebSocket fails, Picacho uses HTTPS for a while.
+- **JMAP servers without mail.** A JMAP account with calendars, contacts
+  or tasks and no mail can be added. It shows no folders and serves as
+  the source for Settings → Calendar and Settings → Contacts.
+- **More JMAP access when signing in with the browser.** Picacho asks for
+  calendars, contacts, tasks, sharing, quotas, away replies, read
+  receipts, blobs, S/MIME checks, the WebSocket and Masked Email, where
+  the server lists them.
+- **Share JMAP folders and task lists.** A JMAP folder's **Sharing…** and
+  a JMAP task list's **Share** give people in the server's directory
+  access, as IMAP folders and calendars are shared.
+- **JMAP server order.** Sorted by sender, recipient, subject or size, a
+  JMAP folder is listed in the server's order where the server sorts so.
+  With **Group by Conversation** on, a server search finds conversations.
+- **Owners of shared JMAP accounts.** Shared folders, calendars, task
+  lists and address books are named with their owner's name where the
+  server says who that is.
+- **JMAP calendar defaults and invitation addresses.** Settings → Calendar
+  lists the addresses a JMAP calendar server knows as yours in events:
+  add one, rename it, remove it or make it the default. New events go to
+  the server's default calendar until you choose one, and a calendar you
+  choose is saved on the server too.
+- **Calendars that repeat in other calendar systems over JMAP.** JMAP
+  events repeating in the Hebrew, Chinese or another calendar, with what
+  happens to a date that calendar lacks, and a week starting on another
+  day, show and save as the server has them.
+- **Server search shows what matched.** A JMAP server search marks the
+  words found in each result's subject and preview.
+- **Edit a JMAP sending address.** Settings → account → Addresses on the
+  server has **Edit** for each address: its name, Reply-To, Bcc and
+  signatures, saved on the server for every app.
+- **Read receipts in JMAP delivery.** Delivery for a message sent over
+  JMAP says which recipients read it.
+- **More of a JMAP message's envelope.** Mail sent over JMAP carries its
+  priority, the original recipient for delivery reports, who sent it,
+  delivery tracking, a check that a recipient's address hasn't changed
+  owner, and conversion limits, where the server takes them. A message
+  due in a few minutes is held for that long rather than until a clock
+  time.
+- **JMAP away reply beside filters.** Where a JMAP server has Sieve
+  filters and keeps an away reply of its own (set by another app), Filters
+  & vacation shows that reply with **Edit Here** and **Turn Off**.
+- **S/MIME checks over time.** Where a JMAP server checks S/MIME
+  signatures, the message details say what it found when the message
+  arrived, if that differs, and when it last checked.
+- **Snoozing done by the JMAP server.** Where the server snoozes mail
+  itself, a snoozed message comes back at its time even while Picacho
+  isn't running.
+- **Switch an IMAP account to JMAP.** Where the IMAP server names a JMAP
+  server for the same mailbox in its own domain, Settings → account has
+  **Switch to JMAP**: the account keeps its settings and signs in the
+  same way, and its mail is read again over JMAP.
+- **Keep attachments in JMAP files.** Where a JMAP server keeps files, an
+  attachment has **Keep on Server**, which puts it in a Mail Attachments
+  folder there.
+- **Simpler JMAP servers.** Servers that take one method a request, have
+  no download or upload address, or take requests as REST calls (the
+  JMAP Essential and REST drafts) can be used. Sync Diagnostics names
+  the software such a server says it runs and its log lines.
+
+- **Act as a shared mailbox.** Settings → account → **Act as** names a
+  mailbox your IMAP sign-in may use. Picacho signs in to the incoming,
+  outgoing and filter servers as you, acting as it, and only with sign-in
+  methods that can say so.
+- **IMAP folder subscriptions.** A server folder's menu has a
+  **Subscribed** check on IMAP accounts too, and Settings → account →
+  **Folder subscriptions** lists every folder with a switch. The change is
+  made on the server, for every mail app; offline, it waits for the next
+  connection.
+- **Lists your IMAP server keeps current.** Sorted by sender, recipient,
+  subject or size in the server's order, new and removed mail takes its
+  place as it happens, where the server can (CONTEXT=SORT). A server
+  search of one folder is run again when the server says what matches
+  changed (CONTEXT=SEARCH).
+- **Previews your mail server converts.** An IMAP attachment Picacho can't
+  preview itself has **Preview** where its server converts files
+  (CONVERT): shown as a PDF, or as text.
+- **Links to parts on your IMAP server.** An `imap://` link that someone
+  authorized (URLAUTH) is fetched from your account's server, decoded, and
+  saved where you choose.
+- **Better server conversations.** IMAP servers that thread by references
+  alone (THREAD=REFS) or by subject (THREAD=ORDEREDSUBJECT) give
+  conversations too.
+- **Servers that sign you in themselves.** An IMAP server that greets with
+  PREAUTH (for example, after checking your client certificate) is used
+  without sending your password. Over STARTTLS, Picacho closes such a
+  connection instead, since it would stay unencrypted.
+- **Changes made offline don't undo other apps'.** A mark changed while
+  offline reaches an IMAP server with CONDSTORE only on messages nobody
+  changed since; a message read or flagged elsewhere meanwhile keeps that.
+- **Search by when mail was filed.** `saved-after:`, `saved-before:` and
+  `saved:` find mail by when it was put in its folder, asked of IMAP
+  servers that keep it (SAVEDATE).
+- **Storage limits and deleted mail on IMAP servers.** Settings → Storage
+  shows how much mail marked deleted the server keeps, folder by folder
+  where its quota doesn't say. Where your server lets you (QUOTASET), the
+  account's Settings has **Storage limits** to read and set them.
+- **Revoke links to your mail.** An IMAP account's Settings has **Revoke
+  Links** where its server makes links to messages (URLAUTH), and such
+  links open from servers without URLAUTH=BINARY too.
+- **More IMAP sign-ins and folders.** Public servers take the user name
+  `anonymous` (SASL ANONYMOUS); servers that only take NTLM are signed in
+  to with NTLMv2. Mailboxes kept on other servers are listed
+  (MAILBOX-REFERRALS), and under **Only subscribed folders** a folder
+  holding subscribed ones stays to hold them.
+
 - **Reading: newsletters as one stream.** Subscriptions has **Read**,
   which gathers the newsletters in your Inbox into a column of articles,
   newest first, with the sender, date, headline and opening lines. Open
@@ -2144,6 +2347,53 @@ same version in `Cargo.toml`.
 
 ### Changed
 
+- **Proton's check no longer signs you out.** When Proton wants to check
+  it's you in the middle of using an account, its check opens at once and
+  what you were doing goes on once it's passed, instead of asking you to
+  sign in again.
+- **JMAP changes don't overwrite changes made elsewhere.** Moving or
+  deleting mail, changing folders, sending identities, filters and the
+  away reply over JMAP checks nothing changed on the server since Picacho
+  read it. A message moved elsewhere meanwhile isn't moved back, and a
+  message restored from Trash elsewhere isn't deleted. Otherwise Picacho
+  says it changed meanwhile.
+- **JMAP mail is made from its parts.** Sent mail and drafts reach a JMAP
+  server as headers, texts and attachments, and the server writes the
+  message. Signed or encrypted mail, redirects and replies to invitations
+  still go up as they are.
+- **Taking back a held JMAP message** also removes the server's record of
+  its sending.
+- **Receipts, redirects and invitation answers keep to your server's
+  limits.** Messages Picacho sends as they are go to as many recipients at
+  once as the outgoing server allows (LIMITS), the rest in further
+  messages or over a new connection, and a server that asks for fewer
+  recipients gets the others next. Messages with binary content go as
+  such (BINARYMIME) where the server takes it.
+- **Solicitations say so.** A message with a Solicitation field names its
+  keywords to outgoing servers that screen them (NO-SOLICITING), so
+  recipients who opted out aren't sent it.
+- **Mail waiting at your relay arrives faster and safer.** On-demand relay
+  (ODMR) now takes the relay's mail in pipelined batches and chunks, and
+  says the largest message it takes. Mail already taken is kept when the
+  relay drops the connection, and a turn with more mail than fits leaves
+  the rest at the relay for next time.
+- **Scheduled mail leaves the server at its exact time.** A server that
+  holds mail for later (FUTURERELEASE) is given the moment you chose
+  (HOLDUNTIL), not a delay counted from when it got the message.
+- **Outgoing servers hear who submits.** Once signed in, Picacho names the
+  submitter with each message (MAIL FROM's AUTH=).
+- **More color, less green.** Inbox categories each have a color of
+  their own, on their tabs, the phone's chips and the tags in All Mail.
+  People's initials come in nine colors, the same person always in the
+  same one, in dark mode too. The sidebar's Calendar, Tasks, Notes,
+  Contacts, Attachments, Local Folders and Search Everything, the
+  Summary's widgets and the banners above a message (snoozed, translated,
+  summarized, waiting for a reply, a sender that may be impersonated)
+  each have theirs. Snoozed and waiting-for-reply marks are violet and
+  blue, tasks under way and low priority blue, and a calendar without a
+  color of its own blue. Green, the default theme color, is a little
+  cleaner, and selection in dark mode calmer.
+
 - **New notebooks and task lists are made from a button at the top of
   the page,** beside Read Now and New Note (or New Task), instead of a
   “+ New notebook” or “+ New list” chip or sidebar row.
@@ -2255,6 +2505,35 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **JMAP away replies keep their formatting.** Saving the away reply no
+  longer removes the formatted version another app set; changing the
+  text updates it to match.
+- **JMAP contact photos are uploaded.** A photo added to a JMAP contact
+  is uploaded as a file rather than written into the card.
+- **JMAP lists don't skip mail that arrives while they load.** Each page
+  of a JMAP listing starts after the last message of the one before, so
+  new or removed mail no longer repeats or skips messages.
+- **JMAP task notices.** Reading and clearing who changed your JMAP tasks
+  now names JMAP for Tasks in the request, so servers no longer refuse it.
+
+- **Server notes of several lines or in any script.** Lists, settings,
+  team notes and kept searches stored on an IMAP server (METADATA) are
+  sent as literals when they aren't one line of plain ASCII, so servers
+  without UTF8=ACCEPT take them.
+- **IMAP servers that limit commands (MESSAGELIMIT, SAVELIMIT).** Every
+  listing of headers and drafts goes past the server's limit, where only
+  flag checks did, and a large listing cut short no longer loses its
+  continuation. Imports send no more messages per command than the server
+  saves at once, and when part of a batch fails the part already filed
+  isn't filed twice.
+- **A new password on the open IMAP connection.** It signs in again with
+  the method a new connection would choose (SCRAM and others), not only
+  PLAIN, and turns QRESYNC and UTF-8 back on, forgetting what the old
+  sign-in saw.
+- **Faster checks on IMAP servers that refuse a resynchronizing
+  SELECT.** Removed mail is read from `UID FETCH … VANISHED` instead of a
+  full search; resynchronizing sends fewer known UIDs on mailboxes with
+  scattered ones, so the command stays within server limits.
 - **Proton's "no app registration" notice is in your language.** When a
   copy of Picacho can only connect Proton Mail through Bridge, Add Account
   now says so in the app's language instead of always in English.
@@ -2420,6 +2699,17 @@ same version in `Cargo.toml`.
 
 ### Security
 
+- **Proton connections are pinned.** Every connection to Proton's API,
+  including Picacho's own for contacts and calendars and Proton Drive's
+  file storage, must show one of
+  Proton's keys, as Proton's apps require; a mismatch is refused and said
+  so, and reported to Proton through the account's own proxy settings.
+
+- **DANE is enforced.** Where a mail server's DANE records are signed
+  with DNSSEC, IMAP, POP3, SMTP, filter and directory connections are
+  refused unless the server's certificate matches them, and records that
+  fail DNSSEC refuse the connection. A self-signed server that publishes
+  its key this way connects without an exception.
 - **OpenPGP keys and messages are read more strictly.** Armored text
   whose checksum doesn't match what it holds is refused, a key that
   states more than one expiry expires when the last one says, and mail
@@ -2613,6 +2903,10 @@ same version in `Cargo.toml`.
 
 ### Performance
 
+- **Sending several messages is quicker.** The connection to your
+  outgoing server stays open for 45 seconds after a send, so the next
+  message to it skips connecting and signing in again. At most four are
+  kept, and each is checked before it's used again.
 - **Less memory while the window is open, and when you switch away.**
   Newsletter photos far wider than the reader can show are scaled down
   before they're loaded, so a long newsletter takes a fraction of the

@@ -147,6 +147,11 @@ pub(super) fn format_in(t: i64, all_day: bool, zone: Option<chrono_tz::Tz>) -> S
     }
 }
 
+/// Calendar `href`'s default reminders, where its server keeps them.
+pub(super) fn calendar_defaults(backend: &Backend, href: &str) -> Vec<i64> {
+    crate::manage::backend::calendar::tuta_calendars::default_alarms_of(&backend.calendars(), href)
+}
+
 /// A time zone as typed: an IANA name ("Europe/Berlin", any case), or a
 /// city alone where only one zone has it ("berlin", "New York").
 pub(super) fn find_zone(text: &str) -> Option<chrono_tz::Tz> {
@@ -805,6 +810,17 @@ impl MailApp {
             }
             Action::DefaultCalendar(href) => {
                 let _ = self.backend.set_default_calendar(&href);
+                // A JMAP server is told too, so its other apps agree.
+                self.task(
+                    cx,
+                    move |b| b.share_default_calendar(&href),
+                    |this, result, cx| {
+                        if let Err(e) = result {
+                            this.calendar_error = Some(format!("{e:#}"));
+                            cx.notify();
+                        }
+                    },
+                );
                 cx.notify();
             }
             Action::EventScope(all) => self.event_all_repeats = all,
@@ -817,7 +833,11 @@ impl MailApp {
                     .default_calendar()
                     .map(|c| c.href)
                     .unwrap_or_default();
-                self.event_alarm = None;
+                // The calendar's own default reminders, where it keeps them.
+                self.event_alarm =
+                    calendar_defaults(&self.backend, &self.item_editors.event_calendar)
+                        .first()
+                        .copied();
                 self.free_busy = None;
                 self.event_occurrence = None;
                 self.event_repeat = Repeat::Never;
@@ -1019,6 +1039,15 @@ impl MailApp {
                     (Some(a), true) => event.alarms.push(a),
                     (Some(a), false) => event.alarms[0] = a,
                     (None, _) => event.alarms.clear(),
+                }
+                // A new event with its calendar's first default reminder
+                // gets the others too.
+                if stored.is_none() {
+                    let defaults =
+                        calendar_defaults(&self.backend, &self.item_editors.event_calendar);
+                    if !defaults.is_empty() && self.event_alarm == defaults.first().copied() {
+                        event.alarms = defaults;
+                    }
                 }
                 event.recurrence = self.event_repeat.rule();
                 if event.recurrence.is_empty() {
@@ -2443,11 +2472,11 @@ impl MailApp {
                                 .size(px(40.))
                                 .flex_shrink_0()
                                 .rounded_full()
-                                .bg(rgb(c.soft))
+                                .bg(rgb(Hue::Red.tint(c)))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(icon_el("calendar", 19., c.accent)),
+                                .child(icon_el("calendar", 19., Hue::Red.ink(c))),
                         )
                         .child(heading(t!("calendar-views-connect-a-calendar"))),
                 )
@@ -2980,6 +3009,9 @@ impl MailApp {
                 ),
             ));
         }
+        if over_jmap {
+            server_rows = server_rows.row(self.participant_identities_setting(cx));
+        }
         let calendars: Vec<_> = self
             .backend
             .calendars()
@@ -3023,6 +3055,7 @@ impl MailApp {
             ));
         }
         server_rows = server_rows.rows(self.working_hours_setting(cx));
+        server_rows = self.tuta_calendar_rows(server_rows, &server, cx);
         server_rows = server_rows.rows(self.calendar_error.clone().map(|e| {
             div()
                 .id("calendar-error")
@@ -3128,6 +3161,19 @@ impl MailApp {
                                 cx,
                             ))
                         })
+                        .when(self.backend.has_public_links(&cal.href), |d| {
+                            d.child(self.button(
+                                format!("calendar-links-{}", cal.href),
+                                t!("public-links"),
+                                "",
+                                Action::PublicLinks(public_links::PublicLinksAction::Open(
+                                    cal.href.clone(),
+                                    cal.name.clone(),
+                                )),
+                                false,
+                                cx,
+                            ))
+                        })
                         .child(self.button(
                             format!("calendar-rename-{}", cal.href),
                             t!("calendar-rename"),
@@ -3156,8 +3202,9 @@ impl MailApp {
                             .text_color(rgb(c.danger)),
                         ),
                 );
-                list =
-                    list.children(self.sharing_panel(sharing::ShareKind::Calendar, &cal.href, cx));
+                list = list
+                    .children(self.sharing_panel(sharing::ShareKind::Calendar, &cal.href, cx))
+                    .children(self.public_links_panel(&cal.href, cx));
             }
             let storage = self.calendar_quota.map(|(used, left)| {
                 let mb = |b: u64| b as f64 / 1_048_576.0;

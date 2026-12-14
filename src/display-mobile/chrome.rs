@@ -455,7 +455,25 @@ impl MailApp {
         tap: Tap,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        self.hued_chip(id, label, None, on, tap, cx)
+    }
+
+    /// A `chip` in a hue of its own (an inbox category's): filled with it
+    /// when on, a dot of it when off.
+    pub(super) fn hued_chip(
+        &self,
+        id: impl Into<SharedString>,
+        label: &'static str,
+        hue: Option<Hue>,
+        on: bool,
+        tap: Tap,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let c = self.colors();
+        let (fill, on_fill) = match hue {
+            Some(hue) => (hue.ink(c), c.surface),
+            None => (c.accent, c.on_accent),
+        };
         let id = id.into();
         let selector = id.to_string();
         div()
@@ -475,19 +493,23 @@ impl MailApp {
                     .px_4()
                     .flex()
                     .items_center()
+                    .gap(px(7.))
                     .rounded_full()
                     .text_size(px(15.))
                     .border_1()
                     .when(on, |d| {
-                        d.bg(rgb(c.accent))
-                            .border_color(rgb(c.accent))
-                            .text_color(rgb(c.on_accent))
+                        d.bg(rgb(fill))
+                            .border_color(rgb(fill))
+                            .text_color(rgb(on_fill))
                             .font_weight(FontWeight::SEMIBOLD)
                     })
                     .when(!on, |d| {
                         d.bg(rgb(c.surface))
                             .border_color(rgb(c.border))
                             .text_color(rgb(c.text))
+                            .when_some(hue, |d, hue| {
+                                d.child(div().size(px(8.)).rounded_full().bg(rgb(hue.solid(c))))
+                            })
                     })
                     .child(label),
             )

@@ -368,7 +368,7 @@ pub fn handles(service: Service, task: Task, language: &str, size: Size) -> bool
         Service::Apple => true,
         Service::Nano => nano_way(task, language, size).is_some(),
         Service::Local => summarize::local_supports(language),
-        Service::Server => true,
+        Service::Server | Service::Scribe => true,
     }
 }
 
@@ -501,6 +501,7 @@ pub fn ready_within(
                 .is_some_and(|w| system::supports_writing_within(service, w, &language, wait)),
             Service::Local => local_ai::SUMMARIES.is_installed(store),
             Service::Server => true,
+            Service::Scribe => false,
         })
         .collect()
 }
@@ -615,13 +616,34 @@ fn seed(attempt: u32) -> u64 {
 /// written by the first service that can, else by the next where one
 /// fails. Ends with `Stopped` once `cancel` is raised. Blocks for seconds
 /// to minutes; run off the window's thread.
+#[cfg(test)]
 pub fn write(store: &Store, request: &Request, cancel: &AtomicBool) -> Result<Written> {
+    write_with_scribe(store, request, cancel, None)
+}
+
+/// Asks Proton's Scribe: instructions, the text, and the stop flag.
+pub type Scribe<'a> = &'a dyn Fn(&str, &str, &AtomicBool) -> Result<String>;
+
+/// `write`, with Proton's Scribe first where `scribe` is given (a Proton
+/// account's draft, Scribe turned on for it) and the request isn't
+/// private: Scribe runs on Proton's servers, so it is never given an
+/// encrypted draft or mail kept only in memory.
+pub fn write_with_scribe(
+    store: &Store,
+    request: &Request,
+    cancel: &AtomicBool,
+    scribe: Option<Scribe<'_>>,
+) -> Result<Written> {
     ensure!(enabled(store), t!("manage-compose-assist-turn-on-first"));
     let request = prepared(request)?;
     let language = language(store, &request);
     let mut services = ready(store, request.task, &language, Size::of(&request));
     if request.private {
         services.retain(|&s| summarize::keeps_private(store, s));
+    }
+    let scribe = scribe.filter(|_| !request.private);
+    if scribe.is_some() {
+        services.insert(0, Service::Scribe);
     }
     if services.is_empty() {
         if cfg!(feature = "qwen3")
@@ -633,7 +655,15 @@ pub fn write(store: &Store, request: &Request, cancel: &AtomicBool) -> Result<Wr
         bail!(t!("manage-compose-assist-unavailable"));
     }
     write_with(&request, &language, &services, cancel, |service| {
-        ask(store, service, &request, &language, cancel)
+        match (service, scribe) {
+            (Service::Scribe, Some(scribe)) => {
+                let instructions =
+                    prompt::instructions(request.task, &language, request.message.is_some());
+                let text = prompt::joined(&prompt::parts(&request));
+                scribe(&instructions, &text, cancel)
+            }
+            _ => ask(store, service, &request, &language, cancel),
+        }
     })
 }
 
@@ -795,6 +825,8 @@ fn ask(
             let text = prompt::joined(&prompt::parts(request));
             crate::manage::ask::server::chat(store, &instructions, &text, max_tokens, cancel)
         }
+        // Asked through the account's session (`write_with_scribe`).
+        Service::Scribe => bail!(t!("manage-compose-assist-unavailable")),
         Service::Nano => match nano_way(request.task, language, Size::of(request)) {
             None => bail!(t!("manage-compose-assist-unavailable")),
             Some(Writing::Prompt) => {

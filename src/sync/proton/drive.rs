@@ -17,9 +17,14 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll};
 
+/// My files, browsed: listed, downloaded, uploaded, renamed, trashed.
+#[path = "drive_browse.rs"]
+pub mod browse;
 #[path = "drive_pim.rs"]
 pub mod pim;
 
+/// The domain of Proton Drive's storage hosts, pinned as the API's are.
+const STORAGE_DOMAIN: &str = "proton.me";
 /// Where Proton Drive's public links are opened.
 const PUBLIC_LINK_BASE: &str = "https://drive.proton.me";
 /// The notation that carries a signature's context (Proton's).
@@ -40,6 +45,10 @@ fn drive_config() -> DriveConfig {
         sheet_media_type: "application/vnd.proton.sheet".into(),
         empty_folder_placeholder_name: ".keep".into(),
         sig_context_notation: SIG_CONTEXT_NOTATION.into(),
+        // Proton's keys for its storage hosts too, as Proton's apps pin
+        // every `*.proton.me` host; mismatches reported as the API's are.
+        storage_tls_pins: super::routing::pins(),
+        storage_pinned_domains: vec![STORAGE_DOMAIN.into()],
         external_client: Some(ExternalClient {
             name: "picacho".into(),
             version: env!("CARGO_PKG_VERSION").into(),
@@ -396,6 +405,9 @@ mod tests {
         let c = drive_config();
         assert_eq!(c.file_product_token, "drive");
         assert_eq!(c.file_public_link_base_url, "https://drive.proton.me");
+        assert!(c.storage_pinned("fra-storage.proton.me"));
+        assert!(!c.storage_pinned("storage.example"));
+        assert_eq!(c.storage_tls_pins, super::super::routing::pins());
         assert_eq!(c.external_client.as_ref().unwrap().name, "picacho");
         assert!(
             protected_email_bridge::drive::transport::external_app_version(

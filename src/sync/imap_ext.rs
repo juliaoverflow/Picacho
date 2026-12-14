@@ -380,7 +380,7 @@ fn search_reply_uids(data: &[u8]) -> Result<Vec<u32>> {
 /// LITERAL+'s `{n+}`, then CRLF and exactly `n` bytes, without line breaks
 /// of their own). One literal anywhere let any other line break through
 /// before, which would end the command and start another.
-fn literals_only(command: &str) -> bool {
+pub(crate) fn literals_only(command: &str) -> bool {
     let bytes = command.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
@@ -685,12 +685,48 @@ fn partial_uids(data: &[u8]) -> Result<(Vec<u32>, Option<usize>)> {
     Ok((uids, count))
 }
 
+/// A threading algorithm a server offers (RFC 5256, and REFS from its
+/// update, draft-ietf-morg-inthread), best first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Threading {
+    /// By References and In-Reply-To alone, never subjects.
+    Refs,
+    /// By References and In-Reply-To, then joined by subject.
+    References,
+    /// By subject alone (base subjects, RFC 5256 §2.1), ordered by date.
+    OrderedSubject,
+}
+impl Threading {
+    /// The best algorithm among the capabilities `has` says a server lists.
+    pub(crate) fn best(has: impl Fn(&str) -> bool) -> Option<Self> {
+        [Self::Refs, Self::References, Self::OrderedSubject]
+            .into_iter()
+            .find(|t| has(&format!("THREAD={}", t.name())))
+    }
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Refs => "REFS",
+            Self::References => "REFERENCES",
+            Self::OrderedSubject => "ORDEREDSUBJECT",
+        }
+    }
+}
 /// Conversations among the selected mailbox's messages matching
-/// `criteria`, as the server threads them (THREAD=REFERENCES): each
-/// thread's UIDs, in no particular order.
-pub(crate) fn threads(session: &mut ImapSession, criteria: &str) -> Result<Vec<Vec<u32>>> {
-    let data =
-        session.run_command_and_read_response(format!("UID THREAD REFERENCES UTF-8 {criteria}"))?;
+/// `criteria`, as the server threads them with `algorithm`: each thread's
+/// UIDs, in no particular order.
+pub(crate) fn threads(
+    session: &mut ImapSession,
+    algorithm: Threading,
+    criteria: &str,
+) -> Result<Vec<Vec<u32>>> {
+    ensure!(
+        !criteria.is_empty() && !criteria.contains(['\r', '\n', '{']),
+        t!("sync-imap-ext-invalid-imap-search")
+    );
+    let data = session.run_command_and_read_response(format!(
+        "UID THREAD {} UTF-8 {criteria}",
+        algorithm.name()
+    ))?;
     let mut out = Vec::new();
     for line in other_lines(&data, "THREAD")? {
         out.extend(parse_threads(&line)?);
@@ -745,12 +781,47 @@ pub(crate) struct Resync {
     pub(crate) vanished: Vec<u32>,
     pub(crate) changed: Vec<Row>,
 }
+/// The longest known-uids set a resynchronizing SELECT sends (RFC 7162
+/// §3.2.5.1): a mailbox whose cached UIDs are scattered would otherwise
+/// make a command line no server takes (RFC 7162 §4 asks for lines of at
+/// most 8192 octets). Past it, none are sent, and the server reports
+/// every removal since the modseq.
+const MAX_KNOWN_UIDS: usize = 4096;
+/// The most messages seq-match-data names (RFC 7162 §3.2.5.2).
+const MAX_SEQ_MATCH: usize = 24;
+
+/// seq-match-data for UIDs in a mailbox's order whose sequence numbers
+/// are their places (the cache holds the whole mailbox as it was): a few
+/// of them, closer together towards the newest, where removals are most
+/// likely, as `(known-sequence-set known-uid-set)` (RFC 7162 §3.2.5.2).
+/// With it, a server that doesn't remember every removal can still find
+/// where the client's view parted from its own.
+pub(crate) fn seq_match_data(uids: &[u32]) -> Option<String> {
+    if uids.len() < 2 {
+        return None;
+    }
+    let mut places = Vec::new();
+    let mut back = 1usize;
+    while back <= uids.len() && places.len() < MAX_SEQ_MATCH {
+        places.push(uids.len() - back);
+        back *= 2;
+    }
+    places.sort_unstable();
+    places.dedup();
+    let seqs: Vec<String> = places.iter().map(|p| (p + 1).to_string()).collect();
+    let known: Vec<String> = places.iter().map(|p| uids[*p].to_string()).collect();
+    Some(format!("({} {})", seqs.join(","), known.join(",")))
+}
+
 /// SELECT with `(QRESYNC (validity modseq))` (RFC 7162). Where the
 /// validity still matches, the server answers with VANISHED (EARLIER) for
 /// what was removed and FETCH for what changed since `modseq`. Returns
 /// the selected state, and the resync when the validity matched.
 /// `known` are the UIDs kept here (RFC 7162 §3.2.5.1's known-uids): the
-/// server reports as VANISHED only those, not every UID ever removed.
+/// server reports as VANISHED only those, not every UID ever removed
+/// (unless they make too long a set, `MAX_KNOWN_UIDS`). `numbered`: they
+/// are the whole mailbox as last seen, in order, so their places are
+/// their sequence numbers then, and seq-match-data goes too.
 pub(crate) fn select_qresync(
     session: &mut ImapSession,
     name: &str,
@@ -758,15 +829,21 @@ pub(crate) fn select_qresync(
     validity: u32,
     modseq: u64,
     known: &[u32],
+    numbered: bool,
 ) -> Result<(Selected, Option<Resync>)> {
     let wire = wire_name(name, utf8);
-    let known = if known.is_empty() {
-        String::new()
-    } else {
-        format!(" {}", super::imap::uid_ranges(known))
-    };
+    let ranges = super::imap::uid_ranges(known);
+    let mut tail = String::new();
+    if !known.is_empty() && ranges.len() <= MAX_KNOWN_UIDS {
+        tail.push(' ');
+        tail.push_str(&ranges);
+    }
+    if numbered && let Some(matched) = seq_match_data(known) {
+        tail.push(' ');
+        tail.push_str(&matched);
+    }
     let command = format!(
-        "SELECT {} (QRESYNC ({validity} {modseq}{known}))",
+        "SELECT {} (QRESYNC ({validity} {modseq}{tail}))",
         quote(&wire)?
     );
     let data = session.run_command_and_read_response(command)?;
@@ -779,18 +856,34 @@ pub(crate) fn select_qresync(
         // ([NOMODSEQ]): nothing to resynchronize from.
         return Ok((selected, None));
     }
-    let mut resync = Resync::default();
-    for line in other_lines(data, "VANISHED")? {
-        let set = line
-            .trim_start()
-            .strip_prefix("(EARLIER)")
-            .or_else(|| line.trim_start().strip_prefix("(earlier)"))
-            .unwrap_or(&line)
-            .trim();
-        parse_set_into(set, &mut resync.vanished, 0)?;
-    }
-    resync.changed = super::imap::rows_from(data)?;
+    let resync = Resync {
+        vanished: vanished_in(data)?,
+        changed: super::imap::rows_from(data)?,
+    };
     Ok((selected, Some(resync)))
+}
+/// The UIDs a reply's VANISHED lines name (RFC 7162 §3.2.10), EARLIER
+/// or not; at most `MOST_UIDS`. Read from the reply's text: the parser
+/// takes an unsolicited VANISHED (an expunge while the command ran) for
+/// an expunge without its UIDs.
+pub(crate) fn vanished_in(data: &[u8]) -> Result<Vec<u32>> {
+    let mut out = Vec::new();
+    for reply in super::imap::untagged_replies(data) {
+        let Some(line) = reply
+            .get(..9)
+            .filter(|w| w.eq_ignore_ascii_case("VANISHED "))
+            .map(|_| &reply[9..])
+        else {
+            continue;
+        };
+        let line = line.trim_start();
+        let set = match line.get(..9) {
+            Some(head) if head.eq_ignore_ascii_case("(EARLIER)") => &line[9..],
+            _ => line,
+        };
+        parse_set_into(set.trim(), &mut out, 0)?;
+    }
+    Ok(out)
 }
 /// What follows the last `* OK [CLOSED]` line of a reply, or all of it.
 pub(crate) fn after_closed(data: &[u8]) -> &[u8] {
@@ -867,19 +960,44 @@ fn metadata_with(
 /// server kept it.
 pub(crate) fn set_metadata(
     session: &mut ImapSession,
+    strings: &Strings,
     mailbox: &str,
     entry: &str,
     value: Option<&str>,
 ) -> Result<bool> {
     let entry = entry_string(entry)?;
     let value = match value {
-        Some(v) => quote(v)?,
+        Some(v) => metadata_value(v, strings)?,
         None => "NIL".into(),
     };
-    super::imap::optional(
-        session
-            .run_command_and_check_ok(format!("SETMETADATA {} ({entry} {value})", quote(mailbox)?)),
-    )
+    let command = format!("SETMETADATA {} ({entry} {value})", quote(mailbox)?);
+    super::imap::optional(run_with_literals(session, strings.literals, &command).map(|_| ()))
+}
+/// A METADATA value (RFC 5464 §5: an nstring) as this session takes it:
+/// quoted where it is one line of 7-bit text (or any text once
+/// UTF8=ACCEPT is on), else a literal, its bytes exactly as given (line
+/// breaks of any kind included): one needing no go-ahead where the
+/// server takes those (LITERAL+, or LITERAL- up to 4096 bytes; RFC 7888),
+/// else a synchronizing one. NULs, which no IMAP string holds (RFC 9051
+/// §4.3), are left out, as for ANNOTATE's values.
+pub(crate) fn metadata_value(value: &str, strings: &Strings) -> Result<String> {
+    let value: std::borrow::Cow<'_, str> = if value.contains('\0') {
+        value.replace('\0', "").into()
+    } else {
+        value.into()
+    };
+    if !value.contains(['\r', '\n']) && (value.is_ascii() || strings.utf8) {
+        return quote(&value);
+    }
+    let fits = !strings.ext.literal_minus || value.len() <= 4096;
+    if strings.ext.literal_plus && fits {
+        return Ok(format!("{{{}+}}\r\n{value}", value.len()));
+    }
+    ensure!(
+        strings.literals.is_some(),
+        t!("sync-imap-ext-this-connection-cant-send-text-with")
+    );
+    Ok(format!("{{{}}}\r\n{value}", value.len()))
 }
 
 /// A METADATA or ANNOTATION entry name (`/private/comment`) for a command
@@ -1488,6 +1606,52 @@ pub(crate) fn decode_part(raw: &[u8], encoding: &str) -> Result<Vec<u8>> {
     )
 }
 
+/// Part of one of a message's parts as the server decoded it: `length`
+/// bytes from `offset` of the decoded part (`BINARY.PEEK[section]<offset.
+/// length>`, RFC 3516 §4.1), for attachments downloaded in pieces. `None`
+/// where the server can't decode the part (`[UNKNOWN-CTE]`, a refusal):
+/// the caller fetches it as it is and decodes it here. A piece shorter
+/// than `length` is the last.
+pub(crate) fn fetch_binary_range(
+    session: &mut ImapSession,
+    uid: u32,
+    section: &str,
+    offset: usize,
+    length: usize,
+) -> Result<Option<Vec<u8>>> {
+    ensure!(
+        !section.is_empty() && section.bytes().all(|b| b.is_ascii_digit() || b == b'.'),
+        t!("sync-imap-ext-invalid-imap-section")
+    );
+    let data = match session.run_command_and_read_response(format!(
+        "UID FETCH {uid} (UID BINARY.PEEK[{section}]<{offset}.{length}>)"
+    )) {
+        Ok(data) => data,
+        Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    for response in responses(&data)? {
+        let imap_proto::Response::Fetch(_, attributes) = response else {
+            continue;
+        };
+        if !attributes.contains(&imap_proto::AttributeValue::Uid(uid)) {
+            continue;
+        }
+        for a in attributes {
+            if let imap_proto::AttributeValue::Binary { data, .. } = a {
+                let piece = data.map(<[u8]>::to_vec).unwrap_or_default();
+                // More than asked: a server not counting as asked.
+                ensure!(
+                    piece.len() <= length,
+                    t!("sync-imap-ext-the-message-no-longer-exists-on")
+                );
+                return Ok(Some(piece));
+            }
+        }
+    }
+    bail!(t!("sync-imap-ext-the-message-no-longer-exists-on"))
+}
+
 /// Part of a message's source: `length` bytes from `offset`
 /// (`BODY.PEEK[]<offset.length>`), for downloads that resume.
 pub(crate) fn fetch_range(
@@ -1506,6 +1670,10 @@ pub(crate) fn fetch_range(
         .and_then(|r| r.header)
         .with_context(|| t!("sync-imap-ext-the-message-no-longer-exists-on"))
 }
+
+#[cfg(test)]
+#[path = "imap_ext_tests.rs"]
+mod imap_ext_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1726,5 +1894,33 @@ mod tests {
         assert!(!literals_only("TEXT x\r\n"));
         assert_eq!(wire_name("Caf&AOk-", true), "Café");
         assert_eq!(cache_name("Café", true), "Caf&AOk-");
+    }
+
+    #[test]
+    fn seq_match_data_samples_the_newest_closest() {
+        use super::seq_match_data;
+        assert_eq!(seq_match_data(&[7]), None);
+        assert_eq!(
+            seq_match_data(&[1, 2, 3, 7]).as_deref(),
+            Some("(1,3,4 1,3,7)")
+        );
+        let uids: Vec<u32> = (1..=1000).map(|n| n * 2).collect();
+        let data = seq_match_data(&uids).unwrap();
+        let inner = data.trim_matches(['(', ')']);
+        let (seqs, known) = inner.split_once(' ').unwrap();
+        let seqs: Vec<usize> = seqs.split(',').map(|n| n.parse().unwrap()).collect();
+        let known: Vec<u32> = known.split(',').map(|n| n.parse().unwrap()).collect();
+        assert!(seqs.len() <= super::MAX_SEQ_MATCH && seqs.len() == known.len());
+        assert!(seqs.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(seqs.last(), Some(&1000));
+        assert!(seqs.iter().zip(&known).all(|(s, u)| uids[s - 1] == *u));
+    }
+
+    #[test]
+    fn vanished_lines_are_read_earlier_or_not() {
+        let data = b"* VANISHED (EARLIER) 3:5,9\r\n* VANISHED 12\r\n* 1 FETCH (UID 2 FLAGS ())\r\n";
+        assert_eq!(super::vanished_in(data).unwrap(), [3, 4, 5, 9, 12]);
+        assert!(super::vanished_in(b"* VANISHED (EARLIER) 0:4\r\n").is_err());
+        assert!(super::vanished_in(b"* VANISHED 1:4294967295\r\n").is_err());
     }
 }

@@ -1,6 +1,7 @@
 //! A small WebSocket client (RFC 6455) over TLS, for JMAP over WebSocket
-//! (RFC 8887): the opening handshake, text frames out (masked, as clients
-//! must send them), and text, ping and close frames in. The one extension
+//! (RFC 8887): pushed changes, and method calls in place of HTTP POSTs.
+//! The opening handshake, text frames out (masked, as clients must send
+//! them), and text, ping and close frames in. The one extension
 //! is permessage-deflate (RFC 7692), offered without context takeover in
 //! either direction, so each message is compressed on its own. No binary
 //! messages.
@@ -12,8 +13,15 @@ use std::time::Duration;
 
 /// RFC 6455's key suffix, proving the server understood the handshake.
 const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-/// The largest message read; JMAP's state changes are small.
-const MOST: u64 = 1 << 20;
+/// The largest message read on a socket that only takes pushes: JMAP's
+/// state changes are small. A socket for method calls takes larger ones
+/// (`connect`'s `most`).
+pub(crate) const MAX_PUSH_MESSAGE: u64 = 1 << 20;
+/// The most frames one message may come in, for every this many bytes
+/// it may hold (at least `MIN_FRAMES`): a server sending empty fragments
+/// that never end is cut off.
+const BYTES_PER_FRAME: u64 = 1024;
+const MIN_FRAMES: u64 = 4096;
 
 /// What arrived.
 #[derive(Debug, PartialEq, Eq)]
@@ -32,6 +40,8 @@ pub(crate) struct Socket<S: Read + Write> {
     /// permessage-deflate was agreed (RFC 7692): messages may come
     /// compressed (RSV1), and are sent so.
     deflate: bool,
+    /// The largest message taken, inflated.
+    most: u64,
 }
 
 /// What the handshake offers (RFC 7692 §7): permessage-deflate, with each
@@ -106,11 +116,15 @@ fn compress(text: &[u8]) -> Result<Vec<u8>> {
     Ok(out)
 }
 /// RFC 7692 §7.2.2: a compressed message, its final 4 bytes put back,
-/// inflated; no more than `MOST` bytes.
-fn decompress(data: &[u8]) -> Result<Vec<u8>> {
+/// inflated; no more than `most` bytes.
+fn decompress(data: &[u8], most: u64) -> Result<Vec<u8>> {
     let mut d = flate2::Decompress::new(false);
     let input: Vec<u8> = data.iter().copied().chain([0, 0, 0xff, 0xff]).collect();
-    let mut out = Vec::with_capacity(data.len() * 3);
+    let mut out = Vec::with_capacity(
+        data.len()
+            .saturating_mul(3)
+            .min(usize::try_from(most).unwrap_or(usize::MAX)),
+    );
     loop {
         out.reserve(16 * 1024);
         let before = (d.total_in(), d.total_out());
@@ -121,7 +135,7 @@ fn decompress(data: &[u8]) -> Result<Vec<u8>> {
         )
         .with_context(|| t!("sync-websocket-the-jmap-server-sent-a-websocket"))?;
         ensure!(
-            out.len() as u64 <= MOST,
+            out.len() as u64 <= most,
             t!("sync-websocket-the-jmap-server-sent-too-large")
         );
         if d.total_in() as usize >= input.len() || (d.total_in(), d.total_out()) == before {
@@ -132,7 +146,7 @@ fn decompress(data: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// The `Sec-WebSocket-Accept` a server must answer `key` with.
-fn accept_for(key: &str) -> String {
+pub(crate) fn accept_for(key: &str) -> String {
     let mut sha = sha1::Sha1::new();
     sha.update(key.as_bytes());
     sha.update(GUID.as_bytes());
@@ -140,13 +154,16 @@ fn accept_for(key: &str) -> String {
 }
 
 /// Connects to a `wss://` address, verifying the server with `tls` (and
-/// presenting its client certificate where there is one), and opens the WebSocket with `protocol`, sending `authorization`.
+/// presenting its client certificate where there is one), and opens the
+/// WebSocket with `protocol`, sending `authorization`. Messages larger
+/// than `most` bytes are refused.
 pub(crate) fn connect(
     url: &str,
     protocol: &str,
     authorization: &str,
     tls: &crate::sync::trust::Tls,
     timeout: Duration,
+    most: u64,
 ) -> Result<Socket<native_tls::TlsStream<std::net::TcpStream>>> {
     let parsed = url::Url::parse(url)
         .with_context(|| t!("sync-websocket-the-websocket-address-isnt-valid"))?;
@@ -180,7 +197,9 @@ pub(crate) fn connect(
         Some(p) => format!("{host}:{p}"),
         None => host.to_owned(),
     };
-    handshake(stream, &authority, &path, protocol, authorization)
+    let mut socket = handshake(stream, &authority, &path, protocol, authorization)?;
+    socket.most = most;
+    Ok(socket)
 }
 
 /// A TCP connection to `host`, through the proxy Settings → Network names
@@ -290,7 +309,37 @@ pub(crate) fn handshake<S: Read + Write>(
         chosen.as_deref() == Some(protocol),
         t!("sync-websocket-the-jmap-server-didnt-agree-to")
     );
-    Ok(Socket { stream, deflate })
+    Ok(Socket {
+        stream,
+        deflate,
+        most: MAX_PUSH_MESSAGE,
+    })
+}
+
+impl Socket<native_tls::TlsStream<std::net::TcpStream>> {
+    /// Whether the server has closed the connection (or begun to) while it
+    /// sat unused, looked at without waiting: a socket kept for later
+    /// requests is checked before one is sent on it.
+    pub(crate) fn peer_closed(&mut self) -> bool {
+        let tcp = self.stream.get_ref().get_ref();
+        if tcp.set_nonblocking(true).is_err() {
+            return true;
+        }
+        let state = match self.stream.fill_buf() {
+            Ok([]) => true,
+            // A close frame waiting; anything else (a ping) is read with
+            // the answer.
+            Ok(buf) => buf[0] & 0x0f == 0x8,
+            Err(e) => e.kind() != std::io::ErrorKind::WouldBlock,
+        };
+        let restored = self
+            .stream
+            .get_ref()
+            .get_ref()
+            .set_nonblocking(false)
+            .is_ok();
+        state || !restored
+    }
 }
 
 impl<S: Read + Write> Socket<S> {
@@ -354,12 +403,12 @@ impl<S: Read + Write> Socket<S> {
         // A server that only pings, or sends empty fragments that never
         // end, would keep this here for ever: a call reads at most so many
         // frames, and within so long of the first.
-        const MOST_FRAMES: usize = 4096;
         const LONGEST: std::time::Duration = std::time::Duration::from_secs(300);
-        let mut frames = 0usize;
+        let most_frames = (self.most / BYTES_PER_FRAME).max(MIN_FRAMES);
+        let mut frames = 0u64;
         let mut first: Option<std::time::Instant> = None;
         loop {
-            if frames >= MOST_FRAMES || first.is_some_and(|t| t.elapsed() > LONGEST) {
+            if frames >= most_frames || first.is_some_and(|t| t.elapsed() > LONGEST) {
                 bail!(t!("sync-websocket-the-jmap-server-sent-an-invalid"));
             }
             frames += 1;
@@ -410,7 +459,7 @@ impl<S: Read + Write> Socket<S> {
                 n => n as u64,
             };
             ensure!(
-                len <= MOST && message.len() as u64 + len <= MOST,
+                len <= self.most && message.len() as u64 + len <= self.most,
                 t!("sync-websocket-the-jmap-server-sent-too-large")
             );
             // Control frames (close, ping, pong) are short and whole (RFC 6455
@@ -462,7 +511,7 @@ impl<S: Read + Write> Socket<S> {
                     message.extend_from_slice(&payload);
                     if fin {
                         if compressed {
-                            message = decompress(&message)?;
+                            message = decompress(&message, self.most)?;
                         }
                         return Ok(Incoming::Text(String::from_utf8(message).with_context(
                             || t!("sync-websocket-the-jmap-server-sent-text-that"),
@@ -595,13 +644,20 @@ mod tests {
         assert!(agreed_deflate("x-webkit-deflate-frame").is_err());
         // RFC 7692 §7.2.3.1's example: "Hello" compressed.
         assert_eq!(
-            decompress(&[0xf2, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00]).unwrap(),
+            decompress(
+                &[0xf2, 0x48, 0xcd, 0xc9, 0xc9, 0x07, 0x00],
+                MAX_PUSH_MESSAGE
+            )
+            .unwrap(),
             b"Hello"
         );
         let text = r#"{"@type":"StateChange","changed":{"u1":{"Email":"s2","Mailbox":"m2","Thread":"t2"}}}"#.repeat(3);
         let packed = compress(text.as_bytes()).unwrap();
         assert!(packed.len() < text.len());
-        assert_eq!(decompress(&packed).unwrap(), text.as_bytes());
+        assert_eq!(
+            decompress(&packed, MAX_PUSH_MESSAGE).unwrap(),
+            text.as_bytes()
+        );
         // A compressed message in, in two frames (RSV1 on the first).
         let (a, b) = packed.split_at(packed.len() / 2);
         let mut input = vec![0x41, a.len() as u8];
@@ -614,6 +670,7 @@ mod tests {
                 output: Vec::new(),
             }),
             deflate: true,
+            most: MAX_PUSH_MESSAGE,
         };
         assert_eq!(socket.receive().unwrap(), Incoming::Text(text.clone()));
         // Out: compressed, RSV1 set.
@@ -626,14 +683,39 @@ mod tests {
                 output: Vec::new(),
             }),
             deflate: false,
+            most: MAX_PUSH_MESSAGE,
         };
         assert!(plain.receive().is_err());
+    }
+
+    /// A socket for method calls takes replies larger than a push's; each
+    /// is still bounded by its own limit.
+    #[test]
+    fn message_limits_are_the_sockets_own() {
+        let big = 2 * MAX_PUSH_MESSAGE as usize;
+        let mut input = vec![0x81, 127];
+        input.extend_from_slice(&(big as u64).to_be_bytes());
+        input.extend(std::iter::repeat_n(b'a', big));
+        let socket = |most| Socket {
+            deflate: false,
+            most,
+            stream: BufReader::new(Fake {
+                input: input.clone().into(),
+                output: Vec::new(),
+            }),
+        };
+        assert!(socket(MAX_PUSH_MESSAGE).receive().is_err());
+        match socket(4 * MAX_PUSH_MESSAGE).receive().unwrap() {
+            Incoming::Text(t) => assert_eq!(t.len(), big),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
     fn frames_are_masked_out_and_read_in_with_pings_answered() {
         let mut socket = Socket {
             deflate: false,
+            most: MAX_PUSH_MESSAGE,
             stream: BufReader::new(Fake {
                 // A ping "hi", then "{}" in two fragments, then a close.
                 input: [

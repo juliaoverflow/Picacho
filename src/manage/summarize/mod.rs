@@ -136,6 +136,10 @@ pub enum Service {
     Local,
     /// A model server of the person's own (`ask::server`).
     Server,
+    /// Proton's Scribe, on Proton's servers, for writing help in a Proton
+    /// account's drafts that aren't private (`compose_assist`); never
+    /// summaries.
+    Scribe,
 }
 
 impl Service {
@@ -145,6 +149,7 @@ impl Service {
             Service::Nano => "nano",
             Service::Local => "local",
             Service::Server => "server",
+            Service::Scribe => "scribe",
         }
     }
 
@@ -155,6 +160,7 @@ impl Service {
             Service::Nano,
             Service::Local,
             Service::Server,
+            Service::Scribe,
         ]
         .into_iter()
         .find(|s| s.id() == id)
@@ -167,6 +173,7 @@ impl Service {
             Service::Nano => "Gemini Nano",
             Service::Local => LOCAL_LABEL,
             Service::Server => t!("ask-server-service-name"),
+            Service::Scribe => "Proton Scribe",
         }
     }
 
@@ -187,6 +194,7 @@ impl Service {
                     && system::NANO_LANGUAGES.contains(&language)
             }
             Service::Apple | Service::Local | Service::Server => true,
+            Service::Scribe => false,
         }
     }
 
@@ -197,7 +205,7 @@ impl Service {
     pub fn free_form(self) -> bool {
         match self {
             Service::Apple | Service::Local | Service::Server => true,
-            Service::Nano => false,
+            Service::Nano | Service::Scribe => false,
         }
     }
 
@@ -206,7 +214,7 @@ impl Service {
     pub fn credit(self) -> Option<&'static str> {
         match self {
             Service::Local => Some(LOCAL_CREDIT),
-            Service::Apple | Service::Nano | Service::Server => None,
+            Service::Apple | Service::Nano | Service::Server | Service::Scribe => None,
         }
     }
 }
@@ -310,6 +318,7 @@ pub fn services(store: &Store) -> Vec<Service> {
 pub fn keeps_private(store: &Store, service: Service) -> bool {
     match service {
         Service::Server => crate::manage::ask::server::on_this_computer(store).unwrap_or(false),
+        Service::Scribe => false,
         Service::Apple | Service::Nano | Service::Local => true,
     }
 }
@@ -354,6 +363,7 @@ pub fn plan(store: &Store, language: &str) -> Plan {
                 }
             }
             Service::Server => return Plan::Ready(service),
+            Service::Scribe => {}
         }
     }
     fallback
@@ -425,6 +435,7 @@ pub fn ready_within(store: &Store, language: &str, wait: Duration) -> Vec<Servic
             Service::Apple | Service::Nano => system::supports_within(service, &language, wait),
             Service::Local => local_supports(&language) && local_ai::SUMMARIES.is_installed(store),
             Service::Server => true,
+            Service::Scribe => false,
         })
         .collect()
 }
@@ -473,7 +484,7 @@ pub fn write_free(
             language,
             cancel,
         ),
-        Service::Nano => bail!(t!("manage-summarize-unavailable")),
+        Service::Nano | Service::Scribe => bail!(t!("manage-summarize-unavailable")),
         Service::Server => crate::manage::ask::server::chat(
             store,
             instructions,
@@ -531,13 +542,14 @@ pub fn model_version(store: &Store, service: Service) -> String {
         ),
         Service::Apple | Service::Nano => system::version(service),
         Service::Server => crate::manage::ask::server::version(store),
+        Service::Scribe => "proton-scribe".into(),
     }
 }
 
 /// `model_version`, waiting at most `wait` for the system to say.
 pub fn model_version_within(store: &Store, service: Service, wait: Duration) -> String {
     match service {
-        Service::Local | Service::Server => model_version(store, service),
+        Service::Local | Service::Server | Service::Scribe => model_version(store, service),
         Service::Apple | Service::Nano => system::version_within(service, wait),
     }
 }
@@ -856,6 +868,7 @@ fn ask(
         Service::Apple => {
             system::summarize(service, kind, request, &instructions, language, cancel)
         }
+        Service::Scribe => bail!(t!("manage-summarize-unavailable")),
         // ML Kit's summarizer is told the language but no more; where it
         // answers in another, Qwen3 writes the summary instead.
         Service::Nano => {

@@ -40,21 +40,38 @@ pub(super) struct ServerRanks {
     remote: String,
     account: String,
     ranks: HashMap<u32, u32>,
+    /// Places by message id, where the server orders by id (JMAP).
+    by_id: Option<HashMap<Box<str>, u32>>,
 }
 
 impl ServerRanks {
     /// The order `uids` gives, for the messages whose ids start with
-    /// `prefix`, of `account`'s mailbox `remote`.
-    pub(super) fn new(account: &str, prefix: String, remote: String, uids: &[u32]) -> Self {
+    /// `prefix`, of `account`'s mailbox `remote`; where the server
+    /// ordered by id (`ids`, row ids; JMAP), that order instead.
+    pub(super) fn new(
+        account: &str,
+        prefix: String,
+        remote: String,
+        uids: &[u32],
+        ids: &[String],
+    ) -> Self {
         let mut ranks = HashMap::with_capacity(uids.len());
         for (place, uid) in (0u32..).zip(uids) {
             ranks.entry(*uid).or_insert(place);
         }
+        let by_id = (uids.is_empty() && !ids.is_empty()).then(|| {
+            let mut by_id = HashMap::with_capacity(ids.len());
+            for (place, id) in (0u32..).zip(ids) {
+                by_id.entry(id.as_str().into()).or_insert(place);
+            }
+            by_id
+        });
         Self {
             prefix,
             remote,
             account: account.to_owned(),
             ranks,
+            by_id,
         }
     }
 
@@ -63,13 +80,16 @@ impl ServerRanks {
         if !m.id.starts_with(&self.prefix) {
             return None;
         }
-        self.ranks.get(&m.uid).copied()
+        match &self.by_id {
+            Some(by_id) => by_id.get(&*m.id).copied(),
+            None => self.ranks.get(&m.uid).copied(),
+        }
     }
 
     /// Whether `m` is mail of the ordered mailbox the server didn't place:
     /// it came since, or the mailbox began a new generation.
     pub(super) fn misses(&self, m: &ListEntry) -> bool {
-        m.uid != 0
+        (m.uid != 0 || self.by_id.is_some())
             && m.account() == self.account
             && m.remote_folder() == self.remote
             && self.rank(m).is_none()
@@ -859,6 +879,7 @@ mod tests {
             "acct:INBOX:7:".into(),
             "INBOX".into(),
             &[8, 3, 6, 2, 1, 2],
+            &[],
         );
         let label = |m: &Mail| -> String {
             if m.pending {
@@ -916,6 +937,43 @@ mod tests {
             ListSort::by(SortField::Subject).server_sort(),
             Some(SortBy::Subject)
         );
+    }
+
+    #[test]
+    fn a_jmap_servers_order_places_messages_by_id() {
+        let jmap = |id: &str, date: i64, subject: &str| Mail {
+            id: format!("acct:jmap:{id}"),
+            account: "acct".into(),
+            remote_folder: "Inbox".into(),
+            date,
+            subject: subject.into(),
+            ..Mail::default()
+        };
+        let messages = vec![
+            jmap("M1", 3, "beta"),
+            jmap("M2", 2, "Alpha"),
+            jmap("M3", 1, "gamma"),
+            // Came after the server was asked.
+            jmap("M4", 9, "Aardvark"),
+        ];
+        // The server's own order, which needn't be the one here.
+        let ids: Vec<String> = ["M3", "M1", "M2"]
+            .iter()
+            .map(|id| format!("acct:jmap:{id}"))
+            .collect();
+        let ranks = ServerRanks::new("acct", "acct:jmap:".into(), "Inbox".into(), &[], &ids);
+        let mut rows: Vec<usize> = (0..messages.len()).collect();
+        rows.sort_by(|&a, &b| Mail::newest_first(&messages[a], &messages[b]));
+        ListSort::by(SortField::Subject).apply_held(
+            &crate::manage::model::refs(&messages),
+            &mut rows,
+            None,
+            Some(&ranks),
+        );
+        let order: Vec<&str> = rows.iter().map(|&i| &*messages[i].subject).collect();
+        assert_eq!(order, ["gamma", "beta", "Alpha", "Aardvark"]);
+        assert!(!ranks.misses(&ListEntry::of(&messages[0])));
+        assert!(ranks.misses(&ListEntry::of(&messages[3])), "not placed");
     }
 
     #[test]

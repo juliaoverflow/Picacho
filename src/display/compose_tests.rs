@@ -2381,3 +2381,35 @@ fn dictated_words_are_typed_where_the_caret_is(cx: &mut TestAppContext) {
     let d = composer.update(cx, |c, cx| c.snapshot(cx));
     assert!(d.html.contains("Dear Ana, thanks"), "{}", d.html);
 }
+
+#[gpui::test]
+fn proton_messages_take_a_password_and_an_expiration(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    // The first account is Proton's.
+    view.update(cx, |this, _| this.accounts[0].provider = Provider::Proton);
+    view.update_in(cx, |this, w, cx| this.new_compose(0, w, cx));
+    let composer = view.read_with(cx, |this, _| this.composers[0].clone());
+    type_into(&composer, "ana@example.com", "Secret", cx);
+    composer.update_in(cx, |c, w, cx| c.open_proton_options(w, cx));
+    frame(cx);
+    assert!(cx.debug_bounds("compose-proton").is_some());
+    // Too short a password isn't sent.
+    composer.update_in(cx, |c, w, cx| c.type_message_password("short", w, cx));
+    cx.run_until_parked();
+    composer.update_in(cx, |c, w, cx| c.request_send(w, cx));
+    cx.run_until_parked();
+    composer.read_with(cx, |c, _| {
+        assert!(c.error.is_some(), "refused before sending");
+        assert_eq!(c.draft.message_password.get(), Some("short"));
+    });
+    composer.update_in(cx, |c, _, cx| c.set_expiry(86_400, cx));
+    composer.read_with(cx, |c, _| assert_eq!(c.draft.expires_after, Some(86_400)));
+    // The password is never written with the draft.
+    let saved = composer.read_with(cx, |c, _| serde_json::to_string(&c.draft).unwrap());
+    assert!(!saved.contains("short"));
+    assert!(saved.contains("expires_after"));
+    // Closed, the message says what it carries.
+    composer.update(cx, |c, cx| c.close_proton_options(cx));
+    frame(cx);
+    assert!(cx.debug_bounds("compose-proton-summary").is_some());
+}

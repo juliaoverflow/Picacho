@@ -23,6 +23,13 @@
 //!   (`trust::connect_as`). A server offering EXTERNAL over such a
 //!   connection is asked with it before any other mechanism; one that
 //!   doesn't is signed in to as the account otherwise would be.
+//! - NTLM (MS-NLMP, as Exchange's IMAP takes it): NTLMv2 only, bound to
+//!   the TLS channel and the service (`sync::ews::ntlm`); IMAP uses it only
+//!   where the server refuses plain LOGIN and offers neither SCRAM, PLAIN
+//!   nor LOGIN.
+//! - ANONYMOUS (RFC 4505): no credentials, for public servers. Only for an
+//!   IMAP account whose user name is `anonymous`; its password is sent as
+//!   the trace (an address, or nothing).
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use hmac::{Hmac, KeyInit, Mac};
@@ -52,6 +59,10 @@ pub(crate) enum Mechanism {
     /// EXTERNAL (RFC 4422 Appendix A): the TLS client certificate signs in.
     /// Only for a connection made with one (see the module's note).
     External,
+    /// NTLM (MS-NLMP): NTLMv2 with the TLS channel's binding.
+    Ntlm,
+    /// ANONYMOUS (RFC 4505): a trace, no credentials.
+    Anonymous,
 }
 
 /// For a password, best first: SCRAM proves both sides without sending the
@@ -106,6 +117,8 @@ impl Mechanism {
             Self::Gs2Krb5Plus => "GS2-KRB5-PLUS",
             Self::Gs2Krb5 => "GS2-KRB5",
             Self::External => "EXTERNAL",
+            Self::Ntlm => "NTLM",
+            Self::Anonymous => "ANONYMOUS",
         }
     }
     /// The best of `order` among the mechanisms a server offers (names in
@@ -147,6 +160,26 @@ impl Mechanism {
             Self::ScramSha1 | Self::ScramSha1Plus => Some(Hash::Sha1),
             _ => None,
         }
+    }
+    /// Whether its messages carry an authorization identity (`Exchange::
+    /// acting_as`): SCRAM's and GS2's `a=`, PLAIN's first field, EXTERNAL's
+    /// message, GSSAPI's security-layer answer and OAUTHBEARER's GS2
+    /// header. LOGIN, CRAM-MD5, XOAUTH2, NTLM and ANONYMOUS have nowhere
+    /// to put one: they would sign in to the user's own mailbox instead.
+    pub(crate) fn carries_authzid(self) -> bool {
+        !matches!(
+            self,
+            Self::Login | Self::CramMd5 | Self::XOAuth2 | Self::Ntlm | Self::Anonymous
+        )
+    }
+    /// `order` as it is, or, `acting` for another identity, only the
+    /// mechanisms that carry one (`carries_authzid`).
+    pub(crate) fn acting_order(order: &[Mechanism], acting: bool) -> Vec<Mechanism> {
+        order
+            .iter()
+            .copied()
+            .filter(|m| !acting || m.carries_authzid())
+            .collect()
     }
     /// Whether the client speaks first (and so can send its first message
     /// with the command, where the protocol allows).
@@ -207,6 +240,8 @@ enum State {
     GssLayer(Box<dyn crate::sync::gss::Context>),
     /// GS2-KRB5: the context is being established.
     Gs2Context(Box<dyn crate::sync::gss::Context>),
+    /// NTLM: the NEGOTIATE message was sent; the CHALLENGE is next.
+    NtlmNegotiated,
     /// A step failed (a check, a reply that couldn't be read): the server
     /// can't rightly accept the sign-in from here.
     Failed,
@@ -225,8 +260,9 @@ pub(crate) struct Exchange {
     /// Challenges answered so far (see `MAX_STEPS`).
     steps: u32,
     /// The identity to act as, when not the signed-in user's own (a shared
-    /// mailbox): SCRAM's `a=` (RFC 5802 §5.1) and PLAIN's authzid (RFC
-    /// 4616 §2). Empty: the user's own, and the messages are as without.
+    /// mailbox; `Account::act_as`): SCRAM's `a=` (RFC 5802 §5.1), PLAIN's
+    /// authzid (RFC 4616 §2), and the others `carries_authzid` names.
+    /// Empty: the user's own, and the messages are as without.
     authzid: String,
 }
 
@@ -249,9 +285,9 @@ impl Exchange {
             authzid: String::new(),
         }
     }
-    /// The exchange, acting as `authzid` (see `Exchange::authzid`). No
-    /// account sets one yet: that needs a setting of its own.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// The exchange, acting as `authzid` (see `Exchange::authzid`); empty
+    /// for the user's own identity. One with a control character (PLAIN
+    /// would read a NUL as the end of the field) fails its first step.
     pub(crate) fn acting_as(mut self, authzid: &str) -> Self {
         self.authzid = authzid.trim().to_owned();
         self
@@ -284,6 +320,10 @@ impl Exchange {
             self.steps <= MAX_STEPS,
             t!("sync-sasl-the-server-kept-asking-for-more")
         );
+        ensure!(
+            !self.authzid.chars().any(char::is_control),
+            t!("manage-model-the-act-as-name-cant-contain")
+        );
         let Credentials {
             user,
             secret,
@@ -310,10 +350,16 @@ impl Exchange {
                 format!("user={user}\x01auth=Bearer {secret}\x01\x01").into_bytes(),
                 State::Done,
             ),
+            // RFC 7628 §3.1: the GS2 header's authzid, the identity acted
+            // as where one is set.
             (Mechanism::OAuthBearer, State::Start) => (
                 format!(
                     "n,a={},\x01host={host}\x01port={port}\x01auth=Bearer {secret}\x01\x01",
-                    gs2_name(user)
+                    gs2_name(if self.authzid.is_empty() {
+                        user
+                    } else {
+                        &self.authzid
+                    })
                 )
                 .into_bytes(),
                 State::Done,
@@ -333,6 +379,34 @@ impl Exchange {
             // RFC 4422 Appendix A.1: the authorization identity, or
             // nothing for the certificate's own; the server answers.
             (Mechanism::External, State::Start) => (self.authzid.clone().into_bytes(), State::Done),
+            // RFC 4505 §2: the trace alone (`secret`, an address or
+            // nothing), with no line breaks and at most 255 characters.
+            (Mechanism::Anonymous, State::Start) => (anonymous_trace(secret), State::Done),
+            (Mechanism::Ntlm, State::Start) => {
+                (crate::sync::ews::ntlm::negotiate(), State::NtlmNegotiated)
+            }
+            // MS-NLMP §3.1.5.1.2: an NTLMv2 answer bound to the TLS channel
+            // (MsvAvChannelBindings, RFC 5929's tls-server-end-point) and
+            // to the service (MsvAvTargetName, `imap/host`), so it can't be
+            // relayed to another server or over another connection.
+            (Mechanism::Ntlm, State::NtlmNegotiated) => {
+                let challenge = crate::sync::ews::ntlm::parse_challenge(challenge)?;
+                let identity = crate::sync::ews::ntlm::Identity::new(user, secret);
+                let bindings = (!self.credentials.binding.is_empty()).then(|| {
+                    [
+                        b"tls-server-end-point:".as_slice(),
+                        &self.credentials.binding,
+                    ]
+                    .concat()
+                });
+                let answer = crate::sync::ews::ntlm::authenticate(
+                    &identity,
+                    &challenge,
+                    bindings.as_deref(),
+                    Some(&format!("{service}/{host}")),
+                );
+                (answer, State::Done)
+            }
             // RFC 5801 §4: the GS2 header, then the context's first
             // token without its RFC 2743 §3.1 framing; the header and the
             // TLS binding go into the context's channel bindings (§5).
@@ -632,6 +706,21 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The most characters of an ANONYMOUS trace (RFC 4505 §3).
+const MAX_TRACE: usize = 255;
+
+/// ANONYMOUS's trace (RFC 4505 §3): what was given, trimmed, without
+/// control characters, at most `MAX_TRACE` characters.
+fn anonymous_trace(given: &str) -> Vec<u8> {
+    given
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_TRACE)
+        .collect::<String>()
+        .into_bytes()
+}
+
 /// A GSS-API initial context token without its framing (RFC 2743 §3.1:
 /// 0x60, a DER length, then the mechanism's OID, then the inner token),
 /// as GS2 sends it (RFC 5801 §4). Kerberos' must name Kerberos 5's OID.
@@ -868,6 +957,10 @@ impl ScramServer {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "sasl_tests.rs"]
+mod sasl_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1107,6 +1200,54 @@ mod tests {
             b"user=ana@example.com\x01auth=Bearer tok\x01\x01"
         );
         assert_eq!(saslname("a=b,c"), "a=3Db=2Cc");
+        Ok(())
+    }
+
+    #[test]
+    fn anonymous_sends_only_a_trace() -> Result<()> {
+        let mut x = Exchange::new(
+            Mechanism::Anonymous,
+            credentials("anonymous", " guest@example.org\r\n"),
+        );
+        assert_eq!(x.initial()?.unwrap(), b"guest@example.org");
+        x.finish(None)?;
+        let long = "a".repeat(400);
+        let mut x = Exchange::new(Mechanism::Anonymous, credentials("anonymous", &long));
+        assert_eq!(x.initial()?.unwrap().len(), MAX_TRACE);
+        let mut x = Exchange::new(Mechanism::Anonymous, credentials("anonymous", ""));
+        assert_eq!(x.initial()?.unwrap(), b"");
+        Ok(())
+    }
+
+    #[test]
+    fn ntlm_answers_its_challenge_bound_to_the_channel() -> Result<()> {
+        let mut c = credentials("CORP\\ana", "secret");
+        c.binding = vec![7; 32];
+        let mut x = Exchange::new(Mechanism::Ntlm, c);
+        let negotiate = x.initial()?.unwrap();
+        assert!(negotiate.starts_with(b"NTLMSSP\0\x01\0\0\0"));
+        // A challenge with Unicode and an empty target info.
+        let mut challenge = b"NTLMSSP\0".to_vec();
+        challenge.extend_from_slice(&2u32.to_le_bytes());
+        challenge.extend_from_slice(&[0; 8]);
+        challenge.extend_from_slice(&0x0008_8201u32.to_le_bytes());
+        challenge.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        challenge.extend_from_slice(&[0; 16]);
+        let answer = x.step(&challenge)?;
+        assert!(answer.starts_with(b"NTLMSSP\0\x03\0\0\0"));
+        // The NT response carries the channel's bindings and the service.
+        let utf16 = |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        let spn = utf16("imap/mail.example.com");
+        assert!(answer.windows(spn.len()).any(|w| w == spn.as_slice()));
+        let bound = crate::sync::ews::ntlm::channel_bindings_hash(
+            &[b"tls-server-end-point:".as_slice(), &[7; 32]].concat(),
+        );
+        assert!(answer.windows(16).any(|w| w == bound));
+        x.finish(None)?;
+        // Anything but a challenge is refused.
+        let mut x = Exchange::new(Mechanism::Ntlm, credentials("ana", "secret"));
+        x.initial()?;
+        assert!(x.step(b"not a challenge").is_err());
         Ok(())
     }
 

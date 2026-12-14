@@ -48,6 +48,29 @@ impl Tab {
             Self::All => "all-mail",
         }
     }
+    /// Its own color; Primary and All Mail go by the accent.
+    pub(super) fn hue(self) -> Option<Hue> {
+        match self {
+            Self::Is(c) => hue_of(c),
+            Self::All => None,
+        }
+    }
+}
+
+/// A category's color, telling its tab and its rows' tags apart from the
+/// others'. Primary is the accent's.
+pub(super) fn hue_of(category: Category) -> Option<Hue> {
+    Some(match category {
+        Category::Primary => return None,
+        Category::Transactions => Hue::Amber,
+        Category::Travel => Hue::Sky,
+        Category::Finance => Hue::Teal,
+        Category::Updates => Hue::Blue,
+        Category::Newsletters => Hue::Indigo,
+        Category::Promotions => Hue::Pink,
+        Category::Social => Hue::Violet,
+        Category::Forums => Hue::Orange,
+    })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -721,7 +744,12 @@ impl MailApp {
         } else {
             tab.label().to_owned()
         };
-        let fg = if active { c.accent } else { c.muted };
+        // (its color, a background in it, and what's drawn on that color)
+        let (ink, tint, on_ink) = match tab.hue() {
+            Some(hue) => (hue.ink(c), hue.tint(c), c.surface),
+            None => (c.accent, c.soft, c.on_accent),
+        };
+        let fg = if active { ink } else { c.muted };
         div()
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector)
@@ -732,7 +760,7 @@ impl MailApp {
             .aria_size_of_set(count)
             .focusable()
             .tab_stop(true)
-            .focus_visible(move |s| s.border_2().border_color(rgb(c.accent)))
+            .focus_visible(move |s| s.border_2().border_color(rgb(ink)))
             .flex_shrink_0()
             .h(px(28.))
             .px_2()
@@ -741,7 +769,7 @@ impl MailApp {
             .gap(px(6.))
             .rounded(px(radius_sm()))
             .border_1()
-            .border_color(rgb(if active { c.accent } else { c.surface }))
+            .border_color(rgb(if active { ink } else { c.surface }))
             .text_size(c.ts(12.))
             .text_color(rgb(fg))
             .font_weight(if active {
@@ -751,11 +779,11 @@ impl MailApp {
             })
             .whitespace_nowrap()
             .cursor_pointer()
-            .when(active, |d| d.bg(rgb(c.soft)))
+            .when(active, |d| d.bg(rgb(tint)))
             .when(!active, |d| {
                 d.hover(move |s| s.bg(rgb(c.bg)).text_color(rgb(c.text)))
             })
-            .child(icon_el(tab.icon(), 14., fg))
+            .child(icon_el(tab.icon(), 14., ink))
             .child(tab.label())
             .when(unread > 0, |d| {
                 d.child(
@@ -765,8 +793,8 @@ impl MailApp {
                         .flex()
                         .items_center()
                         .rounded_full()
-                        .bg(rgb(if active { c.accent } else { c.soft }))
-                        .text_color(rgb(if active { c.on_accent } else { c.accent }))
+                        .bg(rgb(if active { ink } else { tint }))
+                        .text_color(rgb(if active { on_ink } else { ink }))
                         .text_size(c.ts(10.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(fmt_count(unread)),
@@ -778,9 +806,7 @@ impl MailApp {
                 // there.
                 Tab::Is(category) => d
                     .drag_over::<organize::MailDrag>(move |s, _, _, _| {
-                        s.bg(rgb(c.soft))
-                            .border_color(rgb(c.accent))
-                            .text_color(rgb(c.accent))
+                        s.bg(rgb(tint)).border_color(rgb(ink)).text_color(rgb(ink))
                     })
                     .on_drop(cx.listener(move |this, d: &organize::MailDrag, w, cx| {
                         this.cat_action(CatAction::MoveSenders(d.ids.clone(), category), w, cx)
@@ -875,6 +901,10 @@ impl MailApp {
             return None;
         }
         let c = self.colors();
+        let (ink, tint) = match hue_of(tab) {
+            Some(hue) => (hue.ink(c), hue.tint(c)),
+            None => (c.accent, c.soft),
+        };
         let selector = format!("row-category-{}", m.id);
         Some(
             div()
@@ -887,12 +917,12 @@ impl MailApp {
                 .items_center()
                 .gap(px(3.))
                 .rounded(px(radius_xs()))
-                .bg(rgb(c.soft))
+                .bg(rgb(tint))
                 .text_size(px(size))
-                .text_color(rgb(c.accent))
+                .text_color(rgb(ink))
                 .font_weight(FontWeight::MEDIUM)
                 .whitespace_nowrap()
-                .child(icon_el(tab.icon(), size, c.accent))
+                .child(icon_el(tab.icon(), size, ink))
                 .child(tab.label())
                 .into_any_element(),
         )
@@ -1135,7 +1165,11 @@ impl MailApp {
                         .flex()
                         .items_center()
                         .gap_3()
-                        .child(icon_el(category.icon(), 14., c.muted))
+                        .child(icon_el(
+                            category.icon(),
+                            14.,
+                            hue_of(*category).map_or(c.accent, |h| h.ink(c)),
+                        ))
                         .child(
                             div()
                                 .flex_1()

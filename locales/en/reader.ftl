@@ -95,6 +95,9 @@ reader-preview = Preview
 
 reader-save = Save
 
+# Keeps an attachment in the files your JMAP mail server keeps.
+reader-keep-on-server = Keep on Server
+
 reader-failed = Failed
 
 reader-delayed = Delayed
@@ -252,6 +255,13 @@ reader-the-server-verified-the-signature = The mail server verified the S/MIME s
 reader-the-server-found-the-signature-isnt-valid = The mail server found the S/MIME signature isn't valid.
 reader-signed-the-server-hasnt-checked-it = Signed with S/MIME; the mail server hasn't checked it yet.
 reader-the-server-couldnt-check-the-signature = The mail server couldn't check the signature.
+# What the server said of the signature when the message arrived, after what it says now (RFC 9219). $status is one of the three words below.
+reader-smime-when-it-arrived = When it arrived: { $status }.
+reader-smime-state-verified = verified
+reader-smime-state-not-valid = not valid
+reader-smime-state-not-checked = not checked
+# $date: when the mail server last checked the signature
+reader-smime-checked-at = Checked { $date }.
 
 # An SMTP TLS report (RFC 8460): how mail servers' deliveries to your domain used TLS.
 reader-tls-report = TLS report
@@ -334,3 +344,16 @@ reader-report-quarantined = quarantined
 reader-report-rejected = rejected
 # $n: rows a report's table leaves out
 reader-report-more = { $n } more not shown
+
+## Proton messages in the reader
+
+# $when: a date and time
+proton-extras-deletes-itself = This message deletes itself for everyone on { $when }.
+proton-extras-keep = Keep it
+proton-extras-kept = It won't delete itself.
+proton-extras-scheduled = Proton sends this message at its scheduled time.
+proton-extras-take-back = Take back
+proton-extras-taken-back = Taken back to Drafts.
+proton-extras-eo-banner = This message links to a password-protected message.
+proton-extras-eo-password = Password
+proton-extras-eo-open = Open

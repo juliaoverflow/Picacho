@@ -1,5 +1,7 @@
-//! Sharing a server folder with other people (IMAP ACL, RFC 4314), from
-//! the folder's menu in the sidebar: Sharing… opens a dialog listing who
+//! Sharing a server folder with other people (IMAP ACL, RFC 4314; a JMAP
+//! mailbox's `shareWith`, RFC 9670 §3, its rights as RFC 8621 §2 maps
+//! them to ACL letters), from the folder's menu in the sidebar: Sharing…
+//! opens a dialog listing who
 //! may use it and how (Read, Read & write, Full control, or each right
 //! on its own, as the server says it can be given), to change their
 //! access, stop sharing, or share with someone new by the name the server
@@ -177,7 +179,8 @@ fn loses_own_admin(
 
 impl MailApp {
     /// Whether one of `id`'s folders can be offered for sharing: a folder
-    /// on the server of an IMAP account whose server shares mailboxes.
+    /// on the server of an IMAP account whose server shares mailboxes, or
+    /// of a JMAP account whose server has a directory of people.
     pub(super) fn shares_mailbox(&self, id: &str, mailbox: &Mailbox) -> bool {
         let Some(a) = self.accounts.iter().find(|a| a.id == id) else {
             return false;
@@ -693,7 +696,14 @@ impl MailApp {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let c = self.colors();
-        let who = if entry.who().eq_ignore_ascii_case(ANYONE) {
+        // A JMAP principal by their name, not their id.
+        let named = o
+            .acl
+            .as_ref()
+            .and_then(|acl| acl.names.get(&entry.identifier));
+        let who = if let Some(name) = named {
+            name.clone()
+        } else if entry.who().eq_ignore_ascii_case(ANYONE) {
             t!("mailbox-sharing-anyone").to_owned()
         } else if !login.is_empty() && entry.who().eq_ignore_ascii_case(login) {
             t!("mailbox-sharing-you", name = entry.who().to_owned())
@@ -896,7 +906,13 @@ impl MailApp {
     fn acl_add_row(&self, o: &OpenAcl, cx: &Context<Self>) -> Stateful<Div> {
         let c = self.colors();
         let typed = Self::value(&self.mailbox_acl.input, cx);
-        let anyone = typed.trim().eq_ignore_ascii_case(ANYONE);
+        // A JMAP server shares with people in its directory, found here
+        // by name or address.
+        let directory = self
+            .accounts
+            .iter()
+            .any(|a| a.id == o.account && a.provider == crate::manage::model::Provider::Jmap);
+        let anyone = !directory && typed.trim().eq_ignore_ascii_case(ANYONE);
         div()
             .id("acl-add")
             .debug_selector(|| "acl-add".into())
@@ -957,6 +973,8 @@ impl MailApp {
                     .text_color(rgb(if anyone { c.warning } else { c.muted }))
                     .child(if anyone {
                         t!("mailbox-sharing-anyone-warning")
+                    } else if directory {
+                        t!("mailbox-sharing-who-hint-directory")
                     } else {
                         t!("mailbox-sharing-who-hint")
                     }),
@@ -1197,6 +1215,7 @@ mod tests {
                     },
                 ],
                 truncated: false,
+                names: Default::default(),
             });
             o.grantable.insert(
                 "bo".into(),

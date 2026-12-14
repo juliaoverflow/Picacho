@@ -1546,3 +1546,229 @@ fn drafts_from_a_plus_address_go_from_it_again() -> Result<()> {
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
+
+/// Sends `bytes` as a message made elsewhere (a receipt, a redirect) from
+/// the account to `to`, through `fixture`.
+fn send_raw(b: &Backend, a: &Account, to: &[&str], bytes: &[u8]) -> Result<()> {
+    let to: Vec<String> = to.iter().map(|t| (*t).to_owned()).collect();
+    crate::sync::smtp::deliver_raw(
+        a,
+        &a.email,
+        &to,
+        bytes,
+        &crate::sync::smtp::Endpoint::of(a),
+        "secret",
+        &b.tls_connector()?,
+    )
+}
+
+/// RFC 9422: a message made elsewhere goes to at most RCPTMAX recipients a
+/// transaction, and past MAILMAX over a new connection.
+#[test]
+fn raw_sends_keep_to_the_servers_limits() -> Result<()> {
+    let fixture = SmtpFixture::start(
+        "250-fixture\r\n250-PIPELINING\r\n250-LIMITS RCPTMAX=2 MAILMAX=2\r\n250 AUTH PLAIN\r\n",
+        no_script(),
+    )?;
+    let (b, a, path) = smtp_account(&fixture)?;
+    let to = [
+        "a@example.com",
+        "b@example.com",
+        "c@example.com",
+        "d@example.com",
+        "e@example.com",
+    ];
+    send_raw(&b, &a, &to, b"Subject: Hi\r\n\r\nHello\r\n")?;
+    let seen = fixture.finish();
+    let counts: Vec<usize> = seen.transactions.iter().map(|t| t.rcpt.len()).collect();
+    assert_eq!(counts, [2, 2, 1]);
+    let all: Vec<&String> = seen.transactions.iter().flat_map(|t| &t.rcpt).collect();
+    assert_eq!(all.len(), 5);
+    for t in &seen.transactions {
+        assert_eq!(t.text(), "Subject: Hi\r\n\r\nHello\r\n");
+    }
+    // Two connections: the third transaction went over a new one.
+    let hellos = seen
+        .commands
+        .iter()
+        .filter(|c| c.starts_with("EHLO"))
+        .count();
+    assert_eq!(hellos, 2, "{:?}", seen.commands);
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// RFC 5321 §4.5.3.1.10: recipients a raw send's server refuses for their
+/// number (452 4.5.3) go in the next transaction.
+#[test]
+fn raw_sends_take_too_many_recipients_in_another_transaction() -> Result<()> {
+    let rcpts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = rcpts.clone();
+    let script: Script = Arc::new(move |command| {
+        if !command.to_ascii_uppercase().starts_with("RCPT") {
+            return None;
+        }
+        let n = counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        (n == 2 || n == 3).then(|| "452 4.5.3 too many recipients\r\n".to_owned())
+    });
+    let fixture = SmtpFixture::start(
+        "250-fixture\r\n250-ENHANCEDSTATUSCODES\r\n250 AUTH PLAIN\r\n",
+        script,
+    )?;
+    let (b, a, path) = smtp_account(&fixture)?;
+    let to = [
+        "a@example.com",
+        "b@example.com",
+        "c@example.com",
+        "d@example.com",
+    ];
+    send_raw(&b, &a, &to, b"Subject: Hi\r\n\r\nHello\r\n")?;
+    let seen = fixture.finish();
+    let lists: Vec<Vec<String>> = seen.transactions.iter().map(|t| t.rcpt.clone()).collect();
+    assert_eq!(
+        lists,
+        [
+            vec!["RCPT TO:<a@example.com>", "RCPT TO:<b@example.com>"],
+            vec!["RCPT TO:<c@example.com>", "RCPT TO:<d@example.com>"],
+        ]
+    );
+    assert!(seen.commands.iter().any(|c| c == "RSET"));
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// RFC 3030: a raw message with NULs and bare line ends goes as
+/// BINARYMIME over BDAT, byte for byte, where the server takes it.
+#[test]
+fn raw_binary_messages_go_as_binarymime() -> Result<()> {
+    let fixture = SmtpFixture::start(
+        "250-fixture\r\n250-8BITMIME\r\n250-CHUNKING\r\n250-BINARYMIME\r\n250 AUTH PLAIN\r\n",
+        no_script(),
+    )?;
+    let (b, a, path) = smtp_account(&fixture)?;
+    let bytes = b"Subject: Raw\r\nContent-Transfer-Encoding: binary\r\n\r\n\x00\x01bare\nend\r\n";
+    send_raw(&b, &a, &["ana@example.com"], bytes)?;
+    let seen = fixture.finish();
+    let t = &seen.transactions[0];
+    assert!(t.mail.contains(" BODY=BINARYMIME"), "{}", t.mail);
+    assert_eq!(t.message, bytes);
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// RFC 3865: a message saying it's a solicitation names its keywords in
+/// SOLICIT= where the server lists NO-SOLICITING; malformed ones are left
+/// out. Servers without it are told nothing.
+#[test]
+fn solicitations_say_so_to_servers_that_screen_them() -> Result<()> {
+    let bytes = b"Subject: Sale\r\nSolicitation: net.example:ADV, bad keyword, org.example:ADV\r\n\r\nBuy\r\n";
+    for (ehlo, expected) in [
+        (
+            "250-fixture\r\n250-NO-SOLICITING\r\n250 AUTH PLAIN\r\n",
+            Some(" SOLICIT=net.example:ADV,org.example:ADV"),
+        ),
+        ("250-fixture\r\n250 AUTH PLAIN\r\n", None),
+    ] {
+        let fixture = SmtpFixture::start(ehlo, no_script())?;
+        let (b, a, path) = smtp_account(&fixture)?;
+        send_raw(&b, &a, &["ana@example.com"], bytes)?;
+        let seen = fixture.finish();
+        let mail = &seen.transactions[0].mail;
+        match expected {
+            Some(p) => assert!(mail.ends_with(p), "{mail}"),
+            None => assert!(!mail.contains("SOLICIT"), "{mail}"),
+        }
+        drop(b);
+        std::fs::remove_dir_all(path)?;
+    }
+    Ok(())
+}
+
+/// A second send to the same server, signed in the same way, goes over
+/// the session the first left (checked with RSET); one left too long is
+/// closed with QUIT and the next send opens another.
+#[test]
+fn sends_reuse_a_kept_session_until_it_expires() -> Result<()> {
+    use crate::sync::smtp::pool::testing;
+    let _pooling = testing::pooling();
+    let fixture = SmtpFixture::start(
+        "250-fixture\r\n250-PIPELINING\r\n250 AUTH PLAIN\r\n",
+        no_script(),
+    )?;
+    let (b, a, path) = smtp_account(&fixture)?;
+    send_raw(&b, &a, &["ana@example.com"], b"Subject: 1\r\n\r\nOne\r\n")?;
+    assert_eq!(testing::idle_to(fixture.port), 1);
+    send_raw(&b, &a, &["bo@example.com"], b"Subject: 2\r\n\r\nTwo\r\n")?;
+    assert_eq!(testing::idle_to(fixture.port), 1);
+    // Left too long: the reaper says goodbye.
+    testing::expire_idle_to(fixture.port);
+    let waited = std::time::Instant::now();
+    while testing::idle_to(fixture.port) > 0 && waited.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(testing::idle_to(fixture.port), 0);
+    send_raw(&b, &a, &["cy@example.com"], b"Subject: 3\r\n\r\nThree\r\n")?;
+    testing::close_idle_to(fixture.port);
+    let seen = fixture.finish();
+    assert_eq!(seen.transactions.len(), 3);
+    let hellos = seen
+        .commands
+        .iter()
+        .filter(|c| c.starts_with("EHLO"))
+        .count();
+    let auths = seen
+        .commands
+        .iter()
+        .filter(|c| c.starts_with("AUTH"))
+        .count();
+    assert_eq!((hellos, auths), (2, 2), "{:?}", seen.commands);
+    let quits = seen.commands.iter().filter(|c| *c == "QUIT").count();
+    assert_eq!(quits, 2, "{:?}", seen.commands);
+    assert!(seen.commands.iter().any(|c| c == "RSET"));
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// A kept session that doesn't answer RSET is let go and the send opens
+/// another; one that reached the server's MAILMAX isn't kept.
+#[test]
+fn kept_sessions_that_fail_or_are_spent_arent_used() -> Result<()> {
+    use crate::sync::smtp::pool::testing;
+    let _pooling = testing::pooling();
+    let script: Script =
+        Arc::new(|command| (command == "RSET").then(|| "421 4.4.2 closing\r\n".to_owned()));
+    let fixture = SmtpFixture::start("250-fixture\r\n250 AUTH PLAIN\r\n", script)?;
+    let (b, a, path) = smtp_account(&fixture)?;
+    send_raw(&b, &a, &["ana@example.com"], b"Subject: 1\r\n\r\nOne\r\n")?;
+    send_raw(&b, &a, &["bo@example.com"], b"Subject: 2\r\n\r\nTwo\r\n")?;
+    testing::close_idle_to(fixture.port);
+    let seen = fixture.finish();
+    assert_eq!(seen.transactions.len(), 2);
+    let hellos = seen
+        .commands
+        .iter()
+        .filter(|c| c.starts_with("EHLO"))
+        .count();
+    assert_eq!(hellos, 2, "{:?}", seen.commands);
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+
+    let fixture = SmtpFixture::start(
+        "250-fixture\r\n250-LIMITS MAILMAX=1\r\n250 AUTH PLAIN\r\n",
+        no_script(),
+    )?;
+    let (b, a, path) = smtp_account(&fixture)?;
+    send_raw(&b, &a, &["ana@example.com"], b"Subject: 1\r\n\r\nOne\r\n")?;
+    assert_eq!(testing::idle_to(fixture.port), 0);
+    send_raw(&b, &a, &["bo@example.com"], b"Subject: 2\r\n\r\nTwo\r\n")?;
+    let seen = fixture.finish();
+    let quits = seen.commands.iter().filter(|c| *c == "QUIT").count();
+    assert_eq!(quits, 2, "{:?}", seen.commands);
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}

@@ -663,7 +663,9 @@ fn qresync_names_the_known_uids_and_applies_what_changed() -> Result<()> {
         let log = commands(&world);
         assert_eq!(
             log.first().map(String::as_str),
-            Some("SELECT \"INBOX\" (QRESYNC (5 10 1:3,7))"),
+            // The whole mailbox is cached: seq-match-data too (RFC 7162
+            // §3.2.5.2), the newest closest together.
+            Some("SELECT \"INBOX\" (QRESYNC (5 10 1:3,7 (1,3,4 1,3,7)))"),
             "{log:?}"
         );
         assert!(!log.iter().any(|c| c.starts_with("UID SEARCH")), "{log:?}");

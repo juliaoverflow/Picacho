@@ -1296,6 +1296,87 @@ impl Backend {
         }
         self.set_cal_pref(TASK_LISTS, &serde_json::to_string(&lists)?)
     }
+    /// Whether task list `href` can be shared from here: a JMAP account's
+    /// whose server has a directory of people (a task list's `shareWith`,
+    /// RFC 9670 §3). Never touches the network.
+    pub fn shares_task_list(&self, href: &str) -> bool {
+        if !within_one() {
+            return self
+                .calendar_source_of(href)
+                .is_some_and(|id| self.in_calendar_source(&id, || self.shares_task_list(href)));
+        }
+        href.strip_prefix("jmap:").is_some_and(|id| !id.is_empty())
+            && self.calendar_server().is_some_and(|s| {
+                !s.jmap_account.is_empty() && self.jmap_has_directory(&s.jmap_account)
+            })
+            && self.task_lists().iter().any(|l| l.href == href)
+    }
+    /// Runs `work` on the JMAP session of task list `href`'s account, with
+    /// the list's id there: for sharing it.
+    fn with_shared_task_list<T>(
+        &self,
+        href: &str,
+        work: impl FnOnce(&crate::sync::jmap::Session, &str) -> Result<T>,
+    ) -> Result<T> {
+        let server = self
+            .calendar_server()
+            .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
+        let a = self
+            .calendar_jmap(&server)?
+            .with_context(|| t!("manage-tasks-this-list-isnt-shared-from-here"))?;
+        let id = href
+            .strip_prefix("jmap:")
+            .filter(|id| !id.is_empty())
+            .with_context(|| t!("manage-tasks-not-a-task-list"))?;
+        self.with_jmap_calendars(&a, |s| work(s, id))
+    }
+    /// Who task list `href` is shared with, and with what access.
+    pub fn task_list_shares(&self, href: &str) -> Result<Vec<caldav::Share>> {
+        if !within_one() {
+            let id = self
+                .calendar_source_of(href)
+                .with_context(|| t!("manage-tasks-not-a-task-list"))?;
+            return self.in_calendar_source(&id, || self.task_list_shares(href));
+        }
+        self.with_shared_task_list(href, |s, id| crate::sync::jscal::shares(s, "TaskList", id))
+    }
+    /// People in the directory of task list `href`'s server matching
+    /// `text`, to share it with.
+    pub fn find_task_list_people(
+        &self,
+        href: &str,
+        text: &str,
+    ) -> Result<Vec<crate::sync::dav::FoundPrincipal>> {
+        if !within_one() {
+            let id = self
+                .calendar_source_of(href)
+                .with_context(|| t!("manage-tasks-not-a-task-list"))?;
+            return self.in_calendar_source(&id, || self.find_task_list_people(href, text));
+        }
+        self.with_shared_task_list(href, |s, _| crate::sync::jscal::find_people(s, text))
+    }
+    /// Shares task list `href` with `principal` (as found), with `access`
+    /// (to read, or to read and write); `None` stops sharing it with them.
+    pub fn share_task_list(
+        &self,
+        href: &str,
+        principal: &str,
+        access: Option<crate::sync::dav::Access>,
+    ) -> Result<()> {
+        if !within_one() {
+            let id = self
+                .calendar_source_of(href)
+                .with_context(|| t!("manage-tasks-not-a-task-list"))?;
+            return self.in_calendar_source(&id, || self.share_task_list(href, principal, access));
+        }
+        ensure!(
+            !principal.is_empty() && principal.len() <= super::calendar::MOST_PRINCIPAL,
+            t!("manage-calendar-not-someone-to-share-with")
+        );
+        self.with_shared_task_list(href, |s, id| {
+            crate::sync::jscal::share_one(s, "TaskList", id, principal, access)
+        })
+    }
     /// Deletes task list `href` with its tasks, on its service (Exchange's
     /// into Deleted Items). Its tasks leave the Completed history too.
     pub fn delete_task_list(&self, href: &str) -> Result<()> {

@@ -327,6 +327,12 @@ pub struct SyncSettings {
     /// unless turned on.
     #[serde(default)]
     pub proton_push: bool,
+    /// Proton Direct: where Proton can't be reached directly, its requests
+    /// take Proton's relays (found by DNS-over-HTTPS), as Proton's apps do
+    /// (`sync::proton::routing`). Only where the account's connections go
+    /// straight to Proton, never around a proxy or Tor. On by default.
+    #[serde(default = "default_alt_routing")]
+    pub proton_alt_routing: bool,
     /// IMAP and JMAP: only the folders subscribed to on the server are
     /// shown (as other mail apps show them), unless none of them is. IMAP
     /// lists only those; JMAP marks each folder (`RemoteFolder::subscribed`)
@@ -346,12 +352,18 @@ pub struct SyncSettings {
 }
 /// `SyncSettings::offline_days`: download message contents only when opened.
 pub const OFFLINE_WHEN_OPENED: u32 = u32::MAX;
+/// The longest identity an account acts as (`Account::act_as`): SASL
+/// names are short, and it goes into each sign-in's first message.
+pub const MAX_ACT_AS: usize = 255;
 fn default_offline_days() -> u32 {
     30
 }
 /// About as often as Proton's own apps ask.
 fn default_proton_events_seconds() -> u32 {
     30
+}
+fn default_alt_routing() -> bool {
+    true
 }
 impl SyncSettings {
     /// The oldest date whose contents download in the background, if any do.
@@ -374,6 +386,7 @@ impl Default for SyncSettings {
             offline_trim: false,
             proton_events_seconds: default_proton_events_seconds(),
             proton_push: false,
+            proton_alt_routing: true,
             subscribed_only: false,
             pop_delete_after_days: None,
             pop_delete_with_local: false,
@@ -415,6 +428,14 @@ pub struct Account {
     /// address (some hosts use a plain user name). Empty: the address.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub username: String,
+    /// An IMAP account: the identity to act as once signed in, where it
+    /// isn't the sign-in's own (a shared or delegated mailbox the sign-in
+    /// may use): SASL's authorization identity (RFC 4422 §2), sent to the
+    /// incoming, outgoing and filter servers. Only ways of signing in that
+    /// can carry it are used (`sasl::Mechanism::carries_authzid`). Empty:
+    /// the sign-in's own.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub act_as: String,
     /// Where replies go unless a message names somewhere else; empty for
     /// the sending address.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -687,6 +708,15 @@ impl Account {
     pub fn identity(&self, id: &str) -> Option<&Identity> {
         self.identities.iter().find(|i| i.id == id)
     }
+    /// The identity to act as once signed in (`act_as`), or "" for the
+    /// sign-in's own. IMAP accounts only.
+    pub fn authzid(&self) -> &str {
+        if self.provider == Provider::Imap {
+            self.act_as.trim()
+        } else {
+            ""
+        }
+    }
     /// The name to sign in to the mail servers with.
     pub fn login(&self) -> &str {
         if self.username.trim().is_empty() {
@@ -735,6 +765,7 @@ impl Account {
             smtp_tls: None,
             sync: SyncSettings::default(),
             username: String::new(),
+            act_as: String::new(),
             reply_to: String::new(),
             auto_cc: String::new(),
             auto_bcc: String::new(),
@@ -966,6 +997,10 @@ impl Account {
         anyhow::ensure!(
             !self.username.chars().any(char::is_control),
             t!("manage-model-the-sign-in-name-cant-contain")
+        );
+        anyhow::ensure!(
+            !self.act_as.chars().any(char::is_control) && self.act_as.len() <= MAX_ACT_AS,
+            t!("manage-model-the-act-as-name-cant-contain")
         );
         anyhow::ensure!(
             self.ews_url.is_empty()
@@ -1529,6 +1564,10 @@ pub struct MailExtra {
     /// `smimeStatus`: `signed/verified`, `signed/failed`…), where the
     /// server checks them.
     smime_status: SharedStr,
+    /// The server's verdict when the message arrived (RFC 9219
+    /// `smimeStatusAtDelivery`), then a tab and when it last checked the
+    /// signature (`smimeVerifiedAt`, Unix seconds) where it says.
+    smime_delivery: SharedStr,
     /// What the receiving server's spam filter wrote in its headers
     /// (SpamAssassin, Rspamd, Microsoft's SCL), where it did.
     spam_report: Option<crate::manage::junk::ServerVerdict>,
@@ -1559,6 +1598,7 @@ impl MailExtra {
             && !self.automatic
             && self.delivered_to.is_empty()
             && self.smime_status.is_empty()
+            && self.smime_delivery.is_empty()
             && self.spam_report.is_none()
             && self.priority.is_normal()
             && !self.pinned
@@ -1615,6 +1655,27 @@ impl Mail {
     pub fn set_smime_status(&mut self, status: impl Into<SharedStr>) {
         let status = status.into();
         self.change_extra(status.is_empty(), |e| e.smime_status = status);
+    }
+    /// The server's S/MIME verdict when the message arrived, and when it
+    /// last checked the signature (RFC 9219 §4.1: `smimeStatusAtDelivery`,
+    /// `smimeVerifiedAt`); empty and 0 where it doesn't say.
+    pub fn smime_at_delivery(&self) -> (&str, i64) {
+        let kept = self.extra.as_ref().map_or("", |e| &e.smime_delivery);
+        let (status, at) = kept.split_once('\t').unwrap_or((kept, ""));
+        (status, at.parse().unwrap_or(0))
+    }
+    pub fn set_smime_at_delivery(&mut self, status: &str, verified_at: i64) {
+        let status: String = status
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(64)
+            .collect();
+        let kept: SharedStr = match (status.is_empty(), verified_at > 0) {
+            (true, false) => SharedStr::default(),
+            (_, true) => format!("{status}\t{verified_at}").into(),
+            (false, false) => status.into(),
+        };
+        self.change_extra(kept.is_empty(), |e| e.smime_delivery = kept);
     }
     /// The receiving server's spam filter's verdict, from its headers.
     pub fn spam_report(&self) -> Option<crate::manage::junk::ServerVerdict> {
@@ -1825,6 +1886,8 @@ struct MailRecord {
     delivered_to: SharedStr,
     #[serde(default)]
     smime_status: SharedStr,
+    #[serde(default)]
+    smime_delivery: SharedStr,
     #[serde(default, deserialize_with = "lenient_spam_report")]
     spam_report: Option<crate::manage::junk::ServerVerdict>,
     #[serde(default, deserialize_with = "lenient_priority")]
@@ -1931,6 +1994,8 @@ struct MailRecordRef<'a> {
     delivered_to: &'a str,
     #[serde(skip_serializing_if = "no_text")]
     smime_status: &'a str,
+    #[serde(skip_serializing_if = "no_text")]
+    smime_delivery: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     spam_report: Option<crate::manage::junk::ServerVerdict>,
     #[serde(skip_serializing_if = "Priority::is_normal")]
@@ -1964,6 +2029,7 @@ impl From<MailRecord> for Mail {
             automatic: r.automatic,
             delivered_to: r.delivered_to,
             smime_status: r.smime_status,
+            smime_delivery: r.smime_delivery,
             spam_report: r
                 .spam_report
                 .and_then(crate::manage::junk::ServerVerdict::sanitized),
@@ -2058,6 +2124,7 @@ impl Mail {
             partial: self.partial,
             delivered_to: self.delivered_to(),
             smime_status: self.smime_status(),
+            smime_delivery: self.extra.as_ref().map_or("", |e| &e.smime_delivery),
             spam_report: self.spam_report(),
             priority: self.priority(),
             pinned: self.pinned(),
@@ -2528,6 +2595,48 @@ pub struct Draft {
     /// which `git am` applies only as they were.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub verbatim: bool,
+    /// Proton: recipients it can't be sent to encrypted otherwise read it
+    /// with this password, on Proton's site (Encrypt-Outside). Never kept
+    /// with the draft: in memory, and in the keychain while it waits to be
+    /// sent later (`proton_extras::keep_message_password`).
+    #[serde(skip)]
+    pub message_password: MessagePassword,
+    /// Proton: the password's hint, shown to those recipients.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub password_hint: String,
+    /// Proton: it deletes itself, for every recipient, this long after it
+    /// is sent (seconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_after: Option<i64>,
+    /// Set only while sending: Proton holds it this many seconds before
+    /// delivering it, so Undo takes it back from Proton (`cancel_send`)
+    /// rather than Picacho waiting before sending.
+    #[serde(skip)]
+    pub server_undo: u32,
+}
+/// A message's password (`Draft::message_password`): wiped from memory when
+/// dropped, never printed.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct MessagePassword(pub Option<zeroize::Zeroizing<String>>);
+impl MessagePassword {
+    pub fn new(text: &str) -> Self {
+        Self((!text.is_empty()).then(|| zeroize::Zeroizing::new(text.to_owned())))
+    }
+    pub fn get(&self) -> Option<&str> {
+        self.0.as_deref().map(String::as_str)
+    }
+    pub fn is_set(&self) -> bool {
+        self.0.is_some()
+    }
+}
+impl std::fmt::Debug for MessagePassword {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.is_set() {
+            "MessagePassword(…)"
+        } else {
+            "None"
+        })
+    }
 }
 /// Delivery report options (RFC 3461 §4.1, §4.3). The defaults ask for
 /// every report and only the headers back, as Picacho always did.
@@ -3081,6 +3190,26 @@ mod tests {
         assert_eq!(back.list_id(), "users.example.org");
         assert_eq!(back.list_links(), m.list_links());
         assert_eq!(serde_json::to_string(&back).unwrap(), json);
+    }
+    /// RFC 9219's verdict at delivery and when the server last checked
+    /// are kept with the message, and mail cached before reads as it did.
+    #[test]
+    fn smime_verdicts_at_delivery_are_kept_in_the_cache() {
+        let old: Mail = serde_json::from_str(full_mail_json()).unwrap();
+        assert_eq!(old.smime_at_delivery(), ("", 0));
+        let mut m = old.clone();
+        m.set_smime_at_delivery("signed/verified", 1_790_000_000);
+        let json = serde_json::to_string(&m).unwrap();
+        let back: Mail = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.smime_at_delivery(), ("signed/verified", 1_790_000_000));
+        // A status alone, then nothing: the message is as it was.
+        m.set_smime_at_delivery("signed\t9", 0);
+        assert_eq!(m.smime_at_delivery(), ("signed9", 0));
+        m.set_smime_at_delivery("", 0);
+        assert_eq!(
+            serde_json::to_string(&m).unwrap(),
+            serde_json::to_string(&old).unwrap()
+        );
     }
     /// Accounts saved before Proton's event pace was a setting keep the
     /// pace they had: about every 30 seconds.

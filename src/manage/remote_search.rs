@@ -18,6 +18,10 @@ pub struct ServerResults {
     pub mails: Vec<Mail>,
     /// How many messages matched in all.
     pub total: usize,
+    /// What of each (by row id) matched, where the server says (JMAP's
+    /// SearchSnippet, RFC 8621 §5): its subject and preview with the
+    /// matches marked. Kept with the search, never in the cache.
+    pub snippets: HashMap<String, crate::sync::jmap::SearchSnippet>,
 }
 
 /// The most server folders an All Mail search goes through.
@@ -45,6 +49,20 @@ impl Backend {
         mailbox: &Mailbox,
         query: &str,
         limit: usize,
+    ) -> Result<ServerResults> {
+        self.search_server_in(a, mailbox, query, limit, false)
+    }
+    /// `search_server` for a list showing a conversation as one row
+    /// (`conversations`): where the server can (JMAP's `collapseThreads`),
+    /// it finds each conversation's newest match alone, so `limit` counts
+    /// conversations and `total` is how many conversations matched.
+    pub fn search_server_in(
+        &self,
+        a: &Account,
+        mailbox: &Mailbox,
+        query: &str,
+        limit: usize,
+        conversations: bool,
     ) -> Result<ServerResults> {
         ensure!(
             a.provider != Provider::Pop3,
@@ -85,10 +103,14 @@ impl Backend {
             mails.sort_by(Mail::newest_first);
             let total = mails.len();
             mails.truncate(limit);
-            return Ok(ServerResults { mails, total });
+            return Ok(ServerResults {
+                mails,
+                total,
+                ..Default::default()
+            });
         }
         if a.provider == Provider::Jmap {
-            return self.search_jmap(a, mailbox, query, limit);
+            return self.search_jmap(a, mailbox, query, limit, conversations);
         }
         if a.gmail_api() {
             return self.search_gmail(a, mailbox, query, limit);
@@ -122,37 +144,8 @@ impl Backend {
                 _ => &[],
             };
             let remotes = search_targets(&names, a, mailbox, everywhere, known)?;
-            let utf8 = c.enabled.utf8;
-            let string = |text: &str| search_string(text, &ext, utf8);
-            let search =
-                crate::manage::search::Search::parse(query).with_accounts(std::slice::from_ref(a));
-            let can = crate::manage::search::ImapSearch {
-                within: ext.within,
-                fuzzy: ext.fuzzy,
-                objectid: ext.objectid,
-                gmail: ext.gmail,
-            };
-            // Gmail is asked in its own syntax, but for code mail and
-            // package updates, which it knows nothing of: their subjects
-            // are asked for as anywhere else.
-            // Nor for a conversation, which only X-GM-THRID finds.
-            let raw = if ext.gmail && !search.wants_kinds() && !search.wants_thread() {
-                search.gmail_raw()
-            } else {
-                None
-            };
-            let dialect = if raw.is_some() {
-                Dialect::Gmail
-            } else {
-                Dialect::Imap(can)
-            };
-            let mut criteria = match raw {
-                Some(raw) => format!("X-GM-RAW {}", string(&raw)?),
-                None => search.imap_criteria_with(&string, can)?,
-            };
-            if mailbox.folder() == Folder::Starred {
-                criteria.push_str(" FLAGGED");
-            }
+            let (criteria, search, dialect) =
+                imap_search_for(&ext, c.enabled.utf8, a, mailbox, query)?;
             let mut out = self.search_remotes(c, a, mailbox, remotes, &criteria, limit)?;
             // What the server wasn't asked (a folder, an account, an OR
             // with a side it can't search) is checked here.
@@ -284,6 +277,48 @@ impl Backend {
     }
 }
 
+/// What an IMAP server with `ext` (`utf8`: UTF8=ACCEPT on) is asked for
+/// `query` in `mailbox`: its search criteria, with the search to check
+/// what it finds and the dialect it was asked in.
+pub(super) fn imap_search_for(
+    ext: &crate::sync::transport::Extensions,
+    utf8: bool,
+    a: &Account,
+    mailbox: &Mailbox,
+    query: &str,
+) -> Result<(String, crate::manage::search::Search, Dialect)> {
+    let string = |text: &str| search_string(text, ext, utf8);
+    let search = crate::manage::search::Search::parse(query).with_accounts(std::slice::from_ref(a));
+    let can = crate::manage::search::ImapSearch {
+        within: ext.within,
+        fuzzy: ext.fuzzy,
+        objectid: ext.objectid,
+        gmail: ext.gmail,
+        savedate: ext.savedate,
+    };
+    // Gmail is asked in its own syntax, but for code mail and package
+    // updates, which it knows nothing of: their subjects are asked for as
+    // anywhere else. Nor for a conversation, which only X-GM-THRID finds.
+    let raw = if ext.gmail && !search.wants_kinds() && !search.wants_thread() {
+        search.gmail_raw()
+    } else {
+        None
+    };
+    let dialect = if raw.is_some() {
+        Dialect::Gmail
+    } else {
+        Dialect::Imap(can)
+    };
+    let mut criteria = match raw {
+        Some(raw) => format!("X-GM-RAW {}", string(&raw)?),
+        None => search.imap_criteria_with(&string, can)?,
+    };
+    if mailbox.folder() == Folder::Starred {
+        criteria.push_str(" FLAGGED");
+    }
+    Ok((criteria, search, dialect))
+}
+
 /// The server folders a search of `mailbox` looks in: its own, or for All
 /// Mail and Starred the account's standard folders and (`everywhere`) its
 /// own ones, up to `MOST_FOLDERS`, with `known` server folders added.
@@ -297,7 +332,7 @@ pub(super) fn search_targets(
     let mut remotes: Vec<(String, Folder)> = Vec::new();
     if mailbox.folder().is_virtual() {
         // The account's own folders, made once for every look below.
-        let own = custom_folders(names);
+        let own = shown_folders(names);
         let standard = if a.provider == Provider::Gmail {
             vec![Folder::Archive]
         } else if everywhere {

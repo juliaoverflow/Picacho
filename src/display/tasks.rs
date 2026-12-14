@@ -71,17 +71,17 @@ fn status_label(s: TaskStatus) -> &'static str {
     }
 }
 
-/// A column's mark: by status, grey to do, the accent under way, yellow
-/// waiting, green done; by priority, as tasks' priorities are drawn.
+/// A column's mark: by status, grey to do, blue under way, yellow waiting,
+/// green done; by priority, as tasks' priorities are drawn.
 fn column_color(column: BoardColumn, c: Colors) -> u32 {
     match column {
         BoardColumn::Status(TaskStatus::NotStarted) => c.muted,
-        BoardColumn::Status(TaskStatus::InProgress) => c.accent,
+        BoardColumn::Status(TaskStatus::InProgress) => Hue::Blue.ink(c),
         BoardColumn::Status(TaskStatus::Waiting) => c.warning,
         BoardColumn::Status(TaskStatus::Completed) => c.success,
         BoardColumn::Priority(PriorityBand::High) => c.danger,
         BoardColumn::Priority(PriorityBand::Medium) => c.warning,
-        BoardColumn::Priority(PriorityBand::Low) => c.accent,
+        BoardColumn::Priority(PriorityBand::Low) => Hue::Blue.ink(c),
         BoardColumn::Priority(PriorityBand::None) => c.muted,
     }
 }
@@ -1391,6 +1391,25 @@ impl MailApp {
             .clone()
             .filter(|l| self.backend.task_list_changeable(l));
         let mut list_tools: Vec<Stateful<Div>> = default_link.take().into_iter().collect();
+        // The list shown, shared from here where its server can (JMAP).
+        let shareable = self
+            .tasks
+            .list
+            .clone()
+            .filter(|l| self.backend.shares_task_list(l));
+        if let Some(href) = &shareable {
+            let name = shown_lists
+                .iter()
+                .find(|(h, _)| h == href)
+                .map(|(_, n)| n.clone())
+                .unwrap_or_default();
+            list_tools.push(self.link(
+                "tasks-share-list",
+                t!("sharing-share"),
+                Action::OpenSharing(sharing::ShareKind::TaskList, href.clone(), name),
+                cx,
+            ));
+        }
         if let Some(href) = &changeable {
             let name = shown_lists
                 .iter()
@@ -1810,6 +1829,12 @@ impl MailApp {
             .children(above)
             .children(grouping)
             .children(naming)
+            // Who the list shown is shared with, while its Share is open.
+            .children(
+                shareable
+                    .as_ref()
+                    .and_then(|href| self.sharing_panel(sharing::ShareKind::TaskList, href, cx)),
+            )
             // An editor shows what went wrong saving itself.
             .children(
                 self.tasks
@@ -2460,7 +2485,7 @@ impl MailApp {
         let priority_color = match e.priority {
             1..=4 => Some(c.danger),
             5 => Some(c.warning),
-            6..=9 => Some(c.accent),
+            6..=9 => Some(Hue::Blue.ink(c)),
             _ => None,
         };
         // What the columns don't already say: its priority by status, its
@@ -2802,11 +2827,11 @@ impl MailApp {
                 div()
                     .size(px(44.))
                     .rounded_full()
-                    .bg(rgb(c.soft))
+                    .bg(rgb(Hue::Blue.tint(c)))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(icon_el(icon, 20., c.accent)),
+                    .child(icon_el(icon, 20., Hue::Blue.ink(c))),
             )
             .child(
                 div()
@@ -2863,7 +2888,7 @@ impl MailApp {
         let priority_color = match e.priority {
             1..=4 => Some(c.danger),
             5 => Some(c.warning),
-            6..=9 => Some(c.accent),
+            6..=9 => Some(Hue::Blue.ink(c)),
             _ => None,
         };
         if let Some(color) = priority_color {

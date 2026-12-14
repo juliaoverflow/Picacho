@@ -1,0 +1,264 @@
+//! Settings → Calendar for a Tuta account's calendars: calendars subscribed
+//! to by address (made in Tuta, their events copied from there, each read
+//! again on demand), each calendar's reminders for new events (Tuta's
+//! default reminders), and a name of one's own for calendars shared with
+//! the account.
+use super::*;
+
+/// The reminders offered as defaults, in seconds before the start.
+const PRESETS: [i64; 5] = [0, 600, 3600, 86_400, 7 * 86_400];
+
+pub(super) struct TutaCalendarsUi {
+    pub url: LazyInput,
+    pub name: LazyInput,
+}
+
+impl Default for TutaCalendarsUi {
+    fn default() -> Self {
+        Self {
+            url: LazyInput::new(|| "https://example.org/calendar.ics".to_string(), false),
+            name: LazyInput::new(|| t!("tuta-calendars-name").to_string(), false),
+        }
+    }
+}
+
+impl TutaCalendarsUi {
+    pub(super) fn inputs(&self) -> [&LazyInput; 2] {
+        [&self.url, &self.name]
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum TutaCalendarAction {
+    Subscribe,
+    /// Reads a subscribed calendar's address again (its href).
+    Refresh(String),
+    /// Turns a default reminder (seconds before) on or off for a calendar.
+    Alarm(String, i64),
+}
+
+fn preset_label(seconds: i64) -> &'static str {
+    match seconds {
+        0 => t!("tuta-calendars-at-start"),
+        600 => t!("calendar-10-minutes-before"),
+        3600 => t!("calendar-an-hour-before"),
+        86_400 => t!("calendar-a-day-before"),
+        _ => t!("tuta-calendars-a-week-before"),
+    }
+}
+
+/// `alarms` with `seconds` turned on (added, kept in order) or off.
+fn toggled(alarms: &[i64], seconds: i64) -> Vec<i64> {
+    let mut out: Vec<i64> = alarms.iter().copied().filter(|a| *a != seconds).collect();
+    if out.len() == alarms.len() {
+        out.push(seconds);
+        out.sort_unstable();
+    }
+    out
+}
+
+impl MailApp {
+    pub(super) fn tuta_calendar_action(
+        &mut self,
+        action: TutaCalendarAction,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            TutaCalendarAction::Subscribe => {
+                let url = Self::value(&self.tuta_calendars.url, cx).trim().to_owned();
+                if url.is_empty() {
+                    self.calendar_error = Some(t!("tuta-calendars-type-an-address").into());
+                    cx.notify();
+                    return;
+                }
+                let name = Self::value(&self.tuta_calendars.name, cx).trim().to_owned();
+                Self::set(&self.tuta_calendars.url, "", w, cx);
+                Self::set(&self.tuta_calendars.name, "", w, cx);
+                self.calendar_run(cx, move |b| {
+                    b.subscribe_tuta_calendar(&url, &name)?;
+                    Ok(t!("tuta-calendars-subscribed").to_owned())
+                });
+            }
+            TutaCalendarAction::Refresh(href) => self.calendar_run(cx, move |b| {
+                b.refresh_tuta_subscription(&href)?;
+                Ok(t!("tuta-calendars-refreshed").to_owned())
+            }),
+            TutaCalendarAction::Alarm(href, seconds) => {
+                let now = crate::manage::backend::calendar::tuta_calendars::default_alarms_of(
+                    &self.backend.calendars(),
+                    &href,
+                );
+                let alarms = toggled(&now, seconds);
+                self.calendar_run(cx, move |b| {
+                    b.set_calendar_default_alarms(&href, &alarms)?;
+                    Ok(t!("tuta-calendars-reminders-saved").to_owned())
+                });
+            }
+        }
+    }
+
+    /// The Tuta rows of Settings → Calendar, where its calendars are Tuta's.
+    pub(super) fn tuta_calendar_rows(
+        &self,
+        rows: Rows,
+        server: &crate::sync::caldav::Server,
+        cx: &Context<Self>,
+    ) -> Rows {
+        if server.tuta_account.is_empty() {
+            return rows;
+        }
+        let c = self.colors();
+        let busy = self.calendar_busy;
+        let act = |a: TutaCalendarAction| Action::TutaCalendar(a);
+        let muted = |text: String| {
+            div()
+                .text_size(c.ts(12.))
+                .text_color(rgb(c.muted))
+                .child(text)
+        };
+        let mut rows = rows.row(
+            self.setting(
+                t!("tuta-calendars-subscribe"),
+                t!("tuta-calendars-subscribe-caption"),
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(div().id("tuta-subscribe-url").w(px(260.)).child(field(
+                        Input::new(self.tuta_calendars.url.shown(cx)),
+                        c,
+                        busy,
+                    )))
+                    .child(div().w(px(160.)).child(field(
+                        Input::new(self.tuta_calendars.name.shown(cx)),
+                        c,
+                        busy,
+                    )))
+                    .child(self.button(
+                        "tuta-subscribe",
+                        t!("tuta-calendars-subscribe-button"),
+                        "plus",
+                        act(TutaCalendarAction::Subscribe),
+                        false,
+                        cx,
+                    )),
+            ),
+        );
+        let mut list = div().flex().flex_col().gap_3();
+        for (i, cal) in self
+            .backend
+            .calendars()
+            .into_iter()
+            .filter(|c| c.href.starts_with("tuta:"))
+            .enumerate()
+        {
+            let mut block = div()
+                .id(SharedString::from(format!("tuta-calendar-{i}")))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(c.ts(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(cal.name.clone()),
+                );
+            if !cal.subscribed_from.is_empty() {
+                let state = match self.backend.tuta_subscription(&cal.href) {
+                    Some(s) if !s.error.is_empty() => t!(
+                        "tuta-calendars-copy-failed",
+                        when = date_full(s.read),
+                        error = s.error.clone()
+                    ),
+                    Some(s) => t!("tuta-calendars-copied", when = date_full(s.read)),
+                    None => t!("tuta-calendars-not-copied-yet").to_owned(),
+                };
+                block = block
+                    .child(muted(t!(
+                        "tuta-calendars-from",
+                        url = cal.subscribed_from.clone()
+                    )))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(muted(state))
+                            .child(self.button(
+                                format!("tuta-refresh-{i}"),
+                                t!("tuta-calendars-refresh"),
+                                "refresh",
+                                act(TutaCalendarAction::Refresh(cal.href.clone())),
+                                false,
+                                cx,
+                            )),
+                    );
+            } else if cal.no_sharing {
+                // Shared with the account: a name of one's own, from the
+                // name field above (as Rename does).
+                block = block.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(muted(t!("tuta-calendars-shared-name").to_owned()))
+                        .child(self.button(
+                            format!("tuta-name-{i}"),
+                            t!("calendar-rename"),
+                            "",
+                            Action::RenameCalendar(cal.href.clone()),
+                            false,
+                            cx,
+                        )),
+                );
+            }
+            let mut presets = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_1()
+                .child(muted(t!("tuta-calendars-reminders").to_owned()));
+            for (j, seconds) in PRESETS.iter().enumerate() {
+                let on = cal.default_alarms.contains(seconds);
+                presets = presets.child(self.button(
+                    format!("tuta-alarm-{i}-{j}"),
+                    preset_label(*seconds),
+                    if on { "check" } else { "" },
+                    act(TutaCalendarAction::Alarm(cal.href.clone(), *seconds)),
+                    false,
+                    cx,
+                ));
+            }
+            for other in cal.default_alarms.iter().filter(|a| !PRESETS.contains(a)) {
+                presets = presets.child(muted(t!(
+                    "tuta-calendars-minutes-before",
+                    minutes = other / 60
+                )));
+            }
+            list = list.child(block.child(presets));
+        }
+        rows = rows.row(self.setting(
+            t!("tuta-calendars-title"),
+            t!("tuta-calendars-caption"),
+            list,
+        ));
+        rows
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::prelude::v1::test;
+
+    #[test]
+    fn reminders_turn_on_and_off_in_order() {
+        assert_eq!(toggled(&[], 600), [600]);
+        assert_eq!(toggled(&[86_400], 600), [600, 86_400]);
+        assert_eq!(toggled(&[600, 86_400], 600), [86_400]);
+    }
+}

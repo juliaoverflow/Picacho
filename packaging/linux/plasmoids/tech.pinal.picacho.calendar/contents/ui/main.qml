@@ -94,7 +94,7 @@ PlasmoidItem {
 
     function applySnapshot(snap) {
         root.snapshot = snap;
-        root.accentColor = rgb24ToColor(isDarkTheme() ? (snap.accent_dark || 0x86cfaa) : (snap.accent_light || 0x246846));
+        root.accentColor = rgb24ToColor(isDarkTheme() ? (snap.accent_dark || 0x6fcf9d) : (snap.accent_light || 0x1d6b47));
         root.calendarConnected = !!snap.calendar_connected;
         root.events = snap.events || [];
     }

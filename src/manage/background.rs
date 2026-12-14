@@ -857,6 +857,8 @@ fn run(
                 eprintln!("Picacho: the meeting poll {title:?} couldn't be sent: {why}");
             }
         }
+        // Calendars subscribed to in Tuta, copied as Tuta's apps would.
+        backend.copy_due_tuta_subscriptions();
         upkeep(shared);
         // Mail a delivery surfaced, announced before the checks; the
         // widgets' and the app icon's counts follow.

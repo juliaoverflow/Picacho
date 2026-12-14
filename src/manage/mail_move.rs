@@ -1096,6 +1096,25 @@ impl Backend {
             }) {
                 Ok(()) => return Ok((vec![true; items.len()], None)),
                 Err(e) if stopped(&e) => return Err(e),
+                // Part of it went in before the rest failed (a server
+                // saving fewer per command, RFC 9738): not added twice.
+                Err(e)
+                    if e.downcast_ref::<super::connection::PartlyAppended>()
+                        .is_some() =>
+                {
+                    let count = e
+                        .downcast_ref::<super::connection::PartlyAppended>()
+                        .map_or(0, |p| p.added);
+                    for slot in added.iter_mut().take(count) {
+                        *slot = true;
+                    }
+                    if crate::sync::retry::later(&e) {
+                        self.refresh_have(run, target);
+                        for (n, key) in keys.iter().enumerate().skip(count) {
+                            added[n] = key.as_ref().is_some_and(|k| target.have.contains(k));
+                        }
+                    }
+                }
                 // The batch may have been kept before the connection
                 // dropped: what the folder now has isn't added again.
                 Err(e) if crate::sync::retry::later(&e) => {
@@ -1147,7 +1166,15 @@ impl Backend {
                 Err(e) => e,
             };
             let unsure = crate::sync::retry::later(&e);
-            if tries >= run.pace.tries || !(unsure || crate::sync::transport::throttled(&e)) {
+            // What was added already isn't tried again (the caller adds
+            // the rest one at a time).
+            let partly = e
+                .downcast_ref::<super::connection::PartlyAppended>()
+                .is_some();
+            if partly
+                || tries >= run.pace.tries
+                || !(unsure || crate::sync::transport::throttled(&e))
+            {
                 return Err(e);
             }
             if !rest(run.cancel, pause) {

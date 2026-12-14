@@ -157,7 +157,7 @@ PlasmoidItem {
         if (!snapshot) return;
         var accId = Plasmoid.configuration.accountId || "";
         var unreadOnly = !!Plasmoid.configuration.unreadOnly;
-        accentColor = rgb24ToColor(isDarkTheme() ? (snapshot.accent_dark || 0x86cfaa) : (snapshot.accent_light || 0x246846));
+        accentColor = rgb24ToColor(isDarkTheme() ? (snapshot.accent_dark || 0x6fcf9d) : (snapshot.accent_light || 0x1d6b47));
 
         var accs = snapshot.accounts || [];
         // All Inboxes takes in the accounts the workspace on shows; a
@@ -253,7 +253,7 @@ PlasmoidItem {
                     text: root.unreadCount > 999 ? "999+" : String(root.unreadCount)
                     font.pixelSize: 10
                     font.bold: true
-                    color: root.isDarkTheme() ? "#13291e" : "#ffffff"
+                    color: root.isDarkTheme() ? "#0f2619" : "#ffffff"
                 }
             }
         }
@@ -309,7 +309,7 @@ PlasmoidItem {
                                 text: root.unreadCount > 999 ? "999+" : String(root.unreadCount)
                                 font.pixelSize: 11
                                 font.bold: true
-                                color: root.isDarkTheme() ? "#13291e" : "#ffffff"
+                                color: root.isDarkTheme() ? "#0f2619" : "#ffffff"
                             }
                         }
                     }

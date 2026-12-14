@@ -472,9 +472,7 @@ impl Backend {
         notes: &[String],
     ) -> Result<()> {
         if list.is_empty() {
-            self.with_imap(a, |c| {
-                set_metadata(&mut c.session, "INBOX", kind.entry, None)
-            })?;
+            self.with_imap(a, |c| c.set_metadata("INBOX", kind.entry, None))?;
             if pointed && !notes.is_empty() {
                 self.erase_notes(a, notes)?;
             }
@@ -484,9 +482,7 @@ impl Backend {
         // As sent: quoted, `"` and `\` escaped, after the command and entry.
         let quoted = data.len() + data.bytes().filter(|b| matches!(b, b'"' | b'\\')).count();
         if quoted + kind.entry.len() + 64 <= METADATA_MAX {
-            let kept = self.with_imap(a, |c| {
-                set_metadata(&mut c.session, "INBOX", kind.entry, Some(&data))
-            })?;
+            let kept = self.with_imap(a, |c| c.set_metadata("INBOX", kind.entry, Some(&data)))?;
             if kept {
                 if pointed && !notes.is_empty() {
                     self.erase_notes(a, notes)?;
@@ -497,9 +493,7 @@ impl Backend {
         // Too long, or refused (a server's own limit): a note, then the
         // pointer, so the list is never missing.
         self.write_note(a, kind.note, &data, notes)?;
-        self.with_imap(a, |c| {
-            set_metadata(&mut c.session, "INBOX", kind.entry, Some(POINTER))
-        })?;
+        self.with_imap(a, |c| c.set_metadata("INBOX", kind.entry, Some(POINTER)))?;
         Ok(())
     }
 }
@@ -556,14 +550,12 @@ pub(super) fn write_metadata<T: Stampable>(
         Some(gone) => {
             let entries = serde_json::to_string(&list.entries)?;
             let removed = serde_json::to_string(&list.gone)?;
-            set_metadata(
-                &mut c.session,
+            c.set_metadata(
                 "INBOX",
                 kind.entry,
                 (!list.entries.is_empty()).then_some(entries.as_str()),
             )?;
-            set_metadata(
-                &mut c.session,
+            c.set_metadata(
                 "INBOX",
                 gone,
                 (!list.gone.is_empty()).then_some(removed.as_str()),
@@ -571,8 +563,7 @@ pub(super) fn write_metadata<T: Stampable>(
         }
         None => {
             let json = serde_json::to_string(list)?;
-            set_metadata(
-                &mut c.session,
+            c.set_metadata(
                 "INBOX",
                 kind.entry,
                 (!list.is_empty()).then_some(json.as_str()),

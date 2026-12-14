@@ -214,6 +214,7 @@ fn gmail_api_accounts_read_change_and_send_without_imap() -> Result<()> {
         },
         include: None,
         raw: None,
+        server_reply_off: false,
     };
     let saved = b.save_filters(&a, &wanted)?;
     assert_eq!(saved.filters.rules, wanted.rules);

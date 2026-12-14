@@ -152,6 +152,22 @@ meetings-booking-delete-body = { $title } is deleted at its service. Times alrea
 meetings-booking-insert = Insert { $title }
 # A Proton booking page whose title couldn't be read
 meetings-booking-untitled = Booking page
+meetings-booking-edit = Edit
+meetings-booking-save = Save page
+meetings-booking-changed = Page changed.
+# After a Proton booking page's length and link, when each booking gets a Proton Meet link
+meetings-booking-with-meet = Proton Meet
+meetings-booking-notice = Book at least
+meetings-booking-notice-caption = How soon before a time people may book it.
+meetings-booking-notice-none = Any time
+meetings-booking-notice-two-hours = 2 hours ahead
+meetings-booking-notice-next-day = From the next day
+meetings-booking-notice-two-days = 2 days ahead
+meetings-booking-busy-from = Busy time from
+meetings-booking-busy-from-caption = Events in these calendars keep people from booking. The page's own calendar always counts.
+meetings-booking-reading-calendars = Reading your calendars…
+meetings-booking-meet = Add a Proton Meet link
+meetings-booking-meet-caption = Proton makes a video meeting for each booking.
 
 ## Problems with booking links
 
@@ -165,6 +181,13 @@ meetings-booking-needs-title = Give the page a title.
 sync-proton-booking-no-calendar = Make a calendar of your own in Proton Calendar first.
 meetings-booking-no-hours = Your working hours leave no time for this page.
 meetings-booking-cant-hide = This service can't hide a page.
+meetings-booking-cant-change = This service's pages can't be changed here.
+meetings-booking-page-gone = This page is no longer there. Read the pages again.
+sync-proton-booking-bad-notice = Choose how soon people may book.
+sync-proton-booking-not-your-calendar = Choose calendars of this Proton account.
+sync-proton-booking-too-many-calendars = Choose { $most } calendars at most.
+sync-proton-booking-page-gone = Proton no longer has this page. Read the pages again.
+sync-proton-booking-cant-open = This page's link can't be opened here, so it can't be changed here.
 sync-booking-bad-server = Enter the server's address, like https://cloud.example.com.
 sync-booking-https-only = The server must use HTTPS.
 sync-booking-unreachable = Couldn't reach { $service }.

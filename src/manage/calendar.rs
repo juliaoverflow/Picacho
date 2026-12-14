@@ -15,6 +15,9 @@ use crate::sync::ical::{self, Event, PartStat};
 mod proton_pim;
 #[path = "tasks.rs"]
 pub mod tasks;
+/// Tuta's subscribed calendars and default reminders.
+#[path = "tuta_calendars.rs"]
+pub mod tuta_calendars;
 use proton_pim::PREFIX as DRIVE_PREFIX;
 
 const SERVER: &str = "calendar_server";
@@ -36,6 +39,12 @@ const NOTICES: &str = "calendar_notices";
 /// The addresses a JMAP server knows as yours for invitations
 /// (ParticipantIdentity), beside the accounts' own.
 const PARTICIPANTS: &str = "calendar_participants";
+/// A JMAP server's participant identities as Settings shows them
+/// (`jscal::ParticipantIdentity`, JSON).
+const PARTICIPANT_IDENTITIES: &str = "calendar_participant_identities";
+/// The calendar a JMAP server keeps as the sign-in's default (its href),
+/// where new events go until one is chosen here.
+const SERVER_DEFAULT: &str = "calendar_server_default";
 /// The most notices kept until shown: the newest, so one busy shared
 /// calendar can't grow the saved list (and each sync's rewrite of it)
 /// without end.
@@ -109,6 +118,8 @@ const SOURCE_KEYS: &[&str] = &[
     JMAP_STATE,
     NOTICES,
     PARTICIPANTS,
+    PARTICIPANT_IDENTITIES,
+    SERVER_DEFAULT,
     FEED_STATE,
     FEED_TRIED,
     PINAL_TASKS,
@@ -461,7 +472,11 @@ impl Backend {
             return self.in_calendar_source(&id, || self.default_calendar());
         }
         let cals = self.calendars();
-        let chosen = self.cal_pref(DEFAULT).unwrap_or_default();
+        let chosen = self
+            .cal_pref(DEFAULT)
+            .filter(|c| !c.is_empty())
+            .or_else(|| self.cal_pref(SERVER_DEFAULT))
+            .unwrap_or_default();
         // One that takes events: not a calendar for tasks alone.
         let events = |c: &&caldav::Calendar| {
             c.writable && (c.components.is_empty() || c.components.iter().any(|k| k == "VEVENT"))
@@ -1156,10 +1171,15 @@ impl Backend {
     fn sync_tuta_calendar(&self, a: &Account) -> Result<usize> {
         let now = chrono::Utc::now().timestamp();
         let previous = self.calendars();
-        let (cals, colors, events) = self.with_tuta_locked(a, |s| {
+        // The user's settings of each calendar are a nicety: a failure to
+        // read them leaves the colours here, no names of their own, no
+        // default reminders, and subscribed calendars not copied this time.
+        let settings = self
+            .with_tuta_locked(a, |s| s.group_settings())
+            .unwrap_or_default();
+        self.copy_tuta_subscriptions(a, &settings);
+        let (cals, events) = self.with_tuta_locked(a, |s| {
             let cals = s.calendars()?;
-            // Colours are a nicety: a failure to read them leaves the ones here.
-            let colors = s.calendar_colors().unwrap_or_default();
             let mut events = Vec::new();
             for c in &cals {
                 events.extend(
@@ -1168,17 +1188,16 @@ impl Backend {
                         .map(|e| (c.group.clone(), e)),
                 );
             }
-            Ok((cals, colors, events))
+            Ok((cals, events))
         })?;
         let calendars: Vec<caldav::Calendar> = cals
             .into_iter()
             .map(|c| {
                 let href = format!("tuta:{}", c.group);
+                let set = settings.iter().find(|g| g.group == c.group);
                 // Tuta's own setting, else the one known here.
-                let color = colors
-                    .iter()
-                    .find(|(g, _)| *g == c.group)
-                    .map(|(_, color)| color.clone())
+                let color = set
+                    .and_then(|g| g.color.clone())
                     .or_else(|| {
                         previous
                             .iter()
@@ -1187,14 +1206,24 @@ impl Backend {
                             .filter(|c| !c.is_empty())
                     })
                     .unwrap_or_else(|| "#D93951".into());
+                // A calendar shared with the account: by the name the user
+                // gave it, where they gave one.
+                let name = set
+                    .and_then(|g| g.name.clone())
+                    .filter(|_| !c.owned)
+                    .unwrap_or(c.name);
+                let subscribed_from = set.and_then(|g| g.source_url.clone()).unwrap_or_default();
                 caldav::Calendar {
                     href,
-                    name: c.name,
-                    writable: c.writable,
+                    name,
+                    // A subscribed calendar's events are its address's.
+                    writable: c.writable && subscribed_from.is_empty(),
                     color,
                     components: vec!["VEVENT".into()],
                     // Calendars shared with the account are their owners' to share.
-                    no_sharing: !c.owned,
+                    no_sharing: !c.owned || !subscribed_from.is_empty(),
+                    default_alarms: set.map(|g| g.default_alarms.clone()).unwrap_or_default(),
+                    subscribed_from,
                     ..Default::default()
                 }
             })
@@ -1340,6 +1369,7 @@ impl Backend {
             .into_iter()
             .map(|c| caldav::Calendar {
                 href: format!("proton:{}", c.id),
+                no_sharing: !c.shareable(),
                 name: c.name,
                 writable: c.writable,
                 color: c.color,
@@ -2419,12 +2449,18 @@ impl Backend {
             } else {
                 None
             };
-            // Neither is worth failing the sync over.
-            if let Ok(people) = crate::sync::jscal::participant_identities(s) {
-                let _ = self.set_cal_pref(
-                    PARTICIPANTS,
-                    &serde_json::to_string(&people).unwrap_or_default(),
-                );
+            // None of these is worth failing the sync over.
+            let preferences = crate::sync::jscal::calendar_preferences(s).unwrap_or_default();
+            let _ = self.set_cal_pref(
+                SERVER_DEFAULT,
+                &preferences
+                    .default_calendar
+                    .as_deref()
+                    .map(|c| format!("jmap:{c}"))
+                    .unwrap_or_default(),
+            );
+            if let Ok(people) = crate::sync::jscal::participant_identities_given(s, &preferences) {
+                self.keep_participant_identities(&people);
             }
             if let Ok(found) = crate::sync::jscal::notices(s)
                 && !found.is_empty()
@@ -2508,6 +2544,70 @@ impl Backend {
         self.cal_pref(NOTICES)
             .and_then(|j| serde_json::from_str(&j).ok())
             .unwrap_or_default()
+    }
+    /// Keeps a JMAP server's participant identities: for Settings, and
+    /// their addresses as yours in invitations.
+    fn keep_participant_identities(&self, people: &[crate::sync::jscal::ParticipantIdentity]) {
+        let addresses: Vec<&str> = people.iter().map(|p| p.address.as_str()).collect();
+        let _ = self.set_cal_pref(
+            PARTICIPANTS,
+            &serde_json::to_string(&addresses).unwrap_or_default(),
+        );
+        let _ = self.set_cal_pref(
+            PARTICIPANT_IDENTITIES,
+            &serde_json::to_string(people).unwrap_or_default(),
+        );
+    }
+    /// The first calendar source's participant identities, where its
+    /// server is JMAP's, as last read (the default first).
+    pub fn participant_identities(&self) -> Vec<crate::sync::jscal::ParticipantIdentity> {
+        self.in_calendar_source("", || {
+            self.cal_pref(PARTICIPANT_IDENTITIES)
+                .and_then(|j| serde_json::from_str(&j).ok())
+                .unwrap_or_default()
+        })
+    }
+    /// Changes the first calendar source's participant identities at its
+    /// JMAP server with `work`, then reads them again.
+    pub fn change_participant_identities(
+        &self,
+        work: impl FnOnce(&crate::sync::jmap::Session) -> Result<()>,
+    ) -> Result<()> {
+        self.in_calendar_source("", || {
+            let server = self
+                .calendar_server()
+                .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
+            let a = self
+                .calendar_jmap(&server)?
+                .with_context(|| t!("manage-calendar-only-a-jmap-calendar-server"))?;
+            let people = self.with_jmap_calendars(&a, |s| {
+                work(s)?;
+                crate::sync::jscal::participant_identity_list(s)
+            })?;
+            self.keep_participant_identities(&people);
+            Ok(())
+        })
+    }
+    /// Tells a JMAP server that `href` (one of its calendars) is where new
+    /// events go, so its other apps agree; elsewhere nothing to tell.
+    pub fn share_default_calendar(&self, href: &str) -> Result<()> {
+        if let Some(id) = self.route_calendar(href) {
+            return self.in_calendar_source(&id, || self.share_default_calendar(href));
+        }
+        let Some(server) = self.calendar_server() else {
+            return Ok(());
+        };
+        let (Some(a), Some(id)) = (self.calendar_jmap(&server)?, href.strip_prefix("jmap:")) else {
+            return Ok(());
+        };
+        // Another's calendar is no one's default there.
+        if id.contains(':') {
+            return Ok(());
+        }
+        self.with_jmap_calendars(&a, |s| {
+            crate::sync::jscal::set_calendar_default(s, Some(id), None)
+        })?;
+        self.set_cal_pref(SERVER_DEFAULT, href)
     }
     /// Forgets the notices once read.
     pub fn dismiss_calendar_notices(&self) -> Result<()> {
@@ -2981,6 +3081,12 @@ impl Backend {
         let server = self
             .calendar_server()
             .with_context(|| t!("manage-calendar-set-up-a-calendar-server-in"))?;
+        // Proton Calendar's own busy schedules, of its users.
+        if !server.feed
+            && let Some(a) = self.calendar_proton(&server)?
+        {
+            return self.with_proton_calendars(&a, |s| s.free_busy(attendees, from, to));
+        }
         ensure!(
             !server.feed && server.proton_account.is_empty() && server.tuta_account.is_empty(),
             t!("manage-calendar-this-calendar-cant-say-when-people")
@@ -3072,6 +3178,23 @@ impl Backend {
                 })
             })
     }
+    /// Whether Proton account `id` keeps a calendar source and a contacts
+    /// source.
+    pub(super) fn proton_pim_sources(&self, id: &str) -> (bool, bool) {
+        let calendars = self.calendar_source_ids().iter().any(|s| {
+            self.in_calendar_source(s, || {
+                self.calendar_server()
+                    .is_some_and(|c| c.proton_account == id)
+            })
+        });
+        let contacts = self.contacts_source_ids().iter().any(|s| {
+            self.in_contacts_source(s, || {
+                self.contacts_server()
+                    .is_some_and(|c| c.proton_account == id)
+            })
+        });
+        (calendars, contacts)
+    }
     /// Reads again what pushes said changed (`jmap_push::note_pim`): the
     /// calendars, tasks or contacts of the sources kept on those JMAP
     /// accounts. Returns which kinds were read. What couldn't be read (the
@@ -3083,8 +3206,11 @@ impl Backend {
             let mut failed = Heard::default();
             for id in self.calendar_source_ids() {
                 if !self.in_calendar_source(&id, || {
-                    self.calendar_server()
-                        .is_some_and(|c| c.jmap_account == account || c.tuta_account == account)
+                    self.calendar_server().is_some_and(|c| {
+                        c.jmap_account == account
+                            || c.tuta_account == account
+                            || c.proton_account == account
+                    })
                 }) {
                     continue;
                 }
@@ -3104,8 +3230,11 @@ impl Backend {
             if heard.contacts {
                 for id in self.contacts_source_ids() {
                     if !self.in_contacts_source(&id, || {
-                        self.contacts_server()
-                            .is_some_and(|c| c.jmap_account == account || c.tuta_account == account)
+                        self.contacts_server().is_some_and(|c| {
+                            c.jmap_account == account
+                                || c.tuta_account == account
+                                || c.proton_account == account
+                        })
                     }) {
                         continue;
                     }
@@ -3291,7 +3420,13 @@ impl Backend {
                 .strip_prefix("tuta:")
                 .with_context(|| t!("manage-calendar-not-a-tuta-calendar"))?;
             self.with_tuta_locked(&a, |s| {
-                s.rename_calendar(group, name.trim())?;
+                // One shared with the account is named for the user alone.
+                let owned = s.calendars()?.iter().any(|c| c.group == group && c.owned);
+                if owned {
+                    s.rename_calendar(group, name.trim())?;
+                } else {
+                    s.set_calendar_name(group, Some(name.trim()))?;
+                }
                 s.set_calendar_color(group, color)
             })?;
         } else if let Some(a) = self.calendar_pinal(&server)? {
@@ -3951,7 +4086,9 @@ impl Backend {
         // From a Proton account, with Proton's PRODID; between Proton
         // users, marked so the organizer's Proton Calendar takes it as
         // already recorded at Proton.
-        let internal = a.provider == Provider::Proton && self.proton_invite(&event.uid);
+        let internal = a.provider == Provider::Proton
+            && self.proton_invite(&event.uid)
+            && !self.proton_repeat_apart(&event);
         if a.provider == Provider::Proton {
             reply = crate::sync::proton::with_proton_prodid(&reply);
             if internal {
@@ -4087,9 +4224,9 @@ impl Backend {
             if answered {
                 return self.sync_calendar().map(drop);
             }
-            // One repeat of a series in a Proton calendar that isn't an
-            // event of its own there: a guest can't make it one, so the
-            // calendar keeps the series' answer (the organizer has this).
+            // One repeat of a series in a Proton calendar, which Proton
+            // has neither as an event of its own nor as a guest's series:
+            // nothing here to keep the answer in.
             if event.recurrence_id.is_some()
                 && self
                     .stored_event(&event.uid)
@@ -4812,6 +4949,25 @@ impl Backend {
     }
     /// Whether event `uid` is an invitation between Proton users, in a
     /// Proton calendar (`PROTON_INVITE`, as read).
+    /// Whether answering `event` (one repeat) makes that repeat an event
+    /// of the guest's own in their Proton calendar: Proton has no event of
+    /// it apart, so the organizer's Proton Calendar doesn't hear of the
+    /// answer except by mail, which then mustn't say it's recorded there.
+    fn proton_repeat_apart(&self, event: &Event) -> bool {
+        let Some(at) = event.recurrence_id else {
+            return false;
+        };
+        if let Some(id) = self.route_event(&event.uid) {
+            return self.in_calendar_source(&id, || self.proton_repeat_apart(event));
+        }
+        self.stored_event(&event.uid).is_some_and(|s| {
+            s.href.starts_with("proton:")
+                && !s.overrides.iter().any(|o| {
+                    o.recurrence_id == Some(at)
+                        && crate::sync::proton::proton_occurrence_id(o).is_some()
+                })
+        })
+    }
     fn proton_invite(&self, uid: &str) -> bool {
         if let Some(id) = self.route_event(uid) {
             return self.in_calendar_source(&id, || self.proton_invite(uid));
@@ -5425,7 +5581,8 @@ impl Backend {
                         || (!s.google_account.is_empty() && href.starts_with("google:"))
                         || (!s.graph_account.is_empty() && href.starts_with("graph:"))
                         || (!s.ews_account.is_empty() && href.starts_with("ews:"))
-                        || (!s.tuta_account.is_empty() && href.starts_with("tuta:")))
+                        || (!s.tuta_account.is_empty() && href.starts_with("tuta:"))
+                        || (!s.proton_account.is_empty() && href.starts_with("proton:")))
             });
             on_server
                 && !self
@@ -5438,19 +5595,21 @@ impl Backend {
             None => shares(),
         }
     }
-    /// The access calendar `href` can be shared with: Tuta's calendars are
-    /// shared to read or to change, without free-busy alone.
+    /// The access calendar `href` can be shared with: Tuta's and Proton's
+    /// calendars are shared to read or to change, without free-busy alone.
     pub fn calendar_access(&self, href: &str) -> Vec<crate::sync::dav::Access> {
         use crate::sync::dav::Access;
-        let tuta = || {
-            self.calendar_server()
-                .is_some_and(|s| !s.tuta_account.is_empty())
+        let read_or_change = || {
+            self.calendar_server().is_some_and(|s| {
+                !s.tuta_account.is_empty()
+                    || (!s.proton_account.is_empty() && href.starts_with("proton:"))
+            })
         };
-        let tuta = match self.route_calendar(href) {
-            Some(id) => self.in_calendar_source(&id, tuta),
-            None => tuta(),
+        let read_or_change = match self.route_calendar(href) {
+            Some(id) => self.in_calendar_source(&id, read_or_change),
+            None => read_or_change(),
         };
-        if tuta {
+        if read_or_change {
             vec![Access::Read, Access::ReadWrite]
         } else {
             vec![Access::FreeBusy, Access::Read, Access::ReadWrite]
@@ -5462,20 +5621,37 @@ impl Backend {
         if let Some(id) = self.route_calendar(href) {
             return self.in_calendar_source(&id, || self.calendar_shares(href));
         }
+        if let Some(a) = self.proton_shared(href)? {
+            let shares = self.with_proton_calendars(&a, |s| {
+                s.calendar_shares(&Self::proton_calendar(s, href)?)
+            })?;
+            return Ok(shares.into_iter().map(proton_share).collect());
+        }
         if let Some((a, group)) = self.tuta_shared(href)? {
-            let members = self.with_tuta_locked(&a, |s| s.members(&group))?;
+            let (members, invited) = self.with_tuta_locked(&a, |s| {
+                Ok((s.members(&group)?, s.sent_invitations(&group)?))
+            })?;
+            let access = |writes: bool| {
+                if writes {
+                    crate::sync::dav::Access::ReadWrite
+                } else {
+                    crate::sync::dav::Access::Read
+                }
+            };
             return Ok(members
                 .into_iter()
                 .map(|m| caldav::Share {
                     principal: format!("{TUTA_USER}{}", m.user),
                     name: m.address.clone(),
                     addresses: vec![m.address],
-                    access: if m.writes {
-                        crate::sync::dav::Access::ReadWrite
-                    } else {
-                        crate::sync::dav::Access::Read
-                    },
+                    access: access(m.writes),
                 })
+                .chain(invited.into_iter().map(|i| caldav::Share {
+                    principal: format!("{TUTA_INVITATION}{}", crate::sync::tuta::mail_key(&i.id)),
+                    name: t!("manage-calendar-tuta-invited", email = i.address.clone()),
+                    addresses: vec![i.address],
+                    access: access(i.writes),
+                }))
                 .collect());
         }
         match self.calendar_sharing()? {
@@ -5507,6 +5683,18 @@ impl Backend {
     ) -> Result<Vec<crate::sync::dav::FoundPrincipal>> {
         if let Some(id) = self.route_calendar(href) {
             return self.in_calendar_source(&id, || self.find_calendar_people(href, text));
+        }
+        // Proton shares with its own users alone, by address: whether
+        // they are one is found as they're invited.
+        if self.proton_shared(href)?.is_some() {
+            return Ok(crate::sync::dav::plain_address(text)
+                .map(|address| crate::sync::dav::FoundPrincipal {
+                    href: format!("mailto:{address}"),
+                    name: address.clone(),
+                    addresses: vec![address],
+                })
+                .into_iter()
+                .collect());
         }
         if let Some((a, _)) = self.tuta_shared(href)? {
             // Tuta shares with its own users alone, by address.
@@ -5553,6 +5741,40 @@ impl Backend {
             !principal.is_empty() && principal.len() <= MOST_PRINCIPAL,
             t!("manage-calendar-not-someone-to-share-with")
         );
+        if let Some(a) = self.proton_shared(href)? {
+            let writes = match access {
+                Some(crate::sync::dav::Access::FreeBusy) => {
+                    bail!(t!("manage-calendar-proton-shares-to-read-or-change"))
+                }
+                other => other.map(|a| a == crate::sync::dav::Access::ReadWrite),
+            };
+            return self.with_proton_calendars(&a, |s| {
+                let cal = Self::proton_calendar(s, href)?;
+                let listed = || s.calendar_shares(&cal);
+                let id = principal
+                    .strip_prefix(PROTON_MEMBER)
+                    .or_else(|| principal.strip_prefix(PROTON_INVITATION));
+                if let Some(id) = id {
+                    let share = listed()?
+                        .into_iter()
+                        .find(|x| x.id == id)
+                        .with_context(|| t!("manage-calendar-not-someone-to-share-with"))?;
+                    return s.set_share(&cal, &share, writes);
+                }
+                let address = crate::sync::dav::plain_address(principal)
+                    .with_context(|| t!("manage-calendar-not-someone-to-share-with"))?;
+                match writes {
+                    Some(w) => s.share_calendar(&cal, &address, w),
+                    None => match listed()?
+                        .into_iter()
+                        .find(|x| x.email.eq_ignore_ascii_case(&address))
+                    {
+                        Some(share) => s.set_share(&cal, &share, None),
+                        None => Ok(()),
+                    },
+                }
+            });
+        }
         if let Some((a, group)) = self.tuta_shared(href)? {
             let name = self
                 .calendars()
@@ -5561,6 +5783,38 @@ impl Backend {
                 .map(|c| c.name)
                 .unwrap_or_default();
             return self.with_tuta_locked(&a, |s| {
+                // An invitation not answered yet: taken back, and for other
+                // access, sent again with it.
+                let invitation = |s: &crate::sync::tuta::Session| -> Result<_> {
+                    let address = crate::sync::dav::plain_address(principal);
+                    let id = principal
+                        .strip_prefix(TUTA_INVITATION)
+                        .and_then(crate::sync::tuta::parse_key);
+                    Ok(s.sent_invitations(&group)?.into_iter().find(|i| {
+                        id.as_ref() == Some(&i.id)
+                            || address
+                                .as_deref()
+                                .is_some_and(|p| p.eq_ignore_ascii_case(&i.address))
+                    }))
+                };
+                if let Some(i) = invitation(s)? {
+                    s.cancel_invitation(&group, &i.id)?;
+                    return match access {
+                        None => Ok(()),
+                        Some(crate::sync::dav::Access::FreeBusy) => {
+                            bail!(t!("manage-calendar-tuta-shares-to-read-or-change"))
+                        }
+                        Some(access) => s.share_calendar(
+                            &group,
+                            &name,
+                            &i.address,
+                            access == crate::sync::dav::Access::ReadWrite,
+                        ),
+                    };
+                }
+                if principal.starts_with(TUTA_INVITATION) {
+                    return Ok(());
+                }
                 let member = |s: &crate::sync::tuta::Session| -> Result<_> {
                     Ok(s.members(&group)?.into_iter().find(|m| {
                         principal.strip_prefix(TUTA_USER) == Some(m.user.as_str())
@@ -5623,8 +5877,120 @@ impl Backend {
 
 /// A Tuta member's principal: this and their user id.
 const TUTA_USER: &str = "tuta-user:";
+/// A Tuta calendar invitation not answered yet, by its id (`list/element`).
+const TUTA_INVITATION: &str = "tuta-invitation:";
+/// A Proton calendar's member's principal, and an invitation's: this and
+/// its id.
+const PROTON_MEMBER: &str = "proton-member:";
+const PROTON_INVITATION: &str = "proton-invitation:";
+
+/// Someone a Proton calendar is shared with, as sharing lists them: an
+/// invitation not taken up says so in its name.
+fn proton_share(s: crate::sync::proton::CalendarShare) -> caldav::Share {
+    use crate::sync::proton::ShareState;
+    let (principal, name) = match s.state {
+        ShareState::Member => (format!("{PROTON_MEMBER}{}", s.id), s.email.clone()),
+        ShareState::Invited => (
+            format!("{PROTON_INVITATION}{}", s.id),
+            t!("manage-calendar-proton-invited", email = s.email.clone()),
+        ),
+        ShareState::Declined => (
+            format!("{PROTON_INVITATION}{}", s.id),
+            t!("manage-calendar-proton-declined", email = s.email.clone()),
+        ),
+    };
+    caldav::Share {
+        principal,
+        name,
+        addresses: vec![s.email],
+        access: if s.writes {
+            crate::sync::dav::Access::ReadWrite
+        } else {
+            crate::sync::dav::Access::Read
+        },
+    }
+}
 
 impl Backend {
+    /// The Proton account of calendar `href`, when the source worked in is
+    /// a Proton account's and the calendar one of its own (only those are
+    /// shared or linked to).
+    fn proton_shared(&self, href: &str) -> Result<Option<Account>> {
+        let Some(server) = self.calendar_server() else {
+            return Ok(None);
+        };
+        if !href.starts_with("proton:") {
+            return Ok(None);
+        }
+        let Some(a) = self.calendar_proton(&server)? else {
+            return Ok(None);
+        };
+        ensure!(
+            !self
+                .calendars()
+                .iter()
+                .any(|c| c.href == href && c.no_sharing),
+            t!("manage-calendar-this-calendar-isnt-shared-from-here")
+        );
+        Ok(Some(a))
+    }
+    /// Whether calendar `href` can have public links: one of a Proton
+    /// account's own calendars.
+    pub fn has_public_links(&self, href: &str) -> bool {
+        let owned = || {
+            self.calendar_server()
+                .is_some_and(|s| !s.proton_account.is_empty())
+                && href.starts_with("proton:")
+                && self
+                    .calendars()
+                    .iter()
+                    .any(|c| c.href == href && !c.no_sharing)
+        };
+        match self.route_calendar(href) {
+            Some(id) => self.in_calendar_source(&id, owned),
+            None => owned(),
+        }
+    }
+    /// The public links of calendar `href` (a Proton account's own).
+    pub fn public_links(&self, href: &str) -> Result<Vec<crate::sync::proton::PublicLink>> {
+        if let Some(id) = self.route_calendar(href) {
+            return self.in_calendar_source(&id, || self.public_links(href));
+        }
+        let a = self
+            .proton_shared(href)?
+            .with_context(|| t!("manage-calendar-no-public-links"))?;
+        self.with_proton_calendars(&a, |s| s.public_links(&Self::proton_calendar(s, href)?))
+    }
+    /// Makes a public link of calendar `href`: every event (`full`) or
+    /// busy times alone, labelled `purpose`.
+    pub fn create_public_link(
+        &self,
+        href: &str,
+        full: bool,
+        purpose: &str,
+    ) -> Result<crate::sync::proton::PublicLink> {
+        if let Some(id) = self.route_calendar(href) {
+            return self.in_calendar_source(&id, || self.create_public_link(href, full, purpose));
+        }
+        let a = self
+            .proton_shared(href)?
+            .with_context(|| t!("manage-calendar-no-public-links"))?;
+        self.with_proton_calendars(&a, |s| {
+            s.create_public_link(&Self::proton_calendar(s, href)?, full, purpose)
+        })
+    }
+    /// Deletes public link `link` of calendar `href`.
+    pub fn delete_public_link(&self, href: &str, link: &str) -> Result<()> {
+        if let Some(id) = self.route_calendar(href) {
+            return self.in_calendar_source(&id, || self.delete_public_link(href, link));
+        }
+        let a = self
+            .proton_shared(href)?
+            .with_context(|| t!("manage-calendar-no-public-links"))?;
+        self.with_proton_calendars(&a, |s| {
+            s.delete_public_link(&Self::proton_calendar(s, href)?, link)
+        })
+    }
     /// The Tuta account and calendar group of calendar `href`, when the
     /// source worked in is a Tuta account's.
     fn tuta_shared(&self, href: &str) -> Result<Option<(Account, String)>> {
@@ -5671,6 +6037,10 @@ fn jmap_calendar_id(href: &str) -> Result<&str> {
         .filter(|id| !id.is_empty())
         .with_context(|| t!("manage-calendar-not-a-jmap-calendar"))
 }
+
+#[cfg(test)]
+#[path = "proton_calendar_tests.rs"]
+mod proton_calendar_tests;
 
 #[cfg(test)]
 mod tests {

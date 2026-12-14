@@ -14,6 +14,10 @@ links-that-message-isnt-in-your-mailbox = That message isn't in your mailbox.
 
 links-picacho-only-opens-web-and-email = Picacho only opens web and email links.
 
+links-imap-link-no-account = None of your accounts is on the mail server this link points to.
+
+links-imap-link-nothing = The mail server didn't give what this link points to.
+
 links-no-app-on-this-phone-can = No app on this phone can open this link.
 
 links-links-to-open-without-asking = Links to { $site } open without asking

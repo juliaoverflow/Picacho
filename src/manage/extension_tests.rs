@@ -60,7 +60,7 @@ impl Peer {
         }
         true
     }
-    fn line(&mut self) -> Option<String> {
+    pub(super) fn line(&mut self) -> Option<String> {
         loop {
             if let Some(i) = self.plain.iter().position(|b| *b == b'\n') {
                 let line: Vec<u8> = self.plain.drain(..=i).collect();
@@ -71,7 +71,7 @@ impl Peer {
             }
         }
     }
-    fn bytes(&mut self, n: usize) -> Vec<u8> {
+    pub(super) fn bytes(&mut self, n: usize) -> Vec<u8> {
         while self.plain.len() < n && self.fill() {}
         let n = n.min(self.plain.len());
         self.plain.drain(..n).collect()
@@ -844,6 +844,8 @@ fn smtp_limits_receipts_and_reply_to() -> Result<()> {
         mail.contains("SIZE=") && mail.contains("RET=HDRS") && mail.contains("ENVID=receipts"),
         "{mail}"
     );
+    // RFC 4954 §5: signed in, MAIL FROM names who submits.
+    assert!(mail.contains(" AUTH=qa@example.com"), "{mail}");
     let rcpt = commands.iter().find(|c| c.starts_with("RCPT TO")).unwrap();
     assert!(rcpt.contains("NOTIFY=SUCCESS,FAILURE,DELAY"), "{rcpt}");
     let auth = commands
@@ -1467,6 +1469,15 @@ fn listing_fixture(capabilities: &'static str) -> Result<()> {
                 p.send("* LIST (\\Subscribed) \"/\" Receipts\r\n");
                 p.send("* STATUS Receipts (UIDVALIDITY 77 UIDNEXT 101 MESSAGES 4 HIGHESTMODSEQ 12)\r\n");
                 p.send("* LIST () \"/\" Old\r\n");
+                p.send("* LIST (\\HasChildren) \"/\" Projects\r\n");
+                p.send("* LIST (\\Subscribed) \"/\" Projects/2026\r\n");
+            } else if upper == "LIST (SUBSCRIBED RECURSIVEMATCH) \"\" \"*\"" {
+                // RFC 5258 §3.5: a folder holding subscribed ones, itself
+                // not subscribed, comes with CHILDINFO.
+                p.send("* LIST (\\Subscribed) \"/\" INBOX\r\n");
+                p.send("* LIST () \"/\" Projects (\"CHILDINFO\" (\"SUBSCRIBED\"))\r\n");
+                p.send("* LIST (\\Subscribed) \"/\" Projects/2026\r\n");
+                p.send("* LIST (\\Subscribed) \"/\" Receipts\r\n");
             } else if upper.starts_with("LIST \"\" \"SHARED/*\"") {
                 p.send("* LIST (\\Noselect) \"/\" Shared\r\n");
                 p.send("* LIST (\\Noselect) \"/\" Shared/team\r\n");
@@ -1500,20 +1511,45 @@ fn listing_fixture(capabilities: &'static str) -> Result<()> {
     let (b, mut a, path) = backend(&cert)?;
     a.incoming_port = port;
     a.sync.subscribed_only = true;
-    let folders = b.with_imap(&a, |c| Ok(custom_folders(c.names(true)?)))?;
-    let shown: Vec<(&str, &str, usize)> = folders
+    let (folders, shown) = b.with_imap(&a, |c| {
+        let names = c.names(true)?;
+        Ok((custom_folders(names), shown_folders(names)))
+    })?;
+    let listed: Vec<(&str, &str, usize, Option<bool>)> = folders
         .iter()
-        .map(|f| (f.name.as_str(), f.label.as_str(), f.depth))
+        .map(|f| (f.name.as_str(), f.label.as_str(), f.depth, f.subscribed))
         .collect();
-    // "Old" isn't subscribed; the shared folder sits at the top, naming
-    // the path to it, its parents being placeholders.
+    // "Old" isn't subscribed: listed for the window to leave out (and
+    // Settings to offer), but neither checked nor searched; the shared
+    // folder sits at the top, naming the path to it, its parents being
+    // placeholders. "Projects" isn't subscribed but holds a folder that
+    // is (RECURSIVEMATCH's CHILDINFO): shown, to hold it.
+    assert_eq!(
+        listed,
+        [
+            // Shown with "/" between levels, whatever the delimiter.
+            ("#mh/inbox.drafts", "#mh/inbox/drafts", 0, Some(true)),
+            ("Old", "Old", 0, Some(false)),
+            ("Projects", "Projects", 0, Some(false)),
+            ("Projects/2026", "2026", 1, Some(true)),
+            ("Receipts", "Receipts", 0, Some(true)),
+            (
+                "Shared/team/Projects",
+                "Shared/team/Projects",
+                0,
+                Some(true)
+            )
+        ]
+    );
+    let shown: Vec<&str> = shown.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(
         shown,
         [
-            // Shown with "/" between levels, whatever the delimiter.
-            ("#mh/inbox.drafts", "#mh/inbox/drafts", 0),
-            ("Receipts", "Receipts", 0),
-            ("Shared/team/Projects", "Shared/team/Projects", 0)
+            "#mh/inbox.drafts",
+            "Projects",
+            "Projects/2026",
+            "Receipts",
+            "Shared/team/Projects"
         ]
     );
     // The listing's counters tell an unchanged folder from a changed one.
@@ -1685,8 +1721,9 @@ fn uidonly_fixture(expect_uidonly: bool) -> Result<()> {
 }
 
 /// A scheduled message handed to a server with FUTURERELEASE goes now,
-/// held for its time (HOLDFOR); one the server can't hold that long stays
-/// scheduled here, with nothing sent.
+/// held until its time (HOLDUNTIL, RFC 4865 §4), or for as long (HOLDFOR)
+/// where that time is at the edge of what the server holds; one the
+/// server can't hold that long stays scheduled here, with nothing sent.
 #[test]
 fn scheduled_mail_is_handed_to_a_server_that_holds_it() -> Result<()> {
     let at = chrono::Utc::now().timestamp() + 3600;
@@ -1709,6 +1746,28 @@ fn scheduled_mail_is_handed_to_a_server_that_holds_it() -> Result<()> {
             assert!(b.store.draft(&d.id)?.is_none());
             Ok(handed)
         },
+    )?;
+    assert!(handed?);
+    let mail = seen
+        .commands
+        .iter()
+        .find(|c| c.starts_with("MAIL"))
+        .unwrap();
+    let until = chrono::DateTime::from_timestamp(at, 0)
+        .unwrap()
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    assert!(mail.contains(&format!(" HOLDUNTIL={until}")), "{mail}");
+    assert!(!mail.contains("HOLDFOR="), "{mail}");
+
+    // At the very end of the server's longest hold: HOLDFOR, which a
+    // clock a little off here can't push past it.
+    let (handed, seen) = scripted_smtp_with(
+        "250-fixture\r\n250-FUTURERELEASE 3700\r\n250 AUTH PLAIN\r\n",
+        1,
+        |a| a.server_send_later = true,
+        draft.clone(),
+        |b, a, d| b.hand_to_server(a, &d.id),
     )?;
     assert!(handed?);
     let mail = seen
@@ -2963,6 +3022,7 @@ fn mailbox_access_lists() -> Result<()> {
             },
         ],
         truncated: false,
+        names: Default::default(),
     };
     assert_eq!(b.mailbox_acl(&a, &team)?, listed);
     // Learned on connecting: the server shares mailboxes.
@@ -3032,6 +3092,72 @@ fn mailbox_access_lists() -> Result<()> {
         "GETACL \"INBOX\"",
     ]);
     assert_eq!(seen, wanted);
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// RFC 4422 §2 and RFC 4616: an IMAP account acting as another identity
+/// (a shared mailbox) signs in with PLAIN carrying it, never with LOGIN,
+/// which can't. RFC 5464 §4.3: a METADATA value of several lines, or not
+/// ASCII, goes as a literal, sent once the server says to go ahead
+/// (no LITERAL+ here), its bytes as given.
+#[test]
+fn imap_acts_as_another_identity_and_writes_metadata_as_literals() -> Result<()> {
+    let (cert, acceptor) = tls_fixture()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let server = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        'connections: while let Some(mut p) = Peer::accept(&listener, &acceptor) {
+            while let Some((tag, command, literal)) = p.command() {
+                let upper = command.to_ascii_uppercase();
+                if upper == "CAPABILITY" {
+                    p.send("* CAPABILITY IMAP4rev1 AUTH=PLAIN AUTH=LOGIN METADATA FILTERS\r\n");
+                } else if upper.starts_with("AUTHENTICATE") {
+                    seen.push(command.clone());
+                    p.send("+ \r\n");
+                    use base64::Engine as _;
+                    let answer = base64::engine::general_purpose::STANDARD
+                        .decode(p.line().unwrap_or_default().trim())
+                        .unwrap_or_default();
+                    seen.push(String::from_utf8_lossy(&answer).into_owned());
+                } else if upper.starts_with("LOGIN") {
+                    panic!("LOGIN can't act as another identity: {command}");
+                } else if upper.starts_with("SETMETADATA") {
+                    seen.push(format!("{command}<{}>", String::from_utf8_lossy(&literal)));
+                } else if upper == "LOGOUT" {
+                    p.send(&format!("* BYE\r\n{tag} OK done\r\n"));
+                    break 'connections;
+                } else if upper.starts_with("ENABLE")
+                    || upper.starts_with("NOOP")
+                    || upper.starts_with("ID")
+                    || upper.starts_with("NAMESPACE")
+                {
+                } else {
+                    panic!("Unexpected IMAP command: {command}");
+                }
+                p.ok(&tag);
+            }
+        }
+        seen
+    });
+    let (b, mut a, path) = backend(&cert)?;
+    a.incoming_port = port;
+    a.act_as = " desk ".into();
+    assert!(b.save_server_search(&a, "invoices", Some("caf\u{e9}"))?);
+    b.disconnect(&a.id);
+    let seen = server.join().unwrap();
+    assert_eq!(seen[0], "AUTHENTICATE PLAIN");
+    assert_eq!(seen[1], "desk\0qa@example.com\0fixture-password");
+    assert_eq!(
+        seen[2],
+        "SETMETADATA \"\" (/private/filters/values/invoices )<TEXT {5}\r\ncaf\u{e9}>"
+    );
+    assert_eq!(
+        seen[3],
+        "SETMETADATA \"\" (/private/filters/descriptions/invoices )<caf\u{e9}>"
+    );
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())
@@ -3299,8 +3425,10 @@ fn kept_searches_run_on_the_server_and_mailboxes_are_sorted_there() -> Result<()
 }
 
 /// RFC 8437: a changed password signs the open connection in again
-/// (UNAUTHENTICATE, then AUTHENTICATE PLAIN), keeping it; the next command
-/// goes over the same connection, and asks for the capabilities again.
+/// (UNAUTHENTICATE, then what the server offers once signed out, the way
+/// a new connection chooses: here AUTHENTICATE PLAIN with SASL-IR, LOGIN
+/// being disabled), keeping it; the next command goes over the same
+/// connection, and asks for the capabilities again.
 #[test]
 fn a_new_password_signs_the_open_connection_in_again() -> Result<()> {
     let (cert, acceptor) = tls_fixture()?;
@@ -3316,7 +3444,7 @@ fn a_new_password_signs_the_open_connection_in_again() -> Result<()> {
                 if upper.starts_with("LOGIN") {
                 } else if upper == "CAPABILITY" {
                     seen.push(command.clone());
-                    p.send("* CAPABILITY IMAP4rev1 ACL UNAUTHENTICATE AUTH=PLAIN\r\n");
+                    p.send("* CAPABILITY IMAP4rev1 ACL UNAUTHENTICATE SASL-IR LOGINDISABLED AUTH=PLAIN AUTH=NTLM\r\n");
                 } else if upper.starts_with("GETACL") {
                     p.send("* ACL \"Team\" qa@example.com lr\r\n");
                 } else if upper.starts_with("MYRIGHTS") {
@@ -3346,10 +3474,12 @@ fn a_new_password_signs_the_open_connection_in_again() -> Result<()> {
     let (seen, connections) = server.join().unwrap();
     assert_eq!(connections, 1);
     let plain = crate::sync::sasl::encode(format!("\0{}\0new secret", a.login()).as_bytes());
-    // After the sign-in's own capability checks.
+    // After the sign-in's own capability checks: what it offers signed
+    // out, then signed in.
     assert!(
         seen.ends_with(&[
             "UNAUTHENTICATE".to_owned(),
+            "CAPABILITY".to_owned(),
             format!("AUTHENTICATE PLAIN {plain}"),
             "CAPABILITY".to_owned(),
         ]),
@@ -4142,6 +4272,7 @@ fn snoozes_share_through_metadata_as_earlier_versions_read_them() -> Result<()> 
         folder: "Picacho/Snoozed".into(),
         ids: vec![],
         changed: 0,
+        by_server: false,
     };
     // Snoozed here, and one woken here since.
     b.save_snoozed(None, &a.id, &[snoozed("<here@x>"), snoozed("<woken@x>")])?;

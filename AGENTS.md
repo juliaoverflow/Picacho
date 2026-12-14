@@ -6,6 +6,7 @@ Picacho: native email/PIM client in Rust on GPUI (HTML mail rendered by Blitz). 
 - Build, toolchain, packaging, debugging, releases: `docs/DEVELOPING.md`.
 - User-facing behaviour of a feature: `docs/USAGE.md` indexes one page per area in `docs/usage/`; read only the page you need.
 - Directory rules: `src/sync/`, `src/manage/`, `src/display/`, `locales/` each have an `AGENTS.md`.
+- Looking at the UI (Linux): never screenshot the real desktop. Run Picacho on a virtual one with `scripts/dev-desktop.sh` (`start --sample`, `do '<devdriver command>'`, `snap <name>`, `stop`; see `docs/DEVELOPING.md` → Debugging), and check light and dark.
 
 ## Layout
 
@@ -28,6 +29,7 @@ cargo test --locked          # slow: run a subset first, e.g. `cargo test --lock
 - Read, print or commit `.env` (real secrets). Document keys in `.env.example`.
 - Touch `target` (a symlink to a shared cache).
 - Push, open PRs, or run `scripts/release/*` unless asked.
+- Implement or propose RSS/Atom feeds, NNTP/Usenet, or public-inbox (public-mailbox) support unless explicitly asked.
 
 ## Code Comments, Fluent (.ftl) Copy & Writing Style
 ### Code Comments

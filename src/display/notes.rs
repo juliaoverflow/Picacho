@@ -1991,7 +1991,7 @@ impl MailApp {
                     .rounded(px(radius_sm()))
                     .cursor_pointer()
                     .hover(move |s| s.bg(rgb(c.raised)))
-                    .child(icon_el("sticky-note", 14., c.accent))
+                    .child(icon_el("sticky-note", 14., Hue::Amber.ink(c)))
                     .child(
                         div()
                             .flex_1()

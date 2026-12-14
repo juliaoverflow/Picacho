@@ -116,11 +116,14 @@ fn calendars_are_told_apart_by_colour_and_each_shown_or_hidden(cx: &mut TestAppC
     );
     frame(cx);
     assert!(cx.debug_bounds("calendar-filter").is_some());
-    // Work in its own red; Home, keeping none, in the accent.
+    // Work in its own red; Home, keeping none and listed first, in blue.
     view.read_with(cx, |this, _| {
         let colors = this.event_colors();
         assert_eq!(colors.get("Standup"), Some(&0xff0000));
-        assert_eq!(colors.get("Dentist"), Some(&this.colors().accent));
+        assert_eq!(
+            colors.get("Dentist"),
+            Some(&calendar_views::first_calendar_color(this.colors()))
+        );
     });
     assert_eq!(agenda(&view, cx), ["Dentist", "Standup"]);
     // Work, hidden: its events go, and stay gone next time.
@@ -255,6 +258,7 @@ fn a_reminder_tapped_opens_its_event_on_its_day_and_a_task_in_tasks(cx: &mut Tes
         messages: Vec::new(),
         action: Some(reminded.action()),
         join: None,
+        link: None,
     };
     let day = chrono::DateTime::from_timestamp(tomorrow, 0)
         .unwrap()

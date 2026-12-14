@@ -134,6 +134,7 @@ impl MailApp {
                         messages: Vec::new(),
                         action: None,
                         join: None,
+                        link: None,
                     },
                     w,
                     cx,
@@ -898,7 +899,7 @@ impl MailApp {
             .gap_2()
             .border_b_1()
             .border_color(rgb(c.border))
-            .child(icon_el("sparkles", 15., c.accent))
+            .child(icon_el("sparkles", 15., Hue::Violet.ink(c)))
             .child(
                 div()
                     .flex_1()

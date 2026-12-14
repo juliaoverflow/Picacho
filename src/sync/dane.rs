@@ -1,16 +1,40 @@
 //! DANE (RFC 6698, with RFC 7671's updates): what a server's TLSA records
-//! say of the certificates it shows, for Settings → Developer → Sync Diagnostics.
+//! say of the certificates it shows, enforced on the connections Picacho
+//! secures itself (`trust::connect`: IMAP, POP3, SMTP, ManageSieve, LDAP,
+//! MTQP) and shown in Settings → Developer → Sync Diagnostics.
 //!
 //! A server's TLSA records (`_<port>._tcp.<host>`) name the certificate or
 //! public key it should show (DANE-EE, PKIX-EE) or the authority that
 //! should have issued it (DANE-TA, PKIX-TA), by the whole of it or a hash.
 //! They count only when DNSSEC vouches for them, up to the root (see
 //! `auth::validating`): unsigned ones are anyone's to forge, and bogus ones
-//! are broken or forged. Here they are looked up and matched against the
-//! chain a probe saw; nothing is refused for them (Picacho connects to its
-//! servers with WebPKI or an exception, as before).
+//! are broken or forged.
+//!
+//! Where they count (`policy`), a connection must match one (`verdict`),
+//! else it is refused before anything is sent on it (RFC 6698 §4.1, RFC
+//! 7671 §4): DANE-EE's certificate or key alone authenticates the server
+//! (§5.1: no names or dates checked, so a self-signed one publishing its
+//! key is reached without an exception); DANE-TA's authority must have
+//! issued the chain, names checked (§5.2); the PKIX usages also need the
+//! usual verification. Records DNSSEC finds bogus refuse the connection.
+//! Servers whose zone isn't signed, or whose records are none, unusable
+//! or couldn't be looked up (no DNS, Tor, a timeout), are verified as
+//! usual: the lookup can only add to what WebPKI or an exception checks.
 use super::auth::{Tlsa, Validation};
 use anyhow::Result;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// How long a TLSA answer is used before it is looked up again.
+const KEPT_FOR: Duration = Duration::from_secs(30 * 60);
+/// How long a lookup that failed (or found nothing secure) is remembered:
+/// connections meanwhile don't wait on DNS again.
+const FAILED_FOR: Duration = Duration::from_secs(5 * 60);
+/// The most servers whose answers are remembered.
+const MAX_KEPT: usize = 256;
+/// The most certificates of a chain a TLSA record is matched against.
+const MAX_CHAIN: usize = 16;
 
 /// One TLSA record.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +95,140 @@ pub(crate) struct Answer {
     pub(crate) validation: Validation,
 }
 
+/// What a server's TLSA records ask of a connection to it.
+#[derive(Clone, Debug)]
+pub(crate) enum Policy {
+    /// None that count: the server is verified as usual.
+    Usual,
+    /// DNSSEC says the records are bogus: no connection (RFC 6698 §4.1).
+    Bogus,
+    /// Secure records, some usable: the chain must match one.
+    Match(Arc<Answer>),
+}
+
+impl Policy {
+    fn of(answer: Answer) -> Self {
+        match answer.validation {
+            Validation::Bogus => Self::Bogus,
+            Validation::Secure if answer.records.iter().any(Record::understood) => {
+                Self::Match(Arc::new(answer))
+            }
+            _ => Self::Usual,
+        }
+    }
+}
+
+impl Answer {
+    /// Whether one of its usable records can authenticate a server on its
+    /// own, without the usual verification (DANE-TA, DANE-EE).
+    pub(crate) fn authenticates(&self) -> bool {
+        self.records
+            .iter()
+            .any(|r| r.understood() && matches!(r.tlsa.usage, 2 | 3))
+    }
+    /// Whether one of its usable records needs the usual verification too
+    /// (PKIX-TA, PKIX-EE).
+    pub(crate) fn needs_pkix(&self) -> bool {
+        self.records
+            .iter()
+            .any(|r| r.understood() && matches!(r.tlsa.usage, 0 | 1))
+    }
+}
+
+/// Whether DANE can apply to `host` (normalized): a DNS name in a public
+/// zone. Addresses have no TLSA records, nor do names only this network
+/// knows (one label, `localhost`, `.local`, `.home.arpa`) or Tor's
+/// `.onion`, whose lookup would leave Tor.
+fn applies(host: &str) -> bool {
+    !host.is_empty()
+        && host.contains('.')
+        && host.parse::<std::net::IpAddr>().is_err()
+        && ![".localhost", ".local", ".onion", ".home.arpa", ".internal"]
+            .iter()
+            .any(|suffix| host.ends_with(suffix))
+}
+
+type Kept = HashMap<(String, u16), (Instant, Policy)>;
+static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+
+/// What `host`:`port`'s TLSA records ask of a connection (`host`
+/// normalized, as `trust::normalize_host` makes it), remembered for a
+/// while (`KEPT_FOR`, `FAILED_FOR`).
+pub(crate) fn policy(host: &str, port: u16) -> Policy {
+    if !applies(host) {
+        return Policy::Usual;
+    }
+    let key = (host.to_owned(), port);
+    if let Some((until, policy)) = KEPT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|kept| kept.get(&key))
+        && Instant::now() < *until
+    {
+        return policy.clone();
+    }
+    let policy = look_up(host, port);
+    let lasts = match policy {
+        Policy::Match(_) => KEPT_FOR,
+        Policy::Usual | Policy::Bogus => FAILED_FOR,
+    };
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = kept.get_or_insert_with(HashMap::new);
+    if kept.len() >= MAX_KEPT {
+        let now = Instant::now();
+        kept.retain(|_, (until, _)| *until > now);
+        while kept.len() >= MAX_KEPT {
+            let Some(soonest) = kept
+                .iter()
+                .min_by_key(|(_, (until, _))| *until)
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            kept.remove(&soonest);
+        }
+    }
+    kept.insert(key, (Instant::now() + lasts, policy.clone()));
+    policy
+}
+
+/// Forgets what was looked up for `host`:`port`, so the next connection
+/// asks again: after a mismatch, the records may have changed with the
+/// server's certificate.
+pub(crate) fn forget(host: &str, port: u16) {
+    if let Some(kept) = KEPT.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        kept.remove(&(host.to_owned(), port));
+    }
+}
+
+/// The lookup `policy` makes. A failed one (no DNS, Tor, a timeout) is
+/// no records. Run on a thread of its own where this one drives an async
+/// runtime, whose thread the lookup's own runtime can't block.
+#[cfg(not(test))]
+fn look_up(host: &str, port: u16) -> Policy {
+    let lookup = || lookup(host, port).map(Policy::of).unwrap_or(Policy::Usual);
+    if tokio::runtime::Handle::try_current().is_ok() {
+        std::thread::scope(|scope| scope.spawn(lookup).join().unwrap_or(Policy::Usual))
+    } else {
+        lookup()
+    }
+}
+
+/// The answers tests give (`host`, `port`, answer); tests never ask DNS.
+#[cfg(test)]
+pub(crate) static FAKE: Mutex<Vec<(String, u16, Answer)>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn look_up(host: &str, port: u16) -> Policy {
+    FAKE.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(h, p, _)| h == host && *p == port)
+        .map(|(_, _, answer)| answer.clone())
+        .map_or(Policy::Usual, Policy::of)
+}
+
 /// The TLSA records of `host`:`port` (TCP), validated.
 pub(crate) fn lookup(host: &str, port: u16) -> Result<Answer> {
     let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
@@ -99,6 +257,32 @@ fn selected(der: &[u8], selector: u8) -> Option<Vec<u8>> {
     }
 }
 
+/// Whether the server's certificate (`chain[0]`) was issued through the
+/// chain it showed by `chain[authority]`, which stands as the only trust
+/// anchor (an intermediate one too: RFC 7671 §5.2), signatures, dates and
+/// key usages checked as for a TLS server. Names are the caller's.
+fn issued_by(chain: &[Vec<u8>], authority: usize) -> bool {
+    use openssl::x509::store::X509StoreBuilder;
+    use openssl::x509::verify::X509VerifyFlags;
+    use openssl::x509::{X509, X509PurposeId, X509StoreContext};
+    let check = || -> Result<bool> {
+        let anchor = X509::from_der(&chain[authority])?;
+        let mut store = X509StoreBuilder::new()?;
+        store.add_cert(anchor)?;
+        store.set_flags(X509VerifyFlags::PARTIAL_CHAIN)?;
+        store.set_purpose(X509PurposeId::SSL_SERVER)?;
+        let store = store.build();
+        let leaf = X509::from_der(&chain[0])?;
+        let mut rest = openssl::stack::Stack::new()?;
+        for der in &chain[1..] {
+            rest.push(X509::from_der(der)?)?;
+        }
+        let mut context = X509StoreContext::new()?;
+        Ok(context.init(&store, &leaf, &rest, |c| c.verify_cert())?)
+    };
+    check().unwrap_or(false)
+}
+
 /// Whether `record` names the certificate `der`.
 pub(crate) fn names(record: &Record, der: &[u8]) -> bool {
     use sha2::Digest as _;
@@ -113,14 +297,17 @@ pub(crate) fn names(record: &Record, der: &[u8]) -> bool {
     }
 }
 
-/// What `answer` says of `chain` (DER, the server's own first), which
-/// `pkix_valid` says verifies as usual (for the PKIX usages, 0 and 1).
+/// What `answer` says of `chain` (DER, the server's own first) shown by
+/// `host`, which `pkix_valid` says verifies as usual (for the PKIX usages,
+/// 0 and 1).
 ///
 /// - DANE-EE (3) and PKIX-EE (1) name the server's own certificate.
-/// - DANE-TA (2) and PKIX-TA (0) name an authority in the chain; a
-///   self-issued certificate counts as its own authority, as servers that
-///   publish their own root do.
-pub(crate) fn verdict(answer: &Answer, chain: &[Vec<u8>], pkix_valid: bool) -> Verdict {
+/// - DANE-TA (2) and PKIX-TA (0) name an authority in the chain, which
+///   must have issued the server's certificate (`issued_by`); for DANE-TA
+///   it must also be for `host` (RFC 7671 §5.2.2). A self-issued
+///   certificate counts as its own authority, as servers that publish
+///   their own root do.
+pub(crate) fn verdict(answer: &Answer, chain: &[Vec<u8>], pkix_valid: bool, host: &str) -> Verdict {
     match answer.validation {
         Validation::Bogus => return Verdict::Bogus,
         Validation::Insecure if answer.records.is_empty() => return Verdict::NoRecords,
@@ -131,21 +318,27 @@ pub(crate) fn verdict(answer: &Answer, chain: &[Vec<u8>], pkix_valid: bool) -> V
     if !answer.records.iter().any(Record::understood) {
         return Verdict::Unusable;
     }
+    let chain = &chain[..chain.len().min(MAX_CHAIN)];
     let Some(leaf) = chain.first() else {
         return Verdict::Mismatch;
     };
     let self_issued = x509_parser::parse_x509_certificate(leaf)
         .map(|(_, c)| c.subject() == c.issuer())
         .unwrap_or(false);
+    let for_host = super::trust::CertInfo::parse(leaf).is_ok_and(|info| info.matches_host(host));
     for (index, record) in answer.records.iter().enumerate() {
         if !record.understood() {
             continue;
         }
         let matched = match record.tlsa.usage {
             1 | 3 => names(record, leaf),
-            _ => {
-                chain.iter().skip(1).any(|der| names(record, der))
-                    || (self_issued && names(record, leaf))
+            usage => {
+                (usage == 0 || for_host)
+                    && chain
+                        .iter()
+                        .enumerate()
+                        .filter(|(at, _)| *at > 0 || self_issued)
+                        .any(|(at, der)| names(record, der) && issued_by(chain, at))
             }
         };
         let pkix = matches!(record.tlsa.usage, 0 | 1);
@@ -155,6 +348,10 @@ pub(crate) fn verdict(answer: &Answer, chain: &[Vec<u8>], pkix_valid: bool) -> V
     }
     Verdict::Mismatch
 }
+
+#[cfg(test)]
+#[path = "dane_tests.rs"]
+mod dane_tests;
 
 #[cfg(test)]
 mod tests {
@@ -219,23 +416,39 @@ mod tests {
         );
         let chain = vec![der.clone()];
         assert_eq!(
-            verdict(&answer(vec![], Validation::Secure), &chain, true),
+            verdict(
+                &answer(vec![], Validation::Secure),
+                &chain,
+                true,
+                "mail.example.com"
+            ),
             Verdict::NoRecords
         );
         assert_eq!(
             verdict(
                 &answer(vec![ee.clone()], Validation::Insecure),
                 &chain,
-                true
+                true,
+                "mail.example.com"
             ),
             Verdict::Unsigned
         );
         assert_eq!(
-            verdict(&answer(vec![ee.clone()], Validation::Bogus), &chain, true),
+            verdict(
+                &answer(vec![ee.clone()], Validation::Bogus),
+                &chain,
+                true,
+                "mail.example.com"
+            ),
             Verdict::Bogus
         );
         assert_eq!(
-            verdict(&answer(vec![ee.clone()], Validation::Secure), &chain, false),
+            verdict(
+                &answer(vec![ee.clone()], Validation::Secure),
+                &chain,
+                false,
+                "mail.example.com"
+            ),
             Verdict::Matched { index: 0 }
         );
         // PKIX-EE also needs the chain to verify as usual.
@@ -250,28 +463,49 @@ mod tests {
             verdict(
                 &answer(vec![pkix.clone()], Validation::Secure),
                 &chain,
-                false
+                false,
+                "mail.example.com"
             ),
             Verdict::Mismatch
         );
         assert_eq!(
-            verdict(&answer(vec![pkix], Validation::Secure), &chain, true),
+            verdict(
+                &answer(vec![pkix], Validation::Secure),
+                &chain,
+                true,
+                "mail.example.com"
+            ),
             Verdict::Matched { index: 0 }
         );
         // A self-signed server publishing itself as its authority.
         let ta = record(2, 0, 1, sha2::Sha256::digest(&der).to_vec());
         assert_eq!(
-            verdict(&answer(vec![ta], Validation::Secure), &chain, false),
+            verdict(
+                &answer(vec![ta], Validation::Secure),
+                &chain,
+                false,
+                "mail.example.com"
+            ),
             Verdict::Matched { index: 0 }
         );
         let wrong = record(3, 1, 1, vec![1; 32]);
         assert_eq!(
-            verdict(&answer(vec![wrong], Validation::Secure), &chain, true),
+            verdict(
+                &answer(vec![wrong], Validation::Secure),
+                &chain,
+                true,
+                "mail.example.com"
+            ),
             Verdict::Mismatch
         );
         let unknown = record(9, 1, 1, vec![1; 32]);
         assert_eq!(
-            verdict(&answer(vec![unknown], Validation::Secure), &chain, true),
+            verdict(
+                &answer(vec![unknown], Validation::Secure),
+                &chain,
+                true,
+                "mail.example.com"
+            ),
             Verdict::Unusable
         );
         assert_eq!(record(3, 1, 1, vec![0xab, 0x01]).text(), "3 1 1 ab01");

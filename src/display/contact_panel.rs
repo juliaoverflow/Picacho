@@ -637,7 +637,7 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(avatar(&initials(&name), 44., 0, c))
+                    .child(avatar(&initials(&name), 44., person_index(&name), c))
                     .child(
                         div()
                             .flex_1()

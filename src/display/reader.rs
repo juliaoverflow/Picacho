@@ -616,7 +616,7 @@ impl MailApp {
                         &m.initials(),
                         self.brand_marks.get(&m.id),
                         40.,
-                        0,
+                        person_index(&m.from),
                         c,
                     ))
                     .child(
@@ -688,6 +688,7 @@ impl MailApp {
             .children(self.follow_up_banner(m, cx))
             .children(self.receipt_banner(m, cx))
             .children(self.unsubscribe_banner(m, cx))
+            .children(self.proton_banners(m, cx))
             .children(self.translation_banner(m, cx))
             .children(self.summary_banner(m, cx))
             .children(self.signature_banner(
@@ -786,6 +787,14 @@ impl MailApp {
                         this.check_team(&m, cx);
                     }
                 });
+            });
+        }
+        // When a Proton message deletes itself.
+        if !locked && self.wants_expiry(m) {
+            let m = m.clone();
+            let view = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| this.check_expiry(&m, cx));
             });
         }
         // A note on the message, where its server keeps them (ANNOTATE).
@@ -994,6 +1003,7 @@ impl MailApp {
                 content = content.child(div().flex().child(self.quotes_toggle(cx)));
             }
             let previews = self.attached_previews.clone();
+            let server_files = !m.attachments().is_empty() && self.keeps_server_files(m);
             for (i, a) in m.attachments().iter().enumerate() {
                 // RFC 6532 §3.7: message/global is an attached message too.
                 let is_message = a.mime.eq_ignore_ascii_case("message/rfc822")
@@ -1030,6 +1040,16 @@ impl MailApp {
                             ))
                         })
                         .children(self.attachment_buttons(i, a, cx))
+                        .when(server_files, |d| {
+                            d.child(self.button(
+                                format!("attachment-server-{i}"),
+                                t!("reader-keep-on-server"),
+                                "upload",
+                                Action::SaveAttachmentToServer(i),
+                                false,
+                                cx,
+                            ))
+                        })
                         .child(self.button(
                             format!("attachment-{i}"),
                             t!("reader-save"),
@@ -1376,9 +1396,12 @@ impl MailApp {
 /// How a banner above the open message is drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum BannerStyle {
-    /// On a soft fill, with an accent icon: about the message itself
-    /// (snoozed, its sign-in code hidden).
+    /// On a soft fill, with an accent icon: about the message itself (its
+    /// sign-in code hidden).
     Filled,
+    /// Filled in a hue of its own, for what has a color elsewhere too
+    /// (snoozed in violet, as the list marks it).
+    Hued(Hue),
     /// Outlined, with a muted icon: something asked of you that can be
     /// set aside (a read receipt, unsubscribing).
     Outlined,
@@ -1400,6 +1423,7 @@ impl MailApp {
         let c = self.colors();
         let icon_color = match style {
             BannerStyle::Filled => c.accent,
+            BannerStyle::Hued(hue) => hue.ink(c),
             BannerStyle::Outlined => c.muted,
         };
         div()
@@ -1411,6 +1435,7 @@ impl MailApp {
             .rounded(px(radius_md()))
             .map(|d| match style {
                 BannerStyle::Filled => d.bg(rgb(c.soft)),
+                BannerStyle::Hued(hue) => d.bg(rgb(hue.tint(c))),
                 BannerStyle::Outlined => d.border_1().border_color(rgb(c.border)),
             })
             .flex()
@@ -1939,11 +1964,34 @@ impl MailApp {
                         "signed" => t!("reader-signed-the-server-hasnt-checked-it"),
                         _ => t!("reader-the-server-couldnt-check-the-signature"),
                     };
-                    let text = if problems.is_empty() {
+                    let mut text = if problems.is_empty() {
                         text.to_owned()
                     } else {
                         format!("{text} {}", problems.join("; "))
                     };
+                    // RFC 9219 §4.1: what it said when the message arrived,
+                    // where that differs, and when it last checked.
+                    let (at_delivery, checked) = m.smime_at_delivery();
+                    if !at_delivery.is_empty() && at_delivery != status {
+                        let then = if at_delivery.ends_with("/verified") {
+                            t!("reader-smime-state-verified")
+                        } else if at_delivery.ends_with("/failed") {
+                            t!("reader-smime-state-not-valid")
+                        } else {
+                            t!("reader-smime-state-not-checked")
+                        };
+                        text.push(' ');
+                        text.push_str(&t!("reader-smime-when-it-arrived", status = then));
+                    }
+                    if let Some(at) =
+                        chrono::DateTime::from_timestamp(checked, 0).filter(|_| checked > 0)
+                    {
+                        let date = at
+                            .with_timezone(&chrono::Local)
+                            .local(t!("dates-month-day-time"));
+                        text.push(' ');
+                        text.push_str(&t!("reader-smime-checked-at", date = date));
+                    }
                     panel_rows.push(
                         row(
                             t!("reader-server-check"),
@@ -2953,7 +3001,7 @@ impl MailApp {
                         .cursor_pointer()
                         .hover(move |s| s.bg(rgb(c.raised)))
                 })
-                .child(avatar(&x.initials(), 28., index, c))
+                .child(avatar(&x.initials(), 28., person_index(&x.from), c))
                 .child(
                     div()
                         .flex_1()

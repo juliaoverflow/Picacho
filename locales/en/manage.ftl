@@ -186,6 +186,8 @@ manage-backend-delete-the-folder = delete the folder
 
 manage-backend-delete = delete “{ $label }”
 
+manage-backend-subscribe = change the subscription to “{ $label }”
+
 manage-backend-delete-messages = delete messages
 
 manage-backend-put-messages = put messages
@@ -243,6 +245,8 @@ manage-calendar-this-jmap-server-doesnt-say-which = This JMAP server doesn't say
 manage-calendar-this-calendar-server-doesnt-send-invitations = This calendar server doesn't send invitations itself (it doesn't offer calendar-auto-schedule), so Picacho keeps emailing them.
 
 manage-calendar-only-jmap-accounts-keep-calendars-this = Only JMAP accounts keep calendars this way.
+
+manage-calendar-only-a-jmap-calendar-server = Only a JMAP calendar server keeps addresses for invitations.
 
 manage-calendar-the-account-your-calendars-come-from = The account your calendars come from was removed. Set up a calendar again.
 
@@ -594,6 +598,14 @@ manage-mailbox-acl-name-has-control-characters = That name has characters that c
 
 manage-mailbox-acl-not-a-server-folder = This mailbox isn't a folder on the server, so it can't be shared.
 
+manage-mailbox-acl-jmap-shares-with-people = This server shares folders with people in its directory, not with everyone or by taking rights away.
+
+# $name: what was typed
+manage-mailbox-acl-no-one-by-that-name = No one in the server's directory goes by “{ $name }”.
+
+# $name: what was typed
+manage-mailbox-acl-more-than-one-by-that-name = More than one person goes by “{ $name }”. Type their address.
+
 # src/manage/forwarding.rs
 
 manage-forwarding-proton-aliases-use-the-accounts-sign-in = Proton's aliases (hide-my-email aliases, kept in Proton Pass) use the Proton account's own sign-in: no API key.
@@ -690,9 +702,9 @@ manage-jmap-a-folder-cant-go-inside-itself = A folder can't go inside itself.
 
 manage-jmap-you-may-not-make-folders-inside = You may not make folders inside “{ $folder }”.
 
-manage-jmap-only-jmap-folders-are-subscribed-to = Only JMAP folders are subscribed to this way.
+manage-jmap-only-jmap-folders-are-subscribed-to = Only IMAP and JMAP folders are subscribed to this way.
 
-manage-jmap-only-jmap-folders-are-listed-this = Only JMAP folders are listed this way.
+manage-jmap-only-jmap-folders-are-listed-this = Only IMAP and JMAP folders are listed this way.
 
 manage-jmap-this-jmap-server-has-no-server = This JMAP server has no server filters, only an away reply.
 
@@ -805,6 +817,7 @@ manage-model-the-sign-in-scopes-cant-contain = The sign-in scopes can't contain 
 manage-model-starttls-is-only-used-for-imap = STARTTLS is only used for IMAP and POP3.
 
 manage-model-the-sign-in-name-cant-contain = The sign-in name can't contain line breaks.
+manage-model-the-act-as-name-cant-contain = The name to act as is too long or has control characters.
 
 manage-model-kerberos-sign-in-is-for-imap = Kerberos sign-in is for IMAP and POP3 accounts.
 
@@ -1435,7 +1448,7 @@ manage-calendar-only-proton-accounts = Only Proton accounts signed in without Br
 
 manage-calendar-proton-calendar-doesnt-send-invitations = Proton's servers don't send invitations: Picacho emails them from the calendar's address, as Proton's own apps do.
 
-manage-calendar-proton-keeps-the-series-answer = Proton Calendar keeps one answer for this repeating event, so it shows the series' answer for this repeat; the organizer has the answer you sent.
+manage-calendar-proton-keeps-the-series-answer = Your Proton calendar doesn't have this repeat; the organizer has the answer you sent.
 
 manage-calendar-subscribed-calendars-are-read-only = A subscribed calendar is read-only: its events are its publisher's.
 
@@ -1634,6 +1647,10 @@ manage-extras-this-server-keeps-no-folder-notes = This server keeps no notes on 
 manage-extras-this-server-doesnt-run-filters-for = This server doesn't run filters for folders.
 manage-extras-this-server-cant-keep-searches = This server can't keep searches.
 manage-extras-this-server-cant-send-decoded-parts = This server can't send decoded parts by address.
+manage-extras-this-server-cant-convert = This server can't convert attachments.
+manage-extras-not-an-imap-link = This isn't a link to a part on an IMAP server.
+manage-extras-this-server-cant-revoke-links = This server can't revoke links to your mail.
+manage-extras-this-server-doesnt-let-limits-be-set = This server doesn't let you set storage limits.
 manage-extras-relayed-mail-goes-to-an-imap = Relayed mail goes to an IMAP account's inbox.
 manage-calendar-only-caldav-servers-keep-working-hours = Only CalDAV calendar servers keep working hours here.
 manage-calendar-this-calendar-isnt-shared-from-here = This calendar isn't shared from here: only CalDAV, JMAP, Google, Microsoft 365 and Exchange calendars of your own are.
@@ -1836,12 +1853,23 @@ manage-tuta-that-tuta-account-doesnt-have = That Tuta account doesn't have { $em
 manage-tuta-this-message-isnt-from-tuta = This message isn't from Tuta.
 manage-tuta-tuta-doesnt-move-mail-to = Tuta doesn't move mail to { $label }.
 manage-tuta-a-draft-at-tuta-is-too = A draft at Tuta is too large to open here.
+manage-tuta-filters-not = a test that doesn't match
+manage-tuta-filters-long-value = a value over 1,000 characters
+manage-tuta-filters-header = a header without a name
 
 manage-calendar-tuta-doesnt-send-invitations = Tuta's servers don't send invitations: Picacho emails them from your Tuta address.
 manage-calendar-not-a-tuta-calendar = That isn't a Tuta calendar.
 manage-contacts-only-tuta-accounts = Only Tuta accounts keep calendars and contacts here this way.
 
 manage-calendar-tuta-shares-to-read-or-change = Tuta shares calendars to read or to change, not free/busy alone.
+manage-calendar-proton-shares-to-read-or-change = Proton shares calendars to see or to change, not free/busy alone.
+# Someone a Proton calendar is shared with who hasn't accepted yet
+manage-calendar-proton-invited = { $email } (invited)
+# $email: who a Tuta calendar was shared with, who hasn't answered yet
+manage-calendar-tuta-invited = { $email } (invited)
+# Someone who declined sharing a Proton calendar
+manage-calendar-proton-declined = { $email } (declined)
+manage-calendar-no-public-links = Only your own Proton calendars have public links.
 manage-mail-move-stopped = Stopped.
 manage-mail-move-already-running = This move is already running.
 manage-mail-move-account-gone = One of this move's accounts was removed.
@@ -1855,3 +1883,17 @@ manage-mail-move-filters-by-hand = The new account's filters are written by hand
 manage-mail-move-filters-other-app = The new account runs another app's filters. Take them over in its Filters settings first.
 # $error is why copying the server filters failed.
 manage-mail-move-filters-failed = Filters: { $error }
+
+manage-jmap-only-imap-accounts-move-to-jmap = Only IMAP accounts move to JMAP.
+manage-jmap-kerberos-accounts-stay-on-imap = An account signed in with Kerberos stays on IMAP.
+manage-jmap-changes-made-offline-wait-for-the-imap-server = Changes made offline still wait for the IMAP server. Try again once they're sent.
+manage-jmap-the-imap-server-names-no-jmap-server = The IMAP server names no JMAP server for this mailbox.
+manage-jmap-the-jmap-server-is-elsewhere = The JMAP server it names, { $host }, isn't in the IMAP server's domain, so your password won't be sent there. Add it as a JMAP account if you trust it.
+manage-proton-extras-proton-only = This only works with Proton accounts signed in without Bridge.
+manage-proton-extras-no-premium = Your Proton plan has no short domain for addresses.
+manage-proton-extras-not-eo = That isn't a link to a password-protected Proton message.
+manage-proton-extras-label-name = Type a label name without "/".
+manage-proton-extras-proton-place = This is one of Proton's own folders. It can't be renamed or deleted.
+manage-tuta-not-tuta = This only works with Tuta accounts.
+
+manage-proton-kt-audit-failed-title = Key Transparency found a problem with your keys

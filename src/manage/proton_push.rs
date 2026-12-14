@@ -23,8 +23,13 @@ pub enum ProtonPushed<'a> {
         sender: &'a str,
         subject: &'a str,
     },
-    /// A notice from Proton: who it's from, and what it says.
-    Notice { from: &'a str, body: &'a str },
+    /// A notice from Proton: who it's from, what it says, and the web page
+    /// it opens (HTTPS only), if any.
+    Notice {
+        from: &'a str,
+        body: &'a str,
+        url: Option<&'a str>,
+    },
 }
 
 /// Who hears Proton's pushes; see `on_proton_push`.
@@ -274,7 +279,9 @@ impl Backend {
                 },
             ),
             Presentation::ShowNotice {
-                content, sender, ..
+                content,
+                sender,
+                url,
             } => {
                 let from = named(&sender);
                 hear(
@@ -282,6 +289,7 @@ impl Backend {
                     ProtonPushed::Notice {
                         from: if from.is_empty() { "Proton" } else { &from },
                         body: &content,
+                        url: url.as_deref(),
                     },
                 );
             }

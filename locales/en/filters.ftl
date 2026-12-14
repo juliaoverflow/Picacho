@@ -32,7 +32,9 @@ filters-from-the-server = From the server: { $t }
 
 filters-server-administrator = Server administrator: { $t }
 
-filters-this-server-also-offers-this-mailbox = This server also offers this mailbox over JMAP ({ $host }), which syncs faster and gets changes pushed. Add it again choosing JMAP to use it.
+filters-this-server-also-offers-this-mailbox = This server also offers this mailbox over JMAP ({ $host }), which syncs faster and gets changes pushed.
+
+filters-switch-to-jmap = Switch to JMAP
 
 filters-made-while-offline-will-reach-the = { $count ->
         [one] One change
@@ -269,3 +271,15 @@ filters-not-made-from-what-was-done-offline = Not done of what was done offline:
 filters-dismiss = Dismiss
 
 filters-filters-will-be-saved-on-the-server = Filters will be saved on the server with the next connection
+
+# A JMAP server's own away reply, set by another app, shown beside Picacho's filters.
+filters-server-reply = Away reply set on the server
+filters-server-reply-on = On.
+# $from, $until: days, as 2026-12-24
+filters-server-reply-between = On from { $from } until { $until }.
+filters-server-reply-until = On until { $until }.
+filters-server-reply-subject = Subject: { $subject }
+filters-server-reply-edit-here = Edit Here
+filters-server-reply-turn-off = Turn Off
+
+filters-vacation-formatted-kept = The server also keeps a formatted version. It follows the text when you change it.

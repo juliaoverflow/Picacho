@@ -69,6 +69,7 @@ preview-open-elsewhere = Open in Another App
 preview-file-too-large = This file is too large to preview. Open it in another app or save it.
 preview-not-text = This file isn't text, so it can't be shown as text.
 preview-no-text = No text could be read from this file.
+preview-server-couldnt-convert = The mail server couldn't convert this file for a preview.
 preview-pdf-invalid = This isn't a PDF Picacho can read, or it's damaged.
 preview-pdf-encrypted = This PDF is protected with a password, so its pages can't be shown.
 preview-pdf-no-such-page = This page isn't in the PDF.

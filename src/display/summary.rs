@@ -940,7 +940,7 @@ impl MailApp {
                     .gap_2()
                     .border_b_1()
                     .border_color(rgb(c.border))
-                    .child(icon_el("package", 15., c.accent))
+                    .child(icon_el("package", 15., Hue::Amber.ink(c)))
                     .child(
                         div()
                             .flex_1()
@@ -1179,7 +1179,7 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(icon_el("package", 16., c.accent))
+                    .child(icon_el("package", 16., Hue::Amber.ink(c)))
                     .child(
                         div()
                             .text_size(c.ts(14.))

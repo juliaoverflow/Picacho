@@ -11,11 +11,18 @@
 //! the secret and the page's salt.
 //!
 //! A page made here is as Proton's web app makes one (the library's
-//! `page_fields`): a new secret, its content (title, notes, place; no
-//! Proton Meet link) and each weekly slot signed with the address's key,
-//! busy time in its own calendar keeping visitors off, and bookings no
-//! sooner than two hours ahead. Links are written as Proton writes them,
-//! the secret in base64url with its padding (`createBookingLink`).
+//! `page_fields`): a new secret, its content (title, notes, place, and
+//! whether each booking gets a Proton Meet link, which Proton makes as the
+//! slot is booked) and each weekly slot signed with the address's key;
+//! busy time in the calendars chosen (always its own) keeps visitors off,
+//! and the notice chosen (none, two hours, not the same day, two days)
+//! how soon they may book. Links are written as Proton writes them, the
+//! secret in base64url with its padding (`createBookingLink`).
+//!
+//! A page is changed as Proton's app changes one (`PUT …/booking/{uid}`):
+//! everything signed again with the secret it was made with (opened and
+//! verified here) and its salt, in the calendar it's in. A page whose
+//! secret can't be opened here can't be changed here.
 use super::{Explained, Session, spec};
 use anyhow::{Context, Result, ensure};
 use protected_email_bridge::calendar::booking::{
@@ -36,6 +43,18 @@ const MAX_TITLE: usize = 200;
 const MAX_ID: usize = 128;
 /// Octets of a page's salt (`BOOKING_SALT_OCTETS`).
 const SALT_OCTETS: usize = 32;
+/// The most calendars whose busy time keeps visitors off one page.
+pub const MAX_CONFLICTS: usize = 25;
+/// The longest description or place kept, in characters.
+const MAX_TEXT: usize = 3_000;
+/// How soon before a slot it may be booked (`MinimumNoticeMode`): none,
+/// two hours, not the same day, or two days.
+pub const NOTICE_MODES: [i64; 4] = [
+    pbooking::notice::OFF,
+    pbooking::notice::TWO_HOURS,
+    pbooking::notice::NOT_SAME_DAY,
+    pbooking::notice::TWO_DAYS,
+];
 
 /// A booking page of the account's.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -44,12 +63,22 @@ pub struct BookingPage {
     pub uid: String,
     pub calendar: String,
     pub title: String,
-    /// Its link, where its secret could be opened and verified.
+    /// Its link, where its secret could be opened and verified; only such
+    /// a page can be changed here.
     pub link: Option<String>,
     pub minutes: i64,
+    pub description: String,
+    pub location: String,
+    /// How soon before a slot it may be booked (`NOTICE_MODES`).
+    pub notice: i64,
+    /// The calendars whose busy time keeps visitors off.
+    pub conflicts: Vec<String>,
+    /// Each booking gets a Proton Meet link.
+    pub meet: bool,
 }
 
-/// A page to make: its weekly slots (start, end) in `zone`.
+/// A page to make, or what a page becomes: its weekly slots (start, end)
+/// in `zone` (none, when changing one: it keeps its own).
 #[derive(Clone, Debug, Default)]
 pub struct NewBookingPage {
     pub title: String,
@@ -57,6 +86,74 @@ pub struct NewBookingPage {
     pub location: String,
     pub zone: String,
     pub slots: Vec<(i64, i64)>,
+    /// `NOTICE_MODES`; Proton's two hours where it isn't one.
+    pub notice: i64,
+    /// The calendars whose busy time keeps visitors off, besides the
+    /// page's own.
+    pub conflicts: Vec<String>,
+    pub meet: bool,
+    /// The calendar bookings go in; empty for the account's first own one
+    /// it can write to. A page stays in the calendar it was made in.
+    pub calendar: String,
+}
+
+/// A notice mode as Proton takes it.
+fn notice_mode(mode: i64) -> Result<i64> {
+    ensure!(
+        NOTICE_MODES.contains(&mode),
+        t!("sync-proton-booking-bad-notice")
+    );
+    Ok(mode)
+}
+
+/// The calendars whose busy time keeps a page's visitors off: its own
+/// first, then each chosen once, all of them the account's (`known`).
+pub fn conflict_ids(known: &[String], own: &str, chosen: &[String]) -> Result<Vec<String>> {
+    let mut out = vec![own.to_owned()];
+    for id in chosen {
+        ensure!(
+            known.iter().any(|k| k == id),
+            t!("sync-proton-booking-not-your-calendar")
+        );
+        if !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
+    ensure!(
+        out.len() <= MAX_CONFLICTS,
+        t!(
+            "sync-proton-booking-too-many-calendars",
+            most = MAX_CONFLICTS as i64
+        )
+    );
+    Ok(out)
+}
+
+/// A page's slots as Proton lists them, to sign again: (start, end, zone,
+/// weekly), at most `MAX_SLOTS`.
+fn listed_slots(page: &Value) -> Vec<NewSlot> {
+    page["Slots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(MAX_SLOTS)
+        .filter_map(|s| serde_json::from_value::<pbooking::Slot>(s.clone()).ok())
+        .filter(|s| s.end_time > s.start_time && !s.timezone.is_empty() && s.timezone.len() <= 64)
+        .map(|s| NewSlot {
+            start: s.start_time,
+            end: s.end_time,
+            recurring: s.rrule.is_some(),
+            timezone: s.timezone,
+        })
+        .collect()
+}
+
+/// Text kept from a page's content: control characters gone, bounded.
+fn kept_text(text: &str, most: usize) -> String {
+    text.chars()
+        .filter(|c| !c.is_control() || *c == '\n')
+        .take(most)
+        .collect()
 }
 
 fn text(v: &Value) -> String {
@@ -136,7 +233,7 @@ impl Session {
                 .map(|secret| BookingKeys::from_secret(&secret))
                 // The secret is this page's only if it derives its UID.
                 .filter(|keys| keys.uid_b64() == uid);
-            let title = opened
+            let content = opened
                 .as_ref()
                 .and_then(|keys| {
                     let password = keys
@@ -145,46 +242,103 @@ impl Session {
                     let sealed = b64_decode(page["EncryptedContent"].as_str()?).ok()?;
                     let content =
                         pcrypto::decrypt_with_password(&sealed, password.as_bytes()).ok()?;
-                    let v: Value = serde_json::from_slice(&content).ok()?;
-                    Some(text(&v["summary"]))
+                    BookingContent::from_json(&content, spec::BOOKING_CONFERENCE_FLAG_KEY).ok()
                 })
-                .unwrap_or_default()
-                .chars()
-                .take(MAX_TITLE)
+                .unwrap_or_default();
+            let conflicts = page["ConflictCalendarIDs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|c| sane_id(c))
+                .take(MAX_CONFLICTS)
+                .map(str::to_owned)
                 .collect();
             out.push(BookingPage {
                 link: opened.as_ref().map(link_of),
+                title: kept_text(&content.summary, MAX_TITLE),
+                description: kept_text(&content.description, MAX_TEXT),
+                location: kept_text(&content.location, MAX_TEXT),
+                meet: content.generate_conference,
+                notice: page["MinimumNoticeMode"]
+                    .as_i64()
+                    .filter(|n| NOTICE_MODES.contains(n))
+                    .unwrap_or(pbooking::notice::TWO_HOURS),
+                conflicts,
+                minutes: minutes(page),
                 uid,
                 calendar,
-                title,
-                minutes: minutes(page),
             });
         }
         Ok(out)
     }
 
-    /// Makes a booking page in the account's first calendar of its own
-    /// that it can write to.
-    pub fn create_booking_page(&self, new: &NewBookingPage) -> Result<BookingPage> {
-        ensure!(
-            !new.slots.is_empty() && new.slots.len() <= MAX_SLOTS,
-            t!("sync-booking-bad-page")
-        );
-        let calendar = self
+    /// The account's calendars a page may take busy time from: (id, name),
+    /// Proton's holidays aside.
+    pub fn booking_calendars(&self) -> Result<Vec<(String, String)>> {
+        Ok(self
             .calendars()?
             .into_iter()
-            .find(|c| c.writable && c.owned)
-            .context(t!("sync-proton-booking-no-calendar"))?;
-        let keys = self.calendar_keys(&calendar)?;
+            .filter(|c| sane_id(&c.id) && !c.holidays())
+            .map(|c| (c.id, c.name))
+            .collect())
+    }
+
+    /// The fields Proton keeps of a page, signed with the calendar
+    /// address's key: its content, slots, notice and busy calendars.
+    fn page_body(
+        &self,
+        secret: &BookingKeys,
+        salt: &str,
+        calendar: &super::ProtonCalendar,
+        new: &NewBookingPage,
+        slots: &[NewSlot],
+        known: &[String],
+    ) -> Result<serde_json::Map<String, Value>> {
+        ensure!(
+            !slots.is_empty() && slots.len() <= MAX_SLOTS,
+            t!("sync-booking-bad-page")
+        );
+        let notice = notice_mode(new.notice)?;
+        let conflicts = conflict_ids(known, &calendar.id, &new.conflicts)?;
+        let keys = self.calendar_keys(calendar)?;
         let signer = keys.address.first().explained()?;
+        let content = BookingContent {
+            summary: kept_text(&new.title, MAX_TITLE),
+            description: kept_text(&new.description, MAX_TEXT),
+            location: kept_text(&new.location, MAX_TEXT),
+            generate_conference: new.meet,
+        };
+        let mut fields = pbooking::page_fields(
+            secret,
+            salt,
+            &calendar.id,
+            &content,
+            spec::BOOKING_CONFERENCE_FLAG_KEY,
+            slots,
+            &keys.calendar.public_key(),
+            signer,
+            super::drive::SIG_CONTEXT_NOTATION,
+        )
+        .explained()?;
+        fields.insert("MinimumNoticeMode".into(), json!(notice));
+        fields.insert("ConflictCalendarIDs".into(), json!(conflicts));
+        Ok(fields)
+    }
+
+    /// Makes a booking page in the calendar chosen, else the account's
+    /// first calendar of its own that it can write to.
+    pub fn create_booking_page(&self, new: &NewBookingPage) -> Result<BookingPage> {
+        let calendars = self.calendars()?;
+        let calendar = calendars
+            .iter()
+            .filter(|c| c.writable && c.owned)
+            .find(|c| new.calendar.is_empty() || c.id == new.calendar)
+            .cloned()
+            .context(t!("sync-proton-booking-no-calendar"))?;
+        let known: Vec<String> = calendars.iter().map(|c| c.id.clone()).collect();
         let secret = BookingKeys::generate();
         let salt = b64(random_bytes(SALT_OCTETS));
-        let content = BookingContent {
-            summary: new.title.clone(),
-            description: new.description.clone(),
-            location: new.location.clone(),
-            generate_conference: false,
-        };
         let slots: Vec<NewSlot> = new
             .slots
             .iter()
@@ -195,26 +349,17 @@ impl Session {
                 recurring: true,
             })
             .collect();
-        let mut fields = pbooking::page_fields(
-            &secret,
-            &salt,
-            &calendar.id,
-            &content,
-            spec::BOOKING_CONFERENCE_FLAG_KEY,
-            &slots,
-            &keys.calendar.public_key(),
-            signer,
-            super::drive::SIG_CONTEXT_NOTATION,
-        )
-        .explained()?;
+        let mut fields = self.page_body(&secret, &salt, &calendar, new, &slots, &known)?;
         fields.insert("CalendarID".into(), json!(calendar.id));
         fields.insert("BookingUID".into(), json!(secret.uid_b64()));
         fields.insert("BookingKeySalt".into(), json!(salt));
-        fields.insert(
-            "MinimumNoticeMode".into(),
-            json!(pbooking::notice::TWO_HOURS),
-        );
-        fields.insert("ConflictCalendarIDs".into(), json!([calendar.id]));
+        let conflicts = fields["ConflictCalendarIDs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
         self.pim(
             reqwest::Method::POST,
             "/calendar/v1/booking",
@@ -224,9 +369,97 @@ impl Session {
         Ok(BookingPage {
             uid: secret.uid_b64(),
             calendar: calendar.id,
-            title: new.title.clone(),
+            title: kept_text(&new.title, MAX_TITLE),
             link: Some(link_of(&secret)),
             minutes: new.slots.first().map_or(0, |(s, e)| (e - s) / 60),
+            description: kept_text(&new.description, MAX_TEXT),
+            location: kept_text(&new.location, MAX_TEXT),
+            notice: new.notice,
+            conflicts,
+            meet: new.meet,
+        })
+    }
+
+    /// Changes booking page `uid`: its title, notes, place, Meet link,
+    /// notice and busy calendars, and its slots where `new` has any (else
+    /// it keeps its own). Signed again with its own secret, which must
+    /// open and verify here.
+    pub fn update_booking_page(&self, uid: &str, new: &NewBookingPage) -> Result<BookingPage> {
+        use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+        ensure!(sane_id(uid), t!("sync-proton-calendar-not-a-proton-id"));
+        let v = self.pim_get("/calendar/v1/booking", &[])?;
+        let page = listed(&v)
+            .into_iter()
+            .find(|p| p["BookingUID"].as_str() == Some(uid))
+            .cloned()
+            .context(t!("sync-proton-booking-page-gone"))?;
+        let calendars = self.calendars()?;
+        let calendar = calendars
+            .iter()
+            .find(|c| page["CalendarID"].as_str() == Some(c.id.as_str()))
+            .cloned()
+            .context(t!("sync-proton-booking-no-calendar"))?;
+        let salt = text(&page["BookingKeySalt"]);
+        ensure!(
+            !salt.is_empty() && salt.len() <= MAX_ID,
+            t!("sync-proton-booking-cant-open")
+        );
+        let ring = self.ctx.keyring(&calendar.address).explained()?;
+        let sealed = b64_decode(page["EncryptedSecret"].as_str().unwrap_or_default())
+            .map_err(|_| anyhow::anyhow!(t!("sync-proton-booking-cant-open")))?;
+        let required = context::booking_secret(&calendar.id);
+        let secret = ring
+            .decrypt_and_verify(
+                &sealed,
+                &ring.public_keys(),
+                Some((super::drive::SIG_CONTEXT_NOTATION, required.as_str())),
+            )
+            .map(|s| BookingKeys::from_secret(&s))
+            .ok()
+            .filter(|k| k.uid_b64() == uid)
+            .context(t!("sync-proton-booking-cant-open"))?;
+        let slots: Vec<NewSlot> = if new.slots.is_empty() {
+            listed_slots(&page)
+        } else {
+            new.slots
+                .iter()
+                .map(|&(start, end)| NewSlot {
+                    start,
+                    end,
+                    timezone: new.zone.clone(),
+                    recurring: true,
+                })
+                .collect()
+        };
+        let known: Vec<String> = calendars.iter().map(|c| c.id.clone()).collect();
+        let fields = self.page_body(&secret, &salt, &calendar, new, &slots, &known)?;
+        let conflicts = fields["ConflictCalendarIDs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        self.pim(
+            reqwest::Method::PUT,
+            &format!(
+                "/calendar/v1/booking/{}",
+                utf8_percent_encode(uid, NON_ALPHANUMERIC)
+            ),
+            &[],
+            Some(&Value::Object(fields)),
+        )?;
+        Ok(BookingPage {
+            uid: uid.to_owned(),
+            calendar: calendar.id,
+            title: kept_text(&new.title, MAX_TITLE),
+            link: Some(link_of(&secret)),
+            minutes: slots.first().map_or(0, |s| (s.end - s.start) / 60),
+            description: kept_text(&new.description, MAX_TEXT),
+            location: kept_text(&new.location, MAX_TEXT),
+            notice: new.notice,
+            conflicts,
+            meet: new.meet,
         })
     }
 
@@ -268,6 +501,59 @@ mod tests {
         assert!(sane_id("a+b/c="));
         assert!(!sane_id("../x"));
         assert!(!sane_id(""));
+    }
+
+    #[test]
+    fn busy_calendars_are_the_pages_own_and_those_chosen() {
+        let known = ["c1".to_owned(), "c2".to_owned(), "c3".to_owned()];
+        assert_eq!(
+            conflict_ids(&known, "c1", &["c3".into(), "c1".into(), "c3".into()]).unwrap(),
+            ["c1", "c3"]
+        );
+        assert_eq!(conflict_ids(&known, "c2", &[]).unwrap(), ["c2"]);
+        assert!(conflict_ids(&known, "c1", &["someone-elses".into()]).is_err());
+        let many: Vec<String> = (0..=MAX_CONFLICTS).map(|i| format!("k{i}")).collect();
+        assert!(conflict_ids(&many, "k0", &many).is_err());
+    }
+
+    #[test]
+    fn notice_is_one_of_protons() {
+        for mode in NOTICE_MODES {
+            assert_eq!(notice_mode(mode).unwrap(), mode);
+        }
+        assert!(notice_mode(7).is_err());
+        assert!(notice_mode(-1).is_err());
+    }
+
+    /// The content says whether each booking gets a Proton Meet link, as
+    /// the last of its sorted keys.
+    #[test]
+    fn the_meet_flag_is_written_and_read() {
+        let content = BookingContent {
+            summary: "Chat".into(),
+            generate_conference: true,
+            ..Default::default()
+        };
+        let json = content.to_json(spec::BOOKING_CONFERENCE_FLAG_KEY);
+        assert!(json.ends_with(",\"withProtonMeetLink\":true}"), "{json}");
+        let read =
+            BookingContent::from_json(json.as_bytes(), spec::BOOKING_CONFERENCE_FLAG_KEY).unwrap();
+        assert!(read.generate_conference);
+    }
+
+    /// A page's slots are signed again as they are, at most `MAX_SLOTS`.
+    #[test]
+    fn listed_slots_are_kept_for_signing_again() {
+        let page = json!({"Slots": [
+            {"ID": "s1", "StartTime": 1000, "EndTime": 2800, "Timezone": "Europe/Zurich", "RRule": "FREQ=WEEKLY"},
+            {"StartTime": 5000, "EndTime": 4000, "Timezone": "UTC"},
+            {"StartTime": 6000, "EndTime": 7800, "Timezone": "UTC", "RRule": null},
+        ]});
+        let slots = listed_slots(&page);
+        assert_eq!(slots.len(), 2);
+        assert!(slots[0].recurring && slots[0].timezone == "Europe/Zurich");
+        assert!(!slots[1].recurring);
+        assert_eq!(kept_text("a\u{7}b\nc", 10), "ab\nc");
     }
 
     #[test]

@@ -383,6 +383,7 @@ mod tests {
                 messages: vec![],
                 action: None,
                 join: None,
+                link: None,
             })
             .unwrap()
         );
@@ -440,6 +441,7 @@ mod tests {
                     messages: vec![],
                     action: action.map(str::to_owned),
                     join: None,
+                    link: None,
                 })
                 .unwrap()
             )

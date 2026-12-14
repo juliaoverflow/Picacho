@@ -224,7 +224,7 @@ impl MailApp {
             self.banner(
                 "impersonation-banner",
                 "warning",
-                BannerStyle::Filled,
+                BannerStyle::Hued(Hue::Amber),
                 describe(&found),
                 actions,
             )

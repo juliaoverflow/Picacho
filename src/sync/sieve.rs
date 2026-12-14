@@ -299,6 +299,14 @@ pub struct Vacation {
     /// A copy of each reply goes to this folder (RFC 8580 `:fcc`).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub fcc: String,
+    /// The formatted reply a JMAP server keeps beside the text
+    /// (VacationResponse's `htmlBody`, RFC 8621 §8), and the text it was
+    /// read with: while `body` is still that, the HTML stays as it is.
+    /// Never in a script's JSON line: Sieve's reply here is text.
+    #[serde(skip)]
+    pub html: Option<String>,
+    #[serde(skip)]
+    pub html_for: String,
 }
 /// Everything Picacho's script says.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -314,6 +322,10 @@ pub struct Filters {
     /// in the JSON line: such a script has none.
     #[serde(skip)]
     pub raw: Option<String>,
+    /// Turn off the JMAP server's own away reply (VacationResponse) when
+    /// these are saved: its reply was taken into Picacho's.
+    #[serde(skip)]
+    pub server_reply_off: bool,
 }
 impl Filters {
     /// Whether there's nothing for the server to run: no rules and no
@@ -384,6 +396,14 @@ pub struct State {
     /// connection (`offline.rs`), and the rest is as the server was when
     /// last asked.
     pub queued: bool,
+    /// A JMAP server with Sieve scripts that also keeps an away reply of
+    /// its own (VacationResponse, set by another app), turned on: shown
+    /// beside Picacho's, which would otherwise hide it.
+    pub server_reply: Option<Vacation>,
+    /// The away reply is a setting of the provider's own beside the
+    /// filters (Proton's auto-responder, Tuta's out-of-office reply),
+    /// which decides itself how often each sender is answered.
+    pub reply_apart: bool,
 }
 impl State {
     pub fn has(&self, extension: &str) -> bool {
@@ -571,6 +591,25 @@ pub fn script(filters: &Filters, extensions: &[String], addresses: &[String]) ->
     }
     out.push_str(&body);
     Ok(out)
+}
+/// `script` of `run`, its first line carrying `shown` instead: what
+/// Picacho reads back of a script it wrote in a provider's own terms
+/// (Proton's labels filed into, its folders by their names).
+pub fn script_showing(
+    run: &Filters,
+    shown: &Filters,
+    extensions: &[String],
+    addresses: &[String],
+) -> Result<String> {
+    let text = script(run, extensions, addresses)?;
+    if run.raw.is_some() {
+        return Ok(text);
+    }
+    let rest = text.split_once("\r\n").map_or("", |(_, rest)| rest);
+    Ok(format!(
+        "{MARKER}{}\r\n{rest}",
+        serde_json::to_string(shown)?
+    ))
 }
 /// Picacho's script for `text`, written by hand: checked (its size, its
 /// grammar, the extensions it requires), marked as written by hand at
@@ -822,6 +861,9 @@ pub struct Endpoint {
     /// The account (its id) whose network the connection takes (Settings →
     /// Network's settings of its own, if any); `None`: the thread's.
     pub route: Option<String>,
+    /// The identity signing in acts as (`Account::act_as`), or "" for its
+    /// own: SASL's authorization identity.
+    pub act_as: String,
 }
 
 /// One ManageSieve reply: OK, NO or BYE, with its text and its response
@@ -1170,6 +1212,9 @@ fn open(
     } else {
         &sasl::PASSWORD_ORDER
     };
+    // Acting as another identity: only mechanisms that carry it.
+    let acting = !endpoint.act_as.is_empty();
+    let order = sasl::Mechanism::acting_order(order, acting);
     // The client certificate signs in where the server takes it (RFC 4422
     // Appendix A), before any other way.
     let external = certificate.is_some()
@@ -1182,12 +1227,22 @@ fn open(
         .then_some(sasl::Mechanism::External)
         .or_else(|| {
             sasl::Mechanism::choose_bound(
-                order,
+                &order,
                 caps.sasl.iter().map(String::as_str),
                 !binding.is_empty(),
             )
         })
-        .with_context(|| t!("sync-sieve-the-filter-server-offers-no-sign"))?;
+        .with_context(|| {
+            if acting {
+                t!(
+                    "sync-sasl-no-sign-in-can-act-as",
+                    host = endpoint.host.as_str(),
+                    name = endpoint.act_as.as_str()
+                )
+            } else {
+                t!("sync-sieve-the-filter-server-offers-no-sign").to_owned()
+            }
+        })?;
     let mut exchange = sasl::Exchange::new(
         mechanism,
         sasl::Credentials {
@@ -1198,7 +1253,8 @@ fn open(
             binding,
             service: "sieve",
         },
-    );
+    )
+    .acting_as(&endpoint.act_as);
     let mut line = format!("AUTHENTICATE \"{}\"", mechanism.name());
     if let Some(first) = exchange
         .initial()
@@ -1792,6 +1848,7 @@ mod tests {
             kerberos: false,
             client_certificate: None,
             route: None,
+            act_as: String::new(),
         };
         assert!(
             referral(&r, &ep)
@@ -1840,6 +1897,7 @@ mod tests {
             },
             include: None,
             raw: None,
+            server_reply_off: false,
         };
         let ext: Vec<String> = ["fileinto", "vacation", "imap4flags", "date", "relational"]
             .iter()

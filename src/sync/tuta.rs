@@ -233,6 +233,11 @@ fn explain_sign_in(e: TutaError) -> anyhow::Error {
     explain(e)
 }
 
+/// Calendars' settings of the user's own, subscriptions and invitations.
+pub mod calendars;
+/// Inbox rules, the out-of-office reply and inbox processing.
+pub mod inbox;
+
 trait Explained<T> {
     fn explained(self) -> Result<T>;
 }
@@ -462,6 +467,13 @@ pub struct Folder {
     pub kind: Option<MailSetKind>,
     /// Its entries list, which the event channel names.
     pub entries: String,
+    /// The mail group of the shared mailbox it is in; `None` in the
+    /// account's own. A shared mailbox's folders are listed inside a
+    /// folder named after it, its Inbox, Sent… among them as `Custom`.
+    pub shared: Option<String>,
+    /// One of Tuta's own folders of a shared mailbox (listed as `Custom`):
+    /// it can't be renamed or deleted.
+    pub system: bool,
 }
 impl Folder {
     /// A folder (where a mail is) rather than a label (tags on it).
@@ -470,13 +482,57 @@ impl Folder {
     }
 }
 
-/// The folders and labels of `sets`, each with its path through its parents.
-fn folders_of(sets: &std::collections::HashMap<String, MailSet>) -> Vec<Folder> {
+/// The longest shared mailbox name listed, in characters.
+const MAX_SHARED_NAME: usize = 64;
+/// The most shared mailboxes an account lists.
+const MAX_SHARED: usize = 64;
+
+/// The name a shared mailbox's folders are listed inside: its sender name,
+/// else its first address, without the path separator.
+pub(crate) fn shared_name(display_name: &str, addresses: &[String]) -> String {
+    let name = display_name.trim();
+    let name = if name.is_empty() {
+        addresses.first().map(|a| a.trim()).unwrap_or_default()
+    } else {
+        name
+    };
+    let name: String = name
+        .chars()
+        .map(|c| if c == '/' || c.is_control() { '-' } else { c })
+        .take(MAX_SHARED_NAME)
+        .collect();
+    if name.trim().is_empty() {
+        "Shared".into()
+    } else {
+        name.trim().to_owned()
+    }
+}
+
+/// The English name a shared mailbox's own folder is listed by.
+fn system_name(kind: MailSetKind) -> Option<&'static str> {
+    Some(match kind {
+        MailSetKind::Inbox => "Inbox",
+        MailSetKind::Sent => "Sent",
+        MailSetKind::Drafts => "Drafts",
+        MailSetKind::Trash => "Trash",
+        MailSetKind::Spam => "Spam",
+        MailSetKind::Archive => "Archive",
+        _ => return None,
+    })
+}
+
+/// The folders and labels of `sets`, each with its path through its
+/// parents; inside `shared` (its mail group and the name it is listed
+/// by) for a shared mailbox's.
+fn folders_of(
+    sets: &std::collections::HashMap<String, MailSet>,
+    shared: Option<(&str, &str)>,
+) -> Vec<Folder> {
     // Bounded: parents that loop can't keep this going.
     const MAX_DEPTH: usize = 32;
     let mut out: Vec<Folder> = sets
         .values()
-        .map(|s| {
+        .filter_map(|s| {
             let mut parts = vec![s.name.trim().to_owned()];
             let mut parent = s.parent.as_ref();
             while let Some(p) = parent.filter(|_| parts.len() < MAX_DEPTH) {
@@ -488,17 +544,37 @@ fn folders_of(sets: &std::collections::HashMap<String, MailSet>) -> Vec<Folder> 
             }
             parts.reverse();
             let system = !matches!(s.kind, Some(MailSetKind::Custom | MailSetKind::Label));
-            Folder {
+            let Some((group, name)) = shared else {
+                return Some(Folder {
+                    id: s.id.clone(),
+                    path: if system {
+                        String::new()
+                    } else {
+                        parts.join("/")
+                    },
+                    depth: parts.len() - 1,
+                    kind: s.kind,
+                    entries: s.entries.clone(),
+                    shared: None,
+                    system: false,
+                });
+            };
+            // A shared mailbox's own folders are listed by name inside it;
+            // its others (All Mail, Scheduled…) aren't.
+            let (inner, kind) = if system {
+                (system_name(s.kind?)?.to_owned(), Some(MailSetKind::Custom))
+            } else {
+                (parts.join("/"), s.kind)
+            };
+            Some(Folder {
                 id: s.id.clone(),
-                path: if system {
-                    String::new()
-                } else {
-                    parts.join("/")
-                },
-                depth: parts.len() - 1,
-                kind: s.kind,
+                depth: inner.matches('/').count() + 1,
+                path: format!("{name}/{inner}"),
+                kind,
                 entries: s.entries.clone(),
-            }
+                shared: Some(group.to_owned()),
+                system,
+            })
         })
         .collect();
     out.sort_by_key(|f| f.path.to_lowercase());
@@ -508,9 +584,18 @@ fn folders_of(sets: &std::collections::HashMap<String, MailSet>) -> Vec<Folder> 
 /// A signed-in Tuta account with its keys unlocked, held in memory.
 pub struct Session {
     ctx: Arc<AccountContext>,
-    /// The account's own mailbox (Tuta's shared mailboxes are left out).
+    /// The account's own mailbox.
     mailbox: Arc<MailboxContext>,
+    /// The shared mailboxes the user is a member of, each listed inside a
+    /// folder of its own (`Folder::shared`).
+    shared: Vec<Arc<MailboxContext>>,
     kept: Arc<Kept>,
+    /// Whether Tuta's event channel named this client the leader, which
+    /// processes new mail (inbox rules, spam); `None` until it said.
+    leader: Mutex<Option<bool>>,
+    /// The spam classifier trained from the mailbox's training data, and
+    /// when (`tuta/inbox.rs`).
+    spam: Mutex<Option<inbox::Trained>>,
 }
 
 /// An attachment of a mail: its file id (`list/element`), name, size and type.
@@ -553,27 +638,87 @@ impl Session {
             .or_else(|| mailboxes.first())
             .cloned()
             .with_context(|| t!("sync-tuta-this-tuta-account-has-no"))?;
-        Ok(Self { ctx, mailbox, kept })
+        let shared = mailboxes
+            .iter()
+            .filter(|m| m.mail_group != mailbox.mail_group)
+            .take(MAX_SHARED)
+            .cloned()
+            .collect();
+        Ok(Self {
+            ctx,
+            mailbox,
+            shared,
+            kept,
+            leader: Mutex::new(None),
+            spam: Mutex::new(None),
+        })
+    }
+    /// The shared mailboxes: the name each is listed by, and its addresses.
+    pub fn shared_mailboxes(&self) -> Vec<(String, Vec<String>)> {
+        self.shared
+            .iter()
+            .map(|m| (self.shared_listed_name(m), m.addresses.clone()))
+            .collect()
+    }
+    /// The name a shared mailbox's folders are listed inside, kept apart
+    /// from a top-level folder of the account's own of that name.
+    fn shared_listed_name(&self, m: &MailboxContext) -> String {
+        let name = shared_name(&m.display_name, &m.addresses);
+        let taken = self.mailbox.sets().values().any(|s| {
+            s.parent.is_none()
+                && matches!(s.kind, Some(MailSetKind::Custom | MailSetKind::Label))
+                && s.name.trim().eq_ignore_ascii_case(&name)
+        });
+        if taken {
+            format!("{name} (shared)")
+        } else {
+            name
+        }
+    }
+    /// The mailbox a folder of the account is in.
+    fn mailbox_with(&self, element_id: &str) -> Option<&Arc<MailboxContext>> {
+        std::iter::once(&self.mailbox)
+            .chain(self.shared.iter())
+            .find(|m| m.set(element_id).is_some())
+    }
+    /// The mailbox an address of the account belongs to.
+    fn mailbox_of(&self, address: &str) -> Option<&Arc<MailboxContext>> {
+        std::iter::once(&self.mailbox)
+            .chain(self.shared.iter())
+            .find(|m| m.owns(address))
     }
     /// The identity keys learned since the last call, to save (JSON).
     pub fn trust(&self) -> Option<String> {
         let db = self.kept.trust.lock().unwrap().take()?;
         serde_json::to_string(&db).ok()
     }
-    /// The mailbox's folders and labels, as last read.
+    /// The folders and labels of the account's mailbox, then of each
+    /// shared mailbox, as last read.
     pub fn folders(&self) -> Vec<Folder> {
-        folders_of(&self.mailbox.sets())
+        let mut out = folders_of(&self.mailbox.sets(), None);
+        for m in &self.shared {
+            let name = self.shared_listed_name(m);
+            out.extend(folders_of(&m.sets(), Some((&m.mail_group, &name))));
+        }
+        out
     }
-    /// Reads the folders and labels again.
+    /// Reads the folders and labels again, the shared mailboxes' too (one
+    /// that can't be read keeps what it had).
     pub fn reload_folders(&self) -> Result<()> {
         let sets = block_on(self.ctx.mail().mail_sets(&self.mailbox.mailbox)).explained()?;
         self.mailbox
             .replace_sets(sets, &self.ctx.settings.recovery_mailbox)
-            .explained()
+            .explained()?;
+        for m in &self.shared {
+            if let Ok(sets) = block_on(self.ctx.mail().mail_sets(&m.mailbox)) {
+                let _ = m.replace_sets(sets, &self.ctx.settings.recovery_mailbox);
+            }
+        }
+        Ok(())
     }
     fn set(&self, id: &IdTuple) -> Result<MailSet> {
-        self.mailbox
-            .set(&id.element_id)
+        self.mailbox_with(&id.element_id)
+            .and_then(|m| m.set(&id.element_id))
             .with_context(|| t!("sync-tuta-that-folder-no-longer-exists"))
     }
     /// One page of a folder's mails, newest first, after the entry `before`;
@@ -745,12 +890,26 @@ impl Session {
     pub fn delete(&self, ids: &[IdTuple]) -> Result<()> {
         block_on(self.ctx.mail().delete_mails(ids, None)).explained()
     }
-    /// Makes a folder (in `parent`, or at the top); returns its id.
+    /// Makes a folder (in `parent`, or at the top); returns its id. Inside
+    /// a shared mailbox's folder it is made in that mailbox.
     pub fn create_folder(&self, name: &str, parent: Option<&IdTuple>) -> Result<IdTuple> {
+        let mailbox = match parent {
+            Some(p) => self
+                .mailbox_with(&p.element_id)
+                .with_context(|| t!("sync-tuta-that-folder-no-longer-exists"))?,
+            None => &self.mailbox,
+        };
+        // A shared mailbox's own folder (its Inbox…) holds no folders
+        // here: they go at the shared mailbox's top.
+        let parent = parent.filter(|p| {
+            mailbox
+                .set(&p.element_id)
+                .is_some_and(|s| s.kind == Some(MailSetKind::Custom))
+        });
         block_on(
             self.ctx
                 .mail()
-                .create_folder(&self.mailbox.mail_group, name, parent),
+                .create_folder(&mailbox.mail_group, name, parent),
         )
         .explained()
     }
@@ -764,6 +923,10 @@ impl Session {
         .explained()
     }
     pub fn rename(&self, folder: &IdTuple, name: &str) -> Result<()> {
+        ensure!(
+            !self.is_shared_system(folder),
+            t!("sync-tuta-shared-folder-fixed")
+        );
         block_on(async {
             let client = self.ctx.mail();
             let model = client
@@ -780,7 +943,18 @@ impl Session {
         })
         .explained()
     }
+    /// Whether `folder` is one of Tuta's own folders of a shared mailbox.
+    fn is_shared_system(&self, folder: &IdTuple) -> bool {
+        self.shared.iter().any(|m| {
+            m.set(&folder.element_id)
+                .is_some_and(|s| !matches!(s.kind, Some(MailSetKind::Custom | MailSetKind::Label)))
+        })
+    }
     pub fn delete_folder(&self, folder: &Folder) -> Result<()> {
+        ensure!(
+            !folder.system && !self.is_shared_system(&folder.id),
+            t!("sync-tuta-shared-folder-fixed")
+        );
         if folder.exclusive() {
             block_on(
                 self.ctx
@@ -824,9 +998,15 @@ impl Session {
     /// Tuta. Returns its id.
     pub fn save_draft(&self, raw: &[u8]) -> Result<IdTuple> {
         let m = safe_email_bridge::smtp::parse::parse_message(raw, true).explained()?;
-        let primary = self.mailbox.addresses.first().cloned().unwrap_or_default();
-        let (content, conversation, previous) =
-            pipeline::draft_content(&self.mailbox, &m, &primary).map_err(|_| {
+        // A draft from a shared mailbox's address is that mailbox's.
+        let mailbox = m
+            .from
+            .as_ref()
+            .and_then(|f| self.mailbox_of(&f.address))
+            .unwrap_or(&self.mailbox);
+        let primary = mailbox.addresses.first().cloned().unwrap_or_default();
+        let (content, conversation, previous) = pipeline::draft_content(mailbox, &m, &primary)
+            .map_err(|_| {
                 anyhow!(t!(
                     "sync-tuta-isnt-one-of-this-tuta",
                     from = m
@@ -842,7 +1022,7 @@ impl Session {
             safe_email_bridge::mail::send::ConversationType::New
         };
         block_on(self.ctx.mail().create_draft(
-            &self.mailbox.mail_group,
+            &mailbox.mail_group,
             &content,
             conversation,
             previous.as_deref(),
@@ -872,9 +1052,12 @@ impl Session {
             MailState::Received
         };
         let message = ImportMessage::new(parsed, state, false, 0, received);
+        let group = self
+            .mailbox_with(&folder.id.element_id)
+            .map_or(&self.mailbox.mail_group, |m| &m.mail_group);
         block_on(
             Importer::new(&self.ctx.entities, &self.ctx.blobs).import_one(
-                &self.mailbox.mail_group,
+                group,
                 &folder.id,
                 &folder.name,
                 &[],
@@ -889,10 +1072,10 @@ impl Session {
     /// Tuta as it would from Tuta's own apps. It's filed in Sent.
     /// Sends a finished message; the sent mail's id at Tuta.
     pub fn send(&self, from: &str, recipients: &[String], raw: &[u8]) -> Result<IdTuple> {
-        ensure!(
-            self.mailbox.owns(from),
-            t!("sync-tuta-isnt-one-of-this-tuta", from = from)
-        );
+        // A shared mailbox's address sends from that mailbox.
+        let mailbox = self
+            .mailbox_of(from)
+            .with_context(|| t!("sync-tuta-isnt-one-of-this-tuta", from = from))?;
         let submission = Submission {
             reverse_path: from.to_owned(),
             recipients: recipients.to_vec(),
@@ -900,7 +1083,7 @@ impl Session {
         };
         block_on(pipeline::submit(
             Some(&self.ctx),
-            Some(&self.mailbox),
+            Some(mailbox),
             from,
             submission,
         ))
@@ -997,6 +1180,8 @@ pub struct Heard {
     /// Calendar events or contacts changed (by anyone, here included).
     pub calendars: bool,
     pub contacts: bool,
+    /// This client was named the leader, which processes new mail.
+    pub lead: bool,
 }
 
 /// The types whose changes mean calendars or contacts changed: calendar
@@ -1089,6 +1274,18 @@ impl Session {
                                 sets_changed: c.sets_changed,
                                 calendars,
                                 contacts,
+                                lead: false,
+                            });
+                        }
+                    }
+                    Some((EventMessage::LeaderStatus(leader), _)) => {
+                        self.set_leader(leader);
+                        // Named the leader: mail waiting to be processed is
+                        // looked at now, through the inbox's check.
+                        if leader {
+                            heard(Heard {
+                                lead: true,
+                                ..Heard::default()
                             });
                         }
                     }
@@ -1267,25 +1464,6 @@ impl Session {
             .load_root(entities.keys().user_group_id(), &model)
             .await?;
         Ok((model, root))
-    }
-    /// Each calendar's colour as Tuta's apps set it (`#rrggbb`), by group.
-    pub fn calendar_colors(&self) -> Result<Vec<(String, String)>> {
-        block_on(async {
-            let (model, wire) = self.settings_root().await?;
-            let root = self.ctx.entities.decrypt(&model, &wire).await?.entity;
-            Ok(root
-                .aggregates(979)
-                .iter()
-                .filter_map(|g| {
-                    let group = g.single_ref(970)?;
-                    let color = g.string(971);
-                    let hex = color.trim().trim_start_matches('#');
-                    (hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()))
-                        .then(|| (group, format!("#{}", hex.to_ascii_lowercase())))
-                })
-                .collect())
-        })
-        .explained()
     }
     /// Sets a calendar's colour (`#rrggbb`) in the user's settings, where
     /// Tuta's apps read it too.
@@ -1741,7 +1919,7 @@ mod tests {
         .into_iter()
         .map(|s| (s.id.element_id.clone(), s))
         .collect();
-        let folders = folders_of(&sets);
+        let folders = folders_of(&sets, None);
         let by = |id: &str| folders.iter().find(|f| f.id.element_id == id).unwrap();
         assert_eq!(by("i").path, "");
         assert_eq!(by("c").path, "Work/Clients");
@@ -1749,6 +1927,51 @@ mod tests {
         assert!(by("c").exclusive());
         assert!(!by("l").exclusive());
         assert!(by("x").depth < 40);
+        assert!(folders.iter().all(|f| f.shared.is_none()));
+    }
+
+    #[test]
+    fn shared_mailboxes_are_listed_inside_a_folder_of_their_own() {
+        let sets: std::collections::HashMap<String, MailSet> = [
+            set("i", "", MailSetKind::Inbox, None),
+            set("s", "", MailSetKind::Sent, None),
+            set("a", "", MailSetKind::All, None),
+            set("w", "Work", MailSetKind::Custom, None),
+            set("c", "Clients", MailSetKind::Custom, Some("w")),
+            set("l", "Later", MailSetKind::Label, None),
+        ]
+        .into_iter()
+        .map(|s| (s.id.element_id.clone(), s))
+        .collect();
+        let folders = folders_of(&sets, Some(("team-group", "Team")));
+        let by = |id: &str| folders.iter().find(|f| f.id.element_id == id);
+        let inbox = by("i").unwrap();
+        assert_eq!(inbox.path, "Team/Inbox");
+        assert_eq!(inbox.kind, Some(MailSetKind::Custom));
+        assert!(inbox.system);
+        assert_eq!(inbox.shared.as_deref(), Some("team-group"));
+        assert_eq!(by("s").unwrap().path, "Team/Sent");
+        assert!(by("a").is_none(), "its All Mail isn't listed");
+        let clients = by("c").unwrap();
+        assert_eq!(clients.path, "Team/Work/Clients");
+        assert_eq!(clients.depth, 2);
+        assert!(!clients.system);
+        assert_eq!(by("l").unwrap().path, "Team/Later");
+    }
+
+    #[test]
+    fn shared_mailboxes_are_named_safely() {
+        assert_eq!(shared_name("  Team / Sales ", &[]), "Team - Sales");
+        assert_eq!(
+            shared_name("", &["sales@example.com".into()]),
+            "sales@example.com"
+        );
+        assert_eq!(shared_name("", &[]), "Shared");
+        assert_eq!(
+            shared_name(&"x".repeat(500), &[]).chars().count(),
+            MAX_SHARED_NAME
+        );
+        assert_eq!(shared_name("a\nb", &[]), "a-b");
     }
 
     #[test]

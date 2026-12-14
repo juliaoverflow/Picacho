@@ -30,9 +30,11 @@ is a minimap of its subject and lines. Clicking a place in the preview opens
 the reader scrolled there. The preview loads the email, so the reader opens
 with it already rendered.
 
-Debug macOS builds include a driver for visual checks: run with
+Debug macOS and Linux builds include a driver for visual checks: run with
 `PICACHO_DEV_DIR=<dir>` and append commands to `<dir>/cmd` (see
-`devdriver.rs`). It captures only the app's own window.
+`devdriver.rs`). On macOS it captures only the app's own window. On Linux,
+`scripts/dev-desktop.sh` runs Picacho on a headless KWin desktop of its own,
+sends it commands and takes screenshots (see `docs/DEVELOPING.md`).
 
 ## Sidebar arrangement
 

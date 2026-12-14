@@ -1989,6 +1989,18 @@ impl MailApp {
                     text_field("account-login", &self.login_input),
                 ))
             })
+            // SASL's authorization identity: IMAP accounts reaching a
+            // shared mailbox with their own sign-in.
+            .when(
+                a.provider == Provider::Imap && a.service != Service::Pinal,
+                |rows| {
+                    rows.row(self.setting_row(
+                        t!("settings-act-as"),
+                        t!("settings-act-as-about"),
+                        text_field("account-act-as", &self.act_as_input),
+                    ))
+                },
+            )
             // Gmail and Outlook: their own API instead of IMAP, switched
             // with a sign-in in the browser.
             .when(
@@ -2293,6 +2305,17 @@ impl MailApp {
                         ),
                     ),
                 )
+                .row(self.switch_setting(
+                    t!("settings-proton-alt-routing"),
+                    t!("settings-proton-alt-routing-caption"),
+                    format!("proton-alt-routing-{}", a.id),
+                    sync.proton_alt_routing,
+                    set(SyncSettings {
+                        proton_alt_routing: !sync.proton_alt_routing,
+                        ..sync
+                    }),
+                    cx,
+                ))
             })
             .row(self.toggle_row(
                 t!("settings-notifications"),
@@ -2377,6 +2400,7 @@ impl MailApp {
             ))
             .row(self.identities_setting(a, cx))
             .rows(self.server_identities_setting(a, cx))
+            .rows(self.tuta_shared_rows(a, cx))
             .row(self.switch_setting(
                 t!("settings-ask-for-read-receipts"),
                 t!("settings-receipts-each-message"),
@@ -2525,19 +2549,16 @@ impl MailApp {
                     ))
                 },
             )
-            .when(
-                a.provider != Provider::Proton && !a.tuta() && !a.gmail_api(),
-                |rows| {
-                    rows.row(self.switch_setting(
-                        t!("settings-let-the-server-send-scheduled-messages"),
-                        "",
-                        format!("server-send-later-{}", a.id),
-                        a.server_send_later,
-                        Action::ToggleServerSendLater(a.id.clone()),
-                        cx,
-                    ))
-                },
-            );
+            .when(!a.tuta() && !a.gmail_api(), |rows| {
+                rows.row(self.switch_setting(
+                    t!("settings-let-the-server-send-scheduled-messages"),
+                    "",
+                    format!("server-send-later-{}", a.id),
+                    a.server_send_later,
+                    Action::ToggleServerSendLater(a.id.clone()),
+                    cx,
+                ))
+            });
 
         let storage = Rows::new().when(a.provider != Provider::Pop3, |rows| {
             rows.row(
@@ -2547,7 +2568,7 @@ impl MailApp {
                     .gap_2()
                     .child(self.storage(a))
                     .children(self.server_notes_view(a))
-                    .children(self.jmap_access_note(a))
+                    .children(self.jmap_access_note(a, cx))
                     .children(self.offline_note(a, cx)),
             )
             .rows(self.server_extras_rows(a, cx))
@@ -2555,6 +2576,10 @@ impl MailApp {
         let filters = Rows::new().when(Backend::may_filter(a), |rows| {
             rows.row(self.filters_setting(a, cx))
         });
+        let proton = self.proton_settings_rows(a, cx);
+        let security = self.proton_security_rows(a, cx);
+        let drive = self.proton_drive_rows(a, cx);
+        let pass = self.proton_pass_rows(a, cx);
         let remove = Rows::new().row(
             self.setting_row(
                 t!("settings-remove-account"),
@@ -2584,6 +2609,12 @@ impl MailApp {
             .child(self.settings_group(t!("settings-delivery"), delivery))
             .child(self.settings_group(t!("settings-storage"), storage))
             .child(self.settings_group(t!("settings-filters-vacation"), filters))
+            .when(a.provider == Provider::Proton, |page| {
+                page.child(self.settings_group("Proton", proton))
+                    .child(self.settings_group(t!("proton-security-group"), security))
+                    .child(self.settings_group("Proton Drive", drive))
+                    .child(self.settings_group("Proton Pass", pass))
+            })
             .child(self.settings_group("", remove))
             .into_any_element()
     }

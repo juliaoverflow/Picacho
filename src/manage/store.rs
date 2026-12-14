@@ -5833,6 +5833,23 @@ impl Store {
             .insert(account.to_owned(), (revision, found.clone()));
         Ok(found)
     }
+    /// The ids of an account's cached messages labelled `label`, at most
+    /// `limit` (the `labeled` index).
+    pub fn ids_labelled(&self, account: &str, label: &str, limit: usize) -> Result<Vec<String>> {
+        let db = self.read();
+        let mut q = db.prepare_cached(
+            "SELECT messages.id FROM messages
+             WHERE messages.account=?1 AND json_extract(messages.data,'$.labels') IS NOT NULL
+               AND EXISTS (SELECT 1 FROM json_each(json_extract(messages.data,'$.labels')) AS l
+                           WHERE l.value=?2)
+             LIMIT ?3",
+        )?;
+        let rows = q.query_map(
+            params![account, label, i64::try_from(limit).unwrap_or(i64::MAX)],
+            |r| r.get::<_, String>(0),
+        )?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
     /// The account's labels if `labels` found them since its messages last
     /// changed: no query, for the interface's thread.
     pub fn cached_labels(&self, account: &str) -> Option<Vec<String>> {
@@ -9198,6 +9215,8 @@ mod tests {
             mails,
             change,
             at: 1,
+            seen: Vec::new(),
+            email_state: None,
         };
         use crate::manage::backend::Change;
         s.queue_change(
@@ -9226,6 +9245,7 @@ mod tests {
             folder: old.into(),
             ids: vec![],
             changed: 0,
+            by_server: false,
         }];
         s.set_preference("snoozed:demo", &serde_json::to_string(&snoozed)?)?;
 

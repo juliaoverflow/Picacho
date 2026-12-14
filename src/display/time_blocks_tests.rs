@@ -421,6 +421,7 @@ fn booking_links_are_offered_and_inserted_beside_available_times(cx: &mut TestAp
                 url: "https://book.example.org/rae".into(),
                 minutes: 30,
                 hidden: false,
+                ..Default::default()
             },
             // Hidden from visitors: not offered.
             BookingLink {
@@ -429,6 +430,7 @@ fn booking_links_are_offered_and_inserted_beside_available_times(cx: &mut TestAp
                 url: "https://book.example.org/old".into(),
                 minutes: 30,
                 hidden: true,
+                ..Default::default()
             },
         ],
         ..Default::default()

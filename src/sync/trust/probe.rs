@@ -278,6 +278,22 @@ fn system_roots() -> &'static [openssl::x509::X509] {
     })
 }
 
+/// Whether `chain` (DER, the server's own first) verifies for `host` as a
+/// server's would with the usual settings (`diagnose` finds nothing
+/// wrong): for DANE's PKIX records on a connection whose handshake didn't
+/// verify (`super::handshake`).
+pub(super) fn verifies(active: &Active, host: &str, chain: &[Vec<u8>]) -> bool {
+    let parsed: Option<Vec<(Vec<u8>, CertInfo)>> = chain
+        .iter()
+        .take(MAX_CHAIN)
+        .map(|der| CertInfo::parse(der).ok().map(|info| (der.clone(), info)))
+        .collect();
+    match parsed {
+        Some(parsed) if !parsed.is_empty() => diagnose(active, host, &parsed).is_empty(),
+        _ => false,
+    }
+}
+
 /// What's wrong with `chain` for `host`, checked as a server's certificate
 /// against the system's roots and the authorities trusted for connections.
 /// Dates and the name are checked on their own, so each problem shows.

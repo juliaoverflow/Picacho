@@ -57,7 +57,16 @@ These scripts load `.env` (keys documented in `.env.example`).
 
 ## Debugging
 
-- `PICACHO_DEV_DIR=<dir>` (debug builds): drive the window from `<dir>/cmd` (see `src/display/devdriver.rs`).
+- `PICACHO_DEV_DIR=<dir>` (debug builds, macOS and Linux): drive the window from `<dir>/cmd` (see `src/display/devdriver.rs`).
+- Visual checks on Linux without touching your session: `scripts/dev-desktop.sh` (needs KDE's `kwin_wayland` and `spectacle`) runs a debug build on a headless KWin desktop with a fresh profile, so screenshots never catch your other windows:
+
+  ```sh
+  scripts/dev-desktop.sh start --sample          # builds with sample-data; --mobile for the phone UI, --no-build to skip
+  scripts/dev-desktop.sh do 'size 1400 900' 'action alltab' 'select 0'
+  scripts/dev-desktop.sh snap inbox              # prints the PNG's path
+  scripts/dev-desktop.sh do 'action light'       # also: dark, summary, calendar-view, tasks, notes, settings…
+  scripts/dev-desktop.sh stop
+  ```
 - Stalls: build with `--features stalls` and `CARGO_PROFILE_RELEASE_STRIP=false CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`, run with `PICACHO_STALLS=1`, and read `stalls.txt` in the logs folder (needs `eu-stack`).
 - Logs: `~/.local/state/picacho` on Linux.
 - CLI: `picacho unread|search|sync|lock|compose|capabilities|schema|help` (`docs/usage/cli-mcp.md`). On Windows, try release-mode behaviour through the console shim: `cargo build --release` then `target\release\picacho-cli.exe unread` (it starts the `picacho.exe` beside it and waits). A new command or request option goes in the registry (`manage/automation/operations.rs`, schema in `schema.rs`) and, when the socket answers it, in `CAPABILITIES` (never in `BASELINE`); `PROTOCOL` changes only for what an older peer would misread. `scripts/check-json-schemas.py` checks every schema with Python's `jsonschema` (in a virtual environment: `pip install jsonschema`) besides the tests' own validator: that each is valid draft 2020-12 and passes or fails each value the schema tests try as they do (it runs the ignored `schemas_agree_with_another_validator`, which writes them to `PICACHO_SCHEMA_SAMPLES`). What programs and agents read is held to golden files (`src/manage/automation/golden/`, `src/manage/mcp/golden/`): a change to a schema, an envelope, an error code or the MCP server's tools fails `cargo test --locked conformance` until `PICACHO_UPDATE_GOLDEN=1 cargo test --locked conformance` writes them again; review the difference, and raise `SCHEMA_VERSION` where a field's meaning changed or one went away. `tests/mcp_stdio.rs` holds the built binary to the same files (`cargo test --locked --test mcp_stdio`).

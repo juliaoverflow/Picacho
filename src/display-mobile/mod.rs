@@ -1543,6 +1543,12 @@ impl MailApp {
         for notes in [&self.event_notes, &self.tasks.notes, &self.task_notes] {
             out.push((notes.read(cx).focus_handle(cx), Keys::Text));
         }
+        // A JMAP server identity open in its editor.
+        if let Some(editor) = &self.server_identity_editor {
+            for (focus, address) in editor.fields(cx) {
+                out.push((focus, if address { Keys::Email } else { Keys::Text }));
+            }
+        }
         if let Some(focus) = self
             .picker
             .as_ref()

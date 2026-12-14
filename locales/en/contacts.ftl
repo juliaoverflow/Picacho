@@ -366,3 +366,18 @@ crm-company-no-mail = No mail with them
 crm-company-no-attachments = No attachments shared
 
 crm-company-no-meetings = No meetings with them
+
+## A Proton contact's sending preferences (the contact editor)
+
+contacts-pgp = Encryption through Proton
+contacts-pgp-encrypt = Encrypt mail to them
+contacts-pgp-sign = Sign mail to them
+contacts-pgp-scheme = Format
+# Leaves a setting to Proton
+contacts-pgp-default = Proton's default
+contacts-pgp-always = Always
+contacts-pgp-never = Never
+contacts-pgp-mime = PGP/MIME
+contacts-pgp-inline = Inline
+contacts-pgp-pinned = A public key is pinned for them.
+contacts-pgp-pins = Encrypting pins the public key Picacho has for them.

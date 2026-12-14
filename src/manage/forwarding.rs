@@ -521,7 +521,11 @@ impl Api<'_> {
     fn set_pgp(&self, alias: &Alias, enabled: bool) -> Result<()> {
         match self {
             Api::Http(c) => c.set_pgp(alias, enabled),
-            Api::Proton(..) | Api::Masked(..) => anyhow::bail!(t!(
+            Api::Proton(p) => {
+                let store = p.backend.proton_kt_store(&p.account);
+                p.run(|s| s.set_proton_alias_pgp(alias, enabled, Some(store)))
+            }
+            Api::Masked(..) => anyhow::bail!(t!(
                 "sync-forwarding-only-simplelogin-encrypts-forwarded-mail-per"
             )),
         }
@@ -903,6 +907,26 @@ pub fn set_mailboxes(
     ids: &[String],
 ) -> Result<()> {
     account.api(backend)?.set_mailboxes(alias, ids)
+}
+/// Runs `work` with Proton account `account`'s session set up for Proton
+/// Pass, as its aliases are (the Pass session signed in for them and Pass's
+/// extra password, where its aliases were connected here); otherwise its
+/// own session, as builds without a Pass registration use for Pass.
+pub fn with_proton_pass<T>(
+    backend: &Backend,
+    account: &str,
+    work: impl FnOnce(&crate::sync::proton::Session) -> Result<T>,
+) -> Result<T> {
+    let connected = load(&backend.store)
+        .into_iter()
+        .find(|f| f.service.uses_proton_account() && f.proton_account == account);
+    match connected {
+        Some(f) => match f.api(backend)? {
+            Api::Proton(p) => p.run(work),
+            _ => unreachable!("a Proton alias account talks through its session"),
+        },
+        None => backend.with_proton_account(account, work),
+    }
 }
 /// SimpleLogin: turns PGP encryption of an alias's forwarded mail on or off.
 pub fn set_pgp(

@@ -1116,9 +1116,7 @@ impl Backend {
         let metadata = a.imap() && self.with_imap(a, |c| Ok(c.extensions()?.metadata))?;
         let notes = if metadata {
             let old = self.with_imap(a, |c| shared::read_metadata_value(c, &SETTINGS_LIST))?;
-            self.with_imap(a, |c| {
-                set_metadata(&mut c.session, "INBOX", ENTRY, Some(&json))
-            })?;
+            self.with_imap(a, |c| c.set_metadata("INBOX", ENTRY, Some(&json)))?;
             if old.as_deref().is_some_and(shared::is_pointer) {
                 self.read_notes(a, NOTE)?.unwrap_or_default()
             } else {

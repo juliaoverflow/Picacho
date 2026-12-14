@@ -619,7 +619,7 @@ impl Render for MessageWindow {
                                 .and_then(|app| app.read(cx).brand_marks.get(&m.id).cloned())
                                 .as_ref(),
                             40.,
-                            0,
+                            person_index(&m.from),
                             c,
                         ))
                         .child(

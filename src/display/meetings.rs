@@ -11,6 +11,9 @@
 //!
 //! Booking links: the services added (Cal.com, Nextcloud, Proton, links
 //! kept by hand), each with its pages to copy, open, hide, delete, or add.
+//! A Proton page also says how soon it may be booked, whose busy time
+//! keeps visitors off (the account's calendars), and whether each booking
+//! gets a Proton Meet link; these are changed with Edit.
 use super::*;
 use crate::manage::backend::booking_links::{BookingKind, BookingLink, BookingService, NewLink};
 use crate::manage::backend::meeting_polls::{self as polls, Poll, State};
@@ -28,6 +31,9 @@ const AHEAD: i64 = 14;
 const LEAD: i64 = 3600;
 /// Most times offered to choose from.
 const OFFERED: usize = 12;
+/// The notice a Proton page asks for, as offered: none, two hours, not
+/// the same day, two days.
+const NOTICES: [i64; 4] = crate::sync::proton::booking::NOTICE_MODES;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum MeetingsAction {
@@ -54,8 +60,15 @@ pub(super) enum MeetingsAction {
     RefreshService(String),
     /// Opens the form making a page at this service (its id).
     NewLink(String),
+    /// Opens the form changing page (service id, page id).
+    EditLink(String, String),
     CloseLinkForm,
     LinkMinutes(i64),
+    /// Proton: the notice asked (`NOTICES`), a calendar (its id) whose
+    /// busy time counts or not, and a Proton Meet link for each booking.
+    LinkNotice(i64),
+    LinkConflict(String),
+    LinkMeet(bool),
     SaveLink,
     HideLink(String, String, bool),
     DeleteLink(String, String),
@@ -87,7 +100,15 @@ pub(super) struct MeetingsUi {
     pub(super) service_user: LazyInput,
     pub(super) service_secret: LazyInput,
     link_form: Option<String>,
+    /// The page the form changes; `None` makes a new one.
+    link_editing: Option<String>,
     link_minutes: i64,
+    link_notice: i64,
+    link_conflicts: Vec<String>,
+    link_meet: bool,
+    /// The Proton account's calendars (id, name); `None` while read.
+    link_calendars: Option<Vec<(String, String)>>,
+    link_lookup: u64,
     pub(super) link_title: LazyInput,
     pub(super) link_url: LazyInput,
 }
@@ -119,7 +140,13 @@ impl Default for MeetingsUi {
             service_user: LazyInput::new(String::new, false),
             service_secret: LazyInput::new(String::new, true),
             link_form: None,
+            link_editing: None,
             link_minutes: 30,
+            link_notice: crate::sync::proton::booking::NOTICE_MODES[1],
+            link_conflicts: Vec::new(),
+            link_meet: false,
+            link_calendars: None,
+            link_lookup: 0,
             link_title: LazyInput::new(|| t!("meetings-booking-title-hint").into(), false),
             link_url: LazyInput::new(|| "https://".into(), false),
         }
@@ -382,11 +409,50 @@ impl MailApp {
                 |_, _, _| {},
             ),
             A::NewLink(id) => {
-                m.link_form = Some(id);
+                m.link_form = Some(id.clone());
+                m.link_editing = None;
+                m.link_notice = NOTICES[1];
+                m.link_conflicts.clear();
+                m.link_meet = false;
                 m.error = None;
+                self.load_link_calendars(id, cx);
             }
-            A::CloseLinkForm => m.link_form = None,
+            A::EditLink(id, link) => {
+                let Some(l) = m
+                    .services
+                    .iter()
+                    .find(|s| s.id == id)
+                    .and_then(|s| s.links.iter().find(|l| l.id == link))
+                    .cloned()
+                else {
+                    return;
+                };
+                m.link_form = Some(id.clone());
+                m.link_editing = Some(link);
+                m.link_minutes = l.minutes;
+                m.link_notice = l.notice;
+                m.link_conflicts = l.conflicts.clone();
+                m.link_meet = l.meet;
+                m.error = None;
+                m.link_title
+                    .update(w, cx, |s, w, cx| s.set_value(l.title.clone(), w, cx));
+                self.load_link_calendars(id, cx);
+            }
+            A::CloseLinkForm => {
+                m.link_form = None;
+                m.link_editing = None;
+            }
             A::LinkMinutes(minutes) => m.link_minutes = minutes,
+            A::LinkNotice(n) if NOTICES.contains(&n) => m.link_notice = n,
+            A::LinkNotice(_) => {}
+            A::LinkConflict(calendar) => {
+                if let Some(i) = m.link_conflicts.iter().position(|c| *c == calendar) {
+                    m.link_conflicts.remove(i);
+                } else if m.link_conflicts.len() < crate::sync::proton::booking::MAX_CONFLICTS {
+                    m.link_conflicts.push(calendar);
+                }
+            }
+            A::LinkMeet(on) => m.link_meet = on,
             A::SaveLink => self.save_link(w, cx),
             A::HideLink(id, link, hidden) => self.meetings_run(
                 w,
@@ -402,6 +468,40 @@ impl MailApp {
             ),
         }
         cx.notify();
+    }
+
+    /// Reads the calendars a Proton service's pages may take busy time
+    /// from, for the form; none for other services.
+    fn load_link_calendars(&mut self, id: String, cx: &mut Context<Self>) {
+        let m = &mut self.meetings;
+        let proton = m
+            .services
+            .iter()
+            .any(|s| s.id == id && s.kind == BookingKind::Proton);
+        m.link_lookup += 1;
+        if !proton {
+            m.link_calendars = Some(Vec::new());
+            return;
+        }
+        m.link_calendars = None;
+        let lookup = m.link_lookup;
+        self.task(
+            cx,
+            move |b| b.booking_calendars(&id),
+            move |this, result, cx| {
+                if this.meetings.link_lookup != lookup {
+                    return;
+                }
+                match result {
+                    Ok(list) => this.meetings.link_calendars = Some(list),
+                    Err(e) => {
+                        this.meetings.link_calendars = Some(Vec::new());
+                        this.meetings.error = Some(format!("{e:#}"));
+                    }
+                }
+                cx.notify();
+            },
+        );
     }
 
     /// Looks for free times to propose, as long as the meeting chosen.
@@ -507,15 +607,25 @@ impl MailApp {
             title: m.link_title.text(cx),
             minutes: m.link_minutes,
             url: m.link_url.text(cx),
+            notice: m.link_notice,
+            conflicts: m.link_conflicts.clone(),
+            meet: m.link_meet,
             ..Default::default()
         };
+        let editing = m.link_editing.clone();
         self.meetings_run(
             w,
             cx,
-            move |b| b.create_booking_link(&id, new).map(|_| None),
+            move |b| match editing {
+                Some(link) => b
+                    .update_booking_link(&id, &link, new)
+                    .map(|_| Some(t!("meetings-booking-changed").into())),
+                None => b.create_booking_link(&id, new).map(|_| None),
+            },
             |this, w, cx| {
                 let m = &mut this.meetings;
                 m.link_form = None;
+                m.link_editing = None;
                 for field in [&m.link_title, &m.link_url] {
                     field.update(w, cx, |s, w, cx| s.set_value("", w, cx));
                 }
@@ -1123,6 +1233,9 @@ impl MailApp {
                 ))
             })
             .child(self.setting(t!("meetings-poll-length"), "", lengths))
+            .when(s.kind == BookingKind::Proton, |d| {
+                d.child(self.proton_link_options(cx))
+            })
             .children(self.meetings_error())
             .child(
                 div()
@@ -1131,7 +1244,11 @@ impl MailApp {
                     .child(
                         self.button(
                             "booking-link-save",
-                            t!("meetings-booking-make"),
+                            if m.link_editing.is_some() {
+                                t!("meetings-booking-save")
+                            } else {
+                                t!("meetings-booking-make")
+                            },
                             "plus",
                             act(MeetingsAction::SaveLink),
                             true,
@@ -1150,6 +1267,84 @@ impl MailApp {
             )
     }
 
+    /// A Proton page's notice, busy calendars and Proton Meet link.
+    fn proton_link_options(&self, cx: &Context<Self>) -> Div {
+        let m = &self.meetings;
+        let c = self.colors();
+        let act = |a: MeetingsAction| Action::Meetings(a);
+        let notice_label = |n: i64| match n {
+            0 => t!("meetings-booking-notice-none"),
+            1 => t!("meetings-booking-notice-two-hours"),
+            3 => t!("meetings-booking-notice-next-day"),
+            _ => t!("meetings-booking-notice-two-days"),
+        };
+        let notices = self.segmented(
+            "booking-notice",
+            NOTICES
+                .iter()
+                .map(|&n| {
+                    (
+                        notice_label(n).to_owned(),
+                        act(MeetingsAction::LinkNotice(n)),
+                        m.link_notice == n,
+                    )
+                })
+                .collect(),
+            cx,
+        );
+        let mut calendars = div()
+            .id("booking-calendars")
+            .debug_selector(|| "booking-calendars".into())
+            .flex()
+            .flex_wrap()
+            .gap_2();
+        match &m.link_calendars {
+            None => {
+                calendars = calendars.child(
+                    div()
+                        .text_size(c.ts(12.))
+                        .text_color(rgb(c.muted))
+                        .child(t!("meetings-booking-reading-calendars")),
+                )
+            }
+            Some(list) => {
+                for (i, (id, name)) in list.iter().enumerate() {
+                    calendars = calendars.child(self.choice_chip(
+                        format!("booking-calendar-{i}"),
+                        name.clone(),
+                        String::new(),
+                        None,
+                        m.link_conflicts.contains(id),
+                        act(MeetingsAction::LinkConflict(id.clone())),
+                        cx,
+                    ));
+                }
+            }
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(self.setting(
+                t!("meetings-booking-notice"),
+                t!("meetings-booking-notice-caption"),
+                notices,
+            ))
+            .child(self.setting(
+                t!("meetings-booking-busy-from"),
+                t!("meetings-booking-busy-from-caption"),
+                calendars,
+            ))
+            .child(self.switch_setting(
+                t!("meetings-booking-meet"),
+                t!("meetings-booking-meet-caption"),
+                "booking-meet".into(),
+                m.link_meet,
+                act(MeetingsAction::LinkMeet(!m.link_meet)),
+                cx,
+            ))
+    }
+
     fn link_row(&self, s: &BookingService, l: &BookingLink, cx: &Context<Self>) -> Div {
         let act = |a: MeetingsAction| Action::Meetings(a);
         let key = format!("{}-{}", s.id, l.id);
@@ -1159,6 +1354,9 @@ impl MailApp {
         }
         if l.hidden {
             caption.push(t!("meetings-booking-hidden").to_owned());
+        }
+        if l.meet {
+            caption.push(t!("meetings-booking-with-meet").to_owned());
         }
         caption.push(if l.url.is_empty() {
             t!("meetings-booking-no-link").to_owned()
@@ -1183,6 +1381,16 @@ impl MailApp {
                     t!("meetings-booking-open"),
                     "external-link",
                     Action::OpenUrl(l.url.clone()),
+                    false,
+                    cx,
+                ))
+            })
+            .when(s.kind.edits_pages() && !l.url.is_empty(), |d| {
+                d.child(self.button(
+                    SharedString::from(format!("booking-edit-{key}")),
+                    t!("meetings-booking-edit"),
+                    "pencil",
+                    act(MeetingsAction::EditLink(s.id.clone(), l.id.clone())),
                     false,
                     cx,
                 ))

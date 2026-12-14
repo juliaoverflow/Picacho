@@ -42,6 +42,12 @@ pub struct ServerFolder {
     /// As the cache names it (`RemoteFolder::name`, "INBOX"…).
     pub name: String,
     pub bytes: u64,
+    /// Messages there marked deleted, where the server says (STATUS
+    /// DELETED, RFC 9208 §4.2.1).
+    pub deleted: Option<u64>,
+    /// The bytes they take, where the server says (DELETED-STORAGE,
+    /// §4.2.2): freed once they're expunged.
+    pub deleted_bytes: Option<u64>,
 }
 
 /// What a folder on disk holds.
@@ -459,8 +465,13 @@ impl Backend {
         Ok(sizes.map(|sizes| {
             let mut out: Vec<ServerFolder> = sizes
                 .into_iter()
-                .filter(|(_, bytes)| *bytes > 0)
-                .map(|(name, bytes)| ServerFolder { name, bytes })
+                .filter(|f| f.bytes > 0)
+                .map(|f| ServerFolder {
+                    name: f.name,
+                    bytes: f.bytes,
+                    deleted: f.deleted,
+                    deleted_bytes: f.deleted_kib.map(|k| k.saturating_mul(1024)),
+                })
                 .collect();
             out.sort_by(|x, y| y.bytes.cmp(&x.bytes).then_with(|| x.name.cmp(&y.name)));
             out

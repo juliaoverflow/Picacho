@@ -214,12 +214,7 @@ impl AttachmentPreview {
             kind,
             phone,
             state: State::Loading,
-            view: match kind {
-                Kind::Pdf => View::Pages,
-                Kind::Table { .. } | Kind::Sheet { .. } => View::Table,
-                Kind::Word { .. } => View::Formatted,
-                _ => View::Text,
-            },
+            view: first_view(kind),
             // Prose wraps; code and plain text keep their lines.
             wrap: matches!(kind, Kind::Document | Kind::Word { .. }),
             text: None,
@@ -343,6 +338,11 @@ impl AttachmentPreview {
                 return;
             }
         };
+        // Converted by the server: shown as what it became.
+        if self.kind != prepared.kind {
+            self.view = first_view(prepared.kind);
+            self.wrap = matches!(prepared.kind, Kind::Document | Kind::Word { .. });
+        }
         self.kind = prepared.kind;
         match prepared.content {
             Content::Pdf { pages, bytes } => {
@@ -1864,17 +1864,71 @@ pub(super) fn previewable(a: &Attachment) -> Option<Kind> {
     crate::manage::preview::kind(&a.mime, &a.name)
 }
 
+/// Kinds a converted attachment may be shown as: a PDF, text, or HTML's
+/// text (`Backend::converted_attachment`).
+fn converted_kind(mime: &str) -> Option<Kind> {
+    match mime {
+        "application/pdf" => Some(Kind::Pdf),
+        "text/plain" => Some(Kind::Text),
+        "text/html" => Some(Kind::Document),
+        _ => None,
+    }
+}
+
+/// The view a kind opens on.
+fn first_view(kind: Kind) -> View {
+    match kind {
+        Kind::Pdf => View::Pages,
+        Kind::Table { .. } | Kind::Sheet { .. } => View::Table,
+        Kind::Word { .. } => View::Formatted,
+        _ => View::Text,
+    }
+}
+
 impl MailApp {
+    /// Whether attachment `a` of `m`, which the preview can't show itself,
+    /// can be shown once its server converts it (CONVERT, RFC 5259): not a
+    /// picture or an attached email, of a message on an IMAP server that
+    /// converted parts when last connected to. Cheap: drawn with the
+    /// reader's buttons.
+    pub(super) fn server_previewable(&self, m: &Mail, a: &Attachment) -> bool {
+        if previewable(a).is_some()
+            || super::tools::is_image(a)
+            || m.uid == 0
+            || m.remote_folder.is_empty()
+            || a.size > crate::manage::preview::MAX_FILE
+        {
+            return false;
+        }
+        let mime = a.mime.to_ascii_lowercase();
+        let lower = a.name.to_ascii_lowercase();
+        if matches!(
+            mime.as_str(),
+            "message/rfc822" | "message/global" | "application/vnd.ms-outlook"
+        ) || lower.ends_with(".eml")
+            || lower.ends_with(".msg")
+            || crate::sync::transport::encrypted_part(&mime, Some(&a.name))
+        {
+            return false;
+        }
+        self.accounts
+            .iter()
+            .find(|x| x.id == m.account)
+            .is_some_and(|x| self.backend.offers_conversion(x))
+    }
+
     /// Opens `item` in the preview: downloaded (if it isn't here), read
     /// and, for a PDF, opened in its renderer, on a background thread,
-    /// while the preview shows that it's loading.
+    /// while the preview shows that it's loading. One the preview can't
+    /// show itself is converted by its server first, where it can.
     pub(super) fn open_attachment_preview(
         &mut self,
         item: crate::manage::attachments::Item,
         cx: &mut Context<Self>,
     ) {
         let a = item.attachment().clone();
-        let Some(kind) = previewable(&a) else {
+        let converts = previewable(&a).is_none() && self.server_previewable(&item.mail, &a);
+        let Some(kind) = previewable(&a).or(converts.then_some(Kind::Document)) else {
             return;
         };
         let Some(account) = self
@@ -1917,6 +1971,29 @@ impl MailApp {
         self.anim += 1;
         cx.notify();
         let (mime, name) = (a.mime, a.name);
+        if converts {
+            self.task(
+                cx,
+                move |b| {
+                    let converted = b
+                        .converted_attachment(&account, &item)?
+                        .ok_or_else(|| anyhow::anyhow!(t!("preview-server-couldnt-convert")))?;
+                    let kind = converted_kind(&converted.mime)
+                        .ok_or_else(|| anyhow::anyhow!(t!("preview-server-couldnt-convert")))?;
+                    Ok(crate::manage::preview::prepare(
+                        converted.bytes,
+                        &converted.mime,
+                        &name,
+                        kind,
+                    )?)
+                },
+                move |_, result, cx| {
+                    let result = result.map_err(|e| format!("{e:#}"));
+                    let _ = weak.update(cx, |preview, cx| preview.loaded(result, cx));
+                },
+            );
+            return;
+        }
         self.task(
             cx,
             move |b| {

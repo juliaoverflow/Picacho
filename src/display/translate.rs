@@ -751,7 +751,7 @@ impl MailApp {
                 ),
                 Translation::Working { language } => (
                     "languages",
-                    BannerStyle::Filled,
+                    BannerStyle::Hued(Hue::Sky),
                     t!("translate-translating-from", language = name(&language)),
                     vec![spinner(14., c.muted).into_any_element()],
                 ),
@@ -817,7 +817,7 @@ impl MailApp {
                     let percent = (received * 100).checked_div(size).unwrap_or(0).min(100);
                     (
                         "languages",
-                        BannerStyle::Filled,
+                        BannerStyle::Hued(Hue::Sky),
                         t!(
                             "translate-downloading",
                             language = name(&language),
@@ -833,7 +833,7 @@ impl MailApp {
                     ..
                 } => (
                     "languages",
-                    BannerStyle::Filled,
+                    BannerStyle::Hued(Hue::Sky),
                     if original {
                         t!("translate-original-in", language = name(&language))
                     } else {

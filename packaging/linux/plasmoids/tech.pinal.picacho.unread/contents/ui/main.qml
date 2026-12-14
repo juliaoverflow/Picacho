@@ -194,7 +194,7 @@ PlasmoidItem {
     function applySnapshot() {
         var snap = root.snapshot;
         if (!snap) return;
-        accentColor = rgb24ToColor(isDarkTheme() ? (snap.accent_dark || 0x86cfaa) : (snap.accent_light || 0x246846));
+        accentColor = rgb24ToColor(isDarkTheme() ? (snap.accent_dark || 0x6fcf9d) : (snap.accent_light || 0x1d6b47));
         var accs = snap.accounts || [];
         var chosen = Plasmoid.configuration.accountId || "";
         var s = (chosen && root.account(chosen)) ? chosen : "";
@@ -331,7 +331,7 @@ PlasmoidItem {
                 text: root.badgeText(root.unreadCount)
                 font.pixelSize: Math.max(8, Math.round(parent.height * 0.66))
                 font.bold: true
-                color: root.isDarkTheme() ? "#13291e" : "#ffffff"
+                color: root.isDarkTheme() ? "#0f2619" : "#ffffff"
             }
         }
     }

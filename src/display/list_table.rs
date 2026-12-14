@@ -760,25 +760,33 @@ impl MailApp {
             ColumnKind::Subject => el
                 .children(self.list_tree_lead(index, cx))
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .truncate()
-                        .child(self.hide_codes(m, &m.subject).into_owned()),
+                    div().flex_1().min_w_0().truncate().child(
+                        match self
+                            .server_snippet(m)
+                            .and_then(|f| f.subject.as_ref())
+                            .and_then(|f| self.marked_text(m, f))
+                        {
+                            Some(marked) => marked.into_any_element(),
+                            None => self
+                                .hide_codes(m, &m.subject)
+                                .into_owned()
+                                .into_any_element(),
+                        },
+                    ),
                 )
                 .children(self.row_category(m, 10.))
                 .child(self.row_marks(index, m))
                 .when(m.answered, |d| d.child(icon_el("answered", 13., c.muted)))
                 .when(m.forwarded, |d| d.child(icon_el("forwarded", 13., c.muted)))
                 .when(self.snoozed_until(m).is_some(), |d| {
-                    d.child(icon_el("snooze", 13., c.accent))
+                    d.child(icon_el("snooze", 13., Hue::Violet.ink(c)))
                 })
                 .when_some(self.follow_up_of(m), |d, f| {
                     let overdue = f.overdue(chrono::Utc::now().timestamp());
                     d.child(icon_el(
                         "waiting",
                         13.,
-                        if overdue { c.danger } else { c.accent },
+                        if overdue { c.danger } else { Hue::Blue.ink(c) },
                     ))
                 })
                 .into_any_element(),

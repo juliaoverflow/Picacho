@@ -1113,6 +1113,7 @@ mod tests {
             },
             include: None,
             raw: None,
+            server_reply_off: false,
         };
         let ext: Vec<String> = ["vacation", "date", "relational", "vacation-seconds", "fcc"]
             .iter()

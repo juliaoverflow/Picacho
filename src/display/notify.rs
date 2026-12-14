@@ -42,6 +42,10 @@ pub struct Target {
     /// its Join Meeting button opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub join: Option<String>,
+    /// A notice's web page (Proton's `open_url` push), which tapping it
+    /// opens in the browser.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
 }
 
 impl Target {
@@ -53,6 +57,7 @@ impl Target {
             messages: Vec::new(),
             action: None,
             join: None,
+            link: None,
         }
     }
     /// Where a calendar reminder's notification goes: no account or
@@ -65,6 +70,7 @@ impl Target {
             messages: Vec::new(),
             action: Some(reminded.action()),
             join: None,
+            link: None,
         }
     }
     /// The meeting a Join Meeting button opens, if it still may be
@@ -74,6 +80,11 @@ impl Target {
         self.join
             .as_deref()
             .and_then(crate::sync::ical::meeting::joinable)
+    }
+    /// The web page tapping it opens, if it still may be (`safe_link`):
+    /// targets come back from the platform's side.
+    pub fn page(&self) -> Option<String> {
+        self.link.as_deref().and_then(safe_link)
     }
     /// Whether it's a keep-in-touch reminder's, which opens Contacts'
     /// Keep in Touch list.
@@ -819,12 +830,45 @@ fn or_untitled(subject: &str) -> &str {
 /// sends its apps' users), titled as the provider sent it. Tapping it
 /// opens the account's inbox.
 pub fn account_notice(account: &str, account_id: &str, title: &str, body: &str) {
+    account_notice_at(account, account_id, title, body, None);
+}
+
+/// The longest web page a notice opens.
+const MAX_LINK: usize = 2048;
+
+/// `link` where a notification may open it: an absolute HTTPS address with
+/// a host, no user name or password in it, at most `MAX_LINK` long.
+pub fn safe_link(link: &str) -> Option<String> {
+    let link = link.trim();
+    if link.len() > MAX_LINK {
+        return None;
+    }
+    let url = url::Url::parse(link).ok()?;
+    (url.scheme() == "https"
+        && url.host_str().is_some_and(|h| !h.is_empty())
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then(|| url.to_string())
+}
+
+/// `account_notice`, opening `link` (a web page) when tapped, where it is
+/// one a notification may open (`safe_link`); otherwise the inbox. Not
+/// while mail is hidden outside Picacho: the page would open past the lock.
+pub fn account_notice_at(
+    account: &str,
+    account_id: &str,
+    title: &str,
+    body: &str,
+    link: Option<&str>,
+) {
+    let mut target = Target::new(account_id, Folder::Inbox, None);
+    target.link = link.and_then(safe_link);
     show(
         format!("notice:{account}:{title}"),
         title.to_owned(),
         account.to_owned(),
         body.to_owned(),
-        Some(Target::new(account_id, Folder::Inbox, None)),
+        Some(target),
     );
 }
 
@@ -1085,6 +1129,36 @@ mod xdg;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Proton notice opens its page when tapped, only where it's an
+    /// HTTPS address without a password in it.
+    #[test]
+    fn notices_open_only_safe_pages() {
+        assert_eq!(
+            safe_link(" https://account.proton.me/u/0/mail/security ").as_deref(),
+            Some("https://account.proton.me/u/0/mail/security")
+        );
+        for bad in [
+            "http://proton.me/",
+            "javascript:alert(1)",
+            "https://user:pass@proton.me/",
+            "file:///etc/passwd",
+            "not a link",
+        ] {
+            assert_eq!(safe_link(bad), None, "{bad}");
+        }
+        assert_eq!(
+            safe_link(&format!("https://proton.me/{}", "a".repeat(MAX_LINK))),
+            None
+        );
+        let mut target = Target::new("a", Folder::Inbox, None);
+        assert_eq!(target.page(), None);
+        target.link = Some("https://proton.me/support".into());
+        let back: Target = serde_json::from_str(&serde_json::to_string(&target).unwrap()).unwrap();
+        assert_eq!(back.page().as_deref(), Some("https://proton.me/support"));
+        target.link = Some("ftp://proton.me/".into());
+        assert_eq!(target.page(), None, "checked again as it comes back");
+    }
 
     /// A new-mail notification made without showing it (iOS schedules a
     /// delivery's ahead): one an account, naming every message, its

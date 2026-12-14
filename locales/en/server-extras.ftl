@@ -101,3 +101,22 @@ server-extras-health-weak = Could be stronger
 server-extras-health-bad = Needs attention
 server-extras-health-absent = Not set up
 server-extras-health-unknown = Couldn't check
+
+# Links to messages the server authorized (IMAP URLAUTH), such as those another server used to send large mail.
+server-extras-links-to-your-mail = Links to your mail
+server-extras-links-caption = Links the server made so other servers could read your messages, such as for sending large attachments. Revoking stops every one.
+server-extras-revoke-links = Revoke Links
+server-extras-links-revoked = Every link to your mail was revoked.
+
+# Storage limits on the server (IMAP QUOTA), which some accounts may set.
+server-extras-storage-limits = Storage limits
+server-extras-storage-limits-caption = How much mail the server keeps for this account. Write a new limit in MB, or leave it empty for none.
+server-extras-no-storage-limits = The server has no storage limits for this account.
+# A quota root with no name: it covers the whole account.
+server-extras-whole-account = Whole account
+# $used, $limit: sizes such as "1.2 GB"
+server-extras-storage-limit-now = { $used } of { $limit }
+server-extras-no-storage-limit = No limit
+server-extras-set-limit = Set Limit
+server-extras-write-a-limit-in-mb = Write the limit as a whole number of MB.
+server-extras-storage-limit-set = Storage limit changed.

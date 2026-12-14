@@ -321,6 +321,17 @@ impl MailApp {
             );
             return;
         }
+        // A part on an IMAP server another person authorized (RFC 4467,
+        // RFC 5092): fetched decoded from that server where it's one of
+        // your accounts' (URLFETCH … BINARY, RFC 5524), and saved.
+        if url
+            .get(..7)
+            .is_some_and(|p| p.eq_ignore_ascii_case("imap://"))
+        {
+            self.menu = None;
+            self.open_imap_link(url, cx);
+            return;
+        }
         self.menu = None;
         let url = if self.clean_links {
             crate::manage::tracking::clean_url(&url).unwrap_or(url)
@@ -369,6 +380,51 @@ impl MailApp {
             return;
         }
         self.open_external(parsed.as_str(), cx);
+    }
+
+    /// Fetches the part an authorized IMAP URL names from the account
+    /// whose server it's on, then asks where to save it. Nothing is sent
+    /// to a server that isn't one of your accounts'.
+    fn open_imap_link(&mut self, url: String, cx: &mut Context<Self>) {
+        if !crate::sync::transport::fetchable_url(&url) {
+            self.notice(t!("manage-extras-not-an-imap-link"), true, cx);
+            return;
+        }
+        let Some(a) = imap_link_account(&self.accounts, &url).cloned() else {
+            self.notice(t!("links-imap-link-no-account"), true, cx);
+            return;
+        };
+        let asked = url.clone();
+        self.task(
+            cx,
+            move |b| b.fetch_url_part(&a, &asked),
+            move |this, result: anyhow::Result<Option<Vec<u8>>>, cx| match result {
+                Ok(Some(bytes)) => this.save_imap_part(&url, bytes, cx),
+                Ok(None) => this.notice(t!("links-imap-link-nothing"), true, cx),
+                Err(e) => this.notice(format!("{e:#}"), true, cx),
+            },
+        );
+    }
+
+    /// Asks where to save a part fetched by its IMAP URL, then writes it.
+    fn save_imap_part(&mut self, url: &str, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        let name = imap_part_name(url, &bytes);
+        let start = self.save_start();
+        self.ask_save_file(start, &name, cx, move |this, mut target, cx| {
+            this.task(
+                cx,
+                move |_| {
+                    std::fs::write(target.path(), &bytes)?;
+                    crate::manage::backend::opened::mark_from_internet(target.path());
+                    target.commit()?;
+                    Ok(())
+                },
+                |this, result: anyhow::Result<()>, cx| match result {
+                    Ok(()) => this.notice(t!("ui-attachment-saved"), false, cx),
+                    Err(e) => this.notice(format!("{e:#}"), true, cx),
+                },
+            )
+        });
     }
 
     /// Opens an event's video meeting: its link, as `Event::meeting` found
@@ -452,6 +508,66 @@ impl MailApp {
         }
         let url = self.links.hovered.as_deref()?;
         Some(link_status_pill(url, self.colors()))
+    }
+}
+
+/// The account an IMAP URL's part is fetched through: one whose IMAP
+/// server is the URL's host, the one signing in as the URL's user where
+/// several are. Its port isn't compared: URLs name a server's IMAP port
+/// (143), while accounts often use its TLS port.
+pub(super) fn imap_link_account<'a>(accounts: &'a [Account], url: &str) -> Option<&'a Account> {
+    let parsed = url::Url::parse(url).ok()?;
+    let host = parsed.host_str()?.trim_end_matches('.');
+    let user = crate::manage::subscriptions::percent_decoded(parsed.username());
+    let user = user.split(';').next().unwrap_or_default();
+    let on_host: Vec<&Account> = accounts
+        .iter()
+        .filter(|a| {
+            a.imap()
+                && a.incoming_host
+                    .trim_end_matches('.')
+                    .eq_ignore_ascii_case(host)
+        })
+        .collect();
+    on_host
+        .iter()
+        .find(|a| !user.is_empty() && a.login().eq_ignore_ascii_case(user))
+        .or_else(|| on_host.first())
+        .copied()
+}
+
+/// A name for a part fetched by its IMAP URL: `part-` and its section
+/// (`;SECTION=1.2`), with an extension for what it looks like.
+pub(super) fn imap_part_name(url: &str, bytes: &[u8]) -> String {
+    let lower = url.to_ascii_lowercase();
+    let section = lower
+        .find(";section=")
+        .map(|at| &url[at + 9..])
+        .and_then(|rest| rest.split(['/', ';', '?', '#']).next())
+        // Only a section's numbers reach the name.
+        .filter(|s| {
+            s.len() <= 32
+                && s.split('.')
+                    .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        });
+    let extension = if bytes.starts_with(b"%PDF-") {
+        "pdf"
+    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        "png"
+    } else if bytes.starts_with(b"\xff\xd8\xff") {
+        "jpg"
+    } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        "gif"
+    } else if bytes.starts_with(b"PK\x03\x04") {
+        "zip"
+    } else if !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok() {
+        "txt"
+    } else {
+        "bin"
+    };
+    match section {
+        Some(section) => format!("part-{section}.{extension}"),
+        None => format!("message.{extension}"),
     }
 }
 
@@ -672,5 +788,63 @@ mod mailto_tests {
             "xBcc: y"
         );
         assert!(Mailto::parse("https://x").is_none());
+    }
+}
+
+#[cfg(test)]
+mod imap_link_tests {
+    use super::{imap_link_account, imap_part_name};
+    use crate::manage::model::{Account, Provider};
+
+    fn account(id: &str, host: &str, user: &str) -> Account {
+        let mut a = Account::new(Provider::Imap);
+        a.id = id.into();
+        a.email = format!("{user}@example.com");
+        a.username = user.into();
+        a.incoming_host = host.into();
+        a
+    }
+
+    #[test]
+    fn imap_links_go_to_the_account_on_their_server() {
+        let accounts = [
+            account("a", "mail.example.com", "joe"),
+            account("b", "MAIL.example.com.", "ana"),
+            account("c", "imap.other.org", "joe"),
+        ];
+        let url = |user: &str, host: &str| {
+            format!(
+                "imap://{user}@{host}/INBOX/;UID=20/;SECTION=1.2;URLAUTH=anonymous:internal:91354a473744909de610943775f92038"
+            )
+        };
+        let found = |u: &str| imap_link_account(&accounts, u).map(|a| a.id.as_str());
+        assert_eq!(found(&url("ana", "mail.example.com")), Some("b"));
+        assert_eq!(found(&url("joe", "mail.example.com")), Some("a"));
+        // Someone else's URL on the same server: the first account there.
+        assert_eq!(found(&url("zed", "mail.example.com")), Some("a"));
+        assert_eq!(found(&url("joe", "imap.other.org")), Some("c"));
+        // A server none of the accounts is on: none of them is asked.
+        assert_eq!(found(&url("joe", "evil.example.net")), None);
+        assert_eq!(found("imap:///INBOX"), None);
+    }
+
+    #[test]
+    fn fetched_parts_are_named_by_section_and_content() {
+        let url = "imap://joe@x/INBOX/;UID=2/;SECTION=1.2;URLAUTH=anonymous:internal:ab";
+        assert_eq!(imap_part_name(url, b"%PDF-1.7"), "part-1.2.pdf");
+        assert_eq!(imap_part_name(url, b"hello"), "part-1.2.txt");
+        assert_eq!(imap_part_name(url, b"\x00\x01"), "part-1.2.bin");
+        assert_eq!(
+            imap_part_name(
+                "imap://x/INBOX/;UID=2;URLAUTH=a:b:c",
+                b"\x89PNG\r\n\x1a\nrest"
+            ),
+            "message.png"
+        );
+        // Nothing from the URL but digits and dots reaches the name.
+        assert_eq!(
+            imap_part_name("imap://x/INBOX/;UID=2/;SECTION=../../etc;URLAUTH=a", b"x"),
+            "message.txt"
+        );
     }
 }

@@ -109,7 +109,7 @@ PlasmoidItem {
         }
         if (!known) accId = "";
         root.scope = accId;
-        root.accentColor = rgb24ToColor(isDarkTheme() ? (snapshot.accent_dark || 0x86cfaa) : (snapshot.accent_light || 0x246846));
+        root.accentColor = rgb24ToColor(isDarkTheme() ? (snapshot.accent_dark || 0x6fcf9d) : (snapshot.accent_light || 0x1d6b47));
 
         var title = word("packages", "Packages");
         if (accId) {

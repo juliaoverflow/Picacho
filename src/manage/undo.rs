@@ -74,9 +74,16 @@ impl Backend {
                 .then(|| resolve_in(&names, a.provider, Folder::Archive).ok())
                 .flatten();
             let mut back = Vec::new();
+            let objectid = c.extensions()?.objectid;
             for m in moved {
                 let id = m.before.message_id.trim();
-                if id.is_empty() {
+                // The message itself where the server names it (OBJECTID's
+                // EMAILID, which a move keeps, RFC 8474 §5.1), else any
+                // copy with its Message-ID.
+                let email_id = objectid
+                    .then(|| crate::sync::transport::email_id_criterion(m.before.email_id()))
+                    .flatten();
+                if id.is_empty() && email_id.is_none() {
                     continue;
                 }
                 let target = match &m.change {
@@ -96,10 +103,11 @@ impl Backend {
                     continue;
                 }
                 let selected = c.select(&target)?;
-                let uids: Vec<u32> = c
-                    .uid_search(&format!("HEADER Message-ID {}", quote(id)?))?
-                    .into_iter()
-                    .collect();
+                let criteria = match email_id {
+                    Some(criteria) => criteria,
+                    None => format!("HEADER Message-ID {}", quote(id)?),
+                };
+                let uids: Vec<u32> = c.uid_search(&criteria)?.into_iter().collect();
                 if uids.is_empty() {
                     continue;
                 }

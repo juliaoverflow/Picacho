@@ -52,6 +52,13 @@ impl Wire {
             self.deadline = Instant::now() + COMMAND_TIMEOUT;
         }
     }
+    /// The protocol above is taking a long transfer it bounds itself (mail
+    /// a relay delivers to Picacho, `smtp::odmr`): the byte and time budgets
+    /// start again, as after a command. The idle limit stays.
+    pub(crate) fn replenish(&mut self) {
+        self.remaining = RESPONSE_LIMIT;
+        self.deadline = Instant::now() + self.patience.unwrap_or(COMMAND_TIMEOUT);
+    }
     /// A handle that can close the connection from another thread, ending
     /// a read that is waiting on it.
     pub(crate) fn interrupter(&self) -> io::Result<TcpStream> {

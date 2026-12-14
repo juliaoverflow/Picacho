@@ -138,7 +138,7 @@ impl MailApp {
             control.push(
                 self.cell(
                     "mobile-open-vips",
-                    icon_el("vip", 22., c.accent).into_any_element(),
+                    icon_el("vip", 22., Hue::Amber.ink(c)).into_any_element(),
                     t!("inbox-control-vips"),
                     None,
                     true,
@@ -172,10 +172,13 @@ impl MailApp {
             body = body.child(div().pt_6().child(self.group(control)));
         }
         body = body.children(self.mobile_saved_searches_section(cx));
+        let view_icon = |view: calendar_views::AppView| {
+            icon_el(view.icon(), 22., view.hue().ink(c)).into_any_element()
+        };
         body = body.child(div().pt_6().child(self.group(vec![
             self.cell(
                 "mobile-open-calendar",
-                icon_el("calendar", 22., c.accent).into_any_element(),
+                view_icon(calendar_views::AppView::Calendar),
                 t!("mobile-mailboxes-calendar"),
                 None,
                 true,
@@ -188,7 +191,7 @@ impl MailApp {
             .into_any_element(),
             self.cell(
                 "mobile-open-tasks",
-                icon_el("tasks", 22., c.accent).into_any_element(),
+                view_icon(calendar_views::AppView::Tasks),
                 t!("calendar-views-tasks"),
                 // Due today or overdue, as the sidebar counts them.
                 self.badge(self.tasks_due_now()),
@@ -202,7 +205,7 @@ impl MailApp {
             .into_any_element(),
             self.cell(
                 "mobile-open-notes",
-                icon_el("notebook-pen", 22., c.accent).into_any_element(),
+                view_icon(calendar_views::AppView::Notes),
                 t!("notes-notes"),
                 None,
                 true,
@@ -215,7 +218,7 @@ impl MailApp {
             .into_any_element(),
             self.cell(
                 "mobile-open-contacts",
-                icon_el("contact", 22., c.accent).into_any_element(),
+                view_icon(calendar_views::AppView::Contacts),
                 t!("mobile-mailboxes-contacts"),
                 None,
                 true,
@@ -228,7 +231,7 @@ impl MailApp {
             .into_any_element(),
             self.cell(
                 "mobile-open-attachments",
-                icon_el("paperclip", 22., c.accent).into_any_element(),
+                view_icon(calendar_views::AppView::Attachments),
                 t!("attachments-attachments"),
                 None,
                 true,
@@ -241,7 +244,7 @@ impl MailApp {
             .into_any_element(),
             self.cell(
                 "mobile-open-local-folders",
-                icon_el("hard-drive", 22., c.accent).into_any_element(),
+                view_icon(calendar_views::AppView::LocalFolders),
                 t!("local-folders-title"),
                 None,
                 true,
@@ -254,7 +257,7 @@ impl MailApp {
             .into_any_element(),
             self.cell(
                 "mobile-open-search-everything",
-                icon_el("search", 22., c.accent).into_any_element(),
+                view_icon(calendar_views::AppView::Search),
                 t!("everywhere-title"),
                 None,
                 true,
@@ -646,7 +649,7 @@ impl MailApp {
         Some(
             self.cell(
                 format!("mobile-waiting-{id}"),
-                icon_el("waiting", 22., c.accent).into_any_element(),
+                icon_el("waiting", 22., Hue::Blue.ink(c)).into_any_element(),
                 t!("mobile-mailboxes-waiting-for"),
                 self.badge(if overdue > 0 { overdue } else { all }),
                 true,

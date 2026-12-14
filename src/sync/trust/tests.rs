@@ -1260,3 +1260,188 @@ fn web_clients_present_client_certificates() {
     done.store(true, Ordering::SeqCst);
     let _ = std::net::TcpStream::connect(("127.0.0.1", port));
 }
+
+/// A TLSA record for `made`: `usage`, its public key (selector 1), SHA-256.
+fn tlsa_for(made: &Made, usage: u8) -> crate::sync::dane::Record {
+    use sha2::Digest as _;
+    let der = made.der();
+    let (_, cert) = x509_parser::parse_x509_certificate(&der).unwrap();
+    crate::sync::dane::Record {
+        tlsa: crate::sync::auth::Tlsa {
+            usage,
+            selector: 1,
+            matching: 1,
+        },
+        data: sha2::Sha256::digest(cert.tbs_certificate.subject_pki.raw).to_vec(),
+    }
+}
+
+/// `records` as `host`'s answer for `port` (tests never ask DNS).
+fn publish(
+    host: &str,
+    port: u16,
+    records: Vec<crate::sync::dane::Record>,
+    validation: crate::sync::auth::Validation,
+) {
+    let mut fake = crate::sync::dane::FAKE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    fake.retain(|(h, p, _)| !(h == host && *p == port));
+    fake.push((
+        host.to_owned(),
+        port,
+        crate::sync::dane::Answer {
+            name: format!("_{port}._tcp.{host}."),
+            records,
+            validation,
+        },
+    ));
+    drop(fake);
+    crate::sync::dane::forget(host, port);
+}
+
+fn dane_connect(
+    host: &str,
+    port: u16,
+) -> Result<(native_tls::TlsStream<std::net::TcpStream>, bool), TlsError> {
+    let none = active(Settings::default());
+    connect_with(
+        &none,
+        &connector_for(&none).unwrap(),
+        host,
+        port,
+        Upgrade::None,
+        tcp(port),
+        true,
+    )
+}
+
+/// RFC 7671 §5.1: a DANE-EE record DNSSEC vouches for authenticates a
+/// self-signed server on its own, without an exception; one naming
+/// another key refuses it before anything is sent; bogus records refuse
+/// every connection; unsigned ones leave the usual verification.
+#[test]
+fn dane_ee_records_authenticate_and_refuse() {
+    use crate::sync::auth::Validation;
+    let own = make("dane", &["ee.dane.test"], false, None, -1, 30);
+    let server = Server::start(acceptor(&own, &[]), Speaks::Hello);
+    let port = server.port;
+    let host = "ee.dane.test";
+    // No records: refused as any self-signed server is.
+    assert!(matches!(
+        dane_connect(host, port),
+        Err(TlsError::Handshake {
+            certificate: true,
+            ..
+        })
+    ));
+    publish(host, port, vec![tlsa_for(&own, 3)], Validation::Secure);
+    let (stream, excepted) = dane_connect(host, port).expect("DANE-EE vouches");
+    assert!(!excepted);
+    assert_eq!(hello(stream), "hello\n");
+    // Another key published: refused, whatever else trusts the server.
+    let other = make("dane", &["ee.dane.test"], false, None, -1, 30);
+    publish(host, port, vec![tlsa_for(&other, 3)], Validation::Secure);
+    let error = dane_connect(host, port).expect_err("refused");
+    assert!(
+        matches!(&error, TlsError::Dane { bogus: false, .. }),
+        "{error}"
+    );
+    assert!(error.to_string().contains("DANE"), "{error}");
+    let mut s = Settings::default();
+    s.add_exception(host, port, &own.der()).unwrap();
+    let excepted = active(s);
+    let error = connect_with(
+        &excepted,
+        &connector_for(&excepted).unwrap(),
+        host,
+        port,
+        Upgrade::None,
+        tcp(port),
+        true,
+    )
+    .expect_err("an exception doesn't override DANE");
+    assert!(matches!(error, TlsError::Dane { .. }), "{error}");
+    // Bogus: refused before the handshake.
+    publish(host, port, vec![], Validation::Bogus);
+    let error = dane_connect(host, port).expect_err("refused");
+    assert!(
+        matches!(error, TlsError::Dane { bogus: true, .. }),
+        "{error}"
+    );
+    // Unsigned records are anyone's: verified as usual (and refused).
+    publish(host, port, vec![tlsa_for(&own, 3)], Validation::Insecure);
+    assert!(matches!(
+        dane_connect(host, port),
+        Err(TlsError::Handshake { .. })
+    ));
+}
+
+/// RFC 7671 §5.2: a DANE-TA record names the authority that issued the
+/// server's certificate, which must be for the server's name; a chain
+/// that only shows the authority, beside a certificate it didn't issue,
+/// is refused. PKIX-EE needs the usual verification too.
+#[test]
+fn dane_ta_and_pkix_records_need_the_chain_they_name() {
+    use crate::sync::auth::Validation;
+    let root = make("Dane Root", &[], true, None, -1, 365);
+    let leaf = make("ta", &["ta.dane.test"], false, Some(&root), -1, 30);
+    let server = Server::start(acceptor(&leaf, &[&root]), Speaks::Hello);
+    let host = "ta.dane.test";
+    publish(
+        host,
+        server.port,
+        vec![tlsa_for(&root, 2)],
+        Validation::Secure,
+    );
+    let (stream, _) = dane_connect(host, server.port).expect("issued by the authority");
+    assert_eq!(hello(stream), "hello\n");
+    // The same authority and chain, under another name: refused.
+    publish(
+        "other.dane.test",
+        server.port,
+        vec![tlsa_for(&root, 2)],
+        Validation::Secure,
+    );
+    assert!(matches!(
+        dane_connect("other.dane.test", server.port),
+        Err(TlsError::Dane { .. })
+    ));
+    // The authority shown, but beside a certificate it didn't issue.
+    let forged = make("ta", &["forged.dane.test"], false, None, -1, 30);
+    let impostor = Server::start(acceptor(&forged, &[&root]), Speaks::Hello);
+    publish(
+        "forged.dane.test",
+        impostor.port,
+        vec![tlsa_for(&root, 2)],
+        Validation::Secure,
+    );
+    assert!(matches!(
+        dane_connect("forged.dane.test", impostor.port),
+        Err(TlsError::Dane { .. })
+    ));
+    // PKIX-EE: the right key, but the chain doesn't verify as usual (its
+    // root isn't trusted here).
+    publish(
+        host,
+        server.port,
+        vec![tlsa_for(&leaf, 1)],
+        Validation::Secure,
+    );
+    assert!(dane_connect(host, server.port).is_err());
+    // With the root trusted, it does.
+    let mut s = Settings::default();
+    s.add_authorities(&root.pem(), true, false).unwrap();
+    let trusted = active(s);
+    let (stream, _) = connect_with(
+        &trusted,
+        &connector_for(&trusted).unwrap(),
+        host,
+        server.port,
+        Upgrade::None,
+        tcp(server.port),
+        true,
+    )
+    .expect("PKIX-EE with the usual verification");
+    assert_eq!(hello(stream), "hello\n");
+}

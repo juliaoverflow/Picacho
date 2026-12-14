@@ -626,3 +626,19 @@ composer-assist-select-text = This part has pictures, tables or lines. Select th
 composer-assist-changed = The text changed since this was written. Try again.
 
 composer-plus-tag-refused-before = This address's server refused its plus addresses before
+
+## A Proton message's own options (More menu)
+
+composer-proton-options = Password and expiration
+composer-proton-password = Password for recipients outside Proton
+composer-proton-hint = Password hint
+composer-proton-password-caption = Recipients Proton can't encrypt for read it on Proton's site with this password. Tell them the password another way.
+composer-proton-expires = Delete for everyone after
+composer-proton-expires-never = Never
+composer-proton-expires-hour = 1 hour
+composer-proton-expires-day = 1 day
+composer-proton-expires-week = 1 week
+composer-proton-expires-four-weeks = 4 weeks
+composer-proton-summary-both = Password protected, and deletes itself after sending
+composer-proton-summary-password = Password protected for recipients outside Proton
+composer-proton-summary-expires = Deletes itself for everyone after sending

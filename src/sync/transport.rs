@@ -1,4 +1,5 @@
 //! Internal protocol facade for the Manage coordinator.
+pub(crate) use super::imap_context;
 pub(crate) use super::{imap::*, imap_ext::*, imap_extra::*, mime::*, pop::*};
 pub const MAX_MESSAGE: usize = 25 * 1024 * 1024;
 #[cfg(test)]

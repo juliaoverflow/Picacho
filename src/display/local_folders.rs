@@ -2680,7 +2680,7 @@ impl MailApp {
             .gap_2()
             .border_b_1()
             .border_color(rgb(c.border))
-            .child(icon_el("hard-drive", 18., c.accent))
+            .child(icon_el("hard-drive", 18., Hue::Teal.ink(c)))
             .child(
                 div()
                     .text_size(c.ts(16.))

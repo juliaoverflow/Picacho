@@ -53,8 +53,11 @@ mod compose_assist_tests;
 mod contacts;
 #[path = "encryption.rs"]
 mod encryption;
+#[path = "hues.rs"]
+mod hues;
 #[path = "junk.rs"]
 mod junk;
+use hues::{Hue, person_index};
 #[path = "label_colors.rs"]
 mod label_colors;
 #[cfg(test)]
@@ -148,6 +151,9 @@ mod item_editors;
 mod item_editors_tests;
 #[path = "jmap_extras.rs"]
 mod jmap_extras;
+#[cfg(test)]
+#[path = "jmap_extras_tests.rs"]
+mod jmap_extras_tests;
 #[path = "local_folders.rs"]
 mod local_folders;
 /// Settings → Backup & Sync: a calendar, task list, notebook or address book
@@ -164,6 +170,18 @@ mod multi_input;
 mod network;
 #[path = "pim_move.rs"]
 mod pim_move;
+/// A Proton account's Proton Drive files.
+#[path = "proton_drive.rs"]
+mod proton_drive;
+/// A Proton account's Proton Pass items.
+#[path = "proton_pass.rs"]
+mod proton_pass;
+/// A Proton account's security: Sentinel, sessions, the sign-in log, keys,
+/// Key Transparency.
+#[path = "proton_security.rs"]
+mod proton_security;
+#[path = "proton_settings.rs"]
+mod proton_settings;
 /// Contacts' Companies and Keep in Touch.
 #[path = "relationships.rs"]
 mod relationships;
@@ -183,12 +201,15 @@ mod team;
 #[cfg(test)]
 #[path = "team_tests.rs"]
 mod team_tests;
+/// Settings → Calendar for Tuta: subscriptions, default reminders.
+#[path = "tuta_calendars.rs"]
+mod tuta_calendars;
 use composer::{Composer, ComposerDrag, Placement};
 #[path = "ask_inbox.rs"]
 mod ask_inbox;
 #[path = "datetime.rs"]
 mod datetime;
-#[cfg(all(debug_assertions, target_os = "macos"))]
+#[cfg(all(debug_assertions, any(target_os = "macos", target_os = "linux")))]
 #[path = "devdriver.rs"]
 mod devdriver;
 #[path = "filters.rs"]
@@ -301,6 +322,15 @@ mod meetings;
 #[cfg(test)]
 #[path = "pins_tests.rs"]
 mod pins_tests;
+#[cfg(test)]
+#[path = "proton_apps_tests.rs"]
+mod proton_apps_tests;
+#[cfg(test)]
+#[path = "proton_pim_tests.rs"]
+mod proton_pim_tests;
+/// A Proton calendar's public links (Settings → Calendar).
+#[path = "public_links.rs"]
+mod public_links;
 /// The Quick Filter bar above the message list: Unread, Starred, Contacts,
 /// Attachments and Tags toggles and a text filter with its scopes.
 #[path = "quick_filter.rs"]
@@ -727,6 +757,8 @@ struct Colors {
     /// controls a fingertip can hit. Views shared with the desktop size
     /// themselves with `ts` and `field`.
     touch: bool,
+    /// The dark appearance's palette (a theme's colors laid over it).
+    dark: bool,
 }
 impl Colors {
     /// A text size given at the desktop's scale, as drawn here. A phone's
@@ -775,6 +807,7 @@ impl Colors {
                 success: 0x7fcfa3,
                 on_status: 0x1c1f26,
                 touch: false,
+                dark: true,
             }
         } else {
             Self {
@@ -793,6 +826,7 @@ impl Colors {
                 success: 0x2a7a52,
                 on_status: 0xffffff,
                 touch: false,
+                dark: false,
             }
         }
     }
@@ -850,8 +884,8 @@ impl Accent {
     /// 4.5:1 contrast; dark accents are light enough for dark text.
     fn colors(self, dark: bool) -> (u32, u32, u32, u32) {
         match (self, dark) {
-            (Self::Green, false) => (0x246846, 0xdcebe2, 0x2a7650, 0xffffff),
-            (Self::Green, true) => (0x86cfaa, 0x30463b, 0x98ddba, 0x13291e),
+            (Self::Green, false) => (0x1d6b47, 0xdcece3, 0x23794f, 0xffffff),
+            (Self::Green, true) => (0x6fcf9d, 0x2c4138, 0x86dbb0, 0x0f2619),
             (Self::Teal, false) => (0x0b6b70, 0xd6ecec, 0x0f7a80, 0xffffff),
             (Self::Teal, true) => (0x7fd0d0, 0x2b4647, 0x93dcdc, 0x0f2a2b),
             (Self::Blue, false) => (0x2459a8, 0xdde7f6, 0x2c66bd, 0xffffff),
@@ -1494,6 +1528,8 @@ enum Action {
     FindTime(find_time::FindTimeAction),
     /// Meeting polls and booking links (`meetings.rs`).
     Meetings(meetings::MeetingsAction),
+    /// A Proton calendar's public links (`public_links.rs`).
+    PublicLinks(public_links::PublicLinksAction),
     /// Sends the edited event's invitations again (its uid), for guests
     /// the server couldn't reach (RFC 6638 SCHEDULE-STATUS).
     ResendInvitations(String),
@@ -1507,6 +1543,18 @@ enum Action {
     RenameServerIdentity(String, String),
     RemoveServerIdentity(String, String),
     AddServerIdentity(String),
+    /// Opens one (account, identity) in the editor of its Reply-To, Bcc
+    /// and signatures; saves what the editor holds; closes it.
+    EditServerIdentity(String, String),
+    SaveServerIdentity,
+    CloseServerIdentity,
+    /// A JMAP calendar server's addresses for invitations: adds the one in
+    /// the field, names one (its id) as in the field, removes one, makes
+    /// one the default.
+    AddParticipantIdentity,
+    RenameParticipantIdentity(String),
+    RemoveParticipantIdentity(String),
+    DefaultParticipantIdentity(String),
     /// Contacts settings: use this JMAP account's contacts (its id).
     ConnectJmapContacts(String),
     /// Reads one contacts source (its id) again, or disconnects it.
@@ -1533,6 +1581,16 @@ enum Action {
     /// What some servers add (folder and message notes, the filter on
     /// Junk, saved searches on the server, relayed mail, TLS reports).
     ServerExtras(server_extras::ExtraAction),
+    /// Proton's features, and Tuta's shared mailboxes.
+    Proton(proton_settings::ProtonAction),
+    /// A Proton account's security (`proton_security`).
+    ProtonSecurity(proton_security::SecurityAction),
+    /// A Proton account's Proton Drive (`proton_drive`).
+    ProtonDrive(proton_drive::DriveAction),
+    /// A Proton account's Proton Pass (`proton_pass`).
+    ProtonPass(proton_pass::PassAction),
+    /// Tuta's calendar settings (`tuta_calendars`).
+    TutaCalendar(tuta_calendars::TutaCalendarAction),
     /// Team inboxes (`team`).
     Team(team::TeamAction),
     /// Opens (or closes) who a calendar or address book is shared with:
@@ -1916,6 +1974,9 @@ enum Action {
     /// Switches this Gmail or Outlook account (its id) between IMAP and its
     /// provider's API, signing in again in the browser.
     ToggleApi(String),
+    /// Moves this IMAP account (its id) to the JMAP server its IMAP server
+    /// names for the same mailbox (GETJMAPACCESS).
+    SwitchToJmap(String),
     /// Reads this zero-access Pinal account (Open mode) over IMAP with the
     /// app password typed on its page.
     UsePinalAppPassword(String),
@@ -2027,6 +2088,9 @@ enum Action {
     RemoveAttachments(String, Vec<Attachment>, bool),
     /// Shows who an attached message is from, its subject and start.
     PreviewAttachment(usize),
+    /// Keeps an attachment of the open message (its index) in the files
+    /// its JMAP server keeps (FileNode).
+    SaveAttachmentToServer(usize),
     /// Copies the open message into another JMAP account that shares its
     /// sign-in (its id), on the server.
     CopyToJmapAccount(String),
@@ -2259,6 +2323,37 @@ type ThreadRows = (String, u64, Rc<Vec<usize>>);
 
 /// How long typing in the sign-in name field pauses before the name applies.
 const LOGIN_PAUSE: Duration = Duration::from_millis(1500);
+
+/// An account's sign-in fields typed on its page, applied once typed
+/// (`MailApp::login_pending`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SignInField {
+    /// `Account::username`.
+    Login,
+    /// `Account::act_as`.
+    ActAs,
+}
+impl SignInField {
+    fn value(self, a: &Account) -> &str {
+        match self {
+            Self::Login => &a.username,
+            Self::ActAs => &a.act_as,
+        }
+    }
+    fn value_mut(self, a: &mut Account) -> &mut String {
+        match self {
+            Self::Login => &mut a.username,
+            Self::ActAs => &mut a.act_as,
+        }
+    }
+    /// Its place among the account page's fields (`sync_nickname_input`).
+    fn shown_at(self) -> usize {
+        match self {
+            Self::Login => 1,
+            Self::ActAs => 5,
+        }
+    }
+}
 /// A search's results: positions in its list, each with whether only what
 /// its emails say matched.
 type SearchFound = Rc<Vec<(usize, bool)>>;
@@ -2522,6 +2617,8 @@ pub struct MailApp {
     nickname_input: Entity<InputState>,
     /// The account page's sign-in name and Reply-To fields.
     login_input: Entity<InputState>,
+    /// The account page's identity to act as (`Account::act_as`).
+    act_as_input: Entity<InputState>,
     /// A zero-access Pinal account's app password (Open mode), typed on
     /// its page; cleared once used.
     za_password_input: LazyInput,
@@ -2536,10 +2633,10 @@ pub struct MailApp {
     /// Its fields: address, name, Reply-To, server, port, sign-in name,
     /// password, automatic Cc and automatic Bcc.
     identity_inputs: [Entity<InputState>; 9],
-    /// A sign-in name being typed and not yet applied: (account, name).
-    /// Each change signs the account out, so it applies once typing pauses
-    /// or ends, not on every key; see `apply_login`.
-    login_pending: Option<(String, String)>,
+    /// A sign-in field being typed and not yet applied: (account, field,
+    /// value). Each change signs the account out, so it applies once
+    /// typing pauses or ends, not on every key; see `apply_login`.
+    login_pending: Option<(String, SignInField, String)>,
     /// Counts edits of the sign-in name, so only the latest pause applies.
     login_revision: u64,
     /// An account changed in Settings as it is typed (its nickname, its
@@ -2743,6 +2840,13 @@ pub struct MailApp {
     server_order_pending: bool,
     /// Accounts whose servers can't sort so: (account, by a name shown).
     server_order_unsupported: HashSet<(String, bool)>,
+    /// The list its server keeps current (`server_extras::keep_list_live`),
+    /// with a number telling its updates from an earlier one's.
+    live_list: Option<(server_extras::LiveKey, u64)>,
+    live_lists: u64,
+    /// Lists their accounts' servers can't keep current: (account, a
+    /// search rather than an order).
+    live_unsupported: HashSet<(String, bool)>,
     /// Server-side filters by account, as loaded in Settings.
     filters: HashMap<String, filters::FiltersUi>,
     filter_inputs: filters::FilterInputs,
@@ -3235,8 +3339,17 @@ pub struct MailApp {
     /// What each account's Settings page asked its server for, and the
     /// fields for the filter on Junk and relayed domains.
     account_extras: HashMap<String, server_extras::AccountExtras>,
+    /// Proton's settings pages, its reader lines, and Tuta's shared
+    /// mailboxes.
+    proton_ui: proton_settings::ProtonUi,
+    security_ui: proton_security::SecurityUi,
+    drive_ui: proton_drive::DriveUi,
+    pass_ui: proton_pass::PassUi,
+    tuta_calendars: tuta_calendars::TutaCalendarsUi,
     junk_filter_input: LazyInput,
     relay_domains_input: LazyInput,
+    /// A storage limit to set on the server, in MB (SETQUOTA).
+    storage_limit_input: LazyInput,
     /// Messages' notes (ANNOTATE), by message id; the one being edited,
     /// and its field.
     message_notes: HashMap<String, server_extras::NoteState>,
@@ -3370,9 +3483,13 @@ pub struct MailApp {
     free_busy: Option<find_time::FindTime>,
     /// Meeting polls and booking links, as last read (`meetings.rs`).
     meetings: meetings::MeetingsUi,
+    /// The Proton calendar whose public links are open (`public_links.rs`).
+    public_links: public_links::PublicLinksUi,
     held: Option<(String, Vec<crate::manage::backend::HeldSubmission>)>,
     /// A JMAP account's identities on its server, as last loaded.
     server_identities: Option<jmap_extras::ServerIdentities>,
+    /// The server identity open in its editor, with the editor's fields.
+    server_identity_editor: Option<jmap_extras::IdentityEditor>,
     /// Conversations already completed from their servers (thread ids,
     /// `complete_server_thread`).
     threads_completed: std::collections::HashSet<String>,
@@ -3561,6 +3678,8 @@ impl MailApp {
         cx: &mut Context<Self>,
     ) -> Self {
         LazyInput::prepare(window, cx);
+        // Proton's check asked for mid-session may be shown from here on.
+        crate::sync::proton::routing::shows_checks();
         let store = backend.store.clone();
         // The windows' direction, from the language `new_backend` read.
         apply_layout_direction(cx);
@@ -4312,40 +4431,17 @@ impl MailApp {
         }));
         let za_password_input = LazyInput::new(|| ("abcd2345-efgh6789-…").to_string(), true);
         let login_input = input(t!("ui-same-as-the-email-address"), false, window, cx);
-        subscriptions.push(cx.subscribe(&login_input, |this, input, e, cx| {
-            // Applied once typed (a pause, Enter or leaving the field), not
-            // on every key: each change signs the account out, and its
-            // connections would sign in again with half a name, failing
-            // until the server throttles or locks the account.
-            match e {
-                InputEvent::Change => {
-                    let Some(id) = this.nickname_for.clone() else {
-                        return;
-                    };
-                    let value = input.read(cx).value().trim().to_owned();
-                    let saved = this.accounts.iter().find(|a| a.id == id);
-                    if saved.is_none_or(|a| a.username == value) {
-                        this.login_pending = None;
-                        return;
-                    }
-                    this.login_pending = Some((id, value));
-                    this.login_revision += 1;
-                    let revision = this.login_revision;
-                    cx.spawn(async move |this, cx| {
-                        // The executor's timer, which tests can move on.
-                        cx.background_executor().timer(LOGIN_PAUSE).await;
-                        let _ = this.update(cx, |this, cx| {
-                            if this.login_revision == revision {
-                                this.apply_login(cx);
-                            }
-                        });
-                    })
-                    .detach();
-                }
-                InputEvent::PressEnter { .. } | InputEvent::Blur => this.apply_login(cx),
-                _ => {}
-            }
-        }));
+        subscriptions.push(Self::sign_in_text_field(
+            &login_input,
+            SignInField::Login,
+            cx,
+        ));
+        let act_as_input = input(t!("ui-your-own-mailbox"), false, window, cx);
+        subscriptions.push(Self::sign_in_text_field(
+            &act_as_input,
+            SignInField::ActAs,
+            cx,
+        ));
         let reply_to_input = input(
             t!("ui-replies-come-to-the-sending-address"),
             false,
@@ -4750,6 +4846,7 @@ impl MailApp {
             internal_domains_revision: 0,
             nickname_input,
             login_input,
+            act_as_input,
             za_password_input,
             reply_to_input,
             auto_cc_input,
@@ -5000,11 +5097,17 @@ impl MailApp {
             contact_duplicates: None,
             calendar_quota: None,
             account_extras: HashMap::new(),
+            proton_ui: Default::default(),
+            security_ui: Default::default(),
+            drive_ui: Default::default(),
+            pass_ui: Default::default(),
+            tuta_calendars: Default::default(),
             junk_filter_input: LazyInput::new(
                 || (t!("server-extras-filter-name")).to_string(),
                 false,
             ),
             relay_domains_input: LazyInput::new(|| ("example.org").to_string(), false),
+            storage_limit_input: LazyInput::new(|| ("2048").to_string(), false),
             message_notes: HashMap::new(),
             note_editing: None,
             message_note_input: textarea(t!("server-extras-note"), window, cx),
@@ -5125,8 +5228,10 @@ impl MailApp {
             event_server: Default::default(),
             free_busy: None,
             meetings: Default::default(),
+            public_links: Default::default(),
             held: None,
             server_identities: None,
+            server_identity_editor: None,
             threads_completed: Default::default(),
             thread_extras: Default::default(),
             thread_states: Default::default(),
@@ -5178,6 +5283,9 @@ impl MailApp {
             server_order_wake: false,
             server_order_pending: false,
             server_order_unsupported: HashSet::new(),
+            live_list: None,
+            live_lists: 0,
+            live_unsupported: HashSet::new(),
             filters: HashMap::new(),
             filter_inputs,
             org,
@@ -5272,7 +5380,7 @@ impl MailApp {
         this.watch_themes(window, cx);
         // A theme file may have changed while Picacho wasn't running.
         this.publish_theme_accent();
-        #[cfg(all(debug_assertions, target_os = "macos"))]
+        #[cfg(all(debug_assertions, any(target_os = "macos", target_os = "linux")))]
         devdriver::start(window, cx);
         this.watch_inboxes();
         this.sync_contacts_at_start(cx);
@@ -5918,7 +6026,15 @@ impl MailApp {
         }
         drop(drawn);
         LazyInput::realize_all(
-            self.lazy_inputs().into_iter().chain(self.meetings.inputs()),
+            self.lazy_inputs()
+                .into_iter()
+                .chain(self.meetings.inputs())
+                .chain(self.public_links.inputs())
+                .chain(self.proton_ui.inputs())
+                .chain(self.security_ui.inputs())
+                .chain(self.drive_ui.inputs())
+                .chain(self.pass_ui.inputs())
+                .chain(self.tuta_calendars.inputs()),
             w,
             cx,
         );
@@ -5927,7 +6043,7 @@ impl MailApp {
         drawn
     }
     /// The text fields made when first needed (`LazyInput`).
-    fn lazy_inputs(&self) -> [&LazyInput; 40] {
+    fn lazy_inputs(&self) -> [&LazyInput; 41] {
         [
             &self.dav_ui.app_name,
             &self.dav_ui.port,
@@ -5962,6 +6078,7 @@ impl MailApp {
             &self.key_passphrase,
             &self.relay_domains_input,
             &self.remote_sender_input,
+            &self.storage_limit_input,
             &self.share_search,
             &self.task_due,
             &self.task_title,
@@ -8790,6 +8907,11 @@ impl MailApp {
         }
         if let Some(url) = meeting {
             self.join_meeting(&url, cx);
+            return;
+        }
+        // A notice with a web page of its own (Proton's): the page.
+        if let Some(page) = target.page() {
+            cx.open_url(&page);
             return;
         }
         if let Some(reminded) = reminded {
@@ -11679,6 +11801,11 @@ impl MailApp {
             | Action::RenameAddressBook(_)
             | Action::DeleteAddressBook(_)) => self.contacts_action(action, w, cx),
             Action::ServerExtras(action) => self.server_extra_action(action, w, cx),
+            Action::Proton(action) => self.proton_action(action, w, cx),
+            Action::ProtonSecurity(action) => self.security_action(action, w, cx),
+            Action::ProtonDrive(action) => self.drive_action(action, w, cx),
+            Action::ProtonPass(action) => self.pass_action(action, w, cx),
+            Action::TutaCalendar(action) => self.tuta_calendar_action(action, w, cx),
             Action::Team(action) => self.team_action(action, w, cx),
             action @ (Action::OpenSharing(..)
             | Action::CloseSharing
@@ -11692,7 +11819,14 @@ impl MailApp {
             action @ (Action::LoadServerIdentities(_)
             | Action::RenameServerIdentity(..)
             | Action::RemoveServerIdentity(..)
-            | Action::AddServerIdentity(_)) => self.server_identity_action(action, w, cx),
+            | Action::AddServerIdentity(_)
+            | Action::EditServerIdentity(..)
+            | Action::SaveServerIdentity
+            | Action::CloseServerIdentity
+            | Action::AddParticipantIdentity
+            | Action::RenameParticipantIdentity(_)
+            | Action::RemoveParticipantIdentity(_)
+            | Action::DefaultParticipantIdentity(_)) => self.server_identity_action(action, w, cx),
             action @ (Action::ImportKeys
             | Action::CreateKey
             | Action::SetKeyExpiry(_)
@@ -12061,6 +12195,31 @@ impl MailApp {
                                 false,
                                 cx,
                             );
+                            this.refresh(cx);
+                        }
+                        Err(e) => this.notice(format!("{e:#}"), true, cx),
+                    },
+                );
+            }
+            Action::SwitchToJmap(id) => {
+                let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
+                    return;
+                };
+                let cancel = Arc::new(AtomicBool::new(false));
+                self.notice(t!("ui-switching-to-jmap"), false, cx);
+                self.task(
+                    cx,
+                    move |b| b.switch_to_jmap(&a, cancel),
+                    move |this, result, cx| match result {
+                        Ok(next) => {
+                            let id = next.id.clone();
+                            if let Some(a) = this.accounts.iter_mut().find(|a| a.id == next.id) {
+                                *a = next;
+                            }
+                            this.jmap_access.remove(&id);
+                            // Its mail is listed again, the new way.
+                            this.messages.retain(|m| m.account() != id);
+                            this.notice(t!("ui-switched-reading-its-mail-again"), false, cx);
                             this.refresh(cx);
                         }
                         Err(e) => this.notice(format!("{e:#}"), true, cx),
@@ -12972,6 +13131,7 @@ impl MailApp {
                     messages: Vec::new(),
                     action: None,
                     join: None,
+                    link: None,
                 },
                 w,
                 cx,
@@ -13198,6 +13358,7 @@ impl MailApp {
                 self.remove_attachments(id, attachments, detach, cx)
             }
             Action::PreviewAttachment(i) => self.preview_attachment(i, cx),
+            Action::SaveAttachmentToServer(i) => self.save_attachment_to_server(i, cx),
             Action::CheckDelivery => self.check_delivery(cx),
             Action::TrackDelivery(envid) => self.track_delivery(envid, cx),
             Action::CopyToJmapAccount(id) => self.copy_to_jmap_account(id, cx),
@@ -13428,6 +13589,7 @@ impl MailApp {
             Action::Calendar(action) => self.cal_action(action, w, cx),
             Action::FindTime(action) => self.find_time_action(action, w, cx),
             Action::Meetings(action) => self.meetings_action(action, w, cx),
+            Action::PublicLinks(action) => self.public_links_action(action, w, cx),
             Action::Lock(action) => self.lock_action(action, w, cx),
             Action::Tabs(action) => self.tabs_action(action, w, cx),
             Action::Palette(action) => self.palette_action(action, w, cx),
@@ -13939,18 +14101,71 @@ impl MailApp {
             },
         );
     }
-    /// Applies a sign-in name being typed (see `login_pending`): saves it
+    /// A sign-in field (`field`) on the account page: applied once typed
+    /// (a pause, Enter or leaving the field), not on every key: each
+    /// change signs the account out, and its connections would sign in
+    /// again with half a name, failing until the server throttles or
+    /// locks the account.
+    fn sign_in_text_field(
+        input: &Entity<InputState>,
+        field: SignInField,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe(input, move |this, input, e, cx| match e {
+            InputEvent::Change => {
+                let Some(id) = this.nickname_for.clone() else {
+                    return;
+                };
+                let value = input.read(cx).value().trim().to_owned();
+                let saved = this.accounts.iter().find(|a| a.id == id);
+                if saved.is_none_or(|a| field.value(a) == value) {
+                    if this
+                        .login_pending
+                        .as_ref()
+                        .is_some_and(|(_, pending, _)| *pending == field)
+                    {
+                        this.login_pending = None;
+                    }
+                    return;
+                }
+                // Another field's typing applies first.
+                if this
+                    .login_pending
+                    .as_ref()
+                    .is_some_and(|(_, pending, _)| *pending != field)
+                {
+                    this.apply_login(cx);
+                }
+                this.login_pending = Some((id, field, value));
+                this.login_revision += 1;
+                let revision = this.login_revision;
+                cx.spawn(async move |this, cx| {
+                    // The executor's timer, which tests can move on.
+                    cx.background_executor().timer(LOGIN_PAUSE).await;
+                    let _ = this.update(cx, |this, cx| {
+                        if this.login_revision == revision {
+                            this.apply_login(cx);
+                        }
+                    });
+                })
+                .detach();
+            }
+            InputEvent::PressEnter { .. } | InputEvent::Blur => this.apply_login(cx),
+            _ => {}
+        })
+    }
+    /// Applies a sign-in field being typed (see `login_pending`): saves it
     /// and signs the account's connections out, so the next sign in with it.
     fn apply_login(&mut self, cx: &mut Context<Self>) {
-        let Some((id, value)) = self.login_pending.take() else {
+        let Some((id, field, value)) = self.login_pending.take() else {
             return;
         };
         if self
             .accounts
             .iter()
-            .any(|a| a.id == id && a.username != value)
+            .any(|a| a.id == id && field.value(a) != value)
         {
-            self.edit_account(&id, |a| a.username = value, cx);
+            self.edit_account(&id, |a| *field.value_mut(a) = value, cx);
             self.backend.reconnect_later(&id);
         }
     }
@@ -13970,12 +14185,13 @@ impl MailApp {
                     a.reply_to.clone(),
                     a.auto_cc.clone(),
                     a.auto_bcc.clone(),
+                    a.act_as.clone(),
                 ],
             )
         });
         // Leaving the page, or another account's: a name being typed for
         // the one shown before applies now.
-        if self.login_pending.as_ref().map(|(id, _)| id) != shown.as_ref().map(|(id, _)| id) {
+        if self.login_pending.as_ref().map(|(id, _, _)| id) != shown.as_ref().map(|(id, _)| id) {
             self.apply_login(cx);
         }
         // As a nickname or Reply-To being typed for it.
@@ -13988,8 +14204,8 @@ impl MailApp {
         };
         let same = self.nickname_for.as_ref() == Some(&id);
         // What is being typed stays in its field until it applies.
-        if same && let Some((_, typed)) = &self.login_pending {
-            values[1] = typed.clone();
+        if same && let Some((_, field, typed)) = &self.login_pending {
+            values[field.shown_at()] = typed.clone();
         }
         if !same {
             self.nickname_for = Some(id.clone());
@@ -14003,6 +14219,7 @@ impl MailApp {
             self.reply_to_input.clone(),
             self.auto_cc_input.clone(),
             self.auto_bcc_input.clone(),
+            self.act_as_input.clone(),
         ];
         for (input, value) in inputs.iter().zip(values) {
             let current = Self::value(input, cx);
@@ -15642,7 +15859,7 @@ impl MailApp {
                         &m.initials(),
                         self.brand_marks.get(&m.id),
                         36.,
-                        index,
+                        person_index(&m.from),
                         c,
                     ))
                     .when(self.selecting, |d| d.opacity(0.)),
@@ -15807,7 +16024,19 @@ impl MailApp {
                                     } else {
                                         FontWeight::NORMAL
                                     })
-                                    .child(self.hide_codes(m, &m.subject).into_owned()),
+                                    .child(
+                                        match self
+                                            .server_snippet(m)
+                                            .and_then(|f| f.subject.as_ref())
+                                            .and_then(|f| self.marked_text(m, f))
+                                        {
+                                            Some(marked) => marked.into_any_element(),
+                                            None => self
+                                                .hide_codes(m, &m.subject)
+                                                .into_owned()
+                                                .into_any_element(),
+                                        },
+                                    ),
                             )
                             .children(self.row_labels(m, 10., label_colors::ROW_CHIPS))
                             .children(self.row_category(m, 10.))
@@ -15817,7 +16046,7 @@ impl MailApp {
                             .when(m.answered, |d| d.child(icon_el("answered", 13., c.muted)))
                             .when(m.forwarded, |d| d.child(icon_el("forwarded", 13., c.muted)))
                             .when(self.snoozed_until(m).is_some(), |d| {
-                                d.child(icon_el("snooze", 13., c.accent))
+                                d.child(icon_el("snooze", 13., Hue::Violet.ink(c)))
                             })
                             // Waited on for a reply: overdue ones warn.
                             .when_some(self.follow_up_of(m), |d, f| {
@@ -15825,7 +16054,7 @@ impl MailApp {
                                 d.child(icon_el(
                                     "waiting",
                                     13.,
-                                    if overdue { c.danger } else { c.accent },
+                                    if overdue { c.danger } else { Hue::Blue.ink(c) },
                                 ))
                             })
                             .when(self.has_message_note(m), |d| {
@@ -15886,7 +16115,17 @@ impl MailApp {
                                 .truncate()
                                 .text_size(c.ts(12.))
                                 .text_color(rgb(c.muted))
-                                .child(preview(&self.hide_codes(m, &m.snippet))),
+                                .child(
+                                    match self
+                                        .server_snippet(m)
+                                        .and_then(|f| f.preview.as_ref())
+                                        .and_then(|f| self.marked_text(m, f))
+                                    {
+                                        Some(marked) => marked.into_any_element(),
+                                        None => preview(&self.hide_codes(m, &m.snippet))
+                                            .into_any_element(),
+                                    },
+                                ),
                         )
                     }),
             )
@@ -16289,7 +16528,7 @@ impl MailApp {
                     .items_center()
                     .gap_2()
                     .text_size(c.ts(13.))
-                    .child(avatar(&initials(&email), 24., 0, c))
+                    .child(avatar(&initials(&email), 24., person_index(&email), c))
                     .child(div().flex_1().min_w_0().truncate().child(email))
                     .child(self.link("setup-change", t!("ui-change"), Action::SetupBack, cx)),
             );
@@ -18081,6 +18320,7 @@ impl MailApp {
         self.sort_in_background(cx);
         self.judge_in_background(cx);
         self.fetch_server_order(cx);
+        self.keep_list_live(cx);
         if !self.lock.locked
             && let Some(link) = self.pending_link.take()
         {
@@ -19405,18 +19645,8 @@ fn sender_picture(
     }
 }
 fn avatar(initials: &str, size: f32, index: usize, c: Colors) -> Div {
-    let light = [
-        (0xdbe9e1, 0x3b6b51),
-        (0xe1e5ef, 0x52658b),
-        (0xeae1d9, 0x8c674e),
-        (0xe7deed, 0x7f6391),
-        (0xdae7ea, 0x4d7884),
-    ];
-    let (bg, fg) = if c.bg == 0x1c1f26 {
-        (c.raised, c.accent)
-    } else {
-        light[index % light.len()]
-    };
+    let hue = Hue::person(index);
+    let (bg, fg) = (hue.tint(c), hue.ink(c));
     div()
         .size(px(size))
         .flex_shrink_0()
@@ -19688,8 +19918,8 @@ pub fn new_backend(store: Arc<Store>) -> Arc<Backend> {
                 1,
             )
         }
-        crate::manage::backend::ProtonPushed::Notice { from, body } => {
-            crate::display::notify::account_notice(&a.email, &a.id, from, body)
+        crate::manage::backend::ProtonPushed::Notice { from, body, url } => {
+            crate::display::notify::account_notice_at(&a.email, &a.id, from, body, url)
         }
     });
     backend.reconcile_proton_push();
@@ -20777,6 +21007,7 @@ mod tests {
             offline_trim: true,
             proton_events_seconds: 60,
             proton_push: true,
+            proton_alt_routing: false,
             subscribed_only: true,
             pop_delete_after_days: Some(14),
             pop_delete_with_local: true,
@@ -20909,8 +21140,8 @@ mod tests {
     /// that take folders, but not the folder itself, those inside it, nor
     /// where it is; Subscribed shows the server's subscription; with Only
     /// Subscribed Folders, the sidebar and pickers leave out the others;
-    /// and a moved folder is followed to its new path. IMAP folders have
-    /// neither entry.
+    /// and a moved folder is followed to its new path. IMAP folders are
+    /// subscribed to from their menus too, but not moved.
     #[gpui::test]
     fn jmap_folders_move_and_subscribe_from_their_menus(cx: &mut TestAppContext) {
         let (view, cx, _) = two_accounts(cx);
@@ -20934,11 +21165,10 @@ mod tests {
         };
         let receipts = labels(Mailbox::Remote("INBOX/Receipts".into()), cx);
         assert!(
-            !receipts
-                .iter()
-                .any(|l| l == "Move Folder To…" || l == "Subscribed"),
+            !receipts.iter().any(|l| l == "Move Folder To…"),
             "{receipts:?}"
         );
+        assert!(receipts.iter().any(|l| l == "Subscribed"), "{receipts:?}");
         let folder = |name: &str, nestable: bool, subscribed: Option<bool>| RemoteFolder {
             name: name.into(),
             label: name.rsplit('/').next().unwrap().into(),
@@ -22216,6 +22446,7 @@ mod tests {
                     messages: Vec::new(),
                     action: None,
                     join: None,
+                    link: None,
                 },
                 w,
                 cx,

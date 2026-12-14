@@ -169,6 +169,14 @@ pub struct Calendar {
     /// `schedule-calendar-transp`): its events don't make the account busy.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub transparent: bool,
+    /// Reminders new events in it start with (seconds before the start),
+    /// where the server keeps them for the calendar (Tuta's).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub default_alarms: Vec<i64>,
+    /// The address its events are copied from, for a calendar subscribed
+    /// to on the server (Tuta's); read-only here.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub subscribed_from: String,
 }
 fn is_unlimited(l: &dav::CalendarLimits) -> bool {
     *l == dav::CalendarLimits::default()
@@ -289,6 +297,8 @@ pub fn calendars(
         primary: false,
         no_sharing: false,
         transparent: c.transparent,
+        default_alarms: Vec::new(),
+        subscribed_from: String::new(),
     })
     .collect())
 }

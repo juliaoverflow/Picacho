@@ -150,11 +150,25 @@ pub(crate) fn imap_login_interruptible(
     let tap = stream.tap();
     // What the server offers for signing in, asked before the imap crate
     // takes the stream (it has no CAPABILITY before login). IMAP sends no
-    // second greeting after STARTTLS.
-    let (caps, greeting) = pre_auth_capabilities(&mut stream, !a.incoming_starttls)?;
+    // second greeting after STARTTLS (and `starttls` refuses PREAUTH).
+    let hello = pre_auth_capabilities(&mut stream, !a.incoming_starttls)?;
+    let (caps, greeting) = (hello.caps, hello.greeting);
     let binding = stream.binding();
     let mut client = imap::Client::new(stream);
     client.greeting_read = true;
+    // RFC 9051 §7.1.4: signed in already by other means (often the TLS
+    // client certificate). Nothing is sent: no password, no token.
+    if hello.preauth {
+        let mut session = client.preauthenticated();
+        let heard = Heard {
+            host: &a.incoming_host,
+            port: a.incoming_port,
+            before_login: &caps,
+            greeting: greeting.as_deref(),
+        };
+        prepare(&mut session, &compressing, &heard)?;
+        return Ok((session, interrupter, tap));
+    }
     let offered = auth_mechanisms(&caps);
     let initial_response = initial_response_allowed(&caps);
     let credentials = |user: &str, secret: &str| sasl::Credentials {
@@ -165,8 +179,19 @@ pub(crate) fn imap_login_interruptible(
         binding: binding.clone(),
         service: "imap",
     };
+    // The identity acted as (a shared mailbox), where the account sets
+    // one: only mechanisms that carry it are used.
+    let authzid = a.authzid();
+    let acting = !authzid.is_empty();
     let authenticate = |client, mechanism, credentials| {
-        authenticate(client, mechanism, credentials, initial_response)
+        authenticate(client, mechanism, credentials, authzid, initial_response)
+    };
+    let cant_act = || {
+        anyhow::anyhow!(t!(
+            "sync-sasl-no-sign-in-can-act-as",
+            host = a.incoming_host.as_str(),
+            name = authzid
+        ))
     };
     // What the server answers signing in, for a referral elsewhere (RFC
     // 2221 `[REFERRAL imap://…]`), which the imap crate drops.
@@ -175,14 +200,14 @@ pub(crate) fn imap_login_interruptible(
         && Mechanism::choose(&[Mechanism::External], offered.iter().map(String::as_str)).is_some()
     {
         // The client certificate signs in (RFC 4422 Appendix A), as
-        // itself: no authorization identity, and no password.
+        // itself (or the identity acted as), and no password.
         authenticate(client, Mechanism::External, credentials("", ""))
     } else if a.kerberos {
         // Kerberos only: never a password, and never another mechanism.
         // Bound to the TLS channel (GS2-KRB5-PLUS) where there is one, as
         // SMTP and ManageSieve do.
         match Mechanism::choose_bound(
-            &sasl::KERBEROS_ORDER,
+            &Mechanism::acting_order(&sasl::KERBEROS_ORDER, acting),
             offered.iter().map(String::as_str),
             !binding.is_empty(),
         ) {
@@ -194,27 +219,27 @@ pub(crate) fn imap_login_interruptible(
         }
     } else if a.oauth {
         // XOAUTH2 when the server lists neither: Gmail and Outlook take it.
-        let mechanism = Mechanism::choose(&sasl::TOKEN_ORDER, offered.iter().map(String::as_str))
-            .unwrap_or(Mechanism::XOAuth2);
+        // Acting as another identity needs OAUTHBEARER, which carries it.
+        let mechanism = match Mechanism::choose(
+            &Mechanism::acting_order(&sasl::TOKEN_ORDER, acting),
+            offered.iter().map(String::as_str),
+        ) {
+            Some(mechanism) => mechanism,
+            None if acting => return Err(cant_act()),
+            None => Mechanism::XOAuth2,
+        };
         // An organization's servers may know people by a user name.
         let user = if a.sso.is_some() { a.login() } else { &a.email };
         authenticate(client, mechanism, credentials(user, &s.access_token))
-    } else if let Some(mechanism) = Mechanism::choose_bound(
-        &sasl::SCRAM_ORDER,
-        offered.iter().map(String::as_str),
-        !binding.is_empty(),
-    ) {
-        authenticate(client, mechanism, credentials(a.login(), &s.password))
-    } else if !caps.iter().any(|c| c == "LOGINDISABLED") {
-        client
-            .login(a.login(), &s.password)
-            .map_err(|(e, _)| e.into())
     } else {
-        match Mechanism::choose(
-            &[Mechanism::Plain, Mechanism::Login, Mechanism::CramMd5],
-            offered.iter().map(String::as_str),
-        ) {
-            Some(mechanism) => authenticate(client, mechanism, credentials(a.login(), &s.password)),
+        match password_sign_in(a.login(), &caps, !binding.is_empty(), acting) {
+            Some(PasswordSignIn::Login) => client
+                .login(a.login(), &s.password)
+                .map_err(|(e, _)| e.into()),
+            Some(PasswordSignIn::Sasl(mechanism)) => {
+                authenticate(client, mechanism, credentials(a.login(), &s.password))
+            }
+            None if acting => return Err(cant_act()),
             None => bail!(t!(
                 "sync-imap-offers-no-sign-in-method-picacho",
                 host = a.incoming_host
@@ -305,18 +330,27 @@ fn prepare(
     if id {
         optional(session.run_command_and_check_ok(CLIENT_ID))?;
     }
-    // RFC 5255: the server's alerts and refusals, which Picacho shows as
-    // they come, in the interface's language where it has it.
-    if language {
-        super::imap_extra::set_language(session, crate::i18n::language())?;
-    }
-    // RFC 5255 §4.7: searches compare text as Unicode, without case.
-    if comparator {
-        super::imap_extra::use_unicode_comparator(session)?;
-    }
+    speak_the_language(session, language, comparator)?;
     if deflate && optional(session.run_command_and_check_ok("COMPRESS DEFLATE"))? {
         // Both directions are compressed from the next byte on.
         compressing.store(true, std::sync::atomic::Ordering::Release);
+    }
+    Ok(())
+}
+/// RFC 5255: the server's alerts and refusals, which Picacho shows as
+/// they come, in the interface's language where it has it (`language`),
+/// and searches comparing text as Unicode, without case (`comparator`,
+/// §4.7).
+pub(crate) fn speak_the_language(
+    session: &mut ImapSession,
+    language: bool,
+    comparator: bool,
+) -> Result<()> {
+    if language {
+        super::imap_extra::set_language(session, crate::i18n::language())?;
+    }
+    if comparator {
+        super::imap_extra::use_unicode_comparator(session)?;
     }
     Ok(())
 }
@@ -373,19 +407,71 @@ impl imap::Authenticator for Sasl {
         }
     }
 }
-/// Signs in with AUTHENTICATE and a SASL mechanism.
-fn authenticate(
-    client: imap::Client<ImapStream>,
+/// How a password account signs in, of what a server offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PasswordSignIn {
+    Sasl(Mechanism),
+    /// IMAP's own LOGIN command.
+    Login,
+}
+/// How an account signing in as `login` with a password does, of what
+/// a server listing `caps` (uppercase) offers; `bound` where the TLS
+/// channel's binding is known (for the -PLUS forms). ANONYMOUS (RFC 4505)
+/// for the user `anonymous` where offered; then SCRAM; then LOGIN unless
+/// the server disables it; then PLAIN, LOGIN, NTLM and CRAM-MD5. `acting`
+/// for another identity (`Account::act_as`): SCRAM, then PLAIN, the ones
+/// that carry it (IMAP's LOGIN can't). `None` where nothing offered can
+/// be used.
+pub(crate) fn password_sign_in(
+    login: &str,
+    caps: &[String],
+    bound: bool,
+    acting: bool,
+) -> Option<PasswordSignIn> {
+    let offered = auth_mechanisms(caps);
+    let offered = || offered.iter().map(String::as_str);
+    if acting {
+        return Mechanism::choose_bound(&sasl::SCRAM_ORDER, offered(), bound)
+            .or_else(|| Mechanism::choose(&[Mechanism::Plain], offered()))
+            .map(PasswordSignIn::Sasl);
+    }
+    if login.trim().eq_ignore_ascii_case("anonymous")
+        && let Some(m) = Mechanism::choose(&[Mechanism::Anonymous], offered())
+    {
+        return Some(PasswordSignIn::Sasl(m));
+    }
+    if let Some(m) = Mechanism::choose_bound(&sasl::SCRAM_ORDER, offered(), bound) {
+        return Some(PasswordSignIn::Sasl(m));
+    }
+    if !caps.iter().any(|c| c == "LOGINDISABLED") {
+        return Some(PasswordSignIn::Login);
+    }
+    Mechanism::choose(
+        &[
+            Mechanism::Plain,
+            Mechanism::Login,
+            Mechanism::Ntlm,
+            Mechanism::CramMd5,
+        ],
+        offered(),
+    )
+    .map(PasswordSignIn::Sasl)
+}
+/// A SASL exchange for `mechanism` ready to go: the authenticator, and
+/// AUTHENTICATE's argument (the mechanism's name, and with SASL-IR,
+/// `initial_response`, its first message: "=" when empty).
+fn sasl_start(
     mechanism: Mechanism,
     credentials: sasl::Credentials,
+    authzid: &str,
     initial_response: bool,
-) -> Result<ImapSession> {
+) -> Result<(Sasl, String)> {
     let auth = Sasl {
-        exchange: std::cell::RefCell::new(sasl::Exchange::new(mechanism, credentials)),
+        exchange: std::cell::RefCell::new(
+            sasl::Exchange::new(mechanism, credentials).acting_as(authzid),
+        ),
         failed: std::cell::RefCell::new(None),
     };
-    // With SASL-IR the client's first message follows the mechanism's name
-    // ("=" when empty); the imap crate sends the command as given.
     let first = if initial_response {
         let first = auth.exchange.borrow_mut().initial();
         first.map_err(|e| e.context(crate::manage::status::AccessFailure::Authentication))?
@@ -397,65 +483,176 @@ fn authenticate(
         Some(first) => format!("{} {}", mechanism.name(), sasl::encode(&first)),
         None => mechanism.name().to_owned(),
     };
-    let result = client.authenticate(command, &auth);
+    Ok((auth, command))
+}
+/// How a SASL exchange the server answered (`result`) came out: a step
+/// that failed here, the server's refusal (with a token's reason), or
+/// accepted, which SCRAM's server must also have proved itself in.
+fn sasl_end(auth: &Sasl, result: imap::error::Result<()>) -> Result<()> {
     if let Some(e) = auth.failed.borrow_mut().take() {
         return Err(e.context(crate::manage::status::AccessFailure::Authentication));
     }
-    let mut session = match result {
-        Ok(session) => session,
-        Err((e, _)) => {
-            let reason = auth.exchange.borrow().refusal().map(str::to_owned);
-            let e = anyhow::Error::new(e);
-            return Err(match reason {
-                Some(reason) => e.context(t!(
-                    "sync-imap-the-server-refused-the-token",
-                    reason = reason
-                )),
-                None => e,
-            });
+    if let Err(e) = result {
+        let reason = auth.exchange.borrow().refusal().map(str::to_owned);
+        let e = anyhow::Error::new(e);
+        return Err(match reason {
+            Some(reason) => e.context(t!(
+                "sync-imap-the-server-refused-the-token",
+                reason = reason
+            )),
+            None => e,
+        });
+    }
+    auth.exchange
+        .borrow_mut()
+        .finish(None)
+        .map_err(|e| e.context(crate::manage::status::AccessFailure::Authentication))
+}
+/// Signs in with AUTHENTICATE and a SASL mechanism, acting as `authzid`
+/// where it isn't empty.
+fn authenticate(
+    client: imap::Client<ImapStream>,
+    mechanism: Mechanism,
+    credentials: sasl::Credentials,
+    authzid: &str,
+    initial_response: bool,
+) -> Result<ImapSession> {
+    let (auth, command) = sasl_start(mechanism, credentials, authzid, initial_response)?;
+    let (mut session, result) = match client.authenticate(command, &auth) {
+        Ok(session) => (Some(session), Ok(())),
+        Err((e, _)) => (None, Err(e)),
+    };
+    if let Err(e) = sasl_end(&auth, result) {
+        if let Some(mut session) = session.take() {
+            let _ = session.logout();
+        }
+        return Err(e);
+    }
+    session.context(t!("sync-imap-imap-authentication-failed"))
+}
+/// Signs a session in again after UNAUTHENTICATE (RFC 8437 §3) as a
+/// new connection would: what the server offers now (CAPABILITY, which
+/// may differ once signed out), the same choice of mechanism
+/// (`password_sign_in`), SASL-IR where offered, and the connection's own
+/// channel binding for SCRAM-PLUS and NTLM; acting as `authzid` where it
+/// isn't empty.
+pub(crate) fn sign_in_session(
+    session: &mut ImapSession,
+    user: &str,
+    authzid: &str,
+    password: &str,
+    host: &str,
+    port: u16,
+) -> Result<()> {
+    let caps: Vec<String> = session
+        .capabilities()?
+        .iter()
+        .map(|c| match c {
+            imap_proto::Capability::Imap4rev1 => "IMAP4REV1".to_owned(),
+            imap_proto::Capability::Auth(m) => format!("AUTH={}", m.to_ascii_uppercase()),
+            imap_proto::Capability::Atom(a) => a.to_ascii_uppercase(),
+        })
+        .collect();
+    let binding = session.get_ref().binding();
+    let sign_in = password_sign_in(user, &caps, !binding.is_empty(), !authzid.is_empty())
+        .with_context(|| {
+            if authzid.is_empty() {
+                t!("sync-imap-offers-no-sign-in-method-picacho", host = host)
+            } else {
+                t!(
+                    "sync-sasl-no-sign-in-can-act-as",
+                    host = host,
+                    name = authzid
+                )
+            }
+        })?;
+    let result = match sign_in {
+        PasswordSignIn::Login => session.login(user, password).map_err(anyhow::Error::new),
+        PasswordSignIn::Sasl(mechanism) => {
+            let credentials = sasl::Credentials {
+                user: user.to_owned(),
+                secret: password.to_owned(),
+                host: host.to_owned(),
+                port,
+                binding,
+                service: "imap",
+            };
+            let (auth, command) = sasl_start(
+                mechanism,
+                credentials,
+                authzid,
+                initial_response_allowed(&caps),
+            )?;
+            let result = session.authenticate(command, &auth);
+            sasl_end(&auth, result)
         }
     };
-    // SCRAM: the server must also have proved it knows the password.
-    if let Err(e) = auth.exchange.borrow_mut().finish(None) {
-        let _ = session.logout();
-        return Err(e.context(crate::manage::status::AccessFailure::Authentication));
+    result.map_err(|e| {
+        e.context(crate::manage::status::AccessFailure::Authentication)
+            .context(t!("sync-imap-imap-authentication-failed"))
+    })
+}
+/// What a server said before signing in.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Hello {
+    /// Its capabilities (uppercase).
+    caps: Vec<String>,
+    /// Its greeting's text, where it sent one.
+    greeting: Option<String>,
+    /// It greeted with PREAUTH: the session is signed in already.
+    preauth: bool,
+}
+/// How a server greets a new connection (RFC 9051 §7.1): ready to sign in
+/// (`* OK`), signed in already (`* PREAUTH`, `Some(true)`), or neither
+/// (`* BYE`, or anything else).
+fn greeting_kind(hello: &str) -> Option<bool> {
+    let word = |w: &str| {
+        hello
+            .get(2..2 + w.len())
+            .is_some_and(|g| g.eq_ignore_ascii_case(w))
+            && hello
+                .as_bytes()
+                .get(2 + w.len())
+                .is_none_or(|b| matches!(b, b' ' | b'\r' | b'\n'))
+    };
+    if !hello.starts_with("* ") {
+        return None;
     }
-    Ok(session)
+    if word("OK") {
+        Some(false)
+    } else if word("PREAUTH") {
+        Some(true)
+    } else {
+        None
+    }
 }
 /// The greeting (unless already read, after STARTTLS) and CAPABILITY,
 /// before signing in, read straight from the stream so nothing is left
-/// buffered for the imap crate. Capabilities in uppercase.
-/// The server's capabilities before signing in (uppercase), and its
-/// greeting's text where it sent one.
-fn pre_auth_capabilities(
-    stream: &mut ImapStream,
-    greeting: bool,
-) -> Result<(Vec<String>, Option<String>)> {
+/// buffered for the imap crate.
+fn pre_auth_capabilities(stream: &mut ImapStream, greeting: bool) -> Result<Hello> {
     use std::io::Write;
     let words = |text: &str| -> Vec<String> {
         text.split_ascii_whitespace()
             .map(str::to_ascii_uppercase)
             .collect()
     };
-    let mut said = None;
+    let mut out = Hello::default();
     if greeting {
         let hello = read_line(stream)?;
-        ensure!(
-            hello.starts_with("* OK") && !hello.starts_with("* OKAY"),
-            t!("sync-imap-imap-server-rejected-connection")
-        );
-        said = Some(greeting_text(&hello));
+        out.preauth = greeting_kind(&hello)
+            .with_context(|| t!("sync-imap-imap-server-rejected-connection"))?;
+        out.greeting = Some(greeting_text(&hello));
         // Servers often list their capabilities in the greeting.
         if let Some((listed, _)) = hello
             .split_once("[CAPABILITY ")
             .and_then(|(_, rest)| rest.split_once(']'))
         {
-            return Ok((words(listed), said));
+            out.caps = words(listed);
+            return Ok(out);
         }
     }
     stream.write_all(b"p0 CAPABILITY\r\n")?;
     stream.flush()?;
-    let mut caps = Vec::new();
     loop {
         let reply = read_line(stream)?;
         if let Some(rest) = reply.strip_prefix("p0 ") {
@@ -463,16 +660,27 @@ fn pre_auth_capabilities(
                 rest.starts_with("OK"),
                 t!("sync-imap-the-imap-server-refused-capability")
             );
-            return Ok((caps, said));
+            return Ok(out);
         }
         if let Some(listed) = reply.strip_prefix("* CAPABILITY ") {
-            caps.extend(words(listed));
+            out.caps.extend(words(listed));
         }
     }
 }
-/// A greeting's text: past `* OK` and a response code (`[CAPABILITY …]`).
+/// A greeting's text: past `* OK` (or `* PREAUTH`) and a response code
+/// (`[CAPABILITY …]`).
 fn greeting_text(hello: &str) -> String {
-    let rest = hello.strip_prefix("* OK").unwrap_or(hello).trim_start();
+    let rest = hello.strip_prefix("* ").unwrap_or(hello);
+    let rest = match rest.split_once(' ') {
+        Some((word, after))
+            if word.eq_ignore_ascii_case("OK") || word.eq_ignore_ascii_case("PREAUTH") =>
+        {
+            after
+        }
+        None if rest.eq_ignore_ascii_case("OK") || rest.eq_ignore_ascii_case("PREAUTH") => "",
+        _ => rest,
+    }
+    .trim_start();
     let rest = match rest.strip_prefix('[').and_then(|r| r.split_once(']')) {
         Some((_, after)) => after,
         None => rest,
@@ -572,6 +780,11 @@ pub(crate) struct ListOptions {
     pub(crate) subscribed_only: bool,
     /// RETURN options may be used (LIST-EXTENDED, RFC 5258).
     pub(crate) list_extended: bool,
+    /// Mailboxes kept on other servers are listed too (MAILBOX-REFERRALS,
+    /// RFC 2193): with LIST-EXTENDED's REMOTE selection option (RFC 5258
+    /// §3.1), else RLIST and RLSUB. They're marked `\\Remote` where the
+    /// server says; opening one names its server.
+    pub(crate) mailbox_referrals: bool,
 }
 
 /// A folder's counters from the listing (LIST-STATUS).
@@ -589,6 +802,9 @@ pub(crate) struct FolderStatus {
 /// Picacho's own mark on a listed folder that isn't shown (an
 /// unsubscribed one): never an attribute a server sends.
 const HIDDEN: &str = "\\PicachoHidden";
+/// Picacho's own mark on every folder of a listing that said which are
+/// subscribed to (`\Subscribed`): without it, nothing is known of them.
+const SUBSCRIPTIONS_KNOWN: &str = "\\PicachoSubscriptionsKnown";
 
 /// Every mailbox on the server, also in the namespaces `others` names
 /// (other users' and shared folders, where the server doesn't list them
@@ -602,13 +818,16 @@ pub(crate) fn list_full(
 ) -> Result<(Vec<Name>, std::collections::HashMap<String, FolderStatus>)> {
     // RETURN options are LIST-EXTENDED syntax (RFC 5258), which LIST-STATUS
     // implies (RFC 5819). Without it, SPECIAL-USE attributes come in the
-    // plain LIST reply (RFC 6154 §2) and subscriptions from LSUB.
+    // plain LIST reply (RFC 6154 §2) and subscriptions from LSUB, asked
+    // only for Only Subscribed Folders (elsewhere they're asked when shown:
+    // `subscribed_names`).
     let extended = options.list_extended || options.list_status;
     let mut base = Vec::new();
     if options.special_use && extended {
         base.push("SPECIAL-USE".to_owned());
     }
-    if options.subscribed_only && extended {
+    // Free with the listing: each folder's Subscribed check is right.
+    if extended {
         base.push("SUBSCRIBED".to_owned());
     }
     let status_items = |mailbox_id: bool| {
@@ -629,14 +848,15 @@ pub(crate) fn list_full(
         }
         all.join(" ")
     };
+    let remote = Remote::of(options);
     let mut returns = returns_with(options.objectid);
-    let (mut names, mut status) = match list_pattern(session, "*", &returns) {
+    let (mut names, mut status) = match list_pattern(session, "*", &returns, remote) {
         // A server listing OBJECTID should take MAILBOXID in a STATUS
         // (RFC 8474 §4.1); one that refuses it in LIST-STATUS is asked
         // again without it, as servers without OBJECTID are.
         Err(e) if options.list_status && options.objectid && refused(&e) => {
             returns = returns_with(false);
-            list_pattern(session, "*", &returns)?
+            list_pattern(session, "*", &returns, remote)?
         }
         result => result?,
     };
@@ -646,7 +866,7 @@ pub(crate) fn list_full(
         }
         // A namespace the server lists apart; one it refuses is skipped.
         let pattern = format!("{prefix}*");
-        let Ok((more, counted)) = list_pattern(session, &pattern, &returns) else {
+        let Ok((more, counted)) = list_pattern(session, &pattern, &returns, remote) else {
             continue;
         };
         for n in more {
@@ -656,7 +876,7 @@ pub(crate) fn list_full(
         }
         status.extend(counted);
     }
-    if options.subscribed_only {
+    if extended || options.subscribed_only {
         let subscribed: std::collections::HashSet<String> = if extended {
             names
                 .iter()
@@ -664,18 +884,36 @@ pub(crate) fn list_full(
                 .map(|n| n.name.clone())
                 .collect()
         } else {
-            session
-                .lsub(Some(""), Some("*"))?
-                .iter()
-                .map(|n| n.name().to_owned())
+            // Never rev2 here: rev2 has LIST-EXTENDED.
+            subscribed_names(session, false, options.mailbox_referrals)?
+                .into_iter()
                 .collect()
         };
+        mark_subscribed(&mut names, &subscribed);
+    }
+    if options.subscribed_only {
+        let subscribed: std::collections::HashSet<String> = names
+            .iter()
+            .filter(|n| n.has("\\Subscribed"))
+            .map(|n| n.name.clone())
+            .collect();
         let any = custom_folders(&names)
             .iter()
             .any(|f| subscribed.contains(&f.name));
         if any {
+            // A folder holding subscribed ones stays, to hold them
+            // (RECURSIVEMATCH's CHILDINFO, RFC 5258 §3.5), as the server
+            // says where it can.
+            let holding = if extended {
+                children_subscribed(session, options.mailbox_referrals).unwrap_or_default()
+            } else {
+                Default::default()
+            };
             for n in &mut names {
-                if !subscribed.contains(&n.name) && !n.name.eq_ignore_ascii_case("INBOX") {
+                if !subscribed.contains(&n.name)
+                    && !holding.contains(&n.name)
+                    && !n.name.eq_ignore_ascii_case("INBOX")
+                {
                     n.attributes.push(HIDDEN.to_owned());
                 }
             }
@@ -694,6 +932,121 @@ pub(crate) fn list_full(
     ))
 }
 
+/// The mailboxes subscribed to (LSUB), as the server names them on the
+/// wire. LSUB is IMAP4rev1's; a session in IMAP4rev2 (`rev2`) asks
+/// `LIST (SUBSCRIBED)` instead (RFC 9051 dropped LSUB). With `remote`
+/// (MAILBOX-REFERRALS, RFC 2193), those on other servers too: `LIST
+/// (SUBSCRIBED REMOTE)` (RFC 5258 §3.1), else RLSUB.
+pub(crate) fn subscribed_names(
+    session: &mut ImapSession,
+    rev2: bool,
+    remote: bool,
+) -> Result<Vec<String>> {
+    if rev2 {
+        let selection = if remote {
+            "SUBSCRIBED REMOTE"
+        } else {
+            "SUBSCRIBED"
+        };
+        let (names, _) = list_selected(session, selection)?;
+        return Ok(names
+            .into_iter()
+            .filter(|n| !n.has("NonExistent"))
+            .map(|n| n.name)
+            .collect());
+    }
+    if remote {
+        let data = session.run_command_and_read_response("RLSUB \"\" \"*\"")?;
+        let (names, _) = list_reply(&data)?;
+        return Ok(names.into_iter().map(|n| n.name).collect());
+    }
+    Ok(session
+        .lsub(Some(""), Some("*"))?
+        .iter()
+        .map(|n| n.name().to_owned())
+        .collect())
+}
+/// The folders that aren't subscribed to but hold ones that are (LIST
+/// `(SUBSCRIBED RECURSIVEMATCH)`, RFC 5258 §3.5: such a folder comes
+/// without `\\Subscribed`, with `("CHILDINFO" ("SUBSCRIBED"))`), as the
+/// server names them on the wire. With `remote`, also on other servers.
+fn children_subscribed(
+    session: &mut ImapSession,
+    remote: bool,
+) -> Result<std::collections::HashSet<String>> {
+    let selection = if remote {
+        "SUBSCRIBED REMOTE RECURSIVEMATCH"
+    } else {
+        "SUBSCRIBED RECURSIVEMATCH"
+    };
+    let data = session.run_command_and_read_response(format!("LIST ({selection}) \"\" \"*\""))?;
+    Ok(list_children_subscribed(&data))
+}
+/// The names a LIST reply gives CHILDINFO's SUBSCRIBED (RFC 5258 §3.5).
+/// Read from the reply's text: the parser passes LIST-EXTENDED's data
+/// over (Picacho-Patches' imap-proto 0016).
+fn list_children_subscribed(data: &[u8]) -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    for reply in untagged_replies(data) {
+        let Some(rest) = reply
+            .get(..5)
+            .filter(|w| w.eq_ignore_ascii_case("LIST "))
+            .map(|_| &reply[5..])
+        else {
+            continue;
+        };
+        let words = tokens(rest);
+        // `(attributes)`, the delimiter, the name, then the extended data.
+        let Some(close) = words.iter().position(|t| *t == Token::Close) else {
+            continue;
+        };
+        let Some(Token::Text(name)) = words.get(close + 2) else {
+            continue;
+        };
+        let extended = &words[(close + 3).min(words.len())..];
+        let childinfo = extended.windows(3).any(|w| {
+            matches!(&w[0], Token::Text(t) if t.eq_ignore_ascii_case("CHILDINFO"))
+                && w[1] == Token::Open
+                && matches!(&w[2], Token::Text(t) if t.eq_ignore_ascii_case("SUBSCRIBED"))
+        });
+        if childinfo {
+            out.insert(name.clone());
+        }
+    }
+    out
+}
+/// How a listing finds mailboxes on other servers (`ListOptions::
+/// mailbox_referrals`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Remote {
+    /// They aren't asked for.
+    No,
+    /// LIST-EXTENDED's REMOTE selection option (RFC 5258 §3.1).
+    Selection,
+    /// RLIST (RFC 2193 §4.1), without LIST-EXTENDED.
+    Rlist,
+}
+impl Remote {
+    fn of(options: &ListOptions) -> Self {
+        if !options.mailbox_referrals {
+            Self::No
+        } else if options.list_extended || options.list_status {
+            Self::Selection
+        } else {
+            Self::Rlist
+        }
+    }
+}
+/// Marks `names` as a listing that says which are subscribed to: those in
+/// `subscribed` get `\Subscribed` (LSUB's, where the listing lacks it).
+fn mark_subscribed(names: &mut [Name], subscribed: &std::collections::HashSet<String>) {
+    for n in names {
+        if subscribed.contains(&n.name) && !n.has("Subscribed") {
+            n.attributes.push("\\Subscribed".to_owned());
+        }
+        n.attributes.push(SUBSCRIPTIONS_KNOWN.to_owned());
+    }
+}
 /// Whether `error` is the server answering NO or BAD to the command,
 /// rather than the connection failing: the session can still be used.
 fn refused(error: &anyhow::Error) -> bool {
@@ -713,13 +1066,32 @@ fn attribute_text(a: &imap::types::NameAttribute<'_>) -> String {
     }
 }
 /// The mailboxes `pattern` matches, with `returns` (RETURN options, empty
-/// for none) and the counters LIST-STATUS sends with them. Wire names.
+/// for none) and the counters LIST-STATUS sends with them; those on other
+/// servers too as `remote` says. Wire names.
 fn list_pattern(
     session: &mut ImapSession,
     pattern: &str,
     returns: &str,
+    remote: Remote,
 ) -> Result<(Vec<Name>, std::collections::HashMap<String, FolderStatus>)> {
-    let mut status = std::collections::HashMap::new();
+    let status = std::collections::HashMap::new();
+    if remote == Remote::Rlist {
+        let data =
+            session.run_command_and_read_response(format!("RLIST \"\" {}", quote(pattern)?))?;
+        return list_reply(&data);
+    }
+    if remote == Remote::Selection {
+        let returns = if returns.is_empty() {
+            String::new()
+        } else {
+            format!(" RETURN ({returns})")
+        };
+        let data = session.run_command_and_read_response(format!(
+            "LIST (REMOTE) \"\" {}{returns}",
+            quote(pattern)?
+        ))?;
+        return list_reply(&data);
+    }
     if returns.is_empty() {
         return Ok((
             session
@@ -738,8 +1110,37 @@ fn list_pattern(
         "LIST \"\" {} RETURN ({returns})",
         quote(pattern)?
     ))?;
+    list_reply(&data)
+}
+/// Only the mailboxes with a special use (LIST's SPECIAL-USE selection
+/// option, RFC 6154 §3, with LIST-EXTENDED), with their attributes, as the
+/// cache names them: the standard folders without listing every folder.
+pub(crate) fn special_use_names(session: &mut ImapSession, utf8: bool) -> Result<Vec<Name>> {
+    let data = session
+        .run_command_and_read_response("LIST (SPECIAL-USE) \"\" \"*\" RETURN (SPECIAL-USE)")?;
+    let (names, _) = list_reply(&data)?;
+    Ok(names
+        .into_iter()
+        .map(|n| Name {
+            name: super::imap_ext::cache_name(&n.name, utf8),
+            ..n
+        })
+        .collect())
+}
+/// Every mailbox the LIST-EXTENDED selection option `selection` picks
+/// (`LIST (SUBSCRIBED) "" "*"`, RFC 5258 §3.1). Wire names.
+fn list_selected(
+    session: &mut ImapSession,
+    selection: &str,
+) -> Result<(Vec<Name>, std::collections::HashMap<String, FolderStatus>)> {
+    let data = session.run_command_and_read_response(format!("LIST ({selection}) \"\" \"*\""))?;
+    list_reply(&data)
+}
+/// The mailboxes and counters of a LIST reply.
+fn list_reply(data: &[u8]) -> Result<(Vec<Name>, std::collections::HashMap<String, FolderStatus>)> {
+    let mut status = std::collections::HashMap::new();
     let mut names = Vec::new();
-    for response in responses(&data)? {
+    for response in responses(data)? {
         match response {
             imap_proto::Response::MailboxData(imap_proto::MailboxDatum::List {
                 flags,
@@ -798,14 +1199,31 @@ const STANDARD_NAMES: [&str; 14] = [
     "Archives",
     "Outbox",
 ];
+/// `custom_folders` without those Only Subscribed Folders leaves out: the
+/// folders checked and searched with the rest.
+pub(crate) fn shown_folders(names: &[Name]) -> Vec<RemoteFolder> {
+    let hidden: std::collections::HashSet<&str> = names
+        .iter()
+        .filter(|n| n.has(HIDDEN))
+        .map(|n| n.name.as_str())
+        .collect();
+    let mut out = custom_folders(names);
+    if !hidden.is_empty() {
+        out.retain(|f| !hidden.contains(f.name.as_str()));
+    }
+    out
+}
 /// Folders shown beneath the inbox: everything selectable that is not one of
-/// the standard mailboxes, nested by the server's hierarchy delimiter.
+/// the standard mailboxes, nested by the server's hierarchy delimiter,
+/// with whether each is subscribed to where the listing said. Folders
+/// Only Subscribed Folders leaves out are here too, for the window to
+/// leave out (and Settings to offer), as JMAP's are.
 pub(crate) fn custom_folders(names: &[Name]) -> Vec<RemoteFolder> {
     let mut out: Vec<RemoteFolder> = names
         .iter()
         // Placeholders in the hierarchy can't be opened: \\Noselect, and
         // \\NonExistent from servers with LIST-EXTENDED.
-        .filter(|n| !n.has("NoSelect") && !n.has("NonExistent") && !n.has(HIDDEN))
+        .filter(|n| !n.has("NoSelect") && !n.has("NonExistent"))
         .filter(|n| !STANDARD_ATTRIBUTES.iter().any(|a| n.has(a)))
         .filter(|n| !gmail_system(&n.name))
         .filter_map(|n| {
@@ -826,7 +1244,7 @@ pub(crate) fn custom_folders(names: &[Name]) -> Vec<RemoteFolder> {
                 label: decode_name(leaf),
                 depth: parts.len() - 1,
                 nestable: n.nestable(),
-                subscribed: None,
+                subscribed: n.has(SUBSCRIPTIONS_KNOWN).then(|| n.has("Subscribed")),
             })
         })
         .collect();
@@ -1347,6 +1765,28 @@ pub(crate) fn encode_name(name: &str) -> String {
     flush(&mut pending, &mut out);
     out
 }
+/// The folder among `names` marked with `folder`'s special use (RFC
+/// 6154: `\\Sent`, `\\Drafts`, `\\Trash`, `\\Junk`, `\\Archive`, Gmail's
+/// `\\All`), not looked for by name.
+pub(crate) fn resolve_marked(names: &[Name], provider: Provider, folder: Folder) -> Option<String> {
+    let special = special_use_of(provider, folder)?;
+    names
+        .iter()
+        .find(|n| n.has(special))
+        .map(|n| n.name.clone())
+}
+/// The special-use attribute marking `folder`, without its backslash.
+fn special_use_of(provider: Provider, folder: Folder) -> Option<&'static str> {
+    Some(match folder {
+        Folder::Sent => "Sent",
+        Folder::Drafts => "Drafts",
+        Folder::Trash => "Trash",
+        Folder::Junk => "Junk",
+        Folder::Archive if provider == Provider::Gmail => "All",
+        Folder::Archive => "Archive",
+        _ => return None,
+    })
+}
 pub(crate) fn resolve_in(names: &[Name], provider: Provider, folder: Folder) -> Result<String> {
     // All Mail is every mailbox at once, not a server folder.
     ensure!(
@@ -1356,26 +1796,8 @@ pub(crate) fn resolve_in(names: &[Name], provider: Provider, folder: Folder) -> 
     if folder == Folder::Inbox {
         return Ok("INBOX".into());
     }
-    let special = match folder {
-        Folder::Sent => "\\Sent",
-        Folder::Drafts => "\\Drafts",
-        Folder::Trash => "\\Trash",
-        Folder::Junk => "\\Junk",
-        Folder::Archive => {
-            if provider == Provider::Gmail {
-                "\\All"
-            } else {
-                "\\Archive"
-            }
-        }
-        _ => "",
-    };
-    if !special.is_empty()
-        && let Some(name) = names
-            .iter()
-            .find(|n| n.has(special.trim_start_matches('\\')))
-    {
-        return Ok(name.name.clone());
+    if let Some(name) = resolve_marked(names, provider, folder) {
+        return Ok(name);
     }
     let candidates: &[&str] = match folder {
         Folder::Sent => &["[Gmail]/Sent Mail", "Sent", "Sent Items", "INBOX.Sent"],
@@ -1415,10 +1837,13 @@ fn starttls(socket: &mut Wire) -> Result<()> {
         Ok(line)
     };
     let greeting = line(&mut reader)?;
-    ensure!(
-        greeting.starts_with("* OK ") || greeting == "* OK\r\n",
-        t!("sync-imap-imap-server-rejected-connection")
-    );
+    // RFC 9051 §7.1.4: PREAUTH leaves no way to STARTTLS, and a client
+    // that requires it must close the connection. Nothing was sent.
+    match greeting_kind(&greeting) {
+        Some(false) => {}
+        Some(true) => bail!(t!("sync-imap-preauth-before-starttls")),
+        None => bail!(t!("sync-imap-imap-server-rejected-connection")),
+    }
     reader.get_mut().write_all(b"p1 STARTTLS\r\n")?;
     reader.get_mut().flush()?;
     loop {
@@ -1472,6 +1897,14 @@ pub(crate) struct Extensions {
     pub(crate) namespace: bool,
     /// RFC 9208 (2087): storage limits (GETQUOTAROOT).
     pub(crate) quota: bool,
+    /// RFC 9208 §4.1: limits may be set (SETQUOTA), by those allowed
+    /// (QUOTASET).
+    pub(crate) quota_set: bool,
+    /// RFC 9208 §4.2: how many messages are marked \\Deleted (STATUS
+    /// DELETED: with QUOTA=RES-MESSAGE, and in IMAP4rev2's base) and the
+    /// storage they take (DELETED-STORAGE: with QUOTA=RES-STORAGE).
+    pub(crate) status_deleted: bool,
+    pub(crate) status_deleted_storage: bool,
     /// RFC 4314 (2086): access rights (MYRIGHTS).
     pub(crate) acl: bool,
     /// RFC 6154: standard folders marked by role in LIST.
@@ -1485,9 +1918,11 @@ pub(crate) struct Extensions {
     pub(crate) qresync: bool,
     /// RFC 4731: compact search results (ESEARCH, `RETURN (ALL)`).
     pub(crate) esearch: bool,
-    /// RFC 5256: server-side ordering (SORT) and threads (THREAD=REFERENCES).
+    /// RFC 5256: server-side ordering (SORT), and the best of the threading
+    /// algorithms the server lists (`THREAD=REFS`, `THREAD=REFERENCES`,
+    /// `THREAD=ORDEREDSUBJECT`).
     pub(crate) sort: bool,
-    pub(crate) thread: bool,
+    pub(crate) thread: Option<super::imap_ext::Threading>,
     /// RFC 6855: UTF-8 mailbox names and headers (UTF8=ACCEPT).
     pub(crate) utf8_accept: bool,
     /// RFC 5161: ENABLE, needed for QRESYNC and UTF8=ACCEPT.
@@ -1556,6 +1991,14 @@ pub(crate) struct Extensions {
     /// RFC 5267: SORT with ESEARCH's RETURN (ESORT), so a sorted search can
     /// ask for one page (PARTIAL) and a count.
     pub(crate) esort: bool,
+    /// RFC 5267: searches (CONTEXT=SEARCH) and sorts (CONTEXT=SORT) whose
+    /// results the server keeps current with ADDTO and REMOVEFROM
+    /// (`RETURN (UPDATE)`, ended by CANCELUPDATE).
+    pub(crate) context_search: bool,
+    pub(crate) context_sort: bool,
+    /// RFC 5259: body parts converted by the server (CONVERT), on a server
+    /// that also has BINARY, as RFC 5259 §3 requires.
+    pub(crate) convert: bool,
     /// RFC 7377: one ESEARCH across several mailboxes (MULTISEARCH).
     pub(crate) multisearch: bool,
     /// RFC 9585: progress reports for long commands (INPROGRESS), kept
@@ -1633,12 +2076,29 @@ pub(crate) fn status_append_limit(heard: &[u8]) -> Option<Option<u64>> {
         }
     })
 }
+/// Whether the IMAP parser reads STATUS's DELETED and DELETED-STORAGE
+/// (RFC 9208 §4.2; Picacho-Patches' imap-proto 0015). Without it such a
+/// reply ends the session, so they aren't asked.
+pub(crate) fn reads_status_deleted() -> bool {
+    matches!(
+        imap_proto::parse_response(b"* STATUS INBOX (DELETED 1 DELETED-STORAGE 2)\r\n"),
+        Ok((_, imap_proto::Response::MailboxData(_)))
+    )
+}
 /// Whether the IMAP parser keeps GENURLAUTH replies (imap-proto 0007).
 pub(crate) fn reads_urlauth() -> bool {
     matches!(
         imap_proto::parse_response(
             b"* GENURLAUTH \"imap://a@b/c;urlauth=submit+a:internal:0\"\r\n"
         ),
+        Ok((_, imap_proto::Response::Other(_)))
+    )
+}
+/// Whether the IMAP parser reads CONVERT's replies (imap-proto 0014).
+/// Without it a CONVERTED reply fails the command, so nothing is converted.
+pub(crate) fn reads_convert() -> bool {
+    matches!(
+        imap_proto::parse_response(b"* 1 CONVERTED (TAG \"a\") (UID 1 BINARY[1] NIL)\r\n"),
         Ok((_, imap_proto::Response::Other(_)))
     )
 }
@@ -1673,6 +2133,9 @@ pub(crate) fn extensions(session: &mut ImapSession) -> Result<Extensions> {
         idle: rev2 || caps.has_str("IDLE"),
         namespace: rev2 || caps.has_str("NAMESPACE"),
         quota: caps.has_str("QUOTA") || with("QUOTA=").is_some(),
+        quota_set: caps.has_str("QUOTASET"),
+        status_deleted: rev2 || caps.has_str("QUOTA=RES-MESSAGE"),
+        status_deleted_storage: caps.has_str("QUOTA=RES-STORAGE"),
         acl: caps.has_str("ACL"),
         special_use: rev2 || caps.has_str("SPECIAL-USE"),
         append_limit,
@@ -1680,7 +2143,7 @@ pub(crate) fn extensions(session: &mut ImapSession) -> Result<Extensions> {
         qresync: caps.has_str("QRESYNC"),
         esearch: rev2 || caps.has_str("ESEARCH"),
         sort: caps.has_str("SORT"),
-        thread: caps.has_str("THREAD=REFERENCES"),
+        thread: super::imap_ext::Threading::best(|name| caps.has_str(name)),
         utf8_accept: caps.has_str("UTF8=ACCEPT") || caps.has_str("UTF8=ONLY"),
         enable: rev2 || caps.has_str("ENABLE"),
         notify: caps.has_str("NOTIFY"),
@@ -1712,6 +2175,10 @@ pub(crate) fn extensions(session: &mut ImapSession) -> Result<Extensions> {
         within: caps.has_str("WITHIN"),
         fuzzy: caps.has_str("SEARCH=FUZZY"),
         esort: caps.has_str("ESORT"),
+        // CONTEXT=SORT names SORT's extended syntax (RFC 5267 §4.1).
+        context_search: caps.has_str("CONTEXT=SEARCH") && (rev2 || caps.has_str("ESEARCH")),
+        context_sort: caps.has_str("CONTEXT=SORT") && caps.has_str("SORT"),
+        convert: caps.has_str("CONVERT") && (rev2 || caps.has_str("BINARY")) && reads_convert(),
         multisearch: caps.has_str("MULTISEARCH"),
         inprogress: caps.has_str("INPROGRESS"),
         jmapaccess: caps.has_str("JMAPACCESS"),
@@ -1758,6 +2225,7 @@ impl Extensions {
         self.unselect = true;
         self.status_size = true;
         self.searchres = true;
+        self.status_deleted = true;
         self
     }
 }
@@ -2163,12 +2631,92 @@ pub(crate) fn quota_of(session: &mut ImapSession, mailboxes: &[String]) -> Resul
         .max_by(|a, b| a.share().total_cmp(&b.share())))
 }
 fn quotas_in(data: &[u8]) -> Result<Vec<Quota>> {
+    Ok(named_quotas_in(data)?.into_iter().map(|(_, q)| q).collect())
+}
+/// The QUOTA lines of a reply, each with its root's name (RFC 9208
+/// §5.1: `QUOTA "root" (STORAGE 10 512)`).
+fn named_quotas_in(data: &[u8]) -> Result<Vec<(String, Quota)>> {
     Ok(other_lines(data, "QUOTA")?
         .into_iter()
         // QUOTAROOT lines start with "QUOTA" too; they have no list.
         .filter(|line| !line.to_ascii_uppercase().starts_with("ROOT"))
-        .filter_map(|line| storage_quota(&line))
+        .filter_map(|line| {
+            let name = match tokens(&line).into_iter().next()? {
+                Token::Text(name) => name,
+                _ => return None,
+            };
+            Some((name, storage_quota(&line)?))
+        })
         .collect())
+}
+/// The most quota roots read for one mailbox: servers have one or two.
+const MAX_QUOTA_ROOTS: usize = 16;
+/// A quota root (RFC 9208 §3): a name, and the limits on what the
+/// mailboxes under it hold together, where it has any.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct QuotaRoot {
+    pub name: String,
+    pub quota: Option<Quota>,
+}
+/// The quota roots of `mailbox` (quoted as the session takes it), each
+/// with its limits (GETQUOTAROOT, RFC 9208 §4.3); a root the reply names
+/// without its limits is asked for them alone (GETQUOTA, §4.2). At most
+/// `MAX_QUOTA_ROOTS`.
+pub(crate) fn quota_roots(session: &mut ImapSession, mailbox: &str) -> Result<Vec<QuotaRoot>> {
+    ensure!(
+        !mailbox.contains(['\r', '\n']),
+        t!("sync-imap-invalid-mailbox-name-from-the-server")
+    );
+    let data = session.run_command_and_read_response(format!("GETQUOTAROOT {mailbox}"))?;
+    let quotas = named_quotas_in(&data)?;
+    let mut roots: Vec<QuotaRoot> = Vec::new();
+    for line in other_lines(&data, "QUOTAROOT")? {
+        // The mailbox first, then its roots.
+        for name in tokens(&line).into_iter().skip(1) {
+            let Token::Text(name) = name else { continue };
+            if roots.len() < MAX_QUOTA_ROOTS && !roots.iter().any(|r| r.name == name) {
+                roots.push(QuotaRoot { name, quota: None });
+            }
+        }
+    }
+    for root in &mut roots {
+        root.quota = match quotas.iter().find(|(name, _)| *name == root.name) {
+            Some((_, quota)) => Some(*quota),
+            None => get_quota(session, &root.name)?,
+        };
+    }
+    Ok(roots)
+}
+/// The limits of the quota root `root` (GETQUOTA, RFC 9208 §4.2); `None`
+/// where it has none of storage or messages, or the server won't say.
+pub(crate) fn get_quota(session: &mut ImapSession, root: &str) -> Result<Option<Quota>> {
+    let data = match session.run_command_and_read_response(format!("GETQUOTA {}", quote(root)?)) {
+        Ok(data) => data,
+        Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    Ok(named_quotas_in(&data)?
+        .into_iter()
+        .find(|(name, _)| name == root)
+        .map(|(_, quota)| quota))
+}
+/// Sets the quota root `root`'s limits (SETQUOTA, RFC 9208 §4.1, which
+/// QUOTASET servers take from those allowed): `limits` are resources
+/// (`STORAGE` in KiB, `MESSAGE`) and their new limits; any the root had
+/// that aren't listed are lifted.
+pub(crate) fn set_quota(
+    session: &mut ImapSession,
+    root: &str,
+    limits: &[(&str, u64)],
+) -> Result<()> {
+    debug_assert!(
+        limits
+            .iter()
+            .all(|(r, _)| !r.is_empty() && r.bytes().all(|b| b.is_ascii_uppercase() || b == b'-'))
+    );
+    let list: Vec<String> = limits.iter().map(|(r, n)| format!("{r} {n}")).collect();
+    session.run_command_and_check_ok(format!("SETQUOTA {} ({})", quote(root)?, list.join(" ")))?;
+    Ok(())
 }
 /// Where the same mail is over JMAP (GETJMAPACCESS, RFC 9698): the
 /// session URL, if the server says.
@@ -3145,6 +3693,100 @@ mod extension_tests {
         assert!(!initial_response_allowed(&caps("IMAP4REV1 AUTH=PLAIN")));
     }
     #[test]
+    fn password_sign_ins_are_chosen_as_for_a_new_connection() {
+        let caps = |list: &str| -> Vec<String> { list.split(' ').map(str::to_owned).collect() };
+        let choose = |login: &str, list: &str| password_sign_in(login, &caps(list), true, false);
+        let sasl = PasswordSignIn::Sasl;
+        assert_eq!(
+            choose("ana", "IMAP4REV1 AUTH=PLAIN AUTH=SCRAM-SHA-256"),
+            Some(sasl(Mechanism::ScramSha256))
+        );
+        assert_eq!(
+            choose("ana", "IMAP4REV1 AUTH=PLAIN"),
+            Some(PasswordSignIn::Login)
+        );
+        assert_eq!(
+            choose("ana", "IMAP4REV1 LOGINDISABLED AUTH=PLAIN AUTH=NTLM"),
+            Some(sasl(Mechanism::Plain))
+        );
+        // NTLM before CRAM-MD5, only where LOGIN is disabled.
+        assert_eq!(
+            choose("ana", "IMAP4REV1 LOGINDISABLED AUTH=CRAM-MD5 AUTH=NTLM"),
+            Some(sasl(Mechanism::Ntlm))
+        );
+        assert_eq!(choose("ana", "IMAP4REV1 LOGINDISABLED AUTH=GSSAPI"), None);
+        // ANONYMOUS only for the user anonymous, and only where offered.
+        assert_eq!(
+            choose(" Anonymous ", "IMAP4REV1 AUTH=ANONYMOUS AUTH=PLAIN"),
+            Some(sasl(Mechanism::Anonymous))
+        );
+        assert_eq!(
+            choose("ana", "IMAP4REV1 AUTH=ANONYMOUS"),
+            Some(PasswordSignIn::Login)
+        );
+        assert_eq!(
+            choose("anonymous", "IMAP4REV1"),
+            Some(PasswordSignIn::Login)
+        );
+        // Acting as another identity: SCRAM, then PLAIN; never LOGIN (the
+        // command or the mechanism), NTLM, CRAM-MD5 or ANONYMOUS, which
+        // would sign in to the user's own mailbox.
+        let acting = |login: &str, list: &str| password_sign_in(login, &caps(list), true, true);
+        assert_eq!(
+            acting("ana", "IMAP4REV1 AUTH=PLAIN AUTH=SCRAM-SHA-256"),
+            Some(sasl(Mechanism::ScramSha256))
+        );
+        assert_eq!(
+            acting("ana", "IMAP4REV1 AUTH=PLAIN"),
+            Some(sasl(Mechanism::Plain))
+        );
+        assert_eq!(acting("ana", "IMAP4REV1 AUTH=LOGIN AUTH=NTLM"), None);
+        assert_eq!(acting("anonymous", "IMAP4REV1 AUTH=ANONYMOUS"), None);
+    }
+    #[test]
+    fn folders_holding_subscribed_ones_are_read_from_childinfo() {
+        let data = b"* LIST () \"/\" Projects (\"CHILDINFO\" (\"SUBSCRIBED\"))\r\n\
+            * LIST (\\Subscribed) \"/\" Projects/2026\r\n\
+            * LIST () \".\" {5}\r\nA b.c (\"childinfo\" (\"subscribed\"))\r\n\
+            * LIST () \"/\" Other (\"OLDNAME\" (\"Was\"))\r\n";
+        let found = list_children_subscribed(data);
+        let mut found: Vec<&str> = found.iter().map(String::as_str).collect();
+        found.sort_unstable();
+        assert_eq!(found, ["A b.c", "Projects"]);
+    }
+    #[test]
+    fn quota_roots_are_named() {
+        let data = b"* QUOTAROOT INBOX \"\" \"user/ana\"\r\n\
+            * QUOTA \"\" (STORAGE 10 512)\r\n\
+            * QUOTA \"user/ana\" (STORAGE 5 100 MESSAGE 3 1000)\r\n";
+        let named = named_quotas_in(data).unwrap();
+        let names: Vec<&str> = named.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["", "user/ana"]);
+        assert_eq!(named[1].1.messages, Some((3, 1000)));
+        assert_eq!(quotas_in(data).unwrap().len(), 2);
+    }
+    #[test]
+    fn special_use_marks_alone_name_standard_folders() {
+        let names = [
+            Name::for_test("Sent", "/", &[]),
+            Name::for_test("Outbox/Sent Mail", "/", &["\\Sent"]),
+            Name::for_test("[Gmail]/All Mail", "/", &["\\All"]),
+        ];
+        assert_eq!(
+            resolve_marked(&names, Provider::Imap, Folder::Sent).as_deref(),
+            Some("Outbox/Sent Mail")
+        );
+        assert_eq!(resolve_marked(&names, Provider::Imap, Folder::Trash), None);
+        assert_eq!(
+            resolve_marked(&names, Provider::Imap, Folder::Archive),
+            None
+        );
+        assert_eq!(
+            resolve_marked(&names, Provider::Gmail, Folder::Archive).as_deref(),
+            Some("[Gmail]/All Mail")
+        );
+    }
+    #[test]
     fn mailbox_append_limits_are_read() {
         // The patched parser reads them (imap-proto 0009), so they are asked.
         assert!(reads_status_appendlimit());
@@ -3423,5 +4065,118 @@ mod scram_tests {
         let (port, cert, server) = imap_server(ScramServer::new("pencil"), true, Ending::Challenge);
         assert!(sign_in(port, &cert, "wrong").is_err());
         server.join().unwrap();
+    }
+}
+
+#[cfg(test)]
+mod preauth_tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+
+    #[test]
+    fn greetings_are_told_apart() {
+        assert_eq!(greeting_kind("* OK ready"), Some(false));
+        assert_eq!(greeting_kind("* OK"), Some(false));
+        assert_eq!(greeting_kind("* ok [CAPABILITY IMAP4rev1] hi"), Some(false));
+        assert_eq!(greeting_kind("* PREAUTH signed in"), Some(true));
+        assert_eq!(greeting_kind("* preauth\r\n"), Some(true));
+        assert_eq!(greeting_kind("* OKAY"), None);
+        assert_eq!(greeting_kind("* PREAUTHX"), None);
+        assert_eq!(greeting_kind("* BYE go away"), None);
+        assert_eq!(greeting_kind("+ OK"), None);
+        assert_eq!(
+            greeting_text("* PREAUTH [CAPABILITY IMAP4rev2] Logged in as joe"),
+            "Logged in as joe"
+        );
+        assert_eq!(greeting_text("* OK [ALERT] ready"), "ready");
+    }
+
+    /// RFC 9051 §7.1.4: over STARTTLS, a PREAUTH greeting closes the
+    /// connection before anything is sent.
+    #[test]
+    fn preauth_before_starttls_is_refused() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            socket.write_all(b"* PREAUTH welcome\r\n").unwrap();
+            let mut heard = String::new();
+            let _ = BufReader::new(socket).read_line(&mut heard);
+            heard
+        });
+        let socket = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let mut wire = Wire::new(socket);
+        let error = starttls(&mut wire).unwrap_err();
+        assert!(format!("{error:#}").contains("PREAUTH"), "{error:#}");
+        drop(wire);
+        assert_eq!(server.join().unwrap(), "", "nothing was sent");
+    }
+
+    /// Over implicit TLS, a PREAUTH greeting is a session signed in already:
+    /// neither LOGIN nor AUTHENTICATE is sent, and it works as any other.
+    #[test]
+    fn preauth_over_tls_signs_in_without_credentials() {
+        let (cert, acceptor) = crate::manage::backend::protocol_tests_tls().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut r = BufReader::new(acceptor.accept(socket).unwrap());
+            write!(
+                r.get_mut(),
+                "* PREAUTH [CAPABILITY IMAP4rev1 IDLE] signed in by certificate\r\n"
+            )
+            .unwrap();
+            let mut seen = Vec::new();
+            loop {
+                let mut line = String::new();
+                if r.read_line(&mut line).unwrap_or(0) == 0 {
+                    return seen;
+                }
+                let line = line.trim_end().to_owned();
+                seen.push(line.clone());
+                let (tag, command) = line.split_once(' ').unwrap();
+                if command.eq_ignore_ascii_case("CAPABILITY") {
+                    write!(r.get_mut(), "* CAPABILITY IMAP4rev1 IDLE\r\n").unwrap();
+                }
+                if command.eq_ignore_ascii_case("LOGOUT") {
+                    write!(r.get_mut(), "* BYE logging out\r\n").unwrap();
+                }
+                write!(r.get_mut(), "{tag} OK done\r\n").unwrap();
+                if command.eq_ignore_ascii_case("LOGOUT") {
+                    return seen;
+                }
+            }
+        });
+        let mut a = Account::new(Provider::Imap);
+        a.email = "user@example.com".into();
+        a.incoming_host = "localhost".into();
+        a.incoming_port = port;
+        let tls = native_tls::TlsConnector::builder()
+            .add_root_certificate(native_tls::Certificate::from_pem(&cert).unwrap())
+            .build()
+            .unwrap();
+        let secret = Secret {
+            password: "never sent".into(),
+            ..Default::default()
+        };
+        let mut session = imap_login(&a, &secret, &tls).unwrap_or_else(|e| panic!("{e:#}"));
+        assert!(session.capabilities().unwrap().has_str("IDLE"));
+        session.logout().unwrap();
+        let seen = server.join().unwrap();
+        assert!(
+            !seen.iter().any(|l| {
+                let upper = l.to_ascii_uppercase();
+                upper.contains("LOGIN") || upper.contains("AUTHENTICATE")
+            }),
+            "{seen:?}"
+        );
+        assert!(!seen.iter().any(|l| l.contains("never sent")), "{seen:?}");
     }
 }

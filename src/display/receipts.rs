@@ -276,7 +276,7 @@ impl MailApp {
                     .gap_2()
                     .border_b_1()
                     .border_color(rgb(c.border))
-                    .child(icon_el("receipt", 15., c.accent))
+                    .child(icon_el("receipt", 15., Hue::Teal.ink(c)))
                     .child(
                         div()
                             .flex_1()
@@ -383,9 +383,7 @@ impl MailApp {
             .child(super::avatar(
                 &crate::manage::model::initials(&l.merchant),
                 28.,
-                l.merchant
-                    .bytes()
-                    .fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize)),
+                super::person_index(&l.merchant),
                 c,
             ))
             .child(
@@ -476,7 +474,7 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(icon_el("receipt", 16., c.accent))
+                    .child(icon_el("receipt", 16., Hue::Teal.ink(c)))
                     .child(
                         div()
                             .text_size(c.ts(14.))

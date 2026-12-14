@@ -77,6 +77,18 @@ impl AppView {
             AppView::Search => "search",
         }
     }
+    /// Its color: its icon's in the sidebar, and its page's.
+    pub(super) fn hue(self) -> Hue {
+        match self {
+            AppView::Calendar => Hue::Red,
+            AppView::Tasks => Hue::Blue,
+            AppView::Notes => Hue::Amber,
+            AppView::Contacts => Hue::Violet,
+            AppView::Attachments => Hue::Orange,
+            AppView::LocalFolders => Hue::Teal,
+            AppView::Search => Hue::Sky,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -634,10 +646,18 @@ impl CalViews {
 }
 
 /// Colours for calendars that keep none, by their place in the list, after
-/// the accent: distinct on light and dark backgrounds alike.
+/// the first's (`first_calendar_color`): distinct on light and dark
+/// backgrounds alike.
 const CALENDAR_PALETTE: [u32; 7] = [
     0x2e9d6a, 0xd9822b, 0x8b5cf6, 0xe0457b, 0x0ea5e9, 0x9a7b4f, 0x64748b,
 ];
+
+/// The colour of the first calendar when it keeps none, and of events whose
+/// calendar isn't known: blue, so a lone calendar isn't the accent's green
+/// everywhere.
+pub(super) fn first_calendar_color(c: Colors) -> u32 {
+    Hue::Blue.solid(c)
+}
 
 /// `#RRGGBB` or `#RRGGBBAA` (the alpha left out) as a colour.
 pub(super) fn parse_color(text: &str) -> Option<u32> {
@@ -648,7 +668,7 @@ pub(super) fn parse_color(text: &str) -> Option<u32> {
 
 impl MailApp {
     /// Each calendar's colour (by href): its own, else one of the palette's
-    /// by its place, the first the accent.
+    /// by its place, the first `first_calendar_color`.
     pub(super) fn calendar_colors(&self) -> HashMap<String, u32> {
         let c = self.colors();
         self.backend
@@ -657,7 +677,7 @@ impl MailApp {
             .enumerate()
             .map(|(i, cal)| {
                 let color = parse_color(&cal.color).unwrap_or(if i == 0 {
-                    c.accent
+                    first_calendar_color(c)
                 } else {
                     CALENDAR_PALETTE[(i - 1) % CALENDAR_PALETTE.len()]
                 });
@@ -1680,8 +1700,12 @@ impl MailApp {
         events.extend(self.cal.adding.iter().cloned());
         // Each in its calendar's colour.
         let event_colors = self.event_colors();
-        let color_of =
-            |e: &crate::sync::ical::Event| event_colors.get(&e.uid).copied().unwrap_or(c.accent);
+        let color_of = |e: &crate::sync::ical::Event| {
+            event_colors
+                .get(&e.uid)
+                .copied()
+                .unwrap_or(first_calendar_color(c))
+        };
         // What can be dragged elsewhere: with a mouse, events of calendars
         // that can be written to, other than invitations from others.
         let phone = self.mobile.on;
@@ -2914,11 +2938,11 @@ impl MailApp {
                             div()
                                 .size(px(44.))
                                 .rounded_full()
-                                .bg(rgb(c.soft))
+                                .bg(rgb(Hue::Red.tint(c)))
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(icon_el("calendar", 20., c.accent)),
+                                .child(icon_el("calendar", 20., Hue::Red.ink(c))),
                         )
                         .child(
                             div()
@@ -3035,7 +3059,10 @@ impl MailApp {
                                 .h(px(30.))
                                 .flex_shrink_0()
                                 .rounded_full()
-                                .bg(rgb(event_colors.get(&e.uid).copied().unwrap_or(c.accent))),
+                                .bg(rgb(event_colors
+                                    .get(&e.uid)
+                                    .copied()
+                                    .unwrap_or(first_calendar_color(c)))),
                         )
                         .child(
                             div()
@@ -3182,6 +3209,7 @@ impl MailApp {
         let item = |id: &'static str, label: &'static str, icon: &'static str, view: AppView| {
             let count = (view == AppView::Tasks && due_now > 0 && !collapsed).then_some(due_now);
             let active = self.app_view == Some(view);
+            let hue = view.hue();
             let spoken = match count {
                 Some(n) => format!("{label}, {n}"),
                 None => label.to_owned(),
@@ -3206,11 +3234,11 @@ impl MailApp {
                 .when(collapsed, |d| d.justify_center().w(px(36.)))
                 .cursor_pointer()
                 .text_size(c.ts(13.))
-                .when(active, |d| d.bg(rgb(c.soft)))
+                .when(active, |d| d.bg(rgb(hue.tint(c))))
                 .hover(move |s| s.bg(rgb(c.surface)))
                 .text_color(rgb(if active { c.text } else { c.muted }))
                 .when(!collapsed, |d| d.child(div().size(px(12.))))
-                .child(icon_el(icon, 15., if active { c.accent } else { c.muted }))
+                .child(icon_el(icon, 15., hue.ink(c)))
                 .when(!collapsed, |d| {
                     d.child(div().flex_1().min_w_0().child(label))
                 })

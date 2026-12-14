@@ -156,11 +156,17 @@ pub fn parse_metadata(v: &serde_json::Value) -> Result<Metadata> {
             .collect(),
     })
 }
-/// The scopes to ask a JMAP server for: JMAP's own (mail, sending,
-/// filters) and a refresh token, among those it lists, or JMAP's when it
-/// lists none.
+/// The scopes to ask a JMAP server for: a scope for each JMAP capability
+/// Picacho uses (mail, sending, filters, calendars, contacts, tasks,
+/// sharing, quotas, the away reply, read receipts, blobs, S/MIME checks,
+/// the WebSocket, Fastmail's Masked Email) and a refresh token, among
+/// those it lists; where it lists none, only core JMAP, mail and sending,
+/// as a scope a server doesn't know may fail the whole sign-in.
 pub fn jmap_scopes(supported: &[String]) -> String {
-    use crate::sync::jmap::{CORE, MAIL, SIEVE, SUBMISSION};
+    use crate::sync::jmap::{
+        BLOB, CALENDARS, CONTACTS, CORE, MAIL, MDN, PRINCIPALS, PRINCIPALS_AVAILABILITY, QUOTA,
+        SIEVE, SMIME_VERIFY, SUBMISSION, TASKS, VACATION, WEBSOCKET,
+    };
     if supported.is_empty() {
         return [CORE, MAIL, SUBMISSION].join(" ");
     }
@@ -169,6 +175,18 @@ pub fn jmap_scopes(supported: &[String]) -> String {
         MAIL,
         SUBMISSION,
         SIEVE,
+        CALENDARS,
+        CONTACTS,
+        TASKS,
+        PRINCIPALS,
+        PRINCIPALS_AVAILABILITY,
+        QUOTA,
+        VACATION,
+        MDN,
+        BLOB,
+        SMIME_VERIFY,
+        WEBSOCKET,
+        crate::sync::masked_email::CAPABILITY,
         "offline_access",
         "openid",
         "email",
@@ -2149,6 +2167,41 @@ mod tests {
         assert_eq!(
             jmap_scopes(&m.scopes),
             "urn:ietf:params:jmap:mail offline_access"
+        );
+        // Every capability Picacho uses, where the server lists it, in a
+        // fixed order; what it doesn't list isn't asked for.
+        let listed: Vec<String> = [
+            "https://www.fastmail.com/dev/maskedemail",
+            "urn:ietf:params:jmap:websocket",
+            "urn:ietf:params:jmap:smimeverify",
+            "urn:ietf:params:jmap:blob",
+            "urn:ietf:params:jmap:mdn",
+            "urn:ietf:params:jmap:vacationresponse",
+            "urn:ietf:params:jmap:quota",
+            "urn:ietf:params:jmap:principals",
+            "urn:ietf:params:jmap:tasks",
+            "urn:ietf:params:jmap:contacts",
+            "urn:ietf:params:jmap:calendars",
+            "urn:ietf:params:jmap:core",
+            "urn:ietf:params:jmap:mail",
+            "urn:ietf:params:jmap:unknown",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        assert_eq!(
+            jmap_scopes(&listed),
+            "urn:ietf:params:jmap:core urn:ietf:params:jmap:mail \
+             urn:ietf:params:jmap:calendars urn:ietf:params:jmap:contacts \
+             urn:ietf:params:jmap:tasks urn:ietf:params:jmap:principals \
+             urn:ietf:params:jmap:quota urn:ietf:params:jmap:vacationresponse \
+             urn:ietf:params:jmap:mdn urn:ietf:params:jmap:blob \
+             urn:ietf:params:jmap:smimeverify urn:ietf:params:jmap:websocket \
+             https://www.fastmail.com/dev/maskedemail"
+        );
+        // A calendars-only server: no mail asked for.
+        assert_eq!(
+            jmap_scopes(&["urn:ietf:params:jmap:calendars".to_owned()]),
+            "urn:ietf:params:jmap:calendars"
         );
         // None listed: JMAP's own.
         assert_eq!(

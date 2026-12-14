@@ -277,8 +277,26 @@ impl Backend {
                 messages: events,
                 refresh,
                 notices,
+                contacts,
+                calendars,
             } = news;
             since = latest;
+            // Proton Calendar and Contacts, where a source of them is kept
+            // on this account: read again on the UI's next tick
+            // (`refresh_pushed_pim`). Each calendar's events have a log of
+            // their own, asked as the core events are.
+            let (calendar_source, contacts_source) = self.proton_pim_sources(&a.id);
+            let heard = crate::sync::jmap::Heard {
+                contacts: contacts_source && contacts,
+                calendars: calendar_source
+                    && (calendars
+                        || self
+                            .with_proton(a, |s| s.calendar_changes())
+                            .unwrap_or(false)),
+                ..Default::default()
+            };
+            super::jmap_push::note_pim(&a.id, heard);
+            self.proton_audit_if_due(a);
             let hear = self.proton_notice.lock().unwrap().clone();
             for n in notices {
                 let key = {
@@ -569,7 +587,8 @@ impl Backend {
                     },
                 );
                 let mut boxes: Vec<Mailbox> = Vec::new();
-                if heard.sets_changed {
+                // Named the leader: the inbox's check processes new mail.
+                if heard.sets_changed || heard.lead {
                     boxes.push(Mailbox::Standard(Folder::Inbox));
                 }
                 let folders = s.folders();
@@ -673,10 +692,20 @@ impl Backend {
         watched: &mut bool,
     ) -> Result<()> {
         let _route = crate::sync::proxy::scope(&a.id);
-        let mut since = self.with_jmap(a, |s| s.state())?;
+        // An account without mail (a calendars or contacts server's) has
+        // only those to follow.
+        let mail = self.with_jmap(a, |s| Ok(s.has_mail()))?;
+        let mut since = if mail {
+            self.with_jmap(a, |s| s.state())?
+        } else {
+            String::new()
+        };
         *watched = true;
         // Says which mailboxes changed since `since`; returns whether any did.
         let tell = |since: &mut String| -> Result<bool> {
+            if !mail {
+                return Ok(false);
+            }
             let (boxes, next) = self.with_jmap(a, |s| self.jmap_changed_mailboxes(a, s, since))?;
             if !next.is_empty() {
                 *since = next;
@@ -700,7 +729,8 @@ impl Backend {
                 continue;
             }
             let pushes = self.with_jmap(a, |s| Ok(s.pushes()))?;
-            let wait = if pushes {
+            let followed = mail || self.is_jmap_pim_source(&a.id);
+            let wait = if pushes && followed {
                 let started = std::time::Instant::now();
                 // Calendars, tasks and contacts too, where a source of
                 // them is kept on this account: read again on the UI's
@@ -892,12 +922,14 @@ impl Backend {
         for w in inboxes.iter().chain(&folders) {
             w.stop();
         }
+        self.stop_live();
     }
     /// Signs out of the account's connections (pooled and watching), so the
     /// next ones use changed sign-in settings.
     pub fn reconnect_later(&self, id: &str) {
         self.disconnect(id);
         self.stop_watching(id);
+        self.stop_live_of(id);
     }
     /// Accounts whose inbox is being watched.
     pub fn watching(&self) -> Vec<String> {

@@ -1579,14 +1579,16 @@ fn listed_rename_fixture(refuse_mailboxid: bool) -> Result<()> {
         .iter()
         .filter(|c| c.to_ascii_uppercase().starts_with("LIST"))
         .collect();
+    // Subscriptions come with an extended listing, for each folder's
+    // Subscribed check.
     assert_eq!(
         lists[0],
-        "LIST \"\" \"*\" RETURN (STATUS (UIDVALIDITY UIDNEXT MESSAGES MAILBOXID))"
+        "LIST \"\" \"*\" RETURN (SUBSCRIBED STATUS (UIDVALIDITY UIDNEXT MESSAGES MAILBOXID))"
     );
     if refuse_mailboxid {
         assert_eq!(
             lists[1],
-            "LIST \"\" \"*\" RETURN (STATUS (UIDVALIDITY UIDNEXT MESSAGES))"
+            "LIST \"\" \"*\" RETURN (SUBSCRIBED STATUS (UIDVALIDITY UIDNEXT MESSAGES))"
         );
     }
     drop(b);
@@ -2054,6 +2056,7 @@ fn the_background_monitor_waits_before_waking_snoozes_again() -> Result<()> {
         folder: folder.into(),
         ids: vec![],
         changed: 0,
+        by_server: false,
     };
     for id in [&a.id, &pop.id] {
         b.store.set_preference(

@@ -552,7 +552,7 @@ fn read_entry(c: &mut Connection, folder: &str, entry: &str) -> Result<Option<St
 
 fn write_entry(c: &mut Connection, folder: &str, entry: &str, value: Option<&str>) -> Result<bool> {
     let wire = c.wire(folder);
-    set_metadata(&mut c.session, &wire, entry, value)
+    c.set_metadata(&wire, entry, value)
 }
 
 impl Backend {

@@ -16,6 +16,9 @@ pub(super) struct ServerSearch {
     pub(super) ids: HashSet<String>,
     pub(super) total: usize,
     pub(super) error: Option<String>,
+    /// What of each result (by id) matched, where the server marks it
+    /// (JMAP's SearchSnippet): shown in the result's row.
+    pub(super) snippets: HashMap<String, crate::sync::jmap::SearchSnippet>,
 }
 
 /// The newest matches a server search lists.
@@ -347,7 +350,7 @@ impl MailApp {
             self.banner(
                 "snooze-banner",
                 "snooze",
-                BannerStyle::Filled,
+                BannerStyle::Hued(Hue::Violet),
                 t!("later-snoozed-until-it-comes-back-to", when = when),
                 [unsnooze.into_any_element(), resnooze.into_any_element()],
             )
@@ -379,6 +382,77 @@ impl MailApp {
                 && Some(&s.account) == self.account.as_ref()
                 && s.mailbox == self.mailbox()
         })
+    }
+    /// What the server marked as matching in `m` (JMAP's SearchSnippet),
+    /// while the list shows the search that found it.
+    pub(super) fn server_snippet(&self, m: &Mail) -> Option<&crate::sync::jmap::SearchSnippet> {
+        let s = self.server_search.as_ref()?;
+        if s.snippets.is_empty()
+            || s.running
+            || s.filter.is_some()
+            || !self.search_open
+            || Some(&s.account) != self.account.as_ref()
+        {
+            return None;
+        }
+        s.snippets.get(&m.id)
+    }
+    /// `text` with what matched (`marks`, byte ranges in it) set apart;
+    /// `None` where codes hid part of it, which moved what the marks name.
+    pub(super) fn marked_text(
+        &self,
+        m: &Mail,
+        found: &crate::sync::jmap::Marked,
+    ) -> Option<StyledText> {
+        if matches!(self.hide_codes(m, &found.text), std::borrow::Cow::Owned(_)) {
+            return None;
+        }
+        let c = self.colors();
+        let text = SharedString::from(found.text.clone());
+        let marks: Vec<(std::ops::Range<usize>, HighlightStyle)> = found
+            .marks
+            .iter()
+            .filter(|r| {
+                r.start < r.end
+                    && r.end <= text.len()
+                    && text.is_char_boundary(r.start)
+                    && text.is_char_boundary(r.end)
+            })
+            .map(|r| {
+                (
+                    r.clone(),
+                    HighlightStyle {
+                        color: Some(rgb(c.text).into()),
+                        font_weight: Some(FontWeight::BOLD),
+                        background_color: Some(rgba((c.accent << 8) | 0x33).into()),
+                        ..Default::default()
+                    },
+                )
+            })
+            .collect();
+        Some(StyledText::new(text).with_highlights(marks))
+    }
+    /// What the server search shown found, where it's the one asked for
+    /// again: its matches stay listed meanwhile, rather than leaving and
+    /// coming back.
+    fn repeated_search(
+        &self,
+        account: &str,
+        mailbox: &Mailbox,
+        query: &str,
+        filter: Option<&str>,
+    ) -> (HashSet<String>, usize) {
+        self.server_search
+            .as_ref()
+            .filter(|s| {
+                s.account == account
+                    && s.mailbox == *mailbox
+                    && s.query == query
+                    && s.filter.as_deref() == filter
+                    && s.error.is_none()
+            })
+            .map(|s| (s.ids.clone(), s.total))
+            .unwrap_or_default()
     }
     /// The search kept on the server the list shows now, if one.
     pub(super) fn current_kept_search(&self) -> Option<&ServerSearch> {
@@ -475,22 +549,28 @@ impl MailApp {
             return;
         }
         let mailbox = self.mailbox();
+        // Asked again (its server said its matches changed): what it
+        // found stays listed until the answer comes.
+        let (ids, total) = self.repeated_search(&a.id, &mailbox, &query, None);
         self.server_search = Some(ServerSearch {
             account: a.id.clone(),
             mailbox: mailbox.clone(),
             query: query.clone(),
             filter: None,
             running: true,
-            ids: HashSet::new(),
-            total: 0,
+            ids,
+            total,
             error: None,
+            snippets: HashMap::new(),
         });
         let account_id = a.id.clone();
         let generation = self.load_generation;
         let asked = query.clone();
+        // A conversation a row: the server finds conversations, where it can.
+        let conversations = self.org.threaded;
         self.task(
             cx,
-            move |b| b.search_server(&a, &mailbox, &asked, SERVER_RESULTS),
+            move |b| b.search_server_in(&a, &mailbox, &asked, SERVER_RESULTS, conversations),
             move |this, result: anyhow::Result<ServerResults>, cx| {
                 this.server_results(generation, &account_id, &query, None, result, cx);
             },
@@ -568,15 +648,17 @@ impl MailApp {
             return;
         }
         let mailbox = self.mailbox();
+        let (ids, total) = self.repeated_search(&a.id, &mailbox, "", Some(&name));
         self.server_search = Some(ServerSearch {
             account: a.id.clone(),
             mailbox: mailbox.clone(),
             query: String::new(),
             filter: Some(name.clone()),
             running: true,
-            ids: HashSet::new(),
-            total: 0,
+            ids,
+            total,
             error: None,
+            snippets: HashMap::new(),
         });
         let generation = self.load_generation;
         let asked = name.clone();
@@ -617,6 +699,7 @@ impl MailApp {
             Ok(found) => {
                 search.total = found.total;
                 search.ids = found.mails.iter().map(|m| m.id.clone()).collect();
+                search.snippets = found.snippets;
                 let found = self.backend.with_readable_previews(found.mails);
                 let new: Vec<Mail> = found
                     .into_iter()

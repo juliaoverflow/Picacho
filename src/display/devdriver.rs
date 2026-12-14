@@ -27,6 +27,7 @@ pub(super) fn start(window: &mut Window, cx: &mut Context<MailApp>) {
             for line in text.lines() {
                 let words: Vec<&str> = line.split_whitespace().filter(|w| *w != "&").collect();
                 let dir = dir.clone();
+                #[cfg(target_os = "macos")]
                 let result = if words.first() == Some(&"mouse") {
                     // AppKit delivers the event synchronously; GPUI ignores
                     // input that arrives while the app is being updated.
@@ -35,6 +36,8 @@ pub(super) fn start(window: &mut Window, cx: &mut Context<MailApp>) {
                 } else {
                     this.update_in(cx, |this, w, cx| run(this, &words, &dir, w, cx))
                 };
+                #[cfg(not(target_os = "macos"))]
+                let result = this.update_in(cx, |this, w, cx| run(this, &words, &dir, w, cx));
                 if result.is_err() {
                     return;
                 }
@@ -68,6 +71,7 @@ fn run(
             .unwrap_or(0.)
     };
     match words.first().copied() {
+        #[cfg(target_os = "macos")]
         Some("snap") => {
             let name = words.get(1).copied().unwrap_or("snap");
             let id = match number(2) as u32 {
@@ -88,6 +92,7 @@ fn run(
         // Shows the list's sync spinner, as during a long sync.
         Some("syncing") => this.syncing = !this.syncing,
         // Writes this app's window numbers, for `snap <name> <number>`.
+        #[cfg(target_os = "macos")]
         Some("windows") => {
             let _ = std::fs::write(dir.join("windows.txt"), window_numbers());
         }
@@ -186,6 +191,25 @@ fn run(
                     None => return,
                 },
                 Some("theme") => Action::Theme,
+                Some("light") => Action::SetAppearance(Appearance::Light),
+                Some("dark") => Action::SetAppearance(Appearance::Dark),
+                Some("accent") => {
+                    Action::SetAccent(Accent::from_key(words.get(2).copied().unwrap_or("")))
+                }
+                Some("summary") => Action::OpenSummary(ALL_MAIL.into()),
+                Some("alltab") => Action::Categories(super::categories::CatAction::AllMail),
+                Some(
+                    view @ ("calendar-view" | "tasks" | "notes" | "contacts-view" | "attachments"),
+                ) => {
+                    use super::calendar_views::{AppView, CalAction};
+                    Action::Calendar(CalAction::Open(match view {
+                        "calendar-view" => AppView::Calendar,
+                        "tasks" => AppView::Tasks,
+                        "notes" => AppView::Notes,
+                        "contacts-view" => AppView::Contacts,
+                        _ => AppView::Attachments,
+                    }))
+                }
                 Some("about") => Action::About,
                 Some("finish") => Action::Finish,
                 Some("aboutpage") => Action::SettingsPage(Page::About),
@@ -220,7 +244,7 @@ fn run(
                 });
                 this.messages.push(mail.clone().into());
                 this.messages.sort_newest();
-                this.demo.insert(0, mail);
+                this.demo.insert(0, mail.into());
                 this.filter(cx);
             }
         }
@@ -229,6 +253,7 @@ fn run(
     cx.notify();
 }
 
+#[cfg(target_os = "macos")]
 fn capture(window: u32, path: &std::path::Path) -> anyhow::Result<()> {
     use core_graphics::geometry::CGRect;
     use core_graphics::geometry::{CGPoint, CGSize};
@@ -264,6 +289,7 @@ fn capture(window: u32, path: &std::path::Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
 fn mouse(words: &[&str], height: f32) {
     let number = |i: usize| {
         words
@@ -292,6 +318,7 @@ fn mouse(words: &[&str], height: f32) {
     }
 }
 
+#[cfg(target_os = "macos")]
 /// Sends an Objective-C message (without objc's macros, which check a cfg
 /// this crate does not declare).
 unsafe fn send<A: objc::MessageArguments, R: std::any::Any>(
@@ -306,10 +333,12 @@ unsafe fn send<A: objc::MessageArguments, R: std::any::Any>(
             .expect(selector)
     }
 }
+#[cfg(target_os = "macos")]
 fn class(name: &str) -> *mut objc::runtime::Object {
     objc::runtime::Class::get(name).expect(name) as *const _ as *mut _
 }
 
+#[cfg(target_os = "macos")]
 /// Every window of this app, frontmost first, one number per line.
 fn window_numbers() -> String {
     let mut out = String::new();
@@ -326,6 +355,7 @@ fn window_numbers() -> String {
     out
 }
 
+#[cfg(target_os = "macos")]
 /// The frontmost window of this app.
 fn key_window() -> u32 {
     unsafe {
@@ -340,6 +370,7 @@ fn key_window() -> u32 {
     }
 }
 
+#[cfg(target_os = "macos")]
 /// Delivers a mouse event to this app's window through AppKit, so it takes
 /// the same path as a real pointer. `y` counts up from the window's bottom.
 fn send_mouse(kind: u64, clicks: i64, x: f64, y: f64) {

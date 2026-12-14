@@ -70,6 +70,34 @@ pub struct QueuedChange {
     pub change: Change,
     /// When it was made, seconds since the epoch.
     pub at: i64,
+    /// How far the cache had seen each IMAP mailbox the messages are in
+    /// change when it was made (its HIGHESTMODSEQ, CONDSTORE): sent as
+    /// UNCHANGEDSINCE (RFC 7162 §3.1.3), so a message another app changed
+    /// since keeps that change.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub seen: Vec<SeenMailbox>,
+    /// The JMAP Email state the cache had seen the messages in when it
+    /// was made: its replay is conditional on it (`ifInState`), so a
+    /// message moved elsewhere since isn't moved again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email_state: Option<String>,
+}
+
+/// A queued change's replay, sent conditionally (UNCHANGEDSINCE): how
+/// far the cache had seen its mailboxes when it was made, and the
+/// messages the replay changed already (`mailbox:validity:uid`).
+pub(super) struct Since<'a> {
+    pub(super) seen: &'a [SeenMailbox],
+    pub(super) ours: &'a mut std::collections::HashSet<String>,
+}
+
+/// An IMAP mailbox as the cache last saw it: its generation
+/// (UIDVALIDITY) and HIGHESTMODSEQ.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SeenMailbox {
+    pub mailbox: String,
+    pub validity: u32,
+    pub modseq: u64,
 }
 
 /// One queued action other than a message change, and when it was made.
@@ -742,19 +770,66 @@ impl Backend {
         self.adopt_saved_queue(&a.id);
         self.make_room(&a.id, pending.len())?;
         self.commit_change(&pending, change.clone(), false)?;
+        let seen = if a.imap() {
+            self.seen_mailboxes(&a.id, &pending)?
+        } else {
+            Vec::new()
+        };
         // Added as rows of their own: the queue isn't read and written again
         // whole for each change.
         let at = chrono::Utc::now().timestamp();
         for chunk in pending.chunks(ROW_MESSAGES) {
+            let email_state = if a.provider == Provider::Jmap {
+                chunk
+                    .first()
+                    .and_then(|m| self.jmap_seen_state(a, &m.mailbox()))
+            } else {
+                None
+            };
             let queued = QueuedChange {
                 mails: chunk.iter().map(bare).collect(),
                 change: change.clone(),
                 at,
+                seen: seen
+                    .iter()
+                    .filter(|s| chunk.iter().any(|m| m.remote_folder == s.mailbox))
+                    .cloned()
+                    .collect(),
+                email_state,
             };
             self.store
                 .queue_change(&a.id, queued.mails.len(), &serde_json::to_string(&queued)?)?;
         }
         Ok(())
+    }
+    /// How far the cache had seen the IMAP mailboxes `mails` are in: each
+    /// mailbox's saved state, where its generation is theirs and it has a
+    /// HIGHESTMODSEQ.
+    fn seen_mailboxes(&self, account: &str, mails: &[Mail]) -> Result<Vec<SeenMailbox>> {
+        let mut out: Vec<SeenMailbox> = Vec::new();
+        for m in mails {
+            let validity = m.id.rsplit(':').nth(1).and_then(|v| v.parse::<u32>().ok());
+            let Some(validity) = validity else {
+                continue;
+            };
+            if out
+                .iter()
+                .any(|s| s.mailbox == m.remote_folder && s.validity == validity)
+            {
+                continue;
+            }
+            if let Some(state) = self.store.mailbox_state(account, &m.remote_folder)?
+                && state.validity == validity
+                && let Some(modseq) = state.modseq
+            {
+                out.push(SeenMailbox {
+                    mailbox: m.remote_folder.to_string(),
+                    validity,
+                    modseq,
+                });
+            }
+        }
+        Ok(out)
     }
     /// Adds `action` to the end of `queue`. A save replaces the same
     /// item's saves still waiting: it holds the item's whole new state.
@@ -963,8 +1038,20 @@ impl Backend {
     /// Stops (keeping the rest) if the connection fails again; drops
     /// changes the server can't take any more. Callers hold the lock.
     pub(super) fn replay_offline(&self, c: &mut Connection, a: &Account) -> Result<()> {
+        // Messages this replay changed already: their HIGHESTMODSEQ is past
+        // what a later change saw, by this replay's own doing.
+        let mut ours = std::collections::HashSet::new();
         self.replay_queue(&a.id, Some(a), |row| match row {
-            Queued::Change(q) => self.change_remote(c, a, &q.mails, q.change.clone(), false),
+            Queued::Change(q) => self.change_remote_since(
+                c,
+                a,
+                &q.mails,
+                q.change.clone(),
+                Some(Since {
+                    seen: &q.seen,
+                    ours: &mut ours,
+                }),
+            ),
             Queued::Action(q) => self.apply_action_imap(c, a, &q.action),
         })
     }
@@ -1031,14 +1118,14 @@ impl Backend {
             Action::DeleteForever { mails } => self.erase_imap(c, a, mails),
             Action::SaveFilters { filters, script } => self.replay_filters(a, filters, script),
             Action::MoveFolder { .. } => bail!(t!("manage-jmap-only-jmap-folders-are-moved-this")),
-            Action::SubscribeFolder { .. } => {
-                bail!(t!("manage-jmap-only-jmap-folders-are-subscribed-to"))
-            }
+            Action::SubscribeFolder { name, subscribed } => self
+                .subscribe_folder_imap(c, a, name, *subscribed)
+                .map(drop),
             _ => bail!(t!("manage-offline-this-change-isnt-for-this-account")),
         }
     }
     /// Does a queued action through the account's API.
-    fn apply_action_api(&self, a: &Account, action: &Action) -> Result<()> {
+    pub(super) fn apply_action_api(&self, a: &Account, action: &Action) -> Result<()> {
         match action {
             Action::CreateFolder {
                 parent,
@@ -1359,8 +1446,8 @@ impl Backend {
             folders: self.store.folders(&a.id),
         })
     }
-    /// Shows a JMAP folder subscribed to (or not) offline at once and
-    /// queues telling the server. Callers hold the lock.
+    /// Shows a folder subscribed to (or not) offline at once and queues
+    /// telling the server (JMAP or IMAP). Callers hold the lock.
     pub(super) fn subscribe_folder_offline(
         &self,
         a: &Account,
@@ -1672,6 +1759,8 @@ mod tests {
             mails: mails[..n].to_vec(),
             change: Change::Read(true),
             at,
+            seen: Vec::new(),
+            email_state: None,
         };
         let now = chrono::Utc::now().timestamp();
         // Saved by an earlier version: one preference with the whole queue,
@@ -1746,6 +1835,8 @@ mod tests {
                 mails: mails[..1].to_vec(),
                 change: Change::MoveTo("Receipts".into()),
                 at: 1,
+                seen: Vec::new(),
+                email_state: None,
             })?,
         )?;
         b.enqueue(
@@ -1908,6 +1999,8 @@ mod tests {
             mails: vec![mail.clone()],
             change: Change::MoveTo("Draft".into()),
             at: 1,
+            seen: Vec::new(),
+            email_state: None,
         };
         let data = serde_json::to_string(&change)?;
         let next = rename_in_row("", &data, "Draft", "Drafts2", None).expect("names it");
@@ -2046,6 +2139,8 @@ mod tests {
                 mails: vec![m.clone()],
                 change: Change::Read(true),
                 at: 1,
+                seen: Vec::new(),
+                email_state: None,
             })?,
         )?;
         // Moved into Home offline: its id still names where it was.

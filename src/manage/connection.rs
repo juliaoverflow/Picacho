@@ -24,6 +24,21 @@ pub(super) const GMAIL_DAILY_BUDGET: u64 = 1024 * 1024 * 1024;
 /// First pause after the server reports a limit; doubles while it persists.
 const FIRST_PAUSE: Duration = Duration::from_secs(10 * 60);
 const LONGEST_PAUSE: Duration = Duration::from_secs(4 * 60 * 60);
+/// A mailbox's size on its server (`Connection::folder_sizes`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct FolderSize {
+    /// As the cache names it.
+    pub(super) name: String,
+    pub(super) bytes: u64,
+    /// Messages marked \\Deleted (STATUS DELETED), where the server says.
+    pub(super) deleted: Option<u64>,
+    /// The storage they take, in KiB (STATUS DELETED-STORAGE).
+    pub(super) deleted_kib: Option<u64>,
+}
+
+/// The most times one FETCH is taken up where the server stopped it
+/// (MESSAGELIMIT): each goes below the last, so a mailbox's worth.
+const MAX_CONTINUED: usize = 10_000;
 /// How long a mailbox's rights (MYRIGHTS) are trusted before asking again.
 /// They rarely change, and the server still refuses what isn't allowed.
 const RIGHTS_FOR: Duration = Duration::from_secs(5 * 60);
@@ -88,33 +103,88 @@ impl Connection {
     /// messages one command names (MESSAGELIMIT, RFC 9738 §3.1) stopped:
     /// it works from the highest UID down and says the lowest it reached,
     /// and the rest is asked for again until it no longer stops short.
+    /// The rows come whole from the session; the tap gives only the
+    /// tagged reply's code, which its copy would miss past its limit.
     pub(super) fn fetch_rows(
         &mut self,
         set: &str,
         items: &str,
     ) -> Result<Vec<crate::sync::transport::Row>> {
-        let limited = self.extensions()?.message_limit.is_some();
-        if !limited || self.tap.is_none() {
-            return crate::sync::transport::uid_fetch_rows(&mut self.session, set, items);
-        }
         let mut rows = Vec::new();
+        self.fetch_each(set, items, |data| {
+            rows.extend(crate::sync::transport::rows_from(data)?);
+            Ok(())
+        })?;
+        Ok(rows)
+    }
+    /// `UID FETCH set items`, each reply's untagged data given to `each`,
+    /// taken up where MESSAGELIMIT stopped it (see `fetch_rows`).
+    fn fetch_each(
+        &mut self,
+        set: &str,
+        items: &str,
+        mut each: impl FnMut(&[u8]) -> Result<()>,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            !set.contains(['\r', '\n']) && !items.contains(['\r', '\n']),
+            t!("sync-imap-invalid-imap-fetch")
+        );
+        let limited = self.extensions()?.message_limit.is_some();
+        let Some(tap) = self.tap.clone().filter(|_| limited) else {
+            let data = self
+                .session
+                .run_command_and_read_response(format!("UID FETCH {set} {items}"))?;
+            return each(&data);
+        };
         let mut set = set.to_owned();
-        for _ in 0..10_000 {
-            anyhow::ensure!(
-                !set.contains(['\r', '\n']) && !items.contains(['\r', '\n']),
-                t!("sync-imap-invalid-imap-fetch")
-            );
-            let heard = self.heard(&format!("UID FETCH {set} {items}"))?;
-            rows.extend(crate::sync::transport::rows_from(&heard)?);
-            match crate::sync::transport::message_limit_code(&heard) {
+        for _ in 0..MAX_CONTINUED {
+            tap.start();
+            let result = self
+                .session
+                .run_command_and_read_response(format!("UID FETCH {set} {items}"));
+            let tagged = tap.last_line();
+            tap.take();
+            self.alerts
+                .extend(crate::sync::transport::alerts_in(&tagged));
+            each(&result?)?;
+            match crate::sync::transport::message_limit_code(&tagged) {
+                // A server saying the same again isn't asked again.
                 Some((_, Some(last))) => match crate::sync::transport::set_below(&set, last) {
-                    Some(rest) => set = rest,
-                    None => break,
+                    Some(rest) if rest != set => set = rest,
+                    _ => break,
                 },
                 _ => break,
             }
         }
-        Ok(rows)
+        Ok(())
+    }
+    /// The flags of the selected mailbox's messages changed since `modseq`
+    /// (`UID FETCH 1:* items (CHANGEDSINCE modseq)`, RFC 7162 §3.1.4), and
+    /// with QRESYNC on, the UIDs removed since (the VANISHED modifier,
+    /// §3.2.6: `VANISHED (EARLIER)`), for a mailbox selected without
+    /// resynchronizing. Taken up where MESSAGELIMIT stopped it, as
+    /// `fetch_rows` is.
+    pub(super) fn fetch_changes(
+        &mut self,
+        items: &str,
+        modseq: u64,
+    ) -> Result<(Vec<crate::sync::transport::Row>, Vec<u32>)> {
+        let vanished = self.enabled.qresync;
+        let modifiers = if vanished {
+            format!("{items} (CHANGEDSINCE {modseq} VANISHED)")
+        } else {
+            format!("{items} (CHANGEDSINCE {modseq})")
+        };
+        let mut rows = Vec::new();
+        let mut gone = Vec::new();
+        self.fetch_each("1:*", &modifiers, |data| {
+            rows.extend(crate::sync::transport::rows_from(data)?);
+            if vanished {
+                gone.extend(crate::sync::transport::vanished_in(data)?);
+            }
+            Ok(())
+        })?;
+        Ok((rows, gone))
     }
     /// Runs `command` (a raw IMAP command) and returns what the server
     /// sent for it, tagged reply included, where the session keeps a copy
@@ -136,6 +206,9 @@ impl Connection {
         raw: &[u8],
         flags: &[imap::types::Flag<'_>],
     ) -> imap::error::Result<Vec<u8>> {
+        if let Some(heard) = self.append_binary(mailbox, raw, flags, None)? {
+            return Ok(heard);
+        }
         if let Some(tap) = &self.tap {
             tap.start();
         }
@@ -189,6 +262,36 @@ impl Connection {
                 Err(e) => imap::error::Error::Bad(format!("{e:#}")),
             })
     }
+    /// A message holding NULs appended as literal8 (`APPEND … ~{n}`, RFC
+    /// 3516 §4.4), where the server has BINARY: the plain literal the imap
+    /// crate sends can't carry them. `None` where that isn't needed, or
+    /// can't be sent here (no BINARY: the server has its say on the plain
+    /// literal).
+    fn append_binary(
+        &mut self,
+        mailbox: &str,
+        raw: &[u8],
+        flags: &[imap::types::Flag<'_>],
+        date: Option<chrono::DateTime<chrono::FixedOffset>>,
+    ) -> imap::error::Result<Option<Vec<u8>>> {
+        use crate::sync::stream::Part;
+        let binary = self.extensions().is_ok_and(|x| x.binary);
+        if !binary || self.tap.is_none() || !needs_literal8(raw) {
+            return Ok(None);
+        }
+        let quoted = crate::sync::transport::quote(mailbox)
+            .map_err(|e| imap::error::Error::Bad(format!("{e:#}")))?;
+        let date = date
+            .map(|d| format!("\"{}\" ", d.format("%d-%b-%Y %H:%M:%S %z")))
+            .unwrap_or_default();
+        let head = format!("APPEND {quoted} ({}) {date}", flag_list(flags));
+        self.with_literals(&[Part::Text(&head), Part::Literal8(raw)])
+            .map(Some)
+            .map_err(|e| match e.downcast::<imap::error::Error>() {
+                Ok(e) => e,
+                Err(e) => imap::error::Error::Bad(format!("{e:#}")),
+            })
+    }
     /// As `append_heard`, keeping the message's own date as when it
     /// arrived (APPEND's date-time, RFC 3501 §6.3.11): imported mail sorts
     /// by when it was sent, not when it was imported. See `Arrived`.
@@ -200,6 +303,9 @@ impl Connection {
         received: impl Into<Arrived>,
     ) -> imap::error::Result<Vec<u8>> {
         let received = received.into();
+        if let Some(heard) = self.append_binary(mailbox, raw, flags, append_date(raw, received))? {
+            return Ok(heard);
+        }
         if let Some(tap) = &self.tap {
             tap.start();
         }
@@ -222,6 +328,24 @@ impl Connection {
     pub(super) fn literals(&self) -> Option<crate::sync::stream::Literals> {
         self.tap.as_ref().map(|t| t.literals())
     }
+    /// Sets (or, with `None`, removes) an annotation (SETMETADATA, RFC
+    /// 5464), its value sent as this session takes strings (a literal for
+    /// several lines, or 8-bit text without UTF8=ACCEPT). Returns whether
+    /// the server kept it.
+    pub(super) fn set_metadata(
+        &mut self,
+        mailbox: &str,
+        entry: &str,
+        value: Option<&str>,
+    ) -> Result<bool> {
+        let (ext, literals) = (self.extensions()?, self.literals());
+        let strings = crate::sync::transport::Strings {
+            ext: &ext,
+            utf8: self.enabled.utf8,
+            literals: literals.as_ref(),
+        };
+        crate::sync::transport::set_metadata(&mut self.session, &strings, mailbox, entry, value)
+    }
     /// Runs a command with literals (`Part`s, text first), returning what
     /// the server sent for it. Needs the tap, which carries the literals.
     fn with_literals(&mut self, parts: &[crate::sync::stream::Part<'_>]) -> Result<Vec<u8>> {
@@ -239,25 +363,59 @@ impl Connection {
     /// Appends several messages to `mailbox` (a wire name) in one command
     /// (MULTIAPPEND, RFC 3502), each with its flags and dated as
     /// `append_dated` dates it; one APPEND each where the server doesn't
-    /// have it. Either all are added or, with MULTIAPPEND, none. Returns
-    /// what the server sent for each command.
+    /// have it. With MULTIAPPEND, a command takes at most as many as the
+    /// server saves in one (SAVELIMIT, RFC 9738 §3.2, which refuses a
+    /// command naming more, saving none), so a batch may take several:
+    /// each adds all its messages or none. Returns, for each command, how
+    /// many messages it added and what the server sent for it. Where a
+    /// later command fails after earlier ones added theirs, the error
+    /// carries a `PartlyAppended` saying what they added.
     pub(super) fn append_many(
         &mut self,
         mailbox: &str,
         messages: &[(&[u8], &[imap::types::Flag<'_>], Arrived)],
-    ) -> Result<Vec<Vec<u8>>> {
-        use crate::sync::stream::Part;
+    ) -> Result<Vec<(usize, Vec<u8>)>> {
         // UTF-8 headers go one at a time, so one a server refuses plainly
         // can go again with RFC 6855's UTF8 item (`wants_utf8_item`).
         let utf8 = self.enabled.utf8 && messages.iter().any(|(raw, ..)| utf8_headers(raw));
-        if messages.len() < 2 || !self.extensions()?.multiappend || self.tap.is_none() || utf8 {
-            return messages
-                .iter()
-                .map(
-                    |(raw, flags, received)| Ok(self.append_dated(mailbox, raw, flags, *received)?),
-                )
-                .collect();
+        let together =
+            messages.len() >= 2 && self.extensions()?.multiappend && self.tap.is_some() && !utf8;
+        let per_command = if together {
+            self.batch(messages.len(), true)
+        } else {
+            1
+        };
+        let mut done: Vec<(usize, Vec<u8>)> = Vec::new();
+        for chunk in messages.chunks(per_command) {
+            let result = match chunk {
+                [(raw, flags, received)] => self
+                    .append_dated(mailbox, raw, flags, *received)
+                    .map_err(anyhow::Error::new),
+                _ => self.multiappend(mailbox, chunk),
+            };
+            match result {
+                Ok(heard) => done.push((chunk.len(), heard)),
+                Err(e) if done.is_empty() => return Err(e),
+                Err(e) => {
+                    let reason = format!("{e:#}");
+                    return Err(e.context(PartlyAppended {
+                        added: done.iter().map(|(n, _)| n).sum(),
+                        heard: done,
+                        reason,
+                    }));
+                }
+            }
         }
+        Ok(done)
+    }
+    /// One MULTIAPPEND of `messages` (see `append_many`).
+    fn multiappend(
+        &mut self,
+        mailbox: &str,
+        messages: &[(&[u8], &[imap::types::Flag<'_>], Arrived)],
+    ) -> Result<Vec<u8>> {
+        use crate::sync::stream::Part;
+        let binary = self.extensions()?.binary;
         let head = format!("APPEND {}", crate::sync::transport::quote(mailbox)?);
         let each: Vec<String> = messages
             .iter()
@@ -272,9 +430,9 @@ impl Connection {
         let mut parts = vec![Part::Text(&head)];
         for ((raw, ..), each) in messages.iter().zip(&each) {
             parts.push(Part::Text(each));
-            parts.push(Part::Literal(raw));
+            parts.push(message_literal(raw, binary));
         }
-        Ok(vec![self.with_literals(&parts)?])
+        self.with_literals(&parts)
     }
     /// Replaces the message `uid` in the selected mailbox with `raw` in one
     /// step (REPLACE, RFC 8508), into `mailbox` (a wire name; the same one
@@ -307,9 +465,11 @@ impl Connection {
             crate::sync::transport::quote(mailbox)?,
             flag_list(flags)
         );
-        Ok(Some(
-            self.with_literals(&[Part::Text(&head), Part::Literal(raw)])?,
-        ))
+        let binary = self.extensions()?.binary;
+        Ok(Some(self.with_literals(&[
+            Part::Text(&head),
+            message_literal(raw, binary),
+        ])?))
     }
     /// Appends a message made of `before`, then the body of the message
     /// `uid` in `source` (a wire name) as it is on the server, then
@@ -393,6 +553,15 @@ impl Connection {
     /// for that use (CREATE-SPECIAL-USE, RFC 6154), so other apps find it
     /// too. Elsewhere a missing folder stays an error.
     pub(super) fn standard_folder(&mut self, provider: Provider, folder: Folder) -> Result<String> {
+        // Before the folders are listed this session: only those with a
+        // special use (LIST's SPECIAL-USE selection option, RFC 6154 §3),
+        // where the server marks them; else every folder, which the name
+        // of one not marked is looked for among.
+        if self.names.is_none()
+            && let Some(found) = self.special_use_folder(provider, folder)?
+        {
+            return Ok(found);
+        }
         let found = crate::sync::transport::resolve_in(self.names(false)?, provider, folder);
         if found.is_ok() || !self.extensions()?.create_special_use {
             return found;
@@ -420,6 +589,37 @@ impl Connection {
             .session
             .run_command_and_check_ok(format!("SUBSCRIBE {wire}"));
         crate::sync::transport::resolve_in(self.names(true)?, provider, folder)
+    }
+    /// The folder marked with `folder`'s special use (`\\Sent`…), from a
+    /// listing of those alone (SPECIAL-USE selection), where the server
+    /// has LIST-EXTENDED and SPECIAL-USE; `None` where it hasn't, refuses,
+    /// or marks none so.
+    fn special_use_folder(&mut self, provider: Provider, folder: Folder) -> Result<Option<String>> {
+        let ext = self.extensions()?;
+        if !(ext.special_use && ext.list_extended) || folder == Folder::Inbox {
+            return Ok(None);
+        }
+        let listed =
+            match crate::sync::transport::special_use_names(&mut self.session, self.enabled.utf8) {
+                Ok(listed) => listed,
+                Err(e)
+                    if matches!(
+                        e.downcast_ref::<imap::error::Error>(),
+                        Some(imap::error::Error::No(_) | imap::error::Error::Bad(_))
+                    ) =>
+                {
+                    return Ok(None);
+                }
+                Err(e) => return Err(e),
+            };
+        // Only by its mark: a folder found by its name needs every folder.
+        let marked: Vec<crate::sync::transport::Name> = listed
+            .into_iter()
+            .filter(|n| !n.has("NonExistent") && !n.has("Noselect"))
+            .collect();
+        Ok(crate::sync::transport::resolve_marked(
+            &marked, provider, folder,
+        ))
     }
     /// The largest message `mailbox` takes (RFC 7889): its own APPENDLIMIT
     /// where the server says per mailbox (STATUS … (APPENDLIMIT), which a
@@ -451,17 +651,23 @@ impl Connection {
         Ok(self.folder_sizes(usize::MAX)?.map(|sizes| {
             sizes
                 .iter()
-                .fold(0u64, |total, (_, bytes)| total.saturating_add(*bytes))
+                .fold(0u64, |total, f| total.saturating_add(f.bytes))
                 .div_ceil(1024)
         }))
     }
     /// Each mailbox's size in bytes, from STATUS=SIZE (RFC 8438), as the
-    /// cache names them: at most `most` mailboxes asked (one round trip
-    /// each), the rest left out. `None` where the server can't say.
-    pub(super) fn folder_sizes(&mut self, most: usize) -> Result<Option<Vec<(String, u64)>>> {
-        if !self.extensions()?.status_size || !crate::sync::transport::reads_status_size() {
+    /// cache names them, with how much of it is marked deleted where the
+    /// server says (STATUS DELETED and DELETED-STORAGE, RFC 9208 §4.2): at
+    /// most `most` mailboxes asked (one round trip each), the rest left
+    /// out. `None` where the server can't say.
+    pub(super) fn folder_sizes(&mut self, most: usize) -> Result<Option<Vec<FolderSize>>> {
+        let ext = self.extensions()?;
+        if !ext.status_size || !crate::sync::transport::reads_status_size() {
             return Ok(None);
         }
+        let reads_deleted = crate::sync::transport::reads_status_deleted();
+        let mut deleted = ext.status_deleted && reads_deleted;
+        let mut deleted_storage = ext.status_deleted_storage && reads_deleted;
         let names: Vec<String> = self
             .names(false)?
             .iter()
@@ -472,8 +678,29 @@ impl Connection {
         let mut sizes = Vec::with_capacity(names.len());
         for name in names {
             let wire = self.mailbox(&name)?;
-            let heard = self.heard(&format!("STATUS {wire} (SIZE)"))?;
-            sizes.push((name, status_size(&heard).unwrap_or(0)));
+            let items = format!(
+                "SIZE{}{}",
+                if deleted { " DELETED" } else { "" },
+                if deleted_storage {
+                    " DELETED-STORAGE"
+                } else {
+                    ""
+                }
+            );
+            let heard = match self.heard(&format!("STATUS {wire} ({items})")) {
+                // A server that lists them but won't say: not asked again.
+                Err(imap::error::Error::Bad(_)) if deleted || deleted_storage => {
+                    (deleted, deleted_storage) = (false, false);
+                    self.heard(&format!("STATUS {wire} (SIZE)"))?
+                }
+                result => result?,
+            };
+            sizes.push(FolderSize {
+                name,
+                bytes: status_size(&heard).unwrap_or(0),
+                deleted: status_value(&heard, "DELETED").filter(|_| deleted),
+                deleted_kib: status_value(&heard, "DELETED-STORAGE").filter(|_| deleted_storage),
+            });
         }
         Ok(Some(sizes))
     }
@@ -489,11 +716,7 @@ impl Connection {
     ) -> Result<Self> {
         let mut c = Self::new(session);
         c.tap = tap;
-        let ext = c.extensions()?;
-        c.enabled = crate::sync::transport::enable(&mut c.session, &ext)?;
-        if c.enabled.rev2 {
-            c.extensions = Some(ext.as_rev2());
-        }
+        c.turn_on()?;
         Ok(c)
     }
     /// A mailbox name (as the cache keeps it) as this session takes it, quoted.
@@ -519,13 +742,45 @@ impl Connection {
         self.rights
             .insert(mailbox.to_owned(), (rights, Instant::now()));
     }
-    /// Forgets what was learned of the session (capabilities, folders,
-    /// rights, the selected mailbox), after signing in again on it.
-    pub(super) fn forget_session_state(&mut self) {
+    /// Forgets what was learned of the session and what it turned on
+    /// (capabilities, ENABLE, folders and their counters, namespaces,
+    /// rights, each mailbox's APPENDLIMIT, the selected mailbox), after
+    /// signing in again on it: RFC 8437 §3 resets the server's side, and
+    /// another sign-in may see other folders and limits.
+    fn forget_session_state(&mut self) {
         self.extensions = None;
         self.names = None;
-        self.selected = None;
+        self.namespaces = None;
+        self.statuses.clear();
         self.rights.clear();
+        self.append_limits.clear();
+        self.selected = None;
+        self.enabled = Default::default();
+    }
+    /// After signing in again on this session (UNAUTHENTICATE): what was
+    /// learned of it forgotten, and what a new connection sets up set up
+    /// again (RFC 8437 §3: the server keeps nothing of the sign-in): the
+    /// language and comparator (LANGUAGE, I18NLEVEL=2), then QRESYNC,
+    /// UTF8=ACCEPT, UIDONLY and IMAP4rev2 (ENABLE). COMPRESS stays on, and
+    /// the server knows who is connecting (ID) already.
+    pub(super) fn signed_in_again(&mut self) -> Result<()> {
+        self.forget_session_state();
+        let ext = self.extensions()?;
+        crate::sync::transport::speak_the_language(
+            &mut self.session,
+            ext.language,
+            ext.i18n_comparator,
+        )?;
+        self.turn_on()
+    }
+    /// ENABLE what the session uses (see `open`).
+    fn turn_on(&mut self) -> Result<()> {
+        let ext = self.extensions()?;
+        self.enabled = crate::sync::transport::enable(&mut self.session, &ext)?;
+        if self.enabled.rev2 {
+            self.extensions = Some(ext.as_rev2());
+        }
+        Ok(())
     }
     /// The ManageSieve server the IMAP server names (IMAPSIEVE=, RFC 6785
     /// §3), as host and port.
@@ -561,6 +816,7 @@ impl Connection {
                 condstore: ext.condstore,
                 objectid: ext.objectid,
                 subscribed_only: self.subscribed_only,
+                mailbox_referrals: ext.mailbox_referrals,
             };
             let others = self
                 .namespaces
@@ -755,12 +1011,16 @@ impl Connection {
     }
     /// SELECT that resynchronizes (QRESYNC) from a saved state: also says
     /// which UIDs were removed and which messages' flags changed since.
+    /// `numbered`: `known` is the whole mailbox as last seen (see
+    /// `select_qresync`), never under UIDONLY, which has no sequence
+    /// numbers (RFC 9586).
     pub(super) fn select_resync(
         &mut self,
         name: &str,
         validity: u32,
         modseq: u64,
         known: &[u32],
+        numbered: bool,
     ) -> Result<(Selected, Option<crate::sync::transport::Resync>)> {
         self.selected = None;
         if let Some(tap) = &self.tap {
@@ -773,6 +1033,7 @@ impl Connection {
             validity,
             modseq,
             known,
+            numbered && !self.enabled.uidonly,
         );
         let heard = self.tap.as_ref().and_then(|t| t.take()).unwrap_or_default();
         let (mut selected, resync) = result?;
@@ -872,6 +1133,7 @@ impl Backend {
         // Whether the server shares mailboxes, for the window to offer it.
         if let Some(ext) = connection.extensions {
             self.note_acl_offer(a, ext.acl);
+            self.note_convert_offer(a, ext.convert);
         }
         // The server's [ALERT]s are shown to the person (RFC 3501 §7.1).
         let alerts = std::mem::take(&mut connection.alerts);
@@ -1143,6 +1405,38 @@ fn utf8_headers(raw: &[u8]) -> bool {
     !raw[..end].is_ascii()
 }
 
+/// A message as an APPEND literal: literal8 (`~{n}`, RFC 3516 §4.4)
+/// where it holds NULs, which no plain literal may (RFC 9051 §4.3), and
+/// the server has BINARY; a plain literal otherwise.
+pub(super) fn message_literal(raw: &[u8], binary: bool) -> crate::sync::stream::Part<'_> {
+    if binary && needs_literal8(raw) {
+        crate::sync::stream::Part::Literal8(raw)
+    } else {
+        crate::sync::stream::Part::Literal(raw)
+    }
+}
+/// Whether a message holds NULs (a part sent `binary`, RFC 3030), which
+/// only literal8 carries.
+fn needs_literal8(raw: &[u8]) -> bool {
+    memchr::memchr(0, raw).is_some()
+}
+
+/// What a batch of APPENDs (`Connection::append_many`) added before one
+/// failed: the first `added` messages, by the commands whose replies are
+/// `heard` (how many each added, and what the server sent). Carried as
+/// the failure's context; shown as the failure itself.
+#[derive(Debug)]
+pub(super) struct PartlyAppended {
+    pub(super) added: usize,
+    pub(super) heard: Vec<(usize, Vec<u8>)>,
+    reason: String,
+}
+impl std::fmt::Display for PartlyAppended {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
+}
+
 /// Flags as APPEND writes them, without \\Recent (servers set it).
 fn flag_list(flags: &[imap::types::Flag<'_>]) -> String {
     flags
@@ -1196,6 +1490,11 @@ fn url_user(name: &str) -> String {
 /// SIZE in a STATUS reply: `* STATUS "Sent" (SIZE 123456)`. Read from the
 /// attribute list after the mailbox name, which may itself say SIZE.
 fn status_size(heard: &[u8]) -> Option<u64> {
+    status_value(heard, "SIZE")
+}
+/// A number among a STATUS reply's items (`* STATUS "Sent" (SIZE 1024
+/// DELETED 2)`), by name.
+fn status_value(heard: &[u8], item: &str) -> Option<u64> {
     let text = String::from_utf8_lossy(heard);
     text.lines().find_map(|line| {
         let rest = line.strip_prefix("* ")?;
@@ -1208,7 +1507,7 @@ fn status_size(heard: &[u8]) -> Option<u64> {
         let words: Vec<&str> = list.split_ascii_whitespace().collect();
         words
             .chunks(2)
-            .find(|c| c.len() == 2 && c[0].eq_ignore_ascii_case("SIZE"))
+            .find(|c| c.len() == 2 && c[0].eq_ignore_ascii_case(item))
             .and_then(|c| c[1].parse().ok())
     })
 }

@@ -185,7 +185,8 @@ pub(super) fn remote_folders(folders: &[proton::Folder]) -> Vec<RemoteFolder> {
             name: f.path.clone(),
             label: f.path.rsplit('/').next().unwrap_or(&f.path).to_owned(),
             depth: f.depth,
-            nestable: true,
+            // Proton's Snoozed and Scheduled hold no folders.
+            nestable: !f.proton_place(),
             subscribed: None,
         })
         .collect()
@@ -471,6 +472,8 @@ impl Backend {
     /// first use, then kept in memory.
     fn proton_session(&self, a: &Account) -> Result<Arc<Session>> {
         let _route = crate::sync::proxy::scope(&a.id);
+        // As the account has it now, should a request find no way through.
+        crate::sync::proton::routing::allow(&a.id, a.sync.proton_alt_routing);
         if let Some(s) = self.proton.lock().unwrap().get(&a.id) {
             return Ok(s.clone());
         }
@@ -581,6 +584,7 @@ impl Backend {
     }
     /// Ends the account's Proton session (it is being removed).
     pub(super) fn forget_proton(&self, a: &Account) {
+        self.forget_proton_kt(a);
         self.proton.lock().unwrap().remove(&a.id);
         self.update_proton_push();
         if let Ok(secret) = self.saved_credentials(&a.id) {
@@ -593,7 +597,7 @@ impl Backend {
 
     /// A row for a listed message: the cached one with its flags, folder
     /// and labels brought up to date, or a new one from the listing.
-    fn proton_mail(
+    pub(super) fn proton_mail(
         &self,
         a: &Account,
         folders: &[proton::Folder],
@@ -1320,6 +1324,22 @@ impl Backend {
         to: &[String],
         raw: &[u8],
     ) -> Result<()> {
+        let plain = crate::sync::proton::mail_extras::SendOptions::default();
+        self.send_proton_with(a, from, to, raw, &plain, "")
+    }
+    /// `send_proton` with Proton's options: delivery later, an undo delay,
+    /// expiration, a password for outside recipients. A message Proton
+    /// holds (later, or for an undo) is noted by `draft` for taking back
+    /// (`proton_extras::held`).
+    pub(super) fn send_proton_with(
+        &self,
+        a: &Account,
+        from: &str,
+        to: &[String],
+        raw: &[u8],
+        options: &crate::sync::proton::mail_extras::SendOptions,
+        draft: &str,
+    ) -> Result<()> {
         ensure!(
             !to.is_empty(),
             t!("manage-proton-add-at-least-one-recipient")
@@ -1327,7 +1347,14 @@ impl Backend {
         let chosen = message_id_of(raw);
         let wanted = crate::manage::patch_series::sent_id_wanted(&chosen);
         self.with_proton(a, |s| {
-            let id = s.send(from, to, raw)?;
+            let id = s.send_with(from, to, raw, options)?;
+            let holds = options.delivery_time.is_some() || options.delay_seconds.unwrap_or(0) > 0;
+            if holds && !draft.is_empty() {
+                super::proton_extras::note_held(draft, &a.id, &id);
+            }
+            if !draft.is_empty() {
+                super::proton_extras::forget_message_password(draft);
+            }
             // A patch series answers its first message by the id it went
             // with. Sent already: not knowing it isn't a failure.
             if wanted && let Ok(sent) = s.sent_message_id(&id) {
@@ -1371,6 +1398,10 @@ impl Backend {
         let change = self.with_proton(a, |s| {
             let before = s.folders();
             let id = label_for(&before, &Mailbox::Remote(name.to_owned()))?;
+            ensure!(
+                !before.iter().any(|f| f.id == id && f.proton_place()),
+                t!("manage-proton-extras-proton-place")
+            );
             s.rename_label(&id, leaf)?;
             s.reload_folders()?;
             let after = s.folders();
@@ -1398,7 +1429,12 @@ impl Backend {
         name: &str,
     ) -> Result<Vec<RemoteFolder>> {
         let folders = self.with_proton(a, |s| {
-            let id = label_for(&s.folders(), &Mailbox::Remote(name.to_owned()))?;
+            let folders = s.folders();
+            let id = label_for(&folders, &Mailbox::Remote(name.to_owned()))?;
+            ensure!(
+                !folders.iter().any(|f| f.id == id && f.proton_place()),
+                t!("manage-proton-extras-proton-place")
+            );
             s.delete_label(&id)?;
             s.reload_folders()?;
             Ok(remote_folders(&s.folders()))
@@ -1496,24 +1532,19 @@ impl Backend {
             let folders = s.folders();
             let thread = format!("proton:{conversation}");
             let mut out = Vec::new();
-            // Up to 1,500 messages back.
-            'pages: for page in 0..10 {
-                let listed = s.list(label_id::ALL_MAIL, page, 150)?;
-                let last = listed.len() < 150;
-                for m in &listed {
-                    if m.time < since {
-                        break 'pages;
+            // The conversation's messages, by Proton's conversation API.
+            let ids = s.conversation_ids(&conversation)?;
+            for chunk in ids.chunks(PAGE) {
+                for m in s.metadata(chunk)? {
+                    if m.time < since || m.conversation_id != conversation {
+                        continue;
                     }
-                    if m.conversation_id == conversation {
-                        let mut mail = self.proton_mail(a, &folders, s, m, None)?;
-                        mail.set_thread_id(thread.clone());
-                        out.push(mail);
-                    }
-                }
-                if last {
-                    break;
+                    let mut mail = self.proton_mail(a, &folders, s, &m, None)?;
+                    mail.set_thread_id(thread.clone());
+                    out.push(mail);
                 }
             }
+            out.sort_by_key(|m| m.date);
             Ok((thread, out))
         })
     }

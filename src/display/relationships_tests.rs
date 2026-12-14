@@ -144,6 +144,7 @@ fn keeping_in_touch_lists_who_is_due(cx: &mut TestAppContext) {
         messages: Vec::new(),
         action: Some("keep-in-touch".into()),
         join: None,
+        link: None,
     };
     assert!(tapped.opens_only());
     view.update_in(cx, |this, w, cx| this.open_notified(tapped, w, cx));

@@ -40,3 +40,48 @@ jmap-extras-no-tracking-server-knows-of-it = No tracking server knows of it yet.
 
 # $status: what became of one recipient's copy, a sentence; $server: who said so
 jmap-extras-tracked-by = { $status } ({ $server })
+
+jmap-extras-edit = Edit
+
+jmap-extras-save = Save
+
+jmap-extras-cancel = Cancel
+
+jmap-extras-name = Name
+
+jmap-extras-reply-to = Reply-To
+
+jmap-extras-bcc = Bcc
+
+jmap-extras-signature-as-text = Signature (plain text)
+
+jmap-extras-signature-as-html = Signature (HTML)
+
+jmap-extras-too-many-addresses = At most { $most } addresses.
+
+# One sending identity's settings, after its name: "Replies to: desk@shop.example"
+jmap-extras-replies-to = Replies to: { $list }
+
+jmap-extras-copies-to = Bcc: { $list }
+
+jmap-extras-signs = Signature
+
+jmap-extras-default = Default
+
+# $name: the name the address goes by
+jmap-extras-name-default = { $name } (default)
+
+jmap-extras-make-default = Make Default
+
+jmap-extras-addresses-for-invitations = Addresses for invitations
+
+jmap-extras-addresses-for-invitations-explained = The addresses your calendar server knows as yours in events. Type one in the field below to add it.
+
+jmap-extras-add-address-in-field = Add Address in Field
+
+# One recipient's delivery, as the server knows it: "bo@example.se: delivered, read"
+jmap-extras-delivered = delivered
+jmap-extras-read = read
+
+# $name: the file's name on the server (it may have been renamed there)
+jmap-extras-kept-in-server-files = Kept on the server as { $name }, in Mail Attachments.

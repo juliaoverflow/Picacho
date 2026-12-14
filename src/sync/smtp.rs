@@ -8,6 +8,7 @@ use std::time::Duration;
 
 pub(crate) mod mtqp;
 pub(crate) mod odmr;
+pub(crate) mod pool;
 
 /// Without a SIZE limit from the server, messages larger than this aren't
 /// sent: most servers refuse them, often only after the upload.
@@ -886,9 +887,14 @@ pub(crate) struct ServerLimits {
     /// owner since a time.
     pub(crate) rrvs: bool,
     /// CONPERM (RFC 4141 §4): it enforces the conversions a message's
-    /// parts permit (Content-Convert). CONNEG (§5) is for relays that
-    /// convert, not for a sender.
+    /// parts permit (Content-Convert). CONNEG (§5) isn't asked for: it
+    /// tells the client what each recipient's software can show, for the
+    /// client to convert the content, and Picacho sends a message as it
+    /// was written.
     pub(crate) conperm: bool,
+    /// NO-SOLICITING (RFC 3865): it refuses solicitations its recipients
+    /// opted out of, by the keywords MAIL FROM's SOLICIT= names.
+    pub(crate) no_soliciting: bool,
     /// ETRN (RFC 1985): it starts delivering a domain's queued mail.
     pub(crate) etrn: bool,
     /// ATRN (RFC 2645): it turns around and delivers a domain's queued
@@ -991,6 +997,7 @@ pub(crate) fn server_limits<'a>(lines: impl Iterator<Item = &'a str>) -> ServerL
             Some("MTRK") => limits.mtrk = true,
             Some("RRVS") => limits.rrvs = true,
             Some("CONPERM") => limits.conperm = true,
+            Some("NO-SOLICITING") => limits.no_soliciting = true,
             Some("ETRN") => limits.etrn = true,
             Some("ATRN") => limits.atrn = true,
             // "BURL imap" (or a bare BURL, which fetches from URLs it is given).
@@ -1075,17 +1082,60 @@ impl DeliverBy {
     }
 }
 
-/// HOLDFOR's seconds (RFC 4865 §4) for a message due at `at` when it is
-/// `now`, where the server can hold it that long: within its
+/// How a held message's release is asked for (RFC 4865 §4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hold {
+    /// HOLDUNTIL: at this moment (a Unix time), by the server's clock.
+    Until(i64),
+    /// HOLDFOR: this many seconds from when the server takes it.
+    For(u64),
+}
+impl Hold {
+    /// The MAIL FROM parameter: HOLDUNTIL's date-time in UTC (RFC 3339,
+    /// as §4 has it), or HOLDFOR's seconds.
+    fn parameter(self) -> String {
+        match self {
+            Self::Until(at) => match chrono::DateTime::from_timestamp(at, 0) {
+                Some(at) => format!(" HOLDUNTIL={}", at.format("%Y-%m-%dT%H:%M:%SZ")),
+                None => String::new(),
+            },
+            Self::For(seconds) => format!(" HOLDFOR={seconds}"),
+        }
+    }
+}
+/// How far this computer's clock may be from the server's before a
+/// HOLDUNTIL could be refused for it: one this near the server's
+/// max-future-release-interval, or due this soon, goes as HOLDFOR.
+pub(crate) const HOLD_CLOCK_MARGIN: i64 = 5 * 60;
+/// How a message due at `at`, when it is `now` here, is held (RFC 4865
+/// §4), where the server can hold it that long: within its
 /// max-future-release-interval and, if it named one, not after its
-/// max-future-release-date-time. HOLDFOR rather than HOLDUNTIL, since a
-/// time from now doesn't depend on this computer's clock agreeing with
-/// the server's. `None` where it can't (no FUTURERELEASE gives 0).
-fn hold_seconds(limits: &ServerLimits, at: i64, now: i64) -> Option<u64> {
-    let ahead = (at - now).max(1) as u64;
-    let within = ahead <= limits.future_release;
+/// max-future-release-date-time. HOLDUNTIL names the moment chosen, so it
+/// goes out then by the server's clock, however long the message took to
+/// reach it and wherever this computer's clock is; HOLDFOR where a clock
+/// a few minutes off could matter (due within `HOLD_CLOCK_MARGIN`, or
+/// that close to the server's longest hold), since the server refuses
+/// either past its limits. `None` where it can't (no FUTURERELEASE
+/// gives 0).
+fn hold_for(limits: &ServerLimits, at: i64, now: i64) -> Option<Hold> {
+    let ahead = at.saturating_sub(now).max(1);
+    let longest = i64::try_from(limits.future_release).unwrap_or(i64::MAX);
+    let within = ahead <= longest;
     let before_end = limits.future_release_until.is_none_or(|end| at <= end);
-    (within && before_end).then_some(ahead)
+    if !(within && before_end) {
+        return None;
+    }
+    let clear = ahead > HOLD_CLOCK_MARGIN
+        && ahead.saturating_add(HOLD_CLOCK_MARGIN) <= longest
+        && limits
+            .future_release_until
+            .is_none_or(|end| at.saturating_add(HOLD_CLOCK_MARGIN) <= end)
+        && chrono::DateTime::from_timestamp(at, 0).is_some();
+    Some(if clear {
+        Hold::Until(at)
+    } else {
+        Hold::For(ahead as u64)
+    })
 }
 /// What happened to a message the server accepted.
 pub(crate) struct Delivered {
@@ -1140,6 +1190,12 @@ pub(crate) struct Endpoint {
     /// The account (its id) whose network the connection takes (Settings →
     /// Network's settings of its own, if any); `None`: the thread's.
     pub(crate) route: Option<String>,
+    /// The identity signing in acts as (`Account::act_as`), or "" for its
+    /// own: SASL's authorization identity.
+    pub(crate) act_as: String,
+    /// The mailbox of whoever submits through it (the account's or the
+    /// sending address's own), for MAIL FROM's AUTH= (RFC 4954 §5).
+    pub(crate) submitter: String,
 }
 impl Endpoint {
     /// The account's own outgoing server.
@@ -1157,6 +1213,8 @@ impl Endpoint {
             kerberos: a.kerberos,
             client_certificate: (!a.client_certificate.is_empty()).then(|| a.id.clone()),
             route: Some(a.id.clone()),
+            act_as: a.authzid().to_owned(),
+            submitter: a.email.trim().to_owned(),
         }
     }
     /// This server, reached by account `id`'s network.
@@ -1180,6 +1238,8 @@ impl Endpoint {
             kerberos: false,
             client_certificate: None,
             route: None,
+            act_as: String::new(),
+            submitter: i.email.trim().to_owned(),
         })
     }
 }
@@ -1329,15 +1389,24 @@ trait Patience {
     fn binding(&self) -> Vec<u8> {
         Vec::new()
     }
+    /// More of a transfer the caller bounds itself arrived (`odmr`): the
+    /// stream's own budget for one reply starts again.
+    fn received(&mut self) {}
 }
 impl Patience for Wire {
     fn wait_for(&mut self, wait: Option<Duration>) {
         Wire::wait_for(self, wait)
     }
+    fn received(&mut self) {
+        self.replenish()
+    }
 }
 impl Patience for native_tls::TlsStream<Wire> {
     fn wait_for(&mut self, wait: Option<Duration>) {
         self.get_mut().wait_for(wait)
+    }
+    fn received(&mut self) {
+        self.get_mut().replenish()
     }
     fn binding(&self) -> Vec<u8> {
         sasl::binding(self)
@@ -1351,6 +1420,9 @@ struct Session<S: Read + Write> {
     enhanced: bool,
     /// The last EHLO's keywords, as listed (for Settings → Developer → Sync Diagnostics).
     keywords: Vec<String>,
+    /// Signed in (AUTH accepted): MAIL FROM then says who submits (RFC
+    /// 4954 §5).
+    authenticated: bool,
 }
 impl<S: Read + Write + Patience> Session<S> {
     fn new(stream: S) -> Self {
@@ -1358,6 +1430,7 @@ impl<S: Read + Write + Patience> Session<S> {
             reader: BufReader::new(stream),
             enhanced: false,
             keywords: Vec::new(),
+            authenticated: false,
         }
     }
     fn reply(&mut self) -> Result<Reply> {
@@ -1476,6 +1549,9 @@ impl<S: Read + Write + Patience> Session<S> {
         } else {
             &sasl::PASSWORD_ORDER
         };
+        // Acting as another identity: only mechanisms that carry it.
+        let acting = !endpoint.act_as.is_empty();
+        let order = sasl::Mechanism::acting_order(order, acting);
         let bound = !self.reader.get_ref().binding().is_empty();
         // The client certificate signs in where the server takes it (RFC
         // 4422 Appendix A), before any other way.
@@ -1488,10 +1564,16 @@ impl<S: Read + Write + Patience> Session<S> {
         let mechanism = external
             .then_some(sasl::Mechanism::External)
             .or_else(|| {
-                sasl::Mechanism::choose_bound(order, limits.auth.iter().map(String::as_str), bound)
+                sasl::Mechanism::choose_bound(&order, limits.auth.iter().map(String::as_str), bound)
             })
             .with_context(|| {
-                if limits.auth.is_empty() {
+                if acting && !limits.auth.is_empty() {
+                    t!(
+                        "sync-sasl-no-sign-in-can-act-as",
+                        host = endpoint.host,
+                        name = endpoint.act_as
+                    )
+                } else if limits.auth.is_empty() {
                     t!(
                         "sync-smtp-offers-no-sign-in-method-picacho",
                         host = endpoint.host
@@ -1514,7 +1596,8 @@ impl<S: Read + Write + Patience> Session<S> {
                 binding: self.reader.get_ref().binding(),
                 service: "smtp",
             },
-        );
+        )
+        .acting_as(&endpoint.act_as);
         // RFC 4954 §4: the first message may go with the command, where the
         // line stays within 512 octets; otherwise it answers the server's
         // empty challenge.
@@ -1554,7 +1637,9 @@ impl<S: Read + Write + Patience> Session<S> {
                         })
                         .and_then(|t| sasl::decode(t).ok())
                         .filter(|d| d.starts_with(b"v="));
-                    return exchange.finish(extra.as_deref());
+                    exchange.finish(extra.as_deref())?;
+                    self.authenticated = true;
+                    return Ok(());
                 }
                 334 => {
                     let challenge = sasl::decode(reply.lines.first().map_or("", String::as_str))?;
@@ -1827,7 +1912,8 @@ pub(crate) fn check_server(
 }
 
 /// Delivers `d`. With `hold_until` (a Unix time) the server holds it and
-/// sends it then (FUTURERELEASE's HOLDFOR); a server that can't, or not
+/// sends it then (FUTURERELEASE's HOLDUNTIL or HOLDFOR, `hold_for`); a
+/// server that can't, or not
 /// that far ahead, is left before anything is sent, with `NoServerHold`.
 pub(crate) fn deliver(
     a: &Account,
@@ -1997,9 +2083,11 @@ pub(crate) fn takes_burl(
     secret: &str,
     tls: &native_tls::TlsConnector,
 ) -> Result<bool> {
-    let (mut session, limits) = open(endpoint, secret, tls)?;
-    let _ = session.command("QUIT");
-    Ok(limits.burl_imap && limits.chunking)
+    // Kept for the send that follows.
+    let lease = pool::take(endpoint, secret, tls)?;
+    let takes = lease.limits.burl_imap && lease.limits.chunking;
+    lease.release();
+    Ok(takes)
 }
 
 /// Delivers `bytes`, the message built from `d` (`message`, for its
@@ -2018,7 +2106,8 @@ pub(crate) fn deliver_bytes(
     burl: Option<Burl<'_>>,
 ) -> Result<Delivered> {
     let failed = t!("sync-smtp-smtp-delivery-failed-your-draft-has");
-    let (mut session, limits) = open(endpoint, secret, tls).context(failed)?;
+    let mut lease = pool::take(endpoint, secret, tls).context(failed)?;
+    let limits = lease.limits.clone();
     let limit = limits.size.unwrap_or(DEFAULT_LIMIT);
     // As the server will count it (RFC 1870 §4): with DATA, every line
     // ending a CRLF; with BDAT, the bytes as they are.
@@ -2028,6 +2117,9 @@ pub(crate) fn deliver_bytes(
         data_size(&bytes)
     };
     if size > limit {
+        // Nothing was sent: the session serves the smaller one that may
+        // follow (`manage::outgoing`).
+        lease.release();
         return Err(MessageTooLarge {
             size,
             limit,
@@ -2045,13 +2137,13 @@ pub(crate) fn deliver_bytes(
             )
         );
     }
-    // Held for later: for how long, from the server's own clock.
-    let hold_for = match hold_until {
+    // Held for later: until when, or for how long.
+    let hold = match hold_until {
         None => None,
-        Some(at) => match hold_seconds(&limits, at, chrono::Utc::now().timestamp()) {
-            Some(ahead) => Some(ahead),
+        Some(at) => match hold_for(&limits, at, chrono::Utc::now().timestamp()) {
+            Some(hold) => Some(hold),
             None => {
-                let _ = session.command("QUIT");
+                lease.release();
                 return Err(NoServerHold.into());
             }
         },
@@ -2063,6 +2155,9 @@ pub(crate) fn deliver_bytes(
     let mut mail = format!("MAIL FROM:<{from}>");
     if limits.size_offered {
         mail.push_str(&format!(" SIZE={size}"));
+    }
+    if let Some(auth) = auth_parameter(endpoint, lease.session.authenticated) {
+        mail.push_str(&auth);
     }
     let non_ascii = envelope
         .from()
@@ -2123,11 +2218,14 @@ pub(crate) fn deliver_bytes(
     if limits.conperm && converts(&bytes) {
         mail.push_str(" CONPERM");
     }
+    if let Some(keywords) = limits.no_soliciting.then(|| solicitation(&bytes)).flatten() {
+        mail.push_str(&format!(" SOLICIT={keywords}"));
+    }
     if a.require_tls {
         mail.push_str(" REQUIRETLS");
     }
-    if let Some(seconds) = hold_for {
-        mail.push_str(&format!(" HOLDFOR={seconds}"));
+    if let Some(hold) = hold {
+        mail.push_str(&hold.parameter());
     }
     // Priority (RFC 6710): only where it isn't the default, since a server
     // may lower it for senders it doesn't trust; that's the server's to do.
@@ -2145,7 +2243,7 @@ pub(crate) fn deliver_bytes(
     }
     // A time limit (RFC 2852). Not with a held message, whose release
     // would count against it.
-    if hold_for.is_none()
+    if hold.is_none()
         && let Some(minimum) = limits.deliver_by
         && let Some(by) = DeliverBy::of(a)
     {
@@ -2186,108 +2284,35 @@ pub(crate) fn deliver_bytes(
         }
         line
     };
-    // Recipients go in as many transactions as the server needs: at most
-    // RCPTMAX each (RFC 9422), and those refused with "too many recipients"
-    // (452, 4.5.3) in the next one (RFC 5321 §4.5.3.1.10). A server that
-    // took no recipient in a transaction ends the send.
-    let mut pending: Vec<&lettre::Address> = envelope.to().iter().collect();
-    let batch = limits.rcpt_max.unwrap_or(usize::MAX).max(1);
-    let mut sent = 0;
-    while !pending.is_empty() {
-        if limits
-            .mail_max
-            .is_some_and(|max| sent > 0 && sent % max == 0)
-        {
-            // The server's limit per connection (RFC 9422 MAILMAX): the
-            // rest go over a new one.
-            let _ = session.command("QUIT");
-            session = open(endpoint, secret, tls)
-                .map(|(s, _)| s)
-                .with_context(|| t!("sync-smtp-the-message-went-to-some-recipients"))?;
-        } else if sent > 0 {
-            let reset = session.command("RSET")?;
-            ensure!(
-                reset.positive(),
-                t!(
-                    "sync-smtp-refused-to-start-another-message",
-                    host = endpoint.host,
-                    explained = reset.explained()
-                )
-            );
-        }
-        let these = take_batch(&mut pending, batch, limits.rcpt_domain_max);
-        let replies = transaction(&mut session, &mail, &these, &rcpt, limits.pipelining)?;
-        let sender = &replies[0];
-        if !sender.positive() {
-            let _ = session.command("QUIT");
-            let error = Err(Refused(t!(
-                "sync-smtp-the-server-refused-to-send-from-2",
-                from = from,
-                explained = sender.explained()
-            )));
-            return if sent == 0 {
-                error.context(failed)
-            } else {
-                error.with_context(|| t!("sync-smtp-the-message-went-to-some-recipients"))
-            };
-        }
-        let mut later = Vec::new();
-        for (to, reply) in these.iter().zip(&replies[1..]) {
-            if reply.positive() {
-                continue;
-            }
-            if reply.too_many_recipients() {
-                later.push(*to);
-                continue;
-            }
-            let _ = session.command("QUIT");
-            let error = Err(Refused(reply.explained()));
-            return if sent == 0 {
-                error.with_context(|| t!("sync-smtp-the-server-refused-the-recipient", to = to))
-            } else {
-                error
-                    .with_context(|| t!("sync-smtp-the-message-went-to-some-recipients-2", to = to))
-            };
-        }
-        if later.len() == these.len() {
-            let _ = session.command("QUIT");
-            bail!(t!(
-                "sync-smtp-took-none-of-this-messages-recipients",
-                host = endpoint.host
-            ));
-        }
-        // Those refused for their number go first next time.
-        later.append(&mut pending);
-        pending = later;
-        let accepted = if let Some(burl) = &burl {
+    let recipients: Vec<&lettre::Address> = envelope.to().iter().collect();
+    let mut body = |session: &mut Session<pool::Tls>| {
+        if let Some(burl) = &burl {
             session.burl(burl.url)
         } else if limits.chunking {
             session.bdat(&bytes, limits.pipelining)
         } else {
             session.data(&bytes)
-        };
-        if sent == 0 {
-            if let Err(e) = &accepted
-                && e.downcast_ref::<BurlRefused>().is_some()
-            {
-                // Nothing was delivered: the caller may send it as itself.
-                let _ = session.command("QUIT");
-            }
-            accepted.context(failed)?;
-        } else {
-            // Some recipients already have it: a refused BURL now is a
-            // partial send, never one to repeat as a whole.
-            accepted
-                .map_err(|e| match e.downcast::<BurlRefused>() {
-                    Ok(BurlRefused(refused)) => anyhow::Error::new(refused),
-                    Err(e) => e,
-                })
-                .with_context(|| t!("sync-smtp-the-message-went-to-some-recipients"))?;
         }
-        sent += 1;
-    }
-    // Accepted; a failed goodbye doesn't matter.
-    let _ = session.command("QUIT");
+    };
+    send_to_all(
+        &mut lease,
+        Peer {
+            endpoint,
+            secret,
+            tls,
+        },
+        &mail,
+        &recipients,
+        &rcpt,
+        &mut body,
+        Wording::Draft {
+            failed,
+            from: &from,
+        },
+    )?;
+    // Accepted; kept for the next send, or a goodbye whose failure
+    // doesn't matter.
+    lease.release();
     Ok(Delivered {
         raw: bytes,
         receipts_unsupported: d.asks_delivery_receipt(a) && !limits.dsn,
@@ -2308,7 +2333,7 @@ pub(crate) fn deliver_bytes(
 /// id at the sender's domain, §3.2) and a random secret A (32 octets,
 /// base64) kept for tracking queries. An envelope id longer than ENVID's
 /// 100 characters has the domain's SHA-1 (base64, unpadded) in its place.
-fn tracking_secret(draft: &str, from: &str) -> (String, String) {
+pub(crate) fn tracking_secret(draft: &str, from: &str) -> (String, String) {
     use base64::Engine as _;
     let address = ascii_domain(from);
     let host = address
@@ -2325,7 +2350,7 @@ fn tracking_secret(draft: &str, from: &str) -> (String, String) {
     (envid, base64::engine::general_purpose::STANDARD.encode(a))
 }
 /// The MTRK certifier (RFC 3885 §3.1): base64 of SHA-1 of the secret.
-fn tracking_certifier(secret: &str) -> String {
+pub(crate) fn tracking_certifier(secret: &str) -> String {
     use base64::Engine as _;
     let a = base64::engine::general_purpose::STANDARD
         .decode(secret)
@@ -2334,7 +2359,7 @@ fn tracking_certifier(secret: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(b)
 }
 /// RRVS's time (RFC 7293 §3.1): an RFC 3339 date-time in UTC.
-fn rrvs_time(t: i64) -> String {
+pub(crate) fn rrvs_time(t: i64) -> String {
     chrono::DateTime::from_timestamp(t, 0)
         .unwrap_or_default()
         .format("%Y-%m-%dT%H:%M:%SZ")
@@ -2342,7 +2367,7 @@ fn rrvs_time(t: i64) -> String {
 }
 /// Whether any part of a message has a Content-Convert field (RFC 4141
 /// §6.1): conversions its originator permits.
-fn converts(bytes: &[u8]) -> bool {
+pub(crate) fn converts(bytes: &[u8]) -> bool {
     fn walk(p: &mailparse::ParsedMail) -> bool {
         use mailparse::MailHeaderMap;
         p.headers.get_first_value("Content-Convert").is_some() || p.subparts.iter().any(walk)
@@ -2350,10 +2375,46 @@ fn converts(bytes: &[u8]) -> bool {
     memchr::memmem::find(bytes, b"Content-Convert").is_some()
         && mailparse::parse_mail(bytes).is_ok_and(|p| walk(&p))
 }
+/// The most solicitation keywords MAIL FROM's SOLICIT= carries, and the
+/// longest one: keywords are reverse domain names with a class
+/// (`net.example:ADV`, RFC 3865 §2), and the parameter shares the
+/// command's 512 octets with the others.
+const MAX_SOLICIT_KEYWORDS: usize = 16;
+const MAX_SOLICIT_KEYWORD: usize = 64;
+const MAX_SOLICIT: usize = 256;
+/// The SOLICIT= value (RFC 3865 §4) for a message that says it is a
+/// solicitation: the keywords of its first Solicitation field (§3),
+/// comma-separated. Keywords that aren't well formed are left out, so
+/// nothing a sender wrote can break the command. `None` where it has none.
+fn solicitation(bytes: &[u8]) -> Option<String> {
+    let (headers, _) = mailparse::parse_headers(bytes).ok()?;
+    let value = headers
+        .iter()
+        .find(|h| h.get_key_ref().eq_ignore_ascii_case("Solicitation"))?
+        .get_value();
+    let well_formed = |k: &&str| {
+        k.len() <= MAX_SOLICIT_KEYWORD
+            && k.starts_with(|c: char| c.is_ascii_alphabetic())
+            && k.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | ':' | '_'))
+    };
+    let mut keywords: Vec<&str> = Vec::new();
+    let mut length = 0;
+    for k in value.split(',').map(str::trim).filter(well_formed) {
+        if keywords.len() == MAX_SOLICIT_KEYWORDS || length + k.len() + 1 > MAX_SOLICIT {
+            break;
+        }
+        if !keywords.iter().any(|seen| seen.eq_ignore_ascii_case(k)) {
+            length += k.len() + 1;
+            keywords.push(k);
+        }
+    }
+    (!keywords.is_empty()).then(|| keywords.join(","))
+}
 /// The purported responsible address of a message (RFC 4407 §2, as RFC
 /// 4405 §4.1 uses it): the first Resent-Sender, else Resent-From, else
 /// Sender, else From, of its header.
-fn responsible_address(bytes: &[u8]) -> Option<String> {
+pub(crate) fn responsible_address(bytes: &[u8]) -> Option<String> {
     let (headers, _) = mailparse::parse_headers(bytes).ok()?;
     for name in ["Resent-Sender", "Resent-From", "Sender", "From"] {
         let found = headers
@@ -2440,6 +2501,152 @@ fn take_batch<'a>(
     }
     *pending = rest;
     these
+}
+/// The server a send goes to, for a new session where MAILMAX ends one.
+#[derive(Clone, Copy)]
+struct Peer<'a> {
+    endpoint: &'a Endpoint,
+    secret: &'a str,
+    tls: &'a native_tls::TlsConnector,
+}
+/// How a send's refusals are worded: a draft's (with `failed` saying it is
+/// kept to send again), or a message made elsewhere (`deliver_raw`).
+#[derive(Clone, Copy)]
+enum Wording<'a> {
+    Draft { failed: &'static str, from: &'a str },
+    Raw { from: &'a str },
+}
+/// Sends a message to each of `to`, in as many transactions as the server
+/// needs: at most RCPTMAX recipients each and RCPTDOMAINMAX domains (RFC
+/// 9422), those refused with "too many recipients" (452, 4.5.3) in the next
+/// one after RSET (RFC 5321 §4.5.3.1.10), and past MAILMAX over a new
+/// session. `mail` begins each, and `body` sends the message once its
+/// recipients are taken. A server that took no recipient in a transaction
+/// ends the send; once one transaction was accepted, a refusal says the
+/// message reached only some recipients.
+fn send_to_all(
+    lease: &mut pool::Lease,
+    peer: Peer<'_>,
+    mail: &str,
+    to: &[&lettre::Address],
+    rcpt: &dyn Fn(&lettre::Address) -> String,
+    body: &mut dyn FnMut(&mut Session<pool::Tls>) -> Result<Reply>,
+    wording: Wording<'_>,
+) -> Result<()> {
+    let host = &peer.endpoint.host;
+    let partly = |error: anyhow::Error, sent: usize| -> anyhow::Error {
+        match wording {
+            _ if sent > 0 => error.context(t!("sync-smtp-the-message-went-to-some-recipients")),
+            Wording::Draft { failed, .. } => error.context(failed),
+            Wording::Raw { .. } => error,
+        }
+    };
+    let mut pending: Vec<&lettre::Address> = to.to_vec();
+    let mut sent = 0;
+    while !pending.is_empty() {
+        if lease.spent() {
+            // The server's limit per connection (RFC 9422 MAILMAX): the
+            // rest go over a new one.
+            if let Err(e) = lease.reopen(peer.endpoint, peer.secret, peer.tls) {
+                return Err(partly(e, sent));
+            }
+        } else if sent > 0 {
+            let reset = lease.session.command("RSET")?;
+            ensure!(
+                reset.positive(),
+                t!(
+                    "sync-smtp-refused-to-start-another-message",
+                    host = host,
+                    explained = reset.explained()
+                )
+            );
+        }
+        let batch = lease.limits.rcpt_max.unwrap_or(usize::MAX).max(1);
+        let domains = lease.limits.rcpt_domain_max;
+        let pipelining = lease.limits.pipelining;
+        let these = take_batch(&mut pending, batch, domains);
+        lease.begun();
+        let replies = transaction(&mut lease.session, mail, &these, rcpt, pipelining)?;
+        let sender = &replies[0];
+        if !sender.positive() {
+            let _ = lease.session.command("QUIT");
+            let refused = match wording {
+                Wording::Draft { from, .. } => t!(
+                    "sync-smtp-the-server-refused-to-send-from-2",
+                    from = from,
+                    explained = sender.explained()
+                ),
+                Wording::Raw { from } => t!(
+                    "sync-smtp-the-server-refused-to-send-from",
+                    address = if from.is_empty() { "<>" } else { from },
+                    explained = sender.explained()
+                ),
+            };
+            return Err(partly(Refused(refused).into(), sent));
+        }
+        let mut later = Vec::new();
+        for (to, reply) in these.iter().zip(&replies[1..]) {
+            if reply.positive() {
+                continue;
+            }
+            if reply.too_many_recipients() {
+                later.push(*to);
+                continue;
+            }
+            let _ = lease.session.command("QUIT");
+            let error = anyhow::Error::new(Refused(match wording {
+                Wording::Draft { .. } => reply.explained(),
+                Wording::Raw { .. } => t!(
+                    "sync-smtp-the-server-refused-the-recipient-2",
+                    address = to,
+                    explained = reply.explained()
+                ),
+            }));
+            return Err(match wording {
+                _ if sent > 0 => error.context(t!(
+                    "sync-smtp-the-message-went-to-some-recipients-2",
+                    to = to
+                )),
+                Wording::Draft { .. } => {
+                    error.context(t!("sync-smtp-the-server-refused-the-recipient", to = to))
+                }
+                Wording::Raw { .. } => error,
+            });
+        }
+        if later.len() == these.len() {
+            let _ = lease.session.command("QUIT");
+            bail!(t!(
+                "sync-smtp-took-none-of-this-messages-recipients",
+                host = host
+            ));
+        }
+        // Those refused for their number go first next time.
+        later.append(&mut pending);
+        pending = later;
+        let accepted = body(&mut lease.session);
+        if sent == 0 {
+            if let Err(e) = &accepted
+                && e.downcast_ref::<BurlRefused>().is_some()
+            {
+                // Nothing was delivered: the caller may send it as itself.
+                let _ = lease.session.command("QUIT");
+            }
+            if let Err(e) = accepted {
+                return Err(partly(e, 0));
+            }
+        } else {
+            // Some recipients already have it: a refused BURL now is a
+            // partial send, never one to repeat as a whole.
+            accepted
+                .map_err(|e| match e.downcast::<BurlRefused>() {
+                    Ok(BurlRefused(refused)) => anyhow::Error::new(refused),
+                    Err(e) => e,
+                })
+                .with_context(|| t!("sync-smtp-the-message-went-to-some-recipients"))?;
+        }
+        sent += 1;
+    }
+    Ok(())
 }
 /// MAIL FROM and the RCPT TO of `to`: with PIPELINING all at once and their
 /// replies read after; otherwise one by one, stopping if the sender is
@@ -2541,8 +2748,10 @@ pub(crate) fn protected(message: &Built, d: &Draft, keys: &Keys) -> Result<Vec<u
         ring,
     )
 }
-/// Sends a message made elsewhere (a read receipt) from `from` to `to`,
-/// as it is. No delivery receipts are asked for.
+/// Sends a message made elsewhere (a read receipt, a redirect, an
+/// invitation's answer) from `from` to `to`, as it is, in as many
+/// transactions as the server's LIMITS need (`send_to_all`). No delivery
+/// receipts are asked for.
 pub(crate) fn deliver_raw(
     a: &Account,
     from: &str,
@@ -2560,7 +2769,8 @@ pub(crate) fn deliver_raw(
             t!("sync-smtp-isnt-a-valid-address-2", address = address)
         );
     }
-    let (mut session, limits) = open(endpoint, secret, tls)?;
+    let mut lease = pool::take(endpoint, secret, tls)?;
+    let limits = lease.limits.clone();
     if a.require_tls {
         ensure!(
             limits.require_tls,
@@ -2592,6 +2802,9 @@ pub(crate) fn deliver_raw(
     if limits.size_offered {
         mail.push_str(&format!(" SIZE={size}"));
     }
+    if let Some(auth) = auth_parameter(endpoint, lease.session.authenticated) {
+        mail.push_str(&auth);
+    }
     // RFC 6531 §3.4 and RFC 6532 §3: UTF-8 addresses, or headers in UTF-8
     // (such as a message/global-disposition-notification, RFC 6533 §6),
     // need SMTPUTF8.
@@ -2609,8 +2822,13 @@ pub(crate) fn deliver_raw(
     } else if !bytes[..head_end].is_ascii() && limits.utf8 {
         mail.push_str(" SMTPUTF8");
     }
-    // 8-bit content only where the server takes it (RFC 6152 §3).
-    if !bytes.is_ascii() {
+    // Binary content (a redirected original with NULs, bare CR or LF, or
+    // lines over 998 octets) goes as BINARYMIME, which only BDAT carries
+    // (RFC 3030 §3); else 8-bit content only where the server takes it
+    // (RFC 6152 §3).
+    if needs_binary(bytes) && limits.binary_mime && limits.chunking {
+        mail.push_str(" BODY=BINARYMIME");
+    } else if !bytes.is_ascii() {
         ensure!(
             limits.eight_bit,
             t!(
@@ -2629,6 +2847,9 @@ pub(crate) fn deliver_raw(
     {
         mail.push_str(&format!(" SUBMITTER={}", xtext(&ascii_domain(&pra))));
     }
+    if let Some(keywords) = limits.no_soliciting.then(|| solicitation(bytes)).flatten() {
+        mail.push_str(&format!(" SOLICIT={keywords}"));
+    }
     let rcpt = |t: &lettre::Address| format!("RCPT TO:<{t}>");
     let addresses: Vec<lettre::Address> = to
         .iter()
@@ -2638,32 +2859,27 @@ pub(crate) fn deliver_raw(
         })
         .collect::<Result<_>>()?;
     let refs: Vec<&lettre::Address> = addresses.iter().collect();
-    let replies = transaction(&mut session, &mail, &refs, &rcpt, limits.pipelining)?;
-    let shown = if from.is_empty() { "<>" } else { from };
-    ensure!(
-        replies[0].positive(),
-        t!(
-            "sync-smtp-the-server-refused-to-send-from",
-            address = shown,
-            explained = replies[0].explained()
-        )
-    );
-    for (address, reply) in to.iter().zip(&replies[1..]) {
-        ensure!(
-            reply.positive(),
-            t!(
-                "sync-smtp-the-server-refused-the-recipient-2",
-                address = address,
-                explained = reply.explained()
-            )
-        );
-    }
-    if limits.chunking {
-        session.bdat(bytes, limits.pipelining)?;
-    } else {
-        session.data(bytes)?;
-    }
-    let _ = session.command("QUIT");
+    let mut body = |session: &mut Session<pool::Tls>| {
+        if limits.chunking {
+            session.bdat(bytes, limits.pipelining)
+        } else {
+            session.data(bytes)
+        }
+    };
+    send_to_all(
+        &mut lease,
+        Peer {
+            endpoint,
+            secret,
+            tls,
+        },
+        &mail,
+        &refs,
+        &rcpt,
+        &mut body,
+        Wording::Raw { from },
+    )?;
+    lease.release();
     Ok(())
 }
 /// A message as DATA sends it (RFC 5321 §4.5.2): every line ended by CRLF,
@@ -2910,6 +3126,34 @@ fn ascii_domain(address: &str) -> String {
         _ => address.to_owned(),
     }
 }
+
+/// MAIL FROM's AUTH= parameter (RFC 4954 §5) for a session signed in to
+/// `endpoint`: who submits the message, as xtext. The identity acted as
+/// where it is an address, else the account's (or sending address's) own;
+/// `<>` (unknown) where neither is an address an ASCII parameter can
+/// carry. None where the session didn't sign in: a server that took the
+/// message without AUTH has no identity to vouch for.
+fn auth_parameter(endpoint: &Endpoint, authenticated: bool) -> Option<String> {
+    if !authenticated {
+        return None;
+    }
+    let mailbox = |address: &str| {
+        let address = ascii_domain(address.trim());
+        let usable = address.is_ascii()
+            && address.len() <= MAX_AUTH_MAILBOX
+            && address.parse::<lettre::Address>().is_ok();
+        usable.then_some(address)
+    };
+    let submitter = mailbox(&endpoint.act_as).or_else(|| mailbox(&endpoint.submitter));
+    Some(match submitter {
+        Some(address) => format!(" AUTH={}", xtext(&address)),
+        None => " AUTH=<>".to_owned(),
+    })
+}
+/// The longest submitter mailbox put in AUTH=: RFC 4954 §5 allows the
+/// parameter 500 octets beyond the command's usual 512, xtext's escapes
+/// included (each up to three octets).
+const MAX_AUTH_MAILBOX: usize = 160;
 
 fn xtext(value: &str) -> String {
     value
@@ -3485,19 +3729,39 @@ mod tests {
             .timestamp();
         assert_eq!(limits.future_release_until, Some(end));
         let now = end - 10 * 86_400;
-        assert_eq!(hold_seconds(&limits, now + 3600, now), Some(3600));
+        // Well within: the moment chosen (RFC 4865 §4's HOLDUNTIL).
+        assert_eq!(
+            hold_for(&limits, now + 3600, now),
+            Some(Hold::Until(now + 3600))
+        );
         // Past the interval.
-        assert_eq!(hold_seconds(&limits, now + 8 * 86_400, now), None);
+        assert_eq!(hold_for(&limits, now + 8 * 86_400, now), None);
         // Within the interval, but after the date-time.
         let late = end - 3600;
-        assert_eq!(hold_seconds(&limits, end + 60, late), None);
-        assert_eq!(hold_seconds(&limits, end, late), Some(3600));
-        // Only an interval (the date-time is optional in practice).
+        assert_eq!(hold_for(&limits, end + 60, late), None);
+        // At the date-time itself: a clock a little ahead here would put
+        // HOLDUNTIL past it, so HOLDFOR.
+        assert_eq!(hold_for(&limits, end, late), Some(Hold::For(3600)));
+        // Only an interval (the date-time is optional in practice); at
+        // its very end, HOLDFOR too.
         let open = server_limits(["FUTURERELEASE 600"].into_iter());
         assert_eq!(open.future_release_until, None);
-        assert_eq!(hold_seconds(&open, now + 600, now), Some(600));
+        assert_eq!(hold_for(&open, now + 600, now), Some(Hold::For(600)));
+        assert_eq!(hold_for(&open, now + 200, now), Some(Hold::For(200)));
+        // Due in a moment, or already: HOLDFOR, at least a second.
+        assert_eq!(hold_for(&limits, now + 60, now), Some(Hold::For(60)));
+        assert_eq!(hold_for(&limits, now - 30, now), Some(Hold::For(1)));
         // No FUTURERELEASE: nothing is held.
-        assert_eq!(hold_seconds(&ServerLimits::default(), now + 60, now), None);
+        assert_eq!(hold_for(&ServerLimits::default(), now + 60, now), None);
+        // As MAIL FROM's parameters: a UTC date-time, or seconds.
+        let at = chrono::DateTime::parse_from_rfc3339("2029-12-31T09:30:05+02:00")
+            .unwrap()
+            .timestamp();
+        assert_eq!(
+            Hold::Until(at).parameter(),
+            " HOLDUNTIL=2029-12-31T07:30:05Z"
+        );
+        assert_eq!(Hold::For(90).parameter(), " HOLDFOR=90");
     }
 
     #[test]
@@ -4430,6 +4694,8 @@ mod tests {
             kerberos: false,
             client_certificate: Some("account".into()),
             route: None,
+            act_as: String::new(),
+            submitter: "me@mail.example".into(),
         };
         let mut s = scripted(&format!("{ehlo}235 2.7.0 Accepted\r\n"));
         let limits = s.ehlo().unwrap();
@@ -4442,6 +4708,64 @@ mod tests {
         s.authenticate(&endpoint, &limits, "pw").unwrap();
         let written = String::from_utf8(s.reader.get_ref().written.clone()).unwrap();
         assert!(written.contains("AUTH PLAIN "), "{written}");
+        assert!(s.authenticated);
+    }
+
+    /// RFC 4422 §2 and RFC 4616 §2: an account acting as another
+    /// identity sends it as PLAIN's authzid, and never signs in with a
+    /// mechanism that can't carry it (LOGIN here), which would reach the
+    /// user's own mailbox. MAIL FROM's AUTH= (RFC 4954 §5) then names who
+    /// submits: the identity acted as where it is an address.
+    #[test]
+    fn acting_as_another_identity_signs_in_with_it() {
+        let ehlo = "250-fixture\r\n250-AUTH LOGIN PLAIN\r\n250 ENHANCEDSTATUSCODES\r\n";
+        let mut endpoint = Endpoint {
+            host: "mail.example".into(),
+            port: 587,
+            user: "me".into(),
+            oauth: false,
+            implicit_tls: false,
+            kerberos: false,
+            client_certificate: None,
+            route: None,
+            act_as: "desk@mail.example".into(),
+            submitter: "me@mail.example".into(),
+        };
+        let mut s = scripted(&format!("{ehlo}235 2.7.0 Accepted\r\n"));
+        let limits = s.ehlo().unwrap();
+        s.authenticate(&endpoint, &limits, "pw").unwrap();
+        let written = String::from_utf8(s.reader.get_ref().written.clone()).unwrap();
+        let sent = sasl::encode(b"desk@mail.example\0me\0pw");
+        assert!(
+            written.ends_with(&format!("AUTH PLAIN {sent}\r\n")),
+            "{written}"
+        );
+        assert_eq!(
+            auth_parameter(&endpoint, true).as_deref(),
+            Some(" AUTH=desk@mail.example")
+        );
+        // Only LOGIN offered: refused before anything is sent.
+        let ehlo = "250-fixture\r\n250 AUTH LOGIN\r\n";
+        let mut s = scripted(ehlo);
+        let limits = s.ehlo().unwrap();
+        let e = format!(
+            "{:#}",
+            s.authenticate(&endpoint, &limits, "pw").unwrap_err()
+        );
+        assert!(e.contains("act as desk@mail.example"), "{e}");
+        assert!(!s.authenticated);
+        // A name that isn't an address: the account's own is the submitter;
+        // `+` and `=` escaped as xtext; neither an address: unknown.
+        endpoint.act_as = "desk".into();
+        endpoint.submitter = "me+x=y@mail.example".into();
+        assert_eq!(
+            auth_parameter(&endpoint, true).as_deref(),
+            Some(" AUTH=me+2Bx+3Dy@mail.example")
+        );
+        endpoint.submitter = "josé@mail.example".into();
+        assert_eq!(auth_parameter(&endpoint, true).as_deref(), Some(" AUTH=<>"));
+        // Not signed in: no AUTH= at all.
+        assert_eq!(auth_parameter(&endpoint, false), None);
     }
 
     /// RFC 4468 §3: a server refusing to fetch the URL is told apart from
@@ -4521,6 +4845,8 @@ mod tests {
             kerberos: false,
             client_certificate: None,
             route: None,
+            act_as: String::new(),
+            submitter: "me@mail.example".into(),
         };
         let e = text(s.authenticate(&endpoint, &limits, "pw").unwrap_err());
         assert_eq!(
@@ -4734,5 +5060,29 @@ mod tests {
         assert!(!converts(
             b"Content-Type: text/plain\r\n\r\nContent-Convert is just words\r\n"
         ));
+    }
+
+    #[test]
+    fn solicitations_name_only_well_formed_keywords() {
+        assert!(server_limits(["NO-SOLICITING net.example:ADV"].into_iter()).no_soliciting);
+        assert!(!server_limits(["SIZE 10"].into_iter()).no_soliciting);
+        assert_eq!(
+            solicitation(
+                b"solicitation: net.example:ADV,\r\n Net.Example:adv, 9bad, x y, org.example:ADV\r\n\r\nBody"
+            )
+            .as_deref(),
+            Some("net.example:ADV,org.example:ADV")
+        );
+        assert_eq!(
+            solicitation(b"Subject: Hi\r\n\r\nSolicitation: a\r\n"),
+            None
+        );
+        let many: Vec<String> = (0..40).map(|n| format!("k{n}.example:ADV")).collect();
+        let header = format!("Solicitation: {}\r\n\r\n", many.join(","));
+        let value = solicitation(header.as_bytes()).unwrap();
+        assert_eq!(value.split(',').count(), MAX_SOLICIT_KEYWORDS);
+        assert!(value.len() <= MAX_SOLICIT);
+        let long = format!("Solicitation: a{}\r\n\r\n", "b".repeat(MAX_SOLICIT_KEYWORD));
+        assert_eq!(solicitation(long.as_bytes()), None);
     }
 }

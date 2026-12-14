@@ -53,7 +53,34 @@ impl Deflate {
 /// Keeps a copy of what the server sends while it is on, so a session can
 /// see the lines the imap crate reads and drops (those IDLE wakes on).
 #[derive(Clone, Default)]
-pub(crate) struct Tap(Arc<Mutex<Option<Vec<u8>>>>, Literals);
+pub(crate) struct Tap(Arc<Mutex<Option<Vec<u8>>>>, Literals, Arc<Mutex<Lines>>);
+/// The last whole line read while a copy is kept, and the one being read
+/// now, each at most `Tap::LINE` bytes (the end of a longer one): a
+/// command's tagged reply, with its response code, where the reply
+/// before it outgrew `Tap::LIMIT`.
+#[derive(Default)]
+struct Lines {
+    last: Vec<u8>,
+    current: Vec<u8>,
+}
+impl Lines {
+    fn push(&mut self, bytes: &[u8]) {
+        let mut rest = bytes;
+        while let Some(at) = memchr::memchr(b'\n', rest) {
+            self.current.extend_from_slice(&rest[..=at]);
+            Self::bound(&mut self.current);
+            self.last = std::mem::take(&mut self.current);
+            rest = &rest[at + 1..];
+        }
+        self.current.extend_from_slice(rest);
+        Self::bound(&mut self.current);
+    }
+    fn bound(line: &mut Vec<u8>) {
+        if line.len() > Tap::LINE {
+            line.drain(..line.len() - Tap::LINE);
+        }
+    }
+}
 impl Tap {
     /// The session's commands with literals; see [`Literals`].
     pub(crate) fn literals(&self) -> Literals {
@@ -62,9 +89,21 @@ impl Tap {
     /// More than this is never kept: the copy is only read for what kind
     /// of lines it holds, and a long one is taken to report a change.
     pub(crate) const LIMIT: usize = 64 * 1024;
+    /// The most of one line `last_line` keeps: a tagged reply's text.
+    pub(crate) const LINE: usize = 8 * 1024;
     /// Starts keeping a copy, from the next byte read.
     pub(crate) fn start(&self) {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(Vec::new());
+        *self.2.lock().unwrap_or_else(|e| e.into_inner()) = Lines::default();
+    }
+    /// The last whole line read since `start` (a command's tagged reply,
+    /// once it ended), however long the reply before it.
+    pub(crate) fn last_line(&self) -> Vec<u8> {
+        self.2
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .last
+            .clone()
     }
     /// Stops keeping a copy, returning what was read since `start`.
     pub(crate) fn take(&self) -> Option<Vec<u8>> {
@@ -74,6 +113,7 @@ impl Tap {
         if let Some(copy) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             let room = Self::LIMIT.saturating_sub(copy.len());
             copy.extend_from_slice(&bytes[..bytes.len().min(room)]);
+            self.2.lock().unwrap_or_else(|e| e.into_inner()).push(bytes);
         }
     }
 }
@@ -164,7 +204,7 @@ impl ImapStream {
         Self {
             tls,
             deflate: None,
-            tap: Tap(Arc::default(), Literals(literals.clone())),
+            tap: Tap(Arc::default(), Literals(literals.clone()), Arc::default()),
             compressing: Arc::new(AtomicBool::new(false)),
             literals,
             unread: Vec::new(),
@@ -504,5 +544,30 @@ mod tests {
             .unwrap();
         text.truncate(inflate.total_out() as usize);
         assert_eq!(String::from_utf8(text).unwrap(), lines.concat());
+    }
+
+    #[test]
+    fn the_last_line_is_kept_whatever_came_before() {
+        let tap = super::Tap::default();
+        tap.start();
+        let long = vec![b'x'; super::Tap::LIMIT * 2];
+        tap.record(&long);
+        tap.record(b"\r\n* 2 FETCH (UID 4)\r\nt1 OK [MESSAGE");
+        assert_eq!(tap.last_line(), b"* 2 FETCH (UID 4)\r\n");
+        tap.record(b"LIMIT 2 4] stop\r\n");
+        assert_eq!(tap.last_line(), b"t1 OK [MESSAGELIMIT 2 4] stop\r\n");
+        // The copy itself stays within its limit.
+        assert_eq!(tap.take().unwrap().len(), super::Tap::LIMIT);
+        // A line longer than kept: its end.
+        tap.start();
+        tap.record(&vec![b'y'; super::Tap::LINE * 3]);
+        tap.record(b"z\r\n");
+        let last = tap.last_line();
+        assert_eq!(last.len(), super::Tap::LINE);
+        assert!(last.ends_with(b"yz\r\n"));
+        // Nothing is kept while the tap is off.
+        tap.take();
+        tap.record(b"later\r\n");
+        assert_eq!(tap.last_line(), last);
     }
 }

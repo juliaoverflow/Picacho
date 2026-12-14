@@ -117,6 +117,18 @@ pub struct ProtonCalendar {
     pub kind: i64,
 }
 
+impl ProtonCalendar {
+    /// The account's own calendar (not shared with it, subscribed or
+    /// holidays), which it may share and give public links.
+    pub fn shareable(&self) -> bool {
+        self.owned && self.kind == PERSONAL
+    }
+    /// One of Proton's holiday calendars.
+    pub fn holidays(&self) -> bool {
+        self.kind == HOLIDAYS
+    }
+}
+
 /// An event as read: the series (or single event) and its changed
 /// occurrences, its calendar and id, and when it last changed.
 #[derive(Clone, Debug, Default)]
@@ -653,6 +665,95 @@ impl Session {
             .collect())
     }
 
+    /// Whether any calendar's events or reminders changed since last asked,
+    /// from each calendar's own change log (`GET /calendar/v1/{id}/
+    /// modelevents/{cursor}`), as Proton's apps follow them. The first ask
+    /// for a calendar only finds where its log is. The calendars followed
+    /// are listed again every `RELIST_CALENDARS`; at most
+    /// `MAX_FOLLOWED_CALENDARS`, `MAX_LOG_PAGES` pages each, and the logs
+    /// read at most every `READ_LOGS_EVERY` (a request a calendar each time).
+    pub fn calendar_changes(&self) -> Result<bool> {
+        const RELIST_CALENDARS: std::time::Duration = std::time::Duration::from_secs(600);
+        const READ_LOGS_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+        {
+            let mut read = self.calendar_logs_read.lock().unwrap();
+            if read.is_some_and(|at| at.elapsed() < READ_LOGS_EVERY) {
+                return Ok(false);
+            }
+            *read = Some(std::time::Instant::now());
+        }
+        const MAX_FOLLOWED_CALENDARS: usize = 50;
+        const MAX_LOG_PAGES: usize = 10;
+        const MAX_CURSOR: usize = 256;
+        let listed = {
+            let followed = self.calendars_followed.lock().unwrap();
+            followed
+                .as_ref()
+                .filter(|(at, _)| at.elapsed() < RELIST_CALENDARS)
+                .map(|(_, ids)| ids.clone())
+        };
+        let ids = match listed {
+            Some(ids) => ids,
+            None => {
+                let ids: Vec<String> = self
+                    .calendars()?
+                    .into_iter()
+                    .map(|c| c.id)
+                    .take(MAX_FOLLOWED_CALENDARS)
+                    .collect();
+                *self.calendars_followed.lock().unwrap() =
+                    Some((std::time::Instant::now(), ids.clone()));
+                self.calendar_cursors
+                    .lock()
+                    .unwrap()
+                    .retain(|id, _| ids.contains(id));
+                ids
+            }
+        };
+        let fits = |c: &str| {
+            !c.is_empty()
+                && c.len() <= MAX_CURSOR
+                && c.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'=' | b'.'))
+        };
+        let mut changed = false;
+        for id in ids {
+            let cursor = self.calendar_cursors.lock().unwrap().get(&id).cloned();
+            let Some(mut cursor) = cursor else {
+                let v = self.pim_get(&format!("/calendar/v1/{id}/modelevents/latest"), &[])?;
+                let latest = text(&v["CalendarModelEventID"]);
+                if fits(&latest) {
+                    self.calendar_cursors.lock().unwrap().insert(id, latest);
+                }
+                continue;
+            };
+            for _ in 0..MAX_LOG_PAGES {
+                let v = self.pim_get(&format!("/calendar/v1/{id}/modelevents/{cursor}"), &[])?;
+                let listed = |k: &str| v[k].as_array().is_some_and(|a| !a.is_empty());
+                if v["Refresh"].as_i64().unwrap_or(0) != 0
+                    || listed("CalendarEvents")
+                    || listed("CalendarAlarms")
+                {
+                    changed = true;
+                }
+                let next = text(&v["CalendarModelEventID"]);
+                let more = v["More"].as_i64().unwrap_or(0) != 0;
+                if !fits(&next) || next == cursor {
+                    break;
+                }
+                cursor = next;
+                self.calendar_cursors
+                    .lock()
+                    .unwrap()
+                    .insert(id.clone(), cursor.clone());
+                if !more {
+                    break;
+                }
+            }
+        }
+        Ok(changed)
+    }
+
     /// Makes a calendar of the account's primary address, with a new
     /// calendar key (Proton's `setupCalendarHelper`): the key locked with
     /// a random passphrase, which is encrypted to and signed with the
@@ -948,15 +1049,20 @@ impl Session {
     /// invitation between Proton users is encrypted to it), by address;
     /// anyone else isn't listed. The keys are Proton's, as for mail sent
     /// to them. Looked up a few at a time.
+    /// With Key Transparency on, a guest whose keys the log contradicts
+    /// isn't given the event's key (they still get the invitation by mail,
+    /// which the send checks again).
     fn internal_keys(&self, emails: &[String]) -> HashMap<String, pgp::composed::SignedPublicKey> {
         use futures::StreamExt as _;
         const AT_ONCE: usize = 8;
         let client = &self.ctx.client;
+        let kt = self.kt_if_on().ok().flatten();
+        let kt = kt.as_ref();
         block_on(
             futures::stream::iter(emails.iter().cloned())
                 .map(|email| async move {
                     let found = protected_email_bridge::manage::lookup::verified_keys(
-                        client, None, &email, true,
+                        client, kt, &email, true,
                     )
                     .await
                     .ok()?;
@@ -1338,6 +1444,16 @@ impl Session {
         let v = self.pim_get("/calendar/v1/events", &query)?;
         let mut events: Vec<CalendarEvent> =
             serde_json::from_value(v["Events"].clone()).unwrap_or_default();
+        // One repeat: its own event where it is one, else made one.
+        if let Some(at) = recurrence_id {
+            events.retain(|e| split::repeat_of(e) == Some(at));
+            if !events
+                .iter()
+                .any(|e| cals.iter().any(|c| c.id == e.calendar_id))
+            {
+                return self.answer_one_repeat(cals, uid, at, mine, status);
+            }
+        }
         // The calendar it's in (the parent's), and only its copies there.
         let Some(cal) = events
             .first()
@@ -1519,6 +1635,11 @@ fn event_of(
     }
     Some(event)
 }
+
+mod busy;
+mod share;
+mod split;
+pub use share::{CalendarShare, MAX_LINKS, PublicLink, ShareState};
 
 #[cfg(test)]
 mod tests;

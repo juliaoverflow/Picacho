@@ -6,6 +6,12 @@
 //! and where pushed changes arrive (`eventSourceUrl`). Every request after
 //! that is a batch of method calls, POSTed together; later calls can use
 //! earlier ones' results (back-references), so a listing is one round trip.
+//! Where the server has JMAP over WebSocket (RFC 8887), requests go over
+//! a few kept-open sockets instead, saving each one's HTTP round trip and
+//! headers; HTTP stays the fallback.
+//!
+//! A server may have calendars, contacts or task lists and no mail: such
+//! an account signs in all the same, and its session reads those alone.
 //!
 //! Signing in is HTTP Basic with the address (or user name) and password,
 //! or a bearer token: Fastmail's API tokens, which some servers require in
@@ -24,8 +30,14 @@ use std::{
     time::Duration,
 };
 
+mod filenode;
+mod mail_sharing;
 mod push;
+pub(crate) mod states;
+mod structured;
+pub use mail_sharing::GROUPS as SHARE_GROUPS;
 pub use push::{PushMessage, device_client_id, read_push};
+use states::{ChangedSince, Recheck};
 
 pub const CORE: &str = "urn:ietf:params:jmap:core";
 pub const MAIL: &str = "urn:ietf:params:jmap:mail";
@@ -35,7 +47,7 @@ pub const QUOTA: &str = "urn:ietf:params:jmap:quota";
 pub const SIEVE: &str = "urn:ietf:params:jmap:sieve";
 /// The automatic reply while away (RFC 8621 §8).
 pub const VACATION: &str = "urn:ietf:params:jmap:vacationresponse";
-/// Pushed changes over a WebSocket (RFC 8887).
+/// Method calls and pushed changes over a WebSocket (RFC 8887).
 pub const WEBSOCKET: &str = "urn:ietf:params:jmap:websocket";
 /// Read receipts (RFC 9007).
 pub const MDN: &str = "urn:ietf:params:jmap:mdn";
@@ -52,8 +64,24 @@ pub const TASKS: &str = "urn:ietf:params:jmap:tasks";
 pub const PRINCIPALS: &str = "urn:ietf:params:jmap:principals";
 /// RFC 9670 §2.2: a principal's busy times (Principal/getAvailability).
 pub const PRINCIPALS_AVAILABILITY: &str = "urn:ietf:params:jmap:principals:availability";
+/// Who owns an account shared with the sign-in (RFC 9670 §1.5.2): its
+/// principal, in an account of the principals capability.
+pub const PRINCIPALS_OWNER: &str = "urn:ietf:params:jmap:principals:owner";
 /// S/MIME signatures checked by the server (RFC 9219).
 pub const SMIME_VERIFY: &str = "urn:ietf:params:jmap:smimeverify";
+/// Requests as REST calls, one method a request, to `apiUrlRest`
+/// (draft-ietf-jmap-rest).
+pub const REST: &str = "urn:ietf:params:jmap:rest";
+/// What software the server runs (draft-ietf-jmap-portability-extensions
+/// §1.2.1), for Sync Diagnostics.
+pub const BACKEND_INFO: &str = "urn:ietf:params:jmap:backendinfo";
+/// Log lines with responses (draft-ietf-jmap-portability-extensions
+/// §1.2.2), asked for only while Sync Diagnostics record.
+pub const DEBUG: &str = "urn:ietf:params:jmap:debug";
+pub use filenode::{FILENODE, FileAccount, SavedFile};
+/// The server snoozes mail itself (draft-ietf-extra-email-snooze §4): a
+/// mailbox with the `snoozed` role, and each message's `snoozed` details.
+pub const SNOOZE: &str = "urn:ietf:params:jmap:mail:snooze";
 /// The key push messages are signed with, for push services that ask
 /// (VAPID, RFC 9749).
 pub const WEBPUSH_VAPID: &str = "urn:ietf:params:jmap:webpush-vapid";
@@ -122,7 +150,12 @@ pub const LIST_PROPERTIES: &[&str] = &[
 
 /// What a listing asks besides, where the server checks S/MIME
 /// signatures (RFC 9219 §4.1): its verdict, and what was wrong.
-const SMIME_PROPERTIES: &[&str] = &["smimeStatus", "smimeErrors"];
+const SMIME_PROPERTIES: &[&str] = &[
+    "smimeStatus",
+    "smimeErrors",
+    "smimeStatusAtDelivery",
+    "smimeVerifiedAt",
+];
 
 /// How long an ordinary request may take, and a download.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
@@ -130,6 +163,19 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 /// How often the event stream is asked to send a ping, so a stopped watch
 /// notices within this long and a dead connection is found.
 const PING_SECONDS: u32 = 30;
+/// How long a WebSocket kept for requests may sit unused and still be
+/// used: servers and proxies close idle connections, and one closed just
+/// as a request goes out loses it.
+const SOCKET_IDLE: Duration = Duration::from_secs(45);
+/// How long requests go over HTTP after the WebSocket failed (it couldn't
+/// be opened, or broke mid-request) before it is tried again.
+const SOCKET_REST: Duration = Duration::from_secs(10 * 60);
+/// How long a socket waits for a frame before it pings the server, while
+/// a request is answered.
+const SOCKET_WAIT: Duration = Duration::from_secs(15);
+/// The most messages other than the request's answer read while waiting
+/// for it (a server pushing, although that wasn't asked of this socket).
+const MAX_SOCKET_STRAYS: usize = 64;
 
 /// A JMAP mailbox (a folder), as the server describes it.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -308,6 +354,14 @@ pub struct Email {
     /// What was wrong with a signature that failed, in words.
     #[serde(default)]
     pub smime_errors: Option<Vec<String>>,
+    /// RFC 9219 §4.1: the verdict when the message was delivered, which a
+    /// later one (`smime_status`, a certificate revoked since) may differ
+    /// from.
+    #[serde(default)]
+    pub smime_status_at_delivery: Option<String>,
+    /// RFC 9219 §4.1: when the server last checked the signature.
+    #[serde(default)]
+    pub smime_verified_at: Option<String>,
 }
 impl Email {
     /// A priority header asked for in a listing, by name; empty where the
@@ -458,6 +512,9 @@ enum Auth {
     Bearer,
 }
 
+/// A WebSocket carrying requests (RFC 8887).
+type ApiSocket = super::websocket::Socket<native_tls::TlsStream<std::net::TcpStream>>;
+
 /// A signed-in JMAP session.
 pub struct Session {
     http: reqwest::blocking::Client,
@@ -467,6 +524,12 @@ pub struct Session {
     login: String,
     password: String,
     api_url: String,
+    /// Where requests go one method at a time where the server has no
+    /// `apiUrl` (draft-ietf-jmap-rest's `apiUrlRest`, a template).
+    rest_url: String,
+    /// Empty where the server takes none (a JMAP Essential server,
+    /// draft-ietf-jmap-essential §3.2.1.1): blobs then go through the Blob
+    /// extension's methods where it has them.
     download_url: String,
     upload_url: String,
     event_source_url: String,
@@ -509,12 +572,33 @@ pub struct Session {
     /// Where pushed changes arrive over a WebSocket, where the server has
     /// one (RFC 8887) and it pushes there (`supportsPush`).
     websocket_url: String,
+    /// Where requests go over a WebSocket (RFC 8887 §4.1), whether or not
+    /// it pushes; empty: over HTTP.
+    api_socket_url: String,
+    /// Sockets open for requests and not in use, with when each was last
+    /// used; at most `max_concurrent_requests` of them.
+    sockets: Mutex<Vec<(ApiSocket, std::time::Instant)>>,
+    /// Until when requests go over HTTP, after the WebSocket failed.
+    socket_rest_until: Mutex<Option<std::time::Instant>>,
+    /// The next request's id over the WebSocket (RFC 8887 §4.3.1).
+    next_request: std::sync::atomic::AtomicU64,
+    /// The session reads a mail account (`account_id`); without, it is a
+    /// calendars, contacts or tasks server's (`account_id` is the first
+    /// of those), and mail methods are refused here.
+    mail: bool,
     /// RFC 8887 §4.3.5: the last `pushState` the WebSocket gave, sent back
     /// when it is opened again so changes missed meanwhile come at once.
     push_state: Mutex<String>,
     /// Other accounts with mail that this sign-in reaches (shared with
-    /// it): (id, name). The one used is `account_id`.
-    other_accounts: Vec<(String, String)>,
+    /// it): (id, name, what it is to the sign-in: shared, read-only). The
+    /// one used is `account_id`.
+    other_accounts: Vec<(String, String, &'static str)>,
+    /// Who owns the accounts others share with the sign-in, where the
+    /// server says (RFC 9670 §1.5.2, `principals:owner`): by account id,
+    /// the principals account and the owner's principal id there.
+    owners: HashMap<String, (String, String)>,
+    /// The owners' names (`owner_name`), once read: by account id.
+    owner_names: Mutex<Option<HashMap<String, String>>>,
     /// Other accounts whose calendars, task lists or address books are
     /// shared with this sign-in (RFC 8620 §2: listed with `isPersonal`
     /// false, and JMAP Sharing, RFC 9670): (id, name, which of
@@ -528,6 +612,9 @@ pub struct Session {
     /// attachments may be together (`maxSizeAttachmentsPerEmail`), and
     /// whether folders may be made at the top (`mayCreateTopLevelMailbox`).
     mail_limits: MailLimits,
+    /// What Email/query sorts by here (RFC 8621 §1.3.1:
+    /// `emailQuerySortOptions`).
+    sort_options: Vec<String>,
     /// The accounts the sign-in may only read (RFC 8620 §2: `isReadOnly`),
     /// whose /set, /copy, /import and the like are refused here rather
     /// than sent.
@@ -556,6 +643,10 @@ pub struct Session {
     masked_email_account: Option<String>,
     /// The Mailbox state `mailboxes` was read in, for Mailbox/changes.
     mailbox_state: Mutex<String>,
+    /// The states identities, Sieve scripts and the away reply were last
+    /// read in for showing, by type: what writes of them are conditional
+    /// on (`ifInState`, `states.rs`).
+    seen_states: Mutex<HashMap<String, String>>,
     /// The quotas as last read, and the Quota state then (Quota/changes).
     quotas: Mutex<(Option<String>, Vec<Value>)>,
     /// The account's name for itself (the session's `username`).
@@ -577,6 +668,15 @@ pub struct Session {
     /// RFC 9749 §3: the key the server signs push messages with, for a
     /// push service that wants it (base64url, uncompressed P-256).
     vapid_key: Option<String>,
+    /// What Sync Diagnostics noted of the session at sign-in, which the
+    /// server's log lines are noted with (`note_logs`).
+    health_note: Mutex<Option<crate::sync::health::Server>>,
+    /// The server refused a /query's `anchor` (a JMAP Essential server):
+    /// pages are asked for by position.
+    anchors_refused: std::sync::atomic::AtomicBool,
+    /// The sign-in's account with files (draft-ietf-jmap-filenode), where
+    /// the server has one.
+    files: Option<FileAccount>,
 }
 
 /// A mail account's limits (RFC 8621 §1.3.1), where it says.
@@ -622,9 +722,9 @@ pub struct SieveScript {
 /// server can do, for Settings → Developer → Sync Diagnostics: its capability URIs, and
 /// the core limits it sets (RFC 8620 §2), which decide how requests are
 /// split. Nothing of the accounts it names, nor the user name.
-fn note_session(at: &url::Url, session: &Value) {
+fn note_session(at: &url::Url, session: &Value) -> Option<crate::sync::health::Server> {
     if !crate::sync::health::enabled() {
-        return;
+        return None;
     }
     let caps = &session["capabilities"];
     let listed: Vec<&str> = caps
@@ -666,7 +766,29 @@ fn note_session(at: &url::Url, session: &Value) {
     if !offered.is_empty() {
         server = server.detail("push", offered.join(", "));
     }
-    crate::sync::health::note_server(server);
+    if caps[WEBSOCKET]["url"].is_string() {
+        server = server.detail("requests", "WebSocket");
+    } else if session["apiUrl"].as_str().is_none_or(str::is_empty) {
+        server = server.detail("requests", "REST");
+    }
+    // draft-ietf-jmap-portability-extensions §1.2.1 (its example names the
+    // capability under `core:`): what the server runs, for telling one
+    // product's quirks from another's.
+    let info = caps
+        .get(BACKEND_INFO)
+        .or_else(|| caps.get("urn:ietf:params:jmap:core:backendinfo"));
+    for part in ["product", "backend", "environment"] {
+        let Some(software) = info.map(|i| &i[part]) else {
+            break;
+        };
+        let name = software["name"].as_str().unwrap_or_default();
+        let version = software["version"].as_str().unwrap_or_default();
+        if !name.is_empty() {
+            server = server.detail(part, format!("{name} {version}").trim());
+        }
+    }
+    crate::sync::health::note_server(server.clone());
+    Some(server)
 }
 
 /// The session resource's address for a server.
@@ -728,6 +850,9 @@ const SESSION_LIMIT: u64 = 16 * 1024 * 1024;
 pub const MAX_SHARED_ACCOUNTS: usize = 50;
 /// Messages `Session::message_ids_in` lists at most.
 pub const MAX_LISTED_IDS: usize = 2_000_000;
+/// The piece of a blob read with each Blob/get where the server has no
+/// download address: 4 MiB, some 5.5 MiB as base64 in the reply.
+const BLOB_PIECE: usize = 4 * 1024 * 1024;
 /// The most read of a method call's reply: a page of messages' properties,
 /// which is far less however many it lists.
 const REPLY_LIMIT: u64 = 256 * 1024 * 1024;
@@ -787,6 +912,38 @@ fn problem(status: reqwest::StatusCode, body: &str) -> anyhow::Error {
     ))
 }
 
+/// The account a session reads, and whether it is a mail account: the
+/// shared mail account `chosen`, else the sign-in's own mail account, else
+/// (a server with calendars, contacts or task lists and no mail, or an
+/// account without mail on one that has it) its account for those.
+fn session_account(v: &Value, chosen: &str) -> Result<(String, bool)> {
+    let caps = &v["capabilities"];
+    let has_mail = caps.get(MAIL).is_some();
+    if !chosen.is_empty() {
+        ensure!(has_mail, t!("sync-jmap-this-jmap-server-doesnt-offer-mail"));
+        ensure!(
+            v["accounts"][chosen]["accountCapabilities"]
+                .get(MAIL)
+                .is_some(),
+            t!("sync-jmap-this-shared-mail-account-is-no")
+        );
+        return Ok((chosen.to_owned(), true));
+    }
+    let primary = |cap: &str| {
+        v["primaryAccounts"][cap]
+            .as_str()
+            .filter(|id| !id.is_empty() && caps.get(cap).is_some())
+    };
+    if let Some(id) = primary(MAIL) {
+        return Ok((id.to_owned(), true));
+    }
+    match [CALENDARS, CONTACTS, TASKS].into_iter().find_map(primary) {
+        Some(id) => Ok((id.to_owned(), false)),
+        None if has_mail => bail!(t!("sync-jmap-this-jmap-account-has-no-mail")),
+        None => bail!(t!("sync-jmap-this-jmap-server-doesnt-offer-mail")),
+    }
+}
+
 fn usize_of(v: &Value, default: usize) -> usize {
     v.as_u64()
         .and_then(|n| usize::try_from(n).ok())
@@ -797,7 +954,8 @@ fn usize_of(v: &Value, default: usize) -> usize {
 impl Session {
     /// Signs in: reads the session resource at `start` (`session_url` of
     /// the server, or where an earlier sign-in's redirects ended, so later
-    /// ones don't depend on them) and checks that the account has mail.
+    /// ones don't depend on them) and picks the account to read: its mail,
+    /// else its calendars, contacts or tasks (`session_account`).
     /// `tls` verifies the server (the system's roots).
     pub fn open_at(
         start: &str,
@@ -921,7 +1079,8 @@ impl Session {
     }
 
     /// The session for the mail account `chosen` (empty: the sign-in's
-    /// own, its primary mail account).
+    /// own, its primary mail account; where it has none, its calendars',
+    /// contacts' or tasks' account, read without mail).
     #[allow(clippy::too_many_arguments)]
     fn from_resource(
         http: reqwest::blocking::Client,
@@ -945,25 +1104,9 @@ impl Session {
         // nothing it doesn't already have.
         let home = url::Url::parse(at)
             .with_context(|| t!("sync-jmap-the-jmap-sessions-isnt-an-address", key = "url"))?;
-        note_session(&home, v);
-        ensure!(
-            caps.get(MAIL).is_some(),
-            t!("sync-jmap-this-jmap-server-doesnt-offer-mail")
-        );
-        let account_id = if chosen.is_empty() {
-            v["primaryAccounts"][MAIL]
-                .as_str()
-                .with_context(|| t!("sync-jmap-this-jmap-account-has-no-mail"))?
-                .to_owned()
-        } else {
-            ensure!(
-                v["accounts"][chosen]["accountCapabilities"]
-                    .get(MAIL)
-                    .is_some(),
-                t!("sync-jmap-this-shared-mail-account-is-no")
-            );
-            chosen.to_owned()
-        };
+        let health_note = note_session(&home, v);
+        let (account_id, mail) = session_account(v, chosen)?;
+        let files = FileAccount::read(v, &account_id);
         let account = &v["accounts"][&account_id]["accountCapabilities"];
         let other_accounts = v["accounts"]
             .as_object()
@@ -978,13 +1121,31 @@ impl Session {
                 let name = a["name"].as_str().unwrap_or(id).to_owned();
                 // RFC 8620 §2: `isPersonal` false is another's account
                 // shared with the sign-in; read-only ones say so too.
-                let name = match (a["isPersonal"].as_bool(), a["isReadOnly"].as_bool()) {
-                    (_, Some(true)) => format!("{name} (shared, read-only)"),
-                    (Some(false), _) => format!("{name} (shared)"),
-                    _ => name,
+                let what = match (a["isPersonal"].as_bool(), a["isReadOnly"].as_bool()) {
+                    (_, Some(true)) => "shared, read-only",
+                    (Some(false), _) => "shared",
+                    _ => "",
                 };
-                (id.clone(), name)
+                (id.clone(), name, what)
             })
+            .take(MAX_SHARED_ACCOUNTS)
+            .collect();
+        // RFC 9670 §1.5.2: each shared account's owner, as a principal.
+        let owners = v["accounts"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, a)| a["isPersonal"].as_bool() != Some(true))
+            .filter_map(|(id, a)| {
+                let owner = &a["accountCapabilities"][PRINCIPALS_OWNER];
+                let account = owner["accountIdForPrincipal"].as_str()?;
+                let principal = owner["principalId"].as_str()?;
+                let fits =
+                    |x: &str| !x.is_empty() && x.len() <= 255 && !x.contains(char::is_control);
+                (fits(account) && fits(principal))
+                    .then(|| (id.clone(), (account.to_owned(), principal.to_owned())))
+            })
+            .take(2 * MAX_SHARED_ACCOUNTS)
             .collect();
         // Others' accounts with calendars, task lists or address books:
         // what they share with the sign-in, read alongside its own.
@@ -1042,30 +1203,55 @@ impl Session {
             );
             Ok(u.to_owned())
         };
+        // An address the session may leave empty (JMAP Essential): "".
+        let optional = |key: &str| -> Result<String> {
+            match v[key].as_str() {
+                None | Some("") => Ok(String::new()),
+                Some(_) => url(key),
+            }
+        };
+        let rest_url = if caps.get(REST).is_some() {
+            optional("apiUrlRest")?
+        } else {
+            String::new()
+        };
+        let api_url = match optional("apiUrl")? {
+            u if !u.is_empty() || !rest_url.is_empty() => u,
+            _ => url("apiUrl")?,
+        };
+        // REST calls carry one method each.
+        let max_calls = if api_url.is_empty() {
+            1
+        } else {
+            usize_of(&core["maxCallsInRequest"], 16)
+        };
         Ok(Self {
             http,
             tls,
             auth,
             login: login.to_owned(),
             password: password.to_owned(),
-            api_url: url("apiUrl")?,
-            download_url: url("downloadUrl")?,
-            upload_url: url("uploadUrl")?,
+            api_url,
+            rest_url,
+            download_url: optional("downloadUrl")?,
+            upload_url: optional("uploadUrl")?,
             event_source_url: url("eventSourceUrl").unwrap_or_default(),
             resource_url: String::new(),
             last_event_id: Default::default(),
-            submission: caps.get(SUBMISSION).is_some()
+            submission: mail
+                && caps.get(SUBMISSION).is_some()
                 && (account.get(SUBMISSION).is_some() || account.is_null()),
             submission_extensions,
             max_delayed_send: submission_caps["maxDelayedSend"].as_u64().unwrap_or(0),
             quota: caps.get(QUOTA).is_some(),
-            vacation: caps.get(VACATION).is_some()
+            vacation: mail
+                && caps.get(VACATION).is_some()
                 && (account.get(VACATION).is_some() || account.is_null()),
             max_get: usize_of(&core["maxObjectsInGet"], 500).min(500),
             max_set: usize_of(&core["maxObjectsInSet"], 500).min(500),
             max_upload: usize_of(&core["maxSizeUpload"], 50_000_000),
             // RFC 8620 asks servers for at least 16 calls and 10 MB.
-            max_calls: usize_of(&core["maxCallsInRequest"], 16),
+            max_calls,
             max_request: usize_of(&core["maxSizeRequest"], 10_000_000),
             // RFC 8620 §2: servers SHOULD take at least 4; more than 8 at
             // once is never needed here.
@@ -1083,11 +1269,30 @@ impl Session {
                 .filter(|_| caps[WEBSOCKET]["supportsPush"].as_bool() != Some(false))
                 .unwrap_or_default()
                 .to_owned(),
+            api_socket_url: caps[WEBSOCKET]["url"]
+                .as_str()
+                .filter(|u| u.starts_with("wss://"))
+                .filter(|u| url::Url::parse(u).is_ok_and(|u| u.host_str().is_some()))
+                .unwrap_or_default()
+                .to_owned(),
+            sockets: Mutex::new(Vec::new()),
+            socket_rest_until: Mutex::new(None),
+            next_request: std::sync::atomic::AtomicU64::new(0),
+            mail,
             push_state: Mutex::new(String::new()),
             other_accounts,
+            owners,
+            owner_names: Mutex::new(None),
             shared_accounts,
             read_only,
             mail_limits: MailLimits::read(&account[MAIL]),
+            sort_options: account[MAIL]["emailQuerySortOptions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| p.as_str().filter(|p| p.len() <= 64).map(str::to_owned))
+                .take(64)
+                .collect(),
             username: v["username"].as_str().unwrap_or_default().to_owned(),
             sieve: caps.get(SIEVE).map(|_| {
                 let ext = &account[SIEVE]["sieveExtensions"];
@@ -1125,8 +1330,12 @@ impl Session {
                     n("maxNumberScripts"),
                 )
             },
-            smime_verify: caps.get(SMIME_VERIFY).is_some()
+            smime_verify: mail
+                && caps.get(SMIME_VERIFY).is_some()
                 && (account.get(SMIME_VERIFY).is_some() || account.is_null()),
+            health_note: Mutex::new(health_note),
+            anchors_refused: std::sync::atomic::AtomicBool::new(false),
+            files,
             vapid_key: caps[WEBPUSH_VAPID]["applicationServerKey"]
                 .as_str()
                 .and_then(crate::sync::webpush::application_server_key),
@@ -1139,9 +1348,14 @@ impl Session {
                 .map(|(k, _)| k.clone())
                 .filter(|k| {
                     // Mail-account extensions the account itself must have.
-                    ![MDN, BLOB].contains(&k.as_str())
+                    ![MDN, BLOB, SNOOZE].contains(&k.as_str())
                         || account.get(k).is_some()
                         || account.is_null()
+                })
+                // Without a mail account, nothing mail's is offered.
+                .filter(|k| {
+                    mail || ![MAIL, SUBMISSION, VACATION, MDN, SMIME_VERIFY, SNOOZE]
+                        .contains(&k.as_str())
                 })
                 .collect(),
             contacts_account: v["primaryAccounts"][CONTACTS].as_str().map(str::to_owned),
@@ -1171,6 +1385,7 @@ impl Session {
                 .filter(|_| caps.get(crate::sync::masked_email::CAPABILITY).is_some())
                 .map(str::to_owned),
             mailbox_state: Mutex::new(String::new()),
+            seen_states: Mutex::new(HashMap::new()),
             quotas: Mutex::new((None, Vec::new())),
         })
     }
@@ -1199,9 +1414,90 @@ impl Session {
     pub fn username(&self) -> &str {
         &self.username
     }
-    /// Other accounts with mail this sign-in reaches: (id, name).
-    pub fn other_accounts(&self) -> &[(String, String)] {
-        &self.other_accounts
+    /// Other accounts with mail this sign-in reaches: (id, name), the
+    /// name with its owner's where the server says who that is.
+    pub fn other_accounts(&self) -> Vec<(String, String)> {
+        self.other_accounts
+            .iter()
+            .map(|(id, name, what)| {
+                let owner = self.owner_name(id).filter(|o| o != name);
+                let about: Vec<&str> = owner
+                    .as_deref()
+                    .into_iter()
+                    .chain([*what])
+                    .filter(|x| !x.is_empty())
+                    .collect();
+                let shown = if about.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{name} ({})", about.join(", "))
+                };
+                (id.clone(), shown)
+            })
+            .collect()
+    }
+    /// Who owns `account` (shared with the sign-in), where the server says
+    /// (RFC 9670 §1.5.2): the principals account and the principal's id.
+    pub fn owner_of(&self, account: &str) -> Option<(&str, &str)> {
+        self.owners
+            .get(account)
+            .map(|(a, p)| (a.as_str(), p.as_str()))
+    }
+    /// The name (else address) of whoever owns `account`, shared with the
+    /// sign-in: their principal's (RFC 9670 §1.5.2), the owners' read
+    /// once together (Principal/get). `None` where the server doesn't say
+    /// or can't be asked.
+    pub fn owner_name(&self, account: &str) -> Option<String> {
+        if !self.owners.contains_key(account) || !self.has(PRINCIPALS) {
+            return None;
+        }
+        let mut names = self.owner_names.lock().unwrap_or_else(|e| e.into_inner());
+        if names.is_none() {
+            // Not kept when it fails: asked again next time.
+            *names = self.read_owner_names().ok();
+        }
+        names.as_ref()?.get(account).cloned()
+    }
+    fn read_owner_names(&self) -> Result<HashMap<String, String>> {
+        let mut by_account: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (principals, principal) in self.owners.values() {
+            let list = by_account.entry(principals.as_str()).or_default();
+            if !list.contains(&principal.as_str()) {
+                list.push(principal);
+            }
+        }
+        let mut named: HashMap<(String, String), String> = HashMap::new();
+        for (principals, ids) in by_account {
+            for chunk in ids.chunks(self.max_get()) {
+                let v = self.one(
+                    "Principal/get",
+                    json!({ "accountId": principals, "ids": chunk, "properties": ["id", "name", "email"] }),
+                )?;
+                for p in v["list"].as_array().into_iter().flatten() {
+                    let Some(id) = p["id"].as_str() else { continue };
+                    let name = [&p["name"], &p["email"]]
+                        .into_iter()
+                        .filter_map(Value::as_str)
+                        .map(|n| {
+                            n.chars()
+                                .filter(|c| !c.is_control())
+                                .take(256)
+                                .collect::<String>()
+                                .trim()
+                                .to_owned()
+                        })
+                        .find(|n| !n.is_empty());
+                    if let Some(name) = name {
+                        named.insert((principals.to_owned(), id.to_owned()), name);
+                    }
+                }
+            }
+        }
+        Ok(self
+            .owners
+            .iter()
+            .filter_map(|(account, key)| Some((account.clone(), named.get(key)?.clone())))
+            .collect())
     }
     /// Others' accounts sharing calendars (`CALENDARS`), task lists
     /// (`TASKS`) or address books (`CONTACTS`) with this sign-in, where
@@ -1262,16 +1558,15 @@ impl Session {
     /// §3.6.2), so what an earlier call made isn't lost.
     pub fn call(&self, calls: &[(&str, Value)]) -> Result<Vec<Answer>> {
         // More calls than the server takes at once go in several requests.
-        // A result back-reference (`#ids`) can't cross requests; creation
-        // ids (`"#m"`) can, carried in `createdIds` (RFC 8620 §3.3).
+        // A result back-reference (`#ids`) can't cross requests, so then
+        // they go one at a time with the results they name put in here
+        // (RFC 8620 §3.7), as a server taking one call a request (JMAP
+        // Essential, REST) needs; creation ids (`"#m"`) cross requests,
+        // carried in `createdIds` (RFC 8620 §3.3).
         if calls.len() > self.max_calls {
-            ensure!(
-                !calls.iter().any(|(_, args)| uses_result_references(args)),
-                t!(
-                    "sync-jmap-this-jmap-server-takes-only-method",
-                    max_calls = self.max_calls
-                )
-            );
+            if calls.iter().any(|(_, args)| uses_result_references(args)) {
+                return self.call_one_by_one(calls);
+            }
             let mut created = Some(Map::new());
             let mut out = Vec::with_capacity(calls.len());
             for chunk in calls.chunks(self.max_calls) {
@@ -1280,6 +1575,35 @@ impl Session {
             return Ok(out);
         }
         self.request(calls, &mut None)
+    }
+    /// `calls` one request each, every result reference in a call's
+    /// arguments replaced by what the earlier call it names answered. A
+    /// reference that can't be followed fails that call alone, as a server
+    /// would (`invalidResultReference`).
+    fn call_one_by_one(&self, calls: &[(&str, Value)]) -> Result<Vec<Answer>> {
+        let mut created = Some(Map::new());
+        let mut out: Vec<Answer> = Vec::with_capacity(calls.len());
+        for (name, args) in calls {
+            let answer = match resolve_references(args, &out) {
+                Some(args) => self
+                    .request(&[(name, args)], &mut created)?
+                    .into_iter()
+                    .next()
+                    .with_context(|| {
+                        t!("sync-jmap-the-jmap-server-didnt-answer-2", method = *name)
+                    })?,
+                None => Answer {
+                    method: (*name).to_owned(),
+                    responses: Vec::new(),
+                    error: Some(MethodError::from_response(
+                        (*name).to_owned(),
+                        &json!({ "type": "invalidResultReference" }),
+                    )),
+                },
+            };
+            out.push(answer);
+        }
+        Ok(out)
     }
     /// One request of `calls`. `created`, where there, is sent as
     /// `createdIds` and replaced by the server's (RFC 8620 §3.3), so the
@@ -1320,6 +1644,13 @@ impl Session {
         {
             using.push(VACATION);
         }
+        if self.has(SNOOZE)
+            && calls
+                .iter()
+                .any(|(n, _)| n.starts_with("Email/") || n.starts_with("Mailbox/"))
+        {
+            using.push(SNOOZE);
+        }
         if calls.iter().any(|(n, _)| n.starts_with("MDN/")) {
             using.push(MDN);
         }
@@ -1348,21 +1679,30 @@ impl Session {
         {
             using.push(CALENDARS);
         }
-        if calls
-            .iter()
-            .any(|(n, _)| n.starts_with("TaskList/") || n.starts_with("Task/"))
-        {
+        if calls.iter().any(|(n, _)| {
+            n.starts_with("TaskList/")
+                || n.starts_with("Task/")
+                || n.starts_with("TaskNotification/")
+        }) {
             using.push(TASKS);
         }
-        // RFC 9670 §3: calendars' and address books' `shareWith` names
-        // principals, read and set with the principals capability in use.
-        if calls.iter().any(|(n, _)| {
+        // RFC 9670 §3: calendars', task lists', address books' and
+        // mailboxes' `shareWith` names principals, read and set with the
+        // principals capability in use.
+        if calls.iter().any(|(n, args)| {
             n.starts_with("Principal/")
                 || n.starts_with("ShareNotification/")
                 || (self.has(PRINCIPALS)
-                    && (n.starts_with("Calendar/") || n.starts_with("AddressBook/")))
+                    && (n.starts_with("Calendar/")
+                        || n.starts_with("AddressBook/")
+                        || n.starts_with("TaskList/")
+                        // Mailboxes only where it's their sharing.
+                        || (n.starts_with("Mailbox/") && names_share_with(args))))
         }) {
             using.push(PRINCIPALS);
+        }
+        if calls.iter().any(|(n, _)| n.starts_with("FileNode/")) {
+            using.push(FILENODE);
         }
         if calls.iter().any(|(n, _)| n.starts_with("MaskedEmail/")) {
             using.push(crate::sync::masked_email::CAPABILITY);
@@ -1381,6 +1721,12 @@ impl Session {
         if !self.has(MAIL) && !calls.iter().any(|(n, _)| mail_method(n)) {
             using.retain(|c| *c != MAIL);
         }
+        // A session without a mail account says so rather than sending
+        // what the server would refuse with `accountNotFound`.
+        ensure!(
+            self.mail || !calls.iter().any(|(n, _)| mail_method(n)),
+            t!("sync-jmap-this-jmap-account-has-no-mail")
+        );
         let method_calls: Vec<Value> = calls
             .iter()
             .enumerate()
@@ -1390,7 +1736,79 @@ impl Session {
         if let Some(ids) = created.as_ref() {
             request["createdIds"] = Value::Object(ids.clone());
         }
-        let body = serde_json::to_vec(&request)?;
+        let _turn = self.requests.take();
+        let changes = calls.iter().any(|(name, _)| writes(name));
+        if self.has(DEBUG)
+            && crate::sync::health::enabled()
+            && let Some(list) = request["using"].as_array_mut()
+        {
+            list.push(json!(DEBUG));
+        }
+        let text = match self.over_socket(&mut request, changes) {
+            Some(answer) => answer?,
+            None if self.api_url.is_empty() => {
+                // A REST call is one method (draft-ietf-jmap-rest §2).
+                ensure!(
+                    calls.len() == 1,
+                    t!(
+                        "sync-jmap-this-jmap-server-takes-only-method",
+                        max_calls = 1
+                    )
+                );
+                let (name, args) = &calls[0];
+                let url = rest_address(&self.rest_url, name, &request["using"], args);
+                self.post_request(&url, &request)?
+            }
+            None => self.post_request(&self.api_url, &request)?,
+        };
+        let mut v: Value = serde_json::from_str(&text)
+            .with_context(|| t!("sync-jmap-the-jmap-servers-reply-isnt-json"))?;
+        // Parsed: the text (up to `REPLY_LIMIT`) goes before the answers
+        // are taken out of the value.
+        drop(text);
+        if !v["logs"].is_null() {
+            self.note_logs(&v["logs"]);
+        }
+        if let Some(state) = v["sessionState"].as_str()
+            && !self.session_state.is_empty()
+            && state != self.session_state
+        {
+            self.stale.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        if let (Some(ids), Some(back)) = (created.as_mut(), v["createdIds"].as_object()) {
+            ids.extend(back.clone());
+        }
+        let responses = v
+            .get_mut("methodResponses")
+            .and_then(Value::as_array_mut)
+            .with_context(|| t!("sync-jmap-the-jmap-servers-reply-has-no"))?;
+        Ok(answers(calls, std::mem::take(responses)))
+    }
+    /// What the server logged with a response (draft-ietf-jmap-
+    /// portability-extensions §2, the debug capability, asked for only
+    /// while Sync Diagnostics record), noted with the session for Sync
+    /// Diagnostics, whose bundle scrubs what it may say of people.
+    fn note_logs(&self, logs: &Value) {
+        if !crate::sync::health::enabled() {
+            return;
+        }
+        let lines = log_lines(logs);
+        if lines.is_empty() {
+            return;
+        }
+        let noted = self
+            .health_note
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(server) = noted {
+            crate::sync::health::note_server(server.detail("server log", lines.join("\n")));
+        }
+    }
+    /// A request POSTed to `url` (`apiUrl`, or a REST call's address):
+    /// the reply's text.
+    fn post_request(&self, url: &str, request: &Value) -> Result<String> {
+        let body = serde_json::to_vec(request)?;
         ensure!(
             body.len() <= self.max_request,
             t!(
@@ -1398,9 +1816,8 @@ impl Session {
                 max_request = self.max_request
             )
         );
-        let _turn = self.requests.take();
         let response = self
-            .signed(self.http.post(&self.api_url))
+            .signed(self.http.post(url))
             .header("Accept", "application/json")
             .header("Content-Type", "application/json")
             .body(body)
@@ -1416,25 +1833,186 @@ impl Session {
         if !status.is_success() {
             return Err(problem(status, &text));
         }
-        let mut v: Value = serde_json::from_str(&text)
-            .with_context(|| t!("sync-jmap-the-jmap-servers-reply-isnt-json"))?;
-        // Parsed: the text (up to `REPLY_LIMIT`) goes before the answers
-        // are taken out of the value.
-        drop(text);
-        if let Some(state) = v["sessionState"].as_str()
-            && !self.session_state.is_empty()
-            && state != self.session_state
+        Ok(text)
+    }
+    /// A request sent over a WebSocket (RFC 8887 §4.3): the Response's
+    /// text, which reads as an HTTP reply's does. `None` where it should
+    /// go over HTTP instead: the server has no WebSocket, it failed a
+    /// short while ago, or it failed with this request before the server
+    /// could have acted on it, or (`changes` false) at all, as a request
+    /// that changes nothing may be repeated.
+    fn over_socket(&self, request: &mut Value, changes: bool) -> Option<Result<String>> {
+        use std::sync::atomic::Ordering;
+        if self.api_socket_url.is_empty() {
+            return None;
+        }
         {
-            self.stale.store(true, std::sync::atomic::Ordering::Relaxed);
+            let mut rest = self
+                .socket_rest_until
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            match *rest {
+                Some(until) if std::time::Instant::now() < until => return None,
+                Some(_) => *rest = None,
+                None => {}
+            }
         }
-        if let (Some(ids), Some(back)) = (created.as_mut(), v["createdIds"].as_object()) {
-            ids.extend(back.clone());
+        let id = format!("r{}", self.next_request.fetch_add(1, Ordering::Relaxed));
+        request["@type"] = json!("Request");
+        request["id"] = json!(id);
+        let body = serde_json::to_string(&*request);
+        // The HTTP fallback sends the request as RFC 8620 has it.
+        if let Some(fields) = request.as_object_mut() {
+            fields.remove("@type");
+            fields.remove("id");
         }
-        let responses = v
-            .get_mut("methodResponses")
-            .and_then(Value::as_array_mut)
-            .with_context(|| t!("sync-jmap-the-jmap-servers-reply-has-no"))?;
-        Ok(answers(calls, std::mem::take(responses)))
+        let body = match body {
+            Ok(body) => body,
+            Err(e) => return Some(Err(e.into())),
+        };
+        // RFC 8887 §4.3.1: `maxSizeRequest` holds for the message.
+        if body.len() > self.max_request {
+            return Some(Err(anyhow::anyhow!(t!(
+                "sync-jmap-this-request-is-larger-than-the",
+                max_request = self.max_request
+            ))));
+        }
+        let (mut socket, reused) = match self.idle_socket() {
+            Some(socket) => (socket, true),
+            None => match self.open_socket() {
+                Ok(socket) => (socket, false),
+                Err(_) => {
+                    self.rest_socket();
+                    return None;
+                }
+            },
+        };
+        // A failed write sent no whole message: the server acted on nothing.
+        if socket.send_text(&body).is_err() {
+            if !reused {
+                self.rest_socket();
+            }
+            return None;
+        }
+        let deadline = std::time::Instant::now() + REQUEST_TIMEOUT;
+        let mut strays = 0;
+        let failed = loop {
+            if std::time::Instant::now() >= deadline {
+                break anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::TimedOut));
+            }
+            match socket.receive() {
+                Ok(super::websocket::Incoming::Text(text)) => match socket_answer(text, &id) {
+                    Some(answer) => {
+                        self.keep_socket(socket);
+                        return Some(answer);
+                    }
+                    None if strays < MAX_SOCKET_STRAYS => strays += 1,
+                    None => {
+                        break anyhow::Error::new(std::io::Error::from(
+                            std::io::ErrorKind::InvalidData,
+                        ));
+                    }
+                },
+                Ok(super::websocket::Incoming::Pong) => {}
+                Ok(super::websocket::Incoming::Idle) => {
+                    if let Err(e) = socket.ping() {
+                        break e;
+                    }
+                }
+                Ok(super::websocket::Incoming::Closed) => {
+                    break anyhow::Error::new(std::io::Error::from(
+                        std::io::ErrorKind::ConnectionAborted,
+                    ));
+                }
+                Err(e) => break e,
+            }
+        };
+        // A kept socket the server closed meanwhile is the server's
+        // housekeeping, not a fault in its WebSocket.
+        if !reused {
+            self.rest_socket();
+        }
+        if changes {
+            // Whether the server made the changes can't be told: said as
+            // a broken connection, as over HTTP.
+            let kind = failed
+                .downcast_ref::<std::io::Error>()
+                .map_or(std::io::ErrorKind::ConnectionAborted, std::io::Error::kind);
+            return Some(Err(anyhow::Error::new(std::io::Error::new(
+                kind,
+                format!("{failed:#}"),
+            ))
+            .context(t!("sync-jmap-jmap-failed", what = "request"))));
+        }
+        None
+    }
+    /// A socket kept from an earlier request that is still open, if any.
+    fn idle_socket(&self) -> Option<ApiSocket> {
+        let mut sockets = self.sockets.lock().unwrap_or_else(|e| e.into_inner());
+        while let Some((mut socket, used)) = sockets.pop() {
+            if used.elapsed() < SOCKET_IDLE && !socket.peer_closed() {
+                return Some(socket);
+            }
+        }
+        None
+    }
+    fn open_socket(&self) -> Result<ApiSocket> {
+        super::websocket::connect(
+            &self.api_socket_url,
+            "jmap",
+            &self.authorization(),
+            &self.tls,
+            SOCKET_WAIT,
+            REPLY_LIMIT,
+        )
+    }
+    fn keep_socket(&self, socket: ApiSocket) {
+        let mut sockets = self.sockets.lock().unwrap_or_else(|e| e.into_inner());
+        if sockets.len() < self.max_concurrent_requests.max(1) {
+            sockets.push((socket, std::time::Instant::now()));
+        }
+    }
+    /// Requests go over HTTP for a while (`SOCKET_REST`), and the sockets
+    /// kept are closed.
+    fn rest_socket(&self) {
+        *self
+            .socket_rest_until
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now() + SOCKET_REST);
+        self.sockets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+    /// The `Authorization` header's value, for connections made outside
+    /// `http` (the WebSockets).
+    fn authorization(&self) -> String {
+        use base64::Engine as _;
+        match self.auth {
+            Auth::Basic => format!(
+                "Basic {}",
+                base64::engine::general_purpose::STANDARD
+                    .encode(format!("{}:{}", self.login, self.password))
+            ),
+            Auth::Bearer => format!("Bearer {}", self.password),
+        }
+    }
+    /// Whether the session reads a mail account; without, it's for a
+    /// server's calendars, contacts or task lists alone.
+    pub fn has_mail(&self) -> bool {
+        self.mail
+    }
+    /// RFC 8620 §4: Core/echo, which every server has, with a value of its
+    /// own: the server answers requests, signed in, with what was sent.
+    /// What checks a sign-in to an account without mail.
+    pub fn echo(&self) -> Result<()> {
+        let sent = json!({ "hello": "Picacho", "nonce": rand::random::<u64>().to_string() });
+        let back = self.one("Core/echo", sent.clone())?;
+        ensure!(
+            back == sent,
+            t!("sync-jmap-the-jmap-server-didnt-answer", name = "Core/echo")
+        );
+        Ok(())
     }
     /// One method call's response arguments.
     fn one(&self, name: &str, args: Value) -> Result<Value> {
@@ -1597,12 +2175,23 @@ impl Session {
                 );
             }
         }
-        let v = self.one(
-            "Mailbox/set",
+        // Made meanwhile elsewhere, or its parent gone: not made twice.
+        let v = self.mailbox_set(
             json!({
                 "accountId": self.account_id,
                 "create": { "new": { "name": name, "parentId": parent } },
             }),
+            &mut |now| {
+                let parent_there = parent.is_none_or(|p| now.iter().any(|m| m.id == p));
+                let taken = now
+                    .iter()
+                    .any(|m| m.parent_id.as_deref() == parent && m.name == name);
+                if parent_there && !taken {
+                    Recheck::Again
+                } else {
+                    Recheck::Conflict
+                }
+            },
         )?;
         if let Some(e) = v["notCreated"].get("new") {
             bail!(t!(
@@ -1616,6 +2205,95 @@ impl Session {
             .to_owned();
         self.reload_mailboxes()?;
         Ok(id)
+    }
+    /// Whether the mail account snoozes mail itself (`SNOOZE`).
+    pub fn snoozes(&self) -> bool {
+        self.mail && self.has(SNOOZE)
+    }
+    /// The mailbox with the `snoozed` role (draft-ietf-extra-email-snooze
+    /// §4.1), made as `name` inside `parent` where there's none; `None`
+    /// where the server won't give one that role.
+    pub fn snoozed_mailbox(&self, name: &str, parent: Option<&str>) -> Result<Option<String>> {
+        let found = |boxes: &[Mailbox]| {
+            boxes
+                .iter()
+                .find(|m| {
+                    m.role
+                        .as_deref()
+                        .is_some_and(|r| r.eq_ignore_ascii_case("snoozed"))
+                })
+                .map(|m| m.id.clone())
+        };
+        let boxes = self.mailboxes()?;
+        if let Some(id) = found(&boxes) {
+            return Ok(Some(id));
+        }
+        // One of that name there already (snoozed into by Picacho before
+        // the server snoozed itself) is given the role, where it may be.
+        if let Some(existing) = boxes
+            .iter()
+            .find(|m| m.parent_id.as_deref() == parent && m.name.eq_ignore_ascii_case(name))
+        {
+            let v = self.one(
+                "Mailbox/set",
+                json!({ "accountId": self.account_id, "update": { &existing.id: { "role": "snoozed" } } }),
+            )?;
+            let given = v["updated"].get(&existing.id).is_some();
+            self.reload_mailboxes()?;
+            return Ok(given.then(|| existing.id.clone()));
+        }
+        let v = self.one(
+            "Mailbox/set",
+            json!({
+                "accountId": self.account_id,
+                "create": { "z": { "name": name, "parentId": parent, "role": "snoozed" } },
+            }),
+        )?;
+        let made = v["created"]["z"]["id"].as_str().map(str::to_owned);
+        let boxes = self.reload_mailboxes()?;
+        Ok(made.or_else(|| found(&boxes)))
+    }
+    /// Snoozes messages at the server until `until`: into the `snoozed`
+    /// mailbox, to be moved by the server to `wake_to` then, unread
+    /// (draft-ietf-extra-email-snooze §4.2, `snoozed`).
+    pub fn snooze(&self, ids: &[String], snoozed: &str, until: i64, wake_to: &str) -> Result<()> {
+        ensure!(
+            self.snoozes(),
+            t!("sync-jmap-this-jmap-server-doesnt-snooze")
+        );
+        let until = chrono::DateTime::from_timestamp(until, 0)
+            .with_context(|| t!("sync-jmap-the-time-to-send-is-out"))?
+            .format("%Y-%m-%dT%H:%M:%SZ")
+            .to_string();
+        for chunk in ids.chunks(self.max_set.max(1)) {
+            let patches: Map<String, Value> = chunk
+                .iter()
+                .map(|id| {
+                    (
+                        id.clone(),
+                        json!({
+                            "mailboxIds": { snoozed: true },
+                            "snoozed": {
+                                "until": until,
+                                "moveToMailboxId": wake_to,
+                                "setKeywords": { "$seen": false },
+                            },
+                        }),
+                    )
+                })
+                .collect();
+            let v = self.one(
+                "Email/set",
+                json!({ "accountId": self.account_id, "update": patches }),
+            )?;
+            if let Some((_, e)) = v["notUpdated"].as_object().and_then(|n| n.iter().next()) {
+                bail!(t!(
+                    "sync-jmap-the-server-didnt-snooze",
+                    error = set_error(e)
+                ));
+            }
+        }
+        Ok(())
     }
     pub fn rename_mailbox(&self, id: &str, name: &str) -> Result<()> {
         self.update_mailbox(id, json!({ "name": name }), "rename")
@@ -1661,9 +2339,34 @@ impl Session {
                 )
             );
         }
-        let v = self.one(
-            "Mailbox/set",
+        // Changed meanwhile elsewhere in what this changes: not overwritten.
+        let changes: Vec<String> = patch
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(k, _)| k.clone())
+            .collect();
+        let v = self.mailbox_set(
             json!({ "accountId": self.account_id, "update": { id: patch } }),
+            &mut |now| {
+                let Some(before) = &known else {
+                    return Recheck::Again;
+                };
+                let Some(m) = now.iter().find(|m| m.id == id) else {
+                    return Recheck::Conflict;
+                };
+                let same = changes.iter().all(|k| match k.as_str() {
+                    "name" => m.name == before.name,
+                    "parentId" => m.parent_id == before.parent_id,
+                    "isSubscribed" => m.is_subscribed == before.is_subscribed,
+                    _ => true,
+                });
+                if same {
+                    Recheck::Again
+                } else {
+                    Recheck::Conflict
+                }
+            },
         )?;
         if let Some(e) = v["notUpdated"].get(id) {
             bail!(t!(
@@ -1674,6 +2377,20 @@ impl Session {
         }
         self.reload_mailboxes()?;
         Ok(())
+    }
+    /// A Mailbox/set sent while the mailboxes are as last read
+    /// (`ifInState`); where they changed, `still` says from the mailboxes
+    /// now whether it goes again.
+    fn mailbox_set(
+        &self,
+        args: Value,
+        still: &mut dyn FnMut(&[Mailbox]) -> Recheck,
+    ) -> Result<Value> {
+        let state = self.mailbox_state.lock().unwrap().clone();
+        self.set_in_state("Mailbox/set", args, Some(state), &mut |_, _| {
+            let now = self.reload_mailboxes()?;
+            Ok(still(&now))
+        })
     }
     /// The ids of mailboxes matching `filter`, in `sort` order
     /// (Mailbox/query, RFC 8621 §2.3), and the query state.
@@ -1732,15 +2449,19 @@ impl Session {
                 t!("sync-jmap-you-may-not-delete-the-folder", name = m.name)
             );
         }
-        let v = self.one(
-            "Mailbox/set",
+        let v = self.mailbox_set(
             json!({
                 "accountId": self.account_id,
                 "destroy": [id],
                 "onDestroyRemoveEmails": remove_emails,
             }),
+            // Gone already, or changed: the server still says whether it
+            // can go (children, mail).
+            &mut |_| Recheck::Again,
         )?;
-        if let Some(e) = v["notDestroyed"].get(id) {
+        if let Some(e) = v["notDestroyed"].get(id)
+            && e["type"] != "notFound"
+        {
             if e["type"] == "mailboxHasEmail" {
                 bail!(t!("sync-jmap-the-folder-still-has-mail-in"));
             }
@@ -1767,19 +2488,61 @@ impl Session {
         limit: usize,
         total: bool,
     ) -> Result<Page> {
+        self.query_after(filter, None, position, limit, total)
+    }
+    /// As `query`, from just past the message `after` (the last one of
+    /// the page before) where given: see `paged`.
+    pub fn query_after(
+        &self,
+        filter: &Value,
+        after: Option<&str>,
+        position: usize,
+        limit: usize,
+        total: bool,
+    ) -> Result<Page> {
+        self.paged(after, position, |start| {
+            self.query_from(filter, start, limit, total)
+        })
+    }
+    /// The first page of the conversations matching `filter`, newest
+    /// first: each one's newest message alone (RFC 8621 §4.4.3,
+    /// `collapseThreads`), and how many conversations match.
+    pub fn query_conversations(&self, filter: &Value, limit: usize) -> Result<Page> {
+        self.query_with(filter, Map::new(), limit, true, true)
+    }
+    fn query_from(
+        &self,
+        filter: &Value,
+        start: Map<String, Value>,
+        limit: usize,
+        total: bool,
+    ) -> Result<Page> {
+        self.query_with(filter, start, limit, total, false)
+    }
+    fn query_with(
+        &self,
+        filter: &Value,
+        start: Map<String, Value>,
+        limit: usize,
+        total: bool,
+        collapse: bool,
+    ) -> Result<Page> {
         let limit = limit.clamp(1, self.max_get);
+        let mut query = json!({
+            "accountId": self.account_id,
+            "filter": filter,
+            "sort": [{ "property": "receivedAt", "isAscending": false }],
+            "limit": limit,
+            "calculateTotal": total,
+        });
+        if collapse {
+            query["collapseThreads"] = json!(true);
+        }
+        if let Some(args) = query.as_object_mut() {
+            args.extend(start);
+        }
         let responses = self.call(&[
-            (
-                "Email/query",
-                json!({
-                    "accountId": self.account_id,
-                    "filter": filter,
-                    "sort": [{ "property": "receivedAt", "isAscending": false }],
-                    "position": position,
-                    "limit": limit,
-                    "calculateTotal": total,
-                }),
-            ),
+            ("Email/query", query),
             (
                 "Email/get",
                 json!({
@@ -1819,17 +2582,105 @@ impl Session {
             query_state: query["queryState"].as_str().unwrap_or_default().to_owned(),
         })
     }
+    /// Whether Email/query sorts by `property` here (RFC 8621 §1.3.1:
+    /// the mail account's `emailQuerySortOptions`).
+    pub fn sorts_by(&self, property: &str) -> bool {
+        self.sort_options.iter().any(|p| p == property)
+    }
+    /// The ids of the messages matching `filter` in the server's order by
+    /// `property` (`from`, `to`, `subject`, `size`…; RFC 8621 §4.4.2),
+    /// `ascending` or not, the newest first where they tie: at most
+    /// `most`, a page at a time from the last one's final id, and whether
+    /// that was all of them.
+    pub fn sorted_ids(
+        &self,
+        filter: &Value,
+        property: &str,
+        ascending: bool,
+        most: usize,
+    ) -> Result<(Vec<String>, bool)> {
+        ensure!(
+            self.sorts_by(property),
+            t!("sync-jmap-this-server-cant-sort-mail-so")
+        );
+        let page = self.max_get.clamp(1, 1_000);
+        let mut ids: Vec<String> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut total = None;
+        loop {
+            let v = self.query_page(
+                "Email/query",
+                json!({
+                    "accountId": self.account_id,
+                    "filter": filter,
+                    "sort": [
+                        { "property": property, "isAscending": ascending },
+                        { "property": "receivedAt", "isAscending": false },
+                    ],
+                    "limit": page,
+                    "calculateTotal": total.is_none(),
+                }),
+                ids.last().map(String::as_str),
+                ids.len(),
+            )?;
+            if total.is_none() {
+                total = v["total"].as_u64().and_then(|t| usize::try_from(t).ok());
+            }
+            let got: Vec<String> = v["ids"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                // RFC 8620 §1.2: at most 255 octets, none of them controls.
+                .filter(|i| !i.is_empty() && i.len() <= 255 && !i.contains(char::is_control))
+                .map(str::to_owned)
+                .collect();
+            let n = got.len();
+            let before = ids.len();
+            for id in got {
+                if ids.len() == most {
+                    return Ok((ids, false));
+                }
+                if seen.insert(id.clone()) {
+                    ids.push(id);
+                }
+            }
+            // A server giving the same page again would never end.
+            if n > 0 && ids.len() == before {
+                return Ok((ids, false));
+            }
+            let done = match total {
+                Some(t) => ids.len() >= t,
+                None => n < page,
+            };
+            if n == 0 || done {
+                return Ok((ids, true));
+            }
+        }
+    }
     /// Just the ids of the messages matching `filter`, from `position`.
     pub fn query_ids(&self, filter: &Value, position: usize, limit: usize) -> Result<Vec<String>> {
-        let v = self.one(
+        self.query_ids_after(filter, None, position, limit)
+    }
+    /// As `query_ids`, from just past the message `after` where given
+    /// (see `paged`).
+    pub fn query_ids_after(
+        &self,
+        filter: &Value,
+        after: Option<&str>,
+        position: usize,
+        limit: usize,
+    ) -> Result<Vec<String>> {
+        let v = self.query_page(
             "Email/query",
             json!({
                 "accountId": self.account_id,
                 "filter": filter,
                 "sort": [{ "property": "receivedAt", "isAscending": false }],
-                "position": position,
                 "limit": limit.max(1),
             }),
+            after,
+            position,
         )?;
         Ok(v["ids"]
             .as_array()
@@ -1839,6 +2690,58 @@ impl Session {
                     .collect()
             })
             .unwrap_or_default())
+    }
+    /// One page of any /query (`method`, with `args`), from just past the
+    /// id `after` where given, else at `position` (see `paged`): the
+    /// response's arguments.
+    pub fn query_page(
+        &self,
+        method: &str,
+        args: Value,
+        after: Option<&str>,
+        position: usize,
+    ) -> Result<Value> {
+        self.paged(after, position, |start| {
+            let mut args = args.clone();
+            if let Some(fields) = args.as_object_mut() {
+                fields.extend(start);
+            }
+            self.one(method, args)
+        })
+    }
+    /// Runs a /query with where its page starts (RFC 8620 §5.5): just past
+    /// `after`, the id the page before ended with (`anchor`, and
+    /// `anchorOffset` 1), so messages arriving or going meanwhile don't
+    /// shift the next page (repeating or skipping some, as a `position`
+    /// would); without one, or where the results no longer hold it
+    /// (`anchorNotFound`), at `position`.
+    fn paged<T>(
+        &self,
+        after: Option<&str>,
+        position: usize,
+        run: impl Fn(Map<String, Value>) -> Result<T>,
+    ) -> Result<T> {
+        use std::sync::atomic::Ordering;
+        if let Some(anchor) = after.filter(|_| !self.anchors_refused.load(Ordering::Relaxed)) {
+            let mut start = Map::new();
+            start.insert("anchor".into(), json!(anchor));
+            start.insert("anchorOffset".into(), json!(1));
+            match run(start) {
+                Err(e) if anchor_lost(&e) => {}
+                // A server without anchors (JMAP Essential §3.2.2 refuses
+                // them as invalidArguments): positions from now on.
+                Err(e)
+                    if e.downcast_ref::<MethodError>()
+                        .is_some_and(|m| m.is("invalidArguments")) =>
+                {
+                    self.anchors_refused.store(true, Ordering::Relaxed);
+                }
+                other => return other,
+            }
+        }
+        let mut start = Map::new();
+        start.insert("position".into(), json!(position));
+        run(start)
     }
     /// The listing properties of messages by id; those gone are left out.
     pub fn emails(&self, ids: &[String]) -> Result<Vec<Email>> {
@@ -1862,12 +2765,14 @@ impl Session {
         let filter = json!({ "inMailbox": mailbox });
         let mut out = Vec::new();
         let mut position = 0;
+        let mut last: Option<String> = None;
         while position < MAX_LISTED_IDS {
-            let ids = self.query_ids(&filter, position, page)?;
+            let ids = self.query_ids_after(&filter, last.as_deref(), position, page)?;
             if ids.is_empty() {
                 break;
             }
             position += ids.len();
+            last = ids.last().cloned();
             let v = self.one(
                 "Email/get",
                 json!({ "accountId": self.account_id, "ids": ids, "properties": ["messageId"] }),
@@ -1923,6 +2828,19 @@ impl Session {
     }
     /// Changes messages: each id with its patch (`keywords/$seen`: true…).
     pub fn update(&self, patches: Map<String, Value>) -> Result<()> {
+        self.update_if(patches, None, &HashMap::new())
+    }
+    /// `update`, sent only while the account's Email state is `seen` (the
+    /// state the messages were read in; RFC 8620 §5.3 `ifInState`). Where
+    /// it moved on, a message changed since that a patch replaces the
+    /// mailboxes of is a `StateConflict` unless it's still in the mailbox
+    /// `expected` names for it; the rest goes again from the newer state.
+    pub fn update_if(
+        &self,
+        patches: Map<String, Value>,
+        seen: Option<&str>,
+        expected: &HashMap<String, String>,
+    ) -> Result<()> {
         // RFC 8621 §2: a mailbox without `mayAddItems` takes no messages;
         // said here rather than as the server's "forbidden".
         {
@@ -1962,12 +2880,17 @@ impl Session {
             }
         }
         let all: Vec<(String, Value)> = patches.into_iter().collect();
+        let mut state = seen.map(str::to_owned);
         for chunk in all.chunks(self.max_set) {
             let update: Map<String, Value> = chunk.iter().cloned().collect();
-            let v = self.one(
+            let v = self.set_in_state(
                 "Email/set",
                 json!({ "accountId": self.account_id, "update": update }),
+                state.clone(),
+                &mut |since, args| self.recheck_emails(since, args, "update", expected),
             )?;
+            // The next piece from the state this one left.
+            state = state.and(v["newState"].as_str().map(str::to_owned));
             // Every refusal counts, not the first alone; a message that's
             // gone has nothing left to change.
             let failed: Vec<String> = v["notUpdated"]
@@ -1989,11 +2912,28 @@ impl Session {
     }
     /// Deletes messages for good.
     pub fn destroy(&self, ids: &[String]) -> Result<()> {
+        self.destroy_if(ids, None, &HashMap::new()).map(drop)
+    }
+    /// `destroy`, sent only while the account's Email state is `seen`
+    /// (`ifInState`). Where it moved on, a message changed since that is
+    /// no longer in the mailbox `expected` names for it (moved out of
+    /// Trash elsewhere, say) is left alone; gone ones need nothing. The
+    /// Email state after the last deletion, where `seen` was given.
+    pub fn destroy_if(
+        &self,
+        ids: &[String],
+        seen: Option<&str>,
+        expected: &HashMap<String, String>,
+    ) -> Result<Option<String>> {
+        let mut state = seen.map(str::to_owned);
         for chunk in ids.chunks(self.max_set) {
-            let v = self.one(
+            let v = self.set_in_state(
                 "Email/set",
                 json!({ "accountId": self.account_id, "destroy": chunk }),
+                state.clone(),
+                &mut |since, args| self.recheck_emails(since, args, "destroy", expected),
             )?;
+            state = state.and(v["newState"].as_str().map(str::to_owned));
             let failed: Vec<String> = v["notDestroyed"]
                 .as_object()
                 .into_iter()
@@ -2009,7 +2949,7 @@ impl Session {
                 ));
             }
         }
-        Ok(())
+        Ok(state)
     }
     /// The blob ids of messages' sources, by message id.
     pub fn blob_ids(&self, ids: &[String]) -> Result<HashMap<String, String>> {
@@ -2096,6 +3036,9 @@ impl Session {
         limit: usize,
         out: &mut dyn std::io::Write,
     ) -> Result<u64> {
+        if self.download_url.is_empty() {
+            return self.download_by_blob_get(account, blob, limit, out);
+        }
         let url = expand_template(
             &self.download_url,
             &[
@@ -2144,6 +3087,36 @@ impl Session {
             out.write_all(&buffer[..n])?;
         }
         Ok(written)
+    }
+    /// A download where the server has no download address (a JMAP
+    /// Essential server): read with Blob/get (RFC 9404) in pieces of
+    /// `BLOB_PIECE`, written to `out` as they come.
+    fn download_by_blob_get(
+        &self,
+        account: &str,
+        blob: &str,
+        limit: usize,
+        out: &mut dyn std::io::Write,
+    ) -> Result<u64> {
+        ensure!(
+            self.has(BLOB),
+            t!("sync-jmap-this-jmap-server-offers-no-downloads")
+        );
+        let mut written = 0usize;
+        loop {
+            let piece = self
+                .blob_range_in(account, blob, written, BLOB_PIECE)?
+                .with_context(|| t!("sync-jmap-message-no-longer-exists-on-the"))?;
+            written += piece.len();
+            ensure!(
+                written <= limit,
+                t!("sync-jmap-message-exceeds-the-download-limit")
+            );
+            out.write_all(&piece)?;
+            if piece.len() < BLOB_PIECE {
+                return Ok(written as u64);
+            }
+        }
     }
     /// GETs a download, following redirects (a CDN's, or a presigned
     /// address) over https, at most five. Credentials go only to the
@@ -2200,17 +3173,73 @@ impl Session {
     }
     /// Uploads a blob, returning its id.
     pub fn upload(&self, bytes: &[u8], kind: &str) -> Result<String> {
+        self.upload_in(&self.account_id, bytes, kind)
+    }
+    /// Uploads a blob into `account` (a contacts or calendars account, a
+    /// shared one), returning its id.
+    pub fn upload_in(&self, account: &str, bytes: &[u8], kind: &str) -> Result<String> {
         ensure!(
             bytes.len() <= self.max_upload,
             t!("sync-jmap-the-message-is-larger-than-the")
         );
-        let url = expand_template(&self.upload_url, &[("accountId", &self.account_id)]);
+        // A server without an upload address (JMAP Essential) may still
+        // take data with Blob/upload (RFC 9404).
+        if self.upload_url.is_empty() && self.has(BLOB) {
+            return self.blob_upload_in(account, bytes, kind);
+        }
+        ensure!(
+            !self.upload_url.is_empty(),
+            t!("sync-jmap-this-jmap-server-takes-no-uploads")
+        );
+        self.post_upload(account, reqwest::blocking::Body::from(bytes.to_vec()), kind)
+    }
+    /// As `upload_in`, `len` bytes read from `reader` as they are sent
+    /// rather than held whole (a file kept on the server).
+    pub fn upload_reader_in(
+        &self,
+        account: &str,
+        reader: Box<dyn std::io::Read + Send>,
+        len: u64,
+        kind: &str,
+    ) -> Result<String> {
+        ensure!(
+            len <= self.max_upload as u64,
+            t!("sync-jmap-the-message-is-larger-than-the")
+        );
+        if self.upload_url.is_empty() && self.has(BLOB) {
+            use std::io::Read as _;
+            let most = self.blob_max_set.unwrap_or(usize::MAX) as u64;
+            ensure!(len <= most, t!("sync-jmap-the-message-is-larger-than-the"));
+            let mut bytes = Vec::with_capacity(len as usize);
+            reader.take(len).read_to_end(&mut bytes)?;
+            return self.blob_upload_in(account, &bytes, kind);
+        }
+        ensure!(
+            !self.upload_url.is_empty(),
+            t!("sync-jmap-this-jmap-server-takes-no-uploads")
+        );
+        use std::io::Read as _;
+        self.post_upload(
+            account,
+            reqwest::blocking::Body::sized(reader.take(len), len),
+            kind,
+        )
+    }
+    /// An upload POSTed to the session's upload address for `account`:
+    /// the blob's id.
+    fn post_upload(
+        &self,
+        account: &str,
+        body: reqwest::blocking::Body,
+        kind: &str,
+    ) -> Result<String> {
+        let url = expand_template(&self.upload_url, &[("accountId", account)]);
         let _turn = self.uploads.take();
         let response = self
             .signed(self.http.post(&url))
             .timeout(DOWNLOAD_TIMEOUT)
             .header("Content-Type", kind)
-            .body(bytes.to_vec())
+            .body(body)
             .send()
             .map_err(|e| transport(e, "upload"))?;
         let status = response.status();
@@ -2243,6 +3272,46 @@ impl Session {
     }
     pub fn import(&self, raw: &[u8], mailboxes: &[&str], keywords: &[&str]) -> Result<String> {
         self.import_received(raw, mailboxes, keywords, None)
+    }
+    /// Adds a message Picacho wrote to `mailboxes`, with `keywords`: made
+    /// from its parts (RFC 8621 §4.6, Email/set `create`; see
+    /// `structured.rs`) where it can be exactly, else uploaded whole and
+    /// imported. Returns its id.
+    pub fn create_email(
+        &self,
+        raw: &[u8],
+        mailboxes: &[&str],
+        keywords: &[&str],
+    ) -> Result<String> {
+        self.check_mailbox_count(mailboxes.len())?;
+        if let Some(email) = self.made_of_parts(raw, mailboxes, keywords)? {
+            let v = self.one(
+                "Email/set",
+                json!({ "accountId": self.account_id, "create": { "m": email } }),
+            )?;
+            match v["notCreated"].get("m") {
+                Some(e) if structured::retry_whole(e) => {}
+                _ => return imported(&v, "m"),
+            }
+        }
+        self.import(raw, mailboxes, keywords)
+    }
+    /// `raw` as an Email/set `create` object in `mailboxes` with
+    /// `keywords`, its attachments uploaded; `None` where it goes up whole.
+    fn made_of_parts(
+        &self,
+        raw: &[u8],
+        mailboxes: &[&str],
+        keywords: &[&str],
+    ) -> Result<Option<Map<String, Value>>> {
+        let Some(planned) = structured::plan(raw) else {
+            return Ok(None);
+        };
+        let mut email = planned.into_email(&mut |bytes, kind| self.upload_inline(bytes, kind))?;
+        let args = import_args("", mailboxes, keywords);
+        email.insert("mailboxIds".into(), args["mailboxIds"].clone());
+        email.insert("keywords".into(), args["keywords"].clone());
+        Ok(Some(email))
     }
     /// `import`, dated as having arrived at `received` (an RFC 3339 UTC
     /// date, as `Email::received_at` gives it) rather than now: a message
@@ -2453,74 +3522,58 @@ impl Session {
         sent: Option<&str>,
         options: &SendOptions,
     ) -> Result<Submitted> {
+        self.send_as(identity, from, to, raw, drafts, sent, options, false)
+    }
+    /// `send`, the message made from its parts unless `whole`.
+    #[allow(clippy::too_many_arguments)]
+    fn send_as(
+        &self,
+        identity: &str,
+        from: &str,
+        to: &[String],
+        raw: &[u8],
+        drafts: Option<&str>,
+        sent: Option<&str>,
+        options: &SendOptions,
+        whole: bool,
+    ) -> Result<Submitted> {
         ensure!(
             self.submission,
             t!("sync-jmap-this-jmap-server-doesnt-send-mail")
         );
-        // The envelope's SMTP parameters (RFC 8621 §7: `parameters`).
-        let mut from_params = Map::new();
-        let mut rcpt_params = Map::new();
-        if options.require_tls {
-            ensure!(
-                self.submits_with("REQUIRETLS"),
-                t!("sync-jmap-this-jmap-server-cant-promise-this")
-            );
-            from_params.insert("REQUIRETLS".into(), Value::Null);
-        }
+        let (mail_from, rcpt_to, tracking) = self.envelope(from, to, raw, options)?;
         let receipts = options.receipts.is_some() && self.submits_with("DSN");
-        if let (true, Some(envid)) = (receipts, &options.receipts) {
-            from_params.insert("RET".into(), json!("HDRS"));
-            from_params.insert("ENVID".into(), json!(envid));
-            rcpt_params.insert("NOTIFY".into(), json!("SUCCESS,FAILURE,DELAY"));
-        }
-        if let Some(at) = options.hold_until {
-            let ahead = (at - chrono::Utc::now().timestamp()).max(0) as u64;
-            ensure!(
-                self.max_delayed_send() >= ahead,
-                t!("sync-jmap-this-jmap-server-cant-hold-a")
-            );
-            let when = chrono::DateTime::from_timestamp(at, 0)
-                .with_context(|| t!("sync-jmap-the-time-to-send-is-out"))?;
-            from_params.insert(
-                "HOLDUNTIL".into(),
-                json!(when.format("%Y-%m-%dT%H:%M:%SZ").to_string()),
-            );
-        }
-        // RFC 2852 §4 through RFC 8621 §7's envelope parameters: the
-        // server's least by-time is its DELIVERBY argument. Not with a
-        // hold, whose wait would count against the limit.
-        if let Some(by) = options.deliver_by
-            && options.hold_until.is_none()
-            && self.submits_with("DELIVERBY")
-        {
-            let minimum = self.submission_extensions["DELIVERBY"]
-                .first()
-                .and_then(|n| n.parse().ok())
-                .unwrap_or(0);
-            from_params.insert("BY".into(), json!(by.parameter(minimum)));
-        }
-        let mail_from = if from_params.is_empty() {
-            json!({ "email": from })
-        } else {
-            json!({ "email": from, "parameters": from_params })
-        };
-        let rcpt_to: Vec<Value> = to
-            .iter()
-            .map(|t| {
-                if rcpt_params.is_empty() {
-                    json!({ "email": t })
-                } else {
-                    json!({ "email": t, "parameters": rcpt_params })
-                }
-            })
-            .collect();
         self.check_attachments(raw)?;
-        let blob = self.upload(raw, "message/rfc822")?;
         let first: Vec<&str> = drafts.or(sent).into_iter().collect();
         ensure!(
             !first.is_empty(),
             t!("sync-jmap-the-account-has-neither-a-drafts")
         );
+        let keywords = ["$seen", "$draft"];
+        // Made from its parts where it can be (RFC 8621 §4.6), else
+        // uploaded whole and imported.
+        let parts = if whole || !options.from_parts {
+            None
+        } else {
+            self.made_of_parts(raw, &first, &keywords)?
+        };
+        let by_parts = parts.is_some();
+        let adding = match parts {
+            Some(email) => (
+                "Email/set",
+                json!({ "accountId": self.account_id, "create": { "m": email } }),
+            ),
+            None => {
+                let blob = self.upload(raw, "message/rfc822")?;
+                (
+                    "Email/import",
+                    json!({
+                        "accountId": self.account_id,
+                        "emails": { "m": import_args(&blob, &first, &keywords) },
+                    }),
+                )
+            }
+        };
         let mut after = Map::new();
         after.insert("keywords/$draft".into(), Value::Null);
         if let (Some(d), Some(s)) = (drafts, sent) {
@@ -2528,13 +3581,7 @@ impl Session {
             after.insert(format!("mailboxIds/{s}"), Value::Bool(true));
         }
         let responses = self.call(&[
-            (
-                "Email/import",
-                json!({
-                    "accountId": self.account_id,
-                    "emails": { "m": import_args(&blob, &first, &["$seen", "$draft"]) },
-                }),
-            ),
+            adding,
             (
                 "EmailSubmission/set",
                 json!({
@@ -2553,6 +3600,15 @@ impl Session {
         ])?;
         let [import, submission] = <[Answer; 2]>::try_from(responses)
             .map_err(|_| anyhow::anyhow!(t!("sync-jmap-the-jmap-server-didnt-answer-the-2")))?;
+        // Its parts taken amiss: nothing was made, so nothing was sent
+        // (the submission named what wasn't made); it goes up whole.
+        if by_parts
+            && import.value()?["notCreated"]
+                .get("m")
+                .is_some_and(structured::retry_whole)
+        {
+            return self.send_as(identity, from, to, raw, drafts, sent, options, true);
+        }
         let id = imported(import.value()?, "m")?;
         // The submission refused as a whole (RFC 8620 §3.6.2): the copy
         // the import added goes again, as for a refused creation.
@@ -2577,7 +3633,160 @@ impl Session {
         Ok(Submitted {
             receipts,
             id: created["id"].as_str().unwrap_or_default().to_owned(),
+            tracking,
         })
+    }
+    /// A submission's envelope (RFC 8621 §7: `mailFrom` and `rcptTo`, each
+    /// with SMTP parameters, their values xtext-decoded), from what the
+    /// server's `submissionExtensions` offer, as SMTP's MAIL FROM and RCPT
+    /// TO would carry them; and the tracking (MTRK) it was sent with.
+    fn envelope(
+        &self,
+        from: &str,
+        to: &[String],
+        raw: &[u8],
+        options: &SendOptions,
+    ) -> Result<(Value, Vec<Value>, Option<Tracking>)> {
+        use crate::sync::smtp;
+        let mut from_params = Map::new();
+        if options.require_tls {
+            ensure!(
+                self.submits_with("REQUIRETLS"),
+                t!("sync-jmap-this-jmap-server-cant-promise-this")
+            );
+            from_params.insert("REQUIRETLS".into(), Value::Null);
+        }
+        let receipts = options
+            .receipts
+            .as_ref()
+            .filter(|_| self.submits_with("DSN"));
+        // RFC 3885: with delivery reports, tracked where the server keeps
+        // tracking data; its ENVID is then unique (§3.2).
+        let tracking = receipts
+            .filter(|_| options.track && self.submits_with("MTRK"))
+            .map(|draft| smtp::tracking_secret(draft, from));
+        if let Some(draft) = receipts {
+            let envid = tracking
+                .as_ref()
+                .map_or(draft.as_str(), |(e, _)| e.as_str());
+            from_params.insert(
+                "RET".into(),
+                json!(options.ret.as_deref().unwrap_or("HDRS")),
+            );
+            from_params.insert("ENVID".into(), json!(envid));
+        }
+        if let Some((_, secret)) = &tracking {
+            from_params.insert("MTRK".into(), json!(smtp::tracking_certifier(secret)));
+        }
+        // RFC 4405 §4.1: the message's purported responsible address.
+        if self.submits_with("SUBMITTER")
+            && let Some(pra) = smtp::responsible_address(raw)
+        {
+            from_params.insert("SUBMITTER".into(), json!(pra));
+        }
+        // RFC 4141 §4.2: parts that say which conversions they permit.
+        if self.submits_with("CONPERM") && smtp::converts(raw) {
+            from_params.insert("CONPERM".into(), Value::Null);
+        }
+        if let Some(at) = options.hold_until {
+            let now = chrono::Utc::now().timestamp();
+            let ahead = (at - now).max(1) as u64;
+            let longest = self.max_delayed_send();
+            ensure!(
+                longest >= ahead,
+                t!("sync-jmap-this-jmap-server-cant-hold-a")
+            );
+            let when = chrono::DateTime::from_timestamp(at, 0)
+                .with_context(|| t!("sync-jmap-the-time-to-send-is-out"))?;
+            // RFC 4865 §4: HOLDFOR where a clock a few minutes off could
+            // matter (due soon, or near the server's longest hold), as SMTP
+            // does; HOLDUNTIL names the moment otherwise.
+            let margin = smtp::HOLD_CLOCK_MARGIN as u64;
+            if ahead <= margin || ahead.saturating_add(margin) > longest {
+                from_params.insert("HOLDFOR".into(), json!(ahead.to_string()));
+            } else {
+                from_params.insert(
+                    "HOLDUNTIL".into(),
+                    json!(when.format("%Y-%m-%dT%H:%M:%SZ").to_string()),
+                );
+            }
+        }
+        // RFC 6710: only where it isn't the default, in the server's
+        // profile's range (MIXER's -4 and 4; STANAG 4406's and NSEP's from 0).
+        if let Some(level) = options.priority.filter(|p| *p != 0)
+            && self.submits_with("MT-PRIORITY")
+        {
+            let profile = self.submission_extensions["MT-PRIORITY"]
+                .first()
+                .map(|p| p.to_ascii_uppercase())
+                .unwrap_or_default();
+            let level = match (profile.as_str(), level) {
+                ("STANAG4406", p) if p < 0 => 0,
+                ("STANAG4406", _) => 5,
+                ("NSEP", p) if p < 0 => 0,
+                ("NSEP", _) => 3,
+                (_, p) => p.clamp(-9, 9),
+            };
+            from_params.insert("MT-PRIORITY".into(), json!(level.to_string()));
+        }
+        // RFC 2852 §4 through RFC 8621 §7's envelope parameters: the
+        // server's least by-time is its DELIVERBY argument. Not with a
+        // hold, whose wait would count against the limit.
+        if let Some(by) = options.deliver_by
+            && options.hold_until.is_none()
+            && self.submits_with("DELIVERBY")
+        {
+            let minimum = self.submission_extensions["DELIVERBY"]
+                .first()
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0);
+            from_params.insert("BY".into(), json!(by.parameter(minimum)));
+        }
+        let mail_from = if from_params.is_empty() {
+            json!({ "email": from })
+        } else {
+            json!({ "email": from, "parameters": from_params })
+        };
+        let rrvs = self.submits_with("RRVS");
+        let rcpt_to = to
+            .iter()
+            .map(|t| {
+                let mut params = Map::new();
+                if receipts.is_some() {
+                    params.insert(
+                        "NOTIFY".into(),
+                        json!(options.notify.as_deref().unwrap_or("SUCCESS,FAILURE,DELAY")),
+                    );
+                    // RFC 3461 §4.2 (RFC 6533 for UTF-8): the address as
+                    // written, so a report names it.
+                    let kind = if t.is_ascii() { "rfc822" } else { "utf-8" };
+                    params.insert("ORCPT".into(), json!(format!("{kind};{t}")));
+                }
+                // RFC 7293 §3.1: refused if the mailbox changed owner since.
+                if rrvs
+                    && let Some((_, since)) = options
+                        .valid_since
+                        .iter()
+                        .find(|(a, _)| a.eq_ignore_ascii_case(t))
+                {
+                    params.insert("RRVS".into(), json!(smtp::rrvs_time(*since)));
+                }
+                if params.is_empty() {
+                    json!({ "email": t })
+                } else {
+                    json!({ "email": t, "parameters": params })
+                }
+            })
+            .collect();
+        let tracking = tracking.map(|(envid, secret)| Tracking {
+            envid,
+            secret,
+            server: url::Url::parse(&self.api_url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_owned))
+                .unwrap_or_default(),
+        });
+        Ok((mail_from, rcpt_to, tracking))
     }
     /// One method call's response arguments, for callers outside this
     /// module (calendars and contacts: `jscal`).
@@ -2758,37 +3967,9 @@ impl Session {
             .filter_map(|i| i.as_str().map(str::to_owned))
             .collect())
     }
-    /// What changed among the submissions not yet final since
-    /// `since_query_state` (EmailSubmission/queryChanges, RFC 8620 §5.6);
-    /// `None` where the server can't say, and they are listed again.
-    // Backend-only until the UI calls it: following held submissions by
-    // EmailSubmission/queryChanges.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn pending_submission_changes(
-        &self,
-        since_query_state: &str,
-    ) -> Result<Option<QueryChanges>> {
-        let v = match self.one(
-            "EmailSubmission/queryChanges",
-            json!({
-                "accountId": self.account_id,
-                "filter": { "undoStatus": "pending" },
-                "sort": [{ "property": "sendAt", "isAscending": false }],
-                "sinceQueryState": since_query_state,
-            }),
-        ) {
-            Ok(v) => v,
-            Err(e) if must_resync(&e) => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        Ok(Some(read_query_changes(&v)))
-    }
     /// Removes the server's record of submissions (EmailSubmission/set
     /// destroy, RFC 8621 §7.5): those `final` or `canceled`, whose
     /// record is no longer needed. Their messages stay.
-    // Backend-only until the UI calls it: forgetting finished submissions
-    // (EmailSubmission/set destroy).
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn forget_submissions(&self, ids: &[String]) -> Result<()> {
         ensure!(
             self.submission,
@@ -2857,7 +4038,14 @@ impl Session {
         Ok(true)
     }
     /// Changes a sending identity: its name, Reply-To and signatures.
-    pub fn update_identity(&self, id: &str, change: &IdentityChange) -> Result<()> {
+    /// Sent while the identities are as read in state `seen` where given
+    /// (`ifInState`): one changed elsewhere since isn't overwritten.
+    pub fn update_identity(
+        &self,
+        id: &str,
+        change: &IdentityChange,
+        seen: Option<&str>,
+    ) -> Result<()> {
         ensure!(
             self.submission,
             t!("sync-jmap-this-jmap-server-doesnt-send-mail")
@@ -2887,9 +4075,11 @@ impl Session {
         if let Some(html) = &change.html_signature {
             patch.insert("htmlSignature".into(), json!(html));
         }
-        let v = self.one(
+        let v = self.set_in_state(
             "Identity/set",
             json!({ "accountId": self.account_id, "update": { id: patch } }),
+            seen.map(str::to_owned),
+            &mut |since, _| Ok(identity_recheck(since, id)),
         )?;
         if let Some(e) = v["notUpdated"].get(id) {
             bail!(t!(
@@ -2901,17 +4091,49 @@ impl Session {
     }
     /// Adds a sending identity for `email` (which the server must allow
     /// this account to send as), returning its id.
-    pub fn create_identity(&self, email: &str, name: &str) -> Result<String> {
+    /// Sent while the identities are as read in `seen` where given
+    /// (`ifInState`), or one for the address made meanwhile is a conflict.
+    pub fn create_identity(&self, email: &str, name: &str, seen: Option<&str>) -> Result<String> {
         ensure!(
             self.submission,
             t!("sync-jmap-this-jmap-server-doesnt-send-mail")
         );
-        let v = self.one(
+        let v = self.set_in_state(
             "Identity/set",
             json!({
                 "accountId": self.account_id,
                 "create": { "i": { "email": email, "name": name } },
             }),
+            seen.map(str::to_owned),
+            &mut |since, _| {
+                let made: Vec<String> = since
+                    .ids
+                    .iter()
+                    .flat_map(|(changed, _)| changed.iter().cloned())
+                    .take(self.max_get())
+                    .collect();
+                if made.is_empty() && since.ids.is_some() {
+                    return Ok(Recheck::Again);
+                }
+                let v = self.one(
+                    "Identity/get",
+                    json!({
+                        "accountId": self.account_id,
+                        "ids": if since.ids.is_some() { json!(made) } else { Value::Null },
+                        "properties": ["id", "email"],
+                    }),
+                )?;
+                let doubled = v["list"].as_array().into_iter().flatten().any(|i| {
+                    i["email"]
+                        .as_str()
+                        .is_some_and(|e| e.eq_ignore_ascii_case(email))
+                });
+                Ok(if doubled {
+                    Recheck::Conflict
+                } else {
+                    Recheck::Again
+                })
+            },
         )?;
         if let Some(e) = v["notCreated"].get("i") {
             if e["type"] == "forbiddenFrom" {
@@ -2930,11 +4152,24 @@ impl Session {
             .with_context(|| t!("sync-jmap-the-server-didnt-say-which-sending"))?
             .to_owned())
     }
-    /// Removes a sending identity.
-    pub fn destroy_identity(&self, id: &str) -> Result<()> {
-        let v = self.one(
+    /// Removes a sending identity, while the identities are as read in
+    /// `seen` where given (`ifInState`): one changed elsewhere since stays.
+    pub fn destroy_identity(&self, id: &str, seen: Option<&str>) -> Result<()> {
+        let v = self.set_in_state(
             "Identity/set",
             json!({ "accountId": self.account_id, "destroy": [id] }),
+            seen.map(str::to_owned),
+            &mut |since, _| {
+                let gone = since
+                    .ids
+                    .as_ref()
+                    .is_some_and(|(_, gone)| gone.contains(id));
+                Ok(if gone {
+                    Recheck::Again
+                } else {
+                    identity_recheck(since, id)
+                })
+            },
         )?;
         if let Some(e) = v["notDestroyed"].get(id)
             && e["type"] != "notFound"
@@ -3183,17 +4418,26 @@ impl Session {
     /// the Blob extension (Blob/upload, RFC 9404), rather than a separate
     /// upload; otherwise as `upload` does. Returns its blob id.
     pub fn upload_inline(&self, bytes: &[u8], kind: &str) -> Result<String> {
-        use base64::Engine as _;
         // Small data inline, within what Blob/upload takes (RFC 9404 §4.1:
         // `maxSizeBlobSet`, counted as the bytes, not their base64).
         let most = self.blob_max_set.unwrap_or(usize::MAX).min(256 * 1024);
         if !self.has(BLOB) || bytes.len() > most {
             return self.upload(bytes, kind);
         }
+        self.blob_upload_in(&self.account_id, bytes, kind)
+    }
+    /// Data made a blob of `account` with Blob/upload (RFC 9404 §4.1), sent
+    /// in the request as base64; its id.
+    fn blob_upload_in(&self, account: &str, bytes: &[u8], kind: &str) -> Result<String> {
+        use base64::Engine as _;
+        ensure!(
+            bytes.len() <= self.blob_max_set.unwrap_or(usize::MAX),
+            t!("sync-jmap-the-message-is-larger-than-the")
+        );
         let v = self.one(
             "Blob/upload",
             json!({
-                "accountId": self.account_id,
+                "accountId": account,
                 "create": { "b": {
                     "data": [{ "data:asBase64": base64::engine::general_purpose::STANDARD.encode(bytes) }],
                     "type": kind,
@@ -3215,6 +4459,16 @@ impl Session {
     /// with `offset` and `length`, RFC 9404): the start of a large message
     /// without downloading it all.
     pub fn blob_range(&self, blob: &str, offset: usize, length: usize) -> Result<Option<Vec<u8>>> {
+        self.blob_range_in(&self.account_id.clone(), blob, offset, length)
+    }
+    /// `blob_range` in `account`.
+    fn blob_range_in(
+        &self,
+        account: &str,
+        blob: &str,
+        offset: usize,
+        length: usize,
+    ) -> Result<Option<Vec<u8>>> {
         use base64::Engine as _;
         if !self.has(BLOB) {
             return Ok(None);
@@ -3229,7 +4483,7 @@ impl Session {
         let v = self.one(
             "Blob/get",
             json!({
-                "accountId": self.account_id,
+                "accountId": account,
                 "ids": [blob],
                 "properties": properties,
                 "offset": offset,
@@ -3252,48 +4506,6 @@ impl Session {
             );
         }
         Ok(Some(bytes))
-    }
-    /// Which messages, mailboxes or threads use each blob (Blob/lookup, RFC
-    /// 9404 §4.3): by blob id, then data type (`Email`, `Mailbox`,
-    /// `Thread`), the ids.
-    // Backend-only until the UI calls it: finding what uses a blob.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn lookup_blobs(
-        &self,
-        blobs: &[String],
-        types: &[&str],
-    ) -> Result<HashMap<String, HashMap<String, Vec<String>>>> {
-        ensure!(
-            self.has(BLOB),
-            t!("sync-jmap-this-jmap-server-cant-say-what")
-        );
-        let mut out = HashMap::new();
-        for chunk in blobs.chunks(self.max_get()) {
-            let v = self.one(
-                "Blob/lookup",
-                json!({ "accountId": self.account_id, "typeNames": types, "ids": chunk }),
-            )?;
-            for b in v["list"].as_array().into_iter().flatten() {
-                let Some(id) = b["id"].as_str() else { continue };
-                let by_type = b["matchedIds"]
-                    .as_object()
-                    .into_iter()
-                    .flatten()
-                    .map(|(t, ids)| {
-                        (
-                            t.clone(),
-                            ids.as_array()
-                                .into_iter()
-                                .flatten()
-                                .filter_map(|i| i.as_str().map(str::to_owned))
-                                .collect(),
-                        )
-                    })
-                    .collect();
-                out.insert(id.to_owned(), by_type);
-            }
-        }
-        Ok(out)
     }
     /// Sends a read receipt for message `id` (MDN/send, RFC 9007), from
     /// `identity`; the server marks the message `$mdnsent`.
@@ -3344,47 +4556,6 @@ impl Session {
         }
         Ok(())
     }
-    /// Reads read receipts kept as blobs (MDN/parse, RFC 9007 §2.2), by blob
-    /// id; those the server can't read as one are left out.
-    // Backend-only until the UI calls it: reading receipts by MDN/parse.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn parse_receipts(&self, blobs: &[String]) -> Result<HashMap<String, ParsedReceipt>> {
-        ensure!(
-            self.has(MDN),
-            t!("sync-jmap-this-jmap-server-cant-read-read")
-        );
-        let mut out = HashMap::new();
-        for chunk in blobs.chunks(self.max_get()) {
-            let v = self.one(
-                "MDN/parse",
-                json!({ "accountId": self.account_id, "blobIds": chunk }),
-            )?;
-            for (blob, m) in v["parsed"].as_object().into_iter().flatten() {
-                let text = |k: &str| m[k].as_str().map(str::to_owned);
-                out.insert(
-                    blob.clone(),
-                    ParsedReceipt {
-                        for_email_id: text("forEmailId"),
-                        original_message_id: text("originalMessageId"),
-                        final_recipient: text("finalRecipient"),
-                        disposition: m["disposition"]["type"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_owned(),
-                        automatic: m["disposition"]["actionMode"] == "automatic-action",
-                        reporting_ua: text("reportingUA"),
-                        error: m["error"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(|e| e.as_str().map(str::to_owned))
-                            .collect(),
-                    },
-                );
-            }
-        }
-        Ok(out)
-    }
     /// The automatic reply while away (RFC 8621 §8), where the account has
     /// it.
     pub fn vacation(&self) -> Result<Option<VacationResponse>> {
@@ -3395,19 +4566,33 @@ impl Session {
             "VacationResponse/get",
             json!({ "accountId": self.account_id, "ids": ["singleton"] }),
         )?;
+        // What setting it again is conditional on.
+        self.note_state("VacationResponse", v["state"].as_str().unwrap_or_default());
         v["list"]
             .get(0)
             .map(|r| serde_json::from_value(r.clone()))
             .transpose()
             .with_context(|| t!("sync-jmap-the-jmap-servers-away-reply-isnt"))
     }
-    /// Sets the automatic reply while away.
+    /// Turns off the automatic reply while away, leaving what it says.
+    pub fn turn_off_vacation(&self) -> Result<()> {
+        if let Some(reply) = self.vacation()? {
+            self.set_vacation(&VacationResponse {
+                is_enabled: false,
+                ..reply
+            })?;
+        }
+        Ok(())
+    }
+    /// Sets the automatic reply while away, while it is as last read
+    /// (`vacation`; `ifInState`): one changed elsewhere since isn't
+    /// overwritten (`StateConflict`).
     pub fn set_vacation(&self, reply: &VacationResponse) -> Result<()> {
         ensure!(
             self.vacation,
             t!("sync-jmap-this-jmap-server-doesnt-offer-an")
         );
-        let v = self.one(
+        let v = self.set_in_state(
             "VacationResponse/set",
             json!({
                 "accountId": self.account_id,
@@ -3417,17 +4602,23 @@ impl Session {
                     "toDate": reply.to_date,
                     "subject": reply.subject,
                     "textBody": reply.text_body,
-                    // The text is the reply: an HTML one set elsewhere
-                    // would be sent instead of it (RFC 8621 §8.1).
-                    "htmlBody": null,
+                    // RFC 8621 §8.1: an HTML reply is sent where there is
+                    // one, so it is the text's own (kept, or made from it).
+                    "htmlBody": reply.html_body,
                 } },
             }),
+            self.known_state("VacationResponse"),
+            // Its one object changed: there's nothing else to tell apart.
+            &mut |_, _| Ok(Recheck::Conflict),
         )?;
         if let Some(e) = v["notUpdated"].get("singleton") {
             bail!(t!(
                 "sync-jmap-the-server-didnt-save-the-away",
                 error = set_error(e)
             ));
+        }
+        if let Some(state) = v["newState"].as_str() {
+            self.note_state("VacationResponse", state);
         }
         Ok(())
     }
@@ -3534,26 +4725,6 @@ impl Session {
         }
         *self.quotas.lock().unwrap() = (v["newState"].as_str().map(str::to_owned), list.clone());
         Ok(Some(list))
-    }
-    /// The ids of the account's quotas that count mail (Quota/query, RFC
-    /// 9425 §4.4, filtered on `types`).
-    // Backend-only until the UI calls it: listing quotas by Quota/query.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn query_quotas(&self, types: &[&str]) -> Result<Vec<String>> {
-        ensure!(
-            self.quota,
-            t!("sync-jmap-this-jmap-server-doesnt-report-storage")
-        );
-        let v = self.one(
-            "Quota/query",
-            json!({ "accountId": self.account_id, "filter": { "types": types } }),
-        )?;
-        Ok(v["ids"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|i| i.as_str().map(str::to_owned))
-            .collect())
     }
 }
 
@@ -3996,13 +5167,50 @@ impl Session {
     }
     /// The account's Sieve scripts.
     pub fn sieve_scripts(&self) -> Result<Vec<SieveScript>> {
+        let (list, state) = self.read_sieve_scripts()?;
+        // Saving is conditional on what was shown, else on this read.
+        if self.known_state("SieveScript").is_none() {
+            self.note_state("SieveScript", &state);
+        }
+        Ok(list)
+    }
+    /// The account's Sieve scripts as shown to be changed: saving them is
+    /// conditional on their being as read now (`ifInState`).
+    pub fn sieve_scripts_shown(&self) -> Result<Vec<SieveScript>> {
+        let (list, state) = self.read_sieve_scripts()?;
+        self.note_state("SieveScript", &state);
+        Ok(list)
+    }
+    fn read_sieve_scripts(&self) -> Result<(Vec<SieveScript>, String)> {
         self.require_sieve()?;
         let v = self.one(
             "SieveScript/get",
             json!({ "accountId": self.account_id, "ids": null }),
         )?;
-        serde_json::from_value(v["list"].clone())
-            .with_context(|| t!("sync-jmap-the-jmap-servers-filter-scripts-arent"))
+        let list = serde_json::from_value(v["list"].clone())
+            .with_context(|| t!("sync-jmap-the-jmap-servers-filter-scripts-arent"))?;
+        Ok((list, v["state"].as_str().unwrap_or_default().to_owned()))
+    }
+    /// A SieveScript/set sent while the scripts are as last shown
+    /// (`ifInState`): a script saved or turned on elsewhere since is a
+    /// `StateConflict`, not overwritten.
+    fn sieve_set(&self, args: Value) -> Result<Value> {
+        let v = self.set_in_state(
+            "SieveScript/set",
+            args,
+            self.known_state("SieveScript"),
+            &mut |since, _| {
+                Ok(if since.nothing() {
+                    Recheck::Again
+                } else {
+                    Recheck::Conflict
+                })
+            },
+        )?;
+        if let Some(state) = v["newState"].as_str() {
+            self.note_state("SieveScript", state);
+        }
+        Ok(v)
     }
     /// A script's text.
     pub fn sieve_text(&self, script: &SieveScript) -> Result<String> {
@@ -4021,71 +5229,6 @@ impl Session {
             );
         }
         self.upload_inline(text.as_bytes(), "application/sieve")
-    }
-    /// The ids of the scripts matching `filter` (SieveScript/query, RFC
-    /// 9661 §2.4: by `name` or `isActive`), by name.
-    // Backend-only until the UI calls it: finding scripts by
-    // SieveScript/query.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn query_sieve(&self, filter: Value) -> Result<Vec<String>> {
-        self.require_sieve()?;
-        let v = self.one(
-            "SieveScript/query",
-            json!({ "accountId": self.account_id, "filter": filter, "sort": [{ "property": "name" }] }),
-        )?;
-        Ok(v["ids"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|i| i.as_str().map(str::to_owned))
-            .collect())
-    }
-    /// Renames a script (RFC 9661 §2.3: its `name`).
-    // Backend-only until the UI calls it: renaming a Sieve script.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn sieve_rename(&self, id: &str, name: &str) -> Result<()> {
-        self.require_sieve()?;
-        self.check_sieve_name(name)?;
-        let v = self.one(
-            "SieveScript/set",
-            json!({ "accountId": self.account_id, "update": { id: { "name": name } } }),
-        )?;
-        if let Some(e) = v["notUpdated"].get(id) {
-            if e["type"] == "alreadyExists" {
-                bail!(t!(
-                    "sync-jmap-a-filter-script-named-is-already",
-                    name = name
-                ));
-            }
-            bail!(t!(
-                "sync-jmap-the-server-didnt-rename-the-filters",
-                error = set_error(e)
-            ));
-        }
-        Ok(())
-    }
-    /// Removes a script (RFC 9661 §2.3). The active one can't be removed:
-    /// another is made active, or none, first.
-    // Backend-only until the UI calls it: removing a Sieve script.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn sieve_destroy(&self, id: &str) -> Result<()> {
-        self.require_sieve()?;
-        let v = self.one(
-            "SieveScript/set",
-            json!({ "accountId": self.account_id, "destroy": [id] }),
-        )?;
-        if let Some(e) = v["notDestroyed"].get(id)
-            && e["type"] != "notFound"
-        {
-            if e["type"] == "sieveIsActive" {
-                bail!(t!("sync-jmap-these-are-the-filters-in-use"));
-            }
-            bail!(t!(
-                "sync-jmap-the-server-didnt-remove-the-filters",
-                error = set_error(e)
-            ));
-        }
-        Ok(())
     }
     fn check_sieve_name(&self, name: &str) -> Result<()> {
         if let Some(most) = self.sieve_limits.1 {
@@ -4140,7 +5283,7 @@ impl Session {
         let mut args = args;
         args["accountId"] = json!(self.account_id);
         args["onSuccessActivateScript"] = json!(activate);
-        let v = self.one("SieveScript/set", args)?;
+        let v = self.sieve_set(args)?;
         for failed in ["notCreated", "notUpdated"] {
             if let Some(e) = v[failed].get(&key) {
                 bail!(t!(
@@ -4159,7 +5302,7 @@ impl Session {
             Some(id) => args["onSuccessActivateScript"] = json!(id),
             None => args["onSuccessDeactivateScript"] = json!(true),
         }
-        self.one("SieveScript/set", args).map(|_| ())
+        self.sieve_set(args).map(|_| ())
     }
 }
 
@@ -4172,22 +5315,14 @@ impl Session {
         stop: &std::sync::atomic::AtomicBool,
         heard: &mut dyn FnMut(Heard) -> Result<()>,
     ) -> Result<()> {
-        use base64::Engine as _;
         use std::sync::atomic::Ordering;
-        let authorization = match self.auth {
-            Auth::Basic => format!(
-                "Basic {}",
-                base64::engine::general_purpose::STANDARD
-                    .encode(format!("{}:{}", self.login, self.password))
-            ),
-            Auth::Bearer => format!("Bearer {}", self.password),
-        };
         let mut socket = super::websocket::connect(
             &self.websocket_url,
             "jmap",
-            &authorization,
+            &self.authorization(),
             &self.tls,
             Duration::from_secs(u64::from(PING_SECONDS) * 2),
+            super::websocket::MAX_PUSH_MESSAGE,
         )?;
         // RFC 8887 §4.3.5: `dataTypes` null means every type; `pushState`,
         // where one was given before, has the server send what changed
@@ -4253,6 +5388,35 @@ impl Session {
     }
 }
 
+/// What a message on a request's WebSocket says of request `id` (RFC 8887
+/// §4.3.3, §4.3.4): its Response (the text, as HTTP's reply), or the
+/// RequestError refusing it, as HTTP's problem details would. `None`: a
+/// message about something else.
+fn socket_answer(text: String, id: &str) -> Option<Result<String>> {
+    let v: Value = serde_json::from_str(&text).ok()?;
+    match v["@type"].as_str()? {
+        "Response" if v["requestId"] == id => Some(Ok(text)),
+        // RFC 8887 §4.3.4: the id is there where the server could read
+        // it; one without refuses what was just sent, as only one request
+        // is in flight on a socket here.
+        "RequestError" if v["requestId"] == id || v["requestId"].is_null() => {
+            let status = v["status"]
+                .as_u64()
+                .and_then(|s| u16::try_from(s).ok())
+                .and_then(|s| reqwest::StatusCode::from_u16(s).ok())
+                .unwrap_or(reqwest::StatusCode::BAD_REQUEST);
+            if status == reqwest::StatusCode::UNAUTHORIZED
+                || status == reqwest::StatusCode::FORBIDDEN
+            {
+                return Some(Err(anyhow::Error::new(AccessFailure::Authentication)
+                    .context(t!("sync-jmap-the-jmap-server-no-longer-accepts"))));
+            }
+            Some(Err(problem(status, &text)))
+        }
+        _ => None,
+    }
+}
+
 /// A StateChange's `pushState` (RFC 8887 §4.3.5), to resume from.
 fn push_state_of(data: &str) -> Option<String> {
     let v: Value = serde_json::from_str(data).ok()?;
@@ -4278,7 +5442,7 @@ impl Session {
     /// the sign-in's accounts for them and others' sharing them.
     pub fn heard(&self, data: &str, push: &Push) -> Heard {
         let mut h = Heard {
-            mail: state_change_for(data, &self.account_id, push),
+            mail: self.mail && state_change_for(data, &self.account_id, push),
             ..Default::default()
         };
         if !push.pim {
@@ -4366,6 +5530,195 @@ fn uses_result_references(args: &Value) -> bool {
     refers(args)
 }
 
+/// The most a result reference's path is followed through (`*` over
+/// arrays included), so a server's answer can't make it run long.
+const MAX_REFERENCE_RESULTS: usize = 100_000;
+
+/// `args` with each result reference (`"#name": { resultOf, name, path }`,
+/// RFC 8620 §3.7) replaced by what it names in `earlier` (the answers of
+/// the calls before, `c0`, `c1`… in order); `None` where one can't be
+/// followed.
+fn resolve_references(args: &Value, earlier: &[Answer]) -> Option<Value> {
+    fn walk(v: &Value, earlier: &[Answer]) -> Option<Value> {
+        match v {
+            Value::Array(a) => a
+                .iter()
+                .map(|x| walk(x, earlier))
+                .collect::<Option<Vec<_>>>()
+                .map(Value::Array),
+            Value::Object(m) => {
+                let mut out = Map::new();
+                for (k, x) in m {
+                    match k.strip_prefix('#').filter(|_| x.get("resultOf").is_some()) {
+                        Some(key) => {
+                            let i: usize =
+                                x["resultOf"].as_str()?.strip_prefix('c')?.parse().ok()?;
+                            let answer = earlier.get(i)?;
+                            let name = x["name"].as_str()?;
+                            if answer.error.is_some() {
+                                return None;
+                            }
+                            let (_, response) = answer.responses.iter().find(|(n, _)| n == name)?;
+                            let found = follow_pointer(response, x["path"].as_str()?)?;
+                            out.insert(key.to_owned(), found);
+                        }
+                        None => {
+                            out.insert(k.clone(), walk(x, earlier)?);
+                        }
+                    }
+                }
+                Some(Value::Object(out))
+            }
+            other => Some(other.clone()),
+        }
+    }
+    walk(args, earlier)
+}
+/// A JSON Pointer (RFC 6901) into `v`, with RFC 8620 §3.7's `*`: over an
+/// array, the rest of the path from each item, arrays among the results
+/// flattened.
+fn follow_pointer(v: &Value, path: &str) -> Option<Value> {
+    fn follow(v: &Value, parts: &[String], budget: &mut usize) -> Option<Value> {
+        let Some((first, rest)) = parts.split_first() else {
+            return Some(v.clone());
+        };
+        *budget = budget.checked_sub(1)?;
+        match v {
+            Value::Array(items) if first == "*" => {
+                let mut out = Vec::new();
+                for item in items {
+                    match follow(item, rest, budget)? {
+                        Value::Array(more) => out.extend(more),
+                        one => out.push(one),
+                    }
+                    if out.len() > MAX_REFERENCE_RESULTS {
+                        return None;
+                    }
+                }
+                Some(Value::Array(out))
+            }
+            Value::Array(items) => follow(items.get(first.parse::<usize>().ok()?)?, rest, budget),
+            Value::Object(m) => follow(m.get(first)?, rest, budget),
+            _ => None,
+        }
+    }
+    let parts: Vec<String> = path
+        .strip_prefix('/')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            p.split('/')
+                .map(|k| k.replace("~1", "/").replace("~0", "~"))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut budget = MAX_REFERENCE_RESULTS;
+    follow(v, &parts, &mut budget)
+}
+
+/// A REST call's address (draft-ietf-jmap-rest §1.3): `template` with its
+/// variables, `<name>` or `{name}`, filled: `methodCall` the method,
+/// `using` the capabilities, any other an argument of the call (a string,
+/// number or boolean, or an array of them, comma-separated), each
+/// percent-encoded; one the call hasn't, empty.
+fn rest_address(template: &str, method: &str, using: &Value, args: &Value) -> String {
+    use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
+    let scalar = |v: &Value| match v {
+        Value::String(s) => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        Value::Bool(b) => Some(b.to_string()),
+        _ => None,
+    };
+    let value = |name: &str| -> String {
+        let raw = match name {
+            "methodCall" => method.to_owned(),
+            "using" => using
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(scalar)
+                .collect::<Vec<_>>()
+                .join(","),
+            other => match &args[other] {
+                Value::Array(list) => list.iter().filter_map(scalar).collect::<Vec<_>>().join(","),
+                v => scalar(v).unwrap_or_default(),
+            },
+        };
+        // A method's `/` stays a path separator; everything else is data.
+        raw.split('/')
+            .map(|part| utf8_percent_encode(part, NON_ALPHANUMERIC).to_string())
+            .collect::<Vec<_>>()
+            .join(if name == "methodCall" { "/" } else { "%2F" })
+    };
+    let mut out = String::with_capacity(template.len() + 64);
+    let mut rest = template;
+    while let Some(open) = rest.find(['<', '{']) {
+        out.push_str(&rest[..open]);
+        let close_char = if rest[open..].starts_with('<') {
+            '>'
+        } else {
+            '}'
+        };
+        let Some(close) = rest[open..].find(close_char) else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        let name = &rest[open + 1..open + close];
+        if name.is_empty() || name.len() > 64 || !name.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            out.push_str(&rest[open..=open + close]);
+        } else {
+            out.push_str(&value(name));
+        }
+        rest = &rest[open + close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The most of a server's log lines kept with a response
+/// (draft-ietf-jmap-portability-extensions §2).
+const MAX_LOG_LINES: usize = 20;
+/// The most severe of `logs` (LogLine objects), at most `MAX_LOG_LINES`,
+/// each as `level: message`, clipped and without control characters.
+fn log_lines(logs: &Value) -> Vec<String> {
+    let rank = |level: &str| match level {
+        "emergency" => 0,
+        "alert" => 1,
+        "critical" => 2,
+        "error" => 3,
+        "warning" => 4,
+        "notice" => 5,
+        "info" => 6,
+        _ => 7,
+    };
+    let mut kept: Vec<(usize, String)> = logs
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(10_000)
+        .filter_map(|l| {
+            let level = l["level"].as_str().unwrap_or("info");
+            let message: String = l["message"]
+                .as_str()?
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(300)
+                .collect();
+            Some((rank(level), format!("{}: {message}", clip_word(level))))
+        })
+        .collect();
+    kept.sort_by_key(|(rank, _)| *rank);
+    kept.truncate(MAX_LOG_LINES);
+    kept.into_iter().map(|(_, l)| l).collect()
+}
+/// A log level as shown: a short word.
+fn clip_word(level: &str) -> String {
+    level
+        .chars()
+        .filter(char::is_ascii_alphabetic)
+        .take(16)
+        .collect()
+}
+
 /// A counting limit on things in flight at once (RFC 8620 §2:
 /// `maxConcurrentRequests`, `maxConcurrentUpload`); `take` waits for a
 /// turn, given back when the turn is dropped.
@@ -4415,13 +5768,18 @@ pub struct Marked {
     /// Where the matches are in `text`, as byte ranges.
     pub marks: Vec<std::ops::Range<usize>>,
 }
+/// The most of a search snippet's text kept, in bytes (RFC 8621 §5.1's
+/// previews are at most 255 characters; a subject may be longer), and the
+/// most matches marked in it.
+const MAX_MARKED_TEXT: usize = 4096;
+const MAX_MARKS: usize = 64;
 impl Marked {
     pub fn parse(html: &str) -> Self {
-        let mut text = String::with_capacity(html.len());
+        let mut text = String::with_capacity(html.len().min(MAX_MARKED_TEXT));
         let mut marks = Vec::new();
         let mut open: Option<usize> = None;
         let mut rest = html;
-        while !rest.is_empty() {
+        while !rest.is_empty() && text.len() < MAX_MARKED_TEXT && marks.len() < MAX_MARKS {
             if let Some(after) = rest.strip_prefix("<mark>") {
                 open.get_or_insert(text.len());
                 rest = after;
@@ -4499,20 +5857,6 @@ impl Receipt {
     }
 }
 
-/// A read receipt as MDN/parse reads it (RFC 9007 §2.2).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ParsedReceipt {
-    /// The message it reports on, where the server found it here.
-    pub for_email_id: Option<String>,
-    pub original_message_id: Option<String>,
-    pub final_recipient: Option<String>,
-    /// `displayed`, `deleted`, `dispatched` or `processed`.
-    pub disposition: String,
-    pub automatic: bool,
-    pub reporting_ua: Option<String>,
-    pub error: Vec<String>,
-}
-
 /// How a message is submitted, beyond its envelope.
 #[derive(Clone, Debug, Default)]
 pub struct SendOptions {
@@ -4526,13 +5870,32 @@ pub struct SendOptions {
     /// Unix time.
     pub hold_until: Option<i64>,
     /// No copy is kept: the message is removed once sent (RFC 8621 §7.5:
-    /// `onSuccessDestroyEmail`), rather than filed in Sent. Backend-only
-    /// until the UI calls it: no setting asks for this yet.
+    /// `onSuccessDestroyEmail`), rather than filed in Sent (redirects, and
+    /// Bcc copies sent apart).
     pub keep_no_copy: bool,
+    /// Made on the server from its parts (RFC 8621 §4.6) where it can be
+    /// exactly, rather than uploaded and imported as it is: for messages
+    /// Picacho wrote, not ones whose bytes must stay (redirects).
+    pub from_parts: bool,
     /// A delivery time limit (DELIVERBY, RFC 2852), sent as the envelope's
     /// BY parameter (RFC 8621 §7) where the server offers it.
     pub deliver_by: Option<crate::sync::smtp::DeliverBy>,
+    /// With delivery reports: which (NOTIFY, RFC 3461 §4.1) and how much
+    /// of the message a failure returns (RET, §4.3); the server's defaults
+    /// where `None`.
+    pub notify: Option<String>,
+    pub ret: Option<String>,
+    /// With delivery reports, tracked where the server keeps tracking data
+    /// (MTRK, RFC 3885).
+    pub track: bool,
+    /// MT-PRIORITY's level (RFC 6710 §3: -9 to 9); `None` or 0: normal.
+    pub priority: Option<i8>,
+    /// Since when each recipient's address is known to be theirs (RRVS,
+    /// RFC 7293): (address, Unix time).
+    pub valid_since: Vec<(String, i64)>,
 }
+
+pub(crate) use crate::sync::smtp::Tracking;
 
 /// A submission the server took.
 #[derive(Clone, Debug, Default)]
@@ -4542,6 +5905,8 @@ pub struct Submitted {
     /// The submission's id, to follow it (`submission_status`) or, while
     /// the server still holds it, cancel it (`cancel_submission`).
     pub id: String,
+    /// Sent with tracking (MTRK, RFC 3885): what a tracking query needs.
+    pub(crate) tracking: Option<Tracking>,
 }
 
 /// Where a submission is (RFC 8621 §7): whether it can still be taken
@@ -4617,6 +5982,8 @@ pub struct VacationResponse {
     pub subject: Option<String>,
     #[serde(default)]
     pub text_body: Option<String>,
+    #[serde(default)]
+    pub html_body: Option<String>,
 }
 
 fn import_args(blob: &str, mailboxes: &[&str], keywords: &[&str]) -> Value {
@@ -4647,6 +6014,15 @@ fn imported(v: &Value, key: &str) -> Result<String> {
         .as_str()
         .with_context(|| t!("sync-jmap-the-server-didnt-say-where-the"))?
         .to_owned())
+}
+/// A refused identity write's look at what changed since: the identity
+/// `id` itself changed (or the server can't say) is a conflict.
+fn identity_recheck(since: &ChangedSince, id: &str) -> Recheck {
+    if since.touched([&id.to_owned()]).is_empty() {
+        Recheck::Again
+    } else {
+        Recheck::Conflict
+    }
 }
 /// A SetError's type and description.
 fn set_error(e: &Value) -> String {
@@ -4702,12 +6078,18 @@ fn answers(calls: &[(&str, Value)], responses: Vec<Value>) -> Vec<Answer> {
         })
         .collect();
     // Each response's arguments moved into its answer, not copied.
+    let lone = calls.len() == 1;
     for mut r in responses {
+        // A REST call's response names no call (draft-ietf-jmap-rest §2).
         let Some(i) = r[2]
             .as_str()
+            .map(|id| if lone && id.is_empty() { "c0" } else { id })
             .and_then(|id| id.strip_prefix('c'))
             .and_then(|i| i.parse::<usize>().ok())
-            .filter(|i| r[2].as_str() == Some(format!("c{i}").as_str()))
+            .filter(|i| {
+                r[2].as_str() == Some(format!("c{i}").as_str())
+                    || (lone && r[2].as_str() == Some(""))
+            })
         else {
             continue;
         };
@@ -4727,6 +6109,21 @@ fn answers(calls: &[(&str, Value)], responses: Vec<Value>) -> Vec<Answer> {
     out
 }
 
+/// Whether a call reads or writes `shareWith` (RFC 9670 §3): asked for in
+/// its `properties`, or set by a patch.
+fn names_share_with(args: &Value) -> bool {
+    let asked = args["properties"]
+        .as_array()
+        .is_some_and(|p| p.iter().any(|p| p == "shareWith"));
+    let set = args["update"].as_object().is_some_and(|u| {
+        u.values().any(|patch| {
+            patch
+                .as_object()
+                .is_some_and(|p| p.keys().any(|k| k.starts_with("shareWith")))
+        })
+    });
+    asked || set
+}
 /// Whether a method changes an account (RFC 8620 §5.3–5.5 and the methods
 /// built on them): what a read-only account refuses.
 fn writes(method: &str) -> bool {
@@ -4775,6 +6172,13 @@ pub fn must_resync(e: &anyhow::Error) -> bool {
     e.downcast_ref::<CannotCalculateChanges>().is_some()
         || e.downcast_ref::<MethodError>()
             .is_some_and(|m| m.is("tooManyChanges") || m.is("unknownMethod"))
+}
+
+/// Whether a /query was refused for an anchor its results no longer hold
+/// (RFC 8620 §5.5: `anchorNotFound`).
+fn anchor_lost(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<MethodError>()
+        .is_some_and(|m| m.is("anchorNotFound"))
 }
 
 /// A method the server refused (RFC 8620 §3.6.2).
@@ -5158,6 +6562,11 @@ mod tests {
         let unclosed = Marked::parse("a <mark>b");
         assert_eq!(unclosed.marks, vec![2..3]);
         assert!(Marked::parse("<mark></mark>x").marks.is_empty());
+        // However much a server sends, what's kept is bounded.
+        let flood = Marked::parse(&"<mark>a</mark> ".repeat(10_000));
+        assert!(flood.marks.len() <= MAX_MARKS && flood.text.len() <= MAX_MARKED_TEXT + 4);
+        let long = Marked::parse(&"é".repeat(10_000));
+        assert!(long.text.len() <= MAX_MARKED_TEXT + 4);
     }
 
     /// The mail account's limits (RFC 8621 §1.3.1), with the RFC's floor
@@ -5204,6 +6613,166 @@ mod tests {
             push_state_of(r#"{"@type":"Response","pushState":"x"}"#),
             None
         );
+    }
+
+    /// The account a session reads: the shared one chosen, else the
+    /// sign-in's mail account, else (no mail) its calendars', contacts' or
+    /// tasks' account.
+    #[test]
+    fn sessions_read_mail_or_what_else_there_is() {
+        let mail = json!({
+            "capabilities": { CORE: {}, MAIL: {}, CALENDARS: {} },
+            "accounts": { "u1": { "accountCapabilities": { MAIL: {} } },
+                          "u2": { "accountCapabilities": { MAIL: {} } } },
+            "primaryAccounts": { MAIL: "u1", CALENDARS: "u1" },
+        });
+        assert_eq!(session_account(&mail, "").unwrap(), ("u1".into(), true));
+        assert_eq!(session_account(&mail, "u2").unwrap(), ("u2".into(), true));
+        assert!(session_account(&mail, "u9").is_err());
+        let calendars = json!({
+            "capabilities": { CORE: {}, CALENDARS: {}, CONTACTS: {} },
+            "primaryAccounts": { CONTACTS: "c1", CALENDARS: "c2" },
+        });
+        assert_eq!(
+            session_account(&calendars, "").unwrap(),
+            ("c2".into(), false)
+        );
+        assert!(session_account(&calendars, "c2").is_err(), "no shared mail");
+        // A primary account for a capability the server doesn't list.
+        let stray = json!({ "capabilities": { CORE: {} }, "primaryAccounts": { CALENDARS: "c1" } });
+        assert!(session_account(&stray, "").is_err());
+        // Mail on the server, none for this sign-in, contacts kept.
+        let no_mailbox = json!({
+            "capabilities": { CORE: {}, MAIL: {}, CONTACTS: {} },
+            "primaryAccounts": { CONTACTS: "k1" },
+        });
+        assert_eq!(
+            session_account(&no_mailbox, "").unwrap(),
+            ("k1".into(), false)
+        );
+    }
+
+    /// RFC 8887 §4.3: a request's Response is its reply; a RequestError
+    /// is the server's problem; messages about other things are passed.
+    #[test]
+    fn websocket_answers_are_matched_to_their_request() {
+        let response =
+            r#"{"@type":"Response","requestId":"r1","methodResponses":[],"sessionState":"s"}"#;
+        assert_eq!(
+            socket_answer(response.into(), "r1").unwrap().unwrap(),
+            response
+        );
+        assert!(socket_answer(response.into(), "r2").is_none());
+        assert!(socket_answer(r#"{"@type":"StateChange","changed":{}}"#.into(), "r1").is_none());
+        assert!(socket_answer("not json".into(), "r1").is_none());
+        let refused = socket_answer(
+            r#"{"@type":"RequestError","requestId":"r1","status":400,"type":"urn:ietf:params:jmap:error:notRequest","detail":"Not a request"}"#.into(),
+            "r1",
+        )
+        .unwrap()
+        .unwrap_err();
+        assert!(
+            format!("{refused:#}").contains("Not a request"),
+            "{refused:#}"
+        );
+        let busy = socket_answer(
+            r#"{"@type":"RequestError","status":429,"type":"urn:ietf:params:jmap:error:limit"}"#
+                .into(),
+            "r1",
+        )
+        .unwrap()
+        .unwrap_err();
+        assert!(busy.to_string().starts_with("[THROTTLED]"), "{busy}");
+        let signed_out = socket_answer(
+            r#"{"@type":"RequestError","requestId":"r1","status":401}"#.into(),
+            "r1",
+        )
+        .unwrap()
+        .unwrap_err();
+        assert!(signed_out.downcast_ref::<AccessFailure>().is_some());
+    }
+
+    /// RFC 8620 §3.7, followed here for a server taking one call a
+    /// request: a reference takes its value from the earlier answer it
+    /// names, `*` over arrays; one that can't be followed fails its call.
+    #[test]
+    fn result_references_are_followed_here() {
+        let earlier = answers(
+            &[("Email/query", json!({})), ("Email/get", json!({}))],
+            vec![
+                json!(["Email/query", { "ids": ["a", "b"] }, "c0"]),
+                json!(["Email/get", { "list": [{ "threadId": "T1" }, { "threadId": "T2" }] }, "c1"]),
+            ],
+        );
+        let args = json!({
+            "accountId": "u1",
+            "#ids": { "resultOf": "c1", "name": "Email/get", "path": "/list/*/threadId" },
+            "nested": [{ "#x": { "resultOf": "c0", "name": "Email/query", "path": "/ids/1" } }],
+        });
+        let resolved = resolve_references(&args, &earlier).unwrap();
+        assert_eq!(resolved["ids"], json!(["T1", "T2"]));
+        assert_eq!(resolved["nested"][0]["x"], "b");
+        assert_eq!(resolved["accountId"], "u1");
+        for bad in [
+            json!({ "#ids": { "resultOf": "c9", "name": "Email/get", "path": "/list" } }),
+            json!({ "#ids": { "resultOf": "c0", "name": "Email/get", "path": "/ids" } }),
+            json!({ "#ids": { "resultOf": "c0", "name": "Email/query", "path": "/nothing" } }),
+        ] {
+            assert!(resolve_references(&bad, &earlier).is_none(), "{bad}");
+        }
+        assert_eq!(
+            follow_pointer(&json!({ "a/b": { "~": 1 } }), "/a~1b/~0"),
+            Some(json!(1))
+        );
+    }
+
+    /// draft-ietf-jmap-rest: the call's address from the template, each
+    /// value percent-encoded; its answer names no call.
+    #[test]
+    fn rest_calls_fill_their_address() {
+        let url = rest_address(
+            "https://jmap.example/api/<methodCall>?using=<using>&accountId={accountId}&ids=<ids>&odd=<filter>",
+            "ContactCard/get",
+            &json!(["urn:ietf:params:jmap:core", "urn:ietf:params:jmap:contacts"]),
+            &json!({ "accountId": "u 1&x", "ids": ["a", 2, true], "filter": { "x": 1 } }),
+        );
+        assert_eq!(
+            url,
+            "https://jmap.example/api/ContactCard/get?using=urn%3Aietf%3Aparams%3Ajmap%3Acore%2Curn%3Aietf%3Aparams%3Ajmap%3Acontacts&accountId=u%201%26x&ids=a%2C2%2Ctrue&odd="
+        );
+        let got = answers(
+            &[("Core/echo", json!({}))],
+            vec![json!(["Core/echo", { "hi": 1 }, ""])],
+        );
+        assert_eq!(got[0].value().unwrap()["hi"], 1);
+    }
+
+    /// The debug capability's log lines: the most severe kept, bounded.
+    #[test]
+    fn server_log_lines_are_bounded() {
+        let mut logs: Vec<Value> = (0..100)
+            .map(|i| json!({ "level": "info", "message": format!("line {i}") }))
+            .collect();
+        logs.push(json!({ "level": "error", "message": format!("bad\u{7}{}", "x".repeat(1000)) }));
+        let kept = log_lines(&Value::Array(logs));
+        assert_eq!(kept.len(), MAX_LOG_LINES);
+        assert!(
+            kept[0].starts_with("error: bad") && kept[0].len() < 320,
+            "{}",
+            kept[0]
+        );
+        assert!(!kept[0].contains('\u{7}'));
+    }
+
+    /// RFC 8620 §5.5: only `anchorNotFound` sends a page back to its
+    /// position.
+    #[test]
+    fn lost_anchors_are_told_apart() {
+        let error = |kind: &str| {
+            MethodError::from_response("Email/query".into(), &json!({ "type": kind })).to_error()
+        };
+        assert!(anchor_lost(&error("anchorNotFound")));
+        assert!(!anchor_lost(&error("invalidArguments")));
     }
 
     #[test]
@@ -5297,5 +6866,26 @@ mod tests {
         assert_eq!(addresses(&e.from), "Ana <ana@example.com>");
         assert_eq!(e.unsubscribe(), "<mailto:u@x>, <https://x/u>");
         assert_eq!(utc_date(1_792_836_000), "2026-10-24T10:00:00Z");
+    }
+
+    /// The principals capability goes with a mailbox call only where it's
+    /// about the mailbox's sharing.
+    #[test]
+    fn mailbox_calls_name_sharing_only_where_they_share() {
+        assert!(names_share_with(
+            &json!({ "ids": ["w"], "properties": ["id", "shareWith"] })
+        ));
+        assert!(names_share_with(
+            &json!({ "update": { "w": { "shareWith/P1": null } } })
+        ));
+        assert!(names_share_with(
+            &json!({ "update": { "w": { "shareWith": {} } } })
+        ));
+        assert!(!names_share_with(
+            &json!({ "ids": null, "properties": ["id", "name"] })
+        ));
+        assert!(!names_share_with(
+            &json!({ "update": { "w": { "name": "shareWith" } } })
+        ));
     }
 }

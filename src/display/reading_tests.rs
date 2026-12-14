@@ -590,6 +590,7 @@ fn banner_actions_stay_inside_their_banners_as_the_reader_narrows(cx: &mut TestA
                 folder: "Snoozed".into(),
                 ids: vec![],
                 changed: 0,
+                by_server: false,
             }],
         );
         this.selected = Some(m.id.clone());

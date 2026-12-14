@@ -1,0 +1,362 @@
+//! What Tuta keeps of each calendar in the user's settings ({M}#972's
+//! group settings, {M}#968), beyond its colour, and the calendars' sharing
+//! invitations:
+//!
+//! - A name of the user's own for a calendar someone shared with them
+//!   ({M}#1020), which only they see.
+//! - Default reminders ({M}#1449, Default Alarm Info {M}#1446, each a
+//!   trigger such as `10M`, `1H`, `1D` or `1W`), which new events in the
+//!   calendar start with.
+//! - A subscribed calendar: a calendar of the user's whose events come
+//!   from an iCalendar address ({M}#1468, its source URL). Tuta's servers
+//!   don't read it: each app does, copying its events into the calendar
+//!   (`sync_external`), which is otherwise read-only.
+//! - Invitations sent and not yet answered (sys#195, listed from the
+//!   calendar group's sys#228), each taken back as Tuta's apps cancel them
+//!   (`groupinvitationservice` DELETE of the receiver's invitation).
+use super::{Explained, Session, TutaError, block_on};
+use anyhow::{Context, Result, ensure};
+use safe_email_bridge::entity::Entity;
+use safe_email_bridge::ids::IdTuple;
+
+/// Group settings and their parts ({M}).
+const GROUP_SETTINGS: u64 = 979;
+const GROUP: u64 = 970;
+const COLOR: u64 = 971;
+const NAME: u64 = 1020;
+const SOURCE_URL: u64 = 1468;
+const DEFAULT_ALARMS: u64 = 1449;
+const ALARM_TRIGGER: u64 = 1448;
+/// A group's invitations sent (sys#5's list of sys#195).
+const GROUP_INVITATIONS: u64 = 228;
+const SENT_INVITATION: u64 = 195;
+const SHARED_GROUP: u64 = 203;
+const INVITEE: u64 = 1600;
+const CAPABILITY: u64 = 1601;
+const RECEIVED_INVITATION: u64 = 1617;
+/// The most default reminders a calendar keeps, and invitations listed.
+pub const MAX_DEFAULT_ALARMS: usize = 10;
+const MAX_INVITATIONS: usize = 200;
+/// The longest name and address kept.
+const MAX_NAME: usize = 256;
+const MAX_URL: usize = 4096;
+/// The most events a subscribed calendar copies.
+pub const MAX_EXTERNAL_EVENTS: usize = 5000;
+/// What Tuta's capability says of an invitation: read only (else write).
+const READ_ONLY: u64 = 0;
+
+/// What the user's settings keep of one calendar.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GroupSetting {
+    pub group: String,
+    /// `#rrggbb`.
+    pub color: Option<String>,
+    /// The user's own name for it.
+    pub name: Option<String>,
+    /// Where its events come from (a subscribed calendar).
+    pub source_url: Option<String>,
+    /// Default reminders, seconds before the start.
+    pub default_alarms: Vec<i64>,
+}
+
+/// An invitation to a calendar, sent and not answered yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentInvitation {
+    pub id: IdTuple,
+    pub address: String,
+    pub writes: bool,
+}
+
+/// A reminder (seconds before) as Tuta writes it: the largest whole unit.
+pub fn trigger_of(seconds: i64) -> Option<String> {
+    if seconds < 0 || seconds % 60 != 0 {
+        return None;
+    }
+    let minutes = seconds / 60;
+    Some(match minutes {
+        0 => "0M".into(),
+        m if m % (7 * 24 * 60) == 0 => format!("{}W", m / (7 * 24 * 60)),
+        m if m % (24 * 60) == 0 => format!("{}D", m / (24 * 60)),
+        m if m % 60 == 0 => format!("{}H", m / 60),
+        m => format!("{m}M"),
+    })
+}
+
+/// A Tuta trigger (`(-?\d+)(M|H|D|W)`) as seconds before the start;
+/// `None` for one Picacho can't read, or after the start.
+pub fn seconds_of(trigger: &str) -> Option<i64> {
+    let t = trigger.trim();
+    let unit = t.chars().last()?;
+    let amount: i64 = t.get(..t.len() - 1)?.parse().ok()?;
+    let per = match unit {
+        'M' => 60,
+        'H' => 3600,
+        'D' => 86_400,
+        'W' => 7 * 86_400,
+        _ => return None,
+    };
+    (0..=(52 * 7 * 86_400))
+        .contains(&(amount.checked_mul(per)?))
+        .then(|| amount * per)
+}
+
+fn kept_text(e: &Entity, attr: u64, most: usize) -> Option<String> {
+    e.str(attr)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= most)
+        .map(str::to_owned)
+}
+
+fn setting_of(g: &Entity) -> Option<GroupSetting> {
+    let group = g.single_ref(GROUP)?;
+    let hex = g.string(COLOR);
+    let hex = hex.trim().trim_start_matches('#');
+    let mut alarms: Vec<i64> = g
+        .aggregates(DEFAULT_ALARMS)
+        .iter()
+        .filter_map(|a| seconds_of(&a.string(ALARM_TRIGGER)))
+        .take(MAX_DEFAULT_ALARMS)
+        .collect();
+    alarms.dedup();
+    Some(GroupSetting {
+        group,
+        color: (hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()))
+            .then(|| format!("#{}", hex.to_ascii_lowercase())),
+        name: kept_text(g, NAME, MAX_NAME),
+        source_url: kept_text(g, SOURCE_URL, MAX_URL),
+        default_alarms: alarms,
+    })
+}
+
+/// A subscribed calendar's address, as kept: http(s) or webcal, with a host.
+pub fn source_address(url: &str) -> Result<String> {
+    let url = url.trim();
+    ensure!(url.len() <= MAX_URL, t!("sync-tuta-bad-calendar-address"));
+    crate::sync::feed::address(url).context(t!("sync-tuta-bad-calendar-address"))?;
+    Ok(url.to_owned())
+}
+
+impl Session {
+    /// The user's settings of every calendar that has any.
+    pub fn group_settings(&self) -> Result<Vec<GroupSetting>> {
+        block_on(async {
+            let (model, wire) = self.settings_root().await?;
+            let root = self.ctx.entities.decrypt(&model, &wire).await?.entity;
+            Ok::<_, TutaError>(
+                root.aggregates(GROUP_SETTINGS)
+                    .iter()
+                    .filter_map(setting_of)
+                    .collect(),
+            )
+        })
+        .explained()
+    }
+    /// Changes calendar `group`'s settings (made where it has none).
+    fn change_group_setting(&self, group: &str, change: impl FnOnce(&mut Entity)) -> Result<()> {
+        block_on(async {
+            let entities = &self.ctx.entities;
+            let (model, wire) = self.settings_root().await?;
+            let mut root = entities.decrypt(&model, &wire).await?.entity;
+            let mut settings = root.aggregates(GROUP_SETTINGS);
+            let at = match settings
+                .iter()
+                .position(|g| g.single_ref(GROUP).as_deref() == Some(group))
+            {
+                Some(at) => at,
+                None => {
+                    let mut g = Entity::new().with(COLOR, "");
+                    g.set_refs(GROUP, &[group.to_owned()]);
+                    settings.push(g);
+                    settings.len() - 1
+                }
+            };
+            change(&mut settings[at]);
+            root.set_aggregates(GROUP_SETTINGS, settings);
+            entities.update(&model, &wire, &root).await
+        })
+        .explained()
+    }
+    /// The user's own name for a calendar shared with them (`None`: the
+    /// owner's).
+    pub fn set_calendar_name(&self, group: &str, name: Option<&str>) -> Result<()> {
+        let name = name.map(str::trim).filter(|n| !n.is_empty());
+        ensure!(
+            name.is_none_or(|n| n.len() <= MAX_NAME),
+            t!("sync-tuta-calendar-name-too-long")
+        );
+        self.change_group_setting(group, |g| {
+            g.set_opt_str(NAME, name);
+        })
+    }
+    /// A calendar's default reminders (seconds before the start).
+    pub fn set_default_alarms(&self, group: &str, alarms: &[i64]) -> Result<()> {
+        ensure!(
+            alarms.len() <= MAX_DEFAULT_ALARMS,
+            t!("sync-tuta-too-many-reminders")
+        );
+        let mut triggers: Vec<String> = Vec::new();
+        for a in alarms {
+            let t = trigger_of(*a).with_context(|| t!("sync-tuta-bad-reminder"))?;
+            if !triggers.contains(&t) {
+                triggers.push(t);
+            }
+        }
+        self.change_group_setting(group, |g| {
+            g.set_aggregates(
+                DEFAULT_ALARMS,
+                triggers
+                    .into_iter()
+                    .map(|t| Entity::new().with(ALARM_TRIGGER, t))
+                    .collect(),
+            );
+        })
+    }
+    /// Subscribes to the calendar at `url`: a calendar of the user's named
+    /// `name`, its events copied from there (`sync_external`).
+    pub fn subscribe_calendar(&self, url: &str, name: &str) -> Result<super::TutaCalendar> {
+        let url = source_address(url)?;
+        let name = name.trim();
+        ensure!(
+            !name.is_empty() && name.len() <= MAX_NAME,
+            t!("sync-tuta-calendar-name-too-long")
+        );
+        let made = self.create_calendar(name)?;
+        let kept = self.change_group_setting(&made.group, |g| {
+            g.set_str(SOURCE_URL, url.as_str());
+        });
+        if let Err(e) = kept {
+            let _ = self.delete_calendar(&made.group);
+            return Err(e);
+        }
+        Ok(made)
+    }
+    /// The invitations to calendar `group` sent and not answered.
+    pub fn sent_invitations(&self, group: &str) -> Result<Vec<SentInvitation>> {
+        block_on(async {
+            let rest = self.ctx.entities.rest();
+            let models = self.ctx.entities.models();
+            let group_wire = rest
+                .load(&models.require("sys", 5)?.clone(), None, group)
+                .await?;
+            let Some(list) = group_wire.single_ref(GROUP_INVITATIONS) else {
+                return Ok(Vec::new());
+            };
+            let model = models.require("sys", SENT_INVITATION)?.clone();
+            Ok::<_, TutaError>(
+                rest.load_all(&model, &list)
+                    .await?
+                    .iter()
+                    .filter_map(|i| {
+                        let id = i.id_tuple(&model)?;
+                        let address = kept_text(i, INVITEE, MAX_NAME)?;
+                        Some(SentInvitation {
+                            id,
+                            address,
+                            writes: i.unsigned(CAPABILITY).unwrap_or(READ_ONLY) != READ_ONLY,
+                        })
+                    })
+                    .take(MAX_INVITATIONS)
+                    .collect(),
+            )
+        })
+        .explained()
+    }
+    /// Takes back an invitation to calendar `group` (`id`, a sent one).
+    pub fn cancel_invitation(&self, group: &str, id: &IdTuple) -> Result<()> {
+        block_on(async {
+            let rest = self.ctx.entities.rest();
+            let model = self
+                .ctx
+                .entities
+                .models()
+                .require("sys", SENT_INVITATION)?
+                .clone();
+            let sent = match rest.load(&model, Some(&id.list_id), &id.element_id).await {
+                Ok(s) => s,
+                // Answered or taken back already.
+                Err(e) if matches!(e.status(), Some(404 | 410)) => return Ok(()),
+                Err(e) => return Err(e),
+            };
+            // Only one of this calendar's.
+            if sent.single_ref(SHARED_GROUP).as_deref() != Some(group) {
+                return Err(TutaError::NotFound(
+                    "not an invitation to this calendar".into(),
+                ));
+            }
+            let Some(received) = sent.single_ref_tuple(RECEIVED_INVITATION) else {
+                return Ok(());
+            };
+            safe_email_bridge::groups::GroupClient::new(&self.ctx.entities)
+                .decline(&received)
+                .await
+        })
+        .explained()
+    }
+    /// Copies a subscribed calendar's events (`text`, the iCalendar it
+    /// published) into calendar `group`: events new or changed since
+    /// `known` (each UID's digest as last copied) written, those gone
+    /// deleted. Returns each UID's digest now.
+    pub fn sync_external(
+        &self,
+        group: &str,
+        text: &str,
+        known: &std::collections::BTreeMap<String, String>,
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        use std::collections::BTreeMap;
+        let parsed = safe_email_bridge::calendar::ics::parse(text).explained()?;
+        let mut by_uid: BTreeMap<String, Vec<safe_email_bridge::calendar::CalendarEvent>> =
+            BTreeMap::new();
+        for e in parsed.events {
+            let Some(uid) = e
+                .uid
+                .clone()
+                .filter(|u| !u.trim().is_empty() && u.len() <= 1024)
+            else {
+                continue;
+            };
+            if by_uid.len() >= MAX_EXTERNAL_EVENTS && !by_uid.contains_key(&uid) {
+                continue;
+            }
+            by_uid.entry(uid).or_default().push(e);
+        }
+        let now = chrono::Utc::now().timestamp_millis();
+        let digests: BTreeMap<String, (String, String)> = by_uid
+            .into_iter()
+            .map(|(uid, mut events)| {
+                events.sort_by_key(|e| e.recurrence_id.is_some());
+                let ics = safe_email_bridge::calendar::ics::export(&events, 0, super::PRODID, now);
+                let digest = super::digest(&super::strip_stamps(&ics));
+                (uid, (digest, ics))
+            })
+            .collect();
+        // What the calendar has now, by UID.
+        let stored = self.events(group, 0, 4_102_444_800)?;
+        let mut present: BTreeMap<String, IdTuple> = BTreeMap::new();
+        for e in &stored {
+            let parsed = crate::sync::ical::parse(&e.ics);
+            if let Some(uid) = parsed.events.first().map(|ev| ev.uid.clone()) {
+                present.insert(uid, e.id.clone());
+            }
+        }
+        let mut out = BTreeMap::new();
+        for (uid, (digest, ics)) in &digests {
+            let existing = present.get(uid);
+            if existing.is_some() && known.get(uid) == Some(digest) {
+                out.insert(uid.clone(), digest.clone());
+                continue;
+            }
+            self.save_event(group, ics, existing.map(|id| (group, id)))?;
+            out.insert(uid.clone(), digest.clone());
+        }
+        for (uid, id) in &present {
+            if !digests.contains_key(uid) {
+                self.delete_event(group, id)?;
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+#[path = "calendars_tests.rs"]
+mod tests;

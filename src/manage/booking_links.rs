@@ -8,8 +8,9 @@
 //!   deleted, with a user name and app password.
 //! - **Proton**: Proton Calendar's booking pages, through a Proton account
 //!   signed in here (`sync/proton/booking.rs`): listed with their links,
-//!   made (a week of slots in your working hours, repeating weekly) and
-//!   deleted.
+//!   made (a week of slots in your working hours, repeating weekly; the
+//!   notice asked, the calendars whose busy time keeps visitors off, and
+//!   whether each booking gets a Proton Meet link), changed, and deleted.
 //! - **Links kept by hand**, for any other calendar (a CalDAV server, a
 //!   Pinal account): neither CalDAV nor Pinal has booking pages, so a page
 //!   made elsewhere is kept here by its address, to share like the rest.
@@ -60,6 +61,11 @@ impl BookingKind {
     pub fn hides_pages(self) -> bool {
         matches!(self, Self::CalCom | Self::Kept)
     }
+    /// Whether a page made can be changed here: its notice, busy
+    /// calendars and Proton Meet link.
+    pub fn edits_pages(self) -> bool {
+        matches!(self, Self::Proton)
+    }
 }
 
 /// A booking page.
@@ -74,6 +80,25 @@ pub struct BookingLink {
     pub minutes: i64,
     #[serde(default)]
     pub hidden: bool,
+    /// Proton: how soon before a slot it may be booked
+    /// (`proton::booking::NOTICE_MODES`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub notice: i64,
+    /// Proton: the calendars whose busy time keeps visitors off (ids).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<String>,
+    /// Proton: each booking gets a Proton Meet link.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub meet: bool,
+    /// Proton: what the page says, kept as it is when it's changed here.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub location: String,
+}
+
+fn is_zero(n: &i64) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,11 +165,14 @@ impl BookingService {
             url,
             minutes: page.minutes,
             hidden: page.hidden,
+            ..Default::default()
         }
     }
 }
 
-/// A page to make: for a kept link, its address too.
+/// A page to make: for a kept link, its address too; for Proton, its
+/// notice, the calendars whose busy time keeps visitors off (its own
+/// always), and whether each booking gets a Proton Meet link.
 #[derive(Clone, Debug, Default)]
 pub struct NewLink {
     pub title: String,
@@ -152,6 +180,29 @@ pub struct NewLink {
     pub description: String,
     pub location: String,
     pub url: String,
+    pub notice: i64,
+    pub conflicts: Vec<String>,
+    pub meet: bool,
+}
+
+/// A Proton page as a link to keep.
+fn proton_link(p: crate::sync::proton::booking::BookingPage) -> BookingLink {
+    BookingLink {
+        id: p.uid,
+        title: if p.title.is_empty() {
+            t!("meetings-booking-untitled").to_owned()
+        } else {
+            p.title
+        },
+        url: p.link.unwrap_or_default(),
+        minutes: p.minutes,
+        hidden: false,
+        notice: p.notice,
+        conflicts: p.conflicts,
+        meet: p.meet,
+        description: p.description,
+        location: p.location,
+    }
 }
 
 /// A link's address as kept: http(s), one line, bounded.
@@ -359,17 +410,7 @@ impl Backend {
             Api::Proton(b, account) => b
                 .with_proton_account(&account, |session| session.booking_pages())?
                 .into_iter()
-                .map(|p| BookingLink {
-                    id: p.uid,
-                    title: if p.title.is_empty() {
-                        t!("meetings-booking-untitled").to_owned()
-                    } else {
-                        p.title
-                    },
-                    url: p.link.unwrap_or_default(),
-                    minutes: p.minutes,
-                    hidden: false,
-                })
+                .map(proton_link)
                 .collect(),
             Api::Kept => s.links.clone(),
         })
@@ -421,16 +462,13 @@ impl Backend {
                     location: page.location.clone(),
                     zone: calendar::local_zone().unwrap_or_else(|| "UTC".into()),
                     slots: weekly_slots(&self.weekly_hours(), minutes * 60, now),
+                    notice: new.notice,
+                    conflicts: new.conflicts.clone(),
+                    meet: new.meet,
+                    calendar: String::new(),
                 };
                 ensure!(!page.slots.is_empty(), t!("meetings-booking-no-hours"));
-                let made = b.with_proton_account(&account, |s| s.create_booking_page(&page))?;
-                BookingLink {
-                    id: made.uid,
-                    title: made.title,
-                    url: made.link.unwrap_or_default(),
-                    minutes: made.minutes,
-                    hidden: false,
-                }
+                proton_link(b.with_proton_account(&account, |s| s.create_booking_page(&page))?)
             }
             Api::Kept => {
                 ensure!(
@@ -443,6 +481,7 @@ impl Backend {
                     url: link_address(&new.url)?,
                     minutes,
                     hidden: false,
+                    ..Default::default()
                 }
             }
         };
@@ -452,6 +491,68 @@ impl Backend {
             Ok(())
         })?;
         Ok(made)
+    }
+
+    /// Changes a page made at the service (Proton's): its title, length,
+    /// notice, busy calendars and Proton Meet link. Its slots are made
+    /// again from the working hours only where its length changed; its
+    /// description and place stay as they are.
+    pub fn update_booking_link(&self, id: &str, link: &str, new: NewLink) -> Result<BookingLink> {
+        let s = self.booking_service(id)?;
+        ensure!(s.kind.edits_pages(), t!("meetings-booking-cant-change"));
+        let kept = s
+            .links
+            .iter()
+            .find(|l| l.id == link)
+            .cloned()
+            .with_context(|| t!("meetings-booking-page-gone"))?;
+        let title = one_line(&new.title);
+        ensure!(!title.is_empty(), t!("meetings-booking-needs-title"));
+        let minutes = new.minutes.clamp(5, 12 * 60);
+        let account = s.proton_account.clone();
+        let slots = if minutes == kept.minutes {
+            Vec::new()
+        } else {
+            let slots = weekly_slots(
+                &self.weekly_hours(),
+                minutes * 60,
+                chrono::Utc::now().timestamp(),
+            );
+            ensure!(!slots.is_empty(), t!("meetings-booking-no-hours"));
+            slots
+        };
+        let page = crate::sync::proton::booking::NewBookingPage {
+            title,
+            description: kept.description.clone(),
+            location: kept.location.clone(),
+            zone: calendar::local_zone().unwrap_or_else(|| "UTC".into()),
+            slots,
+            notice: new.notice,
+            conflicts: new.conflicts,
+            meet: new.meet,
+            calendar: String::new(),
+        };
+        let changed =
+            proton_link(self.with_proton_account(&account, |session| {
+                session.update_booking_page(link, &page)
+            })?);
+        self.change_booking_service(id, |s| {
+            for l in s.links.iter_mut().filter(|l| l.id == changed.id) {
+                *l = changed.clone();
+            }
+            Ok(())
+        })?;
+        Ok(changed)
+    }
+
+    /// The calendars a service's pages may take busy time from (id, name):
+    /// a Proton account's; none for the others.
+    pub fn booking_calendars(&self, id: &str) -> Result<Vec<(String, String)>> {
+        let s = self.booking_service(id)?;
+        if s.kind != BookingKind::Proton {
+            return Ok(Vec::new());
+        }
+        self.with_proton_account(&s.proton_account, |session| session.booking_calendars())
     }
 
     /// Hides a page from visitors, or shows it again.
@@ -554,6 +655,63 @@ mod tests {
         assert!(b.booking_services()[0].links.is_empty());
         b.remove_booking_service(&s.id)?;
         assert!(b.booking_services().is_empty());
+        Ok(())
+    }
+
+    /// A Proton page keeps what it says and its options; links kept before
+    /// these were read without them.
+    #[test]
+    fn proton_pages_keep_their_options() -> Result<()> {
+        let link = proton_link(crate::sync::proton::booking::BookingPage {
+            uid: "u=".into(),
+            calendar: "c1".into(),
+            title: String::new(),
+            link: Some("https://calendar.proton.me/bookings#x".into()),
+            minutes: 30,
+            description: "Bring notes".into(),
+            location: "Room 4".into(),
+            notice: 3,
+            conflicts: vec!["c1".into(), "c2".into()],
+            meet: true,
+        });
+        assert_eq!(link.title, t!("meetings-booking-untitled"));
+        assert_eq!((link.notice, link.meet), (3, true));
+        assert_eq!(link.conflicts, ["c1", "c2"]);
+        assert_eq!(link.location, "Room 4");
+        let old: BookingLink = serde_json::from_str(
+            r#"{"id":"1","title":"Chat","url":"https://cal.com/rae/chat","minutes":30,"hidden":false}"#,
+        )?;
+        assert_eq!((old.notice, old.meet), (0, false));
+        assert!(old.conflicts.is_empty());
+        // Written without what's unset, as before.
+        assert!(!serde_json::to_string(&old)?.contains("conflicts"));
+        Ok(())
+    }
+
+    #[test]
+    fn only_proton_pages_are_changed_here() -> Result<()> {
+        let b = backend();
+        let s = b.add_booking_service(
+            BookingService {
+                kind: BookingKind::Kept,
+                ..Default::default()
+            },
+            "",
+        )?;
+        let made = b.create_booking_link(
+            &s.id,
+            NewLink {
+                title: "Chat".into(),
+                minutes: 30,
+                url: "https://book.example.org/rae".into(),
+                ..Default::default()
+            },
+        )?;
+        assert!(
+            b.update_booking_link(&s.id, &made.id, NewLink::default())
+                .is_err()
+        );
+        assert!(b.booking_calendars(&s.id)?.is_empty());
         Ok(())
     }
 

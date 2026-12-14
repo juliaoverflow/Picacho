@@ -6,8 +6,8 @@
     <color name="widget_text">#1A1D1F</color>
     <color name="widget_text_secondary">#555C65</color>
     <color name="widget_text_muted">#7A828C</color>
-    <color name="widget_accent_default">#246846</color>
-    <color name="widget_accent_soft_default">#DCEBE2</color>
+    <color name="widget_accent_default">#1D6B47</color>
+    <color name="widget_accent_soft_default">#DCECE3</color>
     <color name="widget_on_accent_default">#FFFFFF</color>
     <color name="widget_star">#D48B14</color>
 </resources>

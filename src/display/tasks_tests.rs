@@ -840,3 +840,73 @@ fn action_items_fall_back_to_the_rules_when_the_model_cant_read(cx: &mut TestApp
         assert!(this.tasks.extracting.is_none());
     });
 }
+
+/// A JMAP task list shown is offered for sharing (its `shareWith`): Share
+/// opens who it's shared with under the list's tools.
+#[gpui::test]
+fn a_jmap_task_list_is_offered_for_sharing(cx: &mut TestAppContext) {
+    let store = store();
+    let mut a = Account::new(Provider::Jmap);
+    a.email = "ana@example.org".into();
+    a.incoming_host = "127.0.0.1".into();
+    a.incoming_port = 9;
+    store.save_account(&a).unwrap();
+    store
+        .set_preference(
+            "calendar_server",
+            &serde_json::to_string(&Server {
+                url: "http://127.0.0.1:9".into(),
+                jmap_account: a.id.clone(),
+                ..Default::default()
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    store
+        .set_preference(
+            "calendar_task_lists",
+            &serde_json::to_string(&[Calendar {
+                href: "jmap:l1".into(),
+                name: "Chores".into(),
+                writable: true,
+                components: vec!["VTODO".into()],
+                ..Default::default()
+            }])
+            .unwrap(),
+        )
+        .unwrap();
+    let (view, cx) = open(store, cx);
+    act(
+        &view,
+        Action::Calendar(calendar_views::CalAction::Open(
+            calendar_views::AppView::Tasks,
+        )),
+        cx,
+    );
+    act(
+        &view,
+        Action::Tasks(tasks::TaskAction::List(Some("jmap:l1".into()))),
+        cx,
+    );
+    frame(cx);
+    assert!(cx.debug_bounds("tasks-share-list").is_some());
+    act(
+        &view,
+        Action::OpenSharing(
+            sharing::ShareKind::TaskList,
+            "jmap:l1".into(),
+            "Chores".into(),
+        ),
+        cx,
+    );
+    frame(cx);
+    assert!(cx.debug_bounds("sharing-close").is_some());
+    view.read_with(cx, |this, _| {
+        let s = this.sharing.as_ref().unwrap();
+        use crate::sync::dav::Access;
+        assert_eq!(s.choices, [Access::Read, Access::ReadWrite]);
+    });
+    act(&view, Action::CloseSharing, cx);
+    frame(cx);
+    assert!(cx.debug_bounds("sharing-close").is_none());
+}

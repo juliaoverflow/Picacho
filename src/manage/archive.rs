@@ -7,7 +7,7 @@
 //! protocol's own way of adding a message (IMAP APPEND, JMAP Email/import,
 //! Proton's import), so they are kept on the server like any other mail; a
 //! POP3 account keeps them on this computer.
-use super::connection::Arrived;
+use super::connection::{Arrived, PartlyAppended};
 use super::*;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -622,12 +622,26 @@ impl Backend {
                 return Ok(());
             }
             let taken = std::mem::take(batch);
-            if taken.len() > 1 && self.import_batch(a, mailbox, &taken).is_ok() {
-                moved.done += taken.len();
-                return Ok(());
+            let mut rest = &taken[..];
+            if taken.len() > 1 {
+                match self.import_batch(a, mailbox, &taken) {
+                    Ok(()) => {
+                        moved.done += taken.len();
+                        return Ok(());
+                    }
+                    // Part of it went before the rest failed (a server
+                    // saving fewer per command): not added twice.
+                    Err(e) => {
+                        if let Some(partly) = e.downcast_ref::<PartlyAppended>() {
+                            let added = partly.added.min(taken.len());
+                            moved.done += added;
+                            rest = &taken[added..];
+                        }
+                    }
+                }
             }
             // One at a time, so one the server refuses doesn't stop the rest.
-            for raw in &taken {
+            for raw in rest {
                 match self.import_one(a, mailbox, raw) {
                     Ok(()) => moved.done += 1,
                     Err(e) if moved.done == 0 && moved.skipped == 0 => return Err(e),
@@ -893,7 +907,10 @@ impl Backend {
     }
 
     /// Adds several messages to `mailbox` on an IMAP server in one command
-    /// where it can (MULTIAPPEND): all are added, or none.
+    /// where it can (MULTIAPPEND), or in as few as its SAVELIMIT allows
+    /// (RFC 9738): each command adds all its messages, or none. Where a
+    /// later command fails after earlier ones added theirs, those are
+    /// listed and the error carries a `PartlyAppended` saying how many.
     pub(super) fn import_batch(
         &self,
         a: &Account,
@@ -912,28 +929,50 @@ impl Backend {
                 .zip(&flags)
                 .map(|(m, f)| (&m.raw[..], &f[..], m.received))
                 .collect();
-            let heard = c.append_many(&wire, &items)?;
-            // Where they went (APPENDUID with a UID each): listed at once.
-            if let [heard] = heard.as_slice()
-                && let Some((validity, uids)) = crate::sync::transport::append_uids(heard)
-                && uids.len() == raws.len()
-            {
-                let rows: Vec<Mail> = raws
-                    .iter()
-                    .zip(uids)
-                    .filter_map(|(item, uid)| {
-                        let id = format!("{}:{remote}:{validity}:{uid}", a.id);
-                        let mut m =
-                            parse_message(&item.raw, a, &id, mailbox.folder(), &remote, uid)
-                                .ok()?;
-                        item.apply(&mut m);
-                        Some(m)
-                    })
-                    .collect();
-                self.store.save_messages(&rows)?;
+            match c.append_many(&wire, &items) {
+                Ok(heard) => self.list_appended(a, mailbox, &remote, raws, &heard),
+                Err(e) => {
+                    if let Some(partly) = e.downcast_ref::<PartlyAppended>() {
+                        self.list_appended(a, mailbox, &remote, raws, &partly.heard)?;
+                    }
+                    Err(e)
+                }
             }
-            Ok(())
         })
+    }
+
+    /// Lists messages appended by `import_batch` at once, where the server
+    /// said where each went (APPENDUID with a UID each): `heard` has, for
+    /// each command in turn, how many of `raws` it added and its reply.
+    fn list_appended(
+        &self,
+        a: &Account,
+        mailbox: &Mailbox,
+        remote: &str,
+        raws: &[Imported],
+        heard: &[(usize, Vec<u8>)],
+    ) -> Result<()> {
+        let mut rows: Vec<Mail> = Vec::new();
+        let mut at = 0;
+        for (count, heard) in heard {
+            let Some(items) = raws.get(at..at + count) else {
+                break;
+            };
+            at += count;
+            let Some((validity, uids)) = crate::sync::transport::append_uids(heard) else {
+                continue;
+            };
+            if uids.len() != items.len() {
+                continue;
+            }
+            rows.extend(items.iter().zip(uids).filter_map(|(item, uid)| {
+                let id = format!("{}:{remote}:{validity}:{uid}", a.id);
+                let mut m = parse_message(&item.raw, a, &id, mailbox.folder(), remote, uid).ok()?;
+                item.apply(&mut m);
+                Some(m)
+            }));
+        }
+        self.store.save_messages(&rows)
     }
 }
 
