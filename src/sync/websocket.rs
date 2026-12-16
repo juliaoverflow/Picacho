@@ -22,6 +22,11 @@ pub(crate) const MAX_PUSH_MESSAGE: u64 = 1 << 20;
 /// that never end is cut off.
 const BYTES_PER_FRAME: u64 = 1024;
 const MIN_FRAMES: u64 = 4096;
+/// The longest one message may take to arrive, from its first byte: a
+/// server that only pings, or sends a frame a byte at a time, is cut off.
+/// Read timeouts within a message wait on until then, since bytes already
+/// read can't be put back.
+const MAX_MESSAGE_TIME: Duration = Duration::from_secs(300);
 
 /// What arrived.
 #[derive(Debug, PartialEq, Eq)]
@@ -392,45 +397,67 @@ impl<S: Read + Write> Socket<S> {
         Ok(())
     }
 
+    /// Fills `buf`, waiting through read timeouts until `until`. Unlike
+    /// `read_exact`, a timeout part way loses nothing already read.
+    fn fill(&mut self, buf: &mut [u8], until: std::time::Instant) -> Result<()> {
+        let mut at = 0;
+        while at < buf.len() {
+            match self.stream.read(&mut buf[at..]) {
+                Ok(0) => return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into()),
+                Ok(n) => at += n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) && std::time::Instant::now() < until => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(())
+    }
+
     /// The next message. Pings are answered on the way; a read timeout
-    /// before a frame starts is `Idle`.
+    /// before a message starts is `Idle`.
     pub(crate) fn receive(&mut self) -> Result<Incoming> {
         let mut message = Vec::new();
         // The opcode of the message being put together from fragments.
         let mut started: Option<u8> = None;
         // Its first frame had RSV1: it is compressed (RFC 7692 §6).
         let mut compressed = false;
-        // A server that only pings, or sends empty fragments that never
-        // end, would keep this here for ever: a call reads at most so many
-        // frames, and within so long of the first.
-        const LONGEST: std::time::Duration = std::time::Duration::from_secs(300);
+        // Empty fragments that never end would keep this here for ever.
         let most_frames = (self.most / BYTES_PER_FRAME).max(MIN_FRAMES);
         let mut frames = 0u64;
-        let mut first: Option<std::time::Instant> = None;
+        let mut until: Option<std::time::Instant> = None;
         loop {
-            if frames >= most_frames || first.is_some_and(|t| t.elapsed() > LONGEST) {
+            if frames >= most_frames || until.is_some_and(|t| std::time::Instant::now() >= t) {
                 bail!(t!("sync-websocket-the-jmap-server-sent-an-invalid"));
             }
             frames += 1;
             let mut head = [0u8; 2];
-            match self.stream.read_exact(&mut head[..1]) {
-                Ok(()) => {}
-                Err(e)
-                    if message.is_empty()
-                        && matches!(
+            // Within a message, a timeout before its next fragment waits
+            // on; otherwise nothing has been read and it is `Idle`.
+            match until.filter(|_| started.is_some()) {
+                Some(until) => self.fill(&mut head[..1], until)?,
+                None => match self.stream.read(&mut head[..1]) {
+                    Ok(1) => {}
+                    Ok(_) => return Ok(Incoming::Closed),
+                    Err(e)
+                        if matches!(
                             e.kind(),
-                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                            std::io::ErrorKind::WouldBlock
+                                | std::io::ErrorKind::TimedOut
+                                | std::io::ErrorKind::Interrupted
                         ) =>
-                {
-                    return Ok(Incoming::Idle);
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
-                    return Ok(Incoming::Closed);
-                }
-                Err(e) => return Err(e.into()),
+                    {
+                        return Ok(Incoming::Idle);
+                    }
+                    Err(e) => return Err(e.into()),
+                },
             }
-            first.get_or_insert_with(std::time::Instant::now);
-            self.stream.read_exact(&mut head[1..])?;
+            let deadline =
+                *until.get_or_insert_with(|| std::time::Instant::now() + MAX_MESSAGE_TIME);
+            self.fill(&mut head[1..], deadline)?;
             let fin = head[0] & 0x80 != 0;
             let opcode = head[0] & 0x0f;
             // RSV2 and RSV3 are never in use; RSV1 only with permessage-
@@ -448,12 +475,12 @@ impl<S: Read + Write> Socket<S> {
             let len = match head[1] & 0x7f {
                 126 => {
                     let mut n = [0u8; 2];
-                    self.stream.read_exact(&mut n)?;
+                    self.fill(&mut n, deadline)?;
                     u16::from_be_bytes(n) as u64
                 }
                 127 => {
                     let mut n = [0u8; 8];
-                    self.stream.read_exact(&mut n)?;
+                    self.fill(&mut n, deadline)?;
                     u64::from_be_bytes(n)
                 }
                 n => n as u64,
@@ -469,7 +496,7 @@ impl<S: Read + Write> Socket<S> {
                 t!("sync-websocket-the-jmap-server-sent-an-invalid")
             );
             let mut payload = vec![0u8; len as usize];
-            self.stream.read_exact(&mut payload)?;
+            self.fill(&mut payload, deadline)?;
             match opcode {
                 // A ping is answered with its payload.
                 0x9 => self.send_frame(0xA, &payload)?,
@@ -551,6 +578,91 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
+    }
+
+    /// A stream that hands out its chunks one read at a time, timing out
+    /// for each empty one, as a socket with a read timeout does when the
+    /// server pauses.
+    struct Stalling(VecDeque<Vec<u8>>);
+    impl Read for Stalling {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let Some(chunk) = self.0.front_mut() else {
+                return Ok(0);
+            };
+            if chunk.is_empty() {
+                self.0.pop_front();
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            let n = buf.len().min(chunk.len());
+            buf[..n].copy_from_slice(&chunk[..n]);
+            chunk.drain(..n);
+            if chunk.is_empty() {
+                self.0.pop_front();
+            }
+            Ok(n)
+        }
+    }
+    impl Write for Stalling {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    fn stalling(chunks: &[&[u8]]) -> Socket<Stalling> {
+        Socket {
+            deflate: false,
+            most: MAX_PUSH_MESSAGE,
+            stream: BufReader::new(Stalling(chunks.iter().map(|c| c.to_vec()).collect())),
+        }
+    }
+
+    /// A server pausing within a frame, or between a message's fragments,
+    /// loses nothing; a pause before a message is `Idle`.
+    #[test]
+    fn timeouts_within_a_message_wait_on() {
+        let mut payload = vec![b'a'; 200];
+        payload[0] = b'"';
+        payload[199] = b'"';
+        let mut socket = stalling(&[
+            b"",
+            &[0x81],
+            b"",
+            &[126],
+            b"",
+            &[0],
+            b"",
+            &[200],
+            &payload[..50],
+            b"",
+            &payload[50..],
+            // An empty first fragment, a pause, a ping, then the rest.
+            &[0x01, 0],
+            b"",
+            &[0x89, 0],
+            b"",
+            &[0x80, 2, b'{', b'}'],
+        ]);
+        assert_eq!(socket.receive().unwrap(), Incoming::Idle);
+        assert_eq!(
+            socket.receive().unwrap(),
+            Incoming::Text(String::from_utf8(payload).unwrap())
+        );
+        assert_eq!(socket.receive().unwrap(), Incoming::Text("{}".into()));
+        assert_eq!(socket.receive().unwrap(), Incoming::Closed);
+    }
+
+    #[test]
+    fn a_frame_stalled_past_its_time_is_refused() {
+        let mut socket = stalling(&[b"", &[1, 2]]);
+        let mut buf = [0u8; 2];
+        let gone = std::time::Instant::now() - Duration::from_secs(1);
+        let e = socket.fill(&mut buf, gone).unwrap_err();
+        assert_eq!(
+            e.downcast_ref::<std::io::Error>().map(std::io::Error::kind),
+            Some(std::io::ErrorKind::TimedOut)
+        );
     }
 
     /// The handshake against a server that answers it, then JMAP's push
