@@ -462,18 +462,22 @@ fn sizes_positions_and_boxes_are_measured() {
 
 #[test]
 fn matching_stays_within_its_budget() {
-    // A rule every element must look all the way up for, on a deep tree:
-    // past the budget, what can't be told any more hides.
-    let depth = 20_000;
-    let html = format!(
-        "<style>.nowhere div {{ display: none }}</style>{}deep{}<p>shallow</p>",
-        "<div>".repeat(depth),
-        "</div>".repeat(depth)
-    );
+    // A rule every element must look all the way up for, on deep trees
+    // side by side (the parser caps their depth): past the budget, what
+    // can't be told any more hides.
+    let depth = 500;
+    let mut html = String::from("<style>.nowhere div { display: none }</style>");
+    for i in 0..60 {
+        html.push_str(&"<div>".repeat(depth));
+        html.push_str(&format!("deep{i}."));
+        html.push_str(&"</div>".repeat(depth));
+    }
+    html.push_str("<p>shallow</p>");
     let start = std::time::Instant::now();
     let text = seen(&html);
     assert!(start.elapsed() < std::time::Duration::from_secs(60));
-    assert!(!text.contains("deep"), "{text}");
+    assert!(text.contains("deep0."), "{text}");
+    assert!(!text.contains("deep59."), "{text}");
     assert!(text.contains("shallow"), "{text}");
     // Selectors nest only so deep, and long lists stay bounded.
     let nested = format!("{}a{}", ":not(".repeat(100), ")".repeat(100));

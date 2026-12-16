@@ -326,6 +326,10 @@ sync-imap-imap-tls-handshake-failed = לחיצת היד של IMAP TLS נכשלה
 sync-imap-doesnt-offer-kerberos-sign-in-auth = { $host } אינו מציע כניסה באמצעות Kerberos (AUTH=GSSAPI). כבו את Kerberos עבור החשבון הזה כדי להשתמש בסיסמה.
 sync-imap-offers-no-sign-in-method-picacho = { $host } אינו מציע שיטת כניסה ש-Picacho תומך בה.
 sync-imap-imap-authentication-failed = האימות של IMAP נכשל
+sync-imap-session-cant-send-command = לא ניתן לשלוח את הפקודה הזו לשרת.
+sync-imap-session-idle-refused = השרת סירב להמתין לדואר חדש (IDLE).
+sync-imap-session-cant-send-sign-in = לא ניתן לשלוח את שם הכניסה או הסיסמה לשרת הזה.
+sync-imap-session-sign-in-too-many-steps = הכניסה דרשה יותר מדי שלבים.
 sync-imap-the-server-refused-the-token = השרת סירב לאסימון ({ $reason })
 sync-imap-imap-server-rejected-connection = שרת IMAP דחה את החיבור
 sync-imap-the-imap-server-refused-capability = שרת IMAP סירב ל-CAPABILITY
@@ -986,7 +990,6 @@ sync-smtp-the-server-refused-to-send-from-2 = השרת סירב לשלוח מ-{ 
 sync-smtp-encrypted-mail-with-bcc-cant-be = אי אפשר לשלוח דרך { $service } דואר מוצפן עם עותק מוסתר בלי לחשוף מי קיבל עותק מוסתר. שלחו להם בנפרד, או כבו את ההצפנה.
 
 sync-stream-mail-server-response-exceeds-the-32 = תשובת שרת הדואר חורגת ממגבלת פקודת המפגש של 32 MB
-sync-stream-the-server-closed-the-connection-during = השרת סגר את החיבור במהלך פקודה.
 sync-stream-compressed-imap-stream = זרם IMAP דחוס: { $error }
 sync-stream-the-server-ended-compression = השרת סיים את הדחיסה
 

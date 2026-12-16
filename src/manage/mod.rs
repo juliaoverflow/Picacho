@@ -82,6 +82,8 @@ pub mod forwarding;
 pub mod group_container;
 /// Security keys: OpenPGP cards and PKCS#11 tokens, and their PINs.
 pub mod hardware;
+/// Mail HTML parsed into a tree held to node and depth limits.
+pub mod html_tree;
 /// Marking up pictures attached to drafts (crop, highlight, arrows,
 /// redaction) and taking their metadata out.
 pub mod image_edit;

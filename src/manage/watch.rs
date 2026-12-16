@@ -979,18 +979,12 @@ impl Backend {
         *watched = true;
         while !stop.load(Ordering::Acquire) {
             tap.start();
-            let outcome = {
-                let handle = c.session.idle()?;
-                handle.wait_with_timeout(RENEW_IDLE)?
-                // Dropping the handle ends the IDLE (DONE).
-            };
+            let outcome = c.session.idle_wait(RENEW_IDLE)?;
             let heard = tap.take();
-            // What the server said is acted on by the mailbox checks.
-            while c.session.unsolicited_responses.try_recv().is_ok() {}
             if stop.load(Ordering::Acquire) {
                 break;
             }
-            if outcome != imap::extensions::idle::WaitOutcome::MailboxChanged {
+            if outcome != crate::sync::transport::IdleOutcome::MailboxChanged {
                 continue;
             }
             // NOTIFY's STATUS lines name other mailboxes that changed.

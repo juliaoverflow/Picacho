@@ -265,7 +265,7 @@ mod forwarding;
 mod junk_tests;
 #[path = "lazy_input.rs"]
 mod lazy_input;
-#[cfg(all(test, not(target_os = "macos")))]
+#[cfg(test)]
 #[path = "local_ai_tests.rs"]
 mod local_ai_tests;
 #[path = "message_window.rs"]

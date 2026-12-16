@@ -21,7 +21,6 @@ notify-no-subject = （无主旨）
 notify-upcoming-event = 即将到来的活动
 notify-calendar = 日历
 notify-open = 打开
-notify-actions = 操作
 notify-mark-as-read = 标示为已读
 notify-archive = 归档
 notify-delete = 删除

@@ -36,8 +36,6 @@ notify-calendar = カレンダー
 
 notify-open = 開く
 
-notify-actions = 操作
-
 notify-mark-as-read = 既読にする
 
 notify-archive = アーカイブ

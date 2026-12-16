@@ -57,7 +57,7 @@ impl Drop for Apartment {
 /// The utterance being played.
 struct Playing {
     id: u64,
-    sink: rodio::Sink,
+    sink: rodio::Player,
     /// Where each word starts (in the sound, and in the text, in bytes),
     /// in order.
     cues: Vec<(Duration, usize)>,
@@ -68,7 +68,7 @@ struct Playing {
 pub(in crate::manage::speech) struct WinRt {
     playing: Option<Playing>,
     /// The sound output; opened with the engine and kept with it.
-    output: rodio::OutputStream,
+    output: rodio::MixerDeviceSink,
     synthesizer: SpeechSynthesizer,
     /// The installed voices, with their languages in lowercase.
     voices: Vec<(String, VoiceInformation)>,
@@ -89,13 +89,13 @@ impl WinRt {
                 (0..all.Size().unwrap_or(0))
                     .filter_map(|i| all.GetAt(i).ok())
                     .filter_map(|v| {
-                        let language = v.Language().ok()?.to_string().to_ascii_lowercase();
+                        let language = v.Language().ok()?.to_string_lossy().to_ascii_lowercase();
                         Some((language, v))
                     })
                     .collect()
             })
             .unwrap_or_default();
-        let mut output = rodio::OutputStreamBuilder::open_default_stream()
+        let mut output = rodio::DeviceSinkBuilder::open_default_sink()
             .map_err(|_| anyhow::anyhow!(t!("read-aloud-no-sound")))?;
         output.log_on_drop(false);
         Ok(Self {
@@ -130,7 +130,7 @@ impl WinRt {
             Some(wanted) => {
                 let default_speaks = default.as_ref().is_some_and(|v| {
                     v.Language()
-                        .is_ok_and(|l| speaks(&l.to_string().to_ascii_lowercase(), wanted))
+                        .is_ok_and(|l| speaks(&l.to_string_lossy().to_ascii_lowercase(), wanted))
                 });
                 if default_speaks {
                     default.clone()
@@ -207,7 +207,7 @@ impl WinRt {
                         continue;
                     };
                     // TimeSpan counts 100-nanosecond ticks.
-                    let at = Duration::from_nanos(u64::try_from(start.Duration).unwrap_or(0) * 100);
+                    let at = Duration::from_nanos(u64::try_from(start.duration).unwrap_or(0) * 100);
                     cues.push((at, byte));
                 }
             }
@@ -230,7 +230,7 @@ impl Engine for WinRt {
         let (wav, cues) = self.synthesize(text, rate)?;
         let source = rodio::Decoder::new(std::io::Cursor::new(wav))
             .map_err(|_| anyhow::anyhow!(t!("read-aloud-synthesis-failed")))?;
-        let sink = rodio::Sink::connect_new(self.output.mixer());
+        let sink = rodio::Player::connect_new(self.output.mixer());
         sink.append(source);
         sink.play();
         self.events.send(Event::Started(id));

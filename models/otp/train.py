@@ -1,13 +1,13 @@
 """Trains Veil OTP v2, the sign-in code model, and writes what the app downloads.
 
     python3 train.py            # numpy only: otp-v2.bin and parity.json
-    python3 train.py --coreml   # also otp-v2.mlmodel (needs coremltools)
     python3 train.py --sweep    # compare hyperparameters and thresholds on held-out + real eval
 
 The model scores one candidate at a time from its v2 features (`features.py`):
 a bag of hashed context, concept, and structural features averaged into a small
-hidden layer, and a logistic output. `otp-v2.bin` is read by Picacho's native
-runtime; `otp-v2.mlmodel` is the same network for Core ML on Apple platforms.
+hidden layer, and a logistic output. The embedding is stored as 8-bit integers
+with a scale per row (`PICAOTP2` format) and read by Picacho's native runtime
+on every platform.
 """
 
 import hashlib
@@ -32,7 +32,6 @@ from features import DIM, MAX_TEXT, candidates, features, fnv1a, vector
 HIDDEN = 32
 THRESHOLD = 0.5
 FILE = "otp-v2.bin"
-COREML_FILE = "otp-v2.mlmodel"
 HERE = Path(__file__).parent
 
 LEXICAL = (
@@ -317,46 +316,27 @@ def evaluate_real(model, threshold=THRESHOLD, verbose=True):
     return tot_ok, tot_n, tot_fp, tot_fn
 
 
-def write_bin(model, path, threshold=THRESHOLD):
+def quantize(model):
+    """The embedding as int8 rows with a scale each; the model with it
+    dequantized, so evaluation and parity see what the app runs."""
+    scale = np.abs(model.E).max(1) / 127.0
+    scale[scale == 0] = 1.0
+    q = np.clip(np.round(model.E / scale[:, None]), -127, 127).astype(np.int8)
+    out = Model(np.random.default_rng(0), hidden=model.hidden)
+    out.E = (q.astype(np.float32) * scale[:, None]).astype(np.float32)
+    out.b1, out.w2, out.b2 = model.b1, model.w2, model.b2
+    return out, q, scale.astype(np.float32)
+
+
+def write_bin(q, scale, model, path, threshold=THRESHOLD):
     with open(path, "wb") as f:
-        f.write(b"PICAOTP1")
+        f.write(b"PICAOTP2")
         f.write(struct.pack("<IIf", DIM, model.hidden, threshold))
-        f.write(model.E.astype("<f4").tobytes())
+        f.write(scale.astype("<f4").tobytes())
+        f.write(q.astype(np.int8).tobytes())
         f.write(model.b1.astype("<f4").tobytes())
         f.write(model.w2.astype("<f4").tobytes())
         f.write(struct.pack("<f", float(model.b2)))
-
-
-def write_coreml(model, path):
-    import coremltools as ct
-    from coremltools.models import datatypes
-    from coremltools.models.neural_network import NeuralNetworkBuilder
-    from coremltools.proto import FeatureTypes_pb2
-
-    builder = NeuralNetworkBuilder(
-        [("features", datatypes.Array(DIM))],
-        [("probability", datatypes.Array(1))],
-    )
-    builder.add_inner_product(
-        "hidden", W=model.E.T.copy(), b=model.b1, input_channels=DIM,
-        output_channels=model.hidden, has_bias=True,
-        input_name="features", output_name="hidden_pre",
-    )
-    builder.add_activation("relu", "RELU", "hidden_pre", "hidden")
-    builder.add_inner_product(
-        "logit", W=model.w2.reshape(1, model.hidden), b=np.array([model.b2]),
-        input_channels=model.hidden, output_channels=1, has_bias=True,
-        input_name="hidden", output_name="logit",
-    )
-    builder.add_activation("sigmoid", "SIGMOID", "logit", "probability")
-    spec = builder.spec
-    float32 = FeatureTypes_pb2.ArrayFeatureType.FLOAT32
-    spec.description.input[0].type.multiArrayType.dataType = float32
-    spec.description.output[0].type.multiArrayType.dataType = float32
-    spec.description.metadata.shortDescription = (
-        "Picacho: whether a number in an email is a sign-in or verification code.")
-    spec.description.metadata.license = "MIT"
-    ct.utils.save_spec(spec, str(path))
 
 
 def parity(model):
@@ -405,18 +385,6 @@ def parity(model):
     return out
 
 
-def coreml_ready():
-    if "--coreml" not in sys.argv:
-        return
-    if sys.version_info >= (3, 14):
-        sys.exit(f"--coreml needs Python 3.13 or older (coremltools has no build for "
-                 f"{sys.version_info.major}.{sys.version_info.minor}): see README.md, Training.")
-    try:
-        import coremltools  # noqa: F401
-    except ImportError:
-        sys.exit("--coreml needs coremltools: see README.md, Training.")
-
-
 def run_sweep():
     rng = random.Random(20261214)
     halves = [data.split(t) for t in
@@ -443,7 +411,6 @@ def main():
         run_sweep()
         return
 
-    coreml_ready()
     rng = random.Random(20261214)
     # 1. Held-out evaluation on disjoint templates (English + other languages)
     halves = [data.split(t) for t in
@@ -480,18 +447,15 @@ def main():
         idx, lex, ptr, ys, hidden=HIDDEN, epochs=18, lr=0.015, l2=2e-6,
         drop=0.12, words_out=0.22, pos_weight=1.0, sample_weight=boost, seed=2,
     )
-    evaluate(model, data.messages(rng, *everything, 10000), "final, fresh messages")
+    model, q, scale = quantize(model)
+    evaluate(model, data.messages(rng, *everything, 10000), "final, fresh messages (int8)")
     evaluate_real(model, threshold=THRESHOLD, verbose=True)
 
-    write_bin(model, HERE / FILE)
+    path = HERE / FILE
+    write_bin(q, scale, model, path)
     (HERE / "parity.json").write_text(json.dumps(parity(model), ensure_ascii=False, indent=1))
-    if "--coreml" in sys.argv:
-        write_coreml(model, HERE / COREML_FILE)
-    for name in [FILE, COREML_FILE]:
-        path = HERE / name
-        if path.exists():
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            print(f"{name}: {path.stat().st_size} bytes, sha256 {digest}", flush=True)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    print(f"{FILE}: {path.stat().st_size} bytes, sha256 {digest}", flush=True)
 
 
 if __name__ == "__main__":

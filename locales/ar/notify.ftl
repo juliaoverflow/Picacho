@@ -22,7 +22,6 @@ notify-no-subject = (بلا موضوع)
 notify-upcoming-event = حدث قادم
 notify-calendar = التقويم
 notify-open = فتح
-notify-actions = الإجراءات
 notify-mark-as-read = تعليم كمقروءة
 notify-archive = أرشفة
 notify-delete = حذف

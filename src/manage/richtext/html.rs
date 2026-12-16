@@ -6,8 +6,7 @@
 //! and the runs' wrappers, and are written back as they came.
 
 use super::{Block, Doc, El, Element, Image, Run, Style, css};
-use html5ever::tendril::TendrilSink as _;
-use markup5ever_rcdom::{Handle, NodeData, RcDom};
+use crate::manage::html_tree::{Dom, NodeData, NodeRef};
 use std::rc::Rc;
 
 /// Elements that hold blocks (or are one); everything else is inline.
@@ -225,7 +224,7 @@ fn clean_attrs(
 /// SVG or MathML, event handlers, or script addresses, however written.
 /// Style sheets are dropped too.
 pub fn sanitize_fragment(html: &str) -> String {
-    let dom = html5ever::parse_document(RcDom::default(), Default::default()).one(html);
+    let dom = Dom::parse(html);
     let mut out = String::with_capacity(html.len());
     fn escape(text: &str, attribute: bool, out: &mut String) {
         for c in text.chars() {
@@ -239,12 +238,12 @@ pub fn sanitize_fragment(html: &str) -> String {
             }
         }
     }
-    fn write(node: &Handle, out: &mut String, depth: usize) {
+    fn write(node: NodeRef<'_>, out: &mut String, depth: usize) {
         if depth > 200 {
             return;
         }
-        match &node.data {
-            NodeData::Text { contents } => escape(&contents.borrow(), false, out),
+        match node.data() {
+            NodeData::Text { contents } => escape(contents, false, out),
             NodeData::Element { name, attrs, .. } => {
                 let tag = name.local.to_string().to_ascii_lowercase();
                 // Only HTML's own elements: SVG and MathML inside are dropped.
@@ -263,7 +262,7 @@ pub fn sanitize_fragment(html: &str) -> String {
                 if !wrapper {
                     out.push('<');
                     out.push_str(&tag);
-                    for (n, v) in clean_attrs(&tag, &attrs.borrow(), false, false)
+                    for (n, v) in clean_attrs(&tag, attrs, false, false)
                         .into_iter()
                         .filter(|(n, _)| plain(n))
                     {
@@ -294,7 +293,7 @@ pub fn sanitize_fragment(html: &str) -> String {
                 if void {
                     return;
                 }
-                for child in node.children.borrow().iter() {
+                for child in node.children() {
                     write(child, out, depth + 1);
                 }
                 if !wrapper {
@@ -304,14 +303,14 @@ pub fn sanitize_fragment(html: &str) -> String {
                 }
             }
             NodeData::Document => {
-                for child in node.children.borrow().iter() {
+                for child in node.children() {
                     write(child, out, depth + 1);
                 }
             }
             _ => {}
         }
     }
-    write(&dom.document, &mut out, 0);
+    write(dom.document(), &mut out, 0);
     out
 }
 
@@ -324,10 +323,6 @@ pub enum SourceImage {
     /// Replaced by its description (`alt`), as text.
     Alt,
 }
-
-/// The deepest element `rewrite_source` looks into; the HTML parser keeps
-/// no limit of its own.
-const SOURCE_DEPTH: usize = 512;
 
 /// Elements of hand-written HTML that never go out: no mail app runs or
 /// loads them, and filters take them for an attack.
@@ -344,16 +339,12 @@ fn source_dropped(tag: &str) -> bool {
 /// `strip`, without scripts, frames, plugins, event handlers, script
 /// addresses or refreshes.
 pub fn rewrite_source(html: &str, strip: bool, change: &dyn Fn(&str) -> SourceImage) -> String {
-    use html5ever::{serialize, serialize::SerializeOpts};
-    let dom = html5ever::parse_document(RcDom::default(), Default::default()).one(html);
-    walk_source(&dom, strip, change);
-    let mut out = Vec::with_capacity(html.len() + 64);
-    let document: markup5ever_rcdom::SerializableHandle = dom.document.clone().into();
+    let mut dom = Dom::parse(html);
+    walk_source(&mut dom, strip, change);
     // Writing to memory doesn't fail; the tree is the parser's, so whole.
-    if serialize(&mut out, &document, SerializeOpts::default()).is_err() {
+    let Ok(mut text) = dom.to_html() else {
         return String::new();
-    }
-    let mut text = String::from_utf8(out).unwrap_or_default();
+    };
     // The parser keeps a doctype only where one was written.
     if !text
         .trim_start()
@@ -366,25 +357,24 @@ pub fn rewrite_source(html: &str, strip: bool, change: &dyn Fn(&str) -> SourceIm
 }
 
 /// `rewrite_source`'s changes, made to the parsed document.
-fn walk_source(dom: &RcDom, strip: bool, change: &dyn Fn(&str) -> SourceImage) {
+fn walk_source(dom: &mut Dom, strip: bool, change: &dyn Fn(&str) -> SourceImage) {
     use html5ever::ns;
     // An explicit stack: hand-written HTML may nest as deep as it likes.
-    let mut stack: Vec<(Handle, usize)> = vec![(dom.document.clone(), 0)];
-    while let Some((node, depth)) = stack.pop() {
-        let mut children = node.children.borrow_mut();
+    let mut stack = vec![dom.document().id()];
+    while let Some(node) = stack.pop() {
+        let children = std::mem::take(&mut dom.node_mut(node).children);
         let mut kept = Vec::with_capacity(children.len());
-        for child in children.drain(..) {
-            let NodeData::Element { name, attrs, .. } = &child.data else {
+        for child in children {
+            let NodeData::Element { name, attrs, .. } = &mut dom.node_mut(child).data else {
                 kept.push(child);
                 continue;
             };
             // The parser writes HTML's names in lowercase.
             let tag: &str = &name.local;
-            if depth >= SOURCE_DEPTH || (strip && source_dropped(tag)) {
+            if strip && source_dropped(tag) {
                 continue;
             }
             if strip {
-                let mut attrs = attrs.borrow_mut();
                 // `<meta http-equiv=refresh>` sends the reader elsewhere.
                 let refresh = tag == "meta"
                     && attrs.iter().any(|a| {
@@ -398,7 +388,6 @@ fn walk_source(dom: &RcDom, strip: bool, change: &dyn Fn(&str) -> SourceImage) {
             }
             if tag == "img" && name.ns == ns!(html) {
                 let src = attrs
-                    .borrow()
                     .iter()
                     .find(|a| &*a.name.local == "src")
                     .map(|a| a.value.to_string());
@@ -406,7 +395,7 @@ fn walk_source(dom: &RcDom, strip: bool, change: &dyn Fn(&str) -> SourceImage) {
                     match change(&src) {
                         SourceImage::Keep => {}
                         SourceImage::Src(new) => {
-                            for a in attrs.borrow_mut().iter_mut() {
+                            for a in attrs.iter_mut() {
                                 if &*a.name.local == "src" {
                                     a.value = new.as_str().into();
                                 }
@@ -414,33 +403,34 @@ fn walk_source(dom: &RcDom, strip: bool, change: &dyn Fn(&str) -> SourceImage) {
                         }
                         SourceImage::Alt => {
                             let alt = attrs
-                                .borrow()
                                 .iter()
                                 .find(|a| &*a.name.local == "alt")
                                 .map(|a| a.value.trim().to_owned())
                                 .unwrap_or_default();
                             if !alt.is_empty() {
-                                kept.push(markup5ever_rcdom::Node::new(NodeData::Text {
-                                    contents: std::cell::RefCell::new(alt.into()),
-                                }));
+                                let text = dom.create(NodeData::Text {
+                                    contents: alt.into(),
+                                });
+                                dom.node_mut(text).parent = Some(node);
+                                kept.push(text);
                             }
                             continue;
                         }
                     }
                 }
             }
-            stack.push((child.clone(), depth + 1));
+            stack.push(child);
             kept.push(child);
         }
-        *children = kept;
+        dom.node_mut(node).children = kept;
     }
 }
 
 /// The `file:` pictures hand-written HTML shows, by attachment name.
 pub fn source_file_images(html: &str) -> Vec<String> {
     let names = std::cell::RefCell::new(Vec::<String>::new());
-    let dom = html5ever::parse_document(RcDom::default(), Default::default()).one(html);
-    walk_source(&dom, false, &|src| {
+    let mut dom = Dom::parse(html);
+    walk_source(&mut dom, false, &|src| {
         if let Some(name) = file_image_name(src) {
             let mut names = names.borrow_mut();
             if !names.iter().any(|n| n == name) {
@@ -607,27 +597,25 @@ impl Builder {
     }
 }
 
-fn tag_of(node: &Handle) -> Option<String> {
-    match &node.data {
+fn tag_of(node: NodeRef<'_>) -> Option<String> {
+    match node.data() {
         NodeData::Element { name, .. } => Some(name.local.to_string().to_ascii_lowercase()),
         _ => None,
     }
 }
 
 /// The text inside `node`, without recursion (for absurdly deep markup).
-fn flat_text(node: &Handle) -> String {
+fn flat_text(node: NodeRef<'_>) -> String {
     let mut out = String::new();
-    let mut stack = vec![node.clone()];
+    let mut stack = vec![node];
     while let Some(n) = stack.pop() {
-        if let NodeData::Text { contents } = &n.data {
-            out.push_str(&contents.borrow());
+        if let NodeData::Text { contents } = n.data() {
+            out.push_str(contents);
         }
-        if !Rc::ptr_eq(&n, node) && tag_of(&n).is_some_and(|t| is_dropped(&t) || t == "style") {
+        if n != node && tag_of(n).is_some_and(|t| is_dropped(&t) || t == "style") {
             continue;
         }
-        for child in n.children.borrow().iter().rev() {
-            stack.push(child.clone());
-        }
+        stack.extend(n.children().rev());
     }
     out
 }
@@ -635,7 +623,7 @@ fn flat_text(node: &Handle) -> String {
 const MAX_DEPTH: usize = 160;
 
 fn walk(
-    node: &Handle,
+    node: NodeRef<'_>,
     b: &mut Builder,
     path: &mut Vec<El>,
     style: &Rc<Style>,
@@ -646,13 +634,12 @@ fn walk(
         b.text(path, &flat_text(node), style, pre);
         return;
     }
-    match &node.data {
+    match node.data() {
         NodeData::Text { contents } => {
-            let text = contents.borrow();
-            b.text(path, &text, style, pre);
+            b.text(path, contents, style, pre);
         }
         NodeData::Document => {
-            for child in node.children.borrow().iter() {
+            for child in node.children() {
                 walk(child, b, path, style, pre, depth + 1);
             }
         }
@@ -671,18 +658,18 @@ fn walk(
             if is_dropped(&tag) {
                 return;
             }
-            let children = || node.children.borrow().clone();
+            let children = || node.children();
             // Another app's namespaced markup (Office's o:p): its text only.
             if tag.contains(':') {
-                for child in children().iter() {
+                for child in children() {
                     walk(child, b, path, style, pre, depth + 1);
                 }
                 return;
             }
-            let attrs = clean_attrs(&tag, &attrs.borrow(), b.files, b.local);
+            let attrs = clean_attrs(&tag, attrs, b.files, b.local);
             match tag.as_str() {
                 "html" | "body" => {
-                    for child in children().iter() {
+                    for child in children() {
                         walk(child, b, path, style, pre, depth + 1);
                     }
                 }
@@ -710,7 +697,7 @@ fn walk(
                             n == "class" && v.split_whitespace().any(|c| c == "picacho-body")
                         });
                     if ours && path.is_empty() {
-                        for child in children().iter() {
+                        for child in children() {
                             walk(child, b, path, style, pre, depth + 1);
                         }
                         b.flush();
@@ -724,7 +711,7 @@ fn walk(
                     let since = b.blocks.len();
                     path.push(element.clone());
                     let pre = pre || tag == "pre";
-                    for child in children().iter() {
+                    for child in children() {
                         walk(child, b, path, style, pre, depth + 1);
                     }
                     b.flush();
@@ -738,7 +725,7 @@ fn walk(
                 }
                 _ => {
                     let inner = Rc::new(inline_style(&tag, &attrs, style));
-                    for child in children().iter() {
+                    for child in children() {
                         walk(child, b, path, &inner, pre, depth + 1);
                     }
                 }
@@ -897,7 +884,7 @@ pub fn parse_pasted(html: &str) -> Doc {
 }
 
 fn parse_with(html: &str, files: bool, local: bool) -> Doc {
-    let dom = html5ever::parse_document(RcDom::default(), Default::default()).one(html);
+    let dom = Dom::parse(html);
     let mut b = Builder {
         blocks: vec![],
         current: None,
@@ -907,12 +894,12 @@ fn parse_with(html: &str, files: bool, local: bool) -> Doc {
         local,
     };
     // The head's style sheets.
-    let mut stack = vec![dom.document.clone()];
+    let mut stack = vec![dom.document()];
     let mut body = None;
     while let Some(n) = stack.pop() {
-        match tag_of(&n).as_deref() {
+        match tag_of(n).as_deref() {
             Some("head") => {
-                for child in n.children.borrow().iter() {
+                for child in n.children() {
                     if tag_of(child).as_deref() == Some("style") {
                         let css = flat_text(child);
                         if !css.trim().is_empty()
@@ -924,12 +911,8 @@ fn parse_with(html: &str, files: bool, local: bool) -> Doc {
                     }
                 }
             }
-            Some("body") => body = Some(n.clone()),
-            Some("html") | None => {
-                for child in n.children.borrow().iter() {
-                    stack.push(child.clone());
-                }
-            }
+            Some("body") => body = Some(n),
+            Some("html") | None => stack.extend(n.children()),
             _ => {}
         }
     }
@@ -939,8 +922,8 @@ fn parse_with(html: &str, files: bool, local: bool) -> Doc {
     // The body's own look (another app's font for the whole message)
     // holds everything.
     let mut path = Vec::new();
-    if let NodeData::Element { attrs, .. } = &body.data {
-        let mut kept = clean_attrs("div", &attrs.borrow(), files, local);
+    if let NodeData::Element { attrs, .. } = body.data() {
+        let mut kept = clean_attrs("div", attrs, files, local);
         let mut style: Vec<(String, String)> = Vec::new();
         kept.retain(|(n, v)| match n.as_str() {
             "style" => {
@@ -968,7 +951,7 @@ fn parse_with(html: &str, files: bool, local: bool) -> Doc {
             }));
         }
     }
-    walk(&body, &mut b, &mut path, &Style::plain(), false, 0);
+    walk(body, &mut b, &mut path, &Style::plain(), false, 0);
     b.flush();
     // An empty line is still somewhere to write.
     let mut doc = Doc {

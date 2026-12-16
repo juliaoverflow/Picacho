@@ -2,16 +2,14 @@
 downloads.
 
     python3 train.py            # numpy only: parcel-v2.bin and parity.json
-    python3 train.py --coreml   # also parcel-v2.mlmodel (needs coremltools)
     python3 train.py --sweep    # compare hyperparameters on held-out + real eval
 
 The app finds numbers that have a carrier's format and check digit
 (`src/manage/parcels/text.rs`); this model decides from the context around each
-candidate whether the message gives it as a tracking number. `parcel-v2.bin`
-(the `PICAOTP1` format) is read by Picacho's native runtime; `parcel-v2.mlmodel`
-is the same network for Core ML on Apple platforms. After retraining, update
-the sizes and SHA-256 digests of `PARCEL_NATIVE` and `PARCEL_COREML` in
-`src/manage/local_ai/mod.rs`.
+candidate whether the message gives it as a tracking number. The embedding is
+stored as 8-bit integers with a scale per row (`PICAOTP2` format) and read by
+Picacho's native runtime on every platform. After retraining, update the size
+and SHA-256 digest of `PARCEL` in `src/manage/local_ai/mod.rs`.
 """
 
 import hashlib
@@ -39,7 +37,6 @@ DIM = F.DIM
 HIDDEN = 32
 THRESHOLD = 0.5
 FILE = "parcel-v2.bin"
-COREML_FILE = "parcel-v2.mlmodel"
 
 LEXICAL = (
     "L:", "LP:", "L0:", "L1:", "L2:",
@@ -360,48 +357,27 @@ def evaluate_real(model, threshold=THRESHOLD, verbose=True):
     return tot_ok, tot_n, tot_fp, tot_fn
 
 
-def write_bin(model, path, threshold=THRESHOLD):
+def quantize(model):
+    """The embedding as int8 rows with a scale each; the model with it
+    dequantized, so evaluation and parity see what the app runs."""
+    scale = np.abs(model.E).max(1) / 127.0
+    scale[scale == 0] = 1.0
+    q = np.clip(np.round(model.E / scale[:, None]), -127, 127).astype(np.int8)
+    out = Model(np.random.default_rng(0), hidden=model.hidden)
+    out.E = (q.astype(np.float32) * scale[:, None]).astype(np.float32)
+    out.b1, out.w2, out.b2 = model.b1, model.w2, model.b2
+    return out, q, scale.astype(np.float32)
+
+
+def write_bin(q, scale, model, path, threshold=THRESHOLD):
     with open(path, "wb") as f:
-        f.write(b"PICAOTP1")
+        f.write(b"PICAOTP2")
         f.write(struct.pack("<IIf", DIM, model.hidden, threshold))
-        f.write(model.E.astype("<f4").tobytes())
+        f.write(scale.astype("<f4").tobytes())
+        f.write(q.astype(np.int8).tobytes())
         f.write(model.b1.astype("<f4").tobytes())
         f.write(model.w2.astype("<f4").tobytes())
         f.write(struct.pack("<f", float(model.b2)))
-
-
-def write_coreml(model, path):
-    """The same network for Core ML, as models/otp/train.py writes it."""
-    import coremltools as ct
-    from coremltools.models import datatypes
-    from coremltools.models.neural_network import NeuralNetworkBuilder
-    from coremltools.proto import FeatureTypes_pb2
-
-    builder = NeuralNetworkBuilder(
-        [("features", datatypes.Array(DIM))],
-        [("probability", datatypes.Array(1))],
-    )
-    builder.add_inner_product(
-        "hidden", W=model.E.T.copy(), b=model.b1, input_channels=DIM,
-        output_channels=model.hidden, has_bias=True,
-        input_name="features", output_name="hidden_pre",
-    )
-    builder.add_activation("relu", "RELU", "hidden_pre", "hidden")
-    builder.add_inner_product(
-        "logit", W=model.w2.reshape(1, model.hidden), b=np.array([model.b2]),
-        input_channels=model.hidden, output_channels=1, has_bias=True,
-        input_name="hidden", output_name="logit",
-    )
-    builder.add_activation("sigmoid", "SIGMOID", "logit", "probability")
-    spec = builder.spec
-    float32 = FeatureTypes_pb2.ArrayFeatureType.FLOAT32
-    spec.description.input[0].type.multiArrayType.dataType = float32
-    spec.description.output[0].type.multiArrayType.dataType = float32
-    spec.description.metadata.shortDescription = (
-        "Picacho: whether a number in an email is the tracking number of a parcel."
-    )
-    spec.description.metadata.license = "MIT"
-    ct.utils.save_spec(spec, str(path))
 
 
 def parity(model):
@@ -478,20 +454,6 @@ def parity(model):
     return out
 
 
-def coreml_ready():
-    if "--coreml" not in sys.argv:
-        return
-    if sys.version_info >= (3, 14):
-        sys.exit(
-            f"--coreml needs Python 3.13 or older (coremltools has no build for "
-            f"{sys.version_info.major}.{sys.version_info.minor}): see README.md, Training."
-        )
-    try:
-        import coremltools  # noqa: F401
-    except ImportError:
-        sys.exit("--coreml needs coremltools: see README.md, Training.")
-
-
 def run_sweep():
     rng = random.Random(20261214)
     train_msgs = data.messages(rng, data.parts(held_out=False), 160000)
@@ -523,7 +485,6 @@ def main():
         run_sweep()
         return
 
-    coreml_ready()
     rng = random.Random(20261214)
 
     # 1. Honest held-out evaluation on disjoint templates (75% train / 25% held-out).
@@ -569,18 +530,15 @@ def main():
         drop=0.12, words_out=0.22, pos_weight=1.0,
         sample_weight=boost, seed=2,
     )
-    evaluate(model, data.messages(rng, data.parts(held_out=None), 10000), "final, fresh messages")
+    model, q, scale = quantize(model)
+    evaluate(model, data.messages(rng, data.parts(held_out=None), 10000), "final, fresh messages (int8)")
     evaluate_real(model, threshold=THRESHOLD, verbose=True)
 
-    write_bin(model, HERE / FILE)
+    path = HERE / FILE
+    write_bin(q, scale, model, path)
     (HERE / "parity.json").write_text(json.dumps(parity(model), ensure_ascii=False, indent=1))
-    if "--coreml" in sys.argv:
-        write_coreml(model, HERE / COREML_FILE)
-    for name in [FILE, COREML_FILE]:
-        path = HERE / name
-        if path.exists():
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            print(f"{name}: {path.stat().st_size} bytes, sha256 {digest}", flush=True)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    print(f"{FILE}: {path.stat().st_size} bytes, sha256 {digest}", flush=True)
 
 
 if __name__ == "__main__":

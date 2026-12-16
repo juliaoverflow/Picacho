@@ -1,6 +1,5 @@
 //! Local AI in the app, with the trained model copied in where installing
-//! puts it (tests don't download). Core ML isn't available here, so these
-//! run with Picacho's own runtime.
+//! puts it (tests don't download).
 use super::tests::{act, frame, open, store};
 use super::*;
 use crate::manage::local_ai;

@@ -2619,6 +2619,13 @@ same version in `Cargo.toml`.
 
 ### Changed
 
+- **macOS notifications use Notification Center's current system.**
+  Picacho asks once whether it may notify. A notification's buttons are
+  under its Options menu, and clicking one still works after Picacho
+  quits and starts again. Notifications show while Picacho is in front
+  too.
+- **Attachment types are told from a newer list.** File names with
+  recent extensions get the right type when attached.
 - **vCard 4.0 stays 4.0.** Address books that take vCard 4.0 are read as
   4.0, so a server keeping 4.0 cards no longer hands them over as 3.0 and
   drops what 3.0 can't hold.
@@ -3018,6 +3025,11 @@ same version in `Cargo.toml`.
 
 ### Security
 
+- **Hostile HTML can't exhaust memory or the stack.** Printing,
+  translating, summarizing and reading mail for other programs parse a
+  message's HTML into a tree with limits on its size and nesting: past
+  512 levels, deeper content follows its ancestor, as browsers do, and a
+  message past 250,000 elements is read up to that point.
 - **Tuta mail stays out of programs and the system's search.** Tuta
   mail is now kept from the system's search, from programs reading mail
   (the CLI and MCP tools), and summaries of it are kept in memory only, as

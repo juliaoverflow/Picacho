@@ -45,8 +45,8 @@
 //! Everything is bounded: the style sheets read (`MAX_SHEET_BYTES`), the
 //! rules kept (`MAX_RULES`), declarations, values, custom properties and
 //! their substitution, nesting, and the work matching selectors does.
+use crate::manage::html_tree::{NodeData, NodeId, NodeRef};
 use html5ever::Attribute;
-use markup5ever_rcdom::{Handle, Node, NodeData};
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -1979,21 +1979,13 @@ fn negate(m: Match) -> Match {
     }
 }
 
-/// `node`'s parent, element or document.
-fn parent(node: &Node) -> Option<Handle> {
-    let weak = node.parent.take();
-    let up = weak.as_ref().and_then(std::rc::Weak::upgrade);
-    node.parent.set(weak);
-    up
-}
-
 /// `node`'s parent element.
-fn parent_element(node: &Node) -> Option<Handle> {
-    parent(node).filter(|p| matches!(p.data, NodeData::Element { .. }))
+fn parent_element(node: NodeRef<'_>) -> Option<NodeRef<'_>> {
+    node.parent().filter(|p| p.is_element())
 }
 
-fn tag_of(node: &Node) -> &str {
-    match &node.data {
+fn tag_of(node: NodeRef<'_>) -> &str {
+    match node.data() {
         NodeData::Element { name, .. } => &name.local,
         _ => "",
     }
@@ -2012,7 +2004,7 @@ struct Matcher {
     budget: usize,
     /// Each element's siblings (its parent's element children) and its
     /// place among them, learned a parent at a time.
-    siblings: HashMap<*const Node, (Rc<Vec<Handle>>, usize)>,
+    siblings: HashMap<NodeId, (Rc<Vec<NodeId>>, usize)>,
 }
 
 impl Matcher {
@@ -2031,34 +2023,32 @@ impl Matcher {
         true
     }
 
-    fn siblings_of(&mut self, node: &Handle) -> Option<(Rc<Vec<Handle>>, usize)> {
-        let key = Rc::as_ptr(node);
+    fn siblings_of(&mut self, node: NodeRef<'_>) -> Option<(Rc<Vec<NodeId>>, usize)> {
+        let key = node.id();
         if let Some(found) = self.siblings.get(&key) {
             return Some(found.clone());
         }
-        let up = parent(node)?;
-        let kids: Rc<Vec<Handle>> = Rc::new(
-            up.children
-                .borrow()
-                .iter()
-                .filter(|c| matches!(c.data, NodeData::Element { .. }))
-                .cloned()
+        let up = node.parent()?;
+        let kids: Rc<Vec<NodeId>> = Rc::new(
+            up.children()
+                .filter(|c| c.is_element())
+                .map(NodeRef::id)
                 .collect(),
         );
-        for (i, kid) in kids.iter().enumerate() {
-            self.siblings.insert(Rc::as_ptr(kid), (kids.clone(), i));
+        for (i, &kid) in kids.iter().enumerate() {
+            self.siblings.insert(kid, (kids.clone(), i));
         }
         self.siblings.get(&key).cloned()
     }
 
-    fn complex(&mut self, c: &Complex, node: &Handle, anchor: Option<&Handle>) -> Match {
+    fn complex(&mut self, c: &Complex, node: NodeRef<'_>, anchor: Option<NodeRef<'_>>) -> Match {
         if c.compounds.is_empty() {
             return Match::No;
         }
         self.at(c, c.compounds.len() - 1, node, anchor)
     }
 
-    fn list(&mut self, list: &[Complex], node: &Handle, anchor: Option<&Handle>) -> Match {
+    fn list(&mut self, list: &[Complex], node: NodeRef<'_>, anchor: Option<NodeRef<'_>>) -> Match {
         let mut best = Match::No;
         for c in list {
             best = best.max(self.complex(c, node, anchor));
@@ -2070,7 +2060,13 @@ impl Matcher {
     }
 
     /// Whether compound `i` of `c` and those before it match from `node`.
-    fn at(&mut self, c: &Complex, i: usize, node: &Handle, anchor: Option<&Handle>) -> Match {
+    fn at(
+        &mut self,
+        c: &Complex,
+        i: usize,
+        node: NodeRef<'_>,
+        anchor: Option<NodeRef<'_>>,
+    ) -> Match {
         self.spend();
         let here = self.compound(&c.compounds[i], node, anchor);
         if here == Match::No || i == 0 {
@@ -2080,9 +2076,7 @@ impl Matcher {
             return here.min(Match::Maybe);
         }
         let rest = match c.combs[i - 1] {
-            Comb::Child => {
-                parent_element(node).map_or(Match::No, |p| self.at(c, i - 1, &p, anchor))
-            }
+            Comb::Child => parent_element(node).map_or(Match::No, |p| self.at(c, i - 1, p, anchor)),
             Comb::Descendant => {
                 let mut best = Match::No;
                 let mut up = parent_element(node);
@@ -2091,11 +2085,11 @@ impl Matcher {
                         best = best.max(Match::Maybe);
                         break;
                     }
-                    best = best.max(self.at(c, i - 1, &p, anchor));
+                    best = best.max(self.at(c, i - 1, p, anchor));
                     if best == Match::Yes {
                         break;
                     }
-                    up = parent_element(&p);
+                    up = parent_element(p);
                 }
                 best
             }
@@ -2103,17 +2097,17 @@ impl Matcher {
                 Some((kids, place)) => {
                     let mut best = Match::No;
                     let before = &kids[..place];
-                    let candidates: Vec<&Handle> = if c.combs[i - 1] == Comb::Next {
-                        before.last().into_iter().collect()
+                    let candidates: Vec<NodeId> = if c.combs[i - 1] == Comb::Next {
+                        before.last().copied().into_iter().collect()
                     } else {
-                        before.iter().rev().collect()
+                        before.iter().rev().copied().collect()
                     };
                     for s in candidates {
                         if !self.spend() {
                             best = best.max(Match::Maybe);
                             break;
                         }
-                        best = best.max(self.at(c, i - 1, s, anchor));
+                        best = best.max(self.at(c, i - 1, node.tree().get(s), anchor));
                         if best == Match::Yes {
                             break;
                         }
@@ -2126,31 +2120,35 @@ impl Matcher {
         here.min(rest)
     }
 
-    fn compound(&mut self, compound: &[Simple], node: &Handle, anchor: Option<&Handle>) -> Match {
-        let NodeData::Element { name, attrs, .. } = &node.data else {
+    fn compound(
+        &mut self,
+        compound: &[Simple],
+        node: NodeRef<'_>,
+        anchor: Option<NodeRef<'_>>,
+    ) -> Match {
+        let NodeData::Element { name, attrs, .. } = node.data() else {
             return Match::No;
         };
         let tag: &str = &name.local;
-        let attrs = attrs.borrow();
         let mut result = Match::Yes;
         for simple in compound {
             let m = match simple {
                 Simple::Universal => Match::Yes,
                 Simple::Tag(t) => tag.eq_ignore_ascii_case(t).into(),
-                Simple::Id(id) => attr(&attrs, "id")
+                Simple::Id(id) => attr(attrs, "id")
                     .is_some_and(|v| v.trim().eq_ignore_ascii_case(id))
                     .into(),
-                Simple::Class(c) => attr(&attrs, "class")
+                Simple::Class(c) => attr(attrs, "class")
                     .is_some_and(|v| {
                         v.split_ascii_whitespace()
                             .any(|x| x.eq_ignore_ascii_case(c))
                     })
                     .into(),
                 Simple::Attr { name, op, value } => {
-                    attribute_matches(&attrs, name, *op, value).into()
+                    attribute_matches(attrs, name, *op, value).into()
                 }
-                Simple::Anchor => anchor.is_some_and(|a| Rc::ptr_eq(a, node)).into(),
-                Simple::Pseudo(p) => self.pseudo(p, node, tag, &attrs, anchor),
+                Simple::Anchor => anchor.is_some_and(|a| a == node).into(),
+                Simple::Pseudo(p) => self.pseudo(p, node, tag, attrs, anchor),
             };
             result = result.min(m);
             if result == Match::No {
@@ -2163,10 +2161,10 @@ impl Matcher {
     fn pseudo(
         &mut self,
         p: &Pseudo,
-        node: &Handle,
+        node: NodeRef<'_>,
         tag: &str,
         attrs: &[Attribute],
-        anchor: Option<&Handle>,
+        anchor: Option<NodeRef<'_>>,
     ) -> Match {
         let has = |name: &str| attr(attrs, name).is_some();
         let form = matches!(
@@ -2177,16 +2175,15 @@ impl Matcher {
             Pseudo::Never => Match::No,
             Pseudo::Always => Match::Yes,
             Pseudo::Maybe => Match::Maybe,
-            Pseudo::Root => parent(node)
-                .is_some_and(|p| matches!(p.data, NodeData::Document))
+            Pseudo::Root => node
+                .parent()
+                .is_some_and(|p| matches!(p.data(), NodeData::Document))
                 .into(),
             Pseudo::Empty => node
-                .children
-                .borrow()
-                .iter()
+                .children()
                 .all(|c| {
                     matches!(
-                        c.data,
+                        c.data(),
                         NodeData::Comment { .. } | NodeData::ProcessingInstruction { .. }
                     )
                 })
@@ -2218,12 +2215,13 @@ impl Matcher {
                 };
                 let mut position = 0i64;
                 let mut uncertain = false;
-                let range: Box<dyn Iterator<Item = &Handle>> = if *last {
+                let range: Box<dyn Iterator<Item = &NodeId>> = if *last {
                     Box::new(kids[place..].iter())
                 } else {
                     Box::new(kids[..=place].iter().rev())
                 };
-                for kid in range {
+                for &kid in range {
+                    let kid = node.tree().get(kid);
                     if *of_type && !tag_of(kid).eq_ignore_ascii_case(tag) {
                         continue;
                     }
@@ -2260,15 +2258,12 @@ impl Matcher {
             Pseudo::Not(list) => negate(self.list(list, node, anchor)),
             Pseudo::Has(list) => self.has(list, node),
             Pseudo::Lang(wanted) => {
-                let mut at = Some(node.clone());
+                let mut at = Some(node);
                 while let Some(n) = at {
-                    let lang = match &n.data {
-                        NodeData::Element { attrs, .. } => {
-                            let attrs = attrs.borrow();
-                            attr(&attrs, "lang")
-                                .or_else(|| attr(&attrs, "xml:lang"))
-                                .map(str::to_ascii_lowercase)
-                        }
+                    let lang = match n.data() {
+                        NodeData::Element { attrs, .. } => attr(attrs, "lang")
+                            .or_else(|| attr(attrs, "xml:lang"))
+                            .map(str::to_ascii_lowercase),
                         _ => None,
                     };
                     if let Some(lang) = lang {
@@ -2280,16 +2275,16 @@ impl Matcher {
                                 .is_some_and(|r| r.starts_with('-')))
                         .into();
                     }
-                    at = parent_element(&n);
+                    at = parent_element(n);
                 }
                 Match::No
             }
             Pseudo::Dir(rtl) => {
-                let mut at = Some(node.clone());
+                let mut at = Some(node);
                 while let Some(n) = at {
-                    let dir = match &n.data {
+                    let dir = match n.data() {
                         NodeData::Element { attrs, .. } => {
-                            attr(&attrs.borrow(), "dir").map(str::to_ascii_lowercase)
+                            attr(attrs, "dir").map(str::to_ascii_lowercase)
                         }
                         _ => None,
                     };
@@ -2300,7 +2295,7 @@ impl Matcher {
                             _ => Match::Maybe,
                         };
                     }
-                    at = parent_element(&n);
+                    at = parent_element(n);
                 }
                 (!*rtl).into()
             }
@@ -2309,25 +2304,22 @@ impl Matcher {
 
     /// `:has(list)` for `node`: a relative selector of `list` matching an
     /// element it starts from (descendants, or later siblings and theirs).
-    fn has(&mut self, list: &[Complex], node: &Handle) -> Match {
+    fn has(&mut self, list: &[Complex], node: NodeRef<'_>) -> Match {
         let mut best = Match::No;
         for rel in list {
             let lead = rel.combs.first().copied().unwrap_or(Comb::Descendant);
-            let mut starts: Vec<Handle> = match lead {
-                Comb::Descendant | Comb::Child => node
-                    .children
-                    .borrow()
-                    .iter()
-                    .filter(|c| matches!(c.data, NodeData::Element { .. }))
-                    .cloned()
-                    .collect(),
+            let mut starts: Vec<NodeRef<'_>> = match lead {
+                Comb::Descendant | Comb::Child => {
+                    node.children().filter(|c| c.is_element()).collect()
+                }
                 Comb::Next | Comb::Later => match self.siblings_of(node) {
                     Some((kids, place)) => {
                         let after = &kids[place + 1..];
+                        let after = after.iter().map(|&id| node.tree().get(id));
                         if lead == Comb::Next {
-                            after.first().cloned().into_iter().collect()
+                            after.take(1).collect()
                         } else {
-                            after.to_vec()
+                            after.collect()
                         }
                     }
                     None => Vec::new(),
@@ -2338,19 +2330,12 @@ impl Matcher {
                 if !self.spend() {
                     return best.max(Match::Maybe);
                 }
-                best = best.max(self.complex(rel, &candidate, Some(node)));
+                best = best.max(self.complex(rel, candidate, Some(node)));
                 if best == Match::Yes {
                     return best;
                 }
                 if deep {
-                    starts.extend(
-                        candidate
-                            .children
-                            .borrow()
-                            .iter()
-                            .filter(|c| matches!(c.data, NodeData::Element { .. }))
-                            .cloned(),
-                    );
+                    starts.extend(candidate.children().filter(|c| c.is_element()));
                 }
             }
         }
@@ -2428,7 +2413,7 @@ impl Styles {
     /// The style sheets in `document` (every `<style>`, as `media` says,
     /// and `data:` ones `<link>` or `@import` names), read to
     /// `MAX_SHEET_BYTES` in all; those on the web are counted.
-    pub fn of(document: &Handle) -> Self {
+    pub fn of(document: NodeRef<'_>) -> Self {
         let mut styles = Styles {
             rules: Vec::new(),
             by_id: HashMap::new(),
@@ -2443,36 +2428,35 @@ impl Styles {
             order: 0,
             matcher: Matcher::new(),
         };
-        let mut stack = vec![document.clone()];
+        let mut stack = vec![document];
         while let Some(node) = stack.pop() {
-            if let NodeData::Element { name, attrs, .. } = &node.data {
-                let attrs = attrs.borrow();
-                let media = media_mask(attr(&attrs, "media").unwrap_or_default());
+            if let NodeData::Element { name, attrs, .. } = node.data() {
+                let media = media_mask(attr(attrs, "media").unwrap_or_default());
                 match &*name.local {
                     "style" => {
                         let mut css = String::new();
-                        for child in node.children.borrow().iter() {
-                            if let NodeData::Text { contents } = &child.data {
-                                css.push_str(&contents.borrow());
+                        for child in node.children() {
+                            if let NodeData::Text { contents } = child.data() {
+                                css.push_str(contents);
                             }
                         }
                         styles.sheet(&css, media, UNLAYERED);
                         continue;
                     }
                     "link"
-                        if attr(&attrs, "rel").is_some_and(|r| {
+                        if attr(attrs, "rel").is_some_and(|r| {
                             r.to_ascii_lowercase()
                                 .split_ascii_whitespace()
                                 .any(|w| w == "stylesheet")
                         }) =>
                     {
-                        let href = attr(&attrs, "href").unwrap_or_default().to_owned();
+                        let href = attr(attrs, "href").unwrap_or_default().to_owned();
                         styles.import(&href, media, UNLAYERED);
                     }
                     _ => {}
                 }
             }
-            stack.extend(node.children.borrow().iter().rev().cloned());
+            stack.extend(node.children().rev());
         }
         styles
     }
@@ -2776,7 +2760,7 @@ impl Styles {
 
     /// The rules that may apply to `node` (an element), in cascade order:
     /// by layer, specificity and order.
-    fn matching(&mut self, node: &Handle, tag: &str, attrs: &[Attribute]) -> Vec<usize> {
+    fn matching(&mut self, node: NodeRef<'_>, tag: &str, attrs: &[Attribute]) -> Vec<usize> {
         if self.rules.is_empty() {
             return Vec::new();
         }
@@ -2821,7 +2805,7 @@ impl Styles {
     /// inside an element drawn as `parent`.
     pub fn element(
         &mut self,
-        node: &Handle,
+        node: NodeRef<'_>,
         tag: &str,
         attrs: &[Attribute],
         parent: &[Ink; ENVS],

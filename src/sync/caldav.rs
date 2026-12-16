@@ -1493,7 +1493,7 @@ pub fn attach(
         .and_then(|n| n.to_str())
         .unwrap_or("attachment")
         .to_owned();
-    let kind = mime_guess::from_path(path)
+    let kind = new_mime_guess::from_path(path)
         .first_or_octet_stream()
         .to_string();
     let change = match replacing {

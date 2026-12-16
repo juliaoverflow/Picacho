@@ -11,6 +11,7 @@
 //! can't fill the window or memory.
 use super::*;
 use crate::manage::model::Mailbox;
+use crate::sync::imap_session::ImapError;
 use crate::sync::transport::{self, Strings};
 
 /// The most access list entries kept from one answer.
@@ -267,8 +268,8 @@ fn clean_grantable((required, groups): (String, Vec<String>)) -> Grantable {
 /// rather than the connection failing.
 fn refused(e: &anyhow::Error) -> bool {
     matches!(
-        e.downcast_ref::<imap::error::Error>(),
-        Some(imap::error::Error::No(_) | imap::error::Error::Bad(_))
+        e.downcast_ref::<ImapError>(),
+        Some(ImapError::No(_) | ImapError::Bad(_))
     )
 }
 

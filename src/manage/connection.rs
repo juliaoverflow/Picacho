@@ -7,6 +7,7 @@
 //! A failed operation drops its connection, since its state is unknown.
 use super::*;
 use crate::manage::status::Throttled;
+use crate::sync::imap_session::{ImapError, ImapResult};
 use crate::sync::transport::{Extensions, ImapSession, Name, Selected};
 use std::time::{Duration, Instant};
 
@@ -189,7 +190,7 @@ impl Connection {
     /// Runs `command` (a raw IMAP command) and returns what the server
     /// sent for it, tagged reply included, where the session keeps a copy
     /// (`Tap`); empty otherwise.
-    pub(super) fn heard(&mut self, command: &str) -> imap::error::Result<Vec<u8>> {
+    pub(super) fn heard(&mut self, command: &str) -> ImapResult<Vec<u8>> {
         if let Some(tap) = &self.tap {
             tap.start();
         }
@@ -204,15 +205,15 @@ impl Connection {
         &mut self,
         mailbox: &str,
         raw: &[u8],
-        flags: &[imap::types::Flag<'_>],
-    ) -> imap::error::Result<Vec<u8>> {
+        flags: &[imap_types::flag::Flag<'_>],
+    ) -> ImapResult<Vec<u8>> {
         if let Some(heard) = self.append_binary(mailbox, raw, flags, None)? {
             return Ok(heard);
         }
         if let Some(tap) = &self.tap {
             tap.start();
         }
-        let result = self.session.append_with_flags(mailbox, raw, flags);
+        let result = self.session.append(mailbox, raw, flags, None);
         let copy = self.tap.as_ref().and_then(|t| t.take()).unwrap_or_default();
         match result {
             Err(e) if self.wants_utf8_item(&e, raw) => {
@@ -226,8 +227,8 @@ impl Connection {
     /// append such a message plainly once UTF8=ACCEPT is on, but a server
     /// still following RFC 6855 may want the item. Never in a rev2 session,
     /// whose syntax doesn't have it.
-    fn wants_utf8_item(&self, e: &imap::error::Error, raw: &[u8]) -> bool {
-        matches!(e, imap::error::Error::No(_) | imap::error::Error::Bad(_))
+    fn wants_utf8_item(&self, e: &ImapError, raw: &[u8]) -> bool {
+        matches!(e, ImapError::No(_) | ImapError::Bad(_))
             && self.enabled.utf8
             && !self.enabled.rev2
             && !self.extensions.is_some_and(|x| x.rev2)
@@ -242,24 +243,24 @@ impl Connection {
         &mut self,
         mailbox: &str,
         raw: &[u8],
-        flags: &[imap::types::Flag<'_>],
+        flags: &[imap_types::flag::Flag<'_>],
         date: Option<chrono::DateTime<chrono::FixedOffset>>,
-    ) -> imap::error::Result<Option<Vec<u8>>> {
+    ) -> ImapResult<Option<Vec<u8>>> {
         use crate::sync::stream::Part;
         if !self.enabled.utf8 || self.tap.is_none() || !utf8_headers(raw) {
             return Ok(None);
         }
-        let quoted = crate::sync::transport::quote(mailbox)
-            .map_err(|e| imap::error::Error::Bad(format!("{e:#}")))?;
+        let quoted =
+            crate::sync::transport::quote(mailbox).map_err(|e| ImapError::Bad(format!("{e:#}")))?;
         let date = date
             .map(|d| format!(" \"{}\"", d.format("%d-%b-%Y %H:%M:%S %z")))
             .unwrap_or_default();
         let head = format!("APPEND {quoted} ({}){date} UTF8 (", flag_list(flags));
         self.with_literals(&[Part::Text(&head), Part::Literal8(raw), Part::Text(")")])
             .map(Some)
-            .map_err(|e| match e.downcast::<imap::error::Error>() {
+            .map_err(|e| match e.downcast::<ImapError>() {
                 Ok(e) => e,
-                Err(e) => imap::error::Error::Bad(format!("{e:#}")),
+                Err(e) => ImapError::Bad(format!("{e:#}")),
             })
     }
     /// A message holding NULs appended as literal8 (`APPEND … ~{n}`, RFC
@@ -271,25 +272,25 @@ impl Connection {
         &mut self,
         mailbox: &str,
         raw: &[u8],
-        flags: &[imap::types::Flag<'_>],
+        flags: &[imap_types::flag::Flag<'_>],
         date: Option<chrono::DateTime<chrono::FixedOffset>>,
-    ) -> imap::error::Result<Option<Vec<u8>>> {
+    ) -> ImapResult<Option<Vec<u8>>> {
         use crate::sync::stream::Part;
         let binary = self.extensions().is_ok_and(|x| x.binary);
         if !binary || self.tap.is_none() || !needs_literal8(raw) {
             return Ok(None);
         }
-        let quoted = crate::sync::transport::quote(mailbox)
-            .map_err(|e| imap::error::Error::Bad(format!("{e:#}")))?;
+        let quoted =
+            crate::sync::transport::quote(mailbox).map_err(|e| ImapError::Bad(format!("{e:#}")))?;
         let date = date
             .map(|d| format!("\"{}\" ", d.format("%d-%b-%Y %H:%M:%S %z")))
             .unwrap_or_default();
         let head = format!("APPEND {quoted} ({}) {date}", flag_list(flags));
         self.with_literals(&[Part::Text(&head), Part::Literal8(raw)])
             .map(Some)
-            .map_err(|e| match e.downcast::<imap::error::Error>() {
+            .map_err(|e| match e.downcast::<ImapError>() {
                 Ok(e) => e,
-                Err(e) => imap::error::Error::Bad(format!("{e:#}")),
+                Err(e) => ImapError::Bad(format!("{e:#}")),
             })
     }
     /// As `append_heard`, keeping the message's own date as when it
@@ -299,9 +300,9 @@ impl Connection {
         &mut self,
         mailbox: &str,
         raw: &[u8],
-        flags: &[imap::types::Flag<'_>],
+        flags: &[imap_types::flag::Flag<'_>],
         received: impl Into<Arrived>,
-    ) -> imap::error::Result<Vec<u8>> {
+    ) -> ImapResult<Vec<u8>> {
         let received = received.into();
         if let Some(heard) = self.append_binary(mailbox, raw, flags, append_date(raw, received))? {
             return Ok(heard);
@@ -309,12 +310,9 @@ impl Connection {
         if let Some(tap) = &self.tap {
             tap.start();
         }
-        let result = self.session.append_with_flags_and_date(
-            mailbox,
-            raw,
-            flags,
-            append_date(raw, received),
-        );
+        let result = self
+            .session
+            .append(mailbox, raw, flags, append_date(raw, received));
         let copy = self.tap.as_ref().and_then(|t| t.take()).unwrap_or_default();
         match result {
             Err(e) if self.wants_utf8_item(&e, raw) => self
@@ -373,7 +371,7 @@ impl Connection {
     pub(super) fn append_many(
         &mut self,
         mailbox: &str,
-        messages: &[(&[u8], &[imap::types::Flag<'_>], Arrived)],
+        messages: &[(&[u8], &[imap_types::flag::Flag<'_>], Arrived)],
     ) -> Result<Vec<(usize, Vec<u8>)>> {
         // UTF-8 headers go one at a time, so one a server refuses plainly
         // can go again with RFC 6855's UTF8 item (`wants_utf8_item`).
@@ -412,7 +410,7 @@ impl Connection {
     fn multiappend(
         &mut self,
         mailbox: &str,
-        messages: &[(&[u8], &[imap::types::Flag<'_>], Arrived)],
+        messages: &[(&[u8], &[imap_types::flag::Flag<'_>], Arrived)],
     ) -> Result<Vec<u8>> {
         use crate::sync::stream::Part;
         let binary = self.extensions()?.binary;
@@ -445,7 +443,7 @@ impl Connection {
         uid: u32,
         mailbox: &str,
         raw: &[u8],
-        flags: &[imap::types::Flag<'_>],
+        flags: &[imap_types::flag::Flag<'_>],
         received: Option<i64>,
     ) -> Result<Option<Vec<u8>>> {
         use crate::sync::stream::Part;
@@ -479,7 +477,7 @@ impl Connection {
     pub(super) fn catenate(
         &mut self,
         mailbox: &str,
-        flags: &[imap::types::Flag<'_>],
+        flags: &[imap_types::flag::Flag<'_>],
         before: &[u8],
         source: (&str, u32, u32),
         after: &[u8],
@@ -604,8 +602,8 @@ impl Connection {
                 Ok(listed) => listed,
                 Err(e)
                     if matches!(
-                        e.downcast_ref::<imap::error::Error>(),
-                        Some(imap::error::Error::No(_) | imap::error::Error::Bad(_))
+                        e.downcast_ref::<ImapError>(),
+                        Some(ImapError::No(_) | ImapError::Bad(_))
                     ) =>
                 {
                     return Ok(None);
@@ -639,7 +637,7 @@ impl Connection {
                 crate::sync::transport::status_append_limit(&heard).unwrap_or(ext.append_limit)
             }
             // A mailbox that can't say: the server's limit, if any.
-            Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => ext.append_limit,
+            Err(ImapError::No(_) | ImapError::Bad(_)) => ext.append_limit,
             Err(e) => return Err(e.into()),
         };
         self.append_limits.insert(mailbox.to_owned(), limit);
@@ -689,7 +687,7 @@ impl Connection {
             );
             let heard = match self.heard(&format!("STATUS {wire} ({items})")) {
                 // A server that lists them but won't say: not asked again.
-                Err(imap::error::Error::Bad(_)) if deleted || deleted_storage => {
+                Err(ImapError::Bad(_)) if deleted || deleted_storage => {
                     (deleted, deleted_storage) = (false, false);
                     self.heard(&format!("STATUS {wire} (SIZE)"))?
                 }
@@ -723,7 +721,7 @@ impl Connection {
     pub(super) fn mailbox(&self, name: &str) -> Result<String> {
         crate::sync::transport::quote(&self.wire(name))
     }
-    /// A mailbox name as this session takes it, for the imap crate's own
+    /// A mailbox name as this session takes it, for the session's own
     /// commands (which quote it themselves).
     pub(super) fn wire(&self, name: &str) -> String {
         crate::sync::transport::wire_name(name, self.enabled.utf8)
@@ -789,17 +787,16 @@ impl Connection {
             return Ok(None);
         }
         let caps = self.session.capabilities()?;
-        Ok(caps.iter().find_map(|c| match c {
-            imap_proto::Capability::Atom(a) => crate::sync::transport::imapsieve_server(a),
-            _ => None,
-        }))
+        Ok(caps
+            .iter()
+            .find_map(crate::sync::transport::imapsieve_server))
     }
     /// UID SEARCH in the selected mailbox, with ESEARCH where the server
     /// has it (see `uid_search_any`).
     pub(super) fn uid_search(
         &mut self,
         criteria: &str,
-    ) -> imap::error::Result<std::collections::HashSet<u32>> {
+    ) -> ImapResult<std::collections::HashSet<u32>> {
         let esearch = self.extensions().map(|e| e.esearch).unwrap_or(false);
         crate::sync::transport::uid_search_any(&mut self.session, esearch, criteria)
     }
@@ -860,9 +857,11 @@ impl Connection {
                 // it, the hierarchy's delimiter (LIST "" "", RFC 9051
                 // §6.3.9) is all that is needed, and new folders go at
                 // the top, as on servers without NAMESPACE.
-                let delimiter = self
+                let data = self
                     .session
-                    .list(Some(""), Some("\"\""))?
+                    .run_command_and_read_response("LIST \"\" \"\"")?;
+                let delimiter = crate::sync::transport::list_reply(&data)?
+                    .0
                     .iter()
                     .find_map(|n| n.delimiter().map(str::to_owned));
                 eprintln!(
@@ -1002,8 +1001,8 @@ impl Connection {
             ));
         }
         let mut selected = result?;
-        // RFC 9051 §6.3.2: `[READ-ONLY]` comes in the tagged OK, which the
-        // imap crate reads and drops.
+        // RFC 9051 §6.3.2: `[READ-ONLY]` comes in the tagged OK, which
+        // isn't among the reply's untagged data.
         selected.read_only |= crate::sync::transport::opened_read_only(&heard);
         self.alerts.extend(selected.alerts.iter().cloned());
         self.selected = Some(selected.clone());
@@ -1152,9 +1151,6 @@ impl Backend {
         match &result {
             Ok(_) => {
                 connection.used = Instant::now();
-                // Unsolicited EXISTS/EXPUNGE/FETCH were already acted on (or
-                // are re-read by the next SELECT); do not let them pile up.
-                while connection.session.unsolicited_responses.try_recv().is_ok() {}
                 self.connections
                     .lock()
                     .unwrap()
@@ -1344,16 +1340,9 @@ impl Backend {
 /// Whether `error` is the connection failing (rather than the server
 /// refusing or saying something unreadable): nothing more can be asked on it.
 fn connection_failed(error: &anyhow::Error) -> bool {
-    error.downcast_ref::<imap::error::Error>().is_some_and(|e| {
-        matches!(
-            e,
-            imap::error::Error::Io(_)
-                | imap::error::Error::ConnectionLost
-                | imap::error::Error::Parse(_)
-                | imap::error::Error::Tls(_)
-                | imap::error::Error::TlsHandshake(_)
-        )
-    })
+    error
+        .downcast_ref::<ImapError>()
+        .is_some_and(ImapError::broken)
 }
 
 /// APPEND's date-time for a message: its Date header, if it has a sane
@@ -1437,11 +1426,10 @@ impl std::fmt::Display for PartlyAppended {
     }
 }
 
-/// Flags as APPEND writes them, without \\Recent (servers set it).
-fn flag_list(flags: &[imap::types::Flag<'_>]) -> String {
+/// Flags as APPEND writes them.
+fn flag_list(flags: &[imap_types::flag::Flag<'_>]) -> String {
     flags
         .iter()
-        .filter(|f| **f != imap::types::Flag::Recent)
         .map(|f| f.to_string())
         .collect::<Vec<_>>()
         .join(" ")
@@ -1565,8 +1553,8 @@ mod url_tests {
         );
         assert_eq!(status_size(b"a3 OK\r\n"), None);
         assert_eq!(
-            flag_list(&[imap::types::Flag::Seen, imap::types::Flag::Recent]),
-            "\\Seen"
+            flag_list(&[imap_types::flag::Flag::Seen, imap_types::flag::Flag::Draft]),
+            "\\Seen \\Draft"
         );
         // APPEND's date: Date where it reads, else the mbox line's time.
         let dated = b"Date: Mon, 1 Jan 2024 10:00:00 +0100\r\n\r\nx";

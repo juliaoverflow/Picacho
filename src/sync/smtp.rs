@@ -825,7 +825,7 @@ fn attachment_part(name: String, bytes: Vec<u8>, kind: header::ContentType) -> S
 /// An attachment's type from its name (image/png, application/pdf…), so
 /// recipients' apps show it; unknown kinds are sent as plain bytes.
 pub(crate) fn content_type(path: &std::path::Path) -> header::ContentType {
-    let guess = mime_guess::from_path(path).first_or_octet_stream();
+    let guess = new_mime_guess::from_path(path).first_or_octet_stream();
     header::ContentType::parse(guess.essence_str())
         .unwrap_or(header::ContentType::parse("application/octet-stream").unwrap())
 }

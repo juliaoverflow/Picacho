@@ -39,8 +39,6 @@ notify-calendar = Calendario
 
 notify-open = Abrir
 
-notify-actions = Acciones
-
 notify-mark-as-read = Marcar como leído
 
 notify-archive = Archivar

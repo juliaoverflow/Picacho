@@ -1,7 +1,9 @@
-//! Running the local models. Picacho's own runtime reads the small networks
-//! `models/otp/train.py` writes; on macOS, Core ML runs the same network.
+//! Running the local models: Picacho's own runtime for the small classifiers
+//! and taggers, on every platform.
 use anyhow::{Context, Result, ensure};
 use std::path::Path;
+
+const MAX_HIDDEN: usize = 256;
 
 /// Scores one sparse feature vector of (index, value): the probability the
 /// model gives the positive class. Shared with the threads inference runs
@@ -11,24 +13,21 @@ pub trait Scorer: Send + Sync {
 }
 
 /// A bag of hashed features into one hidden layer and a logistic output,
-/// read from the `PICAOTP1` format: dimensions and threshold, then the
-/// weights, little-endian.
-///
-/// macOS runs the Core ML models instead (their thresholds their own); there
-/// only the tests read these.
-#[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
+/// read from the `PICAOTP2` format: dimensions and threshold, a scale per
+/// embedding row, the embedding as 8-bit integers, and the rest as 32-bit
+/// floats, little-endian.
 pub struct NativeModel {
     dim: usize,
     hidden: usize,
     pub threshold: f32,
+    scale: Vec<f32>,
     /// One row of `hidden` weights per feature.
-    embedding: Vec<f32>,
+    embedding: Vec<i8>,
     bias: Vec<f32>,
     output: Vec<f32>,
     output_bias: f32,
 }
 
-#[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
 impl NativeModel {
     pub fn load(path: &Path) -> Result<Self> {
         let bytes = std::fs::read(path).with_context(|| {
@@ -42,35 +41,46 @@ impl NativeModel {
 
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         ensure!(
-            bytes.len() >= 20 && &bytes[..8] == b"PICAOTP1",
+            bytes.len() >= 20 && &bytes[..8] == b"PICAOTP2",
             t!("manage-local-ai-runtime-not-a-picacho-model")
         );
         let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
         let (dim, hidden) = (u32_at(8), u32_at(12));
+        let threshold = f32::from_le_bytes(bytes[16..20].try_into().unwrap());
         ensure!(
-            dim.is_power_of_two() && dim <= 1 << 20 && (1..=256).contains(&hidden),
+            dim.is_power_of_two() && dim <= 1 << 20 && (1..=MAX_HIDDEN).contains(&hidden),
             t!("manage-local-ai-runtime-the-models-dimensions-are-out-of")
         );
-        let floats = dim * hidden + 2 * hidden + 2;
+        let floats = dim + 2 * hidden + 1;
         ensure!(
-            bytes.len() == 16 + floats * 4,
+            bytes.len() == 20 + dim * hidden + floats * 4,
             t!("manage-local-ai-runtime-the-model-file-is-incomplete")
         );
-        let mut values = bytes[16..]
-            .as_chunks::<4>()
-            .0
+        let f32s = |from: usize, n: usize| -> Vec<f32> {
+            bytes[from..from + n * 4]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| f32::from_le_bytes(*c))
+                .collect()
+        };
+        let mut at = 20;
+        let scale = f32s(at, dim);
+        at += dim * 4;
+        let embedding: Vec<i8> = bytes[at..at + dim * hidden]
             .iter()
-            .map(|c| f32::from_le_bytes(*c));
-        let mut take = |n: usize| -> Vec<f32> { values.by_ref().take(n).collect() };
-        let threshold = take(1)[0];
-        let embedding = take(dim * hidden);
-        let bias = take(hidden);
-        let output = take(hidden);
-        let output_bias = take(1)[0];
+            .map(|b| *b as i8)
+            .collect();
+        at += dim * hidden;
+        let bias = f32s(at, hidden);
+        at += hidden * 4;
+        let output = f32s(at, hidden);
+        at += hidden * 4;
+        let output_bias = f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
         ensure!(
             [threshold, output_bias]
                 .iter()
-                .chain(&embedding)
+                .chain(&scale)
                 .chain(&bias)
                 .chain(&output)
                 .all(|v| v.is_finite()),
@@ -80,6 +90,7 @@ impl NativeModel {
             dim,
             hidden,
             threshold,
+            scale,
             embedding,
             bias,
             output,
@@ -90,12 +101,15 @@ impl NativeModel {
 
 impl Scorer for NativeModel {
     fn score(&self, x: &[(usize, f32)]) -> Result<f32> {
-        let mut h = self.bias.clone();
+        let mut buf = [0f32; MAX_HIDDEN];
+        let h = &mut buf[..self.hidden];
+        h.copy_from_slice(&self.bias);
         for &(i, v) in x {
             ensure!(i < self.dim, "Feature out of range");
+            let s = self.scale[i] * v;
             let row = &self.embedding[i * self.hidden..(i + 1) * self.hidden];
             for (h, w) in h.iter_mut().zip(row) {
-                *h += w * v;
+                *h += f32::from(*w) * s;
             }
         }
         let z = self.output_bias
@@ -146,7 +160,7 @@ impl NativeTagger {
         ensure!(
             dim.is_power_of_two()
                 && dim <= 1 << 20
-                && (1..=256).contains(&hidden)
+                && (1..=MAX_HIDDEN).contains(&hidden)
                 && (2..=1024).contains(&classes),
             t!("manage-local-ai-runtime-the-models-dimensions-are-out-of")
         );
@@ -205,7 +219,9 @@ impl NativeTagger {
     /// The probability of each label for one sparse feature vector of
     /// (index, value); features out of range are ignored.
     pub fn probabilities(&self, x: &[(usize, f32)]) -> Vec<f32> {
-        let mut h = self.bias.clone();
+        let mut buf = [0f32; MAX_HIDDEN];
+        let h = &mut buf[..self.hidden];
+        h.copy_from_slice(&self.bias);
         for &(i, v) in x {
             if i >= self.dim {
                 continue;
@@ -216,7 +232,7 @@ impl NativeTagger {
                 *h += f32::from(*w) * s;
             }
         }
-        for h in &mut h {
+        for h in h.iter_mut() {
             *h = h.max(0.);
         }
         let mut z: Vec<f32> = (0..self.classes)
@@ -224,7 +240,7 @@ impl NativeTagger {
                 self.output_bias[k]
                     + self.output[k * self.hidden..(k + 1) * self.hidden]
                         .iter()
-                        .zip(&h)
+                        .zip(h.iter())
                         .map(|(w, h)| w * h)
                         .sum::<f32>()
             })
@@ -253,13 +269,6 @@ impl NativeTagger {
     }
 }
 
-#[cfg(target_os = "macos")]
-impl Scorer for super::coreml::CoreMlModel {
-    fn score(&self, x: &[(usize, f32)]) -> Result<f32> {
-        super::coreml::CoreMlModel::score(self, x)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,12 +276,17 @@ mod tests {
     #[test]
     fn refuses_files_that_are_not_whole_models() {
         assert!(NativeModel::parse(b"not a model").is_err());
-        let mut bytes = b"PICAOTP1".to_vec();
+        let mut bytes = b"PICAOTP2".to_vec();
         bytes.extend(4u32.to_le_bytes());
         bytes.extend(2u32.to_le_bytes());
-        bytes.extend([0u8; 4]);
+        bytes.extend(0.5f32.to_le_bytes());
         assert!(NativeModel::parse(&bytes).is_err(), "no weights");
-        bytes.extend(std::iter::repeat_n(0u8, (4 * 2 + 2 * 2 + 1) * 4));
+        // 4 scales, 4x2 i8 embedding, 2 bias, 2 output, 1 output_bias.
+        for _ in 0..4 {
+            bytes.extend(1f32.to_le_bytes());
+        }
+        bytes.extend([0u8; 8]);
+        bytes.extend(std::iter::repeat_n(0u8, (2 + 2 + 1) * 4));
         let model = NativeModel::parse(&bytes).unwrap();
         assert_eq!(model.score(&[(1, 1.)]).unwrap(), 0.5);
         assert!(model.score(&[(9, 1.)]).is_err());
@@ -280,7 +294,7 @@ mod tests {
 
     #[test]
     fn reads_whole_tagger_models_only() {
-        assert!(NativeTagger::parse(b"PICAOTP1 not this one").is_err());
+        assert!(NativeTagger::parse(b"PICAOTP2 not this one").is_err());
         let mut bytes = b"PICAWHN1".to_vec();
         for n in [4u32, 2, 3] {
             bytes.extend(n.to_le_bytes());

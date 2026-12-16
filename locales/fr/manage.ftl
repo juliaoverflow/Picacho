@@ -671,19 +671,11 @@ manage-large-this-attachment-is-too-large = Cette pièce jointe est trop volumin
 
 manage-large-the-attachments-encoding-is-damaged = L'encodage de la pièce jointe est endommagé
 
-manage-local-ai-coreml-core-ml-gave-no-compiled-model = Core ML n'a fourni aucun modèle compilé
-
-manage-local-ai-coreml-core-ml-input-has-the-wrong = L'entrée Core ML a une taille incorrecte
-
-manage-local-ai-coreml-core-ml-gave-no-probability = Core ML n'a fourni aucune probabilité
-
 manage-local-ai-the-downloaded-model-isnt-the-published = Le modèle téléchargé n'est pas celui qui est publié ; il n'a donc pas été installé.
 
 manage-local-ai-the-isnt-published-yet-and-isnt = Le modèle { $model } n'est pas encore publié, et { $path } n'est pas là pour l'installer (entraînez-le avec models/{ $id }/train.py)
 
 manage-local-ai-isnt-installed = { $label } n'est pas installé.
-
-manage-local-ai-core-ml-couldnt-load-the-model = Core ML n'a pas pu charger le modèle
 
 manage-local-ai-the-model-has-no-threshold = Le modèle n'a pas de seuil
 

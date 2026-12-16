@@ -4,6 +4,7 @@ use crate::manage::{
     model::*,
     store::{self, Prefetch, Store},
 };
+use crate::sync::imap_session::{ImapError, ImapResult};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::{HashMap, HashSet},
@@ -508,10 +509,10 @@ pub struct FolderChange {
 }
 /// A folder command's result, with a refusal (NO or BAD, say for lacking
 /// the right) told as the server's own reason.
-fn allowed(result: imap::error::Result<()>, what: impl FnOnce() -> String) -> Result<()> {
+fn allowed(result: ImapResult<()>, what: impl FnOnce() -> String) -> Result<()> {
     match result {
         Ok(()) => Ok(()),
-        Err(imap::error::Error::No(why) | imap::error::Error::Bad(why)) => {
+        Err(ImapError::No(why) | ImapError::Bad(why)) => {
             bail!(t!(
                 "manage-backend-the-server-didnt-allow-this-account",
                 what = what(),
@@ -529,7 +530,7 @@ fn subscribe(c: &mut Connection, name: &str) -> Result<()> {
         .session
         .run_command_and_check_ok(format!("SUBSCRIBE {wire}"))
     {
-        Ok(()) | Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => Ok(()),
+        Ok(()) | Err(ImapError::No(_) | ImapError::Bad(_)) => Ok(()),
         Err(e) => Err(e.into()),
     }
 }
@@ -2734,8 +2735,8 @@ impl Backend {
                     // UID FETCH (CHANGEDSINCE … VANISHED) below.
                     Err(e)
                         if matches!(
-                            e.downcast_ref::<imap::error::Error>(),
-                            Some(imap::error::Error::No(_) | imap::error::Error::Bad(_))
+                            e.downcast_ref::<ImapError>(),
+                            Some(ImapError::No(_) | ImapError::Bad(_))
                         ) =>
                     {
                         (c.select(remote)?, None)
@@ -4806,7 +4807,8 @@ impl Backend {
         )?;
         for (old, new) in &moved {
             subscribe(c, new)?;
-            let _ = c.session.unsubscribe(c.wire(old));
+            let wire = c.wire(old);
+            let _ = c.session.unsubscribe(&wire);
         }
         let change = FolderChange {
             folders: custom_folders(c.names(true)?),
@@ -5732,7 +5734,7 @@ impl Backend {
         let key = |uid: u32| format!("{}:{validity}:{uid}", first.remote_folder);
         let heard = match c.heard(&format!("UID STORE {set} (UNCHANGEDSINCE {modseq}) {item}")) {
             Ok(heard) => heard,
-            Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) if refusable => {
+            Err(ImapError::No(_) | ImapError::Bad(_)) if refusable => {
                 return Ok(());
             }
             Err(e) => return Err(e.into()),
@@ -7364,7 +7366,7 @@ impl Backend {
             let found = match c.uid_search(&format!("HEADER Message-ID {}", quote(&id)?)) {
                 Ok(found) => found,
                 // A server that can't search headers: file it anyway.
-                Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => Default::default(),
+                Err(ImapError::No(_) | ImapError::Bad(_)) => Default::default(),
                 Err(e) => return Err(e.into()),
             };
             if !found.is_empty() {
@@ -7372,7 +7374,7 @@ impl Backend {
             }
         }
         let wire = c.wire(&sent);
-        let heard = c.append_heard(&wire, raw, &[imap::types::Flag::Seen])?;
+        let heard = c.append_heard(&wire, raw, &[imap_types::flag::Flag::Seen])?;
         // Where it went (UIDPLUS's APPENDUID): Sent shows it at once.
         if let Some((validity, uid)) = crate::sync::transport::append_uid(&heard) {
             let id = format!("{}:{sent}:{validity}:{uid}", a.id);
@@ -7444,7 +7446,7 @@ impl Backend {
                 bail!(TooLargeForSent(limit));
             }
             let wire = c.wire(&sent);
-            let flags = [imap::types::Flag::Seen];
+            let flags = [imap_types::flag::Flag::Seen];
             let catenated = match &original {
                 Some((m, at)) => c
                     .catenate(
@@ -8117,7 +8119,7 @@ impl Backend {
                     continue;
                 }
                 let wire = c.wire(&mailbox);
-                let flags = [imap::types::Flag::Seen, imap::types::Flag::Draft];
+                let flags = [imap_types::flag::Flag::Seen, imap_types::flag::Flag::Draft];
                 // Its copy here replaced in one step (REPLACE, RFC 8508), so
                 // no moment has two copies or none; else append, then remove.
                 let previous = d.remote.as_ref().filter(|r| here(r)).map(|r| r.uid);
@@ -8670,7 +8672,7 @@ fn draft_copies(
     let header = crate::sync::smtp::DRAFT_HEADER;
     let found = match uid_search_any(session, esearch, &format!("HEADER {header} {}", quote(id)?)) {
         Ok(found) => found,
-        Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => Default::default(),
+        Err(ImapError::No(_) | ImapError::Bad(_)) => Default::default(),
         Err(e) => return Err(e.into()),
     };
     if !found.is_empty() {

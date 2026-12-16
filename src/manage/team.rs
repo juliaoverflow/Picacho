@@ -34,6 +34,7 @@
 //!   (`clear_replying`).
 use super::shared::{GONE_FOR_MS, Gone, ListKind, Stampable, Stamped, now_ms};
 use super::*;
+use crate::sync::imap_session::ImapError;
 
 pub const WAITING: &str = "$TeamWaiting";
 pub const RESOLVED: &str = "$TeamResolved";
@@ -897,7 +898,7 @@ impl Backend {
             );
             let mut uids: Vec<u32> = match c.uid_search(&marked) {
                 Ok(found) => found.into_iter().collect(),
-                Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => c
+                Err(ImapError::No(_) | ImapError::Bad(_)) => c
                     .uid_search(&format!("KEYWORD {NOTES_KEYWORD}"))?
                     .into_iter()
                     .collect(),
@@ -952,8 +953,10 @@ impl Backend {
                 &wire,
                 &raw,
                 &[
-                    imap::types::Flag::Seen,
-                    imap::types::Flag::Custom(NOTES_KEYWORD.into()),
+                    imap_types::flag::Flag::Seen,
+                    imap_types::flag::Flag::Keyword(imap_types::core::Atom::unvalidated(
+                        NOTES_KEYWORD,
+                    )),
                 ],
             )?;
             if !read.is_empty() {

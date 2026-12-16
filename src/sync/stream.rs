@@ -51,7 +51,7 @@ impl Deflate {
 }
 
 /// Keeps a copy of what the server sends while it is on, so a session can
-/// see the lines the imap crate reads and drops (those IDLE wakes on).
+/// see every line of a reply (those IDLE wakes on, response codes).
 #[derive(Clone, Default)]
 pub(crate) struct Tap(Arc<Mutex<Option<Vec<u8>>>>, Literals, Arc<Mutex<Lines>>);
 /// The last whole line read while a copy is kept, and the one being read
@@ -128,69 +128,36 @@ pub(crate) struct ImapStream {
     /// Set once the server accepted COMPRESS; compression starts with the
     /// next byte in either direction.
     compressing: Arc<AtomicBool>,
-    /// Literals for the next command (`literals`): each is sent once the
-    /// server has answered the line before it with `+`.
-    literals: Arc<Mutex<Vec<Vec<u8>>>>,
-    /// A line read while sending literals that wasn't a go-ahead: the
-    /// imap crate reads it next.
-    unread: Vec<u8>,
     /// The end of the last read, so a `[INPROGRESS` split between two
     /// reads is still seen.
     tail: Vec<u8>,
 }
 
-/// Commands with literals of any bytes, through the imap crate's text
-/// commands: the command's line ends where its first literal is announced
-/// (`{n}`); the rest waits here and is sent, piece by piece, as the server
-/// asks for it (RFC 3501 §7.5). Used for APPEND with several messages
-/// (MULTIAPPEND), REPLACE and CATENATE.
+/// Commands with literals of any bytes (APPEND with several messages,
+/// MULTIAPPEND; REPLACE; CATENATE): the session sends each synchronizing
+/// literal once the server asks for it (RFC 3501 §7.5). Held by sessions
+/// that can send them (see `Tap::literals`).
 #[derive(Clone, Default)]
-pub(crate) struct Literals(Arc<Mutex<Vec<Vec<u8>>>>);
+pub(crate) struct Literals;
 impl Literals {
-    /// The command `parts` make: text and literals alternating, text first.
-    /// Returns the first line, to run; the rest is sent from here.
-    pub(crate) fn command(&self, parts: &[Part<'_>]) -> String {
-        let mut line = String::new();
-        let mut queued: Vec<Vec<u8>> = Vec::new();
-        let mut current: Vec<u8> = Vec::new();
-        let mut first = true;
+    /// The command `parts` make: text and literals alternating, each
+    /// literal announced (`{n}`, literal8's `~{n}`) before its bytes.
+    pub(crate) fn command(&self, parts: &[Part<'_>]) -> Vec<u8> {
+        let mut command = Vec::new();
         for part in parts {
             match part {
-                Part::Text(t) => {
-                    if first {
-                        line.push_str(t)
-                    } else {
-                        current.extend_from_slice(t.as_bytes())
-                    }
-                }
+                Part::Text(t) => command.extend_from_slice(t.as_bytes()),
                 Part::Literal(bytes) | Part::Literal8(bytes) => {
                     // literal8 (RFC 3516 §4.1, RFC 6855 §4): `~{n}`.
-                    let tilde = if matches!(part, Part::Literal8(_)) {
-                        "~"
-                    } else {
-                        ""
-                    };
-                    let size = format!("{tilde}{{{}}}", bytes.len());
-                    if first {
-                        line.push_str(&size);
-                        first = false;
-                    } else {
-                        current.extend_from_slice(size.as_bytes());
-                        current.extend_from_slice(b"\r\n");
-                        queued.push(std::mem::take(&mut current));
+                    if matches!(part, Part::Literal8(_)) {
+                        command.push(b'~');
                     }
-                    current.extend_from_slice(bytes);
+                    command.extend_from_slice(format!("{{{}}}\r\n", bytes.len()).as_bytes());
+                    command.extend_from_slice(bytes);
                 }
             }
         }
-        // What follows the last literal, ended as the imap crate ends lines.
-        current.extend_from_slice(b"\r\n");
-        queued.push(current);
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = queued;
-        line
-    }
-    fn take(&self) -> Vec<Vec<u8>> {
-        std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()))
+        command
     }
 }
 
@@ -203,85 +170,14 @@ pub(crate) enum Part<'a> {
 }
 impl ImapStream {
     pub(crate) fn new(tls: native_tls::TlsStream<Wire>, host: &str, port: u16) -> Self {
-        let literals: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
         Self {
             tls,
             server: (host.to_owned(), port),
             deflate: None,
-            tap: Tap(Arc::default(), Literals(literals.clone()), Arc::default()),
+            tap: Tap::default(),
             compressing: Arc::new(AtomicBool::new(false)),
-            literals,
-            unread: Vec::new(),
             tail: Vec::new(),
         }
-    }
-    /// Reads one line from below the imap crate's buffer, which is empty
-    /// between a command and its reply.
-    fn line_below(&mut self) -> io::Result<Vec<u8>> {
-        let mut line = Vec::new();
-        let mut byte = [0u8];
-        while !line.ends_with(b"\n") {
-            if line.len() > 64 * 1024 || self.read(&mut byte)? == 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    t!("sync-stream-the-server-closed-the-connection-during"),
-                ));
-            }
-            line.push(byte[0]);
-        }
-        Ok(line)
-    }
-    /// Sends the queued literals once the command's line has gone: each
-    /// after the server's go-ahead (`+`). A refusal (a tagged NO or BAD
-    /// instead) is left for the imap crate to read; nothing more is sent.
-    fn send_literals(&mut self) -> io::Result<()> {
-        let queued = Literals(self.literals.clone()).take();
-        // Untagged lines may come before the go-ahead (RFC 3501 §5.5:
-        // EXISTS, FETCH…); they are kept for the imap crate, in order.
-        let mut held = Vec::new();
-        let result = (|| {
-            for piece in queued {
-                loop {
-                    let line = self.line_below()?;
-                    if line.starts_with(b"+") {
-                        break;
-                    }
-                    let untagged = line.starts_with(b"* ");
-                    held.extend_from_slice(&line);
-                    if untagged {
-                        // Its own literal, if it ends with one, is read
-                        // whole before the next line.
-                        if let Some(n) = trailing_literal(&line) {
-                            // A piece at a time, not a read (and a lock) per byte.
-                            let mut left = n;
-                            let mut piece = [0u8; 8192];
-                            while left > 0 {
-                                let want = piece.len().min(left);
-                                let got = self.read(&mut piece[..want])?;
-                                if got == 0 {
-                                    return Err(io::Error::new(
-                                        io::ErrorKind::UnexpectedEof,
-                                        t!("sync-stream-the-server-closed-the-connection-during"),
-                                    ));
-                                }
-                                held.extend_from_slice(&piece[..got]);
-                                left -= got;
-                            }
-                        }
-                        continue;
-                    }
-                    // A refusal (tagged NO or BAD): nothing more is sent.
-                    return Ok(());
-                }
-                self.write_plain(&piece)?;
-                self.tls.flush()?;
-            }
-            Ok(())
-        })();
-        // Give what was read back to the imap crate's reader.
-        held.append(&mut self.unread);
-        self.unread = held;
-        result
     }
     /// The server this connects to (see `server`).
     pub(crate) fn server(&self) -> (&str, u16) {
@@ -310,17 +206,6 @@ impl ImapStream {
         self.deflate.as_deref_mut()
     }
 }
-/// `{n}` (or `{n+}`) ending a line: a literal of `n` bytes follows.
-fn trailing_literal(line: &[u8]) -> Option<usize> {
-    let line = line
-        .strip_suffix(b"\r\n")
-        .or_else(|| line.strip_suffix(b"\n"))?;
-    let line = line.strip_suffix(b"}")?;
-    let open = line.iter().rposition(|b| *b == b'{')?;
-    let digits = &line[open + 1..];
-    let digits = digits.strip_suffix(b"+").unwrap_or(digits);
-    std::str::from_utf8(digits).ok()?.parse().ok()
-}
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack
         .windows(needle.len())
@@ -334,25 +219,16 @@ fn invalid(e: impl std::fmt::Display) -> io::Error {
 }
 /// OpenSSL 3 reports a connection closed without TLS's goodbye as an error;
 /// IMAP's replies are self-delimiting, so it is the end of the stream, as
-/// earlier versions reported it (and the imap crate then sees the
+/// earlier versions reported it (and the session then sees the
 /// connection lost, which a read-only sync may retry).
 pub(crate) fn closed_without_goodbye(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::Other && e.to_string().contains("unexpected eof")
 }
 impl Read for ImapStream {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if !self.unread.is_empty() {
-            let n = buf.len().min(self.unread.len());
-            buf[..n].copy_from_slice(&self.unread[..n]);
-            self.unread.drain(..n);
-            return Ok(n);
-        }
         if buf.is_empty() {
             return Ok(0);
         }
-        // The imap crate reads literals itself, in extension replies too
-        // (Picacho-Patches' imap-proto 0008): what the server sent is
-        // handed on as it is.
         let read = match self.read_plain(buf) {
             Err(e) if closed_without_goodbye(&e) => 0,
             other => other?,
@@ -459,17 +335,7 @@ impl Write for ImapStream {
         self.write_plain(buf)
     }
     fn flush(&mut self) -> io::Result<()> {
-        self.tls.flush()?;
-        // A command's line went: its literals follow as the server asks.
-        if !self
-            .literals
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_empty()
-        {
-            self.send_literals()?;
-        }
-        Ok(())
+        self.tls.flush()
     }
 }
 impl ImapStream {
@@ -504,22 +370,27 @@ impl ImapStream {
         Ok(buf.len())
     }
 }
-impl imap::extensions::idle::SetReadTimeout for ImapStream {
-    fn set_read_timeout(&mut self, timeout: Option<Duration>) -> imap::error::Result<()> {
-        self.tls.get_mut().wait_for(timeout);
-        Ok(())
+impl ImapStream {
+    /// Lets reads wait up to `wait` for the server (IDLE); `None` restores
+    /// the usual limits. See `Wire::wait_for`.
+    pub(crate) fn wait_for(&mut self, wait: Option<Duration>) {
+        self.tls.get_mut().wait_for(wait);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn literals_ending_lines_are_found() {
-        assert_eq!(trailing_literal(b"* 1 FETCH (BODY[] {12}\r\n"), Some(12));
-        assert_eq!(trailing_literal(b"* LIST () \"/\" {4+}\r\n"), Some(4));
-        assert_eq!(trailing_literal(b"* 1 EXISTS\r\n"), None);
-    }
     use super::*;
+    #[test]
+    fn commands_announce_their_literals() {
+        let command = Literals.command(&[
+            Part::Text("APPEND x "),
+            Part::Literal(b"ab"),
+            Part::Text(" "),
+            Part::Literal8(b"\0"),
+        ]);
+        assert_eq!(command, b"APPEND x {2}\r\nab ~{1}\r\n\0");
+    }
     /// What a response inflates to is bounded, not just what it costs on
     /// the wire: a few compressed megabytes can inflate to gigabytes.
     #[test]

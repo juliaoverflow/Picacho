@@ -13,6 +13,7 @@
 use super::imap::{
     ImapSession, Token, encode_name, other_lines, quote, responses, tokens, untagged_replies,
 };
+use crate::sync::imap_session::ImapError;
 use anyhow::{Context, Result, bail, ensure};
 
 /// A reply's words with their parentheses made into lists.
@@ -279,7 +280,7 @@ pub(crate) fn set_language(session: &mut ImapSession, language: &str) -> Result<
     // A language it lacks is refused (NO); the default stays.
     let data = match session.run_command_and_read_response(format!("LANGUAGE {tag}")) {
         Ok(d) => d,
-        Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => return Ok(None),
+        Err(ImapError::No(_) | ImapError::Bad(_)) => return Ok(None),
         Err(e) => return Err(e.into()),
     };
     Ok(chosen_language(&data))
@@ -819,7 +820,7 @@ pub(crate) fn convert_part(
     let data = match session.run_command_and_read_response(command) {
         Ok(data) => data,
         // NO: nothing converted (RFC 5259 §6), the session still fine.
-        Err(imap::error::Error::No(_)) => return Ok(None),
+        Err(ImapError::No(_)) => return Ok(None),
         Err(e) => return Err(e.into()),
     };
     Ok(converted_data(&data, section, most))
@@ -928,34 +929,40 @@ pub(crate) fn fetch_annotations(
     annotations_in(&data, uid)
 }
 
-/// The annotations in a FETCH reply (imap-proto 0011's
-/// `AttributeValue::Annotation`), for the message with `uid`: FETCH replies
+/// The annotations in a FETCH reply (imap-codec 0004's
+/// `MessageDataItem::Annotation`), for the message with `uid`: FETCH replies
 /// about other messages (sent unasked) are left out, as are entries named
 /// without values (the form a server reports a change in).
 fn annotations_in(data: &[u8], uid: u32) -> Result<Vec<Annotation>> {
-    use imap_proto::{AttributeValue, Response};
+    use imap_codec::imap_types::{
+        fetch::MessageDataItem,
+        response::{Data, Response},
+    };
     let mut out = Vec::new();
     for response in responses(data)? {
-        let Response::Fetch(_, attributes) = response else {
+        let Response::Data(Data::Fetch { items, .. }) = response else {
             continue;
         };
-        if attributes
+        if items
+            .as_ref()
             .iter()
-            .any(|a| matches!(a, AttributeValue::Uid(u) if *u != uid))
+            .any(|i| matches!(i, MessageDataItem::Uid(u) if u.get() != uid))
         {
             continue;
         }
-        for attribute in attributes {
-            let AttributeValue::Annotation(entries) = attribute else {
+        for item in items.as_ref() {
+            let MessageDataItem::Annotation(entries) = item else {
                 continue;
             };
-            for e in entries.into_iter().filter(|e| !e.values.is_empty()) {
+            for e in entries.as_ref().iter().filter(|e| !e.values.is_empty()) {
                 let mut a = Annotation {
-                    entry: e.entry.to_owned(),
+                    entry: String::from_utf8_lossy(e.entry.as_ref()).into_owned(),
                     ..Default::default()
                 };
-                for (attrib, value) in e.values {
-                    let value = value.map(|v| String::from_utf8_lossy(&v).into_owned());
+                for (attrib, value) in &e.values {
+                    let value = super::imap::nstring8_bytes(value)
+                        .map(|v| String::from_utf8_lossy(v).into_owned());
+                    let attrib = String::from_utf8_lossy(attrib.as_ref());
                     if attrib.eq_ignore_ascii_case("value.priv") {
                         a.private = value;
                     } else if attrib.eq_ignore_ascii_case("value.shared") {

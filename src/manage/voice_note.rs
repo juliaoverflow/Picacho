@@ -580,7 +580,7 @@ mod desktop {
         let config = device
             .default_input_config()
             .context(t!("voice-note-no-microphone"))?;
-        let rate = config.sample_rate().0;
+        let rate = config.sample_rate();
         let channels = config.channels().max(1) as usize;
         shared
             .samples
@@ -591,13 +591,13 @@ mod desktop {
         let format = config.sample_format();
         let config: cpal::StreamConfig = config.into();
         let stream = match format {
-            cpal::SampleFormat::F32 => input::<f32>(&device, &config, channels, shared),
-            cpal::SampleFormat::I16 => input::<i16>(&device, &config, channels, shared),
-            cpal::SampleFormat::U16 => input::<u16>(&device, &config, channels, shared),
-            cpal::SampleFormat::I32 => input::<i32>(&device, &config, channels, shared),
-            cpal::SampleFormat::U8 => input::<u8>(&device, &config, channels, shared),
-            cpal::SampleFormat::I8 => input::<i8>(&device, &config, channels, shared),
-            cpal::SampleFormat::F64 => input::<f64>(&device, &config, channels, shared),
+            cpal::SampleFormat::F32 => input::<f32>(&device, config, channels, shared),
+            cpal::SampleFormat::I16 => input::<i16>(&device, config, channels, shared),
+            cpal::SampleFormat::U16 => input::<u16>(&device, config, channels, shared),
+            cpal::SampleFormat::I32 => input::<i32>(&device, config, channels, shared),
+            cpal::SampleFormat::U8 => input::<u8>(&device, config, channels, shared),
+            cpal::SampleFormat::I8 => input::<i8>(&device, config, channels, shared),
+            cpal::SampleFormat::F64 => input::<f64>(&device, config, channels, shared),
             _ => bail!(t!("voice-note-no-microphone")),
         }
         .context(t!("voice-note-no-microphone"))?;
@@ -610,10 +610,10 @@ mod desktop {
 
     fn input<T>(
         device: &cpal::Device,
-        config: &cpal::StreamConfig,
+        config: cpal::StreamConfig,
         channels: usize,
         shared: &Arc<Shared>,
-    ) -> std::result::Result<cpal::Stream, cpal::BuildStreamError>
+    ) -> std::result::Result<cpal::Stream, cpal::Error>
     where
         T: cpal::SizedSample,
         f32: cpal::FromSample<T>,
@@ -724,10 +724,14 @@ mod desktop {
             for _ in heard {}
             return Ok(());
         }
-        let mut stream = rodio::OutputStreamBuilder::open_default_stream()?;
+        let mut stream = rodio::DeviceSinkBuilder::open_default_sink()?;
         stream.log_on_drop(false);
-        let sink = rodio::Sink::connect_new(stream.mixer());
-        let source = rodio::buffer::SamplesBuffer::new(1, PLAY_RATE, clip.samples);
+        let sink = rodio::Player::connect_new(stream.mixer());
+        let source = rodio::buffer::SamplesBuffer::new(
+            rodio::nz!(1),
+            const { std::num::NonZero::new(PLAY_RATE).unwrap() },
+            clip.samples,
+        );
         sink.append(source.clone());
         if !from.is_zero() {
             let _ = sink.try_seek(from);

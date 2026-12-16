@@ -59,9 +59,8 @@ anyrender = "0.16"
 # painted by Blitz as the reader shows it, written as vector PDF pages with
 # its fonts (subset) and images.
 krilla = { version = "0.8", default-features = false, features = ["raster-images"] }
-# Fonts' character maps, so text in those PDFs can be copied and searched;
-# the version krilla uses.
-skrifa = "0.42"
+# Fonts' character maps, so text in those PDFs can be copied and searched.
+skrifa = "0.50"
 anyrender_vello_cpu = { version = "0.20", default-features = false }
 peniko = "0.6"
 # The font collection the HTML reader shares across emails (see
@@ -88,8 +87,8 @@ cursor-icon = "1"
 directories = "6"
 # IMAP COMPRESS=DEFLATE (RFC 4978): raw deflate over the TLS stream.
 flate2 = "1"
-# CCITT fax (G3/G4) images in scanned PDFs, for OCR (already in the tree, through `tiff`).
-fax = "0.2"
+# CCITT fax (G3/G4) images in scanned PDFs, for OCR.
+fax = "0.3"
 futures = "0.3"
 data-url = "0.3"
 keyboard-types = "0.8"
@@ -119,9 +118,22 @@ hmac = "0.13"
 # `sync`: the channel that feeds an attachment to Proton Drive's upload
 # (sync/proton/drive.rs) as it is read.
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "net", "time"] }
-imap = "2.4"
-# Parses responses that imap 2.4 cannot (CONDSTORE SELECT, Gmail ids, extensions); patched below.
-imap-proto = "=0.10.2"
+# IMAP's protocol flows (literals, AUTHENTICATE, IDLE) without I/O, run
+# over Picacho's own stream (sync/imap_session.rs); patched below.
+imap-next = { version = "=0.3.4", default-features = false }
+# Frames and reads IMAP replies (imap-codec, its types in imap-types);
+# patched below for the extension data Picacho asks for.
+imap-codec = { version = "=2.0.0-alpha.10", features = [
+    "ext_condstore_qresync",
+    "ext_id",
+    "ext_metadata",
+    "ext_namespace",
+    "ext_status_size",
+    "ext_utf8",
+    "quirk_crlf_relaxed",
+    "tag_generator",
+] }
+imap-types = "=2.0.0-alpha.8"
 # Keyring 4's default features (its `v1` set, left on here) keep keyring 3's
 # stores: Keychain, Credential Manager and the Secret Service, which finds
 # items saved by keyring 3 by service and user.
@@ -147,12 +159,12 @@ syntect = { version = "5.3", default-features = false, features = ["default-synt
 # writes is rasterized with resvg (below). No chemistry (`chem`).
 mathra = { version = "1.12", default-features = false }
 # Pasting with formatting: copied HTML becomes the composer's Markdown.
-htmd = "0.7"
-# The formatted composer's document read from HTML (manage/richtext): drafts
-# written in other apps, pasted formatting, signatures. The versions htmd
-# already links.
+htmd = "0.8"
+# Mail's and the formatted composer's HTML read into a tree of Picacho's
+# own (manage/html_tree.rs): drafts written in other apps, pasted
+# formatting, signatures, messages to print, translate or summarize. The
+# version htmd already links.
 html5ever = "0.40"
-markup5ever_rcdom = "0.40"
 # Moving by characters and words in the formatted composer.
 unicode-segmentation = "1"
 md-5 = "0.11"
@@ -170,8 +182,9 @@ tar = { version = "0.4", default-features = false }
 # Finding a forwarded original in an outgoing message (already a
 # dependency of several crates here).
 memchr = "2"
-# Attachment content types from their file names.
-mime_guess = "2"
+# Attachment content types from their file names: the maintained fork of
+# mime_guess, with a current table.
+new_mime_guess = "4"
 # The public suffix list: a trusted link site is never a shared suffix such
 # as blogspot.com, whose subdomains belong to different people.
 psl = "2"
@@ -206,12 +219,12 @@ x509-parser = "0.18"
 # `tls-cipher`: its connection observer (`api::observe`, fed to
 # sync/health.rs for Settings → Developer → Sync Diagnostics) hears each
 # connection's cipher suite through the patched reqwest below.
-protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "e220b6d0bf0da8466a2bdaa20db075dc51cca451", features = ["tls-cipher"] }
+protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "44e6f0850cd615e4147d36df1c48410743c8b40f", features = ["tls-cipher"] }
 # Tuta Mail through Tuta's API (sync/tuta.rs): sign-in, keys, mail sets,
 # mails, sending. The same repository's other crate; its IMAP/SMTP
 # listeners are not started. `tls-cipher`: its connection observer hears
 # each HTTPS connection's cipher suite through the patched reqwest.
-safe_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "e220b6d0bf0da8466a2bdaa20db075dc51cca451", features = ["tls-cipher"] }
+safe_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "44e6f0850cd615e4147d36df1c48410743c8b40f", features = ["tls-cipher"] }
 # Picacho's own FCM connection to a self-hosted push relay's Firebase
 # project, where no other push service reaches the device
 # (sync/relay_fcm.rs): the same crate and revision Proton's push uses, with
@@ -241,7 +254,7 @@ boa_engine = { version = "0.22", default-features = false }
 # The proxy settings reqwest follows (`system-proxy`), read the same way, so
 # email images can tell a corporate proxy from a local address
 # (display/html/resources.rs).
-hyper-util = { version = "0.1.21", default-features = false, features = ["client-proxy", "client-proxy-system", "client-legacy", "tokio"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["client-proxy", "client-proxy-system", "client-legacy", "tokio"] }
 # The connector layer that checks web connections against Settings →
 # Network → Certificates' exceptions (sync/trust/http.rs): the traits
 # reqwest's `connector_layer` takes, the versions it already links.
@@ -491,14 +504,14 @@ webauthn-authenticator-rs = { version = "0.6.3", features = ["usb", "cable"] }
 # Wayland's data-control protocol where the compositor has it, else X11.
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 # Notification sounds Picacho plays itself (manage/sounds.rs): its built-in
-# tones and chosen sound files. Already built for Proton's push receiver,
-# with these formats; phones leave notification sounds to the system.
+# tones and chosen sound files, with these formats; phones leave
+# notification sounds to the system.
 # Windows' read-aloud voices are played with it too (WAVs, synthesized by
 # WinRT: manage/speech/engine/windows.rs).
-rodio = { version = "0.21", default-features = false, features = ["playback", "wav", "vorbis", "mp3", "flac", "mp4"] }
+rodio = { version = "0.23", default-features = false, features = ["playback", "wav", "vorbis", "mp3", "flac", "mp4"] }
 # Recording voice notes from the microphone (manage/voice_note.rs); the
 # version rodio already links.
-cpal = "0.16"
+cpal = "0.18"
 # The binary's allocator under `LimitedAllocator` (sync/proxy/pac.rs): Rust's
 # allocations go to mimalloc, not the system's; C libraries keep malloc.
 # Microsoft's own bindings, in the C library's repository (contrib/rust),
@@ -526,7 +539,7 @@ spellbook = "0.4"
 [target.'cfg(target_os = "android")'.dependencies]
 # GPUI's Android platform: the window, input, text and wgpu renderer.
 # `vibration`: haptic feedback for the phone presentation's gestures.
-gpui-mobile = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803", default-features = false, features = ["vibration"] }
+gpui-mobile = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd", default-features = false, features = ["vibration"] }
 android-activity = { version = "0.6", features = ["native-activity"] }
 android_logger = "0.15"
 log = "0.4"
@@ -556,7 +569,7 @@ async-trait = "0.1"
 # GPUI's iOS platform: the UIKit window, touch and keyboard input, Core Text
 # and the wgpu (Metal) renderer. The Xcode host app is packaging/ios.
 # `vibration`: haptic feedback for the phone presentation's gestures.
-gpui-mobile = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803", default-features = false, features = ["vibration"] }
+gpui-mobile = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd", default-features = false, features = ["vibration"] }
 log = "0.4"
 # keyring's own Entry has no iOS store; credentials go to the app's
 # Keychain (Protected Data) through keyring-core directly (manage/store.rs).
@@ -592,22 +605,23 @@ libc = "0.2"
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2-local-authentication = { version = "0.3", default-features = false, features = ["std", "block2", "LAContext", "LABiometryType", "LAError"] }
 block2 = "0.6"
+# Use Apple Accelerate (AMX/BLAS) for Candle's CPU float matmuls on Apple devices.
+candle-core = { version = "0.11", default-features = false, features = ["accelerate"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# Debug builds only: the development driver captures the app's own window.
-core-graphics = "0.24"
-# Debug builds only: the development driver sends the window real mouse events.
-objc = "0.2"
-# Local AI runs its models with Core ML.
+# Debug builds only: the development driver captures the app's own window
+# and sends it real mouse events (display/devdriver.rs).
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGDataProvider", "CGEvent", "CGEventTypes", "CGImage", "CGWindow"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFData"] }
 objc2 = "0.6"
 # NSApplication and NSDockTile: the unread count on the Dock icon (display/badge).
+# NSEvent and NSWindow: the development driver's mouse events.
 # NSPasteboard: copied sign-in codes, concealed and kept to this Mac
 # (display/secret_clipboard.rs).
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSWorkspace", "NSPrintInfo", "NSPrintOperation", "NSView", "NSResponder", "NSGraphicsContext", "NSSpellChecker", "NSApplication", "NSDockTile"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSWorkspace", "NSPrintInfo", "NSPrintOperation", "NSView", "NSResponder", "NSGraphicsContext", "NSSpellChecker", "NSApplication", "NSApplicationScripting", "NSDockTile", "NSEvent", "NSWindow", "objc2-core-graphics"] }
 # iCloud Drive's links for large attachments (manage/cloud/icloud.rs):
 # NSFileManager's publishing, with its expiration date.
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSRange", "NSBundle", "NSData", "NSDate", "NSDictionary", "NSError", "NSFileManager", "NSString", "NSURL", "NSValue", "NSObject"] }
-objc2-core-ml = { version = "0.3", default-features = false, features = ["std", "MLModel", "MLModel_MLModelCompilation", "MLFeatureProvider", "MLDictionaryFeatureProvider", "MLMultiArray", "MLFeatureValue", "MLModelConfiguration"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSRange", "NSBundle", "NSData", "NSDate", "NSDictionary", "NSError", "NSFileManager", "NSString", "NSURL", "NSValue", "NSObject", "NSSet"] }
 # Standard error into the log file (manage/paths.rs).
 libc = "0.2"
 # Reading mail aloud (manage/speech/engine/macos.rs): AVSpeechSynthesizer,
@@ -615,9 +629,9 @@ libc = "0.2"
 # linked), so it needs no Swift library of its own.
 objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVSpeechSynthesis"] }
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
-# Notifications (display/notify/macos.rs) through NSUserNotificationCenter,
-# answered by callback rather than a waiting thread each (patched, below).
-mac-notification-sys = "0.6.16"
+# Notifications (display/notify/macos.rs) through UNUserNotificationCenter:
+# clicks and buttons reach its delegate, with no thread waiting on each.
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationAction", "UNNotificationAttachment", "UNNotificationCategory", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSound", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 
 [target.'cfg(windows)'.dependencies]
 # Notifications (display/notify/toast.rs): toasts whose clicks and buttons
@@ -631,9 +645,8 @@ openssl = { version = "0.10", features = ["vendored"] }
 # SQLCipher's crypto from that same built-in OpenSSL.
 rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
 # display/windows.rs: the AppUserModelID, the delay-loaded DLLs' checks,
-# the animations setting and the data directory's access list. The
-# versions GPUI and keyring already use.
-windows-sys = { version = "0.61", features = [
+# the animations setting and the data directory's access list.
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Security",
     # Kerberos sign-in through SSPI (sync/gss.rs).
@@ -663,18 +676,18 @@ windows-sys = { version = "0.61", features = [
     "Win32_NetworkManagement_IpHelper",
 ] }
 # The app lock's Windows Hello prompt (display/biometric/windows_hello.rs)
-# waits on WinRT operations; the version `windows` already uses.
-windows-future = "0.3"
-windows-registry = "0.6"
+# waits on WinRT operations; the version of `windows` below.
+windows-future = "0.101"
+windows-registry = "0.101"
 # Spelling in the formatted composer (manage/spelling.rs): Windows' spell
-# checking API. The version GPUI already uses.
+# checking API.
 # Printing (display/html/print_windows.rs): the print dialog, Windows.Data.Pdf,
 # Direct2D's XPS print control and GDI. Windows Search's crawl scope
 # (manage/system_search/windows_search.rs). The unread count on the taskbar
 # buttons (display/badge/taskbar.rs): ITaskbarList3's overlay icon, the
 # windows' subclasses and their DPI. The app lock's Windows Hello prompt
 # (display/biometric/windows_hello.rs).
-windows = { version = "0.62", features = [
+windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_System_Com",
@@ -768,31 +781,28 @@ async-io = "2"
 # (`scripts/check-patches.sh`, which also refuses a git dependency
 # without a `rev`).
 # The HTML reader needs blitz-dom's `set_media_device_pixel_ratio` (0007).
-blitz-dom =  { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
+blitz-dom =  { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
 # Inline boxes paint gradient backgrounds (emails' dark styles); SVG images
 # are drawn in layers the dark recoloring recognizes (`is_image_layer`).
-blitz-paint = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
+blitz-paint = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
 # ToCss error inference with GPUI's log/serde feature.
-stylo_derive = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
-# Parses Gmail's X-GM-MSGID and thread ids, OBJECTID, PREVIEW, SAVEDATE,
-# BINARY, ESEARCH, SORT, THREAD and QRESYNC's VANISHED (its patch 0004),
-# and STATUS's MAILBOXID, for renames seen in the listing (patch 0012);
-# literals in extension replies, STATUS's APPENDLIMIT, any METADATA entry
-# and FETCH's ANNOTATION (patches 0008-0011); Outlook's -1 for a size or
-# line count it doesn't know in BODYSTRUCTURE (patch 0013).
-imap-proto = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
-# Reads each response whole, by its literals' sizes, and parses it once:
-# upstream parsed it again after every line, which a reply with many
-# literals made take hours (its patch 0001). A response that doesn't parse
-# is an error once the rest of the reply is read, so the connection can
-# still be used (patch 0002).
-imap = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
+stylo_derive = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
+# Gmail's X-GM-MSGID, X-GM-THRID and X-GM-LABELS, OBJECTID's EMAILID and
+# THREADID, PREVIEW, SAVEDATE and ANNOTATION FETCH items; STATUS's
+# MAILBOXID and APPENDLIMIT (imap-types and imap-codec patches 0001-0005).
+# imap-codec also reads LIST's extended data (0006) and UIDONLY's UIDFETCH
+# (0007).
+imap-types = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
+imap-codec = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
+# Commands Picacho encodes itself (0001); a literal refused with NO ends its
+# command (0002); each response's bytes as the server sent them (0003).
+imap-next = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
 # Maximized windows' content is no longer a resize edge. Inputs align
 # their text to the start of a right-to-left (mirrored) window.
-gpui-component = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
+gpui-component = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
 # The arrow keys move the way they point in right-to-left text (by the
 # text's own direction, else the window's).
-gpui-base = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
+gpui-base = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
 # Backdrop blur (`Window::paint_backdrop_blur`), drawn by the wgpu renderer
 # (Linux), for the closing cover. Right-to-left layouts (mirrored, for
 # Arabic, Hebrew, Persian and Urdu) and bidirectional text: wrapped in the
@@ -802,20 +812,16 @@ gpui-base = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943
 # screen readers), and test windows that act as a screen reader (patch 0003).
 # Live regions (`aria_live`, `aria_atomic`, `aria_busy`) for announcements
 # of notices, sync progress and errors (display/announce.rs, patch 0004).
-gpui-pre =  { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
-gpui-pre-wgpu =  { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
+gpui-pre =  { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
+gpui-pre-wgpu =  { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
 # Right-to-left text on Windows: a paragraph that starts right to left is
 # laid out right to left, and right-to-left runs' glyphs are placed from
 # their right edge (upstream drew them left to right, reversing words).
-gpui-pre-windows = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
-# Notifications answered by a callback (`send_notification_with_handler`)
-# rather than a thread blocked on each until it's clicked or dismissed,
-# with at most `MAX_HANDLERS` kept (its patch 0001; display/notify/macos.rs).
-mac-notification-sys = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
+gpui-pre-windows = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
 # Security keys' `hmac-secret` extension (CTAP 2.1 §12.5) on makeCredential
 # and getAssertion, for unlocking the app lock and the encrypted database's
 # key with a security key (sync/fido_secret.rs; its patch 0001).
-webauthn-authenticator-rs = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
+webauthn-authenticator-rs = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
 # The attachment preview's PDF renderer (manage/preview/pdf.rs), held to
 # limits a PDF from mail can't talk it out of: each stream's decoded size
 # and each image's pixels (`hayro_syntax::limits`, set by Picacho), checked
@@ -823,23 +829,23 @@ webauthn-authenticator-rs = { git = "https://github.com/pinaltech/Picacho-Patche
 # glyphs and outlines, each kept to a number of entries (their patch 0001).
 # JBIG2 decodes are held to hayro-jbig2's own memory limit, which
 # hayro-syntax's `set_max_image_pixels` sets.
-hayro-syntax = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
-hayro-interpret = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
-hayro = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
+hayro-syntax = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
+hayro-interpret = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
+hayro = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
 # The TLS version and cipher suite each connection's handshake settled on
 # (`negotiated_protocol`, `negotiated_cipher`), for Settings → Diagnostics
 # (sync/health.rs); on Windows through schannel's own patch 0001.
-native-tls = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
-schannel = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
+native-tls = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
+schannel = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
 # The same for web connections (JMAP, Exchange, CalDAV, CardDAV): its
 # `TlsInfo` says the version (`version`, which native-tls left unset) and
 # the cipher suite (`cipher`) each connection settled on.
-reqwest = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
+reqwest = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
 
 # PAC files' JavaScript engine (sync/proxy/pac.rs): ICU4X 2.4 accepted
 # (upstream pins ~2.3), the version parley (Blitz) needs, so there is one.
-boa_engine = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
-boa_parser = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
+boa_engine = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
+boa_parser = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
 
 # Proton push notifications: Android messaging tokens registered against
 # their Firebase installation (see the folder's README). A [patch] only
@@ -847,5 +853,7 @@ boa_parser = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e194
 # protected_email_bridge.
 
 [patch."https://github.com/agusibrahim/fcm_receiver.rs"]
-fcm_receiver_rs = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
+# Without its unused rodio (patch 0003), whose ALSA link held Picacho's own
+# rodio and cpal back.
+fcm_receiver_rs = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
 

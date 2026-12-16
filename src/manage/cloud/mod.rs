@@ -159,7 +159,7 @@ const ATTR_CHAR: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMER
 
 /// The content type a file named `name` is served with.
 pub(crate) fn content_type(name: &str) -> String {
-    mime_guess::from_path(name)
+    new_mime_guess::from_path(name)
         .first_raw()
         .unwrap_or("application/octet-stream")
         .to_owned()

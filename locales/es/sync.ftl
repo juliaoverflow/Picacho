@@ -504,6 +504,10 @@ sync-imap-doesnt-offer-kerberos-sign-in-auth = { $host } no ofrece inicio de ses
 sync-imap-offers-no-sign-in-method-picacho = { $host } no ofrece ningún método de inicio de sesión que admita Picacho.
 
 sync-imap-imap-authentication-failed = Falló la autenticación IMAP
+sync-imap-session-cant-send-command = No se puede enviar ese comando al servidor.
+sync-imap-session-idle-refused = El servidor se negó a esperar correo nuevo (IDLE).
+sync-imap-session-cant-send-sign-in = No se puede enviar el nombre de inicio de sesión o la contraseña a este servidor.
+sync-imap-session-sign-in-too-many-steps = El inicio de sesión requirió demasiados pasos.
 
 sync-imap-the-server-refused-the-token = El servidor rechazó el token ({ $reason })
 
@@ -1761,7 +1765,6 @@ sync-smtp-encrypted-mail-with-bcc-cant-be = El correo cifrado con Cco no se pued
 
 sync-stream-mail-server-response-exceeds-the-32 = La respuesta del servidor de correo supera el límite de 32 MB por comando de sesión
 
-sync-stream-the-server-closed-the-connection-during = El servidor cerró la conexión durante un comando.
 
 sync-stream-compressed-imap-stream = Flujo IMAP comprimido: { $error }
 

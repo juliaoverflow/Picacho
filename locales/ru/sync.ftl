@@ -498,6 +498,10 @@ sync-imap-doesnt-offer-kerberos-sign-in-auth = { $host } не предлагае
 sync-imap-offers-no-sign-in-method-picacho = { $host } не предлагает способа входа, который поддерживает Picacho.
 
 sync-imap-imap-authentication-failed = Не удалась аутентификация IMAP
+sync-imap-session-cant-send-command = Не удалось отправить эту команду серверу.
+sync-imap-session-idle-refused = Сервер отказался ждать новую почту (IDLE).
+sync-imap-session-cant-send-sign-in = Не удалось отправить этому серверу имя для входа или пароль.
+sync-imap-session-sign-in-too-many-steps = Вход занял слишком много шагов.
 
 sync-imap-the-server-refused-the-token = Сервер отклонил токен ({ $reason })
 
@@ -1714,7 +1718,6 @@ sync-smtp-encrypted-mail-with-bcc-cant-be = Зашифрованную почт�
 
 sync-stream-mail-server-response-exceeds-the-32 = Ответ почтового сервера превышает ограничение в 32 МБ для команд сеанса
 
-sync-stream-the-server-closed-the-connection-during = Сервер закрыл соединение во время выполнения команды.
 
 sync-stream-compressed-imap-stream = Сжатый поток IMAP: { $error }
 

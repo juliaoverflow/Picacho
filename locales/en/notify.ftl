@@ -35,8 +35,6 @@ notify-calendar = Calendar
 
 notify-open = Open
 
-notify-actions = Actions
-
 # Buttons on a new message's notification.
 notify-mark-as-read = Mark as Read
 

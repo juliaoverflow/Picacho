@@ -1353,8 +1353,7 @@ mod tests {
     use crate::manage::local_ai::runtime::NativeModel;
 
     fn model() -> NativeModel {
-        NativeModel::load(&super::super::test_model(super::super::OTP_NATIVE.file))
-            .expect("the OTP model")
+        NativeModel::load(&super::super::test_model(super::super::OTP.file)).expect("the OTP model")
     }
 
     #[test]

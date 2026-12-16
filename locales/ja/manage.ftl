@@ -612,19 +612,11 @@ manage-large-this-attachment-is-too-large = この添付ファイルは大きす
 
 manage-large-the-attachments-encoding-is-damaged = 添付ファイルのエンコードが破損しています
 
-manage-local-ai-coreml-core-ml-gave-no-compiled-model = Core ML がコンパイル済みモデルを返しませんでした
-
-manage-local-ai-coreml-core-ml-input-has-the-wrong = Core ML の入力のサイズが正しくありません
-
-manage-local-ai-coreml-core-ml-gave-no-probability = Core ML が確率を返しませんでした
-
 manage-local-ai-the-downloaded-model-isnt-the-published = ダウンロードしたモデルが公開されているものではないため、インストールしませんでした。
 
 manage-local-ai-the-isnt-published-yet-and-isnt = { $model }はまだ公開されておらず、インストール元の { $path } もありません（models/{ $id }/train.py でトレーニングしてください）
 
 manage-local-ai-isnt-installed = { $label } はインストールされていません。
-
-manage-local-ai-core-ml-couldnt-load-the-model = Core ML がモデルを読み込めませんでした
 
 manage-local-ai-the-model-has-no-threshold = モデルにしきい値がありません
 

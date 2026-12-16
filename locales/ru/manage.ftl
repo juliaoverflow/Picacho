@@ -622,19 +622,11 @@ manage-large-this-attachment-is-too-large = Это вложение слишко
 
 manage-large-the-attachments-encoding-is-damaged = Кодировка вложения повреждена
 
-manage-local-ai-coreml-core-ml-gave-no-compiled-model = Core ML не вернул скомпилированную модель
-
-manage-local-ai-coreml-core-ml-input-has-the-wrong = Входные данные Core ML имеют неверный размер
-
-manage-local-ai-coreml-core-ml-gave-no-probability = Core ML не вернул вероятность
-
 manage-local-ai-the-downloaded-model-isnt-the-published = Загруженная модель не совпадает с опубликованной, поэтому она не была установлена.
 
 manage-local-ai-the-isnt-published-yet-and-isnt = Модель «{ $model }» ещё не опубликована, а { $path }, откуда её можно установить, нет (обучите её с помощью models/{ $id }/train.py)
 
 manage-local-ai-isnt-installed = «{ $label }» не установлена.
-
-manage-local-ai-core-ml-couldnt-load-the-model = Core ML не удалось загрузить модель
 
 manage-local-ai-the-model-has-no-threshold = У модели нет порога
 

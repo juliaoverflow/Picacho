@@ -154,6 +154,8 @@ fn open(release: &mut dyn FnMut()) -> anyhow::Result<()> {
     // what earlier versions kept elsewhere moved into it.
     manage::paths::prepare();
     manage::paths::start_log("picacho");
+    #[cfg(target_os = "macos")]
+    display::notify::install();
     // The background process opens the window on the directory it used, and
     // direct launches may pass `mailto:` links or `.eml`/`.msg` files, and
     // name a profile (`--profile`) or ask for the Profile Manager.

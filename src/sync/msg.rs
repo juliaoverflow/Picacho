@@ -915,7 +915,7 @@ fn parsed_from_mapi(msg: &MapiMessage, depth: usize) -> ParsedMsg {
                     .map(|s| s.trim().to_owned())
                     .filter(|s| !s.is_empty())
                     .unwrap_or_else(|| {
-                        mime_guess::from_path(&name)
+                        new_mime_guess::from_path(&name)
                             .first_or_octet_stream()
                             .essence_str()
                             .to_owned()

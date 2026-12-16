@@ -819,7 +819,7 @@ fn message_of(
                 .filter(|m| m.contains('/') && m.is_ascii() && !m.contains(['\r', '\n', ';']))
                 .map(str::to_owned)
                 .unwrap_or_else(|| {
-                    mime_guess::from_path(&file_name)
+                    new_mime_guess::from_path(&file_name)
                         .first_or_octet_stream()
                         .essence_str()
                         .to_owned()

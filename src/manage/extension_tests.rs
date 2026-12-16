@@ -149,7 +149,12 @@ fn capable_server_extensions_are_used() -> Result<()> {
                 let upper = command.to_ascii_uppercase();
                 seen.push(command.clone());
                 if upper.starts_with("LOGIN") {
-                    assert!(command.starts_with("LOGIN \"qa-user\""), "{command}");
+                    // An atom or a quoted string: the account's user name.
+                    assert!(
+                        command.starts_with("LOGIN qa-user ")
+                            || command.starts_with("LOGIN \"qa-user\""),
+                        "{command}"
+                    );
                 } else if upper == "CAPABILITY" {
                     p.send("* CAPABILITY IMAP4rev1 ID COMPRESS=DEFLATE NAMESPACE QUOTA ACL SPECIAL-USE APPENDLIMIT=100000\r\n");
                 } else if upper.starts_with("ID ") {
@@ -163,7 +168,7 @@ fn capable_server_extensions_are_used() -> Result<()> {
                 } else if upper.starts_with("LIST") {
                     // SPECIAL-USE's attributes come in the plain listing;
                     // RETURN needs LIST-EXTENDED, which this server lacks.
-                    assert_eq!(command, "LIST \"\" *");
+                    assert_eq!(command, "LIST \"\" \"*\"");
                     p.send("* LIST (\\HasChildren) \".\" INBOX\r\n");
                     p.send("* LIST (\\Sent) \".\" \"INBOX.Sent\"\r\n");
                     p.send("* LIST () \".\" \"INBOX.Receipts\"\r\n");
@@ -1611,8 +1616,8 @@ fn listing_fixture(capabilities: &'static str) -> Result<()> {
 }
 
 /// A server offering UIDONLY (RFC 9586) has it turned on where the IMAP
-/// parser reads its UIDFETCH replies (Picacho-Patches' imap-proto patch
-/// 0006), and not otherwise: sync, flag changes and deletion work either
+/// parser reads its UIDFETCH replies (Picacho-Patches' imap-codec patch
+/// 0007), and not otherwise: sync, flag changes and deletion work either
 /// way, never naming a message by sequence number.
 #[test]
 fn uidonly_is_enabled_only_where_uidfetch_is_read() -> Result<()> {
@@ -1984,7 +1989,7 @@ fn newer_extensions_save_round_trips() -> Result<()> {
     )?;
     assert_eq!((moved.done, moved.skipped, moved.marked_deleted), (3, 0, 1));
     // No QUOTA: the space every mailbox takes, without a limit, where the
-    // IMAP parser reads STATUS=SIZE (Picacho-Patches imap-proto 0007).
+    // IMAP parser reads STATUS=SIZE (imap-codec's `ext_status_size`).
     // Before it, nothing is shown, and nothing else fails.
     match b.quota(&a)? {
         Some(q) => assert_eq!((q.used_kib, q.limit_kib), (4, 0), "1 + 1 + 2 KiB"),
@@ -2164,8 +2169,8 @@ fn rev2_multisearch_within_and_fuzzy() -> Result<()> {
     Ok(())
 }
 
-/// Extension replies with literals (RFC 9051 §4.3) are read by the parser
-/// (imap-proto 0008): a NAMESPACE prefix sent as a literal is used; one
+/// Extension replies with literals (RFC 9051 §4.3) are read whole, by
+/// their literals' sizes: a NAMESPACE prefix sent as a literal is used; one
 /// with a line break inside is read too, not refused, but no mailbox can
 /// be named under it, so folders go at the top, without asking LIST "" "".
 /// A METADATA value with a line break comes through.

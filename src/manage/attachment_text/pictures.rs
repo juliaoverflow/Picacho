@@ -493,12 +493,12 @@ fn ccitt(d: &ImageDict, bytes: &[u8], inverted: bool) -> Option<Gray> {
     }
     let mut pixels: Vec<u8> = Vec::with_capacity(usize::from(width) * usize::from(height));
     let mut lines = 0usize;
-    let mut line = |transitions: &[u16]| {
+    let mut line = |transitions: &[u32]| {
         if lines >= usize::from(height) {
             return;
         }
         lines += 1;
-        pixels.extend(fax::decoder::pels(transitions, width).map(|c| {
+        pixels.extend(fax::decoder::pels(transitions, u32::from(width)).map(|c| {
             let bit = (c == fax::Color::Black) == black_is_1;
             let gray = if bit { 255 } else { 0 };
             if inverted { 255 - gray } else { gray }
@@ -506,7 +506,7 @@ fn ccitt(d: &ImageDict, bytes: &[u8], inverted: bool) -> Option<Gray> {
     };
     let bytes = bytes.iter().copied();
     if k < 0 {
-        fax::decoder::decode_g4(bytes, width, Some(height), &mut line)?;
+        fax::decoder::decode_g4(bytes, u32::from(width), Some(u32::from(height)), &mut line)?;
     } else if k == 0 {
         // A damaged or unended run still gives the rows before.
         let _ = fax::decoder::decode_g3(bytes, &mut line);

@@ -39,8 +39,6 @@ notify-calendar = Календарь
 
 notify-open = Открыть
 
-notify-actions = Действия
-
 notify-mark-as-read = Прочитано
 
 notify-archive = В архив

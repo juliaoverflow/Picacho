@@ -126,7 +126,6 @@ static CATALOG: LazyLock<(Vec<&'static Model>, Vec<Pair>)> = LazyLock::new(|| {
                 installed: leak(format!("{}/{file}", super::TRANSLATION_DIR)),
                 sha256: leak(l.sha256),
                 size: l.size,
-                dim: 0,
                 threshold: 0.,
             }))
         })

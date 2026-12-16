@@ -35,6 +35,7 @@
 pub use super::shared::Gone;
 use super::shared::{GONE_FOR_MS, ListKind, Stampable, Stamped, now_ms};
 use super::*;
+use crate::sync::imap_session::ImapError;
 
 /// A sent message waited on for a reply.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -740,7 +741,7 @@ impl Backend {
                     let mut uids: Vec<u32> = match c.uid_search(&criteria) {
                         Ok(uids) => uids.into_iter().collect(),
                         // A server that can't search headers: nothing learned.
-                        Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => continue,
+                        Err(ImapError::No(_) | ImapError::Bad(_)) => continue,
                         Err(e) => return Err(e.into()),
                     };
                     if uids.is_empty() {

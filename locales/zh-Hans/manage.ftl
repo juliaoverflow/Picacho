@@ -652,14 +652,6 @@ manage-large-this-attachment-is-too-large = 这个附件太大。
 
 manage-large-the-attachments-encoding-is-damaged = 附件的编码已损毁
 
-## src/manage/local_ai/coreml.rs
-
-manage-local-ai-coreml-core-ml-gave-no-compiled-model = Core ML 未提供编译后的模型
-
-manage-local-ai-coreml-core-ml-input-has-the-wrong = Core ML 的输入大小不正确
-
-manage-local-ai-coreml-core-ml-gave-no-probability = Core ML 未提供概率
-
 ## src/manage/local_ai/mod.rs
 
 manage-local-ai-the-downloaded-model-isnt-the-published = 下载的模型与已发布的版本不符，因此未安装。
@@ -667,8 +659,6 @@ manage-local-ai-the-downloaded-model-isnt-the-published = 下载的模型与已�
 manage-local-ai-the-isnt-published-yet-and-isnt = { $model }尚未发布，且 { $path } 不存在，无法从该处安装（请使用 models/{ $id }/train.py 训练）
 
 manage-local-ai-isnt-installed = { $label } 尚未安装。
-
-manage-local-ai-core-ml-couldnt-load-the-model = Core ML 无法加载模型
 
 manage-local-ai-the-model-has-no-threshold = 模型没有门槛值
 

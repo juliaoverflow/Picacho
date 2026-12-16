@@ -972,7 +972,7 @@ impl MailApp {
                 let mime = if !a.mime.is_empty() && a.mime != "application/octet-stream" {
                     a.mime.clone()
                 } else {
-                    mime_guess::from_path(&a.name)
+                    new_mime_guess::from_path(&a.name)
                         .first_or_octet_stream()
                         .essence_str()
                         .to_owned()

@@ -922,9 +922,9 @@ impl Backend {
         self.with_imap(a, |c| {
             let remote = remote_name(c.names(false)?, a, mailbox)?;
             let wire = c.wire(&remote);
-            let flags: Vec<Vec<imap::types::Flag<'static>>> =
+            let flags: Vec<Vec<imap_types::flag::Flag<'static>>> =
                 raws.iter().map(Imported::flags).collect();
-            let items: Vec<(&[u8], &[imap::types::Flag<'_>], Arrived)> = raws
+            let items: Vec<(&[u8], &[imap_types::flag::Flag<'_>], Arrived)> = raws
                 .iter()
                 .zip(&flags)
                 .map(|(m, f)| (&m.raw[..], &f[..], m.received))
@@ -1040,8 +1040,8 @@ impl Imported {
     }
     /// APPEND's flags. `\Deleted` is never set: on the server it would
     /// let the next expunge remove mail the person kept.
-    fn flags(&self) -> Vec<imap::types::Flag<'static>> {
-        use imap::types::Flag;
+    fn flags(&self) -> Vec<imap_types::flag::Flag<'static>> {
+        use imap_types::flag::Flag;
         let s = self.status;
         [
             (self.read(), Flag::Seen),
@@ -1331,7 +1331,7 @@ mod tests {
     /// Status and X-Status give the flags an import sets; D is not one.
     #[test]
     fn status_headers_give_the_import_flags() {
-        use imap::types::Flag;
+        use imap_types::flag::Flag;
         let item = |headers: &str| {
             Imported::from(MboxMessage {
                 raw: format!("{headers}Subject: x\r\n\r\nx\r\n").into_bytes(),

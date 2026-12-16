@@ -12,8 +12,6 @@
 //! its own (`SUMMARIES`, see `manage::summarize`), and searching mail by
 //! meaning beside the full-text index (`SEARCH`, see `manage::semantic`).
 pub mod categories;
-#[cfg(target_os = "macos")]
-mod coreml;
 /// multilingual-e5-small, run by Picacho, for searching mail by meaning
 /// (`manage::semantic`; the `semantic` feature).
 #[cfg(feature = "semantic")]
@@ -75,11 +73,9 @@ const MODELS_URL: &str = "https://huggingface.co";
 /// How a model is run.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    /// Scores one candidate at a time (Core ML on macOS).
+    /// Scores one candidate at a time, with Picacho's own runtime everywhere.
     Scorer,
-    /// Labels every token of a text, with Picacho's own runtime everywhere:
-    /// it runs for every keystroke, where Core ML's overhead per call would
-    /// cost more than the whole network.
+    /// Labels every token of a text, with Picacho's own runtime everywhere.
     Tagger,
     /// Translates text (OPUS-MT, `marian`), with candle everywhere.
     #[cfg_attr(not(feature = "envoy"), allow(dead_code))]
@@ -125,43 +121,17 @@ pub struct Model {
     /// directory in Picacho's source, where `train.py` writes it) rather
     /// than downloaded.
     local: bool,
-    /// What is kept in the models directory once installed: the file
-    /// itself, or (Core ML) the model compiled from it.
+    /// What is kept in the models directory once installed.
     installed: &'static str,
     sha256: &'static str,
     pub size: u64,
-    /// The features the model takes (Core ML needs the size), and the
-    /// probability from which a candidate counts.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    dim: usize,
+    /// The probability from which a candidate counts.
     pub threshold: f32,
 }
 
-/// The sign-in code model: a Core ML model on macOS, Picacho's own format
-/// elsewhere. The same network either way (see `models/otp/train.py`).
-#[cfg(target_os = "macos")]
-pub const OTP: Model = OTP_COREML;
-#[cfg(not(target_os = "macos"))]
-pub const OTP: Model = OTP_NATIVE;
-
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-const OTP_COREML: Model = Model {
-    id: "otp",
-    label: "Sign-in code model",
-    features: &["Hide sign-in codes"],
-    repo: "pinaltech/veil-otp",
-    revision: "main",
-    kind: Kind::Scorer,
-    file: "otp-v2.mlmodel",
-    local: false,
-    installed: "otp-v2.mlmodelc",
-    sha256: "6fdb940c2ec3eb2fb69e5d0dd410baabba06151b7818b56b54a655243906afdc",
-    size: 4_194_892,
-    dim: otp::DIM,
-    threshold: 0.5,
-};
-#[cfg_attr(target_os = "macos", allow(dead_code))]
-const OTP_NATIVE: Model = Model {
+/// The sign-in code model (see `models/otp/train.py`): the same file on
+/// every platform, run by Picacho's own runtime.
+pub const OTP: Model = Model {
     id: "otp",
     label: "Sign-in code model",
     features: &["Hide sign-in codes"],
@@ -171,9 +141,8 @@ const OTP_NATIVE: Model = Model {
     file: "otp-v2.bin",
     local: false,
     installed: "otp-v2.bin",
-    sha256: "7a08e7aa401e9f8e89d0a9c247f290230382c42c4c2a03f7b38dbeea274a89f3",
-    size: 4_194_584,
-    dim: otp::DIM,
+    sha256: "06fed09644b75c2f03f9484fe6d00f876d87d90b5325e9518dc4cb01f8498793",
+    size: 1_179_928,
     threshold: 0.5,
 };
 
@@ -191,37 +160,12 @@ pub const WHEN: Model = Model {
     installed: "tbs-v1.bin",
     sha256: "5035ed09e644033d7b53a7ea3dee558ba2099da874b0a5fc68baf2c032de0de5",
     size: 603_700,
-    dim: when::DIM,
     threshold: 0.,
 };
 
 /// Vast Parcel, the tracking number model (see `models/parcel/train.py`):
-/// a Core ML model on macOS, Picacho's own format elsewhere, the same
-/// network either way. Until it is on Hugging Face, it is installed from
-/// the files `train.py` writes in `models/parcel` (see `local_dir`).
-#[cfg(target_os = "macos")]
-pub const PARCEL: Model = PARCEL_COREML;
-#[cfg(not(target_os = "macos"))]
-pub const PARCEL: Model = PARCEL_NATIVE;
-
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-const PARCEL_COREML: Model = Model {
-    id: "parcel",
-    label: "Tracking number model",
-    features: &["Find tracking numbers"],
-    repo: "pinaltech/vast-parcel",
-    revision: "main",
-    kind: Kind::Scorer,
-    file: "parcel-v2.mlmodel",
-    local: false,
-    installed: "parcel-v2.mlmodelc",
-    sha256: "879eff48a99e95773029941ce3eb8c28787fe1b0ab3211a448f8d1e12dd547ca",
-    size: 4_194_893,
-    dim: parcel::DIM,
-    threshold: 0.5,
-};
-#[cfg_attr(target_os = "macos", allow(dead_code))]
-const PARCEL_NATIVE: Model = Model {
+/// the same file on every platform, run by Picacho's own runtime.
+pub const PARCEL: Model = Model {
     id: "parcel",
     label: "Tracking number model",
     features: &["Find tracking numbers"],
@@ -231,9 +175,8 @@ const PARCEL_NATIVE: Model = Model {
     file: "parcel-v2.bin",
     local: false,
     installed: "parcel-v2.bin",
-    sha256: "be356d4e950411be8f863f101d82afbffaed44fb7a46e30e4744dec2dbfd1cf9",
-    size: 4_194_584,
-    dim: parcel::DIM,
+    sha256: "d860456770c3b8d671a4eae89d30d7bf1e5c5475dd7b4e8950c81165b29a6c90",
+    size: 1_179_928,
     threshold: 0.5,
 };
 
@@ -252,7 +195,6 @@ pub const REPLIES: Model = Model {
     installed: "replies-v2.bin",
     sha256: "513859aa33dae62b7466ba03648ff8ccb5b2b918a9dfbcca4c3f058674c84312",
     size: 8_928_772,
-    dim: replies::DIM,
     threshold: 0.,
 };
 
@@ -271,7 +213,6 @@ pub const CATEGORIES: Model = Model {
     installed: "categories-v2.bin",
     sha256: "f5127299e74be63c14369e3f5ee62bf1ca415e2794038b7380e226e800ab7022",
     size: 4_459_064,
-    dim: categories::DIM,
     threshold: 0.,
 };
 
@@ -300,7 +241,6 @@ pub(crate) const SUMMARIES_SMALL: Model = Model {
     installed: "Qwen3-0.6B-Q4_K_M.gguf",
     sha256: "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
     size: 396_705_472,
-    dim: 0,
     threshold: 0.,
 };
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
@@ -316,7 +256,6 @@ pub(crate) const SUMMARIES_LARGE: Model = Model {
     installed: "Qwen3-1.7B-Q4_K_M.gguf",
     sha256: "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
     size: 1_107_409_472,
-    dim: 0,
     threshold: 0.,
 };
 
@@ -340,7 +279,6 @@ pub const SEARCH: Model = Model {
     installed: "multilingual-e5-small-q8_0.gguf",
     sha256: "0a34067a40f25d3149b36885faa62bee0e5284d0f9edc102acfc00e115d953e8",
     size: 131_624_960,
-    dim: 0,
     threshold: 0.,
 };
 
@@ -452,8 +390,8 @@ impl Model {
     }
 
     /// Downloads the model, checks it is exactly the published file, and
-    /// keeps it (compiled for Core ML on macOS). `received` counts the bytes
-    /// downloaded so far. Blocks; run off the main thread.
+    /// keeps it. `received` counts the bytes downloaded so far. Blocks; run
+    /// off the main thread.
     pub fn install(&self, store: &Store, received: &AtomicU64) -> Result<()> {
         lock(&INSTALLING).push(self.file);
         let installed = self.install_now(store, received);
@@ -632,28 +570,6 @@ impl Model {
         )
     }
 
-    #[cfg(target_os = "macos")]
-    fn place(&self, downloaded: &std::path::Path, target: &std::path::Path) -> Result<()> {
-        match self.kind {
-            Kind::Scorer => coreml::compile(downloaded, target),
-            Kind::Translator => {
-                self.check_translator(downloaded)?;
-                std::fs::rename(downloaded, target)?;
-                Ok(())
-            }
-            Kind::Tagger => {
-                runtime::NativeTagger::load(downloaded)?;
-                std::fs::rename(downloaded, target)?;
-                Ok(())
-            }
-            Kind::Generator | Kind::Embedder => {
-                self.check_gguf(downloaded)?;
-                std::fs::rename(downloaded, target)?;
-                Ok(())
-            }
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
     fn place(&self, downloaded: &std::path::Path, target: &std::path::Path) -> Result<()> {
         match self.kind {
             Kind::Scorer => drop(runtime::NativeModel::load(downloaded)?),
@@ -672,21 +588,12 @@ impl Model {
             path.exists(),
             t!("manage-local-ai-isnt-installed", label = self.label)
         );
-        #[cfg(target_os = "macos")]
-        let scorer: Box<dyn runtime::Scorer> = Box::new(
-            coreml::CoreMlModel::load(&path, self.dim)
-                .with_context(|| t!("manage-local-ai-core-ml-couldnt-load-the-model"))?,
+        let model = runtime::NativeModel::load(&path)?;
+        ensure!(
+            model.threshold.is_finite(),
+            t!("manage-local-ai-the-model-has-no-threshold")
         );
-        #[cfg(not(target_os = "macos"))]
-        let scorer: Box<dyn runtime::Scorer> = {
-            let model = runtime::NativeModel::load(&path)?;
-            ensure!(
-                model.threshold.is_finite(),
-                t!("manage-local-ai-the-model-has-no-threshold")
-            );
-            Box::new(model)
-        };
-        Ok(scorer)
+        Ok(Box::new(model))
     }
 
     /// Whether the translation model at `path` reads (its parts are all
@@ -1001,18 +908,10 @@ fn size_of(path: &std::path::Path) -> u64 {
 pub(crate) fn test_model(file: &str) -> PathBuf {
     use std::sync::Mutex;
     static FETCHING: Mutex<()> = Mutex::new(());
-    let model = [
-        &OTP_NATIVE,
-        &OTP_COREML,
-        &WHEN,
-        &PARCEL_NATIVE,
-        &PARCEL_COREML,
-        &REPLIES,
-        &CATEGORIES,
-    ]
-    .into_iter()
-    .find(|m| m.file == file)
-    .unwrap_or_else(|| panic!("no published model is named {file}"));
+    let model = [&OTP, &WHEN, &PARCEL, &REPLIES, &CATEGORIES]
+        .into_iter()
+        .find(|m| m.file == file)
+        .unwrap_or_else(|| panic!("no published model is named {file}"));
     let published = |path: &std::path::Path| {
         std::fs::read(path).is_ok_and(|bytes| {
             bytes.len() as u64 == model.size && hex(&Sha256::digest(&bytes)) == model.sha256
@@ -1026,7 +925,7 @@ pub(crate) fn test_model(file: &str) -> PathBuf {
     assert!(
         !model.local,
         "{} isn't published yet and the trained file isn't the one the app expects: \
-         run models/{}/train.py --coreml and update its size and digest",
+         run models/{}/train.py and update its size and digest",
         trained.display(),
         model.id
     );
@@ -1077,11 +976,9 @@ mod tests {
     #[test]
     fn models_come_from_their_repositories() {
         let all = [
-            OTP_NATIVE,
-            OTP_COREML,
+            OTP,
             WHEN,
-            PARCEL_NATIVE,
-            PARCEL_COREML,
+            PARCEL,
             REPLIES,
             CATEGORIES,
             SUMMARIES_SMALL,
@@ -1121,19 +1018,13 @@ mod tests {
     fn the_published_models_are_the_ones_the_app_expects() {
         // The files on Hugging Face (or just trained) match the sizes and
         // digests here; `test_model` checks both, downloading if needed.
-        for model in [
-            OTP_NATIVE,
-            OTP_COREML,
-            WHEN,
-            PARCEL_NATIVE,
-            PARCEL_COREML,
-            CATEGORIES,
-        ] {
+        for model in [OTP, WHEN, PARCEL, CATEGORIES] {
             let bytes = std::fs::read(test_model(model.file)).unwrap();
             assert_eq!(hex(&Sha256::digest(&bytes)), model.sha256, "{}", model.file);
             assert_eq!(bytes.len() as u64, model.size, "{}", model.file);
         }
-        assert_eq!(OTP_NATIVE.threshold, OTP_COREML.threshold);
+        runtime::NativeModel::load(&test_model(OTP.file)).unwrap();
+        runtime::NativeModel::load(&test_model(PARCEL.file)).unwrap();
         runtime::NativeTagger::load(&test_model(WHEN.file)).unwrap();
     }
 
@@ -1244,20 +1135,17 @@ mod tests {
             test_model("otp-v2.bin"),
             models_dir(&store).join("otp-v2.bin"),
         )?;
-        #[cfg(not(target_os = "macos"))]
-        {
-            assert!(OTP.is_installed(&store));
-            assert_eq!(OTP.installed_size(&store), OTP.size);
-            assert_eq!(model("otp").unwrap().id, OTP.id);
-            assert!(model("nope").is_none());
-            let detector = otp_detector(&store)?;
-            assert_eq!(
-                detector.codes("Your code", "Your verification code is 482913."),
-                ["482913"]
-            );
-            OTP.remove(&store)?;
-            assert!(!OTP.is_installed(&store));
-        }
+        assert!(OTP.is_installed(&store));
+        assert_eq!(OTP.installed_size(&store), OTP.size);
+        assert_eq!(model("otp").unwrap().id, OTP.id);
+        assert!(model("nope").is_none());
+        let detector = otp_detector(&store)?;
+        assert_eq!(
+            detector.codes("Your code", "Your verification code is 482913."),
+            ["482913"]
+        );
+        OTP.remove(&store)?;
+        assert!(!OTP.is_installed(&store));
         // An older version's file and an unfinished download go; the
         // current model stays.
         std::fs::copy(
@@ -1269,8 +1157,8 @@ mod tests {
         remove_stale(&store)?;
         assert!(!models_dir(&store).join("otp-v1.bin").exists());
         assert!(!models_dir(&store).join("otp-v2.bin.partial").exists());
-        assert!(OTP.is_installed(&store) || cfg!(target_os = "macos"));
-        assert!(installed_size(&store) > 0 || cfg!(not(target_os = "macos")));
+        assert!(OTP.is_installed(&store));
+        assert!(installed_size(&store) > 0);
         remove_all(&store)?;
         assert!(!models_dir(&store).exists());
         assert_eq!(installed_size(&store), 0);

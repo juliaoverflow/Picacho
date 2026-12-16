@@ -2645,7 +2645,7 @@ const SHARED_PICTURE_FILE_MAX: u64 = 8 * 1024 * 1024;
 /// `budget` bytes long.
 fn picture_data(path: &std::path::Path, budget: usize) -> Option<String> {
     use base64::Engine as _;
-    let mime = mime_guess::from_path(path).first_or_octet_stream();
+    let mime = new_mime_guess::from_path(path).first_or_octet_stream();
     let prefix = format!("data:{mime};base64,");
     // Checked before reading (a sealed file's contents without what
     // sealing adds), so a picture that can't fit isn't read or decrypted.

@@ -95,7 +95,9 @@ fn substituted_text(
     ligatures: &mut HashMap<u32, Box<str>>,
 ) {
     use skrifa::raw::TableProvider as _;
-    use skrifa::raw::tables::gsub::{SingleSubst, SubstitutionSubtables};
+    use skrifa::raw::tables::gsub::{
+        AlternateSubst, LigatureSubst, SingleSubst, SubstitutionSubtables,
+    };
     let Ok(gsub) = font.gsub() else {
         return;
     };
@@ -152,11 +154,17 @@ fn substituted_text(
                                     changed |= single(g.to_u32(), to.get().to_u32(), chars);
                                 }
                             }
+                            // Formats 3 and 4 (and the others' format 2) are
+                            // for fonts past 65,536 glyphs: left out.
+                            _ => {}
                         }
                     }
                 }
                 SubstitutionSubtables::Alternate(tables) => {
                     for table in tables.iter().flatten() {
+                        let AlternateSubst::Format1(table) = table else {
+                            continue;
+                        };
                         let Ok(coverage) = table.coverage() else {
                             continue;
                         };
@@ -176,6 +184,9 @@ fn substituted_text(
                 }
                 SubstitutionSubtables::Ligature(tables) => {
                     for table in tables.iter().flatten() {
+                        let LigatureSubst::Format1(table) = table else {
+                            continue;
+                        };
                         let Ok(coverage) = table.coverage() else {
                             continue;
                         };

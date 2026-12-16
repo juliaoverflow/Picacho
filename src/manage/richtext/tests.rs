@@ -392,7 +392,7 @@ fn quotes_are_stripped_wherever_they_are() {
 }
 
 /// Hand-written HTML however deeply nested is rewritten without running
-/// out of stack, and what's past `SOURCE_DEPTH` is left out.
+/// out of stack: what's past `html_tree::MAX_DEPTH` is lifted, and kept.
 #[test]
 fn hand_written_html_nested_deep_is_rewritten() {
     use super::html::{SourceImage, rewrite_source, source_file_images};
@@ -405,8 +405,10 @@ fn hand_written_html_nested_deep_is_rewritten() {
     let out = rewrite_source(&html, true, &|_| SourceImage::Keep);
     assert!(out.starts_with("<!DOCTYPE html>"));
     assert!(out.contains("file:top.png"));
-    assert!(!out.contains("file:deep.png"));
-    assert_eq!(source_file_images(&html), ["top.png"]);
+    assert!(out.contains("file:deep.png"));
+    let mut names = source_file_images(&html);
+    names.sort();
+    assert_eq!(names, ["deep.png", "top.png"]);
     // A file's picture named in any case is still one.
     assert_eq!(source_file_images("<img src=\" FILE:a.png\">"), ["a.png"]);
     assert!(source_file_images("<img src=\"file:\">").is_empty());

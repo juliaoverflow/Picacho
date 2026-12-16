@@ -13,6 +13,7 @@
 //! the old one cancelled first (CANCELUPDATE); stopping (another list
 //! shown) closes the connection, which ends its context (§4.3).
 use super::*;
+use crate::sync::imap_session::ImapError;
 use crate::sync::transport::imap_context::{self, Applied};
 use std::{net::TcpStream, sync::atomic::Ordering, time::Duration};
 
@@ -258,8 +259,7 @@ impl Backend {
             (None, _) => charset,
         };
         let wire = c.wire(&remote);
-        let examined = c.session.examine(&wire)?;
-        let validity = examined.uid_validity.unwrap_or_default();
+        let validity = c.session.examine(&wire)?.unwrap_or_default();
         let prefix = format!("{}:{remote}:{validity}:", a.id);
         let open = |c: &mut Connection| {
             let literals = c.literals();
@@ -299,16 +299,12 @@ impl Backend {
         let mut reloads = 0;
         while !stop.load(Ordering::Acquire) {
             tap.start();
-            let outcome = {
-                let handle = c.session.idle()?;
-                handle.wait_with_timeout(RENEW_IDLE)?
-            };
+            let outcome = c.session.idle_wait(RENEW_IDLE)?;
             let heard = tap.take();
-            while c.session.unsolicited_responses.try_recv().is_ok() {}
             if stop.load(Ordering::Acquire) {
                 break;
             }
-            if outcome != imap::extensions::idle::WaitOutcome::MailboxChanged {
+            if outcome != crate::sync::transport::IdleOutcome::MailboxChanged {
                 continue;
             }
             // A copy cut short at its limit may have lost updates.
@@ -363,8 +359,8 @@ impl Backend {
 /// reply that can't be used, one too large) rather than the connection:
 /// asking again wouldn't help.
 fn refused(error: &anyhow::Error) -> bool {
-    match error.downcast_ref::<imap::error::Error>() {
-        Some(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => true,
+    match error.downcast_ref::<ImapError>() {
+        Some(ImapError::No(_) | ImapError::Bad(_)) => true,
         Some(_) => false,
         None => error.downcast_ref::<std::io::Error>().is_none(),
     }

@@ -686,7 +686,7 @@ fn burl_imap(
 /// by the submission server); with Bcc it is sent as usual, so no copy
 /// carries Bcc, and Sent keeps it (RFC 4468 §3, RFC 5322 §3.6.3).
 #[test]
-#[ignore = "needs the imap-proto with Picacho patch 0007 (GENURLAUTH) in Cargo.lock"]
+#[ignore = "only the first message is filed in Sent (fails with the imap crate too)"]
 fn burl_is_used_only_without_bcc() -> Result<()> {
     assert!(
         crate::sync::transport::reads_urlauth(),

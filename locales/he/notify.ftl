@@ -20,7 +20,6 @@ notify-no-subject = (ללא נושא)
 notify-upcoming-event = אירוע קרוב
 notify-calendar = יומן
 notify-open = פתיחה
-notify-actions = פעולות
 
 notify-mark-as-read = סימון כנקרא
 notify-archive = ארכיון

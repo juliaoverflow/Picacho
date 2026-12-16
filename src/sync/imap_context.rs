@@ -4,10 +4,10 @@
 //! and REMOVEFROM in unsolicited ESEARCH responses tagged with the
 //! command's tag, until CANCELUPDATE or the mailbox is closed.
 //!
-//! Updates may come during any command, which the imap crate's typed
-//! replies can't take: a context belongs on a connection that sends only
-//! its own commands and IDLE (`manage::live_context`), never on a pooled
-//! one.
+//! Updates may come during any command, which the commands reading
+//! typed replies would take for theirs: a context belongs on a connection
+//! that sends only its own commands and IDLE (`manage::live_context`),
+//! never on a pooled one.
 use super::imap::{ImapSession, quote};
 use anyhow::{Context as _, Result, bail, ensure};
 
@@ -15,7 +15,7 @@ use anyhow::{Context as _, Result, bail, ensure};
 /// without updates (`MOST_ORDERED` in `manage::extras` is the same).
 pub(crate) const MOST_RESULTS: usize = 200_000;
 /// The longest tag accepted as a context's correlator: servers' replies
-/// carry the command's tag back, and the imap crate's are a few bytes.
+/// carry the command's tag back, and the session's are a few bytes.
 const MOST_TAG: usize = 64;
 /// The most changes applied one by one to a sorted context at once (each
 /// moves the results along): past them, the order is asked for whole.
@@ -366,8 +366,8 @@ fn ordered_set_into(set: &str, out: &mut Vec<u32>, most: usize) -> Result<()> {
     Ok(())
 }
 
-/// A tag fit to send back quoted: the imap crate's are a letter and a
-/// number, and nothing a server sends is taken unless it looks so.
+/// A tag fit to send back quoted: the session's are numbers and letters
+/// joined by dots, and nothing a server sends is taken unless it looks so.
 fn valid_tag(tag: &str) -> bool {
     !tag.is_empty()
         && tag.len() <= MOST_TAG

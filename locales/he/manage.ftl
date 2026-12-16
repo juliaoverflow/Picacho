@@ -368,14 +368,9 @@ manage-large-the-message-no-longer-exists-on = ההודעה כבר אינה קי
 manage-large-this-attachment-is-too-large = הקובץ המצורף הזה גדול מדי.
 manage-large-the-attachments-encoding-is-damaged = הקידוד של הקובץ המצורף פגום
 
-manage-local-ai-coreml-core-ml-gave-no-compiled-model = Core ML לא החזיר מודל מהודר
-manage-local-ai-coreml-core-ml-input-has-the-wrong = לקלט של Core ML יש גודל שגוי
-manage-local-ai-coreml-core-ml-gave-no-probability = Core ML לא החזיר הסתברות
-
 manage-local-ai-the-downloaded-model-isnt-the-published = המודל שהורד אינו זה שפורסם, ולכן הוא לא הותקן.
 manage-local-ai-the-isnt-published-yet-and-isnt = ה-{ $model } עדיין לא פורסם, ו-{ $path } אינו שם כדי להתקין ממנו (אמנו אותו באמצעות models/{ $id }/train.py)
 manage-local-ai-isnt-installed = { $label } אינו מותקן.
-manage-local-ai-core-ml-couldnt-load-the-model = Core ML לא הצליח לטעון את המודל
 manage-local-ai-the-model-has-no-threshold = למודל אין סף
 manage-local-ai-couldnt-delete = לא ניתן למחוק את { $path }
 manage-local-ai-couldnt-delete-2 = לא ניתן למחוק את { $dir }

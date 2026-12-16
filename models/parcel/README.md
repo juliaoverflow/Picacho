@@ -4,7 +4,6 @@ library_name: picacho
 tags:
 - packages
 - tracking
-- coreml
 - multilingual
 ---
 
@@ -27,11 +26,9 @@ isn't kept in git:
 
 | File | Used on | Runtime |
 | --- | --- | --- |
-| `parcel-v2.mlmodel` | macOS | Core ML (compiled for the Mac when installed) |
-| `parcel-v2.bin` | Windows, Linux, phones | Picacho's own (`src/manage/local_ai/runtime.rs`) |
+| `parcel-v2.bin` | every platform | Picacho's own (`NativeModel` in `src/manage/local_ai/runtime.rs`) |
 
-Both hold the same network, and each is checked against the size and
-SHA-256 of `PARCEL_COREML` / `PARCEL_NATIVE` in `src/manage/local_ai/mod.rs`.
+Checked against the size and SHA-256 of `PARCEL` in `src/manage/local_ai/mod.rs`.
 
 Published on Hugging Face as
 [pinaltech/vast-parcel](https://huggingface.co/pinaltech/vast-parcel).
@@ -67,8 +64,9 @@ the newest message was sent.
    flag tracking vs. non-tracking URLs, footer zones, currencies, and
    free-shipping promotional phrasing. Everything is hashed into 32,768 slots.
 2. **Model.** A bag-of-features network with one hidden layer of 32 units and
-   a logistic output (1,048,641 parameters, 4.19 MB). A candidate scoring 0.5
-   or more is a tracking number.
+   a logistic output (1,048,641 parameters), stored as 8-bit integers with a
+   scale per row (`PICAOTP2` format, 1.18 MB). A candidate scoring 0.5 or more
+   is a tracking number.
 
 `features.py` and `lexicon_v2.json` are the reference (`lexicon.json` is kept
 untouched for `manage::parcels` heuristics); the app builds the same features
@@ -81,25 +79,10 @@ as a candidate at the same place, with the same features, vector, and score.
 
 ```sh
 python3 train.py            # numpy: parcel-v2.bin, parity.json
-python3 train.py --coreml   # also parcel-v2.mlmodel (needs coremltools)
 python3 train.py --sweep    # compare hyperparameters on held-out + real eval
 ```
 
-`--coreml` needs [coremltools](https://pypi.org/project/coremltools/),
-which has builds only for Python 3.13 and older: on a newer Python it
-installs without its compiled parts and can't write the file, so
-`train.py` stops before training. Use a Python 3.13 environment, on any
-system (Linux works too: only *running* the model needs a Mac):
-
-```sh
-uv venv --python 3.13 .venv && uv pip install --python .venv numpy coremltools
-.venv/bin/python train.py --coreml
-```
-
-Lines saying `Failed to load ... libcoremlpython` are expected outside
-macOS: those parts run models, and writing one doesn't need them.
-
-After training, update both sizes and digests in `src/manage/local_ai/mod.rs`
+After training, update the size and digest in `src/manage/local_ai/mod.rs`
 with what `train.py` prints (`parity.json` is rewritten to match).
 
 The training mail is synthetic (`data.py`, `data_neg.py`). Every number in it
@@ -129,13 +112,12 @@ examples improve it.
 
 ## Publishing a new version
 
-1. Retrain with `--coreml`, then update the sizes and digests `train.py`
-   prints in `PARCEL_NATIVE` and `PARCEL_COREML`
-   (`src/manage/local_ai/mod.rs`). Bump the version in the file names when
+1. Retrain, then update the size and digest `train.py` prints in `PARCEL`
+   (`src/manage/local_ai/mod.rs`). Bump the version in the file name when
    the features or lexicon change.
-2. Upload both files:
-   `hf upload pinaltech/vast-parcel models/parcel/parcel-v2.bin parcel-v2.bin`,
-   and the same for `parcel-v2.mlmodel`. Then set `local: false` on both
-   models, so the app downloads them. Upload before releasing that app.
+2. Upload the file:
+   `hf upload pinaltech/vast-parcel models/parcel/parcel-v2.bin parcel-v2.bin`.
+   Then set `local: false` so the app downloads it. Upload before releasing
+   that app.
 3. `cargo test the_published_models_are_the_ones_the_app_expects` checks the
    uploaded file (delete `target/test-models` first).

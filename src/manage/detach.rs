@@ -418,7 +418,7 @@ impl Backend {
         raw: &[u8],
         original: &[u8],
     ) -> Result<Option<String>> {
-        use imap::types::Flag;
+        use imap_types::flag::Flag;
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         let what = t!("manage-detach-remove-attachments");
@@ -453,14 +453,16 @@ impl Backend {
                     (m.pinned(), crate::sync::transport::PINNED_KEYWORD),
                 ] {
                     if on {
-                        flags.push(Flag::Custom(keyword.into()));
+                        flags.push(Flag::Keyword(imap_types::core::Atom::unvalidated(keyword)));
                     }
                 }
                 // Labels kept as keywords; Gmail's are labels (below).
                 if !gmail {
                     for label in m.labels() {
-                        if let Ok(k) = crate::sync::transport::keyword(label) {
-                            flags.push(Flag::Custom(k.into()));
+                        if let Ok(k) = crate::sync::transport::keyword(label)
+                            && let Ok(k) = imap_types::core::Atom::try_from(k)
+                        {
+                            flags.push(Flag::Keyword(k));
                         }
                     }
                 }
@@ -549,7 +551,7 @@ impl Backend {
         m: &Mail,
         raw: &[u8],
         original: &[u8],
-        flags: &[imap::types::Flag<'_>],
+        flags: &[imap_types::flag::Flag<'_>],
     ) -> Result<(u32, Option<u32>)> {
         erase_gmail(c, a, m)?;
         let selected = c.select(&m.remote_folder)?;

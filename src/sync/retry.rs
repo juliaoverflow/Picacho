@@ -1,5 +1,6 @@
 //! Retry classification for read-only synchronization. Authentication failures,
 //! invalid responses and rejected commands require an explicit later refresh.
+use crate::sync::imap_session::ImapError;
 pub(crate) fn transient(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         if let Some(error) = cause.downcast_ref::<std::io::Error>() {
@@ -14,8 +15,8 @@ pub(crate) fn transient(error: &anyhow::Error) -> bool {
             );
         }
         matches!(
-            cause.downcast_ref::<imap::Error>(),
-            Some(imap::Error::ConnectionLost)
+            cause.downcast_ref::<ImapError>(),
+            Some(ImapError::ConnectionLost)
         )
     })
 }

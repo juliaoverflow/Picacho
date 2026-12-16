@@ -518,7 +518,7 @@ fn print_vector(choice: &Choice, doc: &PdfDocument, title: &str) -> Vector {
                     b: 1.,
                     a: 1.,
                 },
-                IgnoreHighContrast: true,
+                IgnoreHighContrast: 1,
             };
             let unknown: IUnknown = page.cast()?;
             // SAFETY: Direct2D drawing into a command list on this thread,

@@ -272,26 +272,32 @@ fn run(
 
 #[cfg(target_os = "macos")]
 fn capture(window: u32, path: &std::path::Path) -> anyhow::Result<()> {
-    use core_graphics::geometry::CGRect;
-    use core_graphics::geometry::{CGPoint, CGSize};
-    use core_graphics::window::{
-        create_image, kCGWindowImageBoundsIgnoreFraming, kCGWindowListOptionIncludingWindow,
-    };
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    use objc2_core_graphics::{CGDataProvider, CGImage, CGWindowImageOption, CGWindowListOption};
     // CGRectNull: the window's own bounds.
     let null = CGRect::new(
-        &CGPoint::new(f64::INFINITY, f64::INFINITY),
-        &CGSize::new(0., 0.),
+        CGPoint::new(f64::INFINITY, f64::INFINITY),
+        CGSize::new(0., 0.),
     );
-    let image = create_image(
+    // Deprecated for ScreenCaptureKit, which is async and asks for
+    // screen-recording permission; this captures only the app's own window.
+    #[allow(deprecated)]
+    let image = objc2_core_graphics::CGWindowListCreateImage(
         null,
-        kCGWindowListOptionIncludingWindow,
+        CGWindowListOption::OptionIncludingWindow,
         window,
-        kCGWindowImageBoundsIgnoreFraming,
+        CGWindowImageOption::BoundsIgnoreFraming,
     )
     .ok_or_else(|| anyhow::anyhow!("no image"))?;
-    let (width, height, row) = (image.width(), image.height(), image.bytes_per_row());
-    let data = image.data();
-    let bytes = data.bytes();
+    let image = Some(&*image);
+    let (width, height, row) = (
+        CGImage::width(image),
+        CGImage::height(image),
+        CGImage::bytes_per_row(image),
+    );
+    let data = CGDataProvider::data(CGImage::data_provider(image).as_deref())
+        .ok_or_else(|| anyhow::anyhow!("no image data"))?;
+    let bytes = data.to_vec();
     let mut rgba = Vec::with_capacity(width * height * 4);
     for y in 0..height {
         for x in 0..width {
@@ -308,6 +314,7 @@ fn capture(window: u32, path: &std::path::Path) -> anyhow::Result<()> {
 
 #[cfg(target_os = "macos")]
 fn mouse(words: &[&str], height: f32) {
+    use objc2_app_kit::NSEventType as E;
     let number = |i: usize| {
         words
             .get(i)
@@ -315,58 +322,44 @@ fn mouse(words: &[&str], height: f32) {
             .unwrap_or(0.)
     };
     let (x, y) = (number(2), height as f64 - number(3));
-    let kinds: &[(u64, i64)] = match words.get(1).copied() {
-        Some("down") => &[(1, 1)],
-        Some("up") => &[(2, 1)],
-        Some("click") => &[(1, 1), (2, 1)],
-        Some("dclick") => &[(1, 1), (2, 1), (1, 2), (2, 2)],
-        Some("rclick") => &[(3, 1), (4, 1)],
+    let kinds: &[(E, isize)] = match words.get(1).copied() {
+        Some("down") => &[(E::LeftMouseDown, 1)],
+        Some("up") => &[(E::LeftMouseUp, 1)],
+        Some("click") => &[(E::LeftMouseDown, 1), (E::LeftMouseUp, 1)],
+        Some("dclick") => &[
+            (E::LeftMouseDown, 1),
+            (E::LeftMouseUp, 1),
+            (E::LeftMouseDown, 2),
+            (E::LeftMouseUp, 2),
+        ],
+        Some("rclick") => &[(E::RightMouseDown, 1), (E::RightMouseUp, 1)],
         // Moves with the left button held, as while dragging.
         Some("drag") => {
-            send_mouse(6, 1, x, y);
+            send_mouse(E::LeftMouseDragged, 1, x, y);
             return;
         }
         _ => &[],
     };
     // Move first so hover state is current, like a real pointer.
-    send_mouse(5, 0, x, y);
+    send_mouse(E::MouseMoved, 0, x, y);
     for (kind, count) in kinds {
         send_mouse(*kind, *count, x, y);
     }
 }
 
 #[cfg(target_os = "macos")]
-/// Sends an Objective-C message (without objc's macros, which check a cfg
-/// this crate does not declare).
-unsafe fn send<A: objc::MessageArguments, R: std::any::Any>(
-    target: *mut objc::runtime::Object,
-    selector: &str,
-    args: A,
-) -> R {
-    use objc::Message;
-    unsafe {
-        (*target)
-            .send_message(objc::runtime::Sel::register(selector), args)
-            .expect(selector)
-    }
-}
-#[cfg(target_os = "macos")]
-fn class(name: &str) -> *mut objc::runtime::Object {
-    objc::runtime::Class::get(name).expect(name) as *const _ as *mut _
+fn app() -> Option<objc2::rc::Retained<objc2_app_kit::NSApplication>> {
+    objc2::MainThreadMarker::new().map(objc2_app_kit::NSApplication::sharedApplication)
 }
 
 #[cfg(target_os = "macos")]
 /// Every window of this app, frontmost first, one number per line.
 fn window_numbers() -> String {
     let mut out = String::new();
-    unsafe {
-        let app: *mut objc::runtime::Object = send(class("NSApplication"), "sharedApplication", ());
-        let windows: *mut objc::runtime::Object = send(app, "orderedWindows", ());
-        let count: usize = send(windows, "count", ());
-        for i in 0..count {
-            let window: *mut objc::runtime::Object = send(windows, "objectAtIndex:", (i,));
-            let number: isize = send(window, "windowNumber", ());
-            out.push_str(&format!("{number}\n"));
+    if let Some(app) = app() {
+        let windows = app.orderedWindows();
+        for i in 0..windows.count() {
+            out.push_str(&format!("{}\n", windows.objectAtIndex(i).windowNumber()));
         }
     }
     out
@@ -375,77 +368,53 @@ fn window_numbers() -> String {
 #[cfg(target_os = "macos")]
 /// The frontmost window of this app.
 fn key_window() -> u32 {
-    unsafe {
-        let app: *mut objc::runtime::Object = send(class("NSApplication"), "sharedApplication", ());
-        let windows: *mut objc::runtime::Object = send(app, "orderedWindows", ());
-        let window: *mut objc::runtime::Object = send(windows, "firstObject", ());
-        if window.is_null() {
-            return 0;
-        }
-        let number: isize = send(window, "windowNumber", ());
-        number as u32
-    }
+    app()
+        .and_then(|app| app.orderedWindows().firstObject())
+        .map_or(0, |window| window.windowNumber() as u32)
 }
 
 #[cfg(target_os = "macos")]
 /// Delivers a mouse event to this app's window through AppKit, so it takes
 /// the same path as a real pointer. `y` counts up from the window's bottom.
-fn send_mouse(kind: u64, clicks: i64, x: f64, y: f64) {
-    #[repr(C)]
-    #[derive(Clone, Copy)]
-    struct NSPoint {
-        x: f64,
-        y: f64,
-    }
-    unsafe impl objc::Encode for NSPoint {
-        fn encode() -> objc::Encoding {
-            unsafe { objc::Encoding::from_str("{CGPoint=dd}") }
-        }
-    }
-    let window = key_window() as isize;
-    unsafe {
-        let null: *mut objc::runtime::Object = std::ptr::null_mut();
-        let event: *mut objc::runtime::Object = send(
-            class("NSEvent"),
-            "mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:",
-            (
-                kind,
-                NSPoint { x, y },
-                0u64,
-                0f64,
-                window,
-                null,
-                0isize,
-                clicks as isize,
-                if kind == 5 { 0f32 } else { 1f32 },
-            ),
-        );
-        if event.is_null() {
-            return;
-        }
-        // AppKit leaves the button number unset on synthesized secondary
-        // clicks; GPUI reads it, so set it on the underlying CGEvent.
-        let event = if matches!(kind, 3 | 4) {
-            unsafe extern "C" {
-                fn CGEventSetIntegerValueField(
-                    event: *mut std::ffi::c_void,
-                    field: u32,
-                    value: i64,
+fn send_mouse(kind: objc2_app_kit::NSEventType, clicks: isize, x: f64, y: f64) {
+    use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+    use objc2_core_graphics::{CGEvent, CGEventField};
+    let Some(app) = app() else {
+        return;
+    };
+    let number = key_window() as isize;
+    let Some(event) = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        kind,
+        objc2_core_foundation::CGPoint::new(x, y),
+        NSEventModifierFlags::empty(),
+        0.,
+        number,
+        None,
+        0,
+        clicks,
+        if kind == NSEventType::MouseMoved { 0. } else { 1. },
+    ) else {
+        return;
+    };
+    // AppKit leaves the button number unset on synthesized secondary
+    // clicks; GPUI reads it, so set it on the underlying CGEvent.
+    let event = if kind == NSEventType::RightMouseDown || kind == NSEventType::RightMouseUp {
+        event
+            .CGEvent()
+            .and_then(|cg| {
+                CGEvent::set_integer_value_field(
+                    Some(&*cg),
+                    CGEventField::MouseEventButtonNumber,
+                    1,
                 );
-            }
-            let cg: *mut std::ffi::c_void = send(event, "CGEvent", ());
-            CGEventSetIntegerValueField(cg, 3, 1); // kCGMouseEventButtonNumber
-            let copy: *mut objc::runtime::Object =
-                send(class("NSEvent"), "eventWithCGEvent:", (cg,));
-            if copy.is_null() { event } else { copy }
-        } else {
-            event
-        };
-        let app: *mut objc::runtime::Object = send(class("NSApplication"), "sharedApplication", ());
-        let window: *mut objc::runtime::Object = send(app, "windowWithWindowNumber:", (window,));
-        if !window.is_null() {
-            // The window's own dispatch skips AppKit's inactive-app filtering.
-            let _: () = send(window, "sendEvent:", (event,));
-        }
+                NSEvent::eventWithCGEvent(&cg)
+            })
+            .unwrap_or(event)
+    } else {
+        event
+    };
+    if let Some(window) = app.windowWithWindowNumber(number) {
+        // The window's own dispatch skips AppKit's inactive-app filtering.
+        window.sendEvent(&event);
     }
 }

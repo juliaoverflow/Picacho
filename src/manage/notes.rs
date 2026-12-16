@@ -12,6 +12,7 @@
 //! removes the ones read before it, so a note is never missing; a reader
 //! finding two (from two computers at once) merges them.
 use super::*;
+use crate::sync::imap_session::ImapError;
 
 /// The header naming a note's kind.
 pub(crate) const NOTE_HEADER: &str = "X-Picacho-Note";
@@ -229,7 +230,7 @@ impl Backend {
             let mut uids: Vec<u32> = match c.uid_search(&marked) {
                 Ok(found) => found.into_iter().collect(),
                 // A server that can't search headers: the newest are read.
-                Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => {
+                Err(ImapError::No(_) | ImapError::Bad(_)) => {
                     c.uid_search("ALL")?.into_iter().collect()
                 }
                 Err(e) => return Err(e.into()),
@@ -268,7 +269,7 @@ impl Backend {
                 .picacho_folder(c, a, true)?
                 .with_context(|| t!("manage-snooze-the-server-didnt-keep-the-new"))?;
             let wire = c.wire(&folder);
-            c.append_heard(&wire, raw, &[imap::types::Flag::Seen])?;
+            c.append_heard(&wire, raw, &[imap_types::flag::Flag::Seen])?;
             let uids: Vec<u32> = old
                 .iter()
                 .filter_map(|id| id.split_once('\u{1f}'))

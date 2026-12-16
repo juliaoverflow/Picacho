@@ -719,6 +719,8 @@ mod tests {
         "server",
         "signature",
         "space",
+        // The userInfo key of macOS's notifications (notify/macos.rs).
+        "target",
         "type",
         "x",
     ];

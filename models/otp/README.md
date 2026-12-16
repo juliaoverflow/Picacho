@@ -1,3 +1,13 @@
+---
+license: mit
+library_name: picacho
+tags:
+- email
+- one-time-password
+- multilingual
+---
+
+
 # Veil OTP: the sign-in code model
 
 The model behind **Settings → Local AI → Hide sign-in codes**. It decides
@@ -16,10 +26,7 @@ when the new one is installed.
 
 | File | Used on | Runtime |
 | --- | --- | --- |
-| `otp-v2.mlmodel` | macOS | Core ML (compiled for the Mac when installed) |
-| `otp-v2.bin` | Windows, Linux | Picacho's own (`src/manage/local_ai/runtime.rs`) |
-
-Both hold the same network.
+| `otp-v2.bin` | every platform | Picacho's own (`NativeModel` in `src/manage/local_ai/runtime.rs`) |
 
 ## Languages
 
@@ -61,8 +68,9 @@ Persian, Devanagari, Bengali and Thai digits. Copy Code gives ASCII digits.
    URLs, copyright lines, currencies, and digest headers. Everything is hashed
    into 32,768 slots.
 4. **Model.** A bag-of-features network (fastText style): one hidden layer of
-   32 units and a logistic output, about 1,050,000 weights (4.2 MB). A
-   candidate scoring 0.5 or more is a code.
+   32 units and a logistic output, about 1,050,000 weights stored as 8-bit
+   integers with a scale per row (`PICAOTP2` format, 1.18 MB). A candidate
+   scoring 0.5 or more is a code.
 
 `features.py` and `lexicon_v2.json` are the reference (`lexicon.json` is kept
 untouched for `parcel-v1`); the app builds the same features in
@@ -75,22 +83,7 @@ checked by `cargo test matches_the_training_code`.
 
 ```sh
 python3 train.py            # numpy: otp-v2.bin, parity.json
-python3 train.py --coreml   # also otp-v2.mlmodel (needs coremltools)
 ```
-
-`--coreml` needs [coremltools](https://pypi.org/project/coremltools/),
-which has builds only for Python 3.13 and older: on a newer Python it
-installs without its compiled parts and can't write the file, so
-`train.py` stops before training. Use a Python 3.13 environment, on any
-system (Linux works too: only *running* the model needs a Mac):
-
-```sh
-uv venv --python 3.13 .venv && uv pip install --python .venv numpy coremltools
-.venv/bin/python train.py --coreml
-```
-
-Lines saying `Failed to load ... libcoremlpython` are expected outside
-macOS: those parts run models, and writing one doesn't need them.
 
 The files it writes here are ignored by git. Tests use them when they are
 the published ones; otherwise they download the published files once into
@@ -123,13 +116,13 @@ it.
 
 ## Publishing a new version
 
-1. Retrain, then update the sizes and digests `train.py` prints in
-   `src/manage/local_ai/mod.rs`. Bump the version in the file names when the
+1. Retrain, then update the size and digest `train.py` prints in
+   `src/manage/local_ai/mod.rs`. Bump the version in the file name when the
    features or lexicon change.
-2. Upload the new files to the model repository (they are found by name):
-   `hf upload pinaltech/veil-otp models/otp/otp-v2.bin otp-v2.bin`, and the
-   same for the `.mlmodel`. Upload before releasing the app that names them;
-   a file whose digest doesn't match is never installed.
+2. Upload the new file to the model repository (it is found by name):
+   `hf upload pinaltech/veil-otp models/otp/otp-v2.bin otp-v2.bin`. Upload
+   before releasing the app that names it; a file whose digest doesn't match
+   is never installed.
 3. `cargo test the_published_models_are_the_ones_the_app_expects` checks the
    uploaded files against those sizes and digests (delete
    `target/test-models` first so it downloads them again).

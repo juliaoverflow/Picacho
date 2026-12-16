@@ -698,14 +698,6 @@ manage-large-this-attachment-is-too-large = Este adjunto es demasiado grande.
 
 manage-large-the-attachments-encoding-is-damaged = La codificación del adjunto está dañada
 
-# src/manage/local_ai/coreml.rs
-
-manage-local-ai-coreml-core-ml-gave-no-compiled-model = Core ML no devolvió ningún modelo compilado
-
-manage-local-ai-coreml-core-ml-input-has-the-wrong = La entrada de Core ML tiene un tamaño incorrecto
-
-manage-local-ai-coreml-core-ml-gave-no-probability = Core ML no devolvió ninguna probabilidad
-
 # src/manage/local_ai/mod.rs
 
 manage-local-ai-the-downloaded-model-isnt-the-published = El modelo descargado no es el publicado, así que no se instaló.
@@ -713,8 +705,6 @@ manage-local-ai-the-downloaded-model-isnt-the-published = El modelo descargado n
 manage-local-ai-the-isnt-published-yet-and-isnt = { $model } aún no está publicado y { $path } no existe para instalarlo desde ahí (entrénalo con models/{ $id }/train.py)
 
 manage-local-ai-isnt-installed = { $label } no está instalado.
-
-manage-local-ai-core-ml-couldnt-load-the-model = Core ML no pudo cargar el modelo
 
 manage-local-ai-the-model-has-no-threshold = El modelo no tiene umbral
 

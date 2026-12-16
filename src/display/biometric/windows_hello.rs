@@ -184,7 +184,8 @@ mod imp {
 
     /// Errors that mean the prompt was taken away rather than failed.
     fn cancelled_code(code: HRESULT) -> bool {
-        code == E_ABORT || code == HRESULT::from_win32(ERROR_CANCELLED.0)
+        // HRESULT_FROM_WIN32: an error in the Win32 facility (7).
+        code == E_ABORT || code == HRESULT::from_components(1, 7, ERROR_CANCELLED.0)
     }
 }
 

@@ -319,11 +319,15 @@ pub fn play(sound: &Sound, preview: bool) {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn play_now(sound: &Sound) -> anyhow::Result<()> {
     use rodio::Source;
-    let mut stream = rodio::OutputStreamBuilder::open_default_stream()?;
+    let mut stream = rodio::DeviceSinkBuilder::open_default_sink()?;
     stream.log_on_drop(false);
-    let sink = rodio::Sink::connect_new(stream.mixer());
+    let sink = rodio::Player::connect_new(stream.mixer());
     match sound {
-        Sound::Builtin(b) => sink.append(rodio::buffer::SamplesBuffer::new(1, RATE, samples(*b))),
+        Sound::Builtin(b) => sink.append(rodio::buffer::SamplesBuffer::new(
+            rodio::nz!(1),
+            const { std::num::NonZero::new(RATE).unwrap() },
+            samples(*b),
+        )),
         Sound::File(path) => {
             let file = std::fs::File::open(path)?;
             // At most a few seconds of it.

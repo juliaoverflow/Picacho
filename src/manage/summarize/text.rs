@@ -1141,17 +1141,16 @@ fn escape_html(out: &mut String, text: &str, attribute: bool) {
 /// deep.
 pub fn sanitize_html(html: &str, quotes: bool) -> Sanitized {
     use super::css;
-    use html5ever::tendril::TendrilSink as _;
-    use markup5ever_rcdom::{Handle, NodeData, RcDom};
-    enum Step {
+    use crate::manage::html_tree::{Dom, NodeData, NodeRef};
+    enum Step<'a> {
         /// A node, and where the ink it's drawn in is (`inks`).
-        Enter(Handle, usize),
+        Enter(NodeRef<'a>, usize),
         Leave(Option<&'static str>),
     }
     let mut cut = html.len() > SOURCE_BYTES;
     let html = head(html, SOURCE_BYTES);
-    let dom = html5ever::parse_document(RcDom::default(), Default::default()).one(html);
-    let mut styles = css::Styles::of(&dom.document);
+    let dom = Dom::parse(html);
+    let mut styles = css::Styles::of(dom.document());
     // The ink of the elements around the node being read, outermost first:
     // a node at `slot` is drawn in `inks[slot]`, and its children in what
     // it pushes after it (what was there belonged to an earlier sibling).
@@ -1159,7 +1158,7 @@ pub fn sanitize_html(html: &str, quotes: bool) -> Sanitized {
     let mut out = String::with_capacity(html.len() / 2);
     let mut hidden = 0;
     let mut open = 0usize;
-    let mut steps = vec![Step::Enter(dom.document.clone(), 0)];
+    let mut steps = vec![Step::Enter(dom.document(), 0)];
     'walk: while let Some(step) = steps.pop() {
         // Escaping can make text longer than its source: bounded too.
         if out.len() > 2 * SOURCE_BYTES {
@@ -1178,13 +1177,12 @@ pub fn sanitize_html(html: &str, quotes: bool) -> Sanitized {
             Step::Enter(node, slot) => (node, slot),
         };
         let mut children_slot = slot;
-        match &node.data {
-            NodeData::Text { contents } => {
-                let text = contents.borrow();
+        match node.data() {
+            NodeData::Text { contents: text } => {
                 if css::text_hidden_everywhere(&inks[slot]) {
                     hidden += usize::from(!text.trim().is_empty());
                 } else {
-                    escape_html(&mut out, &text, false);
+                    escape_html(&mut out, text, false);
                 }
                 continue;
             }
@@ -1193,18 +1191,17 @@ pub fn sanitize_html(html: &str, quotes: bool) -> Sanitized {
                 if NEVER_READ.contains(&local) {
                     continue;
                 }
-                let attrs = attrs.borrow();
-                if hidden_by_attribute(&attrs) {
+                if hidden_by_attribute(attrs) {
                     hidden += 1;
                     continue;
                 }
-                let ink = styles.element(&node, local, &attrs, &inks[slot]);
+                let ink = styles.element(node, local, attrs, &inks[slot]);
                 if css::gone_everywhere(&ink) {
                     hidden += 1;
                     continue;
                 }
                 if !quotes {
-                    match quote_markup(&Element::new(&node, local, &attrs)) {
+                    match quote_markup(&Element::new(node, local, attrs)) {
                         Visit::Read => {}
                         Visit::Skip => continue,
                         Visit::Stop => break 'walk,
@@ -1213,7 +1210,7 @@ pub fn sanitize_html(html: &str, quotes: bool) -> Sanitized {
                 inks.truncate(slot + 1);
                 inks.push(ink);
                 children_slot = slot + 1;
-                let href = (local == "a").then(|| safe_href(&attrs)).flatten();
+                let href = (local == "a").then(|| safe_href(attrs)).flatten();
                 let tag = kept_tag(local)
                     .filter(|t| *t != "a" || href.is_some())
                     .filter(|_| open < MAX_DEPTH);
@@ -1237,9 +1234,11 @@ pub fn sanitize_html(html: &str, quotes: bool) -> Sanitized {
             NodeData::Document => {}
             _ => continue,
         }
-        for child in node.children.borrow().iter().rev() {
-            steps.push(Step::Enter(child.clone(), children_slot));
-        }
+        steps.extend(
+            node.children()
+                .rev()
+                .map(|child| Step::Enter(child, children_slot)),
+        );
     }
     Sanitized {
         html: out,

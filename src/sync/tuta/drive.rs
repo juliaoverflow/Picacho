@@ -131,7 +131,7 @@ fn explained(e: TutaError) -> anyhow::Error {
 }
 
 fn mime_type(name: &str) -> &'static str {
-    mime_guess::from_path(name)
+    new_mime_guess::from_path(name)
         .first_raw()
         .unwrap_or("application/octet-stream")
 }

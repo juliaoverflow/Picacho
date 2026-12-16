@@ -1161,7 +1161,6 @@ fn show_with(
                 body: &body,
                 sound: system_sound,
                 buttons: &buttons,
-                actions_label: t!("notify-actions"),
                 target,
                 image: picture.as_deref(),
             },
@@ -1221,6 +1220,13 @@ fn join(target: &str) {
     if let Err(e) = open::that_detached(&url) {
         eprintln!("Picacho: the meeting couldn't be opened: {e}");
     }
+}
+
+/// macOS: becomes the notification center's delegate, before the window
+/// opens, so a click on a notification that launched Picacho is heard.
+#[cfg(target_os = "macos")]
+pub fn install() {
+    macos::install(respond);
 }
 
 /// macOS's notifications.

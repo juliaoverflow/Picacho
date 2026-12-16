@@ -8,9 +8,8 @@
 //!
 //! Also a message's text as a reader sees it (`html_text`), for what reads
 //! mail rather than translating it in place (summaries).
+use crate::manage::html_tree::{Dom, NodeData, NodeId, NodeRef};
 use anyhow::Result;
-use html5ever::tendril::TendrilSink as _;
-use markup5ever_rcdom::{Handle, NodeData, RcDom};
 
 /// Elements whose text is never translated.
 const KEPT: &[&str] = &[
@@ -41,52 +40,50 @@ fn trimmed(text: &str) -> (&str, &str, &str) {
     (&text[..start], &text[start..end], &text[end..])
 }
 
-/// Collects the text nodes worth translating, in document order.
-fn collect(node: &Handle, out: &mut Vec<Handle>) {
-    match &node.data {
-        NodeData::Text { contents } => {
-            if prose(&contents.borrow()) {
-                out.push(node.clone());
+/// The text nodes worth translating, in document order.
+fn collect(document: NodeRef<'_>) -> Vec<NodeId> {
+    let mut out = Vec::new();
+    let mut stack = vec![document];
+    while let Some(node) = stack.pop() {
+        match node.data() {
+            NodeData::Text { contents } => {
+                if prose(contents) {
+                    out.push(node.id());
+                }
+                continue;
             }
+            NodeData::Element { name, attrs, .. } => {
+                let local: &str = &name.local;
+                if KEPT.contains(&local) {
+                    continue;
+                }
+                // Marked as not for translation (HTML's translate="no").
+                let no = attrs.iter().any(|a| {
+                    &*a.name.local == "translate" && a.value.trim().eq_ignore_ascii_case("no")
+                });
+                if no {
+                    continue;
+                }
+            }
+            NodeData::Document => {}
+            _ => continue,
         }
-        NodeData::Element { name, attrs, .. } => {
-            let local: &str = &name.local;
-            if KEPT.contains(&local) {
-                return;
-            }
-            // Marked as not for translation (HTML's translate="no").
-            let no = attrs.borrow().iter().any(|a| {
-                &*a.name.local == "translate" && a.value.trim().eq_ignore_ascii_case("no")
-            });
-            if no {
-                return;
-            }
-            for child in node.children.borrow().iter() {
-                collect(child, out);
-            }
-        }
-        NodeData::Document => {
-            for child in node.children.borrow().iter() {
-                collect(child, out);
-            }
-        }
-        _ => {}
+        stack.extend(node.children().rev());
     }
+    out
 }
 
-fn parse(html: &str) -> RcDom {
-    html5ever::parse_document(RcDom::default(), Default::default()).one(html)
+fn parse(html: &str) -> Dom {
+    Dom::parse(html)
 }
 
 /// An HTML message's prose, for telling its language.
 pub fn html_sample(html: &str) -> String {
     let dom = parse(html);
-    let mut nodes = Vec::new();
-    collect(&dom.document, &mut nodes);
     let mut out = String::new();
-    for node in nodes {
-        if let NodeData::Text { contents } = &node.data {
-            out.push_str(contents.borrow().trim());
+    for node in collect(dom.document()) {
+        if let NodeData::Text { contents } = dom.get(node).data() {
+            out.push_str(contents.trim());
             out.push('\n');
         }
         if out.len() > 6000 {
@@ -102,29 +99,24 @@ pub fn translate_html(
     html: &str,
     translate: impl FnOnce(&[String]) -> Result<Vec<String>>,
 ) -> Result<String> {
-    use html5ever::{serialize, serialize::SerializeOpts};
-    let dom = parse(html);
-    let mut nodes = Vec::new();
-    collect(&dom.document, &mut nodes);
+    let mut dom = parse(html);
+    let nodes = collect(dom.document());
     let pieces: Vec<String> = nodes
         .iter()
-        .map(|n| match &n.data {
-            NodeData::Text { contents } => trimmed(&contents.borrow()).1.to_owned(),
+        .map(|&n| match dom.get(n).data() {
+            NodeData::Text { contents } => trimmed(contents).1.to_owned(),
             _ => String::new(),
         })
         .collect();
     let translated = translate(&pieces)?;
-    for (node, new) in nodes.iter().zip(translated) {
-        if let NodeData::Text { contents } = &node.data {
-            let old = contents.borrow().to_string();
+    for (&node, new) in nodes.iter().zip(translated) {
+        if let NodeData::Text { contents } = &mut dom.node_mut(node).data {
+            let old = contents.to_string();
             let (before, _, after) = trimmed(&old);
-            *contents.borrow_mut() = format!("{before}{}{after}", new.trim()).into();
+            *contents = format!("{before}{}{after}", new.trim()).into();
         }
     }
-    let mut out = Vec::with_capacity(html.len() + 64);
-    let document: markup5ever_rcdom::SerializableHandle = dom.document.clone().into();
-    serialize(&mut out, &document, SerializeOpts::default())?;
-    Ok(String::from_utf8(out).unwrap_or_default())
+    Ok(dom.to_html()?)
 }
 
 /// A line's quoting ("> > ") and list marker ("- ", "1. "), and its text.
@@ -333,7 +325,7 @@ fn hidden(attrs: &[html5ever::Attribute]) -> bool {
 
 /// An element as `html_text`'s `visit` sees it.
 pub struct Element<'a> {
-    node: &'a Handle,
+    node: NodeRef<'a>,
     name: &'a str,
     attrs: &'a [html5ever::Attribute],
 }
@@ -342,7 +334,7 @@ impl<'a> Element<'a> {
     /// `node`, an element named `name` with `attrs`, as a walk of its own
     /// sees it (`summarize::text::sanitize_html`), for the same `visit`
     /// functions `html_text` takes.
-    pub(crate) fn new(node: &'a Handle, name: &'a str, attrs: &'a [html5ever::Attribute]) -> Self {
+    pub(crate) fn new(node: NodeRef<'a>, name: &'a str, attrs: &'a [html5ever::Attribute]) -> Self {
         Self { node, name, attrs }
     }
 
@@ -363,12 +355,11 @@ impl<'a> Element<'a> {
     /// that has text (what's unseen left out).
     pub fn lead(&self, max: usize) -> String {
         let mut out = String::new();
-        let mut stack = vec![self.node.clone()];
+        let mut stack = vec![self.node];
         while let Some(node) = stack.pop() {
-            match &node.data {
+            match node.data() {
                 NodeData::Text { contents } => {
-                    let text = contents.borrow();
-                    let text = text.trim();
+                    let text = contents.trim();
                     if !text.is_empty() {
                         for c in text.chars() {
                             if out.len() + c.len_utf8() > max {
@@ -381,7 +372,7 @@ impl<'a> Element<'a> {
                 }
                 NodeData::Element { name, .. } if UNSEEN.contains(&&*name.local) => continue,
                 NodeData::Element { .. } => {
-                    stack.extend(node.children.borrow().iter().rev().cloned());
+                    stack.extend(node.children().rev());
                 }
                 _ => {}
             }
@@ -461,8 +452,8 @@ impl Writer {
 /// The document is walked without recursion, so nesting can't exhaust the
 /// stack.
 pub fn html_text(html: &str, limit: usize, visit: impl Fn(&Element) -> Visit) -> String {
-    enum Step {
-        Enter(Handle),
+    enum Step<'a> {
+        Enter(NodeRef<'a>),
         /// Leaving an element: the line breaks after it, and whether it
         /// was `pre`.
         Leave(usize, bool),
@@ -475,7 +466,7 @@ pub fn html_text(html: &str, limit: usize, visit: impl Fn(&Element) -> Visit) ->
         breaks: 0,
     };
     let mut pre = 0usize;
-    let mut steps = vec![Step::Enter(dom.document.clone())];
+    let mut steps = vec![Step::Enter(dom.document())];
     while let Some(step) = steps.pop() {
         if w.full() {
             break;
@@ -490,21 +481,20 @@ pub fn html_text(html: &str, limit: usize, visit: impl Fn(&Element) -> Visit) ->
         };
         let mut breaks = 0;
         let mut is_pre = false;
-        match &node.data {
+        match node.data() {
             NodeData::Text { contents } => {
-                w.text(&contents.borrow(), pre > 0);
+                w.text(contents, pre > 0);
                 continue;
             }
             NodeData::Element { name, attrs, .. } => {
                 let local: &str = &name.local;
-                let attrs = attrs.borrow();
-                if UNSEEN.contains(&local) || hidden(&attrs) {
+                if UNSEEN.contains(&local) || hidden(attrs) {
                     continue;
                 }
                 let element = Element {
-                    node: &node,
+                    node,
                     name: local,
-                    attrs: &attrs,
+                    attrs,
                 };
                 match visit(&element) {
                     Visit::Read => {}
@@ -537,9 +527,7 @@ pub fn html_text(html: &str, limit: usize, visit: impl Fn(&Element) -> Visit) ->
         }
         pre += usize::from(is_pre);
         steps.push(Step::Leave(breaks, is_pre));
-        for child in node.children.borrow().iter().rev() {
-            steps.push(Step::Enter(child.clone()));
-        }
+        steps.extend(node.children().rev().map(Step::Enter));
     }
     let mut out = w.out;
     if out.len() > limit {

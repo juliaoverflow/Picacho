@@ -174,18 +174,15 @@ fn code_blocks_are_colored_and_escaped() {
 
 /// The text of HTML, as a reader's app shows it.
 fn html5ever_text(html: &str) -> String {
-    use html5ever::tendril::TendrilSink as _;
-    use markup5ever_rcdom::{NodeData, RcDom};
-    let dom = html5ever::parse_document(RcDom::default(), Default::default()).one(html);
+    use crate::manage::html_tree::{Dom, NodeData};
+    let dom = Dom::parse(html);
     let mut out = String::new();
-    let mut stack = vec![dom.document.clone()];
+    let mut stack = vec![dom.document()];
     while let Some(n) = stack.pop() {
-        if let NodeData::Text { contents } = &n.data {
-            out.push_str(&contents.borrow());
+        if let NodeData::Text { contents } = n.data() {
+            out.push_str(contents);
         }
-        for c in n.children.borrow().iter().rev() {
-            stack.push(c.clone());
-        }
+        stack.extend(n.children().rev());
     }
     out
 }

@@ -24,6 +24,7 @@
 //! Cleanup Rules group, `settings_sync`), naming accounts by address
 //! there.
 use super::*;
+use crate::sync::imap_session::ImapError;
 use chrono::{Datelike, TimeZone};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -818,7 +819,7 @@ impl Backend {
                     let wire = c.mailbox(&name)?;
                     match c.session.run_command_and_check_ok(format!("CREATE {wire}")) {
                         // Made meanwhile by another app: there all the same.
-                        Err(imap::error::Error::No(why))
+                        Err(ImapError::No(why))
                             if why.to_ascii_uppercase().contains("ALREADYEXISTS") => {}
                         result => allowed(result, || t!("manage-backend-create", label = label))?,
                     }

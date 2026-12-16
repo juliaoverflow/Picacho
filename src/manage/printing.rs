@@ -18,10 +18,10 @@
 //! handlers, script addresses, and remote pictures and style sheets when
 //! the reader blocks them), and a Content Security Policy in the page
 //! forbids the rest in any browser that opens it.
+use crate::manage::html_tree::{Dom, NodeData, NodeRef};
 use crate::manage::model::{InlineParts, Mail};
 use crate::manage::richtext::css;
 use base64::Engine as _;
-use markup5ever_rcdom::{Handle, NodeData, RcDom};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -1071,8 +1071,7 @@ fn replace_ascii_ci(haystack: &str, needle: &str, with: &str) -> String {
 /// what could run, reach out or change the page taken out (see the
 /// module's notes).
 fn sanitize_email(html: &str, inline: &InlineParts, remote: bool, budget: &mut usize) -> String {
-    use html5ever::tendril::TendrilSink as _;
-    let dom = html5ever::parse_document(RcDom::default(), Default::default()).one(html);
+    let dom = Dom::parse(html);
     let mut embed = Embedder {
         inline,
         remote,
@@ -1082,29 +1081,27 @@ fn sanitize_email(html: &str, inline: &InlineParts, remote: bool, budget: &mut u
     let mut out = String::with_capacity(html.len() + 256);
     // The document's style sheets and body, wherever the parser put them.
     let mut styles = Vec::new();
-    let mut body: Option<Handle> = None;
-    let mut stack = vec![dom.document.clone()];
+    let mut body: Option<NodeRef> = None;
+    let mut stack = vec![dom.document()];
     while let Some(node) = stack.pop() {
-        if let NodeData::Element { name, .. } = &node.data {
+        if let NodeData::Element { name, .. } = node.data() {
             let tag = name.local.to_string().to_ascii_lowercase();
             if tag == "body" && body.is_none() {
-                body = Some(node.clone());
+                body = Some(node);
                 continue;
             }
             if tag == "style" {
-                styles.push(node.clone());
+                styles.push(node);
                 continue;
             }
             if tag != "html" && tag != "head" {
                 continue;
             }
         }
-        for child in node.children.borrow().iter().rev() {
-            stack.push(child.clone());
-        }
+        stack.extend(node.children().rev());
     }
     for style in styles {
-        if let Some(css) = embed.css(&text_of(&style)) {
+        if let Some(css) = embed.css(&text_of(style)) {
             out.push_str("<style>");
             out.push_str(&css);
             out.push_str("</style>\n");
@@ -1115,8 +1112,8 @@ fn sanitize_email(html: &str, inline: &InlineParts, remote: bool, budget: &mut u
     };
     // The body's colors and style, on the div that stands for it.
     let mut style = String::new();
-    if let NodeData::Element { attrs, .. } = &body.data {
-        for a in attrs.borrow().iter() {
+    if let NodeData::Element { attrs, .. } = body.data() {
+        for a in attrs {
             let value = a.value.to_string();
             match &*a.name.local.to_string().to_ascii_lowercase() {
                 "bgcolor" if css::color(&value).is_some() => {
@@ -1147,17 +1144,17 @@ fn sanitize_email(html: &str, inline: &InlineParts, remote: bool, budget: &mut u
         out.push('"');
     }
     out.push('>');
-    write_children(&body, &mut embed, &mut out);
+    write_children(body, &mut embed, &mut out);
     out.push_str("</div>");
     out
 }
 
 /// The text inside `node` (a style sheet's).
-fn text_of(node: &Handle) -> String {
+fn text_of(node: NodeRef<'_>) -> String {
     let mut text = String::new();
-    for child in node.children.borrow().iter() {
-        if let NodeData::Text { contents } = &child.data {
-            text.push_str(&contents.borrow());
+    for child in node.children() {
+        if let NodeData::Text { contents } = child.data() {
+            text.push_str(contents);
         }
     }
     text
@@ -1168,18 +1165,12 @@ const MAX_DEPTH: usize = 512;
 
 /// Writes what's in `root`, without recursing (an email can nest
 /// thousands of elements deep).
-fn write_children(root: &Handle, embed: &mut Embedder, out: &mut String) {
-    enum Step {
-        Enter(Handle, usize),
+fn write_children(root: NodeRef<'_>, embed: &mut Embedder, out: &mut String) {
+    enum Step<'a> {
+        Enter(NodeRef<'a>, usize),
         Close(String),
     }
-    let mut steps: Vec<Step> = root
-        .children
-        .borrow()
-        .iter()
-        .rev()
-        .map(|c| Step::Enter(c.clone(), 1))
-        .collect();
+    let mut steps: Vec<Step> = root.children().rev().map(|c| Step::Enter(c, 1)).collect();
     while let Some(step) = steps.pop() {
         let (node, depth) = match step {
             Step::Close(tag) => {
@@ -1190,15 +1181,15 @@ fn write_children(root: &Handle, embed: &mut Embedder, out: &mut String) {
             }
             Step::Enter(node, depth) => (node, depth),
         };
-        match &node.data {
-            NodeData::Text { contents } => out.push_str(&escape_html(&contents.borrow(), false)),
+        match node.data() {
+            NodeData::Text { contents } => out.push_str(&escape_html(contents, false)),
             NodeData::Element { name, attrs, .. } => {
                 let tag = name.local.to_string().to_ascii_lowercase();
                 if dropped_element(&tag) {
                     continue;
                 }
                 if tag == "style" {
-                    if let Some(css) = embed.css(&text_of(&node)) {
+                    if let Some(css) = embed.css(&text_of(node)) {
                         out.push_str("<style>");
                         out.push_str(&css);
                         out.push_str("</style>");
@@ -1214,16 +1205,14 @@ fn write_children(root: &Handle, embed: &mut Embedder, out: &mut String) {
                 if !unwrap {
                     out.push('<');
                     out.push_str(&tag);
-                    write_attributes(&tag, &attrs.borrow(), embed, out);
+                    write_attributes(&tag, attrs, embed, out);
                     out.push('>');
                     if void_element(&tag) {
                         continue;
                     }
                     steps.push(Step::Close(tag));
                 }
-                for child in node.children.borrow().iter().rev() {
-                    steps.push(Step::Enter(child.clone(), depth + 1));
-                }
+                steps.extend(node.children().rev().map(|c| Step::Enter(c, depth + 1)));
             }
             _ => {}
         }

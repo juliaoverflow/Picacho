@@ -50,7 +50,7 @@ fn metadata_values_go_quoted_or_as_literals() {
     // LITERAL- takes at most 4096 bytes without a go-ahead.
     let long = format!("{}\n", "x".repeat(4096));
     assert!(metadata_value(&long, &strings(&minus, false)).is_err());
-    let literals = crate::sync::stream::Literals::default();
+    let literals = crate::sync::stream::Literals;
     let with_literals = Strings {
         ext: &minus,
         utf8: false,
@@ -73,7 +73,7 @@ fn metadata_values_go_quoted_or_as_literals() {
 #[test]
 fn metadata_literals_hold_announcements_as_data() {
     let plain = Extensions::default();
-    let literals = crate::sync::stream::Literals::default();
+    let literals = crate::sync::stream::Literals;
     let strings = Strings {
         ext: &plain,
         utf8: false,

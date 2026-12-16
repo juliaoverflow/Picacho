@@ -3,7 +3,7 @@
 Status: implemented. Parts 1 and 2 are `Store::rename_mailbox`, used by
 `rename_remote_folder`. Part 3 reads MAILBOXID from LIST-STATUS
 (`transport::list_full` asks `STATUS (… MAILBOXID)` where the server has
-OBJECTID; imap-proto patch 0012 parses it into `FolderStatus::mailbox_id`)
+OBJECTID; imap-codec patch 0002 parses it into `FolderStatus::mailbox_id`)
 and re-keys in `Backend::follow_listed_renames`, run on each check's fresh
 listing before any folder is selected, so a rename made elsewhere is caught
 by the listing itself. Servers with OBJECTID but without LIST-STATUS (or

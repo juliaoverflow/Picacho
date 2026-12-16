@@ -62,6 +62,7 @@ mod imap;
 pub(crate) mod imap_context;
 mod imap_ext;
 mod imap_extra;
+pub(crate) mod imap_session;
 pub mod jcal;
 pub(crate) mod jmap;
 pub(crate) mod jscal;

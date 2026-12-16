@@ -8,7 +8,14 @@ use super::imap::{
     Extensions, ImapSession, Row, Selected, Token, decode_name, encode_name, other_lines, quote,
     responses, tokens, uid_fetch_rows,
 };
+use crate::sync::imap_session::{ImapError, ImapResult};
 use anyhow::{Context, Result, bail, ensure};
+use imap_codec::imap_types::{
+    body::{BasicFields, BodyStructure, SpecificFields},
+    core::IString,
+    fetch::MessageDataItem,
+    response::{Data, Response},
+};
 
 /// What ENABLE turned on for a session.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -49,8 +56,8 @@ pub(crate) fn enable(session: &mut ImapSession, ext: &Extensions) -> Result<Enab
     }
     // Every command Picacho sends names messages by UID already; UIDONLY
     // spares the server its sequence numbers. Its replies come as
-    // UIDFETCH, which only a parser with Picacho-Patches' imap-proto patch
-    // 0006 reads; without it, every fetch would fail.
+    // UIDFETCH, which only a parser with Picacho-Patches' imap-codec patch
+    // 0007 reads; without it, every fetch would fail.
     if ext.uidonly && reads_uidfetch() {
         wanted.push("UIDONLY");
     }
@@ -59,7 +66,7 @@ pub(crate) fn enable(session: &mut ImapSession, ext: &Extensions) -> Result<Enab
     }
     let data = match session.run_command_and_read_response(format!("ENABLE {}", wanted.join(" "))) {
         Ok(data) => data,
-        Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => {
+        Err(ImapError::No(_) | ImapError::Bad(_)) => {
             // UTF8=ONLY servers refuse a session that hasn't enabled
             // UTF-8 (RFC 6855 §7).
             ensure!(
@@ -88,12 +95,21 @@ pub(crate) fn enable(session: &mut ImapSession, ext: &Extensions) -> Result<Enab
     Ok(enabled)
 }
 /// Whether the IMAP parser reads UIDONLY's `UIDFETCH` replies as UID
-/// FETCH replies (RFC 9586; Picacho-Patches' imap-proto patch 0006).
+/// FETCH replies (RFC 9586; Picacho-Patches' imap-codec patch 0007).
 pub(crate) fn reads_uidfetch() -> bool {
+    use imap_codec::{
+        ResponseCodec,
+        decode::Decoder,
+        imap_types::{fetch::MessageDataItem, response::Data},
+    };
     matches!(
-        imap_proto::parse_response(b"* 9 UIDFETCH (FLAGS ())\r\n"),
-        Ok((rest, imap_proto::Response::Fetch(9, attributes)))
-            if rest.is_empty() && attributes.contains(&imap_proto::AttributeValue::Uid(9))
+        ResponseCodec::new().decode(b"* 9 UIDFETCH (FLAGS ())\r\n"),
+        Ok((rest, imap_codec::imap_types::response::Response::Data(Data::Fetch { items, .. })))
+            if rest.is_empty()
+                && items
+                    .as_ref()
+                    .iter()
+                    .any(|i| matches!(i, MessageDataItem::Uid(u) if u.get() == 9))
     )
 }
 
@@ -285,15 +301,15 @@ pub(crate) fn uid_search_saved(
     Ok(uids)
 }
 
-/// UID SEARCH as the imap crate's `uid_search`, answered with ESEARCH
-/// where the server has it (and must, speaking IMAP4rev2, whose SEARCH
-/// replies are ESEARCH, which the imap crate doesn't read). Refusals come
-/// back as the crate's `No` and `Bad`, as from `uid_search`.
+/// UID SEARCH as the session's `uid_search`, answered with ESEARCH where
+/// the server has it (and must, speaking IMAP4rev2, whose SEARCH replies
+/// are ESEARCH, which `uid_search` doesn't read). Refusals come back as
+/// `ImapError::No` and `Bad`, as from `uid_search`.
 pub(crate) fn uid_search_any(
     session: &mut ImapSession,
     esearch: bool,
     criteria: &str,
-) -> imap::error::Result<std::collections::HashSet<u32>> {
+) -> ImapResult<std::collections::HashSet<u32>> {
     if !esearch {
         return session.uid_search(criteria);
     }
@@ -301,7 +317,7 @@ pub(crate) fn uid_search_any(
         session.run_command_and_read_response(format!("UID SEARCH RETURN (ALL) {criteria}"))?;
     esearch_uids(&data)
         .map(|uids| uids.into_iter().collect())
-        .map_err(|e| imap::error::Error::Bad(format!("{e:#}")))
+        .map_err(|e| ImapError::Bad(format!("{e:#}")))
 }
 
 /// UIDs of the selected mailbox's messages matching `criteria` (UID
@@ -370,8 +386,11 @@ pub(crate) fn search_uids(
 fn search_reply_uids(data: &[u8]) -> Result<Vec<u32>> {
     let mut out = Vec::new();
     for response in responses(data)? {
-        if let imap_proto::Response::IDs(ids) = response {
-            out.extend(ids);
+        if let imap_codec::imap_types::response::Response::Data(
+            imap_codec::imap_types::response::Data::Search(ids, ..),
+        ) = response
+        {
+            out.extend(ids.iter().map(|id| id.get()));
         }
     }
     Ok(out)
@@ -458,11 +477,7 @@ impl Strings<'_> {
     }
     /// Runs `command` (with strings made by `string`) and checks the
     /// server accepted it, returning what it sent.
-    pub(crate) fn run(
-        &self,
-        session: &mut ImapSession,
-        command: &str,
-    ) -> imap::error::Result<Vec<u8>> {
+    pub(crate) fn run(&self, session: &mut ImapSession, command: &str) -> ImapResult<Vec<u8>> {
         run_with_literals(session, self.literals, command)
     }
 }
@@ -474,19 +489,12 @@ pub(crate) fn run_with_literals(
     session: &mut ImapSession,
     literals: Option<&super::stream::Literals>,
     command: &str,
-) -> imap::error::Result<Vec<u8>> {
+) -> ImapResult<Vec<u8>> {
     let parts = synchronizing_parts(command);
     match literals {
-        Some(literals)
-            if parts
-                .iter()
-                .any(|p| matches!(p, super::stream::Part::Literal(_))) =>
-        {
-            let line = literals.command(&parts);
-            session.run_command_and_read_response(line)
-        }
+        // The session sends each literal once the server asks for it.
         Some(_) => session.run_command_and_read_response(command),
-        None if parts.len() > 1 => Err(imap::error::Error::Bad(
+        None if parts.len() > 1 => Err(ImapError::Bad(
             t!("sync-imap-ext-this-connection-cant-send-text-with").into(),
         )),
         None => session.run_command_and_read_response(command),
@@ -522,7 +530,6 @@ fn synchronizing_parts(command: &str) -> Vec<super::stream::Part<'_>> {
             // literal's announcement).
             Some((_, _, end, true)) => at = end,
             Some((open, n, end, false)) => {
-                // `Literals::command` announces each literal itself.
                 parts.push(Part::Text(&command[start..open]));
                 parts.push(Part::Literal(&command.as_bytes()[after..after + n]));
                 start = end;
@@ -941,17 +948,23 @@ fn metadata_with(
         entries.join(" ")
     )) {
         Ok(data) => data,
-        Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => return Ok(vec![]),
+        Err(ImapError::No(_) | ImapError::Bad(_)) => return Ok(vec![]),
         Err(e) => return Err(e.into()),
     };
+    use imap_codec::imap_types::{extensions::metadata::MetadataResponse, response::Data};
     let mut out = Vec::new();
     for response in responses(&data)? {
-        if let imap_proto::Response::MailboxData(imap_proto::MailboxDatum::MetadataSolicited {
-            values,
+        if let Response::Data(Data::Metadata {
+            items: MetadataResponse::WithValues(values),
             ..
         }) = response
         {
-            out.extend(values.into_iter().map(|m| (m.entry, m.value)));
+            out.extend(values.as_ref().iter().map(|m| {
+                let value = super::imap::nstring8_bytes(&m.value)
+                    .map(|v| String::from_utf8_lossy(v).into_owned());
+                let entry = String::from_utf8_lossy(m.entry.inner().as_ref()).into_owned();
+                (entry, value)
+            }));
         }
     }
     Ok(out)
@@ -1052,7 +1065,7 @@ pub(crate) fn notify_personal(session: &mut ImapSession, condstore: bool) -> Res
             Ok(()) => return Ok(true),
             // [BADEVENT] (RFC 5465 §6): the server can't report one of
             // those; ask again for less.
-            Err(imap::error::Error::No(e) | imap::error::Error::Bad(e))
+            Err(ImapError::No(e) | ImapError::Bad(e))
                 if e.to_ascii_uppercase().contains("BADEVENT") => {}
             Err(e) => return super::imap::optional(Err(e)),
         }
@@ -1136,16 +1149,17 @@ pub(crate) fn leaves_of_text(text: &str) -> Option<Vec<Leaf>> {
     if text.is_empty() || text.len() > 64 * 1024 || text.contains(['\r', '\n', '{']) {
         return None;
     }
+    use imap_codec::{ResponseCodec, decode::Decoder};
     let response = format!("* 1 FETCH (BODYSTRUCTURE {text})\r\n");
-    let (rest, parsed) = imap_proto::parse_response(response.as_bytes()).ok()?;
+    let (rest, parsed) = ResponseCodec::new().decode(response.as_bytes()).ok()?;
     if !rest.is_empty() {
         return None;
     }
-    let imap_proto::Response::Fetch(_, attributes) = parsed else {
+    let Response::Data(Data::Fetch { items, .. }) = parsed else {
         return None;
     };
-    let bs = attributes.iter().find_map(|a| match a {
-        imap_proto::AttributeValue::BodyStructure(bs) => Some(bs),
+    let bs = items.as_ref().iter().find_map(|a| match a {
+        MessageDataItem::BodyStructure(bs) => Some(bs),
         _ => None,
     })?;
     let mut out = Vec::new();
@@ -1178,14 +1192,13 @@ pub(crate) fn structures(
     }
     Ok(out)
 }
-/// Whether `error` is a reply the IMAP parser couldn't read. The patched
-/// imap crate (its patch 0002) reads the rest of such a reply, so the
-/// connection can still be used.
+/// Whether `error` is a reply the IMAP parser couldn't read. The rest of
+/// such a reply was read, so the connection can still be used.
 pub(crate) fn unreadable_reply(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         matches!(
-            cause.downcast_ref::<imap::Error>(),
-            Some(imap::Error::Parse(imap::error::ParseError::Invalid(_)))
+            cause.downcast_ref::<ImapError>(),
+            Some(ImapError::Unreadable(_))
         )
     })
 }
@@ -1233,7 +1246,7 @@ pub(crate) fn structures_or_unreadable(
 pub(crate) fn fetch_sources(
     session: &mut ImapSession,
     uids: &[u32],
-) -> Result<Vec<imap::types::ZeroCopy<Vec<imap::types::Fetch>>>> {
+) -> Result<Vec<Vec<super::imap::Fetch>>> {
     const ITEMS: &str = "(UID BODY.PEEK[])";
     match session.uid_fetch(super::imap::uid_set(uids), ITEMS) {
         Ok(fetched) => Ok(vec![fetched]),
@@ -1268,8 +1281,8 @@ pub(crate) fn fetch_sources(
 fn note_unreadable(what: &str, uid: u32, error: &anyhow::Error) {
     let reply = error
         .chain()
-        .find_map(|cause| match cause.downcast_ref::<imap::Error>() {
-            Some(imap::Error::Parse(imap::error::ParseError::Invalid(data))) => Some(data),
+        .find_map(|cause| match cause.downcast_ref::<ImapError>() {
+            Some(ImapError::Unreadable(data)) => Some(data),
             _ => None,
         });
     let start = reply.map_or_else(String::new, |data| {
@@ -1332,8 +1345,7 @@ pub(crate) fn carries_files(leaves: &[Leaf]) -> bool {
         .any(|l| l.is_encrypted() || l.is_undescribed())
         && leaves.iter().any(|l| !l.is_text() && !l.is_signature())
 }
-fn leaves(bs: &imap_proto::BodyStructure<'_>, prefix: &str, out: &mut Vec<Leaf>) {
-    use imap_proto::BodyStructure as B;
+fn leaves(bs: &BodyStructure<'_>, prefix: &str, out: &mut Vec<Leaf>) {
     let section = |i: usize| {
         if prefix.is_empty() {
             format!("{}", i + 1)
@@ -1342,11 +1354,11 @@ fn leaves(bs: &imap_proto::BodyStructure<'_>, prefix: &str, out: &mut Vec<Leaf>)
         }
     };
     match bs {
-        B::Multipart { bodies, .. } => {
-            for (i, body) in bodies.iter().enumerate() {
+        BodyStructure::Multi { bodies, .. } => {
+            for (i, body) in bodies.as_ref().iter().enumerate() {
                 match body {
-                    B::Multipart { .. } => leaves(body, &section(i), out),
-                    _ => out.push(leaf(body, section(i))),
+                    BodyStructure::Multi { .. } => leaves(body, &section(i), out),
+                    BodyStructure::Single { .. } => out.push(leaf(body, section(i))),
                 }
             }
         }
@@ -1361,46 +1373,71 @@ fn leaves(bs: &imap_proto::BodyStructure<'_>, prefix: &str, out: &mut Vec<Leaf>)
         )),
     }
 }
-fn leaf(bs: &imap_proto::BodyStructure<'_>, section: String) -> Leaf {
-    use imap_proto::{BodyStructure as B, ContentEncoding as E};
-    let (common, other) = match bs {
-        B::Basic { common, other, .. }
-        | B::Text { common, other, .. }
-        | B::Message { common, other, .. } => (common, Some(other)),
-        B::Multipart { common, .. } => (common, None),
+fn text_of(s: &IString<'_>) -> String {
+    String::from_utf8_lossy(s.as_ref()).into_owned()
+}
+fn leaf(bs: &BodyStructure<'_>, section: String) -> Leaf {
+    let BodyStructure::Single {
+        body,
+        extension_data,
+    } = bs
+    else {
+        return Leaf {
+            section,
+            mime: "multipart/mixed".into(),
+            encoding: "7bit".into(),
+            ..Default::default()
+        };
     };
-    let param = |params: &imap_proto::BodyParams<'_>, key: &str| {
-        params.as_ref().and_then(|p| {
-            let pairs: Vec<(&str, &str)> = p.iter().map(|(k, v)| (&**k, &**v)).collect();
-            rfc2231(&pairs, key).or_else(|| {
-                p.iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case(key))
-                    .map(|(_, v)| mailparse_decode(v))
-            })
+    let BasicFields {
+        parameter_list,
+        id,
+        content_transfer_encoding,
+        size,
+        ..
+    } = &body.basic;
+    let param = |params: &[(IString<'_>, IString<'_>)], key: &str| {
+        let pairs: Vec<(String, String)> = params
+            .iter()
+            .map(|(k, v)| (text_of(k), text_of(v)))
+            .collect();
+        let refs: Vec<(&str, &str)> = pairs.iter().map(|(k, v)| (&**k, &**v)).collect();
+        rfc2231(&refs, key).or_else(|| {
+            pairs
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(key))
+                .map(|(_, v)| mailparse_decode(v))
         })
     };
-    let disposition = common.disposition.as_ref();
+    let (ty, subtype) = match &body.specific {
+        SpecificFields::Basic { r#type, subtype } => (text_of(r#type), text_of(subtype)),
+        SpecificFields::Message { .. } => ("message".into(), "rfc822".into()),
+        SpecificFields::Text { subtype, .. } => ("text".into(), text_of(subtype)),
+    };
+    let disposition = extension_data
+        .as_ref()
+        .and_then(|e| e.tail.as_ref())
+        .and_then(|t| t.disposition.as_ref());
     let filename = disposition
-        .and_then(|d| param(&d.params, "filename"))
-        .or_else(|| param(&common.ty.params, "name"));
-    let attachment = disposition.is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment"))
-        || matches!(bs, B::Message { .. });
+        .and_then(|(_, params)| param(params, "filename"))
+        .or_else(|| param(parameter_list, "name"));
+    let attachment = disposition
+        .is_some_and(|(kind, _)| text_of(kind).eq_ignore_ascii_case("attachment"))
+        || matches!(body.specific, SpecificFields::Message { .. });
+    let encoding = text_of(content_transfer_encoding).to_ascii_lowercase();
     Leaf {
         section,
-        mime: format!("{}/{}", common.ty.ty, common.ty.subtype).to_ascii_lowercase(),
-        charset: param(&common.ty.params, "charset"),
-        encoding: match other.map(|o| &o.transfer_encoding) {
-            Some(E::Base64) => "base64".into(),
-            Some(E::QuotedPrintable) => "quoted-printable".into(),
-            Some(E::Binary) => "binary".into(),
-            Some(E::EightBit) => "8bit".into(),
-            Some(E::Other(o)) => o.to_ascii_lowercase(),
-            _ => "7bit".into(),
+        mime: format!("{ty}/{subtype}").to_ascii_lowercase(),
+        charset: param(parameter_list, "charset"),
+        encoding: if encoding.is_empty() {
+            "7bit".into()
+        } else {
+            encoding
         },
-        size: other.map_or(0, |o| o.octets as usize),
+        size: *size as usize,
         filename,
         attachment,
-        content_id: other.and_then(|o| o.id).map(str::to_owned),
+        content_id: id.0.as_ref().map(text_of),
     }
 }
 /// A parameter in RFC 2231's forms, from a server's BODYSTRUCTURE:
@@ -1504,21 +1541,13 @@ pub(crate) fn binary_sizes(
         .run_command_and_read_response(format!("UID FETCH {uid} (UID {})", items.join(" ")))
     {
         Ok(data) => data,
-        Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => return Ok(out),
+        Err(ImapError::No(_) | ImapError::Bad(_)) => return Ok(out),
         Err(e) => return Err(e.into()),
     };
-    for response in responses(&data)? {
-        let imap_proto::Response::Fetch(_, attributes) = response else {
-            continue;
-        };
-        if !attributes.contains(&imap_proto::AttributeValue::Uid(uid)) {
-            continue;
-        }
-        for a in &attributes {
-            if let imap_proto::AttributeValue::BinarySize { section, size } = a {
-                let name: Vec<String> = section.iter().map(u32::to_string).collect();
-                out.insert(name.join("."), u64::from(*size));
-            }
+    for item in items_about(&data, uid)? {
+        if let MessageDataItem::BinarySize { section, size } = item {
+            let name: Vec<String> = section.iter().map(|n| n.get().to_string()).collect();
+            out.insert(name.join("."), u64::from(size));
         }
     }
     Ok(out)
@@ -1553,21 +1582,16 @@ pub(crate) fn fetch_part(
         ));
         match data {
             Ok(data) => {
-                for response in responses(&data)? {
-                    if let imap_proto::Response::Fetch(_, attributes) = response {
-                        let ours = attributes.contains(&imap_proto::AttributeValue::Uid(uid));
-                        for a in &attributes {
-                            if let imap_proto::AttributeValue::Binary { data: Some(d), .. } = a
-                                && ours
-                            {
-                                return Ok(d.to_vec());
-                            }
-                        }
+                for item in items_about(&data, uid)? {
+                    if let MessageDataItem::Binary { value, .. } = &item
+                        && let Some(d) = super::imap::nstring8_bytes(value)
+                    {
+                        return Ok(d.to_vec());
                     }
                 }
             }
             // [UNKNOWN-CTE]: the server can't decode it; do it here.
-            Err(imap::error::Error::No(_)) => {}
+            Err(ImapError::No(_)) => {}
             Err(e) => return Err(e.into()),
         }
     }
@@ -1627,19 +1651,15 @@ pub(crate) fn fetch_binary_range(
         "UID FETCH {uid} (UID BINARY.PEEK[{section}]<{offset}.{length}>)"
     )) {
         Ok(data) => data,
-        Err(imap::error::Error::No(_) | imap::error::Error::Bad(_)) => return Ok(None),
+        Err(ImapError::No(_) | ImapError::Bad(_)) => return Ok(None),
         Err(e) => return Err(e.into()),
     };
-    for response in responses(&data)? {
-        let imap_proto::Response::Fetch(_, attributes) = response else {
-            continue;
-        };
-        if !attributes.contains(&imap_proto::AttributeValue::Uid(uid)) {
-            continue;
-        }
-        for a in attributes {
-            if let imap_proto::AttributeValue::Binary { data, .. } = a {
-                let piece = data.map(<[u8]>::to_vec).unwrap_or_default();
+    for item in items_about(&data, uid)? {
+        if let MessageDataItem::Binary { value, .. } = &item {
+            {
+                let piece = super::imap::nstring8_bytes(value)
+                    .map(<[u8]>::to_vec)
+                    .unwrap_or_default();
                 // More than asked: a server not counting as asked.
                 ensure!(
                     piece.len() <= length,
@@ -1652,6 +1672,24 @@ pub(crate) fn fetch_binary_range(
     bail!(t!("sync-imap-ext-the-message-no-longer-exists-on"))
 }
 
+/// The items of the FETCH replies in `data` about the message `uid`
+/// (FETCH replies about others, sent unasked, are left out).
+fn items_about(data: &[u8], uid: u32) -> Result<Vec<MessageDataItem<'_>>> {
+    let mut out = Vec::new();
+    for response in responses(data)? {
+        let Response::Data(Data::Fetch { items, .. }) = response else {
+            continue;
+        };
+        let items = items.into_inner();
+        if items
+            .iter()
+            .any(|i| matches!(i, MessageDataItem::Uid(u) if u.get() == uid))
+        {
+            out.extend(items);
+        }
+    }
+    Ok(out)
+}
 /// Part of a message's source: `length` bytes from `offset`
 /// (`BODY.PEEK[]<offset.length>`), for downloads that resume.
 pub(crate) fn fetch_range(
@@ -1697,15 +1735,23 @@ mod tests {
     #[test]
     fn binary_sizes_are_read() {
         let data = b"* 3 FETCH (UID 9 BINARY.SIZE[2] 1024 BINARY.SIZE[3.1] 77)\r\n";
-        let imap_proto::Response::Fetch(_, attributes) = &responses(data).unwrap()[0] else {
-            panic!("not a fetch")
-        };
-        assert!(
-            attributes.contains(&imap_proto::AttributeValue::BinarySize {
-                section: vec![3, 1],
-                size: 77
+        let sizes: Vec<(String, u32)> = items_about(data, 9)
+            .unwrap()
+            .into_iter()
+            .filter_map(|i| match i {
+                MessageDataItem::BinarySize { section, size } => Some((
+                    section
+                        .iter()
+                        .map(|n| n.to_string())
+                        .collect::<Vec<_>>()
+                        .join("."),
+                    size,
+                )),
+                _ => None,
             })
-        );
+            .collect();
+        assert_eq!(sizes, [("2".to_owned(), 1024), ("3.1".to_owned(), 77)]);
+        assert!(items_about(data, 8).unwrap().is_empty());
     }
     #[test]
     fn closed_splits_a_reselect_and_overflow_is_seen() {

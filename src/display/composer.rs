@@ -4758,7 +4758,7 @@ impl Render for Composer {
                 let pictures: Vec<std::path::PathBuf> = paths
                     .iter()
                     .filter(|p| {
-                        mime_guess::from_path(p)
+                        new_mime_guess::from_path(p)
                             .first()
                             .is_some_and(|m| m.type_() == "image" && m.subtype() != "svg")
                     })
