@@ -109,3 +109,15 @@ cloud-settings-not-allowed = { $host } est configuré, mais votre organisation n
 cloud-settings-turned-off-by-organization = Votre organisation n'autorise pas le partage de grosses pièces jointes depuis un stockage cloud.
 
 cloud-settings-limited-by-organization = Votre organisation n'autorise que les stockages listés ici.
+
+cloud-settings-no-tuta-account = Ajoutez un compte Tuta pour utiliser son Tuta Drive.
+
+cloud-settings-tuta-account-caption = Son propre Tuta Drive, via la connexion du compte. Les fichiers sont chiffrés sur cet appareil avant l'envoi ; les liens portent leur clé après le #.
+
+cloud-settings-link-password-on = Les liens demandent un mot de passe
+
+cloud-settings-link-password-on-caption = Communiquez le mot de passe aux destinataires par un autre moyen. Désactivé : toute personne ayant le lien peut ouvrir le fichier.
+
+cloud-settings-link-password = Mot de passe du lien
+
+cloud-settings-needs-link-password = Saisissez un mot de passe pour les liens.

@@ -281,6 +281,9 @@ settings-deliver-and-tell-me = Deliver and tell me
 settings-trace-its-delivery = Trace its delivery
 
 settings-let-the-server-send-scheduled-messages = Let the server send scheduled messages
+settings-tuta-sends-scheduled-messages = Tuta holds them in Scheduled, on plans with scheduled mail.
+settings-tuta-contact-passwords = Use contacts' passwords for recipients outside Tuta
+settings-tuta-contact-passwords-caption = Mail to people without Tuta goes password-protected when each has a password saved with their Tuta contact.
 
 settings-storage = Storage
 
@@ -584,6 +587,9 @@ dav-server-port-caption = Picacho listens on port { $port } of this device alone
 dav-server-change-port = Change
 dav-server-refuse-locked = Refuse while Picacho is locked
 dav-server-refuse-locked-caption = Apps get nothing while the lock is on, nor in the background until Picacho is opened and unlocked.
+dav-server-app-sharing = Let apps share with each other
+dav-server-app-sharing-caption = An app that may change a calendar or address book can let the other apps here see it, or stop them.
+dav-server-shared-read-only = shared to read only
 dav-server-collections = Served
 dav-server-nothing-to-serve = No calendars, task lists, notebooks or address books yet.
 dav-server-holds-calendar = Calendar
@@ -810,6 +816,218 @@ proton-extras-tuta-no-shared = No mailbox is shared with you.
 proton-extras-send-as = Send from it
 proton-extras-already-sends-as = You already send from this address.
 
+tuta-settings-title = Addresses and signatures
+tuta-settings-caption = Aliases, sender names, signatures and custom domains, as Tuta's apps have them.
+tuta-settings-addresses = Addresses
+tuta-settings-addresses-caption = Each address you send from, with the name recipients see.
+tuta-settings-primary = Primary
+tuta-settings-turned-off = Turned off
+tuta-settings-default-sender = Default in Tuta's apps
+tuta-settings-sender-name = Sender name
+tuta-settings-make-default-sender = Set as default
+tuta-settings-make-primary = Make primary
+tuta-settings-turn-off = Turn off
+tuta-settings-turn-on = Turn on
+tuta-settings-name-saved = Sender name saved.
+tuta-settings-primary-changed = Primary address changed.
+tuta-settings-new-alias = Alias
+tuta-settings-new-alias-title = New alias
+# $used, $total: numbers of aliases
+tuta-settings-alias-count = { $total ->
+    [one] { $used } of { $total } alias used.
+   *[other] { $used } of { $total } aliases used.
+}
+tuta-settings-type-the-alias = Type the alias first.
+tuta-settings-alias-added = Alias added.
+tuta-settings-alias-on = Alias turned on.
+tuta-settings-alias-off = Alias turned off.
+tuta-settings-signature-new = Signature for new mail
+tuta-settings-signature-new-caption = What Tuta's apps sign with.
+tuta-settings-signature-replies = Signature for replies and forwards
+tuta-settings-as-new-mail = As for new mail
+# Tuta's "default" signature, which in Picacho is the one set in Picacho's Settings
+tuta-settings-picacho-signature = The app's own
+tuta-settings-no-signature = None
+tuta-settings-company-signature = Company
+tuta-settings-use-signature = Use for new mail here
+tuta-settings-use-signature-caption = Picacho signs this account's new messages with the signature chosen above.
+tuta-settings-use = Use
+tuta-settings-signature-used = Signature set for this account.
+tuta-settings-signatures = Signatures
+tuta-settings-signatures-caption = Written in HTML.
+tuta-settings-signature-name = Signature name
+tuta-settings-signature-html = Signature (HTML)
+tuta-settings-add-signature = Add signature
+tuta-settings-signature-saved = Signature saved.
+tuta-settings-signature-removed = Signature removed.
+tuta-settings-plaintext = Write plain text only
+tuta-settings-automatic-contacts = Add recipients to contacts
+tuta-settings-apps-caption = In Tuta's apps.
+tuta-settings-domains-caption = Add the TXT record shown to your domain, then add the domain here.
+# $record: a DNS TXT record's value
+tuta-settings-verify-record = TXT: { $record }
+tuta-settings-domain-added = Domain added.
+tuta-settings-domain-removed = Domain removed.
+tuta-settings-catch-all-saved = Catch-all saved.
+tuta-settings-dns-ok = Its DNS records are set.
+tuta-settings-dns-incomplete = Some DNS records still need setting.
+# $record: a DNS record: its type, name and value
+tuta-settings-dns-missing = Missing: { $record }
+tuta-settings-dns-invalid = Wrong: { $record }
+tuta-settings-labels = Labels
+tuta-settings-labels-caption = Colours and names, as Tuta's apps show them.
+tuta-settings-no-labels = No labels yet.
+tuta-settings-label-name = Label name
+# $label: a label's name; read by screen readers on a colour swatch
+tuta-settings-label-color = Colour for { $label }
+tuta-settings-no-color = No colour
+tuta-settings-label-renamed = Label renamed.
+tuta-settings-label-deleted = Label deleted.
+tuta-settings-report-moved = Mail moved to Spam
+tuta-settings-report-moved-caption = Whether Tuta is sent mail you move to Spam, to improve its spam filter.
+tuta-settings-report-ask = Only when reported
+tuta-settings-report-always = Always report
+tuta-settings-report-never = Never report
+tuta-security-group = Tuta security
+tuta-security-caption = Sessions, two-step sign-in, the recovery code and key rotation.
+tuta-security-password = Tuta password
+tuta-security-code = Code from the app
+tuta-security-factor-name = Name
+tuta-security-confirm = Confirm with your password
+tuta-security-confirm-caption = Needed to show the recovery code or remove a sign-in step. It's used once and not kept.
+tuta-security-factors = Two-step sign-in
+tuta-security-factors-caption = Authenticator apps and security keys asked for when signing in.
+tuta-security-no-factors = None set up.
+tuta-security-authenticator = Authenticator app
+tuta-security-security-key = Security key
+tuta-security-add-authenticator = Add authenticator app
+tuta-security-scan = Scan this code with your authenticator app.
+tuta-security-or-type = Or type this key:
+tuta-security-add = Add
+tuta-security-authenticator-added = Authenticator app added.
+tuta-security-factor-removed = Removed.
+tuta-security-remove-factor-title = Remove this sign-in step?
+# $name: the name given to an authenticator app or security key
+tuta-security-remove-factor-body = { $name } won't be asked for when you sign in.
+tuta-security-recovery = Recovery code
+tuta-security-recovery-caption = Resets your password or two-step sign-in if you lose them. Keep it somewhere safe.
+tuta-security-recovery-none = This account has no recovery code yet.
+tuta-security-show-recovery = Show
+tuta-security-make-recovery = Make one
+tuta-security-renew-recovery = Make a new one
+tuta-security-renew-recovery-title = Make a new recovery code?
+tuta-security-renew-recovery-body = The old recovery code stops working.
+tuta-security-recovery-renewed = New recovery code made.
+tuta-security-copy = Copy
+tuta-security-hide = Hide
+tuta-security-recovery-copied = Recovery code copied.
+tuta-security-rotation = Key rotation
+tuta-security-rotation-none = Tuta has no new keys waiting for this account.
+tuta-security-rotation-pending = { $count ->
+        [one] Tuta asked for one key to be replaced.
+       *[other] Tuta asked for { $count } keys to be replaced.
+    }
+tuta-security-rotate = Replace keys now
+tuta-security-rotation-done = { $rotated ->
+        [0] No keys needed replacing.
+        [one] One key replaced.
+       *[other] { $rotated } keys replaced.
+    }
+tuta-security-rotation-waiting = { $rotated ->
+        [0] Waiting for the other administrators. Try again later.
+       *[other] { $rotated } replaced. The rest wait for the other administrators.
+    }
+# $skipped: the groups left, each with why
+tuta-security-rotation-skipped = { $rotated ->
+        [0] No keys replaced. Left: { $skipped }
+       *[other] { $rotated } replaced. Left: { $skipped }
+    }
+tuta-keys-own = Your identity key
+tuta-keys-own-caption = Others compare this with what their Tuta app shows for you.
+tuta-keys-no-own-key = This account has no identity key yet.
+tuta-keys-make-own-key = Make one
+tuta-keys-made = Identity key made.
+tuta-keys-copied = Fingerprint copied.
+tuta-keys-show-qr = Show QR code
+tuta-keys-hide-qr = Hide QR code
+# $address: the account's address the code names
+tuta-keys-qr-caption = Scan with Tuta's app to verify { $address }.
+tuta-keys-contacts = Contacts' keys
+tuta-keys-contacts-caption = Keys of people you've written to: trusted the first time, or verified by you.
+tuta-keys-address = Address
+tuta-keys-look-up = Look up
+tuta-keys-no-contacts = No contacts' keys yet.
+tuta-keys-more = { $count ->
+        [one] And one more.
+       *[other] And { $count } more.
+    }
+tuta-keys-check = Check for changes
+tuta-keys-none-changed = No keys changed.
+tuta-keys-some-changed = { $count ->
+        [one] One contact's key changed.
+       *[other] { $count } contacts' keys changed.
+    }
+tuta-keys-no-key = Tuta has no identity key for this address.
+tuta-keys-compare = Compare with the fingerprint their Tuta app shows:
+tuta-keys-already-verified = Verified by you.
+tuta-keys-verify = They match
+tuta-keys-verified = { $address } verified.
+tuta-keys-changed-since = Changed. The key trusted before:
+tuta-keys-accept = Accept new key
+tuta-keys-accept-title = Accept the new key?
+tuta-keys-accept-body = Mail to { $address } is encrypted with their new key from now on. Compare fingerprints with them first if you can.
+tuta-keys-accepted = New key accepted for { $address }.
+tuta-keys-accept-failed = The new keys couldn't be accepted. Try again.
+tuta-keys-state-verified = Verified
+tuta-keys-state-first-use = Trusted on first use
+tuta-keys-state-changed = Key changed
+tuta-keys-compare-button = Compare
+tuta-keys-forget = Forget
+tuta-keys-forget-title = Forget this key?
+tuta-keys-forget-body = The key Tuta has for { $address } is trusted again the next time you write to them.
+tuta-keys-forgotten = Key forgotten.
+tuta-keys-scan = Verify with a QR code
+tuta-keys-scan-caption = Scan a contact's key code with any QR reader, then paste its text here.
+tuta-keys-scanned = Text from the QR code
+tuta-keys-check-code = Check
+tuta-keys-not-a-key-code = That isn't a Tuta key code.
+tuta-keys-code-mismatch = That code doesn't match the key for { $address }. Don't verify it.
+tuta-keys-sender-failed = Tuta couldn't verify who sent this. It may not be from the sender shown.
+tuta-keys-sender-downgraded = Sent with older encryption than your keys ask for, so the sender isn't verified.
+tuta-keys-check-sender = Check key
+tuta-templates-group = Tuta templates
+tuta-templates-title = Templates and knowledge base
+tuta-templates-caption = Your Tuta template groups. New mail from this account offers them in the Templates menu and the "/" menu.
+tuta-templates-none = No template groups yet.
+tuta-templates-shared = Shared with you
+tuta-templates-shared-read-only = Shared with you, read only
+tuta-templates-rename = Rename
+# Leaves a template group someone else shared
+tuta-templates-leave = Leave
+tuta-templates-new-template = New template
+tuta-templates-new-entry = New knowledge base entry
+tuta-templates-group-name = Group name
+tuta-templates-title-field = Title
+# The shortcut typed after # in Tuta's apps to insert a template
+tuta-templates-tag = Shortcut
+# A language code such as en or de
+tuta-templates-language = Language
+tuta-templates-show-language = Show this language
+tuta-templates-keywords = Keywords, separated by commas
+tuta-templates-text = Text (HTML or plain)
+tuta-templates-template-editor = Template
+tuta-templates-template-editor-caption = One language at a time. Leave the text empty to take that language out.
+tuta-templates-entry-editor = Knowledge base entry
+tuta-templates-entry-editor-caption = The description is what the composer inserts.
+tuta-templates-new-group = New template group
+tuta-templates-new-group-caption = Template groups need a Tuta plan that has them.
+tuta-templates-add-group = Add group
+tuta-templates-group-added = Template group added.
+tuta-templates-group-renamed = Template group renamed.
+tuta-templates-group-removed = Template group removed.
+tuta-templates-saved = Saved at Tuta.
+tuta-templates-removed = Removed at Tuta.
+
 proton-security-group = Proton security
 proton-security-title = Account security
 proton-security-caption = Sentinel, sessions, sign-in log, keys and Key Transparency.
@@ -873,6 +1091,25 @@ proton-security-key-saved = Key saved.
 proton-security-key-deleted = Key deleted.
 proton-security-key-imported = Key imported.
 proton-security-key-copied = Public key copied.
+proton-security-pq = Post-quantum encryption
+proton-security-pq-caption = Adds keys meant to resist future quantum computers. It can't be turned off.
+proton-security-pq-on = On for every address.
+proton-security-pq-missing = { $count ->
+    [one] One address has no post-quantum key yet.
+   *[other] { $count } addresses have no post-quantum key yet.
+}
+proton-security-pq-turn-on = Turn on
+proton-security-pq-retry = Make missing keys
+proton-security-pq-confirm-title = Turn on post-quantum encryption?
+proton-security-pq-confirm-body = It can't be turned off. Older Proton apps and Proton Mail Bridge may not read drafts and sent mail encrypted to the new keys.
+# $addresses: comma-separated email addresses
+proton-security-pq-forwardings = Encrypted forwarding to these addresses stops: { $addresses }
+proton-security-pq-done = Post-quantum encryption is on.
+proton-security-pq-failed = { $count ->
+    [one] One address didn't get a post-quantum key. Try again.
+   *[other] { $count } addresses didn't get a post-quantum key. Try again.
+}
+proton-security-pq-phrase = Your recovery phrase doesn't cover the new key. Set it again in Proton's settings.
 
 proton-drive-title = My files
 proton-drive-caption = Your Proton Drive, encrypted on this device.

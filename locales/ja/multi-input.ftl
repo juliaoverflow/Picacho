@@ -44,3 +44,35 @@ multi-input-member-placeholder = メールアドレスまたは名前
 multi-input-guest-placeholder = name@example.com
 
 multi-input-tag-placeholder = タグ
+
+multi-input-add-alt-name = 別の言語の名前を追加
+
+multi-input-add-category = タグを追加
+
+multi-input-add-language = 言語を追加
+
+multi-input-add-key = 鍵または証明書を追加
+
+multi-input-add-expertise = 専門分野を追加
+
+multi-input-add-hobby = 趣味を追加
+
+multi-input-add-interest = 関心事を追加
+
+multi-input-add-participant = 人を追加
+
+multi-input-add-place = 場所を追加
+
+multi-input-add-resource = 備品または会議室を追加
+
+multi-input-add-event-link = リンクを追加
+
+multi-input-add-concept = トピックを追加
+
+multi-input-add-group = グループを追加
+
+multi-input-add-relation = 関連する予定を追加
+
+multi-input-add-data = データを追加
+
+multi-input-add-nearby = 場所のリマインダーを追加

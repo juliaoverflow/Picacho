@@ -97,3 +97,12 @@ notes-open-link = Open Link
 
 # A note named in a note as [[Title]] that doesn't exist yet: starts it.
 notes-start-note = New note “{ $title }”
+
+# The editor's name while one entry of a repeating note is open.
+notes-edit-entry = Edit entry
+# Above the entries of a repeating note. $rule: how it repeats ("Every week")
+notes-repeats = Repeats: { $rule }
+notes-repeats-on-dates = On set dates
+# An entry of a repeating note that has text of its own. $date: its day
+notes-entry-written = { $date } (written)
+notes-whole-note = Whole note

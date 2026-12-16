@@ -34,3 +34,7 @@ links-sender-domain-adds-to = Это сообщение пришло с { $domai
 links-trust-sender = Доверять отправителю
 
 links-mail-from-address-wont-be-questioned = Почта с { $address } больше не будет вызывать сомнений
+
+links-imap-link-no-account = Ни один из ваших аккаунтов не находится на почтовом сервере, на который указывает эта ссылка.
+
+links-imap-link-nothing = Почтовый сервер не вернул то, на что указывает эта ссылка.

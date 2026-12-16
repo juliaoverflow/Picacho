@@ -115,3 +115,8 @@ storage-local-detach-body = { $names } seront enregistrées à l’endroit que v
 storage-local-delete-body = { $names } seront définitivement retirées du fichier de ce message, avec une courte note à la place de chacune. Cette action est irréversible : enregistrez d’abord ce que vous voulez garder. Si le message est signé, sa signature est aussi retirée.
 
 storage-local-changed = Le fichier du message a changé pendant le retrait de ses pièces jointes, donc rien n’a été retiré. Réessayez.
+
+storage-deleted-messages = { $count ->
+        [one] { $shown } message sur le serveur est marqué comme supprimé.
+       *[other] { $shown } messages sur le serveur sont marqués comme supprimés.
+    }

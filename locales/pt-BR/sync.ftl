@@ -798,21 +798,15 @@ sync-jmap-the-servers-data-isnt-base64 = Os dados do servidor não são base64.
 
 sync-jmap-the-servers-data-doesnt-match-its = Os dados do servidor não correspondem ao digest dele; foram alterados no caminho.
 
-sync-jmap-this-jmap-server-cant-say-what = Este servidor JMAP não consegue informar o que usa os dados dele.
-
 sync-jmap-this-jmap-server-cant-send-read = Este servidor JMAP não consegue enviar confirmações de leitura.
 
 sync-jmap-the-server-didnt-send-the-read = O servidor não enviou a confirmação de leitura: { $error }
-
-sync-jmap-this-jmap-server-cant-read-read = Este servidor JMAP não consegue ler confirmações de leitura.
 
 sync-jmap-the-jmap-servers-away-reply-isnt = A resposta de ausência do servidor JMAP não está em um formato que o Picacho consiga ler.
 
 sync-jmap-this-jmap-server-doesnt-offer-an = Este servidor JMAP não oferece resposta automática de ausência.
 
 sync-jmap-the-server-didnt-save-the-away = O servidor não salvou a resposta de ausência: { $error }
-
-sync-jmap-this-jmap-server-doesnt-report-storage = Este servidor JMAP não informa o armazenamento.
 
 sync-jmap-this-jmap-server-doesnt-push-changes = Este servidor JMAP não envia alterações por push.
 
@@ -825,14 +819,6 @@ sync-jmap-this-jmap-server-doesnt-offer-server = Este servidor JMAP não oferece
 sync-jmap-the-jmap-servers-filter-scripts-arent = Os scripts de filtro do servidor JMAP não estão em um formato que o Picacho consiga ler.
 
 sync-jmap-these-filters-are-larger-than-the = Estes filtros são maiores do que o servidor guarda (no máximo { $most } bytes). Remova algumas regras.
-
-sync-jmap-a-filter-script-named-is-already = Um script de filtro chamado “{ $name }” já está no servidor.
-
-sync-jmap-the-server-didnt-rename-the-filters = O servidor não renomeou os filtros: { $error }
-
-sync-jmap-these-are-the-filters-in-use = Estes são os filtros em uso; desative-os antes de removê-los.
-
-sync-jmap-the-server-didnt-remove-the-filters = O servidor não removeu os filtros: { $error }
 
 sync-jmap-this-server-takes-filter-names-of = Este servidor aceita nomes de filtro de até { $most } bytes.
 
@@ -870,8 +856,6 @@ sync-jscal-this-jmap-server-has-no-calendars = Este servidor JMAP não tem agend
 
 sync-jscal-this-jmap-server-doesnt-keep-those = Este servidor JMAP não guarda isso.
 
-sync-jscal-the-server-didnt-copy = O servidor não copiou { $id }: { $error }
-
 sync-jscal-only-calendars-and-address-books-are = Somente agendas e listas de contatos são compartilhadas dessa forma.
 
 sync-jscal-the-server-didnt-share-it = O servidor não compartilhou: { $error }
@@ -887,8 +871,6 @@ sync-jscal-address-books-have-no-free-busy = Listas de contatos são compartilha
 sync-jscal-the-server-no-longer-has-it = O servidor não o tem mais. Leia suas agendas ou listas de contatos novamente.
 
 sync-jscal-its-yours-already = Já é seu: compartilhe-o com outra pessoa.
-
-sync-jscal-the-server-didnt-change-it = O servidor não o alterou: { $error }
 
 sync-jscal-the-server-didnt-change-the-event = O servidor não alterou o evento: { $error }
 
@@ -1960,6 +1942,11 @@ sync-ical-in-the-calendar = { $calendar ->
     [japanese] no calendário japonês
     [roc] no calendário Minguo
     [julian] no calendário juliano
+    [islamic] no calendário islâmico
+    [islamic-civil] no calendário islâmico
+    [islamic-tbla] no calendário islâmico
+    [islamic-rgsa] no calendário islâmico
+    [islamic-umalqura] no calendário islâmico (Umm al-Qura)
    *[other] no calendário { $calendar }
 }
 sync-caldav-this-calendar-cant-repeat-events-in = Esta agenda não consegue repetir eventos pelo calendário { $calendar }.
@@ -2123,7 +2110,6 @@ sync-tuta-tuta-doesnt-accept-this-version = O Tuta não aceita esta versão do P
 sync-tuta-tuta-says-this-account-cant = Segundo o Tuta, esta conta não pode ser usada agora.
 sync-tuta-tuta-didnt-accept-that-email = O Tuta não aceitou esse e-mail e essa senha.
 sync-tuta-this-sign-in-has-ended = Este login terminou. Comece de novo.
-sync-tuta-this-account-asks-for-a-security = Esta conta pede uma chave de segurança, que o Picacho não consegue usar com o Tuta. Adicione um app autenticador nas configurações do Tuta.
 sync-tuta-enter-the-code-from-your = Digite o código do seu app autenticador.
 sync-tuta-tuta-didnt-accept-that-code = O Tuta não aceitou esse código. Digite o código atual.
 sync-tuta-this-tuta-account-has-no = Esta conta do Tuta não tem caixa de correio.
@@ -2142,3 +2128,454 @@ sync-tuta-that-calendar-no-longer-exists = Esse calendário não existe mais no 
 sync-tuta-the-event-couldnt-be-read = Não foi possível ler o evento.
 
 sync-tuta-only-shares-with-tuta-users = { $address } não é um endereço do Tuta. O Tuta compartilha calendários só com usuários do Tuta.
+
+sync-fido-use-a-security-key-here = Use uma chave de segurança aqui.
+
+sync-ical-travel-time = Tempo de deslocamento
+
+sync-ical-travel-minutes = { $minutes } min
+
+sync-ical-location-reminders = Lembretes em um local
+
+sync-ical-on-arriving = Ao chegar a { $places }
+
+sync-ical-on-leaving = Ao sair de { $places }
+
+sync-ical-on-connecting = Ao conectar ao carro
+
+sync-ical-on-disconnecting = Ao sair do carro
+
+sync-ical-reminder = Lembrete
+
+sync-ical-formatted-notes = Notas formatadas
+
+sync-ical-not-a-description = Esse endereço não fornece uma descrição para mostrar.
+
+sync-imap-preauth-before-starttls = O servidor IMAP pulou o STARTTLS (PREAUTH), então o Picacho fechou a conexão sem criptografia
+
+sync-imap-context-no-result = O servidor IMAP não enviou resultado para uma busca que ele mantém atualizada
+
+sync-imap-context-invalid-update = Atualização de busca IMAP inválida
+
+sync-jmap-this-server-cant-sort-mail-so = Este servidor não consegue ordenar e-mails assim.
+
+sync-jmap-this-folder-is-no-longer-on = Esta pasta não está mais no servidor.
+
+sync-jmap-this-jmap-server-doesnt-share-folders = Este servidor JMAP não compartilha pastas: ele não tem diretório de pessoas.
+
+sync-jmap-the-server-didnt-share-the-folder = O servidor não compartilhou a pasta: { $error }
+
+sync-jmap-this-jmap-server-takes-no-uploads = Este servidor JMAP não aceita envios.
+
+sync-jmap-this-jmap-server-offers-no-downloads = Este servidor JMAP não oferece downloads.
+
+sync-jmap-this-jmap-server-keeps-no-files = Este servidor JMAP não guarda arquivos.
+
+sync-jmap-the-server-didnt-keep-the-file = O servidor não guardou o arquivo: { $error }
+
+sync-jmap-the-server-has-no-place-for-files = O servidor não tem uma pasta onde o Picacho possa colocar arquivos.
+
+sync-jmap-this-jmap-server-doesnt-snooze = Este servidor JMAP não adia e-mails por conta própria.
+
+sync-jmap-the-server-didnt-snooze = O servidor não adiou a mensagem: { $error }
+
+sync-jmap-it-changed-on-the-server-meanwhile = Isso mudou no servidor nesse meio-tempo. Veja de novo e tente mais uma vez.
+
+sync-jscal-task-lists-have-no-free-busy = As listas de tarefas são compartilhadas para leitura, ou leitura e escrita; livre/ocupado é coisa de agenda.
+
+sync-jscal-enter-an-email-address = Digite um endereço de e-mail.
+
+sync-jscal-the-server-didnt-add-the-invitation-address = O servidor não adicionou o endereço: { $error }
+
+sync-jscal-the-server-didnt-change-the-invitation-address = O servidor não alterou o endereço: { $error }
+
+sync-jscal-the-server-didnt-remove-the-invitation-address = O servidor não removeu o endereço: { $error }
+
+sync-jscal-a-shared-calendar-cant-be-the-default = Uma agenda compartilhada com você não pode ser a sua padrão no servidor.
+
+sync-jscal-the-server-didnt-keep-the-default = O servidor não guardou o padrão: { $error }
+
+sync-oauth-dav-the-servers-sign-in-settings-must-be-https = As configurações de login do servidor precisam ser lidas por https.
+
+sync-oauth-dav-the-servers-sign-in-settings-are-for-another = As configurações de login do servidor são de outro servidor.
+
+sync-oauth-dav-the-server-doesnt-take-tokens-picacho-sends = O servidor não aceita os tokens de login do jeito que o Picacho os envia.
+
+sync-oauth-dav-doesnt-offer-browser-sign-in = { $host } não oferece login pelo navegador. Use uma senha.
+
+sync-oauth-dav-doesnt-let-apps-register = O login do servidor não permite registrar apps. Use uma senha.
+
+sync-oauth-dav-sign-in-to-the-server-again = Seu login expirou. Entre no servidor de novo.
+
+sync-proton-kt-data-old = Os dados de Key Transparency desta versão são de { $date }, antigos demais para conferir. Atualize o Picacho.
+
+sync-proton-kt-recipient-failed = { $count ->
+    [one] Não enviado: o Key Transparency não conseguiu verificar as chaves que o Proton deu para { $address } ({ $why }).
+   *[other] Não enviado: o Key Transparency não conseguiu verificar as chaves que o Proton deu para { $address } e mais { $count } ({ $why }).
+}
+
+sync-proton-pin-mismatch = { $host } respondeu com um certificado que não é do Proton, então o Picacho não conectou. Algo nesta rede pode estar lendo suas conexões. ({ $why })
+
+sync-sasl-no-sign-in-can-act-as = { $host } não oferece nenhum método de login que possa agir como { $name }.
+
+sync-proton-calendar-not-a-repeat = Este evento não se repete nesse horário.
+
+sync-proton-share-not-an-address = { $address } não é um endereço de e-mail.
+
+sync-proton-share-purpose-too-long = Mantenha o rótulo em até { $most } caracteres.
+
+sync-proton-share-only-your-own = Só as suas próprias agendas do Proton podem ser compartilhadas ou ter links.
+
+sync-proton-share-not-with-yourself = Este é um dos seus próprios endereços.
+
+sync-proton-share-too-many = Uma agenda do Proton pode ser compartilhada com no máximo { $most } pessoas.
+
+sync-proton-share-not-a-proton-user = { $address } não é usuário do Proton. As agendas do Proton só são compartilhadas com usuários do Proton.
+
+sync-proton-share-too-many-links = Uma agenda do Proton pode ter no máximo { $most } links.
+
+sync-proton-busy-bad-range = O período consultado termina antes de começar.
+
+sync-proton-group-needs-a-name = Dê um nome ao grupo.
+
+sync-proton-group-name-too-long = Mantenha o nome do grupo em até { $most } caracteres.
+
+sync-proton-group-not-a-contact = O Proton guarda os grupos separados dos contatos. Crie um novo contato para o grupo.
+
+sync-proton-group-gone = O Proton não tem mais este grupo. Leia seus contatos de novo.
+
+sync-proton-group-exists = Já existe um grupo chamado { $name }.
+
+sync-proton-group-only-proton-contacts = Um grupo do Proton só pode conter seus contatos do Proton.
+
+sync-proton-group-not-changed = O Proton não alterou o grupo: { $message }
+
+sync-ical-numbered-month = { $leap ->
+    [yes] mês bissexto { $month }
+   *[no] mês { $month }
+}
+
+sync-ical-skip = { $skip ->
+    [backward] (antes, quando a data não existe)
+   *[forward] (depois, quando a data não existe)
+}
+
+sync-dav-server-not-kept = As propriedades não são guardadas aqui.
+
+sync-dav-server-gone = Esse item não existe mais.
+
+sync-dav-server-not-bound = Aqui os itens não podem estar em mais de uma coleção.
+
+sync-dav-server-sharing-off = Os apps não podem compartilhar coleções. Ative isso nos ajustes do Picacho.
+
+sync-dav-server-no-free-busy = Os horários livres e ocupados não são respondidos aqui.
+
+sync-dav-server-no-attachments = Os arquivos dos itens não são guardados aqui.
+
+sync-dav-server-items-only = Só itens são copiados, movidos e vinculados. As agendas e listas de contatos ficam onde estão.
+
+sync-tuta-no-security-key-picacho-can-use = Nenhuma das chaves de segurança desta conta pode ser usada aqui. Aprove o login em outro dispositivo.
+
+sync-tuta-tuta-didnt-accept-that-security-key = O Tuta não aceitou essa chave de segurança.
+
+sync-tuta-not-approved-in-time = O login não foi aprovado a tempo. Tente de novo.
+
+sync-tuta-the-sign-in-was-declined = O login foi recusado ou terminou. Comece de novo.
+
+sync-tuta-shared-folder-fixed = As pastas próprias de uma caixa compartilhada não podem ser renomeadas nem excluídas.
+
+sync-tuta-too-many-rules = O Tuta guarda no máximo { $most } regras da caixa de entrada.
+
+sync-tuta-cant-leave-own-calendar = Esta agenda é sua. Exclua-a.
+
+sync-tuta-list-not-an-address = { $address } não é um endereço de e-mail.
+
+sync-tuta-list-too-long = Uma lista de contatos comporta no máximo { $most } endereços.
+
+sync-tuta-list-name-it = Dê um nome à lista de contatos.
+
+sync-tuta-list-gone = Essa lista de contatos não existe mais.
+
+sync-tuta-list-read-only = Esta lista de contatos foi compartilhada com você somente para leitura.
+
+sync-tuta-template-name-it = Dê um título.
+
+sync-tuta-template-too-long = É longo demais para guardar no Tuta.
+
+sync-tuta-template-tag = O atalho não pode ter espaços e tem no máximo 64 caracteres.
+
+sync-tuta-template-language = Use um código de idioma como en ou de, uma vez cada.
+
+sync-tuta-template-write-it = Escreva primeiro o texto.
+
+sync-tuta-template-gone = Não existe mais no Tuta.
+
+sync-tuta-template-group-gone = Esse grupo de modelos não existe mais.
+
+sync-tuta-template-read-only = Este grupo de modelos foi compartilhado com você somente para leitura.
+
+sync-proton-address-invalid = Esse não é um endereço válido.
+
+sync-proton-already-sent = O Proton já enviou esta mensagem.
+
+sync-proton-color-invalid = Escolha uma cor como #3366ff.
+
+sync-proton-domain-invalid = Esse não é um nome de domínio válido.
+
+sync-proton-eo-too-large = Esta mensagem protegida por senha é grande demais para abrir aqui.
+
+sync-proton-eo-unreadable = Não foi possível ler esta mensagem protegida por senha.
+
+sync-proton-expiration-too-soon = Escolha uma expiração a pelo menos 15 minutos a partir de agora.
+
+sync-proton-hint-too-long = Mantenha a dica da senha com menos de { $most } caracteres.
+
+sync-proton-import-host-invalid = Esse não é um nome de servidor válido.
+
+sync-proton-import-refused = O Proton não iniciou a importação.
+
+sync-proton-no-such-recipient = { $address } não existe.
+
+sync-proton-password-too-short = Use uma senha de pelo menos { $least } caracteres.
+
+sync-proton-reply-too-long = A resposta automática é longa demais.
+
+sync-proton-schedule-in-the-past = Escolha um horário no futuro.
+
+sync-proton-signature-too-long = A assinatura é longa demais.
+
+sync-proton-undo-too-late = Tarde demais para desfazer: a mensagem foi enviada.
+
+sync-proton-wrong-password = Senha incorreta.
+
+sync-proton-sieve-problem = Linha { $line }, coluna { $column }: { $message }
+
+sync-proton-security-needs-password = O Proton quer sua senha para isso. Digite-a no campo de senha e tente de novo.
+
+sync-proton-security-wrong-password = O Proton não aceitou essa senha.
+
+sync-proton-security-needs-code = O Proton quer o código do seu app autenticador para isso. Digite-o ao lado da senha e tente de novo.
+
+sync-proton-security-no-such-level = Isso não é uma configuração do registro de logins.
+
+sync-proton-security-not-this-session = Esta é a sessão do próprio Picacho. Remova a conta para encerrá-la.
+
+sync-proton-security-no-such-session = Essa sessão não existe mais.
+
+sync-proton-security-no-such-address = Esse endereço não pertence mais a esta conta.
+
+sync-proton-security-key-not-usable = O Picacho não pode usar essa chave. Desbloqueie-a antes nos ajustes do Proton.
+
+sync-proton-security-compromised-not-primary = Uma chave marcada como comprometida não pode ser a chave principal.
+
+sync-proton-security-primary-stays = A chave principal não pode ser marcada nem excluída. Torne outra chave a principal primeiro.
+
+sync-proton-security-not-a-private-key = Cole uma chave privada OpenPGP em formato armored.
+
+sync-proton-security-key-passphrase-wrong = Essa frase secreta não desbloqueia a chave.
+
+sync-proton-security-key-unreadable = Não foi possível ler a chave: { $why }
+
+sync-proton-security-encryption-fixed = O Proton não deixa alterar a criptografia deste endereço.
+
+sync-proton-aliases-pass-has-no-pgp = Os aliases do Proton Pass não têm configuração de PGP: o e-mail deles fica guardado criptografado na sua caixa do Proton.
+
+sync-proton-drive-no-such-item = Esse item não está mais no Proton Drive.
+
+sync-proton-drive-bad-name = Esse nome não pode ser usado no Proton Drive.
+
+sync-proton-drive-not-a-file = Só arquivos podem ser enviados.
+
+sync-proton-drive-download-failed = O download falhou.
+
+sync-proton-drive-damaged = O arquivo chegou danificado, então não foi salvo.
+
+sync-proton-pass-vault = Cofre
+
+sync-proton-pass-username = Nome de usuário
+
+sync-proton-pass-email = E-mail
+
+sync-proton-pass-password = Senha
+
+sync-proton-pass-passkeys = Passkeys
+
+sync-proton-pass-cardholder = Titular
+
+sync-proton-pass-card-number = Número do cartão
+
+sync-proton-pass-expires = Validade
+
+sync-proton-pass-security-code = Código de segurança
+
+sync-proton-pass-pin = PIN
+
+sync-proton-pass-full-name = Nome completo
+
+sync-proton-pass-phone = Telefone
+
+sync-proton-pass-birthdate = Data de nascimento
+
+sync-proton-pass-organization = Organização
+
+sync-proton-pass-address = Endereço
+
+sync-proton-pass-postal-code = CEP
+
+sync-proton-pass-city = Cidade
+
+sync-proton-pass-region = Estado ou região
+
+sync-proton-pass-country = País
+
+sync-proton-pass-company = Empresa
+
+sync-proton-pass-job-title = Cargo
+
+sync-proton-pass-website = Site
+
+sync-proton-pass-social-security = Número do seguro social
+
+sync-proton-pass-passport = Número do passaporte
+
+sync-proton-pass-license = Número da licença
+
+sync-proton-pass-public-key = Chave pública
+
+sync-proton-pass-private-key = Chave privada
+
+sync-proton-pass-network = Rede
+
+sync-proton-pass-alias = Alias
+
+sync-proton-pass-too-long = Longo demais para salvar.
+
+sync-proton-pass-needs-title = Dê um título.
+
+sync-proton-pass-no-such-item = Esse item não está mais no Proton Pass.
+
+sync-proton-pass-change-in-pass = Altere este tipo de item no Proton Pass.
+
+sync-tuta-bad-calendar-address = Esse não é um endereço de agenda que o Picacho consiga ler.
+
+sync-tuta-calendar-name-too-long = Dê à agenda um nome mais curto.
+
+sync-tuta-too-many-reminders = Uma agenda guarda no máximo 10 lembretes padrão.
+
+sync-tuta-not-a-domain = { $domain } não é um nome de domínio.
+
+sync-tuta-not-an-alias = { $local } não pode iniciar um endereço. Use letras, dígitos, pontos, hifens e sublinhados.
+
+sync-tuta-alias-not-available = { $address } não está disponível.
+
+sync-tuta-no-more-aliases = Seu plano do Tuta não tem mais aliases.
+
+sync-tuta-primary-stays = O endereço principal não pode ser desligado.
+
+sync-tuta-name-too-long = Use um nome mais curto.
+
+sync-tuta-name-the-signature = Dê um nome à assinatura.
+
+sync-tuta-signature-too-long = Essa assinatura é longa demais.
+
+sync-tuta-choose-a-signature = Escolha uma assinatura para e-mails novos.
+
+sync-tuta-bad-reminder = O Tuta guarda os lembretes em minutos inteiros antes do início.
+
+sync-tuta-password-too-short = Use uma senha de pelo menos { $least } caracteres.
+
+sync-tuta-password-too-long = Essa senha é longa demais.
+
+sync-tuta-recipient-keys-changed = Nada foi enviado. As chaves destes destinatários mudaram desde que você as verificou: { $addresses }
+
+sync-tuta-message-too-large = Esta mensagem é grande demais para o Tuta.
+
+sync-tuta-too-many-failed-sends = Houve envios demais com falha. Tente de novo mais tarde.
+
+sync-tuta-no-passwords-from-shared = Uma caixa compartilhada não pode enviar e-mail protegido por senha. Remova a senha ou envie do seu próprio endereço.
+
+sync-tuta-too-late-to-take-back = Tarde demais: o Tuta já enviou.
+
+sync-tuta-wrong-external-password = O Tuta não aceitou essa senha.
+
+sync-tuta-link-outdated = Este link está desatualizado. Abra o mais recente que você recebeu.
+
+sync-tuta-not-a-protected-link = Isso não é um link para uma mensagem do Tuta protegida por senha.
+
+sync-tuta-drive-none = Esta conta Tuta não tem Tuta Drive.
+
+sync-tuta-drive-unreadable = Não foi possível descriptografar as pastas do Tuta Drive.
+
+sync-tuta-drive-too-large = O Picacho pode enviar ao Tuta Drive arquivos de até 256 MB.
+
+sync-tuta-drive-link-password-empty = Digite uma senha para os links.
+
+sync-tuta-drive-link-password-invalid = Use uma senha de link mais curta, sem tabulações nem quebras de linha.
+
+sync-proton-kt-key-failed = O Key Transparency não conseguiu verificar as chaves que o Proton deu para { $address } ({ $why }).
+
+sync-proton-drive-cant-move-there = Os itens só podem ser movidos para outra pasta do mesmo drive.
+
+sync-proton-pass-totp = Segredo do código de uso único
+
+sync-proton-pass-bad-date = Escreva a data como AAAA-MM-DD.
+
+sync-proton-pass-bad-totp = Isso não é um segredo de código de uso único nem um endereço otpauth://.
+
+sync-proton-pass-file-too-large = Esse arquivo é grande demais para baixar aqui.
+
+sync-tuta-label-name = Digite um nome de rótulo sem “/”.
+
+sync-tuta-not-a-label = Isso é uma pasta, não um rótulo.
+
+sync-tuta-label-exists = Já existe um rótulo chamado { $name }.
+
+sync-tuta-other-mailbox = Uma pasta só pode ser movida dentro da própria caixa.
+
+sync-tuta-folder-holds-no-folders = Essa pasta não pode conter outras pastas.
+
+sync-tuta-unsubscribe-link = Esse link de cancelamento de inscrição não é um link web seguro.
+
+sync-tuta-too-many-reported = Denuncie menos mensagens de uma vez.
+
+sync-tuta-this-session = Essa é a sessão do próprio Picacho. Remova a conta para encerrá-la.
+
+sync-tuta-wrong-password = Senha incorreta.
+
+sync-tuta-code-doesnt-match = Esse código não confere. Confira a chave no seu app e tente de novo.
+
+sync-tuta-identity-key-not-made = O Tuta não guardou a nova chave de identidade. Tente de novo.
+
+sync-tuta-not-an-address = Digite um único endereço de e-mail.
+
+sync-tuta-fingerprint-changed = A chave mudou enquanto você a comparava. Procure-a de novo.
+
+sync-tuta-no-identity-key = O Tuta não tem chave de identidade para { $address }.
+
+sync-caldav-journal-not-repeating = Esta nota não se repete.
+
+sync-dav-sharing-the-server-didnt-share-it = O servidor não alterou com quem está compartilhado.
+
+sync-dav-sharing-invitation-gone = Esse convite não está mais no servidor.
+
+sync-dav-sharing-the-server-didnt-take-the-answer = O servidor não aceitou sua resposta.
+
+sync-dav-sharing-invited = { $name } (convidado)
+
+sync-dav-sharing-declined = { $name } (recusou)
+
+sync-dav-sharing-unknown = { $name } (desconhecido do servidor)
+
+sync-dav-sharing-free-busy-isnt-shared-here = Este servidor compartilha agendas para ler ou alterar, não apenas livre/ocupado.
+
+sync-dav-push-the-push-couldnt-be-read = Não foi possível ler o push do servidor de agenda.
+
+sync-dav-push-the-server-didnt-subscribe = O servidor não assinou os pushes.
+
+sync-caldav-proxy-the-server-has-no-delegates = Este servidor de agenda não tem delegados.
+
+sync-caldav-proxy-not-your-own-delegate = Você não pode ser seu próprio delegado.
+
+sync-caldav-proxy-the-server-didnt-change-it = O servidor não alterou seus delegados.
+
+sync-dav-edit-that-collection-has-it-already = Já está nela.

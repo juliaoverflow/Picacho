@@ -24,3 +24,35 @@ multi-input-contact-form-placeholder = 可联系到对方的地址或表单
 multi-input-member-placeholder = 对方的电子邮件地址或姓名
 multi-input-guest-placeholder = name@example.com
 multi-input-tag-placeholder = 标签
+
+multi-input-add-alt-name = 添加其他语言的名称
+
+multi-input-add-category = 添加标签
+
+multi-input-add-language = 添加语言
+
+multi-input-add-key = 添加密钥或证书
+
+multi-input-add-expertise = 添加专长
+
+multi-input-add-hobby = 添加爱好
+
+multi-input-add-interest = 添加兴趣
+
+multi-input-add-participant = 添加人员
+
+multi-input-add-place = 添加地点
+
+multi-input-add-resource = 添加设备或会议室
+
+multi-input-add-event-link = 添加链接
+
+multi-input-add-concept = 添加主题
+
+multi-input-add-group = 添加群组
+
+multi-input-add-relation = 添加相关活动
+
+multi-input-add-data = 添加数据
+
+multi-input-add-nearby = 添加地点提醒

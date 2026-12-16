@@ -140,3 +140,55 @@ sync-booking-needs-password = Введите имя пользователя и 
 sync-booking-bad-page = Это не страница этого сервиса.
 sync-proton-booking-no-calendar = Сначала создайте свой календарь в Proton Calendar.
 meetings-booking-no-hours = В ваших рабочих часах нет времени для этой страницы.
+
+meetings-booking-edit = Изменить
+
+meetings-booking-save = Сохранить страницу
+
+meetings-booking-changed = Страница изменена.
+
+meetings-booking-with-meet = Proton Meet
+
+meetings-booking-notice = Записываться не позднее чем
+
+meetings-booking-notice-caption = За сколько времени до слота можно записаться.
+
+meetings-booking-notice-none = В любое время
+
+meetings-booking-notice-two-hours = За 2 часа
+
+meetings-booking-notice-next-day = Со следующего дня
+
+meetings-booking-notice-two-days = За 2 дня
+
+meetings-booking-busy-from = Занятость по календарям
+
+meetings-booking-busy-from-caption = События в этих календарях закрывают запись. Календарь самой страницы учитывается всегда.
+
+meetings-booking-reading-calendars = Чтение ваших календарей…
+
+meetings-booking-meet = Добавить ссылку Proton Meet
+
+meetings-booking-meet-caption = Proton создаёт видеовстречу для каждой записи.
+
+meetings-booking-cant-change = Страницы этого сервиса нельзя изменить здесь.
+
+meetings-booking-page-gone = Этой страницы больше нет. Обновите список страниц.
+
+sync-proton-booking-bad-notice = Выберите, за сколько времени можно записываться.
+
+sync-proton-booking-not-your-calendar = Выберите календари этого аккаунта Proton.
+
+sync-proton-booking-too-many-calendars = Выберите не более { $most } календарей.
+
+sync-proton-booking-page-gone = В Proton этой страницы больше нет. Обновите список страниц.
+
+sync-proton-booking-cant-open = Ссылку этой страницы нельзя открыть здесь, поэтому изменить её тоже нельзя.
+
+meetings-no-poll-in-message = В этом сообщении нет опроса.
+
+meetings-poll-was-cancelled = Этот опрос отменён.
+
+meetings-poll-is-closed = Голосование в этом опросе завершено.
+
+meetings-vote-first = Сначала выберите «Да», «Возможно» или «Нет» для какого-нибудь времени.

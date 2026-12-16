@@ -953,7 +953,6 @@ manage-delegation-no-shared-list = حسابات Exchange وحدها يمكنها
 
 manage-subaddress-refused = رفض خادم البريد الصادر الإرسال من العنوان بعلامة + { $address }.
 
-manage-calendar-proton-tasks-only-proton = المهام في Proton Drive مخصّصة لتقويمات حساب Proton.
 manage-calendar-proton-first-list = المهام
 manage-calendar-proton-tasks-waiting = لم تصل تغييرات المهام التي أُجريت هنا إلى Proton Drive بعد. حاول مجددًا عندما يمكن الوصول إليه.
 manage-calendar-proton-tasks-turned-off = فعّل المهام لحساب Proton هذا في الإعدادات ← التقويم أولًا.
@@ -1009,3 +1008,160 @@ manage-mail-move-filters-unsupported = أحد هذين الحسابين ليس �
 manage-mail-move-filters-by-hand = عوامل تصفية الحساب الجديد مكتوبة يدويًا. أضف هذه القواعد هناك بنفسك.
 manage-mail-move-filters-other-app = يشغّل الحساب الجديد عوامل تصفية تطبيق آخر. تولَّ أمرها أولًا من إعدادات عوامل التصفية فيه.
 manage-mail-move-filters-failed = عوامل التصفية: { $error }
+
+manage-backend-subscribe = تغيير الاشتراك في «{ $label }»
+
+manage-calendar-only-a-jmap-calendar-server = خادم تقويم JMAP وحده يحتفظ بعناوين الدعوات.
+
+manage-calendar-edits-this-is-the-only-place-its-in = هذا هو المكان الوحيد الموجود فيه. احذفه بدلًا من ذلك.
+
+manage-calendar-edits-that-address-book-is-no-longer-here = لم يعد دفتر العناوين هذا هنا. أعد قراءة جهات اتصالك.
+
+manage-calendar-edits-that-calendar-cant-take-tasks = لا يمكن لهذا التقويم استقبال المهام.
+
+manage-calendar-edits-this-contact-is-no-longer-here = لم تعد جهة الاتصال هذه هنا.
+
+manage-calendar-edits-this-note-is-no-longer-here = لم تعد هذه الملاحظة هنا.
+
+manage-calendar-edits-this-server-cant-show-one-contact = لا يستطيع هذا الخادم عرض جهة اتصال واحدة في عدة دفاتر عناوين.
+
+manage-calendar-edits-this-cant-be-copied-here = لا يمكن نسخ هذا قبل حفظه على خادمه.
+
+manage-imip-no-task = لا تحتوي هذه الرسالة على مهمة.
+
+manage-imip-task-cancelled = أُلغيت هذه المهمة.
+
+manage-imip-task-not-in-list = هذه المهمة ليست في قائمة مهامك.
+
+manage-imip-answer-sent-task-not-changed = أُرسل الرد، لكن قائمة المهام لم تتغير: { $error }
+
+manage-imip-no-note = لا تحتوي هذه الرسالة على ملاحظة.
+
+manage-imip-note-cancelled = سُحبت هذه الملاحظة.
+
+manage-imip-note-not-kept = هذه الملاحظة ليست في ملاحظاتك.
+
+manage-imip-no-free-busy = لا تطلب هذه الرسالة أوقات الفراغ والانشغال.
+
+manage-imip-free-busy-not-from-asker = هذا الطلب من { $from } وليس من { $email }، لذا لم تُرسل أي أوقات.
+
+manage-calendar-tuta-was-updated = حدّث المنظِّم { $event }.
+
+manage-detach-tuta-copy-not-filed-yet = لا يزال Tuta يضيف النسخة بدون مرفقات، لذا بقيت الأصلية. احذفها عندما تظهر النسخة.
+
+manage-mailbox-acl-jmap-shares-with-people = يشارك هذا الخادم المجلدات مع أشخاص في دليله، لا مع الجميع ولا بسحب الصلاحيات.
+
+manage-mailbox-acl-no-one-by-that-name = لا أحد في دليل الخادم يحمل الاسم «{ $name }».
+
+manage-mailbox-acl-more-than-one-by-that-name = أكثر من شخص يحمل الاسم «{ $name }». اكتب عنوانه.
+
+manage-model-the-act-as-name-cant-contain = الاسم المراد التصرف باسمه طويل جدًا أو يحتوي على أحرف تحكم.
+
+manage-contacts-tuta-list-unnamed = قائمة بلا اسم
+
+manage-contacts-tuta-shares-lists = يشارك Tuta قوائم جهات الاتصال، لا جهات اتصالك. شارك قائمة جهات اتصال بدلًا من ذلك.
+
+manage-backend-links-need-password = تحتاج الروابط إلى كلمة مرور روابط Tuta Drive الخاصة بك. أرسلها إلى المستلمين بطريقة أخرى.
+
+manage-extras-this-server-cant-convert = لا يستطيع هذا الخادم تحويل المرفقات.
+
+manage-extras-not-an-imap-link = هذا ليس رابطًا إلى جزء على خادم IMAP.
+
+manage-extras-this-server-cant-revoke-links = لا يستطيع هذا الخادم إلغاء الروابط إلى بريدك.
+
+manage-extras-this-server-doesnt-let-limits-be-set = لا يسمح هذا الخادم بضبط حدود التخزين.
+
+manage-extras-relayed-mail-waits = { $count ->
+        [zero] لا توجد رسائل مُمرَّرة محفوظة هنا
+        [one] رسالة مُمرَّرة واحدة محفوظة هنا حتى يستلمها صندوق الوارد
+        [two] رسالتان مُمرَّرتان محفوظتان هنا حتى يستلمهما صندوق الوارد
+        [few] { $count } رسائل مُمرَّرة محفوظة هنا حتى يستلمها صندوق الوارد
+        [many] { $count } رسالة مُمرَّرة محفوظة هنا حتى يستلمها صندوق الوارد
+       *[other] { $count } رسالة مُمرَّرة محفوظة هنا حتى يستلمها صندوق الوارد
+    }
+
+manage-cloud-tuta-link-password-missing = تحتاج روابط Tuta Drive إلى كلمة مرور، لكن لا توجد كلمة محفوظة. عيّنها من جديد في الإعدادات ← الكتابة ← المرفقات الكبيرة.
+
+manage-calendar-drive-tasks-only = المهام في Drive مخصصة لتقاويم حساب Proton أو Tuta.
+
+manage-calendar-tuta-tasks-waiting = لم تصل تغييرات المهام التي أجريتها هنا إلى Tuta Drive بعد. حاول مرة أخرى عندما يمكن الوصول إليه.
+
+manage-calendar-tuta-tasks-turned-off = فعّل المهام لحساب Tuta هذا في الإعدادات ← التقويم أولًا.
+
+manage-calendar-tuta-task-too-large = المهمة كبيرة جدًا بحيث لا يمكن حفظها في Tuta Drive.
+
+manage-dav-server-full = لا يحتفظ Picacho بالمزيد من هذه للتطبيقات. أزل بعضها أولًا.
+
+manage-dav-server-no-color = التقاويم وحدها لها لون.
+
+manage-dav-server-no-calendars = لا يرى هذا التطبيق أي تقويم.
+
+manage-dav-server-no-such-item = لم يعد هذا العنصر موجودًا.
+
+manage-dav-server-cant-bind = لا يمكن وضع هذا العنصر في هذه المجموعة أيضًا.
+
+manage-dav-server-sharing-off = لا يُسمح لهذا التطبيق بمشاركة المجموعات. فعّل المشاركة بين التطبيقات في الإعدادات ← التطبيقات المتصلة.
+
+manage-tuta-filters-not = اختبار لا يتطابق
+
+manage-tuta-filters-long-value = قيمة تزيد على 1000 حرف
+
+manage-tuta-filters-header = ترويسة بلا اسم
+
+manage-calendar-tuta-birthdays = أعياد الميلاد
+
+manage-calendar-birthdays-read-only = تأتي أعياد الميلاد من جهات اتصالك. غيّرها هناك.
+
+manage-calendar-proton-shares-to-read-or-change = يشارك Proton التقاويم للاطلاع أو للتغيير، وليس للفراغ/الانشغال فقط.
+
+manage-calendar-proton-invited = { $email } (مدعو)
+
+manage-calendar-tuta-invited = { $email } (مدعو)
+
+manage-calendar-tuta-invitation-gone = لم تعد تلك الدعوة موجودة لدى Tuta.
+
+manage-calendar-proton-declined = { $email } (رفض)
+
+manage-calendar-no-public-links = التقاويم الخاصة بك في Proton وحدها لها روابط عامة.
+
+manage-jmap-only-imap-accounts-move-to-jmap = حسابات IMAP وحدها يمكن نقلها إلى JMAP.
+
+manage-jmap-kerberos-accounts-stay-on-imap = يبقى الحساب الذي سُجّل دخوله عبر Kerberos على IMAP.
+
+manage-jmap-changes-made-offline-wait-for-the-imap-server = لا تزال التغييرات التي أُجريت دون اتصال بانتظار خادم IMAP. حاول مرة أخرى بعد إرسالها.
+
+manage-jmap-the-imap-server-names-no-jmap-server = لا يحدد خادم IMAP أي خادم JMAP لصندوق البريد هذا.
+
+manage-jmap-the-jmap-server-is-elsewhere = خادم JMAP الذي يحدده، { $host }، ليس ضمن نطاق خادم IMAP، لذا لن تُرسل كلمة مرورك إليه. أضفه كحساب JMAP إن كنت تثق به.
+
+manage-proton-extras-proton-only = يعمل هذا فقط مع حسابات Proton المسجَّل دخولها بدون Bridge.
+
+manage-proton-extras-no-premium = لا تتضمن باقة Proton الخاصة بك نطاقًا قصيرًا للعناوين.
+
+manage-proton-extras-not-eo = هذا ليس رابطًا إلى رسالة Proton محمية بكلمة مرور.
+
+manage-proton-extras-label-name = اكتب اسم وسم بدون «/».
+
+manage-proton-extras-proton-place = هذا أحد مجلدات Proton الخاصة. لا يمكن إعادة تسميته أو حذفه.
+
+manage-tuta-not-tuta = يعمل هذا فقط مع حسابات Tuta.
+
+manage-tuta-domain-lookup-failed = تعذّر على Tuta البحث عن { $domain }. حاول لاحقًا.
+
+manage-tuta-domain-not-found = لم يجد Tuta النطاق { $domain }.
+
+manage-tuta-domain-taken = { $domain } مستخدم بالفعل مع حساب Tuta آخر.
+
+manage-tuta-domain-verify = أضف سجل TXT هذا إلى { $domain }، ثم أضفه مرة أخرى: { $record }
+
+manage-proton-kt-audit-failed-title = وجد Key Transparency مشكلة في مفاتيحك
+
+manage-calendar-delegates-are-a-caldav-servers = يُعيَّن المفوَّضون على خادم CalDAV.
+
+manage-calendar-too-many-delegators = اعرض تقاويم عدد أقل من الأشخاص أولًا.
+
+manage-calendar-delegated-calendar-isnt-yours = ينتمي هذا التقويم إلى شخص جعلك مفوَّضًا عنه. هو وحده يستطيع تغييره.
+
+manage-calendar-dav-shared-with-you = شارك { $who } «{ $name }» معك. اقبله في الإعدادات ← التقويم.
+
+manage-calendar-this-calendar-keeps-no-default-reminders = لا يحتفظ خادم هذا التقويم بتذكيرات افتراضية.

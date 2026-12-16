@@ -85,3 +85,5 @@ preview-pdf-password-kept = הסיסמה משמשת רק לפתיחת ה-PDF ה�
 preview-pdf-unsupported-encryption = קובץ ה-PDF הזה מוצפן בדרך ש-Picacho לא יכול לקרוא.
 preview-pdf-text-progress = הטקסט של ה-PDF נקרא: עמוד { $page } מתוך { $count }…
 preview-pdf-no-text = אין בקובץ ה-PDF הזה טקסט שאפשר לקרוא: ייתכן שהעמודים שלו הם תמונות (סריקה).
+
+preview-server-couldnt-convert = שרת הדואר לא הצליח להמיר את הקובץ הזה לתצוגה מקדימה.

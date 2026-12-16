@@ -29,3 +29,9 @@ contact-panel-signature-updated = 已在联系人中更新 { $name }。
 contact-panel-signature-banner = 签名中：{ $details }
 
 contact-panel-signature-banner-newer = 签名中的较新信息：{ $details }
+
+contact-panel-their-time = 对方当地时间 { $time }
+
+contact-panel-keys = { $count ->
+       *[other] 拥有 { $count } 个加密密钥
+    }

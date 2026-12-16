@@ -193,3 +193,32 @@ calendar-views-second-zone-shown = { $zone } est affiché à côté de vos heure
 calendar-views-show-zone = Afficher
 calendar-views-remove-zone = Retirer
 calendar-views-zone-changes = Le décalage horaire change le { $day } ; les heures affichées sont celles du { $shown }.
+
+calendar-views-calendar-system = Calendrier
+
+calendar-views-calendar-name = { $calendar ->
+    [gregorian] Grégorien
+    [chinese] Chinois
+    [dangi] Coréen
+    [hebrew] Hébraïque
+    [islamic-civil] Islamique
+    [islamic-umalqura] Islamique (Oumm al-Qura)
+    [persian] Persan
+    [ethiopic] Éthiopien
+    [coptic] Copte
+    [indian] Indien
+    [julian] Julien
+   *[other] { $calendar }
+}
+
+calendar-views-month-numbers-hint = 5, ou 5L pour un mois intercalaire
+
+calendar-views-type-month-numbers = Saisissez des numéros de mois, comme 5 ou 5L
+
+calendar-views-when-the-date-doesnt-exist = Quand la date n'existe pas
+
+calendar-views-skip-it = Ignorer
+
+calendar-views-day-before = Jour précédent
+
+calendar-views-day-after = Jour suivant

@@ -476,6 +476,9 @@ composer-merge-send = { $count ->
 composer-merge-sending = Sending { $current } of { $count }…
 
 composer-snippets = Snippets
+# Headings in the templates menu: the sending Tuta account's own
+composer-tuta-templates = Tuta templates
+composer-tuta-knowledge-base = Knowledge base
 
 composer-snippet = Snippet
 
@@ -527,6 +530,13 @@ composer-autocrypt-not-now = Not Now
 composer-autocrypt-discourages-encrypting = Some recipients may not be able to read encrypted mail: their key is old (their mail has come without it for a while) or came only from someone else’s message.
 
 composer-autocrypt-no-key-yet = No key is known yet for some recipients; Picacho looks for them when sending, and says who has none.
+# $addresses: the recipients, comma-separated
+composer-tuta-keys-changed = { $count ->
+        [one] The key of { $addresses } changed. Tuta won't send until you accept it.
+       *[other] Keys changed for { $addresses }. Tuta won't send until you accept them.
+    }
+composer-tuta-keys-accept = Accept new keys
+composer-tuta-keys-accepting = Accepting…
 
 composer-autocrypt-discouraged-doubt = Some recipients may not be able to read encrypted mail: their key is old or came only from someone else’s message (Autocrypt).
 
@@ -642,3 +652,7 @@ composer-proton-expires-four-weeks = 4 weeks
 composer-proton-summary-both = Password protected, and deletes itself after sending
 composer-proton-summary-password = Password protected for recipients outside Proton
 composer-proton-summary-expires = Deletes itself for everyone after sending
+composer-tuta-options = Password for recipients outside Tuta
+composer-tuta-password = Password for recipients outside Tuta
+composer-tuta-password-caption = Recipients without Tuta read it at Tuta with this password. Tell them the password another way.
+composer-tuta-summary-password = Password protected for recipients outside Tuta

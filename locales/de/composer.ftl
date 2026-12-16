@@ -587,3 +587,50 @@ composer-assist-select-text = Dieser Teil enthält Bilder, Tabellen oder Linien.
 composer-assist-changed = Der Text hat sich geändert, seit dies geschrieben wurde. Versuchen Sie es erneut.
 
 composer-plus-tag-refused-before = Der Server dieser Adresse hat ihre Plus-Adressen schon einmal abgelehnt
+
+composer-tuta-templates = Tuta-Vorlagen
+
+composer-tuta-knowledge-base = Wissensdatenbank
+
+composer-tuta-keys-changed = { $count ->
+        [one] Der Schlüssel von { $addresses } hat sich geändert. Tuta sendet erst, wenn Sie ihn akzeptieren.
+       *[other] Die Schlüssel von { $addresses } haben sich geändert. Tuta sendet erst, wenn Sie sie akzeptieren.
+    }
+
+composer-tuta-keys-accept = Neue Schlüssel akzeptieren
+
+composer-tuta-keys-accepting = Wird akzeptiert …
+
+composer-proton-options = Passwort und Ablauf
+
+composer-proton-password = Passwort für Empfänger außerhalb von Proton
+
+composer-proton-hint = Passworthinweis
+
+composer-proton-password-caption = Empfänger, für die Proton nicht verschlüsseln kann, lesen die Nachricht mit diesem Passwort auf der Proton-Website. Geben Sie ihnen das Passwort auf anderem Weg.
+
+composer-proton-expires = Für alle löschen nach
+
+composer-proton-expires-never = Nie
+
+composer-proton-expires-hour = 1 Stunde
+
+composer-proton-expires-day = 1 Tag
+
+composer-proton-expires-week = 1 Woche
+
+composer-proton-expires-four-weeks = 4 Wochen
+
+composer-proton-summary-both = Passwortgeschützt und löscht sich nach dem Senden selbst
+
+composer-proton-summary-password = Passwortgeschützt für Empfänger außerhalb von Proton
+
+composer-proton-summary-expires = Löscht sich nach dem Senden für alle selbst
+
+composer-tuta-options = Passwort für Empfänger außerhalb von Tuta
+
+composer-tuta-password = Passwort für Empfänger außerhalb von Tuta
+
+composer-tuta-password-caption = Empfänger ohne Tuta lesen die Nachricht mit diesem Passwort bei Tuta. Geben Sie ihnen das Passwort auf anderem Weg.
+
+composer-tuta-summary-password = Passwortgeschützt für Empfänger außerhalb von Tuta

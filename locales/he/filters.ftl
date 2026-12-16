@@ -161,3 +161,21 @@ filters-switch-anyway = מעבר בכל זאת
 filters-not-made-from-what-was-done-offline = לא בוצע ממה שנעשה במצב לא מקוון:
 filters-dismiss = סגירה
 filters-filters-will-be-saved-on-the-server = המסננים יישמרו בשרת עם החיבור הבא
+
+filters-switch-to-jmap = מעבר ל-JMAP
+
+filters-server-reply = מענה היעדרות שהוגדר בשרת
+
+filters-server-reply-on = פעיל.
+
+filters-server-reply-between = פעיל מ-{ $from } עד { $until }.
+
+filters-server-reply-until = פעיל עד { $until }.
+
+filters-server-reply-subject = נושא: { $subject }
+
+filters-server-reply-edit-here = עריכה כאן
+
+filters-server-reply-turn-off = כיבוי
+
+filters-vacation-formatted-kept = השרת שומר גם גרסה מעוצבת. היא עוקבת אחרי הטקסט כשמשנים אותו.

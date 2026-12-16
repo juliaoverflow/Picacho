@@ -159,3 +159,5 @@ tasks-action-items-removed = { $count ->
 }
 
 tasks-reading-action-items = קורא את השיחה הזו בחיפוש אחר פריטי פעולה…
+
+manage-tasks-this-list-isnt-shared-from-here = הרשימה הזו לא משותפת מכאן.

@@ -14,6 +14,7 @@ contacts-signed-in-as-read-read-again = { $how ->
         [account] { $user }, through your { $email } account · Read { $synced }
         [anonymous] Without signing in · Read { $synced }
         [kerberos] With Kerberos · Read { $synced }
+        [browser] Signed in with the browser · Read { $synced }
        *[password] { $user } · Read { $synced }
     }
 
@@ -43,7 +44,7 @@ contacts-files = Files
 
 contacts-vcard-files = vCard, CSV and LDIF files
 
-contacts-files-hint = Import reads vCard, CSV (from Google, Outlook or Thunderbird) and LDIF files.
+contacts-files-hint = Import reads vCard (2.1, 3.0 and 4.0), CSV (from Google, Outlook or Thunderbird) and LDIF files.
 
 contacts-import = Import…
 
@@ -52,6 +53,8 @@ contacts-export = Export…
 contacts-export-csv = Export CSV…
 
 contacts-export-ldif = Export LDIF…
+
+contacts-export-vcard21 = Export vCard 2.1…
 
 contacts-remove-those-on-this-computer = Remove Those on This Device
 
@@ -229,6 +232,100 @@ contacts-place-of-death = Place of death
 
 contacts-date-of-death = Date of death
 
+# Labels typed before an address or number, in the contact editor
+contacts-labels-hint = Start a line with labels to file it: work: …, home: …, cell: …, pref: … for the one to use first.
+
+contacts-alt-names = Name in other languages
+
+contacts-alt-name-placeholder = sv: Ana Ek
+
+# $text: what was typed
+contacts-alt-name-invalid = Write a language code before the name, as in sv: { $text }
+
+contacts-role = Role
+
+# GENDER: a letter (M, F, O, N, U), then how they describe it
+contacts-sex = Gender
+
+contacts-sex-placeholder = M, F, O, N or U; then their words (optional)
+
+contacts-categories = Tags
+
+contacts-category-placeholder = Tag
+
+contacts-langs = Languages they speak
+
+# $text: what was typed
+contacts-language-invalid = { $text } isn't a language code, such as en or de-CH.
+
+contacts-tz = Time zone
+
+contacts-tz-placeholder = Europe/Stockholm or +01:00 (optional)
+
+# Where they are on the map
+contacts-geo = Position
+
+contacts-geo-placeholder = 59.33, 18.07 (optional)
+
+contacts-geo-invalid = Write the position as latitude, longitude.
+
+contacts-keys = Keys and certificates
+
+contacts-key-placeholder = Where their key is: https://…
+
+# A key kept in the card. $id: the end of its fingerprint
+contacts-key-openpgp = OpenPGP key { $id }
+
+# A certificate kept in the card. $id: the start of its SHA-256 fingerprint
+contacts-key-smime = S/MIME certificate { $id }
+
+contacts-key-other = Key
+
+# $text: what was typed
+contacts-key-invalid = { $text } isn't a key kept here or an address.
+
+contacts-cal-uris = Calendars
+
+contacts-fb-urls = Free and busy times
+
+contacts-cal-adr-uris = Where invitations go
+
+contacts-address-placeholder = https://…
+
+contacts-invitations-placeholder = name@example.com
+
+# $text: what was typed
+contacts-address-invalid = { $text } isn't an address.
+
+# RFC 6715: what they know, do and like
+contacts-expertise = Expertise
+
+contacts-expertise-placeholder = expert: chemistry (beginner, average or expert)
+
+contacts-hobbies = Hobbies
+
+contacts-hobby-placeholder = high: sailing (high, medium or low)
+
+contacts-interests = Interests
+
+contacts-interest-placeholder = medium: jazz (high, medium or low)
+
+contacts-directories = Directories
+
+contacts-logo = Logo
+
+contacts-sound = Sound
+
+contacts-media-placeholder = Its address: https://…
+
+# A picture or sound kept in the card. $size: its size in KB
+contacts-embedded-image = Picture kept in the card, { $size } KB
+
+contacts-embedded-sound = Sound kept in the card, { $size } KB
+
+# $text: what was typed
+contacts-media-invalid = { $text } isn't kept here or an address.
+
 contacts-address-book = Address book
 
 contacts-all-address-books = All
@@ -381,3 +478,12 @@ contacts-pgp-mime = PGP/MIME
 contacts-pgp-inline = Inline
 contacts-pgp-pinned = A public key is pinned for them.
 contacts-pgp-pins = Encrypting pins the public key Picacho has for them.
+
+contacts-tuta-shares-lists = Tuta shares contact lists with other Tuta users, not your contacts.
+contacts-tuta-list-invitations = Contact lists shared with you
+contacts-tuta-list-accepted = Contact list added.
+
+contacts-write-the-servers-address = Write the server's address first.
+
+# Button beside Connect: signs in on the server's own page, for servers that take no password.
+contacts-sign-in-with-browser = Sign In with Browser

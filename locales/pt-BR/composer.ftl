@@ -611,3 +611,50 @@ composer-assist-select-text = Esta parte tem imagens, tabelas ou linhas. Selecio
 composer-assist-changed = O texto mudou desde que isto foi escrito. Tente de novo.
 
 composer-plus-tag-refused-before = O servidor deste endereço já recusou seus endereços com +
+
+composer-tuta-templates = Modelos do Tuta
+
+composer-tuta-knowledge-base = Base de conhecimento
+
+composer-tuta-keys-changed = { $count ->
+        [one] A chave de { $addresses } mudou. O Tuta não envia até você aceitá-la.
+       *[other] As chaves de { $addresses } mudaram. O Tuta não envia até você aceitá-las.
+    }
+
+composer-tuta-keys-accept = Aceitar novas chaves
+
+composer-tuta-keys-accepting = Aceitando…
+
+composer-proton-options = Senha e expiração
+
+composer-proton-password = Senha para destinatários fora do Proton
+
+composer-proton-hint = Dica da senha
+
+composer-proton-password-caption = Os destinatários para quem o Proton não consegue criptografar leem no site do Proton com esta senha. Passe a senha a eles por outro meio.
+
+composer-proton-expires = Excluir para todos após
+
+composer-proton-expires-never = Nunca
+
+composer-proton-expires-hour = 1 hora
+
+composer-proton-expires-day = 1 dia
+
+composer-proton-expires-week = 1 semana
+
+composer-proton-expires-four-weeks = 4 semanas
+
+composer-proton-summary-both = Protegido por senha e se exclui após o envio
+
+composer-proton-summary-password = Protegido por senha para destinatários fora do Proton
+
+composer-proton-summary-expires = Se exclui para todos após o envio
+
+composer-tuta-options = Senha para destinatários fora do Tuta
+
+composer-tuta-password = Senha para destinatários fora do Tuta
+
+composer-tuta-password-caption = Os destinatários sem Tuta leem no site do Tuta com esta senha. Passe a senha a eles por outro meio.
+
+composer-tuta-summary-password = Protegido por senha para destinatários fora do Tuta

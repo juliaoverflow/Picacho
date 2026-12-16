@@ -44,3 +44,67 @@ bimi-senders = Absender
 bimi-check-senders-when-messages-open = Absender beim Öffnen von Nachrichten prüfen
 
 bimi-check-senders-caption = Prüft DKIM, SPF und DMARC und zeigt verifizierte Markenlogos (BIMI), ohne vorher zu fragen. Die Abfragen erreichen das DNS jedes Absenders, das daraus erfahren kann, wann Sie seine E-Mail geöffnet haben.
+
+sender-pictures-contacts = Fotos von Kontakten zeigen
+
+sender-pictures-contacts-caption = Aus Ihren Adressbüchern, für Personen mit Foto.
+
+sender-pictures-directory = Bilder aus Ihrer Organisation zeigen
+
+sender-pictures-directory-caption = Für Kolleginnen und Kollegen, aus Microsoft 365, Exchange, Google Workspace oder einem LDAP-Verzeichnis, und Personen, denen Ihr Google-Konto geschrieben hat.
+
+sender-pictures-needs-permission = { $account } braucht zuerst Ihre Erlaubnis.
+
+sender-pictures-allow = Erlauben
+
+sender-pictures-not-this-account = Nur Microsoft-365- und Google-Konten fragen danach.
+
+sender-pictures-gravatar = Bilder bei Gravatar suchen
+
+sender-pictures-gravatar-caption = Sendet Gravatar einen Hash der Adresse jedes Absenders. So kann Gravatar erfahren, wer Ihnen schreibt.
+
+sender-pictures-icons = Website-Symbole zeigen
+
+sender-pictures-icons-caption = In einem Quadrat angezeigt, da sie nicht verifiziert sind.
+
+sender-pictures-icons-through = Symbole laden über
+
+sender-pictures-through-duckduckgo = DuckDuckGo
+
+sender-pictures-through-service = Eigenen Dienst
+
+sender-pictures-through-website = Jede Website
+
+sender-pictures-through-duckduckgo-caption = Websites sehen Ihre Adresse nicht. DuckDuckGo sieht, welche Domains Ihnen schreiben.
+
+sender-pictures-through-service-caption = Seine https-Adresse, mit {"{domain}"} an der Stelle der Domain.
+
+sender-pictures-through-website-caption = Jede Website kann erfahren, wann ihre E-Mail bei Ihnen ankam.
+
+sender-pictures-service-save = Verwenden
+
+sender-pictures-service-in-use = Verwendet { $service }
+
+sender-pictures-service-invalid = Geben Sie eine https-Adresse mit {"{domain}"} ein.
+
+sender-pictures-libravatar = Bilder bei Libravatar suchen
+
+sender-pictures-libravatar-caption = Sendet Libravatar, oder der Domain des Absenders, wenn sie einen eigenen Dienst betreibt, einen Hash der Adresse jedes Absenders.
+
+sender-pictures-refresh = Bild des Absenders aktualisieren
+
+sender-pictures-hide = Bild des Absenders ausblenden
+
+sender-pictures-show = Bild des Absenders zeigen
+
+sender-pictures-kept = Absenderbilder
+
+sender-pictures-kept-caption = Auf diesem Gerät gespeichert. Leeren sucht alle Absender erneut.
+
+sender-pictures-clear = Leeren
+
+sender-pictures-cleared = Absenderbilder geleert.
+
+sender-pictures-verified-logo = Verifiziertes Logo
+
+sender-pictures-website-icon = Website-Symbol

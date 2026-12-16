@@ -270,3 +270,5 @@ tasks-put-back = « { $summary } » est revenue à sa place
 tasks-board-still-saving = Les dernières tâches déplacées sont encore en cours d’enregistrement. Déplacez celle-ci de nouveau dans un instant.
 
 tasks-reading-action-items = Lecture de cette conversation à la recherche d'actions à faire…
+
+manage-tasks-this-list-isnt-shared-from-here = Cette liste n'est pas partagée depuis ici.

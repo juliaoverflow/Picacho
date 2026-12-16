@@ -1685,7 +1685,6 @@ manage-delegation-no-shared-list = Только учётные записи Exch
 
 manage-subaddress-refused = Сервер исходящей почты отказался отправлять с плюс-адреса { $address }.
 
-manage-calendar-proton-tasks-only-proton = Задачи в Proton Drive — для календарей аккаунта Proton.
 manage-calendar-proton-first-list = Задачи
 manage-calendar-proton-tasks-waiting = Изменения задач, сделанные здесь, ещё не дошли до Proton Drive. Повторите попытку, когда он станет доступен.
 manage-calendar-proton-tasks-turned-off = Сначала включите задачи для этого аккаунта Proton в «Настройки → Календарь».
@@ -1741,3 +1740,158 @@ manage-mail-move-filters-unsupported = У одного из этих аккау�
 manage-mail-move-filters-by-hand = Фильтры нового аккаунта написаны вручную. Добавьте эти правила туда сами.
 manage-mail-move-filters-other-app = В новом аккаунте работают фильтры другого приложения. Сначала заберите их в его настройках фильтров.
 manage-mail-move-filters-failed = Фильтры: { $error }
+
+manage-backend-subscribe = изменить подписку на «{ $label }»
+
+manage-calendar-only-a-jmap-calendar-server = Адреса для приглашений хранит только календарный сервер JMAP.
+
+manage-calendar-edits-this-is-the-only-place-its-in = Это единственное место, где он находится. Лучше удалите его.
+
+manage-calendar-edits-that-address-book-is-no-longer-here = Этой адресной книги здесь больше нет. Обновите контакты.
+
+manage-calendar-edits-that-calendar-cant-take-tasks = В этот календарь нельзя добавлять задачи.
+
+manage-calendar-edits-this-contact-is-no-longer-here = Этого контакта здесь больше нет.
+
+manage-calendar-edits-this-note-is-no-longer-here = Этой заметки здесь больше нет.
+
+manage-calendar-edits-this-server-cant-show-one-contact = Этот сервер не может показывать один контакт в нескольких адресных книгах.
+
+manage-calendar-edits-this-cant-be-copied-here = Это нельзя скопировать, пока оно не сохранено на своём сервере.
+
+manage-imip-no-task = В этом сообщении нет задачи.
+
+manage-imip-task-cancelled = Эта задача отменена.
+
+manage-imip-task-not-in-list = Этой задачи нет в вашем списке задач.
+
+manage-imip-answer-sent-task-not-changed = Ответ отправлен, но список задач не изменился: { $error }
+
+manage-imip-no-note = В этом сообщении нет заметки.
+
+manage-imip-note-cancelled = Эта заметка отозвана.
+
+manage-imip-note-not-kept = Этой заметки нет среди ваших заметок.
+
+manage-imip-no-free-busy = Это сообщение не запрашивает свободное и занятое время.
+
+manage-imip-free-busy-not-from-asker = Этот запрос пришёл от { $from }, а не от { $email }, поэтому время не отправлено.
+
+manage-calendar-tuta-was-updated = Организатор обновил «{ $event }».
+
+manage-detach-tuta-copy-not-filed-yet = Tuta ещё добавляет копию без вложений, поэтому оригинал сохранён. Удалите его, когда копия появится.
+
+manage-mailbox-acl-jmap-shares-with-people = Этот сервер открывает папки людям из своего справочника, но не всем сразу и не через отзыв прав.
+
+manage-mailbox-acl-no-one-by-that-name = В справочнике сервера нет никого с именем «{ $name }».
+
+manage-mailbox-acl-more-than-one-by-that-name = Есть несколько людей с именем «{ $name }». Введите адрес.
+
+manage-model-the-act-as-name-cant-contain = Имя, от которого вы действуете, слишком длинное или содержит управляющие символы.
+
+manage-contacts-tuta-list-unnamed = Список без названия
+
+manage-contacts-tuta-shares-lists = Tuta делится списками контактов, а не отдельными контактами. Поделитесь списком контактов.
+
+manage-backend-links-need-password = Для ссылок нужен пароль ссылок вашего Tuta Drive. Отправьте его получателям другим способом.
+
+manage-extras-this-server-cant-convert = Этот сервер не умеет преобразовывать вложения.
+
+manage-extras-not-an-imap-link = Это не ссылка на часть письма на сервере IMAP.
+
+manage-extras-this-server-cant-revoke-links = Этот сервер не может отозвать ссылки на вашу почту.
+
+manage-extras-this-server-doesnt-let-limits-be-set = Этот сервер не позволяет задавать лимиты хранилища.
+
+manage-extras-relayed-mail-waits = { $count ->
+        [one] { $count } пересланное сообщение хранится здесь, пока его не заберёт входящая почта
+        [few] { $count } пересланных сообщения хранятся здесь, пока их не заберёт входящая почта
+        [many] { $count } пересланных сообщений хранятся здесь, пока их не заберёт входящая почта
+       *[other] { $count } пересланного сообщения хранятся здесь, пока их не заберёт входящая почта
+    }
+
+manage-cloud-tuta-link-password-missing = Для ссылок Tuta Drive нужен пароль, но он не сохранён. Задайте его снова в «Настройки → Создание писем → Большие вложения».
+
+manage-calendar-drive-tasks-only = Задачи в Drive доступны для календарей аккаунтов Proton и Tuta.
+
+manage-calendar-tuta-tasks-waiting = Изменения задач, сделанные здесь, ещё не дошли до Tuta Drive. Повторите, когда он станет доступен.
+
+manage-calendar-tuta-tasks-turned-off = Сначала включите задачи для этого аккаунта Tuta в «Настройки → Календарь».
+
+manage-calendar-tuta-task-too-large = Задача слишком велика, чтобы хранить её в Tuta Drive.
+
+manage-dav-server-full = Picacho не хранит больше таких элементов для приложений. Сначала удалите несколько.
+
+manage-dav-server-no-color = Цвет есть только у календарей.
+
+manage-dav-server-no-calendars = Это приложение не видит ни одного календаря.
+
+manage-dav-server-no-such-item = Этого элемента больше нет.
+
+manage-dav-server-cant-bind = Этот элемент нельзя поместить и в эту коллекцию.
+
+manage-dav-server-sharing-off = Этому приложению нельзя делиться коллекциями. Включите общий доступ между приложениями в «Настройки → Подключённые приложения».
+
+manage-tuta-filters-not = проверка «не совпадает»
+
+manage-tuta-filters-long-value = значение длиннее 1000 символов
+
+manage-tuta-filters-header = заголовок без имени
+
+manage-calendar-tuta-birthdays = Дни рождения
+
+manage-calendar-birthdays-read-only = Дни рождения берутся из ваших контактов. Меняйте их там.
+
+manage-calendar-proton-shares-to-read-or-change = Proton открывает календари для просмотра или изменения, а не только для свободного/занятого времени.
+
+manage-calendar-proton-invited = { $email } (приглашён)
+
+manage-calendar-tuta-invited = { $email } (приглашён)
+
+manage-calendar-tuta-invitation-gone = Этого приглашения в Tuta больше нет.
+
+manage-calendar-proton-declined = { $email } (отклонил)
+
+manage-calendar-no-public-links = Публичные ссылки есть только у ваших собственных календарей Proton.
+
+manage-jmap-only-imap-accounts-move-to-jmap = На JMAP можно перевести только аккаунты IMAP.
+
+manage-jmap-kerberos-accounts-stay-on-imap = Аккаунт, в который вход выполнен через Kerberos, остаётся на IMAP.
+
+manage-jmap-changes-made-offline-wait-for-the-imap-server = Изменения, сделанные офлайн, ещё ждут отправки на сервер IMAP. Повторите после их отправки.
+
+manage-jmap-the-imap-server-names-no-jmap-server = Сервер IMAP не указывает сервер JMAP для этого почтового ящика.
+
+manage-jmap-the-jmap-server-is-elsewhere = Указанный им сервер JMAP, { $host }, не входит в домен сервера IMAP, поэтому ваш пароль туда не отправляется. Если вы ему доверяете, добавьте его как аккаунт JMAP.
+
+manage-proton-extras-proton-only = Это работает только с аккаунтами Proton, в которые вход выполнен без Bridge.
+
+manage-proton-extras-no-premium = В вашем тарифе Proton нет короткого домена для адресов.
+
+manage-proton-extras-not-eo = Это не ссылка на сообщение Proton, защищённое паролем.
+
+manage-proton-extras-label-name = Введите название метки без «/».
+
+manage-proton-extras-proton-place = Это одна из собственных папок Proton. Её нельзя переименовать или удалить.
+
+manage-tuta-not-tuta = Это работает только с аккаунтами Tuta.
+
+manage-tuta-domain-lookup-failed = Tuta не смогла найти { $domain }. Повторите позже.
+
+manage-tuta-domain-not-found = Tuta не нашла домен { $domain }.
+
+manage-tuta-domain-taken = { $domain } уже используется с другим аккаунтом Tuta.
+
+manage-tuta-domain-verify = Добавьте эту запись TXT для { $domain }, затем добавьте домен снова: { $record }
+
+manage-proton-kt-audit-failed-title = Key Transparency обнаружила проблему с вашими ключами
+
+manage-calendar-delegates-are-a-caldav-servers = Делегаты задаются на сервере CalDAV.
+
+manage-calendar-too-many-delegators = Сначала покажите календари меньшего числа людей.
+
+manage-calendar-delegated-calendar-isnt-yours = Этот календарь принадлежит человеку, который сделал вас своим делегатом. Изменить его может только он.
+
+manage-calendar-dav-shared-with-you = { $who } поделился с вами календарём «{ $name }». Примите его в «Настройки → Календарь».
+
+manage-calendar-this-calendar-keeps-no-default-reminders = Сервер этого календаря не хранит напоминания по умолчанию.

@@ -143,7 +143,14 @@ calendar-attached-the-file-to-the-event = Attached the file to the event
 
 calendar-removed-the-attachment = Removed the attachment
 
+calendar-replaced-the-attachment = Replaced the attachment
+
+# Button beside a file attached to an event: puts another file in its place.
+calendar-replace = Replace
+
 calendar-deleted-the-calendar = Deleted the calendar
+
+calendar-left-the-calendar = Left the calendar
 
 calendar-made-the-calendar = Made the calendar { $name }
 
@@ -222,6 +229,7 @@ calendar-calendar-server-jmap = Calendar server (JMAP)
 calendar-read-read-again-each-time-picacho = { $how ->
         [jmap] { $user } · Read { $synced }
         [account] { $user }, through your { $email } account · Read { $synced }
+        [browser] Signed in with the browser · Read { $synced }
        *[password] { $user } · Read { $synced }
     }
 
@@ -372,6 +380,16 @@ calendar-someone-else-is-editing-it = Someone else is editing this event on the 
 calendar-also-in = Also In
 calendar-also-in-working = Changing…
 calendar-the-same-event-in-each = The same event in each calendar: a change in one is in all of them.
+# For a task, note or contact, in the editors' Also In row.
+calendar-the-same-item-in-each = The same item in each: a change in one is in all of them.
+calendar-locked-while-you-edit-item = No one else can change this on the server while you edit it.
+calendar-someone-else-is-editing-item = Someone else is editing this on the server. Saving it may not work until they're done.
+# Editors' row of other calendars, notebooks or address books on the same server to copy the item to.
+calendar-copy-to = Copy To
+calendar-copying = Copying…
+calendar-a-copy-of-its-own = A copy of its own: changing one doesn't change the other.
+# $name is the calendar, notebook or address book.
+calendar-copied-to = Copied to { $name }.
 
 calendar-coming-up = Coming up
 
@@ -409,6 +427,11 @@ calendar-subscribe = Subscribe
 
 calendar-write-the-feeds-address = Write the calendar's address (webcal:// or https://…ics) first.
 
+calendar-write-the-servers-address = Write the server's address first.
+
+# Button beside Connect: signs in on the server's own page, for servers that take no password.
+calendar-sign-in-with-browser = Sign In with Browser
+
 calendar-every-hour = Hourly
 
 calendar-every-6-hours = Every 6 Hours
@@ -420,6 +443,13 @@ calendar-every-week = Weekly
 calendar-delete-calendar-title = Delete Calendar?
 
 calendar-delete-calendar-body = “{ $name }” and every event in it are deleted from the calendar server. This can't be undone.
+
+# Leaving a calendar someone else shared with you
+calendar-leave = Leave
+
+calendar-leave-calendar-title = Leave Calendar?
+
+calendar-leave-calendar-body = “{ $name }” is removed from your calendars. It stays with its owner, who can invite you again.
 
 calendar-delete-task-title = Delete Task?
 
@@ -462,6 +492,7 @@ calendar-proton-tasks-on = { $n ->
     }
 calendar-proton-tasks-off = This account's tasks were removed from this device
 calendar-proton-notes-caption = Keeps notebooks in this account's Proton Drive, end-to-end encrypted, a file per note in Picacho/Notes. Proton's own apps don't show them. Turned off, they stay in Drive and leave this device.
+calendar-tuta-tasks-caption = Keeps task lists in this account's Tuta Drive, end-to-end encrypted, a file per task in Picacho/Tasks. Tuta's own apps don't show them. Turned off, they stay in Drive and leave this device.
 
 tuta-calendars-title = Tuta calendars
 tuta-calendars-caption = Reminders new events start with, and calendars copied from an address.
@@ -487,3 +518,177 @@ tuta-calendars-a-week-before = A week before
 # $minutes: minutes before an event
 tuta-calendars-minutes-before = { $minutes } minutes before
 tuta-calendars-reminders-saved = Reminders saved.
+tuta-calendars-invitations = Invitations to calendars
+tuta-calendars-invitations-caption = Calendars other Tuta users shared with you. Accepting adds one to your calendars.
+tuta-calendars-no-invitations = None waiting.
+# $name: the calendar's name; $from: who shared it
+tuta-calendars-invitation = “{ $name }” from { $from }
+# $access: what accepting gives, such as "Read & write"
+tuta-calendars-invitation-access = Access: { $access }
+tuta-calendars-accept = Accept
+tuta-calendars-decline = Decline
+tuta-calendars-accepted = Calendar added.
+tuta-calendars-declined = Invitation declined.
+
+# The event editor's choice of how the event shows in free/busy.
+calendar-show-as = Show me as
+calendar-show-as-busy = Busy
+calendar-show-as-free = Free
+# The event editor: how long it takes to get there
+calendar-travel-time = Travel time
+calendar-travel-none = None
+# A meeting poll's card above a message (VPOLL).
+calendar-poll = Meeting poll
+calendar-poll-votes = Votes in your poll
+calendar-poll-standing = Poll results so far
+calendar-poll-decided = Poll decided
+calendar-poll-closed = Poll closed
+calendar-poll-cancelled = Poll cancelled
+calendar-poll-closes = Voting ends
+# The time that won a poll. $when: the time
+calendar-poll-winner = { $when } (chosen)
+calendar-poll-tally = { $yes } yes, { $maybe } maybe, { $no } no
+calendar-poll-yes = Yes
+calendar-poll-maybe = Maybe
+calendar-poll-no = No
+calendar-poll-send = Send Votes
+calendar-poll-votes-sent = Votes sent.
+calendar-poll-you-voted = You sent your votes. Send again to change them.
+
+# The reader's card for a task, note or free and busy times sent by mail
+calendar-imip-task = Task
+calendar-imip-task-assigned = Task for you
+calendar-imip-task-answer = Answer about a task
+calendar-imip-task-cancelled = Task cancelled
+# $name: a person who is assigned the task
+calendar-imip-task-done-by = { $name } (done)
+calendar-imip-task-under-way-by = { $name } (under way)
+calendar-imip-due = Due
+calendar-imip-priority = Priority
+calendar-imip-priority-high = High
+calendar-imip-priority-medium = Medium
+calendar-imip-priority-low = Low
+calendar-imip-assigned-by = From
+calendar-imip-assigned-to = For
+calendar-imip-add-to-tasks = Add to Tasks
+calendar-imip-remove-from-tasks = Remove from Tasks
+calendar-imip-added-to-tasks = Added to your tasks
+calendar-imip-removed-from-tasks = Removed from your tasks
+# $verb: the answer, such as "Accepted"
+calendar-imip-organizer-told = { $verb }, and the sender was told
+calendar-imip-note = Note
+calendar-imip-note-cancelled = Note withdrawn
+# The day a note is about
+calendar-imip-note-date = Date
+calendar-imip-add-to-notes = Add to Notes
+calendar-imip-remove-from-notes = Remove from Notes
+calendar-imip-added-to-notes = Added to your notes
+calendar-imip-removed-from-notes = Removed from your notes
+calendar-imip-free-busy = Free and busy times
+calendar-imip-free-busy-request = Free and busy request
+# $who: a person's name and address
+calendar-imip-free-busy-asks = { $who } asks when you're busy
+calendar-imip-free-busy-of = When { $who } is busy
+# The days the times cover
+calendar-imip-free-busy-span = Days
+# $from and $to: dates
+calendar-imip-free-busy-from-to = { $from } to { $to }
+calendar-imip-busy = Busy
+calendar-imip-free-throughout = Free throughout
+# $when: a time, such as "Tue, Nov 24, 10:00 – 11:00"
+calendar-imip-busy-tentative = { $when } (maybe)
+calendar-imip-busy-away = { $when } (away)
+# $count: how many more busy times aren't listed
+calendar-imip-busy-more = { $count ->
+        [one] { $count } more
+       *[other] { $count } more
+    }
+calendar-imip-free-busy-what-is-sent = Only when you're busy is sent, not what your events are.
+calendar-imip-send-free-busy = Send When I'm Busy
+calendar-imip-free-busy-sent = Your busy times were sent.
+
+calendar-default-reminders = Default reminders
+
+calendar-default-reminders-caption = Reminders the server gives new events in each calendar, on every device.
+
+calendar-fields-more = More Details
+
+calendar-fields-fewer = Fewer Details
+
+calendar-fields-participants = Taking part
+
+# Placeholder. "speaker" is a role the app reads; leave it in English.
+calendar-fields-participant-placeholder = speaker: Name <name@example.com>
+
+calendar-fields-places = Places
+
+# Placeholder. "parking" is a kind of place the app reads; leave it in English.
+calendar-fields-place-placeholder = parking: Garage <https://…>
+
+calendar-fields-resources = Equipment and rooms
+
+# Placeholder. "projector" is a kind the app reads; leave it in English.
+calendar-fields-resource-placeholder = projector: Name
+
+calendar-fields-formatted = Formatted notes
+
+calendar-fields-formatted-placeholder = HTML, or its https:// address
+
+calendar-fields-formatted-load = Load Formatted Notes
+
+calendar-fields-links = Links
+
+# Placeholder. "describedby" is a link type the app reads; leave it in English.
+calendar-fields-link-placeholder = describedby: Agenda <https://…>
+
+calendar-fields-concepts = Topics
+
+calendar-fields-concept-placeholder = https://… naming a topic
+
+calendar-fields-groups = Groups
+
+calendar-fields-group-placeholder = A key shared with related events
+
+calendar-fields-relations = Related events
+
+# Placeholder. "finishtostart" is a relation the app reads, PT15M a gap of 15 minutes; leave both in English.
+calendar-fields-relation-placeholder = finishtostart PT15M: event UID
+
+calendar-fields-data = Data for apps
+
+# Placeholder. The type and schema the app reads; leave them in English.
+calendar-fields-data-placeholder = application/ld+json https://schema.org: {"{"}…{"}"}
+
+calendar-fields-nearby = Reminders at a place
+
+# Placeholder. "arrive" (or "depart", "connect", "disconnect") is read by the app; leave it in English.
+calendar-fields-nearby-placeholder = arrive: Office <geo:52.52,13.40>
+
+# $what is a field's name, $row what was typed in it.
+calendar-fields-invalid = { $what }: "{ $row }" doesn't read. See the example in the empty field.
+dav-calendars-find-placeholder = Name or address
+dav-calendars-invitations-read = { $n ->
+        [0] No new invitations
+        [one] { $n } new invitation
+       *[other] { $n } new invitations
+    }
+dav-calendars-unnamed = Unnamed
+dav-calendars-book-invitations = Invitations
+dav-calendars-check-now = Check now
+dav-calendars-invitations-caption = Calendars others on your server shared with you. Accepting adds one to your calendars.
+dav-calendars-push = Instant updates
+dav-calendars-push-on = Your server tells Picacho when calendars change.
+dav-calendars-push-off = Calendars are read when Picacho starts and when you ask.
+dav-calendars-manage-delegates = Manage delegates
+dav-calendars-delegates = Delegates
+dav-calendars-delegates-caption = People who may read or change your calendars, and people whose calendars you manage.
+dav-calendars-no-delegates = You have no delegates.
+dav-calendars-new-delegates-may = New delegates may:
+dav-calendars-already-delegate = Already a delegate
+dav-calendars-add-delegate = Add
+dav-calendars-delegate-for = Calendars you manage for others
+dav-calendars-no-delegators = No one made you their delegate.
+calendar-all-day-reminders = All-day events:
+calendar-all-day-on-the-day = On the day at 9:00
+calendar-all-day-the-day-before = The day before at 9:00
+calendar-all-day-a-week-before = A week before at 9:00

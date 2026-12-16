@@ -169,3 +169,5 @@ tasks-put-back = «{ $summary }» vuelve a estar donde estaba
 tasks-board-still-saving = Aún se están guardando las últimas tareas movidas. Vuelve a mover esta en un momento.
 
 tasks-reading-action-items = Leyendo esta conversación en busca de acciones pendientes…
+
+manage-tasks-this-list-isnt-shared-from-here = Esta lista no se comparte desde aquí.

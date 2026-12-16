@@ -90,3 +90,5 @@ mailbox-sharing-right-delete-messages = Excluir e-mails
 mailbox-sharing-right-expunge = Apagar e-mails excluídos
 
 mailbox-sharing-right-administer = Gerenciar compartilhamento
+
+mailbox-sharing-who-hint-directory = O nome ou o endereço da pessoa no diretório de pessoas do servidor.

@@ -29,6 +29,26 @@ theme-token-success = Успех
 
 theme-token-on-status = Текст на опасности и успехе
 
+theme-token-hue-green = Зелёный
+
+theme-token-hue-teal = Бирюзовый
+
+theme-token-hue-sky = Голубой
+
+theme-token-hue-blue = Синий
+
+theme-token-hue-indigo = Индиго
+
+theme-token-hue-violet = Фиолетовый
+
+theme-token-hue-pink = Розовый
+
+theme-token-hue-red = Красный
+
+theme-token-hue-orange = Оранжевый
+
+theme-token-hue-amber = Янтарный
+
 theme-radius-xs = Метки и чипы
 
 theme-radius-sm = Строки меню и малые кнопки
@@ -116,6 +136,8 @@ theme-group-text = Текст
 theme-group-accent = Акцент
 
 theme-group-status = Состояния
+
+theme-group-hues = Другие цвета
 
 theme-corners = Скругления
 

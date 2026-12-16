@@ -32,3 +32,35 @@ sharing-working-hours-saved = 工作时间已保存。
 sharing-working-hours-removed = 工作时间已移除。
 sharing-the-server-keeps-no-working-hours = 服务器上没有工作时间。
 sharing-read-the-working-hours = 从服务器读取工作时间。
+
+sharing-read-write-and-share = 读取、写入和共享
+
+public-links = 链接
+
+public-links-of = { $name } 的公开链接
+
+public-links-about = 任何拿到链接的人都可以把此日历添加到自己的日历应用。
+
+public-links-none = 还没有链接。
+
+public-links-busy = 仅显示忙碌时间
+
+public-links-full = 全部详情
+
+public-links-shows = 新链接显示
+
+public-links-purpose-hint = 标签，例如“家人”
+
+public-links-make = 创建链接
+
+public-links-made = 链接已创建。复制后即可分享。
+
+public-links-copy = 复制链接
+
+public-links-delete = 删除
+
+public-links-delete-title = 删除此链接？
+
+public-links-delete-body = 使用该链接的应用将不再获取此日历。
+
+public-links-unreadable = 此链接无法在这里打开。

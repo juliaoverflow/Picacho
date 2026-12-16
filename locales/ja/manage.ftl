@@ -1639,7 +1639,6 @@ manage-delegation-no-shared-list = 開ける共有メールボックスを一覧
 
 manage-subaddress-refused = 送信サーバーがプラスアドレス { $address } からの送信を拒否しました。
 
-manage-calendar-proton-tasks-only-proton = Proton Drive のタスクは Proton アカウントのカレンダー用です。
 manage-calendar-proton-first-list = タスク
 manage-calendar-proton-tasks-waiting = ここで変更したタスクはまだ Proton Drive に届いていません。接続できるようになってから、もう一度お試しください。
 manage-calendar-proton-tasks-turned-off = 先に 設定 → カレンダー で、この Proton アカウントのタスクをオンにしてください。
@@ -1695,3 +1694,155 @@ manage-mail-move-filters-unsupported = どちらかのアカウントにサー�
 manage-mail-move-filters-by-hand = 新しいアカウントのフィルタは手書きのスクリプトです。これらのルールはそちらでご自身で追加してください。
 manage-mail-move-filters-other-app = 新しいアカウントでは別のアプリのフィルタが動いています。先にそのアカウントのフィルタ設定で引き継いでください。
 manage-mail-move-filters-failed = フィルタ：{ $error }
+
+manage-backend-subscribe = 「{ $label }」の購読を変更する
+
+manage-calendar-only-a-jmap-calendar-server = 招待用のアドレスを保存できるのは JMAP カレンダーサーバーだけです。
+
+manage-calendar-edits-this-is-the-only-place-its-in = ここにしかありません。代わりに削除してください。
+
+manage-calendar-edits-that-address-book-is-no-longer-here = そのアドレス帳はもうありません。連絡先を読み込み直してください。
+
+manage-calendar-edits-that-calendar-cant-take-tasks = そのカレンダーにはタスクを入れられません。
+
+manage-calendar-edits-this-contact-is-no-longer-here = この連絡先はもうありません。
+
+manage-calendar-edits-this-note-is-no-longer-here = このメモはもうありません。
+
+manage-calendar-edits-this-server-cant-show-one-contact = このサーバーでは、1 つの連絡先を複数のアドレス帳に表示できません。
+
+manage-calendar-edits-this-cant-be-copied-here = サーバーに保存されるまで、これはコピーできません。
+
+manage-imip-no-task = このメッセージにはタスクがありません。
+
+manage-imip-task-cancelled = このタスクは取り消されました。
+
+manage-imip-task-not-in-list = このタスクはあなたのタスクリストにありません。
+
+manage-imip-answer-sent-task-not-changed = 返信は送信しましたが、タスクリストは変更されませんでした: { $error }
+
+manage-imip-no-note = このメッセージにはメモがありません。
+
+manage-imip-note-cancelled = このメモは取り下げられました。
+
+manage-imip-note-not-kept = このメモはあなたのメモにありません。
+
+manage-imip-no-free-busy = このメッセージは空き時間と予定あり時間を求めていません。
+
+manage-imip-free-busy-not-from-asker = このリクエストは { $email } ではなく { $from } からのため、時間は送信しませんでした。
+
+manage-calendar-tuta-was-updated = { $event } が主催者によって更新されました。
+
+manage-detach-tuta-copy-not-filed-yet = Tuta がまだ添付ファイルなしのコピーを追加している途中のため、元のメッセージは残しました。コピーが表示されたら削除してください。
+
+manage-mailbox-acl-jmap-shares-with-people = このサーバーでは、フォルダーはサーバーのユーザー一覧にいる人に共有できます。全員への共有や権限の剥奪はできません。
+
+manage-mailbox-acl-no-one-by-that-name = サーバーのユーザー一覧に「{ $name }」という人はいません。
+
+manage-mailbox-acl-more-than-one-by-that-name = 「{ $name }」という人が複数います。アドレスを入力してください。
+
+manage-model-the-act-as-name-cant-contain = 代理として動作する名前が長すぎるか、制御文字が含まれています。
+
+manage-contacts-tuta-list-unnamed = 名前のないリスト
+
+manage-contacts-tuta-shares-lists = Tuta が共有するのは連絡先リストで、あなたの連絡先ではありません。代わりに連絡先リストを共有してください。
+
+manage-backend-links-need-password = リンクには Tuta Drive のリンクパスワードが必要です。受信者には別の方法で送ってください。
+
+manage-extras-this-server-cant-convert = このサーバーは添付ファイルを変換できません。
+
+manage-extras-not-an-imap-link = これは IMAP サーバー上のパートへのリンクではありません。
+
+manage-extras-this-server-cant-revoke-links = このサーバーは、メールへのリンクを取り消せません。
+
+manage-extras-this-server-doesnt-let-limits-be-set = このサーバーでは、ストレージの上限を設定できません。
+
+manage-extras-relayed-mail-waits = { $count ->
+       *[other] 中継された { $count } 件のメッセージは、受信トレイが取り込むまでここに保管されます
+    }
+
+manage-cloud-tuta-link-password-missing = Tuta Drive のリンクにはパスワードが必要ですが、保存されていません。設定 → 作成 → 大きな添付ファイル で設定し直してください。
+
+manage-calendar-drive-tasks-only = Drive のタスクは、Proton または Tuta アカウントのカレンダー用です。
+
+manage-calendar-tuta-tasks-waiting = ここで行ったタスクの変更は、まだ Tuta Drive に届いていません。接続できるようになったら、もう一度お試しください。
+
+manage-calendar-tuta-tasks-turned-off = 先に 設定 → カレンダー で、この Tuta アカウントのタスクをオンにしてください。
+
+manage-calendar-tuta-task-too-large = このタスクは大きすぎて Tuta Drive に保存できません。
+
+manage-dav-server-full = アプリ用にこれ以上は保持できません。先にいくつか削除してください。
+
+manage-dav-server-no-color = 色を持てるのはカレンダーだけです。
+
+manage-dav-server-no-calendars = このアプリから見えるカレンダーはありません。
+
+manage-dav-server-no-such-item = その項目はもうありません。
+
+manage-dav-server-cant-bind = その項目をこのコレクションにも入れることはできません。
+
+manage-dav-server-sharing-off = このアプリはコレクションを共有できません。設定 → 接続アプリ で、アプリ間の共有をオンにしてください。
+
+manage-tuta-filters-not = 一致しない条件
+
+manage-tuta-filters-long-value = 1,000 文字を超える値
+
+manage-tuta-filters-header = 名前のないヘッダー
+
+manage-calendar-tuta-birthdays = 誕生日
+
+manage-calendar-birthdays-read-only = 誕生日は連絡先から取り込まれます。変更は連絡先で行ってください。
+
+manage-calendar-proton-shares-to-read-or-change = Proton のカレンダー共有は「表示」か「変更」で、空き時間のみの共有はありません。
+
+manage-calendar-proton-invited = { $email }（招待済み）
+
+manage-calendar-tuta-invited = { $email }（招待済み）
+
+manage-calendar-tuta-invitation-gone = その招待は Tuta にもうありません。
+
+manage-calendar-proton-declined = { $email }（辞退）
+
+manage-calendar-no-public-links = 公開リンクがあるのは、自分の Proton カレンダーだけです。
+
+manage-jmap-only-imap-accounts-move-to-jmap = JMAP に切り替えられるのは IMAP アカウントだけです。
+
+manage-jmap-kerberos-accounts-stay-on-imap = Kerberos でサインインしているアカウントは IMAP のままです。
+
+manage-jmap-changes-made-offline-wait-for-the-imap-server = オフライン中の変更が、まだ IMAP サーバーに送られていません。送信されてから、もう一度お試しください。
+
+manage-jmap-the-imap-server-names-no-jmap-server = IMAP サーバーは、このメールボックスの JMAP サーバーを示していません。
+
+manage-jmap-the-jmap-server-is-elsewhere = 示された JMAP サーバー { $host } は IMAP サーバーのドメインに属していないため、パスワードは送信しません。信頼できる場合は、JMAP アカウントとして追加してください。
+
+manage-proton-extras-proton-only = Bridge を使わずにサインインした Proton アカウントでのみ使えます。
+
+manage-proton-extras-no-premium = ご利用の Proton プランには、アドレス用の短いドメインがありません。
+
+manage-proton-extras-not-eo = これは、パスワードで保護された Proton メッセージへのリンクではありません。
+
+manage-proton-extras-label-name = 「/」を含まないラベル名を入力してください。
+
+manage-proton-extras-proton-place = これは Proton 標準のフォルダーのため、名前の変更や削除はできません。
+
+manage-tuta-not-tuta = Tuta アカウントでのみ使えます。
+
+manage-tuta-domain-lookup-failed = Tuta が { $domain } を調べられませんでした。後でもう一度お試しください。
+
+manage-tuta-domain-not-found = Tuta はドメイン { $domain } を見つけられませんでした。
+
+manage-tuta-domain-taken = { $domain } は、すでに別の Tuta アカウントで使われています。
+
+manage-tuta-domain-verify = { $domain } にこの TXT レコードを追加してから、もう一度追加してください: { $record }
+
+manage-proton-kt-audit-failed-title = Key Transparency があなたの鍵の問題を検出しました
+
+manage-calendar-delegates-are-a-caldav-servers = 代理人は CalDAV サーバーで設定します。
+
+manage-calendar-too-many-delegators = 先に、表示する人のカレンダーを減らしてください。
+
+manage-calendar-delegated-calendar-isnt-yours = このカレンダーは、あなたを代理人にした人のものです。変更できるのはその人だけです。
+
+manage-calendar-dav-shared-with-you = { $who } が「{ $name }」をあなたと共有しました。設定 → カレンダー で承諾してください。
+
+manage-calendar-this-calendar-keeps-no-default-reminders = このカレンダーのサーバーは、既定のリマインダーを保持しません。

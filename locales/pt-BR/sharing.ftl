@@ -61,3 +61,35 @@ sharing-working-hours-removed = Horário de trabalho removido.
 sharing-the-server-keeps-no-working-hours = O servidor não guarda horário de trabalho.
 
 sharing-read-the-working-hours = Ler o horário de trabalho do servidor.
+
+sharing-read-write-and-share = Ler, escrever e compartilhar
+
+public-links = Links
+
+public-links-of = Links públicos de { $name }
+
+public-links-about = Qualquer pessoa com um link pode adicionar esta agenda ao próprio app de agenda.
+
+public-links-none = Nenhum link ainda.
+
+public-links-busy = Apenas horários ocupados
+
+public-links-full = Todos os detalhes
+
+public-links-shows = O novo link mostra
+
+public-links-purpose-hint = Rótulo, como Família
+
+public-links-make = Criar link
+
+public-links-made = Link criado. Copie-o para compartilhar.
+
+public-links-copy = Copiar link
+
+public-links-delete = Excluir
+
+public-links-delete-title = Excluir este link?
+
+public-links-delete-body = Os apps que o usam deixam de receber esta agenda.
+
+public-links-unreadable = Este link não pode ser aberto aqui.

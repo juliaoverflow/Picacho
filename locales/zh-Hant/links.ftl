@@ -22,3 +22,7 @@ links-sender-domain-spelled-almost-like = 這封郵件來自 { $domain }，其�
 links-sender-domain-adds-to = 這封郵件來自 { $domain }，它在你有往來的網域 { $like } 上加了文字，但它是另一個網域。
 links-trust-sender = 信任寄件人
 links-mail-from-address-wont-be-questioned = 來自 { $address } 的郵件不會再被質疑
+
+links-imap-link-no-account = 你的帳號都不在此連結指向的郵件伺服器上。
+
+links-imap-link-nothing = 郵件伺服器沒有回傳此連結指向的內容。

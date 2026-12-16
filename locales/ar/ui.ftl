@@ -557,3 +557,7 @@ ui-thats-not-an-address-or-domain = هذا ليس عنوانًا ولا نطاق
 ui-text-encoding = ترميز النص…
 
 ui-open-your-tuta-account = افتح حساب Tuta الخاص بك
+
+ui-your-own-mailbox = صندوق بريدك الخاص
+
+ui-switching-to-jmap = جارٍ نقل هذا الحساب إلى JMAP…

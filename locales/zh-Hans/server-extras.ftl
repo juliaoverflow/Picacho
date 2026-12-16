@@ -54,3 +54,29 @@ server-extras-health-weak = 可以更强
 server-extras-health-bad = 需要处理
 server-extras-health-absent = 未设置
 server-extras-health-unknown = 无法检查
+
+server-extras-links-to-your-mail = 指向你邮件的链接
+
+server-extras-links-caption = 服务器为让其他服务器读取你的邮件而生成的链接，例如用于发送大附件。撤销后，所有链接都会失效。
+
+server-extras-revoke-links = 撤销链接
+
+server-extras-links-revoked = 已撤销所有指向你邮件的链接。
+
+server-extras-storage-limits = 存储限额
+
+server-extras-storage-limits-caption = 服务器为此账号保存的邮件量。请输入新的限额（单位 MB），留空表示不限。
+
+server-extras-no-storage-limits = 服务器没有为此账号设置存储限额。
+
+server-extras-whole-account = 整个账号
+
+server-extras-storage-limit-now = { $used } / { $limit }
+
+server-extras-no-storage-limit = 不限
+
+server-extras-set-limit = 设置限额
+
+server-extras-write-a-limit-in-mb = 请以整数形式输入限额（单位 MB）。
+
+server-extras-storage-limit-set = 存储限额已更改。

@@ -97,3 +97,29 @@ server-extras-health-weak = Pourrait être renforcé
 server-extras-health-bad = À corriger
 server-extras-health-absent = Non configuré
 server-extras-health-unknown = Vérification impossible
+
+server-extras-links-to-your-mail = Liens vers votre messagerie
+
+server-extras-links-caption = Liens créés par le serveur pour que d'autres serveurs puissent lire vos messages, par exemple pour envoyer de grosses pièces jointes. Les révoquer les désactive tous.
+
+server-extras-revoke-links = Révoquer les liens
+
+server-extras-links-revoked = Tous les liens vers votre messagerie ont été révoqués.
+
+server-extras-storage-limits = Limites de stockage
+
+server-extras-storage-limits-caption = La quantité de messages que le serveur garde pour ce compte. Saisissez une nouvelle limite en Mo, ou laissez vide pour aucune.
+
+server-extras-no-storage-limits = Le serveur n'a aucune limite de stockage pour ce compte.
+
+server-extras-whole-account = Tout le compte
+
+server-extras-storage-limit-now = { $used } sur { $limit }
+
+server-extras-no-storage-limit = Aucune limite
+
+server-extras-set-limit = Définir la limite
+
+server-extras-write-a-limit-in-mb = Saisissez la limite en nombre entier de Mo.
+
+server-extras-storage-limit-set = Limite de stockage modifiée.

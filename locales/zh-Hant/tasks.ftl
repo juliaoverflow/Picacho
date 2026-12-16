@@ -133,3 +133,5 @@ tasks-put-back = 「{ $summary }」已回到原處
 tasks-board-still-saving = 仍在儲存剛才移動的任務。請稍後再移動這一項。
 
 tasks-reading-action-items = 正在讀取此對話以尋找待辦事項…
+
+manage-tasks-this-list-isnt-shared-from-here = 此清單無法從這裡共用。

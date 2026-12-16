@@ -86,3 +86,5 @@ mailbox-sharing-right-delete-messages = メールの削除
 mailbox-sharing-right-expunge = 削除済みメールの消去
 
 mailbox-sharing-right-administer = 共有の管理
+
+mailbox-sharing-who-hint-directory = サーバーのユーザー一覧にある名前またはアドレス。

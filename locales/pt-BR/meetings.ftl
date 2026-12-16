@@ -136,3 +136,55 @@ sync-booking-needs-password = Digite o nome de usuário e a senha de aplicativo.
 sync-booking-bad-page = Esta não é uma página deste serviço.
 sync-proton-booking-no-calendar = Primeiro crie uma agenda sua no Proton Calendar.
 meetings-booking-no-hours = Seu expediente não deixa horário para esta página.
+
+meetings-booking-edit = Editar
+
+meetings-booking-save = Salvar página
+
+meetings-booking-changed = Página alterada.
+
+meetings-booking-with-meet = Proton Meet
+
+meetings-booking-notice = Reservar com pelo menos
+
+meetings-booking-notice-caption = Com quanta antecedência um horário pode ser reservado.
+
+meetings-booking-notice-none = A qualquer momento
+
+meetings-booking-notice-two-hours = 2 horas antes
+
+meetings-booking-notice-next-day = A partir do dia seguinte
+
+meetings-booking-notice-two-days = 2 dias antes
+
+meetings-booking-busy-from = Ocupado conforme
+
+meetings-booking-busy-from-caption = Os eventos destas agendas impedem a reserva. A agenda da própria página sempre conta.
+
+meetings-booking-reading-calendars = Lendo suas agendas…
+
+meetings-booking-meet = Adicionar um link do Proton Meet
+
+meetings-booking-meet-caption = O Proton cria uma videorreunião para cada reserva.
+
+meetings-booking-cant-change = As páginas deste serviço não podem ser alteradas aqui.
+
+meetings-booking-page-gone = Esta página não existe mais. Leia as páginas de novo.
+
+sync-proton-booking-bad-notice = Escolha com quanta antecedência se pode reservar.
+
+sync-proton-booking-not-your-calendar = Escolha agendas desta conta Proton.
+
+sync-proton-booking-too-many-calendars = Escolha no máximo { $most } agendas.
+
+sync-proton-booking-page-gone = O Proton não tem mais esta página. Leia as páginas de novo.
+
+sync-proton-booking-cant-open = O link desta página não pode ser aberto aqui, então ela não pode ser alterada aqui.
+
+meetings-no-poll-in-message = Esta mensagem não tem enquete.
+
+meetings-poll-was-cancelled = Esta enquete foi cancelada.
+
+meetings-poll-is-closed = A votação desta enquete terminou.
+
+meetings-vote-first = Escolha primeiro sim, talvez ou não para um horário.

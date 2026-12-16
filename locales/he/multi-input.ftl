@@ -22,3 +22,35 @@ multi-input-contact-form-placeholder = כתובת או טופס שמגיעים �
 multi-input-member-placeholder = כתובת הדואר האלקטרוני או השם שלהם
 multi-input-guest-placeholder = name@example.com
 multi-input-tag-placeholder = תג
+
+multi-input-add-alt-name = הוספת שם בשפה אחרת
+
+multi-input-add-category = הוספת תגית
+
+multi-input-add-language = הוספת שפה
+
+multi-input-add-key = הוספת מפתח או תעודה
+
+multi-input-add-expertise = הוספת תחום מומחיות
+
+multi-input-add-hobby = הוספת תחביב
+
+multi-input-add-interest = הוספת תחום עניין
+
+multi-input-add-participant = הוספת אדם
+
+multi-input-add-place = הוספת מקום
+
+multi-input-add-resource = הוספת ציוד או חדר
+
+multi-input-add-event-link = הוספת קישור
+
+multi-input-add-concept = הוספת נושא
+
+multi-input-add-group = הוספת קבוצה
+
+multi-input-add-relation = הוספת אירוע קשור
+
+multi-input-add-data = הוספת נתונים
+
+multi-input-add-nearby = הוספת תזכורת במקום

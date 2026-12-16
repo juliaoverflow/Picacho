@@ -136,3 +136,55 @@ sync-booking-needs-password = Saisissez le nom d’utilisateur et le mot de pass
 sync-booking-bad-page = Ce n’est pas une page de ce service.
 sync-proton-booking-no-calendar = Créez d’abord un agenda à vous dans Proton Calendar.
 meetings-booking-no-hours = Vos heures de travail ne laissent aucun créneau pour cette page.
+
+meetings-booking-edit = Modifier
+
+meetings-booking-save = Enregistrer la page
+
+meetings-booking-changed = Page modifiée.
+
+meetings-booking-with-meet = Proton Meet
+
+meetings-booking-notice = Réserver au moins
+
+meetings-booking-notice-caption = Combien de temps avant un créneau on peut le réserver.
+
+meetings-booking-notice-none = À tout moment
+
+meetings-booking-notice-two-hours = 2 heures à l'avance
+
+meetings-booking-notice-next-day = À partir du lendemain
+
+meetings-booking-notice-two-days = 2 jours à l'avance
+
+meetings-booking-busy-from = Occupé d'après
+
+meetings-booking-busy-from-caption = Les événements de ces agendas empêchent de réserver. L'agenda de la page compte toujours.
+
+meetings-booking-reading-calendars = Lecture de vos agendas…
+
+meetings-booking-meet = Ajouter un lien Proton Meet
+
+meetings-booking-meet-caption = Proton crée une réunion vidéo pour chaque réservation.
+
+meetings-booking-cant-change = Les pages de ce service ne peuvent pas être modifiées ici.
+
+meetings-booking-page-gone = Cette page n'existe plus. Relisez les pages.
+
+sync-proton-booking-bad-notice = Choisissez combien de temps à l'avance on peut réserver.
+
+sync-proton-booking-not-your-calendar = Choisissez des agendas de ce compte Proton.
+
+sync-proton-booking-too-many-calendars = Choisissez { $most } agendas au maximum.
+
+sync-proton-booking-page-gone = Proton n'a plus cette page. Relisez les pages.
+
+sync-proton-booking-cant-open = Le lien de cette page ne peut pas être ouvert ici, donc la page ne peut pas être modifiée ici.
+
+meetings-no-poll-in-message = Ce message ne contient aucun sondage.
+
+meetings-poll-was-cancelled = Ce sondage a été annulé.
+
+meetings-poll-is-closed = Le vote de ce sondage est terminé.
+
+meetings-vote-first = Choisissez d'abord oui, peut-être ou non pour un horaire.

@@ -206,6 +206,7 @@ calendar-calendar-server-jmap = カレンダーサーバー（JMAP）
 calendar-read-read-again-each-time-picacho = { $how ->
         [jmap] { $user } · 読み込み: { $synced }
         [account] { $user }（{ $email } アカウント経由）· 読み込み: { $synced }
+        [browser] ブラウザでサインイン済み · 読み込み: { $synced }
        *[password] { $user } · 読み込み: { $synced }
     }
 
@@ -430,3 +431,312 @@ calendar-proton-tasks-caption = このアカウントの Proton Drive にタス�
 calendar-proton-tasks-on = { $n } 件のタスクを読み込みました
 calendar-proton-tasks-off = このアカウントのタスクをこのデバイスから削除しました
 calendar-proton-notes-caption = このアカウントの Proton Drive にノートブックをエンドツーエンド暗号化して保存します。メモごとに 1 つのファイルとして Picacho/Notes に置かれます。Proton のアプリには表示されません。オフにすると、Drive に残り、このデバイスからは削除されます。
+
+calendar-replaced-the-attachment = 添付ファイルを置き換えました
+
+calendar-replace = 置き換え
+
+calendar-left-the-calendar = カレンダーから退出しました
+
+calendar-the-same-item-in-each = どれも同じ項目です。1 つを変更すると、すべてに反映されます。
+
+calendar-locked-while-you-edit-item = 編集中は、サーバー上で他の人がこれを変更できません。
+
+calendar-someone-else-is-editing-item = ほかの人がサーバー上でこれを編集中です。相手が終えるまで保存できない場合があります。
+
+calendar-copy-to = コピー先
+
+calendar-copying = コピーしています…
+
+calendar-a-copy-of-its-own = 独立したコピーです。一方を変更しても、もう一方は変わりません。
+
+calendar-copied-to = { $name } にコピーしました。
+
+calendar-write-the-servers-address = 先にサーバーのアドレスを入力してください。
+
+calendar-sign-in-with-browser = ブラウザでサインイン
+
+calendar-leave = 退出
+
+calendar-leave-calendar-title = カレンダーから退出しますか？
+
+calendar-leave-calendar-body = 「{ $name }」があなたのカレンダーから削除されます。所有者のもとには残り、所有者は再度あなたを招待できます。
+
+calendar-tuta-tasks-caption = このアカウントの Tuta Drive にタスクリストを保存します。エンドツーエンドで暗号化され、タスクごとに Picacho/Tasks 内の 1 ファイルになります。Tuta 自身のアプリには表示されません。オフにすると、Drive には残り、このデバイスからは消えます。
+
+tuta-calendars-title = Tuta のカレンダー
+
+tuta-calendars-caption = 新しい予定に最初から付けるリマインダーと、アドレスからコピーしたカレンダーです。
+
+tuta-calendars-subscribe = Tuta で購読
+
+tuta-calendars-subscribe-caption = Tuta アカウント内のカレンダーで、Picacho の実行中は 30 分ごとに iCalendar アドレスから予定がコピーされます。
+
+tuta-calendars-name = 名前
+
+tuta-calendars-subscribe-button = 購読
+
+tuta-calendars-type-an-address = 先にカレンダーのアドレスを入力してください。
+
+tuta-calendars-subscribed = 購読しました。
+
+tuta-calendars-from = コピー元: { $url }
+
+tuta-calendars-copied = 最終読み込み: { $when }。
+
+tuta-calendars-copy-failed = { $when } に読み込めませんでした: { $error }
+
+tuta-calendars-not-copied-yet = まだ読み込まれていません。
+
+tuta-calendars-refresh = 今すぐ読み込む
+
+tuta-calendars-refreshed = カレンダーを読み込み直しました。
+
+tuta-calendars-shared-name = あなたと共有されています。名前を変更すると、あなただけに見える名前になります。
+
+tuta-calendars-reminders = 新しい予定のリマインダー:
+
+tuta-calendars-at-start = 開始時
+
+tuta-calendars-a-week-before = 1 週間前
+
+tuta-calendars-minutes-before = { $minutes } 分前
+
+tuta-calendars-reminders-saved = リマインダーを保存しました。
+
+tuta-calendars-invitations = カレンダーへの招待
+
+tuta-calendars-invitations-caption = ほかの Tuta ユーザーがあなたと共有したカレンダーです。承諾すると、あなたのカレンダーに追加されます。
+
+tuta-calendars-no-invitations = 保留中の招待はありません。
+
+tuta-calendars-invitation = { $from } からの「{ $name }」
+
+tuta-calendars-invitation-access = アクセス権: { $access }
+
+tuta-calendars-accept = 承諾
+
+tuta-calendars-decline = 辞退
+
+tuta-calendars-accepted = カレンダーを追加しました。
+
+tuta-calendars-declined = 招待を辞退しました。
+
+calendar-show-as = 表示
+
+calendar-show-as-busy = 予定あり
+
+calendar-show-as-free = 空き
+
+calendar-travel-time = 移動時間
+
+calendar-travel-none = なし
+
+calendar-poll = 日程調整の投票
+
+calendar-poll-votes = あなたの投票への回答
+
+calendar-poll-standing = 現在の投票結果
+
+calendar-poll-decided = 投票で決定
+
+calendar-poll-closed = 投票終了
+
+calendar-poll-cancelled = 投票は取り消されました
+
+calendar-poll-closes = 投票の締め切り
+
+calendar-poll-winner = { $when }（決定）
+
+calendar-poll-tally = はい { $yes }、たぶん { $maybe }、いいえ { $no }
+
+calendar-poll-yes = はい
+
+calendar-poll-maybe = たぶん
+
+calendar-poll-no = いいえ
+
+calendar-poll-send = 回答を送信
+
+calendar-poll-votes-sent = 回答を送信しました。
+
+calendar-poll-you-voted = 回答を送信済みです。変更するには、もう一度送信してください。
+
+calendar-imip-task = タスク
+
+calendar-imip-task-assigned = あなたへのタスク
+
+calendar-imip-task-answer = タスクへの返信
+
+calendar-imip-task-cancelled = タスクは取り消されました
+
+calendar-imip-task-done-by = { $name }（完了）
+
+calendar-imip-task-under-way-by = { $name }（進行中）
+
+calendar-imip-due = 期限
+
+calendar-imip-priority = 優先度
+
+calendar-imip-priority-high = 高
+
+calendar-imip-priority-medium = 中
+
+calendar-imip-priority-low = 低
+
+calendar-imip-assigned-by = 差出人
+
+calendar-imip-assigned-to = 宛先
+
+calendar-imip-add-to-tasks = タスクに追加
+
+calendar-imip-remove-from-tasks = タスクから削除
+
+calendar-imip-added-to-tasks = タスクに追加しました
+
+calendar-imip-removed-from-tasks = タスクから削除しました
+
+calendar-imip-organizer-told = { $verb }。送信者に通知しました
+
+calendar-imip-note = メモ
+
+calendar-imip-note-cancelled = メモは取り下げられました
+
+calendar-imip-note-date = 日付
+
+calendar-imip-add-to-notes = メモに追加
+
+calendar-imip-remove-from-notes = メモから削除
+
+calendar-imip-added-to-notes = メモに追加しました
+
+calendar-imip-removed-from-notes = メモから削除しました
+
+calendar-imip-free-busy = 空き時間と予定あり時間
+
+calendar-imip-free-busy-request = 空き時間と予定あり時間の依頼
+
+calendar-imip-free-busy-asks = { $who } があなたの予定ありの時間を尋ねています
+
+calendar-imip-free-busy-of = { $who } の予定ありの時間
+
+calendar-imip-free-busy-span = 日数
+
+calendar-imip-free-busy-from-to = { $from } ～ { $to }
+
+calendar-imip-busy = 予定あり
+
+calendar-imip-free-throughout = 終日空き
+
+calendar-imip-busy-tentative = { $when }（仮）
+
+calendar-imip-busy-away = { $when }（不在）
+
+calendar-imip-busy-more = { $count ->
+       *[other] ほか { $count } 件
+    }
+
+calendar-imip-free-busy-what-is-sent = 送信されるのは予定ありの時間だけで、予定の内容は送られません。
+
+calendar-imip-send-free-busy = 予定ありの時間を送信
+
+calendar-imip-free-busy-sent = 予定ありの時間を送信しました。
+
+calendar-default-reminders = 既定のリマインダー
+
+calendar-default-reminders-caption = サーバーが各カレンダーの新しい予定に付けるリマインダーです。すべてのデバイスで共通です。
+
+calendar-fields-more = 詳細を表示
+
+calendar-fields-fewer = 詳細を隠す
+
+calendar-fields-participants = 参加者
+
+calendar-fields-participant-placeholder = speaker: 名前 <name@example.com>
+
+calendar-fields-places = 場所
+
+calendar-fields-place-placeholder = parking: 駐車場 <https://…>
+
+calendar-fields-resources = 備品と会議室
+
+calendar-fields-resource-placeholder = projector: 名前
+
+calendar-fields-formatted = 書式付きメモ
+
+calendar-fields-formatted-placeholder = HTML、またはその https:// アドレス
+
+calendar-fields-formatted-load = 書式付きメモを読み込む
+
+calendar-fields-links = リンク
+
+calendar-fields-link-placeholder = describedby: アジェンダ <https://…>
+
+calendar-fields-concepts = トピック
+
+calendar-fields-concept-placeholder = トピックを示す https://…
+
+calendar-fields-groups = グループ
+
+calendar-fields-group-placeholder = 関連する予定と共通のキー
+
+calendar-fields-relations = 関連する予定
+
+calendar-fields-relation-placeholder = finishtostart PT15M: 予定の UID
+
+calendar-fields-data = アプリ用データ
+
+calendar-fields-data-placeholder = application/ld+json https://schema.org: {"{"}…{"}"}
+
+calendar-fields-nearby = 場所のリマインダー
+
+calendar-fields-nearby-placeholder = arrive: オフィス <geo:52.52,13.40>
+
+calendar-fields-invalid = { $what }: 「{ $row }」を読み取れません。空の欄の例を参考にしてください。
+
+dav-calendars-find-placeholder = 名前またはアドレス
+
+dav-calendars-invitations-read = { $n ->
+        [0] 新しい招待はありません
+       *[other] 新しい招待が { $n } 件あります
+    }
+
+dav-calendars-unnamed = 名前なし
+
+dav-calendars-book-invitations = 招待
+
+dav-calendars-check-now = 今すぐ確認
+
+dav-calendars-invitations-caption = サーバー上のほかの人があなたと共有したカレンダーです。承諾すると、あなたのカレンダーに追加されます。
+
+dav-calendars-push = 即時更新
+
+dav-calendars-push-on = カレンダーが変わると、サーバーが Picacho に知らせます。
+
+dav-calendars-push-off = カレンダーは、Picacho の起動時と、操作したときに読み込まれます。
+
+dav-calendars-manage-delegates = 代理人を管理
+
+dav-calendars-delegates = 代理人
+
+dav-calendars-delegates-caption = あなたのカレンダーを読んだり変更したりできる人と、あなたが管理しているカレンダーの持ち主です。
+
+dav-calendars-no-delegates = 代理人はいません。
+
+dav-calendars-new-delegates-may = 新しい代理人に許可する操作:
+
+dav-calendars-already-delegate = すでに代理人です
+
+dav-calendars-add-delegate = 追加
+
+dav-calendars-delegate-for = 他の人のために管理しているカレンダー
+
+dav-calendars-no-delegators = あなたを代理人にした人はいません。
+
+calendar-all-day-reminders = 終日の予定:
+
+calendar-all-day-on-the-day = 当日の 9:00
+
+calendar-all-day-the-day-before = 前日の 9:00
+
+calendar-all-day-a-week-before = 1 週間前の 9:00

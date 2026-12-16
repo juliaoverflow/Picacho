@@ -55,3 +55,5 @@ mailbox-sharing-right-delete-folder = למחוק את התיקייה
 mailbox-sharing-right-delete-messages = למחוק דואר
 mailbox-sharing-right-expunge = למחוק לצמיתות דואר שסומן למחיקה
 mailbox-sharing-right-administer = לנהל שיתוף
+
+mailbox-sharing-who-hint-directory = השם או הכתובת שלהם בספריית האנשים של השרת.

@@ -318,3 +318,49 @@ reader-report-delivered = entregue
 reader-report-quarantined = em quarentena
 reader-report-rejected = rejeitado
 reader-report-more = Mais { $n } não exibidos
+
+reader-keep-on-server = Guardar no servidor
+
+reader-tuta-sender-verified = O Tuta verificou a chave do remetente.
+
+reader-tuta-sender-failed = O Tuta não conseguiu verificar a chave do remetente.
+
+reader-tuta-sender-downgraded = Criptografia mais antiga: o remetente não foi verificado.
+
+reader-smime-when-it-arrived = Ao chegar: { $status }.
+
+reader-smime-state-verified = verificada
+
+reader-smime-state-not-valid = inválida
+
+reader-smime-state-not-checked = não verificada
+
+reader-smime-checked-at = Verificada { $date }.
+
+proton-extras-deletes-itself = Esta mensagem se exclui para todos em { $when }.
+
+proton-extras-keep = Manter
+
+proton-extras-kept = Ela não será excluída sozinha.
+
+proton-extras-scheduled = O Proton envia esta mensagem no horário agendado.
+
+proton-extras-tuta-scheduled = O Tuta envia esta mensagem no horário agendado.
+
+proton-extras-take-back = Recolher
+
+proton-extras-taken-back = Devolvida para Rascunhos.
+
+proton-extras-eo-banner = Esta mensagem leva a uma mensagem protegida por senha.
+
+proton-extras-eo-password = Senha
+
+proton-extras-eo-open = Abrir
+
+tuta-report-spam = Denunciar spam
+
+tuta-report-phishing = Denunciar phishing
+
+tuta-reported-spam = Denunciado ao Tuta como spam.
+
+tuta-reported-phishing = Denunciado ao Tuta como phishing.

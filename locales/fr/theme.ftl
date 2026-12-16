@@ -149,3 +149,25 @@ theme-preview-archived = Archivé
 theme-preview-deleted = Supprimé
 
 theme-preview-warning = Synchronisation en pause
+
+theme-token-hue-green = Vert
+
+theme-token-hue-teal = Sarcelle
+
+theme-token-hue-sky = Bleu ciel
+
+theme-token-hue-blue = Bleu
+
+theme-token-hue-indigo = Indigo
+
+theme-token-hue-violet = Violet
+
+theme-token-hue-pink = Rose
+
+theme-token-hue-red = Rouge
+
+theme-token-hue-orange = Orange
+
+theme-token-hue-amber = Ambre
+
+theme-group-hues = Autres couleurs

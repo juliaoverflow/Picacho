@@ -321,3 +321,49 @@ reader-report-delivered = доставлено
 reader-report-quarantined = в карантине
 reader-report-rejected = отклонено
 reader-report-more = Ещё не показано: { $n }
+
+reader-keep-on-server = Сохранить на сервере
+
+reader-tuta-sender-verified = Tuta проверила ключ отправителя.
+
+reader-tuta-sender-failed = Tuta не смогла проверить ключ отправителя.
+
+reader-tuta-sender-downgraded = Старое шифрование: отправитель не проверен.
+
+reader-smime-when-it-arrived = При получении: { $status }.
+
+reader-smime-state-verified = проверена
+
+reader-smime-state-not-valid = недействительна
+
+reader-smime-state-not-checked = не проверялась
+
+reader-smime-checked-at = Проверено { $date }.
+
+proton-extras-deletes-itself = Это сообщение удалится у всех { $when }.
+
+proton-extras-keep = Оставить
+
+proton-extras-kept = Само оно не удалится.
+
+proton-extras-scheduled = Proton отправит это сообщение в запланированное время.
+
+proton-extras-tuta-scheduled = Tuta отправит это сообщение в запланированное время.
+
+proton-extras-take-back = Вернуть
+
+proton-extras-taken-back = Возвращено в черновики.
+
+proton-extras-eo-banner = Это сообщение ведёт на письмо, защищённое паролем.
+
+proton-extras-eo-password = Пароль
+
+proton-extras-eo-open = Открыть
+
+tuta-report-spam = Пожаловаться на спам
+
+tuta-report-phishing = Пожаловаться на фишинг
+
+tuta-reported-spam = Сообщено в Tuta как спам.
+
+tuta-reported-phishing = Сообщено в Tuta как фишинг.

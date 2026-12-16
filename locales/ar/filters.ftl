@@ -165,3 +165,21 @@ filters-switch-anyway = التحويل على أي حال
 filters-not-made-from-what-was-done-offline = لم يُنفَّذ مما أُجري دون اتصال:
 filters-dismiss = تجاهل
 filters-filters-will-be-saved-on-the-server = ستُحفظ عوامل التصفية على الخادم عند الاتصال التالي
+
+filters-switch-to-jmap = التبديل إلى JMAP
+
+filters-server-reply = رد الغياب المضبوط على الخادم
+
+filters-server-reply-on = مفعّل.
+
+filters-server-reply-between = مفعّل من { $from } حتى { $until }.
+
+filters-server-reply-until = مفعّل حتى { $until }.
+
+filters-server-reply-subject = الموضوع: { $subject }
+
+filters-server-reply-edit-here = التحرير هنا
+
+filters-server-reply-turn-off = إيقاف
+
+filters-vacation-formatted-kept = يحتفظ الخادم أيضًا بنسخة منسّقة. وهي تتبع النص عند تغييره.

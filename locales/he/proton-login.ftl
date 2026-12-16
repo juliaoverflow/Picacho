@@ -31,3 +31,17 @@ proton-login-plug-in-your-security-key = חברו את מפתח האבטחה ש�
 proton-login-the-qr-code-couldnt-be-made = לא ניתן היה ליצור את קוד ה-QR.
 
 proton-login-enter-your-tuta-password = יש להזין את סיסמת Tuta.
+
+proton-login-tuta-code-key-or-approve = הזינו את הקוד מאפליקציית האימות, השתמשו במפתח האבטחה, או אשרו את הכניסה ב-Tuta במכשיר אחר.
+
+proton-login-tuta-code-or-approve = הזינו את הקוד מאפליקציית האימות, או אשרו את הכניסה ב-Tuta במכשיר אחר.
+
+proton-login-tuta-key-or-approve = השתמשו במפתח האבטחה, או אשרו את הכניסה ב-Tuta במכשיר אחר.
+
+proton-login-tuta-approve = אשרו את הכניסה ב-Tuta במכשיר שבו אתם מחוברים.
+
+proton-login-approve-on-another-device = אישור במכשיר אחר
+
+proton-login-approve-it-in-tuta = אשרו את הכניסה ב-Tuta במכשיר האחר שלכם…
+
+proton-login-waiting-for-approval = ממתין לאישור…

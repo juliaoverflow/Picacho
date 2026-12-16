@@ -44,3 +44,35 @@ multi-input-member-placeholder = Его адрес электронной поч
 multi-input-guest-placeholder = name@example.com
 
 multi-input-tag-placeholder = Тег
+
+multi-input-add-alt-name = Добавить имя на другом языке
+
+multi-input-add-category = Добавить тег
+
+multi-input-add-language = Добавить язык
+
+multi-input-add-key = Добавить ключ или сертификат
+
+multi-input-add-expertise = Добавить специализацию
+
+multi-input-add-hobby = Добавить хобби
+
+multi-input-add-interest = Добавить интерес
+
+multi-input-add-participant = Добавить человека
+
+multi-input-add-place = Добавить место
+
+multi-input-add-resource = Добавить оборудование или помещение
+
+multi-input-add-event-link = Добавить ссылку
+
+multi-input-add-concept = Добавить тему
+
+multi-input-add-group = Добавить группу
+
+multi-input-add-relation = Добавить связанное событие
+
+multi-input-add-data = Добавить данные
+
+multi-input-add-nearby = Добавить напоминание в месте

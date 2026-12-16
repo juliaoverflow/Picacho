@@ -111,3 +111,8 @@ storage-local-detach-body = { $names } se guardarán donde elijas a continuació
 storage-local-delete-body = { $names } se quitarán para siempre del archivo de este mensaje, y quedará una nota breve en lugar de cada uno. No se puede deshacer, así que guarda antes lo que quieras conservar. Si el mensaje está firmado, también se quita su firma.
 
 storage-local-changed = El archivo del mensaje cambió mientras se quitaban sus adjuntos, así que no se quitó nada. Inténtalo de nuevo.
+
+storage-deleted-messages = { $count ->
+        [one] { $shown } mensaje del servidor está marcado como eliminado.
+       *[other] { $shown } mensajes del servidor están marcados como eliminados.
+    }

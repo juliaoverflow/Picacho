@@ -54,3 +54,29 @@ server-extras-health-weak = 可以更強
 server-extras-health-bad = 需要處理
 server-extras-health-absent = 未設定
 server-extras-health-unknown = 無法檢查
+
+server-extras-links-to-your-mail = 指向你郵件的連結
+
+server-extras-links-caption = 伺服器為讓其他伺服器讀取你的郵件而產生的連結，例如用於寄送大型附件。撤銷後，所有連結都會失效。
+
+server-extras-revoke-links = 撤銷連結
+
+server-extras-links-revoked = 已撤銷所有指向你郵件的連結。
+
+server-extras-storage-limits = 儲存空間上限
+
+server-extras-storage-limits-caption = 伺服器為此帳號保存的郵件量。請輸入新的上限（單位 MB），留空表示不限。
+
+server-extras-no-storage-limits = 伺服器沒有為此帳號設定儲存空間上限。
+
+server-extras-whole-account = 整個帳號
+
+server-extras-storage-limit-now = { $used } / { $limit }
+
+server-extras-no-storage-limit = 不限
+
+server-extras-set-limit = 設定上限
+
+server-extras-write-a-limit-in-mb = 請以整數形式輸入上限（單位 MB）。
+
+server-extras-storage-limit-set = 儲存空間上限已變更。

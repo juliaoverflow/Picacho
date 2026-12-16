@@ -451,3 +451,859 @@ mail-move-resume = המשך
 mail-move-forget = שכחה
 mail-move-dismiss = סגירה
 mail-move-removed-account = חשבון שהוסר
+
+proton-security-pq = הצפנה עמידה לקוונטים
+proton-security-pq-caption = מוסיפה מפתחות שנועדו לעמוד במחשבים קוונטיים עתידיים. אי אפשר לכבות אותה.
+proton-security-pq-on = פועלת בכל הכתובות.
+proton-security-pq-missing = { $count ->
+    [one] לכתובת אחת עדיין אין מפתח עמיד לקוונטים.
+   *[other] ל־{ $count } כתובות עדיין אין מפתח עמיד לקוונטים.
+}
+proton-security-pq-turn-on = הפעלה
+proton-security-pq-retry = יצירת המפתחות החסרים
+proton-security-pq-confirm-title = להפעיל הצפנה עמידה לקוונטים?
+proton-security-pq-confirm-body = אי אפשר לכבות אותה. ייתכן שאפליקציות Proton ישנות ו־Proton Mail Bridge לא יקראו טיוטות ודואר שנשלח שהוצפנו במפתחות החדשים.
+proton-security-pq-forwardings = העברה מוצפנת לכתובות האלה מפסיקה לפעול: { $addresses }
+proton-security-pq-done = ההצפנה העמידה לקוונטים פועלת.
+proton-security-pq-failed = { $count ->
+    [one] כתובת אחת לא קיבלה מפתח עמיד לקוונטים. כדאי לנסות שוב.
+   *[other] { $count } כתובות לא קיבלו מפתח עמיד לקוונטים. כדאי לנסות שוב.
+}
+proton-security-pq-phrase = ביטוי השחזור שלך לא מכסה את המפתח החדש. יש להגדיר אותו מחדש בהגדרות של Proton.
+
+settings-act-as = פעולה בשם
+
+settings-act-as-about = תיבת דואר משותפת שהכניסה שלכם רשאית להשתמש בה. השאירו ריק לתיבה שלכם.
+
+settings-tuta-sends-scheduled-messages = Tuta שומרת אותן ב„מתוזמנות”, בתוכניות עם דואר מתוזמן.
+
+settings-tuta-contact-passwords = שימוש בסיסמאות של אנשי קשר לנמענים מחוץ ל-Tuta
+
+settings-tuta-contact-passwords-caption = דואר לאנשים בלי Tuta נשלח מוגן בסיסמה כשלכל אחד מהם שמורה סיסמה באיש הקשר שלו ב-Tuta.
+
+settings-proton-alt-routing = הגעה ל-Proton דרך הממסרים שלה כשהיא חסומה
+
+settings-proton-alt-routing-caption = כשאי אפשר להגיע ל-Proton ישירות, Picacho מחפשת את הממסרים של Proton דרך שירותי DNS-over-HTTPS ציבוריים, כמו האפליקציות של Proton. אף פעם לא בשימוש עם פרוקסי או Tor.
+
+dav-server-app-sharing = לאפשר לאפליקציות לשתף זו עם זו
+
+dav-server-app-sharing-caption = אפליקציה שרשאית לשנות יומן או פנקס כתובות יכולה לאפשר לאפליקציות האחרות כאן לראות אותו, או למנוע זאת.
+
+dav-server-shared-read-only = משותף לקריאה בלבד
+
+proton-extras-title = הגדרות Proton
+
+proton-extras-caption = כתובות, דומיינים, הגדרות דואר, תוויות, ניוזלטרים וייבואים ששמורים ב-Proton.
+
+proton-extras-refresh = רענון
+
+proton-extras-show = הצגה
+
+proton-extras-addresses = כתובות
+
+proton-extras-addresses-caption = דואר נשלח מהכתובת הראשונה אלא אם בוחרים אחרת.
+
+proton-extras-default = ברירת מחדל
+
+proton-extras-make-default = הגדרה כברירת מחדל
+
+proton-extras-move-up = העברה למעלה
+
+proton-extras-edit = עריכה
+
+proton-extras-cancel = ביטול
+
+proton-extras-remove = הסרה
+
+proton-extras-rename = שינוי שם
+
+proton-extras-display-name = שם תצוגה
+
+proton-extras-signature = חתימה (HTML)
+
+proton-extras-new-address = שם
+
+proton-extras-new-address-title = כתובת חדשה
+
+proton-extras-new-address-caption = הקלידו שם ואז בחרו את הדומיין שלו.
+
+proton-extras-type-the-name = הקלידו קודם את שם הכתובת.
+
+proton-extras-premium = הפעלת { $address }
+
+proton-extras-activate = הפעלה
+
+proton-extras-address-made = הכתובת נוספה.
+
+proton-extras-address-saved = הכתובת נשמרה.
+
+proton-extras-order-saved = הסדר נשמר.
+
+proton-extras-domains = דומיינים מותאמים
+
+proton-extras-domains-caption = הוסיפו את הדומיין שלכם, ואז הגדירו אצל ספק ה-DNS את הרשומות ש-Proton מציגה.
+
+proton-extras-add-domain = הוספת דומיין
+
+proton-extras-check = בדיקה
+
+proton-extras-domain-added = הדומיין נוסף. הגדירו עכשיו את רשומות ה-DNS שלו.
+
+proton-extras-domain-removed = הדומיין הוסר.
+
+proton-extras-verify-record = הוסיפו את רשומת ה-TXT הזו: { $record }
+
+proton-extras-catch-all = קליטת הכול:
+
+proton-extras-catch-all-none = ללא
+
+proton-extras-catch-all-saved = קליטת הכול נשמרה.
+
+proton-extras-settings = הגדרות דואר
+
+proton-extras-sign = חתימה על דואר לנמענים חיצוניים
+
+proton-extras-attach-key = צירוף המפתח הציבורי שלכם
+
+proton-extras-pgp-mime = שימוש ב-PGP/MIME
+
+proton-extras-html-drafts = כתיבת טיוטות מעוצבות
+
+proton-extras-auto-save-contacts = שמירת נמענים כאנשי קשר
+
+proton-extras-hide-remote-images = הסתרת תמונות מרוחקות
+
+proton-extras-conversations = קיבוץ דואר לשיחות
+
+proton-extras-categories = מיון תיבת הדואר הנכנס לקטגוריות
+
+proton-extras-scribe = Proton Scribe
+
+proton-extras-scribe-caption = עזרת הכתיבה פונה קודם לשרתי Proton, עבור טיוטות לא מוצפנות או תשובות לדואר.
+
+proton-extras-auto-delete = ריקון ספאם ופח
+
+proton-extras-auto-delete-caption = Proton מוחקת דואר ישן בספאם ובפח.
+
+proton-extras-never = אף פעם
+
+proton-extras-after-30-days = אחרי 30 יום
+
+proton-extras-labels = תיקיות ותוויות
+
+proton-extras-labels-caption = צבעים ושמות תוויות נשמרים ב-Proton.
+
+proton-extras-folder = תיקייה
+
+proton-extras-label = תווית
+
+proton-extras-color = צבע עבור { $label }
+
+proton-extras-label-name = שם התווית
+
+proton-extras-label-renamed = שם התווית שונה.
+
+proton-extras-label-deleted = התווית נמחקה.
+
+proton-extras-newsletters = ניוזלטרים
+
+proton-extras-newsletters-caption = שולחים ש-Proton זיהתה ששולחים לכם ניוזלטרים.
+
+proton-extras-no-newsletters = לא נמצאו ניוזלטרים.
+
+proton-extras-newsletter-counts = { $received } התקבלו, { $unread } שלא נקראו
+
+proton-extras-unsubscribed = ההרשמה בוטלה
+
+proton-extras-archive-all = העברת הכול לארכיון
+
+proton-extras-newsletter-archived = הדואר ממנו יועבר מעכשיו לארכיון.
+
+proton-extras-easy-switch = Easy Switch
+
+proton-extras-easy-switch-caption = Proton מעתיקה דואר מחשבון אחר לחשבון הזה. השאירו את השרת ריק כדי ש-Proton תמצא אותו.
+
+proton-extras-import-email = כתובת לייבוא ממנה
+
+proton-extras-import-password = סיסמה או סיסמת אפליקציה
+
+proton-extras-import-start = ייבוא
+
+proton-extras-import-fill-in = הקלידו את הכתובת ואת הסיסמה שלה.
+
+proton-extras-import-started = הייבוא התחיל. Proton מעתיקה את הדואר ברקע.
+
+proton-extras-import-cancelled = הייבוא בוטל.
+
+proton-extras-importing = מייבא את { $account }
+
+proton-extras-import-report = { $account }: { $state }, { $when }
+
+proton-extras-import-queued = ממתין
+
+proton-extras-import-running = פועל
+
+proton-extras-import-done = הסתיים
+
+proton-extras-import-failed = נכשל
+
+proton-extras-import-paused = מושהה
+
+proton-extras-import-cancelled-state = בוטל
+
+proton-extras-import-delayed = מתעכב
+
+proton-extras-imports = ייבואים
+
+proton-extras-tuta-shared = תיבות דואר משותפות
+
+proton-extras-tuta-shared-caption = התיקיות שלהן מוצגות יחד עם אלה של החשבון הזה.
+
+proton-extras-tuta-no-shared = אין תיבת דואר ששותפה איתכם.
+
+proton-extras-send-as = שליחה ממנה
+
+proton-extras-already-sends-as = אתם כבר שולחים מהכתובת הזו.
+
+tuta-settings-title = כתובות וחתימות
+
+tuta-settings-caption = כינויים, שמות שולח, חתימות ודומיינים מותאמים, כמו באפליקציות של Tuta.
+
+tuta-settings-addresses = כתובות
+
+tuta-settings-addresses-caption = כל כתובת שאתם שולחים ממנה, עם השם שהנמענים רואים.
+
+tuta-settings-primary = ראשית
+
+tuta-settings-turned-off = כבויה
+
+tuta-settings-default-sender = ברירת מחדל באפליקציות של Tuta
+
+tuta-settings-sender-name = שם השולח
+
+tuta-settings-make-default-sender = הגדרה כברירת מחדל
+
+tuta-settings-make-primary = הפיכה לראשית
+
+tuta-settings-turn-off = כיבוי
+
+tuta-settings-turn-on = הפעלה
+
+tuta-settings-name-saved = שם השולח נשמר.
+
+tuta-settings-primary-changed = הכתובת הראשית שונתה.
+
+tuta-settings-new-alias = כינוי
+
+tuta-settings-new-alias-title = כינוי חדש
+
+tuta-settings-alias-count = { $total ->
+    [one] { $used } מתוך כינוי אחד בשימוש.
+    [two] { $used } מתוך שני כינויים בשימוש.
+   *[other] { $used } מתוך { $total } כינויים בשימוש.
+}
+
+tuta-settings-type-the-alias = הקלידו קודם את הכינוי.
+
+tuta-settings-alias-added = הכינוי נוסף.
+
+tuta-settings-alias-on = הכינוי הופעל.
+
+tuta-settings-alias-off = הכינוי כובה.
+
+tuta-settings-signature-new = חתימה לדואר חדש
+
+tuta-settings-signature-new-caption = החתימה שהאפליקציות של Tuta משתמשות בה.
+
+tuta-settings-signature-replies = חתימה לתשובות והעברות
+
+tuta-settings-as-new-mail = כמו בדואר חדש
+
+tuta-settings-picacho-signature = זו של האפליקציה עצמה
+
+tuta-settings-no-signature = ללא
+
+tuta-settings-company-signature = חברה
+
+tuta-settings-use-signature = שימוש בדואר חדש כאן
+
+tuta-settings-use-signature-caption = Picacho חותמת הודעות חדשות של החשבון הזה בחתימה שנבחרה למעלה.
+
+tuta-settings-use = שימוש
+
+tuta-settings-signature-used = החתימה הוגדרה עבור החשבון הזה.
+
+tuta-settings-signatures = חתימות
+
+tuta-settings-signatures-caption = נכתבות ב-HTML.
+
+tuta-settings-signature-name = שם החתימה
+
+tuta-settings-signature-html = חתימה (HTML)
+
+tuta-settings-add-signature = הוספת חתימה
+
+tuta-settings-signature-saved = החתימה נשמרה.
+
+tuta-settings-signature-removed = החתימה הוסרה.
+
+tuta-settings-plaintext = כתיבת טקסט פשוט בלבד
+
+tuta-settings-automatic-contacts = הוספת נמענים לאנשי הקשר
+
+tuta-settings-apps-caption = באפליקציות של Tuta.
+
+tuta-settings-domains-caption = הוסיפו לדומיין שלכם את רשומת ה-TXT שמוצגת, ואז הוסיפו כאן את הדומיין.
+
+tuta-settings-verify-record = TXT: { $record }
+
+tuta-settings-domain-added = הדומיין נוסף.
+
+tuta-settings-domain-removed = הדומיין הוסר.
+
+tuta-settings-catch-all-saved = קליטת הכול נשמרה.
+
+tuta-settings-dns-ok = רשומות ה-DNS שלו מוגדרות.
+
+tuta-settings-dns-incomplete = חלק מרשומות ה-DNS עדיין צריכות הגדרה.
+
+tuta-settings-dns-missing = חסר: { $record }
+
+tuta-settings-dns-invalid = שגוי: { $record }
+
+tuta-settings-labels = תוויות
+
+tuta-settings-labels-caption = צבעים ושמות, כפי שהאפליקציות של Tuta מציגות.
+
+tuta-settings-no-labels = עדיין אין תוויות.
+
+tuta-settings-label-name = שם התווית
+
+tuta-settings-label-color = צבע עבור { $label }
+
+tuta-settings-no-color = ללא צבע
+
+tuta-settings-label-renamed = שם התווית שונה.
+
+tuta-settings-label-deleted = התווית נמחקה.
+
+tuta-settings-report-moved = דואר שהועבר לספאם
+
+tuta-settings-report-moved-caption = האם לשלוח ל-Tuta דואר שאתם מעבירים לספאם, כדי לשפר את מסנן הספאם שלה.
+
+tuta-settings-report-ask = רק בדיווח
+
+tuta-settings-report-always = דיווח תמיד
+
+tuta-settings-report-never = לעולם לא לדווח
+
+tuta-security-group = אבטחת Tuta
+
+tuta-security-caption = הפעלות, כניסה דו-שלבית, קוד שחזור והחלפת מפתחות.
+
+tuta-security-password = סיסמת Tuta
+
+tuta-security-code = קוד מהאפליקציה
+
+tuta-security-factor-name = שם
+
+tuta-security-confirm = אישור עם הסיסמה שלכם
+
+tuta-security-confirm-caption = נדרשת כדי להציג את קוד השחזור או להסיר שלב כניסה. נעשה בה שימוש פעם אחת והיא לא נשמרת.
+
+tuta-security-factors = כניסה דו-שלבית
+
+tuta-security-factors-caption = אפליקציות אימות ומפתחות אבטחה שנדרשים בכניסה.
+
+tuta-security-no-factors = לא הוגדרו.
+
+tuta-security-authenticator = אפליקציית אימות
+
+tuta-security-security-key = מפתח אבטחה
+
+tuta-security-add-authenticator = הוספת אפליקציית אימות
+
+tuta-security-scan = סרקו את הקוד הזה באפליקציית האימות.
+
+tuta-security-or-type = או הקלידו את המפתח הזה:
+
+tuta-security-add = הוספה
+
+tuta-security-authenticator-added = אפליקציית האימות נוספה.
+
+tuta-security-factor-removed = הוסר.
+
+tuta-security-remove-factor-title = להסיר את שלב הכניסה הזה?
+
+tuta-security-remove-factor-body = { $name } לא יידרש בכניסה.
+
+tuta-security-recovery = קוד שחזור
+
+tuta-security-recovery-caption = מאפס את הסיסמה או את הכניסה הדו-שלבית אם איבדתם אותן. שמרו אותו במקום בטוח.
+
+tuta-security-recovery-none = לחשבון הזה עדיין אין קוד שחזור.
+
+tuta-security-show-recovery = הצגה
+
+tuta-security-make-recovery = יצירת קוד
+
+tuta-security-renew-recovery = יצירת קוד חדש
+
+tuta-security-renew-recovery-title = ליצור קוד שחזור חדש?
+
+tuta-security-renew-recovery-body = קוד השחזור הישן יפסיק לעבוד.
+
+tuta-security-recovery-renewed = נוצר קוד שחזור חדש.
+
+tuta-security-copy = העתקה
+
+tuta-security-hide = הסתרה
+
+tuta-security-recovery-copied = קוד השחזור הועתק.
+
+tuta-security-rotation = החלפת מפתחות
+
+tuta-security-rotation-none = ל-Tuta אין מפתחות חדשים שממתינים לחשבון הזה.
+
+tuta-security-rotation-pending = { $count ->
+        [one] Tuta ביקשה להחליף מפתח אחד.
+        [two] Tuta ביקשה להחליף שני מפתחות.
+       *[other] Tuta ביקשה להחליף { $count } מפתחות.
+    }
+
+tuta-security-rotate = החלפת המפתחות עכשיו
+
+tuta-security-rotation-done = { $rotated ->
+        [0] לא היה צורך להחליף מפתחות.
+        [one] מפתח אחד הוחלף.
+        [two] שני מפתחות הוחלפו.
+       *[other] { $rotated } מפתחות הוחלפו.
+    }
+
+tuta-security-rotation-waiting = { $rotated ->
+        [0] ממתין למנהלים האחרים. נסו שוב מאוחר יותר.
+       *[other] { $rotated } הוחלפו. השאר ממתינים למנהלים האחרים.
+    }
+
+tuta-security-rotation-skipped = { $rotated ->
+        [0] לא הוחלף אף מפתח. נותרו: { $skipped }
+       *[other] { $rotated } הוחלפו. נותרו: { $skipped }
+    }
+
+tuta-keys-own = מפתח הזהות שלכם
+
+tuta-keys-own-caption = אחרים משווים אותו למה שאפליקציית Tuta שלהם מציגה עבורכם.
+
+tuta-keys-no-own-key = לחשבון הזה עדיין אין מפתח זהות.
+
+tuta-keys-make-own-key = יצירת מפתח
+
+tuta-keys-made = מפתח הזהות נוצר.
+
+tuta-keys-copied = טביעת האצבע הועתקה.
+
+tuta-keys-show-qr = הצגת קוד QR
+
+tuta-keys-hide-qr = הסתרת קוד QR
+
+tuta-keys-qr-caption = סרקו באפליקציית Tuta כדי לאמת את { $address }.
+
+tuta-keys-contacts = מפתחות של אנשי קשר
+
+tuta-keys-contacts-caption = מפתחות של אנשים שכתבתם להם: מהימנים בפעם הראשונה, או שאימתתם בעצמכם.
+
+tuta-keys-address = כתובת
+
+tuta-keys-look-up = חיפוש
+
+tuta-keys-no-contacts = עדיין אין מפתחות של אנשי קשר.
+
+tuta-keys-more = { $count ->
+        [one] ועוד אחד.
+        [two] ועוד שניים.
+       *[other] ועוד { $count }.
+    }
+
+tuta-keys-check = בדיקת שינויים
+
+tuta-keys-none-changed = אף מפתח לא השתנה.
+
+tuta-keys-some-changed = { $count ->
+        [one] המפתח של איש קשר אחד השתנה.
+        [two] המפתחות של שני אנשי קשר השתנו.
+       *[other] המפתחות של { $count } אנשי קשר השתנו.
+    }
+
+tuta-keys-no-key = ל-Tuta אין מפתח זהות עבור הכתובת הזו.
+
+tuta-keys-compare = השוו לטביעת האצבע שאפליקציית Tuta שלהם מציגה:
+
+tuta-keys-already-verified = אומת על ידיכם.
+
+tuta-keys-verify = הן תואמות
+
+tuta-keys-verified = { $address } אומתה.
+
+tuta-keys-changed-since = השתנה. המפתח שהיה מהימן קודם:
+
+tuta-keys-accept = אישור המפתח החדש
+
+tuta-keys-accept-title = לאשר את המפתח החדש?
+
+tuta-keys-accept-body = דואר אל { $address } יוצפן מעכשיו עם המפתח החדש שלו. אם אפשר, השוו קודם טביעות אצבע איתו.
+
+tuta-keys-accepted = המפתח החדש של { $address } אושר.
+
+tuta-keys-accept-failed = לא ניתן היה לאשר את המפתחות החדשים. נסו שוב.
+
+tuta-keys-state-verified = אומתה
+
+tuta-keys-state-first-use = מהימן בשימוש הראשון
+
+tuta-keys-state-changed = המפתח השתנה
+
+tuta-keys-compare-button = השוואה
+
+tuta-keys-forget = שכחה
+
+tuta-keys-forget-title = לשכוח את המפתח הזה?
+
+tuta-keys-forget-body = המפתח ש-Tuta מחזיקה עבור { $address } יהפוך שוב למהימן בפעם הבאה שתכתבו לו/לה.
+
+tuta-keys-forgotten = המפתח נשכח.
+
+tuta-keys-scan = אימות עם קוד QR
+
+tuta-keys-scan-caption = סרקו את קוד המפתח של איש קשר בכל קורא QR, ואז הדביקו כאן את הטקסט שלו.
+
+tuta-keys-scanned = הטקסט מקוד ה-QR
+
+tuta-keys-check-code = בדיקה
+
+tuta-keys-not-a-key-code = זה לא קוד מפתח של Tuta.
+
+tuta-keys-code-mismatch = הקוד הזה לא תואם למפתח של { $address }. אל תאמתו.
+
+tuta-keys-sender-failed = Tuta לא הצליחה לאמת מי שלח את זה. ייתכן שזה לא מהשולח שמוצג.
+
+tuta-keys-sender-downgraded = נשלח בהצפנה ישנה יותר ממה שהמפתחות שלכם דורשים, ולכן השולח לא אומת.
+
+tuta-keys-check-sender = בדיקת המפתח
+
+tuta-templates-group = תבניות Tuta
+
+tuta-templates-title = תבניות ומאגר ידע
+
+tuta-templates-caption = קבוצות התבניות שלכם ב-Tuta. דואר חדש מהחשבון הזה מציע אותן בתפריט התבניות ובתפריט „/”.
+
+tuta-templates-none = עדיין אין קבוצות תבניות.
+
+tuta-templates-shared = משותף איתכם
+
+tuta-templates-shared-read-only = משותף איתכם, לקריאה בלבד
+
+tuta-templates-rename = שינוי שם
+
+tuta-templates-leave = עזיבה
+
+tuta-templates-new-template = תבנית חדשה
+
+tuta-templates-new-entry = רשומה חדשה במאגר הידע
+
+tuta-templates-group-name = שם הקבוצה
+
+tuta-templates-title-field = כותרת
+
+tuta-templates-tag = קיצור
+
+tuta-templates-language = שפה
+
+tuta-templates-show-language = הצגת השפה הזו
+
+tuta-templates-keywords = מילות מפתח, מופרדות בפסיקים
+
+tuta-templates-text = טקסט (HTML או טקסט פשוט)
+
+tuta-templates-template-editor = תבנית
+
+tuta-templates-template-editor-caption = שפה אחת בכל פעם. השאירו את הטקסט ריק כדי להסיר את השפה.
+
+tuta-templates-entry-editor = רשומה במאגר הידע
+
+tuta-templates-entry-editor-caption = התיאור הוא מה שעורך ההודעות מוסיף.
+
+tuta-templates-new-group = קבוצת תבניות חדשה
+
+tuta-templates-new-group-caption = קבוצות תבניות דורשות תוכנית Tuta שכוללת אותן.
+
+tuta-templates-add-group = הוספת קבוצה
+
+tuta-templates-group-added = קבוצת התבניות נוספה.
+
+tuta-templates-group-renamed = שם קבוצת התבניות שונה.
+
+tuta-templates-group-removed = קבוצת התבניות הוסרה.
+
+tuta-templates-saved = נשמר ב-Tuta.
+
+tuta-templates-removed = הוסר מ-Tuta.
+
+proton-security-group = אבטחת Proton
+
+proton-security-title = אבטחת החשבון
+
+proton-security-caption = Sentinel, הפעלות, יומן כניסות, מפתחות ו-Key Transparency.
+
+proton-security-password = סיסמת Proton
+
+proton-security-code = קוד אימות
+
+proton-security-confirm = אישור שינויים
+
+proton-security-confirm-caption = Proton מבקשת את הסיסמה שלכם לפני שינויים מסוימים. היא משמשת לשינוי הזה ולא נשמרת.
+
+proton-security-sentinel = Proton Sentinel
+
+proton-security-sentinel-caption = ההגנה הנוספת של Proton מפני השתלטות על חשבון.
+
+proton-security-sentinel-on = Proton Sentinel פעיל.
+
+proton-security-sentinel-off = Proton Sentinel כבוי.
+
+proton-security-kt = אימות מפתחות עם Key Transparency
+
+proton-security-kt-caption = דואר לא נשלח לאנשים שהמפתחות שלהם לא תואמים ליומן הציבורי של Proton. המפתחות שלכם נבדקים מדי יום.
+
+proton-security-kt-old = נתוני Key Transparency בגרסה הזו הם מ-{ $date }, ישנים מדי לבדיקה. עדכנו את Picacho.
+
+proton-security-kt-audited = נבדק לאחרונה { $when }: { $verified } כתובות אומתו, { $pending } שינויים ממתינים ליומן.
+
+proton-security-kt-failed = נבדק לאחרונה { $when }: { $failures }
+
+proton-security-kt-check = בדיקת המפתחות שלכם
+
+proton-security-kt-check-now = בדיקה עכשיו
+
+proton-security-audit-done = המפתחות נבדקו.
+
+proton-security-sessions = הפעלות
+
+proton-security-sessions-caption = אפליקציות ודפדפנים שמחוברים לחשבון הזה.
+
+proton-security-this-session = האפליקציה הזו
+
+proton-security-sign-out = התנתקות
+
+proton-security-sign-out-others = התנתקות מכל מקום אחר
+
+proton-security-sign-out-others-body = כל שאר האפליקציות והדפדפנים שמחוברים לחשבון הזה יתנתקו. Picacho נשארת מחוברת.
+
+proton-security-signed-out = התנתקתם.
+
+proton-security-others-signed-out = התנתקתם מכל מקום אחר.
+
+proton-security-log = יומן כניסות
+
+proton-security-log-caption = מה ש-Proton מתעדת על כניסות לחשבון הזה.
+
+proton-security-log-off = כבוי
+
+proton-security-log-basic = כניסות
+
+proton-security-log-advanced = עם כתובות IP
+
+proton-security-log-empty = לא תועד דבר.
+
+proton-security-log-clear = ניקוי היומן
+
+proton-security-log-cleared = יומן הכניסות נוקה.
+
+proton-security-keys = מפתחות כתובות
+
+proton-security-keys-caption = מפתחות ה-OpenPGP שאליהם מוצפן הדואר לכל כתובת.
+
+proton-security-new-key = מפתח חדש
+
+proton-security-import-key = ייבוא מפתח…
+
+proton-security-passphrase = משפט סיסמה של המפתח
+
+proton-security-passphrase-caption = משפט הסיסמה של המפתח לייבוא:
+
+proton-security-primary = ראשי
+
+proton-security-inactive = נעול
+
+proton-security-compromised = נפרץ
+
+proton-security-obsolete = מיושן
+
+proton-security-no-encryption = לא להצפנה
+
+proton-security-copy-public-key = העתקת המפתח הציבורי
+
+proton-security-make-primary = הפיכה לראשי
+
+proton-security-mark-compromised = סימון כנפרץ
+
+proton-security-not-compromised = לא נפרץ
+
+proton-security-mark-obsolete = סימון כמיושן
+
+proton-security-not-obsolete = לא מיושן
+
+proton-security-delete-key-title = למחוק את המפתח הזה?
+
+proton-security-delete-key-body = דואר שהוצפן למפתח { $fingerprint } לא יהיה אפשר לקרוא אחרי המחיקה.
+
+proton-security-key-made = המפתח נוצר.
+
+proton-security-key-saved = המפתח נשמר.
+
+proton-security-key-deleted = המפתח נמחק.
+
+proton-security-key-imported = המפתח יובא.
+
+proton-security-key-copied = המפתח הציבורי הועתק.
+
+proton-drive-title = הקבצים שלי
+
+proton-drive-caption = ה-Proton Drive שלכם, מוצפן במכשיר הזה.
+
+proton-drive-my-files = הקבצים שלי
+
+proton-drive-upload = העלאה…
+
+proton-drive-folder-name = שם התיקייה
+
+proton-drive-new-folder = תיקייה חדשה
+
+proton-drive-new-name = שם חדש
+
+proton-drive-type-a-name = הקלידו קודם שם.
+
+proton-drive-download = הורדה
+
+proton-drive-trash = העברה לפח
+
+proton-drive-trash-title = להעביר לפח?
+
+proton-drive-trash-body = { $name } עובר לפח של Proton Drive.
+
+proton-drive-empty = התיקייה הזו ריקה.
+
+proton-drive-more = בתיקייה הזו יש יותר פריטים ממה שמוצג כאן.
+
+proton-drive-unreadable = { $count ->
+    [one] לא ניתן היה לקרוא את השם של פריט אחד.
+    [two] לא ניתן היה לקרוא את השמות של שני פריטים.
+   *[other] לא ניתן היה לקרוא את השמות של { $count } פריטים.
+}
+
+proton-drive-folder-made = התיקייה נוצרה.
+
+proton-drive-uploaded = { $count ->
+    [one] הקובץ הועלה.
+    [two] שני קבצים הועלו.
+   *[other] { $count } קבצים הועלו.
+}
+
+proton-drive-downloaded = נשמר ב-{ $place }.
+
+proton-drive-downloaded-unverified = נשמר ב-{ $place }. לא ניתן היה לאמת את מחברו.
+
+proton-drive-downloaded-bad-signature = נשמר ב-{ $place }, אבל החתימה שלו לא תואמת. ייתכן שהוא לא ממי שהוא טוען.
+
+proton-drive-renamed = השם שונה.
+
+proton-drive-trashed = הועבר לפח.
+
+proton-drive-shared-with-me = משותף איתי
+
+proton-drive-move = העברה…
+
+proton-drive-unpick = לא להעביר
+
+proton-drive-move-here = העברה לכאן
+
+proton-drive-picked = { $count ->
+    [one] פריט אחד להעברה: פתחו את התיקייה שאליה הוא הולך.
+    [two] שני פריטים להעברה: פתחו את התיקייה שאליה הם הולכים.
+   *[other] { $count } פריטים להעברה: פתחו את התיקייה שאליה הם הולכים.
+}
+
+proton-drive-moved = { $count ->
+    [one] הועבר.
+    [two] שני פריטים הועברו.
+   *[other] { $count } פריטים הועברו.
+}
+
+proton-pass-title = כספות
+
+proton-pass-caption = הפריטים שלכם ב-Proton Pass, מפוענחים במכשיר הזה ולא נשמרים כאן לעולם.
+
+proton-pass-new = פריט חדש
+
+proton-pass-new-login = כניסה חדשה
+
+proton-pass-new-note = הערה חדשה
+
+proton-pass-no-vault = אין כאן כספת שיכולה לקבל פריטים חדשים.
+
+proton-pass-items = פריטים
+
+proton-pass-items-caption = סודות נשארים מוסתרים עד שמציגים אותם, ויוצאים מהלוח אחרי זמן מה.
+
+proton-pass-search = חיפוש
+
+proton-pass-empty = אין פריטים.
+
+proton-pass-more = יש יותר פריטים תואמים ממה שמוצג כאן.
+
+proton-pass-login = כניסה
+
+proton-pass-note = הערה
+
+proton-pass-card = כרטיס
+
+proton-pass-identity = זהות
+
+proton-pass-alias = כינוי
+
+proton-pass-ssh-key = מפתח SSH
+
+proton-pass-wifi = Wi-Fi
+
+proton-pass-other = אחר
+
+proton-pass-show = הצגה
+
+proton-pass-hide = הסתרה
+
+proton-pass-copy = העתקה
+
+proton-pass-copied = הועתק.
+
+proton-pass-copied-secret = הועתק. יוצא מהלוח בעוד שתי דקות.
+
+proton-pass-too-long-to-copy = ארוך מדי להעתקה בטוחה. פתחו אותו ב-Proton Pass.
+
+proton-pass-code = קוד חד-פעמי
+
+proton-pass-code-left = נותרו { $seconds } שנ׳
+
+proton-pass-title-field = כותרת
+
+proton-pass-website-field = אתרים
+
+proton-pass-note-field = הערה
+
+proton-pass-saved = נשמר ב-Proton Pass.
+
+proton-pass-trash-title = להעביר לפח?
+
+proton-pass-trash-body = { $name } עובר לפח של Proton Pass.
+
+proton-pass-trashed = הועבר לפח.
+
+proton-pass-file-saved = נשמר ב-{ $place }.

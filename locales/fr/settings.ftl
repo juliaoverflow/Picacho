@@ -693,3 +693,861 @@ mail-move-resume = Reprendre
 mail-move-forget = Oublier
 mail-move-dismiss = Fermer
 mail-move-removed-account = Un compte supprimé
+
+settings-act-as = Agir en tant que
+
+settings-act-as-about = Une boîte partagée que votre connexion peut utiliser. Laissez vide pour la vôtre.
+
+settings-tuta-sends-scheduled-messages = Tuta les garde dans Planifiés, avec les forfaits qui proposent l'envoi programmé.
+
+settings-tuta-contact-passwords = Utiliser les mots de passe des contacts pour les destinataires hors de Tuta
+
+settings-tuta-contact-passwords-caption = Les messages aux personnes sans Tuta partent protégés par mot de passe quand chacune a un mot de passe enregistré dans son contact Tuta.
+
+settings-proton-alt-routing = Joindre Proton par ses relais en cas de blocage
+
+settings-proton-alt-routing-caption = Quand Proton est inaccessible directement, Picacho cherche les relais de Proton via des services DNS-over-HTTPS publics, comme le font les applications de Proton. Jamais utilisé avec un proxy ou Tor.
+
+dav-server-app-sharing = Laisser les applications partager entre elles
+
+dav-server-app-sharing-caption = Une application qui peut modifier un agenda ou un carnet d'adresses peut le rendre visible aux autres applications ici, ou non.
+
+dav-server-shared-read-only = partagé en lecture seule
+
+proton-extras-title = Réglages Proton
+
+proton-extras-caption = Adresses, domaines, réglages de messagerie, étiquettes, newsletters et imports conservés chez Proton.
+
+proton-extras-refresh = Actualiser
+
+proton-extras-show = Afficher
+
+proton-extras-addresses = Adresses
+
+proton-extras-addresses-caption = Les messages partent de la première adresse, sauf si vous en choisissez une autre.
+
+proton-extras-default = Par défaut
+
+proton-extras-make-default = Définir par défaut
+
+proton-extras-move-up = Monter
+
+proton-extras-edit = Modifier
+
+proton-extras-cancel = Annuler
+
+proton-extras-remove = Retirer
+
+proton-extras-rename = Renommer
+
+proton-extras-display-name = Nom affiché
+
+proton-extras-signature = Signature (HTML)
+
+proton-extras-new-address = Nom
+
+proton-extras-new-address-title = Nouvelle adresse
+
+proton-extras-new-address-caption = Saisissez un nom, puis choisissez son domaine.
+
+proton-extras-type-the-name = Saisissez d'abord le nom de l'adresse.
+
+proton-extras-premium = Activer { $address }
+
+proton-extras-activate = Activer
+
+proton-extras-address-made = Adresse ajoutée.
+
+proton-extras-address-saved = Adresse enregistrée.
+
+proton-extras-order-saved = Ordre enregistré.
+
+proton-extras-domains = Domaines personnalisés
+
+proton-extras-domains-caption = Ajoutez votre domaine, puis définissez chez votre fournisseur DNS les enregistrements que Proton indique.
+
+proton-extras-add-domain = Ajouter un domaine
+
+proton-extras-check = Vérifier
+
+proton-extras-domain-added = Domaine ajouté. Définissez maintenant ses enregistrements DNS.
+
+proton-extras-domain-removed = Domaine supprimé.
+
+proton-extras-verify-record = Ajoutez cet enregistrement TXT : { $record }
+
+proton-extras-catch-all = Adresse fourre-tout :
+
+proton-extras-catch-all-none = Aucune
+
+proton-extras-catch-all-saved = Adresse fourre-tout enregistrée.
+
+proton-extras-settings = Réglages de messagerie
+
+proton-extras-sign = Signer les messages aux destinataires externes
+
+proton-extras-attach-key = Joindre votre clé publique
+
+proton-extras-pgp-mime = Utiliser PGP/MIME
+
+proton-extras-html-drafts = Rédiger des brouillons mis en forme
+
+proton-extras-auto-save-contacts = Enregistrer les destinataires comme contacts
+
+proton-extras-hide-remote-images = Masquer les images distantes
+
+proton-extras-conversations = Regrouper les messages en conversations
+
+proton-extras-categories = Trier la boîte de réception par catégories
+
+proton-extras-scribe = Proton Scribe
+
+proton-extras-scribe-caption = L'aide à la rédaction interroge d'abord les serveurs de Proton, pour les brouillons non chiffrés ou les réponses aux messages.
+
+proton-extras-auto-delete = Vider Spam et Corbeille
+
+proton-extras-auto-delete-caption = Proton supprime les anciens messages de Spam et de la Corbeille.
+
+proton-extras-never = Jamais
+
+proton-extras-after-30-days = Après 30 jours
+
+proton-extras-labels = Dossiers et étiquettes
+
+proton-extras-labels-caption = Les couleurs et les noms d'étiquettes sont enregistrés chez Proton.
+
+proton-extras-folder = dossier
+
+proton-extras-label = étiquette
+
+proton-extras-color = Couleur de { $label }
+
+proton-extras-label-name = Nom de l'étiquette
+
+proton-extras-label-renamed = Étiquette renommée.
+
+proton-extras-label-deleted = Étiquette supprimée.
+
+proton-extras-newsletters = Newsletters
+
+proton-extras-newsletters-caption = Expéditeurs que Proton a repérés comme vous envoyant des newsletters.
+
+proton-extras-no-newsletters = Aucune newsletter trouvée.
+
+proton-extras-newsletter-counts = { $received } reçus, { $unread } non lus
+
+proton-extras-unsubscribed = Désabonné
+
+proton-extras-archive-all = Tout archiver
+
+proton-extras-newsletter-archived = Ses messages iront dans Archives désormais.
+
+proton-extras-easy-switch = Easy Switch
+
+proton-extras-easy-switch-caption = Proton copie le courrier d'un autre compte vers celui-ci. Laissez le serveur vide pour que Proton le trouve.
+
+proton-extras-import-email = Adresse à importer
+
+proton-extras-import-password = Mot de passe ou mot de passe d'application
+
+proton-extras-import-start = Importer
+
+proton-extras-import-fill-in = Saisissez l'adresse et son mot de passe.
+
+proton-extras-import-started = Import lancé. Proton copie les messages en arrière-plan.
+
+proton-extras-import-cancelled = Import annulé.
+
+proton-extras-importing = Import de { $account }
+
+proton-extras-import-report = { $account } : { $state }, { $when }
+
+proton-extras-import-queued = en attente
+
+proton-extras-import-running = en cours
+
+proton-extras-import-done = terminé
+
+proton-extras-import-failed = échoué
+
+proton-extras-import-paused = en pause
+
+proton-extras-import-cancelled-state = annulé
+
+proton-extras-import-delayed = retardé
+
+proton-extras-imports = Imports
+
+proton-extras-tuta-shared = Boîtes partagées
+
+proton-extras-tuta-shared-caption = Leurs dossiers sont listés avec ceux de ce compte.
+
+proton-extras-tuta-no-shared = Aucune boîte n'est partagée avec vous.
+
+proton-extras-send-as = Envoyer depuis celle-ci
+
+proton-extras-already-sends-as = Vous envoyez déjà depuis cette adresse.
+
+tuta-settings-title = Adresses et signatures
+
+tuta-settings-caption = Alias, noms d'expéditeur, signatures et domaines personnalisés, comme dans les applications de Tuta.
+
+tuta-settings-addresses = Adresses
+
+tuta-settings-addresses-caption = Chaque adresse depuis laquelle vous envoyez, avec le nom que voient les destinataires.
+
+tuta-settings-primary = Principale
+
+tuta-settings-turned-off = Désactivée
+
+tuta-settings-default-sender = Par défaut dans les applications de Tuta
+
+tuta-settings-sender-name = Nom de l'expéditeur
+
+tuta-settings-make-default-sender = Définir par défaut
+
+tuta-settings-make-primary = Définir comme principale
+
+tuta-settings-turn-off = Désactiver
+
+tuta-settings-turn-on = Activer
+
+tuta-settings-name-saved = Nom de l'expéditeur enregistré.
+
+tuta-settings-primary-changed = Adresse principale modifiée.
+
+tuta-settings-new-alias = Alias
+
+tuta-settings-new-alias-title = Nouvel alias
+
+tuta-settings-alias-count = { $total ->
+    [one] { $used } alias utilisé sur { $total }.
+   *[other] { $used } alias utilisés sur { $total }.
+}
+
+tuta-settings-type-the-alias = Saisissez d'abord l'alias.
+
+tuta-settings-alias-added = Alias ajouté.
+
+tuta-settings-alias-on = Alias activé.
+
+tuta-settings-alias-off = Alias désactivé.
+
+tuta-settings-signature-new = Signature des nouveaux messages
+
+tuta-settings-signature-new-caption = Celle que les applications de Tuta utilisent.
+
+tuta-settings-signature-replies = Signature des réponses et transferts
+
+tuta-settings-as-new-mail = Comme pour les nouveaux messages
+
+tuta-settings-picacho-signature = Celle de l'application
+
+tuta-settings-no-signature = Aucune
+
+tuta-settings-company-signature = Entreprise
+
+tuta-settings-use-signature = Utiliser pour les nouveaux messages ici
+
+tuta-settings-use-signature-caption = Picacho signe les nouveaux messages de ce compte avec la signature choisie ci-dessus.
+
+tuta-settings-use = Utiliser
+
+tuta-settings-signature-used = Signature définie pour ce compte.
+
+tuta-settings-signatures = Signatures
+
+tuta-settings-signatures-caption = Écrites en HTML.
+
+tuta-settings-signature-name = Nom de la signature
+
+tuta-settings-signature-html = Signature (HTML)
+
+tuta-settings-add-signature = Ajouter une signature
+
+tuta-settings-signature-saved = Signature enregistrée.
+
+tuta-settings-signature-removed = Signature supprimée.
+
+tuta-settings-plaintext = Écrire en texte brut uniquement
+
+tuta-settings-automatic-contacts = Ajouter les destinataires aux contacts
+
+tuta-settings-apps-caption = Dans les applications de Tuta.
+
+tuta-settings-domains-caption = Ajoutez à votre domaine l'enregistrement TXT indiqué, puis ajoutez le domaine ici.
+
+tuta-settings-verify-record = TXT : { $record }
+
+tuta-settings-domain-added = Domaine ajouté.
+
+tuta-settings-domain-removed = Domaine supprimé.
+
+tuta-settings-catch-all-saved = Adresse fourre-tout enregistrée.
+
+tuta-settings-dns-ok = Ses enregistrements DNS sont définis.
+
+tuta-settings-dns-incomplete = Certains enregistrements DNS restent à définir.
+
+tuta-settings-dns-missing = Manquant : { $record }
+
+tuta-settings-dns-invalid = Incorrect : { $record }
+
+tuta-settings-labels = Étiquettes
+
+tuta-settings-labels-caption = Couleurs et noms, tels que les applications de Tuta les montrent.
+
+tuta-settings-no-labels = Aucune étiquette pour l'instant.
+
+tuta-settings-label-name = Nom de l'étiquette
+
+tuta-settings-label-color = Couleur de { $label }
+
+tuta-settings-no-color = Aucune couleur
+
+tuta-settings-label-renamed = Étiquette renommée.
+
+tuta-settings-label-deleted = Étiquette supprimée.
+
+tuta-settings-report-moved = Messages déplacés dans Spam
+
+tuta-settings-report-moved-caption = Indique si Tuta reçoit les messages que vous déplacez dans Spam, pour améliorer son filtre antispam.
+
+tuta-settings-report-ask = Seulement quand c'est signalé
+
+tuta-settings-report-always = Toujours signaler
+
+tuta-settings-report-never = Ne jamais signaler
+
+tuta-security-group = Sécurité Tuta
+
+tuta-security-caption = Sessions, connexion en deux étapes, code de récupération et renouvellement des clés.
+
+tuta-security-password = Mot de passe Tuta
+
+tuta-security-code = Code de l'application
+
+tuta-security-factor-name = Nom
+
+tuta-security-confirm = Confirmer avec votre mot de passe
+
+tuta-security-confirm-caption = Nécessaire pour afficher le code de récupération ou retirer une étape de connexion. Il est utilisé une fois et n'est pas conservé.
+
+tuta-security-factors = Connexion en deux étapes
+
+tuta-security-factors-caption = Applications d'authentification et clés de sécurité demandées à la connexion.
+
+tuta-security-no-factors = Aucun configuré.
+
+tuta-security-authenticator = Application d'authentification
+
+tuta-security-security-key = Clé de sécurité
+
+tuta-security-add-authenticator = Ajouter une application d'authentification
+
+tuta-security-scan = Scannez ce code avec votre application d'authentification.
+
+tuta-security-or-type = Ou saisissez cette clé :
+
+tuta-security-add = Ajouter
+
+tuta-security-authenticator-added = Application d'authentification ajoutée.
+
+tuta-security-factor-removed = Retiré.
+
+tuta-security-remove-factor-title = Retirer cette étape de connexion ?
+
+tuta-security-remove-factor-body = { $name } ne sera plus demandé à la connexion.
+
+tuta-security-recovery = Code de récupération
+
+tuta-security-recovery-caption = Réinitialise votre mot de passe ou la connexion en deux étapes si vous les perdez. Gardez-le en lieu sûr.
+
+tuta-security-recovery-none = Ce compte n'a pas encore de code de récupération.
+
+tuta-security-show-recovery = Afficher
+
+tuta-security-make-recovery = En créer un
+
+tuta-security-renew-recovery = En créer un nouveau
+
+tuta-security-renew-recovery-title = Créer un nouveau code de récupération ?
+
+tuta-security-renew-recovery-body = L'ancien code de récupération cessera de fonctionner.
+
+tuta-security-recovery-renewed = Nouveau code de récupération créé.
+
+tuta-security-copy = Copier
+
+tuta-security-hide = Masquer
+
+tuta-security-recovery-copied = Code de récupération copié.
+
+tuta-security-rotation = Renouvellement des clés
+
+tuta-security-rotation-none = Tuta n'a aucune nouvelle clé en attente pour ce compte.
+
+tuta-security-rotation-pending = { $count ->
+        [one] Tuta a demandé de remplacer une clé.
+       *[other] Tuta a demandé de remplacer { $count } clés.
+    }
+
+tuta-security-rotate = Remplacer les clés maintenant
+
+tuta-security-rotation-done = { $rotated ->
+        [0] Aucune clé n'avait besoin d'être remplacée.
+        [one] Une clé remplacée.
+       *[other] { $rotated } clés remplacées.
+    }
+
+tuta-security-rotation-waiting = { $rotated ->
+        [0] En attente des autres administrateurs. Réessayez plus tard.
+       *[other] { $rotated } remplacées. Les autres attendent les autres administrateurs.
+    }
+
+tuta-security-rotation-skipped = { $rotated ->
+        [0] Aucune clé remplacée. Restantes : { $skipped }
+       *[other] { $rotated } remplacées. Restantes : { $skipped }
+    }
+
+tuta-keys-own = Votre clé d'identité
+
+tuta-keys-own-caption = Les autres la comparent à ce que leur application Tuta affiche pour vous.
+
+tuta-keys-no-own-key = Ce compte n'a pas encore de clé d'identité.
+
+tuta-keys-make-own-key = En créer une
+
+tuta-keys-made = Clé d'identité créée.
+
+tuta-keys-copied = Empreinte copiée.
+
+tuta-keys-show-qr = Afficher le code QR
+
+tuta-keys-hide-qr = Masquer le code QR
+
+tuta-keys-qr-caption = Scannez avec l'application Tuta pour vérifier { $address }.
+
+tuta-keys-contacts = Clés des contacts
+
+tuta-keys-contacts-caption = Les clés des personnes à qui vous avez écrit : approuvées à la première utilisation, ou vérifiées par vous.
+
+tuta-keys-address = Adresse
+
+tuta-keys-look-up = Rechercher
+
+tuta-keys-no-contacts = Aucune clé de contact pour l'instant.
+
+tuta-keys-more = { $count ->
+        [one] Et une autre.
+       *[other] Et { $count } autres.
+    }
+
+tuta-keys-check = Rechercher des changements
+
+tuta-keys-none-changed = Aucune clé n'a changé.
+
+tuta-keys-some-changed = { $count ->
+        [one] La clé d'un contact a changé.
+       *[other] Les clés de { $count } contacts ont changé.
+    }
+
+tuta-keys-no-key = Tuta n'a pas de clé d'identité pour cette adresse.
+
+tuta-keys-compare = Comparez avec l'empreinte qu'affiche leur application Tuta :
+
+tuta-keys-already-verified = Vérifiée par vous.
+
+tuta-keys-verify = Elles correspondent
+
+tuta-keys-verified = { $address } vérifiée.
+
+tuta-keys-changed-since = A changé. La clé approuvée auparavant :
+
+tuta-keys-accept = Accepter la nouvelle clé
+
+tuta-keys-accept-title = Accepter la nouvelle clé ?
+
+tuta-keys-accept-body = Les messages pour { $address } seront désormais chiffrés avec sa nouvelle clé. Comparez d'abord les empreintes avec la personne, si possible.
+
+tuta-keys-accepted = Nouvelle clé acceptée pour { $address }.
+
+tuta-keys-accept-failed = Impossible d'accepter les nouvelles clés. Réessayez.
+
+tuta-keys-state-verified = Vérifiée
+
+tuta-keys-state-first-use = Approuvée à la première utilisation
+
+tuta-keys-state-changed = Clé modifiée
+
+tuta-keys-compare-button = Comparer
+
+tuta-keys-forget = Oublier
+
+tuta-keys-forget-title = Oublier cette clé ?
+
+tuta-keys-forget-body = La clé que Tuta a pour { $address } sera de nouveau approuvée la prochaine fois que vous lui écrirez.
+
+tuta-keys-forgotten = Clé oubliée.
+
+tuta-keys-scan = Vérifier avec un code QR
+
+tuta-keys-scan-caption = Scannez le code de clé d'un contact avec n'importe quel lecteur de QR, puis collez son texte ici.
+
+tuta-keys-scanned = Texte du code QR
+
+tuta-keys-check-code = Vérifier
+
+tuta-keys-not-a-key-code = Ce n'est pas un code de clé Tuta.
+
+tuta-keys-code-mismatch = Ce code ne correspond pas à la clé de { $address }. Ne le validez pas.
+
+tuta-keys-sender-failed = Tuta n'a pas pu vérifier l'expéditeur. Le message ne vient peut-être pas de l'expéditeur affiché.
+
+tuta-keys-sender-downgraded = Envoyé avec un chiffrement plus ancien que celui qu'exigent vos clés ; l'expéditeur n'est donc pas vérifié.
+
+tuta-keys-check-sender = Vérifier la clé
+
+tuta-templates-group = Modèles Tuta
+
+tuta-templates-title = Modèles et base de connaissances
+
+tuta-templates-caption = Vos groupes de modèles Tuta. Les nouveaux messages de ce compte les proposent dans le menu Modèles et dans le menu « / ».
+
+tuta-templates-none = Aucun groupe de modèles pour l'instant.
+
+tuta-templates-shared = Partagé avec vous
+
+tuta-templates-shared-read-only = Partagé avec vous, lecture seule
+
+tuta-templates-rename = Renommer
+
+tuta-templates-leave = Quitter
+
+tuta-templates-new-template = Nouveau modèle
+
+tuta-templates-new-entry = Nouvelle entrée de la base de connaissances
+
+tuta-templates-group-name = Nom du groupe
+
+tuta-templates-title-field = Titre
+
+tuta-templates-tag = Raccourci
+
+tuta-templates-language = Langue
+
+tuta-templates-show-language = Afficher cette langue
+
+tuta-templates-keywords = Mots-clés, séparés par des virgules
+
+tuta-templates-text = Texte (HTML ou brut)
+
+tuta-templates-template-editor = Modèle
+
+tuta-templates-template-editor-caption = Une langue à la fois. Laissez le texte vide pour retirer cette langue.
+
+tuta-templates-entry-editor = Entrée de la base de connaissances
+
+tuta-templates-entry-editor-caption = C'est la description que l'éditeur insère.
+
+tuta-templates-new-group = Nouveau groupe de modèles
+
+tuta-templates-new-group-caption = Les groupes de modèles demandent un forfait Tuta qui les inclut.
+
+tuta-templates-add-group = Ajouter un groupe
+
+tuta-templates-group-added = Groupe de modèles ajouté.
+
+tuta-templates-group-renamed = Groupe de modèles renommé.
+
+tuta-templates-group-removed = Groupe de modèles supprimé.
+
+tuta-templates-saved = Enregistré chez Tuta.
+
+tuta-templates-removed = Supprimé chez Tuta.
+
+proton-security-group = Sécurité Proton
+
+proton-security-title = Sécurité du compte
+
+proton-security-caption = Sentinel, sessions, journal de connexion, clés et Key Transparency.
+
+proton-security-password = Mot de passe Proton
+
+proton-security-code = Code d'authentification
+
+proton-security-confirm = Confirmer les modifications
+
+proton-security-confirm-caption = Proton demande votre mot de passe avant certaines modifications. Il sert pour cette modification et n'est pas conservé.
+
+proton-security-sentinel = Proton Sentinel
+
+proton-security-sentinel-caption = La protection supplémentaire de Proton contre la prise de contrôle du compte.
+
+proton-security-sentinel-on = Proton Sentinel est activé.
+
+proton-security-sentinel-off = Proton Sentinel est désactivé.
+
+proton-security-kt = Vérifier les clés avec Key Transparency
+
+proton-security-kt-caption = Aucun message n'est envoyé aux personnes dont les clés ne correspondent pas au journal public de Proton. Vos propres clés sont vérifiées chaque jour.
+
+proton-security-kt-old = Les données Key Transparency de cette version datent du { $date }, trop anciennes pour vérifier. Mettez Picacho à jour.
+
+proton-security-kt-audited = Dernière vérification { $when } : { $verified } adresses vérifiées, { $pending } changements en attente du journal.
+
+proton-security-kt-failed = Dernière vérification { $when } : { $failures }
+
+proton-security-kt-check = Vérifier vos clés
+
+proton-security-kt-check-now = Vérifier maintenant
+
+proton-security-audit-done = Clés vérifiées.
+
+proton-security-sessions = Sessions
+
+proton-security-sessions-caption = Applications et navigateurs connectés à ce compte.
+
+proton-security-this-session = Cette application
+
+proton-security-sign-out = Se déconnecter
+
+proton-security-sign-out-others = Se déconnecter partout ailleurs
+
+proton-security-sign-out-others-body = Toutes les autres applications et tous les autres navigateurs connectés à ce compte seront déconnectés. Picacho reste connecté.
+
+proton-security-signed-out = Déconnecté.
+
+proton-security-others-signed-out = Déconnecté partout ailleurs.
+
+proton-security-log = Journal de connexion
+
+proton-security-log-caption = Ce que Proton enregistre des connexions à ce compte.
+
+proton-security-log-off = Désactivé
+
+proton-security-log-basic = Connexions
+
+proton-security-log-advanced = Avec les adresses IP
+
+proton-security-log-empty = Rien d'enregistré.
+
+proton-security-log-clear = Effacer le journal
+
+proton-security-log-cleared = Journal de connexion effacé.
+
+proton-security-keys = Clés d'adresse
+
+proton-security-keys-caption = Les clés OpenPGP avec lesquelles le courrier de chaque adresse est chiffré.
+
+proton-security-new-key = Nouvelle clé
+
+proton-security-import-key = Importer une clé…
+
+proton-security-passphrase = Phrase secrète de la clé
+
+proton-security-passphrase-caption = Phrase secrète de la clé à importer :
+
+proton-security-primary = Principale
+
+proton-security-inactive = Verrouillée
+
+proton-security-compromised = Compromise
+
+proton-security-obsolete = Obsolète
+
+proton-security-no-encryption = Pas pour le chiffrement
+
+proton-security-copy-public-key = Copier la clé publique
+
+proton-security-make-primary = Définir comme principale
+
+proton-security-mark-compromised = Marquer comme compromise
+
+proton-security-not-compromised = Non compromise
+
+proton-security-mark-obsolete = Marquer comme obsolète
+
+proton-security-not-obsolete = Non obsolète
+
+proton-security-delete-key-title = Supprimer cette clé ?
+
+proton-security-delete-key-body = Les messages chiffrés avec la clé { $fingerprint } ne seront plus lisibles une fois celle-ci supprimée.
+
+proton-security-key-made = Clé créée.
+
+proton-security-key-saved = Clé enregistrée.
+
+proton-security-key-deleted = Clé supprimée.
+
+proton-security-key-imported = Clé importée.
+
+proton-security-key-copied = Clé publique copiée.
+
+proton-drive-title = Mes fichiers
+
+proton-drive-caption = Votre Proton Drive, chiffré sur cet appareil.
+
+proton-drive-my-files = Mes fichiers
+
+proton-drive-upload = Téléverser…
+
+proton-drive-folder-name = Nom du dossier
+
+proton-drive-new-folder = Nouveau dossier
+
+proton-drive-new-name = Nouveau nom
+
+proton-drive-type-a-name = Saisissez d'abord un nom.
+
+proton-drive-download = Télécharger
+
+proton-drive-trash = Mettre à la corbeille
+
+proton-drive-trash-title = Mettre à la corbeille ?
+
+proton-drive-trash-body = { $name } ira dans la corbeille de Proton Drive.
+
+proton-drive-empty = Ce dossier est vide.
+
+proton-drive-more = Ce dossier contient plus d'éléments que ceux affichés ici.
+
+proton-drive-unreadable = { $count ->
+    [one] Le nom d'un élément n'a pas pu être lu.
+   *[other] Les noms de { $count } éléments n'ont pas pu être lus.
+}
+
+proton-drive-folder-made = Dossier créé.
+
+proton-drive-uploaded = { $count ->
+    [one] Fichier téléversé.
+   *[other] { $count } fichiers téléversés.
+}
+
+proton-drive-downloaded = Enregistré dans { $place }.
+
+proton-drive-downloaded-unverified = Enregistré dans { $place }. Son auteur n'a pas pu être vérifié.
+
+proton-drive-downloaded-bad-signature = Enregistré dans { $place }, mais sa signature ne correspond pas. Il ne vient peut-être pas de qui il prétend.
+
+proton-drive-renamed = Renommé.
+
+proton-drive-trashed = Mis à la corbeille.
+
+proton-drive-shared-with-me = Partagés avec moi
+
+proton-drive-move = Déplacer…
+
+proton-drive-unpick = Ne pas déplacer
+
+proton-drive-move-here = Déplacer ici
+
+proton-drive-picked = { $count ->
+    [one] Un élément à déplacer : ouvrez le dossier de destination.
+   *[other] { $count } éléments à déplacer : ouvrez le dossier de destination.
+}
+
+proton-drive-moved = { $count ->
+    [one] Déplacé.
+   *[other] { $count } éléments déplacés.
+}
+
+proton-pass-title = Coffres
+
+proton-pass-caption = Vos éléments Proton Pass, déchiffrés sur cet appareil et jamais enregistrés ici.
+
+proton-pass-new = Nouvel élément
+
+proton-pass-new-login = Nouvel identifiant
+
+proton-pass-new-note = Nouvelle note
+
+proton-pass-no-vault = Aucun coffre ici ne peut accueillir de nouveaux éléments.
+
+proton-pass-items = Éléments
+
+proton-pass-items-caption = Les secrets restent masqués jusqu'à leur affichage et quittent le presse-papiers au bout d'un moment.
+
+proton-pass-search = Rechercher
+
+proton-pass-empty = Aucun élément.
+
+proton-pass-more = Plus d'éléments correspondent que ceux affichés ici.
+
+proton-pass-login = Identifiant
+
+proton-pass-note = Note
+
+proton-pass-card = Carte
+
+proton-pass-identity = Identité
+
+proton-pass-alias = Alias
+
+proton-pass-ssh-key = Clé SSH
+
+proton-pass-wifi = Wi-Fi
+
+proton-pass-other = Autre
+
+proton-pass-show = Afficher
+
+proton-pass-hide = Masquer
+
+proton-pass-copy = Copier
+
+proton-pass-copied = Copié.
+
+proton-pass-copied-secret = Copié. Il quitte le presse-papiers dans deux minutes.
+
+proton-pass-too-long-to-copy = Trop long pour être copié en toute sécurité. Ouvrez-le dans Proton Pass.
+
+proton-pass-code = Code à usage unique
+
+proton-pass-code-left = { $seconds } s restantes
+
+proton-pass-title-field = Titre
+
+proton-pass-website-field = Sites web
+
+proton-pass-note-field = Note
+
+proton-pass-saved = Enregistré dans Proton Pass.
+
+proton-pass-trash-title = Mettre à la corbeille ?
+
+proton-pass-trash-body = { $name } ira dans la corbeille de Proton Pass.
+
+proton-pass-trashed = Mis à la corbeille.
+
+proton-pass-file-saved = Enregistré dans { $place }.
+
+proton-security-pq = Chiffrement post-quantique
+
+proton-security-pq-caption = Ajoute des clés conçues pour résister aux futurs ordinateurs quantiques. Impossible à désactiver.
+
+proton-security-pq-on = Activé pour toutes les adresses.
+
+proton-security-pq-missing = { $count ->
+    [one] Une adresse n'a pas encore de clé post-quantique.
+   *[other] { $count } adresses n'ont pas encore de clé post-quantique.
+}
+
+proton-security-pq-turn-on = Activer
+
+proton-security-pq-retry = Créer les clés manquantes
+
+proton-security-pq-confirm-title = Activer le chiffrement post-quantique ?
+
+proton-security-pq-confirm-body = Impossible de le désactiver ensuite. Les anciennes applications Proton et Proton Mail Bridge risquent de ne pas lire les brouillons et les messages envoyés chiffrés avec les nouvelles clés.
+
+proton-security-pq-forwardings = Le transfert chiffré vers ces adresses s'arrête : { $addresses }
+
+proton-security-pq-done = Le chiffrement post-quantique est activé.
+
+proton-security-pq-failed = { $count ->
+    [one] Une adresse n'a pas reçu de clé post-quantique. Réessayez.
+   *[other] { $count } adresses n'ont pas reçu de clé post-quantique. Réessayez.
+}
+
+proton-security-pq-phrase = Votre phrase de récupération ne couvre pas la nouvelle clé. Définissez-la de nouveau dans les réglages de Proton.

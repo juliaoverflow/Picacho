@@ -92,3 +92,7 @@ notify-keep-in-touch-many = { $count } people to get back in touch with
 notify-keep-in-touch-someone = Time to write to someone you keep in touch with
 
 notify-contacts = Contacts
+
+notify-dismiss = Dismiss
+
+notify-snooze-minutes = Snooze 10 Minutes

@@ -15,6 +15,7 @@ contacts-signed-in-as-read-read-again = { $how ->
         [account] { $user }, über Ihr Konto { $email } · Gelesen { $synced }
         [anonymous] Ohne Anmeldung · Gelesen { $synced }
         [kerberos] Mit Kerberos · Gelesen { $synced }
+        [browser] Mit Browser angemeldet · Gelesen { $synced }
        *[password] { $user } · Gelesen { $synced }
     }
 
@@ -339,3 +340,119 @@ crm-company-no-people = Noch niemand
 crm-company-no-mail = Keine E-Mails mit ihnen
 crm-company-no-attachments = Keine geteilten Anhänge
 crm-company-no-meetings = Keine Termine mit ihnen
+
+contacts-export-vcard21 = vCard 2.1 exportieren …
+
+contacts-labels-hint = Beginnen Sie eine Zeile mit einer Bezeichnung, um sie zuzuordnen: work: …, home: …, cell: …, pref: … für die zuerst verwendete.
+
+contacts-alt-names = Name in anderen Sprachen
+
+contacts-alt-name-placeholder = sv: Ana Ek
+
+contacts-alt-name-invalid = Schreiben Sie vor den Namen einen Sprachcode, etwa sv: { $text }
+
+contacts-role = Funktion
+
+contacts-sex = Geschlecht
+
+contacts-sex-placeholder = M, F, O, N oder U; dann eigene Worte (optional)
+
+contacts-categories = Schlagwörter
+
+contacts-category-placeholder = Schlagwort
+
+contacts-langs = Gesprochene Sprachen
+
+contacts-language-invalid = { $text } ist kein Sprachcode wie en oder de-CH.
+
+contacts-tz = Zeitzone
+
+contacts-tz-placeholder = Europe/Stockholm oder +01:00 (optional)
+
+contacts-geo = Position
+
+contacts-geo-placeholder = 59.33, 18.07 (optional)
+
+contacts-geo-invalid = Schreiben Sie die Position als Breitengrad, Längengrad.
+
+contacts-keys = Schlüssel und Zertifikate
+
+contacts-key-placeholder = Wo sein Schlüssel liegt: https://…
+
+contacts-key-openpgp = OpenPGP-Schlüssel { $id }
+
+contacts-key-smime = S/MIME-Zertifikat { $id }
+
+contacts-key-other = Schlüssel
+
+contacts-key-invalid = { $text } ist weder ein hier gespeicherter Schlüssel noch eine Adresse.
+
+contacts-cal-uris = Kalender
+
+contacts-fb-urls = Frei/Beschäftigt-Zeiten
+
+contacts-cal-adr-uris = Wohin Einladungen gehen
+
+contacts-address-placeholder = https://…
+
+contacts-invitations-placeholder = name@example.com
+
+contacts-address-invalid = { $text } ist keine Adresse.
+
+contacts-expertise = Fachgebiete
+
+contacts-expertise-placeholder = expert: Chemie (beginner, average oder expert)
+
+contacts-hobbies = Hobbys
+
+contacts-hobby-placeholder = high: Segeln (high, medium oder low)
+
+contacts-interests = Interessen
+
+contacts-interest-placeholder = medium: Jazz (high, medium oder low)
+
+contacts-directories = Verzeichnisse
+
+contacts-logo = Logo
+
+contacts-sound = Ton
+
+contacts-media-placeholder = Seine Adresse: https://…
+
+contacts-embedded-image = Bild in der Karte gespeichert, { $size } KB
+
+contacts-embedded-sound = Ton in der Karte gespeichert, { $size } KB
+
+contacts-media-invalid = { $text } ist weder hier gespeichert noch eine Adresse.
+
+contacts-pgp = Verschlüsselung über Proton
+
+contacts-pgp-encrypt = Nachrichten an diese Person verschlüsseln
+
+contacts-pgp-sign = Nachrichten an diese Person signieren
+
+contacts-pgp-scheme = Format
+
+contacts-pgp-default = Proton-Standard
+
+contacts-pgp-always = Immer
+
+contacts-pgp-never = Nie
+
+contacts-pgp-mime = PGP/MIME
+
+contacts-pgp-inline = Inline
+
+contacts-pgp-pinned = Für diese Person ist ein öffentlicher Schlüssel festgehalten.
+
+contacts-pgp-pins = Beim Verschlüsseln wird der öffentliche Schlüssel festgehalten, den Picacho von dieser Person hat.
+
+contacts-tuta-shares-lists = Tuta teilt Kontaktlisten mit anderen Tuta-Nutzern, nicht Ihre Kontakte.
+
+contacts-tuta-list-invitations = Mit Ihnen geteilte Kontaktlisten
+
+contacts-tuta-list-accepted = Kontaktliste hinzugefügt.
+
+contacts-write-the-servers-address = Geben Sie zuerst die Adresse des Servers ein.
+
+contacts-sign-in-with-browser = Mit Browser anmelden

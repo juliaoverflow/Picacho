@@ -998,7 +998,6 @@ manage-delegation-no-shared-list = רק חשבונות Exchange יכולים ל�
 
 manage-subaddress-refused = שרת הדואר היוצא סירב לשלוח מכתובת הפלוס { $address }.
 
-manage-calendar-proton-tasks-only-proton = משימות ב-Proton Drive מיועדות ליומנים של חשבון Proton.
 manage-calendar-proton-first-list = משימות
 manage-calendar-proton-tasks-waiting = שינויים במשימות שבוצעו כאן עדיין לא הגיעו ל-Proton Drive. נסו שוב כשאפשר יהיה להתחבר אליו.
 manage-calendar-proton-tasks-turned-off = הפעילו קודם את המשימות לחשבון Proton הזה בהגדרות ← יומן.
@@ -1054,3 +1053,157 @@ manage-mail-move-filters-unsupported = לאחד מהחשבונות האלה אי
 manage-mail-move-filters-by-hand = המסננים של החשבון החדש נכתבו ידנית. יש להוסיף את הכללים האלה שם בעצמך.
 manage-mail-move-filters-other-app = החשבון החדש מריץ מסננים של אפליקציה אחרת. יש לקחת עליהם שליטה בהגדרות המסננים שלו קודם.
 manage-mail-move-filters-failed = מסננים: { $error }
+
+manage-backend-subscribe = לשנות את המנוי ל-„{ $label }”
+
+manage-calendar-only-a-jmap-calendar-server = רק שרת יומן JMAP שומר כתובות להזמנות.
+
+manage-calendar-edits-this-is-the-only-place-its-in = זה המקום היחיד שבו הוא נמצא. מחקו אותו במקום זאת.
+
+manage-calendar-edits-that-address-book-is-no-longer-here = פנקס הכתובות הזה כבר לא כאן. קראו שוב את אנשי הקשר שלכם.
+
+manage-calendar-edits-that-calendar-cant-take-tasks = היומן הזה לא יכול לקבל משימות.
+
+manage-calendar-edits-this-contact-is-no-longer-here = איש הקשר הזה כבר לא כאן.
+
+manage-calendar-edits-this-note-is-no-longer-here = ההערה הזו כבר לא כאן.
+
+manage-calendar-edits-this-server-cant-show-one-contact = השרת הזה לא יכול להציג איש קשר אחד בכמה פנקסי כתובות.
+
+manage-calendar-edits-this-cant-be-copied-here = אי אפשר להעתיק את זה עד שהוא נשמר בשרת שלו.
+
+manage-imip-no-task = אין משימה בהודעה הזו.
+
+manage-imip-task-cancelled = המשימה הזו בוטלה.
+
+manage-imip-task-not-in-list = המשימה הזו לא ברשימת המשימות שלכם.
+
+manage-imip-answer-sent-task-not-changed = התשובה נשלחה, אבל רשימת המשימות לא השתנתה: { $error }
+
+manage-imip-no-note = אין הערה בהודעה הזו.
+
+manage-imip-note-cancelled = ההערה הזו נמשכה.
+
+manage-imip-note-not-kept = ההערה הזו לא בהערות שלכם.
+
+manage-imip-no-free-busy = ההודעה הזו לא מבקשת זמני פנוי ועסוק.
+
+manage-imip-free-busy-not-from-asker = הבקשה הזו מ-{ $from }, לא מ-{ $email }, ולכן לא נשלחו זמנים.
+
+manage-calendar-tuta-was-updated = { $event } עודכן על ידי המארגן.
+
+manage-detach-tuta-copy-not-filed-yet = Tuta עדיין מוסיפה את העותק בלי קבצים מצורפים, ולכן המקור נשמר. מחקו אותו כשהעותק יופיע.
+
+manage-mailbox-acl-jmap-shares-with-people = השרת הזה משתף תיקיות עם אנשים בספרייה שלו, לא עם כולם ולא על ידי שלילת הרשאות.
+
+manage-mailbox-acl-no-one-by-that-name = אף אחד בספריית השרת לא נקרא „{ $name }”.
+
+manage-mailbox-acl-more-than-one-by-that-name = יותר מאדם אחד נקרא „{ $name }”. הקלידו את הכתובת שלו.
+
+manage-model-the-act-as-name-cant-contain = השם שבו פועלים ארוך מדי או מכיל תווי בקרה.
+
+manage-contacts-tuta-list-unnamed = רשימה ללא שם
+
+manage-contacts-tuta-shares-lists = Tuta משתפת רשימות אנשי קשר, לא את אנשי הקשר שלכם. שתפו במקום זאת רשימת אנשי קשר.
+
+manage-backend-links-need-password = הקישורים דורשים את סיסמת הקישורים של Tuta Drive שלכם. שלחו אותה לנמענים בדרך אחרת.
+
+manage-extras-this-server-cant-convert = השרת הזה לא יכול להמיר קבצים מצורפים.
+
+manage-extras-not-an-imap-link = זה לא קישור לחלק בשרת IMAP.
+
+manage-extras-this-server-cant-revoke-links = השרת הזה לא יכול לבטל קישורים לדואר שלכם.
+
+manage-extras-this-server-doesnt-let-limits-be-set = השרת הזה לא מאפשר לקבוע מגבלות אחסון.
+
+manage-extras-relayed-mail-waits = { $count ->
+        [one] הודעה מועברת אחת נשמרת כאן עד שתיבת הדואר הנכנס תקלוט אותה
+        [two] שתי הודעות מועברות נשמרות כאן עד שתיבת הדואר הנכנס תקלוט אותן
+       *[other] { $count } הודעות מועברות נשמרות כאן עד שתיבת הדואר הנכנס תקלוט אותן
+    }
+
+manage-cloud-tuta-link-password-missing = קישורי Tuta Drive דורשים סיסמה, אבל אין סיסמה שמורה. הגדירו אותה שוב בהגדרות ← כתיבה ← קבצים מצורפים גדולים.
+
+manage-calendar-drive-tasks-only = משימות ב-Drive מיועדות ליומנים של חשבון Proton או Tuta.
+
+manage-calendar-tuta-tasks-waiting = שינויי המשימות שנעשו כאן עדיין לא הגיעו ל-Tuta Drive. נסו שוב כשאפשר יהיה להגיע אליו.
+
+manage-calendar-tuta-tasks-turned-off = הפעילו קודם את המשימות עבור חשבון Tuta הזה בהגדרות ← יומן.
+
+manage-calendar-tuta-task-too-large = המשימה גדולה מדי מכדי להישמר ב-Tuta Drive.
+
+manage-dav-server-full = Picacho לא שומרת עוד מאלה עבור אפליקציות. הסירו כמה קודם.
+
+manage-dav-server-no-color = רק ליומנים יש צבע.
+
+manage-dav-server-no-calendars = האפליקציה הזו לא רואה אף יומן.
+
+manage-dav-server-no-such-item = הפריט הזה כבר לא קיים.
+
+manage-dav-server-cant-bind = אי אפשר לשים את הפריט הזה גם באוסף הזה.
+
+manage-dav-server-sharing-off = האפליקציה הזו לא רשאית לשתף אוספים. הפעילו שיתוף בין אפליקציות בהגדרות ← אפליקציות מחוברות.
+
+manage-tuta-filters-not = בדיקה שלא מתאימה
+
+manage-tuta-filters-long-value = ערך של יותר מ-1,000 תווים
+
+manage-tuta-filters-header = כותרת ללא שם
+
+manage-calendar-tuta-birthdays = ימי הולדת
+
+manage-calendar-birthdays-read-only = ימי ההולדת באים מאנשי הקשר שלכם. שנו אותם שם.
+
+manage-calendar-proton-shares-to-read-or-change = Proton משתפת יומנים לצפייה או לשינוי, לא לפנוי/תפוס בלבד.
+
+manage-calendar-proton-invited = { $email } (הוזמן/ה)
+
+manage-calendar-tuta-invited = { $email } (הוזמן/ה)
+
+manage-calendar-tuta-invitation-gone = ההזמנה הזו כבר לא ב-Tuta.
+
+manage-calendar-proton-declined = { $email } (דחה/תה)
+
+manage-calendar-no-public-links = רק ליומני ה-Proton שלכם יש קישורים ציבוריים.
+
+manage-jmap-only-imap-accounts-move-to-jmap = רק חשבונות IMAP עוברים ל-JMAP.
+
+manage-jmap-kerberos-accounts-stay-on-imap = חשבון שנכנסים אליו עם Kerberos נשאר ב-IMAP.
+
+manage-jmap-changes-made-offline-wait-for-the-imap-server = שינויים שנעשו במצב לא מקוון עדיין ממתינים לשרת IMAP. נסו שוב אחרי שיישלחו.
+
+manage-jmap-the-imap-server-names-no-jmap-server = שרת ה-IMAP לא מציין שרת JMAP עבור תיבת הדואר הזו.
+
+manage-jmap-the-jmap-server-is-elsewhere = שרת ה-JMAP שהוא מציין, { $host }, אינו בדומיין של שרת ה-IMAP, ולכן הסיסמה שלכם לא תישלח אליו. הוסיפו אותו כחשבון JMAP אם אתם סומכים עליו.
+
+manage-proton-extras-proton-only = זה עובד רק עם חשבונות Proton שנכנסו אליהם בלי Bridge.
+
+manage-proton-extras-no-premium = בתוכנית ה-Proton שלכם אין דומיין קצר לכתובות.
+
+manage-proton-extras-not-eo = זה לא קישור להודעת Proton מוגנת בסיסמה.
+
+manage-proton-extras-label-name = הקלידו שם תווית בלי „/”.
+
+manage-proton-extras-proton-place = זו אחת התיקיות של Proton עצמה. אי אפשר לשנות את שמה או למחוק אותה.
+
+manage-tuta-not-tuta = זה עובד רק עם חשבונות Tuta.
+
+manage-tuta-domain-lookup-failed = Tuta לא הצליחה לחפש את { $domain }. נסו שוב מאוחר יותר.
+
+manage-tuta-domain-not-found = Tuta לא מצאה את הדומיין { $domain }.
+
+manage-tuta-domain-taken = { $domain } כבר בשימוש בחשבון Tuta אחר.
+
+manage-tuta-domain-verify = הוסיפו את רשומת ה-TXT הזו ל-{ $domain }, ואז הוסיפו שוב: { $record }
+
+manage-proton-kt-audit-failed-title = Key Transparency מצאה בעיה במפתחות שלכם
+
+manage-calendar-delegates-are-a-caldav-servers = נציגים מוגדרים בשרת CalDAV.
+
+manage-calendar-too-many-delegators = הציגו קודם יומנים של פחות אנשים.
+
+manage-calendar-delegated-calendar-isnt-yours = היומן הזה שייך למי שמינה אתכם לנציג שלו. רק הוא/היא יכול/ה לשנות אותו.
+
+manage-calendar-dav-shared-with-you = { $who } שיתף/שיתפה איתכם את „{ $name }”. אשרו זאת בהגדרות ← יומן.
+
+manage-calendar-this-calendar-keeps-no-default-reminders = השרת של היומן הזה לא שומר תזכורות ברירת מחדל.

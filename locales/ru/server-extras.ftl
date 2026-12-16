@@ -98,3 +98,29 @@ server-extras-health-weak = Можно усилить
 server-extras-health-bad = Требует внимания
 server-extras-health-absent = Не настроено
 server-extras-health-unknown = Не удалось проверить
+
+server-extras-links-to-your-mail = Ссылки на вашу почту
+
+server-extras-links-caption = Ссылки, которые сервер создал, чтобы другие серверы могли читать ваши сообщения, например при отправке больших вложений. Отзыв отключает все.
+
+server-extras-revoke-links = Отозвать ссылки
+
+server-extras-links-revoked = Все ссылки на вашу почту отозваны.
+
+server-extras-storage-limits = Лимиты хранилища
+
+server-extras-storage-limits-caption = Сколько почты сервер хранит для этого аккаунта. Введите новый лимит в МБ или оставьте поле пустым, чтобы снять ограничение.
+
+server-extras-no-storage-limits = У сервера нет лимитов хранилища для этого аккаунта.
+
+server-extras-whole-account = Весь аккаунт
+
+server-extras-storage-limit-now = { $used } из { $limit }
+
+server-extras-no-storage-limit = Без ограничений
+
+server-extras-set-limit = Задать лимит
+
+server-extras-write-a-limit-in-mb = Введите лимит целым числом МБ.
+
+server-extras-storage-limit-set = Лимит хранилища изменён.

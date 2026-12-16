@@ -57,3 +57,15 @@ cloud-settings-not-allowed = { $host } מוגדר, אך הארגון שלכם א
 cloud-settings-turned-off-by-organization = הארגון שלכם אינו מתיר לשתף קבצים מצורפים גדולים מאחסון בענן.
 
 cloud-settings-limited-by-organization = הארגון שלכם מתיר רק את האחסונים הרשומים כאן.
+
+cloud-settings-no-tuta-account = הוסיפו חשבון Tuta כדי להשתמש ב-Tuta Drive שלו.
+
+cloud-settings-tuta-account-caption = Tuta Drive משלו, דרך הכניסה של החשבון. קבצים מוצפנים במכשיר הזה לפני ההעלאה; הקישורים נושאים את המפתח שלהם אחרי ה-#.
+
+cloud-settings-link-password-on = קישורים דורשים סיסמה
+
+cloud-settings-link-password-on-caption = מסרו את הסיסמה לנמענים בדרך אחרת. כבוי: כל מי שיש לו את הקישור יכול לפתוח את הקובץ.
+
+cloud-settings-link-password = סיסמת הקישור
+
+cloud-settings-needs-link-password = הקלידו סיסמה לקישורים.

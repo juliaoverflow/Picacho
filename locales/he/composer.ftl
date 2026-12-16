@@ -387,3 +387,50 @@ composer-assist-select-text = בחלק הזה יש תמונות, טבלאות א
 composer-assist-changed = הטקסט השתנה מאז שנכתב. נסו שוב.
 
 composer-plus-tag-refused-before = השרת של כתובת זו כבר סירב לכתובות הפלוס שלה
+
+composer-tuta-templates = תבניות Tuta
+
+composer-tuta-knowledge-base = מאגר ידע
+
+composer-tuta-keys-changed = { $count ->
+        [one] המפתח של { $addresses } השתנה. Tuta לא תשלח עד שתאשרו אותו.
+       *[other] המפתחות של { $addresses } השתנו. Tuta לא תשלח עד שתאשרו אותם.
+    }
+
+composer-tuta-keys-accept = אישור המפתחות החדשים
+
+composer-tuta-keys-accepting = מאשר…
+
+composer-proton-options = סיסמה ותפוגה
+
+composer-proton-password = סיסמה לנמענים מחוץ ל-Proton
+
+composer-proton-hint = רמז לסיסמה
+
+composer-proton-password-caption = נמענים ש-Proton לא יכולה להצפין עבורם קוראים את ההודעה באתר של Proton עם הסיסמה הזו. מסרו להם את הסיסמה בדרך אחרת.
+
+composer-proton-expires = מחיקה אצל כולם אחרי
+
+composer-proton-expires-never = אף פעם
+
+composer-proton-expires-hour = שעה אחת
+
+composer-proton-expires-day = יום אחד
+
+composer-proton-expires-week = שבוע אחד
+
+composer-proton-expires-four-weeks = 4 שבועות
+
+composer-proton-summary-both = מוגנת בסיסמה ונמחקת מעצמה אחרי השליחה
+
+composer-proton-summary-password = מוגנת בסיסמה לנמענים מחוץ ל-Proton
+
+composer-proton-summary-expires = נמחקת מעצמה אצל כולם אחרי השליחה
+
+composer-tuta-options = סיסמה לנמענים מחוץ ל-Tuta
+
+composer-tuta-password = סיסמה לנמענים מחוץ ל-Tuta
+
+composer-tuta-password-caption = נמענים בלי Tuta קוראים את ההודעה ב-Tuta עם הסיסמה הזו. מסרו להם את הסיסמה בדרך אחרת.
+
+composer-tuta-summary-password = מוגנת בסיסמה לנמענים מחוץ ל-Tuta

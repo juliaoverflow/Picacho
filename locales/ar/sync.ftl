@@ -486,24 +486,17 @@ sync-jmap-the-server-didnt-take-the-data = لم يقبل الخادم البيا
 sync-jmap-the-server-didnt-say-where-it = لم يذكر الخادم أين حفظ البيانات.
 sync-jmap-the-servers-data-isnt-base64 = بيانات الخادم ليست base64.
 sync-jmap-the-servers-data-doesnt-match-its = بيانات الخادم لا تطابق ملخّصها؛ فقد تغيّرت في الطريق.
-sync-jmap-this-jmap-server-cant-say-what = لا يستطيع خادم JMAP هذا تحديد ما يستخدم بياناته.
 sync-jmap-this-jmap-server-cant-send-read = لا يستطيع خادم JMAP هذا إرسال إيصالات القراءة.
 sync-jmap-the-server-didnt-send-the-read = لم يرسل الخادم إيصال القراءة: { $error }
-sync-jmap-this-jmap-server-cant-read-read = لا يستطيع خادم JMAP هذا قراءة إيصالات القراءة.
 sync-jmap-the-jmap-servers-away-reply-isnt = رد الغياب في خادم JMAP ليس بصيغة يستطيع Picacho قراءتها.
 sync-jmap-this-jmap-server-doesnt-offer-an = لا يتيح خادم JMAP هذا ردًا تلقائيًا أثناء الغياب.
 sync-jmap-the-server-didnt-save-the-away = لم يحفظ الخادم رد الغياب: { $error }
-sync-jmap-this-jmap-server-doesnt-report-storage = لا يبلّغ خادم JMAP هذا عن التخزين.
 sync-jmap-this-jmap-server-doesnt-push-changes = لا يدفع خادم JMAP هذا التغييرات.
 sync-jmap-the-jmap-event-stream-answered = ردّ تدفق أحداث JMAP بالرمز { $status }.
 sync-jmap-the-jmap-event-stream-sent-more = أرسل تدفق أحداث JMAP أكثر مما يمكن أن يكون حدثًا.
 sync-jmap-this-jmap-server-doesnt-offer-server = لا يتيح خادم JMAP هذا عوامل تصفية الخادم (JMAP for Sieve Scripts).
 sync-jmap-the-jmap-servers-filter-scripts-arent = سكربتات عوامل التصفية في خادم JMAP ليست بصيغة يستطيع Picacho قراءتها.
 sync-jmap-these-filters-are-larger-than-the = عوامل التصفية هذه أكبر مما يحتفظ به الخادم ({ $most } بايتًا على الأكثر). أزل بعض القواعد.
-sync-jmap-a-filter-script-named-is-already = يوجد بالفعل على الخادم سكربت عوامل تصفية باسم «{ $name }».
-sync-jmap-the-server-didnt-rename-the-filters = لم يعد الخادم تسمية عوامل التصفية: { $error }
-sync-jmap-these-are-the-filters-in-use = هذه عوامل التصفية قيد الاستخدام؛ أوقفها قبل إزالتها.
-sync-jmap-the-server-didnt-remove-the-filters = لم يزل الخادم عوامل التصفية: { $error }
 sync-jmap-this-server-takes-filter-names-of = يقبل هذا الخادم أسماء عوامل تصفية تصل إلى { $most } بايتًا.
 sync-jmap-the-filter-server-rejected-the-filters = رفض خادم عوامل التصفية عوامل التصفية: { $error }
 sync-jmap-the-server-keeps-at-most-filter = يحتفظ الخادم بـ { $most } سكربتات عوامل تصفية على الأكثر، ولديه هذا العدد. أزل واحدًا أولًا.
@@ -522,7 +515,6 @@ sync-jmap-this-account-is-shared-with-you = هذا الحساب مشترك مع�
 sync-jmap-the-jmap-server-cant-say-what = لا يستطيع خادم JMAP تحديد ما تغيّر ({ $method })، لذا يُقرأ كل شيء مرة أخرى.
 sync-jscal-this-jmap-server-has-no-calendars = ليس لخادم JMAP هذا تقويمات.
 sync-jscal-this-jmap-server-doesnt-keep-those = لا يحتفظ خادم JMAP هذا بتلك.
-sync-jscal-the-server-didnt-copy = لم ينسخ الخادم { $id }: { $error }
 sync-jscal-only-calendars-and-address-books-are = التقويمات ودفاتر العناوين وحدها تُشارَك بهذه الطريقة.
 sync-jscal-the-server-didnt-share-it = لم يشاركه الخادم: { $error }
 sync-jscal-this-jmap-server-has-no-directory = ليس لخادم JMAP هذا دليل للأشخاص.
@@ -531,7 +523,6 @@ sync-jscal-not-an-id-the-server-gave = ذلك ليس معرّفًا أعطاه �
 sync-jscal-address-books-have-no-free-busy = تُشارَك دفاتر العناوين للقراءة، أو للقراءة والكتابة؛ أما متاح/مشغول فللتقويم.
 sync-jscal-the-server-no-longer-has-it = لم يعد الخادم يملكه. اقرأ تقويماتك أو دفاتر عناوينك مرة أخرى.
 sync-jscal-its-yours-already = إنه لك بالفعل: شاركه مع شخص آخر.
-sync-jscal-the-server-didnt-change-it = لم يغيّره الخادم: { $error }
 sync-jscal-the-server-didnt-change-the-event = لم يغيّر الخادم الحدث: { $error }
 sync-jscal-the-server-didnt-add-the-event = لم يضف الخادم الحدث: { $error }
 sync-jscal-the-server-didnt-say-which-event = لم يذكر الخادم أي حدث أضافه.
@@ -1094,6 +1085,11 @@ sync-ical-in-the-calendar = { $calendar ->
     [japanese] في التقويم الياباني
     [roc] في تقويم مينغو
     [julian] في التقويم اليولياني
+    [islamic] في التقويم الهجري
+    [islamic-civil] في التقويم الهجري
+    [islamic-tbla] في التقويم الهجري
+    [islamic-rgsa] في التقويم الهجري
+    [islamic-umalqura] في التقويم الهجري (أم القرى)
    *[other] في تقويم { $calendar }
 }
 sync-caldav-this-calendar-cant-repeat-events-in = لا يستطيع هذا التقويم تكرار الأحداث بحسب تقويم { $calendar }.
@@ -1203,7 +1199,6 @@ sync-tuta-tuta-doesnt-accept-this-version = لا تقبل Tuta هذا الإصد
 sync-tuta-tuta-says-this-account-cant = تقول Tuta إن هذا الحساب لا يمكن استخدامه الآن.
 sync-tuta-tuta-didnt-accept-that-email = لم تقبل Tuta عنوان البريد وكلمة المرور هذين.
 sync-tuta-this-sign-in-has-ended = انتهى تسجيل الدخول هذا. ابدأ من جديد.
-sync-tuta-this-account-asks-for-a-security = يطلب هذا الحساب مفتاح أمان، ولا يستطيع Picacho استخدامه مع Tuta. أضف تطبيق مصادقة في إعدادات Tuta.
 sync-tuta-enter-the-code-from-your = أدخل الرمز من تطبيق المصادقة.
 sync-tuta-tuta-didnt-accept-that-code = لم تقبل Tuta هذا الرمز. أدخل الرمز الحالي.
 sync-tuta-this-tuta-account-has-no = لا يحتوي حساب Tuta هذا على صندوق بريد.
@@ -1222,3 +1217,454 @@ sync-tuta-that-calendar-no-longer-exists = لم يعد ذلك التقويم م�
 sync-tuta-the-event-couldnt-be-read = تعذّرت قراءة الحدث.
 
 sync-tuta-only-shares-with-tuta-users = { $address } ليس عنوان Tuta. تشارك Tuta التقاويم مع مستخدمي Tuta فقط.
+
+sync-fido-use-a-security-key-here = استخدم مفتاح أمان هنا.
+
+sync-ical-travel-time = وقت التنقل
+
+sync-ical-travel-minutes = { $minutes } د
+
+sync-ical-location-reminders = تذكيرات في مكان
+
+sync-ical-on-arriving = عند الوصول إلى { $places }
+
+sync-ical-on-leaving = عند مغادرة { $places }
+
+sync-ical-on-connecting = عند الاتصال بالسيارة
+
+sync-ical-on-disconnecting = عند مغادرة السيارة
+
+sync-ical-reminder = تذكير
+
+sync-ical-formatted-notes = ملاحظات منسّقة
+
+sync-ical-not-a-description = هذا العنوان لا يعطي وصفًا لعرضه.
+
+sync-imap-preauth-before-starttls = تخطّى خادم IMAP‏ STARTTLS ‏(PREAUTH)، فأغلق Picacho الاتصال غير المشفّر
+
+sync-imap-context-no-result = لم يرسل خادم IMAP نتيجة لبحث يُبقيه محدّثًا
+
+sync-imap-context-invalid-update = تحديث بحث IMAP غير صالح
+
+sync-jmap-this-server-cant-sort-mail-so = لا يستطيع هذا الخادم فرز البريد بهذه الطريقة.
+
+sync-jmap-this-folder-is-no-longer-on = لم يعد هذا المجلد على الخادم.
+
+sync-jmap-this-jmap-server-doesnt-share-folders = لا يشارك خادم JMAP هذا المجلدات: ليس لديه دليل أشخاص.
+
+sync-jmap-the-server-didnt-share-the-folder = لم يشارك الخادم المجلد: { $error }
+
+sync-jmap-this-jmap-server-takes-no-uploads = لا يقبل خادم JMAP هذا الرفع.
+
+sync-jmap-this-jmap-server-offers-no-downloads = لا يوفّر خادم JMAP هذا التنزيل.
+
+sync-jmap-this-jmap-server-keeps-no-files = لا يحتفظ خادم JMAP هذا بالملفات.
+
+sync-jmap-the-server-didnt-keep-the-file = لم يحتفظ الخادم بالملف: { $error }
+
+sync-jmap-the-server-has-no-place-for-files = ليس لدى الخادم مجلد يمكن لـ Picacho وضع الملفات فيه.
+
+sync-jmap-this-jmap-server-doesnt-snooze = لا يؤجّل خادم JMAP هذا البريد بنفسه.
+
+sync-jmap-the-server-didnt-snooze = لم يؤجّل الخادم الرسالة: { $error }
+
+sync-jmap-it-changed-on-the-server-meanwhile = تغيّر على الخادم في هذه الأثناء. ألقِ نظرة عليه مجددًا وحاول مرة أخرى.
+
+sync-jscal-task-lists-have-no-free-busy = تُشارك قوائم المهام للقراءة، أو للقراءة والكتابة؛ أما الفراغ/الانشغال فللتقويم.
+
+sync-jscal-enter-an-email-address = أدخل عنوان بريد إلكتروني.
+
+sync-jscal-the-server-didnt-add-the-invitation-address = لم يضف الخادم العنوان: { $error }
+
+sync-jscal-the-server-didnt-change-the-invitation-address = لم يغيّر الخادم العنوان: { $error }
+
+sync-jscal-the-server-didnt-remove-the-invitation-address = لم يزل الخادم العنوان: { $error }
+
+sync-jscal-a-shared-calendar-cant-be-the-default = لا يمكن أن يكون التقويم المشارَك معك تقويمك الافتراضي على الخادم.
+
+sync-jscal-the-server-didnt-keep-the-default = لم يحتفظ الخادم بالإعداد الافتراضي: { $error }
+
+sync-oauth-dav-the-servers-sign-in-settings-must-be-https = يجب قراءة إعدادات تسجيل الدخول للخادم عبر https.
+
+sync-oauth-dav-the-servers-sign-in-settings-are-for-another = إعدادات تسجيل الدخول للخادم تخص خادمًا آخر.
+
+sync-oauth-dav-the-server-doesnt-take-tokens-picacho-sends = لا يقبل الخادم رموز تسجيل الدخول بالطريقة التي يرسلها بها Picacho.
+
+sync-oauth-dav-doesnt-offer-browser-sign-in = لا يوفّر { $host } تسجيل الدخول عبر المتصفح. استخدم كلمة مرور بدلًا من ذلك.
+
+sync-oauth-dav-doesnt-let-apps-register = لا يسمح تسجيل الدخول في الخادم بتسجيل التطبيقات. استخدم كلمة مرور بدلًا من ذلك.
+
+sync-oauth-dav-sign-in-to-the-server-again = انتهت صلاحية تسجيل دخولك. سجّل الدخول إلى الخادم مرة أخرى.
+
+sync-proton-kt-data-old = بيانات Key Transparency في هذا الإصدار من { $date }، قديمة جدًا للمقارنة. حدّث Picacho.
+
+sync-proton-kt-recipient-failed = { $count ->
+    [one] لم تُرسل: تعذّر على Key Transparency التحقق من المفاتيح التي قدّمها Proton لـ { $address } ({ $why }).
+   *[other] لم تُرسل: تعذّر على Key Transparency التحقق من المفاتيح التي قدّمها Proton لـ { $address } و{ $count } آخرين ({ $why }).
+}
+
+sync-proton-pin-mismatch = ردّ { $host } بشهادة ليست من Proton، فلم يتصل Picacho. قد يكون شيء على هذه الشبكة يقرأ اتصالاتك. ({ $why })
+
+sync-sasl-no-sign-in-can-act-as = لا يوفّر { $host } طريقة تسجيل دخول تستطيع التصرف باسم { $name }.
+
+sync-proton-calendar-not-a-repeat = لا يتكرر هذا الحدث في ذلك الوقت.
+
+sync-proton-share-not-an-address = { $address } ليس عنوان بريد إلكتروني.
+
+sync-proton-share-purpose-too-long = اجعل التسمية في حدود { $most } حرفًا.
+
+sync-proton-share-only-your-own = يمكن مشاركة تقاويم Proton الخاصة بك فقط أو إنشاء روابط لها.
+
+sync-proton-share-not-with-yourself = هذا أحد عناوينك.
+
+sync-proton-share-too-many = يمكن مشاركة تقويم Proton مع { $most } أشخاص كحد أقصى.
+
+sync-proton-share-not-a-proton-user = { $address } ليس مستخدم Proton. تقاويم Proton تُشارك مع مستخدمي Proton فقط.
+
+sync-proton-share-too-many-links = يمكن أن يكون لتقويم Proton { $most } روابط كحد أقصى.
+
+sync-proton-busy-bad-range = الفترة المطلوبة تنتهي قبل أن تبدأ.
+
+sync-proton-group-needs-a-name = أعطِ المجموعة اسمًا.
+
+sync-proton-group-name-too-long = اجعل اسم المجموعة في حدود { $most } حرفًا.
+
+sync-proton-group-not-a-contact = يحتفظ Proton بالمجموعات منفصلة عن جهات الاتصال. أنشئ جهة اتصال جديدة للمجموعة.
+
+sync-proton-group-gone = لم تعد هذه المجموعة موجودة لدى Proton. أعد قراءة جهات اتصالك.
+
+sync-proton-group-exists = توجد بالفعل مجموعة باسم { $name }.
+
+sync-proton-group-only-proton-contacts = يمكن أن تضم مجموعة Proton جهات اتصال Proton الخاصة بك فقط.
+
+sync-proton-group-not-changed = لم يغيّر Proton المجموعة: { $message }
+
+sync-ical-numbered-month = { $leap ->
+    [yes] الشهر الكبيس { $month }
+   *[no] الشهر { $month }
+}
+
+sync-ical-skip = { $skip ->
+    [backward] (أبكر عندما لا يوجد التاريخ)
+   *[forward] (أحدث عندما لا يوجد التاريخ)
+}
+
+sync-dav-server-not-kept = لا تُحفظ الخصائص هنا.
+
+sync-dav-server-gone = لم يعد هذا العنصر موجودًا.
+
+sync-dav-server-not-bound = لا يمكن وضع العناصر في أكثر من مجموعة واحدة هنا.
+
+sync-dav-server-sharing-off = لا يُسمح للتطبيقات بمشاركة المجموعات. فعّل ذلك في إعدادات Picacho.
+
+sync-dav-server-no-free-busy = لا يُجاب هنا عن أوقات الفراغ والانشغال.
+
+sync-dav-server-no-attachments = لا تُحفظ هنا ملفات للعناصر.
+
+sync-dav-server-items-only = تُنسخ العناصر وتُنقل وتُربط فقط. تبقى التقاويم ودفاتر العناوين حيث هي.
+
+sync-tuta-no-security-key-picacho-can-use = لا يمكن استخدام أي من مفاتيح الأمان لهذا الحساب هنا. وافق على تسجيل الدخول على جهاز آخر بدلًا من ذلك.
+
+sync-tuta-tuta-didnt-accept-that-security-key = لم يقبل Tuta مفتاح الأمان هذا.
+
+sync-tuta-not-approved-in-time = لم تتم الموافقة على تسجيل الدخول في الوقت المناسب. حاول مرة أخرى.
+
+sync-tuta-the-sign-in-was-declined = رُفض تسجيل الدخول أو انتهى. ابدأ من جديد.
+
+sync-tuta-shared-folder-fixed = لا يمكن إعادة تسمية مجلدات صندوق البريد المشترك نفسها أو حذفها.
+
+sync-tuta-too-many-rules = يحتفظ Tuta بما لا يزيد على { $most } من قواعد صندوق الوارد.
+
+sync-tuta-cant-leave-own-calendar = هذا التقويم لك. احذفه بدلًا من ذلك.
+
+sync-tuta-list-not-an-address = { $address } ليس عنوان بريد إلكتروني.
+
+sync-tuta-list-too-long = تضم قائمة جهات الاتصال { $most } عنوانًا كحد أقصى.
+
+sync-tuta-list-name-it = أعطِ قائمة جهات الاتصال اسمًا.
+
+sync-tuta-list-gone = لم تعد قائمة جهات الاتصال هذه موجودة.
+
+sync-tuta-list-read-only = شورِكت معك قائمة جهات الاتصال هذه للقراءة فقط.
+
+sync-tuta-template-name-it = أعطه عنوانًا.
+
+sync-tuta-template-too-long = طويل جدًا بحيث لا يمكن حفظه لدى Tuta.
+
+sync-tuta-template-tag = لا يمكن أن يحتوي الاختصار على مسافات، وحدّه الأقصى 64 حرفًا.
+
+sync-tuta-template-language = استخدم رمز لغة مثل en أو de، مرة واحدة لكل منها.
+
+sync-tuta-template-write-it = اكتب نصه أولًا.
+
+sync-tuta-template-gone = لم يعد موجودًا لدى Tuta.
+
+sync-tuta-template-group-gone = لم تعد مجموعة القوالب هذه موجودة.
+
+sync-tuta-template-read-only = شورِكت معك مجموعة القوالب هذه للقراءة فقط.
+
+sync-proton-address-invalid = هذا ليس عنوانًا صالحًا.
+
+sync-proton-already-sent = أرسل Proton هذه الرسالة بالفعل.
+
+sync-proton-color-invalid = اختر لونًا مثل #3366ff.
+
+sync-proton-domain-invalid = هذا ليس اسم نطاق صالحًا.
+
+sync-proton-eo-too-large = هذه الرسالة المحمية بكلمة مرور كبيرة جدًا بحيث لا تُفتح هنا.
+
+sync-proton-eo-unreadable = تعذّرت قراءة هذه الرسالة المحمية بكلمة مرور.
+
+sync-proton-expiration-too-soon = اختر انتهاء صلاحية بعد 15 دقيقة على الأقل من الآن.
+
+sync-proton-hint-too-long = اجعل تلميح كلمة المرور أقل من { $most } حرفًا.
+
+sync-proton-import-host-invalid = هذا ليس اسم خادم صالحًا.
+
+sync-proton-import-refused = لم يبدأ Proton الاستيراد.
+
+sync-proton-no-such-recipient = { $address } غير موجود.
+
+sync-proton-password-too-short = استخدم كلمة مرور من { $least } أحرف على الأقل.
+
+sync-proton-reply-too-long = الرد التلقائي طويل جدًا.
+
+sync-proton-schedule-in-the-past = اختر وقتًا في المستقبل.
+
+sync-proton-signature-too-long = التوقيع طويل جدًا.
+
+sync-proton-undo-too-late = فات أوان التراجع: أُرسلت الرسالة.
+
+sync-proton-wrong-password = كلمة المرور خاطئة.
+
+sync-proton-sieve-problem = السطر { $line }، العمود { $column }: { $message }
+
+sync-proton-security-needs-password = يطلب Proton كلمة مرورك لهذا. اكتبها في حقل كلمة المرور وحاول مرة أخرى.
+
+sync-proton-security-wrong-password = لم يقبل Proton كلمة المرور هذه.
+
+sync-proton-security-needs-code = يطلب Proton الرمز من تطبيق المصادقة لهذا. اكتبه بجانب كلمة المرور وحاول مرة أخرى.
+
+sync-proton-security-no-such-level = هذا ليس إعدادًا لسجل تسجيل الدخول.
+
+sync-proton-security-not-this-session = هذه جلسة Picacho نفسه. أزل الحساب لإنهائها.
+
+sync-proton-security-no-such-session = لم تعد تلك الجلسة موجودة.
+
+sync-proton-security-no-such-address = لم يعد هذا العنوان تابعًا لهذا الحساب.
+
+sync-proton-security-key-not-usable = لا يستطيع Picacho استخدام ذلك المفتاح. افتح قفله أولًا في إعدادات Proton.
+
+sync-proton-security-compromised-not-primary = لا يمكن أن يكون المفتاح الموسوم كمخترق هو المفتاح الأساسي.
+
+sync-proton-security-primary-stays = لا يمكن وسم المفتاح الأساسي أو حذفه. اجعل مفتاحًا آخر أساسيًا أولًا.
+
+sync-proton-security-not-a-private-key = الصق مفتاح OpenPGP خاصًا بصيغة armored.
+
+sync-proton-security-key-passphrase-wrong = عبارة المرور هذه لا تفتح قفل المفتاح.
+
+sync-proton-security-key-unreadable = تعذّرت قراءة المفتاح: { $why }
+
+sync-proton-security-encryption-fixed = لا يسمح Proton بتغيير تشفير هذا العنوان.
+
+sync-proton-aliases-pass-has-no-pgp = ليس لأسماء Proton Pass المستعارة إعداد PGP: يُحفظ بريدها مشفّرًا في صندوق بريد Proton الخاص بك.
+
+sync-proton-drive-no-such-item = لم يعد هذا العنصر في Proton Drive.
+
+sync-proton-drive-bad-name = لا يمكن استخدام هذا الاسم في Proton Drive.
+
+sync-proton-drive-not-a-file = يمكن رفع الملفات فقط.
+
+sync-proton-drive-download-failed = فشل التنزيل.
+
+sync-proton-drive-damaged = وصل الملف تالفًا، لذا لم يُحفظ.
+
+sync-proton-pass-vault = الخزنة
+
+sync-proton-pass-username = اسم المستخدم
+
+sync-proton-pass-email = البريد الإلكتروني
+
+sync-proton-pass-password = كلمة المرور
+
+sync-proton-pass-passkeys = مفاتيح المرور
+
+sync-proton-pass-cardholder = حامل البطاقة
+
+sync-proton-pass-card-number = رقم البطاقة
+
+sync-proton-pass-expires = تاريخ الانتهاء
+
+sync-proton-pass-security-code = رمز الأمان
+
+sync-proton-pass-pin = PIN
+
+sync-proton-pass-full-name = الاسم الكامل
+
+sync-proton-pass-phone = الهاتف
+
+sync-proton-pass-birthdate = تاريخ الميلاد
+
+sync-proton-pass-organization = المؤسسة
+
+sync-proton-pass-address = العنوان
+
+sync-proton-pass-postal-code = الرمز البريدي
+
+sync-proton-pass-city = المدينة
+
+sync-proton-pass-region = الولاية أو المنطقة
+
+sync-proton-pass-country = البلد
+
+sync-proton-pass-company = الشركة
+
+sync-proton-pass-job-title = المسمى الوظيفي
+
+sync-proton-pass-website = الموقع
+
+sync-proton-pass-social-security = رقم الضمان الاجتماعي
+
+sync-proton-pass-passport = رقم جواز السفر
+
+sync-proton-pass-license = رقم الرخصة
+
+sync-proton-pass-public-key = المفتاح العام
+
+sync-proton-pass-private-key = المفتاح الخاص
+
+sync-proton-pass-network = الشبكة
+
+sync-proton-pass-alias = اسم مستعار
+
+sync-proton-pass-too-long = طويل جدًا بحيث لا يمكن حفظه.
+
+sync-proton-pass-needs-title = أعطه عنوانًا.
+
+sync-proton-pass-no-such-item = لم يعد هذا العنصر في Proton Pass.
+
+sync-proton-pass-change-in-pass = غيّر هذا النوع من العناصر في Proton Pass.
+
+sync-tuta-bad-calendar-address = هذا ليس عنوان تقويم يستطيع Picacho قراءته.
+
+sync-tuta-calendar-name-too-long = أعطِ التقويم اسمًا أقصر.
+
+sync-tuta-too-many-reminders = يحتفظ التقويم بـ 10 تذكيرات افتراضية كحد أقصى.
+
+sync-tuta-not-a-domain = { $domain } ليس اسم نطاق.
+
+sync-tuta-not-an-alias = لا يمكن أن يبدأ عنوان بـ { $local }. استخدم الحروف والأرقام والنقاط والواصلات والشرطات السفلية.
+
+sync-tuta-alias-not-available = { $address } غير متاح.
+
+sync-tuta-no-more-aliases = ليس في باقة Tuta الخاصة بك المزيد من الأسماء المستعارة.
+
+sync-tuta-primary-stays = لا يمكن إيقاف العنوان الأساسي.
+
+sync-tuta-name-too-long = استخدم اسمًا أقصر.
+
+sync-tuta-name-the-signature = أعطِ التوقيع اسمًا.
+
+sync-tuta-signature-too-long = هذا التوقيع طويل جدًا.
+
+sync-tuta-choose-a-signature = اختر توقيعًا للبريد الجديد.
+
+sync-tuta-bad-reminder = يحتفظ Tuta بالتذكيرات بعدد صحيح من الدقائق قبل البدء.
+
+sync-tuta-password-too-short = استخدم كلمة مرور من { $least } أحرف على الأقل.
+
+sync-tuta-password-too-long = كلمة المرور هذه طويلة جدًا.
+
+sync-tuta-recipient-keys-changed = لم يُرسل شيء. تغيّرت مفاتيح هؤلاء المستلمين منذ أن فحصتها: { $addresses }
+
+sync-tuta-message-too-large = هذه الرسالة كبيرة جدًا بالنسبة إلى Tuta.
+
+sync-tuta-too-many-failed-sends = فشلت عمليات إرسال كثيرة جدًا. حاول لاحقًا.
+
+sync-tuta-no-passwords-from-shared = لا يمكن لصندوق بريد مشترك إرسال بريد محمي بكلمة مرور. أزل كلمة المرور، أو أرسل من عنوانك الخاص.
+
+sync-tuta-too-late-to-take-back = فات الأوان: أرسله Tuta بالفعل.
+
+sync-tuta-wrong-external-password = لم يقبل Tuta كلمة المرور هذه.
+
+sync-tuta-link-outdated = هذا الرابط قديم. افتح أحدث رابط وصلك.
+
+sync-tuta-not-a-protected-link = هذا ليس رابطًا إلى رسالة Tuta محمية بكلمة مرور.
+
+sync-tuta-drive-none = ليس لحساب Tuta هذا Tuta Drive.
+
+sync-tuta-drive-unreadable = تعذّر فك تشفير مجلدات Tuta Drive.
+
+sync-tuta-drive-too-large = يستطيع Picacho رفع ملفات حتى 256 ميغابايت إلى Tuta Drive.
+
+sync-tuta-drive-link-password-empty = اكتب كلمة مرور للروابط.
+
+sync-tuta-drive-link-password-invalid = استخدم كلمة مرور رابط أقصر، دون علامات جدولة أو فواصل أسطر.
+
+sync-proton-kt-key-failed = تعذّر على Key Transparency التحقق من المفاتيح التي قدّمها Proton لـ { $address } ({ $why }).
+
+sync-proton-drive-cant-move-there = يمكن نقل العناصر إلى مجلد آخر في القرص نفسه فقط.
+
+sync-proton-pass-totp = سرّ رمز الاستخدام الواحد
+
+sync-proton-pass-bad-date = اكتب التاريخ بصيغة YYYY-MM-DD.
+
+sync-proton-pass-bad-totp = هذا ليس سرّ رمز استخدام واحد ولا عنوان otpauth://.
+
+sync-proton-pass-file-too-large = هذا الملف كبير جدًا بحيث لا يمكن تنزيله هنا.
+
+sync-tuta-label-name = اكتب اسم وسم بدون «/».
+
+sync-tuta-not-a-label = هذا مجلد وليس وسمًا.
+
+sync-tuta-label-exists = يوجد بالفعل وسم باسم { $name }.
+
+sync-tuta-other-mailbox = يمكن نقل المجلد داخل صندوق بريده فقط.
+
+sync-tuta-folder-holds-no-folders = لا يمكن لذلك المجلد أن يضم مجلدات أخرى.
+
+sync-tuta-unsubscribe-link = رابط إلغاء الاشتراك هذا ليس رابط ويب آمنًا.
+
+sync-tuta-too-many-reported = أبلغ عن رسائل أقل في المرة الواحدة.
+
+sync-tuta-this-session = تلك جلسة Picacho نفسه. أزل الحساب لإنهائها.
+
+sync-tuta-wrong-password = كلمة المرور خاطئة.
+
+sync-tuta-code-doesnt-match = الرمز غير مطابق. تحقق من المفتاح في تطبيقك وحاول مرة أخرى.
+
+sync-tuta-identity-key-not-made = لم يحتفظ Tuta بمفتاح الهوية الجديد. حاول مرة أخرى.
+
+sync-tuta-not-an-address = أدخل عنوان بريد إلكتروني واحدًا.
+
+sync-tuta-fingerprint-changed = تغيّر المفتاح أثناء مقارنتك له. ابحث عنه مرة أخرى.
+
+sync-tuta-no-identity-key = ليس لدى Tuta مفتاح هوية لـ { $address }.
+
+sync-caldav-journal-not-repeating = هذه الملاحظة لا تتكرر.
+
+sync-dav-sharing-the-server-didnt-share-it = لم يغيّر الخادم من تُشارَك معه.
+
+sync-dav-sharing-invitation-gone = لم تعد تلك الدعوة على الخادم.
+
+sync-dav-sharing-the-server-didnt-take-the-answer = لم يقبل الخادم ردك.
+
+sync-dav-sharing-invited = { $name } (مدعو)
+
+sync-dav-sharing-declined = { $name } (رفض)
+
+sync-dav-sharing-unknown = { $name } (غير معروف للخادم)
+
+sync-dav-sharing-free-busy-isnt-shared-here = يشارك هذا الخادم التقاويم للقراءة أو التغيير، وليس للفراغ/الانشغال فقط.
+
+sync-dav-push-the-push-couldnt-be-read = تعذّرت قراءة إشعار الدفع من خادم التقويم.
+
+sync-dav-push-the-server-didnt-subscribe = لم يشترك الخادم في إشعارات الدفع.
+
+sync-caldav-proxy-the-server-has-no-delegates = ليس لدى خادم التقويم هذا مفوَّضون.
+
+sync-caldav-proxy-not-your-own-delegate = لا يمكنك أن تكون مفوَّضًا عن نفسك.
+
+sync-caldav-proxy-the-server-didnt-change-it = لم يغيّر الخادم مفوَّضيك.
+
+sync-dav-edit-that-collection-has-it-already = موجود فيها بالفعل.

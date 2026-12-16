@@ -40,3 +40,45 @@ jmap-extras-asking-the-tracking-servers = 追跡したサーバーに問い合�
 jmap-extras-no-tracking-server-knows-of-it = まだどの追跡サーバーもこのメッセージを把握していません。
 
 jmap-extras-tracked-by = { $status }（{ $server }）
+
+jmap-extras-edit = 編集
+
+jmap-extras-save = 保存
+
+jmap-extras-cancel = キャンセル
+
+jmap-extras-name = 名前
+
+jmap-extras-reply-to = 返信先
+
+jmap-extras-bcc = Bcc
+
+jmap-extras-signature-as-text = 署名（プレーンテキスト）
+
+jmap-extras-signature-as-html = 署名（HTML）
+
+jmap-extras-too-many-addresses = アドレスは最大 { $most } 件までです。
+
+jmap-extras-replies-to = 返信先: { $list }
+
+jmap-extras-copies-to = Bcc: { $list }
+
+jmap-extras-signs = 署名
+
+jmap-extras-default = 既定
+
+jmap-extras-name-default = { $name }（既定）
+
+jmap-extras-make-default = 既定にする
+
+jmap-extras-addresses-for-invitations = 招待用のアドレス
+
+jmap-extras-addresses-for-invitations-explained = 予定の中で、カレンダーサーバーがあなたのものとして認識しているアドレスです。追加するには、下の欄に入力してください。
+
+jmap-extras-add-address-in-field = 入力欄のアドレスを追加
+
+jmap-extras-delivered = 配信済み
+
+jmap-extras-read = 既読
+
+jmap-extras-kept-in-server-files = サーバーの Mail Attachments に { $name } として保存されています。

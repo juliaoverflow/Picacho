@@ -329,3 +329,49 @@ reader-report-delivered = distribué
 reader-report-quarantined = en quarantaine
 reader-report-rejected = rejeté
 reader-report-more = { $n } de plus non affichés
+
+reader-keep-on-server = Garder sur le serveur
+
+reader-tuta-sender-verified = Tuta a vérifié la clé de l'expéditeur.
+
+reader-tuta-sender-failed = Tuta n'a pas pu vérifier la clé de l'expéditeur.
+
+reader-tuta-sender-downgraded = Chiffrement plus ancien : l'expéditeur n'est pas vérifié.
+
+reader-smime-when-it-arrived = À la réception : { $status }.
+
+reader-smime-state-verified = vérifiée
+
+reader-smime-state-not-valid = non valide
+
+reader-smime-state-not-checked = non vérifiée
+
+reader-smime-checked-at = Vérifiée { $date }.
+
+proton-extras-deletes-itself = Ce message se supprimera pour tous le { $when }.
+
+proton-extras-keep = Conserver
+
+proton-extras-kept = Il ne se supprimera pas.
+
+proton-extras-scheduled = Proton enverra ce message à l'heure prévue.
+
+proton-extras-tuta-scheduled = Tuta enverra ce message à l'heure prévue.
+
+proton-extras-take-back = Rappeler
+
+proton-extras-taken-back = Remis dans les brouillons.
+
+proton-extras-eo-banner = Ce message renvoie à un message protégé par mot de passe.
+
+proton-extras-eo-password = Mot de passe
+
+proton-extras-eo-open = Ouvrir
+
+tuta-report-spam = Signaler comme spam
+
+tuta-report-phishing = Signaler comme hameçonnage
+
+tuta-reported-spam = Signalé à Tuta comme spam.
+
+tuta-reported-phishing = Signalé à Tuta comme hameçonnage.

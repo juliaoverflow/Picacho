@@ -15,6 +15,7 @@ contacts-signed-in-as-read-read-again = { $how ->
         [account] { $user }，透过你的 { $email } 账号 · 上次读取：{ $synced }
         [anonymous] 未登录 · 上次读取：{ $synced }
         [kerberos] 使用 Kerberos · 上次读取：{ $synced }
+        [browser] 通过浏览器登录 · 上次读取：{ $synced }
        *[password] { $user } · 上次读取：{ $synced }
     }
 
@@ -311,3 +312,119 @@ crm-company-no-people = 还没有人
 crm-company-no-mail = 没有往来邮件
 crm-company-no-attachments = 没有共享的附件
 crm-company-no-meetings = 没有与他们的会议
+
+contacts-export-vcard21 = 导出 vCard 2.1…
+
+contacts-labels-hint = 在行首加标签来归类：work: …、home: …、cell: …，首选的用 pref: …
+
+contacts-alt-names = 其他语言的名称
+
+contacts-alt-name-placeholder = sv: Ana Ek
+
+contacts-alt-name-invalid = 请在名称前写上语言代码，例如 sv: { $text }
+
+contacts-role = 角色
+
+contacts-sex = 性别
+
+contacts-sex-placeholder = M、F、O、N 或 U；再加其自述（可选）
+
+contacts-categories = 标签
+
+contacts-category-placeholder = 标签
+
+contacts-langs = 使用的语言
+
+contacts-language-invalid = { $text } 不是语言代码，例如 en 或 de-CH。
+
+contacts-tz = 时区
+
+contacts-tz-placeholder = Europe/Stockholm 或 +01:00（可选）
+
+contacts-geo = 位置
+
+contacts-geo-placeholder = 59.33, 18.07（可选）
+
+contacts-geo-invalid = 请按“纬度, 经度”的格式输入位置。
+
+contacts-keys = 密钥和证书
+
+contacts-key-placeholder = 密钥所在位置：https://…
+
+contacts-key-openpgp = OpenPGP 密钥 { $id }
+
+contacts-key-smime = S/MIME 证书 { $id }
+
+contacts-key-other = 密钥
+
+contacts-key-invalid = { $text } 既不是保存在这里的密钥，也不是地址。
+
+contacts-cal-uris = 日历
+
+contacts-fb-urls = 空闲和忙碌时间
+
+contacts-cal-adr-uris = 邀请的发送位置
+
+contacts-address-placeholder = https://…
+
+contacts-invitations-placeholder = name@example.com
+
+contacts-address-invalid = { $text } 不是地址。
+
+contacts-expertise = 专长
+
+contacts-expertise-placeholder = expert: 化学（beginner、average 或 expert）
+
+contacts-hobbies = 爱好
+
+contacts-hobby-placeholder = high: 帆船（high、medium 或 low）
+
+contacts-interests = 兴趣
+
+contacts-interest-placeholder = medium: 爵士乐（high、medium 或 low）
+
+contacts-directories = 目录
+
+contacts-logo = 标志
+
+contacts-sound = 声音
+
+contacts-media-placeholder = 其地址：https://…
+
+contacts-embedded-image = 名片中保存的图片，{ $size } KB
+
+contacts-embedded-sound = 名片中保存的声音，{ $size } KB
+
+contacts-media-invalid = { $text } 既不是保存在这里的内容，也不是地址。
+
+contacts-pgp = 通过 Proton 加密
+
+contacts-pgp-encrypt = 加密发给对方的邮件
+
+contacts-pgp-sign = 为发给对方的邮件签名
+
+contacts-pgp-scheme = 格式
+
+contacts-pgp-default = Proton 默认
+
+contacts-pgp-always = 始终
+
+contacts-pgp-never = 从不
+
+contacts-pgp-mime = PGP/MIME
+
+contacts-pgp-inline = 内联
+
+contacts-pgp-pinned = 已为对方固定了一个公钥。
+
+contacts-pgp-pins = 加密时会固定 Picacho 所持有的对方公钥。
+
+contacts-tuta-shares-lists = Tuta 与其他 Tuta 用户共享的是联系人列表，而不是你的联系人。
+
+contacts-tuta-list-invitations = 与你共享的联系人列表
+
+contacts-tuta-list-accepted = 已添加联系人列表。
+
+contacts-write-the-servers-address = 请先输入服务器地址。
+
+contacts-sign-in-with-browser = 通过浏览器登录

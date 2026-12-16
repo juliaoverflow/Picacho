@@ -59,3 +59,7 @@ notify-keep-in-touch-one = הגיע הזמן לכתוב אל { $name }
 notify-keep-in-touch-many = { $count } אנשים שכדאי לחזור אליהם
 notify-keep-in-touch-someone = הגיע הזמן לכתוב למישהו שכדאי לשמור איתו על קשר
 notify-contacts = אנשי קשר
+
+notify-dismiss = ביטול
+
+notify-snooze-minutes = נודניק ל-10 דקות

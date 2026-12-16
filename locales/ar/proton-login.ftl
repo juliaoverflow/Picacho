@@ -32,3 +32,17 @@ proton-login-plug-in-your-security-key = وصّل مفتاح الأمان…
 proton-login-the-qr-code-couldnt-be-made = تعذّر إنشاء رمز QR.
 
 proton-login-enter-your-tuta-password = أدخل كلمة مرور Tuta.
+
+proton-login-tuta-code-key-or-approve = أدخل الرمز من تطبيق المصادقة، أو استخدم مفتاح الأمان، أو وافق على تسجيل الدخول في Tuta على جهاز آخر.
+
+proton-login-tuta-code-or-approve = أدخل الرمز من تطبيق المصادقة، أو وافق على تسجيل الدخول في Tuta على جهاز آخر.
+
+proton-login-tuta-key-or-approve = استخدم مفتاح الأمان، أو وافق على تسجيل الدخول في Tuta على جهاز آخر.
+
+proton-login-tuta-approve = وافق على تسجيل الدخول في Tuta على جهاز سجّلت الدخول منه.
+
+proton-login-approve-on-another-device = الموافقة على جهاز آخر
+
+proton-login-approve-it-in-tuta = وافق على تسجيل الدخول في Tuta على جهازك الآخر…
+
+proton-login-waiting-for-approval = بانتظار الموافقة…

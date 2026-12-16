@@ -97,3 +97,5 @@ preview-pdf-password-kept = تُستخدم كلمة المرور لفتح ملف
 preview-pdf-unsupported-encryption = ملف PDF هذا مشفّر بطريقة لا يستطيع Picacho قراءتها.
 preview-pdf-text-progress = جارٍ قراءة نص ملف PDF: الصفحة { $page } من { $count }…
 preview-pdf-no-text = لا يحتوي ملف PDF هذا على نص يمكن قراءته: قد تكون صفحاته صورًا (مسحًا ضوئيًا).
+
+preview-server-couldnt-convert = تعذّر على خادم البريد تحويل هذا الملف للمعاينة.

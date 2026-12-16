@@ -56,3 +56,15 @@ cloud-settings-proton-account-caption = 使用帳號本身的 Proton Drive，並
 cloud-settings-not-allowed = 已設定 { $host }，但你的組織不允許使用：大型附件會以郵件寄出。
 cloud-settings-turned-off-by-organization = 你的組織不允許從雲端儲存空間分享大型附件。
 cloud-settings-limited-by-organization = 你的組織只允許使用此處列出的儲存空間。
+
+cloud-settings-no-tuta-account = 請新增 Tuta 帳號，以使用其 Tuta Drive。
+
+cloud-settings-tuta-account-caption = 使用帳號登入的專屬 Tuta Drive。檔案上傳前會在此裝置上加密；連結的金鑰位於 # 之後。
+
+cloud-settings-link-password-on = 連結需要密碼
+
+cloud-settings-link-password-on-caption = 請透過其他方式把密碼告訴收件者。關閉後，任何拿到連結的人都能開啟檔案。
+
+cloud-settings-link-password = 連結密碼
+
+cloud-settings-needs-link-password = 請輸入連結的密碼。

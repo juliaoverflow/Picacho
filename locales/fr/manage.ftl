@@ -1713,7 +1713,6 @@ manage-delegation-no-shared-list = Seuls les comptes Exchange peuvent lister les
 
 manage-subaddress-refused = Le serveur d’envoi a refusé d’envoyer depuis l’adresse plus { $address }.
 
-manage-calendar-proton-tasks-only-proton = Les tâches dans Proton Drive sont pour les agendas d'un compte Proton.
 manage-calendar-proton-first-list = Tâches
 manage-calendar-proton-tasks-waiting = Les modifications de tâches faites ici n'ont pas encore atteint Proton Drive. Réessayez quand il sera joignable.
 manage-calendar-proton-tasks-turned-off = Activez d'abord les Tâches pour ce compte Proton dans Réglages → Agenda.
@@ -1769,3 +1768,156 @@ manage-mail-move-filters-unsupported = L’un de ces comptes n’a pas de filtre
 manage-mail-move-filters-by-hand = Les filtres du nouveau compte sont écrits à la main. Ajoutez-y ces règles vous-même.
 manage-mail-move-filters-other-app = Le nouveau compte utilise les filtres d’une autre app. Reprenez-les d’abord dans ses réglages de filtres.
 manage-mail-move-filters-failed = Filtres : { $error }
+
+manage-backend-subscribe = modifier l'abonnement à « { $label } »
+
+manage-calendar-only-a-jmap-calendar-server = Seul un serveur d'agenda JMAP garde des adresses pour les invitations.
+
+manage-calendar-edits-this-is-the-only-place-its-in = C'est le seul endroit où il se trouve. Supprimez-le plutôt.
+
+manage-calendar-edits-that-address-book-is-no-longer-here = Ce carnet d'adresses n'est plus ici. Relisez vos contacts.
+
+manage-calendar-edits-that-calendar-cant-take-tasks = Cet agenda ne peut pas accueillir de tâches.
+
+manage-calendar-edits-this-contact-is-no-longer-here = Ce contact n'est plus ici.
+
+manage-calendar-edits-this-note-is-no-longer-here = Cette note n'est plus ici.
+
+manage-calendar-edits-this-server-cant-show-one-contact = Ce serveur ne peut pas afficher un même contact dans plusieurs carnets d'adresses.
+
+manage-calendar-edits-this-cant-be-copied-here = Impossible de copier cet élément avant son enregistrement sur son serveur.
+
+manage-imip-no-task = Ce message ne contient aucune tâche.
+
+manage-imip-task-cancelled = Cette tâche a été annulée.
+
+manage-imip-task-not-in-list = Cette tâche n'est pas dans votre liste de tâches.
+
+manage-imip-answer-sent-task-not-changed = La réponse a été envoyée, mais la liste de tâches n'a pas changé : { $error }
+
+manage-imip-no-note = Ce message ne contient aucune note.
+
+manage-imip-note-cancelled = Cette note a été retirée.
+
+manage-imip-note-not-kept = Cette note n'est pas dans vos notes.
+
+manage-imip-no-free-busy = Ce message ne demande pas de disponibilités.
+
+manage-imip-free-busy-not-from-asker = Cette demande vient de { $from } et non de { $email } ; aucune plage n'a donc été envoyée.
+
+manage-calendar-tuta-was-updated = { $event } a été mis à jour par son organisateur.
+
+manage-detach-tuta-copy-not-filed-yet = Tuta ajoute encore la copie sans pièces jointes, l'original a donc été conservé. Supprimez-le quand la copie apparaîtra.
+
+manage-mailbox-acl-jmap-shares-with-people = Ce serveur partage des dossiers avec les personnes de son annuaire, pas avec tout le monde ni en retirant des droits.
+
+manage-mailbox-acl-no-one-by-that-name = Personne dans l'annuaire du serveur ne s'appelle « { $name } ».
+
+manage-mailbox-acl-more-than-one-by-that-name = Plusieurs personnes s'appellent « { $name } ». Saisissez son adresse.
+
+manage-model-the-act-as-name-cant-contain = Le nom sous lequel agir est trop long ou contient des caractères de contrôle.
+
+manage-contacts-tuta-list-unnamed = Liste sans nom
+
+manage-contacts-tuta-shares-lists = Tuta partage des listes de contacts, pas vos contacts. Partagez plutôt une liste de contacts.
+
+manage-backend-links-need-password = Les liens ont besoin du mot de passe de liens de votre Tuta Drive. Envoyez-le aux destinataires par un autre moyen.
+
+manage-extras-this-server-cant-convert = Ce serveur ne peut pas convertir les pièces jointes.
+
+manage-extras-not-an-imap-link = Ce n'est pas un lien vers une partie sur un serveur IMAP.
+
+manage-extras-this-server-cant-revoke-links = Ce serveur ne peut pas révoquer les liens vers votre messagerie.
+
+manage-extras-this-server-doesnt-let-limits-be-set = Ce serveur ne permet pas de définir des limites de stockage.
+
+manage-extras-relayed-mail-waits = { $count ->
+        [one] { $count } message relayé est conservé ici jusqu'à ce que votre boîte de réception le récupère
+       *[other] { $count } messages relayés sont conservés ici jusqu'à ce que votre boîte de réception les récupère
+    }
+
+manage-cloud-tuta-link-password-missing = Les liens Tuta Drive demandent un mot de passe, mais aucun n'est enregistré. Définissez-le de nouveau dans Réglages → Rédaction → Grosses pièces jointes.
+
+manage-calendar-drive-tasks-only = Les tâches dans Drive concernent les agendas d'un compte Proton ou Tuta.
+
+manage-calendar-tuta-tasks-waiting = Les modifications de tâches faites ici ne sont pas encore arrivées dans Tuta Drive. Réessayez quand il sera joignable.
+
+manage-calendar-tuta-tasks-turned-off = Activez d'abord les tâches pour ce compte Tuta dans Réglages → Agenda.
+
+manage-calendar-tuta-task-too-large = La tâche est trop volumineuse pour être conservée dans Tuta Drive.
+
+manage-dav-server-full = Picacho n'en garde pas davantage pour les applications. Supprimez-en d'abord quelques-uns.
+
+manage-dav-server-no-color = Seuls les agendas ont une couleur.
+
+manage-dav-server-no-calendars = Cette application ne voit aucun agenda.
+
+manage-dav-server-no-such-item = Cet élément n'existe plus.
+
+manage-dav-server-cant-bind = Cet élément ne peut pas aussi figurer dans cette collection.
+
+manage-dav-server-sharing-off = Cette application n'a pas le droit de partager des collections. Activez le partage entre applications dans Réglages → Apps connectées.
+
+manage-tuta-filters-not = un test qui ne correspond pas
+
+manage-tuta-filters-long-value = une valeur de plus de 1 000 caractères
+
+manage-tuta-filters-header = un en-tête sans nom
+
+manage-calendar-tuta-birthdays = Anniversaires
+
+manage-calendar-birthdays-read-only = Les anniversaires viennent de vos contacts. Modifiez-les là-bas.
+
+manage-calendar-proton-shares-to-read-or-change = Proton partage les agendas en lecture ou en modification, pas seulement en disponibilité.
+
+manage-calendar-proton-invited = { $email } (invité)
+
+manage-calendar-tuta-invited = { $email } (invité)
+
+manage-calendar-tuta-invitation-gone = Cette invitation n'existe plus chez Tuta.
+
+manage-calendar-proton-declined = { $email } (a refusé)
+
+manage-calendar-no-public-links = Seuls vos propres agendas Proton ont des liens publics.
+
+manage-jmap-only-imap-accounts-move-to-jmap = Seuls les comptes IMAP passent à JMAP.
+
+manage-jmap-kerberos-accounts-stay-on-imap = Un compte connecté avec Kerberos reste sur IMAP.
+
+manage-jmap-changes-made-offline-wait-for-the-imap-server = Les modifications faites hors ligne attendent encore le serveur IMAP. Réessayez une fois qu'elles seront envoyées.
+
+manage-jmap-the-imap-server-names-no-jmap-server = Le serveur IMAP n'indique aucun serveur JMAP pour cette boîte.
+
+manage-jmap-the-jmap-server-is-elsewhere = Le serveur JMAP qu'il indique, { $host }, n'est pas dans le domaine du serveur IMAP ; votre mot de passe n'y sera donc pas envoyé. Ajoutez-le comme compte JMAP si vous lui faites confiance.
+
+manage-proton-extras-proton-only = Cela ne fonctionne qu'avec les comptes Proton connectés sans Bridge.
+
+manage-proton-extras-no-premium = Votre forfait Proton n'inclut pas de domaine court pour les adresses.
+
+manage-proton-extras-not-eo = Ce n'est pas un lien vers un message Proton protégé par mot de passe.
+
+manage-proton-extras-label-name = Saisissez un nom d'étiquette sans « / ».
+
+manage-proton-extras-proton-place = C'est l'un des dossiers propres à Proton. Il ne peut pas être renommé ni supprimé.
+
+manage-tuta-not-tuta = Cela ne fonctionne qu'avec les comptes Tuta.
+
+manage-tuta-domain-lookup-failed = Tuta n'a pas pu rechercher { $domain }. Réessayez plus tard.
+
+manage-tuta-domain-not-found = Tuta n'a trouvé aucun domaine { $domain }.
+
+manage-tuta-domain-taken = { $domain } est déjà utilisé avec un autre compte Tuta.
+
+manage-tuta-domain-verify = Ajoutez cet enregistrement TXT à { $domain }, puis ajoutez-le de nouveau : { $record }
+
+manage-proton-kt-audit-failed-title = Key Transparency a trouvé un problème avec vos clés
+
+manage-calendar-delegates-are-a-caldav-servers = Les délégués se définissent sur un serveur CalDAV.
+
+manage-calendar-too-many-delegators = Affichez d'abord les agendas de moins de personnes.
+
+manage-calendar-delegated-calendar-isnt-yours = Cet agenda appartient à quelqu'un qui a fait de vous son délégué. Lui seul peut le modifier.
+
+manage-calendar-dav-shared-with-you = { $who } a partagé « { $name } » avec vous. Acceptez-le dans Réglages → Agenda.
+
+manage-calendar-this-calendar-keeps-no-default-reminders = Le serveur de cet agenda ne garde pas de rappels par défaut.

@@ -48,3 +48,7 @@ notify-keep-in-touch-one = 该给 { $name } 写信了
 notify-keep-in-touch-many = 有 { $count } 位需要重新联系
 notify-keep-in-touch-someone = 该给保持联系的人写信了
 notify-contacts = 通讯录
+
+notify-dismiss = 忽略
+
+notify-snooze-minutes = 推迟 10 分钟

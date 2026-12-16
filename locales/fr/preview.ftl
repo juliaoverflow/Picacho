@@ -73,3 +73,5 @@ preview-pdf-password-kept = Le mot de passe sert uniquement à ouvrir ce PDF ici
 preview-pdf-unsupported-encryption = Ce PDF est chiffré d’une façon que Picacho ne sait pas lire.
 preview-pdf-text-progress = Lecture du texte du PDF : page { $page } sur { $count }…
 preview-pdf-no-text = Ce PDF n’a pas de texte lisible : ses pages sont peut-être des images (une numérisation).
+
+preview-server-couldnt-convert = Le serveur de messagerie n'a pas pu convertir ce fichier pour l'aperçu.

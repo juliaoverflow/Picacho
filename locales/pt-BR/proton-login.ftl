@@ -59,3 +59,17 @@ proton-login-plug-in-your-security-key = Conecte sua chave de segurança…
 proton-login-the-qr-code-couldnt-be-made = Não foi possível gerar o código QR.
 
 proton-login-enter-your-tuta-password = Digite sua senha do Tuta.
+
+proton-login-tuta-code-key-or-approve = Digite o código do seu app autenticador, use sua chave de segurança ou aprove o login no Tuta em outro dispositivo.
+
+proton-login-tuta-code-or-approve = Digite o código do seu app autenticador ou aprove o login no Tuta em outro dispositivo.
+
+proton-login-tuta-key-or-approve = Use sua chave de segurança ou aprove o login no Tuta em outro dispositivo.
+
+proton-login-tuta-approve = Aprove o login no Tuta em um dispositivo em que você está conectado.
+
+proton-login-approve-on-another-device = Aprovar em outro dispositivo
+
+proton-login-approve-it-in-tuta = Aprove o login no Tuta no seu outro dispositivo…
+
+proton-login-waiting-for-approval = Aguardando aprovação…

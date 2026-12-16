@@ -337,6 +337,13 @@ manage-calendar-this-event-is-no-longer-in-2 = This event is no longer in your c
 manage-calendar-edits-that-calendar-is-no-longer-here = That calendar is no longer here. Read your calendars again.
 manage-calendar-edits-that-calendar-cant-take-events = That calendar can't take events.
 manage-calendar-edits-this-is-the-only-calendar = This is the only calendar the event is in. Delete the event instead.
+manage-calendar-edits-this-is-the-only-place-its-in = This is the only place it's in. Delete it instead.
+manage-calendar-edits-that-address-book-is-no-longer-here = That address book is no longer here. Read your contacts again.
+manage-calendar-edits-that-calendar-cant-take-tasks = That calendar can't take tasks.
+manage-calendar-edits-this-contact-is-no-longer-here = This contact is no longer here.
+manage-calendar-edits-this-note-is-no-longer-here = This note is no longer here.
+manage-calendar-edits-this-server-cant-show-one-contact = This server can't show one contact in several address books.
+manage-calendar-edits-this-cant-be-copied-here = This can't be copied until it's saved to its server.
 
 manage-calendar-only-the-organizer-sends-the-invitations = Only the organizer sends the invitations.
 
@@ -347,6 +354,17 @@ manage-calendar-this-event-has-no-guests-to = This event has no guests to invite
 manage-calendar-isnt-a-valid-address = “{ $to }” isn't a valid address.
 
 manage-calendar-the-answer-was-sent-but-the = The answer was sent, but the calendar wasn't changed: { $error }
+
+manage-imip-no-task = This message has no task.
+manage-imip-task-cancelled = This task was cancelled.
+manage-imip-task-not-in-list = This task isn't in your task list.
+manage-imip-answer-sent-task-not-changed = The answer was sent, but the task list wasn't changed: { $error }
+manage-imip-no-note = This message has no note.
+manage-imip-note-cancelled = This note was withdrawn.
+manage-imip-note-not-kept = This note isn't in your notes.
+manage-imip-no-free-busy = This message doesn't ask for free and busy times.
+# $from: who sent the message; $email: who the request says is asking
+manage-imip-free-busy-not-from-asker = This request is from { $from }, not { $email }, so no times were sent.
 
 # A guest's answer to your event, from the calendar server.
 manage-calendar-guest-answered = { $answer ->
@@ -361,6 +379,9 @@ manage-calendar-invited-you = { $who } invited you to { $event }.
 manage-calendar-someone-invited-you = Someone invited you to { $event }.
 
 manage-calendar-was-cancelled = { $event } was cancelled.
+
+# The event's organizer changed it; the calendar here took the change.
+manage-calendar-tuta-was-updated = { $event } was updated by its organizer.
 
 # src/manage/compose_assist/mod.rs
 
@@ -559,6 +580,7 @@ manage-detach-remove-attachments = remove attachments
 manage-detach-the-server-kept-the-original-message = The server kept the original message instead of the copy without attachments, so nothing was removed.
 
 manage-detach-the-copy-without-attachments-was-added = The copy without attachments was added, but the original couldn't be removed: both are on the server now. Delete the original yourself.
+manage-detach-tuta-copy-not-filed-yet = Tuta is still adding the copy without attachments, so the original was kept. Delete it once the copy shows up.
 
 manage-detach-the-original-message-was-put-back = The copy without attachments couldn't be added; the original message was put back as it was.
 
@@ -696,7 +718,7 @@ manage-jmap-attachment-not-found = Attachment not found
 
 manage-jmap-enter-a-folder-name-without = Enter a folder name without “/”.
 
-manage-jmap-only-jmap-folders-are-moved-this = Only JMAP folders are moved this way.
+manage-jmap-only-jmap-folders-are-moved-this = Only JMAP and Tuta folders are moved this way.
 
 manage-jmap-a-folder-cant-go-inside-itself = A folder can't go inside itself.
 
@@ -1429,6 +1451,8 @@ manage-contacts-only-accounts-that-use-microsoft = Only Outlook accounts that us
 manage-contacts-exchange-contacts-have-one-address-book = Exchange contacts are kept in one address book here.
 
 manage-contacts-contacts = Contacts
+manage-contacts-tuta-list-unnamed = Unnamed list
+manage-contacts-tuta-shares-lists = Tuta shares contact lists, not your contacts. Share a contact list instead.
 
 manage-contacts-on-this-computer = On this computer
 
@@ -1592,6 +1616,8 @@ manage-backend-shared-as-links = { $count ->
        *[other] { $names } were shared as links.
     }
 
+manage-backend-links-need-password = The links need your Tuta Drive link password. Send it to the recipients another way.
+
 manage-outgoing-cloud-server-said = The cloud storage said: { $message }
 
 manage-outgoing-cloud-sign-in-again = The storage didn’t accept the account’s sign-in: connect it again in Settings → Composing → Large attachments.
@@ -1652,6 +1678,12 @@ manage-extras-not-an-imap-link = This isn't a link to a part on an IMAP server.
 manage-extras-this-server-cant-revoke-links = This server can't revoke links to your mail.
 manage-extras-this-server-doesnt-let-limits-be-set = This server doesn't let you set storage limits.
 manage-extras-relayed-mail-goes-to-an-imap = Relayed mail goes to an IMAP account's inbox.
+# The relay no longer has these messages; Picacho keeps them and puts them
+# in the inbox the next time relayed mail is taken.
+manage-extras-relayed-mail-waits = { $count ->
+        [one] { $count } relayed message is kept here until your inbox takes it
+       *[other] { $count } relayed messages are kept here until your inbox takes them
+    }
 manage-calendar-only-caldav-servers-keep-working-hours = Only CalDAV calendar servers keep working hours here.
 manage-calendar-this-calendar-isnt-shared-from-here = This calendar isn't shared from here: only CalDAV, JMAP, Google, Microsoft 365 and Exchange calendars of your own are.
 manage-calendar-not-someone-to-share-with = That isn't someone to share with.
@@ -1766,6 +1798,8 @@ manage-cloud-icloud-no-link = iCloud didn’t make a link to the file: { $reason
 
 manage-cloud-proton-drive-upload-failed = Proton Drive didn’t take the file
 
+manage-cloud-tuta-link-password-missing = Tuta Drive links need a password, but none is kept. Set it again in Settings → Composing → Large attachments.
+
 # src/manage/vault_keys.rs: the database key wrapped by security keys.
 
 manage-vault-keys-the-local-database-is-locked-with = Picacho's local database is locked with a security key. Plug one in that was set up for it, and touch it.
@@ -1815,11 +1849,14 @@ manage-delegation-no-shared-list = Only Exchange accounts can list the shared ma
 
 manage-subaddress-refused = The outgoing server wouldn't send from the plus address { $address }.
 
-manage-calendar-proton-tasks-only-proton = Tasks in Proton Drive are for a Proton account's calendars.
+manage-calendar-drive-tasks-only = Tasks in Drive are for a Proton or Tuta account's calendars.
 manage-calendar-proton-first-list = Tasks
 manage-calendar-proton-tasks-waiting = Task changes made here haven't reached Proton Drive yet. Try again once it can be reached.
 manage-calendar-proton-tasks-turned-off = Turn on Tasks for this Proton account in Settings → Calendar first.
 manage-calendar-proton-task-too-large = The task is too large to keep in Proton Drive.
+manage-calendar-tuta-tasks-waiting = Task changes made here haven't reached Tuta Drive yet. Try again once it can be reached.
+manage-calendar-tuta-tasks-turned-off = Turn on Tasks for this Tuta account in Settings → Calendar first.
+manage-calendar-tuta-task-too-large = The task is too large to keep in Tuta Drive.
 
 manage-dav-server-policy = Your organization doesn't allow apps to connect to Picacho.
 manage-dav-server-security-keys = Not available while the database opens only with a security key.
@@ -1835,6 +1872,12 @@ manage-dav-server-locked = Picacho is locked. Unlock it to let apps connect.
 manage-dav-server-port-taken = Apps can't connect: the port couldn't be used ({ $error }). Choose another below.
 manage-dav-server-no-such-app = That app was revoked.
 manage-dav-server-not-made = The new calendar or address book couldn't be found after it was made.
+manage-dav-server-full = Picacho keeps no more of these for apps. Remove some first.
+manage-dav-server-no-color = Only calendars have a color.
+manage-dav-server-no-calendars = This app sees no calendar.
+manage-dav-server-no-such-item = That item is no longer there.
+manage-dav-server-cant-bind = That item can't go in this collection too.
+manage-dav-server-sharing-off = This app may not share collections. Turn on sharing between apps in Settings → Connected Apps.
 manage-android-bridge-off = Turn on showing in this phone's apps first.
 manage-android-bridge-wrong-app = That app can't show this collection.
 manage-android-bridge-on-this-phone = On this phone
@@ -1859,6 +1902,9 @@ manage-tuta-filters-header = a header without a name
 
 manage-calendar-tuta-doesnt-send-invitations = Tuta's servers don't send invitations: Picacho emails them from your Tuta address.
 manage-calendar-not-a-tuta-calendar = That isn't a Tuta calendar.
+# The calendar made from a Tuta account's contacts' birthdays
+manage-calendar-tuta-birthdays = Birthdays
+manage-calendar-birthdays-read-only = Birthdays come from your contacts. Change them there.
 manage-contacts-only-tuta-accounts = Only Tuta accounts keep calendars and contacts here this way.
 
 manage-calendar-tuta-shares-to-read-or-change = Tuta shares calendars to read or to change, not free/busy alone.
@@ -1867,6 +1913,7 @@ manage-calendar-proton-shares-to-read-or-change = Proton shares calendars to see
 manage-calendar-proton-invited = { $email } (invited)
 # $email: who a Tuta calendar was shared with, who hasn't answered yet
 manage-calendar-tuta-invited = { $email } (invited)
+manage-calendar-tuta-invitation-gone = That invitation is no longer at Tuta.
 # Someone who declined sharing a Proton calendar
 manage-calendar-proton-declined = { $email } (declined)
 manage-calendar-no-public-links = Only your own Proton calendars have public links.
@@ -1895,5 +1942,17 @@ manage-proton-extras-not-eo = That isn't a link to a password-protected Proton m
 manage-proton-extras-label-name = Type a label name without "/".
 manage-proton-extras-proton-place = This is one of Proton's own folders. It can't be renamed or deleted.
 manage-tuta-not-tuta = This only works with Tuta accounts.
+# $domain: a domain name
+manage-tuta-domain-lookup-failed = Tuta couldn't look up { $domain }. Try again later.
+manage-tuta-domain-not-found = Tuta found no domain { $domain }.
+manage-tuta-domain-taken = { $domain } is already used with another Tuta account.
+# $record: a DNS TXT record's value, such as t-verify=…
+manage-tuta-domain-verify = Add this TXT record to { $domain }, then add it again: { $record }
 
 manage-proton-kt-audit-failed-title = Key Transparency found a problem with your keys
+manage-calendar-delegates-are-a-caldav-servers = Delegates are set on a CalDAV server.
+manage-calendar-too-many-delegators = Show fewer people's calendars first.
+manage-calendar-delegated-calendar-isnt-yours = This calendar belongs to someone who made you their delegate. Only they can change it.
+# $who is the person who shared it, $name the calendar.
+manage-calendar-dav-shared-with-you = { $who } shared “{ $name }” with you. Accept it in Settings → Calendar.
+manage-calendar-this-calendar-keeps-no-default-reminders = This calendar's server keeps no default reminders.

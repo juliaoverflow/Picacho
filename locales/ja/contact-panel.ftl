@@ -50,3 +50,9 @@ contact-panel-signature-updated = 連絡先の { $name } を更新しました�
 contact-panel-signature-banner = 署名内: { $details }
 
 contact-panel-signature-banner-newer = 署名内の新しい情報: { $details }
+
+contact-panel-their-time = 現地時刻 { $time }
+
+contact-panel-keys = { $count ->
+       *[other] 暗号化用の鍵を { $count } 個持っています
+    }

@@ -106,3 +106,7 @@ trust-and-more = 、ほか { $n } 件
 trust-managed-connections = 組織により、接続に対して信頼されています
 trust-managed-smime = 組織により、S/MIME に対して信頼されています
 trust-managed-both = 組織により、接続と S/MIME に対して信頼されています
+
+trust-dane-mismatch = { $host }:{ $port } が、DANE レコードに載っていない証明書を提示したため、接続しませんでした。
+
+trust-dane-records-bogus = { $host }:{ $port } の DANE レコードが DNSSEC の検証に失敗したため、接続しませんでした。

@@ -206,3 +206,49 @@ reader-report-delivered = נמסר
 reader-report-quarantined = בהסגר
 reader-report-rejected = נדחה
 reader-report-more = לא מוצגים: { $n }
+
+reader-keep-on-server = שמירה בשרת
+
+reader-tuta-sender-verified = Tuta אימתה את המפתח של השולח.
+
+reader-tuta-sender-failed = Tuta לא הצליחה לאמת את המפתח של השולח.
+
+reader-tuta-sender-downgraded = הצפנה ישנה יותר: השולח לא אומת.
+
+reader-smime-when-it-arrived = בזמן ההגעה: { $status }.
+
+reader-smime-state-verified = אומתה
+
+reader-smime-state-not-valid = לא תקפה
+
+reader-smime-state-not-checked = לא נבדקה
+
+reader-smime-checked-at = נבדקה { $date }.
+
+proton-extras-deletes-itself = ההודעה הזו תימחק מעצמה אצל כולם ב-{ $when }.
+
+proton-extras-keep = לשמור
+
+proton-extras-kept = היא לא תימחק מעצמה.
+
+proton-extras-scheduled = Proton שולחת את ההודעה הזו בזמן שנקבע.
+
+proton-extras-tuta-scheduled = Tuta שולחת את ההודעה הזו בזמן שנקבע.
+
+proton-extras-take-back = החזרה
+
+proton-extras-taken-back = הוחזרה לטיוטות.
+
+proton-extras-eo-banner = ההודעה הזו מקשרת להודעה מוגנת בסיסמה.
+
+proton-extras-eo-password = סיסמה
+
+proton-extras-eo-open = פתיחה
+
+tuta-report-spam = דיווח על ספאם
+
+tuta-report-phishing = דיווח על פישינג
+
+tuta-reported-spam = דווח ל-Tuta כספאם.
+
+tuta-reported-phishing = דווח ל-Tuta כפישינג.

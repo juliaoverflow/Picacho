@@ -155,3 +155,21 @@ filters-switch-anyway = 仍要切換
 filters-not-made-from-what-was-done-offline = 離線時所做的下列變更未完成：
 filters-dismiss = 關閉
 filters-filters-will-be-saved-on-the-server = 篩選器會在下次連線時儲存到伺服器
+
+filters-switch-to-jmap = 切換到 JMAP
+
+filters-server-reply = 伺服器上設定的自動回覆
+
+filters-server-reply-on = 已開啟。
+
+filters-server-reply-between = 從 { $from } 到 { $until } 開啟。
+
+filters-server-reply-until = 開啟至 { $until }。
+
+filters-server-reply-subject = 主旨：{ $subject }
+
+filters-server-reply-edit-here = 在此編輯
+
+filters-server-reply-turn-off = 關閉
+
+filters-vacation-formatted-kept = 伺服器還保存了一份有格式的版本。你修改文字時，它會隨之更新。

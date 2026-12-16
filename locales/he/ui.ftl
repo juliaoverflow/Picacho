@@ -544,3 +544,7 @@ ui-thats-not-an-address-or-domain = זו אינה כתובת או דומיין.
 ui-text-encoding = קידוד טקסט…
 
 ui-open-your-tuta-account = פתיחת חשבון Tuta שלך
+
+ui-your-own-mailbox = תיבת הדואר שלכם
+
+ui-switching-to-jmap = מעביר את החשבון הזה ל-JMAP…

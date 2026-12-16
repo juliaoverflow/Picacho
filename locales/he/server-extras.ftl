@@ -66,3 +66,29 @@ server-extras-health-weak = אפשר לחזק
 server-extras-health-bad = דורש טיפול
 server-extras-health-absent = לא מוגדר
 server-extras-health-unknown = לא ניתן לבדוק
+
+server-extras-links-to-your-mail = קישורים לדואר שלכם
+
+server-extras-links-caption = קישורים שהשרת יצר כדי ששרתים אחרים יוכלו לקרוא את ההודעות שלכם, למשל לשליחת קבצים מצורפים גדולים. ביטול מפסיק את כולם.
+
+server-extras-revoke-links = ביטול הקישורים
+
+server-extras-links-revoked = כל הקישורים לדואר שלכם בוטלו.
+
+server-extras-storage-limits = מגבלות אחסון
+
+server-extras-storage-limits-caption = כמה דואר השרת שומר עבור החשבון הזה. הקלידו מגבלה חדשה ב-MB, או השאירו ריק לללא מגבלה.
+
+server-extras-no-storage-limits = אין לשרת מגבלות אחסון עבור החשבון הזה.
+
+server-extras-whole-account = החשבון כולו
+
+server-extras-storage-limit-now = { $used } מתוך { $limit }
+
+server-extras-no-storage-limit = ללא מגבלה
+
+server-extras-set-limit = קביעת מגבלה
+
+server-extras-write-a-limit-in-mb = הקלידו את המגבלה כמספר שלם של MB.
+
+server-extras-storage-limit-set = מגבלת האחסון שונתה.

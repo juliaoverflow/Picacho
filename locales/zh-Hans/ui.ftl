@@ -482,3 +482,7 @@ ui-thats-not-an-address-or-domain = 这不是地址或域名。
 ui-text-encoding = 文字编码…
 
 ui-open-your-tuta-account = 打开你的 Tuta 账户
+
+ui-your-own-mailbox = 你自己的邮箱
+
+ui-switching-to-jmap = 正在将此账号切换到 JMAP…

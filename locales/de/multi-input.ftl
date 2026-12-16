@@ -44,3 +44,35 @@ multi-input-member-placeholder = E-Mail-Adresse oder Name
 multi-input-guest-placeholder = name@example.com
 
 multi-input-tag-placeholder = Schlagwort
+
+multi-input-add-alt-name = Namen in anderer Sprache hinzufügen
+
+multi-input-add-category = Schlagwort hinzufügen
+
+multi-input-add-language = Sprache hinzufügen
+
+multi-input-add-key = Schlüssel oder Zertifikat hinzufügen
+
+multi-input-add-expertise = Fachgebiet hinzufügen
+
+multi-input-add-hobby = Hobby hinzufügen
+
+multi-input-add-interest = Interesse hinzufügen
+
+multi-input-add-participant = Person hinzufügen
+
+multi-input-add-place = Ort hinzufügen
+
+multi-input-add-resource = Ausstattung oder Raum hinzufügen
+
+multi-input-add-event-link = Link hinzufügen
+
+multi-input-add-concept = Thema hinzufügen
+
+multi-input-add-group = Gruppe hinzufügen
+
+multi-input-add-relation = Verknüpften Termin hinzufügen
+
+multi-input-add-data = Daten hinzufügen
+
+multi-input-add-nearby = Erinnerung an einem Ort hinzufügen

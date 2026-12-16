@@ -8,6 +8,9 @@ sharing-read = Read
 
 sharing-read-and-write = Read & write
 
+# Access that also lets them invite others
+sharing-read-write-and-share = Read, write & share
+
 # $name: the calendar's or address book's name
 sharing-shared-with = Who can see { $name }
 

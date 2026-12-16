@@ -95,3 +95,7 @@ trust-and-more = ، و{ $n } أخرى
 trust-managed-connections = موثوق بها من مؤسستك للاتصالات
 trust-managed-smime = موثوق بها من مؤسستك لـ S/MIME
 trust-managed-both = موثوق بها من مؤسستك للاتصالات و S/MIME
+
+trust-dane-mismatch = عرض { $host }:{ $port } شهادة لا تذكرها سجلات DANE الخاصة به؛ لم يتم الاتصال.
+
+trust-dane-records-bogus = فشلت سجلات DANE الخاصة بـ { $host }:{ $port } في فحوصات DNSSEC؛ لم يتم الاتصال.

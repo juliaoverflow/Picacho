@@ -965,3 +965,7 @@ ui-thats-not-an-address-or-domain = Isso não é um endereço nem um domínio.
 ui-text-encoding = Codificação de texto…
 
 ui-open-your-tuta-account = Abrir sua conta do Tuta
+
+ui-your-own-mailbox = Sua própria caixa de entrada
+
+ui-switching-to-jmap = Mudando esta conta para JMAP…

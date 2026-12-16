@@ -51,3 +51,10 @@ contact-panel-signature-updated = { $name } atualizado(a) nos Contatos.
 contact-panel-signature-banner = Na assinatura: { $details }
 
 contact-panel-signature-banner-newer = Mais recente na assinatura: { $details }
+
+contact-panel-their-time = { $time } onde estão
+
+contact-panel-keys = { $count ->
+        [one] Tem uma chave para criptografar
+       *[other] Tem { $count } chaves para criptografar
+    }

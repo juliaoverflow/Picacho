@@ -212,3 +212,49 @@ reader-report-delivered = سُلِّم
 reader-report-quarantined = في الحجر
 reader-report-rejected = مرفوض
 reader-report-more = غير معروض: { $n }
+
+reader-keep-on-server = الاحتفاظ على الخادم
+
+reader-tuta-sender-verified = تحقق Tuta من مفتاح المرسل.
+
+reader-tuta-sender-failed = تعذّر على Tuta التحقق من مفتاح المرسل.
+
+reader-tuta-sender-downgraded = تشفير أقدم: المرسل غير متحقق منه.
+
+reader-smime-when-it-arrived = عند الوصول: { $status }.
+
+reader-smime-state-verified = تم التحقق منه
+
+reader-smime-state-not-valid = غير صالح
+
+reader-smime-state-not-checked = لم يُفحص
+
+reader-smime-checked-at = جرى الفحص { $date }.
+
+proton-extras-deletes-itself = ستُحذف هذه الرسالة لدى الجميع في { $when }.
+
+proton-extras-keep = الاحتفاظ بها
+
+proton-extras-kept = لن تُحذف تلقائيًا.
+
+proton-extras-scheduled = يرسل Proton هذه الرسالة في الوقت المجدول.
+
+proton-extras-tuta-scheduled = يرسل Tuta هذه الرسالة في الوقت المجدول.
+
+proton-extras-take-back = استرجاع
+
+proton-extras-taken-back = أُعيدت إلى المسودات.
+
+proton-extras-eo-banner = تشير هذه الرسالة إلى رسالة محمية بكلمة مرور.
+
+proton-extras-eo-password = كلمة المرور
+
+proton-extras-eo-open = فتح
+
+tuta-report-spam = الإبلاغ عن بريد مزعج
+
+tuta-report-phishing = الإبلاغ عن تصيّد احتيالي
+
+tuta-reported-spam = تم الإبلاغ إلى Tuta بأنها بريد مزعج.
+
+tuta-reported-phishing = تم الإبلاغ إلى Tuta بأنها تصيّد احتيالي.

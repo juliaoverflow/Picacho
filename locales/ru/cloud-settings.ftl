@@ -113,3 +113,15 @@ cloud-settings-not-allowed = { $host } настроен, но ваша орга�
 cloud-settings-turned-off-by-organization = Ваша организация не разрешает передавать большие вложения из облачного хранилища.
 
 cloud-settings-limited-by-organization = Ваша организация разрешает только хранилища, перечисленные здесь.
+
+cloud-settings-no-tuta-account = Добавьте аккаунт Tuta, чтобы пользоваться его Tuta Drive.
+
+cloud-settings-tuta-account-caption = Собственный Tuta Drive, через вход в аккаунт. Файлы шифруются на этом устройстве до загрузки; ключ в ссылках стоит после #.
+
+cloud-settings-link-password-on = Для ссылок нужен пароль
+
+cloud-settings-link-password-on-caption = Сообщите пароль получателям другим способом. Выключено: файл откроет любой, у кого есть ссылка.
+
+cloud-settings-link-password = Пароль ссылки
+
+cloud-settings-needs-link-password = Введите пароль для ссылок.

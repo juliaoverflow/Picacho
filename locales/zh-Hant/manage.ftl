@@ -1732,7 +1732,6 @@ manage-delegation-no-shared-list = 只有 Exchange 帳號才能列出你可以�
 
 manage-subaddress-refused = 寄件伺服器拒絕從加號地址 { $address } 傳送。
 
-manage-calendar-proton-tasks-only-proton = Proton Drive 中的任務僅用於 Proton 帳號的行事曆。
 manage-calendar-proton-first-list = 任務
 manage-calendar-proton-tasks-waiting = 在這裡變更的任務尚未寫入 Proton Drive。請在能連線後再試一次。
 manage-calendar-proton-tasks-turned-off = 請先在「設定 → 行事曆」中為此 Proton 帳號開啟「任務」。
@@ -1788,3 +1787,155 @@ manage-mail-move-filters-unsupported = 其中一個帳號沒有伺服器篩選�
 manage-mail-move-filters-by-hand = 新帳號的篩選器是手寫的指令碼。請自行在那裡加入這些規則。
 manage-mail-move-filters-other-app = 新帳號正在執行其他 App 的篩選器。請先在它的篩選器設定中接管。
 manage-mail-move-filters-failed = 篩選器：{ $error }
+
+manage-backend-subscribe = 變更「{ $label }」的訂閱
+
+manage-calendar-only-a-jmap-calendar-server = 只有 JMAP 行事曆伺服器會儲存邀請用的地址。
+
+manage-calendar-edits-this-is-the-only-place-its-in = 這是它唯一所在的位置。請改為刪除它。
+
+manage-calendar-edits-that-address-book-is-no-longer-here = 該通訊錄已不在這裡。請重新讀取你的聯絡人。
+
+manage-calendar-edits-that-calendar-cant-take-tasks = 該行事曆不能放工作。
+
+manage-calendar-edits-this-contact-is-no-longer-here = 此聯絡人已不在這裡。
+
+manage-calendar-edits-this-note-is-no-longer-here = 此備註已不在這裡。
+
+manage-calendar-edits-this-server-cant-show-one-contact = 此伺服器無法在多個通訊錄中顯示同一個聯絡人。
+
+manage-calendar-edits-this-cant-be-copied-here = 儲存到其伺服器之前，無法複製。
+
+manage-imip-no-task = 此郵件中沒有工作。
+
+manage-imip-task-cancelled = 此工作已取消。
+
+manage-imip-task-not-in-list = 此工作不在你的工作清單中。
+
+manage-imip-answer-sent-task-not-changed = 回覆已寄出，但工作清單未變更：{ $error }
+
+manage-imip-no-note = 此郵件中沒有備註。
+
+manage-imip-note-cancelled = 此備註已撤回。
+
+manage-imip-note-not-kept = 此備註不在你的備註中。
+
+manage-imip-no-free-busy = 此郵件沒有請求空閒和忙碌時間。
+
+manage-imip-free-busy-not-from-asker = 此請求來自 { $from }，而不是 { $email }，因此未寄出任何時間。
+
+manage-calendar-tuta-was-updated = { $event } 已由其主辦人更新。
+
+manage-detach-tuta-copy-not-filed-yet = Tuta 仍在新增不含附件的副本，因此保留了原件。副本出現後請刪除原件。
+
+manage-mailbox-acl-jmap-shares-with-people = 此伺服器只能把資料夾共用給其通訊錄中的人，不能共用給所有人，也不能透過收回權限來設定。
+
+manage-mailbox-acl-no-one-by-that-name = 伺服器通訊錄中沒有名為「{ $name }」的人。
+
+manage-mailbox-acl-more-than-one-by-that-name = 有多個人叫「{ $name }」。請輸入對方的地址。
+
+manage-model-the-act-as-name-cant-contain = 代為操作的名稱過長，或包含控制字元。
+
+manage-contacts-tuta-list-unnamed = 未命名的清單
+
+manage-contacts-tuta-shares-lists = Tuta 共用的是聯絡人清單，而不是你的聯絡人。請改為共用聯絡人清單。
+
+manage-backend-links-need-password = 這些連結需要你的 Tuta Drive 連結密碼。請透過其他方式寄給收件者。
+
+manage-extras-this-server-cant-convert = 此伺服器無法轉換附件。
+
+manage-extras-not-an-imap-link = 這不是指向 IMAP 伺服器上某個部分的連結。
+
+manage-extras-this-server-cant-revoke-links = 此伺服器無法撤銷指向你郵件的連結。
+
+manage-extras-this-server-doesnt-let-limits-be-set = 此伺服器不允許設定儲存空間上限。
+
+manage-extras-relayed-mail-waits = { $count ->
+       *[other] 有 { $count } 封中繼郵件保存在這裡，直到收件匣取走
+    }
+
+manage-cloud-tuta-link-password-missing = Tuta Drive 連結需要密碼，但沒有儲存任何密碼。請在「設定 → 撰寫 → 大型附件」中重新設定。
+
+manage-calendar-drive-tasks-only = Drive 中的工作僅適用於 Proton 或 Tuta 帳號的行事曆。
+
+manage-calendar-tuta-tasks-waiting = 在這裡對工作所做的變更尚未同步到 Tuta Drive。待其可連線後請重試。
+
+manage-calendar-tuta-tasks-turned-off = 請先在「設定 → 行事曆」中為此 Tuta 帳號開啟工作。
+
+manage-calendar-tuta-task-too-large = 此工作太大，無法儲存到 Tuta Drive。
+
+manage-dav-server-full = Picacho 不再為應用程式保留更多此類項目。請先移除一些。
+
+manage-dav-server-no-color = 只有行事曆才有顏色。
+
+manage-dav-server-no-calendars = 此應用程式看不到任何行事曆。
+
+manage-dav-server-no-such-item = 該項目已不存在。
+
+manage-dav-server-cant-bind = 該項目不能同時放入此集合。
+
+manage-dav-server-sharing-off = 此應用程式不能共用集合。請在「設定 → 已連線的 App」中開啟應用程式間的共用。
+
+manage-tuta-filters-not = 不符合的條件
+
+manage-tuta-filters-long-value = 超過 1,000 個字元的值
+
+manage-tuta-filters-header = 沒有名稱的標頭
+
+manage-calendar-tuta-birthdays = 生日
+
+manage-calendar-birthdays-read-only = 生日來自你的聯絡人。請在聯絡人中變更。
+
+manage-calendar-proton-shares-to-read-or-change = Proton 共用行事曆的權限是檢視或變更，沒有僅限空閒/忙碌的選項。
+
+manage-calendar-proton-invited = { $email }（已邀請）
+
+manage-calendar-tuta-invited = { $email }（已邀請）
+
+manage-calendar-tuta-invitation-gone = 該邀請已不在 Tuta。
+
+manage-calendar-proton-declined = { $email }（已拒絕）
+
+manage-calendar-no-public-links = 只有你自己的 Proton 行事曆才有公開連結。
+
+manage-jmap-only-imap-accounts-move-to-jmap = 只有 IMAP 帳號可以切換到 JMAP。
+
+manage-jmap-kerberos-accounts-stay-on-imap = 使用 Kerberos 登入的帳號會繼續使用 IMAP。
+
+manage-jmap-changes-made-offline-wait-for-the-imap-server = 離線時所做的變更仍在等待傳送到 IMAP 伺服器。傳送完成後請重試。
+
+manage-jmap-the-imap-server-names-no-jmap-server = IMAP 伺服器沒有給出此信箱的 JMAP 伺服器。
+
+manage-jmap-the-jmap-server-is-elsewhere = 它給出的 JMAP 伺服器 { $host } 不在 IMAP 伺服器的網域下，因此不會向其傳送你的密碼。如果信任它，請將其新增為 JMAP 帳號。
+
+manage-proton-extras-proton-only = 此功能僅適用於不透過 Bridge 登入的 Proton 帳號。
+
+manage-proton-extras-no-premium = 你的 Proton 方案不含用於地址的短網域。
+
+manage-proton-extras-not-eo = 這不是指向設有密碼的 Proton 郵件的連結。
+
+manage-proton-extras-label-name = 請輸入不含「/」的標籤名稱。
+
+manage-proton-extras-proton-place = 這是 Proton 內建的資料夾，無法重新命名或刪除。
+
+manage-tuta-not-tuta = 此功能僅適用於 Tuta 帳號。
+
+manage-tuta-domain-lookup-failed = Tuta 無法查詢 { $domain }。請稍後重試。
+
+manage-tuta-domain-not-found = Tuta 找不到網域 { $domain }。
+
+manage-tuta-domain-taken = { $domain } 已在另一個 Tuta 帳號中使用。
+
+manage-tuta-domain-verify = 請把這筆 TXT 記錄新增到 { $domain }，然後再次新增：{ $record }
+
+manage-proton-kt-audit-failed-title = Key Transparency 發現你的金鑰有問題
+
+manage-calendar-delegates-are-a-caldav-servers = 代理人在 CalDAV 伺服器上設定。
+
+manage-calendar-too-many-delegators = 請先減少所顯示的人員行事曆數量。
+
+manage-calendar-delegated-calendar-isnt-yours = 此行事曆屬於將你指定為代理人的人，只有對方才能變更。
+
+manage-calendar-dav-shared-with-you = { $who } 與你共用了「{ $name }」。請在「設定 → 行事曆」中接受。
+
+manage-calendar-this-calendar-keeps-no-default-reminders = 此行事曆的伺服器不儲存預設提醒。

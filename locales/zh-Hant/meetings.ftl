@@ -116,3 +116,55 @@ sync-booking-needs-password = 請輸入使用者名稱和應用程式密碼。
 sync-booking-bad-page = 這不是該服務的頁面。
 sync-proton-booking-no-calendar = 請先在 Proton Calendar 中建立自己的行事曆。
 meetings-booking-no-hours = 你的工作時間裡沒有可用於此頁面的時間。
+
+meetings-booking-edit = 編輯
+
+meetings-booking-save = 儲存頁面
+
+meetings-booking-changed = 頁面已變更。
+
+meetings-booking-with-meet = Proton Meet
+
+meetings-booking-notice = 至少提前預約
+
+meetings-booking-notice-caption = 距離某個時間多久之前可以預約。
+
+meetings-booking-notice-none = 隨時
+
+meetings-booking-notice-two-hours = 提前 2 小時
+
+meetings-booking-notice-next-day = 從次日起
+
+meetings-booking-notice-two-days = 提前 2 天
+
+meetings-booking-busy-from = 忙碌時間取自
+
+meetings-booking-busy-from-caption = 這些行事曆中的活動會使對應時間無法預約。頁面自身的行事曆一律計入。
+
+meetings-booking-reading-calendars = 正在讀取你的行事曆…
+
+meetings-booking-meet = 新增 Proton Meet 連結
+
+meetings-booking-meet-caption = Proton 會為每次預約建立視訊會議。
+
+meetings-booking-cant-change = 此服務的頁面無法在這裡變更。
+
+meetings-booking-page-gone = 此頁面已不存在。請重新讀取頁面。
+
+sync-proton-booking-bad-notice = 請選擇可提前多久預約。
+
+sync-proton-booking-not-your-calendar = 請選擇此 Proton 帳號的行事曆。
+
+sync-proton-booking-too-many-calendars = 最多選擇 { $most } 個行事曆。
+
+sync-proton-booking-page-gone = Proton 上已沒有此頁面。請重新讀取頁面。
+
+sync-proton-booking-cant-open = 此頁面的連結無法在這裡開啟，因此無法在這裡變更。
+
+meetings-no-poll-in-message = 此郵件中沒有投票。
+
+meetings-poll-was-cancelled = 此投票已取消。
+
+meetings-poll-is-closed = 此投票已結束。
+
+meetings-vote-first = 請先為某個時間選擇「是」「也許」或「否」。

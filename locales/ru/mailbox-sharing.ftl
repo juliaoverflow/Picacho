@@ -92,3 +92,5 @@ mailbox-sharing-right-delete-messages = Удалять почту
 mailbox-sharing-right-expunge = Стирать удалённую почту
 
 mailbox-sharing-right-administer = Управлять общим доступом
+
+mailbox-sharing-who-hint-directory = Имя или адрес в справочнике людей на сервере.

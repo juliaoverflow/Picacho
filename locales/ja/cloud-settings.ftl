@@ -108,3 +108,15 @@ cloud-settings-not-allowed = { $host } は設定されていますが、組織�
 cloud-settings-turned-off-by-organization = 組織は、クラウドストレージからの大きな添付ファイルの共有を許可していません。
 
 cloud-settings-limited-by-organization = 組織が許可しているのは、ここに表示されているストレージのみです。
+
+cloud-settings-no-tuta-account = Tuta Drive を使うには、Tuta アカウントを追加してください。
+
+cloud-settings-tuta-account-caption = アカウントのサインインで使う、専用の Tuta Drive です。ファイルはアップロード前にこのデバイスで暗号化され、リンクには # の後ろに鍵が含まれます。
+
+cloud-settings-link-password-on = リンクにパスワードが必要
+
+cloud-settings-link-password-on-caption = パスワードは別の方法で受信者に伝えてください。オフにすると、リンクを知っている人なら誰でもファイルを開けます。
+
+cloud-settings-link-password = リンクのパスワード
+
+cloud-settings-needs-link-password = リンクのパスワードを入力してください。

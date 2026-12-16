@@ -86,3 +86,13 @@ notes-new-linked-note = ملاحظة جديدة
 notes-about-event = { $event } · { $day }
 notes-open-link = فتح الرابط
 notes-start-note = ملاحظة جديدة «{ $title }»
+
+notes-edit-entry = تحرير الإدخال
+
+notes-repeats = يتكرر: { $rule }
+
+notes-repeats-on-dates = في تواريخ محددة
+
+notes-entry-written = { $date } (مكتوبة)
+
+notes-whole-note = الملاحظة كاملة

@@ -114,3 +114,8 @@ storage-local-detach-body = { $names } werden dort gespeichert, wo du es als Nä
 storage-local-delete-body = { $names } werden endgültig aus der Datei dieser Nachricht entfernt, an ihrer Stelle bleibt jeweils ein kurzer Hinweis. Das kann nicht rückgängig gemacht werden, speichere also vorher, was du behalten möchtest. Ist die Nachricht signiert, wird auch ihre Signatur entfernt.
 
 storage-local-changed = Die Datei der Nachricht hat sich geändert, während ihre Anhänge entfernt wurden, daher wurde nichts entfernt. Versuche es noch einmal.
+
+storage-deleted-messages = { $count ->
+        [one] { $shown } Nachricht auf dem Server ist als gelöscht markiert.
+       *[other] { $shown } Nachrichten auf dem Server sind als gelöscht markiert.
+    }

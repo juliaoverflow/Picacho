@@ -574,3 +574,49 @@ composer-assist-select-text = この部分には画像、表、罫線が含ま�
 composer-assist-changed = 作成後にテキストが変更されました。もう一度試してください。
 
 composer-plus-tag-refused-before = このアドレスのサーバーは以前プラスアドレスを拒否しました
+
+composer-tuta-templates = Tuta テンプレート
+
+composer-tuta-knowledge-base = ナレッジベース
+
+composer-tuta-keys-changed = { $count ->
+       *[other] { $addresses } の鍵が変更されました。受け入れるまで Tuta は送信しません。
+    }
+
+composer-tuta-keys-accept = 新しい鍵を受け入れる
+
+composer-tuta-keys-accepting = 受け入れています…
+
+composer-proton-options = パスワードと有効期限
+
+composer-proton-password = Proton 以外の受信者向けパスワード
+
+composer-proton-hint = パスワードのヒント
+
+composer-proton-password-caption = Proton が暗号化できない受信者は、このパスワードで Proton のサイトから読みます。パスワードは別の方法で伝えてください。
+
+composer-proton-expires = 次の時間が経つと全員分を削除
+
+composer-proton-expires-never = しない
+
+composer-proton-expires-hour = 1時間
+
+composer-proton-expires-day = 1日
+
+composer-proton-expires-week = 1週間
+
+composer-proton-expires-four-weeks = 4週間
+
+composer-proton-summary-both = パスワード保護あり。送信後に自動で削除されます
+
+composer-proton-summary-password = Proton 以外の受信者向けにパスワード保護あり
+
+composer-proton-summary-expires = 送信後に全員分が自動で削除されます
+
+composer-tuta-options = Tuta 以外の受信者向けパスワード
+
+composer-tuta-password = Tuta 以外の受信者向けパスワード
+
+composer-tuta-password-caption = Tuta を使っていない受信者は、このパスワードで Tuta のサイトから読みます。パスワードは別の方法で伝えてください。
+
+composer-tuta-summary-password = Tuta 以外の受信者向けにパスワード保護あり

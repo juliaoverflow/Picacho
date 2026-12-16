@@ -173,3 +173,32 @@ calendar-views-second-zone-shown = { $zone } をあなたの時刻の横に表�
 calendar-views-show-zone = 表示
 calendar-views-remove-zone = 削除
 calendar-views-zone-changes = { $day } に時差が変わります。横に表示している時刻は { $shown } のものです。
+
+calendar-views-calendar-system = 暦
+
+calendar-views-calendar-name = { $calendar ->
+    [gregorian] グレゴリオ暦
+    [chinese] 中国暦
+    [dangi] 韓国暦
+    [hebrew] ヘブライ暦
+    [islamic-civil] イスラム暦
+    [islamic-umalqura] イスラム暦（ウンム・アル＝クラー）
+    [persian] ペルシア暦
+    [ethiopic] エチオピア暦
+    [coptic] コプト暦
+    [indian] インド暦
+    [julian] ユリウス暦
+   *[other] { $calendar }
+}
+
+calendar-views-month-numbers-hint = 5、または閏月なら 5L
+
+calendar-views-type-month-numbers = 5 や 5L のように月の番号を入力してください
+
+calendar-views-when-the-date-doesnt-exist = 該当する日がないとき
+
+calendar-views-skip-it = スキップ
+
+calendar-views-day-before = 前日
+
+calendar-views-day-after = 翌日

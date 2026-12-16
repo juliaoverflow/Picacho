@@ -75,3 +75,13 @@ notes-new-linked-note = 新しいメモ
 notes-about-event = { $event } · { $day }
 notes-open-link = リンクを開く
 notes-start-note = 新しいメモ「{ $title }」
+
+notes-edit-entry = エントリを編集
+
+notes-repeats = 繰り返し: { $rule }
+
+notes-repeats-on-dates = 指定した日付
+
+notes-entry-written = { $date }（記入済み）
+
+notes-whole-note = ノート全体

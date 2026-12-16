@@ -51,3 +51,5 @@ mailbox-sharing-right-delete-folder = حذف المجلد
 mailbox-sharing-right-delete-messages = حذف البريد
 mailbox-sharing-right-expunge = محو البريد المحذوف
 mailbox-sharing-right-administer = إدارة المشاركة
+
+mailbox-sharing-who-hint-directory = اسمهم أو عنوانهم في دليل الأشخاص على الخادم.

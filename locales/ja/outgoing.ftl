@@ -42,3 +42,20 @@ outgoing-cloud-shared-as-links = リンクとして共有されたファイル:
 outgoing-redirect-attached = リダイレクトされたメッセージを添付しています。
 
 outgoing-available-times = 以下の時間でしたら都合がつきます（{ $zone }）：
+
+outgoing-task-answer = { $status ->
+        [accepted] { $who } がタスク「{ $task }」を承諾しました。
+        [declined] { $who } がタスク「{ $task }」を辞退しました。
+        [tentative] { $who } がタスク「{ $task }」を引き受ける可能性があります。
+       *[other] { $who } がタスク「{ $task }」に返信しました。
+    }
+
+outgoing-task-untitled = 無題のタスク
+
+outgoing-free-busy-subject = { $who } の空き時間と予定あり時間
+
+outgoing-free-busy-answer = ご依頼のとおり、{ $who } の予定ありの時間です。
+
+outgoing-poll-votes = 投票: { $poll }
+
+outgoing-voted-in-poll = { $name } が投票「{ $poll }」に投票しました。

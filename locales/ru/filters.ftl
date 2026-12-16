@@ -263,3 +263,21 @@ filters-not-made-from-what-was-done-offline = Не выполнено из сд�
 filters-dismiss = Скрыть
 
 filters-filters-will-be-saved-on-the-server = Фильтры будут сохранены на сервере при следующем подключении
+
+filters-switch-to-jmap = Перейти на JMAP
+
+filters-server-reply = Автоответ, заданный на сервере
+
+filters-server-reply-on = Включён.
+
+filters-server-reply-between = Включён с { $from } по { $until }.
+
+filters-server-reply-until = Включён до { $until }.
+
+filters-server-reply-subject = Тема: { $subject }
+
+filters-server-reply-edit-here = Изменить здесь
+
+filters-server-reply-turn-off = Выключить
+
+filters-vacation-formatted-kept = Сервер также хранит версию с форматированием. Она следует за текстом, когда вы его меняете.

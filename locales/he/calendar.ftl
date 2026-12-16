@@ -126,6 +126,7 @@ calendar-read-read-again-each-time-picacho =
     { $how ->
         [jmap] { $user } · נקרא { $synced }
         [account] { $user }, דרך החשבון { $email } שלכם · נקרא { $synced }
+        [browser] נכנסתם דרך הדפדפן · נקרא { $synced }
        *[password] { $user } · נקרא { $synced }
     }
 calendar-reading = קורא…
@@ -274,3 +275,316 @@ calendar-proton-tasks-on = { $n ->
     }
 calendar-proton-tasks-off = המשימות של החשבון הזה הוסרו מהמכשיר הזה
 calendar-proton-notes-caption = שומר מחברות ב-Proton Drive של החשבון הזה, מוצפנות מקצה לקצה, קובץ לכל הערה ב-Picacho/Notes. האפליקציות של Proton לא מציגות אותן. כשהאפשרות כבויה, הן נשארות ב-Drive ומוסרות מהמכשיר הזה.
+
+calendar-replaced-the-attachment = הקובץ המצורף הוחלף
+
+calendar-replace = החלפה
+
+calendar-left-the-calendar = עזבתם את היומן
+
+calendar-the-same-item-in-each = אותו פריט בכל אחד מהם: שינוי באחד משפיע על כולם.
+
+calendar-locked-while-you-edit-item = אף אחד אחר לא יכול לשנות את זה בשרת בזמן שאתם עורכים.
+
+calendar-someone-else-is-editing-item = מישהו אחר עורך את זה בשרת. ייתכן שהשמירה לא תצליח עד שיסיים.
+
+calendar-copy-to = העתקה אל
+
+calendar-copying = מעתיק…
+
+calendar-a-copy-of-its-own = עותק עצמאי: שינוי באחד לא משנה את השני.
+
+calendar-copied-to = הועתק אל { $name }.
+
+calendar-write-the-servers-address = הקלידו קודם את כתובת השרת.
+
+calendar-sign-in-with-browser = כניסה דרך הדפדפן
+
+calendar-leave = עזיבה
+
+calendar-leave-calendar-title = לעזוב את היומן?
+
+calendar-leave-calendar-body = „{ $name }” יוסר מהיומנים שלכם. הוא נשאר אצל הבעלים שלו, שיכול להזמין אתכם שוב.
+
+calendar-tuta-tasks-caption = שומר רשימות משימות ב-Tuta Drive של החשבון הזה, מוצפנות מקצה לקצה, קובץ אחד לכל משימה ב-Picacho/Tasks. האפליקציות של Tuta עצמה לא מציגות אותן. כשהאפשרות כבויה, הן נשארות ב-Drive ויוצאות מהמכשיר הזה.
+
+tuta-calendars-title = יומני Tuta
+
+tuta-calendars-caption = תזכורות שאירועים חדשים מתחילים איתן, ויומנים שהועתקו מכתובת.
+
+tuta-calendars-subscribe = הרשמה ב-Tuta
+
+tuta-calendars-subscribe-caption = יומן בחשבון Tuta שלכם שאירועיו מועתקים מכתובת iCalendar כל חצי שעה בזמן ש-Picacho פועלת.
+
+tuta-calendars-name = שם
+
+tuta-calendars-subscribe-button = הרשמה
+
+tuta-calendars-type-an-address = הקלידו קודם את כתובת היומן.
+
+tuta-calendars-subscribed = נרשמתם.
+
+tuta-calendars-from = הועתק מ-{ $url }
+
+tuta-calendars-copied = נקרא לאחרונה { $when }.
+
+tuta-calendars-copy-failed = הקריאה ב-{ $when } נכשלה: { $error }
+
+tuta-calendars-not-copied-yet = עדיין לא נקרא.
+
+tuta-calendars-refresh = קריאה עכשיו
+
+tuta-calendars-refreshed = היומן נקרא שוב.
+
+tuta-calendars-shared-name = משותף איתכם. שינוי שם נותן לו שם שרק אתם רואים.
+
+tuta-calendars-reminders = אירועים חדשים מזכירים:
+
+tuta-calendars-at-start = בתחילת האירוע
+
+tuta-calendars-a-week-before = שבוע לפני
+
+tuta-calendars-minutes-before = { $minutes } דקות לפני
+
+tuta-calendars-reminders-saved = התזכורות נשמרו.
+
+tuta-calendars-invitations = הזמנות ליומנים
+
+tuta-calendars-invitations-caption = יומנים שמשתמשי Tuta אחרים שיתפו איתכם. אישור מוסיף אחד מהם ליומנים שלכם.
+
+tuta-calendars-no-invitations = אין הזמנות ממתינות.
+
+tuta-calendars-invitation = „{ $name }” מאת { $from }
+
+tuta-calendars-invitation-access = גישה: { $access }
+
+tuta-calendars-accept = אישור
+
+tuta-calendars-decline = דחייה
+
+tuta-calendars-accepted = היומן נוסף.
+
+tuta-calendars-declined = ההזמנה נדחתה.
+
+calendar-show-as = הצגה כ
+
+calendar-show-as-busy = עסוק
+
+calendar-show-as-free = פנוי
+
+calendar-travel-time = זמן נסיעה
+
+calendar-travel-none = ללא
+
+calendar-poll = סקר פגישה
+
+calendar-poll-votes = הצבעות בסקר שלכם
+
+calendar-poll-standing = תוצאות הסקר עד כה
+
+calendar-poll-decided = הסקר הוכרע
+
+calendar-poll-closed = הסקר נסגר
+
+calendar-poll-cancelled = הסקר בוטל
+
+calendar-poll-closes = ההצבעה מסתיימת
+
+calendar-poll-winner = { $when } (נבחר)
+
+calendar-poll-tally = { $yes } כן, { $maybe } אולי, { $no } לא
+
+calendar-poll-yes = כן
+
+calendar-poll-maybe = אולי
+
+calendar-poll-no = לא
+
+calendar-poll-send = שליחת הצבעות
+
+calendar-poll-votes-sent = ההצבעות נשלחו.
+
+calendar-poll-you-voted = שלחתם את ההצבעות שלכם. שלחו שוב כדי לשנות אותן.
+
+calendar-imip-task = משימה
+
+calendar-imip-task-assigned = משימה עבורכם
+
+calendar-imip-task-answer = תשובה בנוגע למשימה
+
+calendar-imip-task-cancelled = המשימה בוטלה
+
+calendar-imip-task-done-by = { $name } (בוצעה)
+
+calendar-imip-task-under-way-by = { $name } (בתהליך)
+
+calendar-imip-due = תאריך יעד
+
+calendar-imip-priority = עדיפות
+
+calendar-imip-priority-high = גבוהה
+
+calendar-imip-priority-medium = בינונית
+
+calendar-imip-priority-low = נמוכה
+
+calendar-imip-assigned-by = מאת
+
+calendar-imip-assigned-to = עבור
+
+calendar-imip-add-to-tasks = הוספה למשימות
+
+calendar-imip-remove-from-tasks = הסרה מהמשימות
+
+calendar-imip-added-to-tasks = נוספה למשימות שלכם
+
+calendar-imip-removed-from-tasks = הוסרה מהמשימות שלכם
+
+calendar-imip-organizer-told = { $verb }, והשולח עודכן
+
+calendar-imip-note = הערה
+
+calendar-imip-note-cancelled = ההערה נמשכה
+
+calendar-imip-note-date = תאריך
+
+calendar-imip-add-to-notes = הוספה להערות
+
+calendar-imip-remove-from-notes = הסרה מההערות
+
+calendar-imip-added-to-notes = נוספה להערות שלכם
+
+calendar-imip-removed-from-notes = הוסרה מההערות שלכם
+
+calendar-imip-free-busy = זמני פנוי ועסוק
+
+calendar-imip-free-busy-request = בקשה לזמני פנוי ועסוק
+
+calendar-imip-free-busy-asks = { $who } שואל/ת מתי אתם עסוקים
+
+calendar-imip-free-busy-of = מתי { $who } עסוק/ה
+
+calendar-imip-free-busy-span = ימים
+
+calendar-imip-free-busy-from-to = { $from } עד { $to }
+
+calendar-imip-busy = עסוק
+
+calendar-imip-free-throughout = פנוי לכל אורך הזמן
+
+calendar-imip-busy-tentative = { $when } (אולי)
+
+calendar-imip-busy-away = { $when } (לא נמצא)
+
+calendar-imip-busy-more = { $count ->
+        [one] עוד { $count }
+        [two] עוד { $count }
+       *[other] עוד { $count }
+    }
+
+calendar-imip-free-busy-what-is-sent = נשלח רק מתי אתם עסוקים, לא מהם האירועים שלכם.
+
+calendar-imip-send-free-busy = שליחת זמני העיסוק שלי
+
+calendar-imip-free-busy-sent = זמני העיסוק שלכם נשלחו.
+
+calendar-default-reminders = תזכורות ברירת מחדל
+
+calendar-default-reminders-caption = תזכורות שהשרת נותן לאירועים חדשים בכל יומן, בכל המכשירים.
+
+calendar-fields-more = עוד פרטים
+
+calendar-fields-fewer = פחות פרטים
+
+calendar-fields-participants = משתתפים
+
+calendar-fields-participant-placeholder = speaker: שם <name@example.com>
+
+calendar-fields-places = מקומות
+
+calendar-fields-place-placeholder = parking: חניון <https://…>
+
+calendar-fields-resources = ציוד וחדרים
+
+calendar-fields-resource-placeholder = projector: שם
+
+calendar-fields-formatted = הערות מעוצבות
+
+calendar-fields-formatted-placeholder = HTML, או כתובת ה-https:// שלו
+
+calendar-fields-formatted-load = טעינת הערות מעוצבות
+
+calendar-fields-links = קישורים
+
+calendar-fields-link-placeholder = describedby: סדר יום <https://…>
+
+calendar-fields-concepts = נושאים
+
+calendar-fields-concept-placeholder = https://… ששם נושא
+
+calendar-fields-groups = קבוצות
+
+calendar-fields-group-placeholder = מפתח משותף עם אירועים קשורים
+
+calendar-fields-relations = אירועים קשורים
+
+calendar-fields-relation-placeholder = finishtostart PT15M: UID של האירוע
+
+calendar-fields-data = נתונים לאפליקציות
+
+calendar-fields-data-placeholder = application/ld+json https://schema.org: {"{"}…{"}"}
+
+calendar-fields-nearby = תזכורות במקום
+
+calendar-fields-nearby-placeholder = arrive: משרד <geo:52.52,13.40>
+
+calendar-fields-invalid = { $what }: לא ניתן לקרוא את „{ $row }”. ראו את הדוגמה בשדה הריק.
+
+dav-calendars-find-placeholder = שם או כתובת
+
+dav-calendars-invitations-read = { $n ->
+        [0] אין הזמנות חדשות
+        [one] הזמנה חדשה אחת
+        [two] שתי הזמנות חדשות
+       *[other] { $n } הזמנות חדשות
+    }
+
+dav-calendars-unnamed = ללא שם
+
+dav-calendars-book-invitations = הזמנות
+
+dav-calendars-check-now = בדיקה עכשיו
+
+dav-calendars-invitations-caption = יומנים שאחרים בשרת שלכם שיתפו איתכם. אישור מוסיף אחד מהם ליומנים שלכם.
+
+dav-calendars-push = עדכונים מיידיים
+
+dav-calendars-push-on = השרת שלכם מודיע ל-Picacho כשיומנים משתנים.
+
+dav-calendars-push-off = יומנים נקראים כש-Picacho מתחילה וכשמבקשים.
+
+dav-calendars-manage-delegates = ניהול נציגים
+
+dav-calendars-delegates = נציגים
+
+dav-calendars-delegates-caption = אנשים שרשאים לקרוא או לשנות את היומנים שלכם, ואנשים שאתם מנהלים את היומנים שלהם.
+
+dav-calendars-no-delegates = אין לכם נציגים.
+
+dav-calendars-new-delegates-may = נציגים חדשים רשאים:
+
+dav-calendars-already-delegate = כבר נציג
+
+dav-calendars-add-delegate = הוספה
+
+dav-calendars-delegate-for = יומנים שאתם מנהלים עבור אחרים
+
+dav-calendars-no-delegators = אף אחד לא מינה אתכם לנציג שלו.
+
+calendar-all-day-reminders = אירועים של כל היום:
+
+calendar-all-day-on-the-day = ביום עצמו ב-9:00
+
+calendar-all-day-the-day-before = יום לפני ב-9:00
+
+calendar-all-day-a-week-before = שבוע לפני ב-9:00

@@ -80,3 +80,13 @@ notes-new-linked-note = הערה חדשה
 notes-about-event = { $event } · { $day }
 notes-open-link = פתיחת קישור
 notes-start-note = הערה חדשה “{ $title }”
+
+notes-edit-entry = עריכת רשומה
+
+notes-repeats = חוזר: { $rule }
+
+notes-repeats-on-dates = בתאריכים קבועים
+
+notes-entry-written = { $date } (נכתבה)
+
+notes-whole-note = כל הפתק

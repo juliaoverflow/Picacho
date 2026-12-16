@@ -25,3 +25,7 @@ links-sender-domain-adds-to = ההודעה הזו מגיעה מ-{ $domain }, ש�
 links-trust-sender = אמון בשולח
 
 links-mail-from-address-wont-be-questioned = דואר מ-{ $address } לא יעורר שוב ספקות
+
+links-imap-link-no-account = אף אחד מהחשבונות שלכם לא נמצא בשרת הדואר שהקישור הזה מצביע אליו.
+
+links-imap-link-nothing = שרת הדואר לא החזיר את מה שהקישור הזה מצביע אליו.

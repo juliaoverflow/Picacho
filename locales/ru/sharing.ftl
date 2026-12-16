@@ -60,3 +60,35 @@ sharing-working-hours-removed = Рабочие часы удалены.
 sharing-the-server-keeps-no-working-hours = Сервер не хранит рабочие часы.
 
 sharing-read-the-working-hours = Прочитать рабочие часы с сервера.
+
+sharing-read-write-and-share = Чтение, запись и общий доступ
+
+public-links = Ссылки
+
+public-links-of = Публичные ссылки на «{ $name }»
+
+public-links-about = Любой, у кого есть ссылка, может добавить этот календарь в своё приложение.
+
+public-links-none = Ссылок пока нет.
+
+public-links-busy = Только занятое время
+
+public-links-full = Все подробности
+
+public-links-shows = Новая ссылка показывает
+
+public-links-purpose-hint = Метка, например «Семья»
+
+public-links-make = Создать ссылку
+
+public-links-made = Ссылка создана. Скопируйте её, чтобы поделиться.
+
+public-links-copy = Копировать ссылку
+
+public-links-delete = Удалить
+
+public-links-delete-title = Удалить эту ссылку?
+
+public-links-delete-body = Приложения, которые её используют, перестанут получать этот календарь.
+
+public-links-unreadable = Эту ссылку нельзя открыть здесь.

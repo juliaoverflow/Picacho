@@ -91,3 +91,7 @@ notify-keep-in-touch-one = Пора написать: { $name }
 notify-keep-in-touch-many = Пора написать людям: { $count }
 notify-keep-in-touch-someone = Пора написать тому, с кем вы поддерживаете связь
 notify-contacts = Контакты
+
+notify-dismiss = Закрыть
+
+notify-snooze-minutes = Отложить на 10 минут

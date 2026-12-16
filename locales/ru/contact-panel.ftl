@@ -50,3 +50,12 @@ contact-panel-signature-updated = { $name } обновлён в «Контакт
 contact-panel-signature-banner = В его подписи: { $details }
 
 contact-panel-signature-banner-newer = Новее в его подписи: { $details }
+
+contact-panel-their-time = { $time } у них
+
+contact-panel-keys = { $count ->
+        [one] Есть { $count } ключ для шифрования
+        [few] Есть { $count } ключа для шифрования
+        [many] Есть { $count } ключей для шифрования
+       *[other] Есть { $count } ключа для шифрования
+    }

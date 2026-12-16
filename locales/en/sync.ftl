@@ -218,6 +218,7 @@ sync-fido-no-security-key-was-found-plug = No security key was found. Plug one i
 sync-fido-flatpak-cant-see-security-keys = No security key was found: this Flatpak can't see USB security keys unless you let it see your devices. Run `flatpak override --user --device=all tech.pinal.picacho`, start Picacho again, and try again.
 
 sync-fido-sign-in-cancelled = Sign-in cancelled.
+sync-fido-use-a-security-key-here = Use a security key here.
 
 sync-fido-your-phone-didnt-connect-in-time = Your phone didn't connect in time. Try again, with Bluetooth on on both devices.
 
@@ -387,6 +388,11 @@ sync-ical-where = Where
 
 sync-ical-categories = Categories
 
+sync-ical-travel-time = Travel time
+
+# How long it takes to get to an event, before it starts. $minutes: a number
+sync-ical-travel-minutes = { $minutes } min
+
 sync-ical-privacy = Privacy
 
 sync-ical-confidential = Confidential
@@ -409,6 +415,24 @@ sync-ical-min-after = { $how ->
 sync-ical-more-every-min = { $reminder }, { $repeat } more every { $minutes } min
 
 sync-ical-reminders = Reminders
+
+sync-ical-location-reminders = Reminders at a place
+
+# $places names one or more places.
+sync-ical-on-arriving = On arriving at { $places }
+
+sync-ical-on-leaving = On leaving { $places }
+
+sync-ical-on-connecting = On connecting to the car
+
+sync-ical-on-disconnecting = On leaving the car
+
+# A reminder's text where it has none of its own.
+sync-ical-reminder = Reminder
+
+sync-ical-formatted-notes = Formatted notes
+
+sync-ical-not-a-description = That address doesn't give a description to show.
 
 sync-ical-all-day = { $date }, all day
 
@@ -1277,6 +1301,19 @@ sync-oauth-your-sign-in-expired-reconnect-the = Your sign-in expired. Reconnect 
 
 sync-oauth-no-issuer = no issuer
 
+sync-oauth-dav-the-servers-sign-in-settings-must-be-https = The server's sign-in settings must be read over https.
+
+sync-oauth-dav-the-servers-sign-in-settings-are-for-another = The server's sign-in settings are for another server.
+
+sync-oauth-dav-the-server-doesnt-take-tokens-picacho-sends = The server doesn't take sign-in tokens the way Picacho sends them.
+
+# $host is the calendar or contacts server's name.
+sync-oauth-dav-doesnt-offer-browser-sign-in = { $host } doesn't offer browser sign-in. Use a password instead.
+
+sync-oauth-dav-doesnt-let-apps-register = The server's sign-in doesn't let apps register. Use a password instead.
+
+sync-oauth-dav-sign-in-to-the-server-again = Your sign-in expired. Sign in to the server again.
+
 sync-oauth-sign-in-was-cancelled = Sign-in was cancelled.
 
 sync-oauth-sign-in-was-declined = Sign-in was declined: { $error }
@@ -2124,7 +2161,23 @@ sync-ical-in-the-calendar = { $calendar ->
     [japanese] in the Japanese calendar
     [roc] in the Minguo calendar
     [julian] in the Julian calendar
+    [islamic] in the Islamic calendar
+    [islamic-civil] in the Islamic calendar
+    [islamic-tbla] in the Islamic calendar
+    [islamic-rgsa] in the Islamic calendar
+    [islamic-umalqura] in the Islamic (Umm al-Qura) calendar
    *[other] in the { $calendar } calendar
+}
+# A month of another calendar system, by its number; $leap is yes for
+# its leap month (Adar I is leap month 5).
+sync-ical-numbered-month = { $leap ->
+    [yes] leap month { $month }
+   *[no] month { $month }
+}
+# What a repeat does in a year without its date (RFC 7529 SKIP).
+sync-ical-skip = { $skip ->
+    [backward] (earlier when the date doesn't exist)
+   *[forward] (later when the date doesn't exist)
 }
 sync-caldav-this-calendar-cant-repeat-events-in = This calendar can't repeat events by the { $calendar } calendar.
 
@@ -2307,6 +2360,13 @@ sync-dav-server-sign-in = Sign in with the user name and app password Picacho ga
 sync-dav-server-too-large = That's too large to take.
 sync-dav-server-wrong-password = That isn't an app password Picacho gave, or it was revoked.
 sync-dav-server-not-answered = The request couldn't be answered.
+sync-dav-server-not-kept = Properties aren't kept here.
+sync-dav-server-gone = That item is no longer there.
+sync-dav-server-not-bound = Items can't be put in more than one collection here.
+sync-dav-server-sharing-off = Apps may not share collections. Turn it on in Picacho's settings.
+sync-dav-server-no-free-busy = Free and busy times aren't answered here.
+sync-dav-server-no-attachments = Files aren't kept for items here.
+sync-dav-server-items-only = Only items are copied, moved and bound. Calendars and address books stay where they are.
 
 sync-tuta-tuta-ended-this-session-sign-in = Tuta ended this session. Sign in again.
 sync-tuta-couldnt-reach-tuta = Couldn't reach Tuta: { $why }
@@ -2314,7 +2374,10 @@ sync-tuta-tuta-doesnt-accept-this-version = Tuta doesn't accept this version of 
 sync-tuta-tuta-says-this-account-cant = Tuta says this account can't be used right now.
 sync-tuta-tuta-didnt-accept-that-email = Tuta didn't accept that email address and password.
 sync-tuta-this-sign-in-has-ended = This sign-in has ended. Start again.
-sync-tuta-this-account-asks-for-a-security = This account asks for a security key, which Picacho can't use with Tuta. Add an authenticator app in Tuta's settings.
+sync-tuta-no-security-key-picacho-can-use = None of this account's security keys can be used here. Approve the sign-in on another device instead.
+sync-tuta-tuta-didnt-accept-that-security-key = Tuta didn't accept that security key.
+sync-tuta-not-approved-in-time = The sign-in wasn't approved in time. Try again.
+sync-tuta-the-sign-in-was-declined = The sign-in was declined or has ended. Start again.
 sync-tuta-enter-the-code-from-your = Enter the code from your authenticator app.
 sync-tuta-tuta-didnt-accept-that-code = Tuta didn't accept that code. Enter the current one.
 sync-tuta-this-tuta-account-has-no = This Tuta account has no mailbox.
@@ -2336,6 +2399,22 @@ sync-tuta-that-calendar-no-longer-exists = That calendar no longer exists at Tut
 sync-tuta-the-event-couldnt-be-read = The event couldn't be read.
 
 sync-tuta-only-shares-with-tuta-users = { $address } isn't a Tuta address. Tuta shares calendars with Tuta users only.
+sync-tuta-cant-leave-own-calendar = This calendar is yours. Delete it instead.
+# $address: what was typed as a member of a Tuta contact list
+sync-tuta-list-not-an-address = { $address } isn't an email address.
+sync-tuta-list-too-long = A contact list holds at most { $most } addresses.
+sync-tuta-list-name-it = Name the contact list.
+sync-tuta-list-gone = That contact list no longer exists.
+sync-tuta-list-read-only = This contact list was shared with you to read only.
+sync-tuta-template-name-it = Give it a title.
+sync-tuta-template-too-long = That's too long to keep at Tuta.
+# A template's shortcut tag, typed to insert it in Tuta's apps
+sync-tuta-template-tag = The shortcut can't have spaces and is at most 64 characters.
+sync-tuta-template-language = Use a language code such as en or de, once each.
+sync-tuta-template-write-it = Write its text first.
+sync-tuta-template-gone = It no longer exists at Tuta.
+sync-tuta-template-group-gone = That template group no longer exists.
+sync-tuta-template-read-only = This template group was shared with you to read only.
 sync-proton-address-invalid = That isn't a valid address.
 sync-proton-already-sent = Proton already sent this message.
 sync-proton-color-invalid = Choose a color like #3366ff.
@@ -2416,7 +2495,33 @@ sync-proton-pass-change-in-pass = Change this kind of item in Proton Pass.
 sync-tuta-bad-calendar-address = That isn't a calendar address Picacho can read.
 sync-tuta-calendar-name-too-long = Give the calendar a shorter name.
 sync-tuta-too-many-reminders = A calendar keeps at most 10 default reminders.
+# $domain: what was typed as a domain name
+sync-tuta-not-a-domain = { $domain } isn't a domain name.
+# $local: the part of the address typed before the @
+sync-tuta-not-an-alias = { $local } can't start an address. Use letters, digits, dots, hyphens and underscores.
+sync-tuta-alias-not-available = { $address } isn't available.
+sync-tuta-no-more-aliases = Your Tuta plan has no more aliases.
+sync-tuta-primary-stays = The primary address can't be turned off.
+sync-tuta-name-too-long = Use a shorter name.
+sync-tuta-name-the-signature = Give the signature a name.
+sync-tuta-signature-too-long = That signature is too long.
+sync-tuta-choose-a-signature = Choose a signature for new mail.
 sync-tuta-bad-reminder = Tuta keeps reminders in whole minutes before the start.
+sync-tuta-password-too-short = Use a password of at least { $least } characters.
+sync-tuta-password-too-long = That password is too long.
+sync-tuta-recipient-keys-changed = Nothing was sent. These recipients' keys changed since you checked them: { $addresses }
+sync-tuta-message-too-large = This message is too large for Tuta.
+sync-tuta-too-many-failed-sends = Too many sends failed. Try again later.
+sync-tuta-no-passwords-from-shared = A shared mailbox can't send password-protected mail. Remove the password, or send from your own address.
+sync-tuta-too-late-to-take-back = Too late: Tuta has sent it.
+sync-tuta-wrong-external-password = Tuta didn't accept that password.
+sync-tuta-link-outdated = This link is out of date. Open the newest one you got.
+sync-tuta-not-a-protected-link = That isn't a link to a password-protected Tuta message.
+sync-tuta-drive-none = This Tuta account has no Tuta Drive.
+sync-tuta-drive-unreadable = Tuta Drive's folders couldn't be decrypted.
+sync-tuta-drive-too-large = Picacho can upload files up to 256 MB to Tuta Drive.
+sync-tuta-drive-link-password-empty = Type a password for the links.
+sync-tuta-drive-link-password-invalid = Use a shorter link password, without tabs or line breaks.
 # $address: someone's address; $why: what Key Transparency found
 sync-proton-kt-key-failed = Key Transparency couldn't verify the keys Proton gave for { $address } ({ $why }).
 sync-proton-drive-cant-move-there = Items can only move into another folder of the same drive.
@@ -2424,3 +2529,35 @@ sync-proton-pass-totp = One-time code secret
 sync-proton-pass-bad-date = Write the date as YYYY-MM-DD.
 sync-proton-pass-bad-totp = That isn't a one-time code secret or otpauth:// address.
 sync-proton-pass-file-too-large = That file is too large to download here.
+sync-tuta-label-name = Type a label name without "/".
+sync-tuta-not-a-label = That's a folder, not a label.
+# $name: a label's name
+sync-tuta-label-exists = There's already a label named { $name }.
+sync-tuta-other-mailbox = A folder can only move inside its own mailbox.
+sync-tuta-folder-holds-no-folders = That folder can't hold other folders.
+sync-tuta-unsubscribe-link = That unsubscribe link isn't a secure web link.
+sync-tuta-too-many-reported = Report fewer messages at once.
+sync-tuta-this-session = That's Picacho's own session. Remove the account to end it.
+sync-tuta-wrong-password = Wrong password.
+sync-tuta-code-doesnt-match = That code doesn't match. Check the key in your app and try again.
+sync-tuta-identity-key-not-made = Tuta didn't keep the new identity key. Try again.
+sync-tuta-not-an-address = Enter one email address.
+sync-tuta-fingerprint-changed = The key changed while you compared it. Look it up again.
+sync-tuta-no-identity-key = Tuta has no identity key for { $address }.
+sync-caldav-journal-not-repeating = This note doesn't repeat.
+sync-dav-sharing-the-server-didnt-share-it = The server didn't change who it's shared with.
+sync-dav-sharing-invitation-gone = That invitation is no longer on the server.
+sync-dav-sharing-the-server-didnt-take-the-answer = The server didn't take your answer.
+# $name is the person the calendar or address book was shared with.
+sync-dav-sharing-invited = { $name } (invited)
+sync-dav-sharing-declined = { $name } (declined)
+sync-dav-sharing-unknown = { $name } (unknown to the server)
+sync-dav-sharing-free-busy-isnt-shared-here = This server shares calendars to read or change, not free/busy alone.
+sync-dav-push-the-push-couldnt-be-read = The calendar server's push couldn't be read.
+sync-dav-push-the-server-didnt-subscribe = The server didn't subscribe to pushes.
+sync-caldav-proxy-the-server-has-no-delegates = This calendar server doesn't have delegates.
+sync-caldav-proxy-not-your-own-delegate = You can't be your own delegate.
+sync-caldav-proxy-the-server-didnt-change-it = The server didn't change your delegates.
+
+# Copying an event, task, note or contact to a calendar or address book that has one with the same identity.
+sync-dav-edit-that-collection-has-it-already = It's in that one already.

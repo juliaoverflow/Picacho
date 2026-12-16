@@ -17,6 +17,7 @@ contacts-signed-in-as-read-read-again = { $how ->
         [account] { $user }, через вашу учётную запись { $email } · Прочитано: { $synced }
         [anonymous] Без входа · Прочитано: { $synced }
         [kerberos] С Kerberos · Прочитано: { $synced }
+        [browser] Вход через браузер · Прочитано: { $synced }
        *[password] { $user } · Прочитано: { $synced }
     }
 
@@ -363,3 +364,119 @@ crm-company-no-people = Пока никого
 crm-company-no-mail = Писем с ними нет
 crm-company-no-attachments = Общих вложений нет
 crm-company-no-meetings = Встреч с ними нет
+
+contacts-export-vcard21 = Экспорт в vCard 2.1…
+
+contacts-labels-hint = Начните строку с метки, чтобы отнести её к типу: work: …, home: …, cell: …, pref: … для основного.
+
+contacts-alt-names = Имя на других языках
+
+contacts-alt-name-placeholder = sv: Ana Ek
+
+contacts-alt-name-invalid = Перед именем укажите код языка, например sv: { $text }
+
+contacts-role = Роль
+
+contacts-sex = Пол
+
+contacts-sex-placeholder = M, F, O, N или U; затем их собственные слова (необязательно)
+
+contacts-categories = Теги
+
+contacts-category-placeholder = Тег
+
+contacts-langs = Языки, на которых говорит
+
+contacts-language-invalid = { $text } не код языка, например en или de-CH.
+
+contacts-tz = Часовой пояс
+
+contacts-tz-placeholder = Europe/Stockholm или +01:00 (необязательно)
+
+contacts-geo = Местоположение
+
+contacts-geo-placeholder = 59.33, 18.07 (необязательно)
+
+contacts-geo-invalid = Укажите положение как широту и долготу.
+
+contacts-keys = Ключи и сертификаты
+
+contacts-key-placeholder = Где лежит их ключ: https://…
+
+contacts-key-openpgp = Ключ OpenPGP { $id }
+
+contacts-key-smime = Сертификат S/MIME { $id }
+
+contacts-key-other = Ключ
+
+contacts-key-invalid = { $text } — не ключ, хранящийся здесь, и не адрес.
+
+contacts-cal-uris = Календари
+
+contacts-fb-urls = Свободное и занятое время
+
+contacts-cal-adr-uris = Куда идут приглашения
+
+contacts-address-placeholder = https://…
+
+contacts-invitations-placeholder = name@example.com
+
+contacts-address-invalid = { $text } — не адрес.
+
+contacts-expertise = Специализации
+
+contacts-expertise-placeholder = expert: химия (beginner, average или expert)
+
+contacts-hobbies = Хобби
+
+contacts-hobby-placeholder = high: парусный спорт (high, medium или low)
+
+contacts-interests = Интересы
+
+contacts-interest-placeholder = medium: джаз (high, medium или low)
+
+contacts-directories = Справочники
+
+contacts-logo = Логотип
+
+contacts-sound = Звук
+
+contacts-media-placeholder = Его адрес: https://…
+
+contacts-embedded-image = Картинка хранится в карточке, { $size } КБ
+
+contacts-embedded-sound = Звук хранится в карточке, { $size } КБ
+
+contacts-media-invalid = { $text } не хранится здесь и не является адресом.
+
+contacts-pgp = Шифрование через Proton
+
+contacts-pgp-encrypt = Шифровать письма им
+
+contacts-pgp-sign = Подписывать письма им
+
+contacts-pgp-scheme = Формат
+
+contacts-pgp-default = По умолчанию в Proton
+
+contacts-pgp-always = Всегда
+
+contacts-pgp-never = Никогда
+
+contacts-pgp-mime = PGP/MIME
+
+contacts-pgp-inline = Встроенный
+
+contacts-pgp-pinned = Для этого контакта закреплён открытый ключ.
+
+contacts-pgp-pins = При шифровании закрепляется открытый ключ, который есть у Picacho для этого контакта.
+
+contacts-tuta-shares-lists = Tuta делится списками контактов с другими пользователями Tuta, а не вашими контактами.
+
+contacts-tuta-list-invitations = Списки контактов, которыми с вами поделились
+
+contacts-tuta-list-accepted = Список контактов добавлен.
+
+contacts-write-the-servers-address = Сначала введите адрес сервера.
+
+contacts-sign-in-with-browser = Войти через браузер

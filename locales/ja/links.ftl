@@ -34,3 +34,7 @@ links-sender-domain-adds-to = このメッセージは { $domain } から届い�
 links-trust-sender = 差出人を信頼
 
 links-mail-from-address-wont-be-questioned = { $address } からのメールは、今後確認されません
+
+links-imap-link-no-account = このリンクが指すメールサーバーには、どのアカウントもありません。
+
+links-imap-link-nothing = メールサーバーが、このリンクの指す内容を返しませんでした。

@@ -297,3 +297,49 @@ reader-report-delivered = 配信
 reader-report-quarantined = 隔離
 reader-report-rejected = 拒否
 reader-report-more = ほか { $n } 件は非表示
+
+reader-keep-on-server = サーバーに保存
+
+reader-tuta-sender-verified = Tuta が送信者の鍵を確認しました。
+
+reader-tuta-sender-failed = Tuta は送信者の鍵を確認できませんでした。
+
+reader-tuta-sender-downgraded = 古い暗号化方式のため、送信者は確認されていません。
+
+reader-smime-when-it-arrived = 受信時: { $status }。
+
+reader-smime-state-verified = 検証済み
+
+reader-smime-state-not-valid = 無効
+
+reader-smime-state-not-checked = 未確認
+
+reader-smime-checked-at = { $date } に確認。
+
+proton-extras-deletes-itself = このメッセージは { $when } に全員分が自動で削除されます。
+
+proton-extras-keep = 残す
+
+proton-extras-kept = 自動では削除されません。
+
+proton-extras-scheduled = Proton が予定の時刻にこのメッセージを送信します。
+
+proton-extras-tuta-scheduled = Tuta が予定の時刻にこのメッセージを送信します。
+
+proton-extras-take-back = 取り戻す
+
+proton-extras-taken-back = 下書きに戻しました。
+
+proton-extras-eo-banner = このメッセージは、パスワードで保護されたメッセージへのリンクです。
+
+proton-extras-eo-password = パスワード
+
+proton-extras-eo-open = 開く
+
+tuta-report-spam = 迷惑メールとして報告
+
+tuta-report-phishing = フィッシングとして報告
+
+tuta-reported-spam = Tuta に迷惑メールとして報告しました。
+
+tuta-reported-phishing = Tuta にフィッシングとして報告しました。

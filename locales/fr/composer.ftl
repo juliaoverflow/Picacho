@@ -621,3 +621,50 @@ composer-assist-select-text = Cette partie contient des images, des tableaux ou 
 composer-assist-changed = Le texte a changé depuis cette rédaction. Réessayez.
 
 composer-plus-tag-refused-before = Le serveur de cette adresse a déjà refusé ses adresses plus
+
+composer-tuta-templates = Modèles Tuta
+
+composer-tuta-knowledge-base = Base de connaissances
+
+composer-tuta-keys-changed = { $count ->
+        [one] La clé de { $addresses } a changé. Tuta n'enverra rien tant que vous ne l'aurez pas acceptée.
+       *[other] Les clés de { $addresses } ont changé. Tuta n'enverra rien tant que vous ne les aurez pas acceptées.
+    }
+
+composer-tuta-keys-accept = Accepter les nouvelles clés
+
+composer-tuta-keys-accepting = Acceptation…
+
+composer-proton-options = Mot de passe et expiration
+
+composer-proton-password = Mot de passe pour les destinataires hors de Proton
+
+composer-proton-hint = Indice du mot de passe
+
+composer-proton-password-caption = Les destinataires pour qui Proton ne peut pas chiffrer lisent le message sur le site de Proton avec ce mot de passe. Communiquez-leur le mot de passe par un autre moyen.
+
+composer-proton-expires = Supprimer pour tous après
+
+composer-proton-expires-never = Jamais
+
+composer-proton-expires-hour = 1 heure
+
+composer-proton-expires-day = 1 jour
+
+composer-proton-expires-week = 1 semaine
+
+composer-proton-expires-four-weeks = 4 semaines
+
+composer-proton-summary-both = Protégé par mot de passe et se supprime après l'envoi
+
+composer-proton-summary-password = Protégé par mot de passe pour les destinataires hors de Proton
+
+composer-proton-summary-expires = Se supprime pour tous après l'envoi
+
+composer-tuta-options = Mot de passe pour les destinataires hors de Tuta
+
+composer-tuta-password = Mot de passe pour les destinataires hors de Tuta
+
+composer-tuta-password-caption = Les destinataires sans Tuta lisent le message chez Tuta avec ce mot de passe. Communiquez-leur le mot de passe par un autre moyen.
+
+composer-tuta-summary-password = Protégé par mot de passe pour les destinataires hors de Tuta

@@ -184,3 +184,49 @@ reader-report-delivered = 已投遞
 reader-report-quarantined = 已隔離
 reader-report-rejected = 已拒收
 reader-report-more = 另有 { $n } 項未顯示
+
+reader-keep-on-server = 儲存到伺服器
+
+reader-tuta-sender-verified = Tuta 已驗證寄件者的金鑰。
+
+reader-tuta-sender-failed = Tuta 無法驗證寄件者的金鑰。
+
+reader-tuta-sender-downgraded = 使用較舊的加密：寄件者未經驗證。
+
+reader-smime-when-it-arrived = 收到時：{ $status }。
+
+reader-smime-state-verified = 已驗證
+
+reader-smime-state-not-valid = 無效
+
+reader-smime-state-not-checked = 未檢查
+
+reader-smime-checked-at = 檢查於 { $date }。
+
+proton-extras-deletes-itself = 此郵件將在 { $when } 為所有人自動刪除。
+
+proton-extras-keep = 保留
+
+proton-extras-kept = 不會再自動刪除。
+
+proton-extras-scheduled = Proton 會在預定時間寄出此郵件。
+
+proton-extras-tuta-scheduled = Tuta 會在預定時間寄出此郵件。
+
+proton-extras-take-back = 收回
+
+proton-extras-taken-back = 已收回到草稿匣。
+
+proton-extras-eo-banner = 此郵件連結到一封設有密碼的郵件。
+
+proton-extras-eo-password = 密碼
+
+proton-extras-eo-open = 開啟
+
+tuta-report-spam = 檢舉垃圾郵件
+
+tuta-report-phishing = 檢舉釣魚郵件
+
+tuta-reported-spam = 已向 Tuta 檢舉為垃圾郵件。
+
+tuta-reported-phishing = 已向 Tuta 檢舉為釣魚郵件。

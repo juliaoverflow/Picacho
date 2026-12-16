@@ -93,3 +93,7 @@ trust-managed-connections = מהימנה על ידי הארגון שלכם לח�
 trust-managed-smime = מהימנה על ידי הארגון שלכם ל-S/MIME
 
 trust-managed-both = מהימנה על ידי הארגון שלכם לחיבורים ול-S/MIME
+
+trust-dane-mismatch = { $host }:{ $port } הציג תעודה שרשומות ה-DANE שלו לא מזכירות; לא התחבר.
+
+trust-dane-records-bogus = רשומות ה-DANE של { $host }:{ $port } נכשלו בבדיקות DNSSEC; לא התחבר.

@@ -186,3 +186,32 @@ calendar-views-second-zone-shown = { $zone } wird neben Ihren Stunden angezeigt.
 calendar-views-show-zone = Anzeigen
 calendar-views-remove-zone = Entfernen
 calendar-views-zone-changes = Der Zeitunterschied ändert sich am { $day }; die angezeigten Stunden gelten für { $shown }.
+
+calendar-views-calendar-system = Kalender
+
+calendar-views-calendar-name = { $calendar ->
+    [gregorian] Gregorianisch
+    [chinese] Chinesisch
+    [dangi] Koreanisch
+    [hebrew] Hebräisch
+    [islamic-civil] Islamisch
+    [islamic-umalqura] Islamisch (Umm al-Qura)
+    [persian] Persisch
+    [ethiopic] Äthiopisch
+    [coptic] Koptisch
+    [indian] Indisch
+    [julian] Julianisch
+   *[other] { $calendar }
+}
+
+calendar-views-month-numbers-hint = 5 oder 5L für einen Schaltmonat
+
+calendar-views-type-month-numbers = Geben Sie Monatszahlen ein, etwa 5 oder 5L
+
+calendar-views-when-the-date-doesnt-exist = Wenn das Datum nicht existiert
+
+calendar-views-skip-it = Überspringen
+
+calendar-views-day-before = Vortag
+
+calendar-views-day-after = Folgetag

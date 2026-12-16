@@ -116,3 +116,55 @@ sync-booking-needs-password = ユーザー名とアプリパスワードを入�
 sync-booking-bad-page = このサービスのページではありません。
 sync-proton-booking-no-calendar = 先に Proton Calendar で自分のカレンダーを作成してください。
 meetings-booking-no-hours = 勤務時間内にこのページの時間がありません。
+
+meetings-booking-edit = 編集
+
+meetings-booking-save = ページを保存
+
+meetings-booking-changed = ページを変更しました。
+
+meetings-booking-with-meet = Proton Meet
+
+meetings-booking-notice = 予約は最短で
+
+meetings-booking-notice-caption = 予約できるのは、その時間のどれだけ前までかを決めます。
+
+meetings-booking-notice-none = いつでも
+
+meetings-booking-notice-two-hours = 2時間前まで
+
+meetings-booking-notice-next-day = 翌日から
+
+meetings-booking-notice-two-days = 2日前まで
+
+meetings-booking-busy-from = 予定ありとして扱うカレンダー
+
+meetings-booking-busy-from-caption = これらのカレンダーの予定がある時間は予約できません。ページ自体のカレンダーは常に対象です。
+
+meetings-booking-reading-calendars = カレンダーを読み込んでいます…
+
+meetings-booking-meet = Proton Meet のリンクを追加
+
+meetings-booking-meet-caption = Proton が予約ごとにビデオ会議を作成します。
+
+meetings-booking-cant-change = このサービスのページはここでは変更できません。
+
+meetings-booking-page-gone = このページはもうありません。ページを読み込み直してください。
+
+sync-proton-booking-bad-notice = 予約できる時期を選んでください。
+
+sync-proton-booking-not-your-calendar = この Proton アカウントのカレンダーを選んでください。
+
+sync-proton-booking-too-many-calendars = カレンダーは最大 { $most } 件まで選べます。
+
+sync-proton-booking-page-gone = Proton にこのページはもうありません。ページを読み込み直してください。
+
+sync-proton-booking-cant-open = このページのリンクはここでは開けないため、ここでは変更できません。
+
+meetings-no-poll-in-message = このメッセージには投票がありません。
+
+meetings-poll-was-cancelled = この投票は取り消されました。
+
+meetings-poll-is-closed = この投票の受付は終了しました。
+
+meetings-vote-first = まず、いずれかの時間に「はい」「たぶん」「いいえ」を選んでください。

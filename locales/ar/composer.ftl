@@ -375,3 +375,54 @@ composer-assist-select-text = يحتوي هذا الجزء على صور أو ج
 composer-assist-changed = تغيّر النص منذ كتابة هذا. حاول مرة أخرى.
 
 composer-plus-tag-refused-before = سبق أن رفض خادم هذا العنوان عناوينه بعلامة +
+
+composer-tuta-templates = قوالب Tuta
+
+composer-tuta-knowledge-base = قاعدة المعرفة
+
+composer-tuta-keys-changed = { $count ->
+        [zero] لم تتغير أي مفاتيح لـ { $addresses }.
+        [one] تغيّر مفتاح { $addresses }. لن يرسل Tuta قبل أن تقبله.
+        [two] تغيّر مفتاحا { $addresses }. لن يرسل Tuta قبل أن تقبلهما.
+        [few] تغيّرت مفاتيح { $addresses }. لن يرسل Tuta قبل أن تقبلها.
+        [many] تغيّرت مفاتيح { $addresses }. لن يرسل Tuta قبل أن تقبلها.
+       *[other] تغيّرت مفاتيح { $addresses }. لن يرسل Tuta قبل أن تقبلها.
+    }
+
+composer-tuta-keys-accept = قبول المفاتيح الجديدة
+
+composer-tuta-keys-accepting = جارٍ القبول…
+
+composer-proton-options = كلمة المرور وانتهاء الصلاحية
+
+composer-proton-password = كلمة مرور للمستلمين خارج Proton
+
+composer-proton-hint = تلميح كلمة المرور
+
+composer-proton-password-caption = يقرأ المستلمون الذين لا يستطيع Proton التشفير لهم الرسالة على موقع Proton بهذه الكلمة. أبلغهم بكلمة المرور بطريقة أخرى.
+
+composer-proton-expires = الحذف لدى الجميع بعد
+
+composer-proton-expires-never = أبدًا
+
+composer-proton-expires-hour = ساعة واحدة
+
+composer-proton-expires-day = يوم واحد
+
+composer-proton-expires-week = أسبوع واحد
+
+composer-proton-expires-four-weeks = 4 أسابيع
+
+composer-proton-summary-both = محمية بكلمة مرور وتُحذف تلقائيًا بعد الإرسال
+
+composer-proton-summary-password = محمية بكلمة مرور للمستلمين خارج Proton
+
+composer-proton-summary-expires = تُحذف تلقائيًا لدى الجميع بعد الإرسال
+
+composer-tuta-options = كلمة مرور للمستلمين خارج Tuta
+
+composer-tuta-password = كلمة مرور للمستلمين خارج Tuta
+
+composer-tuta-password-caption = يقرأ المستلمون الذين ليس لديهم Tuta الرسالة على موقع Tuta بهذه الكلمة. أبلغهم بكلمة المرور بطريقة أخرى.
+
+composer-tuta-summary-password = محمية بكلمة مرور للمستلمين خارج Tuta

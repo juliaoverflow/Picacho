@@ -133,3 +133,5 @@ tasks-action-items-encrypted = 找不到待办事项；已略过加密的邮件�
 tasks-action-items-removed = 已移除 { $count } 个任务
 
 tasks-reading-action-items = 正在读取此对话以查找待办事项…
+
+manage-tasks-this-list-isnt-shared-from-here = 此列表不能从这里共享。

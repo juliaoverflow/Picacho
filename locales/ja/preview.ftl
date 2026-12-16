@@ -48,3 +48,5 @@ preview-pdf-password-kept = パスワードはこの PDF をここで開くた�
 preview-pdf-unsupported-encryption = この PDF は Picacho が読み取れない方式で暗号化されています。
 preview-pdf-text-progress = PDF のテキストを読み取っています：{ $page } / { $count } ページ…
 preview-pdf-no-text = この PDF には読み取れるテキストがありません。ページが画像（スキャン）の可能性があります。
+
+preview-server-couldnt-convert = メールサーバーがこのファイルをプレビュー用に変換できませんでした。

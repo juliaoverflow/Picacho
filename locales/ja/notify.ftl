@@ -78,3 +78,7 @@ notify-keep-in-touch-one = { $name } さんに連絡する時期です
 notify-keep-in-touch-many = 連絡する時期の人が { $count } 人います
 notify-keep-in-touch-someone = 連絡を保っている人に連絡する時期です
 notify-contacts = 連絡先
+
+notify-dismiss = 閉じる
+
+notify-snooze-minutes = 10分後に再通知

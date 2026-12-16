@@ -1,6 +1,6 @@
 # src/display/cloud_settings.rs: Settings → Composing → Large attachments.
 
-cloud-settings-explained = Attachments too large for your outgoing server are uploaded here and sent as links instead: to Nextcloud, a WebDAV folder, a mail account’s Google Drive, OneDrive or Proton Drive, Dropbox, an S3-compatible bucket, or iCloud Drive. Encrypted messages are never shared this way.
+cloud-settings-explained = Attachments too large for your outgoing server are uploaded here and sent as links instead: to Nextcloud, a WebDAV folder, a mail account’s Google Drive, OneDrive, Proton Drive or Tuta Drive, Dropbox, an S3-compatible bucket, or iCloud Drive. Encrypted messages are never shared this way.
 
 cloud-settings-kind = Storage
 
@@ -101,6 +101,18 @@ cloud-settings-icloud-explained = Files are put in Picacho’s folder in iCloud 
 cloud-settings-no-proton-account = Add a Proton account (signed in to Proton directly, not through Bridge) to use its Proton Drive.
 
 cloud-settings-proton-account-caption = Its own Proton Drive, over the account’s sign-in. Files are encrypted on this device before they’re uploaded; links carry their password after the #.
+
+cloud-settings-no-tuta-account = Add a Tuta account to use its Tuta Drive.
+
+cloud-settings-tuta-account-caption = Its own Tuta Drive, over the account’s sign-in. Files are encrypted on this device before they’re uploaded; links carry their key after the #.
+
+cloud-settings-link-password-on = Links need a password
+
+cloud-settings-link-password-on-caption = Tell recipients the password another way. Off: anyone with a link can open its file.
+
+cloud-settings-link-password = Link password
+
+cloud-settings-needs-link-password = Type a password for the links.
 
 cloud-settings-not-allowed = { $host } is set up, but your organization doesn’t allow it: large attachments are sent by mail.
 

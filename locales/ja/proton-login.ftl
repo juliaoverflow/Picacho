@@ -58,3 +58,17 @@ proton-login-plug-in-your-security-key = セキュリティキーを差し込ん
 proton-login-the-qr-code-couldnt-be-made = QR コードを作成できませんでした。
 
 proton-login-enter-your-tuta-password = Tuta のパスワードを入力してください。
+
+proton-login-tuta-code-key-or-approve = 認証アプリのコードを入力するか、セキュリティキーを使うか、別のデバイスの Tuta でサインインを承認してください。
+
+proton-login-tuta-code-or-approve = 認証アプリのコードを入力するか、別のデバイスの Tuta でサインインを承認してください。
+
+proton-login-tuta-key-or-approve = セキュリティキーを使うか、別のデバイスの Tuta でサインインを承認してください。
+
+proton-login-tuta-approve = サインイン済みのデバイスの Tuta で、サインインを承認してください。
+
+proton-login-approve-on-another-device = 別のデバイスで承認
+
+proton-login-approve-it-in-tuta = 別のデバイスの Tuta でサインインを承認してください…
+
+proton-login-waiting-for-approval = 承認を待っています…

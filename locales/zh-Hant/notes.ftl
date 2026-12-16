@@ -74,3 +74,13 @@ notes-new-linked-note = 新增筆記
 notes-about-event = { $event } · { $day }
 notes-open-link = 開啟連結
 notes-start-note = 新增筆記「{ $title }」
+
+notes-edit-entry = 編輯項目
+
+notes-repeats = 重複：{ $rule }
+
+notes-repeats-on-dates = 在指定日期
+
+notes-entry-written = { $date }（已撰寫）
+
+notes-whole-note = 整則筆記

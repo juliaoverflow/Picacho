@@ -137,3 +137,13 @@ notes-new-linked-note = Neue Notiz
 notes-about-event = { $event } · { $day }
 notes-open-link = Link öffnen
 notes-start-note = Neue Notiz „{ $title }“
+
+notes-edit-entry = Eintrag bearbeiten
+
+notes-repeats = Wiederholt sich: { $rule }
+
+notes-repeats-on-dates = An festen Terminen
+
+notes-entry-written = { $date } (geschrieben)
+
+notes-whole-note = Ganze Notiz

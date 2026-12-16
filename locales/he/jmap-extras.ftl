@@ -21,3 +21,45 @@ jmap-extras-asking-the-tracking-servers = שואל את השרתים שעקבו 
 jmap-extras-no-tracking-server-knows-of-it = אף שרת מעקב עדיין לא יודע עליה.
 
 jmap-extras-tracked-by = { $status } ({ $server })
+
+jmap-extras-edit = עריכה
+
+jmap-extras-save = שמירה
+
+jmap-extras-cancel = ביטול
+
+jmap-extras-name = שם
+
+jmap-extras-reply-to = Reply-To
+
+jmap-extras-bcc = עותק מוסתר
+
+jmap-extras-signature-as-text = חתימה (טקסט פשוט)
+
+jmap-extras-signature-as-html = חתימה (HTML)
+
+jmap-extras-too-many-addresses = עד { $most } כתובות.
+
+jmap-extras-replies-to = תשובות אל: { $list }
+
+jmap-extras-copies-to = עותק מוסתר: { $list }
+
+jmap-extras-signs = חתימה
+
+jmap-extras-default = ברירת מחדל
+
+jmap-extras-name-default = { $name } (ברירת מחדל)
+
+jmap-extras-make-default = הגדרה כברירת מחדל
+
+jmap-extras-addresses-for-invitations = כתובות להזמנות
+
+jmap-extras-addresses-for-invitations-explained = הכתובות ששרת היומן מכיר כשלכם באירועים. הקלידו אחת בשדה שלמטה כדי להוסיף אותה.
+
+jmap-extras-add-address-in-field = הוספת הכתובת שבשדה
+
+jmap-extras-delivered = נמסר
+
+jmap-extras-read = נקרא
+
+jmap-extras-kept-in-server-files = נשמר בשרת בשם { $name }, ב-Mail Attachments.

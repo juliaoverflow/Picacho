@@ -87,3 +87,7 @@ notify-keep-in-touch-one = Es hora de escribir a { $name }
 notify-keep-in-touch-many = { $count } personas con las que retomar el contacto
 notify-keep-in-touch-someone = Es hora de escribir a alguien con quien mantienes el contacto
 notify-contacts = Contactos
+
+notify-dismiss = Descartar
+
+notify-snooze-minutes = Posponer 10 minutos

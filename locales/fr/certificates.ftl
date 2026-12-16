@@ -186,3 +186,7 @@ trust-managed-connections = Approuvé par votre organisation pour les connexions
 trust-managed-smime = Approuvé par votre organisation pour S/MIME
 
 trust-managed-both = Approuvé par votre organisation pour les connexions et S/MIME
+
+trust-dane-mismatch = { $host }:{ $port } a présenté un certificat que ses enregistrements DANE ne mentionnent pas ; connexion refusée.
+
+trust-dane-records-bogus = Les enregistrements DANE de { $host }:{ $port } ont échoué aux vérifications DNSSEC ; connexion refusée.

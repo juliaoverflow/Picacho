@@ -19,3 +19,7 @@ links-sender-domain-spelled-almost-like = وردت هذه الرسالة من { 
 links-sender-domain-adds-to = وردت هذه الرسالة من { $domain }، الذي يضيف كلمات إلى { $like }، وهو نطاق تراسله، لكنه نطاق مختلف.
 links-trust-sender = الوثوق بالمرسل
 links-mail-from-address-wont-be-questioned = لن يُشكَّ مجددًا في البريد الوارد من { $address }
+
+links-imap-link-no-account = لا يوجد أي من حساباتك على خادم البريد الذي يشير إليه هذا الرابط.
+
+links-imap-link-nothing = لم يعد خادم البريد ما يشير إليه هذا الرابط.

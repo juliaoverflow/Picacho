@@ -108,3 +108,7 @@ storage-local-detach-body = { $names } は次に選ぶ場所に保存されて�
 storage-local-delete-body = { $names } はこのメッセージのファイルから完全に削除され、それぞれの場所に短いメモが残ります。元に戻すことはできないので、残したいものは先に保存してください。メッセージが署名されている場合は、署名も削除されます。
 
 storage-local-changed = 添付ファイルの削除中にメッセージのファイルが変更されたため、何も削除されませんでした。もう一度お試しください。
+
+storage-deleted-messages = { $count ->
+       *[other] サーバー上の { $shown } 件のメッセージが削除済みとしてマークされています。
+    }

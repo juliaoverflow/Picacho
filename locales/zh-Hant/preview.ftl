@@ -49,3 +49,5 @@ preview-pdf-password-kept = 密碼僅用於在此開啟該 PDF，關閉預覽後
 preview-pdf-unsupported-encryption = 此 PDF 的加密方式 Picacho 無法讀取。
 preview-pdf-text-progress = 正在讀取 PDF 的文字：第 { $page } 頁，共 { $count } 頁…
 preview-pdf-no-text = 此 PDF 沒有可讀取的文字：其頁面可能是圖片（掃描檔）。
+
+preview-server-couldnt-convert = 郵件伺服器無法轉換此檔案以供預覽。

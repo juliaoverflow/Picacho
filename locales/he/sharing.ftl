@@ -32,3 +32,35 @@ sharing-working-hours-saved = שעות העבודה נשמרו.
 sharing-working-hours-removed = שעות העבודה הוסרו.
 sharing-the-server-keeps-no-working-hours = השרת אינו שומר שעות עבודה.
 sharing-read-the-working-hours = קריאת שעות העבודה מהשרת.
+
+sharing-read-write-and-share = קריאה, כתיבה ושיתוף
+
+public-links = קישורים
+
+public-links-of = הקישורים הציבוריים של { $name }
+
+public-links-about = כל מי שיש לו קישור יכול להוסיף את היומן הזה לאפליקציית היומן שלו.
+
+public-links-none = עדיין אין קישורים.
+
+public-links-busy = זמני עסוק בלבד
+
+public-links-full = כל הפרטים
+
+public-links-shows = הקישור החדש מציג
+
+public-links-purpose-hint = תווית, כמו משפחה
+
+public-links-make = יצירת קישור
+
+public-links-made = הקישור נוצר. העתיקו אותו כדי לשתף.
+
+public-links-copy = העתקת הקישור
+
+public-links-delete = מחיקה
+
+public-links-delete-title = למחוק את הקישור הזה?
+
+public-links-delete-body = אפליקציות שמשתמשות בו יפסיקו לקבל את היומן הזה.
+
+public-links-unreadable = אי אפשר לפתוח את הקישור הזה כאן.

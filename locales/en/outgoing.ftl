@@ -38,6 +38,23 @@ outgoing-was-cancelled = { $event } was cancelled.
 # Starts an invitation, before when and where. $name: who invites
 outgoing-invites-you = { $name } invites you to { $event }.
 
+# The answer to a task assigned by mail. $who: who answers; $task: its title
+outgoing-task-answer = { $status ->
+        [accepted] { $who } has accepted the task { $task }.
+        [declined] { $who } has declined the task { $task }.
+        [tentative] { $who } may take on the task { $task }.
+       *[other] { $who } has answered about the task { $task }.
+    }
+
+# A task's title where it has none
+outgoing-task-untitled = Untitled task
+
+# The subject of an answer to a request for free and busy times. $who: who answers
+outgoing-free-busy-subject = Free and busy times of { $who }
+
+# The text of an answer to a request for free and busy times
+outgoing-free-busy-answer = When { $who } is busy, as asked for.
+
 # Starts an invitation sent again to one guest who asked for it
 outgoing-the-event-as-it-is-now = The event as it is now.
 
@@ -68,3 +85,8 @@ outgoing-redirect-attached = The redirected message is attached.
 # Before a list of free times written into a message (Insert Available
 # Times), a line for each day. $zone: the time zone the times are in
 outgoing-available-times = Here are some times that work for me ({ $zone }):
+
+# The subject of a vote sent in someone's meeting poll. $poll: its title
+outgoing-poll-votes = Votes: { $poll }
+# The text of a vote sent in someone's meeting poll. $name: the voter
+outgoing-voted-in-poll = { $name } voted in the poll { $poll }.

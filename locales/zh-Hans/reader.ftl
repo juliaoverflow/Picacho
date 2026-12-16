@@ -184,3 +184,49 @@ reader-report-delivered = 已投递
 reader-report-quarantined = 已隔离
 reader-report-rejected = 已拒收
 reader-report-more = 另有 { $n } 项未显示
+
+reader-keep-on-server = 保存到服务器
+
+reader-tuta-sender-verified = Tuta 已验证发件人的密钥。
+
+reader-tuta-sender-failed = Tuta 无法验证发件人的密钥。
+
+reader-tuta-sender-downgraded = 使用较旧的加密：发件人未经验证。
+
+reader-smime-when-it-arrived = 收到时：{ $status }。
+
+reader-smime-state-verified = 已验证
+
+reader-smime-state-not-valid = 无效
+
+reader-smime-state-not-checked = 未检查
+
+reader-smime-checked-at = 检查于 { $date }。
+
+proton-extras-deletes-itself = 此邮件将在 { $when } 为所有人自动删除。
+
+proton-extras-keep = 保留
+
+proton-extras-kept = 不会再自动删除。
+
+proton-extras-scheduled = Proton 会在预定时间发送此邮件。
+
+proton-extras-tuta-scheduled = Tuta 会在预定时间发送此邮件。
+
+proton-extras-take-back = 撤回
+
+proton-extras-taken-back = 已撤回到草稿箱。
+
+proton-extras-eo-banner = 此邮件链接到一封设有密码的邮件。
+
+proton-extras-eo-password = 密码
+
+proton-extras-eo-open = 打开
+
+tuta-report-spam = 举报垃圾邮件
+
+tuta-report-phishing = 举报钓鱼邮件
+
+tuta-reported-spam = 已向 Tuta 举报为垃圾邮件。
+
+tuta-reported-phishing = 已向 Tuta 举报为钓鱼邮件。

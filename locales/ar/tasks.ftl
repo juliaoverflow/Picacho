@@ -177,3 +177,5 @@ tasks-action-items-removed = { $count ->
     }
 
 tasks-reading-action-items = جارٍ قراءة هذه المحادثة بحثًا عن بنود العمل…
+
+manage-tasks-this-list-isnt-shared-from-here = لا تتم مشاركة هذه القائمة من هنا.

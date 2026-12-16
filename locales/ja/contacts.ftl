@@ -14,6 +14,7 @@ contacts-signed-in-as-read-read-again = { $how ->
         [account] { $user }（{ $email } アカウント経由）· 読み込み: { $synced }
         [anonymous] サインインなし · 読み込み: { $synced }
         [kerberos] Kerberos を使用 · 読み込み: { $synced }
+        [browser] ブラウザでサインイン済み · 読み込み: { $synced }
        *[password] { $user } · 読み込み: { $synced }
     }
 
@@ -302,3 +303,119 @@ crm-company-no-people = まだ誰もいません
 crm-company-no-mail = やり取りしたメールはありません
 crm-company-no-attachments = 共有された添付ファイルはありません
 crm-company-no-meetings = ミーティングはありません
+
+contacts-export-vcard21 = vCard 2.1 を書き出す…
+
+contacts-labels-hint = 行の先頭にラベルを付けて分類できます: work: …、home: …、cell: …、最初に使うものには pref: …
+
+contacts-alt-names = 他の言語での名前
+
+contacts-alt-name-placeholder = sv: Ana Ek
+
+contacts-alt-name-invalid = 名前の前に言語コードを付けてください（例: sv: { $text }）
+
+contacts-role = 役割
+
+contacts-sex = 性別
+
+contacts-sex-placeholder = M、F、O、N、U のいずれか。続けて本人の言葉（省略可）
+
+contacts-categories = タグ
+
+contacts-category-placeholder = タグ
+
+contacts-langs = 話せる言語
+
+contacts-language-invalid = { $text } は言語コードではありません（例: en、de-CH）。
+
+contacts-tz = タイムゾーン
+
+contacts-tz-placeholder = Europe/Stockholm または +01:00（省略可）
+
+contacts-geo = 位置
+
+contacts-geo-placeholder = 59.33, 18.07（省略可）
+
+contacts-geo-invalid = 位置は「緯度, 経度」の形式で入力してください。
+
+contacts-keys = 鍵と証明書
+
+contacts-key-placeholder = 鍵の場所: https://…
+
+contacts-key-openpgp = OpenPGP 鍵 { $id }
+
+contacts-key-smime = S/MIME 証明書 { $id }
+
+contacts-key-other = 鍵
+
+contacts-key-invalid = { $text } は、ここに保存された鍵でもアドレスでもありません。
+
+contacts-cal-uris = カレンダー
+
+contacts-fb-urls = 空き時間と予定あり時間
+
+contacts-cal-adr-uris = 招待の送り先
+
+contacts-address-placeholder = https://…
+
+contacts-invitations-placeholder = name@example.com
+
+contacts-address-invalid = { $text } はアドレスではありません。
+
+contacts-expertise = 専門分野
+
+contacts-expertise-placeholder = expert: 化学（beginner、average、expert のいずれか）
+
+contacts-hobbies = 趣味
+
+contacts-hobby-placeholder = high: ヨット（high、medium、low のいずれか）
+
+contacts-interests = 関心事
+
+contacts-interest-placeholder = medium: ジャズ（high、medium、low のいずれか）
+
+contacts-directories = ディレクトリ
+
+contacts-logo = ロゴ
+
+contacts-sound = 音声
+
+contacts-media-placeholder = アドレス: https://…
+
+contacts-embedded-image = カードに保存された画像、{ $size } KB
+
+contacts-embedded-sound = カードに保存された音声、{ $size } KB
+
+contacts-media-invalid = { $text } は、ここに保存されたものでもアドレスでもありません。
+
+contacts-pgp = Proton による暗号化
+
+contacts-pgp-encrypt = この相手へのメールを暗号化
+
+contacts-pgp-sign = この相手へのメールに署名
+
+contacts-pgp-scheme = 形式
+
+contacts-pgp-default = Proton の既定
+
+contacts-pgp-always = 常にする
+
+contacts-pgp-never = しない
+
+contacts-pgp-mime = PGP/MIME
+
+contacts-pgp-inline = インライン
+
+contacts-pgp-pinned = この相手の公開鍵が固定されています。
+
+contacts-pgp-pins = 暗号化すると、Picacho が持つこの相手の公開鍵が固定されます。
+
+contacts-tuta-shares-lists = Tuta が他の Tuta ユーザーと共有するのは連絡先リストで、あなたの連絡先ではありません。
+
+contacts-tuta-list-invitations = 共有されている連絡先リスト
+
+contacts-tuta-list-accepted = 連絡先リストを追加しました。
+
+contacts-write-the-servers-address = 先にサーバーのアドレスを入力してください。
+
+contacts-sign-in-with-browser = ブラウザでサインイン

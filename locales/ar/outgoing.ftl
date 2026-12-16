@@ -43,3 +43,20 @@ outgoing-cloud-shared-as-links = ملفات مُشارَكة كروابط:
 outgoing-redirect-attached = الرسالة المُعاد توجيهها مرفقة.
 
 outgoing-available-times = هذه أوقات تناسبني ({ $zone }):
+
+outgoing-task-answer = { $status ->
+        [accepted] قبل { $who } المهمة { $task }.
+        [declined] رفض { $who } المهمة { $task }.
+        [tentative] قد يتولى { $who } المهمة { $task }.
+       *[other] ردّ { $who } بشأن المهمة { $task }.
+    }
+
+outgoing-task-untitled = مهمة بلا عنوان
+
+outgoing-free-busy-subject = أوقات الفراغ والانشغال لدى { $who }
+
+outgoing-free-busy-answer = الأوقات التي يكون فيها { $who } مشغولًا، كما طُلب.
+
+outgoing-poll-votes = الأصوات: { $poll }
+
+outgoing-voted-in-poll = صوّت { $name } في الاستطلاع { $poll }.

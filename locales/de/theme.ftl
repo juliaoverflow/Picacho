@@ -29,6 +29,26 @@ theme-token-success = Erfolg
 
 theme-token-on-status = Text auf Gefahr und Erfolg
 
+theme-token-hue-green = Grün
+
+theme-token-hue-teal = Blaugrün
+
+theme-token-hue-sky = Himmelblau
+
+theme-token-hue-blue = Blau
+
+theme-token-hue-indigo = Indigo
+
+theme-token-hue-violet = Violett
+
+theme-token-hue-pink = Pink
+
+theme-token-hue-red = Rot
+
+theme-token-hue-orange = Orange
+
+theme-token-hue-amber = Bernstein
+
 theme-radius-xs = Markierungen und Chips
 
 theme-radius-sm = Menüzeilen und kleine Schaltflächen
@@ -116,6 +136,8 @@ theme-group-text = Text
 theme-group-accent = Akzent
 
 theme-group-status = Status
+
+theme-group-hues = Weitere Farben
 
 theme-corners = Ecken
 

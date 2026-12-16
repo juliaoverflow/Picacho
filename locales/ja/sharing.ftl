@@ -60,3 +60,35 @@ sharing-working-hours-removed = 勤務時間を削除しました。
 sharing-the-server-keeps-no-working-hours = サーバーは勤務時間を保持していません。
 
 sharing-read-the-working-hours = サーバーから勤務時間を読み込みます。
+
+sharing-read-write-and-share = 読み取り・書き込み・共有
+
+public-links = リンク
+
+public-links-of = { $name } の公開リンク
+
+public-links-about = リンクを知っている人なら誰でも、このカレンダーを自分のカレンダーアプリに追加できます。
+
+public-links-none = リンクはまだありません。
+
+public-links-busy = 予定ありの時間のみ
+
+public-links-full = すべての詳細
+
+public-links-shows = 新しいリンクの表示内容
+
+public-links-purpose-hint = ラベル（例: 家族）
+
+public-links-make = リンクを作成
+
+public-links-made = リンクを作成しました。コピーして共有してください。
+
+public-links-copy = リンクをコピー
+
+public-links-delete = 削除
+
+public-links-delete-title = このリンクを削除しますか？
+
+public-links-delete-body = このリンクを使っているアプリには、カレンダーが届かなくなります。
+
+public-links-unreadable = このリンクはここでは開けません。

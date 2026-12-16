@@ -570,21 +570,15 @@ sync-jmap-the-servers-data-isnt-base64 = 伺服器的資料不是 base64。
 
 sync-jmap-the-servers-data-doesnt-match-its = 伺服器的資料與其雜湊值不符，資料在傳輸途中遭到更動。
 
-sync-jmap-this-jmap-server-cant-say-what = 此 JMAP 伺服器無法說明其資料的用途。
-
 sync-jmap-this-jmap-server-cant-send-read = 此 JMAP 伺服器無法寄送已讀回條。
 
 sync-jmap-the-server-didnt-send-the-read = 伺服器未寄出已讀回條：{ $error }
-
-sync-jmap-this-jmap-server-cant-read-read = 此 JMAP 伺服器無法讀取已讀回條。
 
 sync-jmap-the-jmap-servers-away-reply-isnt = JMAP 伺服器的外出自動回覆格式不是 Picacho 可讀取的格式。
 
 sync-jmap-this-jmap-server-doesnt-offer-an = 此 JMAP 伺服器不提供外出自動回覆。
 
 sync-jmap-the-server-didnt-save-the-away = 伺服器未儲存外出自動回覆：{ $error }
-
-sync-jmap-this-jmap-server-doesnt-report-storage = 此 JMAP 伺服器不回報儲存空間。
 
 sync-jmap-this-jmap-server-doesnt-push-changes = 此 JMAP 伺服器不推送變更。
 
@@ -597,14 +591,6 @@ sync-jmap-this-jmap-server-doesnt-offer-server = 此 JMAP 伺服器不提供伺�
 sync-jmap-the-jmap-servers-filter-scripts-arent = JMAP 伺服器的篩選器指令碼格式不是 Picacho 可讀取的格式。
 
 sync-jmap-these-filters-are-larger-than-the = 這些篩選器大於伺服器可保存的大小（上限 { $most } 位元組），請移除部分規則。
-
-sync-jmap-a-filter-script-named-is-already = 伺服器上已有名為「{ $name }」的篩選器指令碼。
-
-sync-jmap-the-server-didnt-rename-the-filters = 伺服器未重新命名篩選器：{ $error }
-
-sync-jmap-these-are-the-filters-in-use = 這些是正在使用的篩選器，請先停用再移除。
-
-sync-jmap-the-server-didnt-remove-the-filters = 伺服器未移除篩選器：{ $error }
 
 sync-jmap-this-server-takes-filter-names-of = 此伺服器的篩選器名稱最多 { $most } 位元組。
 
@@ -644,8 +630,6 @@ sync-jscal-this-jmap-server-has-no-calendars = 此 JMAP 伺服器沒有行事曆
 
 sync-jscal-this-jmap-server-doesnt-keep-those = 此 JMAP 伺服器不保存這些內容。
 
-sync-jscal-the-server-didnt-copy = 伺服器未拷貝 { $id }：{ $error }
-
 sync-jscal-only-calendars-and-address-books-are = 只有行事曆和通訊錄能以這種方式共用。
 
 sync-jscal-the-server-didnt-share-it = 伺服器未共用：{ $error }
@@ -661,8 +645,6 @@ sync-jscal-address-books-have-no-free-busy = 通訊錄可共用為唯讀，或�
 sync-jscal-the-server-no-longer-has-it = 伺服器已不再有此項目，請重新讀取您的行事曆或通訊錄。
 
 sync-jscal-its-yours-already = 這已經是您的了，請與其他人共用。
-
-sync-jscal-the-server-didnt-change-it = 伺服器未變更此項目：{ $error }
 
 sync-jscal-the-server-didnt-change-the-event = 伺服器未變更活動：{ $error }
 
@@ -1596,6 +1578,11 @@ sync-ical-in-the-calendar = { $calendar ->
     [japanese] 依日本曆
     [roc] 依民國曆
     [julian] 依儒略曆
+    [islamic] 依伊斯蘭曆
+    [islamic-civil] 依伊斯蘭曆
+    [islamic-tbla] 依伊斯蘭曆
+    [islamic-rgsa] 依伊斯蘭曆
+    [islamic-umalqura] 依伊斯蘭曆（烏姆庫拉）
    *[other] 依 { $calendar } 曆
 }
 sync-caldav-this-calendar-cant-repeat-events-in = 此行事曆無法依{ $calendar }曆重複活動。
@@ -1705,7 +1692,6 @@ sync-tuta-tuta-doesnt-accept-this-version = Tuta 不接受此版本的 Picacho�
 sync-tuta-tuta-says-this-account-cant = Tuta 表示此帳號目前無法使用。
 sync-tuta-tuta-didnt-accept-that-email = Tuta 不接受該電子郵件地址與密碼。
 sync-tuta-this-sign-in-has-ended = 此登入已結束。請重新開始。
-sync-tuta-this-account-asks-for-a-security = 此帳號要求使用安全金鑰，但 Picacho 無法在 Tuta 上使用安全金鑰。請在 Tuta 設定中新增驗證器 App。
 sync-tuta-enter-the-code-from-your = 輸入驗證器 App 中的代碼。
 sync-tuta-tuta-didnt-accept-that-code = Tuta 不接受該代碼。請輸入目前的代碼。
 sync-tuta-this-tuta-account-has-no = 此 Tuta 帳號沒有信箱。
@@ -1724,3 +1710,454 @@ sync-tuta-that-calendar-no-longer-exists = 該行事曆在 Tuta 上已不存在�
 sync-tuta-the-event-couldnt-be-read = 無法讀取該活動。
 
 sync-tuta-only-shares-with-tuta-users = { $address } 不是 Tuta 地址。Tuta 只與 Tuta 使用者共用行事曆。
+
+sync-fido-use-a-security-key-here = 請在這裡使用安全金鑰。
+
+sync-ical-travel-time = 路程時間
+
+sync-ical-travel-minutes = { $minutes } 分鐘
+
+sync-ical-location-reminders = 地點提醒
+
+sync-ical-on-arriving = 抵達 { $places } 時
+
+sync-ical-on-leaving = 離開 { $places } 時
+
+sync-ical-on-connecting = 連接到車輛時
+
+sync-ical-on-disconnecting = 離開車輛時
+
+sync-ical-reminder = 提醒
+
+sync-ical-formatted-notes = 有格式的備註
+
+sync-ical-not-a-description = 該地址沒有可顯示的說明。
+
+sync-imap-preauth-before-starttls = IMAP 伺服器略過了 STARTTLS（PREAUTH），因此 Picacho 關閉了未加密的連線
+
+sync-imap-context-no-result = IMAP 伺服器沒有回傳其持續更新的搜尋的結果
+
+sync-imap-context-invalid-update = 無效的 IMAP 搜尋更新
+
+sync-jmap-this-server-cant-sort-mail-so = 此伺服器無法依此方式排序郵件。
+
+sync-jmap-this-folder-is-no-longer-on = 此資料夾已不在伺服器上。
+
+sync-jmap-this-jmap-server-doesnt-share-folders = 此 JMAP 伺服器不共用資料夾：它沒有通訊錄。
+
+sync-jmap-the-server-didnt-share-the-folder = 伺服器未共用該資料夾：{ $error }
+
+sync-jmap-this-jmap-server-takes-no-uploads = 此 JMAP 伺服器不接受上傳。
+
+sync-jmap-this-jmap-server-offers-no-downloads = 此 JMAP 伺服器不提供下載。
+
+sync-jmap-this-jmap-server-keeps-no-files = 此 JMAP 伺服器不保存檔案。
+
+sync-jmap-the-server-didnt-keep-the-file = 伺服器未保存該檔案：{ $error }
+
+sync-jmap-the-server-has-no-place-for-files = 伺服器上沒有 Picacho 可以存放檔案的資料夾。
+
+sync-jmap-this-jmap-server-doesnt-snooze = 此 JMAP 伺服器自身不支援延後郵件。
+
+sync-jmap-the-server-didnt-snooze = 伺服器未延後該郵件：{ $error }
+
+sync-jmap-it-changed-on-the-server-meanwhile = 它在此期間已在伺服器上變更。請重新查看後再試一次。
+
+sync-jscal-task-lists-have-no-free-busy = 工作清單以唯讀或讀寫方式共用；空閒/忙碌是行事曆才有的選項。
+
+sync-jscal-enter-an-email-address = 請輸入電子郵件地址。
+
+sync-jscal-the-server-didnt-add-the-invitation-address = 伺服器未新增該地址：{ $error }
+
+sync-jscal-the-server-didnt-change-the-invitation-address = 伺服器未變更該地址：{ $error }
+
+sync-jscal-the-server-didnt-remove-the-invitation-address = 伺服器未移除該地址：{ $error }
+
+sync-jscal-a-shared-calendar-cant-be-the-default = 與你共用的行事曆不能成為你在伺服器上的預設行事曆。
+
+sync-jscal-the-server-didnt-keep-the-default = 伺服器未保留該預設設定：{ $error }
+
+sync-oauth-dav-the-servers-sign-in-settings-must-be-https = 伺服器的登入設定必須透過 https 讀取。
+
+sync-oauth-dav-the-servers-sign-in-settings-are-for-another = 伺服器的登入設定屬於另一台伺服器。
+
+sync-oauth-dav-the-server-doesnt-take-tokens-picacho-sends = 伺服器不接受 Picacho 傳送的登入權杖的形式。
+
+sync-oauth-dav-doesnt-offer-browser-sign-in = { $host } 不支援透過瀏覽器登入。請改用密碼。
+
+sync-oauth-dav-doesnt-let-apps-register = 伺服器的登入不允許註冊應用程式。請改用密碼。
+
+sync-oauth-dav-sign-in-to-the-server-again = 你的登入已過期。請重新登入伺服器。
+
+sync-proton-kt-data-old = 此版本的 Key Transparency 資料來自 { $date }，太舊，無法用於核對。請更新 Picacho。
+
+sync-proton-kt-recipient-failed = { $count ->
+    [one] 未寄出：Key Transparency 無法驗證 Proton 給出的 { $address } 的金鑰（{ $why }）。
+   *[other] 未寄出：Key Transparency 無法驗證 Proton 給出的 { $address } 等另外 { $count } 位收件者的金鑰（{ $why }）。
+}
+
+sync-proton-pin-mismatch = { $host } 回應的憑證不是 Proton 的，因此 Picacho 未連線。此網路上可能有裝置在讀取你的連線。（{ $why }）
+
+sync-sasl-no-sign-in-can-act-as = { $host } 沒有可以代為 { $name } 操作的登入方式。
+
+sync-proton-calendar-not-a-repeat = 此活動在該時間不會重複。
+
+sync-proton-share-not-an-address = { $address } 不是電子郵件地址。
+
+sync-proton-share-purpose-too-long = 標籤最多 { $most } 個字元。
+
+sync-proton-share-only-your-own = 只有你自己的 Proton 行事曆可以共用或建立連結。
+
+sync-proton-share-not-with-yourself = 這是你自己的地址之一。
+
+sync-proton-share-too-many = 一個 Proton 行事曆最多可與 { $most } 人共用。
+
+sync-proton-share-not-a-proton-user = { $address } 不是 Proton 使用者。Proton 行事曆只能與 Proton 使用者共用。
+
+sync-proton-share-too-many-links = 一個 Proton 行事曆最多可有 { $most } 個連結。
+
+sync-proton-busy-bad-range = 所查詢的時間段在開始之前就結束了。
+
+sync-proton-group-needs-a-name = 請為群組命名。
+
+sync-proton-group-name-too-long = 群組名稱最多 { $most } 個字元。
+
+sync-proton-group-not-a-contact = Proton 將群組與聯絡人分開保存。請為該群組新增一個聯絡人。
+
+sync-proton-group-gone = Proton 上已沒有此群組。請重新讀取你的聯絡人。
+
+sync-proton-group-exists = 已有名為 { $name } 的群組。
+
+sync-proton-group-only-proton-contacts = Proton 群組中只能包含你的 Proton 聯絡人。
+
+sync-proton-group-not-changed = Proton 未變更該群組：{ $message }
+
+sync-ical-numbered-month = { $leap ->
+    [yes] 閏 { $month } 月
+   *[no] { $month } 月
+}
+
+sync-ical-skip = { $skip ->
+    [backward] （日期不存在時提前）
+   *[forward] （日期不存在時順延）
+}
+
+sync-dav-server-not-kept = 此處不保存屬性。
+
+sync-dav-server-gone = 該項目已不存在。
+
+sync-dav-server-not-bound = 此處不能把項目放入多個集合。
+
+sync-dav-server-sharing-off = 應用程式不能共用集合。請在 Picacho 的設定中開啟。
+
+sync-dav-server-no-free-busy = 此處不回應空閒和忙碌時間的查詢。
+
+sync-dav-server-no-attachments = 此處不為項目保存檔案。
+
+sync-dav-server-items-only = 只有項目可以複製、移動和綁定。行事曆和通訊錄保持原位。
+
+sync-tuta-no-security-key-picacho-can-use = 此帳號的安全金鑰都無法在這裡使用。請改為在另一台裝置上核准登入。
+
+sync-tuta-tuta-didnt-accept-that-security-key = Tuta 不接受該安全金鑰。
+
+sync-tuta-not-approved-in-time = 登入未在限定時間內獲准。請重試。
+
+sync-tuta-the-sign-in-was-declined = 登入已被拒絕或已結束。請重新開始。
+
+sync-tuta-shared-folder-fixed = 共用信箱自帶的資料夾無法重新命名或刪除。
+
+sync-tuta-too-many-rules = Tuta 最多保留 { $most } 條收件匣規則。
+
+sync-tuta-cant-leave-own-calendar = 這個行事曆是你自己的。請改為刪除它。
+
+sync-tuta-list-not-an-address = { $address } 不是電子郵件地址。
+
+sync-tuta-list-too-long = 一個聯絡人清單最多可包含 { $most } 個地址。
+
+sync-tuta-list-name-it = 請為聯絡人清單命名。
+
+sync-tuta-list-gone = 該聯絡人清單已不存在。
+
+sync-tuta-list-read-only = 此聯絡人清單以唯讀方式與你共用。
+
+sync-tuta-template-name-it = 請為其設定標題。
+
+sync-tuta-template-too-long = 內容太長，無法儲存到 Tuta。
+
+sync-tuta-template-tag = 快速鍵不能含空格，最多 64 個字元。
+
+sync-tuta-template-language = 請使用 en 或 de 之類的語言代碼，每個只能用一次。
+
+sync-tuta-template-write-it = 請先輸入文字。
+
+sync-tuta-template-gone = 它在 Tuta 上已不存在。
+
+sync-tuta-template-group-gone = 該範本群組已不存在。
+
+sync-tuta-template-read-only = 此範本群組以唯讀方式與你共用。
+
+sync-proton-address-invalid = 這不是有效的地址。
+
+sync-proton-already-sent = Proton 已寄出此郵件。
+
+sync-proton-color-invalid = 請選擇類似 #3366ff 的顏色。
+
+sync-proton-domain-invalid = 這不是有效的網域名稱。
+
+sync-proton-eo-too-large = 這封設有密碼的郵件太大，無法在這裡開啟。
+
+sync-proton-eo-unreadable = 無法讀取這封設有密碼的郵件。
+
+sync-proton-expiration-too-soon = 請選擇至少 15 分鐘之後的到期時間。
+
+sync-proton-hint-too-long = 密碼提示請少於 { $most } 個字元。
+
+sync-proton-import-host-invalid = 這不是有效的伺服器名稱。
+
+sync-proton-import-refused = Proton 沒有開始匯入。
+
+sync-proton-no-such-recipient = { $address } 不存在。
+
+sync-proton-password-too-short = 請使用至少 { $least } 個字元的密碼。
+
+sync-proton-reply-too-long = 自動回覆太長。
+
+sync-proton-schedule-in-the-past = 請選擇未來的時間。
+
+sync-proton-signature-too-long = 簽名太長。
+
+sync-proton-undo-too-late = 已來不及復原：郵件已寄出。
+
+sync-proton-wrong-password = 密碼錯誤。
+
+sync-proton-sieve-problem = 第 { $line } 行，第 { $column } 欄：{ $message }
+
+sync-proton-security-needs-password = Proton 需要你的密碼才能執行此操作。請在密碼欄中輸入後重試。
+
+sync-proton-security-wrong-password = Proton 不接受該密碼。
+
+sync-proton-security-needs-code = Proton 需要驗證器應用程式中的驗證碼才能執行此操作。請在密碼旁輸入後重試。
+
+sync-proton-security-no-such-level = 這不是登入記錄的設定項。
+
+sync-proton-security-not-this-session = 這是 Picacho 自己的工作階段。移除該帳號即可結束它。
+
+sync-proton-security-no-such-session = 該工作階段已不存在。
+
+sync-proton-security-no-such-address = 該地址已不屬於此帳號。
+
+sync-proton-security-key-not-usable = Picacho 無法使用該金鑰。請先在 Proton 設定中解鎖它。
+
+sync-proton-security-compromised-not-primary = 標記為已洩露的金鑰不能作為主金鑰。
+
+sync-proton-security-primary-stays = 主金鑰不能被標記或刪除。請先將另一個金鑰設為主金鑰。
+
+sync-proton-security-not-a-private-key = 請貼上 ASCII 封裝格式的 OpenPGP 私密金鑰。
+
+sync-proton-security-key-passphrase-wrong = 該通關密語無法解鎖此金鑰。
+
+sync-proton-security-key-unreadable = 無法讀取該金鑰：{ $why }
+
+sync-proton-security-encryption-fixed = Proton 不允許變更此地址的加密設定。
+
+sync-proton-aliases-pass-has-no-pgp = Proton Pass 別名沒有 PGP 設定：其郵件以加密形式保存在你的 Proton 信箱中。
+
+sync-proton-drive-no-such-item = 該項目已不在 Proton Drive 中。
+
+sync-proton-drive-bad-name = 該名稱不能在 Proton Drive 中使用。
+
+sync-proton-drive-not-a-file = 只能上傳檔案。
+
+sync-proton-drive-download-failed = 下載失敗。
+
+sync-proton-drive-damaged = 檔案在傳輸中損毀，因此未儲存。
+
+sync-proton-pass-vault = 保險庫
+
+sync-proton-pass-username = 使用者名稱
+
+sync-proton-pass-email = 電子郵件
+
+sync-proton-pass-password = 密碼
+
+sync-proton-pass-passkeys = 密碼金鑰
+
+sync-proton-pass-cardholder = 持卡人
+
+sync-proton-pass-card-number = 卡號
+
+sync-proton-pass-expires = 有效期限
+
+sync-proton-pass-security-code = 安全碼
+
+sync-proton-pass-pin = PIN
+
+sync-proton-pass-full-name = 全名
+
+sync-proton-pass-phone = 電話
+
+sync-proton-pass-birthdate = 出生日期
+
+sync-proton-pass-organization = 組織
+
+sync-proton-pass-address = 地址
+
+sync-proton-pass-postal-code = 郵遞區號
+
+sync-proton-pass-city = 城市
+
+sync-proton-pass-region = 州/省或地區
+
+sync-proton-pass-country = 國家/地區
+
+sync-proton-pass-company = 公司
+
+sync-proton-pass-job-title = 職稱
+
+sync-proton-pass-website = 網站
+
+sync-proton-pass-social-security = 社會安全號碼
+
+sync-proton-pass-passport = 護照號碼
+
+sync-proton-pass-license = 駕照號碼
+
+sync-proton-pass-public-key = 公開金鑰
+
+sync-proton-pass-private-key = 私密金鑰
+
+sync-proton-pass-network = 網路
+
+sync-proton-pass-alias = 別名
+
+sync-proton-pass-too-long = 太長，無法儲存。
+
+sync-proton-pass-needs-title = 請設定標題。
+
+sync-proton-pass-no-such-item = 該項目已不在 Proton Pass 中。
+
+sync-proton-pass-change-in-pass = 請在 Proton Pass 中變更這類項目。
+
+sync-tuta-bad-calendar-address = 這不是 Picacho 能讀取的行事曆地址。
+
+sync-tuta-calendar-name-too-long = 請縮短行事曆的名稱。
+
+sync-tuta-too-many-reminders = 一個行事曆最多保留 10 則預設提醒。
+
+sync-tuta-not-a-domain = { $domain } 不是網域名稱。
+
+sync-tuta-not-an-alias = { $local } 不能作為地址的開頭。請使用字母、數字、點、連字號和底線。
+
+sync-tuta-alias-not-available = { $address } 無法使用。
+
+sync-tuta-no-more-aliases = 你的 Tuta 方案沒有更多別名額度了。
+
+sync-tuta-primary-stays = 主要地址無法關閉。
+
+sync-tuta-name-too-long = 請使用更短的名稱。
+
+sync-tuta-name-the-signature = 請為簽名命名。
+
+sync-tuta-signature-too-long = 該簽名太長。
+
+sync-tuta-choose-a-signature = 請選擇新郵件的簽名。
+
+sync-tuta-bad-reminder = Tuta 以開始前的整數分鐘保存提醒。
+
+sync-tuta-password-too-short = 請使用至少 { $least } 個字元的密碼。
+
+sync-tuta-password-too-long = 該密碼太長。
+
+sync-tuta-recipient-keys-changed = 未寄出任何內容。這些收件者的金鑰在你檢查後發生了變化：{ $addresses }
+
+sync-tuta-message-too-large = 此郵件對 Tuta 來說太大。
+
+sync-tuta-too-many-failed-sends = 傳送失敗次數過多。請稍後重試。
+
+sync-tuta-no-passwords-from-shared = 共用信箱無法寄送設有密碼的郵件。請移除密碼，或改用你自己的地址寄送。
+
+sync-tuta-too-late-to-take-back = 已來不及收回：Tuta 已寄出。
+
+sync-tuta-wrong-external-password = Tuta 不接受該密碼。
+
+sync-tuta-link-outdated = 此連結已過期。請開啟你收到的最新連結。
+
+sync-tuta-not-a-protected-link = 這不是指向設有密碼的 Tuta 郵件的連結。
+
+sync-tuta-drive-none = 此 Tuta 帳號沒有 Tuta Drive。
+
+sync-tuta-drive-unreadable = 無法解密 Tuta Drive 的資料夾。
+
+sync-tuta-drive-too-large = Picacho 最多可向 Tuta Drive 上傳 256 MB 的檔案。
+
+sync-tuta-drive-link-password-empty = 請輸入連結的密碼。
+
+sync-tuta-drive-link-password-invalid = 請使用更短的連結密碼，不要包含定位字元或換行。
+
+sync-proton-kt-key-failed = Key Transparency 無法驗證 Proton 給出的 { $address } 的金鑰（{ $why }）。
+
+sync-proton-drive-cant-move-there = 項目只能移到同一雲端硬碟中的其他資料夾。
+
+sync-proton-pass-totp = 一次性驗證碼密鑰
+
+sync-proton-pass-bad-date = 請按 YYYY-MM-DD 的格式輸入日期。
+
+sync-proton-pass-bad-totp = 這既不是一次性驗證碼密鑰，也不是 otpauth:// 地址。
+
+sync-proton-pass-file-too-large = 該檔案太大，無法在這裡下載。
+
+sync-tuta-label-name = 請輸入不含「/」的標籤名稱。
+
+sync-tuta-not-a-label = 這是資料夾，不是標籤。
+
+sync-tuta-label-exists = 已有名為 { $name } 的標籤。
+
+sync-tuta-other-mailbox = 資料夾只能在其所在信箱內移動。
+
+sync-tuta-folder-holds-no-folders = 該資料夾不能包含其他資料夾。
+
+sync-tuta-unsubscribe-link = 該取消訂閱連結不是安全的網頁連結。
+
+sync-tuta-too-many-reported = 請一次檢舉較少的郵件。
+
+sync-tuta-this-session = 那是 Picacho 自己的工作階段。移除該帳號即可結束它。
+
+sync-tuta-wrong-password = 密碼錯誤。
+
+sync-tuta-code-doesnt-match = 驗證碼不符。請檢查應用程式中的金鑰後重試。
+
+sync-tuta-identity-key-not-made = Tuta 沒有保留新的身分金鑰。請重試。
+
+sync-tuta-not-an-address = 請輸入一個電子郵件地址。
+
+sync-tuta-fingerprint-changed = 你比對期間金鑰發生了變化。請重新查找。
+
+sync-tuta-no-identity-key = Tuta 沒有 { $address } 的身分金鑰。
+
+sync-caldav-journal-not-repeating = 此備註不會重複。
+
+sync-dav-sharing-the-server-didnt-share-it = 伺服器未變更共用對象。
+
+sync-dav-sharing-invitation-gone = 該邀請已不在伺服器上。
+
+sync-dav-sharing-the-server-didnt-take-the-answer = 伺服器未接受你的回覆。
+
+sync-dav-sharing-invited = { $name }（已邀請）
+
+sync-dav-sharing-declined = { $name }（已拒絕）
+
+sync-dav-sharing-unknown = { $name }（伺服器不認識）
+
+sync-dav-sharing-free-busy-isnt-shared-here = 此伺服器共用行事曆的權限是讀取或變更，沒有僅限空閒/忙碌的選項。
+
+sync-dav-push-the-push-couldnt-be-read = 無法讀取行事曆伺服器的推送。
+
+sync-dav-push-the-server-didnt-subscribe = 伺服器未訂閱推送。
+
+sync-caldav-proxy-the-server-has-no-delegates = 此行事曆伺服器沒有代理人功能。
+
+sync-caldav-proxy-not-your-own-delegate = 你不能成為自己的代理人。
+
+sync-caldav-proxy-the-server-didnt-change-it = 伺服器未變更你的代理人。
+
+sync-dav-edit-that-collection-has-it-already = 它已在那裡。

@@ -22,3 +22,45 @@ jmap-extras-track-delivery = 追蹤投遞
 jmap-extras-asking-the-tracking-servers = 正在詢問追蹤過它的伺服器…
 jmap-extras-no-tracking-server-knows-of-it = 尚無追蹤伺服器知道這封郵件。
 jmap-extras-tracked-by = { $status }（{ $server }）
+
+jmap-extras-edit = 編輯
+
+jmap-extras-save = 儲存
+
+jmap-extras-cancel = 取消
+
+jmap-extras-name = 名稱
+
+jmap-extras-reply-to = 回覆地址
+
+jmap-extras-bcc = 密件副本
+
+jmap-extras-signature-as-text = 簽名（純文字）
+
+jmap-extras-signature-as-html = 簽名（HTML）
+
+jmap-extras-too-many-addresses = 最多 { $most } 個地址。
+
+jmap-extras-replies-to = 回覆至：{ $list }
+
+jmap-extras-copies-to = 密件副本：{ $list }
+
+jmap-extras-signs = 簽名
+
+jmap-extras-default = 預設
+
+jmap-extras-name-default = { $name }（預設）
+
+jmap-extras-make-default = 設為預設
+
+jmap-extras-addresses-for-invitations = 邀請用的地址
+
+jmap-extras-addresses-for-invitations-explained = 行事曆伺服器在活動中視為你本人的地址。在下方輸入框中輸入即可新增。
+
+jmap-extras-add-address-in-field = 新增輸入框中的地址
+
+jmap-extras-delivered = 已送達
+
+jmap-extras-read = 已讀
+
+jmap-extras-kept-in-server-files = 已在伺服器的 Mail Attachments 中儲存為 { $name }。

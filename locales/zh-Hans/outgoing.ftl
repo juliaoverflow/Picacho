@@ -43,3 +43,20 @@ outgoing-cloud-shared-as-links = 以链接方式共享的文件：
 outgoing-redirect-attached = 重定向的邮件已作为附件附上。
 
 outgoing-available-times = 以下时间我都可以（{ $zone }）：
+
+outgoing-task-answer = { $status ->
+        [accepted] { $who } 已接受工作“{ $task }”。
+        [declined] { $who } 已拒绝工作“{ $task }”。
+        [tentative] { $who } 可能会接手工作“{ $task }”。
+       *[other] { $who } 已回复工作“{ $task }”。
+    }
+
+outgoing-task-untitled = 无标题工作
+
+outgoing-free-busy-subject = { $who } 的空闲和忙碌时间
+
+outgoing-free-busy-answer = 按你的请求，{ $who } 忙碌的时间。
+
+outgoing-poll-votes = 投票：{ $poll }
+
+outgoing-voted-in-poll = { $name } 在投票“{ $poll }”中投了票。

@@ -675,3 +675,835 @@ mail-move-resume = 再開
 mail-move-forget = 破棄
 mail-move-dismiss = 閉じる
 mail-move-removed-account = 削除されたアカウント
+
+proton-security-pq = 耐量子暗号
+proton-security-pq-caption = 将来の量子コンピューターに耐えるための鍵を追加します。オフにはできません。
+proton-security-pq-on = すべてのアドレスでオンです。
+proton-security-pq-missing = { $count } 件のアドレスにまだ耐量子鍵がありません。
+proton-security-pq-turn-on = オンにする
+proton-security-pq-retry = 足りない鍵を作成
+proton-security-pq-confirm-title = 耐量子暗号をオンにしますか？
+proton-security-pq-confirm-body = オフにはできません。古い Proton アプリや Proton Mail Bridge では、新しい鍵で暗号化された下書きや送信済みメールを読めない場合があります。
+proton-security-pq-forwardings = 次のアドレスへの暗号化転送が止まります: { $addresses }
+proton-security-pq-done = 耐量子暗号がオンになりました。
+proton-security-pq-failed = { $count } 件のアドレスに耐量子鍵を作成できませんでした。もう一度お試しください。
+proton-security-pq-phrase = リカバリーフレーズが新しい鍵に対応していません。Proton の設定で設定し直してください。
+
+settings-act-as = 代理として動作
+
+settings-act-as-about = サインインで使える共有メールボックスです。空欄なら自分のメールボックスを使います。
+
+settings-tuta-sends-scheduled-messages = 予約送信に対応したプランでは、Tuta が「予約済み」に保管します。
+
+settings-tuta-contact-passwords = Tuta 以外の受信者には連絡先のパスワードを使う
+
+settings-tuta-contact-passwords-caption = Tuta を使っていない相手でも、Tuta の連絡先にパスワードが保存されていれば、パスワード保護付きで送信されます。
+
+settings-proton-alt-routing = ブロックされているときは中継サーバー経由で Proton に接続
+
+settings-proton-alt-routing-caption = Proton に直接接続できないとき、Proton のアプリと同様に、公開 DNS over HTTPS サービスで Proton の中継サーバーを調べます。プロキシや Tor を使っているときは使いません。
+
+dav-server-app-sharing = アプリ同士の共有を許可
+
+dav-server-app-sharing-caption = カレンダーやアドレス帳を変更できるアプリは、ここにある他のアプリに見せるかどうかを決められます。
+
+dav-server-shared-read-only = 読み取り専用で共有
+
+proton-extras-title = Proton の設定
+
+proton-extras-caption = Proton 側に保存されているアドレス、ドメイン、メール設定、ラベル、ニュースレター、インポート。
+
+proton-extras-refresh = 更新
+
+proton-extras-show = 表示
+
+proton-extras-addresses = アドレス
+
+proton-extras-addresses-caption = ほかを選ばない限り、メールは最初のアドレスから送信されます。
+
+proton-extras-default = 既定
+
+proton-extras-make-default = 既定にする
+
+proton-extras-move-up = 上へ
+
+proton-extras-edit = 編集
+
+proton-extras-cancel = キャンセル
+
+proton-extras-remove = 削除
+
+proton-extras-rename = 名前を変更
+
+proton-extras-display-name = 表示名
+
+proton-extras-signature = 署名（HTML）
+
+proton-extras-new-address = 名前
+
+proton-extras-new-address-title = 新しいアドレス
+
+proton-extras-new-address-caption = 名前を入力し、ドメインを選んでください。
+
+proton-extras-type-the-name = 先にアドレスの名前を入力してください。
+
+proton-extras-premium = { $address } を有効にする
+
+proton-extras-activate = 有効にする
+
+proton-extras-address-made = アドレスを追加しました。
+
+proton-extras-address-saved = アドレスを保存しました。
+
+proton-extras-order-saved = 順序を保存しました。
+
+proton-extras-domains = カスタムドメイン
+
+proton-extras-domains-caption = ドメインを追加し、Proton が示すレコードを DNS プロバイダーで設定してください。
+
+proton-extras-add-domain = ドメインを追加
+
+proton-extras-check = 確認
+
+proton-extras-domain-added = ドメインを追加しました。次に DNS レコードを設定してください。
+
+proton-extras-domain-removed = ドメインを削除しました。
+
+proton-extras-verify-record = この TXT レコードを追加してください: { $record }
+
+proton-extras-catch-all = キャッチオール:
+
+proton-extras-catch-all-none = なし
+
+proton-extras-catch-all-saved = キャッチオールを保存しました。
+
+proton-extras-settings = メール設定
+
+proton-extras-sign = 外部の受信者へのメールに署名する
+
+proton-extras-attach-key = 公開鍵を添付する
+
+proton-extras-pgp-mime = PGP/MIME を使う
+
+proton-extras-html-drafts = 書式付きの下書きを作成する
+
+proton-extras-auto-save-contacts = 受信者を連絡先として保存する
+
+proton-extras-hide-remote-images = リモート画像を非表示にする
+
+proton-extras-conversations = メールを会話にまとめる
+
+proton-extras-categories = 受信トレイをカテゴリに振り分ける
+
+proton-extras-scribe = Proton Scribe
+
+proton-extras-scribe-caption = 文章作成のサポートは、暗号化されていない下書きやメールへの返信では、まず Proton のサーバーに問い合わせます。
+
+proton-extras-auto-delete = 迷惑メールとゴミ箱を空にする
+
+proton-extras-auto-delete-caption = Proton が迷惑メールとゴミ箱の古いメールを削除します。
+
+proton-extras-never = しない
+
+proton-extras-after-30-days = 30 日後
+
+proton-extras-labels = フォルダーとラベル
+
+proton-extras-labels-caption = 色とラベル名は Proton に保存されます。
+
+proton-extras-folder = フォルダー
+
+proton-extras-label = ラベル
+
+proton-extras-color = { $label } の色
+
+proton-extras-label-name = ラベル名
+
+proton-extras-label-renamed = ラベル名を変更しました。
+
+proton-extras-label-deleted = ラベルを削除しました。
+
+proton-extras-newsletters = ニュースレター
+
+proton-extras-newsletters-caption = Proton がニュースレターの送信元と判断した差出人です。
+
+proton-extras-no-newsletters = ニュースレターは見つかりません。
+
+proton-extras-newsletter-counts = 受信 { $received } 件、未読 { $unread } 件
+
+proton-extras-unsubscribed = 配信停止済み
+
+proton-extras-archive-all = すべてアーカイブ
+
+proton-extras-newsletter-archived = 今後、このメールはアーカイブに入ります。
+
+proton-extras-easy-switch = Easy Switch
+
+proton-extras-easy-switch-caption = Proton が別のアカウントのメールをこのアカウントにコピーします。サーバーを空欄にすると、Proton が自動で見つけます。
+
+proton-extras-import-email = インポート元のアドレス
+
+proton-extras-import-password = パスワードまたはアプリパスワード
+
+proton-extras-import-start = インポート
+
+proton-extras-import-fill-in = アドレスとそのパスワードを入力してください。
+
+proton-extras-import-started = インポートを開始しました。Proton がバックグラウンドでメールをコピーします。
+
+proton-extras-import-cancelled = インポートをキャンセルしました。
+
+proton-extras-importing = { $account } をインポート中
+
+proton-extras-import-report = { $account }: { $state }、{ $when }
+
+proton-extras-import-queued = 待機中
+
+proton-extras-import-running = 実行中
+
+proton-extras-import-done = 完了
+
+proton-extras-import-failed = 失敗
+
+proton-extras-import-paused = 一時停止中
+
+proton-extras-import-cancelled-state = キャンセル済み
+
+proton-extras-import-delayed = 遅延中
+
+proton-extras-imports = インポート
+
+proton-extras-tuta-shared = 共有メールボックス
+
+proton-extras-tuta-shared-caption = それぞれのフォルダーは、このアカウントのフォルダーと並べて表示されます。
+
+proton-extras-tuta-no-shared = あなたと共有されているメールボックスはありません。
+
+proton-extras-send-as = ここから送信する
+
+proton-extras-already-sends-as = すでにこのアドレスから送信しています。
+
+tuta-settings-title = アドレスと署名
+
+tuta-settings-caption = Tuta のアプリと同じ、エイリアス、送信者名、署名、カスタムドメインです。
+
+tuta-settings-addresses = アドレス
+
+tuta-settings-addresses-caption = 送信に使う各アドレスと、受信者に表示される名前です。
+
+tuta-settings-primary = プライマリ
+
+tuta-settings-turned-off = オフ
+
+tuta-settings-default-sender = Tuta のアプリでの既定
+
+tuta-settings-sender-name = 送信者名
+
+tuta-settings-make-default-sender = 既定にする
+
+tuta-settings-make-primary = プライマリにする
+
+tuta-settings-turn-off = オフにする
+
+tuta-settings-turn-on = オンにする
+
+tuta-settings-name-saved = 送信者名を保存しました。
+
+tuta-settings-primary-changed = プライマリアドレスを変更しました。
+
+tuta-settings-new-alias = エイリアス
+
+tuta-settings-new-alias-title = 新しいエイリアス
+
+tuta-settings-alias-count = { $total ->
+   *[other] エイリアス { $total } 個中 { $used } 個を使用中です。
+}
+
+tuta-settings-type-the-alias = 先にエイリアスを入力してください。
+
+tuta-settings-alias-added = エイリアスを追加しました。
+
+tuta-settings-alias-on = エイリアスをオンにしました。
+
+tuta-settings-alias-off = エイリアスをオフにしました。
+
+tuta-settings-signature-new = 新規メールの署名
+
+tuta-settings-signature-new-caption = Tuta のアプリが使う署名です。
+
+tuta-settings-signature-replies = 返信と転送の署名
+
+tuta-settings-as-new-mail = 新規メールと同じ
+
+tuta-settings-picacho-signature = アプリ自身の署名
+
+tuta-settings-no-signature = なし
+
+tuta-settings-company-signature = 会社
+
+tuta-settings-use-signature = ここでの新規メールに使う
+
+tuta-settings-use-signature-caption = このアカウントの新規メッセージには、上で選んだ署名が付きます。
+
+tuta-settings-use = 使う
+
+tuta-settings-signature-used = このアカウントの署名を設定しました。
+
+tuta-settings-signatures = 署名
+
+tuta-settings-signatures-caption = HTML で記述します。
+
+tuta-settings-signature-name = 署名の名前
+
+tuta-settings-signature-html = 署名（HTML）
+
+tuta-settings-add-signature = 署名を追加
+
+tuta-settings-signature-saved = 署名を保存しました。
+
+tuta-settings-signature-removed = 署名を削除しました。
+
+tuta-settings-plaintext = プレーンテキストのみで作成する
+
+tuta-settings-automatic-contacts = 受信者を連絡先に追加する
+
+tuta-settings-apps-caption = Tuta のアプリでの設定です。
+
+tuta-settings-domains-caption = 表示された TXT レコードをドメインに追加してから、ここでドメインを追加してください。
+
+tuta-settings-verify-record = TXT: { $record }
+
+tuta-settings-domain-added = ドメインを追加しました。
+
+tuta-settings-domain-removed = ドメインを削除しました。
+
+tuta-settings-catch-all-saved = キャッチオールを保存しました。
+
+tuta-settings-dns-ok = DNS レコードは設定済みです。
+
+tuta-settings-dns-incomplete = まだ設定が必要な DNS レコードがあります。
+
+tuta-settings-dns-missing = 不足: { $record }
+
+tuta-settings-dns-invalid = 誤り: { $record }
+
+tuta-settings-labels = ラベル
+
+tuta-settings-labels-caption = Tuta のアプリと同じ、色と名前です。
+
+tuta-settings-no-labels = ラベルはまだありません。
+
+tuta-settings-label-name = ラベル名
+
+tuta-settings-label-color = { $label } の色
+
+tuta-settings-no-color = 色なし
+
+tuta-settings-label-renamed = ラベル名を変更しました。
+
+tuta-settings-label-deleted = ラベルを削除しました。
+
+tuta-settings-report-moved = 迷惑メールに移動したメール
+
+tuta-settings-report-moved-caption = 迷惑メールフィルターの改善のため、迷惑メールに移動したメールを Tuta に送るかどうかを選びます。
+
+tuta-settings-report-ask = 報告したときのみ
+
+tuta-settings-report-always = 常に報告する
+
+tuta-settings-report-never = 報告しない
+
+tuta-security-group = Tuta のセキュリティ
+
+tuta-security-caption = セッション、2 段階認証、リカバリーコード、鍵のローテーション。
+
+tuta-security-password = Tuta のパスワード
+
+tuta-security-code = アプリのコード
+
+tuta-security-factor-name = 名前
+
+tuta-security-confirm = パスワードで確認
+
+tuta-security-confirm-caption = リカバリーコードの表示や、認証手順の削除に必要です。一度だけ使われ、保存されません。
+
+tuta-security-factors = 2 段階認証
+
+tuta-security-factors-caption = サインイン時に求められる認証アプリとセキュリティキーです。
+
+tuta-security-no-factors = 設定されていません。
+
+tuta-security-authenticator = 認証アプリ
+
+tuta-security-security-key = セキュリティキー
+
+tuta-security-add-authenticator = 認証アプリを追加
+
+tuta-security-scan = 認証アプリでこのコードをスキャンしてください。
+
+tuta-security-or-type = または、次のキーを入力してください:
+
+tuta-security-add = 追加
+
+tuta-security-authenticator-added = 認証アプリを追加しました。
+
+tuta-security-factor-removed = 削除しました。
+
+tuta-security-remove-factor-title = この認証手順を削除しますか？
+
+tuta-security-remove-factor-body = サインイン時に { $name } は求められなくなります。
+
+tuta-security-recovery = リカバリーコード
+
+tuta-security-recovery-caption = パスワードや 2 段階認証を失ったときにリセットできます。安全な場所に保管してください。
+
+tuta-security-recovery-none = このアカウントにはまだリカバリーコードがありません。
+
+tuta-security-show-recovery = 表示
+
+tuta-security-make-recovery = 作成する
+
+tuta-security-renew-recovery = 新しく作成する
+
+tuta-security-renew-recovery-title = 新しいリカバリーコードを作成しますか？
+
+tuta-security-renew-recovery-body = 古いリカバリーコードは使えなくなります。
+
+tuta-security-recovery-renewed = 新しいリカバリーコードを作成しました。
+
+tuta-security-copy = コピー
+
+tuta-security-hide = 非表示
+
+tuta-security-recovery-copied = リカバリーコードをコピーしました。
+
+tuta-security-rotation = 鍵のローテーション
+
+tuta-security-rotation-none = Tuta がこのアカウントに用意している新しい鍵はありません。
+
+tuta-security-rotation-pending = { $count ->
+       *[other] Tuta から { $count } 個の鍵の交換を求められています。
+    }
+
+tuta-security-rotate = 今すぐ鍵を交換
+
+tuta-security-rotation-done = { $rotated ->
+        [0] 交換が必要な鍵はありませんでした。
+       *[other] { $rotated } 個の鍵を交換しました。
+    }
+
+tuta-security-rotation-waiting = { $rotated ->
+        [0] ほかの管理者の操作を待っています。後でもう一度お試しください。
+       *[other] { $rotated } 個を交換しました。残りはほかの管理者の操作待ちです。
+    }
+
+tuta-security-rotation-skipped = { $rotated ->
+        [0] 交換された鍵はありません。残り: { $skipped }
+       *[other] { $rotated } 個を交換しました。残り: { $skipped }
+    }
+
+tuta-keys-own = あなたの ID 鍵
+
+tuta-keys-own-caption = ほかの人は、自分の Tuta アプリに表示されるあなたの鍵と照らし合わせます。
+
+tuta-keys-no-own-key = このアカウントにはまだ ID 鍵がありません。
+
+tuta-keys-make-own-key = 作成する
+
+tuta-keys-made = ID 鍵を作成しました。
+
+tuta-keys-copied = フィンガープリントをコピーしました。
+
+tuta-keys-show-qr = QR コードを表示
+
+tuta-keys-hide-qr = QR コードを非表示
+
+tuta-keys-qr-caption = Tuta のアプリでスキャンして { $address } を確認してください。
+
+tuta-keys-contacts = 連絡先の鍵
+
+tuta-keys-contacts-caption = これまでに連絡した相手の鍵です。初回に信頼したものか、あなたが確認したものです。
+
+tuta-keys-address = アドレス
+
+tuta-keys-look-up = 検索
+
+tuta-keys-no-contacts = 連絡先の鍵はまだありません。
+
+tuta-keys-more = { $count ->
+       *[other] ほか { $count } 件。
+    }
+
+tuta-keys-check = 変更を確認
+
+tuta-keys-none-changed = 変更された鍵はありません。
+
+tuta-keys-some-changed = { $count ->
+       *[other] { $count } 件の連絡先の鍵が変更されました。
+    }
+
+tuta-keys-no-key = Tuta には、このアドレスの ID 鍵がありません。
+
+tuta-keys-compare = 相手の Tuta アプリに表示されるフィンガープリントと比べてください:
+
+tuta-keys-already-verified = 確認済みです。
+
+tuta-keys-verify = 一致しています
+
+tuta-keys-verified = { $address } を確認しました。
+
+tuta-keys-changed-since = 変更されました。以前に信頼した鍵:
+
+tuta-keys-accept = 新しい鍵を受け入れる
+
+tuta-keys-accept-title = 新しい鍵を受け入れますか？
+
+tuta-keys-accept-body = 今後、{ $address } 宛てのメールは新しい鍵で暗号化されます。可能なら、先に相手とフィンガープリントを照合してください。
+
+tuta-keys-accepted = { $address } の新しい鍵を受け入れました。
+
+tuta-keys-accept-failed = 新しい鍵を受け入れられませんでした。もう一度お試しください。
+
+tuta-keys-state-verified = 確認済み
+
+tuta-keys-state-first-use = 初回使用時に信頼
+
+tuta-keys-state-changed = 鍵が変更されました
+
+tuta-keys-compare-button = 照合
+
+tuta-keys-forget = 削除
+
+tuta-keys-forget-title = この鍵を削除しますか？
+
+tuta-keys-forget-body = Tuta が持つ { $address } の鍵は、次にこの相手へ書くときに、あらためて信頼されます。
+
+tuta-keys-forgotten = 鍵を削除しました。
+
+tuta-keys-scan = QR コードで確認
+
+tuta-keys-scan-caption = 連絡先の鍵コードを任意の QR リーダーでスキャンし、そのテキストをここに貼り付けてください。
+
+tuta-keys-scanned = QR コードのテキスト
+
+tuta-keys-check-code = 確認
+
+tuta-keys-not-a-key-code = Tuta の鍵コードではありません。
+
+tuta-keys-code-mismatch = このコードは { $address } の鍵と一致しません。確認済みにしないでください。
+
+tuta-keys-sender-failed = Tuta は送信者を確認できませんでした。表示されている送信者からではない可能性があります。
+
+tuta-keys-sender-downgraded = お使いの鍵が求めるより古い暗号化方式で送られたため、送信者は確認されていません。
+
+tuta-keys-check-sender = 鍵を確認
+
+tuta-templates-group = Tuta テンプレート
+
+tuta-templates-title = テンプレートとナレッジベース
+
+tuta-templates-caption = Tuta のテンプレートグループです。このアカウントの新規メールでは、「テンプレート」メニューと「/」メニューに表示されます。
+
+tuta-templates-none = テンプレートグループはまだありません。
+
+tuta-templates-shared = あなたと共有
+
+tuta-templates-shared-read-only = あなたと共有（読み取り専用）
+
+tuta-templates-rename = 名前を変更
+
+tuta-templates-leave = 退出
+
+tuta-templates-new-template = 新しいテンプレート
+
+tuta-templates-new-entry = ナレッジベースの新しいエントリ
+
+tuta-templates-group-name = グループ名
+
+tuta-templates-title-field = タイトル
+
+tuta-templates-tag = ショートカット
+
+tuta-templates-language = 言語
+
+tuta-templates-show-language = この言語を表示
+
+tuta-templates-keywords = キーワード（カンマ区切り）
+
+tuta-templates-text = テキスト（HTML またはプレーンテキスト）
+
+tuta-templates-template-editor = テンプレート
+
+tuta-templates-template-editor-caption = 一度に 1 つの言語を編集します。テキストを空にすると、その言語は削除されます。
+
+tuta-templates-entry-editor = ナレッジベースのエントリ
+
+tuta-templates-entry-editor-caption = 作成画面に挿入されるのは説明の内容です。
+
+tuta-templates-new-group = 新しいテンプレートグループ
+
+tuta-templates-new-group-caption = テンプレートグループには、対応した Tuta のプランが必要です。
+
+tuta-templates-add-group = グループを追加
+
+tuta-templates-group-added = テンプレートグループを追加しました。
+
+tuta-templates-group-renamed = テンプレートグループの名前を変更しました。
+
+tuta-templates-group-removed = テンプレートグループを削除しました。
+
+tuta-templates-saved = Tuta に保存しました。
+
+tuta-templates-removed = Tuta から削除しました。
+
+proton-security-group = Proton のセキュリティ
+
+proton-security-title = アカウントのセキュリティ
+
+proton-security-caption = Sentinel、セッション、サインイン履歴、鍵、Key Transparency。
+
+proton-security-password = Proton のパスワード
+
+proton-security-code = 認証コード
+
+proton-security-confirm = 変更を確認
+
+proton-security-confirm-caption = 一部の変更の前に、Proton がパスワードを求めます。その変更にだけ使われ、保存されません。
+
+proton-security-sentinel = Proton Sentinel
+
+proton-security-sentinel-caption = アカウント乗っ取りに対する Proton の追加保護です。
+
+proton-security-sentinel-on = Proton Sentinel はオンです。
+
+proton-security-sentinel-off = Proton Sentinel はオフです。
+
+proton-security-kt = Key Transparency で鍵を検証
+
+proton-security-kt-caption = 鍵が Proton の公開ログと一致しない相手には、メールを送信しません。自分の鍵は毎日確認されます。
+
+proton-security-kt-old = このビルドの Key Transparency データは { $date } のもので、検証には古すぎます。Picacho を更新してください。
+
+proton-security-kt-audited = 最終確認 { $when }: { $verified } 件のアドレスを確認済み、{ $pending } 件の変更がログへの反映待ちです。
+
+proton-security-kt-failed = 最終確認 { $when }: { $failures }
+
+proton-security-kt-check = 鍵を確認
+
+proton-security-kt-check-now = 今すぐ確認
+
+proton-security-audit-done = 鍵を確認しました。
+
+proton-security-sessions = セッション
+
+proton-security-sessions-caption = このアカウントにサインインしているアプリとブラウザです。
+
+proton-security-this-session = このアプリ
+
+proton-security-sign-out = サインアウト
+
+proton-security-sign-out-others = 他のすべての場所でサインアウト
+
+proton-security-sign-out-others-body = このアカウントにサインインしている他のアプリとブラウザはすべてサインアウトされます。Picacho はサインインしたままです。
+
+proton-security-signed-out = サインアウトしました。
+
+proton-security-others-signed-out = 他のすべての場所でサインアウトしました。
+
+proton-security-log = サインイン履歴
+
+proton-security-log-caption = このアカウントへのサインインについて Proton が記録する内容です。
+
+proton-security-log-off = オフ
+
+proton-security-log-basic = サインイン
+
+proton-security-log-advanced = IP アドレス付き
+
+proton-security-log-empty = 記録はありません。
+
+proton-security-log-clear = 履歴を消去
+
+proton-security-log-cleared = サインイン履歴を消去しました。
+
+proton-security-keys = アドレスの鍵
+
+proton-security-keys-caption = 各アドレス宛てのメールの暗号化に使われる OpenPGP 鍵です。
+
+proton-security-new-key = 新しい鍵
+
+proton-security-import-key = 鍵をインポート…
+
+proton-security-passphrase = 鍵のパスフレーズ
+
+proton-security-passphrase-caption = インポートする鍵のパスフレーズ:
+
+proton-security-primary = プライマリ
+
+proton-security-inactive = ロック中
+
+proton-security-compromised = 漏えいの可能性あり
+
+proton-security-obsolete = 旧式
+
+proton-security-no-encryption = 暗号化には使いません
+
+proton-security-copy-public-key = 公開鍵をコピー
+
+proton-security-make-primary = プライマリにする
+
+proton-security-mark-compromised = 漏えいの可能性ありとして記録
+
+proton-security-not-compromised = 漏えいの可能性なし
+
+proton-security-mark-obsolete = 旧式として記録
+
+proton-security-not-obsolete = 旧式ではない
+
+proton-security-delete-key-title = この鍵を削除しますか？
+
+proton-security-delete-key-body = 鍵 { $fingerprint } で暗号化されたメールは、削除すると読めなくなります。
+
+proton-security-key-made = 鍵を作成しました。
+
+proton-security-key-saved = 鍵を保存しました。
+
+proton-security-key-deleted = 鍵を削除しました。
+
+proton-security-key-imported = 鍵をインポートしました。
+
+proton-security-key-copied = 公開鍵をコピーしました。
+
+proton-drive-title = マイファイル
+
+proton-drive-caption = あなたの Proton Drive です。このデバイスで暗号化されます。
+
+proton-drive-my-files = マイファイル
+
+proton-drive-upload = アップロード…
+
+proton-drive-folder-name = フォルダー名
+
+proton-drive-new-folder = 新しいフォルダー
+
+proton-drive-new-name = 新しい名前
+
+proton-drive-type-a-name = 先に名前を入力してください。
+
+proton-drive-download = ダウンロード
+
+proton-drive-trash = ゴミ箱に移動
+
+proton-drive-trash-title = ゴミ箱に移動しますか？
+
+proton-drive-trash-body = { $name } は Proton Drive のゴミ箱に移動します。
+
+proton-drive-empty = このフォルダーは空です。
+
+proton-drive-more = このフォルダーには、ここに表示されている以上の項目があります。
+
+proton-drive-unreadable = { $count ->
+   *[other] { $count } 件の項目の名前を読み取れませんでした。
+}
+
+proton-drive-folder-made = フォルダーを作成しました。
+
+proton-drive-uploaded = { $count ->
+   *[other] { $count } 個のファイルをアップロードしました。
+}
+
+proton-drive-downloaded = { $place } に保存しました。
+
+proton-drive-downloaded-unverified = { $place } に保存しました。作成者は確認できませんでした。
+
+proton-drive-downloaded-bad-signature = { $place } に保存しましたが、署名が一致しません。表示された作成者のものではない可能性があります。
+
+proton-drive-renamed = 名前を変更しました。
+
+proton-drive-trashed = ゴミ箱に移動しました。
+
+proton-drive-shared-with-me = 共有されたアイテム
+
+proton-drive-move = 移動…
+
+proton-drive-unpick = 移動しない
+
+proton-drive-move-here = ここに移動
+
+proton-drive-picked = { $count ->
+   *[other] 移動する項目が { $count } 件あります。移動先のフォルダーを開いてください。
+}
+
+proton-drive-moved = { $count ->
+   *[other] { $count } 件の項目を移動しました。
+}
+
+proton-pass-title = ボールト
+
+proton-pass-caption = Proton Pass のアイテムです。このデバイスで復号され、ここには保存されません。
+
+proton-pass-new = 新しいアイテム
+
+proton-pass-new-login = 新しいログイン
+
+proton-pass-new-note = 新しいメモ
+
+proton-pass-no-vault = ここにあるボールトには、新しいアイテムを追加できません。
+
+proton-pass-items = アイテム
+
+proton-pass-items-caption = シークレットは表示するまで隠れていて、しばらくするとクリップボードから消えます。
+
+proton-pass-search = 検索
+
+proton-pass-empty = アイテムはありません。
+
+proton-pass-more = ここに表示されている以上のアイテムが一致しています。
+
+proton-pass-login = ログイン
+
+proton-pass-note = メモ
+
+proton-pass-card = カード
+
+proton-pass-identity = ID 情報
+
+proton-pass-alias = エイリアス
+
+proton-pass-ssh-key = SSH 鍵
+
+proton-pass-wifi = Wi-Fi
+
+proton-pass-other = その他
+
+proton-pass-show = 表示
+
+proton-pass-hide = 非表示
+
+proton-pass-copy = コピー
+
+proton-pass-copied = コピーしました。
+
+proton-pass-copied-secret = コピーしました。2 分後にクリップボードから消えます。
+
+proton-pass-too-long-to-copy = 長すぎて安全にコピーできません。Proton Pass で開いてください。
+
+proton-pass-code = ワンタイムコード
+
+proton-pass-code-left = 残り { $seconds } 秒
+
+proton-pass-title-field = タイトル
+
+proton-pass-website-field = ウェブサイト
+
+proton-pass-note-field = メモ
+
+proton-pass-saved = Proton Pass に保存しました。
+
+proton-pass-trash-title = ゴミ箱に移動しますか？
+
+proton-pass-trash-body = { $name } は Proton Pass のゴミ箱に移動します。
+
+proton-pass-trashed = ゴミ箱に移動しました。
+
+proton-pass-file-saved = { $place } に保存しました。

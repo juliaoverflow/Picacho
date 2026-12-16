@@ -19,3 +19,7 @@ links-sender-domain-spelled-almost-like = 这封邮件来自 { $domain }，它�
 links-sender-domain-adds-to = 这封邮件来自 { $domain }，它在你有往来的域名 { $like } 上添加了文字，但并不是同一个域名。
 links-trust-sender = 信任发件人
 links-mail-from-address-wont-be-questioned = 来自 { $address } 的邮件将不再被质疑
+
+links-imap-link-no-account = 你的账号都不在此链接指向的邮件服务器上。
+
+links-imap-link-nothing = 邮件服务器没有返回此链接指向的内容。

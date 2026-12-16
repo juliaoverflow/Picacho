@@ -62,6 +62,38 @@ calendar-views-day-s = Day(s)
 
 calendar-views-ends = Ends
 
+# The calendar system a custom repeat counts months and days in (RFC 7529).
+calendar-views-calendar-system = Calendar
+
+calendar-views-calendar-name = { $calendar ->
+    [gregorian] Gregorian
+    [chinese] Chinese
+    [dangi] Korean
+    [hebrew] Hebrew
+    [islamic-civil] Islamic
+    [islamic-umalqura] Islamic (Umm al-Qura)
+    [persian] Persian
+    [ethiopic] Ethiopian
+    [coptic] Coptic
+    [indian] Indian
+    [julian] Julian
+   *[other] { $calendar }
+}
+
+# Month numbers of another calendar system; 5L is leap month 5 (Adar I).
+calendar-views-month-numbers-hint = 5, or 5L for a leap month
+
+calendar-views-type-month-numbers = Type month numbers, such as 5 or 5L
+
+# What a custom repeat does in a year without its date (29 February).
+calendar-views-when-the-date-doesnt-exist = When the date doesn't exist
+
+calendar-views-skip-it = Skip it
+
+calendar-views-day-before = Day before
+
+calendar-views-day-after = Day after
+
 calendar-views-use-this-repeat = Use This Repeat
 
 calendar-views-cancel = Cancel

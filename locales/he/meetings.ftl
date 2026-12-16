@@ -136,3 +136,55 @@ sync-booking-needs-password = הזינו שם משתמש וסיסמת אפליק
 sync-booking-bad-page = זה לא דף של השירות הזה.
 sync-proton-booking-no-calendar = צרו קודם לוח שנה משלכם ב־Proton Calendar.
 meetings-booking-no-hours = שעות העבודה שלך לא משאירות זמן לדף הזה.
+
+meetings-booking-edit = עריכה
+
+meetings-booking-save = שמירת הדף
+
+meetings-booking-changed = הדף שונה.
+
+meetings-booking-with-meet = Proton Meet
+
+meetings-booking-notice = הזמנה לפחות
+
+meetings-booking-notice-caption = כמה זמן לפני מועד אפשר להזמין אותו.
+
+meetings-booking-notice-none = בכל זמן
+
+meetings-booking-notice-two-hours = שעתיים מראש
+
+meetings-booking-notice-next-day = מהיום הבא
+
+meetings-booking-notice-two-days = יומיים מראש
+
+meetings-booking-busy-from = זמן עסוק לפי
+
+meetings-booking-busy-from-caption = אירועים בהיומנים האלה מונעים הזמנה. היומן של הדף עצמו תמיד נספר.
+
+meetings-booking-reading-calendars = קורא את היומנים שלכם…
+
+meetings-booking-meet = הוספת קישור Proton Meet
+
+meetings-booking-meet-caption = Proton יוצרת פגישת וידאו לכל הזמנה.
+
+meetings-booking-cant-change = אי אפשר לשנות כאן את הדפים של השירות הזה.
+
+meetings-booking-page-gone = הדף הזה כבר לא קיים. קראו שוב את הדפים.
+
+sync-proton-booking-bad-notice = בחרו כמה מראש אפשר להזמין.
+
+sync-proton-booking-not-your-calendar = בחרו יומנים של חשבון ה-Proton הזה.
+
+sync-proton-booking-too-many-calendars = בחרו עד { $most } יומנים.
+
+sync-proton-booking-page-gone = ל-Proton אין יותר את הדף הזה. קראו שוב את הדפים.
+
+sync-proton-booking-cant-open = אי אפשר לפתוח כאן את הקישור של הדף הזה, ולכן אי אפשר לשנות אותו כאן.
+
+meetings-no-poll-in-message = אין סקר בהודעה הזו.
+
+meetings-poll-was-cancelled = הסקר הזה בוטל.
+
+meetings-poll-is-closed = ההצבעה בסקר הזה הסתיימה.
+
+meetings-vote-first = בחרו קודם כן, אולי או לא עבור מועד.

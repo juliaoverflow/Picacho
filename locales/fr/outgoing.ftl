@@ -43,3 +43,20 @@ outgoing-cloud-shared-as-links = Fichiers partagés sous forme de liens :
 outgoing-redirect-attached = Le message redirigé est joint.
 
 outgoing-available-times = Voici quelques créneaux qui me conviennent ({ $zone }) :
+
+outgoing-task-answer = { $status ->
+        [accepted] { $who } a accepté la tâche { $task }.
+        [declined] { $who } a refusé la tâche { $task }.
+        [tentative] { $who } prendra peut-être la tâche { $task }.
+       *[other] { $who } a répondu au sujet de la tâche { $task }.
+    }
+
+outgoing-task-untitled = Tâche sans titre
+
+outgoing-free-busy-subject = Disponibilités de { $who }
+
+outgoing-free-busy-answer = Les moments où { $who } est occupé(e), comme demandé.
+
+outgoing-poll-votes = Votes : { $poll }
+
+outgoing-voted-in-poll = { $name } a voté dans le sondage { $poll }.

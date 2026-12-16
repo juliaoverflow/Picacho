@@ -275,3 +275,21 @@ filters-not-made-from-what-was-done-offline = Non effectué parmi ce qui avait �
 filters-dismiss = Ignorer
 
 filters-filters-will-be-saved-on-the-server = Les filtres seront enregistrés sur le serveur à la prochaine connexion
+
+filters-switch-to-jmap = Passer à JMAP
+
+filters-server-reply = Réponse d'absence définie sur le serveur
+
+filters-server-reply-on = Activée.
+
+filters-server-reply-between = Activée du { $from } au { $until }.
+
+filters-server-reply-until = Activée jusqu'au { $until }.
+
+filters-server-reply-subject = Objet : { $subject }
+
+filters-server-reply-edit-here = Modifier ici
+
+filters-server-reply-turn-off = Désactiver
+
+filters-vacation-formatted-kept = Le serveur garde aussi une version mise en forme. Elle suit le texte quand vous le modifiez.

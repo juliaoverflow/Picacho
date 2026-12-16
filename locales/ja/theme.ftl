@@ -29,6 +29,26 @@ theme-token-success = 成功
 
 theme-token-on-status = 危険と成功の上のテキスト
 
+theme-token-hue-green = グリーン
+
+theme-token-hue-teal = ティール
+
+theme-token-hue-sky = スカイブルー
+
+theme-token-hue-blue = ブルー
+
+theme-token-hue-indigo = インディゴ
+
+theme-token-hue-violet = バイオレット
+
+theme-token-hue-pink = ピンク
+
+theme-token-hue-red = レッド
+
+theme-token-hue-orange = オレンジ
+
+theme-token-hue-amber = アンバー
+
 theme-radius-xs = マークとチップ
 
 theme-radius-sm = メニューの行と小さなボタン
@@ -116,6 +136,8 @@ theme-group-text = テキスト
 theme-group-accent = アクセント
 
 theme-group-status = ステータス
+
+theme-group-hues = その他の色
 
 theme-corners = 角
 

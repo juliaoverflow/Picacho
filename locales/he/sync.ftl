@@ -502,24 +502,17 @@ sync-jmap-the-server-didnt-take-the-data = השרת לא קיבל את הנתו�
 sync-jmap-the-server-didnt-say-where-it = השרת לא אמר היכן שמר את הנתונים.
 sync-jmap-the-servers-data-isnt-base64 = הנתונים של השרת אינם base64.
 sync-jmap-the-servers-data-doesnt-match-its = הנתונים של השרת אינם תואמים לתקציר שלהם; הם שונו בדרך.
-sync-jmap-this-jmap-server-cant-say-what = שרת ה-JMAP הזה אינו יכול לומר מה משתמש בנתונים שלו.
 sync-jmap-this-jmap-server-cant-send-read = שרת ה-JMAP הזה אינו יכול לשלוח אישורי קריאה.
 sync-jmap-the-server-didnt-send-the-read = השרת לא שלח את אישור הקריאה: { $error }
-sync-jmap-this-jmap-server-cant-read-read = שרת ה-JMAP הזה אינו יכול לקרוא אישורי קריאה.
 sync-jmap-the-jmap-servers-away-reply-isnt = תשובת ההיעדרות של שרת ה-JMAP אינה בצורה ש-Picacho יכול לקרוא.
 sync-jmap-this-jmap-server-doesnt-offer-an = שרת ה-JMAP הזה אינו מציע תשובה אוטומטית בזמן היעדרות.
 sync-jmap-the-server-didnt-save-the-away = השרת לא שמר את תשובת ההיעדרות: { $error }
-sync-jmap-this-jmap-server-doesnt-report-storage = שרת ה-JMAP הזה אינו מדווח על אחסון.
 sync-jmap-this-jmap-server-doesnt-push-changes = שרת ה-JMAP הזה אינו דוחף שינויים.
 sync-jmap-the-jmap-event-stream-answered = זרם האירועים של JMAP השיב { $status }.
 sync-jmap-the-jmap-event-stream-sent-more = זרם האירועים של JMAP שלח יותר ממה שאירוע יכול להיות.
 sync-jmap-this-jmap-server-doesnt-offer-server = שרת ה-JMAP הזה אינו מציע מסנני שרת (JMAP for Sieve Scripts).
 sync-jmap-the-jmap-servers-filter-scripts-arent = סקריפטי המסננים של שרת ה-JMAP אינם בצורה ש-Picacho יכול לקרוא.
 sync-jmap-these-filters-are-larger-than-the = המסננים האלה גדולים ממה שהשרת שומר ({ $most } בייטים לכל היותר). הסירו כמה כללים.
-sync-jmap-a-filter-script-named-is-already = סקריפט מסנן בשם “{ $name }” כבר קיים בשרת.
-sync-jmap-the-server-didnt-rename-the-filters = השרת לא שינה את שם המסננים: { $error }
-sync-jmap-these-are-the-filters-in-use = אלה המסננים בשימוש; כבו אותם לפני שתסירו אותם.
-sync-jmap-the-server-didnt-remove-the-filters = השרת לא הסיר את המסננים: { $error }
 sync-jmap-this-server-takes-filter-names-of = השרת הזה מקבל שמות מסננים של עד { $most } בייטים.
 sync-jmap-the-filter-server-rejected-the-filters = שרת המסננים דחה את המסננים: { $error }
 sync-jmap-the-server-keeps-at-most-filter = השרת שומר לכל היותר { $most } סקריפטי מסננים, ויש לו כבר כל כך הרבה. הסירו אחד קודם.
@@ -539,7 +532,6 @@ sync-jmap-the-jmap-server-cant-say-what = שרת ה-JMAP אינו יכול לו�
 
 sync-jscal-this-jmap-server-has-no-calendars = בשרת ה-JMAP הזה אין יומנים.
 sync-jscal-this-jmap-server-doesnt-keep-those = שרת ה-JMAP הזה אינו שומר אותם.
-sync-jscal-the-server-didnt-copy = השרת לא העתיק את { $id }: { $error }
 sync-jscal-only-calendars-and-address-books-are = רק יומנים ופנקסי כתובות משותפים בדרך הזו.
 sync-jscal-the-server-didnt-share-it = השרת לא שיתף אותו: { $error }
 sync-jscal-this-jmap-server-has-no-directory = לשרת ה-JMAP הזה אין ספריית אנשים.
@@ -548,7 +540,6 @@ sync-jscal-not-an-id-the-server-gave = זה אינו מזהה שהשרת הזה 
 sync-jscal-address-books-have-no-free-busy = פנקסי כתובות משותפים לקריאה, או לקריאה וכתיבה; פנוי/עסוק שייך ליומן.
 sync-jscal-the-server-no-longer-has-it = השרת כבר אינו מחזיק בו. קראו שוב את היומנים או פנקסי הכתובות שלכם.
 sync-jscal-its-yours-already = הוא כבר שלכם: שתפו אותו עם מישהו אחר.
-sync-jscal-the-server-didnt-change-it = השרת לא שינה אותו: { $error }
 sync-jscal-the-server-didnt-change-the-event = השרת לא שינה את האירוע: { $error }
 sync-jscal-the-server-didnt-add-the-event = השרת לא הוסיף את האירוע: { $error }
 sync-jscal-the-server-didnt-say-which-event = השרת לא אמר איזה אירוע הוסיף.
@@ -1146,6 +1137,11 @@ sync-ical-in-the-calendar =
         [japanese] בלוח השנה היפני
         [roc] בלוח השנה של מינגו
         [julian] בלוח השנה היוליאני
+    [islamic] בלוח השנה האסלאמי
+    [islamic-civil] בלוח השנה האסלאמי
+    [islamic-tbla] בלוח השנה האסלאמי
+    [islamic-rgsa] בלוח השנה האסלאמי
+    [islamic-umalqura] בלוח השנה האסלאמי (אום אל-קורא)
        *[other] בלוח השנה { $calendar }
     }
 sync-caldav-this-calendar-cant-repeat-events-in = היומן הזה אינו יכול לחזור על אירועים לפי לוח השנה { $calendar }.
@@ -1275,7 +1271,6 @@ sync-tuta-tuta-doesnt-accept-this-version = Tuta לא מקבלת את הגרסה
 sync-tuta-tuta-says-this-account-cant = לפי Tuta, אי אפשר להשתמש בחשבון הזה כרגע.
 sync-tuta-tuta-didnt-accept-that-email = Tuta לא קיבלה את כתובת הדוא״ל והסיסמה האלה.
 sync-tuta-this-sign-in-has-ended = ההתחברות הזו הסתיימה. יש להתחיל מחדש.
-sync-tuta-this-account-asks-for-a-security = החשבון הזה דורש מפתח אבטחה, ש-Picacho לא יכול להשתמש בו עם Tuta. יש להוסיף אפליקציית אימות בהגדרות של Tuta.
 sync-tuta-enter-the-code-from-your = יש להזין את הקוד מאפליקציית האימות.
 sync-tuta-tuta-didnt-accept-that-code = Tuta לא קיבלה את הקוד הזה. יש להזין את הקוד הנוכחי.
 sync-tuta-this-tuta-account-has-no = לחשבון Tuta הזה אין תיבת דואר.
@@ -1294,3 +1289,454 @@ sync-tuta-that-calendar-no-longer-exists = לוח השנה הזה כבר לא ק
 sync-tuta-the-event-couldnt-be-read = לא ניתן לקרוא את האירוע.
 
 sync-tuta-only-shares-with-tuta-users = { $address } אינה כתובת Tuta. ‏Tuta משתפת לוחות שנה רק עם משתמשי Tuta.
+
+sync-fido-use-a-security-key-here = השתמשו כאן במפתח אבטחה.
+
+sync-ical-travel-time = זמן נסיעה
+
+sync-ical-travel-minutes = { $minutes } דק׳
+
+sync-ical-location-reminders = תזכורות במקום
+
+sync-ical-on-arriving = בהגעה ל-{ $places }
+
+sync-ical-on-leaving = ביציאה מ-{ $places }
+
+sync-ical-on-connecting = בהתחברות לרכב
+
+sync-ical-on-disconnecting = ביציאה מהרכב
+
+sync-ical-reminder = תזכורת
+
+sync-ical-formatted-notes = הערות מעוצבות
+
+sync-ical-not-a-description = הכתובת הזו לא מספקת תיאור להצגה.
+
+sync-imap-preauth-before-starttls = שרת ה-IMAP דילג על STARTTLS ‏(PREAUTH), ולכן Picacho סגרה את החיבור הלא מוצפן
+
+sync-imap-context-no-result = שרת ה-IMAP לא שלח תוצאה לחיפוש שהוא שומר מעודכן
+
+sync-imap-context-invalid-update = עדכון חיפוש IMAP לא תקין
+
+sync-jmap-this-server-cant-sort-mail-so = השרת הזה לא יכול למיין דואר בדרך הזו.
+
+sync-jmap-this-folder-is-no-longer-on = התיקייה הזו כבר לא בשרת.
+
+sync-jmap-this-jmap-server-doesnt-share-folders = שרת ה-JMAP הזה לא משתף תיקיות: אין לו ספריית אנשים.
+
+sync-jmap-the-server-didnt-share-the-folder = השרת לא שיתף את התיקייה: { $error }
+
+sync-jmap-this-jmap-server-takes-no-uploads = שרת ה-JMAP הזה לא מקבל העלאות.
+
+sync-jmap-this-jmap-server-offers-no-downloads = שרת ה-JMAP הזה לא מציע הורדות.
+
+sync-jmap-this-jmap-server-keeps-no-files = שרת ה-JMAP הזה לא שומר קבצים.
+
+sync-jmap-the-server-didnt-keep-the-file = השרת לא שמר את הקובץ: { $error }
+
+sync-jmap-the-server-has-no-place-for-files = בשרת אין תיקייה ש-Picacho רשאית לשים בה קבצים.
+
+sync-jmap-this-jmap-server-doesnt-snooze = שרת ה-JMAP הזה לא מנדנד דואר בעצמו.
+
+sync-jmap-the-server-didnt-snooze = השרת לא נדנד את ההודעה: { $error }
+
+sync-jmap-it-changed-on-the-server-meanwhile = זה השתנה בשרת בינתיים. הסתכלו עליו שוב ונסו פעם נוספת.
+
+sync-jscal-task-lists-have-no-free-busy = רשימות משימות משותפות לקריאה, או לקריאה וכתיבה; פנוי/עסוק שייך ליומן.
+
+sync-jscal-enter-an-email-address = הזינו כתובת אימייל.
+
+sync-jscal-the-server-didnt-add-the-invitation-address = השרת לא הוסיף את הכתובת: { $error }
+
+sync-jscal-the-server-didnt-change-the-invitation-address = השרת לא שינה את הכתובת: { $error }
+
+sync-jscal-the-server-didnt-remove-the-invitation-address = השרת לא הסיר את הכתובת: { $error }
+
+sync-jscal-a-shared-calendar-cant-be-the-default = יומן ששותף איתכם לא יכול להיות יומן ברירת המחדל שלכם בשרת.
+
+sync-jscal-the-server-didnt-keep-the-default = השרת לא שמר את ברירת המחדל: { $error }
+
+sync-oauth-dav-the-servers-sign-in-settings-must-be-https = את הגדרות הכניסה של השרת חייבים לקרוא דרך https.
+
+sync-oauth-dav-the-servers-sign-in-settings-are-for-another = הגדרות הכניסה של השרת שייכות לשרת אחר.
+
+sync-oauth-dav-the-server-doesnt-take-tokens-picacho-sends = השרת לא מקבל אסימוני כניסה כפי ש-Picacho שולחת אותם.
+
+sync-oauth-dav-doesnt-offer-browser-sign-in = { $host } לא מציע כניסה דרך הדפדפן. השתמשו בסיסמה במקום.
+
+sync-oauth-dav-doesnt-let-apps-register = הכניסה של השרת לא מאפשרת רישום אפליקציות. השתמשו בסיסמה במקום.
+
+sync-oauth-dav-sign-in-to-the-server-again = הכניסה שלכם פגה. היכנסו לשרת שוב.
+
+sync-proton-kt-data-old = נתוני Key Transparency בגרסה הזו הם מ-{ $date }, ישנים מדי לבדיקה. עדכנו את Picacho.
+
+sync-proton-kt-recipient-failed = { $count ->
+    [one] לא נשלח: Key Transparency לא הצליחה לאמת את המפתחות ש-Proton נתנה עבור { $address } ({ $why }).
+   *[other] לא נשלח: Key Transparency לא הצליחה לאמת את המפתחות ש-Proton נתנה עבור { $address } ועוד { $count } ({ $why }).
+}
+
+sync-proton-pin-mismatch = { $host } ענה עם תעודה שאינה של Proton, ולכן Picacho לא התחברה. ייתכן שמשהו ברשת הזו קורא את החיבורים שלכם. ({ $why })
+
+sync-sasl-no-sign-in-can-act-as = { $host } לא מציע שיטת כניסה שיכולה לפעול בשם { $name }.
+
+sync-proton-calendar-not-a-repeat = האירוע הזה לא חוזר באותו זמן.
+
+sync-proton-share-not-an-address = { $address } אינה כתובת אימייל.
+
+sync-proton-share-purpose-too-long = הגבילו את התווית ל-{ $most } תווים.
+
+sync-proton-share-only-your-own = אפשר לשתף או ליצור קישורים רק ליומני ה-Proton שלכם.
+
+sync-proton-share-not-with-yourself = זו אחת הכתובות שלכם.
+
+sync-proton-share-too-many = אפשר לשתף יומן Proton עם עד { $most } אנשים.
+
+sync-proton-share-not-a-proton-user = { $address } אינו משתמש Proton. יומני Proton משותפים רק עם משתמשי Proton.
+
+sync-proton-share-too-many-links = ליומן Proton יכולים להיות עד { $most } קישורים.
+
+sync-proton-busy-bad-range = פרק הזמן שנשאל עליו מסתיים לפני שהוא מתחיל.
+
+sync-proton-group-needs-a-name = תנו שם לקבוצה.
+
+sync-proton-group-name-too-long = הגבילו את שם הקבוצה ל-{ $most } תווים.
+
+sync-proton-group-not-a-contact = Proton שומרת קבוצות בנפרד מאנשי קשר. צרו איש קשר חדש עבור הקבוצה.
+
+sync-proton-group-gone = ל-Proton אין יותר את הקבוצה הזו. קראו שוב את אנשי הקשר שלכם.
+
+sync-proton-group-exists = כבר יש קבוצה בשם { $name }.
+
+sync-proton-group-only-proton-contacts = בקבוצת Proton יכולים להיות רק אנשי הקשר שלכם ב-Proton.
+
+sync-proton-group-not-changed = Proton לא שינתה את הקבוצה: { $message }
+
+sync-ical-numbered-month = { $leap ->
+    [yes] חודש מעובר { $month }
+   *[no] חודש { $month }
+}
+
+sync-ical-skip = { $skip ->
+    [backward] (מוקדם יותר כשהתאריך לא קיים)
+   *[forward] (מאוחר יותר כשהתאריך לא קיים)
+}
+
+sync-dav-server-not-kept = מאפיינים לא נשמרים כאן.
+
+sync-dav-server-gone = הפריט הזה כבר לא קיים.
+
+sync-dav-server-not-bound = אי אפשר לשים כאן פריטים ביותר מאוסף אחד.
+
+sync-dav-server-sharing-off = אפליקציות לא רשאיות לשתף אוספים. הפעילו זאת בהגדרות של Picacho.
+
+sync-dav-server-no-free-busy = כאן לא עונים על שאילתות של זמני פנוי ועסוק.
+
+sync-dav-server-no-attachments = קבצים של פריטים לא נשמרים כאן.
+
+sync-dav-server-items-only = רק פריטים מועתקים, מועברים ומקושרים. יומנים ופנקסי כתובות נשארים במקומם.
+
+sync-tuta-no-security-key-picacho-can-use = אי אפשר להשתמש כאן באף אחד ממפתחות האבטחה של החשבון הזה. אשרו את הכניסה במכשיר אחר במקום.
+
+sync-tuta-tuta-didnt-accept-that-security-key = Tuta לא קיבלה את מפתח האבטחה הזה.
+
+sync-tuta-not-approved-in-time = הכניסה לא אושרה בזמן. נסו שוב.
+
+sync-tuta-the-sign-in-was-declined = הכניסה נדחתה או שהסתיימה. התחילו שוב.
+
+sync-tuta-shared-folder-fixed = אי אפשר לשנות שם או למחוק את התיקיות של תיבת דואר משותפת.
+
+sync-tuta-too-many-rules = Tuta שומרת עד { $most } כללי תיבת דואר נכנס.
+
+sync-tuta-cant-leave-own-calendar = היומן הזה שלכם. מחקו אותו במקום.
+
+sync-tuta-list-not-an-address = { $address } אינה כתובת אימייל.
+
+sync-tuta-list-too-long = רשימת אנשי קשר מכילה עד { $most } כתובות.
+
+sync-tuta-list-name-it = תנו שם לרשימת אנשי הקשר.
+
+sync-tuta-list-gone = רשימת אנשי הקשר הזו כבר לא קיימת.
+
+sync-tuta-list-read-only = רשימת אנשי הקשר הזו שותפה איתכם לקריאה בלבד.
+
+sync-tuta-template-name-it = תנו לזה כותרת.
+
+sync-tuta-template-too-long = ארוך מדי מכדי להישמר ב-Tuta.
+
+sync-tuta-template-tag = הקיצור לא יכול להכיל רווחים ואורכו עד 64 תווים.
+
+sync-tuta-template-language = השתמשו בקוד שפה כמו en או de, פעם אחת לכל אחד.
+
+sync-tuta-template-write-it = כתבו קודם את הטקסט שלו.
+
+sync-tuta-template-gone = זה כבר לא קיים ב-Tuta.
+
+sync-tuta-template-group-gone = קבוצת התבניות הזו כבר לא קיימת.
+
+sync-tuta-template-read-only = קבוצת התבניות הזו שותפה איתכם לקריאה בלבד.
+
+sync-proton-address-invalid = זו לא כתובת תקינה.
+
+sync-proton-already-sent = Proton כבר שלחה את ההודעה הזו.
+
+sync-proton-color-invalid = בחרו צבע כמו #3366ff.
+
+sync-proton-domain-invalid = זה לא שם דומיין תקין.
+
+sync-proton-eo-too-large = ההודעה המוגנת בסיסמה הזו גדולה מדי מכדי להיפתח כאן.
+
+sync-proton-eo-unreadable = לא ניתן היה לקרוא את ההודעה המוגנת בסיסמה הזו.
+
+sync-proton-expiration-too-soon = בחרו תפוגה שלפחות 15 דקות מעכשיו.
+
+sync-proton-hint-too-long = הגבילו את רמז הסיסמה לפחות מ-{ $most } תווים.
+
+sync-proton-import-host-invalid = זה לא שם שרת תקין.
+
+sync-proton-import-refused = Proton לא התחילה את הייבוא.
+
+sync-proton-no-such-recipient = { $address } לא קיימת.
+
+sync-proton-password-too-short = השתמשו בסיסמה של לפחות { $least } תווים.
+
+sync-proton-reply-too-long = המענה האוטומטי ארוך מדי.
+
+sync-proton-schedule-in-the-past = בחרו זמן עתידי.
+
+sync-proton-signature-too-long = החתימה ארוכה מדי.
+
+sync-proton-undo-too-late = מאוחר מדי לביטול: ההודעה נשלחה.
+
+sync-proton-wrong-password = סיסמה שגויה.
+
+sync-proton-sieve-problem = שורה { $line }, עמודה { $column }: { $message }
+
+sync-proton-security-needs-password = Proton דורשת את הסיסמה שלכם בשביל זה. הקלידו אותה בשדה הסיסמה ונסו שוב.
+
+sync-proton-security-wrong-password = Proton לא קיבלה את הסיסמה הזו.
+
+sync-proton-security-needs-code = Proton דורשת את הקוד מאפליקציית האימות בשביל זה. הקלידו אותו ליד הסיסמה ונסו שוב.
+
+sync-proton-security-no-such-level = זו לא הגדרה של יומן הכניסות.
+
+sync-proton-security-not-this-session = זו ההפעלה של Picacho עצמה. הסירו את החשבון כדי לסיים אותה.
+
+sync-proton-security-no-such-session = ההפעלה הזו כבר לא קיימת.
+
+sync-proton-security-no-such-address = הכתובת הזו כבר לא שייכת לחשבון הזה.
+
+sync-proton-security-key-not-usable = Picacho לא יכולה להשתמש במפתח הזה. שחררו קודם את הנעילה שלו בהגדרות של Proton.
+
+sync-proton-security-compromised-not-primary = מפתח שסומן כנפרץ לא יכול להיות המפתח הראשי.
+
+sync-proton-security-primary-stays = אי אפשר לסמן או למחוק את המפתח הראשי. הפכו קודם מפתח אחר לראשי.
+
+sync-proton-security-not-a-private-key = הדביקו מפתח פרטי של OpenPGP בפורמט armored.
+
+sync-proton-security-key-passphrase-wrong = משפט הסיסמה הזה לא פותח את נעילת המפתח.
+
+sync-proton-security-key-unreadable = לא ניתן היה לקרוא את המפתח: { $why }
+
+sync-proton-security-encryption-fixed = Proton לא מאפשרת לשנות את ההצפנה של הכתובת הזו.
+
+sync-proton-aliases-pass-has-no-pgp = לכינויים של Proton Pass אין הגדרת PGP: הדואר שלהם נשמר מוצפן בתיבת הדואר שלכם ב-Proton.
+
+sync-proton-drive-no-such-item = הפריט הזה כבר לא ב-Proton Drive.
+
+sync-proton-drive-bad-name = אי אפשר להשתמש בשם הזה ב-Proton Drive.
+
+sync-proton-drive-not-a-file = אפשר להעלות רק קבצים.
+
+sync-proton-drive-download-failed = ההורדה נכשלה.
+
+sync-proton-drive-damaged = הקובץ הגיע פגום, ולכן לא נשמר.
+
+sync-proton-pass-vault = כספת
+
+sync-proton-pass-username = שם משתמש
+
+sync-proton-pass-email = אימייל
+
+sync-proton-pass-password = סיסמה
+
+sync-proton-pass-passkeys = מפתחות גישה
+
+sync-proton-pass-cardholder = בעל הכרטיס
+
+sync-proton-pass-card-number = מספר כרטיס
+
+sync-proton-pass-expires = תוקף
+
+sync-proton-pass-security-code = קוד אבטחה
+
+sync-proton-pass-pin = PIN
+
+sync-proton-pass-full-name = שם מלא
+
+sync-proton-pass-phone = טלפון
+
+sync-proton-pass-birthdate = תאריך לידה
+
+sync-proton-pass-organization = ארגון
+
+sync-proton-pass-address = כתובת
+
+sync-proton-pass-postal-code = מיקוד
+
+sync-proton-pass-city = עיר
+
+sync-proton-pass-region = מדינה או אזור
+
+sync-proton-pass-country = מדינה
+
+sync-proton-pass-company = חברה
+
+sync-proton-pass-job-title = תפקיד
+
+sync-proton-pass-website = אתר
+
+sync-proton-pass-social-security = מספר ביטוח לאומי
+
+sync-proton-pass-passport = מספר דרכון
+
+sync-proton-pass-license = מספר רישיון
+
+sync-proton-pass-public-key = מפתח ציבורי
+
+sync-proton-pass-private-key = מפתח פרטי
+
+sync-proton-pass-network = רשת
+
+sync-proton-pass-alias = כינוי
+
+sync-proton-pass-too-long = ארוך מדי לשמירה.
+
+sync-proton-pass-needs-title = תנו לזה כותרת.
+
+sync-proton-pass-no-such-item = הפריט הזה כבר לא ב-Proton Pass.
+
+sync-proton-pass-change-in-pass = שנו את סוג הפריט הזה ב-Proton Pass.
+
+sync-tuta-bad-calendar-address = זו לא כתובת יומן ש-Picacho יכולה לקרוא.
+
+sync-tuta-calendar-name-too-long = תנו ליומן שם קצר יותר.
+
+sync-tuta-too-many-reminders = יומן שומר עד 10 תזכורות ברירת מחדל.
+
+sync-tuta-not-a-domain = { $domain } אינו שם דומיין.
+
+sync-tuta-not-an-alias = { $local } לא יכול להתחיל כתובת. השתמשו באותיות, ספרות, נקודות, מקפים וקווים תחתונים.
+
+sync-tuta-alias-not-available = { $address } לא זמינה.
+
+sync-tuta-no-more-aliases = בתוכנית Tuta שלכם אין עוד כינויים.
+
+sync-tuta-primary-stays = אי אפשר לכבות את הכתובת הראשית.
+
+sync-tuta-name-too-long = השתמשו בשם קצר יותר.
+
+sync-tuta-name-the-signature = תנו שם לחתימה.
+
+sync-tuta-signature-too-long = החתימה הזו ארוכה מדי.
+
+sync-tuta-choose-a-signature = בחרו חתימה לדואר חדש.
+
+sync-tuta-bad-reminder = Tuta שומרת תזכורות בדקות שלמות לפני ההתחלה.
+
+sync-tuta-password-too-short = השתמשו בסיסמה של לפחות { $least } תווים.
+
+sync-tuta-password-too-long = הסיסמה הזו ארוכה מדי.
+
+sync-tuta-recipient-keys-changed = לא נשלח דבר. המפתחות של הנמענים האלה השתנו מאז שבדקתם אותם: { $addresses }
+
+sync-tuta-message-too-large = ההודעה הזו גדולה מדי עבור Tuta.
+
+sync-tuta-too-many-failed-sends = יותר מדי שליחות נכשלו. נסו שוב מאוחר יותר.
+
+sync-tuta-no-passwords-from-shared = תיבת דואר משותפת לא יכולה לשלוח דואר מוגן בסיסמה. הסירו את הסיסמה, או שלחו מהכתובת שלכם.
+
+sync-tuta-too-late-to-take-back = מאוחר מדי: Tuta כבר שלחה אותה.
+
+sync-tuta-wrong-external-password = Tuta לא קיבלה את הסיסמה הזו.
+
+sync-tuta-link-outdated = הקישור הזה לא עדכני. פתחו את החדש ביותר שקיבלתם.
+
+sync-tuta-not-a-protected-link = זה לא קישור להודעת Tuta מוגנת בסיסמה.
+
+sync-tuta-drive-none = לחשבון Tuta הזה אין Tuta Drive.
+
+sync-tuta-drive-unreadable = לא ניתן היה לפענח את התיקיות של Tuta Drive.
+
+sync-tuta-drive-too-large = Picacho יכולה להעלות ל-Tuta Drive קבצים של עד 256 MB.
+
+sync-tuta-drive-link-password-empty = הקלידו סיסמה לקישורים.
+
+sync-tuta-drive-link-password-invalid = השתמשו בסיסמת קישור קצרה יותר, בלי טאבים או מעברי שורה.
+
+sync-proton-kt-key-failed = Key Transparency לא הצליחה לאמת את המפתחות ש-Proton נתנה עבור { $address } ({ $why }).
+
+sync-proton-drive-cant-move-there = אפשר להעביר פריטים רק לתיקייה אחרת באותו כונן.
+
+sync-proton-pass-totp = סוד הקוד החד-פעמי
+
+sync-proton-pass-bad-date = כתבו את התאריך בפורמט YYYY-MM-DD.
+
+sync-proton-pass-bad-totp = זה לא סוד של קוד חד-פעמי ולא כתובת otpauth://.
+
+sync-proton-pass-file-too-large = הקובץ הזה גדול מדי להורדה כאן.
+
+sync-tuta-label-name = הקלידו שם תווית בלי „/”.
+
+sync-tuta-not-a-label = זו תיקייה, לא תווית.
+
+sync-tuta-label-exists = כבר יש תווית בשם { $name }.
+
+sync-tuta-other-mailbox = אפשר להעביר תיקייה רק בתוך תיבת הדואר שלה.
+
+sync-tuta-folder-holds-no-folders = התיקייה הזו לא יכולה להכיל תיקיות אחרות.
+
+sync-tuta-unsubscribe-link = קישור ביטול ההרשמה הזה אינו קישור אינטרנט מאובטח.
+
+sync-tuta-too-many-reported = דווחו על פחות הודעות בבת אחת.
+
+sync-tuta-this-session = זו ההפעלה של Picacho עצמה. הסירו את החשבון כדי לסיים אותה.
+
+sync-tuta-wrong-password = סיסמה שגויה.
+
+sync-tuta-code-doesnt-match = הקוד לא תואם. בדקו את המפתח באפליקציה שלכם ונסו שוב.
+
+sync-tuta-identity-key-not-made = Tuta לא שמרה את מפתח הזהות החדש. נסו שוב.
+
+sync-tuta-not-an-address = הזינו כתובת אימייל אחת.
+
+sync-tuta-fingerprint-changed = המפתח השתנה בזמן שהשוויתם אותו. חפשו אותו שוב.
+
+sync-tuta-no-identity-key = ל-Tuta אין מפתח זהות עבור { $address }.
+
+sync-caldav-journal-not-repeating = ההערה הזו לא חוזרת.
+
+sync-dav-sharing-the-server-didnt-share-it = השרת לא שינה עם מי זה משותף.
+
+sync-dav-sharing-invitation-gone = ההזמנה הזו כבר לא בשרת.
+
+sync-dav-sharing-the-server-didnt-take-the-answer = השרת לא קיבל את התשובה שלכם.
+
+sync-dav-sharing-invited = { $name } (הוזמן/ה)
+
+sync-dav-sharing-declined = { $name } (דחה/תה)
+
+sync-dav-sharing-unknown = { $name } (לא מוכר לשרת)
+
+sync-dav-sharing-free-busy-isnt-shared-here = השרת הזה משתף יומנים לקריאה או לשינוי, לא לפנוי/עסוק בלבד.
+
+sync-dav-push-the-push-couldnt-be-read = לא ניתן היה לקרוא את ה-push של שרת היומן.
+
+sync-dav-push-the-server-didnt-subscribe = השרת לא נרשם ל-push.
+
+sync-caldav-proxy-the-server-has-no-delegates = לשרת היומן הזה אין נציגים.
+
+sync-caldav-proxy-not-your-own-delegate = אי אפשר להיות נציג של עצמכם.
+
+sync-caldav-proxy-the-server-didnt-change-it = השרת לא שינה את הנציגים שלכם.
+
+sync-dav-edit-that-collection-has-it-already = זה כבר שם.

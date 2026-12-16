@@ -311,3 +311,49 @@ composer-assist-select-text = 這個部分有圖片、表格或線條。請選�
 composer-assist-changed = 文字在撰寫之後已有變更。請再試一次。
 
 composer-plus-tag-refused-before = 此地址的伺服器先前曾拒絕其加號地址
+
+composer-tuta-templates = Tuta 範本
+
+composer-tuta-knowledge-base = 知識庫
+
+composer-tuta-keys-changed = { $count ->
+       *[other] { $addresses } 的金鑰已變更。接受之前，Tuta 不會寄送。
+    }
+
+composer-tuta-keys-accept = 接受新金鑰
+
+composer-tuta-keys-accepting = 正在接受…
+
+composer-proton-options = 密碼和有效期限
+
+composer-proton-password = 給 Proton 以外收件者的密碼
+
+composer-proton-hint = 密碼提示
+
+composer-proton-password-caption = Proton 無法為其加密的收件者，需用此密碼在 Proton 網站上閱讀。請透過其他方式告訴他們密碼。
+
+composer-proton-expires = 在以下時間後為所有人刪除
+
+composer-proton-expires-never = 永不
+
+composer-proton-expires-hour = 1 小時
+
+composer-proton-expires-day = 1 天
+
+composer-proton-expires-week = 1 週
+
+composer-proton-expires-four-weeks = 4 週
+
+composer-proton-summary-both = 已設密碼，寄出後自動刪除
+
+composer-proton-summary-password = 給 Proton 以外的收件者設有密碼
+
+composer-proton-summary-expires = 寄出後為所有人自動刪除
+
+composer-tuta-options = 給 Tuta 以外收件者的密碼
+
+composer-tuta-password = 給 Tuta 以外收件者的密碼
+
+composer-tuta-password-caption = 沒有 Tuta 的收件者需用此密碼在 Tuta 網站上閱讀。請透過其他方式告訴他們密碼。
+
+composer-tuta-summary-password = 給 Tuta 以外的收件者設有密碼

@@ -228,6 +228,7 @@ calendar-read-read-again-each-time-picacho =
     { $how ->
         [jmap] { $user } · Lu { $synced }
         [account] { $user }, via votre compte { $email } · Lu { $synced }
+        [browser] Connecté avec le navigateur · Lu { $synced }
        *[password] { $user } · Lu { $synced }
     }
 
@@ -484,3 +485,314 @@ calendar-proton-tasks-on = { $n ->
     }
 calendar-proton-tasks-off = Les tâches de ce compte ont été retirées de cet appareil
 calendar-proton-notes-caption = Conserve des carnets dans le Proton Drive de ce compte, chiffrés de bout en bout, un fichier par note dans Picacho/Notes. Les apps de Proton ne les affichent pas. Désactivé, ils restent dans Drive et quittent cet appareil.
+
+calendar-replaced-the-attachment = Pièce jointe remplacée
+
+calendar-replace = Remplacer
+
+calendar-left-the-calendar = Agenda quitté
+
+calendar-the-same-item-in-each = Le même élément dans chacun : une modification dans l'un vaut pour tous.
+
+calendar-locked-while-you-edit-item = Personne d'autre ne peut modifier cet élément sur le serveur pendant que vous le modifiez.
+
+calendar-someone-else-is-editing-item = Quelqu'un d'autre modifie cet élément sur le serveur. L'enregistrement peut échouer tant qu'il n'a pas fini.
+
+calendar-copy-to = Copier vers
+
+calendar-copying = Copie en cours…
+
+calendar-a-copy-of-its-own = Une copie indépendante : modifier l'une ne modifie pas l'autre.
+
+calendar-copied-to = Copié vers { $name }.
+
+calendar-write-the-servers-address = Saisissez d'abord l'adresse du serveur.
+
+calendar-sign-in-with-browser = Se connecter avec le navigateur
+
+calendar-leave = Quitter
+
+calendar-leave-calendar-title = Quitter l'agenda ?
+
+calendar-leave-calendar-body = « { $name } » est retiré de vos agendas. Il reste chez son propriétaire, qui peut vous inviter de nouveau.
+
+calendar-tuta-tasks-caption = Garde les listes de tâches dans le Tuta Drive de ce compte, chiffrées de bout en bout, un fichier par tâche dans Picacho/Tasks. Les applications de Tuta ne les affichent pas. Désactivé, elles restent dans Drive et quittent cet appareil.
+
+tuta-calendars-title = Agendas Tuta
+
+tuta-calendars-caption = Les rappels dont partent les nouveaux événements, et les agendas copiés depuis une adresse.
+
+tuta-calendars-subscribe = S'abonner dans Tuta
+
+tuta-calendars-subscribe-caption = Un agenda de votre compte Tuta dont les événements sont copiés depuis une adresse iCalendar toutes les demi-heures tant que Picacho tourne.
+
+tuta-calendars-name = Nom
+
+tuta-calendars-subscribe-button = S'abonner
+
+tuta-calendars-type-an-address = Saisissez d'abord l'adresse de l'agenda.
+
+tuta-calendars-subscribed = Abonné.
+
+tuta-calendars-from = Copié depuis { $url }
+
+tuta-calendars-copied = Dernière lecture { $when }.
+
+tuta-calendars-copy-failed = Lecture impossible { $when } : { $error }
+
+tuta-calendars-not-copied-yet = Pas encore lu.
+
+tuta-calendars-refresh = Lire maintenant
+
+tuta-calendars-refreshed = Agenda relu.
+
+tuta-calendars-shared-name = Partagé avec vous. Renommer lui donne un nom que vous seul voyez.
+
+tuta-calendars-reminders = Les nouveaux événements rappellent :
+
+tuta-calendars-at-start = Au début
+
+tuta-calendars-a-week-before = Une semaine avant
+
+tuta-calendars-minutes-before = { $minutes } minutes avant
+
+tuta-calendars-reminders-saved = Rappels enregistrés.
+
+tuta-calendars-invitations = Invitations à des agendas
+
+tuta-calendars-invitations-caption = Agendas que d'autres utilisateurs de Tuta ont partagés avec vous. En accepter un l'ajoute à vos agendas.
+
+tuta-calendars-no-invitations = Aucune en attente.
+
+tuta-calendars-invitation = « { $name } » de { $from }
+
+tuta-calendars-invitation-access = Accès : { $access }
+
+tuta-calendars-accept = Accepter
+
+tuta-calendars-decline = Refuser
+
+tuta-calendars-accepted = Agenda ajouté.
+
+tuta-calendars-declined = Invitation refusée.
+
+calendar-show-as = M'afficher comme
+
+calendar-show-as-busy = Occupé
+
+calendar-show-as-free = Disponible
+
+calendar-travel-time = Temps de trajet
+
+calendar-travel-none = Aucun
+
+calendar-poll = Sondage de réunion
+
+calendar-poll-votes = Votes dans votre sondage
+
+calendar-poll-standing = Résultats du sondage jusqu'ici
+
+calendar-poll-decided = Sondage tranché
+
+calendar-poll-closed = Sondage clos
+
+calendar-poll-cancelled = Sondage annulé
+
+calendar-poll-closes = Fin du vote
+
+calendar-poll-winner = { $when } (retenu)
+
+calendar-poll-tally = { $yes } oui, { $maybe } peut-être, { $no } non
+
+calendar-poll-yes = Oui
+
+calendar-poll-maybe = Peut-être
+
+calendar-poll-no = Non
+
+calendar-poll-send = Envoyer les votes
+
+calendar-poll-votes-sent = Votes envoyés.
+
+calendar-poll-you-voted = Vous avez envoyé vos votes. Renvoyez-les pour les modifier.
+
+calendar-imip-task = Tâche
+
+calendar-imip-task-assigned = Tâche pour vous
+
+calendar-imip-task-answer = Réponse à propos d'une tâche
+
+calendar-imip-task-cancelled = Tâche annulée
+
+calendar-imip-task-done-by = { $name } (terminée)
+
+calendar-imip-task-under-way-by = { $name } (en cours)
+
+calendar-imip-due = Échéance
+
+calendar-imip-priority = Priorité
+
+calendar-imip-priority-high = Haute
+
+calendar-imip-priority-medium = Moyenne
+
+calendar-imip-priority-low = Basse
+
+calendar-imip-assigned-by = De
+
+calendar-imip-assigned-to = Pour
+
+calendar-imip-add-to-tasks = Ajouter aux tâches
+
+calendar-imip-remove-from-tasks = Retirer des tâches
+
+calendar-imip-added-to-tasks = Ajoutée à vos tâches
+
+calendar-imip-removed-from-tasks = Retirée de vos tâches
+
+calendar-imip-organizer-told = { $verb }, et l'expéditeur en a été informé
+
+calendar-imip-note = Note
+
+calendar-imip-note-cancelled = Note retirée
+
+calendar-imip-note-date = Date
+
+calendar-imip-add-to-notes = Ajouter aux notes
+
+calendar-imip-remove-from-notes = Retirer des notes
+
+calendar-imip-added-to-notes = Ajoutée à vos notes
+
+calendar-imip-removed-from-notes = Retirée de vos notes
+
+calendar-imip-free-busy = Disponibilités
+
+calendar-imip-free-busy-request = Demande de disponibilités
+
+calendar-imip-free-busy-asks = { $who } demande quand vous êtes occupé
+
+calendar-imip-free-busy-of = Quand { $who } est occupé(e)
+
+calendar-imip-free-busy-span = Jours
+
+calendar-imip-free-busy-from-to = du { $from } au { $to }
+
+calendar-imip-busy = Occupé
+
+calendar-imip-free-throughout = Disponible en permanence
+
+calendar-imip-busy-tentative = { $when } (peut-être)
+
+calendar-imip-busy-away = { $when } (absent)
+
+calendar-imip-busy-more = { $count ->
+        [one] { $count } de plus
+       *[other] { $count } de plus
+    }
+
+calendar-imip-free-busy-what-is-sent = Seuls les moments où vous êtes occupé sont envoyés, pas le contenu de vos événements.
+
+calendar-imip-send-free-busy = Envoyer quand je suis occupé
+
+calendar-imip-free-busy-sent = Vos plages occupées ont été envoyées.
+
+calendar-default-reminders = Rappels par défaut
+
+calendar-default-reminders-caption = Rappels que le serveur ajoute aux nouveaux événements de chaque agenda, sur tous les appareils.
+
+calendar-fields-more = Plus de détails
+
+calendar-fields-fewer = Moins de détails
+
+calendar-fields-participants = Participants
+
+calendar-fields-participant-placeholder = speaker: Nom <nom@example.com>
+
+calendar-fields-places = Lieux
+
+calendar-fields-place-placeholder = parking: Garage <https://…>
+
+calendar-fields-resources = Équipements et salles
+
+calendar-fields-resource-placeholder = projector: Nom
+
+calendar-fields-formatted = Notes mises en forme
+
+calendar-fields-formatted-placeholder = HTML, ou son adresse https://
+
+calendar-fields-formatted-load = Charger les notes mises en forme
+
+calendar-fields-links = Liens
+
+calendar-fields-link-placeholder = describedby: Ordre du jour <https://…>
+
+calendar-fields-concepts = Sujets
+
+calendar-fields-concept-placeholder = https://… désignant un sujet
+
+calendar-fields-groups = Groupes
+
+calendar-fields-group-placeholder = Une clé partagée avec les événements liés
+
+calendar-fields-relations = Événements liés
+
+calendar-fields-relation-placeholder = finishtostart PT15M: UID de l'événement
+
+calendar-fields-data = Données pour les applications
+
+calendar-fields-data-placeholder = application/ld+json https://schema.org: {"{"}…{"}"}
+
+calendar-fields-nearby = Rappels à un endroit
+
+calendar-fields-nearby-placeholder = arrive: Bureau <geo:52.52,13.40>
+
+calendar-fields-invalid = { $what } : « { $row } » n'est pas lisible. Voyez l'exemple dans le champ vide.
+
+dav-calendars-find-placeholder = Nom ou adresse
+
+dav-calendars-invitations-read = { $n ->
+        [0] Aucune nouvelle invitation
+        [one] { $n } nouvelle invitation
+       *[other] { $n } nouvelles invitations
+    }
+
+dav-calendars-unnamed = Sans nom
+
+dav-calendars-book-invitations = Invitations
+
+dav-calendars-check-now = Vérifier maintenant
+
+dav-calendars-invitations-caption = Agendas que d'autres personnes de votre serveur ont partagés avec vous. En accepter un l'ajoute à vos agendas.
+
+dav-calendars-push = Mises à jour instantanées
+
+dav-calendars-push-on = Votre serveur prévient Picacho quand les agendas changent.
+
+dav-calendars-push-off = Les agendas sont lus au démarrage de Picacho et à la demande.
+
+dav-calendars-manage-delegates = Gérer les délégués
+
+dav-calendars-delegates = Délégués
+
+dav-calendars-delegates-caption = Les personnes qui peuvent lire ou modifier vos agendas, et celles dont vous gérez les agendas.
+
+dav-calendars-no-delegates = Vous n'avez aucun délégué.
+
+dav-calendars-new-delegates-may = Les nouveaux délégués peuvent :
+
+dav-calendars-already-delegate = Déjà délégué
+
+dav-calendars-add-delegate = Ajouter
+
+dav-calendars-delegate-for = Agendas que vous gérez pour d'autres
+
+dav-calendars-no-delegators = Personne ne vous a désigné comme délégué.
+
+calendar-all-day-reminders = Événements sur la journée :
+
+calendar-all-day-on-the-day = Le jour même à 9:00
+
+calendar-all-day-the-day-before = La veille à 9:00
+
+calendar-all-day-a-week-before = Une semaine avant à 9:00

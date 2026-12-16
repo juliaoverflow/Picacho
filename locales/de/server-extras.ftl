@@ -94,3 +94,29 @@ server-extras-health-weak = Könnte stärker sein
 server-extras-health-bad = Braucht Aufmerksamkeit
 server-extras-health-absent = Nicht eingerichtet
 server-extras-health-unknown = Konnte nicht prüfen
+
+server-extras-links-to-your-mail = Links zu Ihrer Post
+
+server-extras-links-caption = Links, die der Server angelegt hat, damit andere Server Ihre Nachrichten lesen können, etwa zum Senden großer Anhänge. Widerrufen beendet alle.
+
+server-extras-revoke-links = Links widerrufen
+
+server-extras-links-revoked = Alle Links zu Ihrer Post wurden widerrufen.
+
+server-extras-storage-limits = Speichergrenzen
+
+server-extras-storage-limits-caption = Wie viel Post der Server für dieses Konto speichert. Geben Sie eine neue Grenze in MB ein oder lassen Sie das Feld leer für keine.
+
+server-extras-no-storage-limits = Der Server setzt für dieses Konto keine Speichergrenzen.
+
+server-extras-whole-account = Gesamtes Konto
+
+server-extras-storage-limit-now = { $used } von { $limit }
+
+server-extras-no-storage-limit = Keine Grenze
+
+server-extras-set-limit = Grenze setzen
+
+server-extras-write-a-limit-in-mb = Geben Sie die Grenze als ganze Zahl in MB ein.
+
+server-extras-storage-limit-set = Speichergrenze geändert.

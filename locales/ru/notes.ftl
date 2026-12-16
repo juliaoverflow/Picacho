@@ -141,3 +141,13 @@ notes-new-linked-note = Новая заметка
 notes-about-event = { $event } · { $day }
 notes-open-link = Открыть ссылку
 notes-start-note = Новая заметка «{ $title }»
+
+notes-edit-entry = Изменить запись
+
+notes-repeats = Повторяется: { $rule }
+
+notes-repeats-on-dates = В заданные даты
+
+notes-entry-written = { $date } (с текстом)
+
+notes-whole-note = Вся заметка

@@ -273,3 +273,5 @@ tasks-action-items-removed = { $count ->
 }
 
 tasks-reading-action-items = Чтение этой цепочки в поисках пунктов действий…
+
+manage-tasks-this-list-isnt-shared-from-here = Этот список нельзя открыть для общего доступа отсюда.

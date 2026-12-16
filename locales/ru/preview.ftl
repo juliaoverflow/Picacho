@@ -88,3 +88,5 @@ preview-pdf-password-kept = Пароль используется только �
 preview-pdf-unsupported-encryption = Этот PDF зашифрован способом, который Picacho не может прочитать.
 preview-pdf-text-progress = Чтение текста PDF: страница { $page } из { $count }…
 preview-pdf-no-text = В этом PDF нет текста, который можно прочитать: его страницы, возможно, изображения (скан).
+
+preview-server-couldnt-convert = Почтовый сервер не смог преобразовать этот файл для предпросмотра.

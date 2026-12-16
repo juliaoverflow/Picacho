@@ -109,3 +109,15 @@ cloud-settings-not-allowed = { $host } está configurado, mas sua organização 
 cloud-settings-turned-off-by-organization = Sua organização não permite compartilhar anexos grandes a partir de armazenamento na nuvem.
 
 cloud-settings-limited-by-organization = Sua organização permite apenas os armazenamentos listados aqui.
+
+cloud-settings-no-tuta-account = Adicione uma conta Tuta para usar o Tuta Drive dela.
+
+cloud-settings-tuta-account-caption = O próprio Tuta Drive, pelo login da conta. Os arquivos são criptografados neste dispositivo antes do envio; os links levam a chave depois do #.
+
+cloud-settings-link-password-on = Os links pedem uma senha
+
+cloud-settings-link-password-on-caption = Passe a senha aos destinatários por outro meio. Desligado: qualquer pessoa com o link pode abrir o arquivo.
+
+cloud-settings-link-password = Senha do link
+
+cloud-settings-needs-link-password = Digite uma senha para os links.

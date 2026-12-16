@@ -192,3 +192,32 @@ calendar-views-second-zone-shown = { $zone } показан рядом с ваш
 calendar-views-show-zone = Показать
 calendar-views-remove-zone = Убрать
 calendar-views-zone-changes = Разница во времени меняется { $day }; рядом показаны часы на { $shown }.
+
+calendar-views-calendar-system = Календарь
+
+calendar-views-calendar-name = { $calendar ->
+    [gregorian] Григорианский
+    [chinese] Китайский
+    [dangi] Корейский
+    [hebrew] Еврейский
+    [islamic-civil] Исламский
+    [islamic-umalqura] Исламский (Умм аль-Кура)
+    [persian] Персидский
+    [ethiopic] Эфиопский
+    [coptic] Коптский
+    [indian] Индийский
+    [julian] Юлианский
+   *[other] { $calendar }
+}
+
+calendar-views-month-numbers-hint = 5 или 5L для високосного месяца
+
+calendar-views-type-month-numbers = Введите номера месяцев, например 5 или 5L
+
+calendar-views-when-the-date-doesnt-exist = Если такой даты нет
+
+calendar-views-skip-it = Пропустить
+
+calendar-views-day-before = За день до
+
+calendar-views-day-after = На следующий день

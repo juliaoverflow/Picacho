@@ -37,3 +37,45 @@ jmap-extras-asking-the-tracking-servers = Preguntando a los servidores que lo si
 jmap-extras-no-tracking-server-knows-of-it = Ningún servidor de seguimiento sabe nada de él todavía.
 
 jmap-extras-tracked-by = { $status } ({ $server })
+
+jmap-extras-edit = Editar
+
+jmap-extras-save = Guardar
+
+jmap-extras-cancel = Cancelar
+
+jmap-extras-name = Nombre
+
+jmap-extras-reply-to = Responder a
+
+jmap-extras-bcc = Cco
+
+jmap-extras-signature-as-text = Firma (texto sin formato)
+
+jmap-extras-signature-as-html = Firma (HTML)
+
+jmap-extras-too-many-addresses = Como máximo { $most } direcciones.
+
+jmap-extras-replies-to = Responde a: { $list }
+
+jmap-extras-copies-to = Cco: { $list }
+
+jmap-extras-signs = Firma
+
+jmap-extras-default = Predeterminada
+
+jmap-extras-name-default = { $name } (predeterminada)
+
+jmap-extras-make-default = Hacer predeterminada
+
+jmap-extras-addresses-for-invitations = Direcciones para invitaciones
+
+jmap-extras-addresses-for-invitations-explained = Las direcciones que tu servidor de calendario reconoce como tuyas en los eventos. Escribe una en el campo de abajo para añadirla.
+
+jmap-extras-add-address-in-field = Añadir la dirección del campo
+
+jmap-extras-delivered = entregado
+
+jmap-extras-read = leído
+
+jmap-extras-kept-in-server-files = Guardado en el servidor como { $name }, en Mail Attachments.

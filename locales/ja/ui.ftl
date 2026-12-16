@@ -929,3 +929,7 @@ ui-thats-not-an-address-or-domain = アドレスでもドメインでもあり�
 ui-text-encoding = テキストエンコーディング…
 
 ui-open-your-tuta-account = Tuta アカウントを開く
+
+ui-your-own-mailbox = 自分のメールボックス
+
+ui-switching-to-jmap = このアカウントを JMAP に切り替えています…

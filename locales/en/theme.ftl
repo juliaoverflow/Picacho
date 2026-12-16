@@ -28,6 +28,27 @@ theme-token-success = Success
 
 theme-token-on-status = Text on danger and success
 
+# The colors inbox categories, initials and views are told apart by.
+theme-token-hue-green = Green
+
+theme-token-hue-teal = Teal
+
+theme-token-hue-sky = Sky blue
+
+theme-token-hue-blue = Blue
+
+theme-token-hue-indigo = Indigo
+
+theme-token-hue-violet = Violet
+
+theme-token-hue-pink = Pink
+
+theme-token-hue-red = Red
+
+theme-token-hue-orange = Orange
+
+theme-token-hue-amber = Amber
+
 theme-radius-xs = Marks and chips
 
 theme-radius-sm = Menu rows and small buttons
@@ -115,6 +136,8 @@ theme-group-text = Text
 theme-group-accent = Accent
 
 theme-group-status = Status
+
+theme-group-hues = Other colors
 
 theme-corners = Corners
 

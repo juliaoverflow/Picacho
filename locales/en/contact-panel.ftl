@@ -49,3 +49,12 @@ contact-panel-signature-updated = Updated { $name } in Contacts.
 contact-panel-signature-banner = In their signature: { $details }
 
 contact-panel-signature-banner-newer = Newer in their signature: { $details }
+
+# Their local time, from their contact's time zone. $time: a time of day
+contact-panel-their-time = { $time } where they are
+
+# How many keys or certificates their contact holds
+contact-panel-keys = { $count ->
+        [one] Has a key for encrypting
+       *[other] Has { $count } keys for encrypting
+    }

@@ -148,3 +148,55 @@ sync-booking-needs-password = أدخل اسم المستخدم وكلمة مرو
 sync-booking-bad-page = هذه ليست صفحة من هذه الخدمة.
 sync-proton-booking-no-calendar = أنشئ أولًا تقويمًا خاصًا بك في Proton Calendar.
 meetings-booking-no-hours = لا تترك ساعات عملك وقتًا لهذه الصفحة.
+
+meetings-booking-edit = تحرير
+
+meetings-booking-save = حفظ الصفحة
+
+meetings-booking-changed = تم تغيير الصفحة.
+
+meetings-booking-with-meet = Proton Meet
+
+meetings-booking-notice = الحجز قبل
+
+meetings-booking-notice-caption = أقرب موعد قبل الوقت يمكن فيه الحجز.
+
+meetings-booking-notice-none = في أي وقت
+
+meetings-booking-notice-two-hours = قبل ساعتين
+
+meetings-booking-notice-next-day = من اليوم التالي
+
+meetings-booking-notice-two-days = قبل يومين
+
+meetings-booking-busy-from = وقت الانشغال من
+
+meetings-booking-busy-from-caption = تمنع الأحداث في هذه التقاويم الحجز. يُحتسب تقويم الصفحة نفسها دائمًا.
+
+meetings-booking-reading-calendars = جارٍ قراءة تقاويمك…
+
+meetings-booking-meet = إضافة رابط Proton Meet
+
+meetings-booking-meet-caption = ينشئ Proton اجتماع فيديو لكل حجز.
+
+meetings-booking-cant-change = لا يمكن تغيير صفحات هذه الخدمة من هنا.
+
+meetings-booking-page-gone = لم تعد هذه الصفحة موجودة. أعد قراءة الصفحات.
+
+sync-proton-booking-bad-notice = اختر أقرب موعد يمكن فيه الحجز.
+
+sync-proton-booking-not-your-calendar = اختر تقاويم من حساب Proton هذا.
+
+sync-proton-booking-too-many-calendars = اختر { $most } تقاويم كحد أقصى.
+
+sync-proton-booking-page-gone = لم تعد هذه الصفحة موجودة لدى Proton. أعد قراءة الصفحات.
+
+sync-proton-booking-cant-open = لا يمكن فتح رابط هذه الصفحة هنا، لذا لا يمكن تغييرها هنا.
+
+meetings-no-poll-in-message = لا يحتوي هذا البريد على استطلاع.
+
+meetings-poll-was-cancelled = أُلغي هذا الاستطلاع.
+
+meetings-poll-is-closed = انتهى التصويت في هذا الاستطلاع.
+
+meetings-vote-first = اختر أولًا نعم أو ربما أو لا لوقت ما.

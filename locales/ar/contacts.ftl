@@ -16,6 +16,7 @@ contacts-signed-in-as-read-read-again = { $how ->
         [account] { $user }، عبر حساب { $email } الخاص بك · قُرئ { $synced }
         [anonymous] دون تسجيل دخول · قُرئ { $synced }
         [kerberos] عبر Kerberos · قُرئ { $synced }
+        [browser] سُجّل الدخول عبر المتصفح · قُرئ { $synced }
        *[password] { $user } · قُرئ { $synced }
     }
 contacts-reading = جارٍ القراءة…
@@ -243,3 +244,119 @@ crm-company-no-people = لا أحد بعد
 crm-company-no-mail = لا رسائل معهم
 crm-company-no-attachments = لا مرفقات مشتركة
 crm-company-no-meetings = لا اجتماعات معهم
+
+contacts-export-vcard21 = تصدير vCard 2.1…
+
+contacts-labels-hint = ابدأ السطر بوسم لتصنيفه: work: …، home: …، cell: …، وpref: … للذي يُستخدم أولًا.
+
+contacts-alt-names = الاسم بلغات أخرى
+
+contacts-alt-name-placeholder = sv: Ana Ek
+
+contacts-alt-name-invalid = اكتب رمز اللغة قبل الاسم، كما في sv: { $text }
+
+contacts-role = الدور
+
+contacts-sex = الجنس
+
+contacts-sex-placeholder = M أو F أو O أو N أو U؛ ثم كلماتهم (اختياري)
+
+contacts-categories = الوسوم
+
+contacts-category-placeholder = وسم
+
+contacts-langs = اللغات التي يتحدثها
+
+contacts-language-invalid = { $text } ليس رمز لغة، مثل en أو de-CH.
+
+contacts-tz = المنطقة الزمنية
+
+contacts-tz-placeholder = Europe/Stockholm أو +01:00 (اختياري)
+
+contacts-geo = الموقع
+
+contacts-geo-placeholder = 59.33, 18.07 (اختياري)
+
+contacts-geo-invalid = اكتب الموقع بصيغة خط العرض، خط الطول.
+
+contacts-keys = المفاتيح والشهادات
+
+contacts-key-placeholder = مكان مفتاحهم: https://…
+
+contacts-key-openpgp = مفتاح OpenPGP { $id }
+
+contacts-key-smime = شهادة S/MIME { $id }
+
+contacts-key-other = مفتاح
+
+contacts-key-invalid = { $text } ليس مفتاحًا محفوظًا هنا ولا عنوانًا.
+
+contacts-cal-uris = التقاويم
+
+contacts-fb-urls = أوقات الفراغ والانشغال
+
+contacts-cal-adr-uris = وجهة الدعوات
+
+contacts-address-placeholder = https://…
+
+contacts-invitations-placeholder = name@example.com
+
+contacts-address-invalid = { $text } ليس عنوانًا.
+
+contacts-expertise = الخبرات
+
+contacts-expertise-placeholder = expert: الكيمياء (beginner أو average أو expert)
+
+contacts-hobbies = الهوايات
+
+contacts-hobby-placeholder = high: الإبحار (high أو medium أو low)
+
+contacts-interests = الاهتمامات
+
+contacts-interest-placeholder = medium: الجاز (high أو medium أو low)
+
+contacts-directories = الأدلة
+
+contacts-logo = الشعار
+
+contacts-sound = الصوت
+
+contacts-media-placeholder = عنوانه: https://…
+
+contacts-embedded-image = صورة محفوظة في البطاقة، { $size } KB
+
+contacts-embedded-sound = صوت محفوظ في البطاقة، { $size } KB
+
+contacts-media-invalid = { $text } غير محفوظ هنا وليس عنوانًا.
+
+contacts-pgp = التشفير عبر Proton
+
+contacts-pgp-encrypt = تشفير البريد المرسل إليهم
+
+contacts-pgp-sign = توقيع البريد المرسل إليهم
+
+contacts-pgp-scheme = الصيغة
+
+contacts-pgp-default = الإعداد الافتراضي في Proton
+
+contacts-pgp-always = دائمًا
+
+contacts-pgp-never = أبدًا
+
+contacts-pgp-mime = PGP/MIME
+
+contacts-pgp-inline = مضمّن
+
+contacts-pgp-pinned = هناك مفتاح عام مثبّت لهم.
+
+contacts-pgp-pins = يؤدي التشفير إلى تثبيت المفتاح العام الذي لدى Picacho لهم.
+
+contacts-tuta-shares-lists = يشارك Tuta قوائم جهات الاتصال مع مستخدمي Tuta الآخرين، لا جهات اتصالك.
+
+contacts-tuta-list-invitations = قوائم جهات الاتصال المشاركة معك
+
+contacts-tuta-list-accepted = أُضيفت قائمة جهات الاتصال.
+
+contacts-write-the-servers-address = اكتب عنوان الخادم أولًا.
+
+contacts-sign-in-with-browser = تسجيل الدخول عبر المتصفح

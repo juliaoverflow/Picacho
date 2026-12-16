@@ -681,3 +681,872 @@ mail-move-resume = Продолжить
 mail-move-forget = Забыть
 mail-move-dismiss = Скрыть
 mail-move-removed-account = Удалённая учётная запись
+
+proton-security-pq = Постквантовое шифрование
+proton-security-pq-caption = Добавляет ключи, рассчитанные на стойкость к будущим квантовым компьютерам. Отключить нельзя.
+proton-security-pq-on = Включено для всех адресов.
+proton-security-pq-missing = { $count ->
+    [one] У { $count } адреса ещё нет постквантового ключа.
+    [few] У { $count } адресов ещё нет постквантового ключа.
+    [many] У { $count } адресов ещё нет постквантового ключа.
+   *[other] У { $count } адреса ещё нет постквантового ключа.
+}
+proton-security-pq-turn-on = Включить
+proton-security-pq-retry = Создать недостающие ключи
+proton-security-pq-confirm-title = Включить постквантовое шифрование?
+proton-security-pq-confirm-body = Отключить его нельзя. Старые приложения Proton и Proton Mail Bridge могут не прочитать черновики и отправленные письма, зашифрованные новыми ключами.
+proton-security-pq-forwardings = Зашифрованная пересылка на эти адреса перестанет работать: { $addresses }
+proton-security-pq-done = Постквантовое шифрование включено.
+proton-security-pq-failed = { $count ->
+    [one] { $count } адрес не получил постквантовый ключ. Попробуйте ещё раз.
+    [few] { $count } адреса не получили постквантовый ключ. Попробуйте ещё раз.
+    [many] { $count } адресов не получили постквантовый ключ. Попробуйте ещё раз.
+   *[other] { $count } адреса не получили постквантовый ключ. Попробуйте ещё раз.
+}
+proton-security-pq-phrase = Фраза восстановления не покрывает новый ключ. Задайте её заново в настройках Proton.
+
+settings-act-as = Действовать от имени
+
+settings-act-as-about = Общий почтовый ящик, который может использовать ваш вход. Оставьте пустым, чтобы работать со своим.
+
+settings-tuta-sends-scheduled-messages = Tuta хранит их в «Запланированных» — в тарифах с отложенной отправкой.
+
+settings-tuta-contact-passwords = Использовать пароли контактов для получателей вне Tuta
+
+settings-tuta-contact-passwords-caption = Письма людям без Tuta уходят под паролем, если у каждого из них в контакте Tuta сохранён пароль.
+
+settings-proton-alt-routing = Подключаться к Proton через его ретрансляторы, если доступ заблокирован
+
+settings-proton-alt-routing-caption = Если Proton недоступен напрямую, Picacho ищет ретрансляторы Proton через публичные службы DNS-over-HTTPS, как это делают приложения Proton. С прокси или Tor не используется никогда.
+
+dav-server-app-sharing = Разрешить приложениям делиться друг с другом
+
+dav-server-app-sharing-caption = Приложение, которое может менять календарь или адресную книгу, решает, видят ли их другие приложения здесь.
+
+dav-server-shared-read-only = открыт только для чтения
+
+proton-extras-title = Настройки Proton
+
+proton-extras-caption = Адреса, домены, настройки почты, метки, рассылки и импорты, хранящиеся в Proton.
+
+proton-extras-refresh = Обновить
+
+proton-extras-show = Показать
+
+proton-extras-addresses = Адреса
+
+proton-extras-addresses-caption = Письма уходят с первого адреса, если вы не выберете другой.
+
+proton-extras-default = По умолчанию
+
+proton-extras-make-default = Сделать по умолчанию
+
+proton-extras-move-up = Выше
+
+proton-extras-edit = Изменить
+
+proton-extras-cancel = Отмена
+
+proton-extras-remove = Убрать
+
+proton-extras-rename = Переименовать
+
+proton-extras-display-name = Отображаемое имя
+
+proton-extras-signature = Подпись (HTML)
+
+proton-extras-new-address = Имя
+
+proton-extras-new-address-title = Новый адрес
+
+proton-extras-new-address-caption = Введите имя, затем выберите домен.
+
+proton-extras-type-the-name = Сначала введите имя адреса.
+
+proton-extras-premium = Включить { $address }
+
+proton-extras-activate = Включить
+
+proton-extras-address-made = Адрес добавлен.
+
+proton-extras-address-saved = Адрес сохранён.
+
+proton-extras-order-saved = Порядок сохранён.
+
+proton-extras-domains = Свои домены
+
+proton-extras-domains-caption = Добавьте свой домен, затем задайте у DNS-провайдера записи, которые показывает Proton.
+
+proton-extras-add-domain = Добавить домен
+
+proton-extras-check = Проверить
+
+proton-extras-domain-added = Домен добавлен. Теперь задайте его записи DNS.
+
+proton-extras-domain-removed = Домен удалён.
+
+proton-extras-verify-record = Добавьте эту запись TXT: { $record }
+
+proton-extras-catch-all = Catch-all:
+
+proton-extras-catch-all-none = Нет
+
+proton-extras-catch-all-saved = Catch-all сохранён.
+
+proton-extras-settings = Настройки почты
+
+proton-extras-sign = Подписывать письма внешним получателям
+
+proton-extras-attach-key = Прикреплять ваш открытый ключ
+
+proton-extras-pgp-mime = Использовать PGP/MIME
+
+proton-extras-html-drafts = Писать черновики с форматированием
+
+proton-extras-auto-save-contacts = Сохранять получателей как контакты
+
+proton-extras-hide-remote-images = Скрывать удалённые изображения
+
+proton-extras-conversations = Группировать письма в цепочки
+
+proton-extras-categories = Разделять входящие по категориям
+
+proton-extras-scribe = Proton Scribe
+
+proton-extras-scribe-caption = Помощник по письму сначала обращается к серверам Proton — для незашифрованных черновиков и ответов на письма.
+
+proton-extras-auto-delete = Очищать «Спам» и «Корзину»
+
+proton-extras-auto-delete-caption = Proton удаляет старые письма в «Спаме» и «Корзине».
+
+proton-extras-never = Никогда
+
+proton-extras-after-30-days = Через 30 дней
+
+proton-extras-labels = Папки и метки
+
+proton-extras-labels-caption = Цвета и названия меток сохраняются в Proton.
+
+proton-extras-folder = папка
+
+proton-extras-label = метка
+
+proton-extras-color = Цвет для «{ $label }»
+
+proton-extras-label-name = Название метки
+
+proton-extras-label-renamed = Метка переименована.
+
+proton-extras-label-deleted = Метка удалена.
+
+proton-extras-newsletters = Рассылки
+
+proton-extras-newsletters-caption = Отправители, от которых Proton обнаружил рассылки.
+
+proton-extras-no-newsletters = Рассылок не найдено.
+
+proton-extras-newsletter-counts = получено: { $received }, не прочитано: { $unread }
+
+proton-extras-unsubscribed = Отписка оформлена
+
+proton-extras-archive-all = Архивировать всё
+
+proton-extras-newsletter-archived = Его письма теперь попадают в архив.
+
+proton-extras-easy-switch = Easy Switch
+
+proton-extras-easy-switch-caption = Proton копирует почту из другого аккаунта в этот. Оставьте сервер пустым, чтобы Proton нашёл его сам.
+
+proton-extras-import-email = Адрес, откуда импортировать
+
+proton-extras-import-password = Пароль или пароль приложения
+
+proton-extras-import-start = Импортировать
+
+proton-extras-import-fill-in = Введите адрес и пароль к нему.
+
+proton-extras-import-started = Импорт начат. Proton копирует почту в фоне.
+
+proton-extras-import-cancelled = Импорт отменён.
+
+proton-extras-importing = Импорт { $account }
+
+proton-extras-import-report = { $account }: { $state }, { $when }
+
+proton-extras-import-queued = ожидает
+
+proton-extras-import-running = выполняется
+
+proton-extras-import-done = завершён
+
+proton-extras-import-failed = ошибка
+
+proton-extras-import-paused = приостановлен
+
+proton-extras-import-cancelled-state = отменён
+
+proton-extras-import-delayed = задержан
+
+proton-extras-imports = Импорты
+
+proton-extras-tuta-shared = Общие почтовые ящики
+
+proton-extras-tuta-shared-caption = Их папки показываются вместе с папками этого аккаунта.
+
+proton-extras-tuta-no-shared = Вам не открыт доступ ни к одному почтовому ящику.
+
+proton-extras-send-as = Отправлять с него
+
+proton-extras-already-sends-as = Вы уже отправляете письма с этого адреса.
+
+tuta-settings-title = Адреса и подписи
+
+tuta-settings-caption = Псевдонимы, имена отправителя, подписи и собственные домены — как в приложениях Tuta.
+
+tuta-settings-addresses = Адреса
+
+tuta-settings-addresses-caption = Каждый адрес, с которого вы отправляете письма, и имя, которое видят получатели.
+
+tuta-settings-primary = Основной
+
+tuta-settings-turned-off = Выключен
+
+tuta-settings-default-sender = По умолчанию в приложениях Tuta
+
+tuta-settings-sender-name = Имя отправителя
+
+tuta-settings-make-default-sender = Сделать по умолчанию
+
+tuta-settings-make-primary = Сделать основным
+
+tuta-settings-turn-off = Выключить
+
+tuta-settings-turn-on = Включить
+
+tuta-settings-name-saved = Имя отправителя сохранено.
+
+tuta-settings-primary-changed = Основной адрес изменён.
+
+tuta-settings-new-alias = Псевдоним
+
+tuta-settings-new-alias-title = Новый псевдоним
+
+tuta-settings-alias-count = { $total ->
+    [one] Использован { $used } из { $total } псевдонима.
+    [few] Использовано { $used } из { $total } псевдонимов.
+    [many] Использовано { $used } из { $total } псевдонимов.
+   *[other] Использовано { $used } из { $total } псевдонима.
+}
+
+tuta-settings-type-the-alias = Сначала введите псевдоним.
+
+tuta-settings-alias-added = Псевдоним добавлен.
+
+tuta-settings-alias-on = Псевдоним включён.
+
+tuta-settings-alias-off = Псевдоним выключен.
+
+tuta-settings-signature-new = Подпись для новых писем
+
+tuta-settings-signature-new-caption = Подпись, которую используют приложения Tuta.
+
+tuta-settings-signature-replies = Подпись для ответов и пересылки
+
+tuta-settings-as-new-mail = Как для новых писем
+
+tuta-settings-picacho-signature = Собственная подпись приложения
+
+tuta-settings-no-signature = Нет
+
+tuta-settings-company-signature = Компания
+
+tuta-settings-use-signature = Использовать для новых писем здесь
+
+tuta-settings-use-signature-caption = Picacho подписывает новые письма этого аккаунта выбранной выше подписью.
+
+tuta-settings-use = Использовать
+
+tuta-settings-signature-used = Подпись для этого аккаунта задана.
+
+tuta-settings-signatures = Подписи
+
+tuta-settings-signatures-caption = Пишутся в HTML.
+
+tuta-settings-signature-name = Название подписи
+
+tuta-settings-signature-html = Подпись (HTML)
+
+tuta-settings-add-signature = Добавить подпись
+
+tuta-settings-signature-saved = Подпись сохранена.
+
+tuta-settings-signature-removed = Подпись удалена.
+
+tuta-settings-plaintext = Писать только обычным текстом
+
+tuta-settings-automatic-contacts = Добавлять получателей в контакты
+
+tuta-settings-apps-caption = В приложениях Tuta.
+
+tuta-settings-domains-caption = Добавьте показанную запись TXT к своему домену, затем добавьте домен здесь.
+
+tuta-settings-verify-record = TXT: { $record }
+
+tuta-settings-domain-added = Домен добавлен.
+
+tuta-settings-domain-removed = Домен удалён.
+
+tuta-settings-catch-all-saved = Catch-all сохранён.
+
+tuta-settings-dns-ok = Его записи DNS заданы.
+
+tuta-settings-dns-incomplete = Некоторые записи DNS ещё нужно задать.
+
+tuta-settings-dns-missing = Не хватает: { $record }
+
+tuta-settings-dns-invalid = Неверно: { $record }
+
+tuta-settings-labels = Метки
+
+tuta-settings-labels-caption = Цвета и названия — как их показывают приложения Tuta.
+
+tuta-settings-no-labels = Меток пока нет.
+
+tuta-settings-label-name = Название метки
+
+tuta-settings-label-color = Цвет для «{ $label }»
+
+tuta-settings-no-color = Без цвета
+
+tuta-settings-label-renamed = Метка переименована.
+
+tuta-settings-label-deleted = Метка удалена.
+
+tuta-settings-report-moved = Письма, перенесённые в «Спам»
+
+tuta-settings-report-moved-caption = Отправлять ли в Tuta письма, которые вы переносите в «Спам», чтобы улучшить её спам-фильтр.
+
+tuta-settings-report-ask = Только при жалобе
+
+tuta-settings-report-always = Всегда сообщать
+
+tuta-settings-report-never = Никогда не сообщать
+
+tuta-security-group = Безопасность Tuta
+
+tuta-security-caption = Сеансы, двухэтапный вход, код восстановления и ротация ключей.
+
+tuta-security-password = Пароль Tuta
+
+tuta-security-code = Код из приложения
+
+tuta-security-factor-name = Название
+
+tuta-security-confirm = Подтвердить паролем
+
+tuta-security-confirm-caption = Нужен, чтобы показать код восстановления или убрать шаг входа. Используется один раз и не сохраняется.
+
+tuta-security-factors = Двухэтапный вход
+
+tuta-security-factors-caption = Приложения-аутентификаторы и ключи безопасности, которые запрашиваются при входе.
+
+tuta-security-no-factors = Ничего не настроено.
+
+tuta-security-authenticator = Приложение-аутентификатор
+
+tuta-security-security-key = Ключ безопасности
+
+tuta-security-add-authenticator = Добавить приложение-аутентификатор
+
+tuta-security-scan = Отсканируйте этот код в приложении-аутентификаторе.
+
+tuta-security-or-type = Или введите этот ключ:
+
+tuta-security-add = Добавить
+
+tuta-security-authenticator-added = Приложение-аутентификатор добавлено.
+
+tuta-security-factor-removed = Убрано.
+
+tuta-security-remove-factor-title = Убрать этот шаг входа?
+
+tuta-security-remove-factor-body = { $name } больше не будет запрашиваться при входе.
+
+tuta-security-recovery = Код восстановления
+
+tuta-security-recovery-caption = Сбрасывает пароль или двухэтапный вход, если вы их потеряете. Храните его в надёжном месте.
+
+tuta-security-recovery-none = У этого аккаунта пока нет кода восстановления.
+
+tuta-security-show-recovery = Показать
+
+tuta-security-make-recovery = Создать
+
+tuta-security-renew-recovery = Создать новый
+
+tuta-security-renew-recovery-title = Создать новый код восстановления?
+
+tuta-security-renew-recovery-body = Старый код восстановления перестанет работать.
+
+tuta-security-recovery-renewed = Новый код восстановления создан.
+
+tuta-security-copy = Копировать
+
+tuta-security-hide = Скрыть
+
+tuta-security-recovery-copied = Код восстановления скопирован.
+
+tuta-security-rotation = Ротация ключей
+
+tuta-security-rotation-none = У Tuta нет новых ключей для этого аккаунта.
+
+tuta-security-rotation-pending = { $count ->
+        [one] Tuta просит заменить { $count } ключ.
+        [few] Tuta просит заменить { $count } ключа.
+        [many] Tuta просит заменить { $count } ключей.
+       *[other] Tuta просит заменить { $count } ключа.
+    }
+
+tuta-security-rotate = Заменить ключи сейчас
+
+tuta-security-rotation-done = { $rotated ->
+        [0] Заменять ключи не требовалось.
+        [one] Заменён { $rotated } ключ.
+        [few] Заменено { $rotated } ключа.
+        [many] Заменено { $rotated } ключей.
+       *[other] Заменено { $rotated } ключа.
+    }
+
+tuta-security-rotation-waiting = { $rotated ->
+        [0] Ожидание других администраторов. Повторите позже.
+       *[other] Заменено: { $rotated }. Остальные ждут других администраторов.
+    }
+
+tuta-security-rotation-skipped = { $rotated ->
+        [0] Ни один ключ не заменён. Осталось: { $skipped }
+       *[other] Заменено: { $rotated }. Осталось: { $skipped }
+    }
+
+tuta-keys-own = Ваш ключ идентификации
+
+tuta-keys-own-caption = Другие сверяют его с тем, что приложение Tuta показывает для вас.
+
+tuta-keys-no-own-key = У этого аккаунта пока нет ключа идентификации.
+
+tuta-keys-make-own-key = Создать
+
+tuta-keys-made = Ключ идентификации создан.
+
+tuta-keys-copied = Отпечаток скопирован.
+
+tuta-keys-show-qr = Показать QR-код
+
+tuta-keys-hide-qr = Скрыть QR-код
+
+tuta-keys-qr-caption = Отсканируйте в приложении Tuta, чтобы проверить { $address }.
+
+tuta-keys-contacts = Ключи контактов
+
+tuta-keys-contacts-caption = Ключи людей, которым вы писали: доверенные при первом использовании или проверенные вами.
+
+tuta-keys-address = Адрес
+
+tuta-keys-look-up = Найти
+
+tuta-keys-no-contacts = Ключей контактов пока нет.
+
+tuta-keys-more = { $count ->
+        [one] И ещё { $count }.
+        [few] И ещё { $count }.
+        [many] И ещё { $count }.
+       *[other] И ещё { $count }.
+    }
+
+tuta-keys-check = Проверить изменения
+
+tuta-keys-none-changed = Ни один ключ не изменился.
+
+tuta-keys-some-changed = { $count ->
+        [one] Ключ { $count } контакта изменился.
+        [few] Ключи { $count } контактов изменились.
+        [many] Ключи { $count } контактов изменились.
+       *[other] Ключи { $count } контакта изменились.
+    }
+
+tuta-keys-no-key = У Tuta нет ключа идентификации для этого адреса.
+
+tuta-keys-compare = Сравните с отпечатком, который показывает их приложение Tuta:
+
+tuta-keys-already-verified = Проверено вами.
+
+tuta-keys-verify = Совпадают
+
+tuta-keys-verified = { $address } проверен.
+
+tuta-keys-changed-since = Изменился. Ранее доверенный ключ:
+
+tuta-keys-accept = Принять новый ключ
+
+tuta-keys-accept-title = Принять новый ключ?
+
+tuta-keys-accept-body = Письма для { $address } теперь будут шифроваться новым ключом. По возможности сначала сверьте отпечатки с этим человеком.
+
+tuta-keys-accepted = Новый ключ для { $address } принят.
+
+tuta-keys-accept-failed = Не удалось принять новые ключи. Повторите.
+
+tuta-keys-state-verified = Проверен
+
+tuta-keys-state-first-use = Доверие при первом использовании
+
+tuta-keys-state-changed = Ключ изменился
+
+tuta-keys-compare-button = Сравнить
+
+tuta-keys-forget = Забыть
+
+tuta-keys-forget-title = Забыть этот ключ?
+
+tuta-keys-forget-body = Ключ, который Tuta хранит для { $address }, снова получит доверие при следующем письме этому адресату.
+
+tuta-keys-forgotten = Ключ забыт.
+
+tuta-keys-scan = Проверить по QR-коду
+
+tuta-keys-scan-caption = Отсканируйте код ключа контакта любым QR-сканером и вставьте сюда его текст.
+
+tuta-keys-scanned = Текст из QR-кода
+
+tuta-keys-check-code = Проверить
+
+tuta-keys-not-a-key-code = Это не код ключа Tuta.
+
+tuta-keys-code-mismatch = Этот код не совпадает с ключом { $address }. Не подтверждайте его.
+
+tuta-keys-sender-failed = Tuta не смогла проверить, кто это отправил. Письмо может быть не от показанного отправителя.
+
+tuta-keys-sender-downgraded = Отправлено со старым шифрованием, а ваши ключи требуют более нового, поэтому отправитель не проверен.
+
+tuta-keys-check-sender = Проверить ключ
+
+tuta-templates-group = Шаблоны Tuta
+
+tuta-templates-title = Шаблоны и база знаний
+
+tuta-templates-caption = Ваши группы шаблонов Tuta. Новые письма с этого аккаунта предлагают их в меню «Шаблоны» и в меню «/».
+
+tuta-templates-none = Групп шаблонов пока нет.
+
+tuta-templates-shared = Доступно вам
+
+tuta-templates-shared-read-only = Доступно вам, только чтение
+
+tuta-templates-rename = Переименовать
+
+tuta-templates-leave = Выйти
+
+tuta-templates-new-template = Новый шаблон
+
+tuta-templates-new-entry = Новая запись базы знаний
+
+tuta-templates-group-name = Название группы
+
+tuta-templates-title-field = Заголовок
+
+tuta-templates-tag = Сокращение
+
+tuta-templates-language = Язык
+
+tuta-templates-show-language = Показать этот язык
+
+tuta-templates-keywords = Ключевые слова через запятую
+
+tuta-templates-text = Текст (HTML или обычный)
+
+tuta-templates-template-editor = Шаблон
+
+tuta-templates-template-editor-caption = По одному языку. Оставьте текст пустым, чтобы убрать этот язык.
+
+tuta-templates-entry-editor = Запись базы знаний
+
+tuta-templates-entry-editor-caption = В письмо вставляется описание.
+
+tuta-templates-new-group = Новая группа шаблонов
+
+tuta-templates-new-group-caption = Для групп шаблонов нужен тариф Tuta, в котором они есть.
+
+tuta-templates-add-group = Добавить группу
+
+tuta-templates-group-added = Группа шаблонов добавлена.
+
+tuta-templates-group-renamed = Группа шаблонов переименована.
+
+tuta-templates-group-removed = Группа шаблонов удалена.
+
+tuta-templates-saved = Сохранено в Tuta.
+
+tuta-templates-removed = Удалено в Tuta.
+
+proton-security-group = Безопасность Proton
+
+proton-security-title = Безопасность аккаунта
+
+proton-security-caption = Sentinel, сеансы, журнал входов, ключи и Key Transparency.
+
+proton-security-password = Пароль Proton
+
+proton-security-code = Код аутентификатора
+
+proton-security-confirm = Подтвердить изменения
+
+proton-security-confirm-caption = Перед некоторыми изменениями Proton запрашивает пароль. Он используется для этого изменения и не сохраняется.
+
+proton-security-sentinel = Proton Sentinel
+
+proton-security-sentinel-caption = Дополнительная защита Proton от захвата аккаунта.
+
+proton-security-sentinel-on = Proton Sentinel включён.
+
+proton-security-sentinel-off = Proton Sentinel выключен.
+
+proton-security-kt = Проверять ключи через Key Transparency
+
+proton-security-kt-caption = Письма не отправляются тем, чьи ключи не совпадают с публичным журналом Proton. Ваши собственные ключи проверяются ежедневно.
+
+proton-security-kt-old = Данные Key Transparency в этой сборке от { $date }, они слишком старые для проверки. Обновите Picacho.
+
+proton-security-kt-audited = Последняя проверка { $when }: проверено адресов — { $verified }, изменений ждёт журнал — { $pending }.
+
+proton-security-kt-failed = Последняя проверка { $when }: { $failures }
+
+proton-security-kt-check = Проверить ваши ключи
+
+proton-security-kt-check-now = Проверить сейчас
+
+proton-security-audit-done = Ключи проверены.
+
+proton-security-sessions = Сеансы
+
+proton-security-sessions-caption = Приложения и браузеры, где выполнен вход в этот аккаунт.
+
+proton-security-this-session = Это приложение
+
+proton-security-sign-out = Выйти
+
+proton-security-sign-out-others = Выйти везде, кроме этого устройства
+
+proton-security-sign-out-others-body = Все остальные приложения и браузеры, где выполнен вход в этот аккаунт, будут выведены из него. Picacho останется в аккаунте.
+
+proton-security-signed-out = Выход выполнен.
+
+proton-security-others-signed-out = Выход выполнен везде, кроме этого устройства.
+
+proton-security-log = Журнал входов
+
+proton-security-log-caption = Что Proton записывает о входах в этот аккаунт.
+
+proton-security-log-off = Выкл.
+
+proton-security-log-basic = Входы
+
+proton-security-log-advanced = С IP-адресами
+
+proton-security-log-empty = Записей нет.
+
+proton-security-log-clear = Очистить журнал
+
+proton-security-log-cleared = Журнал входов очищен.
+
+proton-security-keys = Ключи адресов
+
+proton-security-keys-caption = Ключи OpenPGP, которыми шифруется почта для каждого адреса.
+
+proton-security-new-key = Новый ключ
+
+proton-security-import-key = Импортировать ключ…
+
+proton-security-passphrase = Парольная фраза ключа
+
+proton-security-passphrase-caption = Парольная фраза импортируемого ключа:
+
+proton-security-primary = Основной
+
+proton-security-inactive = Заблокирован
+
+proton-security-compromised = Скомпрометирован
+
+proton-security-obsolete = Устарел
+
+proton-security-no-encryption = Не для шифрования
+
+proton-security-copy-public-key = Копировать открытый ключ
+
+proton-security-make-primary = Сделать основным
+
+proton-security-mark-compromised = Пометить как скомпрометированный
+
+proton-security-not-compromised = Не скомпрометирован
+
+proton-security-mark-obsolete = Пометить как устаревший
+
+proton-security-not-obsolete = Не устарел
+
+proton-security-delete-key-title = Удалить этот ключ?
+
+proton-security-delete-key-body = Письма, зашифрованные ключом { $fingerprint }, после его удаления прочитать будет нельзя.
+
+proton-security-key-made = Ключ создан.
+
+proton-security-key-saved = Ключ сохранён.
+
+proton-security-key-deleted = Ключ удалён.
+
+proton-security-key-imported = Ключ импортирован.
+
+proton-security-key-copied = Открытый ключ скопирован.
+
+proton-drive-title = Мои файлы
+
+proton-drive-caption = Ваш Proton Drive, шифрование на этом устройстве.
+
+proton-drive-my-files = Мои файлы
+
+proton-drive-upload = Загрузить…
+
+proton-drive-folder-name = Название папки
+
+proton-drive-new-folder = Новая папка
+
+proton-drive-new-name = Новое имя
+
+proton-drive-type-a-name = Сначала введите название.
+
+proton-drive-download = Скачать
+
+proton-drive-trash = В корзину
+
+proton-drive-trash-title = Переместить в корзину?
+
+proton-drive-trash-body = «{ $name }» попадёт в корзину Proton Drive.
+
+proton-drive-empty = Эта папка пуста.
+
+proton-drive-more = В этой папке больше элементов, чем показано здесь.
+
+proton-drive-unreadable = { $count ->
+    [one] Не удалось прочитать название { $count } элемента.
+    [few] Не удалось прочитать названия { $count } элементов.
+    [many] Не удалось прочитать названия { $count } элементов.
+   *[other] Не удалось прочитать названия { $count } элемента.
+}
+
+proton-drive-folder-made = Папка создана.
+
+proton-drive-uploaded = { $count ->
+    [one] Файл загружен.
+    [few] Загружено файлов: { $count }.
+    [many] Загружено файлов: { $count }.
+   *[other] Загружено файлов: { $count }.
+}
+
+proton-drive-downloaded = Сохранено: { $place }.
+
+proton-drive-downloaded-unverified = Сохранено: { $place }. Автора проверить не удалось.
+
+proton-drive-downloaded-bad-signature = Сохранено: { $place }, но подпись не совпадает. Файл может быть не от того, кого указывает.
+
+proton-drive-renamed = Переименовано.
+
+proton-drive-trashed = Перемещено в корзину.
+
+proton-drive-shared-with-me = Доступно мне
+
+proton-drive-move = Переместить…
+
+proton-drive-unpick = Не перемещать
+
+proton-drive-move-here = Переместить сюда
+
+proton-drive-picked = { $count ->
+    [one] { $count } элемент для перемещения: откройте папку назначения.
+    [few] { $count } элемента для перемещения: откройте папку назначения.
+    [many] { $count } элементов для перемещения: откройте папку назначения.
+   *[other] { $count } элемента для перемещения: откройте папку назначения.
+}
+
+proton-drive-moved = { $count ->
+    [one] Перемещено.
+    [few] Перемещено элементов: { $count }.
+    [many] Перемещено элементов: { $count }.
+   *[other] Перемещено элементов: { $count }.
+}
+
+proton-pass-title = Хранилища
+
+proton-pass-caption = Ваши элементы Proton Pass расшифровываются на этом устройстве и никогда не сохраняются здесь.
+
+proton-pass-new = Новый элемент
+
+proton-pass-new-login = Новый логин
+
+proton-pass-new-note = Новая заметка
+
+proton-pass-no-vault = Ни одно из здешних хранилищ не принимает новые элементы.
+
+proton-pass-items = Элементы
+
+proton-pass-items-caption = Секреты скрыты, пока вы их не покажете, и через некоторое время исчезают из буфера обмена.
+
+proton-pass-search = Поиск
+
+proton-pass-empty = Элементов нет.
+
+proton-pass-more = Подходящих элементов больше, чем показано здесь.
+
+proton-pass-login = Логин
+
+proton-pass-note = Заметка
+
+proton-pass-card = Карта
+
+proton-pass-identity = Личные данные
+
+proton-pass-alias = Псевдоним
+
+proton-pass-ssh-key = Ключ SSH
+
+proton-pass-wifi = Wi-Fi
+
+proton-pass-other = Другое
+
+proton-pass-show = Показать
+
+proton-pass-hide = Скрыть
+
+proton-pass-copy = Копировать
+
+proton-pass-copied = Скопировано.
+
+proton-pass-copied-secret = Скопировано. Через две минуты исчезнет из буфера обмена.
+
+proton-pass-too-long-to-copy = Слишком длинное для безопасного копирования. Откройте в Proton Pass.
+
+proton-pass-code = Одноразовый код
+
+proton-pass-code-left = осталось { $seconds } с
+
+proton-pass-title-field = Название
+
+proton-pass-website-field = Сайты
+
+proton-pass-note-field = Заметка
+
+proton-pass-saved = Сохранено в Proton Pass.
+
+proton-pass-trash-title = Переместить в корзину?
+
+proton-pass-trash-body = «{ $name }» попадёт в корзину Proton Pass.
+
+proton-pass-trashed = Перемещено в корзину.
+
+proton-pass-file-saved = Сохранено: { $place }.

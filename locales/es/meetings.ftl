@@ -132,3 +132,55 @@ sync-booking-needs-password = Escribe el nombre de usuario y la contraseña de a
 sync-booking-bad-page = Esa no es una página de este servicio.
 sync-proton-booking-no-calendar = Primero crea un calendario propio en Proton Calendar.
 meetings-booking-no-hours = Tu horario laboral no deja tiempo para esta página.
+
+meetings-booking-edit = Editar
+
+meetings-booking-save = Guardar página
+
+meetings-booking-changed = Página modificada.
+
+meetings-booking-with-meet = Proton Meet
+
+meetings-booking-notice = Reservar con al menos
+
+meetings-booking-notice-caption = Con cuánta antelación se puede reservar un horario.
+
+meetings-booking-notice-none = En cualquier momento
+
+meetings-booking-notice-two-hours = 2 horas antes
+
+meetings-booking-notice-next-day = Desde el día siguiente
+
+meetings-booking-notice-two-days = 2 días antes
+
+meetings-booking-busy-from = Hora ocupada según
+
+meetings-booking-busy-from-caption = Los eventos de estos calendarios impiden que se reserve. El calendario de la propia página siempre cuenta.
+
+meetings-booking-reading-calendars = Leyendo tus calendarios…
+
+meetings-booking-meet = Añadir un enlace de Proton Meet
+
+meetings-booking-meet-caption = Proton crea una videorreunión para cada reserva.
+
+meetings-booking-cant-change = Las páginas de este servicio no se pueden cambiar aquí.
+
+meetings-booking-page-gone = Esta página ya no existe. Vuelve a leer las páginas.
+
+sync-proton-booking-bad-notice = Elige con cuánta antelación se puede reservar.
+
+sync-proton-booking-not-your-calendar = Elige calendarios de esta cuenta de Proton.
+
+sync-proton-booking-too-many-calendars = Elige { $most } calendarios como máximo.
+
+sync-proton-booking-page-gone = Proton ya no tiene esta página. Vuelve a leer las páginas.
+
+sync-proton-booking-cant-open = El enlace de esta página no se puede abrir aquí, así que no se puede cambiar aquí.
+
+meetings-no-poll-in-message = Este mensaje no tiene ninguna encuesta.
+
+meetings-poll-was-cancelled = Esta encuesta se canceló.
+
+meetings-poll-is-closed = La votación de esta encuesta terminó.
+
+meetings-vote-first = Primero elige sí, quizá o no para un horario.

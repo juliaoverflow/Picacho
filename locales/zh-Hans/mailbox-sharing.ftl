@@ -45,3 +45,5 @@ mailbox-sharing-right-delete-folder = 删除文件夹
 mailbox-sharing-right-delete-messages = 删除邮件
 mailbox-sharing-right-expunge = 清除已删除的邮件
 mailbox-sharing-right-administer = 管理共用
+
+mailbox-sharing-who-hint-directory = 对方在服务器通讯录中的姓名或地址。

@@ -773,21 +773,15 @@ sync-jmap-the-servers-data-isnt-base64 = サーバーのデータが base64 で�
 
 sync-jmap-the-servers-data-doesnt-match-its = サーバーのデータがダイジェストと一致しません。途中で改ざんされています。
 
-sync-jmap-this-jmap-server-cant-say-what = この JMAP サーバーは、データを使用しているものを示せません。
-
 sync-jmap-this-jmap-server-cant-send-read = この JMAP サーバーは開封確認を送信できません。
 
 sync-jmap-the-server-didnt-send-the-read = サーバーは開封確認を送信しませんでした: { $error }
-
-sync-jmap-this-jmap-server-cant-read-read = この JMAP サーバーは開封確認を読み取れません。
 
 sync-jmap-the-jmap-servers-away-reply-isnt = JMAP サーバーの不在時の返信が、Picacho が読み取れる形式ではありません。
 
 sync-jmap-this-jmap-server-doesnt-offer-an = この JMAP サーバーは不在時の自動返信を提供していません。
 
 sync-jmap-the-server-didnt-save-the-away = サーバーは不在時の返信を保存しませんでした: { $error }
-
-sync-jmap-this-jmap-server-doesnt-report-storage = この JMAP サーバーはストレージを報告しません。
 
 sync-jmap-this-jmap-server-doesnt-push-changes = この JMAP サーバーは変更をプッシュしません。
 
@@ -800,14 +794,6 @@ sync-jmap-this-jmap-server-doesnt-offer-server = この JMAP サーバーはサ�
 sync-jmap-the-jmap-servers-filter-scripts-arent = JMAP サーバーのフィルタースクリプトが、Picacho が読み取れる形式ではありません。
 
 sync-jmap-these-filters-are-larger-than-the = これらのフィルターはサーバーが保持できるサイズ（最大 { $most } バイト）を超えています。いくつかのルールを削除してください。
-
-sync-jmap-a-filter-script-named-is-already = 「{ $name }」という名前のフィルタースクリプトはすでにサーバー上にあります。
-
-sync-jmap-the-server-didnt-rename-the-filters = サーバーはフィルターの名前を変更しませんでした: { $error }
-
-sync-jmap-these-are-the-filters-in-use = これらは使用中のフィルターです。削除する前にオフにしてください。
-
-sync-jmap-the-server-didnt-remove-the-filters = サーバーはフィルターを削除しませんでした: { $error }
 
 sync-jmap-this-server-takes-filter-names-of = このサーバーのフィルター名は最大 { $most } バイトです。
 
@@ -845,8 +831,6 @@ sync-jscal-this-jmap-server-has-no-calendars = この JMAP サーバーにはカ
 
 sync-jscal-this-jmap-server-doesnt-keep-those = この JMAP サーバーはそれらを保持しません。
 
-sync-jscal-the-server-didnt-copy = サーバーは { $id } をコピーしませんでした: { $error }
-
 sync-jscal-only-calendars-and-address-books-are = この方法で共有できるのはカレンダーとアドレス帳だけです。
 
 sync-jscal-the-server-didnt-share-it = サーバーは共有しませんでした: { $error }
@@ -862,8 +846,6 @@ sync-jscal-address-books-have-no-free-busy = アドレス帳は読み取り、�
 sync-jscal-the-server-no-longer-has-it = サーバーにはもうありません。カレンダーまたはアドレス帳を再読み込みしてください。
 
 sync-jscal-its-yours-already = すでに自分のものです。ほかの人と共有してください。
-
-sync-jscal-the-server-didnt-change-it = サーバーは変更しませんでした: { $error }
 
 sync-jscal-the-server-didnt-change-the-event = サーバーは予定を変更しませんでした: { $error }
 
@@ -1949,6 +1931,11 @@ sync-ical-in-the-calendar = { $calendar ->
     [japanese] 和暦で
     [roc] 民国紀元で
     [julian] ユリウス暦で
+    [islamic] イスラム暦で
+    [islamic-civil] イスラム暦で
+    [islamic-tbla] イスラム暦で
+    [islamic-rgsa] イスラム暦で
+    [islamic-umalqura] イスラム暦（ウンム・アル＝クラー）で
    *[other] { $calendar } 暦で
 }
 sync-caldav-this-calendar-cant-repeat-events-in = このカレンダーでは、{ $calendar } 暦で予定を繰り返すことはできません。
@@ -2118,7 +2105,6 @@ sync-tuta-tuta-doesnt-accept-this-version = Tuta はこのバージョンの Pic
 sync-tuta-tuta-says-this-account-cant = Tuta によると、このアカウントは現在使用できません。
 sync-tuta-tuta-didnt-accept-that-email = Tuta はそのメールアドレスとパスワードを受け付けませんでした。
 sync-tuta-this-sign-in-has-ended = このサインインは終了しました。最初からやり直してください。
-sync-tuta-this-account-asks-for-a-security = このアカウントはセキュリティキーを求めていますが、Picacho は Tuta でセキュリティキーを使えません。Tuta の設定で認証アプリを追加してください。
 sync-tuta-enter-the-code-from-your = 認証アプリのコードを入力してください。
 sync-tuta-tuta-didnt-accept-that-code = Tuta はそのコードを受け付けませんでした。現在のコードを入力してください。
 sync-tuta-this-tuta-account-has-no = この Tuta アカウントにはメールボックスがありません。
@@ -2137,3 +2123,454 @@ sync-tuta-that-calendar-no-longer-exists = そのカレンダーは Tuta にも�
 sync-tuta-the-event-couldnt-be-read = 予定を読み取れませんでした。
 
 sync-tuta-only-shares-with-tuta-users = { $address } は Tuta のアドレスではありません。Tuta はカレンダーを Tuta ユーザーとのみ共有します。
+
+sync-fido-use-a-security-key-here = ここでセキュリティキーを使ってください。
+
+sync-ical-travel-time = 移動時間
+
+sync-ical-travel-minutes = { $minutes } 分
+
+sync-ical-location-reminders = 場所のリマインダー
+
+sync-ical-on-arriving = { $places } に到着したとき
+
+sync-ical-on-leaving = { $places } を出たとき
+
+sync-ical-on-connecting = 車に接続したとき
+
+sync-ical-on-disconnecting = 車から離れたとき
+
+sync-ical-reminder = リマインダー
+
+sync-ical-formatted-notes = 書式付きメモ
+
+sync-ical-not-a-description = そのアドレスからは、表示できる説明を取得できません。
+
+sync-imap-preauth-before-starttls = IMAP サーバーが STARTTLS を省略した（PREAUTH）ため、Picacho は暗号化されていない接続を閉じました
+
+sync-imap-context-no-result = IMAP サーバーが、継続的に更新される検索の結果を送ってきませんでした
+
+sync-imap-context-invalid-update = IMAP 検索の更新が無効です
+
+sync-jmap-this-server-cant-sort-mail-so = このサーバーでは、その並べ替えはできません。
+
+sync-jmap-this-folder-is-no-longer-on = このフォルダーはサーバー上にもうありません。
+
+sync-jmap-this-jmap-server-doesnt-share-folders = この JMAP サーバーはフォルダーを共有できません。ユーザー一覧がないためです。
+
+sync-jmap-the-server-didnt-share-the-folder = サーバーがフォルダーを共有しませんでした: { $error }
+
+sync-jmap-this-jmap-server-takes-no-uploads = この JMAP サーバーはアップロードを受け付けません。
+
+sync-jmap-this-jmap-server-offers-no-downloads = この JMAP サーバーはダウンロードを提供していません。
+
+sync-jmap-this-jmap-server-keeps-no-files = この JMAP サーバーはファイルを保管しません。
+
+sync-jmap-the-server-didnt-keep-the-file = サーバーがファイルを保管しませんでした: { $error }
+
+sync-jmap-the-server-has-no-place-for-files = サーバーに、Picacho がファイルを置けるフォルダーがありません。
+
+sync-jmap-this-jmap-server-doesnt-snooze = この JMAP サーバーには、メールをスヌーズする機能がありません。
+
+sync-jmap-the-server-didnt-snooze = サーバーがメッセージをスヌーズしませんでした: { $error }
+
+sync-jmap-it-changed-on-the-server-meanwhile = その間にサーバー上で変更されました。もう一度確認してから、やり直してください。
+
+sync-jscal-task-lists-have-no-free-busy = タスクリストは、読み取り、または読み取りと書き込みで共有します。空き時間の共有はカレンダーのものです。
+
+sync-jscal-enter-an-email-address = メールアドレスを入力してください。
+
+sync-jscal-the-server-didnt-add-the-invitation-address = サーバーがアドレスを追加しませんでした: { $error }
+
+sync-jscal-the-server-didnt-change-the-invitation-address = サーバーがアドレスを変更しませんでした: { $error }
+
+sync-jscal-the-server-didnt-remove-the-invitation-address = サーバーがアドレスを削除しませんでした: { $error }
+
+sync-jscal-a-shared-calendar-cant-be-the-default = あなたと共有されているカレンダーを、サーバー上の既定のカレンダーにはできません。
+
+sync-jscal-the-server-didnt-keep-the-default = サーバーが既定の設定を保持しませんでした: { $error }
+
+sync-oauth-dav-the-servers-sign-in-settings-must-be-https = サーバーのサインイン設定は https で読み取る必要があります。
+
+sync-oauth-dav-the-servers-sign-in-settings-are-for-another = サーバーのサインイン設定が、別のサーバー用のものです。
+
+sync-oauth-dav-the-server-doesnt-take-tokens-picacho-sends = サーバーは、Picacho が送る形式のサインイントークンを受け付けません。
+
+sync-oauth-dav-doesnt-offer-browser-sign-in = { $host } はブラウザでのサインインに対応していません。代わりにパスワードを使ってください。
+
+sync-oauth-dav-doesnt-let-apps-register = このサーバーのサインインでは、アプリを登録できません。代わりにパスワードを使ってください。
+
+sync-oauth-dav-sign-in-to-the-server-again = サインインの有効期限が切れました。サーバーに再度サインインしてください。
+
+sync-proton-kt-data-old = このビルドの Key Transparency データは { $date } のもので、検証には古すぎます。Picacho を更新してください。
+
+sync-proton-kt-recipient-failed = { $count ->
+    [one] 送信しませんでした: Key Transparency が、Proton から渡された { $address } の鍵を検証できませんでした（{ $why }）。
+   *[other] 送信しませんでした: Key Transparency が、Proton から渡された { $address } ほか { $count } 件の鍵を検証できませんでした（{ $why }）。
+}
+
+sync-proton-pin-mismatch = { $host } が Proton のものではない証明書で応答したため、Picacho は接続しませんでした。このネットワーク上の何かが通信を読み取っている可能性があります。（{ $why }）
+
+sync-sasl-no-sign-in-can-act-as = { $host } には、{ $name } として動作できるサインイン方法がありません。
+
+sync-proton-calendar-not-a-repeat = この予定は、その時刻には繰り返されません。
+
+sync-proton-share-not-an-address = { $address } はメールアドレスではありません。
+
+sync-proton-share-purpose-too-long = ラベルは { $most } 文字以内にしてください。
+
+sync-proton-share-only-your-own = 共有やリンクの作成ができるのは、自分の Proton カレンダーだけです。
+
+sync-proton-share-not-with-yourself = これはあなた自身のアドレスです。
+
+sync-proton-share-too-many = Proton カレンダーを共有できるのは最大 { $most } 人までです。
+
+sync-proton-share-not-a-proton-user = { $address } は Proton ユーザーではありません。Proton カレンダーは Proton ユーザーとしか共有できません。
+
+sync-proton-share-too-many-links = Proton カレンダーに作成できるリンクは最大 { $most } 個までです。
+
+sync-proton-busy-bad-range = 指定した時間帯の終了が開始より前です。
+
+sync-proton-group-needs-a-name = グループに名前を付けてください。
+
+sync-proton-group-name-too-long = グループ名は { $most } 文字以内にしてください。
+
+sync-proton-group-not-a-contact = Proton ではグループは連絡先とは別に管理されます。グループ用に新しい連絡先を作成してください。
+
+sync-proton-group-gone = Proton にこのグループはもうありません。連絡先を読み込み直してください。
+
+sync-proton-group-exists = { $name } というグループはすでにあります。
+
+sync-proton-group-only-proton-contacts = Proton のグループに入れられるのは、Proton の連絡先だけです。
+
+sync-proton-group-not-changed = Proton がグループを変更しませんでした: { $message }
+
+sync-ical-numbered-month = { $leap ->
+    [yes] 閏 { $month } 月
+   *[no] { $month } 月
+}
+
+sync-ical-skip = { $skip ->
+    [backward] （該当する日がないときは前の日）
+   *[forward] （該当する日がないときは後の日）
+}
+
+sync-dav-server-not-kept = ここではプロパティは保持されません。
+
+sync-dav-server-gone = その項目はもうありません。
+
+sync-dav-server-not-bound = ここでは、項目を複数のコレクションに入れることはできません。
+
+sync-dav-server-sharing-off = アプリはコレクションを共有できません。Picacho の設定でオンにしてください。
+
+sync-dav-server-no-free-busy = ここでは、空き時間と予定あり時間の問い合わせには応答しません。
+
+sync-dav-server-no-attachments = ここでは、項目に添付するファイルは保持されません。
+
+sync-dav-server-items-only = コピー、移動、バインドできるのは項目だけです。カレンダーとアドレス帳はそのままです。
+
+sync-tuta-no-security-key-picacho-can-use = このアカウントのセキュリティキーは、ここでは使えません。代わりに別のデバイスでサインインを承認してください。
+
+sync-tuta-tuta-didnt-accept-that-security-key = Tuta はそのセキュリティキーを受け付けませんでした。
+
+sync-tuta-not-approved-in-time = サインインが時間内に承認されませんでした。もう一度お試しください。
+
+sync-tuta-the-sign-in-was-declined = サインインは拒否されたか、終了しました。最初からやり直してください。
+
+sync-tuta-shared-folder-fixed = 共有メールボックス自身のフォルダーは、名前の変更も削除もできません。
+
+sync-tuta-too-many-rules = Tuta で保持できる受信トレイのルールは最大 { $most } 件です。
+
+sync-tuta-cant-leave-own-calendar = このカレンダーはあなたのものです。代わりに削除してください。
+
+sync-tuta-list-not-an-address = { $address } はメールアドレスではありません。
+
+sync-tuta-list-too-long = 連絡先リストに入れられるアドレスは最大 { $most } 件です。
+
+sync-tuta-list-name-it = 連絡先リストに名前を付けてください。
+
+sync-tuta-list-gone = その連絡先リストはもうありません。
+
+sync-tuta-list-read-only = この連絡先リストは、読み取り専用で共有されています。
+
+sync-tuta-template-name-it = タイトルを付けてください。
+
+sync-tuta-template-too-long = 長すぎて Tuta に保存できません。
+
+sync-tuta-template-tag = ショートカットには、スペースを含められず、64 文字までです。
+
+sync-tuta-template-language = en や de のような言語コードを、それぞれ 1 回だけ使ってください。
+
+sync-tuta-template-write-it = 先にテキストを入力してください。
+
+sync-tuta-template-gone = Tuta にはもうありません。
+
+sync-tuta-template-group-gone = そのテンプレートグループはもうありません。
+
+sync-tuta-template-read-only = このテンプレートグループは、読み取り専用で共有されています。
+
+sync-proton-address-invalid = 有効なアドレスではありません。
+
+sync-proton-already-sent = Proton はこのメッセージをすでに送信しました。
+
+sync-proton-color-invalid = #3366ff のような色を指定してください。
+
+sync-proton-domain-invalid = 有効なドメイン名ではありません。
+
+sync-proton-eo-too-large = このパスワード保護付きメッセージは大きすぎて、ここでは開けません。
+
+sync-proton-eo-unreadable = このパスワード保護付きメッセージを読み取れませんでした。
+
+sync-proton-expiration-too-soon = 有効期限は、今から 15 分以上先にしてください。
+
+sync-proton-hint-too-long = パスワードのヒントは { $most } 文字未満にしてください。
+
+sync-proton-import-host-invalid = 有効なサーバー名ではありません。
+
+sync-proton-import-refused = Proton がインポートを開始しませんでした。
+
+sync-proton-no-such-recipient = { $address } は存在しません。
+
+sync-proton-password-too-short = { $least } 文字以上のパスワードを使ってください。
+
+sync-proton-reply-too-long = 自動返信が長すぎます。
+
+sync-proton-schedule-in-the-past = 未来の時刻を選んでください。
+
+sync-proton-signature-too-long = 署名が長すぎます。
+
+sync-proton-undo-too-late = 取り消すには遅すぎます。メッセージは送信済みです。
+
+sync-proton-wrong-password = パスワードが違います。
+
+sync-proton-sieve-problem = { $line } 行目、{ $column } 列目: { $message }
+
+sync-proton-security-needs-password = これには Proton がパスワードを求めています。パスワード欄に入力して、もう一度お試しください。
+
+sync-proton-security-wrong-password = Proton がそのパスワードを受け付けませんでした。
+
+sync-proton-security-needs-code = これには Proton が認証アプリのコードを求めています。パスワードの横に入力して、もう一度お試しください。
+
+sync-proton-security-no-such-level = サインイン履歴の設定ではありません。
+
+sync-proton-security-not-this-session = これは Picacho 自身のセッションです。終了するには、アカウントを削除してください。
+
+sync-proton-security-no-such-session = そのセッションはもうありません。
+
+sync-proton-security-no-such-address = そのアドレスは、もうこのアカウントのものではありません。
+
+sync-proton-security-key-not-usable = その鍵は Picacho で使えません。先に Proton の設定でロックを解除してください。
+
+sync-proton-security-compromised-not-primary = 漏えいの可能性ありと記録された鍵は、プライマリ鍵にできません。
+
+sync-proton-security-primary-stays = プライマリ鍵は記録の変更も削除もできません。先に別の鍵をプライマリにしてください。
+
+sync-proton-security-not-a-private-key = ASCII アーマー形式の OpenPGP 秘密鍵を貼り付けてください。
+
+sync-proton-security-key-passphrase-wrong = そのパスフレーズでは鍵のロックを解除できません。
+
+sync-proton-security-key-unreadable = 鍵を読み取れませんでした: { $why }
+
+sync-proton-security-encryption-fixed = Proton では、このアドレスの暗号化設定は変更できません。
+
+sync-proton-aliases-pass-has-no-pgp = Proton Pass のエイリアスには PGP の設定がありません。メールは暗号化されたまま Proton のメールボックスに保管されます。
+
+sync-proton-drive-no-such-item = その項目は Proton Drive にもうありません。
+
+sync-proton-drive-bad-name = その名前は Proton Drive では使えません。
+
+sync-proton-drive-not-a-file = アップロードできるのはファイルだけです。
+
+sync-proton-drive-download-failed = ダウンロードに失敗しました。
+
+sync-proton-drive-damaged = ファイルが破損した状態で届いたため、保存しませんでした。
+
+sync-proton-pass-vault = ボールト
+
+sync-proton-pass-username = ユーザー名
+
+sync-proton-pass-email = メール
+
+sync-proton-pass-password = パスワード
+
+sync-proton-pass-passkeys = パスキー
+
+sync-proton-pass-cardholder = カード名義人
+
+sync-proton-pass-card-number = カード番号
+
+sync-proton-pass-expires = 有効期限
+
+sync-proton-pass-security-code = セキュリティコード
+
+sync-proton-pass-pin = PIN
+
+sync-proton-pass-full-name = 氏名
+
+sync-proton-pass-phone = 電話
+
+sync-proton-pass-birthdate = 生年月日
+
+sync-proton-pass-organization = 組織
+
+sync-proton-pass-address = 住所
+
+sync-proton-pass-postal-code = 郵便番号
+
+sync-proton-pass-city = 市区町村
+
+sync-proton-pass-region = 都道府県・地域
+
+sync-proton-pass-country = 国
+
+sync-proton-pass-company = 会社
+
+sync-proton-pass-job-title = 役職
+
+sync-proton-pass-website = ウェブサイト
+
+sync-proton-pass-social-security = 社会保障番号
+
+sync-proton-pass-passport = パスポート番号
+
+sync-proton-pass-license = 免許証番号
+
+sync-proton-pass-public-key = 公開鍵
+
+sync-proton-pass-private-key = 秘密鍵
+
+sync-proton-pass-network = ネットワーク
+
+sync-proton-pass-alias = エイリアス
+
+sync-proton-pass-too-long = 長すぎて保存できません。
+
+sync-proton-pass-needs-title = タイトルを付けてください。
+
+sync-proton-pass-no-such-item = そのアイテムは Proton Pass にもうありません。
+
+sync-proton-pass-change-in-pass = この種類のアイテムは Proton Pass で変更してください。
+
+sync-tuta-bad-calendar-address = Picacho が読み取れるカレンダーのアドレスではありません。
+
+sync-tuta-calendar-name-too-long = カレンダーの名前をもっと短くしてください。
+
+sync-tuta-too-many-reminders = 1 つのカレンダーに設定できる既定のリマインダーは最大 10 件です。
+
+sync-tuta-not-a-domain = { $domain } はドメイン名ではありません。
+
+sync-tuta-not-an-alias = { $local } はアドレスの先頭にできません。英字、数字、ドット、ハイフン、アンダースコアを使ってください。
+
+sync-tuta-alias-not-available = { $address } は使用できません。
+
+sync-tuta-no-more-aliases = ご利用の Tuta プランでは、これ以上エイリアスを追加できません。
+
+sync-tuta-primary-stays = プライマリアドレスはオフにできません。
+
+sync-tuta-name-too-long = もっと短い名前にしてください。
+
+sync-tuta-name-the-signature = 署名に名前を付けてください。
+
+sync-tuta-signature-too-long = その署名は長すぎます。
+
+sync-tuta-choose-a-signature = 新規メールの署名を選んでください。
+
+sync-tuta-bad-reminder = Tuta のリマインダーは、開始の何分前かを整数で指定します。
+
+sync-tuta-password-too-short = { $least } 文字以上のパスワードを使ってください。
+
+sync-tuta-password-too-long = そのパスワードは長すぎます。
+
+sync-tuta-recipient-keys-changed = 何も送信しませんでした。次の受信者の鍵は、確認後に変更されています: { $addresses }
+
+sync-tuta-message-too-large = このメッセージは Tuta には大きすぎます。
+
+sync-tuta-too-many-failed-sends = 送信の失敗が多すぎます。後でもう一度お試しください。
+
+sync-tuta-no-passwords-from-shared = 共有メールボックスからは、パスワード保護付きのメールを送れません。パスワードを外すか、自分のアドレスから送信してください。
+
+sync-tuta-too-late-to-take-back = 取り戻すには遅すぎます。Tuta はすでに送信しました。
+
+sync-tuta-wrong-external-password = Tuta はそのパスワードを受け付けませんでした。
+
+sync-tuta-link-outdated = このリンクは古くなっています。最後に届いた新しいリンクを開いてください。
+
+sync-tuta-not-a-protected-link = これは、パスワードで保護された Tuta メッセージへのリンクではありません。
+
+sync-tuta-drive-none = この Tuta アカウントには Tuta Drive がありません。
+
+sync-tuta-drive-unreadable = Tuta Drive のフォルダーを復号できませんでした。
+
+sync-tuta-drive-too-large = Picacho が Tuta Drive にアップロードできるファイルは 256 MB までです。
+
+sync-tuta-drive-link-password-empty = リンクのパスワードを入力してください。
+
+sync-tuta-drive-link-password-invalid = タブや改行を含まない、もっと短いリンクパスワードにしてください。
+
+sync-proton-kt-key-failed = Key Transparency が、Proton から渡された { $address } の鍵を検証できませんでした（{ $why }）。
+
+sync-proton-drive-cant-move-there = 項目は、同じドライブ内の別のフォルダーにしか移動できません。
+
+sync-proton-pass-totp = ワンタイムコードのシークレット
+
+sync-proton-pass-bad-date = 日付は YYYY-MM-DD の形式で入力してください。
+
+sync-proton-pass-bad-totp = ワンタイムコードのシークレットでも otpauth:// アドレスでもありません。
+
+sync-proton-pass-file-too-large = そのファイルは大きすぎて、ここではダウンロードできません。
+
+sync-tuta-label-name = 「/」を含まないラベル名を入力してください。
+
+sync-tuta-not-a-label = これはフォルダーで、ラベルではありません。
+
+sync-tuta-label-exists = { $name } というラベルはすでにあります。
+
+sync-tuta-other-mailbox = フォルダーは、同じメールボックス内でしか移動できません。
+
+sync-tuta-folder-holds-no-folders = そのフォルダーには、ほかのフォルダーを入れられません。
+
+sync-tuta-unsubscribe-link = その配信停止リンクは、安全なウェブリンクではありません。
+
+sync-tuta-too-many-reported = 一度に報告するメッセージを減らしてください。
+
+sync-tuta-this-session = これは Picacho 自身のセッションです。終了するには、アカウントを削除してください。
+
+sync-tuta-wrong-password = パスワードが違います。
+
+sync-tuta-code-doesnt-match = コードが一致しません。アプリ内のキーを確認して、もう一度お試しください。
+
+sync-tuta-identity-key-not-made = Tuta が新しい ID 鍵を保持しませんでした。もう一度お試しください。
+
+sync-tuta-not-an-address = メールアドレスを 1 つ入力してください。
+
+sync-tuta-fingerprint-changed = 照合している間に鍵が変更されました。もう一度検索してください。
+
+sync-tuta-no-identity-key = Tuta には { $address } の ID 鍵がありません。
+
+sync-caldav-journal-not-repeating = このメモは繰り返しません。
+
+sync-dav-sharing-the-server-didnt-share-it = サーバーが共有先を変更しませんでした。
+
+sync-dav-sharing-invitation-gone = その招待はサーバー上にもうありません。
+
+sync-dav-sharing-the-server-didnt-take-the-answer = サーバーがあなたの返答を受け付けませんでした。
+
+sync-dav-sharing-invited = { $name }（招待済み）
+
+sync-dav-sharing-declined = { $name }（辞退）
+
+sync-dav-sharing-unknown = { $name }（サーバーに登録なし）
+
+sync-dav-sharing-free-busy-isnt-shared-here = このサーバーのカレンダー共有は「読み取り」か「変更」で、空き時間のみの共有はありません。
+
+sync-dav-push-the-push-couldnt-be-read = カレンダーサーバーからのプッシュ通知を読み取れませんでした。
+
+sync-dav-push-the-server-didnt-subscribe = サーバーがプッシュ通知を登録しませんでした。
+
+sync-caldav-proxy-the-server-has-no-delegates = このカレンダーサーバーには、代理人の機能がありません。
+
+sync-caldav-proxy-not-your-own-delegate = 自分自身を代理人にはできません。
+
+sync-caldav-proxy-the-server-didnt-change-it = サーバーが代理人を変更しませんでした。
+
+sync-dav-edit-that-collection-has-it-already = すでにそこにあります。

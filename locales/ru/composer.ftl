@@ -637,3 +637,52 @@ composer-assist-select-text = В этой части есть картинки, 
 composer-assist-changed = Текст изменился после того, как это было написано. Повторите.
 
 composer-plus-tag-refused-before = Сервер этого адреса уже отклонял его плюс-адреса
+
+composer-tuta-templates = Шаблоны Tuta
+
+composer-tuta-knowledge-base = База знаний
+
+composer-tuta-keys-changed = { $count ->
+        [one] Ключ { $addresses } изменился. Tuta не отправит письмо, пока вы его не примете.
+        [few] Ключи { $addresses } изменились. Tuta не отправит письмо, пока вы их не примете.
+        [many] Ключи { $addresses } изменились. Tuta не отправит письмо, пока вы их не примете.
+       *[other] Ключи { $addresses } изменились. Tuta не отправит письмо, пока вы их не примете.
+    }
+
+composer-tuta-keys-accept = Принять новые ключи
+
+composer-tuta-keys-accepting = Принимаем…
+
+composer-proton-options = Пароль и срок действия
+
+composer-proton-password = Пароль для получателей вне Proton
+
+composer-proton-hint = Подсказка к паролю
+
+composer-proton-password-caption = Получатели, для которых Proton не может зашифровать письмо, читают его на сайте Proton с этим паролем. Сообщите им пароль другим способом.
+
+composer-proton-expires = Удалить у всех через
+
+composer-proton-expires-never = Никогда
+
+composer-proton-expires-hour = 1 час
+
+composer-proton-expires-day = 1 день
+
+composer-proton-expires-week = 1 неделя
+
+composer-proton-expires-four-weeks = 4 недели
+
+composer-proton-summary-both = Защищено паролем и удаляется само после отправки
+
+composer-proton-summary-password = Защищено паролем для получателей вне Proton
+
+composer-proton-summary-expires = Удаляется у всех само после отправки
+
+composer-tuta-options = Пароль для получателей вне Tuta
+
+composer-tuta-password = Пароль для получателей вне Tuta
+
+composer-tuta-password-caption = Получатели без Tuta читают письмо на сайте Tuta с этим паролем. Сообщите им пароль другим способом.
+
+composer-tuta-summary-password = Защищено паролем для получателей вне Tuta

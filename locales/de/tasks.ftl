@@ -253,3 +253,5 @@ tasks-put-back = „{ $summary }“ ist wieder, wo es war
 tasks-board-still-saving = Die zuletzt verschobenen Aufgaben werden noch gespeichert. Verschieben Sie diese gleich noch einmal.
 
 tasks-reading-action-items = Diese Unterhaltung wird nach Aufgaben durchsucht …
+
+manage-tasks-this-list-isnt-shared-from-here = Diese Liste wird nicht von hier aus geteilt.

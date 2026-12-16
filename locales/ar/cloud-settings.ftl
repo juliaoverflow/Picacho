@@ -56,3 +56,15 @@ cloud-settings-proton-account-caption = Proton Drive الخاص به، عبر ت
 cloud-settings-not-allowed = { $host } مُعدّ، لكن مؤسستك لا تسمح به: تُرسل المرفقات الكبيرة بالبريد.
 cloud-settings-turned-off-by-organization = لا تسمح مؤسستك بمشاركة المرفقات الكبيرة من التخزين السحابي.
 cloud-settings-limited-by-organization = تسمح مؤسستك بوحدات التخزين المدرجة هنا فقط.
+
+cloud-settings-no-tuta-account = أضف حساب Tuta لاستخدام Tuta Drive الخاص به.
+
+cloud-settings-tuta-account-caption = Tuta Drive الخاص بالحساب، عبر تسجيل دخوله. تُشفَّر الملفات على هذا الجهاز قبل رفعها؛ وتحمل الروابط مفتاحها بعد علامة #.
+
+cloud-settings-link-password-on = تتطلب الروابط كلمة مرور
+
+cloud-settings-link-password-on-caption = أبلغ المستلمين بكلمة المرور بطريقة أخرى. عند الإيقاف: يمكن لأي شخص لديه الرابط فتح ملفه.
+
+cloud-settings-link-password = كلمة مرور الرابط
+
+cloud-settings-needs-link-password = اكتب كلمة مرور للروابط.

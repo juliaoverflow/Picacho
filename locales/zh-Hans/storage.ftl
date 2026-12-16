@@ -109,3 +109,7 @@ storage-local-detach-body = { $names } 会先保存到你接下来选择的位�
 storage-local-delete-body = { $names } 会从这封邮件的文件中永久移除，并在每个附件的位置留下一条简短说明。此操作无法撤销，请先保存想保留的内容。如果邮件带有签名，签名也会被移除。
 
 storage-local-changed = 移除附件期间邮件文件发生了变化，因此没有移除任何内容。请重试。
+
+storage-deleted-messages = { $count ->
+       *[other] 服务器上有 { $shown } 封邮件被标记为已删除。
+    }

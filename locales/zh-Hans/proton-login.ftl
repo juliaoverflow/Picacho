@@ -32,3 +32,17 @@ proton-login-plug-in-your-security-key = 请插入你的安全密钥…
 proton-login-the-qr-code-couldnt-be-made = 无法产生 QR code。
 
 proton-login-enter-your-tuta-password = 输入你的 Tuta 密码。
+
+proton-login-tuta-code-key-or-approve = 请输入验证器应用中的验证码、使用安全密钥，或在另一台设备的 Tuta 中批准登录。
+
+proton-login-tuta-code-or-approve = 请输入验证器应用中的验证码，或在另一台设备的 Tuta 中批准登录。
+
+proton-login-tuta-key-or-approve = 请使用安全密钥，或在另一台设备的 Tuta 中批准登录。
+
+proton-login-tuta-approve = 请在已登录的设备上的 Tuta 中批准登录。
+
+proton-login-approve-on-another-device = 在另一台设备上批准
+
+proton-login-approve-it-in-tuta = 请在你的另一台设备上的 Tuta 中批准登录…
+
+proton-login-waiting-for-approval = 等待批准…

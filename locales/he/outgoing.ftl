@@ -40,3 +40,20 @@ outgoing-cloud-shared-as-links = קבצים ששותפו כקישורים:
 outgoing-redirect-attached = ההודעה שהופנתה מצורפת.
 
 outgoing-available-times = אלה זמנים שמתאימים לי ({ $zone }):
+
+outgoing-task-answer = { $status ->
+        [accepted] { $who } אישר/ה את המשימה { $task }.
+        [declined] { $who } דחה/תה את המשימה { $task }.
+        [tentative] { $who } אולי ייקח/תיקח את המשימה { $task }.
+       *[other] { $who } השיב/ה בנוגע למשימה { $task }.
+    }
+
+outgoing-task-untitled = משימה ללא כותרת
+
+outgoing-free-busy-subject = זמני פנוי ועסוק של { $who }
+
+outgoing-free-busy-answer = מתי { $who } עסוק/ה, כפי שהתבקש.
+
+outgoing-poll-votes = הצבעות: { $poll }
+
+outgoing-voted-in-poll = { $name } הצביע/ה בסקר { $poll }.

@@ -24,3 +24,35 @@ multi-input-contact-form-placeholder = عنوان أو نموذج يوصل إل�
 multi-input-member-placeholder = عنوان بريده الإلكتروني أو اسمه
 multi-input-guest-placeholder = name@example.com
 multi-input-tag-placeholder = وسم
+
+multi-input-add-alt-name = إضافة اسم بلغة أخرى
+
+multi-input-add-category = إضافة وسم
+
+multi-input-add-language = إضافة لغة
+
+multi-input-add-key = إضافة مفتاح أو شهادة
+
+multi-input-add-expertise = إضافة خبرة
+
+multi-input-add-hobby = إضافة هواية
+
+multi-input-add-interest = إضافة اهتمام
+
+multi-input-add-participant = إضافة شخص
+
+multi-input-add-place = إضافة مكان
+
+multi-input-add-resource = إضافة معدات أو قاعة
+
+multi-input-add-event-link = إضافة رابط
+
+multi-input-add-concept = إضافة موضوع
+
+multi-input-add-group = إضافة مجموعة
+
+multi-input-add-relation = إضافة حدث ذي صلة
+
+multi-input-add-data = إضافة بيانات
+
+multi-input-add-nearby = إضافة تذكير في مكان

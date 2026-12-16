@@ -253,3 +253,21 @@ filters-not-made-from-what-was-done-offline = オフライン中の操作のう�
 filters-dismiss = 閉じる
 
 filters-filters-will-be-saved-on-the-server = フィルターは次回の接続時にサーバーに保存されます
+
+filters-switch-to-jmap = JMAP に切り替える
+
+filters-server-reply = サーバーで設定された不在返信
+
+filters-server-reply-on = オン。
+
+filters-server-reply-between = { $from } から { $until } までオン。
+
+filters-server-reply-until = { $until } までオン。
+
+filters-server-reply-subject = 件名: { $subject }
+
+filters-server-reply-edit-here = ここで編集
+
+filters-server-reply-turn-off = オフにする
+
+filters-vacation-formatted-kept = サーバーには書式付きの版も保存されています。テキストを変更すると、それに合わせて更新されます。

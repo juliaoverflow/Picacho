@@ -50,3 +50,10 @@ contact-panel-signature-updated = { $name } wurde in den Kontakten aktualisiert.
 contact-panel-signature-banner = In seiner Signatur: { $details }
 
 contact-panel-signature-banner-newer = Neuer in seiner Signatur: { $details }
+
+contact-panel-their-time = { $time } bei ihnen
+
+contact-panel-keys = { $count ->
+        [one] Hat einen Schlüssel zum Verschlüsseln
+       *[other] Hat { $count } Schlüssel zum Verschlüsseln
+    }

@@ -120,3 +120,32 @@ calendar-views-second-zone-shown = השעות של { $zone } מוצגות לצד
 calendar-views-show-zone = הצגה
 calendar-views-remove-zone = הסרה
 calendar-views-zone-changes = הפרש השעות משתנה ב-{ $day }; השעות שלצד מוצגות לפי { $shown }.
+
+calendar-views-calendar-system = יומן
+
+calendar-views-calendar-name = { $calendar ->
+    [gregorian] גרגוריאני
+    [chinese] סיני
+    [dangi] קוריאני
+    [hebrew] עברי
+    [islamic-civil] אסלאמי
+    [islamic-umalqura] אסלאמי (אום אל-קורא)
+    [persian] פרסי
+    [ethiopic] אתיופי
+    [coptic] קופטי
+    [indian] הודי
+    [julian] יוליאני
+   *[other] { $calendar }
+}
+
+calendar-views-month-numbers-hint = 5, או 5L לחודש מעובר
+
+calendar-views-type-month-numbers = הקלידו מספרי חודשים, כמו 5 או 5L
+
+calendar-views-when-the-date-doesnt-exist = כשהתאריך לא קיים
+
+calendar-views-skip-it = לדלג
+
+calendar-views-day-before = היום שלפני
+
+calendar-views-day-after = היום שאחרי

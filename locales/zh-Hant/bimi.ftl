@@ -24,3 +24,67 @@ bimi-no-logo-invalid = 不顯示標誌：{ $why }
 bimi-senders = 寄件人
 bimi-check-senders-when-messages-open = 開啟郵件時檢查寄件人
 bimi-check-senders-caption = 檢查 DKIM、SPF 和 DMARC，並在不事先詢問的情況下顯示已驗證的品牌標誌（BIMI）。查詢會連到各寄件人的 DNS，對方可能因此得知你何時開啟了它的郵件。
+
+sender-pictures-contacts = 顯示聯絡人照片
+
+sender-pictures-contacts-caption = 來自你的通訊錄，適用於有照片的聯絡人。
+
+sender-pictures-directory = 顯示你所屬組織的照片
+
+sender-pictures-directory-caption = 同事的照片，來自 Microsoft 365、Exchange、Google Workspace 或 LDAP 目錄，以及你的 Google 帳號寫信聯絡過的人。
+
+sender-pictures-needs-permission = { $account } 需要先取得你的許可。
+
+sender-pictures-allow = 允許
+
+sender-pictures-not-this-account = 只有 Microsoft 365 和 Google 帳號需要此許可。
+
+sender-pictures-gravatar = 在 Gravatar 上尋找照片
+
+sender-pictures-gravatar-caption = 會向 Gravatar 傳送每位寄件者地址的雜湊值，因此它可能得知誰在寫信給你。
+
+sender-pictures-icons = 顯示網站圖示
+
+sender-pictures-icons-caption = 以方形顯示，因為它們未經驗證。
+
+sender-pictures-icons-through = 圖示擷取方式
+
+sender-pictures-through-duckduckgo = DuckDuckGo
+
+sender-pictures-through-service = 你自己的服務
+
+sender-pictures-through-website = 各網站
+
+sender-pictures-through-duckduckgo-caption = 網站看不到你的位址。DuckDuckGo 會知道哪些網域寫信給你。
+
+sender-pictures-through-service-caption = 它的 https 位址，在網域的位置寫 {"{domain}"}。
+
+sender-pictures-through-website-caption = 各網站可能得知其郵件何時送達給你。
+
+sender-pictures-service-save = 使用
+
+sender-pictures-service-in-use = 正在使用 { $service }
+
+sender-pictures-service-invalid = 請輸入包含 {"{domain}"} 的 https 位址。
+
+sender-pictures-libravatar = 在 Libravatar 上尋找照片
+
+sender-pictures-libravatar-caption = 會向 Libravatar（或寄件者自行運作服務的網域）傳送每位寄件者地址的雜湊值。
+
+sender-pictures-refresh = 重新整理寄件者照片
+
+sender-pictures-hide = 隱藏寄件者照片
+
+sender-pictures-show = 顯示寄件者照片
+
+sender-pictures-kept = 寄件者照片
+
+sender-pictures-kept-caption = 儲存在此裝置上。清除後會重新尋找每位寄件者。
+
+sender-pictures-clear = 清除
+
+sender-pictures-cleared = 已清除寄件者照片。
+
+sender-pictures-verified-logo = 已驗證的標誌
+
+sender-pictures-website-icon = 網站圖示

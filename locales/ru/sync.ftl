@@ -806,21 +806,15 @@ sync-jmap-the-servers-data-isnt-base64 = Данные сервера не в ф�
 
 sync-jmap-the-servers-data-doesnt-match-its = Данные сервера не совпадают с их контрольной суммой; они были изменены по пути.
 
-sync-jmap-this-jmap-server-cant-say-what = Этот сервер JMAP не может сообщить, что использует его данные.
-
 sync-jmap-this-jmap-server-cant-send-read = Этот сервер JMAP не может отправлять уведомления о прочтении.
 
 sync-jmap-the-server-didnt-send-the-read = Сервер не отправил уведомление о прочтении: { $error }
-
-sync-jmap-this-jmap-server-cant-read-read = Этот сервер JMAP не может читать уведомления о прочтении.
 
 sync-jmap-the-jmap-servers-away-reply-isnt = Автоответ сервера JMAP на время отсутствия представлен не в том виде, который Picacho может прочитать.
 
 sync-jmap-this-jmap-server-doesnt-offer-an = Этот сервер JMAP не предоставляет автоматический ответ на время отсутствия.
 
 sync-jmap-the-server-didnt-save-the-away = Сервер не сохранил автоответ: { $error }
-
-sync-jmap-this-jmap-server-doesnt-report-storage = Этот сервер JMAP не сообщает о хранилище.
 
 sync-jmap-this-jmap-server-doesnt-push-changes = Этот сервер JMAP не присылает изменения.
 
@@ -833,14 +827,6 @@ sync-jmap-this-jmap-server-doesnt-offer-server = Этот сервер JMAP не
 sync-jmap-the-jmap-servers-filter-scripts-arent = Скрипты фильтров сервера JMAP представлены не в том виде, который Picacho может прочитать.
 
 sync-jmap-these-filters-are-larger-than-the = Эти фильтры больше, чем хранит сервер (не более { $most } байт). Удалите несколько правил.
-
-sync-jmap-a-filter-script-named-is-already = Скрипт фильтров с названием «{ $name }» уже есть на сервере.
-
-sync-jmap-the-server-didnt-rename-the-filters = Сервер не переименовал фильтры: { $error }
-
-sync-jmap-these-are-the-filters-in-use = Это используемые фильтры; выключите их, прежде чем удалять.
-
-sync-jmap-the-server-didnt-remove-the-filters = Сервер не удалил фильтры: { $error }
 
 sync-jmap-this-server-takes-filter-names-of = Этот сервер принимает названия фильтров длиной до { $most } байт.
 
@@ -878,8 +864,6 @@ sync-jscal-this-jmap-server-has-no-calendars = На этом сервере JMAP
 
 sync-jscal-this-jmap-server-doesnt-keep-those = Этот сервер JMAP их не хранит.
 
-sync-jscal-the-server-didnt-copy = Сервер не скопировал { $id }: { $error }
-
 sync-jscal-only-calendars-and-address-books-are = Таким способом предоставляется доступ только к календарям и адресным книгам.
 
 sync-jscal-the-server-didnt-share-it = Сервер не предоставил доступ: { $error }
@@ -895,8 +879,6 @@ sync-jscal-address-books-have-no-free-busy = Адресные книги пре�
 sync-jscal-the-server-no-longer-has-it = Сервер больше его не хранит. Прочитайте календари или адресные книги снова.
 
 sync-jscal-its-yours-already = Он уже ваш: предоставьте доступ кому-то другому.
-
-sync-jscal-the-server-didnt-change-it = Сервер не изменил его: { $error }
 
 sync-jscal-the-server-didnt-change-the-event = Сервер не изменил событие: { $error }
 
@@ -1993,6 +1975,11 @@ sync-ical-in-the-calendar = { $calendar ->
     [japanese] по японскому календарю
     [roc] по календарю Миньго
     [julian] по юлианскому календарю
+    [islamic] по исламскому календарю
+    [islamic-civil] по исламскому календарю
+    [islamic-tbla] по исламскому календарю
+    [islamic-rgsa] по исламскому календарю
+    [islamic-umalqura] по исламскому календарю (Умм аль-Кура)
    *[other] по календарю { $calendar }
 }
 
@@ -2176,7 +2163,6 @@ sync-tuta-tuta-doesnt-accept-this-version = Tuta не принимает эту 
 sync-tuta-tuta-says-this-account-cant = По словам Tuta, этот аккаунт сейчас нельзя использовать.
 sync-tuta-tuta-didnt-accept-that-email = Tuta не приняла этот адрес и пароль.
 sync-tuta-this-sign-in-has-ended = Этот вход завершён. Начните заново.
-sync-tuta-this-account-asks-for-a-security = Этот аккаунт требует ключ безопасности, который Picacho не может использовать с Tuta. Добавьте приложение-аутентификатор в настройках Tuta.
 sync-tuta-enter-the-code-from-your = Введите код из приложения-аутентификатора.
 sync-tuta-tuta-didnt-accept-that-code = Tuta не приняла этот код. Введите текущий.
 sync-tuta-this-tuta-account-has-no = У этого аккаунта Tuta нет почтового ящика.
@@ -2195,3 +2181,454 @@ sync-tuta-that-calendar-no-longer-exists = Этого календаря бол�
 sync-tuta-the-event-couldnt-be-read = Не удалось прочитать событие.
 
 sync-tuta-only-shares-with-tuta-users = { $address } — не адрес Tuta. Tuta делится календарями только с пользователями Tuta.
+
+sync-fido-use-a-security-key-here = Используйте здесь ключ безопасности.
+
+sync-ical-travel-time = Время в пути
+
+sync-ical-travel-minutes = { $minutes } мин
+
+sync-ical-location-reminders = Напоминания в месте
+
+sync-ical-on-arriving = По прибытии: { $places }
+
+sync-ical-on-leaving = При выходе: { $places }
+
+sync-ical-on-connecting = При подключении к автомобилю
+
+sync-ical-on-disconnecting = При выходе из автомобиля
+
+sync-ical-reminder = Напоминание
+
+sync-ical-formatted-notes = Заметки с форматированием
+
+sync-ical-not-a-description = По этому адресу нет описания, которое можно показать.
+
+sync-imap-preauth-before-starttls = Сервер IMAP пропустил STARTTLS (PREAUTH), поэтому Picacho закрыла незашифрованное соединение
+
+sync-imap-context-no-result = Сервер IMAP не прислал результат для поиска, который он поддерживает в актуальном состоянии
+
+sync-imap-context-invalid-update = Недопустимое обновление поиска IMAP
+
+sync-jmap-this-server-cant-sort-mail-so = Этот сервер не умеет так сортировать почту.
+
+sync-jmap-this-folder-is-no-longer-on = Этой папки на сервере больше нет.
+
+sync-jmap-this-jmap-server-doesnt-share-folders = Этот сервер JMAP не открывает папки другим: у него нет справочника людей.
+
+sync-jmap-the-server-didnt-share-the-folder = Сервер не открыл доступ к папке: { $error }
+
+sync-jmap-this-jmap-server-takes-no-uploads = Этот сервер JMAP не принимает загрузки.
+
+sync-jmap-this-jmap-server-offers-no-downloads = Этот сервер JMAP не предлагает скачивание.
+
+sync-jmap-this-jmap-server-keeps-no-files = Этот сервер JMAP не хранит файлы.
+
+sync-jmap-the-server-didnt-keep-the-file = Сервер не сохранил файл: { $error }
+
+sync-jmap-the-server-has-no-place-for-files = На сервере нет папки, в которую Picacho может помещать файлы.
+
+sync-jmap-this-jmap-server-doesnt-snooze = Этот сервер JMAP сам не откладывает письма.
+
+sync-jmap-the-server-didnt-snooze = Сервер не отложил сообщение: { $error }
+
+sync-jmap-it-changed-on-the-server-meanwhile = Тем временем оно изменилось на сервере. Посмотрите на него ещё раз и повторите попытку.
+
+sync-jscal-task-lists-have-no-free-busy = Списки задач открываются для чтения или для чтения и записи; свободное/занятое время — только у календарей.
+
+sync-jscal-enter-an-email-address = Введите адрес электронной почты.
+
+sync-jscal-the-server-didnt-add-the-invitation-address = Сервер не добавил адрес: { $error }
+
+sync-jscal-the-server-didnt-change-the-invitation-address = Сервер не изменил адрес: { $error }
+
+sync-jscal-the-server-didnt-remove-the-invitation-address = Сервер не удалил адрес: { $error }
+
+sync-jscal-a-shared-calendar-cant-be-the-default = Календарь, к которому вам открыт доступ, нельзя сделать календарём по умолчанию на сервере.
+
+sync-jscal-the-server-didnt-keep-the-default = Сервер не сохранил значение по умолчанию: { $error }
+
+sync-oauth-dav-the-servers-sign-in-settings-must-be-https = Настройки входа сервера нужно читать по https.
+
+sync-oauth-dav-the-servers-sign-in-settings-are-for-another = Настройки входа сервера относятся к другому серверу.
+
+sync-oauth-dav-the-server-doesnt-take-tokens-picacho-sends = Сервер не принимает токены входа в том виде, в каком их отправляет Picacho.
+
+sync-oauth-dav-doesnt-offer-browser-sign-in = { $host } не поддерживает вход через браузер. Используйте пароль.
+
+sync-oauth-dav-doesnt-let-apps-register = Вход на этом сервере не позволяет регистрировать приложения. Используйте пароль.
+
+sync-oauth-dav-sign-in-to-the-server-again = Срок действия входа истёк. Войдите на сервер снова.
+
+sync-proton-kt-data-old = Данные Key Transparency в этой сборке от { $date }, они слишком старые для проверки. Обновите Picacho.
+
+sync-proton-kt-recipient-failed = { $count ->
+    [one] Не отправлено: Key Transparency не смогла проверить ключи, выданные Proton для { $address } ({ $why }).
+   *[other] Не отправлено: Key Transparency не смогла проверить ключи, выданные Proton для { $address } и ещё { $count } получателей ({ $why }).
+}
+
+sync-proton-pin-mismatch = { $host } ответил сертификатом, который не принадлежит Proton, поэтому Picacho не стала подключаться. Возможно, что-то в этой сети читает ваши соединения. ({ $why })
+
+sync-sasl-no-sign-in-can-act-as = { $host } не предлагает способа входа, который позволял бы действовать от имени { $name }.
+
+sync-proton-calendar-not-a-repeat = В это время событие не повторяется.
+
+sync-proton-share-not-an-address = { $address } — не адрес электронной почты.
+
+sync-proton-share-purpose-too-long = Метка должна быть не длиннее { $most } символов.
+
+sync-proton-share-only-your-own = Делиться и создавать ссылки можно только для собственных календарей Proton.
+
+sync-proton-share-not-with-yourself = Это один из ваших собственных адресов.
+
+sync-proton-share-too-many = Календарём Proton можно поделиться не более чем с { $most } людьми.
+
+sync-proton-share-not-a-proton-user = { $address } не пользователь Proton. Календарями Proton можно делиться только с пользователями Proton.
+
+sync-proton-share-too-many-links = У календаря Proton может быть не более { $most } ссылок.
+
+sync-proton-busy-bad-range = Запрошенный период заканчивается раньше, чем начинается.
+
+sync-proton-group-needs-a-name = Дайте группе название.
+
+sync-proton-group-name-too-long = Название группы должно быть не длиннее { $most } символов.
+
+sync-proton-group-not-a-contact = Proton хранит группы отдельно от контактов. Создайте новый контакт для группы.
+
+sync-proton-group-gone = В Proton этой группы больше нет. Обновите контакты.
+
+sync-proton-group-exists = Группа с названием «{ $name }» уже есть.
+
+sync-proton-group-only-proton-contacts = В группе Proton могут быть только ваши контакты Proton.
+
+sync-proton-group-not-changed = Proton не изменил группу: { $message }
+
+sync-ical-numbered-month = { $leap ->
+    [yes] високосный месяц { $month }
+   *[no] месяц { $month }
+}
+
+sync-ical-skip = { $skip ->
+    [backward] (раньше, если такой даты нет)
+   *[forward] (позже, если такой даты нет)
+}
+
+sync-dav-server-not-kept = Свойства здесь не сохраняются.
+
+sync-dav-server-gone = Этого элемента больше нет.
+
+sync-dav-server-not-bound = Здесь элемент нельзя поместить более чем в одну коллекцию.
+
+sync-dav-server-sharing-off = Приложениям нельзя делиться коллекциями. Включите это в настройках Picacho.
+
+sync-dav-server-no-free-busy = Запросы свободного и занятого времени здесь не обрабатываются.
+
+sync-dav-server-no-attachments = Файлы для элементов здесь не хранятся.
+
+sync-dav-server-items-only = Копируются, перемещаются и привязываются только элементы. Календари и адресные книги остаются на месте.
+
+sync-tuta-no-security-key-picacho-can-use = Ни один из ключей безопасности этого аккаунта здесь использовать нельзя. Подтвердите вход на другом устройстве.
+
+sync-tuta-tuta-didnt-accept-that-security-key = Tuta не приняла этот ключ безопасности.
+
+sync-tuta-not-approved-in-time = Вход не подтвердили вовремя. Повторите попытку.
+
+sync-tuta-the-sign-in-was-declined = Вход отклонён или завершён. Начните заново.
+
+sync-tuta-shared-folder-fixed = Собственные папки общего почтового ящика нельзя переименовать или удалить.
+
+sync-tuta-too-many-rules = Tuta хранит не более { $most } правил для входящих.
+
+sync-tuta-cant-leave-own-calendar = Это ваш календарь. Лучше удалите его.
+
+sync-tuta-list-not-an-address = { $address } — не адрес электронной почты.
+
+sync-tuta-list-too-long = В списке контактов может быть не более { $most } адресов.
+
+sync-tuta-list-name-it = Дайте списку контактов название.
+
+sync-tuta-list-gone = Этого списка контактов больше нет.
+
+sync-tuta-list-read-only = Этот список контактов открыт вам только для чтения.
+
+sync-tuta-template-name-it = Задайте заголовок.
+
+sync-tuta-template-too-long = Слишком длинное, чтобы хранить в Tuta.
+
+sync-tuta-template-tag = Сокращение не может содержать пробелы и должно быть не длиннее 64 символов.
+
+sync-tuta-template-language = Используйте коды языков вроде en или de, каждый один раз.
+
+sync-tuta-template-write-it = Сначала введите текст.
+
+sync-tuta-template-gone = В Tuta этого больше нет.
+
+sync-tuta-template-group-gone = Этой группы шаблонов больше нет.
+
+sync-tuta-template-read-only = Эта группа шаблонов открыта вам только для чтения.
+
+sync-proton-address-invalid = Это недопустимый адрес.
+
+sync-proton-already-sent = Proton уже отправил это сообщение.
+
+sync-proton-color-invalid = Выберите цвет вроде #3366ff.
+
+sync-proton-domain-invalid = Это недопустимое имя домена.
+
+sync-proton-eo-too-large = Это защищённое паролем сообщение слишком велико, чтобы открыть его здесь.
+
+sync-proton-eo-unreadable = Не удалось прочитать это защищённое паролем сообщение.
+
+sync-proton-expiration-too-soon = Выберите срок действия не раньше чем через 15 минут.
+
+sync-proton-hint-too-long = Подсказка к паролю должна быть короче { $most } символов.
+
+sync-proton-import-host-invalid = Это недопустимое имя сервера.
+
+sync-proton-import-refused = Proton не начал импорт.
+
+sync-proton-no-such-recipient = { $address } не существует.
+
+sync-proton-password-too-short = Используйте пароль не короче { $least } символов.
+
+sync-proton-reply-too-long = Автоответ слишком длинный.
+
+sync-proton-schedule-in-the-past = Выберите время в будущем.
+
+sync-proton-signature-too-long = Подпись слишком длинная.
+
+sync-proton-undo-too-late = Отменить уже поздно: сообщение отправлено.
+
+sync-proton-wrong-password = Неверный пароль.
+
+sync-proton-sieve-problem = Строка { $line }, столбец { $column }: { $message }
+
+sync-proton-security-needs-password = Для этого Proton запрашивает ваш пароль. Введите его в поле пароля и повторите попытку.
+
+sync-proton-security-wrong-password = Proton не принял этот пароль.
+
+sync-proton-security-needs-code = Для этого Proton запрашивает код из приложения-аутентификатора. Введите его рядом с паролем и повторите попытку.
+
+sync-proton-security-no-such-level = Это не параметр журнала входов.
+
+sync-proton-security-not-this-session = Это собственный сеанс Picacho. Чтобы завершить его, удалите аккаунт.
+
+sync-proton-security-no-such-session = Этого сеанса больше нет.
+
+sync-proton-security-no-such-address = Этот адрес больше не относится к этому аккаунту.
+
+sync-proton-security-key-not-usable = Picacho не может использовать этот ключ. Сначала разблокируйте его в настройках Proton.
+
+sync-proton-security-compromised-not-primary = Ключ, помеченный как скомпрометированный, не может быть основным.
+
+sync-proton-security-primary-stays = Основной ключ нельзя пометить или удалить. Сначала сделайте основным другой ключ.
+
+sync-proton-security-not-a-private-key = Вставьте закрытый ключ OpenPGP в формате armored.
+
+sync-proton-security-key-passphrase-wrong = Эта парольная фраза не разблокирует ключ.
+
+sync-proton-security-key-unreadable = Не удалось прочитать ключ: { $why }
+
+sync-proton-security-encryption-fixed = Proton не позволяет менять шифрование для этого адреса.
+
+sync-proton-aliases-pass-has-no-pgp = У псевдонимов Proton Pass нет настройки PGP: их почта хранится в зашифрованном виде в вашем почтовом ящике Proton.
+
+sync-proton-drive-no-such-item = Этого элемента больше нет в Proton Drive.
+
+sync-proton-drive-bad-name = Это название нельзя использовать в Proton Drive.
+
+sync-proton-drive-not-a-file = Загружать можно только файлы.
+
+sync-proton-drive-download-failed = Не удалось скачать.
+
+sync-proton-drive-damaged = Файл пришёл повреждённым, поэтому не сохранён.
+
+sync-proton-pass-vault = Хранилище
+
+sync-proton-pass-username = Имя пользователя
+
+sync-proton-pass-email = Электронная почта
+
+sync-proton-pass-password = Пароль
+
+sync-proton-pass-passkeys = Passkey
+
+sync-proton-pass-cardholder = Владелец карты
+
+sync-proton-pass-card-number = Номер карты
+
+sync-proton-pass-expires = Срок действия
+
+sync-proton-pass-security-code = Код безопасности
+
+sync-proton-pass-pin = PIN
+
+sync-proton-pass-full-name = Полное имя
+
+sync-proton-pass-phone = Телефон
+
+sync-proton-pass-birthdate = Дата рождения
+
+sync-proton-pass-organization = Организация
+
+sync-proton-pass-address = Адрес
+
+sync-proton-pass-postal-code = Почтовый индекс
+
+sync-proton-pass-city = Город
+
+sync-proton-pass-region = Область или регион
+
+sync-proton-pass-country = Страна
+
+sync-proton-pass-company = Компания
+
+sync-proton-pass-job-title = Должность
+
+sync-proton-pass-website = Сайт
+
+sync-proton-pass-social-security = Номер социального страхования
+
+sync-proton-pass-passport = Номер паспорта
+
+sync-proton-pass-license = Номер лицензии
+
+sync-proton-pass-public-key = Открытый ключ
+
+sync-proton-pass-private-key = Закрытый ключ
+
+sync-proton-pass-network = Сеть
+
+sync-proton-pass-alias = Псевдоним
+
+sync-proton-pass-too-long = Слишком длинное, чтобы сохранить.
+
+sync-proton-pass-needs-title = Задайте название.
+
+sync-proton-pass-no-such-item = Этого элемента больше нет в Proton Pass.
+
+sync-proton-pass-change-in-pass = Элементы такого типа меняйте в Proton Pass.
+
+sync-tuta-bad-calendar-address = Это не адрес календаря, который Picacho может прочитать.
+
+sync-tuta-calendar-name-too-long = Дайте календарю более короткое название.
+
+sync-tuta-too-many-reminders = У календаря может быть не более 10 напоминаний по умолчанию.
+
+sync-tuta-not-a-domain = { $domain } — не имя домена.
+
+sync-tuta-not-an-alias = Адрес не может начинаться с «{ $local }». Используйте буквы, цифры, точки, дефисы и подчёркивания.
+
+sync-tuta-alias-not-available = { $address } недоступен.
+
+sync-tuta-no-more-aliases = В вашем тарифе Tuta больше нет свободных псевдонимов.
+
+sync-tuta-primary-stays = Основной адрес нельзя отключить.
+
+sync-tuta-name-too-long = Используйте более короткое имя.
+
+sync-tuta-name-the-signature = Дайте подписи название.
+
+sync-tuta-signature-too-long = Эта подпись слишком длинная.
+
+sync-tuta-choose-a-signature = Выберите подпись для новых писем.
+
+sync-tuta-bad-reminder = Tuta хранит напоминания в целых минутах до начала.
+
+sync-tuta-password-too-short = Используйте пароль не короче { $least } символов.
+
+sync-tuta-password-too-long = Этот пароль слишком длинный.
+
+sync-tuta-recipient-keys-changed = Ничего не отправлено. Ключи этих получателей изменились с момента вашей проверки: { $addresses }
+
+sync-tuta-message-too-large = Это сообщение слишком велико для Tuta.
+
+sync-tuta-too-many-failed-sends = Слишком много неудачных отправок. Повторите позже.
+
+sync-tuta-no-passwords-from-shared = Общий почтовый ящик не может отправлять письма под паролем. Уберите пароль или отправьте с собственного адреса.
+
+sync-tuta-too-late-to-take-back = Слишком поздно: Tuta уже отправила его.
+
+sync-tuta-wrong-external-password = Tuta не приняла этот пароль.
+
+sync-tuta-link-outdated = Эта ссылка устарела. Откройте самую новую из полученных.
+
+sync-tuta-not-a-protected-link = Это не ссылка на сообщение Tuta, защищённое паролем.
+
+sync-tuta-drive-none = У этого аккаунта Tuta нет Tuta Drive.
+
+sync-tuta-drive-unreadable = Не удалось расшифровать папки Tuta Drive.
+
+sync-tuta-drive-too-large = Picacho может загружать в Tuta Drive файлы размером до 256 МБ.
+
+sync-tuta-drive-link-password-empty = Введите пароль для ссылок.
+
+sync-tuta-drive-link-password-invalid = Используйте более короткий пароль ссылки, без табуляций и переносов строк.
+
+sync-proton-kt-key-failed = Key Transparency не смогла проверить ключи, выданные Proton для { $address } ({ $why }).
+
+sync-proton-drive-cant-move-there = Элементы можно перемещать только в другую папку того же диска.
+
+sync-proton-pass-totp = Секрет одноразового кода
+
+sync-proton-pass-bad-date = Введите дату в формате ГГГГ-ММ-ДД.
+
+sync-proton-pass-bad-totp = Это не секрет одноразового кода и не адрес otpauth://.
+
+sync-proton-pass-file-too-large = Этот файл слишком велик, чтобы скачать его здесь.
+
+sync-tuta-label-name = Введите название метки без «/».
+
+sync-tuta-not-a-label = Это папка, а не метка.
+
+sync-tuta-label-exists = Метка «{ $name }» уже есть.
+
+sync-tuta-other-mailbox = Папку можно перемещать только внутри её почтового ящика.
+
+sync-tuta-folder-holds-no-folders = В эту папку нельзя вкладывать другие папки.
+
+sync-tuta-unsubscribe-link = Эта ссылка для отписки — не защищённая веб-ссылка.
+
+sync-tuta-too-many-reported = Сообщайте о меньшем числе сообщений за раз.
+
+sync-tuta-this-session = Это собственный сеанс Picacho. Чтобы завершить его, удалите аккаунт.
+
+sync-tuta-wrong-password = Неверный пароль.
+
+sync-tuta-code-doesnt-match = Код не совпадает. Проверьте ключ в приложении и повторите попытку.
+
+sync-tuta-identity-key-not-made = Tuta не сохранила новый ключ идентификации. Повторите попытку.
+
+sync-tuta-not-an-address = Введите один адрес электронной почты.
+
+sync-tuta-fingerprint-changed = Ключ изменился, пока вы его сравнивали. Найдите его заново.
+
+sync-tuta-no-identity-key = У Tuta нет ключа идентификации для { $address }.
+
+sync-caldav-journal-not-repeating = Эта заметка не повторяется.
+
+sync-dav-sharing-the-server-didnt-share-it = Сервер не изменил список тех, с кем он поделился.
+
+sync-dav-sharing-invitation-gone = Этого приглашения на сервере больше нет.
+
+sync-dav-sharing-the-server-didnt-take-the-answer = Сервер не принял ваш ответ.
+
+sync-dav-sharing-invited = { $name } (приглашён)
+
+sync-dav-sharing-declined = { $name } (отклонил)
+
+sync-dav-sharing-unknown = { $name } (неизвестен серверу)
+
+sync-dav-sharing-free-busy-isnt-shared-here = Этот сервер открывает календари для чтения или изменения, а не только для свободного/занятого времени.
+
+sync-dav-push-the-push-couldnt-be-read = Не удалось прочитать push-уведомление календарного сервера.
+
+sync-dav-push-the-server-didnt-subscribe = Сервер не оформил подписку на push-уведомления.
+
+sync-caldav-proxy-the-server-has-no-delegates = На этом календарном сервере нет делегатов.
+
+sync-caldav-proxy-not-your-own-delegate = Нельзя быть собственным делегатом.
+
+sync-caldav-proxy-the-server-didnt-change-it = Сервер не изменил ваших делегатов.
+
+sync-dav-edit-that-collection-has-it-already = Он уже там.

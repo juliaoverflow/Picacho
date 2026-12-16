@@ -13,6 +13,7 @@ contacts-signed-in-as-read-read-again =
         [account] { $user }, דרך החשבון { $email } שלכם · נקרא { $synced }
         [anonymous] ללא כניסה · נקרא { $synced }
         [kerberos] עם Kerberos · נקרא { $synced }
+        [browser] נכנסתם דרך הדפדפן · נקרא { $synced }
        *[password] { $user } · נקרא { $synced }
     }
 contacts-reading = קורא…
@@ -227,3 +228,119 @@ crm-company-no-people = עוד אין אף אחד
 crm-company-no-mail = אין דואר איתם
 crm-company-no-attachments = אין קבצים מצורפים משותפים
 crm-company-no-meetings = אין פגישות איתם
+
+contacts-export-vcard21 = ייצוא vCard 2.1…
+
+contacts-labels-hint = התחילו שורה בתווית כדי לסווג אותה: work: …, home: …, cell: …, pref: … לזו שמשתמשים בה קודם.
+
+contacts-alt-names = שם בשפות אחרות
+
+contacts-alt-name-placeholder = sv: Ana Ek
+
+contacts-alt-name-invalid = כתבו קוד שפה לפני השם, כמו sv: { $text }
+
+contacts-role = תפקיד
+
+contacts-sex = מגדר
+
+contacts-sex-placeholder = M, F, O, N או U; ואז המילים שלהם (לא חובה)
+
+contacts-categories = תגיות
+
+contacts-category-placeholder = תגית
+
+contacts-langs = שפות שהוא/היא דובר/ת
+
+contacts-language-invalid = { $text } אינו קוד שפה, כמו en או de-CH.
+
+contacts-tz = אזור זמן
+
+contacts-tz-placeholder = Europe/Stockholm או +01:00 (לא חובה)
+
+contacts-geo = מיקום
+
+contacts-geo-placeholder = 59.33, 18.07 (לא חובה)
+
+contacts-geo-invalid = כתבו את המיקום כקו רוחב, קו אורך.
+
+contacts-keys = מפתחות ותעודות
+
+contacts-key-placeholder = היכן המפתח שלהם: https://…
+
+contacts-key-openpgp = מפתח OpenPGP ‏{ $id }
+
+contacts-key-smime = תעודת S/MIME ‏{ $id }
+
+contacts-key-other = מפתח
+
+contacts-key-invalid = { $text } אינו מפתח ששמור כאן ואינו כתובת.
+
+contacts-cal-uris = יומנים
+
+contacts-fb-urls = זמני פנוי ועסוק
+
+contacts-cal-adr-uris = לאן ההזמנות הולכות
+
+contacts-address-placeholder = https://…
+
+contacts-invitations-placeholder = name@example.com
+
+contacts-address-invalid = { $text } אינו כתובת.
+
+contacts-expertise = תחומי מומחיות
+
+contacts-expertise-placeholder = expert: כימיה (beginner, average או expert)
+
+contacts-hobbies = תחביבים
+
+contacts-hobby-placeholder = high: שייט (high, medium או low)
+
+contacts-interests = תחומי עניין
+
+contacts-interest-placeholder = medium: ג'אז (high, medium או low)
+
+contacts-directories = ספריות
+
+contacts-logo = לוגו
+
+contacts-sound = צליל
+
+contacts-media-placeholder = הכתובת שלו: https://…
+
+contacts-embedded-image = תמונה שנשמרה בכרטיס, { $size } KB
+
+contacts-embedded-sound = צליל שנשמר בכרטיס, { $size } KB
+
+contacts-media-invalid = { $text } אינו שמור כאן ואינו כתובת.
+
+contacts-pgp = הצפנה דרך Proton
+
+contacts-pgp-encrypt = הצפנת דואר אליהם
+
+contacts-pgp-sign = חתימה על דואר אליהם
+
+contacts-pgp-scheme = פורמט
+
+contacts-pgp-default = ברירת המחדל של Proton
+
+contacts-pgp-always = תמיד
+
+contacts-pgp-never = אף פעם
+
+contacts-pgp-mime = PGP/MIME
+
+contacts-pgp-inline = מוטבע
+
+contacts-pgp-pinned = מפתח ציבורי מוצמד עבורם.
+
+contacts-pgp-pins = הצפנה מצמידה את המפתח הציבורי ש-Picacho מחזיקה עבורם.
+
+contacts-tuta-shares-lists = Tuta משתפת רשימות אנשי קשר עם משתמשי Tuta אחרים, לא את אנשי הקשר שלכם.
+
+contacts-tuta-list-invitations = רשימות אנשי קשר ששותפו איתכם
+
+contacts-tuta-list-accepted = רשימת אנשי הקשר נוספה.
+
+contacts-write-the-servers-address = הקלידו קודם את כתובת השרת.
+
+contacts-sign-in-with-browser = כניסה דרך הדפדפן

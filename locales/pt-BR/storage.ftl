@@ -115,3 +115,8 @@ storage-local-detach-body = { $names } serão salvos onde você escolher a segui
 storage-local-delete-body = { $names } serão removidos para sempre do arquivo desta mensagem, deixando uma nota curta no lugar de cada um. Isso não pode ser desfeito, então salve antes o que quiser manter. Se a mensagem for assinada, a assinatura também é removida.
 
 storage-local-changed = O arquivo da mensagem mudou enquanto os anexos eram removidos, então nada foi removido. Tente de novo.
+
+storage-deleted-messages = { $count ->
+        [one] { $shown } mensagem no servidor está marcada como excluída.
+       *[other] { $shown } mensagens no servidor estão marcadas como excluídas.
+    }

@@ -18,6 +18,20 @@ multi-input-add-profile = Add social profile
 
 multi-input-add-contact-form = Add contact form
 
+multi-input-add-alt-name = Add name in another language
+
+multi-input-add-category = Add tag
+
+multi-input-add-language = Add language
+
+multi-input-add-key = Add key or certificate
+
+multi-input-add-expertise = Add expertise
+
+multi-input-add-hobby = Add hobby
+
+multi-input-add-interest = Add interest
+
 multi-input-add-member = Add member
 
 multi-input-add-guest = Add guest
@@ -43,3 +57,21 @@ multi-input-member-placeholder = Their email address or name
 multi-input-guest-placeholder = name@example.com
 
 multi-input-tag-placeholder = Tag
+
+multi-input-add-participant = Add person
+
+multi-input-add-place = Add place
+
+multi-input-add-resource = Add equipment or room
+
+multi-input-add-event-link = Add link
+
+multi-input-add-concept = Add topic
+
+multi-input-add-group = Add group
+
+multi-input-add-relation = Add related event
+
+multi-input-add-data = Add data
+
+multi-input-add-nearby = Add reminder at a place

@@ -107,3 +107,7 @@ trust-managed-connections = De confianza para tu organización en las conexiones
 trust-managed-smime = De confianza para tu organización en S/MIME
 
 trust-managed-both = De confianza para tu organización en las conexiones y en S/MIME
+
+trust-dane-mismatch = { $host }:{ $port } mostró un certificado que no figura en sus registros DANE; no se conectó.
+
+trust-dane-records-bogus = Los registros DANE de { $host }:{ $port } no pasaron las comprobaciones DNSSEC; no se conectó.

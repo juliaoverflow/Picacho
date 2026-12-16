@@ -124,3 +124,32 @@ calendar-views-second-zone-shown = يُعرض { $zone } بجانب ساعاتك.
 calendar-views-show-zone = عرض
 calendar-views-remove-zone = إزالة
 calendar-views-zone-changes = يتغير فرق التوقيت في { $day }؛ الساعات المعروضة بجانبه هي ساعات { $shown }.
+
+calendar-views-calendar-system = التقويم
+
+calendar-views-calendar-name = { $calendar ->
+    [gregorian] ميلادي
+    [chinese] صيني
+    [dangi] كوري
+    [hebrew] عبري
+    [islamic-civil] هجري
+    [islamic-umalqura] هجري (أم القرى)
+    [persian] فارسي
+    [ethiopic] إثيوبي
+    [coptic] قبطي
+    [indian] هندي
+    [julian] يولياني
+   *[other] { $calendar }
+}
+
+calendar-views-month-numbers-hint = 5، أو 5L لشهر كبيس
+
+calendar-views-type-month-numbers = اكتب أرقام الأشهر، مثل 5 أو 5L
+
+calendar-views-when-the-date-doesnt-exist = عندما لا يوجد التاريخ
+
+calendar-views-skip-it = تخطّيه
+
+calendar-views-day-before = اليوم السابق
+
+calendar-views-day-after = اليوم التالي

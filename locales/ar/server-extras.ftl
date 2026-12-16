@@ -64,3 +64,29 @@ server-extras-health-weak = يمكن تقويته
 server-extras-health-bad = يحتاج إلى انتباه
 server-extras-health-absent = غير مُعَدّ
 server-extras-health-unknown = تعذّر الفحص
+
+server-extras-links-to-your-mail = روابط إلى بريدك
+
+server-extras-links-caption = روابط أنشأها الخادم لتتمكن خوادم أخرى من قراءة رسائلك، مثل إرسال مرفقات كبيرة. إلغاؤها يوقف جميعها.
+
+server-extras-revoke-links = إلغاء الروابط
+
+server-extras-links-revoked = أُلغيت كل الروابط إلى بريدك.
+
+server-extras-storage-limits = حدود التخزين
+
+server-extras-storage-limits-caption = مقدار البريد الذي يحتفظ به الخادم لهذا الحساب. اكتب حدًا جديدًا بالميغابايت، أو اتركه فارغًا لعدم وجود حد.
+
+server-extras-no-storage-limits = لا توجد حدود تخزين لهذا الحساب على الخادم.
+
+server-extras-whole-account = الحساب كاملًا
+
+server-extras-storage-limit-now = { $used } من { $limit }
+
+server-extras-no-storage-limit = بلا حد
+
+server-extras-set-limit = ضبط الحد
+
+server-extras-write-a-limit-in-mb = اكتب الحد كعدد صحيح بالميغابايت.
+
+server-extras-storage-limit-set = تم تغيير حد التخزين.

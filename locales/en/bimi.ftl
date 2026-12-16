@@ -44,3 +44,72 @@ bimi-senders = Senders
 bimi-check-senders-when-messages-open = Check senders when messages open
 
 bimi-check-senders-caption = Checks DKIM, SPF and DMARC and shows verified brand logos (BIMI) without asking first. The lookups reach each sender's DNS, which can tell it when you opened its mail.
+
+# Settings → Privacy → Senders: where the pictures beside senders come from
+# (src/manage/sender_pictures.rs).
+sender-pictures-contacts = Show contacts' photos
+
+sender-pictures-contacts-caption = From your address books, for people who have one.
+
+sender-pictures-directory = Show pictures from your organization
+
+sender-pictures-directory-caption = For colleagues, from Microsoft 365, Exchange, Google Workspace or an LDAP directory, and people your Google account wrote to.
+
+# $account is an email address.
+sender-pictures-needs-permission = { $account } needs your permission first.
+
+# Button: opens the browser to give the permission.
+sender-pictures-allow = Allow
+
+sender-pictures-not-this-account = Only Microsoft 365 and Google accounts ask for this.
+
+sender-pictures-gravatar = Look up pictures on Gravatar
+
+sender-pictures-gravatar-caption = Sends Gravatar a hash of each sender's address, so it can learn who writes to you.
+
+sender-pictures-icons = Show website icons
+
+sender-pictures-icons-caption = Shown in a square, since they aren't verified.
+
+sender-pictures-icons-through = Fetch icons through
+
+sender-pictures-through-duckduckgo = DuckDuckGo
+
+sender-pictures-through-service = Your own service
+
+sender-pictures-through-website = Each website
+
+sender-pictures-through-duckduckgo-caption = Websites don't see your address. DuckDuckGo sees which domains write to you.
+
+sender-pictures-through-service-caption = Its https address, with {"{domain}"} where the domain goes.
+
+sender-pictures-through-website-caption = Each website can tell when its mail reached you.
+
+sender-pictures-service-save = Use
+
+# $service is the icon service's address.
+sender-pictures-service-in-use = Using { $service }
+
+sender-pictures-service-invalid = Enter an https address with {"{domain}"} in it.
+
+sender-pictures-libravatar = Look up pictures on Libravatar
+
+sender-pictures-libravatar-caption = Sends Libravatar, or the sender's domain where it runs its own, a hash of each sender's address.
+
+sender-pictures-refresh = Refresh Sender's Picture
+
+sender-pictures-hide = Hide Sender's Picture
+
+sender-pictures-show = Show Sender's Picture
+
+sender-pictures-kept = Sender pictures
+
+sender-pictures-kept-caption = Kept on this device. Clearing looks every sender up again.
+
+sender-pictures-clear = Clear
+
+sender-pictures-cleared = Sender pictures cleared.
+
+sender-pictures-verified-logo = Verified logo
+
+sender-pictures-website-icon = Website icon

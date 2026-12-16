@@ -41,3 +41,45 @@ jmap-extras-asking-the-tracking-servers = Interrogation des serveurs qui l'ont s
 jmap-extras-no-tracking-server-knows-of-it = Aucun serveur de suivi n'en a connaissance pour l'instant.
 
 jmap-extras-tracked-by = { $status } ({ $server })
+
+jmap-extras-edit = Modifier
+
+jmap-extras-save = Enregistrer
+
+jmap-extras-cancel = Annuler
+
+jmap-extras-name = Nom
+
+jmap-extras-reply-to = Répondre à
+
+jmap-extras-bcc = Cci
+
+jmap-extras-signature-as-text = Signature (texte brut)
+
+jmap-extras-signature-as-html = Signature (HTML)
+
+jmap-extras-too-many-addresses = { $most } adresses au maximum.
+
+jmap-extras-replies-to = Réponses à : { $list }
+
+jmap-extras-copies-to = Cci : { $list }
+
+jmap-extras-signs = Signature
+
+jmap-extras-default = Par défaut
+
+jmap-extras-name-default = { $name } (par défaut)
+
+jmap-extras-make-default = Définir par défaut
+
+jmap-extras-addresses-for-invitations = Adresses pour les invitations
+
+jmap-extras-addresses-for-invitations-explained = Les adresses que votre serveur d'agenda reconnaît comme les vôtres dans les événements. Saisissez-en une dans le champ ci-dessous pour l'ajouter.
+
+jmap-extras-add-address-in-field = Ajouter l'adresse du champ
+
+jmap-extras-delivered = distribué
+
+jmap-extras-read = lu
+
+jmap-extras-kept-in-server-files = Conservé sur le serveur sous le nom { $name }, dans Mail Attachments.

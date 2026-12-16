@@ -84,3 +84,7 @@ notify-keep-in-touch-one = Zeit, { $name } zu schreiben
 notify-keep-in-touch-many = { $count } Personen, bei denen du dich melden wolltest
 notify-keep-in-touch-someone = Zeit, jemandem zu schreiben, mit dem du in Kontakt bleibst
 notify-contacts = Kontakte
+
+notify-dismiss = Schließen
+
+notify-snooze-minutes = 10 Minuten später erinnern

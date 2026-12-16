@@ -144,3 +144,5 @@ tasks-action-items-encrypted = アクションアイテムは見つかりませ�
 tasks-action-items-removed = タスク { $count } 件を削除しました
 
 tasks-reading-action-items = この会話からアクションアイテムを探しています…
+
+manage-tasks-this-list-isnt-shared-from-here = このリストはここからは共有されません。

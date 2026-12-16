@@ -22,3 +22,45 @@ jmap-extras-track-delivery = تتبّع التسليم
 jmap-extras-asking-the-tracking-servers = جارٍ سؤال الخوادم التي تتبعتها…
 jmap-extras-no-tracking-server-knows-of-it = لا يعرف أي خادم تتبع عنها شيئًا بعد.
 jmap-extras-tracked-by = { $status } ({ $server })
+
+jmap-extras-edit = تحرير
+
+jmap-extras-save = حفظ
+
+jmap-extras-cancel = إلغاء
+
+jmap-extras-name = الاسم
+
+jmap-extras-reply-to = Reply-To
+
+jmap-extras-bcc = نسخة مخفية (Bcc)
+
+jmap-extras-signature-as-text = التوقيع (نص عادي)
+
+jmap-extras-signature-as-html = التوقيع (HTML)
+
+jmap-extras-too-many-addresses = { $most } عناوين كحد أقصى.
+
+jmap-extras-replies-to = يُرد على: { $list }
+
+jmap-extras-copies-to = نسخة مخفية: { $list }
+
+jmap-extras-signs = التوقيع
+
+jmap-extras-default = افتراضي
+
+jmap-extras-name-default = { $name } (افتراضي)
+
+jmap-extras-make-default = جعله افتراضيًا
+
+jmap-extras-addresses-for-invitations = عناوين الدعوات
+
+jmap-extras-addresses-for-invitations-explained = العناوين التي يعرفها خادم التقويم على أنها لك في الأحداث. اكتب عنوانًا في الحقل أدناه لإضافته.
+
+jmap-extras-add-address-in-field = إضافة العنوان في الحقل
+
+jmap-extras-delivered = تم التسليم
+
+jmap-extras-read = مقروء
+
+jmap-extras-kept-in-server-files = محفوظ على الخادم باسم { $name }، في Mail Attachments.

@@ -132,3 +132,55 @@ sync-booking-needs-password = Gib den Benutzernamen und das App-Passwort ein.
 sync-booking-bad-page = Das ist keine Seite dieses Dienstes.
 sync-proton-booking-no-calendar = Erstelle zuerst einen eigenen Kalender in Proton Calendar.
 meetings-booking-no-hours = Deine Arbeitszeit lässt für diese Seite keine Zeit.
+
+meetings-booking-edit = Bearbeiten
+
+meetings-booking-save = Seite speichern
+
+meetings-booking-changed = Seite geändert.
+
+meetings-booking-with-meet = Proton Meet
+
+meetings-booking-notice = Buchen mindestens
+
+meetings-booking-notice-caption = Wie früh vor einem Termin gebucht werden darf.
+
+meetings-booking-notice-none = Jederzeit
+
+meetings-booking-notice-two-hours = 2 Stunden vorher
+
+meetings-booking-notice-next-day = Ab dem nächsten Tag
+
+meetings-booking-notice-two-days = 2 Tage vorher
+
+meetings-booking-busy-from = Beschäftigt laut
+
+meetings-booking-busy-from-caption = Termine in diesen Kalendern verhindern Buchungen. Der Kalender der Seite selbst zählt immer.
+
+meetings-booking-reading-calendars = Ihre Kalender werden gelesen …
+
+meetings-booking-meet = Proton-Meet-Link hinzufügen
+
+meetings-booking-meet-caption = Proton erstellt für jede Buchung eine Videobesprechung.
+
+meetings-booking-cant-change = Die Seiten dieses Dienstes lassen sich hier nicht ändern.
+
+meetings-booking-page-gone = Diese Seite gibt es nicht mehr. Lesen Sie die Seiten erneut ein.
+
+sync-proton-booking-bad-notice = Wählen Sie, wie früh gebucht werden darf.
+
+sync-proton-booking-not-your-calendar = Wählen Sie Kalender dieses Proton-Kontos.
+
+sync-proton-booking-too-many-calendars = Wählen Sie höchstens { $most } Kalender.
+
+sync-proton-booking-page-gone = Proton hat diese Seite nicht mehr. Lesen Sie die Seiten erneut ein.
+
+sync-proton-booking-cant-open = Der Link dieser Seite lässt sich hier nicht öffnen und deshalb auch nicht ändern.
+
+meetings-no-poll-in-message = Diese Nachricht enthält keine Umfrage.
+
+meetings-poll-was-cancelled = Diese Umfrage wurde abgesagt.
+
+meetings-poll-is-closed = Die Abstimmung in dieser Umfrage ist beendet.
+
+meetings-vote-first = Wählen Sie zuerst Ja, Vielleicht oder Nein für einen Termin.

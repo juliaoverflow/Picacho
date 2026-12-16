@@ -43,3 +43,20 @@ outgoing-cloud-shared-as-links = Arquivos compartilhados como links:
 outgoing-redirect-attached = A mensagem redirecionada está anexada.
 
 outgoing-available-times = Estes horários funcionam para mim ({ $zone }):
+
+outgoing-task-answer = { $status ->
+        [accepted] { $who } aceitou a tarefa { $task }.
+        [declined] { $who } recusou a tarefa { $task }.
+        [tentative] { $who } talvez assuma a tarefa { $task }.
+       *[other] { $who } respondeu sobre a tarefa { $task }.
+    }
+
+outgoing-task-untitled = Tarefa sem título
+
+outgoing-free-busy-subject = Horários livres e ocupados de { $who }
+
+outgoing-free-busy-answer = Quando { $who } está ocupado(a), como solicitado.
+
+outgoing-poll-votes = Votos: { $poll }
+
+outgoing-voted-in-poll = { $name } votou na enquete { $poll }.

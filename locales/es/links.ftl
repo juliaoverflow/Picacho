@@ -31,3 +31,7 @@ links-sender-domain-adds-to = Este mensaje viene de { $domain }, que añade pala
 links-trust-sender = Confiar en el remitente
 
 links-mail-from-address-wont-be-questioned = El correo de { $address } no se volverá a poner en duda
+
+links-imap-link-no-account = Ninguna de tus cuentas está en el servidor de correo al que apunta este enlace.
+
+links-imap-link-nothing = El servidor de correo no devolvió lo que señala este enlace.

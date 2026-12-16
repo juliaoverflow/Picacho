@@ -55,3 +55,7 @@ notify-keep-in-touch-one = حان وقت مراسلة { $name }
 notify-keep-in-touch-many = { $count } أشخاص لمعاودة التواصل معهم
 notify-keep-in-touch-someone = حان وقت مراسلة شخص تبقى على تواصل معه
 notify-contacts = جهات الاتصال
+
+notify-dismiss = تجاهل
+
+notify-snooze-minutes = غفوة 10 دقائق

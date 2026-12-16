@@ -177,3 +177,7 @@ trust-managed-connections = Доверенный вашей организаци
 trust-managed-smime = Доверенный вашей организацией для S/MIME
 
 trust-managed-both = Доверенный вашей организацией для подключений и S/MIME
+
+trust-dane-mismatch = { $host }:{ $port } предъявил сертификат, которого нет в его записях DANE; соединение не установлено.
+
+trust-dane-records-bogus = Записи DANE для { $host }:{ $port } не прошли проверку DNSSEC; соединение не установлено.

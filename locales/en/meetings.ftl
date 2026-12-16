@@ -198,3 +198,7 @@ sync-booking-unreadable = { $service } sent an answer Picacho can't read.
 sync-booking-needs-key = Enter an API key.
 sync-booking-needs-password = Enter the user name and app password.
 sync-booking-bad-page = That isn't a page of this service.
+meetings-no-poll-in-message = This message has no poll.
+meetings-poll-was-cancelled = This poll was cancelled.
+meetings-poll-is-closed = Voting in this poll has ended.
+meetings-vote-first = Choose yes, maybe or no for a time first.

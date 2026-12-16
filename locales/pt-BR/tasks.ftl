@@ -159,3 +159,5 @@ tasks-action-items-removed = { $count ->
 }
 
 tasks-reading-action-items = Lendo esta conversa em busca de itens de ação…
+
+manage-tasks-this-list-isnt-shared-from-here = Esta lista não é compartilhada daqui.

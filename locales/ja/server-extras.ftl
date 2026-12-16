@@ -90,3 +90,29 @@ server-extras-health-weak = 強化の余地あり
 server-extras-health-bad = 要対応
 server-extras-health-absent = 未設定
 server-extras-health-unknown = 確認できません
+
+server-extras-links-to-your-mail = メールへのリンク
+
+server-extras-links-caption = 他のサーバーがメッセージを読めるように、サーバーが作成したリンクです。大きな添付ファイルの送信などに使われます。取り消すとすべて無効になります。
+
+server-extras-revoke-links = リンクを取り消す
+
+server-extras-links-revoked = メールへのリンクをすべて取り消しました。
+
+server-extras-storage-limits = ストレージの上限
+
+server-extras-storage-limits-caption = このアカウントのメールをサーバーが保管できる量です。新しい上限を MB で入力するか、空欄にすると無制限になります。
+
+server-extras-no-storage-limits = サーバーには、このアカウントのストレージ上限がありません。
+
+server-extras-whole-account = アカウント全体
+
+server-extras-storage-limit-now = { $used } / { $limit }
+
+server-extras-no-storage-limit = 上限なし
+
+server-extras-set-limit = 上限を設定
+
+server-extras-write-a-limit-in-mb = 上限は MB の整数で入力してください。
+
+server-extras-storage-limit-set = ストレージの上限を変更しました。

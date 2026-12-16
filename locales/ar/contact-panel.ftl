@@ -29,3 +29,14 @@ contact-panel-signature-updated = تم تحديث { $name } في جهات الا
 contact-panel-signature-banner = في توقيعه: { $details }
 
 contact-panel-signature-banner-newer = الأحدث في توقيعه: { $details }
+
+contact-panel-their-time = { $time } حيث يوجدون
+
+contact-panel-keys = { $count ->
+        [zero] لا يملك مفتاحًا للتشفير
+        [one] يملك مفتاحًا واحدًا للتشفير
+        [two] يملك مفتاحين للتشفير
+        [few] يملك { $count } مفاتيح للتشفير
+        [many] يملك { $count } مفتاحًا للتشفير
+       *[other] يملك { $count } مفتاح للتشفير
+    }

@@ -105,6 +105,7 @@ calendar-calendar-server-jmap = 行事曆伺服器（JMAP）
 calendar-read-read-again-each-time-picacho = { $how ->
         [jmap] { $user } · 讀取於 { $synced }
         [account] { $user }，透過你的 { $email } 帳號 · 讀取於 { $synced }
+        [browser] 透過瀏覽器登入 · 讀取於 { $synced }
        *[password] { $user } · 讀取於 { $synced }
     }
 calendar-reading = 讀取中…
@@ -233,3 +234,312 @@ calendar-proton-tasks-caption = 將任務清單保存在此帳號的 Proton Driv
 calendar-proton-tasks-on = 已讀取 { $n } 個任務
 calendar-proton-tasks-off = 已從這部裝置移除此帳號的任務
 calendar-proton-notes-caption = 將筆記本保存在此帳號的 Proton Drive 中，端對端加密，每則筆記一個檔案，位於 Picacho/Notes。Proton 自己的 App 不會顯示它們。關閉後，它們仍保留在 Drive 中，但會從這部裝置上移除。
+
+calendar-replaced-the-attachment = 已取代附件
+
+calendar-replace = 取代
+
+calendar-left-the-calendar = 已退出行事曆
+
+calendar-the-same-item-in-each = 每處都是同一個項目：改動一處，處處同步。
+
+calendar-locked-while-you-edit-item = 你編輯期間，其他人無法在伺服器上變更它。
+
+calendar-someone-else-is-editing-item = 其他人正在伺服器上編輯它。對方完成之前，可能無法儲存。
+
+calendar-copy-to = 複製到
+
+calendar-copying = 正在複製…
+
+calendar-a-copy-of-its-own = 獨立的副本：改動其中一個，不會影響另一個。
+
+calendar-copied-to = 已複製到 { $name }。
+
+calendar-write-the-servers-address = 請先輸入伺服器地址。
+
+calendar-sign-in-with-browser = 透過瀏覽器登入
+
+calendar-leave = 退出
+
+calendar-leave-calendar-title = 退出行事曆？
+
+calendar-leave-calendar-body = 「{ $name }」將從你的行事曆中移除。它仍歸擁有者所有，對方可以再次邀請你。
+
+calendar-tuta-tasks-caption = 將工作清單儲存在此帳號的 Tuta Drive 中，端對端加密，每個工作一個檔案，位於 Picacho/Tasks。Tuta 自家的應用程式不會顯示它們。關閉後，它們仍留在 Drive 中，但會從此裝置移除。
+
+tuta-calendars-title = Tuta 行事曆
+
+tuta-calendars-caption = 新活動預設帶有的提醒，以及從地址複製的行事曆。
+
+tuta-calendars-subscribe = 在 Tuta 中訂閱
+
+tuta-calendars-subscribe-caption = Tuta 帳號中的一個行事曆，Picacho 執行期間每半小時從 iCalendar 地址複製其活動。
+
+tuta-calendars-name = 名稱
+
+tuta-calendars-subscribe-button = 訂閱
+
+tuta-calendars-type-an-address = 請先輸入行事曆地址。
+
+tuta-calendars-subscribed = 已訂閱。
+
+tuta-calendars-from = 複製自 { $url }
+
+tuta-calendars-copied = 上次讀取：{ $when }。
+
+tuta-calendars-copy-failed = { $when } 讀取失敗：{ $error }
+
+tuta-calendars-not-copied-yet = 尚未讀取。
+
+tuta-calendars-refresh = 立即讀取
+
+tuta-calendars-refreshed = 已重新讀取行事曆。
+
+tuta-calendars-shared-name = 已與你共用。重新命名後，該名稱僅你自己可見。
+
+tuta-calendars-reminders = 新活動的提醒：
+
+tuta-calendars-at-start = 開始時
+
+tuta-calendars-a-week-before = 一週前
+
+tuta-calendars-minutes-before = { $minutes } 分鐘前
+
+tuta-calendars-reminders-saved = 提醒已儲存。
+
+tuta-calendars-invitations = 行事曆邀請
+
+tuta-calendars-invitations-caption = 其他 Tuta 使用者與你共用的行事曆。接受後會新增到你的行事曆。
+
+tuta-calendars-no-invitations = 沒有待處理的邀請。
+
+tuta-calendars-invitation = 來自 { $from } 的「{ $name }」
+
+tuta-calendars-invitation-access = 權限：{ $access }
+
+tuta-calendars-accept = 接受
+
+tuta-calendars-decline = 拒絕
+
+tuta-calendars-accepted = 已新增行事曆。
+
+tuta-calendars-declined = 已拒絕邀請。
+
+calendar-show-as = 顯示為
+
+calendar-show-as-busy = 忙碌
+
+calendar-show-as-free = 空閒
+
+calendar-travel-time = 路程時間
+
+calendar-travel-none = 無
+
+calendar-poll = 會議投票
+
+calendar-poll-votes = 你的投票收到的票
+
+calendar-poll-standing = 目前的投票結果
+
+calendar-poll-decided = 投票已定
+
+calendar-poll-closed = 投票已關閉
+
+calendar-poll-cancelled = 投票已取消
+
+calendar-poll-closes = 投票截止
+
+calendar-poll-winner = { $when }（已選定）
+
+calendar-poll-tally = 是 { $yes }，也許 { $maybe }，否 { $no }
+
+calendar-poll-yes = 是
+
+calendar-poll-maybe = 也許
+
+calendar-poll-no = 否
+
+calendar-poll-send = 傳送投票
+
+calendar-poll-votes-sent = 投票已傳送。
+
+calendar-poll-you-voted = 你已傳送投票。如需變更，請再次傳送。
+
+calendar-imip-task = 工作
+
+calendar-imip-task-assigned = 指派給你的工作
+
+calendar-imip-task-answer = 對工作的回覆
+
+calendar-imip-task-cancelled = 工作已取消
+
+calendar-imip-task-done-by = { $name }（已完成）
+
+calendar-imip-task-under-way-by = { $name }（進行中）
+
+calendar-imip-due = 到期
+
+calendar-imip-priority = 優先順序
+
+calendar-imip-priority-high = 高
+
+calendar-imip-priority-medium = 中
+
+calendar-imip-priority-low = 低
+
+calendar-imip-assigned-by = 來自
+
+calendar-imip-assigned-to = 給
+
+calendar-imip-add-to-tasks = 新增到工作
+
+calendar-imip-remove-from-tasks = 從工作中移除
+
+calendar-imip-added-to-tasks = 已新增到你的工作
+
+calendar-imip-removed-from-tasks = 已從你的工作中移除
+
+calendar-imip-organizer-told = { $verb }，並已通知寄件者
+
+calendar-imip-note = 備註
+
+calendar-imip-note-cancelled = 備註已撤回
+
+calendar-imip-note-date = 日期
+
+calendar-imip-add-to-notes = 新增到備註
+
+calendar-imip-remove-from-notes = 從備註中移除
+
+calendar-imip-added-to-notes = 已新增到你的備註
+
+calendar-imip-removed-from-notes = 已從你的備註中移除
+
+calendar-imip-free-busy = 空閒和忙碌時間
+
+calendar-imip-free-busy-request = 空閒和忙碌時間請求
+
+calendar-imip-free-busy-asks = { $who } 想知道你何時忙碌
+
+calendar-imip-free-busy-of = { $who } 的忙碌時間
+
+calendar-imip-free-busy-span = 天數
+
+calendar-imip-free-busy-from-to = { $from } 至 { $to }
+
+calendar-imip-busy = 忙碌
+
+calendar-imip-free-throughout = 全程空閒
+
+calendar-imip-busy-tentative = { $when }（暫定）
+
+calendar-imip-busy-away = { $when }（外出）
+
+calendar-imip-busy-more = { $count ->
+       *[other] 另外 { $count } 個
+    }
+
+calendar-imip-free-busy-what-is-sent = 只傳送你何時忙碌，不會傳送活動的內容。
+
+calendar-imip-send-free-busy = 傳送我的忙碌時間
+
+calendar-imip-free-busy-sent = 已傳送你的忙碌時間。
+
+calendar-default-reminders = 預設提醒
+
+calendar-default-reminders-caption = 伺服器為每個行事曆中的新活動加入的提醒，所有裝置通用。
+
+calendar-fields-more = 更多詳細資料
+
+calendar-fields-fewer = 較少詳細資料
+
+calendar-fields-participants = 參與者
+
+calendar-fields-participant-placeholder = speaker: 姓名 <name@example.com>
+
+calendar-fields-places = 地點
+
+calendar-fields-place-placeholder = parking: 車庫 <https://…>
+
+calendar-fields-resources = 設備和會議室
+
+calendar-fields-resource-placeholder = projector: 名稱
+
+calendar-fields-formatted = 有格式的備註
+
+calendar-fields-formatted-placeholder = HTML，或其 https:// 地址
+
+calendar-fields-formatted-load = 載入有格式的備註
+
+calendar-fields-links = 連結
+
+calendar-fields-link-placeholder = describedby: 議程 <https://…>
+
+calendar-fields-concepts = 主題
+
+calendar-fields-concept-placeholder = 指明主題的 https://…
+
+calendar-fields-groups = 群組
+
+calendar-fields-group-placeholder = 與相關活動共用的鍵
+
+calendar-fields-relations = 相關活動
+
+calendar-fields-relation-placeholder = finishtostart PT15M: 活動 UID
+
+calendar-fields-data = 供應用程式使用的資料
+
+calendar-fields-data-placeholder = application/ld+json https://schema.org: {"{"}…{"}"}
+
+calendar-fields-nearby = 地點提醒
+
+calendar-fields-nearby-placeholder = arrive: 辦公室 <geo:52.52,13.40>
+
+calendar-fields-invalid = { $what }：無法辨識「{ $row }」。請參考空白輸入框中的範例。
+
+dav-calendars-find-placeholder = 名稱或地址
+
+dav-calendars-invitations-read = { $n ->
+        [0] 沒有新邀請
+       *[other] { $n } 個新邀請
+    }
+
+dav-calendars-unnamed = 未命名
+
+dav-calendars-book-invitations = 邀請
+
+dav-calendars-check-now = 立即檢查
+
+dav-calendars-invitations-caption = 伺服器上的其他人與你共用的行事曆。接受後會新增到你的行事曆。
+
+dav-calendars-push = 即時更新
+
+dav-calendars-push-on = 行事曆有變動時，伺服器會通知 Picacho。
+
+dav-calendars-push-off = 行事曆會在 Picacho 啟動時和你要求時讀取。
+
+dav-calendars-manage-delegates = 管理代理人
+
+dav-calendars-delegates = 代理人
+
+dav-calendars-delegates-caption = 可以讀取或變更你行事曆的人，以及你代為管理其行事曆的人。
+
+dav-calendars-no-delegates = 你沒有代理人。
+
+dav-calendars-new-delegates-may = 新代理人可以：
+
+dav-calendars-already-delegate = 已是代理人
+
+dav-calendars-add-delegate = 新增
+
+dav-calendars-delegate-for = 你代他人管理的行事曆
+
+dav-calendars-no-delegators = 沒有人將你指定為代理人。
+
+calendar-all-day-reminders = 全天活動：
+
+calendar-all-day-on-the-day = 當天 9:00
+
+calendar-all-day-the-day-before = 前一天 9:00
+
+calendar-all-day-a-week-before = 一週前 9:00

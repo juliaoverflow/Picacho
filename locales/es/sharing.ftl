@@ -57,3 +57,35 @@ sharing-working-hours-removed = Horario laboral quitado.
 sharing-the-server-keeps-no-working-hours = El servidor no guarda ningún horario laboral.
 
 sharing-read-the-working-hours = Leer el horario laboral del servidor.
+
+sharing-read-write-and-share = Leer, escribir y compartir
+
+public-links = Enlaces
+
+public-links-of = Enlaces públicos de { $name }
+
+public-links-about = Cualquiera con un enlace puede añadir este calendario a su app de calendario.
+
+public-links-none = Aún no hay enlaces.
+
+public-links-busy = Solo horas ocupadas
+
+public-links-full = Todos los detalles
+
+public-links-shows = El enlace nuevo muestra
+
+public-links-purpose-hint = Etiqueta, como Familia
+
+public-links-make = Crear enlace
+
+public-links-made = Enlace creado. Cópialo para compartirlo.
+
+public-links-copy = Copiar enlace
+
+public-links-delete = Eliminar
+
+public-links-delete-title = ¿Eliminar este enlace?
+
+public-links-delete-body = Las apps que lo usan dejan de recibir este calendario.
+
+public-links-unreadable = Este enlace no se puede abrir aquí.

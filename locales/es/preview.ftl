@@ -69,3 +69,5 @@ preview-pdf-password-kept = La contraseña solo se usa para abrir este PDF aquí
 preview-pdf-unsupported-encryption = Este PDF está cifrado de una forma que Picacho no puede leer.
 preview-pdf-text-progress = Leyendo el texto del PDF: página { $page } de { $count }…
 preview-pdf-no-text = Este PDF no tiene texto que se pueda leer: sus páginas pueden ser imágenes (un escaneo).
+
+preview-server-couldnt-convert = El servidor de correo no pudo convertir este archivo para la vista previa.

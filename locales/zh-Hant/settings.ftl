@@ -423,3 +423,835 @@ mail-move-resume = 繼續
 mail-move-forget = 忘記
 mail-move-dismiss = 關閉
 mail-move-removed-account = 已移除的帳號
+
+proton-security-pq = 抗量子加密
+proton-security-pq-caption = 新增旨在抵禦未來量子電腦的金鑰。無法關閉。
+proton-security-pq-on = 所有地址皆已開啟。
+proton-security-pq-missing = { $count } 個地址還沒有抗量子金鑰。
+proton-security-pq-turn-on = 開啟
+proton-security-pq-retry = 建立缺少的金鑰
+proton-security-pq-confirm-title = 要開啟抗量子加密嗎？
+proton-security-pq-confirm-body = 開啟後無法關閉。舊版 Proton App 和 Proton Mail Bridge 可能無法讀取以新金鑰加密的草稿和寄件備份。
+proton-security-pq-forwardings = 寄往這些地址的加密轉寄將停止：{ $addresses }
+proton-security-pq-done = 抗量子加密已開啟。
+proton-security-pq-failed = { $count } 個地址未能取得抗量子金鑰。請再試一次。
+proton-security-pq-phrase = 你的復原詞組不涵蓋新金鑰。請在 Proton 設定中重新設定。
+
+settings-act-as = 代為操作
+
+settings-act-as-about = 你的登入可以使用的共用信箱。留空則使用你自己的信箱。
+
+settings-tuta-sends-scheduled-messages = 在支援排程郵件的方案中，Tuta 會把它們保留在「已排程」中。
+
+settings-tuta-contact-passwords = 對 Tuta 以外的收件者使用聯絡人的密碼
+
+settings-tuta-contact-passwords-caption = 當每位收件者的 Tuta 聯絡人中都儲存了密碼時，寄給沒有 Tuta 的人的郵件會設密碼保護。
+
+settings-proton-alt-routing = 被封鎖時透過中繼存取 Proton
+
+settings-proton-alt-routing-caption = 無法直接連線 Proton 時，Picacho 會像 Proton 的應用程式一樣，透過公共 DNS-over-HTTPS 服務查找 Proton 的中繼。使用代理或 Tor 時絕不啟用。
+
+dav-server-app-sharing = 允許應用程式互相共用
+
+dav-server-app-sharing-caption = 可以變更行事曆或通訊錄的應用程式，能決定此處的其他應用程式是否可見。
+
+dav-server-shared-read-only = 以唯讀方式共用
+
+proton-extras-title = Proton 設定
+
+proton-extras-caption = 儲存在 Proton 的地址、網域、郵件設定、標籤、電子報和匯入。
+
+proton-extras-refresh = 重新整理
+
+proton-extras-show = 顯示
+
+proton-extras-addresses = 地址
+
+proton-extras-addresses-caption = 除非另選，郵件會從第一個地址寄出。
+
+proton-extras-default = 預設
+
+proton-extras-make-default = 設為預設
+
+proton-extras-move-up = 上移
+
+proton-extras-edit = 編輯
+
+proton-extras-cancel = 取消
+
+proton-extras-remove = 移除
+
+proton-extras-rename = 重新命名
+
+proton-extras-display-name = 顯示名稱
+
+proton-extras-signature = 簽名（HTML）
+
+proton-extras-new-address = 名稱
+
+proton-extras-new-address-title = 新地址
+
+proton-extras-new-address-caption = 輸入名稱，然後選擇網域。
+
+proton-extras-type-the-name = 請先輸入地址的名稱。
+
+proton-extras-premium = 啟用 { $address }
+
+proton-extras-activate = 啟用
+
+proton-extras-address-made = 已新增地址。
+
+proton-extras-address-saved = 地址已儲存。
+
+proton-extras-order-saved = 順序已儲存。
+
+proton-extras-domains = 自訂網域
+
+proton-extras-domains-caption = 新增你的網域，然後在 DNS 服務商處設定 Proton 顯示的記錄。
+
+proton-extras-add-domain = 新增網域
+
+proton-extras-check = 檢查
+
+proton-extras-domain-added = 已新增網域。接下來請設定其 DNS 記錄。
+
+proton-extras-domain-removed = 已移除網域。
+
+proton-extras-verify-record = 請新增此 TXT 記錄：{ $record }
+
+proton-extras-catch-all = 全部接收：
+
+proton-extras-catch-all-none = 無
+
+proton-extras-catch-all-saved = 已儲存全部接收設定。
+
+proton-extras-settings = 郵件設定
+
+proton-extras-sign = 為寄給外部收件者的郵件簽署
+
+proton-extras-attach-key = 附上你的公開金鑰
+
+proton-extras-pgp-mime = 使用 PGP/MIME
+
+proton-extras-html-drafts = 撰寫有格式的草稿
+
+proton-extras-auto-save-contacts = 將收件者儲存為聯絡人
+
+proton-extras-hide-remote-images = 隱藏遠端圖片
+
+proton-extras-conversations = 將郵件依對話分組
+
+proton-extras-categories = 將收件匣依類別分類
+
+proton-extras-scribe = Proton Scribe
+
+proton-extras-scribe-caption = 對於未加密的草稿或郵件回覆，寫作輔助會先詢問 Proton 的伺服器。
+
+proton-extras-auto-delete = 清空垃圾郵件和垃圾桶
+
+proton-extras-auto-delete-caption = Proton 會刪除垃圾郵件和垃圾桶中的舊郵件。
+
+proton-extras-never = 永不
+
+proton-extras-after-30-days = 30 天後
+
+proton-extras-labels = 資料夾和標籤
+
+proton-extras-labels-caption = 顏色和標籤名稱儲存在 Proton。
+
+proton-extras-folder = 資料夾
+
+proton-extras-label = 標籤
+
+proton-extras-color = { $label } 的顏色
+
+proton-extras-label-name = 標籤名稱
+
+proton-extras-label-renamed = 標籤已重新命名。
+
+proton-extras-label-deleted = 標籤已刪除。
+
+proton-extras-newsletters = 電子報
+
+proton-extras-newsletters-caption = Proton 發現向你寄送電子報的寄件者。
+
+proton-extras-no-newsletters = 找不到電子報。
+
+proton-extras-newsletter-counts = 已收到 { $received } 封，未讀 { $unread } 封
+
+proton-extras-unsubscribed = 已取消訂閱
+
+proton-extras-archive-all = 全部封存
+
+proton-extras-newsletter-archived = 此後它的郵件會進入封存。
+
+proton-extras-easy-switch = Easy Switch
+
+proton-extras-easy-switch-caption = Proton 會把另一個帳號的郵件複製到此帳號。伺服器留空則由 Proton 自動查找。
+
+proton-extras-import-email = 要匯入的地址
+
+proton-extras-import-password = 密碼或應用程式專用密碼
+
+proton-extras-import-start = 匯入
+
+proton-extras-import-fill-in = 請輸入地址及其密碼。
+
+proton-extras-import-started = 匯入已開始。Proton 會在背景複製郵件。
+
+proton-extras-import-cancelled = 匯入已取消。
+
+proton-extras-importing = 正在匯入 { $account }
+
+proton-extras-import-report = { $account }：{ $state }，{ $when }
+
+proton-extras-import-queued = 等待中
+
+proton-extras-import-running = 進行中
+
+proton-extras-import-done = 已完成
+
+proton-extras-import-failed = 失敗
+
+proton-extras-import-paused = 已暫停
+
+proton-extras-import-cancelled-state = 已取消
+
+proton-extras-import-delayed = 已延遲
+
+proton-extras-imports = 匯入
+
+proton-extras-tuta-shared = 共用信箱
+
+proton-extras-tuta-shared-caption = 它們的資料夾會與此帳號的資料夾一起列出。
+
+proton-extras-tuta-no-shared = 沒有與你共用的信箱。
+
+proton-extras-send-as = 用它寄送
+
+proton-extras-already-sends-as = 你已在使用此地址寄送郵件。
+
+tuta-settings-title = 地址和簽名
+
+tuta-settings-caption = 別名、寄件者名稱、簽名和自訂網域，與 Tuta 的應用程式一致。
+
+tuta-settings-addresses = 地址
+
+tuta-settings-addresses-caption = 你用於寄送的每個地址，以及收件者看到的名稱。
+
+tuta-settings-primary = 主要
+
+tuta-settings-turned-off = 已關閉
+
+tuta-settings-default-sender = Tuta 應用程式中的預設地址
+
+tuta-settings-sender-name = 寄件者名稱
+
+tuta-settings-make-default-sender = 設為預設
+
+tuta-settings-make-primary = 設為主要
+
+tuta-settings-turn-off = 關閉
+
+tuta-settings-turn-on = 開啟
+
+tuta-settings-name-saved = 寄件者名稱已儲存。
+
+tuta-settings-primary-changed = 主要地址已變更。
+
+tuta-settings-new-alias = 別名
+
+tuta-settings-new-alias-title = 新別名
+
+tuta-settings-alias-count = { $total ->
+   *[other] 已使用 { $used } 個別名，共 { $total } 個。
+}
+
+tuta-settings-type-the-alias = 請先輸入別名。
+
+tuta-settings-alias-added = 已新增別名。
+
+tuta-settings-alias-on = 別名已開啟。
+
+tuta-settings-alias-off = 別名已關閉。
+
+tuta-settings-signature-new = 新郵件的簽名
+
+tuta-settings-signature-new-caption = Tuta 的應用程式使用的簽名。
+
+tuta-settings-signature-replies = 回覆和轉寄的簽名
+
+tuta-settings-as-new-mail = 與新郵件相同
+
+tuta-settings-picacho-signature = 應用程式本身的簽名
+
+tuta-settings-no-signature = 無
+
+tuta-settings-company-signature = 公司
+
+tuta-settings-use-signature = 用於此處的新郵件
+
+tuta-settings-use-signature-caption = Picacho 會用上方選擇的簽名為此帳號的新郵件簽名。
+
+tuta-settings-use = 使用
+
+tuta-settings-signature-used = 已為此帳號設定簽名。
+
+tuta-settings-signatures = 簽名
+
+tuta-settings-signatures-caption = 以 HTML 撰寫。
+
+tuta-settings-signature-name = 簽名名稱
+
+tuta-settings-signature-html = 簽名（HTML）
+
+tuta-settings-add-signature = 新增簽名
+
+tuta-settings-signature-saved = 簽名已儲存。
+
+tuta-settings-signature-removed = 簽名已移除。
+
+tuta-settings-plaintext = 僅撰寫純文字
+
+tuta-settings-automatic-contacts = 將收件者新增到聯絡人
+
+tuta-settings-apps-caption = 在 Tuta 的應用程式中。
+
+tuta-settings-domains-caption = 先把顯示的 TXT 記錄新增到你的網域，再在此處新增該網域。
+
+tuta-settings-verify-record = TXT：{ $record }
+
+tuta-settings-domain-added = 已新增網域。
+
+tuta-settings-domain-removed = 已移除網域。
+
+tuta-settings-catch-all-saved = 已儲存全部接收設定。
+
+tuta-settings-dns-ok = 其 DNS 記錄已設定。
+
+tuta-settings-dns-incomplete = 仍有一些 DNS 記錄需要設定。
+
+tuta-settings-dns-missing = 缺少：{ $record }
+
+tuta-settings-dns-invalid = 錯誤：{ $record }
+
+tuta-settings-labels = 標籤
+
+tuta-settings-labels-caption = 顏色和名稱，與 Tuta 的應用程式顯示一致。
+
+tuta-settings-no-labels = 還沒有標籤。
+
+tuta-settings-label-name = 標籤名稱
+
+tuta-settings-label-color = { $label } 的顏色
+
+tuta-settings-no-color = 無顏色
+
+tuta-settings-label-renamed = 標籤已重新命名。
+
+tuta-settings-label-deleted = 標籤已刪除。
+
+tuta-settings-report-moved = 移到垃圾郵件的郵件
+
+tuta-settings-report-moved-caption = 是否把你移到垃圾郵件的郵件傳送給 Tuta，以改進其垃圾郵件過濾。
+
+tuta-settings-report-ask = 僅在檢舉時
+
+tuta-settings-report-always = 一律檢舉
+
+tuta-settings-report-never = 永不檢舉
+
+tuta-security-group = Tuta 安全性
+
+tuta-security-caption = 工作階段、兩步驟登入、復原碼和金鑰輪替。
+
+tuta-security-password = Tuta 密碼
+
+tuta-security-code = 應用程式中的驗證碼
+
+tuta-security-factor-name = 名稱
+
+tuta-security-confirm = 用密碼確認
+
+tuta-security-confirm-caption = 顯示復原碼或移除登入步驟時需要。僅使用一次，不會儲存。
+
+tuta-security-factors = 兩步驟登入
+
+tuta-security-factors-caption = 登入時會要求使用的驗證器應用程式和安全金鑰。
+
+tuta-security-no-factors = 尚未設定。
+
+tuta-security-authenticator = 驗證器應用程式
+
+tuta-security-security-key = 安全金鑰
+
+tuta-security-add-authenticator = 新增驗證器應用程式
+
+tuta-security-scan = 請用驗證器應用程式掃描此 QR 碼。
+
+tuta-security-or-type = 或輸入此金鑰：
+
+tuta-security-add = 新增
+
+tuta-security-authenticator-added = 已新增驗證器應用程式。
+
+tuta-security-factor-removed = 已移除。
+
+tuta-security-remove-factor-title = 移除此登入步驟？
+
+tuta-security-remove-factor-body = 登入時將不再要求使用 { $name }。
+
+tuta-security-recovery = 復原碼
+
+tuta-security-recovery-caption = 遺失密碼或兩步驟登入時可用它重設。請妥善保管。
+
+tuta-security-recovery-none = 此帳號還沒有復原碼。
+
+tuta-security-show-recovery = 顯示
+
+tuta-security-make-recovery = 產生一個
+
+tuta-security-renew-recovery = 產生新的
+
+tuta-security-renew-recovery-title = 產生新的復原碼？
+
+tuta-security-renew-recovery-body = 舊的復原碼將失效。
+
+tuta-security-recovery-renewed = 已產生新的復原碼。
+
+tuta-security-copy = 複製
+
+tuta-security-hide = 隱藏
+
+tuta-security-recovery-copied = 復原碼已複製。
+
+tuta-security-rotation = 金鑰輪替
+
+tuta-security-rotation-none = Tuta 沒有為此帳號準備新的金鑰。
+
+tuta-security-rotation-pending = { $count ->
+       *[other] Tuta 要求更換 { $count } 個金鑰。
+    }
+
+tuta-security-rotate = 立即更換金鑰
+
+tuta-security-rotation-done = { $rotated ->
+        [0] 沒有需要更換的金鑰。
+       *[other] 已更換 { $rotated } 個金鑰。
+    }
+
+tuta-security-rotation-waiting = { $rotated ->
+        [0] 正在等待其他管理員。請稍後重試。
+       *[other] 已更換 { $rotated } 個，其餘的在等待其他管理員。
+    }
+
+tuta-security-rotation-skipped = { $rotated ->
+        [0] 沒有更換任何金鑰。剩餘：{ $skipped }
+       *[other] 已更換 { $rotated } 個。剩餘：{ $skipped }
+    }
+
+tuta-keys-own = 你的身分金鑰
+
+tuta-keys-own-caption = 其他人會將其與他們的 Tuta 應用程式中顯示的你的金鑰進行比對。
+
+tuta-keys-no-own-key = 此帳號還沒有身分金鑰。
+
+tuta-keys-make-own-key = 產生一個
+
+tuta-keys-made = 已產生身分金鑰。
+
+tuta-keys-copied = 指紋已複製。
+
+tuta-keys-show-qr = 顯示 QR 碼
+
+tuta-keys-hide-qr = 隱藏 QR 碼
+
+tuta-keys-qr-caption = 用 Tuta 應用程式掃描以驗證 { $address }。
+
+tuta-keys-contacts = 聯絡人的金鑰
+
+tuta-keys-contacts-caption = 你寫過信的人的金鑰：首次使用時信任，或由你驗證。
+
+tuta-keys-address = 地址
+
+tuta-keys-look-up = 查找
+
+tuta-keys-no-contacts = 還沒有聯絡人的金鑰。
+
+tuta-keys-more = { $count ->
+       *[other] 另有 { $count } 個。
+    }
+
+tuta-keys-check = 檢查變更
+
+tuta-keys-none-changed = 沒有金鑰變更。
+
+tuta-keys-some-changed = { $count ->
+       *[other] { $count } 位聯絡人的金鑰已變更。
+    }
+
+tuta-keys-no-key = Tuta 沒有此地址的身分金鑰。
+
+tuta-keys-compare = 請與對方 Tuta 應用程式顯示的指紋比對：
+
+tuta-keys-already-verified = 已由你驗證。
+
+tuta-keys-verify = 一致
+
+tuta-keys-verified = 已驗證 { $address }。
+
+tuta-keys-changed-since = 已變更。之前信任的金鑰：
+
+tuta-keys-accept = 接受新金鑰
+
+tuta-keys-accept-title = 接受新金鑰？
+
+tuta-keys-accept-body = 此後寄給 { $address } 的郵件將使用其新金鑰加密。如有可能，請先與對方核對指紋。
+
+tuta-keys-accepted = 已接受 { $address } 的新金鑰。
+
+tuta-keys-accept-failed = 無法接受新金鑰。請重試。
+
+tuta-keys-state-verified = 已驗證
+
+tuta-keys-state-first-use = 首次使用時信任
+
+tuta-keys-state-changed = 金鑰已變更
+
+tuta-keys-compare-button = 比對
+
+tuta-keys-forget = 忘記
+
+tuta-keys-forget-title = 忘記此金鑰？
+
+tuta-keys-forget-body = 下次寫信給 { $address } 時，會重新信任 Tuta 所持有的其金鑰。
+
+tuta-keys-forgotten = 已忘記金鑰。
+
+tuta-keys-scan = 用 QR 碼驗證
+
+tuta-keys-scan-caption = 用任意 QR 碼閱讀器掃描聯絡人的金鑰碼，然後把其文字貼到此處。
+
+tuta-keys-scanned = QR 碼中的文字
+
+tuta-keys-check-code = 檢查
+
+tuta-keys-not-a-key-code = 這不是 Tuta 金鑰碼。
+
+tuta-keys-code-mismatch = 該碼與 { $address } 的金鑰不符。請勿驗證。
+
+tuta-keys-sender-failed = Tuta 無法驗證寄件者。郵件可能並非來自所顯示的寄件者。
+
+tuta-keys-sender-downgraded = 郵件使用的加密比你的金鑰要求的更舊，因此寄件者未經驗證。
+
+tuta-keys-check-sender = 檢查金鑰
+
+tuta-templates-group = Tuta 範本
+
+tuta-templates-title = 範本和知識庫
+
+tuta-templates-caption = 你的 Tuta 範本群組。此帳號的新郵件會在「範本」選單和「/」選單中提供它們。
+
+tuta-templates-none = 還沒有範本群組。
+
+tuta-templates-shared = 與你共用
+
+tuta-templates-shared-read-only = 與你共用，唯讀
+
+tuta-templates-rename = 重新命名
+
+tuta-templates-leave = 退出
+
+tuta-templates-new-template = 新範本
+
+tuta-templates-new-entry = 新的知識庫項目
+
+tuta-templates-group-name = 群組名稱
+
+tuta-templates-title-field = 標題
+
+tuta-templates-tag = 快速鍵
+
+tuta-templates-language = 語言
+
+tuta-templates-show-language = 顯示此語言
+
+tuta-templates-keywords = 關鍵字，以逗號分隔
+
+tuta-templates-text = 文字（HTML 或純文字）
+
+tuta-templates-template-editor = 範本
+
+tuta-templates-template-editor-caption = 一次編輯一種語言。將文字留空即可移除該語言。
+
+tuta-templates-entry-editor = 知識庫項目
+
+tuta-templates-entry-editor-caption = 撰寫視窗插入的是說明內容。
+
+tuta-templates-new-group = 新範本群組
+
+tuta-templates-new-group-caption = 範本群組需要包含此功能的 Tuta 方案。
+
+tuta-templates-add-group = 新增群組
+
+tuta-templates-group-added = 已新增範本群組。
+
+tuta-templates-group-renamed = 範本群組已重新命名。
+
+tuta-templates-group-removed = 已移除範本群組。
+
+tuta-templates-saved = 已儲存到 Tuta。
+
+tuta-templates-removed = 已從 Tuta 移除。
+
+proton-security-group = Proton 安全性
+
+proton-security-title = 帳號安全性
+
+proton-security-caption = Sentinel、工作階段、登入記錄、金鑰和 Key Transparency。
+
+proton-security-password = Proton 密碼
+
+proton-security-code = 驗證器驗證碼
+
+proton-security-confirm = 確認變更
+
+proton-security-confirm-caption = 某些變更前 Proton 會要求輸入密碼。僅用於該次變更，不會儲存。
+
+proton-security-sentinel = Proton Sentinel
+
+proton-security-sentinel-caption = Proton 針對帳號被盜用的額外保護。
+
+proton-security-sentinel-on = Proton Sentinel 已開啟。
+
+proton-security-sentinel-off = Proton Sentinel 已關閉。
+
+proton-security-kt = 用 Key Transparency 驗證金鑰
+
+proton-security-kt-caption = 金鑰與 Proton 公開記錄不符的人不會收到郵件。你自己的金鑰每天檢查一次。
+
+proton-security-kt-old = 此版本的 Key Transparency 資料來自 { $date }，太舊，無法用於核對。請更新 Picacho。
+
+proton-security-kt-audited = 上次檢查 { $when }：已驗證 { $verified } 個地址，{ $pending } 項變更等待寫入記錄。
+
+proton-security-kt-failed = 上次檢查 { $when }：{ $failures }
+
+proton-security-kt-check = 檢查你的金鑰
+
+proton-security-kt-check-now = 立即檢查
+
+proton-security-audit-done = 金鑰已檢查。
+
+proton-security-sessions = 工作階段
+
+proton-security-sessions-caption = 已登入此帳號的應用程式和瀏覽器。
+
+proton-security-this-session = 此應用程式
+
+proton-security-sign-out = 登出
+
+proton-security-sign-out-others = 在其他所有位置登出
+
+proton-security-sign-out-others-body = 登入此帳號的其他所有應用程式和瀏覽器都會登出。Picacho 保持登入。
+
+proton-security-signed-out = 已登出。
+
+proton-security-others-signed-out = 已在其他所有位置登出。
+
+proton-security-log = 登入記錄
+
+proton-security-log-caption = Proton 對此帳號登入所做的記錄。
+
+proton-security-log-off = 關閉
+
+proton-security-log-basic = 登入
+
+proton-security-log-advanced = 含 IP 位址
+
+proton-security-log-empty = 沒有記錄。
+
+proton-security-log-clear = 清除記錄
+
+proton-security-log-cleared = 登入記錄已清除。
+
+proton-security-keys = 地址金鑰
+
+proton-security-keys-caption = 寄往每個地址的郵件所使用的 OpenPGP 金鑰。
+
+proton-security-new-key = 新金鑰
+
+proton-security-import-key = 匯入金鑰…
+
+proton-security-passphrase = 金鑰通關密語
+
+proton-security-passphrase-caption = 要匯入的金鑰的通關密語：
+
+proton-security-primary = 主要
+
+proton-security-inactive = 已鎖定
+
+proton-security-compromised = 已洩露
+
+proton-security-obsolete = 已過時
+
+proton-security-no-encryption = 不用於加密
+
+proton-security-copy-public-key = 複製公開金鑰
+
+proton-security-make-primary = 設為主要
+
+proton-security-mark-compromised = 標記為已洩露
+
+proton-security-not-compromised = 未洩露
+
+proton-security-mark-obsolete = 標記為已過時
+
+proton-security-not-obsolete = 未過時
+
+proton-security-delete-key-title = 刪除此金鑰？
+
+proton-security-delete-key-body = 刪除後，用金鑰 { $fingerprint } 加密的郵件將無法讀取。
+
+proton-security-key-made = 已產生金鑰。
+
+proton-security-key-saved = 金鑰已儲存。
+
+proton-security-key-deleted = 金鑰已刪除。
+
+proton-security-key-imported = 金鑰已匯入。
+
+proton-security-key-copied = 公開金鑰已複製。
+
+proton-drive-title = 我的檔案
+
+proton-drive-caption = 你的 Proton Drive，在此裝置上加密。
+
+proton-drive-my-files = 我的檔案
+
+proton-drive-upload = 上傳…
+
+proton-drive-folder-name = 資料夾名稱
+
+proton-drive-new-folder = 新增資料夾
+
+proton-drive-new-name = 新名稱
+
+proton-drive-type-a-name = 請先輸入名稱。
+
+proton-drive-download = 下載
+
+proton-drive-trash = 移到垃圾桶
+
+proton-drive-trash-title = 移到垃圾桶？
+
+proton-drive-trash-body = { $name } 將移到 Proton Drive 的垃圾桶。
+
+proton-drive-empty = 此資料夾是空的。
+
+proton-drive-more = 此資料夾中的項目比這裡顯示的更多。
+
+proton-drive-unreadable = { $count ->
+   *[other] 無法讀取 { $count } 個項目的名稱。
+}
+
+proton-drive-folder-made = 已建立資料夾。
+
+proton-drive-uploaded = { $count ->
+   *[other] 已上傳 { $count } 個檔案。
+}
+
+proton-drive-downloaded = 已儲存到 { $place }。
+
+proton-drive-downloaded-unverified = 已儲存到 { $place }。無法驗證其作者。
+
+proton-drive-downloaded-bad-signature = 已儲存到 { $place }，但其簽名不符。它可能並非來自所稱的作者。
+
+proton-drive-renamed = 已重新命名。
+
+proton-drive-trashed = 已移到垃圾桶。
+
+proton-drive-shared-with-me = 與我共用
+
+proton-drive-move = 移動…
+
+proton-drive-unpick = 不移動
+
+proton-drive-move-here = 移到此處
+
+proton-drive-picked = { $count ->
+   *[other] 有 { $count } 個項目待移動：請開啟目標資料夾。
+}
+
+proton-drive-moved = { $count ->
+   *[other] 已移動 { $count } 個項目。
+}
+
+proton-pass-title = 保險庫
+
+proton-pass-caption = 你的 Proton Pass 項目，在此裝置上解密，絕不儲存在此處。
+
+proton-pass-new = 新項目
+
+proton-pass-new-login = 新登入資訊
+
+proton-pass-new-note = 新備註
+
+proton-pass-no-vault = 這裡沒有可以新增項目的保險庫。
+
+proton-pass-items = 項目
+
+proton-pass-items-caption = 機密內容在顯示前保持隱藏，並會在一段時間後從剪貼簿清除。
+
+proton-pass-search = 搜尋
+
+proton-pass-empty = 沒有項目。
+
+proton-pass-more = 符合的項目比這裡顯示的更多。
+
+proton-pass-login = 登入資訊
+
+proton-pass-note = 備註
+
+proton-pass-card = 信用卡
+
+proton-pass-identity = 身分資訊
+
+proton-pass-alias = 別名
+
+proton-pass-ssh-key = SSH 金鑰
+
+proton-pass-wifi = Wi-Fi
+
+proton-pass-other = 其他
+
+proton-pass-show = 顯示
+
+proton-pass-hide = 隱藏
+
+proton-pass-copy = 複製
+
+proton-pass-copied = 已複製。
+
+proton-pass-copied-secret = 已複製。兩分鐘後會從剪貼簿清除。
+
+proton-pass-too-long-to-copy = 太長，無法安全複製。請在 Proton Pass 中開啟。
+
+proton-pass-code = 一次性驗證碼
+
+proton-pass-code-left = 剩餘 { $seconds } 秒
+
+proton-pass-title-field = 標題
+
+proton-pass-website-field = 網站
+
+proton-pass-note-field = 備註
+
+proton-pass-saved = 已儲存到 Proton Pass。
+
+proton-pass-trash-title = 移到垃圾桶？
+
+proton-pass-trash-body = { $name } 將移到 Proton Pass 的垃圾桶。
+
+proton-pass-trashed = 已移到垃圾桶。
+
+proton-pass-file-saved = 已儲存到 { $place }。

@@ -40,3 +40,45 @@ jmap-extras-asking-the-tracking-servers = Опрос серверов, кото�
 jmap-extras-no-tracking-server-knows-of-it = Ни один сервер отслеживания пока о ней не знает.
 
 jmap-extras-tracked-by = { $status } ({ $server })
+
+jmap-extras-edit = Изменить
+
+jmap-extras-save = Сохранить
+
+jmap-extras-cancel = Отмена
+
+jmap-extras-name = Имя
+
+jmap-extras-reply-to = Адрес для ответа
+
+jmap-extras-bcc = Скрытая копия
+
+jmap-extras-signature-as-text = Подпись (обычный текст)
+
+jmap-extras-signature-as-html = Подпись (HTML)
+
+jmap-extras-too-many-addresses = Не более { $most } адресов.
+
+jmap-extras-replies-to = Ответы на: { $list }
+
+jmap-extras-copies-to = Скрытая копия: { $list }
+
+jmap-extras-signs = Подпись
+
+jmap-extras-default = По умолчанию
+
+jmap-extras-name-default = { $name } (по умолчанию)
+
+jmap-extras-make-default = Сделать по умолчанию
+
+jmap-extras-addresses-for-invitations = Адреса для приглашений
+
+jmap-extras-addresses-for-invitations-explained = Адреса, которые календарный сервер считает вашими в событиях. Введите адрес в поле ниже, чтобы добавить его.
+
+jmap-extras-add-address-in-field = Добавить адрес из поля
+
+jmap-extras-delivered = доставлено
+
+jmap-extras-read = прочитано
+
+jmap-extras-kept-in-server-files = Сохранено на сервере как { $name } в папке Mail Attachments.

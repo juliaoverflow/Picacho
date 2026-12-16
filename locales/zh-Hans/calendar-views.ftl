@@ -112,3 +112,32 @@ calendar-views-second-zone-shown = 正在你的时间旁显示 { $zone }。
 calendar-views-show-zone = 显示
 calendar-views-remove-zone = 移除
 calendar-views-zone-changes = 时差将在 { $day } 改变；旁边显示的是 { $shown } 的时间。
+
+calendar-views-calendar-system = 历法
+
+calendar-views-calendar-name = { $calendar ->
+    [gregorian] 公历
+    [chinese] 农历
+    [dangi] 韩国历
+    [hebrew] 希伯来历
+    [islamic-civil] 伊斯兰历
+    [islamic-umalqura] 伊斯兰历（乌姆库拉）
+    [persian] 波斯历
+    [ethiopic] 埃塞俄比亚历
+    [coptic] 科普特历
+    [indian] 印度历
+    [julian] 儒略历
+   *[other] { $calendar }
+}
+
+calendar-views-month-numbers-hint = 5，闰月用 5L
+
+calendar-views-type-month-numbers = 请输入月份编号，例如 5 或 5L
+
+calendar-views-when-the-date-doesnt-exist = 当日期不存在时
+
+calendar-views-skip-it = 跳过
+
+calendar-views-day-before = 前一天
+
+calendar-views-day-after = 后一天

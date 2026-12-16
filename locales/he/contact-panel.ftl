@@ -35,3 +35,11 @@ contact-panel-signature-updated = { $name } עודכן באנשי הקשר.
 contact-panel-signature-banner = בחתימה שלו: { $details }
 
 contact-panel-signature-banner-newer = חדש יותר בחתימה שלו: { $details }
+
+contact-panel-their-time = { $time } איפה שהם נמצאים
+
+contact-panel-keys = { $count ->
+        [one] יש לו מפתח להצפנה
+        [two] יש לו שני מפתחות להצפנה
+       *[other] יש לו { $count } מפתחות להצפנה
+    }

@@ -45,3 +45,67 @@ bimi-senders = Remetentes
 bimi-check-senders-when-messages-open = Verificar remetentes ao abrir mensagens
 
 bimi-check-senders-caption = Verifica DKIM, SPF e DMARC e mostra logotipos de marcas verificados (BIMI) sem perguntar antes. As consultas chegam ao DNS de cada remetente, que pode saber quando você abriu o e-mail dele.
+
+sender-pictures-contacts = Mostrar fotos dos contatos
+
+sender-pictures-contacts-caption = Dos seus catálogos de endereços, para quem tiver uma.
+
+sender-pictures-directory = Mostrar imagens da sua organização
+
+sender-pictures-directory-caption = Para colegas, do Microsoft 365, Exchange, Google Workspace ou de um diretório LDAP, e pessoas para quem sua conta do Google escreveu.
+
+sender-pictures-needs-permission = { $account } precisa da sua permissão primeiro.
+
+sender-pictures-allow = Permitir
+
+sender-pictures-not-this-account = Só contas do Microsoft 365 e do Google pedem isso.
+
+sender-pictures-gravatar = Buscar imagens no Gravatar
+
+sender-pictures-gravatar-caption = Envia ao Gravatar um hash do endereço de cada remetente, então ele pode saber quem escreve para você.
+
+sender-pictures-icons = Mostrar ícones de sites
+
+sender-pictures-icons-caption = Mostrados em um quadrado, pois não são verificados.
+
+sender-pictures-icons-through = Buscar ícones por
+
+sender-pictures-through-duckduckgo = DuckDuckGo
+
+sender-pictures-through-service = Seu próprio serviço
+
+sender-pictures-through-website = Cada site
+
+sender-pictures-through-duckduckgo-caption = Os sites não veem seu endereço. O DuckDuckGo vê quais domínios escrevem para você.
+
+sender-pictures-through-service-caption = O endereço https dele, com {"{domain}"} no lugar do domínio.
+
+sender-pictures-through-website-caption = Cada site pode saber quando o e-mail dele chegou a você.
+
+sender-pictures-service-save = Usar
+
+sender-pictures-service-in-use = Usando { $service }
+
+sender-pictures-service-invalid = Digite um endereço https com {"{domain}"}.
+
+sender-pictures-libravatar = Buscar imagens no Libravatar
+
+sender-pictures-libravatar-caption = Envia ao Libravatar, ou ao domínio do remetente se ele tiver seu próprio serviço, um hash do endereço de cada remetente.
+
+sender-pictures-refresh = Atualizar imagem do remetente
+
+sender-pictures-hide = Ocultar imagem do remetente
+
+sender-pictures-show = Mostrar imagem do remetente
+
+sender-pictures-kept = Imagens de remetentes
+
+sender-pictures-kept-caption = Guardadas neste dispositivo. Limpar busca cada remetente de novo.
+
+sender-pictures-clear = Limpar
+
+sender-pictures-cleared = Imagens de remetentes limpas.
+
+sender-pictures-verified-logo = Logotipo verificado
+
+sender-pictures-website-icon = Ícone do site

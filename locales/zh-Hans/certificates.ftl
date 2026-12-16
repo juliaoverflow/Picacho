@@ -108,3 +108,7 @@ trust-and-more = ，另有 { $n } 个
 trust-managed-connections = 你的组织已信任它用于连接
 trust-managed-smime = 你的组织已信任它用于 S/MIME
 trust-managed-both = 你的组织已信任它用于连接和 S/MIME
+
+trust-dane-mismatch = { $host }:{ $port } 出示的证书不在其 DANE 记录中，未连接。
+
+trust-dane-records-bogus = { $host }:{ $port } 的 DANE 记录未通过 DNSSEC 校验，未连接。
