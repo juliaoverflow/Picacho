@@ -12,9 +12,10 @@
 //! Whole Conversation's search goes through every folder); a
 //! JMAP server reads the thread (Thread/get, "jmap:…"); the Gmail API its
 //! thread ("gmail:…"); Microsoft Graph and Exchange the conversation
-//! ("graph:…", "ews:…"). IMAP THREAD's ids ("t:…") are this computer's own,
-//! and Proton's and Pinal's zero-access conversations are read with their
-//! mailboxes, so neither is asked about.
+//! ("graph:…", "ews:…"); Tuta its conversation list ("tuta:…"). IMAP
+//! THREAD's ids ("t:…") are this computer's own, and Proton's and Pinal's
+//! zero-access conversations are read with their mailboxes, so neither is
+//! asked about.
 //!
 //! Messages not listed here yet are kept like any other listed mail
 //! (listing only, no bodies); at most `MOST` of the newest are returned.
@@ -29,8 +30,7 @@ const KNOWN_FOLDERS: usize = 10;
 /// Whether `a`'s server can be asked for the conversation `thread` (as
 /// `Mail::thread_id` keeps it).
 pub fn asks_server(a: &Account, thread: &str) -> bool {
-    if a.provider == Provider::Pop3 || a.provider == Provider::Proton || a.tuta() || a.zero_access()
-    {
+    if a.provider == Provider::Pop3 || a.provider == Provider::Proton || a.zero_access() {
         return false;
     }
     let id = |prefix: &str| {
@@ -49,6 +49,13 @@ pub fn asks_server(a: &Account, thread: &str) -> bool {
     }
     if a.ews() {
         return id("ews:");
+    }
+    if a.tuta() {
+        // A list id goes into Tuta's request path: its own alphabet only.
+        return id("tuta:")
+            && thread["tuta:".len()..]
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
     }
     // The kind of id says the server has the key: it was fetched with it.
     a.imap() && (id("oid:") || id("gm:"))
@@ -92,6 +99,8 @@ impl Backend {
             self.graph_conversation(a, id)?
         } else if let Some(id) = thread.strip_prefix("ews:") {
             self.ews_conversation(a, id)?
+        } else if let Some(id) = thread.strip_prefix("tuta:") {
+            self.tuta_conversation(a, id, most)?
         } else {
             // THREADID or X-GM-THRID, in All Mail's folders.
             let query = crate::manage::search::thread_query(thread)
@@ -168,6 +177,11 @@ mod tests {
         let ews = account(Provider::Ews);
         assert!(asks_server(&ews, "ews:AAQk"));
         assert!(!asks_server(&ews, "graph:AAQk"));
+        let tuta = account(Provider::Tuta);
+        assert!(asks_server(&tuta, "tuta:O1qC70d--3-0"));
+        assert!(!asks_server(&tuta, "tuta:"));
+        assert!(!asks_server(&tuta, "tuta:../mail"), "not a list id");
+        assert!(!asks_server(&tuta, "ews:AAQk"));
     }
 
     #[test]

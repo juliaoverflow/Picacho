@@ -41,7 +41,8 @@ fn roles_of(access: Access) -> &'static [&'static str] {
     match access {
         Access::FreeBusy => &["freeBusyRead", "limitedRead"],
         Access::Read => &["read"],
-        Access::ReadWrite => &["write"],
+        // Offered for Tuta alone: never more here than read and write.
+        Access::ReadWrite | Access::Share => &["write"],
     }
 }
 

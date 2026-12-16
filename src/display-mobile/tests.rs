@@ -1431,6 +1431,7 @@ fn a_notification_opens_its_message_once_it_arrives(cx: &mut TestAppContext) {
             action: None,
             join: None,
             link: None,
+            reminder: None,
         };
         this.open_notified(target, w, cx)
     });

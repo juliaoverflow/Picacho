@@ -1,29 +1,34 @@
-//! What an event's editor does on a CalDAV server besides saving it.
+//! What an editor does on a CalDAV or CardDAV server besides saving: for
+//! events, tasks and notes (journal entries) on CalDAV calendars, and
+//! contacts in CardDAV address books alike (`EditItem`).
 //!
-//! While an event is edited, it is locked on servers that lock (WebDAV
+//! While an item is edited, it is locked on servers that lock (WebDAV
 //! class 2, RFC 4918 §9.10): an exclusive write lock for `LOCK_SECONDS`,
-//! refreshed while the editor stays open (`refresh_event_lock`) and
-//! released when it closes (`end_event_edit`), so another person or app
+//! refreshed while the editor stays open (`refresh_item_lock`) and
+//! released when it closes (`end_item_edit`), so another person or app
 //! can't change it meanwhile and have the save refused. Picacho's own
 //! requests to it submit the lock (`sync::dav::locks`); a lock someone
 //! else holds is said in the editor (`EditLock::Taken`). Saves stay
 //! conditional on the ETag (or Schedule-Tag) as without a lock.
 //!
-//! On servers that bind (RFC 5842), an event can also be shown in more of
-//! the same server's calendars (`bind_event`): the same resource in each,
-//! so a change in one is the others'. Such an event is listed here once
-//! per calendar it's in (each with its own address), saved through the
-//! one in the calendar chosen, taken out of one calendar alone with
-//! `unbind_event`, and deleted from all of them by `delete_event`.
+//! On servers that bind (RFC 5842), an item can also be shown in more of
+//! the same server's collections (`bind_item`): the same resource in each,
+//! so a change in one is the others'. Such an item is listed here once
+//! per collection it's in (each with its own address), taken out of one
+//! collection alone with `unbind_item`; an event is deleted from all of
+//! them by `delete_event`. On any server, an item can be copied to
+//! another of its collections (COPY, `copy_item`): a resource of its own
+//! there, changed apart from then on.
 use super::pim_sources::{self, Pim};
 use super::*;
 use crate::sync::caldav::{self, Stored};
+use crate::sync::{carddav, dav};
 
-/// How long an event being edited is locked for, refreshed at half that
+/// How long an item being edited is locked for, refreshed at half that
 /// while its editor is open; a lock left behind (Picacho quit) is gone
 /// after it.
 pub const LOCK_SECONDS: u32 = 300;
-/// The most locks kept at once (one editor holds one).
+/// The most locks kept at once (an editor of each kind holds one).
 const MOST_LOCKS: usize = 8;
 /// The locks held, as last kept (JSON), so those left behind by a
 /// Picacho that ended without releasing them are released at the next
@@ -35,56 +40,169 @@ const HELD_LOCKS: &str = "calendar_held_locks";
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 const RELEASE_ON_QUIT: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// What locking an event being edited came to.
+/// An item edited on its server, by its UID: an event or a task on a
+/// CalDAV calendar, a note (journal entry) in one of its notebooks, or a
+/// contact in a CardDAV address book.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum EditItem {
+    Event(String),
+    Task(String),
+    /// A note: its notebook's id (its calendar's address) and its UID.
+    Note {
+        notebook: String,
+        uid: String,
+    },
+    Card(String),
+}
+
+impl EditItem {
+    /// How its lock is kept (`Backend::event_locks`).
+    fn key(&self) -> String {
+        match self {
+            Self::Event(uid) => format!("event:{uid}"),
+            Self::Task(uid) => format!("task:{uid}"),
+            Self::Note { notebook, uid } => format!("note:{notebook}\n{uid}"),
+            Self::Card(uid) => format!("card:{uid}"),
+        }
+    }
+    fn uid(&self) -> &str {
+        match self {
+            Self::Event(uid) | Self::Task(uid) | Self::Card(uid) => uid,
+            Self::Note { uid, .. } => uid,
+        }
+    }
+    /// The kind of source it's in.
+    fn pim(&self) -> Pim {
+        match self {
+            Self::Card(_) => Pim::Contacts,
+            _ => Pim::Calendar,
+        }
+    }
+    /// The calendar component a collection must take for it (RFC 4791
+    /// §5.2.3); `None` for a contact.
+    fn component(&self) -> Option<&'static str> {
+        match self {
+            Self::Event(_) => Some("VEVENT"),
+            Self::Task(_) => Some("VTODO"),
+            Self::Note { .. } => Some("VJOURNAL"),
+            Self::Card(_) => None,
+        }
+    }
+    /// The name ending a copy is given where its own is taken.
+    fn extension(&self) -> &'static str {
+        match self {
+            Self::Card(_) => ".vcf",
+            _ => ".ics",
+        }
+    }
+    /// What's said where the collection chosen isn't there any more.
+    fn gone(&self) -> &'static str {
+        match self {
+            Self::Card(_) => t!("manage-calendar-edits-that-address-book-is-no-longer-here"),
+            _ => t!("manage-calendar-edits-that-calendar-is-no-longer-here"),
+        }
+    }
+    /// What's said where it's in one collection alone.
+    fn only_one(&self) -> &'static str {
+        match self {
+            Self::Event(_) => t!("manage-calendar-edits-this-is-the-only-calendar"),
+            _ => t!("manage-calendar-edits-this-is-the-only-place-its-in"),
+        }
+    }
+    /// What's said where it isn't kept here any more.
+    fn missing(&self) -> &'static str {
+        match self {
+            Self::Card(_) => t!("manage-calendar-edits-this-contact-is-no-longer-here"),
+            Self::Task(_) => t!("manage-calendar-this-task-is-no-longer-on"),
+            _ => t!("manage-calendar-this-event-is-no-longer-in"),
+        }
+    }
+    /// What's said where the server doesn't bind.
+    fn cant_bind(&self) -> &'static str {
+        match self {
+            Self::Card(_) => t!("manage-calendar-edits-this-server-cant-show-one-contact"),
+            _ => t!("sync-caldav-this-calendar-server-cant-show-one-event"),
+        }
+    }
+}
+
+/// What locking an item being edited came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditLock {
     /// Locked here, for `seconds` unless refreshed.
     Held { seconds: u32 },
     /// Someone else is editing it: the server holds their lock.
     Taken,
-    /// Its server doesn't lock, or it isn't on a CalDAV server.
+    /// Its server doesn't lock, or it isn't on a CalDAV or CardDAV server.
     Unsupported,
 }
 
-/// What an event's editor can do on its server (`begin_event_edit`).
+/// What an item's editor can do on its server (`begin_item_edit`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EditSession {
     pub lock: EditLock,
-    /// It can be shown in more of the server's calendars (`bind_event`).
+    /// It can be shown in more of the server's collections (`bind_item`).
     pub binds: bool,
+    /// It can be copied to more of the server's collections (`copy_item`).
+    pub copies: bool,
 }
 
 impl EditSession {
     const NONE: EditSession = EditSession {
         lock: EditLock::Unsupported,
         binds: false,
+        copies: false,
     };
 }
 
-/// A lock held on an event being edited.
+/// A lock held on an item being edited.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HeldLock {
-    /// The calendar source it's in.
+    /// The source it's in: a calendar source, or (`contacts`) a contacts
+    /// source.
     source: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    contacts: bool,
     href: String,
     token: String,
 }
 
-/// A calendar an event can also be shown in (`event_bind_choices`).
+/// A collection an item can also be shown in, or copied to
+/// (`item_bind_choices`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BindChoice {
     pub href: String,
     pub name: String,
     /// `#RRGGBB`, or empty.
     pub color: String,
-    /// The event is in it already.
+    /// The item is in it already.
     pub bound: bool,
+}
+
+/// Where an item is: its listing edited (collection, href, ETag), and its
+/// UID's listings in the server's other collections.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Listing {
+    collection: String,
+    href: String,
+    etag: String,
+}
+
+/// An item on its server, as found within its source (`Backend::place`).
+struct Place {
+    client: dav::Client,
+    /// What other clients are told holds a lock.
+    owner: String,
+    listing: Listing,
+    others: Vec<Listing>,
+    /// The server's other collections that can take it.
+    collections: Vec<BindChoice>,
 }
 
 /// What other clients are told holds a lock: the account's name on the
 /// server, which it knows already.
-fn lock_owner(server: &caldav::Server) -> String {
-    let user = server.user.trim();
+fn lock_owner(user: &str) -> String {
+    let user = user.trim();
     if user.is_empty() || user.len() > 256 {
         "Picacho".to_owned()
     } else {
@@ -92,150 +210,357 @@ fn lock_owner(server: &caldav::Server) -> String {
     }
 }
 
+/// Whether a collection's components take `component` (none listed: any).
+fn takes(components: &[String], component: &str) -> bool {
+    components.is_empty() || components.iter().any(|k| k == component)
+}
+
+/// Whether `href` is on the same server as `other`.
+fn same_origin(href: &str, other: &str) -> bool {
+    match (url::Url::parse(href), url::Url::parse(other)) {
+        (Ok(a), Ok(b)) => a.origin() == b.origin(),
+        _ => false,
+    }
+}
+
 impl Backend {
-    /// Opens event `uid` for editing on its server: locks it where the
-    /// server locks, and says whether it binds. Nothing for events
-    /// elsewhere (JMAP, Google, Exchange, feeds) or not saved yet.
-    pub fn begin_event_edit(&self, uid: &str) -> Result<EditSession> {
-        if uid.is_empty() {
-            return Ok(EditSession::NONE);
+    /// Runs `work` within the source `item` is in.
+    fn within_item<T>(&self, item: &EditItem, work: impl FnOnce() -> T) -> T {
+        match item {
+            EditItem::Event(uid) | EditItem::Task(uid) => match self.route_event(uid) {
+                Some(id) => self.in_calendar_source(&id, work),
+                None => work(),
+            },
+            EditItem::Note { notebook, .. } => match self.notebook(notebook) {
+                Some(nb) if !nb.local() => self.in_calendar_source(&nb.source, work),
+                _ => work(),
+            },
+            EditItem::Card(uid) => match self.route_card(uid) {
+                Some(id) => self.in_contacts_source(&id, work),
+                None => work(),
+            },
         }
-        if let Some(id) = self.route_event(uid) {
-            return self.in_calendar_source(&id, || self.begin_event_edit(uid));
+    }
+
+    /// The source worked within of `item`'s kind's: its server's DAV
+    /// client, and the account's name there. `None` where it isn't a
+    /// CalDAV or CardDAV server.
+    fn source_client(&self, contacts: bool) -> Result<Option<(dav::Client, String)>> {
+        if contacts {
+            let Some(server) = self.contacts_server().filter(carddav_server) else {
+                return Ok(None);
+            };
+            let c = carddav::dav_client(
+                &server,
+                &self.contacts_password()?,
+                self.contacts_tls(&server)?,
+            )?;
+            return Ok(Some((c, server.user)));
         }
         let Some(server) = self.calendar_server().filter(|s| s.dav() && !s.tasks_only) else {
-            return Ok(EditSession::NONE);
+            return Ok(None);
         };
-        let Some(stored) = self
-            .stored_event(uid)
-            .filter(|s| !s.href.is_empty() && dav_url(&s.href) && dav_url(&s.calendar))
-        else {
-            return Ok(EditSession::NONE);
-        };
-        let password = self.calendar_password()?;
-        let support = caldav::edit_support(
+        let c = caldav::dav_client(
             &server,
-            &password,
+            &self.calendar_password()?,
             self.calendar_tls(&server)?,
-            &stored.calendar,
         )?;
-        if !support.locks {
-            return Ok(EditSession {
-                lock: EditLock::Unsupported,
-                binds: support.binds,
-            });
+        Ok(Some((c, server.user)))
+    }
+
+    /// `item` on its server, within its source: `None` where it isn't on
+    /// a CalDAV or CardDAV server, or not written there yet.
+    fn place(&self, item: &EditItem) -> Result<Option<Place>> {
+        if item.uid().is_empty() {
+            return Ok(None);
         }
-        // Opened again while still held: kept on.
-        match self.held_lock(uid) {
-            Some(held) if held.href == stored.href => {
-                if let Ok(lock) = self.refresh_event_lock(uid) {
-                    return Ok(EditSession {
-                        lock,
-                        binds: support.binds,
-                    });
-                }
-            }
-            Some(_) => {
-                let _ = self.end_event_edit(uid);
-            }
-            None => {}
-        }
-        let lock = match caldav::lock_event(
-            &server,
-            &password,
-            self.calendar_tls(&server)?,
-            &stored.href,
-            &lock_owner(&server),
-            LOCK_SECONDS,
-        )? {
-            caldav::Locking::Held(lock) => {
-                self.keep_lock(
-                    uid,
-                    HeldLock {
-                        source: pim_sources::current(Pim::Calendar).unwrap_or_default(),
-                        href: stored.href.clone(),
-                        token: lock.token,
-                    },
-                );
-                EditLock::Held {
-                    seconds: lock.seconds.unwrap_or(LOCK_SECONDS).min(LOCK_SECONDS),
-                }
-            }
-            caldav::Locking::Taken => EditLock::Taken,
-            caldav::Locking::Unsupported => EditLock::Unsupported,
+        let Some((listing, others, collections)) = self.listings(item) else {
+            return Ok(None);
         };
-        Ok(EditSession {
-            lock,
-            binds: support.binds,
+        let Some((client, user)) = self.source_client(matches!(item, EditItem::Card(_)))? else {
+            return Ok(None);
+        };
+        let collections = collections
+            .into_iter()
+            .filter(|c| c.href != listing.collection && same_origin(&c.href, &listing.href))
+            .map(|c| BindChoice {
+                bound: others.iter().any(|o| o.collection == c.href),
+                ..c
+            })
+            .collect();
+        Ok(Some(Place {
+            client,
+            owner: lock_owner(&user),
+            listing,
+            others,
+            collections,
+        }))
+    }
+
+    /// `item`'s listing edited, its UID's other listings, and the
+    /// collections that could take it, as kept here.
+    fn listings(&self, item: &EditItem) -> Option<(Listing, Vec<Listing>, Vec<BindChoice>)> {
+        let on_server =
+            |l: &Listing| !l.href.is_empty() && dav_url(&l.href) && dav_url(&l.collection);
+        let split = |all: Vec<Listing>, edited: Option<Listing>| {
+            let edited = edited.or_else(|| all.iter().find(|l| on_server(l)).cloned())?;
+            on_server(&edited).then_some(())?;
+            let others = all
+                .into_iter()
+                .filter(|l| l.href != edited.href && on_server(l))
+                .collect();
+            Some((edited, others))
+        };
+        let calendars = |component: &str| -> Vec<BindChoice> {
+            self.calendars()
+                .into_iter()
+                .filter(|c| c.writable && takes(&c.components, component))
+                .map(|c| BindChoice {
+                    href: c.href,
+                    name: c.name,
+                    color: c.color,
+                    bound: false,
+                })
+                .collect()
+        };
+        let of = |s: &Stored| Listing {
+            collection: s.calendar.clone(),
+            href: s.href.clone(),
+            etag: s.etag.clone(),
+        };
+        match item {
+            EditItem::Event(uid) => {
+                let all: Vec<Listing> = self
+                    .cached_events()
+                    .iter()
+                    .filter(|s| s.event.uid == *uid)
+                    .map(of)
+                    .collect();
+                let edited = self.stored_event(uid).map(|s| of(&s));
+                let (edited, others) = split(all, edited)?;
+                Some((edited, others, calendars("VEVENT")))
+            }
+            EditItem::Task(uid) => {
+                let all: Vec<Listing> = self
+                    .calendar_tasks()
+                    .iter()
+                    .filter(|s| s.event.uid == *uid)
+                    .map(of)
+                    .collect();
+                let (edited, others) = split(all, None)?;
+                Some((edited, others, calendars("VTODO")))
+            }
+            EditItem::Note { notebook, uid } => {
+                let nb = self.notebook(notebook).filter(|nb| !nb.local())?;
+                let note = self.user_note(notebook, uid).filter(|n| !n.waiting)?;
+                let source = nb.source.clone();
+                let notebooks: Vec<crate::manage::backend::journal::Notebook> = self
+                    .notebooks()
+                    .into_iter()
+                    .filter(|n| n.source == source && !n.local() && n.calendar.is_some())
+                    .collect();
+                let all: Vec<Listing> = self
+                    .user_notes(None)
+                    .into_iter()
+                    .filter(|n| n.uid() == uid && !n.waiting)
+                    .filter(|n| notebooks.iter().any(|b| b.id == n.notebook))
+                    .map(|n| Listing {
+                        collection: n.notebook,
+                        href: n.href,
+                        etag: n.etag,
+                    })
+                    .collect();
+                let edited = Listing {
+                    collection: note.notebook,
+                    href: note.href,
+                    etag: note.etag,
+                };
+                let (edited, others) = split(all, Some(edited))?;
+                let choices = notebooks
+                    .into_iter()
+                    .filter(|n| n.writable)
+                    .map(|n| BindChoice {
+                        href: n.id,
+                        name: n.name,
+                        color: n.color,
+                        bound: false,
+                    })
+                    .collect();
+                Some((edited, others, choices))
+            }
+            EditItem::Card(uid) => {
+                let server = self.contacts_server().filter(carddav_server)?;
+                let book_of = |href: &str| {
+                    server
+                        .books
+                        .keys()
+                        .find(|b| url::Url::parse(b).is_ok_and(|u| dav::in_collection(href, &u)))
+                        .cloned()
+                };
+                let all: Vec<Listing> = self
+                    .contacts()
+                    .into_iter()
+                    .filter(|c| c.uid == *uid && !c.href.is_empty())
+                    .filter_map(|c| {
+                        Some(Listing {
+                            collection: book_of(&c.href)?,
+                            href: c.href,
+                            etag: c.etag,
+                        })
+                    })
+                    .collect();
+                let (edited, others) = split(all, None)?;
+                let choices = server
+                    .books
+                    .iter()
+                    .filter(|(_, l)| l.writable)
+                    .map(|(href, l)| BindChoice {
+                        href: href.clone(),
+                        name: if l.name.is_empty() {
+                            href.clone()
+                        } else {
+                            l.name.clone()
+                        },
+                        color: String::new(),
+                        bound: false,
+                    })
+                    .collect();
+                Some((edited, others, choices))
+            }
+        }
+    }
+
+    /// Opens `item` for editing on its server: locks it where the server
+    /// locks, and says whether it binds and can be copied. Nothing for
+    /// items elsewhere (JMAP, Google, Exchange, feeds, this computer) or
+    /// not written to the server yet.
+    pub fn begin_item_edit(&self, item: &EditItem) -> Result<EditSession> {
+        self.within_item(item, || {
+            let Some(place) = self.place(item)? else {
+                return Ok(EditSession::NONE);
+            };
+            let support = dav::edit::edit_support(&place.client, &place.listing.collection)?;
+            let copies = !place.collections.is_empty();
+            let session = |lock| EditSession {
+                lock,
+                binds: support.binds,
+                copies,
+            };
+            if !support.locks {
+                return Ok(session(EditLock::Unsupported));
+            }
+            // Opened again while still held: kept on.
+            match self.held_lock(item) {
+                Some(held) if held.href == place.listing.href => {
+                    if let Ok(lock) = self.refresh_item_lock(item) {
+                        return Ok(session(lock));
+                    }
+                }
+                Some(_) => {
+                    let _ = self.end_item_edit(item);
+                }
+                None => {}
+            }
+            let lock = match dav::edit::lock(
+                &place.client,
+                &place.listing.href,
+                &place.owner,
+                LOCK_SECONDS,
+            )? {
+                dav::edit::Locking::Held(lock) => {
+                    self.keep_lock(
+                        item,
+                        HeldLock {
+                            source: pim_sources::current(item.pim()).unwrap_or_default(),
+                            contacts: item.pim() == Pim::Contacts,
+                            href: place.listing.href.clone(),
+                            token: lock.token,
+                        },
+                    );
+                    EditLock::Held {
+                        seconds: lock.seconds.unwrap_or(LOCK_SECONDS).min(LOCK_SECONDS),
+                    }
+                }
+                dav::edit::Locking::Taken => EditLock::Taken,
+                dav::edit::Locking::Unsupported => EditLock::Unsupported,
+            };
+            Ok(session(lock))
         })
     }
 
-    /// Keeps the lock on event `uid` for `LOCK_SECONDS` more, while its
-    /// editor is open. A lock the server no longer has is forgotten here
-    /// (`Unsupported` after that); one that couldn't be refreshed now
-    /// (the server unreachable) is kept, to try again.
-    pub fn refresh_event_lock(&self, uid: &str) -> Result<EditLock> {
-        let Some(held) = self.held_lock(uid) else {
+    /// Runs `work` with the DAV client of the source `held` is in.
+    fn with_held<T>(
+        &self,
+        held: &HeldLock,
+        work: impl FnOnce(&dav::Client) -> Result<T>,
+    ) -> Result<Option<T>> {
+        let run = || match self.source_client(held.contacts)? {
+            Some((c, _)) => work(&c).map(Some),
+            None => Ok(None),
+        };
+        if held.contacts {
+            self.in_contacts_source(&held.source, run)
+        } else {
+            self.in_calendar_source(&held.source, run)
+        }
+    }
+
+    /// Keeps the lock on `item` for `LOCK_SECONDS` more, while its editor
+    /// is open. A lock the server no longer has is forgotten here
+    /// (`Unsupported` after that); one that couldn't be refreshed now (the
+    /// server unreachable) is kept, to try again.
+    pub fn refresh_item_lock(&self, item: &EditItem) -> Result<EditLock> {
+        let Some(held) = self.held_lock(item) else {
             return Ok(EditLock::Unsupported);
         };
-        let refreshed = self.in_calendar_source(&held.source, || {
-            let server = self
-                .calendar_server()
-                .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
-            caldav::refresh_event_lock(
-                &server,
-                &self.calendar_password()?,
-                self.calendar_tls(&server)?,
-                &held.href,
-                &held.token,
-                LOCK_SECONDS,
-            )
-        });
+        let refreshed = self
+            .with_held(&held, |c| {
+                dav::edit::refresh_lock(c, &held.href, &held.token, LOCK_SECONDS)
+            })
+            .and_then(|r| r.with_context(|| t!("manage-calendar-no-calendar-server-is-set-up")));
         match refreshed {
             Ok(seconds) => Ok(EditLock::Held {
                 seconds: seconds.unwrap_or(LOCK_SECONDS).min(LOCK_SECONDS),
             }),
             Err(e) => {
-                if caldav::lock_lost(&e) {
-                    self.take_lock(uid, &held.token);
+                if dav::edit::lock_lost(&e) {
+                    self.take_lock(item, &held.token);
                 }
                 Err(e)
             }
         }
     }
 
-    /// Closes event `uid`'s editor on its server: releases its lock, if
-    /// one is held. Nothing to do otherwise.
-    pub fn end_event_edit(&self, uid: &str) -> Result<()> {
-        let Some(held) = self.held_lock(uid) else {
+    /// Closes `item`'s editor on its server: releases its lock, if one is
+    /// held. Nothing to do otherwise.
+    pub fn end_item_edit(&self, item: &EditItem) -> Result<()> {
+        let Some(held) = self.held_lock(item) else {
             return Ok(());
         };
         // No longer submitted from here on, whatever the server says.
-        self.take_lock(uid, &held.token);
-        self.in_calendar_source(&held.source, || {
-            let Some(server) = self.calendar_server() else {
-                return Ok(());
-            };
-            caldav::unlock_event(
-                &server,
-                &self.calendar_password()?,
-                self.calendar_tls(&server)?,
-                &held.href,
-                &held.token,
-            )
-        })
+        self.take_lock(item, &held.token);
+        self.release(&held)
     }
 
-    /// Releases the lock on event `uid` before a change through another of
-    /// its addresses than `keeping` (a move, another calendar's binding)
-    /// or its deletion (`keeping` `None`): the lock is on the address it
-    /// was taken at. Not worth failing the change over.
-    pub(super) fn yield_event_lock(&self, uid: &str, keeping: Option<&str>) {
+    /// Tells the server `held` is let go of.
+    fn release(&self, held: &HeldLock) -> Result<()> {
+        if let Ok(at) = url::Url::parse(&held.href) {
+            dav::locks::forget(&at, &held.token);
+        }
+        self.with_held(held, |c| dav::edit::unlock(c, &held.href, &held.token))
+            .map(drop)
+    }
+
+    /// Releases the lock on `item` before a change through another of its
+    /// addresses than `keeping` (a move, another collection's binding) or
+    /// its deletion (`keeping` `None`): the lock is on the address it was
+    /// taken at. Not worth failing the change over.
+    pub(super) fn yield_item_lock(&self, item: &EditItem, keeping: Option<&str>) {
         if self
-            .held_lock(uid)
+            .held_lock(item)
             .is_some_and(|h| keeping != Some(h.href.as_str()))
         {
-            let _ = self.end_event_edit(uid);
+            let _ = self.end_item_edit(item);
         }
     }
 
@@ -244,8 +569,14 @@ impl Backend {
     /// server's timeout, and at the next launch.
     #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
     pub fn release_event_locks(self: &Arc<Self>) {
-        let uids: Vec<String> = self.event_locks.lock().unwrap().keys().cloned().collect();
-        if uids.is_empty() {
+        let held: Vec<(String, HeldLock)> = self
+            .event_locks
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(k, h)| (k.clone(), h.clone()))
+            .collect();
+        if held.is_empty() {
             return;
         }
         let (done, wait) = std::sync::mpsc::channel();
@@ -253,8 +584,9 @@ impl Backend {
         let spawned = std::thread::Builder::new()
             .name("picacho-unlock".into())
             .spawn(move || {
-                for uid in uids {
-                    let _ = backend.end_event_edit(&uid);
+                for (key, held) in held {
+                    backend.forget_lock(&key, &held.token);
+                    let _ = backend.release(&held);
                 }
                 let _ = done.send(());
             });
@@ -273,18 +605,7 @@ impl Backend {
         }
         let held: Vec<HeldLock> = self.event_locks.lock().unwrap().values().cloned().collect();
         for left in kept.iter().filter(|k| !held.contains(k)) {
-            let _ = self.in_calendar_source(&left.source, || {
-                let Some(server) = self.calendar_server().filter(|s| s.dav()) else {
-                    return Ok(());
-                };
-                caldav::unlock_event(
-                    &server,
-                    &self.calendar_password()?,
-                    self.calendar_tls(&server)?,
-                    &left.href,
-                    &left.token,
-                )
-            });
+            let _ = self.release(left);
         }
         self.write_kept_locks(&held);
     }
@@ -296,7 +617,7 @@ impl Backend {
             .preference(HELD_LOCKS)
             .and_then(|j| serde_json::from_str(&j).ok())
             .unwrap_or_default();
-        kept.retain(|k| crate::sync::dav::locks::is_token(&k.token) && dav_url(&k.href));
+        kept.retain(|k| dav::locks::is_token(&k.token) && dav_url(&k.href));
         kept.truncate(MOST_LOCKS);
         kept
     }
@@ -308,532 +629,368 @@ impl Backend {
         }
     }
 
-    fn held_lock(&self, uid: &str) -> Option<HeldLock> {
-        self.event_locks.lock().unwrap().get(uid).cloned()
+    fn held_lock(&self, item: &EditItem) -> Option<HeldLock> {
+        self.event_locks.lock().unwrap().get(&item.key()).cloned()
     }
 
-    fn keep_lock(&self, uid: &str, held: HeldLock) {
+    fn keep_lock(&self, item: &EditItem, held: HeldLock) {
+        let key = item.key();
         let mut locks = self.event_locks.lock().unwrap();
-        if locks.len() >= MOST_LOCKS && !locks.contains_key(uid) {
-            // Editors open one at a time: those left behind are let go of
-            // here, and end with the server's timeout.
+        if locks.len() >= MOST_LOCKS && !locks.contains_key(&key) {
+            // Editors open a few at a time: those left behind are let go
+            // of here, and end with the server's timeout.
             for (_, old) in locks.drain() {
                 if let Ok(at) = url::Url::parse(&old.href) {
-                    crate::sync::dav::locks::forget(&at, &old.token);
+                    dav::locks::forget(&at, &old.token);
                 }
             }
         }
-        locks.insert(uid.to_owned(), held);
+        locks.insert(key, held);
         let held: Vec<HeldLock> = locks.values().cloned().collect();
         drop(locks);
         self.write_kept_locks(&held);
     }
 
-    /// Forgets the lock `token` on `uid` here, and stops submitting it.
-    fn take_lock(&self, uid: &str, token: &str) {
+    /// Forgets the lock `token` on `item` here, and stops submitting it.
+    fn take_lock(&self, item: &EditItem, token: &str) {
+        self.forget_lock(&item.key(), token);
+    }
+
+    fn forget_lock(&self, key: &str, token: &str) {
         let mut locks = self.event_locks.lock().unwrap();
-        if let Some(held) = locks.get(uid).filter(|h| h.token == token) {
+        if let Some(held) = locks.get(key).filter(|h| h.token == token) {
             if let Ok(at) = url::Url::parse(&held.href) {
-                crate::sync::dav::locks::forget(&at, token);
+                dav::locks::forget(&at, token);
             }
-            locks.remove(uid);
+            locks.remove(key);
             let held: Vec<HeldLock> = locks.values().cloned().collect();
             drop(locks);
             self.write_kept_locks(&held);
         }
     }
 
-    /// The calendars event `uid` could also be shown in: its server's
-    /// others that take events and can be written, each saying whether
-    /// it's in it already. Empty where the event isn't on a CalDAV server.
-    pub fn event_bind_choices(&self, uid: &str) -> Vec<BindChoice> {
-        if uid.is_empty() {
-            return Vec::new();
-        }
-        if let Some(id) = self.route_event(uid) {
-            return self.in_calendar_source(&id, || self.event_bind_choices(uid));
-        }
-        if !self.calendar_server().is_some_and(|s| s.dav()) {
-            return Vec::new();
-        }
-        let events = self.cached_events();
-        let mut bindings = events.iter().filter(|s| s.event.uid == uid);
-        let Some(first) = bindings.next() else {
-            return Vec::new();
-        };
-        let Some(origin) = url::Url::parse(&first.href).ok().map(|u| u.origin()) else {
-            return Vec::new();
-        };
-        let bound: HashSet<&str> = std::iter::once(first)
-            .chain(bindings)
-            .map(|s| s.calendar.as_str())
-            .collect();
-        self.calendars()
-            .into_iter()
-            .filter(|c| {
-                c.href != first.calendar
-                    && c.writable
-                    && (c.components.is_empty() || c.components.iter().any(|k| k == "VEVENT"))
-                    && url::Url::parse(&c.href).is_ok_and(|u| u.origin() == origin)
-            })
-            .map(|c| BindChoice {
-                bound: bound.contains(c.href.as_str()),
-                href: c.href,
-                name: c.name,
-                color: c.color,
-            })
-            .collect()
+    /// The collections `item` could also be shown in or copied to: its
+    /// server's others that take it and can be written, each saying
+    /// whether it's in it already. Empty where it isn't on a CalDAV or
+    /// CardDAV server.
+    pub fn item_bind_choices(&self, item: &EditItem) -> Vec<BindChoice> {
+        self.within_item(item, || {
+            let Some((listing, others, collections)) = self.listings(item) else {
+                return Vec::new();
+            };
+            collections
+                .into_iter()
+                .filter(|c| c.href != listing.collection && same_origin(&c.href, &listing.href))
+                .map(|c| BindChoice {
+                    bound: others.iter().any(|o| o.collection == c.href),
+                    ..c
+                })
+                .collect()
+        })
     }
 
-    /// Shows event `uid` in `calendar` too (BIND), on the same CalDAV
-    /// server: the same event, in both. Returns it as listed there.
-    pub fn bind_event(&self, uid: &str, calendar: &str) -> Result<Stored> {
-        if let Some(id) = self.route_event(uid) {
-            return self.in_calendar_source(&id, || self.bind_event(uid, calendar));
-        }
-        let server = self
-            .calendar_server()
-            .filter(|s| s.dav())
-            .with_context(|| t!("sync-caldav-this-calendar-server-cant-show-one-event"))?;
-        let mut events = self.calendar_events();
-        if let Some(there) = events
+    /// The choice `collection` for `item` on its server, checked: one it
+    /// can be put in.
+    fn choice(item: &EditItem, place: &Place, collection: &str) -> Result<BindChoice> {
+        place
+            .collections
             .iter()
-            .find(|s| s.event.uid == uid && s.calendar == calendar)
-        {
-            return Ok(there.clone());
-        }
-        let stored = events
-            .iter()
-            .find(|s| s.event.uid == uid && !s.href.is_empty())
+            .find(|c| c.href == collection)
             .cloned()
-            .with_context(|| t!("manage-calendar-this-event-is-no-longer-in"))?;
+            .with_context(|| item.gone().to_owned())
+    }
+
+    /// Shows `item` in `collection` too (BIND), on the same server: the
+    /// same item, in both.
+    pub fn bind_item(&self, item: &EditItem, collection: &str) -> Result<()> {
+        self.within_item(item, || {
+            let place = self
+                .place(item)?
+                .with_context(|| item.cant_bind().to_owned())?;
+            if place.others.iter().any(|o| o.collection == collection) {
+                return Ok(());
+            }
+            Self::choice(item, &place, collection)?;
+            self.check_fits(item, collection)?;
+            let listed = dav::edit::bind(
+                &place.client,
+                &place.listing.href,
+                collection,
+                item.cant_bind(),
+            )?;
+            self.list_again(item, &place.listing, collection, listed, true)
+        })
+    }
+
+    /// Copies `item` to `collection` (COPY), on the same server: an item of
+    /// its own there, with the same UID, changed apart from then on.
+    pub fn copy_item(&self, item: &EditItem, collection: &str) -> Result<()> {
+        self.within_item(item, || {
+            let place = self
+                .place(item)?
+                .with_context(|| t!("manage-calendar-edits-this-cant-be-copied-here"))?;
+            ensure!(
+                !place.others.iter().any(|o| o.collection == collection),
+                t!("sync-dav-edit-that-collection-has-it-already")
+            );
+            Self::choice(item, &place, collection)?;
+            self.check_fits(item, collection)?;
+            let listed = dav::edit::copy(
+                &place.client,
+                &place.listing.href,
+                collection,
+                item.extension(),
+            )?;
+            self.list_again(item, &place.listing, collection, listed, false)
+        })
+    }
+
+    /// Takes `item` out of `collection` alone (UNBIND), where it is in
+    /// another of the server's collections too; its last one is left to
+    /// deleting it.
+    pub fn unbind_item(&self, item: &EditItem, collection: &str) -> Result<()> {
+        self.within_item(item, || {
+            let Some(place) = self.place(item)? else {
+                return Ok(());
+            };
+            let all: Vec<Listing> = std::iter::once(place.listing.clone())
+                .chain(place.others.iter().cloned())
+                .collect();
+            let Some(there) = all.iter().find(|l| l.collection == collection).cloned() else {
+                return Ok(());
+            };
+            // Only a binding of a resource bound elsewhere too: UNBIND of a
+            // separate copy (its resource's last binding) would delete it.
+            let rest: Vec<(&str, &str)> = all
+                .iter()
+                .filter(|l| l.href != there.href)
+                .map(|l| (l.href.as_str(), l.etag.as_str()))
+                .collect();
+            ensure!(
+                dav::edit::bindings(&place.client, (&there.href, &there.etag), &rest)
+                    .contains(&true),
+                item.only_one().to_owned()
+            );
+            // The lock was taken at that address: it goes with it.
+            if self.held_lock(item).is_some_and(|h| h.href == there.href) {
+                let _ = self.end_item_edit(item);
+            }
+            dav::edit::unbind(
+                &place.client,
+                &there.href,
+                collection,
+                t!("sync-caldav-this-event-has-no-resource-name"),
+            )?;
+            self.unlist(item, &there)
+        })
+    }
+
+    /// Checks `item` fits in calendar `collection` (RFC 4791 §5.2.4–§5.2.9):
+    /// an event or task within its limits. Notes and contacts have none
+    /// kept here.
+    fn check_fits(&self, item: &EditItem, collection: &str) -> Result<()> {
+        let stored = match item {
+            EditItem::Event(uid) => self.stored_event(uid),
+            EditItem::Task(uid) => self
+                .calendar_tasks()
+                .into_iter()
+                .find(|t| t.event.uid == *uid),
+            _ => return Ok(()),
+        };
+        let (Some(stored), Some(component)) = (stored, item.component()) else {
+            return Ok(());
+        };
         let target = self
             .calendars()
             .into_iter()
-            .find(|c| c.href == calendar)
-            .with_context(|| t!("manage-calendar-edits-that-calendar-is-no-longer-here"))?;
+            .find(|c| c.href == collection)
+            .with_context(|| item.gone().to_owned())?;
         ensure!(
-            target.writable
-                && (target.components.is_empty()
-                    || target.components.iter().any(|k| k == "VEVENT")),
-            t!("manage-calendar-edits-that-calendar-cant-take-events")
+            target.writable && takes(&target.components, component),
+            if matches!(item, EditItem::Task(_)) {
+                t!("manage-calendar-edits-that-calendar-cant-take-tasks")
+            } else {
+                t!("manage-calendar-edits-that-calendar-cant-take-events")
+            }
         );
-        caldav::check_limits(&target.limits, &stored)?;
-        let bound = caldav::bind_event(
-            &server,
-            &self.calendar_password()?,
-            self.calendar_tls(&server)?,
-            &stored,
-            calendar,
-        )?;
-        events.push(bound.clone());
-        self.save_events(events)?;
-        Ok(bound)
+        caldav::check_limits(&target.limits, &stored)
     }
 
-    /// Takes event `uid` out of `calendar` alone (UNBIND), where it is in
-    /// another of the server's calendars too; its last one is left to
-    /// deleting it.
-    pub fn unbind_event(&self, uid: &str, calendar: &str) -> Result<()> {
-        if let Some(id) = self.route_event(uid) {
-            return self.in_calendar_source(&id, || self.unbind_event(uid, calendar));
-        }
-        let server = self
-            .calendar_server()
-            .filter(|s| s.dav())
-            .with_context(|| t!("sync-caldav-this-calendar-server-cant-show-one-event"))?;
-        let mut events = self.calendar_events();
-        let Some(there) = events
-            .iter()
-            .find(|s| s.event.uid == uid && s.calendar == calendar)
-            .cloned()
-        else {
-            return Ok(());
+    /// Keeps `item` as listed in `collection` too, after it was bound
+    /// (`same`: the same resource) or copied there.
+    fn list_again(
+        &self,
+        item: &EditItem,
+        from: &Listing,
+        collection: &str,
+        listed: dav::edit::Listed,
+        same: bool,
+    ) -> Result<()> {
+        let tag = |new: String, old: &str| {
+            if new.is_empty() && same {
+                old.to_owned()
+            } else {
+                new
+            }
         };
-        // Only a binding of a resource bound elsewhere too: UNBIND of a
-        // separate copy (its resource's last binding) would delete it.
-        let others: Vec<Stored> = events
-            .iter()
-            .filter(|s| s.event.uid == uid && !s.href.is_empty() && s.href != there.href)
-            .cloned()
-            .collect();
-        let password = self.calendar_password()?;
-        ensure!(
-            caldav::bindings_of(
-                &server,
-                &password,
-                self.calendar_tls(&server)?,
-                &there,
-                &others
-            )
-            .contains(&true),
-            t!("manage-calendar-edits-this-is-the-only-calendar")
-        );
-        // The lock was taken at that address: it goes with it.
-        if self.held_lock(uid).is_some_and(|h| h.href == there.href) {
-            let _ = self.end_event_edit(uid);
+        let etag = tag(listed.etag, &from.etag);
+        match item {
+            EditItem::Event(uid) | EditItem::Task(uid) => {
+                let task = matches!(item, EditItem::Task(_));
+                let mut all = if task {
+                    self.calendar_tasks()
+                } else {
+                    self.calendar_events()
+                };
+                let first = all
+                    .iter()
+                    .find(|s| s.event.uid == *uid && s.href == from.href)
+                    .cloned()
+                    .with_context(|| item.missing().to_owned())?;
+                all.push(Stored {
+                    calendar: collection.to_owned(),
+                    href: listed.href,
+                    etag,
+                    schedule_tag: tag(listed.schedule_tag, &first.schedule_tag),
+                    ..first
+                });
+                if task {
+                    self.keep_tasks(all)
+                } else {
+                    self.save_events(all)
+                }
+            }
+            EditItem::Note { notebook, uid } => {
+                let note = self
+                    .user_note(notebook, uid)
+                    .with_context(|| t!("manage-calendar-edits-this-note-is-no-longer-here"))?;
+                let there = crate::manage::backend::journal::UserNote {
+                    notebook: collection.to_owned(),
+                    href: listed.href,
+                    etag,
+                    waiting: false,
+                    ..note
+                };
+                self.store.save_journal_note(
+                    collection,
+                    uid,
+                    there.changed(),
+                    crate::manage::store::JournalState::Clean,
+                    &serde_json::to_string(&there)?,
+                )
+            }
+            EditItem::Card(uid) => {
+                let mut cards = self.contacts();
+                let first = cards
+                    .iter()
+                    .find(|c| c.uid == *uid && c.href == from.href)
+                    .cloned()
+                    .with_context(|| item.missing().to_owned())?;
+                cards.push(crate::sync::carddav::Card {
+                    href: listed.href,
+                    etag,
+                    ..first
+                });
+                self.keep_contacts(&cards)
+            }
         }
-        caldav::unbind_event(&server, &password, self.calendar_tls(&server)?, &there)?;
-        events.retain(|s| !(s.event.uid == uid && s.calendar == calendar));
-        self.save_events(events)
+    }
+
+    /// Forgets `item`'s listing `there`, taken out of its collection.
+    fn unlist(&self, item: &EditItem, there: &Listing) -> Result<()> {
+        match item {
+            EditItem::Event(uid) => {
+                let mut events = self.calendar_events();
+                events.retain(|s| !(s.event.uid == *uid && s.href == there.href));
+                self.save_events(events)
+            }
+            EditItem::Task(uid) => {
+                let mut tasks = self.calendar_tasks();
+                tasks.retain(|s| !(s.event.uid == *uid && s.href == there.href));
+                self.keep_tasks(tasks)
+            }
+            EditItem::Note { uid, .. } => self.store.remove_journal_note(&there.collection, uid),
+            EditItem::Card(uid) => {
+                let mut cards = self.contacts();
+                cards.retain(|c| !(c.uid == *uid && c.href == there.href));
+                self.keep_contacts(&cards)
+            }
+        }
+    }
+
+    /// Opens event `uid` for editing on its server (`begin_item_edit`).
+    #[cfg(test)]
+    pub fn begin_event_edit(&self, uid: &str) -> Result<EditSession> {
+        self.begin_item_edit(&EditItem::Event(uid.to_owned()))
+    }
+    /// `refresh_item_lock` for event `uid`.
+    #[cfg(test)]
+    pub fn refresh_event_lock(&self, uid: &str) -> Result<EditLock> {
+        self.refresh_item_lock(&EditItem::Event(uid.to_owned()))
+    }
+    /// `end_item_edit` for event `uid`.
+    pub fn end_event_edit(&self, uid: &str) -> Result<()> {
+        self.end_item_edit(&EditItem::Event(uid.to_owned()))
+    }
+    /// `yield_item_lock` for event `uid`.
+    pub(super) fn yield_event_lock(&self, uid: &str, keeping: Option<&str>) {
+        self.yield_item_lock(&EditItem::Event(uid.to_owned()), keeping)
+    }
+    /// The calendars event `uid` could also be shown in (`item_bind_choices`).
+    #[cfg(test)]
+    pub fn event_bind_choices(&self, uid: &str) -> Vec<BindChoice> {
+        self.item_bind_choices(&EditItem::Event(uid.to_owned()))
+    }
+    /// Shows event `uid` in `calendar` too (BIND), on the same CalDAV
+    /// server: the same event, in both. Returns it as listed there.
+    #[cfg(test)]
+    pub fn bind_event(&self, uid: &str, calendar: &str) -> Result<Stored> {
+        let item = EditItem::Event(uid.to_owned());
+        if let Some(there) = self.within_item(&item, || {
+            self.calendar_events()
+                .into_iter()
+                .find(|s| s.event.uid == uid && s.calendar == calendar)
+        }) {
+            return Ok(there);
+        }
+        self.bind_item(&item, calendar)?;
+        self.within_item(&item, || {
+            self.calendar_events()
+                .into_iter()
+                .find(|s| s.event.uid == uid && s.calendar == calendar)
+        })
+        .with_context(|| t!("manage-calendar-this-event-is-no-longer-in"))
+    }
+    /// Takes event `uid` out of `calendar` alone (`unbind_item`).
+    #[cfg(test)]
+    pub fn unbind_event(&self, uid: &str, calendar: &str) -> Result<()> {
+        self.unbind_item(&EditItem::Event(uid.to_owned()), calendar)
     }
 }
 
-/// Whether `href` is a CalDAV server's address (rather than a JMAP or
-/// other API's id).
+/// Whether `server` is a CardDAV server's own (not a mail account's API,
+/// a directory or Pinal's sealed contacts).
+fn carddav_server(server: &carddav::Server) -> bool {
+    server.ldap.is_none()
+        && [
+            &server.jmap_account,
+            &server.graph_account,
+            &server.ews_account,
+            &server.google_account,
+            &server.proton_account,
+            &server.tuta_account,
+            &server.pinal_account,
+        ]
+        .iter()
+        .all(|a| a.is_empty())
+}
+
+/// Whether `href` is a CalDAV or CardDAV server's address (rather than a
+/// JMAP or other API's id).
 fn dav_url(href: &str) -> bool {
     url::Url::parse(href).is_ok_and(|u| matches!(u.scheme(), "https" | "http"))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::sync::caldav::Calendar;
-    use crate::sync::ical::Event;
-
-    /// A backend with a CalDAV server at `base`, its calendars Home and
-    /// Work, and event "a" in Home.
-    fn backend(base: &str) -> Result<(Backend, std::path::PathBuf)> {
-        let path = std::env::temp_dir().join(format!("picacho-edits-{}", uuid::Uuid::new_v4()));
-        let mut b = Backend::new(Arc::new(Store::open(&path)?));
-        b.test_secret = Some(Secret {
-            password: "secret".into(),
-            ..Default::default()
-        });
-        b.store.set_preference(
-            "calendar_server",
-            &serde_json::to_string(&caldav::Server {
-                url: base.to_owned(),
-                user: "ana".into(),
-                ..Default::default()
-            })?,
-        )?;
-        let calendar = |name: &str| Calendar {
-            href: format!("{base}/{}/", name.to_lowercase()),
-            name: name.into(),
-            writable: true,
-            ..Default::default()
-        };
-        b.store.set_preference(
-            "calendars",
-            &serde_json::to_string(&[calendar("Home"), calendar("Work")])?,
-        )?;
-        b.save_events(vec![Stored {
-            event: Event {
-                uid: "a".into(),
-                summary: "Lunch".into(),
-                start: 1_800_000_000,
-                end: 1_800_003_600,
-                utc: true,
-                ..Default::default()
-            },
-            calendar: format!("{base}/home/"),
-            href: format!("{base}/home/a.ics"),
-            etag: "\"1\"".into(),
-            ..Default::default()
-        }])?;
-        Ok((b, path))
-    }
-
-    fn lock_answer(token: &str, seconds: u32) -> String {
-        format!(
-            "<d:prop xmlns:d=\"DAV:\"><d:lockdiscovery><d:activelock><d:locktype><d:write/></d:locktype><d:lockscope><d:exclusive/></d:lockscope><d:timeout>Second-{seconds}</d:timeout><d:locktoken><d:href>{token}</d:href></d:locktoken></d:activelock></d:lockdiscovery></d:prop>"
-        )
-    }
-
-    /// RFC 4918 §9.10: an event opened in the editor is locked, the lock
-    /// submitted with its save and refreshed; one the server lost is no
-    /// longer submitted, and someone else's is said.
-    #[test]
-    fn an_event_being_edited_is_locked_on_its_server() -> Result<()> {
-        let puts = std::sync::atomic::AtomicUsize::new(0);
-        let (port, server) = crate::sync::dav::test_server(8, move |method, path, body| {
-            let lower = body.to_ascii_lowercase();
-            match (method, path) {
-                ("OPTIONS", "/home/") => ("200 OK", "DAV: 1, 2, 3, bind, calendar-access".into()),
-                ("LOCK", "/home/a.ics") if lower.contains("if: (<urn:uuid:t1>)") => {
-                    assert!(lower.contains("timeout: second-300"), "{body}");
-                    ("200 OK", lock_answer("urn:uuid:t1", 300))
-                }
-                ("LOCK", "/home/a.ics") => {
-                    assert!(body.contains("<d:owner>Picacho (ana)</d:owner>"), "{body}");
-                    assert!(body.contains("<d:exclusive/>"), "{body}");
-                    ("200 OK", lock_answer("urn:uuid:t1", 120))
-                }
-                ("PUT", "/home/a.ics") => {
-                    let n = puts.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let submitted = lower.contains("if: <http://127.0.0.1:")
-                        && lower.contains("/home/a.ics> (<urn:uuid:t1>)");
-                    match n {
-                        0 => {
-                            assert!(submitted, "the lock goes with the save: {body}");
-                            ("204 No Content", String::new())
-                        }
-                        // The server lost the lock: its token fails the save…
-                        1 => {
-                            assert!(submitted, "{body}");
-                            ("412 Precondition Failed", String::new())
-                        }
-                        // …which goes again without it.
-                        _ => {
-                            assert!(!submitted, "{body}");
-                            ("204 No Content", String::new())
-                        }
-                    }
-                }
-                ("UNLOCK", "/home/a.ics") => {
-                    assert!(lower.contains("lock-token: <urn:uuid:t1>"), "{body}");
-                    ("409 Conflict", String::new())
-                }
-                ("LOCK", "/home/b.ics") => ("423 Locked", String::new()),
-                _ => ("404 Not Found", String::new()),
-            }
-        });
-        let base = format!("http://127.0.0.1:{port}");
-        let (b, path) = backend(&base)?;
-        let opened = b.begin_event_edit("a")?;
-        assert_eq!(
-            opened,
-            EditSession {
-                lock: EditLock::Held { seconds: 120 },
-                binds: true
-            }
-        );
-        let event = b.stored_event("a").unwrap().event;
-        b.save_event(event.clone(), None)?;
-        assert_eq!(b.refresh_event_lock("a")?, EditLock::Held { seconds: 300 });
-        b.save_event(event, None)?;
-        let href = url::Url::parse(&format!("{base}/home/a.ics"))?;
-        assert!(
-            crate::sync::dav::locks::held(&href).is_none(),
-            "a lost lock is no longer submitted"
-        );
-        // Released (the server had let it go already).
-        b.end_event_edit("a")?;
-        assert!(b.held_lock("a").is_none());
-        b.end_event_edit("a")?;
-        // Someone else's lock.
-        let mut events = b.calendar_events();
-        let mut other = events[0].clone();
-        other.event.uid = "b".into();
-        other.href = format!("{base}/home/b.ics");
-        events.push(other);
-        b.save_events(events)?;
-        assert_eq!(b.begin_event_edit("b")?.lock, EditLock::Taken);
-        // Nothing to lock for an event not on the server yet.
-        assert_eq!(b.begin_event_edit("")?, EditSession::NONE);
-        let seen: Vec<String> = server
-            .join()
-            .unwrap()
-            .iter()
-            .map(|(m, p, _)| format!("{m} {p}"))
-            .collect();
-        assert_eq!(
-            seen,
-            [
-                "OPTIONS /home/",
-                "LOCK /home/a.ics",
-                "PUT /home/a.ics",
-                "LOCK /home/a.ics",
-                "PUT /home/a.ics",
-                "PUT /home/a.ics",
-                "UNLOCK /home/a.ics",
-                "LOCK /home/b.ics",
-            ]
-        );
-        drop(b);
-        std::fs::remove_dir_all(path)?;
-        Ok(())
-    }
-
-    /// RFC 5842: an event shown in a second calendar is the same resource
-    /// there, listed (and shown) once per calendar, taken out of one alone,
-    /// and deleted from both.
-    #[test]
-    fn an_event_is_shown_in_a_second_calendar_and_taken_out_of_it() -> Result<()> {
-        let found = |path: &str, rid: &str| {
-            format!(
-                "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>{path}</d:href><d:propstat><d:prop><d:getetag>\"1\"</d:getetag><d:resource-id><d:href>{rid}</d:href></d:resource-id></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>"
-            )
-        };
-        let (port, server) = crate::sync::dav::test_server(15, move |method, path, body| {
-            match (method, path) {
-                ("OPTIONS", _) => ("200 OK", "DAV: 1, 2, 3, bind, calendar-access".into()),
-                ("PROPFIND", "/home/a.ics") | ("PROPFIND", "/work/a.ics") => {
-                    ("207 Multi-Status", found(path, "urn:uuid:res-a"))
-                }
-                // A copy of its own in each, by the same UID.
-                ("PROPFIND", "/home/c.ics") => ("207 Multi-Status", found(path, "urn:uuid:res-c1")),
-                ("PROPFIND", "/work/c.ics") => ("207 Multi-Status", found(path, "urn:uuid:res-c2")),
-                ("DELETE", "/home/c.ics") => ("204 No Content", String::new()),
-                ("BIND", "/work/") => {
-                    assert!(body.contains("<d:segment>a.ics</d:segment>"), "{body}");
-                    assert!(body.contains("/home/a.ics</d:href>"), "{body}");
-                    ("201 Created", String::new())
-                }
-                ("UNBIND", "/work/") => {
-                    assert!(body.contains("<d:segment>a.ics</d:segment>"), "{body}");
-                    ("200 OK", String::new())
-                }
-                ("DELETE", "/home/a.ics") | ("DELETE", "/work/a.ics") => {
-                    ("204 No Content", String::new())
-                }
-                _ => ("404 Not Found", String::new()),
-            }
-        });
-        let base = format!("http://127.0.0.1:{port}");
-        let (b, path) = backend(&base)?;
-        let work = format!("{base}/work/");
-        let choices = b.event_bind_choices("a");
-        assert_eq!(
-            choices
-                .iter()
-                .map(|c| (c.name.as_str(), c.bound))
-                .collect::<Vec<_>>(),
-            [("Work", false)]
-        );
-        let bound = b.bind_event("a", &work)?;
-        assert_eq!(bound.href, format!("{work}a.ics"));
-        assert_eq!(bound.etag, "\"1\"");
-        assert!(b.event_bind_choices("a")[0].bound);
-        assert_eq!(b.calendar_events().len(), 2);
-        // Shown once, though in both calendars.
-        assert_eq!(b.agenda(1_799_990_000, 1_800_010_000).len(), 1);
-        // Already there: nothing asked.
-        b.bind_event("a", &work)?;
-        // Another server's calendar can't hold it.
-        assert!(b.bind_event("a", "https://elsewhere.example/cal/").is_err());
-        b.unbind_event("a", &work)?;
-        assert_eq!(b.calendar_events().len(), 1);
-        assert!(
-            b.unbind_event("a", &format!("{base}/home/")).is_err(),
-            "its last calendar is left to deleting it"
-        );
-        b.bind_event("a", &work)?;
-        b.delete_event("a")?;
-        assert!(b.calendar_events().is_empty());
-        // Separate copies: deleting one leaves the other, and neither is
-        // taken out of its calendar as a binding.
-        let copy = |calendar: &str| Stored {
-            event: Event {
-                uid: "c".into(),
-                summary: "Copy".into(),
-                start: 1_800_000_000,
-                end: 1_800_003_600,
-                ..Default::default()
-            },
-            calendar: format!("{base}/{calendar}/"),
-            href: format!("{base}/{calendar}/c.ics"),
-            etag: format!("\"{calendar}\""),
-            ..Default::default()
-        };
-        b.save_events(vec![copy("home"), copy("work")])?;
-        b.delete_event("c")?;
-        let left: Vec<String> = b.calendar_events().into_iter().map(|s| s.href).collect();
-        assert_eq!(left, [format!("{base}/work/c.ics")]);
-        let seen: Vec<String> = server
-            .join()
-            .unwrap()
-            .iter()
-            .map(|(m, p, _)| format!("{m} {p}"))
-            .collect();
-        assert_eq!(
-            seen,
-            [
-                "BIND /work/",
-                "PROPFIND /work/a.ics",
-                // Taken out of Work: a binding, by resource-id.
-                "OPTIONS /work/a.ics",
-                "PROPFIND /work/a.ics",
-                "PROPFIND /home/a.ics",
-                "UNBIND /work/",
-                "BIND /work/",
-                "PROPFIND /work/a.ics",
-                // Deleted: both bindings.
-                "PROPFIND /home/a.ics",
-                "PROPFIND /work/a.ics",
-                "DELETE /home/a.ics",
-                "DELETE /work/a.ics",
-                "PROPFIND /home/c.ics",
-                "PROPFIND /work/c.ics",
-                "DELETE /home/c.ics",
-            ]
-        );
-        drop(b);
-        std::fs::remove_dir_all(path)?;
-        Ok(())
-    }
-
-    /// Locks are released when Picacho quits, and those a Picacho that
-    /// ended without releasing them left are released at the next launch.
-    #[test]
-    fn locks_left_behind_are_released() -> Result<()> {
-        let (port, server) = crate::sync::dav::test_server(4, |method, path, body| {
-            let lower = body.to_ascii_lowercase();
-            match (method, path) {
-                ("UNLOCK", "/home/a.ics") if lower.contains("lock-token: <urn:uuid:old>") => {
-                    ("204 No Content", String::new())
-                }
-                ("OPTIONS", "/home/") => ("200 OK", "DAV: 1, 2, calendar-access".into()),
-                ("LOCK", "/home/a.ics") => ("200 OK", lock_answer("urn:uuid:new", 300)),
-                ("UNLOCK", "/home/a.ics") if lower.contains("lock-token: <urn:uuid:new>") => {
-                    ("204 No Content", String::new())
-                }
-                _ => ("404 Not Found", String::new()),
-            }
-        });
-        let base = format!("http://127.0.0.1:{port}");
-        let (b, path) = backend(&base)?;
-        let left = HeldLock {
-            source: String::new(),
-            href: format!("{base}/home/a.ics"),
-            token: "urn:uuid:old".into(),
-        };
-        // A token unsafe in a header, kept by mistake, is never sent.
-        let unsafe_token = HeldLock {
-            token: "urn:a>b".into(),
-            ..left.clone()
-        };
-        b.store
-            .set_preference(HELD_LOCKS, &serde_json::to_string(&[left, unsafe_token])?)?;
-        b.release_leftover_event_locks();
-        assert!(b.kept_locks().is_empty());
-        assert_eq!(
-            b.begin_event_edit("a")?.lock,
-            EditLock::Held { seconds: 300 }
-        );
-        assert_eq!(b.kept_locks().len(), 1, "kept in case Picacho ends");
-        let b = Arc::new(b);
-        b.release_event_locks();
-        assert!(b.kept_locks().is_empty());
-        assert!(b.held_lock("a").is_none());
-        let seen: Vec<String> = server
-            .join()
-            .unwrap()
-            .iter()
-            .map(|(m, p, _)| format!("{m} {p}"))
-            .collect();
-        assert_eq!(
-            seen,
-            [
-                "UNLOCK /home/a.ics",
-                "OPTIONS /home/",
-                "LOCK /home/a.ics",
-                "UNLOCK /home/a.ics"
-            ]
-        );
-        drop(b);
-        std::fs::remove_dir_all(path)?;
-        Ok(())
-    }
-
-    #[test]
-    fn the_lock_owner_names_the_account() {
-        let named = caldav::Server {
-            user: "ana@example.org".into(),
-            ..Default::default()
-        };
-        assert_eq!(lock_owner(&named), "Picacho (ana@example.org)");
-        assert_eq!(lock_owner(&caldav::Server::default()), "Picacho");
-    }
-}
+#[path = "calendar_edits_tests.rs"]
+mod tests;

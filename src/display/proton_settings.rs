@@ -3,8 +3,9 @@
 //! mail settings, Scribe, folder and label colours, labels renamed and
 //! deleted, newsletter subscriptions and Easy Switch imports), Tuta's
 //! shared mailboxes in a Tuta account's Settings, and in the reader, when
-//! a Proton message deletes itself, taking back one Proton holds to send
-//! later, and opening a password-protected message sent through Proton.
+//! a Proton message deletes itself, taking back one Proton or Tuta holds
+//! to send later, and opening a password-protected message sent through
+//! Proton or Tuta.
 use super::*;
 use crate::manage::backend::proton_extras::{self as px, ProtonExtras, ProtonSetting};
 use crate::manage::label_colors as lc;
@@ -45,8 +46,8 @@ pub(super) struct ProtonUi {
     /// When open messages delete themselves, by row id, once asked.
     pub expiry: HashMap<String, Option<i64>>,
     /// Each open message's link to a password-protected message, once
-    /// looked for.
-    pub eo_links: RefCell<HashMap<String, Option<String>>>,
+    /// looked for, and whether it is Tuta's (else Proton's).
+    pub eo_links: RefCell<HashMap<String, Option<(String, bool)>>>,
     pub eo_opening: bool,
     /// A Tuta account's shared mailboxes, or why they couldn't be read.
     pub tuta_shared: HashMap<String, Result<Vec<SharedMailbox>, String>>,
@@ -132,7 +133,10 @@ pub(super) enum ProtonAction {
     SendAsShared(String, String),
     /// Opens a password-protected message's link with the password typed.
     OpenEo(String),
-    /// Takes back a message Proton holds to send later (its row id).
+    /// Opens the link to a password-protected message sent through Tuta
+    /// with the password typed: the link, and when its message came.
+    OpenTutaExternal(String, i64),
+    /// Takes back a message Proton or Tuta holds to send later (its row id).
     CancelScheduled(String),
     /// Messages stop deleting themselves (the row's id).
     KeepMessage(String),
@@ -481,7 +485,8 @@ impl MailApp {
                     },
                 );
             }
-            ProtonAction::OpenEo(link) => self.open_eo(link, w, cx),
+            ProtonAction::OpenEo(link) => self.open_eo(link, None, w, cx),
+            ProtonAction::OpenTutaExternal(link, near) => self.open_eo(link, Some(near), w, cx),
             ProtonAction::CancelScheduled(row) => {
                 let Some(m) = self.selected_ref().filter(|m| m.id == row).cloned() else {
                     return;
@@ -491,7 +496,13 @@ impl MailApp {
                 };
                 self.task(
                     cx,
-                    move |b| b.proton_cancel_scheduled(&a, &m),
+                    move |b| {
+                        if a.tuta() {
+                            b.tuta_cancel_scheduled(&a, &m)
+                        } else {
+                            b.proton_cancel_scheduled(&a, &m)
+                        }
+                    },
                     move |this, result, cx| match result {
                         Ok(()) => {
                             this.notice(t!("proton-extras-taken-back"), false, cx);
@@ -526,8 +537,15 @@ impl MailApp {
     }
 
     /// Opens a password-protected message in a window of its own, with the
-    /// password typed; nothing of it is kept.
-    fn open_eo(&mut self, link: String, w: &mut Window, cx: &mut Context<Self>) {
+    /// password typed; nothing of it is kept. `tuta_near`: the link is
+    /// Tuta's, sent about the message nearest that time.
+    fn open_eo(
+        &mut self,
+        link: String,
+        tuta_near: Option<i64>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let password = Self::value(&self.proton_ui.eo_password, cx);
         if password.is_empty() || self.proton_ui.eo_opening {
             return;
@@ -540,7 +558,10 @@ impl MailApp {
                 .background_executor()
                 .spawn(async move {
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        let raw = Backend::open_proton_eo(&link, &password)?;
+                        let raw = match tuta_near {
+                            Some(near) => Backend::open_tuta_external(&link, &password, near)?,
+                            None => Backend::open_proton_eo(&link, &password)?,
+                        };
                         let mut account = Account::new(Provider::Imap);
                         account.id = String::new();
                         crate::sync::mime::parse_message(
@@ -644,7 +665,14 @@ impl MailApp {
             .accounts
             .iter()
             .any(|a| *a.id == *m.account && a.provider == Provider::Proton);
-        if proton && m.folder == Folder::Other && &*m.remote_folder == "Scheduled" {
+        let tuta_scheduled = self
+            .accounts
+            .iter()
+            .find(|a| *a.id == *m.account)
+            .is_some_and(|a| crate::manage::backend::tuta_send::is_scheduled_row(a, m));
+        if tuta_scheduled
+            || (proton && m.folder == Folder::Other && &*m.remote_folder == "Scheduled")
+        {
             let back = self.button(
                 "proton-take-back",
                 t!("proton-extras-take-back"),
@@ -658,7 +686,11 @@ impl MailApp {
                     "proton-scheduled",
                     "clock",
                     BannerStyle::Outlined,
-                    t!("proton-extras-scheduled"),
+                    if tuta_scheduled {
+                        t!("proton-extras-tuta-scheduled")
+                    } else {
+                        t!("proton-extras-scheduled")
+                    },
                     [back.into_any_element()],
                 )
                 .into_any_element(),
@@ -676,14 +708,20 @@ impl MailApp {
             links
                 .entry(m.id.clone())
                 .or_insert_with(|| {
+                    let proton = |text: &str| px::eo_link(text).map(|l| (l, false));
+                    let tuta = |text: &str| {
+                        crate::sync::tuta::sending::external_link(text).map(|l| (l, true))
+                    };
                     m.html
                         .as_deref()
-                        .and_then(px::eo_link)
-                        .or_else(|| m.body.as_deref().and_then(px::eo_link))
+                        .and_then(proton)
+                        .or_else(|| m.body.as_deref().and_then(proton))
+                        .or_else(|| m.html.as_deref().and_then(tuta))
+                        .or_else(|| m.body.as_deref().and_then(tuta))
                 })
                 .clone()
         };
-        if let Some(link) = link {
+        if let Some((link, tuta)) = link {
             let field = div().w(px(180.)).child(field(
                 Input::new(self.proton_ui.eo_password.shown(cx)),
                 c,
@@ -693,7 +731,11 @@ impl MailApp {
                 "proton-eo-open",
                 t!("proton-extras-eo-open"),
                 "lock",
-                Action::Proton(ProtonAction::OpenEo(link)),
+                Action::Proton(if tuta {
+                    ProtonAction::OpenTutaExternal(link, m.date)
+                } else {
+                    ProtonAction::OpenEo(link)
+                }),
                 true,
                 cx,
             );

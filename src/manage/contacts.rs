@@ -12,6 +12,8 @@ use crate::sync::carddav::{self, Card};
 
 #[path = "ldap_contacts.rs"]
 pub(crate) mod ldap_contacts;
+#[path = "tuta_list_shares.rs"]
+mod tuta_list_shares;
 
 /// The cards, as JSON.
 const CARDS: &str = "contacts";
@@ -115,7 +117,7 @@ impl Backend {
     }
     /// Outside any source: the one that has card `uid`, else where new
     /// contacts go. `None` within one already.
-    fn route_card(&self, uid: &str) -> Option<String> {
+    pub(super) fn route_card(&self, uid: &str) -> Option<String> {
         if within_one() {
             return None;
         }
@@ -197,6 +199,10 @@ impl Backend {
             .flat_map(|id| self.in_contacts_source(&id, || self.contacts()))
             .collect()
     }
+    /// Keeps `cards` as the contacts source worked in's (`calendar_edits`).
+    pub(super) fn keep_contacts(&self, cards: &[Card]) -> Result<()> {
+        self.save_contacts(cards)
+    }
     fn save_contacts(&self, cards: &[Card]) -> Result<()> {
         // Outside any source, every source's cards would be read together
         // and written into the first.
@@ -229,11 +235,15 @@ impl Backend {
         if let Some(s) = &self.test_secret {
             return Ok(s.password.clone());
         }
-        // Signed in as a mail account is, as for calendars.
-        if let Some(server) = self.contacts_server()
-            && !server.mail_account.is_empty()
-        {
-            return self.mail_account_secret(&server.mail_account);
+        // Signed in as a mail account is, or in the browser, as for
+        // calendars.
+        if let Some(server) = self.contacts_server() {
+            if !server.mail_account.is_empty() {
+                return self.mail_account_secret(&server.mail_account);
+            }
+            if server.bearer {
+                return self.dav_access_token(&key(PASSWORD));
+            }
         }
         store::read_secret_text(&key(PASSWORD))?
             .with_context(|| t!("manage-contacts-the-contacts-servers-password-is-missing"))
@@ -273,6 +283,55 @@ impl Backend {
         if crate::sync::ldap::is_ldap(&server.url) {
             return self.connect_ldap_contacts(&server.url, &server.user, password, false);
         }
+        server.bearer = false;
+        self.connect_contacts_keeping(server, password, password)
+    }
+    /// Signs in to a CardDAV server in the browser (OAuth 2.0, as
+    /// `connect_calendar_in_browser`), then reads its address books as
+    /// `connect_contacts` does, sending the access token as Bearer.
+    pub fn connect_contacts_in_browser(
+        &self,
+        url: &str,
+        user: &str,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<usize> {
+        if let Some(id) = self.route_first_book() {
+            return self
+                .in_contacts_source(&id, || self.connect_contacts_in_browser(url, user, cancel));
+        }
+        ensure!(
+            !crate::sync::ldap::is_ldap(url),
+            t!(
+                "sync-oauth-dav-doesnt-offer-browser-sign-in",
+                host = url.trim()
+            )
+        );
+        let server = carddav::Server {
+            url: url.trim().to_owned(),
+            user: user.trim().to_owned(),
+            bearer: true,
+            ..Default::default()
+        };
+        let tokens = crate::sync::oauth::dav::sign_in(
+            &server.url,
+            "carddav",
+            self.contacts_tls(&server)?,
+            "",
+            &server.user,
+            cancel,
+        )?;
+        let access = tokens.access_token.clone();
+        self.connect_contacts_keeping(server, &access, &tokens.to_text()?)
+    }
+    /// `connect_contacts` for a CardDAV server, signing in with `password`
+    /// and keeping `kept` in the keychain: the password, or a browser
+    /// sign-in's tokens.
+    fn connect_contacts_keeping(
+        &self,
+        mut server: carddav::Server,
+        password: &str,
+        kept: &str,
+    ) -> Result<usize> {
         let fetched = carddav::fetch_changes(&server, password, self.contacts_tls(&server)?, &[])?;
         let cards = fetched.cards;
         server.book = fetched.book;
@@ -280,10 +339,13 @@ impl Backend {
         server.vcard4 = fetched.vcard4;
         server.max_size = fetched.max_size;
         server.books = fetched.books;
+        server.directories = fetched.directories;
         #[cfg(not(test))]
         if server.mail_account.is_empty() {
-            store::write_secret_text(&key(PASSWORD), password)?;
+            store::write_secret_text(&key(PASSWORD), kept)?;
         }
+        #[cfg(test)]
+        let _ = kept;
         self.set_card_pref(SERVER, &serde_json::to_string(&server)?)?;
         self.replace_server_cards(cards)
     }
@@ -355,7 +417,7 @@ impl Backend {
         self.sync_contacts()
     }
     /// The Exchange account contacts come from, if they come from one.
-    fn contacts_ews(&self, server: &carddav::Server) -> Result<Option<Account>> {
+    pub(super) fn contacts_ews(&self, server: &carddav::Server) -> Result<Option<Account>> {
         if server.ews_account.is_empty() {
             return Ok(None);
         }
@@ -368,7 +430,7 @@ impl Backend {
         ))
     }
     /// The Graph account contacts come from, if they come from one.
-    fn contacts_graph(&self, server: &carddav::Server) -> Result<Option<Account>> {
+    pub(super) fn contacts_graph(&self, server: &carddav::Server) -> Result<Option<Account>> {
         if server.graph_account.is_empty() {
             return Ok(None);
         }
@@ -380,7 +442,7 @@ impl Backend {
                 .with_context(|| t!("manage-contacts-the-account-your-contacts-come-from"))?,
         ))
     }
-    fn with_graph_contacts<T>(
+    pub(super) fn with_graph_contacts<T>(
         &self,
         a: &Account,
         work: impl FnOnce(&crate::sync::graph::Session) -> Result<T>,
@@ -698,6 +760,9 @@ impl Backend {
                 false,
             )]);
         }
+        if let Some(a) = self.contacts_tuta(&server)? {
+            return Ok(self.tuta_books(&a));
+        }
         if !server.google_account.is_empty()
             || !server.proton_account.is_empty()
             || !server.tuta_account.is_empty()
@@ -883,7 +948,8 @@ impl Backend {
             .collect();
         for card in found {
             let listed = (card.href.starts_with(crate::sync::jscal::DIRECTORY_HREF)
-                || card.href.starts_with(crate::sync::google::DIRECTORY_HREF))
+                || card.href.starts_with(crate::sync::google::DIRECTORY_HREF)
+                || card.href.starts_with(carddav::DIRECTORY_HREF))
                 && card
                     .emails
                     .iter()
@@ -943,6 +1009,11 @@ impl Backend {
             server.ldap.is_none(),
             t!("manage-contacts-a-directory-is-read-only")
         );
+        if let Some(a) = self.contacts_tuta(&server)?
+            && crate::sync::tuta::lists::list_group(href).is_some()
+        {
+            return self.tuta_rename_list(&a, href, name.trim());
+        }
         ensure!(
             self.single_book(&server).is_none(),
             t!("manage-contacts-exchange-contacts-have-one-address-book")
@@ -983,6 +1054,11 @@ impl Backend {
             server.ldap.is_none(),
             t!("manage-contacts-a-directory-is-read-only")
         );
+        if let Some(a) = self.contacts_tuta(&server)?
+            && crate::sync::tuta::lists::list_group(href).is_some()
+        {
+            return self.tuta_delete_list(&a, href);
+        }
         ensure!(
             self.single_book(&server).is_none(),
             t!("manage-contacts-exchange-contacts-have-one-address-book")
@@ -1085,7 +1161,18 @@ impl Backend {
             return self.replace_server_cards(cards);
         }
         if let Some(a) = self.contacts_tuta(&server)? {
-            let cards = self.with_tuta_locked(&a, |s| s.contacts())?;
+            self.read_tuta_list_invitations(&a);
+            let (mut cards, lists) =
+                self.with_tuta_locked(&a, |s| Ok((s.contacts()?, s.contact_lists())))?;
+            // The contact lists as read before where they can't be read now.
+            match lists {
+                Ok(lists) => cards.extend(lists),
+                Err(_) => cards.extend(
+                    self.contacts()
+                        .into_iter()
+                        .filter(|c| crate::sync::tuta::lists::list_group(&c.href).is_some()),
+                ),
+            }
             return self.replace_server_cards(cards);
         }
         if let Some(a) = self.contacts_pinal(&server)? {
@@ -1177,12 +1264,14 @@ impl Backend {
             || server.vcard4 != fetched.vcard4
             || server.max_size != fetched.max_size
             || server.books != fetched.books
+            || server.directories != fetched.directories
         {
             server.book = fetched.book;
             server.states = fetched.states;
             server.vcard4 = fetched.vcard4;
             server.max_size = fetched.max_size;
             server.books = fetched.books;
+            server.directories = fetched.directories;
             self.set_card_pref(SERVER, &serde_json::to_string(&server)?)?;
         }
         self.replace_server_cards(fetched.cards)
@@ -1212,6 +1301,13 @@ impl Backend {
             .into_iter()
             .filter(|c| !from_server(c))
             .collect();
+        #[cfg(not(test))]
+        if self
+            .contacts_server()
+            .is_some_and(|s| s.bearer && s.mail_account.is_empty())
+        {
+            self.give_up_dav_tokens(&key(PASSWORD));
+        }
         self.save_contacts(&kept)?;
         self.set_card_pref(SERVER, "")?;
         self.set_card_pref(SYNCED, "")?;
@@ -1228,6 +1324,7 @@ impl Backend {
         if !id.is_empty() {
             self.clear_source_keys(&id, &[CARDS, SERVER, SYNCED, CLIENT_CERTIFICATE])?;
         }
+        self.forget_book_invitations(&id);
         Ok(())
     }
     /// Adds a contact, or saves changes to one (found by UID): on the
@@ -1301,7 +1398,8 @@ impl Backend {
                 if card.href.starts_with("graph-directory:")
                     || card.href.starts_with("ews-directory:")
                     || card.href.starts_with(crate::sync::google::DIRECTORY_HREF)
-                    || card.href.starts_with(crate::sync::jscal::DIRECTORY_HREF) =>
+                    || card.href.starts_with(crate::sync::jscal::DIRECTORY_HREF)
+                    || card.href.starts_with(carddav::DIRECTORY_HREF) =>
             {
                 Card {
                     href: String::new(),
@@ -1364,6 +1462,10 @@ impl Backend {
             return self.with_proton_contacts(&a, |s| s.save_contact(card));
         }
         if let Some(a) = self.contacts_tuta(server)? {
+            if super::tuta_lists::is_tuta_list(card) {
+                let addresses = self.tuta_list_addresses(card);
+                return self.with_tuta_locked(&a, |s| s.save_contact_list(card, &addresses));
+            }
             return self.with_tuta_locked(&a, |s| s.save_contact(card));
         }
         if let Some(a) = self.contacts_pinal(server)? {
@@ -1420,6 +1522,9 @@ impl Backend {
             return self.with_proton_contacts(&a, |s| s.delete_contact(card));
         }
         if let Some(a) = self.contacts_tuta(server)? {
+            if super::tuta_lists::is_tuta_list(card) {
+                return self.with_tuta_locked(&a, |s| s.delete_contact_list(card));
+            }
             return self.with_tuta_locked(&a, |s| s.delete_contact(card));
         }
         if let Some(a) = self.contacts_pinal(server)? {
@@ -1629,6 +1734,7 @@ impl Backend {
             && !card.href.starts_with("ews-directory:")
             && !card.href.starts_with(crate::sync::google::DIRECTORY_HREF)
             && !card.href.starts_with(crate::sync::jscal::DIRECTORY_HREF)
+            && !card.href.starts_with(carddav::DIRECTORY_HREF)
             && !card.href.starts_with("ldap:")
             && let Some(server) = self.contacts_server()
         {
@@ -1665,9 +1771,8 @@ impl Backend {
             );
             let bytes = std::fs::read(path)?;
             // vCard, CSV or LDIF, by the file's name or else what it holds.
-            let text = carddav::files::decode(&bytes);
-            let format = carddav::files::Format::of(path, &text);
-            added.extend(carddav::files::parse(&text, format));
+            let format = carddav::files::format_of(path, &bytes);
+            added.extend(carddav::files::parse_bytes(&bytes, format));
         }
         self.import_cards(added)
     }
@@ -1717,8 +1822,29 @@ impl Backend {
     /// (`.csv`, `.ldif`), else vCard. Returns how many cards it holds (a
     /// CSV file leaves groups out).
     pub fn export_contacts(&self, path: &std::path::Path) -> Result<usize> {
-        let cards = self.contacts();
         let format = carddav::files::Format::of_path(path).unwrap_or(carddav::files::Format::VCard);
+        self.export_contacts_as(path, format)
+    }
+    /// A contact's picture given by address (`carddav::photo`), fetched off
+    /// the caller's thread through this computer's trust settings; `None`
+    /// where `photo` isn't such an address.
+    pub fn fetch_contact_photo(
+        self: &std::sync::Arc<Self>,
+        photo: &str,
+    ) -> Option<futures::channel::oneshot::Receiver<Option<std::sync::Arc<Vec<u8>>>>> {
+        let url = carddav::photo::fetchable(photo)?;
+        let backend = self.clone();
+        Some(carddav::photo::request(url, move || {
+            backend.tls_connector_pub()
+        }))
+    }
+    /// Writes every card to one file as `format`, whatever its name.
+    pub fn export_contacts_as(
+        &self,
+        path: &std::path::Path,
+        format: carddav::files::Format,
+    ) -> Result<usize> {
+        let cards = self.contacts();
         std::fs::write(path, carddav::files::write(&cards, format))?;
         Ok(match format {
             carddav::files::Format::Csv => cards.iter().filter(|c| !c.group).count(),
@@ -1913,6 +2039,13 @@ impl Backend {
         if let Some(id) = self.route_first_book() {
             return self.in_contacts_source(&id, || self.shares_address_books());
         }
+        // Its contact lists, not its contacts (`tuta_list_shares`).
+        if self
+            .contacts_server()
+            .is_some_and(|s| !s.tuta_account.is_empty())
+        {
+            return true;
+        }
         match self.contacts_sharing() {
             Ok(SharedOn::Jmap(a)) => self.jmap_has_directory(&a.id),
             Ok(SharedOn::Google(a)) => self.google_delegates_contacts(&a),
@@ -1921,11 +2054,18 @@ impl Backend {
         }
     }
     /// The access address books may be given here: Google delegates
-    /// contacts whole (read & write); others read, or read and write.
+    /// contacts whole (read & write); Tuta's lists may also be shared on;
+    /// others read, or read and write.
     pub fn address_book_access(&self) -> Vec<crate::sync::dav::Access> {
         use crate::sync::dav::Access;
         if let Some(id) = self.route_first_book() {
             return self.in_contacts_source(&id, || self.address_book_access());
+        }
+        if self
+            .contacts_server()
+            .is_some_and(|s| !s.tuta_account.is_empty())
+        {
+            return vec![Access::Read, Access::ReadWrite, Access::Share];
         }
         match self.contacts_sharing() {
             Ok(super::calendar::SharedOn::Google(_)) => vec![Access::ReadWrite],
@@ -1943,6 +2083,9 @@ impl Backend {
         use super::calendar::SharedOn;
         if let Some(id) = self.route_first_book() {
             return self.in_contacts_source(&id, || self.find_contacts_people(text));
+        }
+        if let Some(a) = self.tuta_book_account()? {
+            return self.tuta_list_people(&a, text);
         }
         match self.contacts_sharing()? {
             SharedOn::Jmap(a) => {
@@ -1968,6 +2111,9 @@ impl Backend {
         use super::calendar::SharedOn;
         if let Some(id) = self.route_first_book() {
             return self.in_contacts_source(&id, || self.address_book_shares(href));
+        }
+        if let Some(a) = self.tuta_book_account()? {
+            return self.tuta_list_shares(&a, href);
         }
         match self.contacts_sharing()? {
             SharedOn::Jmap(a) => {
@@ -2016,6 +2162,9 @@ impl Backend {
             !principal.is_empty() && principal.len() <= super::calendar::MOST_PRINCIPAL,
             t!("manage-calendar-not-someone-to-share-with")
         );
+        if let Some(a) = self.tuta_book_account()? {
+            return self.tuta_share_list(&a, href, principal, access);
+        }
         match self.contacts_sharing()? {
             SharedOn::Jmap(a) => {
                 let id = jmap_book_id(href)?;
@@ -2124,6 +2273,43 @@ mod tests {
         assert_eq!(b.contacts().len(), 1);
         b.clear_imported_contacts()?;
         assert!(b.contacts().is_empty());
+        drop(b);
+        std::fs::remove_dir_all(path)?;
+        Ok(())
+    }
+
+    /// A vCard 2.1 file from a phone: each value in its CHARSET, kept as
+    /// 3.0; and every card written back out as 2.1.
+    #[test]
+    fn vcard21_files_are_imported_and_exported() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("picacho-contacts-{}", uuid::Uuid::new_v4()));
+        let b = Backend::new(Arc::new(Store::open(&path)?));
+        // No `.vcf`: found by what it holds.
+        let file = path.join("phone-backup");
+        let mut bytes =
+            b"BEGIN:VCARD\r\nVERSION:2.1\r\nN;CHARSET=ISO-8859-1:Mu\xF1oz;Jos\xE9\r\n".to_vec();
+        bytes.extend(b"TEL;CELL;PREF:+34 600\r\nEMAIL;INTERNET:jose@example.es\r\nEND:VCARD\r\n");
+        std::fs::write(&file, bytes)?;
+        assert_eq!(b.import_contacts(std::slice::from_ref(&file))?, 1);
+        let card = b.contacts().remove(0);
+        assert_eq!(card.name, "José Muñoz");
+        assert!(
+            card.vcard.contains("TEL;TYPE=CELL,PREF:+34 600"),
+            "{}",
+            card.vcard
+        );
+        let out = path.join("old-phone.vcf");
+        assert_eq!(
+            b.export_contacts_as(&out, carddav::files::Format::VCard21)?,
+            1
+        );
+        let written = std::fs::read_to_string(&out)?;
+        assert!(written.contains("VERSION:2.1\r\n"), "{written}");
+        assert!(written.contains("TEL;CELL;PREF:+34 600\r\n"), "{written}");
+        assert!(
+            written.contains("N;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:Mu=C3=B1oz;Jos=C3=A9"),
+            "{written}"
+        );
         drop(b);
         std::fs::remove_dir_all(path)?;
         Ok(())

@@ -259,6 +259,7 @@ fn a_reminder_tapped_opens_its_event_on_its_day_and_a_task_in_tasks(cx: &mut Tes
         action: Some(reminded.action()),
         join: None,
         link: None,
+        reminder: None,
     };
     let day = chrono::DateTime::from_timestamp(tomorrow, 0)
         .unwrap()

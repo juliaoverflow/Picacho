@@ -1,8 +1,10 @@
-//! Address books: vCard (RFC 6350, and the 3.0 cards most servers still
-//! keep) and CardDAV (RFC 6352), read and written through `dav`.
+//! Address books: vCard (RFC 6350, the 3.0 cards most servers still keep,
+//! and 2.1 files from phones and older apps, read as 3.0 by `vcard21`)
+//! and CardDAV (RFC 6352), read and written through `dav`.
 //!
 //! Picacho shows and edits a card's name, email addresses, phone numbers,
-//! postal addresses, birthday, photo, organization and note, and groups
+//! postal addresses (with their labels), birthday, photo, organization and
+//! note, the further properties of `fields`, and groups
 //! (vCard 4's `KIND:group` with `MEMBER`s, and Apple's
 //! `X-ADDRESSBOOKSERVER-KIND`/`-MEMBER`). A card read from a server keeps
 //! its original text, and an edit replaces only those properties in it,
@@ -10,10 +12,15 @@
 use crate::sync::{dav, jcal};
 use anyhow::{Result, bail, ensure};
 
+pub mod directory;
+pub mod fields;
 /// Address books as CSV and LDIF files.
 pub mod files;
+pub mod photo;
 mod share;
-pub use share::{book_shares, find_people, share_book};
+pub mod vcard21;
+pub use directory::{DIRECTORY_HREF, suggest};
+pub use share::{answer_invitation, book_shares, find_people, invitations, share_book};
 
 /// Someone in an address book.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -114,6 +121,136 @@ pub struct Card {
     /// them without naming them (`mailto:`, `https:`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contact_uris: Vec<String>,
+    /// The labels of addresses, numbers and postal addresses: (the value
+    /// in `emails`, `phones` or `addresses`, its TYPE values lowercase,
+    /// comma-joined and sorted, `pref` among them where it's preferred).
+    /// Values without labels have no entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub email_types: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub phone_types: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub address_types: Vec<(String, String)>,
+    /// FN in other languages (RFC 6350 §5.4: lines sharing the name's
+    /// ALTID): (LANGUAGE, name).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alt_names: Vec<(String, String)>,
+    /// KEY (RFC 6350 §6.8.1): public keys and certificates (OpenPGP's
+    /// `application/pgp-keys`, S/MIME's `application/pkix-cert`), each a
+    /// `data:` URI where the card holds it, else where it is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<String>,
+    /// LOGO and SOUND (RFC 6350 §6.6.3, §6.7.5), as `photo` is kept.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub logo: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sound: String,
+    /// GENDER (RFC 6350 §6.2.7): the sex (`M`, `F`, `O`, `N`, `U`; empty
+    /// where not said) and the gender identity, as text.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gender: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub gender_identity: String,
+    /// CATEGORIES (RFC 6350 §6.7.1): tags.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
+    /// ROLE (RFC 6350 §6.6.2): what they do where they work.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub role: String,
+    /// GEO (RFC 6350 §6.5.2): where they are, as a `geo:` URI.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub geo: String,
+    /// TZ (RFC 6350 §6.5.1): their time zone, a name (`Europe/Stockholm`),
+    /// an offset (`+01:00`) or a URI, as written.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tz: String,
+    /// LANG (RFC 6350 §6.4.4): languages to speak with them, the
+    /// preferred first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub langs: Vec<String>,
+    /// FBURL, CALURI and CALADRURI (RFC 6350 §6.9.1–§6.9.3): where their
+    /// free/busy and calendars are, and where invitations go.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fb_urls: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cal_uris: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cal_adr_uris: Vec<String>,
+    /// CLIENTPIDMAP (RFC 6350 §6.7.7): (source id, the URI of the app
+    /// that gave the card's PIDs). PIDs stay on their lines, and on a
+    /// line rewritten in place of another.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub client_pids: Vec<(String, String)>,
+    /// RFC 6715: EXPERTISE, HOBBY and INTEREST as (LEVEL, text), and
+    /// ORG-DIRECTORY's addresses.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub expertise: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hobbies: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interests: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub org_directories: Vec<String>,
+    /// JSPROP (RFC 9555 §3.3.1): JSContact properties vCard has no
+    /// property for, as (JSPTR, JSON text).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub js_props: Vec<(String, String)>,
+    /// Which of the card's properties were read into it from `vcard`:
+    /// `fields::MODEL` for every one above. A card kept from before
+    /// (0) has them read again before it's shown or written (`upgrade`).
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub model: u8,
+}
+
+fn is_zero_u8(n: &u8) -> bool {
+    *n == 0
+}
+
+/// Whether `card` was read from its vCard before the properties of
+/// `fields` were.
+fn stale(card: &Card) -> bool {
+    card.model < fields::MODEL && !card.vcard.is_empty()
+}
+
+/// The properties of `fields`, as `from` (the same card read again) has
+/// them.
+fn take_fields(card: &mut Card, from: &Card) {
+    card.email_types = from.email_types.clone();
+    card.phone_types = from.phone_types.clone();
+    card.address_types = from.address_types.clone();
+    card.alt_names = from.alt_names.clone();
+    card.keys = from.keys.clone();
+    card.logo = from.logo.clone();
+    card.sound = from.sound.clone();
+    card.gender = from.gender.clone();
+    card.gender_identity = from.gender_identity.clone();
+    card.categories = from.categories.clone();
+    card.role = from.role.clone();
+    card.geo = from.geo.clone();
+    card.tz = from.tz.clone();
+    card.langs = from.langs.clone();
+    card.fb_urls = from.fb_urls.clone();
+    card.cal_uris = from.cal_uris.clone();
+    card.cal_adr_uris = from.cal_adr_uris.clone();
+    card.client_pids = from.client_pids.clone();
+    card.expertise = from.expertise.clone();
+    card.hobbies = from.hobbies.clone();
+    card.interests = from.interests.clone();
+    card.org_directories = from.org_directories.clone();
+    card.js_props = from.js_props.clone();
+    card.model = fields::MODEL;
+}
+
+/// A card kept from before the properties of `fields` were read, with
+/// them read from its vCard now; others as they are.
+pub fn upgrade(card: &mut Card) {
+    if !stale(card) {
+        return;
+    }
+    match read_vcards(&vcard_text(card)).into_iter().next() {
+        Some(read) => take_fields(card, &read),
+        None => card.model = fields::MODEL,
+    }
 }
 
 impl Card {
@@ -121,16 +258,36 @@ impl Card {
     pub fn photo_bytes(&self) -> Option<Vec<u8>> {
         photo_data(&self.photo)
     }
+    /// The labels of `email`, as `email_types` keeps them.
+    pub fn email_types_of(&self, email: &str) -> &str {
+        fields::types_for(&self.email_types, email, |a, b| a.eq_ignore_ascii_case(b))
+    }
+    pub fn phone_types_of(&self, phone: &str) -> &str {
+        fields::types_for(&self.phone_types, phone, |a, b| a == b)
+    }
+    pub fn address_types_of(&self, address: &str) -> &str {
+        fields::types_for(&self.address_types, address, |a, b| a == b)
+    }
 }
 
-/// The picture in a card's `photo` (a `data:` URI), decoded.
+/// The picture in a card's `photo` (a `data:` URI), decoded. Line breaks
+/// and spaces left in the data, and padding left out (as some phones
+/// write it), are taken.
 pub fn photo_data(photo: &str) -> Option<Vec<u8>> {
     use base64::Engine as _;
+    const LENIENT: base64::engine::GeneralPurpose = base64::engine::GeneralPurpose::new(
+        &base64::alphabet::STANDARD,
+        base64::engine::GeneralPurposeConfig::new()
+            .with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent)
+            .with_decode_allow_trailing_bits(true),
+    );
     let data = photo.strip_prefix("data:")?;
     let (_, b64) = data.split_once(";base64,")?;
-    base64::engine::general_purpose::STANDARD
-        .decode(b64.trim())
-        .ok()
+    if b64.bytes().any(|b| b.is_ascii_whitespace()) {
+        let clean: String = b64.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+        return LENIENT.decode(clean).ok();
+    }
+    LENIENT.decode(b64).ok()
 }
 
 /// A structured value's components (N, ADR, ORG), split at `;` but not
@@ -429,10 +586,114 @@ fn property(head: &str) -> String {
     name.rsplit('.').next().unwrap_or(name).to_ascii_uppercase()
 }
 
-/// Every card in a vCard file (one or many `BEGIN:VCARD` … `END:VCARD`).
+/// Every card in a vCard file (one or many `BEGIN:VCARD` … `END:VCARD`),
+/// read as text already. vCard 2.1 cards are read as 3.0 (`vcard21`).
 pub fn parse_vcards(text: &str) -> Vec<Card> {
+    if vcard21::is_vcard21(text) {
+        return read_vcards(&vcard21::from_text(text));
+    }
+    read_vcards(text)
+}
+
+/// Every card in a vCard file's bytes: each value read in the CHARSET it
+/// names (quoted-printable or not), else as UTF-8 where it is that, else
+/// as Windows-1252; vCard 2.1 cards as 3.0.
+pub fn parse_vcard_bytes(bytes: &[u8]) -> Vec<Card> {
+    read_vcards(&vcard21::decode(bytes))
+}
+
+/// The text a card was read from (`Card::vcard`) as vCard 3.0 or 4.0:
+/// one read from a 2.1 file before it was turned on reading is turned now.
+fn vcard_text(card: &Card) -> std::borrow::Cow<'_, str> {
+    if vcard21::is_vcard21(&card.vcard) {
+        std::borrow::Cow::Owned(vcard21::from_text(&card.vcard))
+    } else {
+        std::borrow::Cow::Borrowed(&card.vcard)
+    }
+}
+
+/// How preferred an EMAIL or TEL line is: its PREF (RFC 6350 §5.3, 1 the
+/// most), 1 for 3.0's `TYPE=pref` and 2.1's bare PREF, else last.
+fn pref_rank(head: &str) -> u8 {
+    let mut rank = u8::MAX;
+    for (k, v) in vcard21::params_of(head) {
+        let r = match k.as_str() {
+            "PREF" => v.trim().parse::<u8>().unwrap_or(1).clamp(1, 100),
+            "TYPE" if v.split(',').any(|t| t.trim().eq_ignore_ascii_case("pref")) => 1,
+            _ => continue,
+        };
+        rank = rank.min(r);
+    }
+    rank
+}
+
+/// A PHOTO line's picture: a `data:` URI of its base64 data (3.0's
+/// `ENCODING=b`, 2.1's `BASE64`, named or bare), its format from TYPE (or
+/// a bare `JPEG`), else the address it gives.
+fn photo_value(head: &str, value: &str) -> String {
+    let params = vcard21::params_of(head);
+    let base64 = params
+        .iter()
+        .any(|(k, v)| k == "ENCODING" && matches!(v.to_ascii_uppercase().as_str(), "B" | "BASE64"));
+    let value = value.trim();
+    if !base64 {
+        return value.to_owned();
+    }
+    let kind = params
+        .iter()
+        .filter(|(k, _)| k == "TYPE" || k == "MEDIATYPE")
+        .flat_map(|(_, v)| v.split(','))
+        .map(|t| {
+            let t = t.trim().to_ascii_lowercase();
+            let t = t.strip_prefix("image/").unwrap_or(&t).to_owned();
+            if t == "jpg" { "jpeg".to_owned() } else { t }
+        })
+        .find(|t| {
+            !t.is_empty()
+                && t.len() <= 32
+                && t != "pref"
+                && t.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
+        })
+        .unwrap_or_else(|| "jpeg".into());
+    let data: String = value.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+    format!("data:image/{kind};base64,{data}")
+}
+
+/// A card being read.
+#[derive(Default)]
+struct Reading {
+    card: Card,
+    /// Its name from N.
+    structured: String,
+    lines: Vec<String>,
+    /// How preferred each of its addresses, numbers and languages is
+    /// (`pref_rank`).
+    email_ranks: Vec<u8>,
+    phone_ranks: Vec<u8>,
+    lang_ranks: Vec<u8>,
+    /// The (property, ALTID) of lines read: a later line of the same is
+    /// another form of the same value (RFC 6350 §5.4).
+    altids: Vec<(String, String)>,
+}
+
+/// A line's ALTID, where it has one.
+fn altid_of(head: &str) -> Option<String> {
+    param_of(head, "ALTID").filter(|a| !a.trim().is_empty())
+}
+
+/// Pushes `value`'s labels (`fields::line_types`) to `list`, where it has
+/// some and isn't there already.
+fn note_types(list: &mut Vec<(String, String)>, property: &str, head: &str, value: &str) {
+    let types = fields::line_types(property, head);
+    if !types.is_empty() && !list.iter().any(|(v, _)| v == value) {
+        list.push((value.to_owned(), types));
+    }
+}
+
+fn read_vcards(text: &str) -> Vec<Card> {
     let mut cards = Vec::new();
-    let mut current: Option<(Card, String, Vec<String>)> = None;
+    let mut current: Option<Reading> = None;
     for line in unfold(text) {
         let Some((head, value)) = split_content(&line) else {
             continue;
@@ -442,12 +703,25 @@ pub fn parse_vcards(text: &str) -> Vec<Card> {
         let name = property(head);
         match name.as_str() {
             "BEGIN" if value.eq_ignore_ascii_case("VCARD") => {
-                current = Some((Card::default(), String::new(), vec![line.clone()]));
+                current = Some(Reading {
+                    lines: vec![line.clone()],
+                    ..Default::default()
+                });
             }
             "END" if value.eq_ignore_ascii_case("VCARD") => {
-                if let Some((mut card, structured, mut lines)) = current.take() {
+                if let Some(Reading {
+                    mut card,
+                    structured,
+                    mut lines,
+                    email_ranks,
+                    phone_ranks,
+                    lang_ranks,
+                    ..
+                }) = current.take()
+                {
                     lines.push(line.clone());
                     card.vcard = lines.join("\r\n") + "\r\n";
+                    card.model = fields::MODEL;
                     if card.name.is_empty() {
                         card.name = structured;
                     }
@@ -460,6 +734,11 @@ pub fn parse_vcards(text: &str) -> Vec<Card> {
                         card.uid =
                             format!("{}:{}", card.name, card.phones.join(",")).to_lowercase();
                     }
+                    // The preferred address and number first (the UID made
+                    // above stays as the card's lines have them).
+                    by_rank(&mut card.emails, &email_ranks);
+                    by_rank(&mut card.phones, &phone_ranks);
+                    by_rank(&mut card.langs, &lang_ranks);
                     if !card.emails.is_empty()
                         || !card.phones.is_empty()
                         || !card.name.is_empty()
@@ -470,7 +749,16 @@ pub fn parse_vcards(text: &str) -> Vec<Card> {
                 }
             }
             _ => {
-                let Some((card, structured, lines)) = current.as_mut() else {
+                let Some(Reading {
+                    card,
+                    structured,
+                    lines,
+                    email_ranks,
+                    phone_ranks,
+                    lang_ranks,
+                    altids,
+                }) = current.as_mut()
+                else {
                     continue;
                 };
                 lines.push(line.clone());
@@ -478,6 +766,23 @@ pub fn parse_vcards(text: &str) -> Vec<Card> {
                 // the value itself.
                 if phonetic(head) {
                     continue;
+                }
+                // RFC 6350 §5.4: the same value again, in another
+                // language or script, isn't another value. Names in other
+                // languages are kept as such.
+                if let Some(altid) = altid_of(head) {
+                    let key = (name.clone(), altid);
+                    if altids.contains(&key) {
+                        if name == "FN" {
+                            let language = param_of(head, "LANGUAGE").unwrap_or_default();
+                            let alt = (language, unescape(value).trim().to_owned());
+                            if !alt.1.is_empty() && !card.alt_names.contains(&alt) {
+                                card.alt_names.push(alt);
+                            }
+                        }
+                        continue;
+                    }
+                    altids.push(key);
                 }
                 match name.as_str() {
                     "FN" => card.name = unescape(value).trim().to_owned(),
@@ -506,16 +811,27 @@ pub fn parse_vcards(text: &str) -> Vec<Card> {
                             .trim()
                             .trim_start_matches("mailto:")
                             .to_owned();
-                        if email.contains('@')
-                            && !card.emails.iter().any(|e| e.eq_ignore_ascii_case(&email))
+                        let rank = pref_rank(head);
+                        match card
+                            .emails
+                            .iter()
+                            .position(|e| e.eq_ignore_ascii_case(&email))
                         {
-                            card.emails.push(email);
+                            Some(i) => email_ranks[i] = email_ranks[i].min(rank),
+                            None if email.contains('@') => {
+                                note_types(&mut card.email_types, "EMAIL", head, &email);
+                                card.emails.push(email);
+                                email_ranks.push(rank);
+                            }
+                            None => {}
                         }
                     }
                     "TEL" => {
                         let phone = unescape(value).trim().trim_start_matches("tel:").to_owned();
                         if !phone.is_empty() {
+                            note_types(&mut card.phone_types, "TEL", head, &phone);
                             card.phones.push(phone);
+                            phone_ranks.push(pref_rank(head));
                         }
                     }
                     "ORG" => {
@@ -531,7 +847,71 @@ pub fn parse_vcards(text: &str) -> Vec<Card> {
                     "ADR" => {
                         let a = address_of(head, value);
                         if !a.is_empty() {
+                            note_types(&mut card.address_types, "ADR", head, &a);
                             card.addresses.push(a);
+                        }
+                    }
+                    "KEY" => {
+                        let k = fields::media_value(fields::Media::Key, head, value);
+                        if !k.is_empty() && !card.keys.contains(&k) {
+                            card.keys.push(k);
+                        }
+                    }
+                    "LOGO" => card.logo = fields::media_value(fields::Media::Logo, head, value),
+                    "SOUND" => card.sound = fields::media_value(fields::Media::Sound, head, value),
+                    "GENDER" => (card.gender, card.gender_identity) = fields::gender_value(value),
+                    "CATEGORIES" => {
+                        for c in text_list(value) {
+                            if !c.is_empty() && !card.categories.contains(&c) {
+                                card.categories.push(c);
+                            }
+                        }
+                    }
+                    "ROLE" => card.role = unescape(value).trim().to_owned(),
+                    "GEO" => card.geo = fields::geo_value(value),
+                    "TZ" => card.tz = unescape(value).trim().to_owned(),
+                    "LANG" => {
+                        let v = value.trim().to_owned();
+                        if !v.is_empty() && !card.langs.contains(&v) {
+                            card.langs.push(v);
+                            lang_ranks.push(pref_rank(head));
+                        }
+                    }
+                    "FBURL" | "CALURI" | "CALADRURI" | "ORG-DIRECTORY" => {
+                        let list = match name.as_str() {
+                            "FBURL" => &mut card.fb_urls,
+                            "CALURI" => &mut card.cal_uris,
+                            "CALADRURI" => &mut card.cal_adr_uris,
+                            _ => &mut card.org_directories,
+                        };
+                        let v = unescape(value).trim().to_owned();
+                        if !v.is_empty() && !list.contains(&v) {
+                            list.push(v);
+                        }
+                    }
+                    "CLIENTPIDMAP" => {
+                        if let Some((id, uri)) = value.split_once(';') {
+                            let pair = (id.trim().to_owned(), uri.trim().to_owned());
+                            if !card.client_pids.contains(&pair) {
+                                card.client_pids.push(pair);
+                            }
+                        }
+                    }
+                    "EXPERTISE" | "HOBBY" | "INTEREST" => {
+                        let entry = leveled_value(head, value);
+                        let list = match name.as_str() {
+                            "EXPERTISE" => &mut card.expertise,
+                            "HOBBY" => &mut card.hobbies,
+                            _ => &mut card.interests,
+                        };
+                        if !entry.1.is_empty() && !list.contains(&entry) {
+                            list.push(entry);
+                        }
+                    }
+                    "JSPROP" => {
+                        let entry = js_prop_value(head, value);
+                        if !entry.0.is_empty() && !card.js_props.contains(&entry) {
+                            card.js_props.push(entry);
                         }
                     }
                     "PRONOUNS" => {
@@ -561,21 +941,8 @@ pub fn parse_vcards(text: &str) -> Vec<Card> {
                         }
                     }
                     "BDAY" => card.birthday = birthday_value(value),
-                    "PHOTO" => {
-                        // vCard 4: a URI. vCard 3: base64 with ENCODING=b.
-                        let upper = head.to_ascii_uppercase();
-                        card.photo =
-                            if upper.contains("ENCODING=B") || upper.contains("ENCODING=BASE64") {
-                                let kind = upper
-                                    .split(';')
-                                    .find_map(|p| p.strip_prefix("TYPE="))
-                                    .map(|t| t.to_ascii_lowercase())
-                                    .unwrap_or_else(|| "jpeg".into());
-                                format!("data:image/{kind};base64,{}", value.trim())
-                            } else {
-                                value.trim().to_owned()
-                            };
-                    }
+                    // vCard 4: a URI. vCard 3: base64 with ENCODING=b.
+                    "PHOTO" => card.photo = photo_value(head, value),
                     "KIND" | "X-ADDRESSBOOKSERVER-KIND" => {
                         let kind = value.trim().to_ascii_lowercase();
                         card.group = kind == "group";
@@ -628,6 +995,17 @@ pub fn parse_vcards(text: &str) -> Vec<Card> {
     cards
 }
 
+/// `values` ordered by `ranks` (one each), the most preferred first, those
+/// ranked alike as they were.
+fn by_rank(values: &mut Vec<String>, ranks: &[u8]) {
+    if values.len() != ranks.len() || ranks.windows(2).all(|w| w[0] <= w[1]) {
+        return;
+    }
+    let mut ranked: Vec<(u8, String)> = ranks.iter().copied().zip(values.drain(..)).collect();
+    ranked.sort_by_key(|(rank, _)| *rank);
+    values.extend(ranked.into_iter().map(|(_, v)| v));
+}
+
 /// The properties a chat address is written in: IMPP (RFC 6350 §6.4.3)
 /// and the X- forms vCard 3 apps used before it (RFC 4770 §1).
 const IMPP_NAMES: [&str; 7] = [
@@ -664,6 +1042,20 @@ fn related_value(head: &str, value: &str) -> (String, String) {
         })
         .unwrap_or_default();
     (kind, unescape(value).trim().to_owned())
+}
+
+/// An EXPERTISE, HOBBY or INTEREST line's (LEVEL, text) (RFC 6715).
+fn leveled_value(head: &str, value: &str) -> (String, String) {
+    let level = param_of(head, "LEVEL")
+        .map(|l| l.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    (level, unescape(value).trim().to_owned())
+}
+
+/// A JSPROP line's (JSPTR, JSON text) (RFC 9555 §3.3.1).
+fn js_prop_value(head: &str, value: &str) -> (String, String) {
+    let pointer = param_of(head, "JSPTR").unwrap_or_default();
+    (pointer, unescape(value).trim().to_owned())
 }
 
 /// A list value (NICKNAME, CATEGORIES: RFC 6350 §3.4) split at unescaped
@@ -725,26 +1117,55 @@ fn own_lines(card: &Card) -> Vec<String> {
     } else {
         card.name.clone()
     };
-    let mut lines = vec![format!("FN:{}", escape(&name))];
+    // Names in other languages share the name's ALTID (RFC 6350 §5.4).
+    let alts: Vec<(String, &String)> = card
+        .alt_names
+        .iter()
+        .filter_map(|(l, n)| Some((fields::language_tag(l)?, n)))
+        .filter(|(_, n)| !n.trim().is_empty())
+        .collect();
+    let mut lines = vec![if alts.is_empty() {
+        format!("FN:{}", escape(&name))
+    } else {
+        format!("FN;ALTID=1:{}", escape(&name))
+    }];
+    lines.extend(
+        alts.iter()
+            .map(|(l, n)| format!("FN;ALTID=1;LANGUAGE={l}:{}", escape(n.trim()))),
+    );
     // N is required by vCard 3.0: family name last, as people write it.
     let (given, family) = match name.trim().rsplit_once(' ') {
         Some((g, f)) => (g.to_owned(), f.to_owned()),
         None => (name.trim().to_owned(), String::new()),
     };
     lines.push(format!("N:{};{};;;", escape(&family), escape(&given)));
-    lines.extend(card.emails.iter().map(|e| format!("EMAIL:{}", escape(e))));
-    lines.extend(card.phones.iter().map(|p| format!("TEL:{}", escape(p))));
+    lines.extend(card.emails.iter().map(|e| {
+        format!(
+            "EMAIL{}:{}",
+            fields::type_param(card.email_types_of(e)),
+            escape(e)
+        )
+    }));
+    lines.extend(card.phones.iter().map(|p| {
+        format!(
+            "TEL{}:{}",
+            fields::type_param(card.phone_types_of(p)),
+            escape(p)
+        )
+    }));
     if !card.org.is_empty() {
         lines.push(format!("ORG:{}", escape(&card.org)));
     }
     if !card.note.is_empty() {
         lines.push(format!("NOTE:{}", escape(&card.note)));
     }
-    lines.extend(
-        card.addresses
-            .iter()
-            .map(|a| format!("ADR:{}", address_value(a))),
-    );
+    lines.extend(card.addresses.iter().map(|a| {
+        format!(
+            "ADR{}:{}",
+            fields::type_param(card.address_types_of(a)),
+            address_value(a)
+        )
+    }));
     if !card.birthday.is_empty() {
         // 1990-01-01 → 19900101; --01-01 (no year) → --0101.
         // 1990-01-01 → 1990-01-01. Without a year: vCard 3.0 needs one, so
@@ -851,6 +1272,93 @@ fn own_lines(card: &Card) -> Vec<String> {
     }
     // RFC 8605.
     lines.extend(card.contact_uris.iter().map(|u| format!("CONTACT-URI:{u}")));
+    lines.extend(
+        card.keys
+            .iter()
+            .map(|k| fields::media_line(fields::Media::Key, "KEY", k)),
+    );
+    if !card.logo.is_empty() {
+        lines.push(fields::media_line(fields::Media::Logo, "LOGO", &card.logo));
+    }
+    if !card.sound.is_empty() {
+        lines.push(fields::media_line(
+            fields::Media::Sound,
+            "SOUND",
+            &card.sound,
+        ));
+    }
+    lines.extend(fields::gender_line(&card.gender, &card.gender_identity));
+    if !card.categories.is_empty() {
+        lines.push(format!(
+            "CATEGORIES:{}",
+            card.categories
+                .iter()
+                .map(|c| escape(c))
+                .collect::<Vec<_>>()
+                .join(",")
+        ));
+    }
+    if !card.role.is_empty() {
+        lines.push(format!("ROLE:{}", escape(&card.role)));
+    }
+    lines.extend(fields::geo_line(&card.geo));
+    if !card.tz.is_empty() {
+        lines.push(fields::tz_line(&card.tz));
+    }
+    // The preferred first; several get their order as PREF.
+    let langs: Vec<String> = card
+        .langs
+        .iter()
+        .filter_map(|l| fields::language_tag(l))
+        .collect();
+    let ranked = langs.len() > 1;
+    lines.extend(langs.iter().enumerate().map(|(i, l)| {
+        if ranked {
+            format!("LANG;PREF={}:{l}", (i + 1).min(100))
+        } else {
+            format!("LANG:{l}")
+        }
+    }));
+    // RFC 6350 §6.9.
+    lines.extend(card.fb_urls.iter().map(|u| format!("FBURL:{u}")));
+    lines.extend(card.cal_uris.iter().map(|u| format!("CALURI:{u}")));
+    lines.extend(card.cal_adr_uris.iter().map(|u| format!("CALADRURI:{u}")));
+    lines.extend(
+        card.client_pids
+            .iter()
+            .map(|(id, uri)| format!("CLIENTPIDMAP:{id};{uri}")),
+    );
+    // RFC 6715.
+    for (property, list) in [
+        ("EXPERTISE", &card.expertise),
+        ("HOBBY", &card.hobbies),
+        ("INTEREST", &card.interests),
+    ] {
+        lines.extend(list.iter().map(|(level, text)| {
+            if level.trim().is_empty() {
+                format!("{property}:{}", escape(text))
+            } else {
+                format!(
+                    "{property};LEVEL={}:{}",
+                    fields::param_text(&level.trim().to_ascii_lowercase(), false),
+                    escape(text)
+                )
+            }
+        }));
+    }
+    lines.extend(
+        card.org_directories
+            .iter()
+            .map(|u| format!("ORG-DIRECTORY:{u}")),
+    );
+    // RFC 9555 §3.3.1.
+    lines.extend(card.js_props.iter().map(|(pointer, json)| {
+        format!(
+            "JSPROP;JSPTR={}:{}",
+            fields::param_text(pointer, true),
+            escape(json)
+        )
+    }));
     if card.group {
         // Apple's form, which vCard 3 servers (iCloud too) keep.
         lines.push("X-ADDRESSBOOKSERVER-KIND:group".into());
@@ -865,17 +1373,10 @@ fn own_lines(card: &Card) -> Vec<String> {
     lines
 }
 
-/// A parameter value written safely: quoted where it has `;`, `:` or `,`.
+/// A parameter value written safely: RFC 6868's caret escapes for `^`,
+/// `"` and line breaks, quoted where it has `;`, `:` or `,`.
 fn social_param(v: &str) -> String {
-    let clean: String = v
-        .chars()
-        .filter(|c| !matches!(c, '"' | '\r' | '\n'))
-        .collect();
-    if clean.contains([';', ':', ',']) {
-        format!("\"{clean}\"")
-    } else {
-        clean
-    }
+    fields::param_text(v, false)
 }
 
 /// A line's group (`item1` in `item1.EMAIL;…`), uppercase, if it has one.
@@ -903,8 +1404,21 @@ fn phone_value(value: &str) -> String {
 /// `item1.X-ABLabel`) and structure (`N`'s prefixes, middle names and
 /// suffixes, `ORG`'s units). Only changed values are written anew.
 pub fn write_vcard(card: &Card) -> String {
-    let original = unfold(&card.vcard);
-    let before = parse_vcards(&card.vcard).into_iter().next();
+    let source = vcard_text(card);
+    let original = unfold(&source);
+    let before = read_vcards(&source).into_iter().next();
+    // Kept from before these properties were read: they're as its vCard
+    // has them, not taken out.
+    let upgraded;
+    let card = match &before {
+        Some(b) if stale(card) => {
+            let mut c = card.clone();
+            take_fields(&mut c, b);
+            upgraded = c;
+            &upgraded
+        }
+        _ => card,
+    };
     let Some(before) = before else {
         // Made here: nothing to keep.
         let mut out = String::from("BEGIN:VCARD\r\nVERSION:3.0\r\n");
@@ -928,6 +1442,16 @@ pub fn write_vcard(card: &Card) -> String {
     let mut pronouns_left: Vec<&String> = card.pronouns.iter().collect();
     let mut social_left: Vec<&(String, String)> = card.social.iter().collect();
     let mut contact_left: Vec<&String> = card.contact_uris.iter().collect();
+    let mut keys_left: Vec<&String> = card.keys.iter().collect();
+    let mut fb_left: Vec<&String> = card.fb_urls.iter().collect();
+    let mut cal_left: Vec<&String> = card.cal_uris.iter().collect();
+    let mut cal_adr_left: Vec<&String> = card.cal_adr_uris.iter().collect();
+    let mut directories_left: Vec<&String> = card.org_directories.iter().collect();
+    let mut expertise_left: Vec<&(String, String)> = card.expertise.iter().collect();
+    let mut hobbies_left: Vec<&(String, String)> = card.hobbies.iter().collect();
+    let mut interests_left: Vec<&(String, String)> = card.interests.iter().collect();
+    let mut js_left: Vec<&(String, String)> = card.js_props.iter().collect();
+    let mut alt_left: Vec<&(String, String)> = card.alt_names.iter().collect();
     // Takes a value from what's left, where it is there: then its line
     // stays as it was.
     fn take<T: PartialEq + ?Sized>(left: &mut Vec<&T>, v: &T) -> bool {
@@ -941,6 +1465,16 @@ pub fn write_vcard(card: &Card) -> String {
     }
     let mut kept: Vec<String> = Vec::new();
     let mut dropped_groups: Vec<String> = Vec::new();
+    // Addresses and numbers not kept, with their PID (RFC 6350 §5.5):
+    // (property, value, PID). One written in place of such a line keeps
+    // it, so other apps see the same property changed.
+    let mut dropped_pids: Vec<(String, String, String)> = Vec::new();
+    // Whether the first line of each (property, ALTID) was kept: the
+    // other forms of its value (RFC 6350 §5.4) go with it.
+    let mut altids: Vec<((String, String), bool)> = Vec::new();
+    // The name's own FN line: its ALTID, and where it is in `kept`.
+    let mut name_altid: Option<String> = None;
+    let mut main_fn: Option<usize> = None;
     let mut version = "VERSION:3.0".to_owned();
     let has = |p: &str, kept: &Vec<String>| {
         kept.iter()
@@ -953,50 +1487,105 @@ pub fn write_vcard(card: &Card) -> String {
         let decoded = decoded_value(head, value);
         let value = decoded.as_str();
         let p = property(head);
+        let altid = if phonetic(head) { None } else { altid_of(head) };
+        let alternative = altid.as_ref().and_then(|a| {
+            altids
+                .iter()
+                .find(|(k, _)| k.0 == p && &k.1 == a)
+                .map(|(_, keep)| *keep)
+        });
         let keep = match p.as_str() {
             "BEGIN" | "END" => false,
             // RFC 9554 §4.4: derived from the rest; never changed here.
-            _ if derived(head) && p != "VERSION" => true,
+            _ if derived(head) && p != "VERSION" => {
+                if p == "FN" && alternative.is_none() {
+                    name_altid = altid.clone();
+                    main_fn = Some(kept.len());
+                }
+                true
+            }
             // RFC 9554 §4.6: how another line is said stays with it.
             _ if phonetic(head) => true,
             "VERSION" => {
                 version = line.clone();
                 false
             }
-            "FN" | "N" => name_same,
+            // The name in another language: kept while it's there.
+            "FN" if alternative.is_some() => {
+                let language = param_of(head, "LANGUAGE").unwrap_or_default();
+                take(
+                    &mut alt_left,
+                    &(language, unescape(value).trim().to_owned()),
+                )
+            }
+            _ if alternative.is_some() => alternative.unwrap_or_default(),
+            "FN" => {
+                name_altid = altid.clone();
+                if name_same {
+                    main_fn = Some(kept.len());
+                }
+                name_same
+            }
+            "N" => name_same,
             "ORG" => before.org == card.org,
             "NOTE" => before.note == card.note,
             "UID" => before.uid == card.uid,
             "EMAIL" => {
                 let v = email_value(value);
+                let same = before.email_types_of(&v) == card.email_types_of(&v);
                 match emails_left.iter().position(|e| e.eq_ignore_ascii_case(&v)) {
-                    Some(i) => {
+                    Some(i) if same => {
                         emails_left.remove(i);
                         true
                     }
-                    None => false,
+                    _ => false,
                 }
             }
             "TEL" => {
                 let v = phone_value(value);
+                let same = before.phone_types_of(&v) == card.phone_types_of(&v);
                 match phones_left.iter().position(|t| **t == v) {
-                    Some(i) => {
+                    Some(i) if same => {
                         phones_left.remove(i);
                         true
                     }
-                    None => false,
+                    _ => false,
                 }
             }
             "ADR" => {
                 let v = address_of(head, value);
+                let same = before.address_types_of(&v) == card.address_types_of(&v);
                 match addresses_left.iter().position(|a| **a == v) {
-                    Some(i) => {
+                    Some(i) if same => {
                         addresses_left.remove(i);
                         true
                     }
-                    None => false,
+                    _ => false,
                 }
             }
+            "KEY" => take(
+                &mut keys_left,
+                &fields::media_value(fields::Media::Key, head, value),
+            ),
+            "LOGO" => before.logo == card.logo,
+            "SOUND" => before.sound == card.sound,
+            "GENDER" => {
+                before.gender == card.gender && before.gender_identity == card.gender_identity
+            }
+            "CATEGORIES" => before.categories == card.categories,
+            "ROLE" => before.role == card.role,
+            "GEO" => before.geo == card.geo,
+            "TZ" => before.tz == card.tz,
+            "LANG" => before.langs == card.langs,
+            "FBURL" => take(&mut fb_left, &unescape(value).trim().to_owned()),
+            "CALURI" => take(&mut cal_left, &unescape(value).trim().to_owned()),
+            "CALADRURI" => take(&mut cal_adr_left, &unescape(value).trim().to_owned()),
+            "ORG-DIRECTORY" => take(&mut directories_left, &unescape(value).trim().to_owned()),
+            "CLIENTPIDMAP" => before.client_pids == card.client_pids,
+            "EXPERTISE" => take(&mut expertise_left, &leveled_value(head, value)),
+            "HOBBY" => take(&mut hobbies_left, &leveled_value(head, value)),
+            "INTEREST" => take(&mut interests_left, &leveled_value(head, value)),
+            "JSPROP" => take(&mut js_left, &js_prop_value(head, value)),
             "BDAY" => birthday_value(value) == card.birthday,
             "PHOTO" => before.photo == card.photo,
             "KIND" | "X-ADDRESSBOOKSERVER-KIND" => {
@@ -1032,12 +1621,59 @@ pub fn write_vcard(card: &Card) -> String {
             }
             _ => true,
         };
+        if let Some(a) = altid.filter(|_| alternative.is_none()) {
+            altids.push(((p.clone(), a), keep));
+        }
         if keep {
             kept.push(line.clone());
-        } else if let Some(g) = group(head) {
+            continue;
+        }
+        if let Some(g) = group(head) {
             dropped_groups.push(g);
         }
+        if matches!(p.as_str(), "EMAIL" | "TEL" | "ADR")
+            && let (_, Some(pid)) = fields::without_param(head, "PID")
+        {
+            let v = match p.as_str() {
+                "EMAIL" => email_value(value),
+                "TEL" => phone_value(value),
+                _ => address_of(head, value),
+            };
+            dropped_pids.push((p.clone(), v, pid));
+        }
     }
+    // The ALTID names in other languages share with the name.
+    let altid = name_altid.unwrap_or_else(|| "1".to_owned());
+    let altid_param = fields::param_text(&altid, false);
+    let has_alts = !card.alt_names.is_empty();
+    if has_alts
+        && let Some(i) = main_fn
+        && altid_of(kept[i].split(':').next().unwrap_or("")).is_none()
+    {
+        kept[i] = fields::with_param(&kept[i], "ALTID", &altid_param);
+    }
+    // A line written in place of one with a PID keeps it: the one of the
+    // same value, else the first of its property left.
+    let mut with_pid = |p: &str, value: &str, line: String| -> String {
+        let same = |v: &str| {
+            if p == "EMAIL" {
+                v.eq_ignore_ascii_case(value)
+            } else {
+                v == value
+            }
+        };
+        let at = dropped_pids
+            .iter()
+            .position(|(q, v, _)| q == p && same(v))
+            .or_else(|| dropped_pids.iter().position(|(q, ..)| q == p));
+        match at {
+            Some(i) => {
+                let (_, _, pid) = dropped_pids.remove(i);
+                fields::with_param(&line, "PID", &pid)
+            }
+            None => line,
+        }
+    };
     // A label (`item1.X-ABLabel`) whose address or number went goes too.
     kept.retain(|l| {
         let head = l.split(':').next().unwrap_or("");
@@ -1050,22 +1686,43 @@ pub fn write_vcard(card: &Card) -> String {
     let mut added: Vec<String> = Vec::new();
     for line in own_lines(card) {
         let p = property(line.split(':').next().unwrap_or(""));
+        let (head, value) = split_content(&line).unwrap_or((&line, ""));
+        let line = match p.as_str() {
+            "FN" if param_of(head, "LANGUAGE").is_some() => {
+                let alt = (
+                    param_of(head, "LANGUAGE").unwrap_or_default(),
+                    unescape(value).trim().to_owned(),
+                );
+                if alt_left.contains(&&alt) {
+                    added.push(fields::with_param(&line, "ALTID", &altid_param));
+                }
+                continue;
+            }
+            "FN" if has_alts => fields::with_param(&line, "ALTID", &altid_param),
+            "EMAIL" | "TEL" | "ADR" => {
+                let v = match p.as_str() {
+                    "EMAIL" => email_value(value),
+                    "TEL" => phone_value(value),
+                    _ => address_line(value),
+                };
+                let wanted = match p.as_str() {
+                    "EMAIL" => emails_left.iter().any(|e| e.eq_ignore_ascii_case(&v)),
+                    "TEL" => phones_left.iter().any(|t| **t == v),
+                    _ => addresses_left.iter().any(|a| **a == v),
+                };
+                if wanted {
+                    added.push(with_pid(&p, &v, line.clone()));
+                }
+                continue;
+            }
+            _ => line.clone(),
+        };
+        let (head, value) = split_content(&line).unwrap_or((&line, ""));
         let wanted = match p.as_str() {
-            "FN" | "N" => !has(&p, &kept),
+            "FN" => main_fn.is_none(),
+            "N" => !has(&p, &kept),
             "ORG" => !has("ORG", &kept),
             "NOTE" => !has("NOTE", &kept),
-            "EMAIL" => {
-                let v = email_value(line.split_once(':').map_or("", |(_, v)| v));
-                emails_left.iter().any(|e| e.eq_ignore_ascii_case(&v))
-            }
-            "TEL" => {
-                let v = phone_value(line.split_once(':').map_or("", |(_, v)| v));
-                phones_left.iter().any(|t| **t == v)
-            }
-            "ADR" => {
-                let v = address_line(line.split_once(':').map_or("", |(_, v)| v));
-                addresses_left.iter().any(|a| **a == v)
-            }
             "BDAY" => !has("BDAY", &kept),
             "PHOTO" => !has("PHOTO", &kept),
             "X-ADDRESSBOOKSERVER-KIND" | "KIND" => {
@@ -1095,9 +1752,18 @@ pub fn write_vcard(card: &Card) -> String {
                 let v = line.split_once(':').map_or("", |(_, v)| v);
                 contact_left.iter().any(|u| u.as_str() == v)
             }
-            "GRAMGENDER" | "LANGUAGE" | "CREATED" | "BIRTHPLACE" | "DEATHPLACE" | "DEATHDATE" => {
-                !has(&p, &kept)
-            }
+            "GRAMGENDER" | "LANGUAGE" | "CREATED" | "BIRTHPLACE" | "DEATHPLACE" | "DEATHDATE"
+            | "LOGO" | "SOUND" | "GENDER" | "CATEGORIES" | "ROLE" | "GEO" | "TZ" | "LANG"
+            | "CLIENTPIDMAP" => !has(&p, &kept),
+            "KEY" => keys_left.contains(&&fields::media_value(fields::Media::Key, head, value)),
+            "FBURL" => fb_left.iter().any(|u| u.as_str() == value),
+            "CALURI" => cal_left.iter().any(|u| u.as_str() == value),
+            "CALADRURI" => cal_adr_left.iter().any(|u| u.as_str() == value),
+            "ORG-DIRECTORY" => directories_left.iter().any(|u| u.as_str() == value),
+            "EXPERTISE" => expertise_left.contains(&&leveled_value(head, value)),
+            "HOBBY" => hobbies_left.contains(&&leveled_value(head, value)),
+            "INTEREST" => interests_left.contains(&&leveled_value(head, value)),
+            "JSPROP" => js_left.contains(&&js_prop_value(head, value)),
             "X-ADDRESSBOOKSERVER-MEMBER" => {
                 let v = line.split_once(':').map_or("", |(_, v)| v);
                 let v = v.strip_prefix("urn:uuid:").unwrap_or(v);
@@ -1129,6 +1795,15 @@ pub fn write_vcard(card: &Card) -> String {
 /// Cards written as one vCard file, which address books everywhere import.
 pub fn write_vcards(cards: &[Card]) -> String {
     cards.iter().map(write_vcard).collect()
+}
+
+/// Cards written as one vCard 2.1 file, for phones, car kits and older
+/// apps that read nothing newer (`vcard21::from_v3`).
+pub fn write_vcards21(cards: &[Card]) -> String {
+    cards
+        .iter()
+        .map(|card| vcard21::from_v3(&write_vcard(card)))
+        .collect()
 }
 
 /// Where and how to reach a CardDAV server.
@@ -1198,6 +1873,14 @@ pub struct Server {
     /// kept for offline use (`sync::ldap`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ldap: Option<super::ldap::Directory>,
+    /// The CardDAV server's directories (`directory::directories`): the
+    /// principal's `directory-gateway` address books and those marked
+    /// `directory`. Searched, never read whole.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub directories: Vec<String>,
+    /// Its directories aren't asked as recipients are typed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub directory_quiet: bool,
 }
 
 impl Server {
@@ -1220,6 +1903,16 @@ impl Server {
 }
 /// The DAV client for `server`, signed in with `password`, or with it as a
 /// Bearer token where the server takes one.
+/// The contacts server's DAV client, for what works on any collection
+/// (WebDAV Push, `dav::push`).
+pub fn dav_client(
+    server: &Server,
+    password: &str,
+    tls: crate::sync::trust::Tls,
+) -> Result<dav::Client> {
+    client(server, password, tls)
+}
+
 fn client(server: &Server, password: &str, tls: crate::sync::trust::Tls) -> Result<dav::Client> {
     if server.bearer {
         dav::Client::with_token(&server.user, password, tls)
@@ -1245,6 +1938,12 @@ pub struct BookLimits {
     /// or xCard (`application/vcard+xml`, RFC 6351). Empty: `text/vcard`.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub data_type: String,
+    /// The vCard version asked for where cards are read as vCard text
+    /// (RFC 6352 §10.4 `address-data`'s `version`): 4.0 where the book
+    /// lists it, else 3.0 where it lists that; empty where it lists no
+    /// vCard text version (asked without one, as the server keeps them).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub version: String,
     /// Where the book takes new cards it names itself (RFC 5995).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub add_member: String,
@@ -1254,6 +1953,10 @@ pub struct BookLimits {
     /// Whether this account may add to it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub writable: bool,
+    /// What its owner says it's for (`addressbook-description`, RFC 6352
+    /// §6.2.1), where it says.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
 }
 impl Server {
     /// The limits of the book `href` is in (a card's href, or a book's),
@@ -1299,6 +2002,11 @@ fn book_limits(b: &dav::Collection) -> BookLimits {
             || !data_type.is_empty(),
         max_size: b.max_size,
         data_type: data_type.to_owned(),
+        version: if data_type.is_empty() {
+            text_version(&b.address_types).to_owned()
+        } else {
+            String::new()
+        },
         add_member: b
             .add_member
             .as_ref()
@@ -1306,15 +2014,78 @@ fn book_limits(b: &dav::Collection) -> BookLimits {
             .unwrap_or_default(),
         name: b.name.clone(),
         writable: b.writable,
+        description: b.description.clone(),
     }
 }
 
-/// A query asking for a book's cards in its form.
-fn query_for(limits: &BookLimits, query: &str) -> String {
-    query.replace(
-        "<c:address-data/>",
-        &dav::data_element("address-data", &limits.data_type),
-    )
+/// The vCard text version to ask a book for, of the `text/vcard` ones its
+/// `supported-address-data` lists (RFC 6352 §6.2.2): 4.0, which carries
+/// what 3.0 can't (KIND, MEMBER, PREF, ANNIVERSARY) and which a server
+/// keeping 4.0 cards may otherwise turn into 3.0, else 3.0. Empty where
+/// it lists neither.
+fn text_version(address_types: &[String]) -> &'static str {
+    let listed = |version: &str| {
+        address_types.iter().any(|t| {
+            let mut w = t.split_whitespace();
+            w.next()
+                .is_some_and(|k| k.eq_ignore_ascii_case("text/vcard"))
+                && w.next() == Some(version)
+        })
+    };
+    if listed("4.0") {
+        "4.0"
+    } else if listed("3.0") {
+        "3.0"
+    } else {
+        ""
+    }
+}
+
+impl BookLimits {
+    /// The `address-data` element a book's cards are asked for with: in
+    /// its form, as vCard text in `version` where it has one.
+    fn element(&self) -> String {
+        if self.data_type.is_empty() && !self.version.is_empty() {
+            dav::data_element_with("address-data", "text/vcard", &self.version, "")
+        } else {
+            dav::data_element("address-data", &self.data_type)
+        }
+    }
+    /// `run` with the book's `address-data` element; where the server
+    /// refuses the version asked for, once more without it.
+    fn ask<T>(&self, run: impl Fn(&str) -> Result<T>) -> Result<T> {
+        match run(&self.element()) {
+            Err(e) if !self.version.is_empty() && refused(&e) => {
+                run(&dav::data_element("address-data", &self.data_type))
+            }
+            other => other,
+        }
+    }
+}
+
+/// Whether the server refused what a report asked of the data (an
+/// element or version it won't do), rather than failing otherwise.
+fn refused(e: &anyhow::Error) -> bool {
+    e.is::<dav::Forbidden>()
+        || e.downcast_ref::<dav::Answered>()
+            .is_some_and(|a| matches!(a.status().as_u16(), 400 | 415 | 422 | 501))
+}
+
+/// A book's cards matching `query` (with `<c:address-data/>` where the
+/// data element goes), asked for in its form.
+fn list_book(
+    client: &dav::Client,
+    href: &url::Url,
+    limits: &BookLimits,
+    query: &str,
+) -> Result<Vec<dav::Resource>> {
+    limits.ask(|element| {
+        client.list(
+            href,
+            &query.replace("<c:address-data/>", element),
+            "address-data",
+        )
+    })
 }
 
 /// The cards of a resource read from a book, its jCard or xCard (RFC
@@ -1363,6 +2134,15 @@ pub fn to_vcard4(text: &str) -> String {
         } else if upper.starts_with("X-ANNIVERSARY:") {
             // RFC 6350 §6.2.6.
             format!("ANNIVERSARY:{}", &line["X-ANNIVERSARY:".len()..])
+        } else if let Some(v4) = fields::media_line_v4(&line).or_else(|| fields::geo_line_v4(&line))
+        {
+            v4
+        } else if let Some((head, value)) = split_content(&line)
+            && upper.contains("PREF")
+            && let Some(head) = fields::pref_v4(head)
+        {
+            // RFC 6350 §5.3: PREF in place of 3.0's TYPE=pref.
+            format!("{head}:{value}")
         } else {
             line
         };
@@ -1379,11 +2159,25 @@ const QUERY: &str = "<?xml version=\"1.0\"?><c:addressbook-query xmlns:d=\"DAV:\
 /// `match-type` contains, RFC 6352 §10.5.4).
 /// At most `limit` cards (§8.6.1), so a huge book isn't read whole.
 pub fn search_query(properties: &[&str], text: &str, limit: Option<u32>) -> String {
+    search_query_matching(properties, text, limit, "contains")
+}
+/// `search_query` with another `match-type` (RFC 6352 §10.5.4:
+/// `equals`, `contains`, `starts-with`, `ends-with`).
+pub fn search_query_matching(
+    properties: &[&str],
+    text: &str,
+    limit: Option<u32>,
+    match_type: &str,
+) -> String {
+    let match_type = match match_type {
+        "equals" | "starts-with" | "ends-with" => match_type,
+        _ => "contains",
+    };
     let filters: String = properties
         .iter()
         .map(|p| {
             format!(
-                "<c:prop-filter name=\"{}\"><c:text-match collation=\"i;unicode-casemap\" match-type=\"contains\">{}</c:text-match></c:prop-filter>",
+                "<c:prop-filter name=\"{}\"><c:text-match collation=\"i;unicode-casemap\" match-type=\"{match_type}\">{}</c:text-match></c:prop-filter>",
                 xml_text(&p.to_ascii_uppercase()),
                 xml_text(text)
             )
@@ -1419,27 +2213,47 @@ pub fn search(
         t!("sync-carddav-write-something-to-look-for")
     );
     let client = client(server, password, tls)?;
-    let books = dav::discover(
-        &client,
+    let (books, gateways) = discover_books(&client, server)?;
+    let query = search_query(&["FN", "NICKNAME", "EMAIL"], text.trim(), Some(limit));
+    let mut out = Vec::new();
+    for book in books.iter().filter(|b| !b.directory) {
+        let limits = book_limits(book);
+        for resource in list_book(&client, &book.href, &limits, &query)? {
+            out.extend(resource_cards(&limits, &resource));
+        }
+        if out.len() >= limit as usize {
+            out.truncate(limit as usize);
+            return Ok(out);
+        }
+    }
+    let directories = directory::directories(&books, &gateways);
+    let left = limit.saturating_sub(out.len() as u32);
+    let found = directory::search_all(&client, &directories, text.trim(), left, "contains");
+    match found {
+        Ok(found) => out.extend(found),
+        // The books' people are there even where a directory failed.
+        Err(e) if out.is_empty() => return Err(e),
+        Err(_) => {}
+    }
+    out.truncate(limit as usize);
+    Ok(out)
+}
+
+/// The account's address books, and the principal's directory gateways
+/// (`directory::directories` takes those and the books marked directory).
+fn discover_books(
+    client: &dav::Client,
+    server: &Server,
+) -> Result<(Vec<dav::Collection>, Vec<url::Url>)> {
+    dav::discover_with(
+        client,
         &server.url,
         "carddav",
         "addressbook",
         "addressbook-home-set",
         dav::CARDDAV,
-    )?;
-    let query = search_query(&["FN", "NICKNAME", "EMAIL"], text.trim(), Some(limit));
-    let mut out = Vec::new();
-    for book in &books {
-        let limits = book_limits(book);
-        for resource in client.list(&book.href, &query_for(&limits, &query), "address-data")? {
-            out.extend(resource_cards(&limits, &resource));
-        }
-        if out.len() >= limit as usize {
-            break;
-        }
-    }
-    out.truncate(limit as usize);
-    Ok(out)
+        Some("directory-gateway"),
+    )
 }
 
 /// Reads every address book the account can see, whole. Returns the
@@ -1468,6 +2282,8 @@ pub struct Fetched {
     pub max_size: u64,
     /// What every book takes, by href (`Server::books`).
     pub books: std::collections::BTreeMap<String, BookLimits>,
+    /// The server's directories (`Server::directories`).
+    pub directories: Vec<String>,
 }
 
 /// Reads the address books, downloading only what changed since `known`
@@ -1480,14 +2296,10 @@ pub fn fetch_changes(
     known: &[Card],
 ) -> Result<Fetched> {
     let client = client(server, password, tls)?;
-    let books = dav::discover(
-        &client,
-        &server.url,
-        "carddav",
-        "addressbook",
-        "addressbook-home-set",
-        dav::CARDDAV,
-    )?;
+    let (all, gateways) = discover_books(&client, server)?;
+    let directories = directory::directories(&all, &gateways);
+    // A directory is searched, never read whole.
+    let books: Vec<dav::Collection> = all.into_iter().filter(|b| !b.directory).collect();
     let mut cards = Vec::new();
     let mut states = std::collections::BTreeMap::new();
     for book in &books {
@@ -1498,7 +2310,6 @@ pub fn fetch_changes(
             .collect();
         let previous = server.states.get(&key).filter(|_| !known.is_empty());
         let limits = book_limits(book);
-        let query = query_for(&limits, QUERY);
         let read = dav::read_collection(
             &client,
             book,
@@ -1507,16 +2318,18 @@ pub fn fetch_changes(
                 .iter()
                 .map(|c| (c.href.clone(), c.etag.clone()))
                 .collect::<Vec<_>>(),
-            |c| c.list(&book.href, &query, "address-data"),
+            |c| list_book(c, &book.href, &limits, QUERY),
             |c, hrefs| {
-                c.multiget_as(
-                    &book.href,
-                    "addressbook-multiget",
-                    dav::CARDDAV,
-                    "address-data",
-                    &limits.data_type,
-                    hrefs,
-                )
+                limits.ask(|element| {
+                    c.multiget_element(
+                        &book.href,
+                        "addressbook-multiget",
+                        dav::CARDDAV,
+                        "address-data",
+                        element,
+                        hrefs,
+                    )
+                })
             },
         )?;
         // Cards kept as they were, then those read anew.
@@ -1544,6 +2357,7 @@ pub fn fetch_changes(
             .iter()
             .map(|b| (b.href.to_string(), book_limits(b)))
             .collect(),
+        directories,
     })
 }
 
@@ -1579,6 +2393,7 @@ pub fn books(
         dav::CARDDAV,
     )?
     .into_iter()
+    .filter(|b| !b.directory)
     .map(|b| (b.href.to_string(), b.name, b.writable))
     .collect())
 }
@@ -1705,6 +2520,10 @@ pub fn delete(
     let client = client(server, password, tls)?;
     client.delete(&url::Url::parse(&card.href)?, &card.etag)
 }
+
+#[cfg(test)]
+#[path = "carddav/version_tests.rs"]
+mod version_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2209,11 +3028,17 @@ mod tests {
             timezone_id: String::new(),
             address_types: vec!["application/vcard+json 4.0".into()],
             transparent: false,
+            default_alarms: Default::default(),
+            shared_in: false,
+            order: None,
+            directory: false,
+            description: String::new(),
         };
         let limits = book_limits(&book);
         assert_eq!(limits.data_type, jcal::JCARD_TYPE);
         assert!(
-            query_for(&limits, QUERY)
+            limits
+                .element()
                 .contains("content-type=\"application/vcard+json\" version=\"4.0\"")
         );
         let resource = dav::Resource {

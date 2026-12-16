@@ -11,14 +11,32 @@ use super::*;
 use crate::sync::caldav::{self, Stored};
 use crate::sync::ical::{self, Event, PartStat};
 
+#[path = "calendar_delegation.rs"]
+mod calendar_delegation;
+#[path = "calendar_series.rs"]
+mod calendar_series;
+#[path = "dav_invitations.rs"]
+pub mod dav_invitations;
 #[path = "proton_pim.rs"]
 mod proton_pim;
+/// Reminders as they go off, dismissed and snoozed (RFC 9074).
+#[path = "calendar_reminders.rs"]
+pub mod reminders;
 #[path = "tasks.rs"]
 pub mod tasks;
+/// The birthday calendar made from a Tuta account's contacts.
+#[path = "tuta_birthdays.rs"]
+mod tuta_birthdays;
 /// Tuta's subscribed calendars and default reminders.
+#[path = "tuta_busy.rs"]
+mod tuta_busy;
 #[path = "tuta_calendars.rs"]
 pub mod tuta_calendars;
+#[path = "tuta_itip.rs"]
+mod tuta_itip;
 use proton_pim::PREFIX as DRIVE_PREFIX;
+pub(crate) use tuta_birthdays::is_tuta_birthdays;
+use tuta_birthdays::{birthdays_href, tuta_birthday, tuta_birthday_calendar};
 
 const SERVER: &str = "calendar_server";
 const CALENDARS: &str = "calendars";
@@ -84,7 +102,7 @@ const PINAL_TASKS: &str = "calendar_pinal_tasks";
 /// Proton account's Proton Drive. Off until turned on for the source.
 const NOTES: &str = "calendar_notes";
 /// Reminders already shown: "uid@start@before".
-const REMINDED: &str = "calendar_reminded";
+pub(crate) const REMINDED: &str = "calendar_reminded";
 #[cfg_attr(test, allow(dead_code))]
 const PASSWORD: &str = "calendar:caldav";
 /// Who the client certificate of the source's own presents names (its
@@ -124,6 +142,10 @@ const SOURCE_KEYS: &[&str] = &[
     FEED_TRIED,
     PINAL_TASKS,
     NOTES,
+    tuta_calendars::INVITATIONS,
+    calendar_delegation::DELEGATORS,
+    dav_invitations::INVITATIONS,
+    dav_invitations::READ,
     proton_pim::DRIVE_TASKS,
     proton_pim::DRIVE_KEPT,
     CLIENT_CERTIFICATE,
@@ -562,10 +584,14 @@ impl Backend {
         }
         // Signed in as a mail account is: its token (renewed as needed) or
         // password, never a copy of it.
-        if let Some(server) = self.calendar_server()
-            && !server.mail_account.is_empty()
-        {
-            return self.mail_account_secret(&server.mail_account);
+        if let Some(server) = self.calendar_server() {
+            if !server.mail_account.is_empty() {
+                return self.mail_account_secret(&server.mail_account);
+            }
+            // Signed in in the browser: its access token, renewed as needed.
+            if server.bearer {
+                return self.dav_access_token(&key(PASSWORD));
+            }
         }
         store::read_secret_text(&key(PASSWORD))?
             .with_context(|| t!("manage-calendar-the-calendar-servers-password-is-missing"))
@@ -614,16 +640,62 @@ impl Backend {
         self.forget_source(Pim::Calendar, id)
     }
     /// Signs in to a CalDAV server and reads its calendars and events.
-    pub fn connect_calendar(&self, server: caldav::Server, password: &str) -> Result<usize> {
+    pub fn connect_calendar(&self, mut server: caldav::Server, password: &str) -> Result<usize> {
         if let Some(id) = self.route_first() {
             return self.in_calendar_source(&id, || self.connect_calendar(server, password));
         }
+        server.bearer = false;
+        self.connect_calendar_keeping(server, password, password)
+    }
+    /// Signs in to a CalDAV server in the browser (OAuth 2.0, the server
+    /// naming its sign-in as `sync::oauth::dav` finds it), then reads its
+    /// calendars and events as `connect_calendar` does, sending the access
+    /// token as Bearer (RFC 6750). `user` is a hint for the sign-in page,
+    /// and names the account to the server's other clients (its locks).
+    /// `cancel` stops the browser step.
+    pub fn connect_calendar_in_browser(
+        &self,
+        url: &str,
+        user: &str,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<usize> {
+        if let Some(id) = self.route_first() {
+            return self
+                .in_calendar_source(&id, || self.connect_calendar_in_browser(url, user, cancel));
+        }
+        let server = caldav::Server {
+            url: url.trim().to_owned(),
+            user: user.trim().to_owned(),
+            bearer: true,
+            ..Default::default()
+        };
+        let tokens = crate::sync::oauth::dav::sign_in(
+            &server.url,
+            "caldav",
+            self.calendar_tls(&server)?,
+            "",
+            &server.user,
+            cancel,
+        )?;
+        let access = tokens.access_token.clone();
+        self.connect_calendar_keeping(server, &access, &tokens.to_text()?)
+    }
+    /// `connect_calendar`, signing in with `secret` and keeping `kept` in
+    /// the keychain: the password, or a browser sign-in's tokens.
+    fn connect_calendar_keeping(
+        &self,
+        server: caldav::Server,
+        password: &str,
+        kept: &str,
+    ) -> Result<usize> {
         let cals = caldav::calendars(&server, password, self.calendar_tls(&server)?)?;
         // Shared with a mail account: its sign-in is read from it each time.
         #[cfg(not(test))]
         if server.mail_account.is_empty() {
-            store::write_secret_text(&key(PASSWORD), password)?;
+            store::write_secret_text(&key(PASSWORD), kept)?;
         }
+        #[cfg(test)]
+        let _ = kept;
         self.set_cal_pref(SERVER, &serde_json::to_string(&server)?)?;
         self.set_cal_pref(CALENDARS, &serde_json::to_string(&cals)?)?;
         // Who you are to the server (RFC 6638 §2.4.1), for telling your
@@ -1178,7 +1250,8 @@ impl Backend {
             .with_tuta_locked(a, |s| s.group_settings())
             .unwrap_or_default();
         self.copy_tuta_subscriptions(a, &settings);
-        let (cals, events) = self.with_tuta_locked(a, |s| {
+        self.read_tuta_invitations(a);
+        let (cals, events, birthdays) = self.with_tuta_locked(a, |s| {
             let cals = s.calendars()?;
             let mut events = Vec::new();
             for c in &cals {
@@ -1188,9 +1261,24 @@ impl Backend {
                         .map(|e| (c.group.clone(), e)),
                 );
             }
-            Ok((cals, events))
+            Ok((cals, events, s.birthdays()))
         })?;
-        let calendars: Vec<caldav::Calendar> = cals
+        // The contacts' birthdays as read before where they can't be read
+        // now: a failure there doesn't empty that calendar.
+        let birthdays_at = birthdays_href(&a.id);
+        let birthdays: Vec<Stored> = match birthdays {
+            Ok(read) => read
+                .into_iter()
+                .filter_map(|e| tuta_birthday(&birthdays_at, e))
+                .collect(),
+            Err(_) => self
+                .cached_events()
+                .iter()
+                .filter(|e| e.calendar == birthdays_at)
+                .cloned()
+                .collect(),
+        };
+        let mut calendars: Vec<caldav::Calendar> = cals
             .into_iter()
             .map(|c| {
                 let href = format!("tuta:{}", c.group);
@@ -1220,8 +1308,10 @@ impl Backend {
                     writable: c.writable && subscribed_from.is_empty(),
                     color,
                     components: vec!["VEVENT".into()],
-                    // Calendars shared with the account are their owners' to share.
-                    no_sharing: !c.owned || !subscribed_from.is_empty(),
+                    // Calendars shared with the account are their owners' to
+                    // share, unless they let the account invite others too.
+                    no_sharing: !c.shares || !subscribed_from.is_empty(),
+                    joined: !c.owned,
                     default_alarms: set.map(|g| g.default_alarms.clone()).unwrap_or_default(),
                     subscribed_from,
                     ..Default::default()
@@ -1251,6 +1341,11 @@ impl Backend {
                 })
             })
             .collect();
+        if !birthdays.is_empty() {
+            calendars.push(tuta_birthday_calendar(&birthdays_at, &previous));
+        }
+        let mut stored = stored;
+        stored.extend(birthdays);
         if let Some(first) = calendars.iter().find(|c| c.writable)
             && self.cal_pref(DEFAULT).is_none_or(|d| {
                 d.is_empty() || !calendars.iter().any(|c| c.href == d && c.writable)
@@ -1270,6 +1365,10 @@ impl Backend {
         ensure!(
             !stored.event.uid.is_empty(),
             t!("sync-caldav-the-event-has-no-identifier")
+        );
+        ensure!(
+            !is_tuta_birthdays(calendar) && !is_tuta_birthdays(&stored.calendar),
+            t!("manage-calendar-birthdays-read-only")
         );
         let group = calendar
             .strip_prefix("tuta:")
@@ -1295,6 +1394,10 @@ impl Backend {
         Ok(saved)
     }
     fn tuta_delete_event(&self, a: &Account, stored: &Stored) -> Result<()> {
+        ensure!(
+            !is_tuta_birthdays(&stored.calendar),
+            t!("manage-calendar-birthdays-read-only")
+        );
         let Some(id) = stored
             .href
             .strip_prefix("tuta:")
@@ -1530,10 +1633,11 @@ impl Backend {
         etag: &str,
         text: &str,
     ) -> Option<Stored> {
-        let event = crate::sync::ical::parse_tasks(text).into_iter().next()?;
+        // A repeating one is its occurrence to do, as over CalDAV.
+        let (event, overrides) = caldav::task_of(text)?;
         Some(Stored {
             event,
-            overrides: Vec::new(),
+            overrides,
             calendar: calendar.to_owned(),
             href: format!("za:{collection}/{name}"),
             etag: etag.to_owned(),
@@ -1668,7 +1772,7 @@ impl Backend {
             .map(|(_, n)| n.clone())
             .unwrap_or_else(|| super::zero_access::new_object_name(".ics"));
         let text = if stored.event.task {
-            crate::sync::ical::task_to_store(&stored.event)
+            crate::sync::ical::tasks_to_store(&stored.event, &stored.overrides)
         } else if stored.overrides.is_empty() {
             crate::sync::ical::to_store(&stored.event)
         } else {
@@ -1695,6 +1799,14 @@ impl Backend {
         saved.calendar = calendar.to_owned();
         saved.href = format!("za:{collection}/{name}");
         saved.etag = etag;
+        // A task as written: a repeating one's occurrence to do may be
+        // another now.
+        if stored.event.task
+            && let Some((event, overrides)) = caldav::task_of(&text)
+        {
+            saved.event = event;
+            saved.overrides = overrides;
+        }
         Ok(saved)
     }
     fn pinal_delete_event(&self, a: &Account, stored: &Stored) -> Result<()> {
@@ -2016,6 +2128,12 @@ impl Backend {
         {
             return self.drive_save_task(&a, calendar, stored);
         }
+        // Tuta has no tasks: a Tuta account's are in its Tuta Drive.
+        if (stored.event.task || calendar.starts_with(DRIVE_PREFIX))
+            && let Some(a) = self.calendar_tuta(server)?
+        {
+            return self.drive_save_task(&a, calendar, stored);
+        }
         if let Some(a) = self.calendar_google(server)? {
             let invite = !stored.event.attendees.is_empty() && self.tells_attendees(&stored.event);
             return self.google_save_event(&a, calendar, stored, invite);
@@ -2234,6 +2352,11 @@ impl Backend {
         {
             return self.drive_delete_task(&a, stored);
         }
+        if (stored.event.task || stored.href.starts_with(DRIVE_PREFIX))
+            && let Some(a) = self.calendar_tuta(server)?
+        {
+            return self.drive_delete_task(&a, stored);
+        }
         if let Some(a) = self.calendar_google(server)? {
             let Some(id) = stored
                 .href
@@ -2417,6 +2540,13 @@ impl Backend {
                     // time-range queries are in this computer's zone.
                     &crate::sync::dav::CollectionSetup {
                         timezone: local_zone(),
+                        // After the others, where the server keeps an order.
+                        order: self
+                            .calendars()
+                            .iter()
+                            .filter_map(|c| c.order)
+                            .max()
+                            .map(|m| m.saturating_add(1)),
                         ..Default::default()
                     },
                 )?,
@@ -2619,6 +2749,12 @@ impl Backend {
         }
         self.set_cal_pref(NOTICES, "[]")
     }
+    /// Keeps `tasks` as the calendar source worked in's open tasks, in
+    /// the order they're listed.
+    pub(super) fn keep_tasks(&self, mut tasks: Vec<Stored>) -> Result<()> {
+        caldav::sort_tasks(&mut tasks);
+        self.set_cal_pref(TASKS, &serde_json::to_string(&tasks)?)
+    }
     /// Open tasks from the calendar server, soonest due first.
     pub fn calendar_tasks(&self) -> Vec<Stored> {
         self.cached_tasks().as_ref().clone()
@@ -2688,9 +2824,9 @@ impl Backend {
             self.sync_pinal_calendar(&a)?;
             return Ok(self.calendar_tasks().len());
         }
-        // A Proton account's, in its Proton Drive where turned on.
+        // A Proton or Tuta account's, in its Drive where turned on.
         if self.drive_tasks_on()
-            && let Some(a) = self.calendar_proton(&server)?
+            && let Some(a) = self.source_drive_account()?
         {
             return self.sync_drive_tasks(&a);
         }
@@ -2698,12 +2834,15 @@ impl Backend {
         if !server.dav() {
             return Ok(0);
         }
-        let tasks = caldav::tasks(
+        let calendars = self.calendars();
+        let mut tasks = caldav::tasks(
             &server,
             &self.calendar_password()?,
             self.calendar_tls(&server)?,
-            &self.calendars(),
+            &calendars,
         )?;
+        self.extend_series(&server, &calendars, &mut tasks);
+        caldav::sort_tasks(&mut tasks);
         let count = tasks.len();
         self.set_cal_pref(TASKS, &serde_json::to_string(&tasks)?)?;
         Ok(count)
@@ -2854,6 +2993,26 @@ impl Backend {
             .iter_mut()
             .find(|t| t.event.uid == uid)
             .with_context(|| t!("manage-calendar-this-task-is-no-longer-on"))?;
+        // A repeating CalDAV task shown at its next occurrence, opened
+        // again (an undone "done"): the occurrence last done is to do again.
+        if !done
+            && !task.event.completed
+            && task.event.recurrence_id.is_some()
+            && let Some(last) = task
+                .overrides
+                .iter_mut()
+                .filter(|o| o.completed)
+                .max_by_key(|o| o.recurrence_id)
+        {
+            last.completed = false;
+            last.completed_at = 0;
+            last.status = "NEEDS-ACTION".into();
+            task.event.sequence += 1;
+            let calendar = task.calendar.clone();
+            *task = self.calendar_save(&server, &calendar, task)?;
+            caldav::sort_tasks(&mut tasks);
+            return self.set_cal_pref(TASKS, &serde_json::to_string(&tasks)?);
+        }
         // Its status says so too (RFC 5545 §3.8.1.11): done, or to do again
         // (one still to do keeps whether it's under way or waiting).
         if done {
@@ -2936,7 +3095,7 @@ impl Backend {
         *task = self.calendar_save(&server, &calendar, task)?;
         // Its reminders move with its due date (or go with it), as its
         // VALARMs say: those at a time stay.
-        if !task.event.source.is_empty() {
+        if !task.event.source.is_empty() && task.event.recurrence_id.is_none() {
             task.event.alarms = ical::task_alarms(&task.event.source, due);
         }
         let saved = task.clone();
@@ -3013,55 +3172,6 @@ impl Backend {
         self.set_cal_pref(TASKS, &serde_json::to_string(&tasks)?)?;
         Ok(saved)
     }
-    /// The reminders due by `now` that haven't been shown: (event, start of
-    /// the occurrence). Each is shown once; reminders more than a day late
-    /// (the computer was off) are skipped.
-    pub fn due_reminders(&self, now: i64) -> Vec<(Event, i64)> {
-        // Ordered: a HashSet listed its keys in a new order each time, so
-        // the unchanged list was written again on every check.
-        let mut shown: std::collections::BTreeSet<String> = self
-            .store
-            .preference(REMINDED)
-            .and_then(|j| serde_json::from_str(&j).ok())
-            .unwrap_or_default();
-        let mut due = Vec::new();
-        // Tasks, whose reminders are before they're due (CalDAV's VALARMs
-        // by `ical::task_alarms`, JMAP's alerts by `jscal::task_alarms`).
-        let tasks = self
-            .calendar_tasks()
-            .into_iter()
-            .filter(|t| t.event.start != 0)
-            .map(|t| t.event);
-        // Occurrences starting up to a week ahead can have reminders now.
-        for e in self
-            .agenda(now - 86_400, now + 7 * 86_400)
-            .into_iter()
-            .chain(tasks)
-        {
-            for before in &e.alarms {
-                let at = e.start - before;
-                let key = format!("{}@{}@{before}", e.uid, e.start);
-                if at <= now && at > now - 86_400 && !shown.contains(&key) {
-                    shown.insert(key);
-                    due.push((e.clone(), e.start));
-                }
-            }
-        }
-        // Keep only keys for the last week.
-        let before = shown.len();
-        shown.retain(|k| {
-            k.rsplit('@')
-                .nth(1)
-                .and_then(|t| t.parse::<i64>().ok())
-                .is_some_and(|start| start > now - 7 * 86_400)
-        });
-        if (!due.is_empty() || shown.len() != before)
-            && let Ok(json) = serde_json::to_string(&shown)
-        {
-            let _ = self.store.set_preference(REMINDED, &json);
-        }
-        due
-    }
     /// When `attendees` are busy over `from`..`to`, as the calendar server
     /// knows (CalDAV scheduling). Asked as the account `organizer`.
     pub fn free_busy(
@@ -3086,6 +3196,12 @@ impl Backend {
             && let Some(a) = self.calendar_proton(&server)?
         {
             return self.with_proton_calendars(&a, |s| s.free_busy(attendees, from, to));
+        }
+        // Tuta has none: worked out from its calendars here.
+        if !server.feed
+            && let Some(a) = self.calendar_tuta(&server)?
+        {
+            return self.tuta_free_busy(&a, organizer, attendees, from, to);
         }
         ensure!(
             !server.feed && server.proton_account.is_empty() && server.tuta_account.is_empty(),
@@ -3197,11 +3313,39 @@ impl Backend {
     }
     /// Reads again what pushes said changed (`jmap_push::note_pim`): the
     /// calendars, tasks or contacts of the sources kept on those JMAP
-    /// accounts. Returns which kinds were read. What couldn't be read (the
+    /// accounts, and the CalDAV and CardDAV sources WebDAV Push named
+    /// (`dav_push`). Returns which kinds were read. What couldn't be read (the
     /// server out of reach) is tried again next time.
     pub fn refresh_pushed_pim(&self) -> crate::sync::jmap::Heard {
         use crate::sync::jmap::Heard;
         let mut read = Heard::default();
+        // CalDAV and CardDAV sources a WebDAV push named (`dav_push`).
+        for (kind, id) in self.take_dav_pushed() {
+            let done = match kind {
+                Pim::Calendar => self
+                    .in_calendar_source(&id, || {
+                        self.calendar_server().is_some().then(|| {
+                            let events = self.sync_calendar().map(|_| read.calendars = true);
+                            // Tasks aren't worth reading the calendars again for.
+                            if self.sync_tasks().is_ok() {
+                                read.tasks = true;
+                            }
+                            events
+                        })
+                    })
+                    .unwrap_or(Ok(())),
+                Pim::Contacts => self
+                    .in_contacts_source(&id, || {
+                        self.contacts_server()
+                            .is_some()
+                            .then(|| self.sync_contacts().map(|_| read.contacts = true))
+                    })
+                    .unwrap_or(Ok(())),
+            };
+            if done.is_err() {
+                self.dav_pushed_again(kind, &id);
+            }
+        }
         for (account, heard) in super::jmap_push::take_pim() {
             let mut failed = Heard::default();
             for id in self.calendar_source_ids() {
@@ -3288,7 +3432,11 @@ impl Backend {
             return self.sync_pinal_calendar(&a);
         }
         if let Some(a) = self.calendar_tuta(&server)? {
-            return self.sync_tuta_calendar(&a);
+            let count = self.sync_tuta_calendar(&a)?;
+            if self.drive_tasks_on() {
+                self.sync_drive_tasks(&a)?;
+            }
+            return Ok(count);
         }
         if let Some(a) = self.calendar_jmap(&server)? {
             return self.sync_jmap_calendar(&a);
@@ -3301,7 +3449,13 @@ impl Backend {
         }
         let password = self.calendar_password()?;
         let previous = self.calendars();
-        let cals = caldav::calendars(&server, &password, self.calendar_tls(&server)?)?;
+        let mut cals = caldav::calendars(&server, &password, self.calendar_tls(&server)?)?;
+        // Those of people the account is a delegate of, where chosen.
+        for delegated in self.delegated_calendars(&server, &password, &previous) {
+            if !cals.iter().any(|c| c.href == delegated.href) {
+                cals.push(delegated);
+            }
+        }
         let now = chrono::Utc::now().timestamp();
         // Only what changed since the last sync is downloaded, where the
         // server can say (sync token or ctag).
@@ -3314,6 +3468,8 @@ impl Backend {
             &self.calendar_events(),
             (now - BEHIND, now + AHEAD),
         )?;
+        let mut events = events;
+        self.extend_series(&server, &cals, &mut events);
         let count = events.len();
         self.save_events(events)?;
         self.set_cal_pref(CALENDARS, &serde_json::to_string(&cals)?)?;
@@ -3402,6 +3558,7 @@ impl Backend {
         if let Some(id) = self.route_calendar(href) {
             return self.in_calendar_source(&id, || self.rename_calendar(href, name, color));
         }
+        self.refuse_delegated(href)?;
         let server = self
             .calendar_server()
             .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
@@ -3486,12 +3643,13 @@ impl Backend {
         }
         self.set_cal_pref(CALENDARS, &serde_json::to_string(&cals)?)
     }
-    /// Deletes a calendar and its events from the server (on Proton, one
-    /// shared with the account is left instead).
+    /// Deletes a calendar and its events from the server (on Proton and
+    /// Tuta, one shared with the account is left instead).
     pub fn delete_calendar(&self, href: &str) -> Result<()> {
         if let Some(id) = self.route_calendar(href) {
             return self.in_calendar_source(&id, || self.delete_calendar(href));
         }
+        self.refuse_delegated(href)?;
         let server = self
             .calendar_server()
             .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
@@ -3513,7 +3671,14 @@ impl Backend {
             let group = href
                 .strip_prefix("tuta:")
                 .with_context(|| t!("manage-calendar-not-a-tuta-calendar"))?;
-            self.with_tuta_locked(&a, |s| s.delete_calendar(group))?;
+            // Someone else's is left: deleting is the owner's.
+            self.with_tuta_locked(&a, |s| {
+                if s.owns_calendar(group)? {
+                    s.delete_calendar(group)
+                } else {
+                    s.leave_calendar(group)
+                }
+            })?;
         } else if let Some(a) = self.calendar_pinal(&server)? {
             let id = super::zero_access::dav_collection(href)?;
             let (s, _, _) = self.za_collections(&a, "calendar")?;
@@ -3580,9 +3745,20 @@ impl Backend {
     }
     /// Attaches a file to an event on a calendar that keeps attachments
     /// itself (RFC 8607), then reads the calendar again to show it.
-    pub fn attach_to_event(&self, uid: &str, path: &std::path::Path) -> Result<()> {
+    /// `replacing`: the MANAGED-ID of the attachment the file takes the
+    /// place of (§3.5); `occurrence`: only that repeat of a repeating
+    /// event (§3.4 `rid`, the repeat's original start), else every one.
+    pub fn attach_to_event(
+        &self,
+        uid: &str,
+        path: &std::path::Path,
+        replacing: Option<&str>,
+        occurrence: Option<i64>,
+    ) -> Result<()> {
         if let Some(id) = self.route_event(uid) {
-            return self.in_calendar_source(&id, || self.attach_to_event(uid, path));
+            return self.in_calendar_source(&id, || {
+                self.attach_to_event(uid, path, replacing, occurrence)
+            });
         }
         let server = self
             .calendar_server()
@@ -3594,23 +3770,32 @@ impl Backend {
         let stored = self
             .stored_event(uid)
             .with_context(|| t!("manage-calendar-this-event-is-no-longer-in"))?;
+        check_managed_target(&stored, replacing, occurrence)?;
         caldav::attach(
             &server,
             &self.calendar_password()?,
             self.calendar_tls(&server)?,
             &stored,
             path,
-            None,
-            None,
+            replacing,
+            occurrence,
         )?;
         self.sync_calendar()?;
         Ok(())
     }
     /// Takes a file the calendar server keeps (its MANAGED-ID, RFC 8607
-    /// §3.6) off an event, then reads the calendar again.
-    pub fn remove_event_attachment(&self, uid: &str, managed_id: &str) -> Result<()> {
+    /// §3.6) off an event, or off only its repeat `occurrence`, then reads
+    /// the calendar again.
+    pub fn remove_event_attachment(
+        &self,
+        uid: &str,
+        managed_id: &str,
+        occurrence: Option<i64>,
+    ) -> Result<()> {
         if let Some(id) = self.route_event(uid) {
-            return self.in_calendar_source(&id, || self.remove_event_attachment(uid, managed_id));
+            return self.in_calendar_source(&id, || {
+                self.remove_event_attachment(uid, managed_id, occurrence)
+            });
         }
         let server = self
             .calendar_server()
@@ -3622,16 +3807,35 @@ impl Backend {
         let stored = self
             .stored_event(uid)
             .with_context(|| t!("manage-calendar-this-event-is-no-longer-in"))?;
+        check_managed_target(&stored, Some(managed_id), occurrence)?;
         caldav::remove_attachment(
             &server,
             &self.calendar_password()?,
             self.calendar_tls(&server)?,
             &stored,
             managed_id,
-            None,
+            occurrence,
         )?;
         self.sync_calendar()?;
         Ok(())
+    }
+    /// The files an event keeps on its server, or one of its repeats does
+    /// (`occurrence`): that repeat's own where it was changed on its own,
+    /// else the series' (RFC 8607 §3.4: the server copies them to a repeat
+    /// changed through it).
+    pub fn event_attachments(&self, uid: &str, occurrence: Option<i64>) -> Vec<ical::Attachment> {
+        let Some(stored) = self.stored_event(uid) else {
+            return Vec::new();
+        };
+        occurrence
+            .and_then(|at| {
+                stored
+                    .overrides
+                    .iter()
+                    .find(|o| o.recurrence_id == Some(at))
+            })
+            .unwrap_or(&stored.event)
+            .attachments()
     }
     /// Disconnects the calendar source worked within (the first, outside
     /// any), forgetting what it kept here.
@@ -3640,11 +3844,20 @@ impl Backend {
             return self.in_calendar_source(&id, || self.disconnect_calendar());
         }
         let id = pim_sources::current(Pim::Calendar).unwrap_or_default();
+        #[cfg(not(test))]
+        let server_signed_in_with_browser = self
+            .calendar_server()
+            .is_some_and(|s| s.bearer && s.mail_account.is_empty());
         self.clear_source_keys(&id, SOURCE_KEYS)?;
         // Its changes waiting are for a server it no longer has.
         self.forget_queue(&offline::calendar_queue_of(&id))?;
         #[cfg(not(test))]
-        store::delete_secret(&key(PASSWORD))?;
+        {
+            if server_signed_in_with_browser {
+                self.give_up_dav_tokens(&key(PASSWORD));
+            }
+            store::delete_secret(&key(PASSWORD))?;
+        }
         // Its own client certificate goes with it; a missing keychain
         // doesn't keep it connected.
         let _ = crate::sync::client_tls::forget(&calendar_certificate_owner());
@@ -3753,6 +3966,14 @@ impl Backend {
             }
             if event.exdates.is_empty() {
                 event.exdates = stored.event.exdates.clone();
+            }
+            // A series master moved (draft-ietf-calext-icalendar-series
+            // §5.1): its series is split where it was, so no member is
+            // made from it at the times the old start gave.
+            if event.start != stored.event.start
+                && let Some(series) = stored.event.series().filter(|s| !s.split)
+            {
+                event.kept = ical::series::split_kept(&event.kept, &series);
             }
         }
         stored.event = event;
@@ -3990,7 +4211,7 @@ impl Backend {
             .unwrap_or_default();
         answers.get(uid).copied()
     }
-    fn note_answer(&self, uid: &str, status: PartStat) -> Result<()> {
+    pub(super) fn note_answer(&self, uid: &str, status: PartStat) -> Result<()> {
         let mut answers: HashMap<String, PartStat> = self
             .store
             .preference(ANSWERS)
@@ -5147,6 +5368,42 @@ pub(super) fn together(
     }
 }
 
+/// Checks a managed attachment change (RFC 8607) before it's sent: a
+/// repeat (`occurrence`) must be one of the event's (§3.4 `rid`), and the
+/// attachment replaced or removed must be one the server keeps on the
+/// event or that repeat (§3.5–§3.6 `managed-id`).
+fn check_managed_target(
+    stored: &Stored,
+    managed_id: Option<&str>,
+    occurrence: Option<i64>,
+) -> Result<()> {
+    if let Some(at) = occurrence {
+        let repeats = !stored.event.recurrence.is_empty() || !stored.event.rdates.is_empty();
+        ensure!(
+            stored.overrides.iter().any(|o| o.recurrence_id == Some(at))
+                || (repeats
+                    && ical::occurrences(&stored.event, &stored.overrides, at, at + 1)
+                        .iter()
+                        .any(|o| o.recurrence_id == Some(at))),
+            t!("sync-dav-that-occurrence-isnt-part-of-the")
+        );
+    }
+    if let Some(id) = managed_id {
+        let kept = |e: &Event| e.attachments().iter().any(|a| a.managed_id == id);
+        ensure!(
+            !id.is_empty()
+                && (kept(&stored.event)
+                    || stored
+                        .overrides
+                        .iter()
+                        .filter(|o| occurrence.is_none_or(|at| o.recurrence_id == Some(at)))
+                        .any(kept)),
+            t!("sync-dav-that-attachment-is-no-longer-on")
+        );
+    }
+    Ok(())
+}
+
 /// Notes `email`'s answer in the event's text as it came, so saving it
 /// keeps the answer and everything Picacho doesn't read alike. Without
 /// that text (or the attendee in it), the event is written from its fields.
@@ -5245,7 +5502,7 @@ fn imip_message(
 /// An iMIP message: `text` for people, `calendar` (with METHOD `method`)
 /// for their calendars, from `me` to `to`.
 #[allow(clippy::too_many_arguments)]
-fn imip(
+pub(super) fn imip(
     me: &str,
     my_name: &str,
     to: &[String],
@@ -5340,14 +5597,19 @@ impl Backend {
     /// must be from who its From says: anyone can write an organizer's or a
     /// guest's address there. Only mail its domain vouches for (DMARC pass)
     /// does; the rest is refused, saying why.
-    fn require_vouched(&self, a: &Account, m: &Mail) -> Result<()> {
+    pub(super) fn require_vouched(&self, a: &Account, m: &Mail) -> Result<()> {
+        // Tuta checked the sender's key encrypted it (TutaCrypt), which
+        // proves who sent it as well as DMARC would.
+        if a.tuta() && m.encryption_auth() == Some(crate::manage::model::EncryptionAuth::Verified) {
+            return Ok(());
+        }
         vouched_for(m, self.dmarc_verdict(a, m)?)
     }
 
     /// Mail about `incoming`, an event already in the calendar as `kept`,
     /// may change it: from `kept`'s own organizer (`organizer_may_change`),
     /// vouched for by its domain (`require_vouched`).
-    fn require_organizer(
+    pub(super) fn require_organizer(
         &self,
         a: &Account,
         m: &Mail,
@@ -5596,23 +5858,29 @@ impl Backend {
         }
     }
     /// The access calendar `href` can be shared with: Tuta's and Proton's
-    /// calendars are shared to read or to change, without free-busy alone.
+    /// calendars are shared to read or to change, without free-busy alone;
+    /// Tuta's also to share them on (its invite capability).
     pub fn calendar_access(&self, href: &str) -> Vec<crate::sync::dav::Access> {
         use crate::sync::dav::Access;
-        let read_or_change = || {
-            self.calendar_server().is_some_and(|s| {
+        let offered = || {
+            let server = self.calendar_server();
+            if server
+                .as_ref()
+                .is_some_and(|s| !s.tuta_account.is_empty() && href.starts_with("tuta:"))
+            {
+                vec![Access::Read, Access::ReadWrite, Access::Share]
+            } else if server.is_some_and(|s| {
                 !s.tuta_account.is_empty()
                     || (!s.proton_account.is_empty() && href.starts_with("proton:"))
-            })
+            }) {
+                vec![Access::Read, Access::ReadWrite]
+            } else {
+                vec![Access::FreeBusy, Access::Read, Access::ReadWrite]
+            }
         };
-        let read_or_change = match self.route_calendar(href) {
-            Some(id) => self.in_calendar_source(&id, read_or_change),
-            None => read_or_change(),
-        };
-        if read_or_change {
-            vec![Access::Read, Access::ReadWrite]
-        } else {
-            vec![Access::FreeBusy, Access::Read, Access::ReadWrite]
+        match self.route_calendar(href) {
+            Some(id) => self.in_calendar_source(&id, offered),
+            None => offered(),
         }
     }
     /// Who calendar `href` is shared with (its ACL, RFC 3744, its
@@ -5628,31 +5896,7 @@ impl Backend {
             return Ok(shares.into_iter().map(proton_share).collect());
         }
         if let Some((a, group)) = self.tuta_shared(href)? {
-            let (members, invited) = self.with_tuta_locked(&a, |s| {
-                Ok((s.members(&group)?, s.sent_invitations(&group)?))
-            })?;
-            let access = |writes: bool| {
-                if writes {
-                    crate::sync::dav::Access::ReadWrite
-                } else {
-                    crate::sync::dav::Access::Read
-                }
-            };
-            return Ok(members
-                .into_iter()
-                .map(|m| caldav::Share {
-                    principal: format!("{TUTA_USER}{}", m.user),
-                    name: m.address.clone(),
-                    addresses: vec![m.address],
-                    access: access(m.writes),
-                })
-                .chain(invited.into_iter().map(|i| caldav::Share {
-                    principal: format!("{TUTA_INVITATION}{}", crate::sync::tuta::mail_key(&i.id)),
-                    name: t!("manage-calendar-tuta-invited", email = i.address.clone()),
-                    addresses: vec![i.address],
-                    access: access(i.writes),
-                }))
-                .collect());
+            return self.with_tuta_locked(&a, |s| tuta_group_shares(s, &group));
         }
         match self.calendar_sharing()? {
             SharedOn::Jmap(a) => {
@@ -5743,7 +5987,7 @@ impl Backend {
         );
         if let Some(a) = self.proton_shared(href)? {
             let writes = match access {
-                Some(crate::sync::dav::Access::FreeBusy) => {
+                Some(crate::sync::dav::Access::FreeBusy | crate::sync::dav::Access::Share) => {
                     bail!(t!("manage-calendar-proton-shares-to-read-or-change"))
                 }
                 other => other.map(|a| a == crate::sync::dav::Access::ReadWrite),
@@ -5783,68 +6027,7 @@ impl Backend {
                 .map(|c| c.name)
                 .unwrap_or_default();
             return self.with_tuta_locked(&a, |s| {
-                // An invitation not answered yet: taken back, and for other
-                // access, sent again with it.
-                let invitation = |s: &crate::sync::tuta::Session| -> Result<_> {
-                    let address = crate::sync::dav::plain_address(principal);
-                    let id = principal
-                        .strip_prefix(TUTA_INVITATION)
-                        .and_then(crate::sync::tuta::parse_key);
-                    Ok(s.sent_invitations(&group)?.into_iter().find(|i| {
-                        id.as_ref() == Some(&i.id)
-                            || address
-                                .as_deref()
-                                .is_some_and(|p| p.eq_ignore_ascii_case(&i.address))
-                    }))
-                };
-                if let Some(i) = invitation(s)? {
-                    s.cancel_invitation(&group, &i.id)?;
-                    return match access {
-                        None => Ok(()),
-                        Some(crate::sync::dav::Access::FreeBusy) => {
-                            bail!(t!("manage-calendar-tuta-shares-to-read-or-change"))
-                        }
-                        Some(access) => s.share_calendar(
-                            &group,
-                            &name,
-                            &i.address,
-                            access == crate::sync::dav::Access::ReadWrite,
-                        ),
-                    };
-                }
-                if principal.starts_with(TUTA_INVITATION) {
-                    return Ok(());
-                }
-                let member = |s: &crate::sync::tuta::Session| -> Result<_> {
-                    Ok(s.members(&group)?.into_iter().find(|m| {
-                        principal.strip_prefix(TUTA_USER) == Some(m.user.as_str())
-                            || crate::sync::dav::plain_address(principal)
-                                .is_some_and(|p| p.eq_ignore_ascii_case(&m.address))
-                    }))
-                };
-                match access {
-                    None => match member(s)? {
-                        Some(m) => s.unshare_calendar(&group, &m.user),
-                        None => Ok(()),
-                    },
-                    Some(crate::sync::dav::Access::FreeBusy) => {
-                        bail!(t!("manage-calendar-tuta-shares-to-read-or-change"))
-                    }
-                    Some(access) => {
-                        let address = match crate::sync::dav::plain_address(principal) {
-                            Some(address) => address,
-                            None => member(s)?
-                                .map(|m| m.address)
-                                .with_context(|| t!("manage-calendar-not-someone-to-share-with"))?,
-                        };
-                        s.share_calendar(
-                            &group,
-                            &name,
-                            &address,
-                            access == crate::sync::dav::Access::ReadWrite,
-                        )
-                    }
-                }
+                tuta_share_group(s, &group, &name, principal, access)
             });
         }
         match self.calendar_sharing()? {
@@ -5871,6 +6054,115 @@ impl Backend {
                 principal,
                 access,
             ),
+        }
+    }
+}
+
+/// The access a Tuta share capability gives.
+fn tuta_access(c: crate::sync::tuta::ShareCapability) -> crate::sync::dav::Access {
+    use crate::sync::dav::Access;
+    use crate::sync::tuta::ShareCapability;
+    match c {
+        ShareCapability::Read => Access::Read,
+        ShareCapability::Write => Access::ReadWrite,
+        ShareCapability::Invite => Access::Share,
+    }
+}
+
+/// The Tuta share capability that gives `access`; Tuta has no free/busy
+/// alone.
+fn tuta_capability(access: crate::sync::dav::Access) -> Result<crate::sync::tuta::ShareCapability> {
+    use crate::sync::dav::Access;
+    use crate::sync::tuta::ShareCapability;
+    Ok(match access {
+        Access::FreeBusy => bail!(t!("manage-calendar-tuta-shares-to-read-or-change")),
+        Access::Read => ShareCapability::Read,
+        Access::ReadWrite => ShareCapability::Write,
+        Access::Share => ShareCapability::Invite,
+    })
+}
+
+/// Who Tuta group `group` (a calendar or a contact list) is shared with:
+/// its members, and invitations not answered yet.
+pub(super) fn tuta_group_shares(
+    s: &crate::sync::tuta::Session,
+    group: &str,
+) -> Result<Vec<caldav::Share>> {
+    let (members, invited) = (s.members(group)?, s.sent_invitations(group)?);
+    Ok(members
+        .into_iter()
+        .map(|m| caldav::Share {
+            principal: format!("{TUTA_USER}{}", m.user),
+            name: m.address.clone(),
+            addresses: vec![m.address],
+            access: tuta_access(m.capability),
+        })
+        .chain(invited.into_iter().map(|i| caldav::Share {
+            principal: format!("{TUTA_INVITATION}{}", crate::sync::tuta::mail_key(&i.id)),
+            name: t!("manage-calendar-tuta-invited", email = i.address.clone()),
+            addresses: vec![i.address],
+            access: tuta_access(i.capability),
+        }))
+        .collect())
+}
+
+/// Shares Tuta group `group` (a calendar or a contact list, `name`) with
+/// `principal` (as found or listed), with `access`; `None` stops sharing it
+/// with them. Tuta shares by group invitation: an invitation not answered
+/// yet is taken back, and for other access sent again with it; a member's
+/// access changes by inviting them again.
+pub(super) fn tuta_share_group(
+    s: &crate::sync::tuta::Session,
+    group: &str,
+    name: &str,
+    principal: &str,
+    access: Option<crate::sync::dav::Access>,
+) -> Result<()> {
+    // An invitation not answered yet: taken back, and for other
+    // access, sent again with it.
+    let invitation = |s: &crate::sync::tuta::Session| -> Result<_> {
+        let address = crate::sync::dav::plain_address(principal);
+        let id = principal
+            .strip_prefix(TUTA_INVITATION)
+            .and_then(crate::sync::tuta::parse_key);
+        Ok(s.sent_invitations(group)?.into_iter().find(|i| {
+            id.as_ref() == Some(&i.id)
+                || address
+                    .as_deref()
+                    .is_some_and(|p| p.eq_ignore_ascii_case(&i.address))
+        }))
+    };
+    if let Some(i) = invitation(s)? {
+        s.cancel_invitation(group, &i.id)?;
+        return match access {
+            None => Ok(()),
+            Some(access) => s.share_calendar(group, name, &i.address, tuta_capability(access)?),
+        };
+    }
+    if principal.starts_with(TUTA_INVITATION) {
+        return Ok(());
+    }
+    let member = |s: &crate::sync::tuta::Session| -> Result<_> {
+        Ok(s.members(group)?.into_iter().find(|m| {
+            principal.strip_prefix(TUTA_USER) == Some(m.user.as_str())
+                || crate::sync::dav::plain_address(principal)
+                    .is_some_and(|p| p.eq_ignore_ascii_case(&m.address))
+        }))
+    };
+    match access {
+        None => match member(s)? {
+            Some(m) => s.unshare_calendar(group, &m.user),
+            None => Ok(()),
+        },
+        Some(access) => {
+            let capability = tuta_capability(access)?;
+            let address = match crate::sync::dav::plain_address(principal) {
+                Some(address) => address,
+                None => member(s)?
+                    .map(|m| m.address)
+                    .with_context(|| t!("manage-calendar-not-someone-to-share-with"))?,
+            };
+            s.share_calendar(group, name, &address, capability)
         }
     }
 }
@@ -6041,6 +6333,10 @@ fn jmap_calendar_id(href: &str) -> Result<&str> {
 #[cfg(test)]
 #[path = "proton_calendar_tests.rs"]
 mod proton_calendar_tests;
+
+#[cfg(test)]
+#[path = "calendar_attachments_tests.rs"]
+mod calendar_attachments_tests;
 
 #[cfg(test)]
 mod tests {

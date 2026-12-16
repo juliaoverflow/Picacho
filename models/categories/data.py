@@ -6,28 +6,26 @@ address, a subject, a preview, and its list headers (List-Unsubscribe,
 List-Id, List-Post). Nothing in it is real.
 
 - Primary is people's mail: the reply model's messages
-  (../replies/languages.py, 38 languages) from people's addresses, some
-  of them at work or from a role address ("hello@" a small studio), a few
-  forwarded or replied to.
+  (../replies/languages.py, 38 languages) plus hard human near-misses
+  (data_hard.py: people talking about flights, bills, sales, orders, work,
+  medical follow-ups, and forwarded mail) from personal, work, and small
+  business addresses without bulk list headers.
 - Transactions, Travel, Finance, Updates, Newsletters, Promotions and
-  Social are put together from templates_a.py to templates_c.py (English,
-  Spanish, German, French, Portuguese, Italian, Dutch, Polish: two or more
-  wordings of each kind of message) and templates_d.py to templates_i.py
-  (the reply model's 30 other languages: one wording of each), with
-  made-up and real shops, airlines, banks, publications,
-  services, social networks and discussion groups, their senders' addresses
-  (subdomains such as "e." and "mail.", "noreply@" and the like), list
-  headers as such mail has them (marketing services' unsubscribe links), a
-  preheader or footer, and slips (lowercase, no preview).
-- Forums also takes people's messages from the reply model, sent through a
-  discussion list.
+  Social combine templates_a.py to templates_i.py (all 38 languages) with
+  data_extra.py (parcel lockers/pickup, food/rideshare, digital receipts,
+  trains/cars/hotel folios, brokerage/paystubs/utilities/fraud, dev/work
+  tools, calendar/medical/support, editorial newsletters, subtle promos,
+  cross-category bank/airline/hotel/social promos, security alerts, and
+  paid receipts).
+- Forums takes people's messages sent through discussion lists plus
+  Google Groups, Mailman, [PATCH] series, and Discourse summaries.
 
 Targets are distributions over CLASSES: one category, or for mail that
-could be either (a shop's newsletter without an offer, a welcome mail), a
-share for the other. `half` picks the alternatives used (0: even-numbered,
-1: odd), so the held-out half measures wording the model never saw; in
-the languages with one wording of each kind, it picks the kinds instead
-(`kinds_for`), so the held-out half is kinds of mail never seen in them.
+could be either, a share for the other. `half` picks the alternatives used
+(0: even-numbered, 1: odd), so the held-out half measures wording the
+model never saw; in the languages with one base wording of each kind, it
+picks base kinds instead (`kinds_for`), while multi-wording extra templates
+still split by even/odd.
 """
 
 import importlib.util
@@ -35,6 +33,28 @@ import random
 import sys
 from pathlib import Path
 
+from data_extra import (
+    CARRIERS,
+    CROSS_PLATFORM_RECEIPTS,
+    CROSS_PLATFORM_SECURITY,
+    CROSS_PROMO_SENDERS,
+    DEV_AND_WORK_SENDERS,
+    EXTRA_KINDS,
+    EXTRA_SOFT,
+    EXTRA_TEMPLATES,
+    FINANCE_SENDERS,
+    FOOD_AND_DIGITAL,
+    NEWSLETTER_SENDERS,
+    SOCIAL_RICH_SENDERS,
+    TRAVEL_SENDERS,
+)
+from data_hard import (
+    HARD_PRIMARY_EN,
+    HARD_PRIMARY_MULTI,
+    HUMAN_ORG_DOMAINS,
+    HUMAN_ROLE_LOCALS,
+    HUMAN_TITLES,
+)
 from templates_a import T as TA
 from templates_b import T as TB
 from templates_c import T as TC
@@ -68,9 +88,6 @@ TEMPLATES = {}
 for part in (TA, TB, TC):
     for kind, by_lang in part.items():
         TEMPLATES.setdefault(kind, {}).update(by_lang)
-# The languages with two or more wordings of each kind of message, and the
-# others, with one each (and their own products, topics, preheader, footer
-# and currency).
 WORDED = ["en", "es", "de", "fr", "pt", "it", "nl", "pl"]
 OTHER_LANGUAGES = {}
 for part in (LD, LE, LF, LG, LH, LI):
@@ -79,9 +96,12 @@ for lang, entries in OTHER_LANGUAGES.items():
     for kind, text in entries.items():
         if not kind.startswith("_"):
             TEMPLATES.setdefault(kind, {})[lang] = [text]
-# Every language the other models have (the reply model's), as they are.
+for kind, by_lang in EXTRA_TEMPLATES.items():
+    for lang, alts in by_lang.items():
+        TEMPLATES.setdefault(kind, {})[lang] = list(alts)
+
 LANGUAGES = list(REPLY_LANGUAGES)
-LANGUAGE_WEIGHT = {"en": 4, **{l: 1.5 for l in WORDED if l != "en"}}
+LANGUAGE_WEIGHT = {"en": 5.5, **{l: 1.6 for l in WORDED if l != "en"}}
 
 KINDS = {
     "transactions": ["order", "shipped", "delivered", "receipt", "refund"],
@@ -93,44 +113,58 @@ KINDS = {
     "social": ["comment", "follow", "message", "friend", "mention", "memories", "like"],
     "forums": ["post", "digest", "topic"],
 }
-# Mail that could be counted as another category too.
 SOFT = {
-    "newsletter": {"newsletters": 0.8, "updates": 0.1, "promotions": 0.1},
-    "welcome": {"updates": 0.8, "promotions": 0.2},
+    "newsletter": {"newsletters": 0.85, "updates": 0.08, "promotions": 0.07},
+    "welcome": {"updates": 0.85, "promotions": 0.15},
     "event": {"promotions": 0.85, "updates": 0.15},
-    "memories": {"social": 0.85, "updates": 0.15},
+    "memories": {"social": 0.88, "updates": 0.12},
     "booking": {"travel": 0.9, "transactions": 0.1},
-    "bill": {"finance": 0.85, "updates": 0.15},
-    "banking": {"finance": 0.75, "transactions": 0.25},
-    "money": {"finance": 0.8, "transactions": 0.2},
-    "renewal": {"updates": 0.8, "transactions": 0.2},
+    "bill": {"finance": 0.88, "updates": 0.12},
+    "banking": {"finance": 0.82, "transactions": 0.18},
+    "money": {"finance": 0.85, "transactions": 0.15},
+    "renewal": {"updates": 0.82, "transactions": 0.18},
+    **EXTRA_SOFT,
 }
-SHARE = {"primary": 0.26, "transactions": 0.10, "travel": 0.06, "finance": 0.09, "updates": 0.13,
-         "newsletters": 0.08, "promotions": 0.14, "social": 0.08, "forums": 0.06}
-# Real names among the made-up ones, by category.
+SHARE = {
+    "primary": 0.26,
+    "transactions": 0.11,
+    "travel": 0.07,
+    "finance": 0.10,
+    "updates": 0.13,
+    "newsletters": 0.09,
+    "promotions": 0.12,
+    "social": 0.07,
+    "forums": 0.05,
+}
 REAL_BY_CATEGORY = {
     "travel": ["Booking.com", "Airbnb", "Delta", "Lufthansa", "Ryanair", "Iberia", "Expedia", "KLM",
-               "Air France", "Trainline", "SNCF", "Marriott", "Hilton", "easyJet"],
+               "Air France", "Trainline", "SNCF", "Marriott", "Hilton", "easyJet", "Eurostar", "Amtrak", "Hertz"],
     "finance": ["PayPal", "Chase", "Revolut", "N26", "ING", "Santander", "BBVA", "Wise", "Monzo",
-                "Barclays", "HSBC", "Capital One", "American Express", "Nubank"],
+                "Barclays", "HSBC", "Capital One", "American Express", "Nubank", "Fidelity", "Vanguard", "Venmo"],
     "newsletters": ["Morning Brew", "The Hustle", "Stratechery", "Platformer", "The Browser",
-                    "Dense Discovery", "Benedict's Newsletter"],
+                    "Dense Discovery", "Benedict's Newsletter", "TLDR", "Pointer", "Bytes"],
 }
 SYLLABLES_TRAVEL = ["Air", "Jet", "Sky", "Rail", "Stay", "Trip", "Voya", "Wander", "Atlas", "Horizon"]
 SYLLABLES_FINANCE = ["Bank", "Pay", "Capital", "Trust", "Credit", "Fin", "Coin", "Ledger", "Union", "Mutual"]
 PUBLICATIONS = ["The Weekly Byte", "Morning Notes", "The Long Read", "Field Notes", "The Margin",
-                "Signal & Noise", "Sunday Letters", "The Quiet Week", "Tech Brief", "Kitchen Table"]
-NEWSLETTER_HOSTS = ["substack.com", "beehiiv.com", "buttondown.email", "ghost.io"]
+                "Signal & Noise", "Sunday Letters", "The Quiet Week", "Tech Brief", "Kitchen Table",
+                "The Dispatch", "Reading List", "Weekend Notes", "The Digest"]
+NEWSLETTER_HOSTS = ["substack.com", "beehiiv.com", "buttondown.email", "ghost.io", "kit.com"]
 
 FIRST = ["Ana", "Luis", "Sam", "Mei", "Ravi", "Olga", "Kofi", "Yuki", "Fatima", "Lars", "Ingrid", "Marta",
          "Tomás", "Priya", "Jonas", "Camille", "Giulia", "João", "Sven", "Wei", "Minji", "Ivan", "Ayşe",
-         "Noah", "Emma", "Lukas", "Chloé", "Mateo", "Zofia", "Pieter", "Hanna", "Diego", "Amara", "Leo"]
+         "Noah", "Emma", "Lukas", "Chloé", "Mateo", "Zofia", "Pieter", "Hanna", "Diego", "Amara", "Leo",
+         "Maya", "David", "Claire", "Hannah", "Rachel", "Marco", "Sarah", "Jordan", "Alex", "Ben", "Elena",
+         "Samir", "Nadia", "Olivia", "Chris", "Daniel", "Katrin", "Carlos", "Lisa"]
 LAST = ["Silva", "García", "Müller", "Martin", "Rossi", "de Vries", "Kowalski", "Smith", "Chen", "Patel",
         "Nowak", "Dubois", "Santos", "Novak", "Jensen", "Kim", "Okafor", "Haddad", "Ivanova", "Larsen",
-        "Moreau", "Bianchi", "Jansen", "Wójcik", "Ferreira", "Schmidt", "López", "Brown", "Tanaka"]
+        "Moreau", "Bianchi", "Jansen", "Wójcik", "Ferreira", "Schmidt", "López", "Brown", "Tanaka",
+        "Rivera", "Nair", "Carter", "Brooks", "Meyer", "Weber", "Laurent", "Conti", "Mendoza", "Nguyen",
+        "Beaumont", "Cho", "Herrera", "Green", "Lee", "Lind"]
 PERSONAL_DOMAINS = ["gmail.com", "outlook.com", "yahoo.com", "icloud.com", "hotmail.com", "proton.me",
                     "gmx.de", "web.de", "orange.fr", "free.fr", "libero.it", "uol.com.br", "wp.pl",
-                    "ziggo.nl", "yandex.ru", "mail.ru", "fastmail.com", "hey.com"]
+                    "ziggo.nl", "yandex.ru", "mail.ru", "fastmail.com", "hey.com", "qq.com", "naver.com",
+                    "163.com", "yahoo.co.jp", "seznam.cz", "t-online.de", "live.com", "tuta.io"]
 WORK_DOMAINS = ["acme-corp.com", "northwind.io", "studio-luma.design", "kestrel.co", "brightline.org",
                 "mail.university.edu", "email.arizona.edu", "cs.uni-bonn.de", "hospital-sur.es", "lyon-avocats.fr"]
 ROLE_LOCALS = ["hello", "info", "contact", "office", "team", "studio"]
@@ -141,52 +175,52 @@ SYLLABLES_B = ["ra", "vo", "lix", "ton", "ly", "ify", "dex", "mo", "nova", "stac
                "home", "go", "pay", "bank", "air", "fit", "hub", "lane", "field", "works", "box"]
 REAL_BRANDS = ["Amazon", "IKEA", "Zara", "Nike", "Delta", "Spotify", "Netflix", "Uber", "Airbnb", "PayPal",
                "Chase", "Booking.com", "Etsy", "Decathlon", "Lidl", "Zalando", "MediaMarkt", "Fnac", "Notion",
-               "GitHub", "Dropbox", "Revolut", "N26", "Vodafone"]
-TLDS = ["com", "com", "com", "co", "io", "de", "fr", "es", "it", "nl", "pl", "com.br", "co.uk", "app", "shop"]
+               "GitHub", "Dropbox", "Revolut", "N26", "Vodafone", "REI", "Uniqlo", "Patagonia", "Target", "Apple"]
+TLDS = ["com", "com", "com", "co", "io", "de", "fr", "es", "it", "nl", "pl", "com.br", "co.uk", "app", "shop", "co.jp"]
 
 REAL_SOCIAL = [("Facebook", "facebookmail.com"), ("Instagram", "mail.instagram.com"), ("LinkedIn", "linkedin.com"),
                ("X", "x.com"), ("TikTok", "tiktok.com"), ("Pinterest", "pinterest.com"), ("Reddit", "redditmail.com"),
                ("Nextdoor", "nextdoor.com"), ("Strava", "strava.com"), ("Bluesky", "bsky.app"),
                ("Discord", "discord.com"), ("Tinder", "gotinder.com"), ("Bumble", "bumble.com"),
-               ("Meetup", "meetup.com"), ("Goodreads", "goodreads.com"), ("YouTube", "youtube.com")]
+               ("Meetup", "meetup.com"), ("Goodreads", "goodreads.com"), ("YouTube", "youtube.com"),
+               ("Twitch", "twitch.tv"), ("Duolingo", "duolingo.com")]
 MADE_UP_SOCIAL = ["Circlo", "Snapverse", "Kinnect", "Pallo", "Vibely", "Hoots", "Glimpse", "Tribely", "Yapster",
                   "Mingle", "Huddl", "Nookly"]
 SOCIAL_LOCALS = ["notification", "notifications", "no-reply", "noreply", "friends", "update", "info", "messages",
-                 "notify", "member", "updates", "security"]
+                 "notify", "member", "updates", "invitations", "messages-noreply", "reply"]
 
 LOCALS = {
     "transactions": ["orders", "order-update", "auto-confirm", "shipment-tracking", "receipts", "noreply", "no-reply",
-                     "payments", "billing", "store", "shop", "service", "info", "support", "bookings",
-                     "reservations", "tickets", "confirmation", "ship-confirm", "transaction"],
+                     "payments", "billing", "store", "shop", "service", "info", "support", "pkginfo",
+                     "trackingupdates", "confirmation", "ship-confirm", "transaction", "invoice"],
     "updates": ["noreply", "no-reply", "notifications", "alerts", "account", "security", "info", "hello", "news",
-                "newsletter", "team", "support", "billing", "updates", "do-not-reply", "calendar", "mailer",
-                "digest", "editor", "weekly"],
+                "team", "support", "updates", "do-not-reply", "calendar-notification", "mailer",
+                "notify", "comments-noreply", "donotreply", "security-noreply"],
     "promotions": ["news", "hello", "offers", "deals", "marketing", "newsletter", "info", "shop", "store", "team",
-                   "promo", "rewards", "vip", "email", "hi", "contact", "events", "community"],
+                   "promo", "rewards", "vip", "email", "hi", "events", "discover", "weeklyad"],
     "travel": ["reservations", "bookings", "noreply", "no-reply", "travel", "flights", "itinerary", "checkin",
-               "confirmation", "info", "customer-service", "trips", "service", "notifications"],
+               "confirmation", "confirmations", "customer-service", "trips", "etickets", "receipts", "automated"],
     "finance": ["alerts", "noreply", "no-reply", "statements", "billing", "notifications", "service",
-                "onlinebanking", "customerservice", "info", "payments", "account", "security"],
+                "onlinebanking", "customerservice", "info", "payments", "account", "donotreply", "no.reply.alerts"],
     "newsletters": ["newsletter", "news", "digest", "editor", "weekly", "hello", "daily", "briefing", "team",
-                    "letters", "noreply", "dispatch"],
+                    "letters", "noreply", "dispatch", "crew", "changelog", "boletin", "email"],
 }
 SUBDOMAINS = {
     "transactions": ["", "", "", "", "mail.", "orders.", "email.", "e.", "notifications."],
-    "updates": ["", "", "", "mail.", "notifications.", "alerts.", "accounts.", "email.", "news."],
-    "promotions": ["", "", "e.", "email.", "mail.", "em.", "news.", "info.", "go.", "m.", "mkt."],
-    "travel": ["", "", "", "mail.", "email.", "e.", "reservations.", "notifications."],
-    "finance": ["", "", "", "alerts.", "ealerts.", "mail.", "notifications.", "email."],
-    "newsletters": ["", "", "", "news.", "mail.", "email.", "letters."],
+    "updates": ["", "", "", "mail.", "notifications.", "alerts.", "accounts.", "notify.", "docs."],
+    "promotions": ["", "", "e.", "email.", "mail.", "em.", "news.", "info.", "go.", "m.", "mkt.", "notices."],
+    "travel": ["", "", "", "mail.", "email.", "t.", "reservations.", "notifications."],
+    "finance": ["", "", "", "alerts.", "ealerts.", "mail.", "notifications.", "bill.", "notification."],
+    "newsletters": ["", "", "", "news.", "mail.", "email.", "letters.", "newsletters."],
 }
-# How often each kind of mail has each list header.
 HEADERS = {  # unsubscribe, list-id, list-post, through a marketing service
-    "transactions": (0.35, 0.05, 0.0, 0.05),
-    "updates": (0.55, 0.25, 0.02, 0.10),
-    "promotions": (0.97, 0.40, 0.01, 0.55),
-    "social": (0.70, 0.20, 0.0, 0.05),
-    "travel": (0.40, 0.05, 0.0, 0.05),
-    "finance": (0.30, 0.03, 0.0, 0.02),
-    "newsletters": (0.98, 0.60, 0.02, 0.35),
+    "transactions": (0.30, 0.04, 0.0, 0.04),
+    "updates": (0.50, 0.25, 0.0, 0.06),
+    "promotions": (0.96, 0.38, 0.0, 0.50),
+    "social": (0.78, 0.20, 0.0, 0.04),
+    "travel": (0.35, 0.05, 0.0, 0.04),
+    "finance": (0.28, 0.03, 0.0, 0.02),
+    "newsletters": (0.97, 0.68, 0.0, 0.22),
 }
 SERVICE_LINKS = ["https://{b}.us{n}.list-manage.com/unsubscribe?u=a1b2&id=c3d4", "https://manage.kmail-lists.com/klclick/{b}",
                  "https://click.e.{d}/unsub_center.aspx?qs=exct.net", "https://{b}.hs-sites.com/hubspotemail/unsub",
@@ -195,7 +229,8 @@ SERVICE_LINKS = ["https://{b}.us{n}.list-manage.com/unsubscribe?u=a1b2&id=c3d4",
                  "https://link.iterable.com/u/{b}", "https://{b}.braze.com/unsubscribe"]
 
 ITEMS = {
-    "en": ["running shoes", "wireless headphones", "coffee maker", "linen shirt", "backpack", "desk lamp"],
+    "en": ["running shoes", "wireless headphones", "coffee maker", "linen shirt", "backpack", "desk lamp",
+           "USB-C cable", "merino sweater", "winter jacket", "ceramic mug", "mechanical keyboard"],
     "es": ["zapatillas", "auriculares", "cafetera", "camisa de lino", "mochila", "lámpara"],
     "de": ["Laufschuhe", "Kopfhörer", "Kaffeemaschine", "Leinenhemd", "Rucksack", "Schreibtischlampe"],
     "fr": ["baskets", "écouteurs", "cafetière", "chemise en lin", "sac à dos", "lampe de bureau"],
@@ -205,7 +240,8 @@ ITEMS = {
     "pl": ["buty do biegania", "słuchawki", "ekspres do kawy", "lniana koszula", "plecak", "lampka"],
 }
 TOPICS = {
-    "en": ["product design", "climate", "remote work", "the Q3 roadmap", "AI", "the budget", "release 2.4", "home cooking"],
+    "en": ["product design", "climate", "remote work", "the Q3 roadmap", "AI", "the budget", "release 2.4",
+           "home cooking", "distributed systems", "energy grids", "housing markets", "software craft"],
     "es": ["diseño de producto", "el clima", "teletrabajo", "el presupuesto", "la versión 2.4", "cocina"],
     "de": ["Produktdesign", "Klima", "Homeoffice", "das Budget", "Version 2.4", "Kochen"],
     "fr": ["design produit", "le climat", "télétravail", "le budget", "la version 2.4", "cuisine"],
@@ -214,10 +250,12 @@ TOPICS = {
     "nl": ["productontwerp", "klimaat", "thuiswerken", "het budget", "versie 2.4", "koken"],
     "pl": ["projektowanie produktu", "klimat", "praca zdalna", "budżet", "wersja 2.4", "gotowanie"],
 }
-CITIES = ["Lisbon", "Berlin", "Madrid", "Paris", "Rome", "Amsterdam", "Warsaw", "New York", "Tokyo", "São Paulo"]
+CITIES = ["Lisbon", "Berlin", "Madrid", "Paris", "Rome", "Amsterdam", "Warsaw", "New York", "Tokyo", "São Paulo",
+          "Boston", "Kyoto", "Barcelona", "London", "Denver", "Frankfurt", "Miami", "Chicago", "Oslo", "Athens"]
 GROUPS = ["rust-users", "photo-club", "hoa-board", "ml-reading", "linux-dev", "bike-commuters", "parents-network",
-          "jazz-fans", "python-es", "makers-berlin", "astro-lisboa", "chess-club"]
-GROUP_HOSTS = ["googlegroups.com", "lists.{d}", "groups.io", "freelists.org", "discoursemail.com", "lists.sourceforge.net"]
+          "jazz-fans", "python-es", "makers-berlin", "astro-lisboa", "chess-club", "debian-devel", "python-dev", "linux-mm"]
+GROUP_HOSTS = ["googlegroups.com", "lists.{d}", "groups.io", "freelists.org", "discoursemail.com",
+               "lists.sourceforge.net", "lists.debian.org", "kvack.org", "users.rust-lang.org", "meta.discourse.org"]
 
 PREHEADERS = {
     "en": ["View this email in your browser", "Having trouble viewing this email? View it online", "{brand} |"],
@@ -267,7 +305,6 @@ def brand_domain(rng, brand):
     return f"{base}.{rng.choice(TLDS)}"
 
 
-# Languages that write decimals with a point.
 DECIMAL_POINT = {"en", "he", "hi", "bn", "th", "ja", "zh", "zh-hant", "ko", "tl", "ms", "sw"}
 
 
@@ -277,7 +314,6 @@ def price(rng, lang):
         if lang not in DECIMAL_POINT:
             amount = amount.replace(".", ",")
         if lang in ("ja", "ko", "vi", "id", "hu"):
-            # Currencies without cents, in larger numbers.
             amount = f"{rng.randint(3, 480) * 100:,}".replace(",", "." if lang in ("vi", "id", "hu") else ",")
         return OTHER_LANGUAGES[lang]["_currency"].format(amount=amount)
     if lang == "en":
@@ -300,7 +336,8 @@ def person(rng):
         local = f"{ascii_name(first)[0]}{ascii_name(last).replace(' ', '')}"
     elif r < 0.75:
         local = f"{ascii_name(first)}{rng.randint(1, 99)}"
-    name = rng.choice([f"{first} {last}", f"{first} {last}", first, ""])
+    title = rng.choice(HUMAN_TITLES) if rng.random() < 0.08 else ""
+    name = rng.choice([f"{title}{first} {last}", f"{first} {last}", first, ""])
     return first, name, local
 
 
@@ -373,45 +410,118 @@ def from_person_text(rng, half):
     return lang, subject, preview
 
 
+def _pick_from(rng, alts, half):
+    if half is not None:
+        alts = [a for i, a in enumerate(alts) if i % 2 == half] or alts
+    return rng.choice(alts)
+
+
 def primary(rng, half):
-    lang, subject, preview = from_person_text(rng, half)
+    r_src = rng.random()
+    if r_src < 0.70:
+        lang, subject, preview = from_person_text(rng, half)
+        kind = "person"
+    elif r_src < 0.90:
+        lang = "en"
+        topic_key = rng.choice(list(HARD_PRIMARY_EN))
+        raw = _pick_from(rng, HARD_PRIMARY_EN[topic_key], half)
+        brand = brand_name(rng)
+        subject, preview = fill(raw, rng, lang, brand, brand).split(" || ")
+        kind = f"hard_{topic_key}"
+    else:
+        lang = rng.choice(list(HARD_PRIMARY_MULTI))
+        raw = _pick_from(rng, HARD_PRIMARY_MULTI[lang], half)
+        brand = brand_name(rng)
+        subject, preview = fill(raw, rng, lang, brand, brand).split(" || ")
+        kind = "hard_multi"
+
     first, name, local = person(rng)
     r = rng.random()
-    if r < 0.62:
+    if r < 0.58:
         domain = rng.choice(PERSONAL_DOMAINS)
-    elif r < 0.94:
-        domain = rng.choice(WORK_DOMAINS)
+    elif r < 0.90:
+        domain = rng.choice(WORK_DOMAINS + HUMAN_ORG_DOMAINS)
     else:
-        # A small business or freelancer writing from a role address.
-        local, domain = rng.choice(ROLE_LOCALS), rng.choice(WORK_DOMAINS)
-        name = rng.choice([f"{first} from {brand_name(rng)}", first, name])
-    if rng.random() < 0.06:
+        local = rng.choice(HUMAN_ROLE_LOCALS)
+        domain = rng.choice(WORK_DOMAINS + HUMAN_ORG_DOMAINS)
+        b = brand_name(rng)
+        name = rng.choice([f"{first} from {b}", f"{first} at {b}", f"Support — {first}", first, name])
+    if rng.random() < 0.05 and not subject.startswith(("Fwd:", "Re:")):
         subject = "Fwd: " + subject
     unsub = list_id = ""
-    if rng.random() < 0.01:
+    if rng.random() < 0.005:
         unsub = f"<mailto:leave@{domain}>"
     return dict(lang=lang, name=name, address=f"{local}@{domain}", subject=subject, preview=preview,
-                unsub=unsub, list_id=list_id, list_post=False, category="primary", kind="person",
+                unsub=unsub, list_id=list_id, list_post=False, category="primary", kind=kind,
                 target={"primary": 1.0})
 
 
 def kinds_for(category, lang, half):
-    """The kinds of `category`'s mail a message may be. In the languages
-    with one wording of each, there is no wording to hold out: `half` holds
-    out kinds instead (even-numbered ones to train on, odd ones to test),
-    so a held-out message is a kind of mail never seen in that language."""
+    """Base kinds for `(category, lang, half)`. For the 30 languages with one
+    base wording per kind, `half` holds out kinds (even vs odd)."""
     kinds = KINDS[category]
     if half is None or lang in WORDED or len(kinds) < 2:
         return kinds
     return [k for i, k in enumerate(kinds) if i % 2 == half]
 
 
+def extra_kinds_for(category, lang):
+    return [k for k in EXTRA_KINDS.get(category, ()) if lang in TEMPLATES.get(k, ())]
+
+
 def automated(rng, category, half):
     lang = rng.choices(LANGUAGES, [LANGUAGE_WEIGHT.get(l, 1) for l in LANGUAGES])[0]
-    kind = rng.choice(kinds_for(category, lang, half))
+    base_ks = kinds_for(category, lang, half)
+    extra_ks = extra_kinds_for(category, lang)
+    if extra_ks and rng.random() < (0.58 if lang == "en" else 0.40):
+        kind = rng.choice(extra_ks)
+    else:
+        kind = rng.choice(base_ks)
+
     brand = brand_name(rng, category)
     app, domain, local = brand, None, None
-    if category == "social":
+    forced_list_id = ""
+
+    # Realistic sender pools matching the specific kind (with cross-domain counterexamples).
+    if kind == "parcel_pickup" and rng.random() < 0.55:
+        brand, domain, local = rng.choice(CARRIERS)
+        name = rng.choice([brand, f"{brand} Delivery", ""])
+    elif kind in ("food_ride", "digital_receipt") and rng.random() < 0.60:
+        pool = CROSS_PLATFORM_RECEIPTS if (kind == "digital_receipt" and rng.random() < 0.35) else FOOD_AND_DIGITAL
+        brand, domain, local = rng.choice(pool)
+        name = rng.choice([brand, f"{brand} Billing", f"{brand} Receipts", ""])
+    elif kind in ("train_car", "hotel_stay", "flight_ops") and rng.random() < 0.60:
+        brand, domain, local = rng.choice(TRAVEL_SENDERS)
+        name = rng.choice([brand, f"{brand} Reservations", ""])
+    elif kind in ("brokerage", "payroll_tax", "utility_ins", "fraud_card") and rng.random() < 0.60:
+        brand, domain, local = rng.choice(FINANCE_SENDERS)
+        name = rng.choice([brand, f"{brand} Alerts", ""])
+    elif kind in ("devtools", "cal_medical") and rng.random() < 0.65:
+        brand, domain, local = rng.choice(DEV_AND_WORK_SENDERS)
+        name = brand
+        if domain == "github.com":
+            forced_list_id = f"{ascii_name(brand)}/{ascii_name(rng.choice(TOPICS['en']))[:10]}.github.com"
+    elif kind == "security_cross" and rng.random() < 0.72:
+        brand, domain, local = rng.choice(CROSS_PLATFORM_SECURITY)
+        name = brand
+    elif kind in ("editorial", "digest_read") and rng.random() < 0.65:
+        if rng.random() < 0.55:
+            name, domain, local, forced_list_id = rng.choice(NEWSLETTER_SENDERS)
+            brand = name
+        else:
+            first, last = rng.choice(FIRST), rng.choice(LAST)
+            local = ascii_name(first) or "writer"
+            domain = rng.choice(NEWSLETTER_HOSTS)
+            name = rng.choice([f"{first} {last}", brand, f"{brand} by {first}"])
+            forced_list_id = f"{ascii_name(brand) or local}.{domain}"
+    elif kind in ("subtle_promo", "cart_upsell", "brand_promo") and rng.random() < 0.62:
+        brand, domain, local = rng.choice(CROSS_PROMO_SENDERS)
+        name = rng.choice([brand, brand, f"{brand} Team", ""])
+    elif kind == "social_rich" and rng.random() < 0.70:
+        app, domain, local = rng.choice(SOCIAL_RICH_SENDERS)
+        brand = app
+        name = rng.choice([app, app, f"{app} Notifications", ""])
+    elif category == "social":
         if rng.random() < 0.55:
             app, domain = rng.choice(REAL_SOCIAL)
         else:
@@ -420,31 +530,31 @@ def automated(rng, category, half):
         local = rng.choice(SOCIAL_LOCALS)
         name = rng.choice([app, app, f"{app} Notifications", f"{rng.choice(FIRST)} via {app}", ""])
     else:
-        # Senders overlap: a quarter of the time, another kind of mail's
-        # address; now and then a small shop's personal address.
-        pool = category if rng.random() >= 0.25 else rng.choice(list(LOCALS))
+        pool = category if rng.random() >= 0.22 else rng.choice(list(LOCALS))
         domain = rng.choice(SUBDOMAINS[pool]) + brand_domain(rng, brand)
         local = rng.choice(LOCALS[pool])
-        name = rng.choice([brand, brand, brand, f"{brand} Team", f"{brand} Support", f"{rng.choice(FIRST)} at {brand}", ""])
-        if rng.random() < 0.04:
+        name = rng.choice([brand, brand, brand, f"{brand} Team", f"{brand} Support", ""])
+        if category not in ("travel", "finance") and rng.random() < 0.015:
             local, domain = ascii_name(brand) or "shop", rng.choice(PERSONAL_DOMAINS)
-        elif category == "newsletters" and rng.random() < 0.3:
-            # A writer's own newsletter, through a newsletter service.
-            local = ascii_name(rng.choice(FIRST)) or "writer"
+        elif category == "newsletters" and rng.random() < 0.35:
+            first, last = rng.choice(FIRST), rng.choice(LAST)
+            local = ascii_name(first) or "writer"
             domain = rng.choice(NEWSLETTER_HOSTS)
-            name = rng.choice([brand, rng.choice(FIRST) + " " + rng.choice(LAST), f"{brand} by {rng.choice(FIRST)}"])
+            name = rng.choice([brand, f"{first} {last}", f"{brand} by {first}"])
+
     subject, preview = template(rng, kind, lang, half)
     subject = fill(subject, rng, lang, brand, app)
     preview = fill(preview, rng, lang, brand, app)
-    if category in ("promotions", "updates", "transactions", "newsletters", "travel") and rng.random() < 0.3:
+    if category in ("promotions", "updates", "transactions", "newsletters", "travel") and rng.random() < 0.25:
         preview = fill(rng.choice(preheaders(lang)), rng, lang, brand, app) + " " + preview
-    if category in ("promotions", "updates", "social", "newsletters") and rng.random() < 0.25:
+    if category in ("promotions", "updates", "social", "newsletters") and rng.random() < 0.22:
         preview = preview + " " + fill(rng.choice(footers(lang)), rng, lang, brand, app)
+
     p_unsub, p_list, p_post, p_service = HEADERS[category]
-    service = category != "social" and rng.random() < p_service
-    unsub = unsubscribe(rng, domain, brand, service) if rng.random() < p_unsub else ""
-    list_id = ""
-    if rng.random() < p_list:
+    service = category not in ("social", "updates", "finance", "travel") and rng.random() < p_service
+    unsub = unsubscribe(rng, domain, brand, service) if (rng.random() < p_unsub or forced_list_id) else ""
+    list_id = forced_list_id
+    if not list_id and rng.random() < p_list:
         list_id = rng.choice([f"{rng.randint(10**5, 10**9):x}.list-id.mcsv.net", f"news.{domain}",
                               f"{ascii_name(rng.choice(TOPICS['en']))[:12] or 'news'}.{domain}"])
     subject, preview = untidy(rng, subject, preview)
@@ -459,28 +569,31 @@ def forum(rng, half):
     host = rng.choice(GROUP_HOSTS).format(d=rng.choice(WORK_DOMAINS + ["example.org", "python.org", "debian.org"]))
     first, name, local = person(rng)
     r = rng.random()
-    if r < 0.5:
-        # A person's own words, sent through the list.
+    if r < 0.42:
         lang, subject, preview = from_person_text(rng, half)
         if rng.random() < 0.7:
             subject = f"[{group}] {subject}" if rng.random() < 0.6 else f"Re: [{group}] {subject}"
         kind = "person"
     else:
         lang = rng.choices(LANGUAGES, [LANGUAGE_WEIGHT.get(l, 1) for l in LANGUAGES])[0]
-        kind = rng.choice(kinds_for("forums", lang, half))
+        extra_ks = extra_kinds_for("forums", lang)
+        if extra_ks and rng.random() < (0.55 if lang == "en" else 0.40):
+            kind = rng.choice(extra_ks)
+        else:
+            kind = rng.choice(kinds_for("forums", lang, half))
         subject, preview = template(rng, kind, lang, half)
         subject = fill(subject.replace("{group}", group), rng, lang, group, group)
         preview = fill(preview.replace("{group}", group), rng, lang, group, group)
-    if rng.random() < 0.35:
+    if rng.random() < 0.40:
         address = f"{group}@{host}"
-        name = rng.choice([f"{first} via {group}", f"'{first}' via {group}", group])
+        name = rng.choice([f"{first} via {group}", f"'{first}' via {group}", group, f"{group} Forum"])
     else:
         address = f"{local}@{rng.choice(PERSONAL_DOMAINS + WORK_DOMAINS)}"
-    unsub = f"<mailto:{group}+unsubscribe@{host}>" if rng.random() < 0.8 else ""
+    unsub = f"<mailto:{group}+unsubscribe@{host}>" if rng.random() < 0.85 else ""
     list_id = f"{group}.{host}"
     subject, preview = untidy(rng, subject, preview)
     return dict(lang=lang, name=name, address=address, subject=subject, preview=preview, unsub=unsub,
-                list_id=list_id, list_post=rng.random() < 0.75, category="forums", kind=kind,
+                list_id=list_id, list_post=rng.random() < 0.85, category="forums", kind=kind,
                 target={"forums": 1.0})
 
 
@@ -498,10 +611,7 @@ def examples(rng, n, half=None):
 
 
 def check():
-    """Every kind has every language the other models have: an even and an
-    odd alternative in those with several wordings, one in the others, all
-    with only known placeholders; and each of the others has its products,
-    topics, preheader, footer and currency."""
+    """Validates all base, extra, and hard-Primary templates and placeholders."""
     import re
     known = {"{brand}", "{app}", "{name}", "{group}", "{topic}", "{item}", "{n}", "{pct}", "{price}",
              "{order}", "{day}", "{last4}", "{city}"}
@@ -522,6 +632,27 @@ def check():
                     assert a.count(" || ") == 1, (kind, lang, a)
                     unknown = set(re.findall(r"\{\w+\}", a)) - known
                     assert not unknown, (kind, lang, unknown)
+    for kind, by_lang in EXTRA_TEMPLATES.items():
+        for lang, alts in by_lang.items():
+            assert lang in LANGUAGES, (kind, lang)
+            assert len(alts) >= 2, (kind, lang)
+            for a in alts:
+                assert a.count(" || ") == 1, (kind, lang, a)
+                unknown = set(re.findall(r"\{\w+\}", a)) - known
+                assert not unknown, (kind, lang, unknown)
+    for key, alts in HARD_PRIMARY_EN.items():
+        assert len(alts) >= 4, key
+        for a in alts:
+            assert a.count(" || ") == 1, (key, a)
+            unknown = set(re.findall(r"\{\w+\}", a)) - known
+            assert not unknown, (key, unknown)
+    for lang, alts in HARD_PRIMARY_MULTI.items():
+        assert lang in LANGUAGES, lang
+        assert len(alts) >= 4, lang
+        for a in alts:
+            assert a.count(" || ") == 1, (lang, a)
+            unknown = set(re.findall(r"\{\w+\}", a)) - known
+            assert not unknown, (lang, unknown)
 
 
 if __name__ == "__main__":

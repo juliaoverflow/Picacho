@@ -694,3 +694,520 @@ fn serve_for_recording_an_app() -> Result<()> {
     let _ = std::fs::remove_dir_all(path);
     Ok(())
 }
+
+/// One request of the protocol, as app `repo` asks it.
+fn asked(
+    repo: &dyn Repository,
+    method: &str,
+    path: &str,
+    set: impl FnOnce(&mut dav::Request),
+) -> dav::Response {
+    let mut r = dav::Request {
+        method: method.into(),
+        path: path.into(),
+        ..Default::default()
+    };
+    set(&mut r);
+    dav::handle(repo, &r)
+}
+
+fn text_of(r: &dav::Response) -> String {
+    String::from_utf8_lossy(&r.body).into_owned()
+}
+
+/// Two notebooks on this computer, served, and an app seeing both.
+fn two_notebooks(b: &Arc<Backend>) -> Result<(Offered, Offered, App, String)> {
+    b.set_dav_enabled(true)?;
+    b.create_notebook(super::super::journal::LOCAL_SOURCE, "Second")?;
+    let notebooks: Vec<Offered> = b
+        .dav_offered()
+        .into_iter()
+        .filter(|o| o.holds == Holds::Notes)
+        .collect();
+    assert_eq!(notebooks.len(), 2);
+    for o in &notebooks {
+        b.set_dav_served(&o.id, true)?;
+    }
+    let (app, password) = b.add_dav_app("Notes app", false, Vec::new())?;
+    Ok((notebooks[0].clone(), notebooks[1].clone(), app, password))
+}
+
+#[test]
+fn apps_patch_copy_move_and_bind_items_on_this_computer() -> Result<()> {
+    let (b, path) = backend()?;
+    let (one, two, app, password) = two_notebooks(&b)?;
+    let doors = Doors::new(b.clone());
+    let repo = doors.open(&app.user, &password).unwrap();
+    let at = |o: &Offered, name: &str| format!("/dav/calendars/{}/{name}", o.id);
+    let put = asked(&*repo, "PUT", &at(&one, "n1.ics"), |r| {
+        r.body = NOTE.as_bytes().to_vec()
+    });
+    assert_eq!(put.status, 201);
+
+    // A notebook renamed; a property of the app's kept on the note, there
+    // for the next request too.
+    let rename = r#"<d:propertyupdate xmlns:d="DAV:" xmlns:x="urn:x"><d:set><d:prop><d:displayname>Ideas</d:displayname><x:pinned>yes</x:pinned></d:prop></d:set></d:propertyupdate>"#;
+    let r = asked(
+        &*repo,
+        "PROPPATCH",
+        &format!("/dav/calendars/{}/", two.id),
+        |r| r.body = rename.as_bytes().to_vec(),
+    );
+    assert_eq!(r.status, 207, "{}", text_of(&r));
+    assert!(!text_of(&r).contains("424"), "{}", text_of(&r));
+    assert!(b.notebooks().iter().any(|nb| nb.name == "Ideas"));
+    let pin = r#"<d:propertyupdate xmlns:d="DAV:" xmlns:x="urn:x"><d:set><d:prop><x:pinned>note</x:pinned></d:prop></d:set></d:propertyupdate>"#;
+    let r = asked(&*repo, "PROPPATCH", &at(&one, "n1.ics"), |r| {
+        r.body = pin.as_bytes().to_vec()
+    });
+    assert_eq!(r.status, 207);
+    let repo = doors.open(&app.user, &password).unwrap();
+    let find =
+        r#"<d:propfind xmlns:d="DAV:" xmlns:x="urn:x"><d:prop><x:pinned/></d:prop></d:propfind>"#;
+    let props = |repo: &dyn Repository, path: &str| {
+        text_of(&asked(repo, "PROPFIND", path, |r| {
+            r.depth = Some(0);
+            r.body = find.as_bytes().to_vec();
+        }))
+    };
+    assert!(props(&*repo, &at(&one, "n1.ics")).contains(">note<"));
+    assert!(props(&*repo, &format!("/dav/calendars/{}/", two.id)).contains(">yes<"));
+
+    // Copied to the other notebook: a UID of its own there (one account).
+    let r = asked(&*repo, "COPY", &at(&one, "n1.ics"), |r| {
+        r.destination = Some(at(&two, "copy.ics"))
+    });
+    assert_eq!(r.status, 201, "{}", text_of(&r));
+    let copies = b.user_notes(Some(&two.href));
+    assert_eq!(copies.len(), 1);
+    assert_ne!(copies[0].journal.uid, "note-1");
+    assert!(props(&*repo, &at(&two, "copy.ics")).contains(">note<"));
+    // Moved: out of one, into the other, with its property.
+    let r = asked(&*repo, "MOVE", &at(&one, "n1.ics"), |r| {
+        r.destination = Some(at(&two, "moved.ics"))
+    });
+    assert_eq!(r.status, 201, "{}", text_of(&r));
+    assert!(b.user_note(&one.href, "note-1").is_none());
+    assert!(b.user_note(&two.href, "note-1").is_some());
+    assert!(props(&*repo, &at(&two, "moved.ics")).contains(">note<"));
+    // Renamed in place.
+    let r = asked(&*repo, "MOVE", &at(&two, "moved.ics"), |r| {
+        r.destination = Some(at(&two, "ideas.ics"))
+    });
+    assert_eq!(r.status, 201);
+    assert_eq!(
+        asked(&*repo, "GET", &at(&two, "ideas.ics"), |_| {}).status,
+        200
+    );
+    assert_eq!(
+        asked(&*repo, "GET", &at(&two, "moved.ics"), |_| {}).status,
+        404
+    );
+
+    // Bound into the first notebook too: the same note by either path.
+    let bind = format!(
+        r#"<D:bind xmlns:D="DAV:"><D:segment>bound.ics</D:segment><D:href>{}</D:href></D:bind>"#,
+        at(&two, "ideas.ics")
+    );
+    let r = asked(
+        &*repo,
+        "BIND",
+        &format!("/dav/calendars/{}/", one.id),
+        |r| r.body = bind.as_bytes().to_vec(),
+    );
+    assert_eq!(r.status, 201, "{}", text_of(&r));
+    let got = asked(&*repo, "GET", &at(&one, "bound.ics"), |_| {});
+    assert!(text_of(&got).contains("UID:note-1"));
+    let ids = r#"<d:propfind xmlns:d="DAV:"><d:prop><d:resource-id/><d:parent-set/></d:prop></d:propfind>"#;
+    let id_of = |path: &str| {
+        let t = text_of(&asked(&*repo, "PROPFIND", path, |r| {
+            r.depth = Some(0);
+            r.body = ids.as_bytes().to_vec();
+        }));
+        let id = t
+            .split("<d:resource-id><d:href>")
+            .nth(1)
+            .unwrap()
+            .split('<')
+            .next()
+            .unwrap()
+            .to_owned();
+        (id, t)
+    };
+    let (bound_id, bound) = id_of(&at(&one, "bound.ics"));
+    let (own_id, _) = id_of(&at(&two, "ideas.ics"));
+    assert_eq!(bound_id, own_id);
+    assert!(
+        bound.contains("<d:segment>bound.ics</d:segment>")
+            && bound.contains("<d:segment>ideas.ics</d:segment>")
+    );
+    // Changed through the binding: changed where it's kept.
+    let edited = NOTE.replace("A garden", "A pond");
+    let r = asked(&*repo, "PUT", &at(&one, "bound.ics"), |r| {
+        r.body = edited.as_bytes().to_vec()
+    });
+    assert_eq!(r.status, 204, "{}", text_of(&r));
+    assert!(
+        b.user_note(&two.href, "note-1")
+            .unwrap()
+            .journal
+            .description
+            .contains("pond")
+    );
+    assert!(b.user_note(&one.href, "note-1").is_none());
+    // Its own name taken away, it stays for the binding; the binding gone
+    // too, it goes.
+    assert_eq!(
+        asked(&*repo, "DELETE", &at(&two, "ideas.ics"), |_| {}).status,
+        204
+    );
+    assert_eq!(
+        asked(&*repo, "GET", &at(&two, "ideas.ics"), |_| {}).status,
+        404
+    );
+    assert!(b.user_note(&two.href, "note-1").is_some());
+    assert_eq!(
+        asked(&*repo, "GET", &at(&one, "bound.ics"), |_| {}).status,
+        200
+    );
+    assert_eq!(
+        asked(&*repo, "DELETE", &at(&one, "bound.ics"), |_| {}).status,
+        204
+    );
+    assert!(b.user_note(&two.href, "note-1").is_none());
+    assert!(b.store.preference(BINDINGS).is_none(), "nothing left kept");
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+#[test]
+fn apps_share_collections_with_each_other_only_when_let() -> Result<()> {
+    let (b, path) = backend()?;
+    let (one, two, ana, ana_password) = two_notebooks(&b)?;
+    let (bo, bo_password) = b.add_dav_app("Bo", false, vec![one.id.clone()])?;
+    let (reader, _) = b.add_dav_app("Reader", true, Vec::new())?;
+    let doors = Doors::new(b.clone());
+    let as_ana = || doors.open(&ana.user, &ana_password).unwrap();
+    let as_bo = || doors.open(&bo.user, &bo_password).unwrap();
+    let collection = format!("/dav/calendars/{}/", two.id);
+    let acl = |aces: &str| {
+        asked(&*as_ana(), "ACL", &collection, |r| {
+            r.body = format!(r#"<d:acl xmlns:d="DAV:">{aces}</d:acl>"#).into_bytes()
+        })
+    };
+    let grant = |user: &str, privileges: &str| {
+        format!(
+            r#"<d:ace><d:principal><d:href>/dav/principals/{user}/</d:href></d:principal><d:grant>{privileges}</d:grant></d:ace>"#
+        )
+    };
+    let read = "<d:privilege><d:read/></d:privilege>";
+    let write = "<d:privilege><d:read/></d:privilege><d:privilege><d:write/></d:privilege>";
+
+    // Off until Picacho lets them: no other app is even named.
+    assert!(as_ana().principals()?.is_empty());
+    assert_eq!(acl(&grant(&bo.user, read)).status, 403);
+    b.set_dav_app_sharing(true)?;
+    let names: Vec<String> = as_ana().principals()?.into_iter().map(|p| p.user).collect();
+    assert_eq!(names, vec![bo.user.clone(), reader.user.clone()]);
+
+    // Bo, who saw only the first notebook, may read the second.
+    let r = acl(&grant(&bo.user, read));
+    assert_eq!(r.status, 200, "{}", text_of(&r));
+    let kept = b
+        .dav_settings()
+        .apps
+        .into_iter()
+        .find(|a| a.id == bo.id)
+        .unwrap();
+    assert!(kept.sees(&two.id) && kept.reads_only(&two.id) && !kept.reads_only(&one.id));
+    let seen = as_bo().collections()?;
+    let second = seen.iter().find(|c| c.id == two.id).expect("shared");
+    assert!(!second.writable);
+    assert_eq!(
+        asked(&*as_bo(), "PUT", &format!("{collection}x.ics"), |r| r
+            .body =
+            NOTE.as_bytes().to_vec())
+        .status,
+        403
+    );
+    // Its ACL says so; an app that may only read can't be given writing.
+    let acl_text = text_of(&asked(&*as_ana(), "PROPFIND", &collection, |r| {
+        r.depth = Some(0);
+        r.body = br#"<d:propfind xmlns:d="DAV:"><d:prop><d:acl/></d:prop></d:propfind>"#.to_vec();
+    }));
+    assert!(acl_text.contains(&format!("/dav/principals/{}/", bo.user)));
+    // The ACL is the whole list: the reader, left out, sees it no more.
+    assert!(!acl_text.contains(&format!("/dav/principals/{}/", reader.user)));
+    let both = [grant(&bo.user, write), grant(&reader.user, write)].concat();
+    assert!(text_of(&acl(&both)).contains("no-ace-conflict"));
+    // Read and write, then nothing: Bo, and the reader left out, lose it.
+    assert_eq!(acl(&grant(&bo.user, write)).status, 200);
+    assert!(
+        as_bo()
+            .collections()?
+            .iter()
+            .any(|c| c.id == two.id && c.writable)
+    );
+    assert_eq!(acl("").status, 200);
+    assert!(!as_bo().collections()?.iter().any(|c| c.id == two.id));
+    let reader_kept = b
+        .dav_settings()
+        .apps
+        .into_iter()
+        .find(|a| a.id == reader.id)
+        .unwrap();
+    assert!(!reader_kept.sees(&two.id) && reader_kept.sees(&one.id));
+    // Shared by share-resource, then the person chooses anew in Settings.
+    let share = format!(
+        r#"<D:share-resource xmlns:D="DAV:"><D:sharee><D:href>/dav/principals/{}/</D:href><D:share-access><D:read/></D:share-access></D:sharee></D:share-resource>"#,
+        reader.user
+    );
+    let r = asked(&*as_ana(), "POST", &collection, |r| {
+        r.body = share.into_bytes()
+    });
+    assert_eq!(r.status, 200, "{}", text_of(&r));
+    assert!(
+        b.dav_settings()
+            .apps
+            .iter()
+            .any(|a| a.id == reader.id && a.sees(&two.id))
+    );
+    b.set_dav_app_collections(&reader.id, Vec::new())?;
+    assert!(
+        b.dav_settings()
+            .apps
+            .iter()
+            .all(|a| a.id != reader.id || a.withheld.is_empty() && a.read_only_in.is_empty())
+    );
+    // Bo may change who sees only what it may change.
+    assert_eq!(
+        asked(
+            &*as_bo(),
+            "ACL",
+            &format!("/dav/calendars/{}/", one.id),
+            |r| {
+                r.body = format!(
+                    r#"<d:acl xmlns:d="DAV:">{}</d:acl>"#,
+                    grant(&ana.user, read)
+                )
+                .into_bytes()
+            }
+        )
+        .status,
+        200
+    );
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+#[test]
+fn locks_hold_across_requests_and_files_go_with_their_items() -> Result<()> {
+    let (b, path) = backend()?;
+    let (one, _, app, password) = two_notebooks(&b)?;
+    let (other, other_password) = b.add_dav_app("Other", false, Vec::new())?;
+    let doors = Doors::new(b.clone());
+    let item = format!("/dav/calendars/{}/n1.ics", one.id);
+    let repo = doors.open(&app.user, &password).unwrap();
+    assert_eq!(
+        asked(&*repo, "PUT", &item, |r| r.body = NOTE.as_bytes().to_vec()).status,
+        201
+    );
+    let lock = r#"<d:lockinfo xmlns:d="DAV:"><d:lockscope><d:exclusive/></d:lockscope><d:locktype><d:write/></d:locktype></d:lockinfo>"#;
+    let locked = asked(&*repo, "LOCK", &item, |r| r.body = lock.as_bytes().to_vec());
+    assert_eq!(locked.status, 200);
+    let token = locked
+        .headers
+        .iter()
+        .find(|(n, _)| *n == "Lock-Token")
+        .unwrap()
+        .1
+        .clone();
+    let submitted = format!("({token})");
+    // Another request, another app: the lock holds.
+    let theirs = doors.open(&other.user, &other_password).unwrap();
+    let put = |repo: &dyn Repository, header: Option<&str>| {
+        asked(repo, "PUT", &item, |r| {
+            r.body = NOTE.as_bytes().to_vec();
+            r.if_header = header.map(str::to_owned);
+        })
+        .status
+    };
+    assert_eq!(put(&*theirs, Some(&submitted)), 423);
+    let mine = doors.open(&app.user, &password).unwrap();
+    assert_eq!(put(&*mine, None), 423);
+    assert_eq!(put(&*mine, Some(&submitted)), 204);
+
+    // A file kept for the note: served to apps that see its notebook,
+    // gone with the note.
+    let added = asked(&*mine, "POST", &item, |r| {
+        r.query = "action=attachment-add".into();
+        r.host = Some("localhost:1".into());
+        r.if_header = Some(submitted.clone());
+        r.content_type = Some("text/plain".into());
+        r.content_disposition = Some("attachment; filename=list.txt".into());
+        r.body = b"eggs".to_vec();
+    });
+    assert_eq!(added.status, 201, "{}", text_of(&added));
+    let id = added
+        .headers
+        .iter()
+        .find(|(n, _)| *n == "Cal-Managed-ID")
+        .unwrap()
+        .1
+        .clone();
+    let got = asked(
+        &*theirs,
+        "GET",
+        &format!("/dav/attachments/{id}/list.txt"),
+        |_| {},
+    );
+    assert_eq!(got.body, b"eggs");
+    assert!(text_of(&asked(&*mine, "GET", &item, |_| {})).contains(&format!("MANAGED-ID={id}")));
+    let gone = asked(&*mine, "DELETE", &item, |r| {
+        r.if_header = Some(submitted.clone())
+    });
+    assert_eq!(gone.status, 204);
+    assert!(mine.attachment(&id)?.is_none());
+    assert!(mine.locks().on(&item).is_empty());
+    let _ = std::fs::remove_dir_all(path);
+
+    // A calendar item's file, through the repository as the server keeps
+    // it: bounded, readable by apps seeing its collection, forgotten.
+    let (b, path) = backend()?;
+    let (one, _, app, password) = two_notebooks(&b)?;
+    let repo = Doors::new(b.clone()).open(&app.user, &password).unwrap();
+    assert_eq!(
+        asked(
+            &*repo,
+            "PUT",
+            &format!("/dav/calendars/{}/n1.ics", one.id),
+            |r| r.body = NOTE.as_bytes().to_vec()
+        )
+        .status,
+        201
+    );
+    let id = repo.put_attachment(&one.id, "n1.ics", "list.txt", "text/plain", b"eggs")?;
+    let kept = repo.attachment(&id)?.expect("kept");
+    assert_eq!(
+        (kept.file.as_str(), kept.data.as_slice()),
+        ("list.txt", b"eggs".as_slice())
+    );
+    let got = asked(
+        &*repo,
+        "GET",
+        &format!("/dav/attachments/{id}/list.txt"),
+        |_| {},
+    );
+    assert_eq!(got.body, b"eggs");
+    let (stranger, stranger_password) = b.add_dav_app("Stranger", false, vec!["none".into()])?;
+    let theirs = Doors::new(b.clone())
+        .open(&stranger.user, &stranger_password)
+        .unwrap();
+    assert!(theirs.attachment(&id)?.is_none(), "not seeing its notebook");
+    let note = NOTE.replace(
+        "X-OTHER-APP:kept",
+        &format!("X-OTHER-APP:kept\r\nATTACH;MANAGED-ID={id}:http://localhost:1/dav/attachments/{id}/list.txt"),
+    );
+    let item = format!("/dav/calendars/{}/n1.ics", one.id);
+    assert_eq!(
+        asked(&*repo, "PUT", &item, |r| r.body = note.as_bytes().to_vec()).status,
+        204
+    );
+    assert!(repo.attachment(&id)?.is_some());
+    assert_eq!(asked(&*repo, "DELETE", &item, |_| {}).status, 204);
+    assert!(repo.attachment(&id)?.is_none());
+    assert!(b.store.preference(&format!("{ATTACHMENT}{id}")).is_none());
+    assert!(b.store.preference(ATTACHMENTS).is_none());
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+#[test]
+fn free_busy_needs_a_calendar_seen_and_your_addresses_are_said() -> Result<()> {
+    let (b, path) = backend()?;
+    let (_, _, app, password) = two_notebooks(&b)?;
+    let mut a = crate::manage::model::Service::Exchange
+        .account("ana@example.org")
+        .unwrap();
+    a.name = "Ana".into();
+    b.store.save_account(&a)?;
+    let repo = Doors::new(b.clone()).open(&app.user, &password).unwrap();
+    assert_eq!(repo.addresses(), vec!["ana@example.org".to_owned()]);
+    // An app seeing no calendar is told nothing of anyone's time.
+    let refused = repo
+        .free_busy(
+            "ana@example.org",
+            &["ANA@example.org".into(), "bo@example.org".into()],
+            1_796_083_200,
+            1_796_169_600,
+        )
+        .unwrap_err();
+    assert!(refused.downcast_ref::<Forbidden>().is_some());
+    let outbox = asked(&*repo, "POST", "/dav/outbox/", |r| {
+        r.body = "BEGIN:VCALENDAR\r\nMETHOD:REQUEST\r\nBEGIN:VFREEBUSY\r\nORGANIZER:mailto:ana@example.org\r\nATTENDEE:mailto:bo@example.org\r\nDTSTART:20261201T000000Z\r\nDTEND:20261202T000000Z\r\nEND:VFREEBUSY\r\nEND:VCALENDAR\r\n".into();
+    });
+    assert_eq!(outbox.status, 403);
+    let principal = text_of(&asked(&*repo, "PROPFIND", "/dav/principal/", |r| {
+        r.depth = Some(0);
+        r.body = br#"<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:prop><c:calendar-user-address-set/></d:prop></d:propfind>"#.to_vec();
+    }));
+    assert!(principal.contains("<d:href>mailto:ana@example.org</d:href>"));
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+#[test]
+fn collections_say_their_zone_and_room_and_only_writers_schedule() -> Result<()> {
+    let (b, path) = backend()?;
+    let (one, _, app, password) = two_notebooks(&b)?;
+    assert_eq!(
+        one.timezone,
+        super::super::calendar::local_zone().unwrap_or_default()
+    );
+    let repo = Doors::new(b.clone()).open(&app.user, &password).unwrap();
+    let put = asked(
+        &*repo,
+        "PUT",
+        &format!("/dav/calendars/{}/n.ics", one.id),
+        |r| {
+            r.body = NOTE.into();
+        },
+    );
+    assert_eq!(put.status, 201, "{}", text_of(&put));
+    let quota = repo.quota(&one.id)?.unwrap();
+    let (_, kept) = repo.read(&one.id, "n.ics")?.unwrap();
+    assert_eq!(quota.used, kept.len() as u64);
+    assert!(quota.available.is_some_and(|a| a > 0));
+    assert!(repo.schedules());
+    // Notebooks schedule nothing, and an address no account has sends
+    // nothing.
+    let message = dav::Outgoing {
+        method: "REQUEST".into(),
+        from: "nobody@example.org".into(),
+        to: vec!["bo@example.org".into()],
+        text: NOTE.into(),
+    };
+    assert!(repo.deliver(&one.id, &message).is_err());
+    assert_eq!(
+        b.dav_deliver(&message),
+        vec![(
+            "bo@example.org".to_owned(),
+            dav::schedule::FAILED.to_owned()
+        )]
+    );
+    // One with its items by name, as reading each would give them.
+    let contents = repo.contents(&one.id)?;
+    assert_eq!(contents.len(), 1);
+    assert_eq!(contents[0].0.name, "n.ics");
+    assert_eq!(contents[0].1, kept);
+
+    let (reader, reader_password) = b.add_dav_app("Reader", true, Vec::new())?;
+    let read_only = Doors::new(b.clone())
+        .open(&reader.user, &reader_password)
+        .unwrap();
+    assert!(!read_only.schedules());
+    assert_eq!(read_only.quota(&one.id)?.unwrap().available, Some(0));
+    assert!(free_space(&path).is_some_and(|f| f > 0));
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}

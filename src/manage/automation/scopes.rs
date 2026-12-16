@@ -586,12 +586,12 @@ pub fn refused_while_locked(request: &Request) -> bool {
 }
 
 /// Accounts whose mail Picacho keeps readable only in memory: Proton's,
-/// and Pinal Mail's zero-access mailboxes, whose summaries never reach the
+/// Tuta's, and Pinal Mail's zero-access mailboxes, whose summaries never reach the
 /// disk either (`summarize::sources::zero_access`).
 pub fn zero_access_accounts(accounts: &[Account]) -> HashSet<String> {
     accounts
         .iter()
-        .filter(|a| a.provider == Provider::Proton || a.zero_access())
+        .filter(|a| a.provider == Provider::Proton || a.tuta() || a.zero_access())
         .map(|a| a.id.clone())
         .collect()
 }

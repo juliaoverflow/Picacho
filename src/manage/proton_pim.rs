@@ -1,7 +1,9 @@
 //! A Proton account's tasks and notes, kept end-to-end encrypted in its
 //! Proton Drive (`sync/proton/drive_pim.rs`): Proton Calendar keeps events
 //! alone, so each is turned on apart for the account's calendar source
-//! (Settings → Calendar), off until then.
+//! (Settings → Calendar), off until then. A Tuta account's tasks are kept
+//! the same way in its Tuta Drive (`sync/tuta/drive_pim.rs`): Tuta has no
+//! tasks (VTODO) either.
 //!
 //! Each task list is a folder in `Picacho/Tasks` and each notebook one in
 //! `Picacho/Notes`; each task or note is a file of its own there, one
@@ -19,13 +21,13 @@ use super::*;
 use crate::sync::caldav::{Journal, JournalRead};
 use crate::sync::proton::drive::pim::{Area, Entry, PimStore};
 
-/// What a list, task, notebook or note in Proton Drive is called here:
-/// `pdrive:` and its link id.
+/// What a list, task, notebook or note in Proton Drive (or a list or task
+/// in Tuta Drive) is called here: `pdrive:` and its link id.
 pub(in crate::manage::backend) const PREFIX: &str = "pdrive:";
-/// "1" where a Proton source keeps tasks in Proton Drive: off until turned
-/// on (`set_proton_tasks`).
+/// "1" where a Proton or Tuta source keeps tasks in its Drive: off until
+/// turned on (`set_drive_tasks`).
 pub(super) const DRIVE_TASKS: &str = "calendar_drive_tasks";
-/// Every task last read from Proton Drive (open and done), JSON: the open
+/// Every task last read from Drive (open and done), JSON: the open
 /// ones are `TASKS`, the done ones its Completed history; each with its
 /// file's revision, so only what changed is downloaded again.
 pub(super) const DRIVE_KEPT: &str = "calendar_drive_tasks_kept";
@@ -74,6 +76,52 @@ impl ProtonDrive<'_> {
     }
 }
 
+/// The account's Tuta Drive, each request in its session. Folders listed
+/// are kept for the operation (`DriveListing`), so reading a list's tasks
+/// lists it once; changes list it again.
+struct TutaDrive<'a> {
+    backend: &'a Backend,
+    account: Account,
+    listed: crate::sync::tuta::drive::pim::DriveListing,
+}
+
+impl TutaDrive<'_> {
+    fn on<T>(&self, work: impl FnOnce(&dyn PimStore) -> Result<T>) -> Result<T> {
+        self.backend
+            .with_tuta_locked(&self.account, |s| work(&s.pim_store(&self.listed)))
+    }
+}
+
+impl PimStore for TutaDrive<'_> {
+    fn folders(&self, area: Area) -> Result<Vec<Entry>> {
+        self.on(|d| d.folders(area))
+    }
+    fn create_folder(&self, area: Area, name: &str) -> Result<Entry> {
+        self.on(|d| d.create_folder(area, name))
+    }
+    fn rename_folder(&self, link: &str, name: &str) -> Result<()> {
+        self.on(|d| d.rename_folder(link, name))
+    }
+    fn trash_folder(&self, link: &str) -> Result<()> {
+        self.on(|d| d.trash_folder(link))
+    }
+    fn files(&self, folder: &str) -> Result<Vec<Entry>> {
+        self.on(|d| d.files(folder))
+    }
+    fn read(&self, link: &str) -> Result<Vec<u8>> {
+        self.on(|d| d.read(link))
+    }
+    fn create_file(&self, folder: &str, name: &str, data: &[u8]) -> Result<Entry> {
+        self.on(|d| d.create_file(folder, name, data))
+    }
+    fn replace_file(&self, link: &str, revision: &str, data: &[u8]) -> Result<String> {
+        self.on(|d| d.replace_file(link, revision, data))
+    }
+    fn trash_file(&self, link: &str, revision: &str) -> Result<()> {
+        self.on(|d| d.trash_file(link, revision))
+    }
+}
+
 impl PimStore for ProtonDrive<'_> {
     fn folders(&self, area: Area) -> Result<Vec<Entry>> {
         self.on(|d| d.folders(area))
@@ -105,7 +153,8 @@ impl PimStore for ProtonDrive<'_> {
 }
 
 impl Backend {
-    /// Account `a`'s Proton Drive (in tests, the one put in its place).
+    /// Account `a`'s Proton Drive, or Tuta Drive for a Tuta account (in
+    /// tests, the one put in its place).
     pub(in crate::manage::backend) fn pim_drive<'a>(
         &'a self,
         a: &Account,
@@ -114,58 +163,80 @@ impl Backend {
         if let Some(d) = self.test_drive.lock().unwrap().clone() {
             return d;
         }
+        if a.tuta() {
+            return Arc::new(TutaDrive {
+                backend: self,
+                account: a.clone(),
+                listed: Default::default(),
+            });
+        }
         Arc::new(ProtonDrive {
             backend: self,
             account: a.clone(),
         })
     }
-    /// The Proton account of the source worked within, if it is a Proton
-    /// one.
-    pub(in crate::manage::backend) fn source_proton(&self) -> Result<Option<Account>> {
+    /// The Proton or Tuta account of the source worked within, if it is
+    /// one, whose Drive can keep its tasks.
+    pub(in crate::manage::backend) fn source_drive_account(&self) -> Result<Option<Account>> {
         match self.calendar_server() {
-            Some(s) => self.calendar_proton(&s),
+            Some(s) => match self.calendar_proton(&s)? {
+                Some(a) => Ok(Some(a)),
+                None => self.calendar_tuta(&s),
+            },
             None => Ok(None),
         }
     }
-    /// Whether the source worked within keeps tasks in Proton Drive.
+    /// `proton`, or `tuta` where the source worked within is a Tuta one.
+    fn drive_text(&self, proton: &'static str, tuta: &'static str) -> &'static str {
+        if self
+            .calendar_server()
+            .is_some_and(|s| !s.tuta_account.is_empty())
+        {
+            tuta
+        } else {
+            proton
+        }
+    }
+    /// Whether the source worked within keeps tasks in its Drive.
     pub(super) fn drive_tasks_on(&self) -> bool {
         self.cal_pref(DRIVE_TASKS).as_deref() == Some("1")
-            && self
-                .calendar_server()
-                .is_some_and(|s| !s.proton_account.is_empty())
+            && self.calendar_server().is_some_and(|s| {
+                !s.feed && (!s.proton_account.is_empty() || !s.tuta_account.is_empty())
+            })
     }
-    /// The calendar sources of Proton accounts, whose Proton Drive can keep
-    /// tasks once turned on (`set_proton_tasks`).
-    pub fn proton_task_sources(&self) -> Vec<String> {
+    /// The calendar sources of Proton and Tuta accounts, whose Drive can
+    /// keep tasks once turned on (`set_drive_tasks`).
+    pub fn drive_task_sources(&self) -> Vec<String> {
         self.calendar_source_ids()
             .into_iter()
             .filter(|id| {
                 self.in_calendar_source(id, || {
-                    self.calendar_server()
-                        .is_some_and(|s| !s.proton_account.is_empty())
+                    self.calendar_server().is_some_and(|s| {
+                        !s.feed && (!s.proton_account.is_empty() || !s.tuta_account.is_empty())
+                    })
                 })
             })
             .collect()
     }
-    /// Whether Proton calendar source `source` keeps tasks in Proton Drive.
-    pub fn proton_tasks(&self, source: &str) -> bool {
-        self.proton_task_sources().iter().any(|s| s == source)
+    /// Whether calendar source `source` keeps tasks in its Drive.
+    pub fn drive_tasks(&self, source: &str) -> bool {
+        self.drive_task_sources().iter().any(|s| s == source)
             && self.in_calendar_source(source, || self.drive_tasks_on())
     }
-    /// Turns tasks in Proton calendar source `source`'s Proton Drive on
+    /// Turns tasks in calendar source `source`'s Proton or Tuta Drive on
     /// (with a first list, where Drive has none yet; read with the next
     /// sync) or off. Off, its lists and tasks leave this device, the
     /// account's own left as they are; changes made here not yet written
     /// are written first, and it stays on where that fails.
-    pub fn set_proton_tasks(&self, source: &str, on: bool) -> Result<()> {
+    pub fn set_drive_tasks(&self, source: &str, on: bool) -> Result<()> {
         ensure!(
-            self.proton_task_sources().iter().any(|s| s == source),
-            t!("manage-calendar-proton-tasks-only-proton")
+            self.drive_task_sources().iter().any(|s| s == source),
+            t!("manage-calendar-drive-tasks-only")
         );
         self.in_calendar_source(source, || {
             let a = self
-                .source_proton()?
-                .with_context(|| t!("manage-calendar-proton-tasks-only-proton"))?;
+                .source_drive_account()?
+                .with_context(|| t!("manage-calendar-drive-tasks-only"))?;
             if on {
                 let drive = self.pim_drive(&a);
                 if drive.folders(Area::Tasks)?.is_empty() {
@@ -176,11 +247,18 @@ impl Backend {
             let server = self
                 .calendar_server()
                 .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
-            self.replay_calendar(&server)
-                .with_context(|| t!("manage-calendar-proton-tasks-waiting"))?;
+            self.replay_calendar(&server).with_context(|| {
+                self.drive_text(
+                    t!("manage-calendar-proton-tasks-waiting"),
+                    t!("manage-calendar-tuta-tasks-waiting"),
+                )
+            })?;
             ensure!(
                 self.queued_messages(&offline::calendar_queue()) == 0,
-                t!("manage-calendar-proton-tasks-waiting")
+                self.drive_text(
+                    t!("manage-calendar-proton-tasks-waiting"),
+                    t!("manage-calendar-tuta-tasks-waiting")
+                )
             );
             self.set_cal_pref(DRIVE_TASKS, "")?;
             for base in [TASK_LISTS, TASKS, DRIVE_KEPT] {
@@ -191,7 +269,7 @@ impl Backend {
             self.set_cal_pref(TASKS_DONE, &serde_json::to_string(&history)?)
         })
     }
-    /// The tasks last read from Proton Drive, open and done.
+    /// The tasks last read from Drive, open and done.
     fn drive_kept(&self) -> Vec<Stored> {
         self.cal_pref(DRIVE_KEPT)
             .and_then(|j| serde_json::from_str(&j).ok())
@@ -200,20 +278,23 @@ impl Backend {
     fn keep_drive_tasks(&self, kept: &[Stored]) -> Result<()> {
         self.set_cal_pref(DRIVE_KEPT, &serde_json::to_string(kept)?)
     }
-    /// The tasks in Proton Drive done since `since`, as last read.
+    /// The tasks in Drive done since `since`, as last read.
     pub(super) fn drive_done_tasks(&self, since: i64) -> Vec<Stored> {
         self.drive_kept()
             .into_iter()
             .filter(|t| t.event.completed && t.event.completed_at >= since)
             .collect()
     }
-    /// Reads the task lists in account `a`'s Proton Drive and their tasks:
+    /// Reads the task lists in account `a`'s Drive and their tasks:
     /// only files whose revision changed are downloaded. Returns how many
     /// are still to do.
     pub(super) fn sync_drive_tasks(&self, a: &Account) -> Result<usize> {
         ensure!(
             self.drive_tasks_on(),
-            t!("manage-calendar-proton-tasks-turned-off")
+            self.drive_text(
+                t!("manage-calendar-proton-tasks-turned-off"),
+                t!("manage-calendar-tuta-tasks-turned-off")
+            )
         );
         let drive = self.pim_drive(a);
         let before = self.drive_kept();
@@ -238,17 +319,18 @@ impl Backend {
                     Ok(data) => String::from_utf8_lossy(&data).into_owned(),
                     // Not read this time: as it was, where it was read before.
                     Err(e) => {
-                        eprintln!("Picacho: a task in Proton Drive wasn't read: {e:#}");
+                        eprintln!("Picacho: a task in Drive wasn't read: {e:#}");
                         if let Some(k) = known.get(href.as_str()) {
                             kept.push((*k).clone());
                         }
                         continue;
                     }
                 };
-                if let Some(event) = ical::parse_tasks(&text).into_iter().next() {
+                // A repeating one is its occurrence to do, as over CalDAV.
+                if let Some((event, overrides)) = crate::sync::caldav::task_of(&text) {
                     kept.push(Stored {
                         event,
-                        overrides: Vec::new(),
+                        overrides,
                         calendar: list.href.clone(),
                         href,
                         etag: file.revision.clone(),
@@ -269,7 +351,7 @@ impl Backend {
         self.set_cal_pref(TASK_LISTS, &serde_json::to_string(&lists)?)?;
         Ok(open.len())
     }
-    /// Saves a task in list `list` of account `a`'s Proton Drive: a new
+    /// Saves a task in list `list` of account `a`'s Drive: a new
     /// revision over the one read, a new file where it has none, or a new
     /// file there and the old one trashed where it moved from another list.
     pub(super) fn drive_save_task(
@@ -280,17 +362,23 @@ impl Backend {
     ) -> Result<Stored> {
         ensure!(
             self.drive_tasks_on(),
-            t!("manage-calendar-proton-tasks-turned-off")
+            self.drive_text(
+                t!("manage-calendar-proton-tasks-turned-off"),
+                t!("manage-calendar-tuta-tasks-turned-off")
+            )
         );
         ensure!(
             !stored.event.uid.is_empty(),
             t!("sync-caldav-the-event-has-no-identifier")
         );
         let folder = drive_link(list).with_context(|| t!("manage-tasks-not-a-task-list"))?;
-        let text = ical::task_to_store(&stored.event);
+        let text = ical::tasks_to_store(&stored.event, &stored.overrides);
         ensure!(
             text.len() <= crate::sync::proton::drive::pim::MAX_ITEM,
-            t!("manage-calendar-proton-task-too-large")
+            self.drive_text(
+                t!("manage-calendar-proton-task-too-large"),
+                t!("manage-calendar-tuta-task-too-large")
+            )
         );
         let drive = self.pim_drive(a);
         let mut kept = self.drive_kept();
@@ -314,17 +402,22 @@ impl Backend {
                 if let Some(old) = moved
                     && let Err(e) = drive.trash_file(old, &stored.etag)
                 {
-                    eprintln!("Picacho: a moved task stayed in its old Proton Drive list: {e:#}");
+                    eprintln!("Picacho: a moved task stayed in its old Drive list: {e:#}");
                 }
                 (href_of(&made), made.revision)
             }
         };
-        let saved = Stored {
+        let mut saved = Stored {
             calendar: list.to_owned(),
             href,
             etag,
             ..stored.clone()
         };
+        // As written: a repeating task's occurrence to do may be another now.
+        if let Some((event, overrides)) = crate::sync::caldav::task_of(&text) {
+            saved.event = event;
+            saved.overrides = overrides;
+        }
         kept.retain(|k| k.href != stored.href && k.href != saved.href);
         kept.push(saved.clone());
         self.keep_drive_tasks(&kept)?;
@@ -340,7 +433,7 @@ impl Backend {
         kept.retain(|k| k.href != stored.href);
         self.keep_drive_tasks(&kept)
     }
-    /// Makes task list `name` in account `a`'s Proton Drive.
+    /// Makes task list `name` in account `a`'s Drive.
     pub(super) fn drive_create_task_list(
         &self,
         a: &Account,
@@ -348,7 +441,10 @@ impl Backend {
     ) -> Result<caldav::Calendar> {
         ensure!(
             self.drive_tasks_on(),
-            t!("manage-calendar-proton-tasks-turned-off")
+            self.drive_text(
+                t!("manage-calendar-proton-tasks-turned-off"),
+                t!("manage-calendar-tuta-tasks-turned-off")
+            )
         );
         let made = self.pim_drive(a).create_folder(Area::Tasks, name)?;
         Ok(folder_calendar(&made, "VTODO"))

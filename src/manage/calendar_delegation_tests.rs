@@ -1,0 +1,87 @@
+use super::*;
+use crate::manage::store::Store;
+use std::sync::Arc;
+
+fn backend() -> Result<(Backend, std::path::PathBuf)> {
+    let path = std::env::temp_dir().join(format!("picacho-delegation-{}", uuid::Uuid::new_v4()));
+    let mut b = Backend::new(Arc::new(Store::open(&path)?));
+    b.test_secret = Some(crate::manage::model::Secret {
+        password: "secret".into(),
+        ..Default::default()
+    });
+    Ok((b, path))
+}
+
+/// Someone else's calendar the account is a delegate of is used, never
+/// renamed or deleted from here; where it can't be read for now, it stays
+/// as read before so its events aren't let go of.
+#[test]
+fn delegated_calendars_stay_their_owners() -> Result<()> {
+    let (b, path) = backend()?;
+    // Nothing listens there: reading fails at once.
+    let server = caldav::Server {
+        url: "http://127.0.0.1:9".into(),
+        user: "ana".into(),
+        ..Default::default()
+    };
+    b.store
+        .set_preference("calendar_server", &serde_json::to_string(&server)?)?;
+    let theirs = caldav::Calendar {
+        href: "http://127.0.0.1:9/cal/dee/work/".into(),
+        name: "Work (Dee)".into(),
+        delegated_by: "/p/dee/".into(),
+        no_sharing: true,
+        ..Default::default()
+    };
+    let previous = vec![
+        caldav::Calendar {
+            href: "http://127.0.0.1:9/cal/ana/home/".into(),
+            name: "Home".into(),
+            writable: true,
+            ..Default::default()
+        },
+        theirs.clone(),
+    ];
+    b.store
+        .set_preference("calendars", &serde_json::to_string(&previous)?)?;
+    for refused in [
+        b.delete_calendar(&theirs.href).unwrap_err(),
+        b.rename_calendar(&theirs.href, "Mine", "").unwrap_err(),
+    ] {
+        assert!(format!("{refused:#}").contains("delegate"), "{refused:#}");
+    }
+    assert!(!b.shares_calendar(&theirs.href));
+    b.in_calendar_source("", || -> Result<()> {
+        // None chosen: none read.
+        assert!(
+            b.delegated_calendars(&server, "secret", &previous)
+                .is_empty()
+        );
+        b.set_cal_pref(DELEGATORS, &serde_json::to_string(&["/p/dee/"])?)?;
+        assert_eq!(b.shown_delegators(), ["/p/dee/"]);
+        assert_eq!(
+            b.delegated_calendars(&server, "secret", &previous),
+            std::slice::from_ref(&theirs)
+        );
+        // Someone no longer shown: theirs go.
+        b.set_cal_pref(DELEGATORS, &serde_json::to_string(&["/p/eve/"])?)?;
+        assert!(
+            b.delegated_calendars(&server, "secret", &previous)
+                .is_empty()
+        );
+        Ok(())
+    })?;
+    // Delegates are a CalDAV server's.
+    b.store.set_preference(
+        "calendar_server",
+        &serde_json::to_string(&caldav::Server {
+            jmap_account: "a1".into(),
+            ..server
+        })?,
+    )?;
+    assert!(b.calendar_delegates().is_err());
+    assert!(b.set_calendar_delegate("", Some(true)).is_err());
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}

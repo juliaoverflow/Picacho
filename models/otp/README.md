@@ -16,8 +16,8 @@ when the new one is installed.
 
 | File | Used on | Runtime |
 | --- | --- | --- |
-| `otp-v1.mlmodel` | macOS | Core ML (compiled for the Mac when installed) |
-| `otp-v1.bin` | Windows, Linux | Picacho's own (`src/manage/local_ai/runtime.rs`) |
+| `otp-v2.mlmodel` | macOS | Core ML (compiled for the Mac when installed) |
+| `otp-v2.bin` | Windows, Linux | Picacho's own (`src/manage/local_ai/runtime.rs`) |
 
 Both hold the same network.
 
@@ -33,46 +33,49 @@ Persian, Devanagari, Bengali and Thai digits. Copy Code gives ASCII digits.
 
 ## How it works
 
-1. **Candidates.** A pattern finds numbers that could be codes: 2–4
+1. **Candidates.** A two-pass finder locates numbers and codes: 2–4
    hyphenated groups of 3–6 uppercase letters and digits with a letter among
-   them (`BAJ6K-654XM`), two groups of 3–4 digits (`482 913`, `482-913`),
-   4–10 uppercase letters and digits
-   (`AB12CD`, `482913`), or 4–10 digits in any script (`４８２９１３`,
-   `٤٨٢٩١٣`), optionally with a short prefix (`G-482913`). A candidate may
-   touch Chinese or Japanese text but not a Latin letter or another digit;
-   parts of phone numbers, dates and amounts are skipped.
+   them (`BAJ6K-654XM`), three 2-digit groups (`48 29 13`), two groups of
+   3–4 digits or alphanumeric chars (`482 913`, `482-913`, `A1B 2C3`), 4–10
+   uppercase letters and digits (`AB12CD`, `482913`), 4–10 digits in any
+   script (`４８２９１３`, `٤٨٢٩١٣`), optionally with a short prefix
+   (`G-482913`), and 4–8 single characters split across horizontal whitespace,
+   hyphens, or separate lines (`4 8 2 9 1 3`, `A B 1 2 C D`, `4\n8\n2\n9\n1\n3`
+   from HTML elements styled with CSS margins or table cells). A candidate may
+   touch Chinese, Japanese, or Korean text but not a Latin letter or another
+   digit; parts of phone numbers, dates, and amounts are skipped.
 2. **Words.** Runs of letters, marks and digits. Scripts written without
    spaces (Chinese, Japanese kana, Thai, Lao, Khmer, Myanmar) are split into
    overlapping pairs of characters (`验证码是` → `验证`, `证码`, `码是`).
 3. **Features.** For each candidate: the words before and after it and their
-   first four letters, the nearest words and word pairs, the characters next
-   to it, its shape (`999999`, `A-999999`), whether it is on a line of its
-   own or in the subject, the subject's words, and the **concepts** the
-   nearby words and the subject name. Concepts (`lexicon.json`: code,
-   verify, sign in, one-time, expiry, don't share, order, money, shipping,
-   contact, promotion, reference) list word stems in every language above,
-   so "код", "コード" and "kód" all count as *code* (`=` marks a stem that
-   must be the whole word, `^` one the word must start with). Concepts are
-   also taken from the whole 200 characters on each side of the candidate
-   and from the subject, with Chinese, Japanese and Thai runs kept whole
-   rather than split into pairs, because a code often sits far from the
-   words naming it (`293393は、…ワンタイムコードです`). Everything is hashed
-   into 16,384 slots.
+   first four letters, the nearest words and multi-step word pairs, the
+   characters next to it, its normalized shape (`999999`, `9 9 9 9 9 9`,
+   `A-999999`), split/year/round-number/leading-zero indicators, whether it
+   sits on its own line or in the subject, document position and candidate
+   count, the subject's words and bigrams, and the **concepts** (`lexicon_v2.json`:
+   code, verify, sign in, one-time, expiry, don't share, enter, order, money,
+   shipping, contact, promotion, reference, address, digest, stats, tech,
+   link-only) across nearby words, the 200-character windows, the same line,
+   the same sentence, and the preceding label line for own-line codes. Soft
+   structural cues flag US `ST ZIP` pairs, postal/non-OTP `"X code"` phrases,
+   URLs, copyright lines, currencies, and digest headers. Everything is hashed
+   into 32,768 slots.
 4. **Model.** A bag-of-features network (fastText style): one hidden layer of
-   16 units and a logistic output, about 260,000 weights (1 MB). A candidate
-   scoring 0.3 or more is a code.
+   32 units and a logistic output, about 1,050,000 weights (4.2 MB). A
+   candidate scoring 0.5 or more is a code.
 
-`features.py` and `lexicon.json` are the reference; the app builds the same
-features in `src/manage/local_ai/otp.rs`, with the lexicon compiled in, so a
-lexicon change needs an app update as well as a new model. `parity.json`
-(candidates, features, vectors and scores for messages in several languages
-and scripts) is checked by `cargo test matches_the_training_code`.
+`features.py` and `lexicon_v2.json` are the reference (`lexicon.json` is kept
+untouched for `parcel-v1`); the app builds the same features in
+`src/manage/local_ai/otp.rs`, with the lexicon compiled in, so a lexicon change
+needs an app update as well as a new model. `parity.json` (candidates,
+features, vectors and scores for messages in several languages and scripts) is
+checked by `cargo test matches_the_training_code`.
 
 ## Training
 
 ```sh
-python3 train.py            # numpy: otp-v1.bin, parity.json
-python3 train.py --coreml   # also otp-v1.mlmodel (needs coremltools)
+python3 train.py            # numpy: otp-v2.bin, parity.json
+python3 train.py --coreml   # also otp-v2.mlmodel (needs coremltools)
 ```
 
 `--coreml` needs [coremltools](https://pypi.org/project/coremltools/),
@@ -93,18 +96,24 @@ The files it writes here are ignored by git. Tests use them when they are
 the published ones; otherwise they download the published files once into
 `target/test-models` (so the first `cargo test` needs to reach Hugging Face).
 
-The training mail is synthetic (`data.py`): sign-in messages in the languages
-above, mail full of numbers that aren't codes (orders, invoices, tracking and
-booking references, phone numbers, addresses, account endings, coupons,
-license keys, meeting IDs) in many of them, and sign-in messages with another number beside
-the code. Training is deterministic.
+The training mail is synthetic (`data.py`, `data_neg.py`): sign-in messages
+(including split-character codes) in the languages above, mail full of numbers
+that aren't codes (Quora and newsletter digests, US ZIP and international
+postal codes, code-less magic-link/verification/password-reset/security emails,
+orders, invoices, tracking and booking references, GitHub/CI/error codes, phone
+numbers, addresses, rating scales, account endings, coupons, license keys,
+meeting IDs), and sign-in messages with footer ZIPs and other distractors beside
+the code. Training is deterministic (400,000 messages, ~1.68M candidates, with
+lexical dropout and two-stage hard-example weighting).
 
-On messages built from templates held out of training:
+On messages built from templates held out of training (6,000 each) and an
+independent 86-case real-world suite (`eval_real.py`):
 
-| Held-out wording | Precision | Recall | Messages exactly right |
+| Evaluation | Precision | Recall | Messages exactly right |
 | --- | --- | --- | --- |
-| English (and other Latin-script) templates | 95% | 100% | 97% |
-| Templates in the newer languages | 97% | 96% | 96% |
+| Held-out English (and Latin-script) templates | 100.0% | 98.6% | 99.5% |
+| Held-out templates in the other languages | 100.0% | 98.2% | 99.3% |
+| Real-world suite (Quora, ZIPs, auth links, split codes) | 100.0% | 100.0% | 100.0% (86/86) |
 
 Those are the honest figures for wording the model hasn't seen; on familiar
 wording it is right nearly every time. The lexicon was written knowing every

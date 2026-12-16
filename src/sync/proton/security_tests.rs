@@ -154,3 +154,29 @@ fn the_prompt_gives_the_password_once_and_the_code_where_asked() {
     assert!(rt.block_on(prompt.second_factor(fido_only)).is_none());
     assert!(format!("{:?}", prompt.reauth).find("secret").is_none());
 }
+
+#[test]
+fn only_an_active_v6_key_counts_as_post_quantum() {
+    let key = |version, active| KeyShown {
+        id: "k".into(),
+        fingerprint: String::new(),
+        version,
+        primary: true,
+        active,
+        compromised: false,
+        obsolete: false,
+        encrypts: true,
+    };
+    let address = |keys| AddressKeys {
+        id: "a".into(),
+        email: "a@proton.me".into(),
+        keys,
+    };
+    let keys = [
+        address(vec![key(4, true), key(6, true)]),
+        address(vec![key(4, true), key(6, false)]),
+        address(vec![key(4, true)]),
+    ];
+    assert_eq!(without_v6(&keys), 2);
+    assert_eq!(without_v6(&[]), 0);
+}

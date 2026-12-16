@@ -430,6 +430,7 @@ impl MailApp {
                         action: None,
                         join: None,
                         link: None,
+                        reminder: None,
                     },
                     w,
                     cx,

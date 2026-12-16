@@ -486,3 +486,101 @@ fn notes_past_what_fits_stay_here_and_are_counted() -> Result<()> {
     assert!(packed <= share::MOST_PACKED, "{packed}");
     Ok(())
 }
+
+/// A repeating entry (another journal app's): its entries are listed,
+/// and one is given text of its own, the rest of the note as it was.
+#[test]
+fn a_repeating_notes_entries_are_written_one_at_a_time() -> Result<()> {
+    let (b, path) = backend()?;
+    let text = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VJOURNAL\r\nUID:standup\r\nDTSTART;VALUE=DATE:20261102\r\nRRULE:FREQ=DAILY;COUNT=5\r\nSUMMARY:Standup\r\nDESCRIPTION:Notes\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\n";
+    let j = caldav::parse_journal(text).unwrap();
+    let note = b.put_note_entry(DEFAULT_LOCAL, j)?;
+    let now = chrono::NaiveDate::from_ymd_opt(2026, 11, 20)
+        .unwrap()
+        .and_hms_opt(0, 0, 0)
+        .unwrap()
+        .and_utc()
+        .timestamp();
+    let (rule, entries) = Backend::note_entries(&note, now).unwrap();
+    assert_eq!(rule, "FREQ=DAILY;COUNT=5");
+    assert_eq!(entries.len(), 5);
+    let third = entries[2].at;
+    let written = b.edit_note_entry(
+        DEFAULT_LOCAL,
+        "standup",
+        third,
+        &NoteDraft {
+            title: "Wednesday".into(),
+            body: "Release".into(),
+            ..Default::default()
+        },
+    )?;
+    let (_, entries) = Backend::note_entries(&written, now).unwrap();
+    assert_eq!(entries[2].summary, "Wednesday");
+    assert_eq!(entries[2].description, "Release");
+    assert!(entries[2].changed);
+    assert_eq!(entries[1].summary, "Standup");
+    let kept = b.user_note(DEFAULT_LOCAL, "standup").unwrap();
+    assert_eq!(kept.journal.summary, "Standup");
+    // An entry the note doesn't have is refused; so is one of a note
+    // that doesn't repeat.
+    let plain = b.add_user_note(&NoteDraft {
+        title: "Plain".into(),
+        ..Default::default()
+    })?;
+    assert!(Backend::note_entries(&plain, now).is_none());
+    assert!(
+        b.edit_note_entry(
+            DEFAULT_LOCAL,
+            plain.uid(),
+            third,
+            &NoteDraft {
+                title: "x".into(),
+                ..Default::default()
+            }
+        )
+        .is_err()
+    );
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// A series of entries (draft-ietf-calext-icalendar-series) gets its
+/// next members as notes of their own, and its master's LAST-SERIES-ID
+/// moves on; done again, nothing is made twice.
+#[test]
+fn a_series_of_entries_gets_its_next_members() -> Result<()> {
+    use crate::sync::ical::series;
+    let (b, path) = backend()?;
+    let day = chrono::Utc::now().date_naive();
+    let text = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VJOURNAL\r\nUID:diary\r\nSERIES-UID:s-diary\r\nDTSTART;VALUE=DATE:{}\r\nSRULE;LOOKAHEAD-COUNT=3:FREQ=DAILY\r\nSUMMARY:Diary\r\nEND:VJOURNAL\r\nEND:VCALENDAR\r\n",
+        (day - chrono::Days::new(1)).format("%Y%m%d")
+    );
+    b.put_note_entry(DEFAULT_LOCAL, caldav::parse_journal(&text).unwrap())?;
+    let nb = b.notebook(DEFAULT_LOCAL).unwrap();
+    b.extend_journal_series(&nb)?;
+    let notes = b.user_notes(Some(DEFAULT_LOCAL));
+    let members: Vec<&UserNote> = notes
+        .iter()
+        .filter(|n| {
+            series::first_component(&n.journal.source)
+                .and_then(|c| series::member_in(&c))
+                .is_some_and(|m| m.master == "diary")
+        })
+        .collect();
+    // Today's (begun already) and three ahead.
+    assert_eq!(members.len(), 4);
+    assert!(members.iter().all(|m| m.journal.summary == "Diary"));
+    let master = notes.iter().find(|n| n.uid() == "diary").unwrap();
+    let last = series::first_component(&master.journal.source)
+        .and_then(|c| series::master_in(&c))
+        .and_then(|s| s.last);
+    assert!(last.is_some());
+    b.extend_journal_series(&nb)?;
+    assert_eq!(b.user_notes(Some(DEFAULT_LOCAL)).len(), notes.len());
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}

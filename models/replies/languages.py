@@ -1,14 +1,14 @@
 """The mail the reply model is trained on, in every language it suggests
 replies in.
 
-Each language (phrases_a.py to phrases_d.py) has, for every situation in
-SITUATIONS, a few ways a message might say it ("Are you free on {day}
-afternoon?"), and greetings, small talk, sign-offs and subjects to wrap them
-in. {day} is a weekday in that language (the date model's, models/tbs),
-{time} a clock time and {name} a first name. Alternatives are split by "|";
-data.py trains on even-numbered alternatives and holds the odd ones out
-(English has four of each, the others two), so the held-out half measures
-wording the model never saw.
+Each language (phrases_a.py to phrases_d.py, extended by phrases_extra_*.py)
+has, for every situation in SITUATIONS, several distinct ways a message might
+say it ("Are you free on {day} afternoon?"), and greetings, small talk,
+sign-offs and subjects to wrap them in. {day} is a weekday in that language
+(the date model's, models/tbs), {time} a clock time and {name} a first name.
+Alternatives are split by "|"; data.py trains on even-numbered alternatives
+and holds the odd ones out, so the held-out half measures wording the model
+never saw.
 
 Nothing here is real mail; it is written to look like it.
 """
@@ -20,10 +20,28 @@ from phrases_a import L as A
 from phrases_b import L as B
 from phrases_c import L as C
 from phrases_d import L as D
+from phrases_extra_east import EXTRA as EXTRA_EAST
+from phrases_extra_en import EXTRA_EN
+from phrases_extra_global import EXTRA as EXTRA_GLOBAL
+from phrases_extra_west import EXTRA as EXTRA_WEST
 
 HERE = Path(__file__).parent
 
-L = {**A, **B, **C, **D}
+L = {}
+for base in (A, B, C, D):
+    for lang, entries in base.items():
+        L[lang] = dict(entries)
+
+_EXTRAS = {"en": EXTRA_EN, **EXTRA_WEST, **EXTRA_EAST, **EXTRA_GLOBAL}
+for lang, extra_entries in _EXTRAS.items():
+    target = L[lang]
+    for key, val in extra_entries.items():
+        if key in target and val.strip():
+            # Keep base alternatives first, then append unique new alternatives.
+            existing = [p.strip() for p in target[key].split("|") if p.strip()]
+            seen = set(existing)
+            added = [p.strip() for p in val.split("|") if p.strip() and p.strip() not in seen]
+            target[key] = "|".join(existing + added)
 
 # What each situation calls for: the replies in catalog.json that fit,
 # the likeliest first. "automated" (newsletters, notifications) calls for
@@ -68,11 +86,27 @@ WRAPPERS = ["greet", "filler", "sign", "subject"]
 
 LANGUAGES = list(L)
 # How often each language comes up, beside the rest.
-WEIGHT = {"en": 5, "es": 2.5, "de": 2.5, "fr": 2.5, "pt": 2.5, "it": 2, "ja": 2, "zh": 2, "ru": 2, "nl": 2}
+WEIGHT = {
+    "en": 6.0,
+    "es": 2.5, "de": 2.5, "fr": 2.5, "pt": 2.5,
+    "ja": 2.2, "zh": 2.2,
+    "it": 2.0, "nl": 2.0, "ru": 2.0, "ko": 2.0,
+    "pl": 1.8, "zh-hant": 1.8, "ar": 1.8, "tr": 1.8,
+    "hi": 1.6, "vi": 1.6, "id": 1.6,
+}
 
-NAMES = ["Alex", "Sam", "Jordan", "Taylor", "Morgan", "Chris", "Robin", "Ana", "Luis", "Mei", "Ravi",
-         "Olga", "Kofi", "Yuki", "Fatima", "Noor", "Elif", "Lars", "Ingrid", "Marta", "Tomás", "Priya"]
-TIMES = ["9:00", "9:30", "10:00", "11:00", "13:00", "14:30", "15:00", "16:00", "17:30"]
+NAMES = [
+    "Alex", "Sam", "Jordan", "Taylor", "Morgan", "Chris", "Robin", "Ana", "Luis",
+    "Mei", "Ravi", "Olga", "Kofi", "Yuki", "Fatima", "Noor", "Elif", "Lars",
+    "Ingrid", "Marta", "Tomás", "Priya", "Elena", "Marcus", "Devon", "Claire",
+    "Maya", "Noah", "Liam", "Sofia", "Mateo", "Hanna", "Sven", "Kenji", "Sora",
+    "Minji", "Arjun", "Zainab", "Tariq", "Lukas", "Amélie", "Matteo", "Bram",
+]
+TIMES = [
+    "8:30", "9:00", "9:30", "10:00", "10:30", "11:00", "11:30", "12:30",
+    "13:00", "13:30", "14:00", "14:30", "15:00", "15:30", "16:00", "16:30",
+    "17:00", "17:30", "18:00",
+]
 
 ENGLISH_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
@@ -119,4 +153,7 @@ def check():
 
 if __name__ == "__main__":
     check()
-    print(f"{len(L)} languages, {len(SITUATIONS)} situations: all present")
+    total = sum(len(alternatives(lang, k)) for lang in L for k in SITUATIONS if k != "automated")
+    en_avg = sum(len(alternatives("en", k)) for k in SITUATIONS if k != "automated") / (len(SITUATIONS) - 1)
+    other_avg = sum(len(alternatives(l, k)) for l in L if l != "en" for k in SITUATIONS if k != "automated") / ((len(L) - 1) * (len(SITUATIONS) - 1))
+    print(f"{len(L)} languages, {len(SITUATIONS)} situations: {total} total templates (en avg {en_avg:.1f}, others avg {other_avg:.1f})")

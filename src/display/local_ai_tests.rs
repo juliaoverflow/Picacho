@@ -78,7 +78,7 @@ fn mailbox() -> (Arc<Store>, String) {
 fn install(store: &Store) {
     let dir = local_ai::models_dir(store);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::copy(local_ai::test_model("otp-v1.bin"), dir.join("otp-v1.bin")).unwrap();
+    std::fs::copy(local_ai::test_model("otp-v2.bin"), dir.join("otp-v2.bin")).unwrap();
 }
 
 #[gpui::test]
@@ -297,7 +297,7 @@ fn finding_tracking_numbers_installs_the_unpublished_model_from_its_training_dir
     );
     store.save_messages(std::slice::from_ref(&m)).unwrap();
     // The file the trained model is installed from must be the expected one.
-    local_ai::test_model("parcel-v1.bin");
+    local_ai::test_model("parcel-v2.bin");
     let (view, cx) = open(store.clone(), cx);
     view.read_with(cx, |this, _| assert!(this.found_parcels(&m).is_empty()));
     act(&view, Action::SetLocalAi(true), cx);
@@ -330,7 +330,7 @@ fn finding_tracking_numbers_installs_the_unpublished_model_from_its_training_dir
 #[gpui::test]
 fn suggested_replies_are_worded_in_the_message_language_and_learn(cx: &mut TestAppContext) {
     // The file the model is installed from must be the published one.
-    local_ai::test_model("replies-v1.bin");
+    local_ai::test_model("replies-v2.bin");
     let store = store();
     let mut a = Account::new(Provider::Imap);
     a.name = "Work".into();

@@ -192,7 +192,7 @@ mod tests {
             return Ok(());
         }
         let dir = std::env::temp_dir().join(format!("coreml-{}", uuid::Uuid::new_v4()));
-        let source = super::super::test_model("otp-v1.mlmodel");
+        let source = super::super::test_model("otp-v2.mlmodel");
         let compiled = dir.join("otp.mlmodelc");
         std::fs::create_dir_all(&dir)?;
         compile(&source, &compiled)?;

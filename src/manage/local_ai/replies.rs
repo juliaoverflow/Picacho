@@ -19,13 +19,41 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::LazyLock;
 
 /// The hashed feature space (a power of two).
-pub const DIM: usize = 1 << 15;
+pub const DIM: usize = 1 << 17;
 const MAX_TEXT: usize = 4000;
 const SUBJECT_WORDS: usize = 16;
 const BODY_WORDS: usize = 160;
+const BODY_PREFIX_WORDS: usize = 80;
 const QUESTION_LINES: usize = 4;
 const QUESTION_WORDS: usize = 24;
-const QUESTION_MARKS: [char; 3] = ['?', '？', '؟'];
+const LAST_LINE_WORDS: usize = 24;
+const QUESTION_MARKS: [char; 5] = ['?', '？', '؟', '¿', ';'];
+const CURRENCY: &str = "$€£¥₹₽₩₺₫฿₪₴৳₱";
+const REPLY_PREFIXES: &[&str] = &[
+    "re:", "aw:", "sv:", "odp:", "antw:", "回复:", "答复:", "rif:",
+];
+const FWD_PREFIXES: &[&str] = &[
+    "fw:", "fwd:", "wg:", "tr:", "rv:", "转发:", "轉寄:", "vs:", "vl:",
+];
+const MOBILE_SIGS: &[&str] = &[
+    "sent from my iphone",
+    "sent from my ipad",
+    "sent from my android",
+    "get outlook for ios",
+    "get outlook for android",
+    "envoyé de mon iphone",
+    "von meinem iphone gesendet",
+    "enviado desde mi iphone",
+];
+const EMOJI_GROUPS: &[(&str, &str)] = &[
+    ("emo_bday", "🎂🎁🎈"),
+    ("emo_party", "🎉🥳🎊🥂🍻"),
+    ("emo_thanks", "🙏💐❤"),
+    ("emo_sad", "😢😭💔😔😞"),
+    ("emo_sick", "🤒😷🤧🤮"),
+    ("emo_ok", "👍👌✅🙌"),
+    ("emo_promo", "🔥🛍💸🏷⚡🚨"),
+];
 /// The class for mail that wants no reply.
 pub const NONE: &str = "none";
 /// How many suggestions are offered at most, and the least probability one
@@ -118,43 +146,238 @@ pub(crate) fn concepts_in<'a>(
         .collect()
 }
 
-/// The part of a body its sender wrote: up to the signature ("--") or a
-/// forwarded or quoted original ("-----", "_____"), without quoted lines.
-pub(crate) fn clean(body: &str) -> String {
+fn is_quote_header(tl: &str) -> bool {
+    (tl.starts_with("on ") && tl.ends_with("wrote:"))
+        || (tl.starts_with("am ") && tl.contains("schrieb") && tl.ends_with(':'))
+        || (tl.starts_with("le ") && tl.contains("a écrit") && tl.ends_with(':'))
+        || (tl.starts_with("el ") && tl.contains("escribió:"))
+}
+
+fn clean_with_quote(body: &str) -> (String, bool) {
     let body: String = body.chars().take(MAX_TEXT).collect();
     let mut out: Vec<&str> = Vec::new();
+    let mut quoted = false;
     for line in body.split('\n') {
         let t = line.trim();
+        let tl = t.to_lowercase();
         if t == "--" || t.starts_with("-----") || t.starts_with("_____") {
+            if t.starts_with("-----") || t.starts_with("_____") {
+                quoted = true;
+            }
+            break;
+        }
+        if !out.is_empty() && (MOBILE_SIGS.contains(&tl.as_str()) || is_quote_header(&tl)) {
+            if is_quote_header(&tl) {
+                quoted = true;
+            }
             break;
         }
         if t.starts_with('>') {
+            quoted = true;
             continue;
         }
         out.push(line);
     }
-    out.join("\n")
+    (out.join("\n"), quoted)
+}
+
+/// The part of a body its sender wrote: up to the signature ("--", mobile
+/// footers) or a forwarded or quoted original ("-----", "_____",
+/// "On ... wrote:"), without quoted lines.
+pub(crate) fn clean(body: &str) -> String {
+    clean_with_quote(body).0
+}
+
+fn has_greek(s: &str) -> bool {
+    s.chars().any(|c| {
+        let u = u32::from(c);
+        (0x0370..=0x03FF).contains(&u) || (0x1F00..=0x1FFF).contains(&u)
+    })
+}
+
+fn question_count(s: &str) -> usize {
+    let mut n = s.matches(&QUESTION_MARKS[..]).count();
+    if s.contains(';') && has_greek(s) {
+        n += s.matches(';').count();
+    }
+    n
+}
+
+fn has_question(s: &str) -> bool {
+    s.contains(&QUESTION_MARKS[..]) || (s.contains(';') && has_greek(s))
+}
+
+fn strip_subject_prefixes(mut s: &str) -> &str {
+    loop {
+        s = s.trim_start();
+        let mut matched = false;
+        for p in REPLY_PREFIXES.iter().chain(FWD_PREFIXES.iter()) {
+            if let Some(rest) = s.strip_prefix(p) {
+                s = rest;
+                matched = true;
+                break;
+            }
+        }
+        if !matched {
+            return s;
+        }
+    }
+}
+
+fn priced(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let n = chars.len();
+    for (i, &c) in chars.iter().enumerate() {
+        if CURRENCY.contains(c) {
+            if i > 0 && chars[i - 1].is_ascii_digit() {
+                return true;
+            }
+            if i + 1 < n && chars[i + 1].is_ascii_digit() {
+                return true;
+            }
+            if i > 1 && chars[i - 1] == ' ' && chars[i - 2].is_ascii_digit() {
+                return true;
+            }
+            if i + 2 < n && chars[i + 1] == ' ' && chars[i + 2].is_ascii_digit() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn percent(text: &str) -> bool {
+    let mut prev = '\0';
+    for c in text.chars() {
+        if (c == '%' || c == '％') && prev.is_ascii_digit() {
+            return true;
+        }
+        prev = c;
+    }
+    false
+}
+
+fn has_hash_num(text: &str) -> bool {
+    let mut prev = '\0';
+    for c in text.chars() {
+        if (prev == '#' || prev == '№') && c.is_ascii_digit() {
+            return true;
+        }
+        prev = c;
+    }
+    false
+}
+
+fn has_time(text: &str) -> bool {
+    let chars: Vec<char> = text.to_lowercase().chars().collect();
+    let n = chars.len();
+    for (i, &c) in chars.iter().enumerate() {
+        if !c.is_ascii_digit() {
+            continue;
+        }
+        if i + 3 < n
+            && chars[i + 1] == ':'
+            && chars[i + 2].is_ascii_digit()
+            && chars[i + 3].is_ascii_digit()
+            && (i + 4 == n || !chars[i + 4].is_ascii_digit())
+        {
+            return true;
+        }
+        let mut j = i + 1;
+        if j < n && chars[j] == ' ' {
+            j += 1;
+        }
+        if j + 1 < n
+            && (chars[j] == 'a' || chars[j] == 'p')
+            && chars[j + 1] == 'm'
+            && (j + 2 == n || !chars[j + 2].is_ascii_lowercase())
+        {
+            return true;
+        }
+        if i + 1 < n {
+            let nxt = chars[i + 1];
+            if matches!(nxt, '時' | '点' | '點' | '시') {
+                return true;
+            }
+            if nxt == 'h' && (i + 2 == n || !chars[i + 2].is_ascii_lowercase()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn has_url(text: &str) -> bool {
+    let tl = text.to_lowercase();
+    tl.contains("http://") || tl.contains("https://") || tl.contains("www.")
+}
+
+fn has_numeric_code(ws: &[String]) -> bool {
+    ws.iter().any(|w| {
+        let len = w.len();
+        if !(4..=8).contains(&len) || !w.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        if len == 4
+            && let Ok(y) = w.parse::<u32>()
+            && (1900..=2099).contains(&y)
+        {
+            return false;
+        }
+        true
+    })
+}
+
+fn last_substantive_line(text: &str) -> Option<&str> {
+    let mut fallback = None;
+    for line in text.split('\n').rev() {
+        let t = line.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if fallback.is_none() {
+            fallback = Some(t);
+        }
+        if words(t, false).len() >= 3 {
+            return Some(t);
+        }
+    }
+    fallback
+}
+
+fn push_prefixes(f: &mut Vec<String>, ws: &[String], tag: &str) {
+    for w in ws {
+        if w.chars().count() >= 5 && w.chars().next().is_some_and(char::is_alphabetic) {
+            let p: String = w.chars().take(4).collect();
+            f.push(format!("{tag}:{p}"));
+        }
+    }
 }
 
 /// The feature strings of a message.
 pub(crate) fn features(subject: &str, body: &str) -> Vec<String> {
-    let text = clean(body);
+    let (text, quoted) = clean_with_quote(body);
     let sw = words(subject, true);
     let sw = &sw[..sw.len().min(SUBJECT_WORDS)];
     let bw = words(&text, true);
     let bw = &bw[..bw.len().min(BODY_WORDS)];
     let mut f: Vec<String> = sw.iter().map(|w| format!("S:{w}")).collect();
+    push_prefixes(&mut f, sw, "SP");
+    f.extend(sw.windows(2).map(|p| format!("SB:{}_{}", p[0], p[1])));
     f.extend(bw.iter().map(|w| format!("B:{w}")));
+    push_prefixes(&mut f, &bw[..bw.len().min(BODY_PREFIX_WORDS)], "BP");
     f.extend(bw.windows(2).map(|p| format!("BB:{}_{}", p[0], p[1])));
     let mut asked = 0;
     for line in text.split('\n') {
         if asked == QUESTION_LINES {
             break;
         }
-        if line.contains(&QUESTION_MARKS[..]) {
+        if has_question(line) {
             asked += 1;
-            let lw = words(line, true);
-            f.extend(lw.iter().take(QUESTION_WORDS).map(|w| format!("QW:{w}")));
+            let qw = words(line, true);
+            let qw = &qw[..qw.len().min(QUESTION_WORDS)];
+            f.extend(qw.iter().map(|w| format!("QW:{w}")));
+            push_prefixes(&mut f, qw, "QP");
             f.extend(
                 concepts(&words(line, false))
                     .into_iter()
@@ -162,23 +385,82 @@ pub(crate) fn features(subject: &str, body: &str) -> Vec<String> {
             );
         }
     }
-    let whole = words(&text, false);
-    f.extend(
-        concepts(&whole[..whole.len().min(BODY_WORDS)])
-            .into_iter()
-            .map(|c| format!("C:{c}")),
-    );
-    f.extend(
-        concepts(&words(subject, false))
-            .into_iter()
-            .map(|c| format!("CS:{c}")),
-    );
-    let q = text.matches(&QUESTION_MARKS[..]).count();
+    if let Some(last_line) = last_substantive_line(&text) {
+        let lw = words(last_line, true);
+        let lw = &lw[..lw.len().min(LAST_LINE_WORDS)];
+        f.extend(lw.iter().map(|w| format!("LW:{w}")));
+        f.extend(
+            concepts(&words(last_line, false))
+                .into_iter()
+                .map(|c| format!("LC:{c}")),
+        );
+    }
+    let whole_body_all = words(&text, false);
+    let whole_body = &whole_body_all[..whole_body_all.len().min(BODY_WORDS)];
+    let whole_subj = words(subject, false);
+    f.extend(concepts(whole_body).into_iter().map(|c| format!("C:{c}")));
+    f.extend(concepts(&whole_subj).into_iter().map(|c| format!("CS:{c}")));
+    let q = question_count(&text);
     f.push(format!("q:{}", q.min(3)));
-    if text.contains('!') || text.contains('！') {
+    if has_question(subject) {
+        f.push("sq".into());
+    }
+    let both = format!("{subject}\n{text}");
+    if both.contains('!') || both.contains('！') || both.contains('¡') {
         f.push("ex".into());
     }
     f.push(format!("len:{}", (bw.len() / 20).min(6)));
+    let s = subject.trim().to_lowercase();
+    if REPLY_PREFIXES.iter().any(|p| s.starts_with(p)) {
+        f.push("re".into());
+    }
+    if FWD_PREFIXES.iter().any(|p| s.starts_with(p)) {
+        f.push("fwd".into());
+    }
+    let stripped = strip_subject_prefixes(&s);
+    if let Some(rest) = stripped.strip_prefix('[')
+        && let Some(end) = rest.find(']')
+    {
+        if rest[..end].contains('/') {
+            f.push("repotag".into());
+        } else {
+            f.push("tag".into());
+        }
+    }
+    if quoted {
+        f.push("quoted".into());
+    }
+    if has_time(&both) {
+        f.push("time".into());
+    }
+    if has_url(&text) {
+        f.push("url".into());
+    }
+    if priced(&both) {
+        f.push("money".into());
+    }
+    if percent(&both) {
+        f.push("pct".into());
+    }
+    if has_hash_num(&both) {
+        f.push("hashnum".into());
+    }
+    if has_numeric_code(&whole_subj) || has_numeric_code(whole_body) {
+        f.push("numcode".into());
+    }
+    if subject.split_whitespace().any(|w| {
+        w.len() >= 3
+            && w.is_ascii()
+            && w.bytes().all(|b| b.is_ascii_alphabetic())
+            && w.bytes().all(|b| b.is_ascii_uppercase())
+    }) {
+        f.push("caps".into());
+    }
+    for &(tag, chars) in EMOJI_GROUPS {
+        if chars.chars().any(|e| both.contains(e)) {
+            f.push(tag.into());
+        }
+    }
     f
 }
 
@@ -257,9 +539,14 @@ pub fn language(subject: &str, body: &str) -> Option<&'static str> {
         .collect::<String>()
         .to_lowercase();
     let mut counts: HashMap<Script, usize> = HashMap::new();
-    for c in text.chars() {
-        if let Some(s) = script(c) {
-            *counts.entry(s).or_default() += 1;
+    for token in text.split_whitespace() {
+        if token.contains("://") || token.starts_with("www.") {
+            continue;
+        }
+        for c in token.chars() {
+            if let Some(s) = script(c) {
+                *counts.entry(s).or_default() += 1;
+            }
         }
     }
     let kana = counts.get(&Script::Kana).copied().unwrap_or(0);

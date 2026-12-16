@@ -427,3 +427,34 @@ fn only_people_go_in_paths() {
     assert_eq!(resource_name("google:people/c1"), Some("people/c1"));
     assert_eq!(resource_name("google:otherContacts/c1"), None);
 }
+
+/// Transparency both ways, and EXRULE kept with the rule.
+#[test]
+fn transparency_and_exrules_go_to_google() {
+    let busy_day = event_of(
+        &serde_json::json!({
+            "id": "d1",
+            "summary": "Offsite",
+            "start": {"date": "2026-12-01"},
+            "end": {"date": "2026-12-02"},
+            "transparency": "opaque",
+            "recurrence": ["RRULE:FREQ=WEEKLY", "EXRULE:FREQ=MONTHLY;BYDAY=1TU"],
+        }),
+        &[],
+    )
+    .unwrap();
+    assert!(busy_day.shows_busy());
+    assert_eq!(busy_day.exrules, ["FREQ=MONTHLY;BYDAY=1TU"]);
+    let v = event_json(&busy_day, true);
+    assert_eq!(v["transparency"], "opaque");
+    assert!(
+        v["recurrence"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r == "EXRULE:FREQ=MONTHLY;BYDAY=1TU")
+    );
+    let mut free = busy_day.clone();
+    free.set_busy(false);
+    assert_eq!(event_json(&free, false)["transparency"], "transparent");
+}

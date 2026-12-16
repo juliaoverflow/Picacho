@@ -2,8 +2,8 @@
 //! built-in look.
 //!
 //! The interface draws everything from a few design tokens: the color roles
-//! of [`Colors`] (background, surfaces, text, the accent and the status
-//! colors), the five corner radii (`radius_xs` … `radius_xl`) and two font
+//! of [`Colors`] (background, surfaces, text, the accent, the status colors
+//! and the hues things are told apart by, `hue_green` … `hue_amber`), the five corner radii (`radius_xs` … `radius_xl`) and two font
 //! families. A theme is a JSON file in the themes folder (`dir_for`) that
 //! overrides any of them; whatever it leaves out keeps Picacho's own value:
 //!
@@ -67,9 +67,19 @@ pub(super) enum Token {
     Warning,
     Success,
     OnStatus,
+    HueGreen,
+    HueTeal,
+    HueSky,
+    HueBlue,
+    HueIndigo,
+    HueViolet,
+    HuePink,
+    HueRed,
+    HueOrange,
+    HueAmber,
 }
 impl Token {
-    pub(super) const ALL: [Self; 14] = [
+    pub(super) const ALL: [Self; 24] = [
         Self::Bg,
         Self::Surface,
         Self::Raised,
@@ -84,7 +94,46 @@ impl Token {
         Self::Warning,
         Self::Success,
         Self::OnStatus,
+        Self::HueGreen,
+        Self::HueTeal,
+        Self::HueSky,
+        Self::HueBlue,
+        Self::HueIndigo,
+        Self::HueViolet,
+        Self::HuePink,
+        Self::HueRed,
+        Self::HueOrange,
+        Self::HueAmber,
     ];
+    /// The colors things are told apart by, in the editor's order.
+    pub(super) const HUES: [Self; 10] = [
+        Self::HueGreen,
+        Self::HueTeal,
+        Self::HueSky,
+        Self::HueBlue,
+        Self::HueIndigo,
+        Self::HueViolet,
+        Self::HuePink,
+        Self::HueRed,
+        Self::HueOrange,
+        Self::HueAmber,
+    ];
+    /// The hue it gives, if it's one.
+    pub(super) fn hue(self) -> Option<Hue> {
+        Some(match self {
+            Self::HueGreen => Hue::Green,
+            Self::HueTeal => Hue::Teal,
+            Self::HueSky => Hue::Sky,
+            Self::HueBlue => Hue::Blue,
+            Self::HueIndigo => Hue::Indigo,
+            Self::HueViolet => Hue::Violet,
+            Self::HuePink => Hue::Pink,
+            Self::HueRed => Hue::Red,
+            Self::HueOrange => Hue::Orange,
+            Self::HueAmber => Hue::Amber,
+            _ => return None,
+        })
+    }
     /// Its name in theme files.
     pub(super) fn key(self) -> &'static str {
         match self {
@@ -102,6 +151,16 @@ impl Token {
             Self::Warning => "warning",
             Self::Success => "success",
             Self::OnStatus => "on_status",
+            Self::HueGreen => "hue_green",
+            Self::HueTeal => "hue_teal",
+            Self::HueSky => "hue_sky",
+            Self::HueBlue => "hue_blue",
+            Self::HueIndigo => "hue_indigo",
+            Self::HueViolet => "hue_violet",
+            Self::HuePink => "hue_pink",
+            Self::HueRed => "hue_red",
+            Self::HueOrange => "hue_orange",
+            Self::HueAmber => "hue_amber",
         }
     }
     /// Its name in the theme editor.
@@ -121,6 +180,16 @@ impl Token {
             Self::Warning => t!("theme-token-warning"),
             Self::Success => t!("theme-token-success"),
             Self::OnStatus => t!("theme-token-on-status"),
+            Self::HueGreen => t!("theme-token-hue-green"),
+            Self::HueTeal => t!("theme-token-hue-teal"),
+            Self::HueSky => t!("theme-token-hue-sky"),
+            Self::HueBlue => t!("theme-token-hue-blue"),
+            Self::HueIndigo => t!("theme-token-hue-indigo"),
+            Self::HueViolet => t!("theme-token-hue-violet"),
+            Self::HuePink => t!("theme-token-hue-pink"),
+            Self::HueRed => t!("theme-token-hue-red"),
+            Self::HueOrange => t!("theme-token-hue-orange"),
+            Self::HueAmber => t!("theme-token-hue-amber"),
         }
     }
     pub(super) fn get(self, c: &Colors) -> u32 {
@@ -139,6 +208,7 @@ impl Token {
             Self::Warning => c.warning,
             Self::Success => c.success,
             Self::OnStatus => c.on_status,
+            hue => c.hues.solid[hue.hue().map_or(0, |h| h as usize)],
         }
     }
     pub(super) fn set(self, c: &mut Colors, value: u32) {
@@ -157,6 +227,7 @@ impl Token {
             Self::Warning => &mut c.warning,
             Self::Success => &mut c.success,
             Self::OnStatus => &mut c.on_status,
+            hue => &mut c.hues.solid[hue.hue().map_or(0, |h| h as usize)],
         };
         *slot = value & 0xffffff;
     }
@@ -442,6 +513,9 @@ pub(super) fn resolve(base: Colors, given: &BTreeMap<Token, Hex>, dark: bool) ->
     if (has(Danger) || has(Success)) && !has(OnStatus) {
         c.on_status = legible_on(&[c.danger, c.success], WHITE, mix(c.bg, BLACK, 0.3));
     }
+    let mut hues = c.hues;
+    hues.settle(|h| given.keys().any(|t| t.hue() == Some(h)), &c);
+    c.hues = hues;
     c
 }
 
@@ -455,8 +529,8 @@ pub(super) struct ContrastIssue {
 }
 
 /// The pairs the interface draws one on the other, and the contrast each
-/// needs: 4.5:1 for text (WCAG AA), 3:1 for the warning color, which marks
-/// rather than spells out.
+/// needs: 4.5:1 for text (WCAG AA), 3:1 for the warning color and the hues,
+/// which mark rather than spell out (a hue's text is worked out to read).
 const PAIRS: [(Token, Token, f32); 12] = [
     (Token::Text, Token::Bg, 4.5),
     (Token::Text, Token::Surface, 4.5),
@@ -474,8 +548,10 @@ const PAIRS: [(Token, Token, f32); 12] = [
 
 /// The pairs of `c` that read too poorly.
 pub(super) fn contrast_issues(c: &Colors) -> Vec<ContrastIssue> {
+    let hues = Token::HUES.map(|h| (h, Token::Surface, 3.));
     PAIRS
         .iter()
+        .chain(&hues)
         .filter_map(|&(fore, back, needed)| {
             let ratio = contrast(fore.get(c), back.get(c));
             // A hundredth of slack: ratios are worked out from rounded colors.
@@ -940,6 +1016,28 @@ mod tests {
         let c = resolve(builtin(false), &pale, false);
         assert!(contrast(c.on_accent, c.accent) >= 4.5);
         assert_ne!(c.on_accent, WHITE);
+    }
+
+    #[test]
+    fn a_theme_gives_the_hues_things_are_told_apart_by() {
+        let file = ThemeFile::parse(r##"{ "light": { "hue_promotions": "#fff" } }"##).unwrap_err();
+        assert!(file.contains("hue_promotions"), "{file}");
+        let file = ThemeFile::parse(r##"{ "dark": { "hue_pink": "#ff5fa2" } }"##).unwrap();
+        let c = resolve(builtin(true), file.colors(true), true);
+        assert_eq!(Hue::Pink.solid(c), 0xff5fa2);
+        assert!(contrast(Hue::Pink.ink(c), c.surface) >= 4.5);
+        assert_eq!(Hue::Blue.solid(c), Hue::Blue.solid(builtin(true)));
+        // A hue that barely shows is pointed out.
+        let mut faint = BTreeMap::new();
+        faint.insert(Token::HueAmber, Hex(0xf0f0e8));
+        let c = resolve(builtin(false), &faint, false);
+        assert!(
+            contrast_issues(&c)
+                .iter()
+                .any(|i| i.fore == Token::HueAmber)
+        );
+        // Text in it still reads.
+        assert!(contrast(Hue::Amber.ink(c), c.surface) >= 4.5);
     }
 
     #[test]

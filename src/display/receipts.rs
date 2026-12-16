@@ -380,8 +380,9 @@ impl MailApp {
                 }),
             )
             .on_click(cx.listener(move |this, _, w, cx| this.handle(open.clone(), w, cx)))
-            .child(super::avatar(
+            .child(super::sender_picture(
                 &crate::manage::model::initials(&l.merchant),
+                self.line_mark(&l.first().sender, &l.first().account, cx),
                 28.,
                 super::person_index(&l.merchant),
                 c,

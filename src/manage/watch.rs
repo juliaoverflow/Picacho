@@ -586,6 +586,10 @@ impl Backend {
                         ..Default::default()
                     },
                 );
+                // Read again with the inbox's next check.
+                if heard.templates {
+                    super::tuta_templates::note_changed(&a.id);
+                }
                 let mut boxes: Vec<Mailbox> = Vec::new();
                 // Named the leader: the inbox's check processes new mail.
                 if heard.sets_changed || heard.lead {

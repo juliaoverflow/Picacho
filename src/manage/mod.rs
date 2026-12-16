@@ -175,6 +175,8 @@ pub mod search;
 /// Searching mail by meaning beside the full-text index (Local AI's
 /// search model), and the time a search names ("last autumn").
 pub mod semantic;
+/// Senders' pictures: contacts' photos, directories, Gravatar, website icons.
+pub use backend::sender_pictures;
 /// Send-time guardrails: recipients outside the organization, and replies
 /// to many people.
 pub mod send_checks;

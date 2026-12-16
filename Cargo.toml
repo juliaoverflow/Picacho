@@ -206,12 +206,12 @@ x509-parser = "0.18"
 # `tls-cipher`: its connection observer (`api::observe`, fed to
 # sync/health.rs for Settings → Developer → Sync Diagnostics) hears each
 # connection's cipher suite through the patched reqwest below.
-protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "acf783eeea085d03d7a377f1fd93655287d27008", features = ["tls-cipher"] }
+protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "e220b6d0bf0da8466a2bdaa20db075dc51cca451", features = ["tls-cipher"] }
 # Tuta Mail through Tuta's API (sync/tuta.rs): sign-in, keys, mail sets,
 # mails, sending. The same repository's other crate; its IMAP/SMTP
 # listeners are not started. `tls-cipher`: its connection observer hears
 # each HTTPS connection's cipher suite through the patched reqwest.
-safe_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "acf783eeea085d03d7a377f1fd93655287d27008", features = ["tls-cipher"] }
+safe_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "e220b6d0bf0da8466a2bdaa20db075dc51cca451", features = ["tls-cipher"] }
 # Picacho's own FCM connection to a self-hosted push relay's Firebase
 # project, where no other push service reaches the device
 # (sync/relay_fcm.rs): the same crate and revision Proton's push uses, with
@@ -501,8 +501,9 @@ rodio = { version = "0.21", default-features = false, features = ["playback", "w
 cpal = "0.16"
 # The binary's allocator under `LimitedAllocator` (sync/proxy/pac.rs): Rust's
 # allocations go to mimalloc, not the system's; C libraries keep malloc.
-# Microsoft's own bindings, in the C library's repository (contrib/rust).
-mimalloc = { git = "https://github.com/microsoft/mimalloc", tag = "v3.7.2" }
+# Microsoft's own bindings, in the C library's repository (contrib/rust),
+# at v3.7.2's commit.
+mimalloc = { git = "https://github.com/microsoft/mimalloc", rev = "d152301e379fd5040408a9a1f60b4b0db9811ab4" }
 
 # Kerberos sign-in (sync/gss.rs) loads the system's GSS-API library with
 # libloading (above) when first used, so builds need no Kerberos headers and
@@ -525,7 +526,7 @@ spellbook = "0.4"
 [target.'cfg(target_os = "android")'.dependencies]
 # GPUI's Android platform: the window, input, text and wgpu renderer.
 # `vibration`: haptic feedback for the phone presentation's gestures.
-gpui-mobile = { path = "../Picacho-Patches/gpui-mobile/crate", default-features = false, features = ["vibration"] }
+gpui-mobile = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803", default-features = false, features = ["vibration"] }
 android-activity = { version = "0.6", features = ["native-activity"] }
 android_logger = "0.15"
 log = "0.4"
@@ -555,7 +556,7 @@ async-trait = "0.1"
 # GPUI's iOS platform: the UIKit window, touch and keyboard input, Core Text
 # and the wgpu (Metal) renderer. The Xcode host app is packaging/ios.
 # `vibration`: haptic feedback for the phone presentation's gestures.
-gpui-mobile = { path = "../Picacho-Patches/gpui-mobile/crate", default-features = false, features = ["vibration"] }
+gpui-mobile = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803", default-features = false, features = ["vibration"] }
 log = "0.4"
 # keyring's own Entry has no iOS store; credentials go to the app's
 # Keychain (Protected Data) through keyring-core directly (manage/store.rs).
@@ -767,31 +768,31 @@ async-io = "2"
 # (`scripts/check-patches.sh`, which also refuses a git dependency
 # without a `rev`).
 # The HTML reader needs blitz-dom's `set_media_device_pixel_ratio` (0007).
-blitz-dom =  { path = "../Picacho-Patches/blitz-dom/crate" }
+blitz-dom =  { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
 # Inline boxes paint gradient backgrounds (emails' dark styles); SVG images
 # are drawn in layers the dark recoloring recognizes (`is_image_layer`).
-blitz-paint = { path = "../Picacho-Patches/blitz-paint/crate" }
+blitz-paint = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
 # ToCss error inference with GPUI's log/serde feature.
-stylo_derive = { path = "../Picacho-Patches/stylo_derive/crate" }
+stylo_derive = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
 # Parses Gmail's X-GM-MSGID and thread ids, OBJECTID, PREVIEW, SAVEDATE,
 # BINARY, ESEARCH, SORT, THREAD and QRESYNC's VANISHED (its patch 0004),
 # and STATUS's MAILBOXID, for renames seen in the listing (patch 0012);
 # literals in extension replies, STATUS's APPENDLIMIT, any METADATA entry
 # and FETCH's ANNOTATION (patches 0008-0011); Outlook's -1 for a size or
 # line count it doesn't know in BODYSTRUCTURE (patch 0013).
-imap-proto = { path = "../Picacho-Patches/imap-proto/crate" }
+imap-proto = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
 # Reads each response whole, by its literals' sizes, and parses it once:
 # upstream parsed it again after every line, which a reply with many
 # literals made take hours (its patch 0001). A response that doesn't parse
 # is an error once the rest of the reply is read, so the connection can
 # still be used (patch 0002).
-imap = { path = "../Picacho-Patches/imap/crate" }
+imap = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
 # Maximized windows' content is no longer a resize edge. Inputs align
 # their text to the start of a right-to-left (mirrored) window.
-gpui-component = { path = "../Picacho-Patches/gpui-component/crate" }
+gpui-component = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
 # The arrow keys move the way they point in right-to-left text (by the
 # text's own direction, else the window's).
-gpui-base = { path = "../Picacho-Patches/gpui-base/crate" }
+gpui-base = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
 # Backdrop blur (`Window::paint_backdrop_blur`), drawn by the wgpu renderer
 # (Linux), for the closing cover. Right-to-left layouts (mirrored, for
 # Arabic, Hebrew, Persian and Urdu) and bidirectional text: wrapped in the
@@ -801,20 +802,20 @@ gpui-base = { path = "../Picacho-Patches/gpui-base/crate" }
 # screen readers), and test windows that act as a screen reader (patch 0003).
 # Live regions (`aria_live`, `aria_atomic`, `aria_busy`) for announcements
 # of notices, sync progress and errors (display/announce.rs, patch 0004).
-gpui-pre =  { path = "../Picacho-Patches/gpui-pre/crate" }
-gpui-pre-wgpu =  { path = "../Picacho-Patches/gpui-pre-wgpu/crate" }
+gpui-pre =  { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
+gpui-pre-wgpu =  { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
 # Right-to-left text on Windows: a paragraph that starts right to left is
 # laid out right to left, and right-to-left runs' glyphs are placed from
 # their right edge (upstream drew them left to right, reversing words).
-gpui-pre-windows = { path = "../Picacho-Patches/gpui-pre-windows/crate" }
+gpui-pre-windows = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
 # Notifications answered by a callback (`send_notification_with_handler`)
 # rather than a thread blocked on each until it's clicked or dismissed,
 # with at most `MAX_HANDLERS` kept (its patch 0001; display/notify/macos.rs).
-mac-notification-sys = { path = "../Picacho-Patches/mac-notification-sys/crate" }
+mac-notification-sys = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
 # Security keys' `hmac-secret` extension (CTAP 2.1 §12.5) on makeCredential
 # and getAssertion, for unlocking the app lock and the encrypted database's
 # key with a security key (sync/fido_secret.rs; its patch 0001).
-webauthn-authenticator-rs = { path = "../Picacho-Patches/webauthn-authenticator-rs/crate" }
+webauthn-authenticator-rs = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
 # The attachment preview's PDF renderer (manage/preview/pdf.rs), held to
 # limits a PDF from mail can't talk it out of: each stream's decoded size
 # and each image's pixels (`hayro_syntax::limits`, set by Picacho), checked
@@ -822,23 +823,23 @@ webauthn-authenticator-rs = { path = "../Picacho-Patches/webauthn-authenticator-
 # glyphs and outlines, each kept to a number of entries (their patch 0001).
 # JBIG2 decodes are held to hayro-jbig2's own memory limit, which
 # hayro-syntax's `set_max_image_pixels` sets.
-hayro-syntax = { path = "../Picacho-Patches/hayro-syntax/crate" }
-hayro-interpret = { path = "../Picacho-Patches/hayro-interpret/crate" }
-hayro = { path = "../Picacho-Patches/hayro/crate" }
+hayro-syntax = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
+hayro-interpret = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
+hayro = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
 # The TLS version and cipher suite each connection's handshake settled on
 # (`negotiated_protocol`, `negotiated_cipher`), for Settings → Diagnostics
 # (sync/health.rs); on Windows through schannel's own patch 0001.
-native-tls = { path = "../Picacho-Patches/native-tls/crate" }
-schannel = { path = "../Picacho-Patches/schannel/crate" }
+native-tls = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
+schannel = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
 # The same for web connections (JMAP, Exchange, CalDAV, CardDAV): its
 # `TlsInfo` says the version (`version`, which native-tls left unset) and
 # the cipher suite (`cipher`) each connection settled on.
-reqwest = { path = "../Picacho-Patches/reqwest/crate" }
+reqwest = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
 
 # PAC files' JavaScript engine (sync/proxy/pac.rs): ICU4X 2.4 accepted
 # (upstream pins ~2.3), the version parley (Blitz) needs, so there is one.
-boa_engine = { path = "../Picacho-Patches/boa_engine/crate" }
-boa_parser = { path = "../Picacho-Patches/boa_parser/crate" }
+boa_engine = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
+boa_parser = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
 
 # Proton push notifications: Android messaging tokens registered against
 # their Firebase installation (see the folder's README). A [patch] only
@@ -846,5 +847,5 @@ boa_parser = { path = "../Picacho-Patches/boa_parser/crate" }
 # protected_email_bridge.
 
 [patch."https://github.com/agusibrahim/fcm_receiver.rs"]
-fcm_receiver_rs = { path = "../Picacho-Patches/fcm_receiver_rs/crate" }
+fcm_receiver_rs = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e1943cb08736a49199bdbedac8169338afc26803" }
 

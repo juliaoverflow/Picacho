@@ -295,6 +295,9 @@ final class BridgeCalendars implements RowStore {
         v.put(Events.RRULE, rrule.isEmpty() ? null : rrule);
         v.put(Events.RDATE, join(f.optJSONArray("rdate"), f.optBoolean("allDay")));
         v.put(Events.EXDATE, join(f.optJSONArray("exdate"), f.optBoolean("allDay")));
+        // EXRULEs, one a line as the provider's RecurrenceSet reads them.
+        String exrule = f.optString("exrule");
+        v.put(Events.EXRULE, exrule.isEmpty() || !repeats ? null : exrule);
         v.put(Events.ORGANIZER, f.optString("organizer"));
         JSONArray reminders = f.optJSONArray("reminders");
         v.put(Events.HAS_ALARM, reminders != null && reminders.length() > 0 ? 1 : 0);

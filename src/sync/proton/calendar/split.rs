@@ -20,6 +20,7 @@ pub fn single_edit(series: &Event, at: i64, me: &str, status: PartStat) -> Optio
     one.recurrence = String::new();
     one.exdates.clear();
     one.rdates.clear();
+    one.rdate_periods.clear();
     one.recurrence_id = Some(at);
     one.this_and_future = false;
     one.source.clear();

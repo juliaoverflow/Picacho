@@ -370,8 +370,11 @@ impl MailApp {
                     Some(w) => b.contacts_in(|id| w.shows_contacts(id)),
                     None => b.contacts(),
                 };
-                let card = lib::card_for(&cards, &address).cloned();
+                let mut card = lib::card_for(&cards, &address).cloned();
                 drop(cards);
+                if let Some(card) = card.as_mut() {
+                    crate::sync::carddav::upgrade(card);
+                }
                 anyhow::ensure!(!overtaken(), "overtaken");
                 let mail = b
                     .store
@@ -580,7 +583,7 @@ impl MailApp {
         let facts: Vec<(&'static str, String)> = card
             .map(|card| {
                 let mut facts = Vec::new();
-                let work = [card.title.trim(), card.org.trim()]
+                let work = [card.title.trim(), card.role.trim(), card.org.trim()]
                     .into_iter()
                     .filter(|s| !s.is_empty())
                     .collect::<Vec<_>>()
@@ -588,7 +591,15 @@ impl MailApp {
                 if !work.is_empty() {
                     facts.push(("building", work));
                 }
-                facts.extend(card.phones.iter().take(2).map(|ph| ("phone", ph.clone())));
+                facts.extend(card.phones.iter().take(2).map(|ph| {
+                    // Its labels (cell, work…), as the card files it.
+                    let types = card.phone_types_of(ph).replace(',', ", ");
+                    if types.is_empty() {
+                        ("phone", ph.clone())
+                    } else {
+                        ("phone", format!("{ph} · {types}"))
+                    }
+                }));
                 facts.extend(
                     card.emails
                         .iter()
@@ -598,6 +609,16 @@ impl MailApp {
                 );
                 if !card.birthday.trim().is_empty() {
                     facts.push(("cake", card.birthday.clone()));
+                }
+                // Their time now, where the card says their zone.
+                if let Some(now) = their_time(&card.tz) {
+                    facts.push(("clock", t!("contact-panel-their-time", time = now)));
+                }
+                if !card.keys.is_empty() {
+                    facts.push((
+                        "lock",
+                        t!("contact-panel-keys", count = card.keys.len() as i64),
+                    ));
                 }
                 facts.extend(card.social.iter().take(3).map(|(service, profile)| {
                     ("link", super::contacts::write_social(service, profile))
@@ -637,7 +658,13 @@ impl MailApp {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(avatar(&initials(&name), 44., person_index(&name), c))
+                    .child(sender_picture(
+                        &initials(&name),
+                        self.address_mark(&p.address.to_lowercase()),
+                        44.,
+                        person_index(&name),
+                        c,
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -1077,6 +1104,36 @@ fn suggestion_rows(s: &Suggestion) -> Vec<(&'static str, String)> {
 
 /// When an event is, as the panel lists it: its day, and its time unless
 /// it lasts all day.
+/// The time now in a card's TZ: a zone's name (`Europe/Stockholm`) or a
+/// UTC offset (`+01:00`, `-0500`).
+fn their_time(tz: &str) -> Option<String> {
+    let tz = tz.trim();
+    let now = chrono::Utc::now();
+    let pattern = t!("dates-calendar-time");
+    if let Ok(zone) = tz.parse::<chrono_tz::Tz>() {
+        return Some(now.with_timezone(&zone).local(pattern));
+    }
+    let (sign, digits) = match tz.as_bytes().first()? {
+        b'+' => (1, &tz[1..]),
+        b'-' => (-1, &tz[1..]),
+        _ => return None,
+    };
+    let digits: String = digits.chars().filter(|c| *c != ':').collect();
+    if digits.len() != 4 && digits.len() != 2 {
+        return None;
+    }
+    let hours: i32 = digits.get(..2)?.parse().ok()?;
+    let minutes: i32 = digits
+        .get(2..)
+        .filter(|m| !m.is_empty())
+        .map_or(Some(0), |m| m.parse().ok())?;
+    if hours > 14 || minutes > 59 {
+        return None;
+    }
+    let offset = chrono::FixedOffset::east_opt(sign * (hours * 3600 + minutes * 60))?;
+    Some(now.with_timezone(&offset).local(pattern))
+}
+
 pub(super) fn event_when(e: &crate::sync::ical::Event) -> String {
     use crate::i18n::dates::format;
     let Some(start) = chrono::DateTime::from_timestamp(e.start, 0) else {

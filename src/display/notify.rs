@@ -14,7 +14,7 @@
 //! window, the background process or Android's service does (`Background`).
 
 use crate::manage::{
-    backend::{Backend, Change},
+    backend::{Backend, Change, calendar::reminders::ReminderRef},
     model::{Folder, Mailbox},
 };
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,10 @@ pub struct Target {
     /// opens in the browser.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// A calendar reminder's reminder: what its Dismiss and Snooze
+    /// buttons, and tapping it, dismiss or snooze (RFC 9074).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder: Option<ReminderRef>,
 }
 
 impl Target {
@@ -58,11 +62,13 @@ impl Target {
             action: None,
             join: None,
             link: None,
+            reminder: None,
         }
     }
     /// Where a calendar reminder's notification goes: no account or
-    /// message, only what was reminded of (as `Target::action`).
-    fn reminder(reminded: &Reminded) -> Self {
+    /// message, only what was reminded of (as `Target::action`), and
+    /// which reminder it is.
+    fn reminder(reminded: &Reminded, reminder: Option<&ReminderRef>) -> Self {
         Self {
             account: String::new(),
             mailbox: Folder::Inbox.into(),
@@ -71,7 +77,13 @@ impl Target {
             action: Some(reminded.action()),
             join: None,
             link: None,
+            reminder: reminder.filter(|r| r.valid()).cloned(),
         }
+    }
+    /// The reminder its buttons act on, if it still names one as Picacho
+    /// makes them: targets come back from the platform's side.
+    pub fn reminder_ref(&self) -> Option<&ReminderRef> {
+        self.reminder.as_ref().filter(|r| r.valid())
     }
     /// The meeting a Join Meeting button opens, if it still may be
     /// opened (`meeting::joinable`): targets come back from the platform's
@@ -213,6 +225,30 @@ impl Reminded {
 
 /// A reminder's Join Meeting button's key.
 pub const JOIN: &str = "join";
+/// A reminder's Dismiss button's key.
+pub const DISMISS: &str = "dismiss";
+/// A reminder's Snooze button's key: `SNOOZE_MINUTES` more.
+pub const SNOOZE: &str = "snooze";
+pub const SNOOZE_MINUTES: i64 = 10;
+
+/// Whether `action` is a reminder's Dismiss or Snooze.
+pub fn is_reminder_action(action: &str) -> bool {
+    action == DISMISS || action == SNOOZE
+}
+
+/// Dismisses or snoozes (`action`) the reminder `target` tells of, here
+/// and where its calendar keeps that (`Backend::dismiss_reminder`). Not
+/// for a button pressed while the lock is on (`locked`).
+pub fn act_on_reminder(backend: &Backend, target: &Target, action: &str) -> anyhow::Result<()> {
+    let Some(r) = target.reminder_ref() else {
+        return Ok(());
+    };
+    match action {
+        DISMISS => backend.dismiss_reminder(r),
+        SNOOZE => backend.snooze_reminder(r, chrono::Utc::now().timestamp() + SNOOZE_MINUTES * 60),
+        _ => Ok(()),
+    }
+}
 /// A keep-in-touch reminder's target action.
 const KEEP_IN_TOUCH: &str = "keep-in-touch";
 
@@ -296,6 +332,19 @@ fn in_background(target: Target, action: &str) {
             .push((target, action.to_owned()));
         return;
     };
+    // A reminder's Dismiss or Snooze: acted on here, unless the lock is
+    // on (it then opens Picacho, as below).
+    if is_reminder_action(action) && !locked(&b.backend) {
+        let backend = b.backend.clone();
+        drop(background);
+        let action = action.to_owned();
+        std::thread::spawn(move || {
+            if let Err(e) = act_on_reminder(&backend, &target, &action) {
+                eprintln!("Picacho: a reminder's button couldn't act: {e:#}");
+            }
+        });
+        return;
+    }
     // With the app lock on, a button that changes mail does nothing
     // here: it opens Picacho, which acts once unlocked (`quick_action`).
     let change = quick_change(action).filter(|_| !locked(&b.backend));
@@ -424,16 +473,31 @@ fn quick_several() -> [(&'static str, &'static str); 3] {
 /// iOS's notification categories: each names the buttons its
 /// notifications have (registered once, `ios::register_categories`).
 #[cfg(target_os = "ios")]
-pub fn categories() -> [(&'static str, Vec<(&'static str, &'static str)>); 3] {
+pub fn categories() -> [(&'static str, Vec<(&'static str, &'static str)>); 5] {
     [
         (CATEGORY_ONE, quick_one().to_vec()),
         (CATEGORY_SEVERAL, quick_several().to_vec()),
         (CATEGORY_MEETING, join_button().to_vec()),
+        (CATEGORY_REMINDER, reminder_buttons().to_vec()),
+        (
+            CATEGORY_REMINDER_MEETING,
+            join_button()
+                .into_iter()
+                .chain(reminder_buttons())
+                .collect(),
+        ),
     ]
 }
 /// A reminder's button for its video meeting.
 fn join_button() -> [(&'static str, &'static str); 1] {
     [(JOIN, t!("notify-join-meeting"))]
+}
+/// A reminder's buttons for dismissing and snoozing it.
+fn reminder_buttons() -> [(&'static str, &'static str); 2] {
+    [
+        (DISMISS, t!("notify-dismiss")),
+        (SNOOZE, t!("notify-snooze-minutes")),
+    ]
 }
 #[cfg(target_os = "ios")]
 const CATEGORY_ONE: &str = "mail-one";
@@ -441,13 +505,23 @@ const CATEGORY_ONE: &str = "mail-one";
 const CATEGORY_SEVERAL: &str = "mail-several";
 #[cfg(target_os = "ios")]
 const CATEGORY_MEETING: &str = "reminder-meeting";
+#[cfg(target_os = "ios")]
+const CATEGORY_REMINDER: &str = "reminder";
+#[cfg(target_os = "ios")]
+const CATEGORY_REMINDER_MEETING: &str = "reminder-meeting-dismiss";
 /// The category of a notification with `buttons`: none without any.
 #[cfg(any(target_os = "ios", test))]
 fn category(buttons: &[(&str, &str)]) -> &'static str {
+    let reminder = buttons.iter().any(|(k, _)| is_reminder_action(k));
+    let join = buttons.iter().any(|(k, _)| *k == JOIN);
     if buttons.is_empty() {
         ""
-    } else if buttons.iter().any(|(k, _)| *k == JOIN) {
+    } else if join && reminder {
+        "reminder-meeting-dismiss"
+    } else if join {
         "reminder-meeting"
+    } else if reminder {
+        "reminder"
     } else if buttons.iter().any(|(k, _)| *k == "reply") {
         "mail-one"
     } else {
@@ -519,6 +593,19 @@ pub fn new_mail(
     latest: (&str, &str),
     count: usize,
 ) {
+    new_mail_pictured(account, account_id, message, messages, latest, count, None);
+}
+
+/// `new_mail`, with the latest's sender's picture (a PNG) where it's known.
+pub fn new_mail_pictured(
+    account: &str,
+    account_id: &str,
+    message: &str,
+    messages: &[&str],
+    latest: (&str, &str),
+    count: usize,
+    picture: Option<std::path::PathBuf>,
+) {
     // On iOS the window and a background refresh (`ios::background`) may
     // both find the same new mail; it's announced once.
     #[cfg(target_os = "ios")]
@@ -526,6 +613,8 @@ pub fn new_mail(
         return;
     }
     let note = new_mail_note(account, account_id, message, messages, latest, count);
+    // Hiding mail outside Picacho: not who sent it either.
+    let picture = picture.filter(|_| !crate::manage::applock::hiding());
     show_with(
         note.key,
         note.title,
@@ -533,6 +622,7 @@ pub fn new_mail(
         note.body,
         Some(note.target),
         &note.buttons,
+        picture,
     );
 }
 
@@ -888,11 +978,17 @@ pub fn waiting_for_security_key() {
 /// Tapping it opens what it reminds of (`MailApp::open_reminded`); its
 /// Join Meeting button, where it has a video meeting (`meeting`, its
 /// link), opens that.
-pub fn reminder(reminded: &Reminded, title: &str, body: &str, meeting: Option<&str>) {
+pub fn reminder(
+    reminded: &Reminded,
+    reminder: Option<&ReminderRef>,
+    title: &str,
+    body: &str,
+    meeting: Option<&str>,
+) {
     let hiding = crate::manage::applock::hiding();
     // A UID too long to carry back (no calendar writes one) still shows,
     // as notifications without a target do.
-    let mut target = Target::reminder(reminded);
+    let mut target = Target::reminder(reminded, reminder);
     // Not while mail is hidden outside Picacho (the link says what the
     // notification doesn't), nor while the app lock is on: the meeting's
     // link (often with its passcode) would open past it, as no button
@@ -900,11 +996,14 @@ pub fn reminder(reminded: &Reminded, title: &str, body: &str, meeting: Option<&s
     target.join = meeting
         .filter(|_| !hiding && crate::manage::applock::quick_actions())
         .and_then(crate::sync::ical::meeting::joinable);
-    let buttons: &[(&str, &str)] = if target.join.is_some() {
-        &join_button()
-    } else {
-        &[]
-    };
+    // Dismiss and Snooze, as the mail's buttons, not past the app lock.
+    let mut buttons: Vec<(&str, &str)> = Vec::new();
+    if target.join.is_some() {
+        buttons.extend(join_button());
+    }
+    if target.reminder.is_some() && crate::manage::applock::quick_actions() {
+        buttons.extend(reminder_buttons());
+    }
     let target = target.reminded().is_some().then_some(target);
     show_with(
         format!("reminder:{}", reminded.uid()),
@@ -920,14 +1019,15 @@ pub fn reminder(reminded: &Reminded, title: &str, body: &str, meeting: Option<&s
             body.to_owned()
         },
         target,
-        buttons,
+        &buttons,
+        None,
     );
 }
 
 /// `key` names the notification where the system can replace one;
 /// `target` is where tapping it goes.
 fn show(key: String, title: String, account: String, body: String, target: Option<Target>) {
-    show_with(key, title, account, body, target, &[]);
+    show_with(key, title, account, body, target, &[], None);
 }
 
 /// As `show`, with `buttons` (action keys and labels) for acting on the
@@ -939,6 +1039,7 @@ fn show_with(
     body: String,
     target: Option<Target>,
     buttons: &[(&'static str, &'static str)],
+    picture: Option<std::path::PathBuf>,
 ) {
     let buttons: Vec<(&'static str, &'static str)> = if target.is_some() {
         buttons.to_vec()
@@ -976,6 +1077,9 @@ fn show_with(
     let target = target
         .and_then(|t| serde_json::to_string(&t).ok())
         .unwrap_or_default();
+    // Phones' notifications show the app's icon alone.
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let _ = picture;
     #[cfg(target_os = "android")]
     {
         let _ = buttons;
@@ -1024,6 +1128,7 @@ fn show_with(
                     },
                     actions: &actions,
                     target,
+                    image: picture.as_deref(),
                 },
                 respond,
             );
@@ -1044,6 +1149,7 @@ fn show_with(
                 sound: system_sound.then_some("Default"),
                 buttons: &buttons,
                 target,
+                image: picture.as_deref(),
             },
             respond,
         );
@@ -1057,6 +1163,7 @@ fn show_with(
                 buttons: &buttons,
                 actions_label: t!("notify-actions"),
                 target,
+                image: picture.as_deref(),
             },
             respond,
         );
@@ -1066,7 +1173,7 @@ fn show_with(
             windows,
             target_os = "macos"
         )))]
-        let _ = (title, account, body, target, buttons, system_sound);
+        let _ = (title, account, body, target, buttons, system_sound, picture);
     });
 }
 
@@ -1084,7 +1191,7 @@ fn respond(target: &str, action: &str) {
         clicked(target);
     } else if action == JOIN {
         join(target);
-    } else if is_quick(action) {
+    } else if is_quick(action) || is_reminder_action(action) {
         quick(target, action);
     }
 }
@@ -1227,7 +1334,7 @@ mod tests {
             },
             Reminded::Task { uid: "t:1".into() },
         ] {
-            let target = Target::reminder(&reminded);
+            let target = Target::reminder(&reminded, None);
             assert!(target.opens_only());
             let json = serde_json::to_string(&target).unwrap();
             let back: Target = serde_json::from_str(&json).unwrap();
@@ -1272,7 +1379,7 @@ mod tests {
     #[test]
     fn a_reminders_meeting_travels_with_it_and_only_a_web_link_opens() {
         let reminded = Reminded::Task { uid: "t".into() };
-        let mut target = Target::reminder(&reminded);
+        let mut target = Target::reminder(&reminded, None);
         assert!(!serde_json::to_string(&target).unwrap().contains("join"));
         target.join = Some("https://meet.google.com/abc-defg-hij".into());
         let back: Target = serde_json::from_str(&serde_json::to_string(&target).unwrap()).unwrap();
@@ -1294,6 +1401,42 @@ mod tests {
         // Join isn't a button that changes mail, nor a plain open.
         assert_eq!(quick_change(JOIN), None);
         assert!(!is_quick(JOIN));
+    }
+
+    /// A reminder's Dismiss and Snooze travel with the reminder they act
+    /// on, also where a button's key takes the target's action (Android);
+    /// one named by anyone else names nothing.
+    #[test]
+    fn a_reminders_buttons_carry_their_reminder() {
+        let reminded = Reminded::Task { uid: "t".into() };
+        let r = ReminderRef {
+            uid: "t".into(),
+            task: true,
+            start: 100,
+            end: 100,
+            fires: 40,
+            ..Default::default()
+        };
+        let mut target = Target::reminder(&reminded, Some(&r));
+        target.action = Some(SNOOZE.into());
+        let back: Target = serde_json::from_str(&serde_json::to_string(&target).unwrap()).unwrap();
+        assert_eq!(back.reminder_ref(), Some(&r));
+        assert!(is_reminder_action(DISMISS) && is_reminder_action(SNOOZE));
+        assert_eq!(quick_change(DISMISS), None);
+        assert!(!is_quick(SNOOZE));
+        let bad = ReminderRef {
+            uid: "t\u{0}".into(),
+            ..r
+        };
+        assert!(Target::reminder(&reminded, Some(&bad)).reminder.is_none());
+        // Its own buttons' category on iOS, with and without a meeting.
+        assert_eq!(category(&reminder_buttons()), "reminder");
+        let both: Vec<_> = join_button()
+            .into_iter()
+            .chain(reminder_buttons())
+            .collect();
+        assert_eq!(category(&both), "reminder-meeting-dismiss");
+        assert_eq!(category(&join_button()), "reminder-meeting");
     }
 
     #[test]

@@ -301,6 +301,7 @@ fn a_digests_notification_opens_it(cx: &mut TestAppContext) {
         action: Some(digest.id().action()),
         join: None,
         link: None,
+        reminder: None,
     };
     view.update_in(cx, |this, w, cx| this.open_notified(target, w, cx));
     cx.run_until_parked();

@@ -455,6 +455,7 @@ fn cloud_kind(name: &str) -> Option<CloudKind> {
         "s3" => CloudKind::S3,
         "icloud" | "iclouddrive" => CloudKind::ICloudDrive,
         "protondrive" => CloudKind::ProtonDrive,
+        "tutadrive" => CloudKind::TutaDrive,
         _ => return None,
     })
 }

@@ -149,7 +149,8 @@ impl Permissions {
             Access::FreeBusy if self.calendar() => "FreeBusyTimeOnly",
             Access::FreeBusy => bail!(t!("sync-ews-share-only-calendars-have-free-busy")),
             Access::Read => "Reviewer",
-            Access::ReadWrite => "Editor",
+            // Offered for Tuta alone: never more here than read and write.
+            Access::ReadWrite | Access::Share => "Editor",
         })
     }
     fn xml(&self) -> String {

@@ -2443,6 +2443,7 @@ impl MailApp {
                                 action: None,
                                 join: None,
                                 link: None,
+                                reminder: None,
                             },
                             w,
                             cx,
@@ -2589,6 +2590,32 @@ impl MailApp {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A calendar reminder's Dismiss or Snooze: no account of its own.
+        if crate::display::notify::is_reminder_action(action) {
+            if target.reminder_ref().is_none() {
+                return;
+            }
+            if self.lock.locked {
+                if self.lock.deferred.len() < 256 {
+                    self.lock
+                        .deferred
+                        .push(super::applock::Deferred::Quick(target, action.to_owned()));
+                }
+                return;
+            }
+            let action = action.to_owned();
+            self.task(
+                cx,
+                move |b| crate::display::notify::act_on_reminder(&b, &target, &action),
+                |this, result: anyhow::Result<()>, cx| {
+                    if let Err(e) = result {
+                        this.notice(format!("{e:#}"), true, cx);
+                    }
+                    cx.notify();
+                },
+            );
+            return;
+        }
         if !self.accounts.iter().any(|a| a.id == target.account) {
             return;
         }

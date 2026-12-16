@@ -270,6 +270,8 @@ pub use store_pins::{
 };
 #[path = "store_rules.rs"]
 mod store_rules;
+#[path = "store_senders.rs"]
+mod store_senders;
 #[path = "store_storage.rs"]
 mod store_storage;
 pub use store_storage::{AccountBytes, DatabaseBytes, SenderBytes, TopN};
@@ -1206,6 +1208,9 @@ impl Store {
         if let Err(e) = store.open_pins() {
             eprintln!("Picacho: couldn't set up pins' and conversations' tables: {e:#}");
         }
+        if let Err(e) = store.open_senders() {
+            eprintln!("Picacho: couldn't set up senders' pictures' table: {e:#}");
+        }
         if let Err(e) = store.open_local() {
             eprintln!("Picacho: couldn't set up Local Folders' index: {e:#}");
         }
@@ -1609,6 +1614,7 @@ impl Store {
             // folders are named by offline, and the filter server's
             // capabilities shown with filters saved offline.
             format!("offline_problems:{id}"),
+            format!("offline_replayed:{id}"),
             format!("folder_layout:{id}"),
             format!("filters_meta:{id}"),
             format!("avatar:{id}"),
@@ -1724,6 +1730,7 @@ impl Store {
             format!("folders:{id}"),
             format!("offline_changes:{id}"),
             format!("offline_problems:{id}"),
+            format!("offline_replayed:{id}"),
             format!("folder_layout:{id}"),
             format!("draft_removals:{id}"),
             format!("folder_order:{id}"),

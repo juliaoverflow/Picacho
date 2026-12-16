@@ -238,8 +238,10 @@ pub fn event_of(v: &Value, default_alarms: &[i64]) -> Option<Event> {
         Some("confirmed") => lines.push("STATUS:CONFIRMED".into()),
         _ => {}
     }
-    if v["transparency"].as_str() == Some("transparent") {
-        lines.push("TRANSP:TRANSPARENT".into());
+    match v["transparency"].as_str() {
+        Some("transparent") => lines.push("TRANSP:TRANSPARENT".into()),
+        Some("opaque") => lines.push("TRANSP:OPAQUE".into()),
+        _ => {}
     }
     if matches!(v["visibility"].as_str(), Some("private" | "confidential")) {
         lines.push("CLASS:PRIVATE".into());
@@ -359,9 +361,18 @@ pub fn event_json(e: &Event, series: bool) -> Value {
                 format!("RRULE:{rule}")
             });
         }
+        rules.extend(
+            e.exrules
+                .iter()
+                .map(|r| format!("EXRULE:{}", r.replace(['\r', '\n'], ""))),
+        );
         rules.extend(e.exdates.iter().map(|at| rule_time("EXDATE", e, *at)));
         rules.extend(e.rdates.iter().map(|at| rule_time("RDATE", e, *at)));
         v["recurrence"] = json!(rules);
+    }
+    // Free or busy, where it's said (Google's default is busy).
+    if let Some(free) = e.transparency() {
+        v["transparency"] = if free { "transparent" } else { "opaque" }.into();
     }
     v
 }
@@ -856,6 +867,33 @@ impl Session {
             Err(e) if super::rest::not_found(&e) => Ok(()),
             other => other,
         }
+    }
+
+    /// The person's "other contacts" (people they've written to, whom
+    /// Google keeps apart from their contacts) with `address`, as cards,
+    /// at most `most`. Google asks for a search with nothing first, which
+    /// readies what it searches: once a run.
+    pub fn search_other_contacts(&self, address: &str, most: usize) -> Result<Vec<Card>> {
+        let fields = "emailAddresses,names,photos";
+        static READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !READY.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            let _ = self.people.get(&format!(
+                "/v1/otherContacts:search?query=&readMask={fields}&pageSize=1"
+            ));
+        }
+        let answer = self.people.get(&format!(
+            "/v1/otherContacts:search?query={}&readMask={fields}&pageSize={}",
+            escape(address.trim()),
+            most.clamp(1, 30)
+        ))?;
+        Ok(answer["results"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|r| card_of(&r["person"]))
+            .filter(|c| !c.emails.is_empty())
+            .take(most)
+            .collect())
     }
 
     /// People in the person's Google Workspace directory (its

@@ -68,6 +68,9 @@ pub(crate) struct Fake {
     /// Calendars' permissions (`graph/share.rs`), each with its
     /// calendar's id as `calendar`.
     pub permissions: Vec<Value>,
+    /// Reminders dismissed or snoozed: (event id, `dismissReminder` or
+    /// `snoozeReminder`).
+    pub reminders: Vec<(String, String)>,
 }
 
 const ROOT: &str = "root";
@@ -897,4 +900,26 @@ fn exchange_pins_are_read() {
         assert!(!pinned_time(bad), "{bad:?}");
     }
     assert!(pinned_time(" 4500-09-01T00:00:00Z"));
+}
+
+#[test]
+fn directory_pictures_are_read_by_address() -> Result<()> {
+    let server = test_server::start(|r| {
+        if r.path.ends_with("/photos/96x96/$value") && r.path.contains("/users/bo%40corp.example/")
+        {
+            (200, "image/jpeg".into(), b"\xff\xd8\xff".to_vec())
+        } else {
+            answer(
+                404,
+                serde_json::json!({"error": {"code": "ImageNotFound", "message": "none"}}),
+            )
+        }
+    });
+    let s = Session::open(&server.base, "token", tls())?;
+    assert_eq!(
+        s.person_photo("bo@corp.example")?.as_deref(),
+        Some(&b"\xff\xd8\xff"[..])
+    );
+    assert_eq!(s.person_photo("ana@corp.example")?, None);
+    Ok(())
 }

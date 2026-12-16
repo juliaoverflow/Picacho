@@ -4,7 +4,9 @@
 //! keeps, the address keys (made, made primary, marked compromised or
 //! obsolete, deleted, imported, their public keys exported), each
 //! address's end-to-end encryption where Proton lets it be turned off
-//! (`address_encryption`), and Key Transparency (`kt.rs`).
+//! (`address_encryption`), Key Transparency (`kt.rs`), and the
+//! post-quantum opt-in (`enable_post_quantum`): v6 keys, ML-KEM and ML-DSA
+//! with X25519 and Ed25519, for the account and each address.
 //!
 //! Changes Proton keeps for a recently confirmed password (its `password`
 //! and `locked` scopes) take the password, and the authenticator code
@@ -19,8 +21,8 @@ use protected_email_bridge::{
     api::types::Key,
     crypto, keyops,
     manage::{
-        Manager, addresses,
-        keys::{AddressKey, FlagChange, KeyManager, SklHook, active_keys, key_flags},
+        Manager, addresses, forwarding,
+        keys::{self, AddressKey, FlagChange, KeyManager, SklHook, active_keys, key_flags},
         kt::{
             KtClient,
             pending::{CommitmentStore, KtRecorder, PendingCommitments},
@@ -38,6 +40,8 @@ use zeroize::Zeroizing;
 const MAX_SESSIONS: usize = 200;
 const MAX_LOG: usize = 100;
 const MAX_KEYS: usize = 100;
+/// The most forwardings named in the post-quantum warning.
+const MAX_FORWARDINGS: usize = 50;
 /// The largest private key imported, in bytes of armor.
 const MAX_IMPORTED_KEY: usize = 256 * 1024;
 /// Address flags (`ADDRESS_FLAGS`): end-to-end encryption off, unsigned
@@ -114,6 +118,29 @@ pub struct SecurityShown {
     /// Whether the account has an authenticator app (a code is asked for
     /// changes that need the password).
     pub two_factor: bool,
+    pub post_quantum: PostQuantum,
+}
+
+/// The account's post-quantum (v6) keys.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PostQuantum {
+    /// Proton's `SupportPgpV6Keys`: the account takes v6 keys.
+    pub on: bool,
+    /// Addresses with no active v6 key yet.
+    pub missing: usize,
+    /// Who the end-to-end encrypted forwardings that stop once addresses
+    /// have v6 keys go to (forwarding needs the v4 key).
+    pub forwardings: Vec<String>,
+}
+
+/// What turning on post-quantum keys did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PostQuantumDone {
+    /// Addresses whose v6 key wasn't made; turning it on again retries
+    /// only these.
+    pub failed: usize,
+    /// The recovery phrase was set and no longer covers the new key.
+    pub phrase_outdated: bool,
 }
 
 /// A key change.
@@ -275,6 +302,13 @@ fn key_shown(k: &Key, active: Option<&AddressKey>) -> KeyShown {
     }
 }
 
+/// How many addresses have no active v6 key.
+fn without_v6(keys: &[AddressKeys]) -> usize {
+    keys.iter()
+        .filter(|a| !a.keys.iter().any(|k| k.active && k.version == 6))
+        .count()
+}
+
 /// Whether an address's end-to-end encryption may be turned on (`Some(
 /// false)`, it's off) or off (`Some(true)`) here, as Proton's settings
 /// allow it (`getAddressFlagsData`): turned off only on a paid plan, for
@@ -383,7 +417,7 @@ impl Session {
         let log = self.sign_in_log()?;
         let ring = self.ctx.user_ring();
         let salted = self.salted()?;
-        let keys = self
+        let keys: Vec<AddressKeys> = self
             .key_addresses()?
             .iter()
             .take(MAX_KEYS)
@@ -392,6 +426,7 @@ impl Session {
         let kt = block_on(protected_email_bridge::mobile::mail::api::get_settings(api))
             .map(|s| s.kt() == 1)
             .unwrap_or(false);
+        let post_quantum = self.post_quantum_shown(settings.supports_v6_keys(), &keys);
         Ok(SecurityShown {
             sentinel: (settings.high_security.eligible != 0)
                 .then_some(settings.high_security.value != 0),
@@ -401,7 +436,30 @@ impl Session {
             keys,
             kt,
             two_factor: settings.two_factor.enabled & security::TWO_FACTOR_TOTP != 0,
+            post_quantum,
         })
+    }
+    fn post_quantum_shown(&self, on: bool, keys: &[AddressKeys]) -> PostQuantum {
+        let missing = without_v6(keys);
+        // Only asked while turning it on is still offered.
+        let forwardings = if !on || missing > 0 {
+            block_on(forwarding::outgoing(&self.ctx.client, None))
+                .map(|all| {
+                    keys::forwardings_broken_by_v6(&all)
+                        .into_iter()
+                        .take(MAX_FORWARDINGS)
+                        .map(|f| f.forwardee_email.clone())
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        PostQuantum {
+            on,
+            missing,
+            forwardings,
+        }
     }
     /// The newest page of the sign-in log.
     fn sign_in_log(&self) -> Result<Vec<SignInEvent>> {
@@ -459,6 +517,93 @@ impl Session {
     /// Ends every session but this one.
     pub fn revoke_other_sessions(&self) -> Result<()> {
         block_on(self.ctx.client.revoke_all_sessions()).explained()
+    }
+
+    /// Turns on post-quantum keys (`KeyManager::enable_post_quantum`): a
+    /// v6 user key, made primary, and a v6 key for each address without
+    /// one. Run again, it makes only the keys still missing.
+    pub fn enable_post_quantum(
+        &self,
+        reauth: Reauth,
+        store: Option<Arc<dyn CommitmentStore>>,
+    ) -> Result<PostQuantumDone> {
+        use protected_email_bridge::manage::{keys::PostQuantumContext, recovery::phrase_status};
+        use protected_email_bridge::mobile::core::user_role;
+        let api = &self.ctx.client;
+        let salted = self.salted()?;
+        let prompt = Arc::new(Prompt::new(reauth));
+        // Adding the user key wants the password, and the library sends
+        // that request without asking for it, so it's confirmed first.
+        let elevated = block_on(
+            self.manager(Some(prompt.clone() as Arc<dyn ReauthPrompt>))
+                .elevate(),
+        )
+        .map_err(|e| refused(&prompt, e))?;
+        if !elevated {
+            bail!(if prompt.wrong.load(Ordering::Acquire) {
+                t!("sync-proton-security-wrong-password")
+            } else if prompt.no_code.load(Ordering::Acquire) {
+                t!("sync-proton-security-needs-code")
+            } else {
+                t!("sync-proton-security-needs-password")
+            });
+        }
+        let user = block_on(protected_email_bridge::mobile::core::get_user(api)).explained()?;
+        let mut user_keys: Vec<(String, crypto::UnlockedKey)> = user
+            .keys
+            .iter()
+            .filter(|k| k.active)
+            .filter_map(|k| {
+                crypto::UnlockedKey::unlock(&k.private_key, &salted)
+                    .ok()
+                    .map(|u| (k.id.clone(), u.with_primary(k.primary)))
+            })
+            .collect();
+        ensure!(
+            !user_keys.is_empty(),
+            t!("sync-proton-sign-in-to-proton-again")
+        );
+        user_keys.sort_by_key(|(_, k)| !k.is_primary());
+        let addresses = self.key_addresses()?;
+        let org = if user.role == user_role::ADMIN {
+            block_on(protected_email_bridge::mobile::org::organization_keys(api)).ok()
+        } else {
+            None
+        };
+        let ring = self.ctx.user_ring();
+        let primary = self
+            .ctx
+            .primary_address()
+            .and_then(|p| addresses.iter().find(|a| a.id == p.id));
+        let primary_keys = primary
+            .map(|a| active_keys(a, &ring, &salted))
+            .unwrap_or_default();
+        let grant_source = primary.zip(primary_keys.iter().find_map(|k| k.unlocked.as_ref()));
+        let kt = self.kt_client();
+        let ctx = PostQuantumContext {
+            user_keys: &user_keys,
+            org_keys: org.as_ref(),
+            // Picacho keeps no recovery file of its own to replace.
+            recovery_file: false,
+            grant_source: grant_source.map(|(a, k)| (a.id.as_str(), k)),
+            kt: kt.enabled().then_some(&kt),
+        };
+        let result = block_on(
+            self.key_manager(&prompt, store)
+                .enable_post_quantum(&salted, &ctx, &addresses, &salted),
+        );
+        // Whatever was made, the keys are read again before any error is said.
+        if let Ok(u) = block_on(api.get_user()) {
+            self.ctx.set_user(u);
+            let _ = self.ctx.reunlock_user_ring();
+        }
+        self.keys_changed();
+        let done = result.map_err(|e| refused(&prompt, e))?;
+        Ok(PostQuantumDone {
+            failed: done.failed.len(),
+            phrase_outdated: done.user_key_id.is_some()
+                && user.mnemonic_status == phrase_status::SET,
+        })
     }
 
     /// Makes a new key for an address; it becomes the primary one.

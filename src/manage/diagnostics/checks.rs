@@ -359,7 +359,7 @@ fn dane_check(
         None if answer.records.is_empty() => DaneVerdict::NoRecords,
         None if answer.validation == Validation::Insecure => DaneVerdict::Unsigned,
         None => DaneVerdict::NotCompared,
-        Some((chain, pkix)) => match dane::verdict(answer, chain, *pkix, host) {
+        Some((chain, pkix)) => match dane::verdict(answer, chain, *pkix, &[host]) {
             dane::Verdict::NoRecords => DaneVerdict::NoRecords,
             dane::Verdict::Unsigned => DaneVerdict::Unsigned,
             dane::Verdict::Bogus => DaneVerdict::Bogus,

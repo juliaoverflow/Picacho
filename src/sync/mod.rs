@@ -5,6 +5,7 @@ pub(crate) mod apart;
 /// Values builds take from `.env`, set in Settings → Developer → Config.
 pub mod app_config;
 pub mod auth;
+pub(crate) mod avatars;
 
 /// The Tokio runtime Picacho's own asynchronous protocol code shares (DNS
 /// checks, Proton): one pair of workers, not a pair per protocol, each
@@ -97,6 +98,7 @@ pub(crate) mod retry;
 pub(crate) mod sasl;
 pub(crate) mod sieve;
 pub(crate) mod sieve_parse;
+pub(crate) mod site_icon;
 pub(crate) mod smtp;
 pub(crate) mod stream;
 pub(crate) mod tasks;

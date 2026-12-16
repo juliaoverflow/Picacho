@@ -12,8 +12,10 @@
 //!   original goes to Trash and is deleted there, as Gmail deletes mail.
 //! - JMAP: Email/import into the same mailboxes with the same keywords and
 //!   arrival date, then Email/set destroy.
-//! - Gmail's API, Microsoft Graph, Exchange (EWS) and Proton: imported
-//!   into the same place with the same marks, then the original deleted.
+//! - Gmail's API, Microsoft Graph, Exchange (EWS), Proton and Tuta:
+//!   imported into the same place with the same marks, then the original
+//!   deleted. Tuta files an import on its own time: one it hasn't filed
+//!   within its wait leaves the original where it was.
 //! - POP3, and mail kept only here: the saved source rewritten in place;
 //!   the server's copy, which POP3 can't change, is left as it was.
 //!
@@ -353,6 +355,15 @@ impl Backend {
             .into_iter()
             .filter_map(|(on, change)| on.then_some(change))
             .collect();
+            (id, restore)
+        } else if a.tuta() {
+            let id = tuta::row_id(a, &self.replace_tuta(a, m, raw)?);
+            // Tuta's labels aren't carried by an import: put back after.
+            let restore = m
+                .labels()
+                .iter()
+                .map(|l| Change::Label(l.to_string(), true))
+                .collect();
             (id, restore)
         } else {
             bail!(t!(
@@ -727,6 +738,34 @@ impl Backend {
             let new = s.import(raw, &label, m.folder == Folder::Sent)?;
             ensure!(
                 !new.is_empty() && new != id,
+                t!("manage-detach-the-server-kept-the-original-message")
+            );
+            s.delete(std::slice::from_ref(&id))
+                .context(t!("manage-detach-the-copy-without-attachments-was-added"))?;
+            Ok(new)
+        })
+    }
+
+    /// `replace_source` through Tuta's API: the new mail's id, imported
+    /// read or unread and answered or forwarded as `m` is. Callers hold
+    /// the account's lock.
+    fn replace_tuta(
+        &self,
+        a: &Account,
+        m: &Mail,
+        raw: &[u8],
+    ) -> Result<safe_email_bridge::ids::IdTuple> {
+        let id = tuta::tuta_id(a, m)
+            .with_context(|| t!("manage-detach-this-message-isnt-from-this-account"))?;
+        self.with_tuta(a, |s| {
+            let folder = tuta::folder_for(&s.folders(), &m.mailbox())?;
+            let reply_type = u64::from(m.answered) | (u64::from(m.forwarded) << 1);
+            let new = s
+                .import_as(raw, &folder, m.folder == Folder::Sent, m.unread, reply_type)?
+                // Not filed yet: deleting the original now could leave neither.
+                .with_context(|| t!("manage-detach-tuta-copy-not-filed-yet"))?;
+            ensure!(
+                new != id,
                 t!("manage-detach-the-server-kept-the-original-message")
             );
             s.delete(std::slice::from_ref(&id))

@@ -67,7 +67,7 @@ fn answers_become_policies() {
     for (host, records, validation) in cases {
         give(host, port, answer(host, port, records, validation));
     }
-    let Policy::Match(found) = policy("secure.policy.test", port) else {
+    let Policy::Match { answer: found, .. } = policy("secure.policy.test", port) else {
         panic!("secure records are matched");
     };
     assert!(found.authenticates() && !found.needs_pkix());
@@ -94,7 +94,7 @@ fn answers_are_kept_until_forgotten() {
         port,
         answer(host, port, vec![record(1)], Validation::Secure),
     );
-    let Policy::Match(first) = policy(host, port) else {
+    let Policy::Match { answer: first, .. } = policy(host, port) else {
         panic!("matched");
     };
     assert!(first.needs_pkix() && !first.authenticates());
@@ -103,13 +103,125 @@ fn answers_are_kept_until_forgotten() {
         port,
         answer(host, port, vec![record(2)], Validation::Secure),
     );
-    let Policy::Match(kept) = policy(host, port) else {
+    let Policy::Match { answer: kept, .. } = policy(host, port) else {
         panic!("matched");
     };
     assert_eq!(kept.records[0].tlsa.usage, 1, "kept");
     forget(host, port);
-    let Policy::Match(fresh) = policy(host, port) else {
+    let Policy::Match { answer: fresh, .. } = policy(host, port) else {
         panic!("matched");
     };
     assert_eq!(fresh.records[0].tlsa.usage, 2, "looked up again");
+}
+
+fn lead(host: &str, target: &str) {
+    let mut fake = FAKE_CNAMES.lock().unwrap_or_else(|e| e.into_inner());
+    fake.retain(|(h, _)| h != host);
+    fake.push((host.to_owned(), target.to_owned()));
+}
+
+/// RFC 7671 §7: where a name's signed CNAMEs lead elsewhere, the records
+/// there come first, and the certificate may be for either name; with
+/// none usable there, the records at the name itself.
+#[test]
+fn cnames_lead_to_the_records_of_where_they_go() {
+    let port = 443;
+    lead("dav.cname.test", "host.provider.test");
+    give(
+        "host.provider.test",
+        port,
+        answer(
+            "host.provider.test",
+            port,
+            vec![record(2)],
+            Validation::Secure,
+        ),
+    );
+    give(
+        "dav.cname.test",
+        port,
+        answer("dav.cname.test", port, vec![record(3)], Validation::Secure),
+    );
+    let Policy::Match {
+        answer: found,
+        names,
+    } = policy("dav.cname.test", port)
+    else {
+        panic!("matched");
+    };
+    assert_eq!(found.name, "_443._tcp.host.provider.test.");
+    assert_eq!(&*names, ["dav.cname.test", "host.provider.test"]);
+    // Nothing usable where it leads: the name's own.
+    lead("own.cname.test", "nothing.provider.test");
+    give(
+        "own.cname.test",
+        port,
+        answer("own.cname.test", port, vec![record(3)], Validation::Secure),
+    );
+    let Policy::Match {
+        answer: found,
+        names,
+    } = policy("own.cname.test", port)
+    else {
+        panic!("matched");
+    };
+    assert_eq!(found.name, "_443._tcp.own.cname.test.");
+    assert_eq!(&*names, ["own.cname.test"]);
+    // Bogus where it leads: refused.
+    lead("bad.cname.test", "bogus.provider.test");
+    give(
+        "bogus.provider.test",
+        port,
+        answer("bogus.provider.test", port, vec![], Validation::Bogus),
+    );
+    assert!(matches!(policy("bad.cname.test", port), Policy::Bogus));
+    // A CNAME to a local name isn't followed.
+    lead("local.cname.test", "nas.local");
+    give(
+        "nas.local",
+        port,
+        answer("nas.local", port, vec![record(3)], Validation::Secure),
+    );
+    assert!(matches!(policy("local.cname.test", port), Policy::Usual));
+}
+
+/// The chain followed only where every link is signed, never further than
+/// `MOST_CNAMES` (nor round a loop).
+#[test]
+fn cname_chains_are_followed_only_where_signed() {
+    use crate::sync::auth::follow_cnames;
+    let link =
+        |owner: &str, target: &str, secure: bool| (owner.to_owned(), target.to_owned(), secure);
+    assert_eq!(
+        follow_cnames(
+            "A.example.com.",
+            &[
+                link("b.example.net.", "c.example.org.", true),
+                link("a.example.com.", "b.example.net.", true),
+            ]
+        )
+        .as_deref(),
+        Some("c.example.org")
+    );
+    assert_eq!(follow_cnames("a.example.com", &[]), None);
+    assert_eq!(
+        follow_cnames(
+            "a.example.com",
+            &[
+                link("a.example.com.", "b.example.net.", true),
+                link("b.example.net.", "c.example.org.", false),
+            ]
+        ),
+        None
+    );
+    assert_eq!(
+        follow_cnames(
+            "a.example.com",
+            &[
+                link("a.example.com.", "b.example.net.", true),
+                link("b.example.net.", "a.example.com.", true),
+            ]
+        ),
+        None
+    );
 }

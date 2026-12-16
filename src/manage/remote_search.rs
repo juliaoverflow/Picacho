@@ -79,19 +79,10 @@ impl Backend {
         );
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
-        if a.provider == Provider::Proton {
-            return self.search_proton(a, mailbox, query, limit);
-        }
-        if a.tuta() {
-            return self.search_tuta(a, mailbox, query, limit);
-        }
-        if a.zero_access() {
-            return self.search_za(a, mailbox, query, limit);
-        }
         // A conversation (`thread:…`, as Show Whole Conversation asks)
         // where the server's search has no such key: the server's
-        // conversation itself (Thread/get, Gmail's and Microsoft's
-        // threads), rather than its newest mail narrowed down here, which
+        // conversation itself (Thread/get, Gmail's, Microsoft's and
+        // Tuta's), rather than its newest mail narrowed down here, which
         // would miss most of it. IMAP asks THREADID or X-GM-THRID below.
         let parsed = crate::manage::search::Search::parse(query);
         if mailbox.folder() == Folder::All
@@ -108,6 +99,15 @@ impl Backend {
                 total,
                 ..Default::default()
             });
+        }
+        if a.provider == Provider::Proton {
+            return self.search_proton(a, mailbox, query, limit);
+        }
+        if a.tuta() {
+            return self.search_tuta(a, mailbox, query, limit);
+        }
+        if a.zero_access() {
+            return self.search_za(a, mailbox, query, limit);
         }
         if a.provider == Provider::Jmap {
             return self.search_jmap(a, mailbox, query, limit, conversations);

@@ -320,9 +320,7 @@ fn read_vcards(sources: &[Packed]) -> Result<Vec<Card>> {
     let mut cards = Vec::new();
     for source in sources {
         let bytes = source.read_all(MAX_VCARD_FILE)?;
-        let text = crate::sync::carddav::files::decode(&bytes);
-        drop(bytes);
-        cards.extend(crate::sync::carddav::parse_vcards(&text));
+        cards.extend(crate::sync::carddav::parse_vcard_bytes(&bytes));
         if cards.len() >= MAX_VCARDS {
             cards.truncate(MAX_VCARDS);
             break;

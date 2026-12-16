@@ -417,6 +417,53 @@ impl NthTarget {
     }
 }
 
+/// What a custom repeat does in a year or month without its date (RFC
+/// 7529 SKIP): 29 February, 30 Heshvan, a leap month.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum SkipMode {
+    #[default]
+    Omit,
+    Backward,
+    Forward,
+}
+impl SkipMode {
+    fn of(skip: &str) -> Self {
+        match skip.trim().to_ascii_uppercase().as_str() {
+            "BACKWARD" => Self::Backward,
+            "FORWARD" => Self::Forward,
+            _ => Self::Omit,
+        }
+    }
+    fn key(self) -> Option<&'static str> {
+        match self {
+            Self::Omit => None,
+            Self::Backward => Some("BACKWARD"),
+            Self::Forward => Some("FORWARD"),
+        }
+    }
+}
+
+/// The calendar systems a custom repeat offers (RFC 7529 RSCALE, by CLDR
+/// name), Gregorian first. Buddhist, Japanese and Minguo years have
+/// Gregorian months and days, so repeat the same.
+pub(super) const SCALES: [&str; 11] = [
+    "gregorian",
+    "chinese",
+    "dangi",
+    "hebrew",
+    "islamic-civil",
+    "islamic-umalqura",
+    "persian",
+    "ethiopic",
+    "coptic",
+    "indian",
+    "julian",
+];
+
+fn is_gregorian(scale: &str) -> bool {
+    scale.is_empty() || scale.eq_ignore_ascii_case("gregorian")
+}
+
 /// How a custom repeat ends.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Ends {
@@ -493,6 +540,9 @@ pub(super) enum CalAction {
     Ordinal(Ordinal),
     NthTarget(NthTarget),
     Ends(Ends),
+    /// The calendar system (CLDR name) a custom repeat counts in.
+    Scale(String),
+    Skip(SkipMode),
     ApplyCustom,
     /// Shows or hides a calendar's events (by href) in the Calendar view.
     ToggleCalendar(String),
@@ -538,6 +588,11 @@ pub(super) struct CustomRuleSpec {
     pub ends: Ends,
     pub count: u32,
     pub until: Option<NaiveDate>,
+    /// RSCALE's calendar (CLDR name; empty for Gregorian), the months of
+    /// it a yearly repeat is in (`(5, true)` is `5L`), and SKIP.
+    pub scale: String,
+    pub scale_months: Vec<(u8, bool)>,
+    pub skip: SkipMode,
 }
 
 pub(super) struct CalViews {
@@ -558,6 +613,12 @@ pub(super) struct CalViews {
     pub(super) ends: Ends,
     pub(super) count: Entity<InputState>,
     pub(super) until: Entity<InputState>,
+    /// The calendar system (CLDR name) a monthly or yearly custom repeat
+    /// counts in, its months by number where it's not Gregorian, and
+    /// what a missing date becomes.
+    pub(super) scale: String,
+    pub(super) scale_months: Entity<InputState>,
+    pub(super) skip: SkipMode,
     pub(super) scroll: ScrollHandle,
     /// Vertical scroll handle of the 24-hour Day/Week time grid.
     pub(super) grid_scroll: ScrollHandle,
@@ -610,6 +671,9 @@ impl CalViews {
             ends: Ends::default(),
             count: input("10", false, window, cx),
             until: input("2027-06-30", false, window, cx),
+            scale: SCALES[0].to_owned(),
+            scale_months: input(t!("calendar-views-month-numbers-hint"), false, window, cx),
+            skip: SkipMode::default(),
             scroll: ScrollHandle::new(),
             grid_scroll: ScrollHandle::new(),
             grid_scrolled: false,
@@ -910,9 +974,45 @@ fn parse_month_days(text: &str) -> Vec<i32> {
     out
 }
 
+/// Month numbers of another calendar (`5, 5L`): `None` where one isn't.
+fn parse_scale_months(text: &str) -> Option<Vec<(u8, bool)>> {
+    let mut out = Vec::new();
+    for part in text
+        .split([',', ' '])
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        let (n, leap) = match part.strip_suffix(['L', 'l']) {
+            Some(n) => (n, true),
+            None => (part, false),
+        };
+        let n: u8 = n.parse().ok().filter(|n| (1..=14).contains(n))?;
+        if !out.contains(&(n, leap)) {
+            out.push((n, leap));
+        }
+    }
+    out.sort_unstable();
+    Some(out)
+}
+
 /// An RRULE from the custom repeat form's choices.
 pub(super) fn custom_rule(spec: &CustomRuleSpec) -> String {
-    let mut rule = format!("FREQ={}", spec.freq.key());
+    // Days and weeks are the same in every calendar: only months and
+    // years are counted in another (RFC 7529), and only they lack dates.
+    let by_months = matches!(spec.freq, Freq::Monthly | Freq::Yearly);
+    let gregorian = !by_months || is_gregorian(&spec.scale);
+    let skip = if by_months { spec.skip.key() } else { None };
+    let mut rule = if !gregorian {
+        format!(
+            "RSCALE={};FREQ={}",
+            spec.scale.to_ascii_uppercase(),
+            spec.freq.key()
+        )
+    } else if skip.is_some() {
+        format!("RSCALE=GREGORIAN;FREQ={}", spec.freq.key())
+    } else {
+        format!("FREQ={}", spec.freq.key())
+    };
     if spec.interval > 1 {
         rule.push_str(&format!(";INTERVAL={}", spec.interval));
     }
@@ -953,13 +1053,19 @@ pub(super) fn custom_rule(spec: &CustomRuleSpec) -> String {
             }
         },
         Freq::Yearly => {
-            let bymonth: Vec<String> = spec
-                .months
-                .iter()
-                .enumerate()
-                .filter(|(_, on)| **on)
-                .map(|(i, _)| (i + 1).to_string())
-                .collect();
+            let bymonth: Vec<String> = if gregorian {
+                spec.months
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, on)| **on)
+                    .map(|(i, _)| (i + 1).to_string())
+                    .collect()
+            } else {
+                spec.scale_months
+                    .iter()
+                    .map(|(n, leap)| format!("{n}{}", if *leap { "L" } else { "" }))
+                    .collect()
+            };
             if !bymonth.is_empty() {
                 rule.push_str(&format!(";BYMONTH={}", bymonth.join(",")));
             }
@@ -989,6 +1095,9 @@ pub(super) fn custom_rule(spec: &CustomRuleSpec) -> String {
                 }
             }
         }
+    }
+    if let Some(skip) = skip {
+        rule.push_str(&format!(";SKIP={skip}"));
     }
     match spec.ends {
         Ends::After if spec.count > 0 => rule.push_str(&format!(";COUNT={}", spec.count)),
@@ -1154,8 +1263,11 @@ impl MailApp {
             Ordinal::from_pos(((start_date.day() - 1) / 7 + 1) as i32).unwrap_or(Ordinal::Last);
         self.cal.nth_target = NthTarget::from_chrono(start_date.weekday());
         self.cal.ends = Ends::Never;
+        self.cal.scale = SCALES[0].to_owned();
+        self.cal.skip = SkipMode::Omit;
         Self::set(&self.cal.interval, "1", w, cx);
         Self::set(&self.cal.month_day, start_date.day().to_string(), w, cx);
+        Self::set(&self.cal.scale_months, "", w, cx);
 
         let Some(parsed) = Rule::parse(&rule_str) else {
             self.cal.days[start_date.weekday().num_days_from_monday() as usize] = true;
@@ -1169,8 +1281,25 @@ impl MailApp {
             _ => Freq::Weekly,
         };
         Self::set(&self.cal.interval, parsed.interval.to_string(), w, cx);
+        if !is_gregorian(&parsed.rscale) {
+            self.cal.scale = parsed.rscale.to_ascii_lowercase();
+            let mut months: Vec<(u32, bool)> = parsed
+                .by_month
+                .iter()
+                .map(|m| (*m, false))
+                .chain(parsed.leap_months.iter().map(|m| (*m, true)))
+                .collect();
+            months.sort_unstable();
+            let text = months
+                .iter()
+                .map(|(m, leap)| format!("{m}{}", if *leap { "L" } else { "" }))
+                .collect::<Vec<_>>()
+                .join(", ");
+            Self::set(&self.cal.scale_months, &text, w, cx);
+        }
+        self.cal.skip = SkipMode::of(&parsed.skip);
 
-        if !parsed.by_month.is_empty() {
+        if !parsed.by_month.is_empty() && is_gregorian(&parsed.rscale) {
             self.cal.months = [false; 12];
             for m in &parsed.by_month {
                 if (1..=12).contains(m) {
@@ -1387,6 +1516,8 @@ impl MailApp {
             CalAction::Ordinal(o) => self.cal.ordinal = o,
             CalAction::NthTarget(t) => self.cal.nth_target = t,
             CalAction::Ends(e) => self.cal.ends = e,
+            CalAction::Scale(scale) => self.cal.scale = scale,
+            CalAction::Skip(skip) => self.cal.skip = skip,
             CalAction::ApplyCustom => {
                 let interval = Self::value(&self.cal.interval, cx)
                     .trim()
@@ -1417,6 +1548,18 @@ impl MailApp {
                     self.notice(t!("calendar-views-type-day-numbers-from-1-to"), true, cx);
                     return;
                 }
+                let scale_months =
+                    if self.cal.freq == Freq::Yearly && !is_gregorian(&self.cal.scale) {
+                        match parse_scale_months(&Self::value(&self.cal.scale_months, cx)) {
+                            Some(months) => months,
+                            None => {
+                                self.notice(t!("calendar-views-type-month-numbers"), true, cx);
+                                return;
+                            }
+                        }
+                    } else {
+                        Vec::new()
+                    };
                 let spec = CustomRuleSpec {
                     freq: self.cal.freq,
                     interval,
@@ -1429,6 +1572,9 @@ impl MailApp {
                     ends: self.cal.ends,
                     count,
                     until,
+                    scale: self.cal.scale.clone(),
+                    scale_months,
+                    skip: self.cal.skip,
                 };
                 let rule = custom_rule(&spec);
                 self.handle(Action::EventRepeat(calendar::Repeat::of(&rule)), w, cx);
@@ -1459,7 +1605,7 @@ impl MailApp {
                 ))
                 .into_any_element();
         }
-        let pill = |id: String, label: &'static str, on: bool, action: CalAction| {
+        let pill = |id: String, label: SharedString, on: bool, action: CalAction| {
             div()
                 .id(SharedString::from(id))
                 .px_2()
@@ -1502,7 +1648,7 @@ impl MailApp {
         for (i, (_, label)) in weekday_names().into_iter().enumerate() {
             days = days.child(pill(
                 format!("custom-day-{i}"),
-                label,
+                label.into(),
                 self.cal.days[i],
                 CalAction::ToggleDay(i),
             ));
@@ -1511,7 +1657,7 @@ impl MailApp {
         for (i, label) in month_names().into_iter().enumerate() {
             months = months.child(pill(
                 format!("custom-month-{i}"),
-                label,
+                label.into(),
                 self.cal.months[i],
                 CalAction::ToggleMonth(i),
             ));
@@ -1536,7 +1682,7 @@ impl MailApp {
         for ord in Ordinal::ALL {
             ordinals = ordinals.child(pill(
                 format!("custom-ord-{}", ord.pos()),
-                ord.label(),
+                ord.label().into(),
                 self.cal.ordinal == ord,
                 CalAction::Ordinal(ord),
             ));
@@ -1545,7 +1691,7 @@ impl MailApp {
         for (i, target) in NthTarget::ALL.into_iter().enumerate() {
             targets = targets.child(pill(
                 format!("custom-target-{i}"),
-                target.label(),
+                target.label().into(),
                 self.cal.nth_target == target,
                 CalAction::NthTarget(target),
             ));
@@ -1572,6 +1718,39 @@ impl MailApp {
             cx,
         );
         let monthly_or_yearly = matches!(self.cal.freq, Freq::Monthly | Freq::Yearly);
+        let gregorian = is_gregorian(&self.cal.scale);
+        let mut scales = div().flex().flex_wrap().gap_1();
+        let mut offered: Vec<String> = SCALES.iter().map(|s| (*s).to_owned()).collect();
+        // A rule made elsewhere in a calendar not offered keeps it.
+        if !offered.contains(&self.cal.scale) {
+            offered.push(self.cal.scale.clone());
+        }
+        for (i, scale) in offered.into_iter().enumerate() {
+            scales = scales.child(pill(
+                format!("custom-scale-{i}"),
+                t!("calendar-views-calendar-name", calendar = scale.as_str()).into(),
+                self.cal.scale == scale,
+                CalAction::Scale(scale),
+            ));
+        }
+        let skip = self.segmented(
+            "custom-skip",
+            [
+                (t!("calendar-views-skip-it"), SkipMode::Omit),
+                (t!("calendar-views-day-before"), SkipMode::Backward),
+                (t!("calendar-views-day-after"), SkipMode::Forward),
+            ]
+            .into_iter()
+            .map(|(label, mode)| {
+                (
+                    label.to_owned(),
+                    act(CalAction::Skip(mode)),
+                    self.cal.skip == mode,
+                )
+            })
+            .collect(),
+            cx,
+        );
         div()
             .id("custom-repeat-form")
             .p_3()
@@ -1599,8 +1778,26 @@ impl MailApp {
             .when(self.cal.freq == Freq::Weekly, |d| {
                 d.child(small(t!("calendar-views-on"))).child(days)
             })
-            .when(self.cal.freq == Freq::Yearly, |d| {
+            .when(monthly_or_yearly, |d| {
+                d.child(small(t!("calendar-views-calendar-system")))
+                    .child(scales)
+            })
+            .when(self.cal.freq == Freq::Yearly && gregorian, |d| {
                 d.child(small(t!("calendar-views-in"))).child(months)
+            })
+            .when(self.cal.freq == Freq::Yearly && !gregorian, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(small(t!("calendar-views-in")))
+                        .child(div().w(px(190.)).child(field(
+                            Input::new(&self.cal.scale_months),
+                            c,
+                            false,
+                        ))),
+                )
             })
             .when(monthly_or_yearly, |d| {
                 d.child(pattern)
@@ -1621,6 +1818,8 @@ impl MailApp {
                     .when(self.cal.pattern == PatternMode::OnNthWeekday, |d| {
                         d.child(ordinals).child(targets)
                     })
+                    .child(small(t!("calendar-views-when-the-date-doesnt-exist")))
+                    .child(skip)
             })
             .child(small(t!("calendar-views-ends")))
             .child(ends)
@@ -3418,6 +3617,72 @@ mod tests {
                 .describe(),
             "Every year in November on the fourth Thursday"
         );
+    }
+
+    #[test]
+    fn custom_rules_repeat_in_other_calendars() {
+        let adar = custom_rule(&CustomRuleSpec {
+            freq: Freq::Yearly,
+            interval: 1,
+            pattern: PatternMode::OnDayOfMonth,
+            month_days: vec![8],
+            scale: "hebrew".into(),
+            scale_months: parse_scale_months("5L").unwrap(),
+            skip: SkipMode::Forward,
+            ..Default::default()
+        });
+        assert_eq!(
+            adar,
+            "RSCALE=HEBREW;FREQ=YEARLY;BYMONTH=5L;BYMONTHDAY=8;SKIP=FORWARD"
+        );
+        assert!(crate::sync::ical::Rule::expandable(&adar));
+        assert!(crate::sync::ical::Rule::understood(&adar));
+
+        // The start's month in that calendar, where none is typed.
+        let new_year = custom_rule(&CustomRuleSpec {
+            freq: Freq::Yearly,
+            interval: 1,
+            scale: "chinese".into(),
+            ..Default::default()
+        });
+        assert_eq!(new_year, "RSCALE=CHINESE;FREQ=YEARLY");
+
+        // Gregorian with SKIP says RSCALE=GREGORIAN (RFC 7529 §4.1).
+        let leap_day = custom_rule(&CustomRuleSpec {
+            freq: Freq::Yearly,
+            interval: 1,
+            months: [
+                false, true, false, false, false, false, false, false, false, false, false, false,
+            ],
+            month_days: vec![29],
+            scale: "gregorian".into(),
+            skip: SkipMode::Backward,
+            ..Default::default()
+        });
+        assert_eq!(
+            leap_day,
+            "RSCALE=GREGORIAN;FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29;SKIP=BACKWARD"
+        );
+
+        // Days and weeks are every calendar's: no RSCALE, no SKIP.
+        let weekly = custom_rule(&CustomRuleSpec {
+            freq: Freq::Weekly,
+            interval: 1,
+            scale: "hebrew".into(),
+            skip: SkipMode::Forward,
+            ..Default::default()
+        });
+        assert_eq!(weekly, "FREQ=WEEKLY");
+
+        assert_eq!(
+            parse_scale_months("6, 5l 5L"),
+            Some(vec![(5, true), (6, false)])
+        );
+        assert_eq!(parse_scale_months(""), Some(Vec::new()));
+        assert_eq!(parse_scale_months("Adar"), None);
+        assert_eq!(parse_scale_months("15"), None);
+        assert_eq!(SkipMode::of("forward"), SkipMode::Forward);
+        assert!(is_gregorian("") && is_gregorian("GREGORIAN") && !is_gregorian("hebrew"));
     }
 
     #[test]

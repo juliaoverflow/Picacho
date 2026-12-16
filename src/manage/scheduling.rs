@@ -300,16 +300,12 @@ impl WorkHours {
 
 /// Whether event `e` makes you busy, `mine` being your addresses
 /// (lowercase): not cancelled, not a task, not marked free, not declined
-/// by you, and not all day unless marked busy.
+/// by you, and not all day unless marked busy (`Event::shows_busy`).
 pub fn makes_busy(e: &Event, mine: &[String]) -> bool {
     if e.cancelled || e.task || e.end <= e.start {
         return false;
     }
-    let kept = e.kept.to_ascii_uppercase();
-    if kept.contains("TRANSP:TRANSPARENT") {
-        return false;
-    }
-    if e.all_day && !kept.contains("TRANSP:OPAQUE") {
+    if !e.shows_busy() {
         return false;
     }
     let declined = e
@@ -786,7 +782,11 @@ impl Backend {
             self.agenda_in(from, to, shown)
                 .iter()
                 .filter(|e| makes_busy(e, &mine))
-                .map(|e| (e.start.max(from), e.end.min(to))),
+                // The way there takes time too (Apple's travel time).
+                .map(|e| {
+                    let leave = e.start - e.travel_time().unwrap_or(0);
+                    (leave.max(from), e.end.min(to))
+                }),
         )
     }
 
@@ -1251,6 +1251,37 @@ mod tests {
             .unwrap(),
         );
         (b, home, path)
+    }
+
+    #[test]
+    fn the_way_there_takes_time_too() {
+        let day = next_monday();
+        let (b, home, path) = backend_with_standup(0, day);
+        let nine = at_minutes(day, 9 * 60, here());
+        let mut standup = Event {
+            uid: "standup".into(),
+            summary: "Standup".into(),
+            start: nine,
+            end: nine + 3600,
+            ..Default::default()
+        };
+        standup.set_travel_time(Some(1800));
+        b.store
+            .set_preference(
+                "calendar_events",
+                &serde_json::to_string(&[Stored {
+                    event: standup,
+                    calendar: home.clone(),
+                    href: format!("{home}standup.ics"),
+                    ..Default::default()
+                }])
+                .unwrap(),
+            )
+            .unwrap();
+        let (from, to) = (at_minutes(day, 0, here()), at_minutes(day, 24 * 60, here()));
+        assert_eq!(b.busy_between(from, to), vec![(nine - 1800, nine + 3600)]);
+        drop(b);
+        std::fs::remove_dir_all(path).unwrap();
     }
 
     /// The Monday at least a week from now, here.

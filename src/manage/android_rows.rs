@@ -9,7 +9,8 @@
 //!
 //! - an event: `title`, `description`, `location`, `dtstart`, `dtend`,
 //!   `allDay`, `tz` (empty: the device's), `url`, `rrule`, `rdate` and `exdate`
-//!   (lists of times), `status` (`TENTATIVE`, `CONFIRMED`, `CANCELLED`),
+//!   (lists of times), `exrule` (written only: the series' EXRULEs, a line
+//!   each; kept as they were whatever the phone does), `status` (`TENTATIVE`, `CONFIRMED`, `CANCELLED`),
 //!   `reminders` (minutes before), `organizer` and `attendees` (to show:
 //!   not taken back), `exceptions` (changed or cancelled occurrences, each
 //!   with its `recurrenceId` and the same fields);
@@ -129,6 +130,7 @@ fn event_fields(series: &Event, overrides: &[Event]) -> Value {
     v["rrule"] = json!(series.recurrence);
     v["rdate"] = json!(series.rdates.iter().map(|t| t * 1000).collect::<Vec<_>>());
     v["exdate"] = json!(series.exdates.iter().map(|t| t * 1000).collect::<Vec<_>>());
+    v["exrule"] = json!(series.exrules.join("\n"));
     v["reminders"] = json!(
         series
             .alarms

@@ -1,15 +1,20 @@
-"""Synthetic mail for training the sign-in code model.
+"""Synthetic mail for training Veil OTP v2.
 
-Each generated message is a subject and body built from templates; every
-candidate in it is labelled: 1 for the sign-in or verification code, 0 for
-any other number (order numbers, amounts, dates, phone numbers, postcodes,
-account endings, tracking and booking references...). Templates are split
-into two halves by `split`, so the held-out half measures how the model does
-on wording it never saw.
+Each generated message is a subject and body built from templates or
+compositional generators; every candidate in it is labelled 1 for the
+sign-in or verification code and 0 for any other number (order numbers,
+amounts, dates, phone numbers, US ZIP and international postal codes,
+years, view/upvote counts, URL IDs, rating scales, account endings,
+tracking and booking references...).
+
+Templates are split into disjoint train and held-out sets by `split`, so
+held-out evaluation measures generalization to wording the model never saw.
 """
 
 import random
 import string
+
+import data_neg
 
 SERVICES = [
     "Google", "Microsoft", "Apple", "Amazon", "GitHub", "Facebook", "Instagram",
@@ -22,27 +27,47 @@ SERVICES = [
     "Canva", "Booking.com", "Expedia", "eBay", "Etsy", "Walmart", "Target",
     "Acme Corp", "Northwind", "Contoso", "Picacho Cloud", "MyBank", "Hostinger",
     "DigitalOcean", "Cloudflare", "Vercel", "Netlify", "Heroku", "OpenAI", "Duolingo",
+    "Anthropic", "Linear", "Supabase", "Clerk", "Bluesky", "Roblox", "GitLab",
+    "Bitbucket", "Tailscale", "1Password", "Bitwarden", "Sentry", "Datadog",
+    "Mercury", "Brex", "Ramp", "Venmo", "Cash App", "Zelle", "Fidelity", "Schwab",
 ]
 NAMES = ["Alex", "Sam", "Jordan", "Taylor", "Morgan", "Chris", "Pat", "Robin",
-         "Jamie", "Casey", "Ana", "Luis", "Mei", "Ravi", "Olga", "Kofi", "Yuki"]
+         "Jamie", "Casey", "Ana", "Luis", "Mei", "Ravi", "Olga", "Kofi", "Yuki",
+         "Julia", "Hannah", "Marcus", "Priya", "Elena", "David", "Sarah", "Ben"]
 CITIES = ["Springfield, IL 62701", "Mountain View, CA 94043", "Seattle, WA 98109",
           "Austin, TX 78701", "London EC1A 1BB", "Dublin 2, D02 X285",
           "Berlin 10115", "Paris 75008", "Toronto, ON M5V 2T6", "Madrid 28013"]
-STREETS = ["1600 Amphitheatre Parkway", "1 Infinite Loop", "410 Terry Ave N",
-           "221B Baker Street", "500 Oracle Pkwy", "1355 Market Street, Suite 900",
-           "4059 Mt Lee Dr", "3500 Deer Creek Road"]
-MINUTES = ["5", "10", "15", "30", "60"]
+STREETS = data_neg.US_STREETS
+MINUTES = ["5", "10", "15", "20", "30", "60"]
+ORGS = ["acme", "pinaltech", "northwind", "contoso", "octocat", "vercel", "stripe"]
+REPOS = ["app", "web", "auth-service", "api", "core", "mobile", "backend", "cli"]
+AIR = ["BA", "LH", "AF", "UA", "DL", "IB", "KL", "AA", "WN", "EK"]
 
 
 def code(rng, kind=None):
-    kind = kind or rng.choice(["d6", "d6", "d6", "d6", "d4", "d5", "d7", "d8",
-                               "g6", "split", "alnum6", "alnum8", "dashed"])
+    kind = kind or rng.choice([
+        "d6", "d6", "d6", "d6", "d6",
+        "d4", "d5", "d7", "d8",
+        "g6", "split", "split222", "alnum6", "alnum8", "alnum_split", "dashed",
+        # Single-character split codes (spaces, double spaces, hyphens, newlines)
+        "chars_d6", "chars_d6", "chars_d4", "chars_d8",
+        "chars_alnum6", "chars_dash6", "chars_mid_dash6",
+        "lines_d6", "lines_d6", "lines_alnum6", "lines_blank_d6",
+    ])
     d = lambda n: "".join(rng.choice(string.digits) for _ in range(n))
     if kind == "d4":
+        # Occasionally generate a year-like or round 4-digit OTP so context beats soft priors
+        r = rng.random()
+        if r < 0.04:
+            return str(rng.randint(1900, 2099))
+        if r < 0.08:
+            return d(2) + "00"
         return d(4)
     if kind == "d5":
         return d(5)
     if kind == "d6":
+        if rng.random() < 0.03:
+            return d(4) + "00"
         return d(6)
     if kind == "d7":
         return d(7)
@@ -51,10 +76,45 @@ def code(rng, kind=None):
     if kind == "g6":
         return "G-" + d(6)
     if kind == "split":
-        return d(3) + rng.choice([" ", "-"]) + d(3)
+        return d(3) + rng.choice([" ", "-", "\u00a0"]) + d(3)
+    if kind == "split222":
+        return f"{d(2)} {d(2)} {d(2)}"
+    if kind == "chars_d4":
+        sep = rng.choice([" ", "  ", "\u00a0"])
+        return sep.join(d(4))
+    if kind == "chars_d6":
+        sep = rng.choice([" ", " ", "  ", "\u00a0", "\u2009"])
+        return sep.join(d(6))
+    if kind == "chars_d8":
+        return " ".join(d(8))
+    if kind == "chars_dash6":
+        return "-".join(d(6))
+    if kind == "chars_mid_dash6":
+        s = d(6)
+        return f"{s[0]} {s[1]} {s[2]} - {s[3]} {s[4]} {s[5]}"
+    if kind == "lines_d6":
+        return "\n".join(d(6))
+    if kind == "lines_blank_d6":
+        return "\n\n".join(d(6))
     chars = string.ascii_uppercase + string.digits
+    if kind == "chars_alnum6":
+        while True:
+            c = "".join(rng.choice(chars) for _ in range(6))
+            if sum(ch.isdigit() for ch in c) >= 2 and any(ch.isalpha() for ch in c):
+                return rng.choice([" ", "  "]).join(c)
+    if kind == "lines_alnum6":
+        while True:
+            c = "".join(rng.choice(chars) for _ in range(6))
+            if sum(ch.isdigit() for ch in c) >= 2 and any(ch.isalpha() for ch in c):
+                return "\n".join(c)
+    if kind == "alnum_split":
+        def grp():
+            while True:
+                g = "".join(rng.choice(chars) for _ in range(rng.choice([3, 4])))
+                if any(ch.isdigit() for ch in g) and any(ch.isalpha() for ch in g):
+                    return g
+        return f"{grp()} {grp()}"
     if kind == "dashed":
-        # Groups of letters and digits, as Bluesky's "BAJ6K-654XM".
         return dashed(rng, rng.choice([(5, 5), (5, 5), (4, 4), (3, 3, 3), (4, 4, 4)]))
     n = 6 if kind == "alnum6" else 8
     while True:
@@ -135,8 +195,8 @@ POSITIVE = [
     ("{svc} 2FA", "2FA code: {code}"),
     ("Your access code", "Your access code is {code}. Use it within {min} minutes to access your account."),
     ("Email verification code", "Enter {code} to verify your email address with {svc}."),
-    ("Your {svc} authentication code", "Authentication code\n\n{code}\n\nEnter this code to finish signing in. For your security, the code expires in {min} minutes.\n\n{svc}, {street}, {city}"),
-    ("Complete your sign in", "Hello {name},\nYou recently tried to sign in. Copy and paste this temporary code: {code}\nIf you didn't request this code, you can safely ignore this email.\n© 2026 {svc}"),
+    ("Your {svc} authentication code", "Authentication code\n\n{code}\n\nEnter this code to finish signing in. For your security, the code expires in {min} minutes.\n\n{svc}, {street}, {city_us}"),
+    ("Complete your sign in", "Hello {name},\nYou recently tried to sign in. Copy and paste this temporary code: {code}\nIf you didn't request this code, you can safely ignore this email.\n© {year} {svc}"),
     ("Magic code", "Your magic code is {code}. Paste it into the browser window where you started signing in."),
     ("Verification required", "A verification is required for your recent request. Code: {code}. Expires in {min} min."),
     ("Single-use code", "Hi {name},\n\nWe received your request for a single-use code to use with your {svc} account.\n\nYour single-use code is: {code}\n\nIf you didn't request this code, you can safely ignore this email.\n\nThanks,\nThe {svc} account team"),
@@ -173,23 +233,47 @@ POSITIVE = [
     ("Inlogcode", "Gebruik code {code} om in te loggen bij {svc}."),
     ("Din verifieringskod", "Din verifieringskod för {svc} är {code}."),
     ("Kod weryfikacyjny", "Twój kod weryfikacyjny {svc} to {code}. Kod wygaśnie za {min} minut."),
+    # Additional realistic modern provider templates (great for boxed/split codes too)
+    ("Your {svc} code is {code}", "Hi {name},\n\nEnter the following code in your browser to finish signing in:\n\n{code}\n\nThis code is only valid for the next {min} minutes.\n\n{footer}"),
+    ("{svc} — Verify your login", "Someone tried to sign in to your {svc} workspace.\n\nEnter this one-time code:\n\n{code}\n\nLocation: {city_short}\nExpires in {min} minutes.\n\n{footer}"),
+    ("[{svc}] Please verify your device", "Hey {name}!\n\nA sign in attempt requires further verification because we did not recognize your device. To complete the sign in, enter the verification code on the unrecognized device.\n\nVerification code: {code}\n\n{footer}"),
+    ("Your temporary {svc} login code", "Copy and paste this temporary login code:\n\n{code}\n\nIf you didn't try to login, you can safely ignore this email.\n\n{footer}"),
+    ("Log in to {svc}", "Your one-time login code\n\n{code}\n\nEnter this code to continue to {svc}. It expires in {min} minutes and can only be used once.\n\n{footer}"),
+    ("Your {svc} two-step verification code", "Use this code to complete two-step verification:\n\n{code}\n\nNever share your verification code with anyone.\n\n{footer}"),
+    ("{svc} verification", "Hi {name},\n\nPlease enter the code below to confirm your identity:\n\n{code}\n\nThis code will stop working after {min} minutes.\n\n{footer}"),
+    ("{code} is your {svc} login code", "Enter {code} on the {svc} sign-in page to continue. Do not share this code.\n\n{footer}"),
+    ("Your {svc} MFA code", "Multi-factor authentication code:\n\n{code}\n\nValid for {min} minutes. If you didn't request this, reset your password.\n\n{footer}"),
+    ("Sign-in verification for {svc}", "We've sent a one-time code to verify it's really you.\n\n{code}\n\nPaste or type this code into the verification screen.\n\n{footer}"),
+    ("{svc} account security code", "To protect your account, please type this security code into the prompt:\n\n{code}\n\n{footer}"),
+    ("Finish signing up for {svc}", "Enter this code to verify your email address and finish creating your {svc} account:\n\n{code}\n\nCode expires in {min} minutes.\n\n{footer}"),
+    ("Your {svc} TOTP code", "One-time code:\n\n{code}\n\nEnter it within {min} minutes to log in.\n\n{footer}"),
+    ("Authorize your {svc} sign-in", "Hi {name},\n\nEnter the 6-digit code below to authorize this login:\n\n{code}\n\nRequested on {date}.\n\n{footer}"),
+    ("One-time password for {svc}", "Your one-time password:\n\n{code}\n\nPlease enter this code in the app. For security, do not forward this message.\n\n{footer}"),
+    ("Code: {code}", "Use {code} to sign in to {svc}."),
+    ("{svc} sign-in code", "{code}\n\nExpires in {min} minutes.\n\n{footer}"),
+    ("Verify your new {svc} login", "A login was requested for {name}@example.com.\n\nYour code:\n{code}\n\nDidn't request this? Ignore this email.\n\n{footer}"),
+    ("Confirm your identity on {svc}", "Enter the following security code to verify your identity:\n\n{code}\n\nThe code is good for {min} minutes.\n\n{footer}"),
+    ("Your {svc} check-in security code", "Before you continue, enter this verification code:\n\n{code}\n\n{footer}"),
+    ("{svc}: {code} is your code", "Enter {code} to verify your {svc} account. Expires in {min} minutes."),
+    ("Reset password verification", "Use this verification code to reset your {svc} password:\n\n{code}\n\nExpires in {min} minutes.\n\n{footer}"),
+    ("Payment verification OTP", "Your one-time verification code to authorize this card payment on {svc} is:\n\n{code}\n\nDo not share this OTP with anyone. Valid for {min} minutes."),
+    ("Banking security code", "Use one-time security code {code} to confirm your {svc} online banking login. Never tell anyone this code, not even {svc} staff."),
 ]
 
-# Mail with numbers that are not sign-in codes. {n} fields are filled with
-# assorted numbers.
+# Original negative templates + all expanded categories from data_neg
 NEGATIVE = [
-    ("Your order #{num6} has shipped", "Hi {name},\nGood news! Your order #{num6} is on its way. Tracking number: {ref}\nEstimated delivery: {date}.\nTotal: {amount}"),
-    ("Invoice {ref}", "Invoice number: {ref}\nAmount due: {amount}\nDue date: {date}\nAccount: {num8}\n{svc}, {street}, {city}"),
+    ("Your order #{num6} has shipped", "Hi {name},\nGood news! Your order #{num6} is on its way. Tracking number: {ref}\nEstimated delivery: {date}.\nTotal: {amount}\n\n{footer}"),
+    ("Invoice {ref}", "Invoice number: {ref}\nAmount due: {amount}\nDue date: {date}\nAccount: {num8}\n{svc}, {street}, {city_us}"),
     ("Payment received", "We received your payment of {amount} on {date}. Reference: {num7}. Thank you for your business."),
-    ("Your receipt from {svc}", "Receipt #{num4}-{num4}\nDate: {date}\nPaid with Visa ending in {num4}\nTotal {amount}"),
+    ("Your receipt from {svc}", "Receipt #{num4}-{num4b}\nDate: {date}\nPaid with Visa ending in {num4}\nTotal {amount}\n\n{footer}"),
     ("Meeting tomorrow", "Hi {name}, are we still on for tomorrow at 10:30? Room {num4}, building 2. Call me at {phone} if anything changes."),
     ("Your statement is ready", "Your statement for account ending in {num4} is ready. Balance: {amount}. Minimum payment due {date}."),
     ("Booking confirmation", "Your flight booking is confirmed. Booking reference: {ref}\nFlight {air}{num4}, {date}\nSeat 14C\nFrequent flyer number: {num8}"),
-    ("Reservation {ref} confirmed", "Thank you for your reservation at {svc}. Confirmation number: {num8}. Check-in: {date}. Address: {street}, {city}."),
-    ("Weekly newsletter", "Top stories this week:\n1. {svc} launches new features\n2. Prices start at {amount}\nRead more at our blog. Unsubscribe anytime. © 2026 {svc}, {street}, {city}"),
+    ("Reservation {ref} confirmed", "Thank you for your reservation at {svc}. Confirmation number: {num8}. Check-in: {date}. Address: {street}, {city_us}."),
+    ("Weekly newsletter", "Top stories this week:\n1. {svc} launches new features\n2. Prices start at {amount}\nRead more at our blog. Unsubscribe anytime. © {year} {svc}, {street}, {city_us}"),
     ("Support ticket {num6}", "Hi {name}, your ticket #{num6} has been updated. Reply to this email to add comments. Case ID: {ref}."),
     ("Your package was delivered", "Your package with tracking number {num10} was delivered on {date} at 2:45 PM."),
-    ("Join our webinar", "Join us on {date} at 18:00. Zoom meeting ID: {num3} {num4} {num4}. Passcode: {num6}. Call-in: {phone}."),
+    ("Join our webinar", "Join us on {date} at 18:00. Zoom meeting ID: {num3} {num4} {num4b}. Passcode: {num6}. Call-in: {phone}."),
     ("Your subscription renews soon", "Your {svc} subscription (customer ID {num7}) renews on {date} for {amount}."),
     ("Shipping update", "Order {ref} - {num3} items shipped from warehouse {num4}. Expected {date}."),
     ("Lunch?", "Hey {name}, lunch at noon? I'm at {street}. My new number is {phone}."),
@@ -198,8 +282,8 @@ NEGATIVE = [
     ("Event tickets", "Your tickets for the concert on {date}. Order {num7}. Section 104, Row 12, Seats 7-8. Ticket barcode: {num10}."),
     ("Product recall notice", "Models {ref} and {ref2} manufactured in {year} are affected. Serial numbers {num6} through {num6b}."),
     ("Your refund is on its way", "We issued a refund of {amount} to your card ending in {num4}. Refund ID: {ref}. Allow 5-10 business days."),
-    ("Delivery attempt failed", "We tried to deliver parcel {ref} to {street}, {city} on {date}. Call {phone} to reschedule."),
-    ("Your {svc} order confirmation", "Order number: {num8}\nItem: Wireless Mouse (SKU {ref})\nQty 1\nSubtotal {amount}\nShipping to {city}"),
+    ("Delivery attempt failed", "We tried to deliver parcel {ref} to {street}, {city_us} on {date}. Call {phone} to reschedule."),
+    ("Your {svc} order confirmation", "Order number: {num8}\nItem: Wireless Mouse (SKU {ref})\nQty 1\nSubtotal {amount}\nShipping to {city_us}"),
     ("Pedido {num6} enviado", "Tu pedido {num6} ha sido enviado. Número de seguimiento: {ref}. Total: {amount}."),
     ("Ihre Rechnung {num7}", "Rechnungsnummer: {num7}\nBetrag: {amount}\nKundennummer: {num6}"),
     ("Votre commande {num6}", "Votre commande n° {num6} a été expédiée. Suivi: {ref}."),
@@ -210,12 +294,12 @@ NEGATIVE = [
     ("Activation key", "Product: {svc} Studio\nSerial: {key}\nSeats: {num3}\nInvoice {ref}"),
     ("Order {key} confirmed", "Your order {key} is confirmed and will ship from warehouse {num4} on {date}. Total {amount}."),
     ("Gift card", "You received a {svc} gift card worth {amount}. Gift card number: {num8} PIN: {num4}."),
-    ("Security alert", "We noticed a new sign-in to your {svc} account from {city_short} on {date}. If this was you, no action is needed. Account ID {num7}."),
-    ("Password changed", "The password for your {svc} account was changed on {date}. If you didn't do this, call {phone}."),
-    ("Your login details", "Your username: {name}{num4}\nCustomer number: {num8}\nVisit {svc} to sign in."),
+    ("Security alert", "We noticed a new sign-in to your {svc} account from {city_short} on {date}. If this was you, no action is needed. Account ID {num7}.\n\n{footer}"),
+    ("Password changed", "The password for your {svc} account was changed on {date}. If you didn't do this, call {phone}.\n\n{footer}"),
+    ("Your login details", "Your username: {name}{num4}\nCustomer number: {num8}\nVisit {svc} to sign in.\n\n{footer}"),
     ("Build {num4} failed", "Pipeline #{num5} failed on commit {hex7}. Job {num6} exited with code 1."),
     ("Pull request #{num4}", "{name} opened pull request #{num4}: Fix overflow in parser. Merging {hex7} into main."),
-    ("Your appointment", "Appointment confirmed for {date} at 9:15 AM with Dr. {name}. Patient ID: {num7}. Location: {street}, {city}."),
+    ("Your appointment", "Appointment confirmed for {date} at 9:15 AM with Dr. {name}. Patient ID: {num7}. Location: {street}, {city_us}."),
     ("Bill reminder", "Your electricity bill of {amount} for account {num10} is due on {date}. Meter {ref}."),
     ("Flash sale", "Today only: use discount code {promo} to save {pct}% on orders over {amount}. Shop now!"),
     ("Your referral code", "Share your referral code {promo} with friends. You both get {amount} credit."),
@@ -230,7 +314,14 @@ NEGATIVE = [
     ("Version {num4} released", "Release notes for build {num5}: fixed {num3} issues. Download size {num4} KB."),
     ("Your parking permit", "Permit number {ref} for vehicle plate {ref2} is valid until {date}."),
     ("Conference registration", "Registration ID: {num6}. Badge pickup at Hall {num4}. Event code {promo}."),
-]
+] + (
+    data_neg.AUTH_NO_CODE
+    + data_neg.ZIP_AND_NON_OTP_CODE
+    + data_neg.TECH_AND_DEV
+    + data_neg.SPLIT_HARD_NEGATIVES
+    + data_neg.SOCIAL_AND_GENERAL
+    + data_neg.SUBJECT_ONLY_NEGATIVES
+)
 
 # Sign-in messages in more languages. A third element names the digits the
 # code may be written in besides ASCII ("arab", "persian", "fullwidth",
@@ -355,9 +446,7 @@ POSITIVE_MORE = [
     ("Eenmalige code", "Je eenmalige inlogcode is {code}. Deel deze code met niemand.", ""),
     ("Kod do logowania", "Twój jednorazowy kod do logowania: {code}", ""),
     ("Inloggningskod", "Ange koden {code} för att logga in på {svc}.", ""),
-    # The code far from the words that say what it is: at the start of a
-    # long sentence that names it only at the end, or at the end of one that
-    # named it at the start (as Roblox writes in every language).
+    # The code far from the words that say what it is (as Roblox writes in every language).
     ("{svc}のワンタイムコード", "こんにちは。\n\n{code}は、ご自身またはお子様のアカウントに対してリクエストされた{svc}のワンタイムコードです。ログインするには、このコードをログイン画面に入力してください。このコードは{min}分で期限切れになります。", "fullwidth"),
     ("{svc}からのお知らせ", "{name}様\n\n{code}が、先ほどお客様のアカウントでのサインインのためにリクエストされた確認用のコードです。画面に入力して手続きを完了してください。", "fullwidth"),
     ("{svc}-Code", "Hallo,\n\ndies ist ein einmaliger {svc}-Code, der für ein Konto angefordert wurde, das dir oder deinem Kind gehört: {code}. Gib ihn im Anmeldebildschirm ein, um dich anzumelden. Der Code ist {min} Minuten lang gültig.", ""),
@@ -428,21 +517,29 @@ NEGATIVE_MORE = [
     ("หมายเลขการจอง", "หมายเลขการจองของคุณคือ {ref} วันที่เข้าพัก {date}"),
     ("Nomor pelanggan", "Nomor pelanggan: {num8}. Tagihan bulan ini: {amount}."),
     ("बुकिंग की पुष्टि", "आपकी बुकिंग संख्या {ref} है। यात्रा की तारीख {date}।"),
-]
-
-AIR = ["BA", "LH", "AF", "UA", "DL", "IB", "KL"]
+] + data_neg.NEGATIVE_MORE_V2
 
 
 def fill(rng, templates, the_code):
     """The templates filled in with one set of values."""
+    svc = rng.choice(SERVICES)
+    city, state, z = data_neg.random_us_place(rng)
+    _, _, z2 = data_neg.random_us_place(rng)
+    domain = svc.lower().replace(" ", "").replace(".", "") + ".example"
     values = {
-        "svc": rng.choice(SERVICES),
+        "svc": svc,
+        "domain": domain,
         "name": rng.choice(NAMES),
         "code": the_code,
         "min": rng.choice(MINUTES),
-        "city": rng.choice(CITIES),
-        "city_short": rng.choice(CITIES).split(",")[0].split(" ")[0],
+        "city": city,
+        "state": state,
+        "zip": z,
+        "zip2": z2,
+        "city_us": f"{city}, {state} {z}",
+        "city_short": city,
         "street": rng.choice(STREETS),
+        "footer": data_neg.random_footer(rng, svc),
         "phone": phone(rng),
         "date": date(rng),
         "amount": amount(rng),
@@ -451,6 +548,7 @@ def fill(rng, templates, the_code):
         "key": dashed(rng, rng.choice([(5, 5), (5, 5, 5), (4, 4, 4, 4), (4, 4), (3, 3, 3)])),
         "num3": number(rng, 3),
         "num4": number(rng, 4),
+        "num4b": number(rng, 4),
         "num5": number(rng, 5),
         "num6": number(rng, 6),
         "num6b": number(rng, 6),
@@ -459,30 +557,40 @@ def fill(rng, templates, the_code):
         "num9": number(rng, 9),
         "num10": number(rng, 10),
         "year": str(rng.choice([2023, 2024, 2025, 2026])),
+        "hist_year": str(rng.choice([1969, 1984, 1995, 1998, 2001, 2008, 2012, 2016, 2019])),
+        "salary": str(rng.randint(60, 220) * 1000),
+        "port": rng.choice(["3000", "5432", "8080", "8443", "9090"]),
+        "org": rng.choice(ORGS),
+        "repo": rng.choice(REPOS),
         "ip": str(rng.randint(1, 254)),
         "air": rng.choice(AIR),
-        "promo": rng.choice(["SAVE20", "WELCOME10", "SPRING25", "VIP2026", "BDAY15"]),
-        "pct": str(rng.choice([10, 15, 20, 25])),
+        "promo": rng.choice(["SAVE20", "WELCOME10", "SPRING25", "VIP2026", "BDAY15", "FALL30", "NEW50"]),
+        "pct": str(rng.choice([10, 15, 20, 25, 30])),
         "hex7": "".join(rng.choice("0123456789abcdef") for _ in range(7)),
     }
     return tuple(t.format(**values) for t in templates)
 
 
-def vary(rng, subject, body):
-    """Small changes in layout: extra greeting, footer, spacing, case."""
-    if rng.random() < 0.3:
+def vary(rng, subject, body, is_positive=False, preserve_newlines=False):
+    """Small changes in layout: extra greeting, realistic footer with ZIP, spacing, case."""
+    if body and rng.random() < 0.25:
         body = rng.choice(["Hello,\n\n", "Hi there,\n", "Dear user,\n\n", ""]) + body
-    if rng.random() < 0.4:
+    # Add realistic corporate/address footers (with random US ZIP codes across all 50 states!)
+    # to both positive and negative messages so the model learns footer ZIPs are NEVER OTPs.
+    if body and rng.random() < (0.55 if is_positive else 0.45):
+        svc = rng.choice(SERVICES)
         body += rng.choice([
             "\n\nThis is an automated message, please do not reply.",
             "\n\nNeed help? Visit our help center or call " + phone(rng) + ".",
-            "\n\n© " + str(rng.choice([2024, 2025, 2026])) + " All rights reserved. " + rng.choice(STREETS) + ", " + rng.choice(CITIES),
+            "\n\n" + data_neg.random_footer(rng, svc),
+            "\n\n" + data_neg.random_footer(rng, svc),
+            "\n\n" + data_neg.random_us_addr(rng),
             "\n\nUnsubscribe | Privacy | Terms",
-            "\n\nSent from " + rng.choice(STREETS),
+            "\n\nSent from " + data_neg.random_us_addr(rng),
         ])
-    if rng.random() < 0.1:
+    if rng.random() < 0.08:
         subject = subject.upper()
-    if rng.random() < 0.2:
+    if body and not preserve_newlines and rng.random() < 0.2:
         body = body.replace("\n\n", "\n")
     return subject, body
 
@@ -497,12 +605,16 @@ def split(templates, seed=7):
 
 
 # Other numbers that turn up beside a code (an order, a size, a customer
-# number), in many languages: they stay unlabelled in a sign-in message.
+# number, a US ZIP, a URL ID, a copyright year), in many languages: they stay
+# unlabelled in a sign-in message.
 DISTRACTORS = [
     "Order #{num6} is unaffected.", "Your order {num7} has shipped.", "Customer ID: {num7}.",
     "Ticket {num6} remains open.", "Reference: {ref}.", "Account ending in {num4}.",
+    "Sent by {svc}, {addr}.", "Mailing address: {addr}.", "ZIP code: {zip}.",
+    "© {year} {svc}, {addr}.", "View online: https://example.test/m/{num6}",
     "Pedido {num5} enviado.", "Número de cliente: {num7}.", "Bestellung {num7} versendet.",
-    "Größe {num4}.", "Kundennummer: {num6}.", "Commande n° {num6} expédiée.", "Ordine {num6} spedito.",
+    "Größe {num4}.", "Kundennummer: {num6}.", "PLZ {num5} Berlin.",
+    "Commande n° {num6} expédiée.", "Ordine {num6} spedito.",
     "Bestelling {num7} verzonden.", "Zamówienie {num6} wysłane.", "Заказ №{num6} отправлен.",
     "Номер договора {num8}.", "Замовлення {num6} доставлено.", "Sipariş {num7} kargoda.",
     "订单号：{num8}。", "会員番号：{num8}", "주문번호: {num8}", "رقم الطلب: {num7}",
@@ -514,10 +626,12 @@ DISTRACTORS = [
 
 
 def distractor(rng):
+    _, _, z = data_neg.random_us_place(rng)
     return DISTRACTORS[rng.randrange(len(DISTRACTORS))].format(
+        svc=rng.choice(SERVICES), addr=data_neg.random_us_addr(rng), zip=z,
         num4=number(rng, 4), num5=number(rng, 5), num6=number(rng, 6), num7=number(rng, 7),
         num8=number(rng, 8), ref=ref(rng), phone=phone(rng),
-        year=str(rng.choice([2019, 2021, 2024, 2026])))
+        year=str(rng.choice([2019, 2021, 2024, 2025, 2026])))
 
 
 # The zero of each digit script codes may be written in.
@@ -525,28 +639,70 @@ ZEROS = {"arab": 0x0660, "persian": 0x06F0, "deva": 0x0966, "beng": 0x09E6,
          "thai": 0x0E50, "fullwidth": 0xFF10}
 
 
-def in_script(code, script):
-    """`code` with its ASCII digits written in `script`."""
+def in_script(code_str, script):
+    """`code_str` with its ASCII digits written in `script`."""
     zero = ZEROS[script]
-    return "".join(chr(zero + int(c)) if c.isascii() and c.isdigit() else c for c in code)
+    return "".join(chr(zero + int(c)) if c.isascii() and c.isdigit() else c for c in code_str)
 
 
-def messages(rng, positive, negative, count):
-    """(subject, body, code or None) triples, about half with a code."""
+def messages(rng, positive, negative, count, include_digests=True):
+    """(subject, body, code or None) triples, ~38% positive and ~62% negative."""
     out = []
     for _ in range(count):
-        if rng.random() < 0.55:
+        r = rng.random()
+        if r < 0.38:
             template = rng.choice(positive)
-            c = code(rng)
+            # Only put newline-split codes on templates where {code} is on its own line!
+            in_subj = "{code}" in template[0]
+            own_line = "\n{code}\n" in template[1] or template[1].startswith("{code}\n") or template[1].endswith("\n{code}")
+            if own_line and not in_subj:
+                c = code(rng)
+            else:
+                c = code(rng, rng.choice([
+                    "d6", "d6", "d6", "d6", "d4", "d5", "d7", "d8", "g6",
+                    "split", "split222", "alnum6", "alnum8", "alnum_split", "dashed",
+                    "chars_d6", "chars_d6", "chars_d4", "chars_d8",
+                    "chars_alnum6", "chars_dash6", "chars_mid_dash6",
+                ]))
             script = template[2] if len(template) > 2 else ""
             if script and rng.random() < 0.35:
-                c = in_script(code(rng, rng.choice(["d4", "d6", "d6", "d8"])), script)
+                c = in_script(
+                    code(rng, rng.choice(["d4", "d6", "d6", "d8", "chars_d6"])),
+                    script,
+                )
             subject, body = fill(rng, template[:2], c)
             # Another number beside the code, before or after it.
-            if rng.random() < 0.35:
-                body = (body + rng.choice([" ", "\n"]) + distractor(rng)
-                        if rng.random() < 0.6 else distractor(rng) + "\n" + body)
-            out.append((*vary(rng, subject, body), c))
+            if rng.random() < 0.45:
+                sep = "\n\n" if "\n" in c else rng.choice([" ", "\n", "\n\n"])
+                body = (body + sep + distractor(rng)
+                        if rng.random() < 0.65 else distractor(rng) + "\n\n" + body)
+            subject, body = vary(rng, subject, body, is_positive=True, preserve_newlines=("\n" in c))
+            # Sometimes train on subject-only (when code is in subject) or short preview snippet
+            mode = rng.random()
+            if in_subj and mode < 0.15:
+                body = ""
+            elif mode < 0.08:
+                idx = body.find(c)
+                if idx >= 0:
+                    body = body[:max(160, idx + len(c) + 40)]
+            out.append((subject, body, c))
+        elif include_digests and r < 0.50:
+            # Compositional Quora Digest (12% of all messages!)
+            subject, body = data_neg.quora_digest(rng)
+            if rng.random() < 0.1:
+                body = body[:180]
+            out.append((subject, body, None))
+        elif include_digests and r < 0.60:
+            # Compositional Newsletter / Substack / Medium / Reddit Digest (10%)
+            subject, body = data_neg.newsletter_digest(rng)
+            if rng.random() < 0.1:
+                body = body[:180]
+            out.append((subject, body, None))
         else:
-            out.append((*vary(rng, *fill(rng, rng.choice(negative), "")), None))
+            subject, body = fill(rng, rng.choice(negative), "")
+            if body:
+                subject, body = vary(rng, subject, body, is_positive=False)
+                if rng.random() < 0.08:
+                    body = body[:180]
+            out.append((subject, body, None))
     return out

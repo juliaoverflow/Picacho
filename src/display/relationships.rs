@@ -689,7 +689,13 @@ impl MailApp {
             list = list.child(
                 self.crm_row(format!("keep-in-touch-{i}"), None, cx)
                     .aria_label(format!("{name}, {state}"))
-                    .child(avatar(&initials(&name), 34., person_index(&name), c))
+                    .child(sender_picture(
+                        &initials(&name),
+                        self.address_mark(&address.to_lowercase()),
+                        34.,
+                        person_index(&name),
+                        c,
+                    ))
                     .child(
                         div()
                             .id(SharedString::from(format!("keep-in-touch-name-{i}")))
@@ -923,7 +929,13 @@ impl MailApp {
             people = people.child(
                 self.crm_row(format!("company-person-{i}"), Some(open), cx)
                     .aria_label(format!("{name}, {}", p.address))
-                    .child(avatar(&initials(&name), 30., person_index(&name), c))
+                    .child(sender_picture(
+                        &initials(&name),
+                        self.address_mark(&p.address.to_lowercase()),
+                        30.,
+                        person_index(&name),
+                        c,
+                    ))
                     .child(
                         div()
                             .flex_1()

@@ -470,6 +470,11 @@ const TASK_LIST_RIGHTS: [&str; 5] = [
 /// (sharing it on, deleting it) are kept where they read and write, and
 /// taken away where they're given less.
 pub fn share_rights(kind: &str, access: Access, kept: Option<&Value>) -> Result<Value> {
+    // Offered for Tuta alone: never more here than read and write.
+    let access = match access {
+        Access::Share => Access::ReadWrite,
+        a => a,
+    };
     let (all, given): (&[&str], &[&str]) = match (kind, access) {
         ("Calendar", Access::FreeBusy) => (&CALENDAR_RIGHTS, &["mayReadFreeBusy"]),
         ("Calendar", Access::Read) => (
@@ -1195,13 +1200,44 @@ pub fn from_jscalendar(v: &Value) -> Option<ical::Event> {
     if let Some(rule) = v["recurrenceRules"].as_array().and_then(|r| r.first()) {
         e.recurrence = rrule(rule, if all_day { None } else { zone }).unwrap_or_default();
     }
+    // RFC 8984 §4.3.4: rules whose times are left out (EXRULE's).
+    e.exrules = v["excludedRecurrenceRules"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(8)
+        .filter_map(|r| rrule(r, if all_day { None } else { zone }))
+        .filter(|r| !r.is_empty())
+        .collect();
+    // RFC 8984 §4.4.2: free or busy, as TRANSP says it.
+    match v["freeBusyStatus"].as_str() {
+        Some("free") => e.kept.push_str("TRANSP:TRANSPARENT\r\n"),
+        Some("busy") => e.kept.push_str("TRANSP:OPAQUE\r\n"),
+        _ => {}
+    }
     // RFC 8984 §4.5.2: reminders relative to the start, as `alarms` holds
-    // them (seconds before; negative after). Others stay in the JSON.
-    for (_, a) in v["alerts"].as_object().into_iter().flatten() {
-        if let Some(before) = alert_seconds_before(a)
-            && !e.alarms.contains(&before)
-        {
-            e.alarms.push(before);
+    // them (seconds before; negative after), each with its key and when
+    // it was dismissed (RFC 9074's UID and ACKNOWLEDGED). Others (at a
+    // time, a snooze, from the end, by email) stay in the JSON, and are
+    // read as the VALARMs they are, to show and go off.
+    for (key, a) in v["alerts"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .take(MAX_ALERTS)
+    {
+        if let Some(before) = alert_seconds_before(a) {
+            if !e.alarms.contains(&before) {
+                e.alarms.push(before);
+                e.alarm_states.push(ical::AlarmState {
+                    before,
+                    uid: key.clone(),
+                    acknowledged: alert_acknowledged(a),
+                    default: false,
+                });
+            }
+        } else if let Some(block) = alert_valarm(key, a) {
+            e.kept.push_str(&block);
         }
     }
     for (_, p) in v["participants"].as_object().into_iter().flatten() {
@@ -1251,6 +1287,7 @@ fn overrides(v: &Value, series: &ical::Event) -> (Vec<ical::Event>, Vec<i64>) {
         if let (Some(w), Some(p)) = (whole.as_object_mut(), patch.as_object()) {
             w.remove("recurrenceRules");
             w.remove("recurrenceOverrides");
+            w.remove("excludedRecurrenceRules");
             for (k, val) in p {
                 // Patches name properties by JSON pointer (RFC 8984
                 // §4.3.5): top-level ones replace, deeper ones are set in
@@ -1353,6 +1390,13 @@ pub fn to_jscalendar(e: &ical::Event, overrides: &[ical::Event]) -> Map<String, 
     );
     p.insert("duration".into(), json!(write_duration(e.end - e.start)));
     p.insert("sequence".into(), json!(e.sequence));
+    // Free or busy where it's said; else the server's stays as it is.
+    if let Some(free) = e.transparency() {
+        p.insert(
+            "freeBusyStatus".into(),
+            json!(if free { "free" } else { "busy" }),
+        );
+    }
     p.insert(
         "status".into(),
         json!(if e.cancelled {
@@ -1507,6 +1551,221 @@ fn alert_seconds_before(a: &Value) -> Option<i64> {
         Some(rest) => duration(rest),
         None => duration(offset.strip_prefix('+').unwrap_or(offset)).map(|s| -s),
     }
+}
+
+/// The most alerts read from one event or task.
+const MAX_ALERTS: usize = 64;
+
+/// When an alert was last dismissed (`acknowledged`, RFC 8984 §4.5.2).
+fn alert_acknowledged(a: &Value) -> Option<i64> {
+    a["acknowledged"]
+        .as_str()
+        .and_then(|w| DateTime::parse_from_rfc3339(w).ok())
+        .map(|w| w.timestamp())
+}
+
+/// An alert that isn't a plain reminder as the VALARM it is (RFC 9074's
+/// UID its key, ACKNOWLEDGED, and RELATED-TO;RELTYPE=SNOOZE for one
+/// snoozing another), for `Event::kept`; `None` for a trigger of a kind
+/// iCalendar has none of.
+fn alert_valarm(key: &str, a: &Value) -> Option<String> {
+    let t = &a["trigger"];
+    let trigger = match t["@type"].as_str() {
+        Some("AbsoluteTrigger") => {
+            let when = DateTime::parse_from_rfc3339(t["when"].as_str()?).ok()?;
+            format!(
+                "TRIGGER;VALUE=DATE-TIME:{}",
+                stamp_compact(when.timestamp())
+            )
+        }
+        Some("OffsetTrigger") | None => {
+            let offset = t["offset"].as_str()?;
+            let seconds = signed_duration(offset)?;
+            let value = if seconds < 0 {
+                format!("-{}", write_duration(-seconds))
+            } else {
+                write_duration(seconds)
+            };
+            if t["relativeTo"].as_str() == Some("end") {
+                format!("TRIGGER;RELATED=END:{value}")
+            } else {
+                format!("TRIGGER:{value}")
+            }
+        }
+        _ => return None,
+    };
+    let key = key.replace(['\r', '\n'], "");
+    let mut lines = vec![
+        "BEGIN:VALARM".to_owned(),
+        format!("UID:{key}"),
+        format!(
+            "ACTION:{}",
+            match a["action"].as_str() {
+                Some("email") => "EMAIL",
+                _ => "DISPLAY",
+            }
+        ),
+        format!("DESCRIPTION:{}", ical::escape(t!("sync-ical-reminder"))),
+        trigger,
+    ];
+    if let Some(at) = alert_acknowledged(a) {
+        lines.push(format!("ACKNOWLEDGED:{}", stamp_compact(at)));
+    }
+    for (parent, r) in a["relatedTo"].as_object().into_iter().flatten().take(4) {
+        let relation = &r["relation"];
+        if relation["parent"] == true || relation["snooze"] == true {
+            lines.push(format!(
+                "RELATED-TO;RELTYPE=SNOOZE:{}",
+                parent.replace(['\r', '\n'], "")
+            ));
+        }
+    }
+    lines.push("END:VALARM".to_owned());
+    Some(lines.join("\r\n") + "\r\n")
+}
+
+/// A Unix time as iCalendar writes one in UTC.
+fn stamp_compact(t: i64) -> String {
+    DateTime::from_timestamp(t, 0)
+        .unwrap_or_default()
+        .format("%Y%m%dT%H%M%SZ")
+        .to_string()
+}
+
+/// Dismisses, or snoozes until `snooze`'s time, the alert of event (or,
+/// with `task`, task) `id` that went off at `fires` for an occurrence
+/// starting at `start` (a task's: when it's due), RFC 8984 §4.5.2 and
+/// draft-ietf-jmap-tasks §5: `acknowledged` set to `now` on it (on the
+/// one it snoozes, for a snooze), a snooze alert taken away, and a
+/// snoozed one added as a new alert at that time related to it. `key` is
+/// the alert's where known (an event's plain reminder's); otherwise it's
+/// the one going off then. `lists` are the task lists, for a task using
+/// its lists' defaults. Whether one was found.
+#[allow(clippy::too_many_arguments)]
+pub fn acknowledge_alert(
+    s: &Session,
+    task: bool,
+    id: &str,
+    lists: &[JmapTaskList],
+    start: i64,
+    fires: i64,
+    key: &str,
+    now: i64,
+    snooze: Option<(i64, String)>,
+) -> Result<bool> {
+    let (kind, cap, own) = if task {
+        (
+            "Task",
+            TASKS,
+            s.tasks_account()
+                .with_context(|| t!("sync-jscal-this-jmap-server-has-no-tasks"))?,
+        )
+    } else {
+        (
+            "CalendarEvent",
+            CALENDARS,
+            s.calendars_account()
+                .with_context(|| t!("sync-jscal-this-jmap-server-has-no-calendars"))?,
+        )
+    };
+    let (account, raw) = route(s, cap, own, id)?;
+    let (list, _) = get_all(s, &format!("{kind}/get"), &account, &[raw.to_owned()])?;
+    let Some(v) = list.into_iter().next() else {
+        return Ok(false);
+    };
+    // Every alert in effect, with when it goes off: a task's (its lists'
+    // defaults too), or an event's.
+    let times: Vec<(String, Value, Option<i64>)> = if task {
+        task_alert_times(&v, lists, Some(start))
+            .into_iter()
+            .map(|(k, a, at)| (k, a, Some(at)))
+            .collect()
+    } else {
+        v["alerts"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .take(MAX_ALERTS)
+            .map(|(k, a)| {
+                let at = match alert_seconds_before(a) {
+                    Some(before) => Some(start - before),
+                    None => a["trigger"]["when"]
+                        .as_str()
+                        .and_then(|w| DateTime::parse_from_rfc3339(w).ok())
+                        .map(|w| w.timestamp()),
+                };
+                (k.clone(), a.clone(), at)
+            })
+            .collect()
+    };
+    let found = times
+        .iter()
+        .find(|(k, ..)| !key.is_empty() && k == key)
+        .or_else(|| times.iter().find(|(.., at)| *at == Some(fires)));
+    let Some((target, alert, _)) = found.cloned() else {
+        return Ok(false);
+    };
+    let mut alerts: Map<String, Value> = v["alerts"].as_object().cloned().unwrap_or_default();
+    let snoozed_from = alert["relatedTo"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .find(|(_, r)| r["relation"]["parent"] == true || r["relation"]["snooze"] == true)
+        .map(|(k, _)| k.clone());
+    let original = match &snoozed_from {
+        // A snooze alert: gone once acted on.
+        Some(parent) => {
+            alerts.remove(&target);
+            parent.clone()
+        }
+        None => target.clone(),
+    };
+    // A default (a task's list's) is dismissed as an alert of its own
+    // with the same key (§5.1).
+    let base = alerts.get(&original).cloned().or_else(|| {
+        times
+            .iter()
+            .find(|(k, ..)| *k == original)
+            .map(|(_, a, _)| a.clone())
+    });
+    if let Some(mut a) = base {
+        a["acknowledged"] = json!(stamp_utc(now));
+        alerts.insert(original.clone(), a);
+    }
+    if let Some((until, new_key)) = snooze {
+        alerts.retain(|_, a| {
+            !a["relatedTo"]
+                .as_object()
+                .is_some_and(|r| r.contains_key(&original))
+        });
+        let mut relation = json!({ "parent": true });
+        if task {
+            relation["snooze"] = json!(true);
+        }
+        alerts.insert(
+            new_key,
+            json!({
+                "@type": "Alert",
+                "trigger": { "@type": "AbsoluteTrigger", "when": stamp_utc(until) },
+                "action": "display",
+                "relatedTo": { original.clone(): { "@type": "Relation", "relation": relation } },
+            }),
+        );
+    }
+    let v = s.call_one(
+        &format!("{kind}/set"),
+        json!({ "accountId": account, "update": { raw: { "alerts": alerts } } }),
+    )?;
+    if let Some(e) = v["notUpdated"].get(raw) {
+        bail!(t!(
+            "sync-jscal-the-server-didnt-change-the-event",
+            error = e["description"]
+                .as_str()
+                .or(e["type"].as_str())
+                .unwrap_or_default()
+        ));
+    }
+    Ok(true)
 }
 
 /// The events of `calendars` (ids) overlapping `from`..`to`, with
@@ -1873,8 +2132,9 @@ fn save_event_in(
 ///   reminders that are unchanged keep their entry (`acknowledged`…).
 ///
 /// Everything else (links, virtualLocations, localizations, timeZones,
-/// freeBusyStatus, privacy, color, keywords, categories…) isn't sent at
-/// all, so the server keeps it as it is.
+/// privacy, color, keywords, categories…) isn't sent at all, so the
+/// server keeps it as it is; freeBusyStatus only where the event says
+/// TRANSP.
 fn keep_unmodelled(props: &mut Map<String, Value>, current: &Value, event: &ical::Event) {
     // Locations.
     if let (Some(Value::Object(new)), Some(old)) =
@@ -4290,6 +4550,32 @@ fn signed_duration(text: &str) -> Option<i64> {
 /// relative to a time the task doesn't have.
 fn task_alarms(v: &Value, lists: &[JmapTaskList], due: Option<i64>) -> Vec<i64> {
     let Some(due) = due else { return Vec::new() };
+    let own = v["alerts"].as_object();
+    let mut out = Vec::new();
+    for (id, a, at) in task_alert_times(v, lists, Some(due)) {
+        // Dismissed: on the alert, or for a default, on the task's own
+        // alert of the same id.
+        let acknowledged = alert_acknowledged(&a)
+            .or_else(|| own.and_then(|o| o.get(&id)).and_then(alert_acknowledged));
+        if acknowledged.is_some_and(|ack| ack >= at) {
+            continue;
+        }
+        let before = due - at;
+        if !out.contains(&before) {
+            out.push(before);
+        }
+    }
+    out
+}
+/// A task's display alerts in effect (its own, or its lists' defaults
+/// with the snoozes of them, §5.1), each with its key and when it goes
+/// off, for a task due at `due`.
+fn task_alert_times(
+    v: &Value,
+    lists: &[JmapTaskList],
+    due: Option<i64>,
+) -> Vec<(String, Value, i64)> {
+    let Some(due) = due else { return Vec::new() };
     let start = v["start"].as_str().and_then(|s| TaskClock::of(v).read(s));
     let own = v["alerts"].as_object();
     let mut alerts: Vec<(String, Value)> = Vec::new();
@@ -4333,7 +4619,7 @@ fn task_alarms(v: &Value, lists: &[JmapTaskList], due: Option<i64>) -> Vec<i64> 
         );
     }
     let mut out = Vec::new();
-    for (id, a) in alerts {
+    for (id, a) in alerts.into_iter().take(MAX_ALERTS) {
         if a["action"].as_str().is_some_and(|k| k != "display") {
             continue;
         }
@@ -4354,23 +4640,8 @@ fn task_alarms(v: &Value, lists: &[JmapTaskList], due: Option<i64>) -> Vec<i64> 
             }
             _ => None,
         };
-        let Some(at) = at else { continue };
-        // Dismissed: on the alert, or for a default, on the task's own
-        // alert of the same id.
-        let acknowledged = a["acknowledged"]
-            .as_str()
-            .or_else(|| {
-                own.and_then(|o| o.get(&id))
-                    .and_then(|o| o["acknowledged"].as_str())
-            })
-            .and_then(|w| DateTime::parse_from_rfc3339(w).ok())
-            .map(|w| w.timestamp());
-        if acknowledged.is_some_and(|ack| ack >= at) {
-            continue;
-        }
-        let before = due - at;
-        if !out.contains(&before) {
-            out.push(before);
+        if let Some(at) = at {
+            out.push((id, a, at));
         }
     }
     out
@@ -5605,6 +5876,33 @@ mod tests {
         assert_eq!(offsets, ["-PT10M", "PT5M"]);
     }
 
+    /// RFC 9074 as JSCalendar has it: an alert's key is its UID, its
+    /// `acknowledged` when it was dismissed, and alerts that aren't plain
+    /// reminders (at a time, a snooze of another) are VALARMs that go off.
+    #[test]
+    fn alerts_keep_their_keys_dismissals_and_snoozes() {
+        let v = json!({
+            "@type": "Event", "uid": "a@x", "start": "2026-11-24T10:00:00", "timeZone": "Etc/UTC", "duration": "PT1H",
+            "alerts": {
+                "ten": { "@type": "Alert", "acknowledged": "2026-11-24T09:51:00Z", "trigger": { "@type": "OffsetTrigger", "offset": "-PT10M" } },
+                "later": { "@type": "Alert", "trigger": { "@type": "AbsoluteTrigger", "when": "2026-11-24T09:55:00Z" },
+                    "relatedTo": { "ten": { "@type": "Relation", "relation": { "parent": true } } } },
+            },
+        });
+        let e = from_jscalendar(&v).unwrap();
+        let state = e.alarm_state(600).unwrap();
+        assert_eq!(state.uid, "ten");
+        assert!(state.acknowledged.is_some());
+        let snooze = e
+            .reminders()
+            .into_iter()
+            .find(|a| a.uid == "later")
+            .unwrap();
+        assert_eq!(snooze.snooze_of, "ten");
+        let fires: Vec<i64> = e.firings(&e.kept).iter().map(|f| f.at).collect();
+        assert_eq!(fires, [e.start - 300]);
+    }
+
     /// An edit keeps what Picacho doesn't model (RFC 8984): other alerts,
     /// later recurrence rules and the first rule's own fields, other
     /// locations and their details, and overrides' other properties.
@@ -5936,5 +6234,31 @@ mod tests {
         assert_eq!(hrefs(known_in(&known, "u1", "u1")), ["jmap:K1"]);
         assert_eq!(hrefs(known_in(&known, "u4", "u1")), ["jmap:u4:K1"]);
         assert!(known_in(&known, "u6", "u1").is_empty());
+    }
+
+    /// RFC 8984: freeBusyStatus is TRANSP, excludedRecurrenceRules are
+    /// EXRULEs; an event's TRANSP is sent as freeBusyStatus.
+    #[test]
+    fn free_busy_status_and_excluded_rules_are_read() {
+        let v = json!({
+            "@type": "Event",
+            "uid": "x",
+            "start": "2026-12-01T09:00:00",
+            "timeZone": "Europe/Berlin",
+            "duration": "PT1H",
+            "freeBusyStatus": "free",
+            "recurrenceRules": [{"@type": "RecurrenceRule", "frequency": "daily"}],
+            "excludedRecurrenceRules": [{"@type": "RecurrenceRule", "frequency": "weekly", "byDay": [{"@type": "NDay", "day": "sa"}]}],
+        });
+        let e = from_jscalendar(&v).unwrap();
+        assert_eq!(e.transparency(), Some(true));
+        assert_eq!(e.exrules.len(), 1);
+        assert!(e.exrules[0].contains("FREQ=WEEKLY"));
+        let p = to_jscalendar(&e, &[]);
+        assert_eq!(p["freeBusyStatus"], "free");
+        let plain =
+            from_jscalendar(&json!({"@type": "Event", "uid": "y", "start": "2026-12-01T09:00:00"}))
+                .unwrap();
+        assert!(!to_jscalendar(&plain, &[]).contains_key("freeBusyStatus"));
     }
 }

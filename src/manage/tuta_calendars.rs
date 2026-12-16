@@ -1,10 +1,44 @@
 //! Tuta's calendar settings Picacho keeps up with (`sync/tuta/calendars.rs`):
 //! calendars subscribed to by address, copied into Tuta as its apps copy
 //! them (every `COPY_EVERY`, only what changed: each event's digest as
-//! last copied is kept on this device), and each calendar's default
-//! reminders.
+//! last copied is kept on this device), each calendar's default
+//! reminders, and invitations to other people's calendars, answered here.
 use super::*;
-use crate::sync::tuta::calendars::{GroupSetting, MAX_DEFAULT_ALARMS};
+use crate::sync::tuta::calendars::{GroupSetting, MAX_DEFAULT_ALARMS, ReceivedInvitation};
+
+/// The invitations to calendars the source's Tuta account hasn't
+/// answered, as last read (`CalendarInvitation`s; never their keys).
+pub(super) const INVITATIONS: &str = "calendar_tuta_invitations";
+
+/// An invitation to someone else's Tuta calendar, as Settings lists it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CalendarInvitation {
+    /// Its id at Tuta (`list/element`).
+    pub id: String,
+    /// The calendar's name, as its owner gave it.
+    pub name: String,
+    /// Who invited the account: their name, else their address.
+    pub from: String,
+    pub address: String,
+    /// What accepting gives.
+    pub access: crate::sync::dav::Access,
+}
+
+impl From<ReceivedInvitation> for CalendarInvitation {
+    fn from(i: ReceivedInvitation) -> Self {
+        Self {
+            id: crate::sync::tuta::mail_key(&i.id),
+            from: if i.inviter_name.is_empty() {
+                i.inviter_address.clone()
+            } else {
+                i.inviter_name
+            },
+            address: i.inviter_address,
+            name: i.name,
+            access: tuta_access(i.capability),
+        }
+    }
+}
 
 /// Where a subscribed calendar's copying is kept, by account and calendar.
 const SUBSCRIPTION: &str = "tuta_subscription:";
@@ -190,10 +224,26 @@ impl Backend {
         self.sync_calendar()
     }
     /// Calendar `href`'s default reminders (seconds before the start), where
-    /// its server keeps them (Tuta).
+    /// its server keeps them (Tuta; a CalDAV server's
+    /// `default-alarm-vevent-datetime`, for events at a time).
     pub fn set_calendar_default_alarms(&self, href: &str, alarms: &[i64]) -> Result<()> {
         if let Some(id) = self.route_calendar(href) {
             return self.in_calendar_source(&id, || self.set_calendar_default_alarms(href, alarms));
+        }
+        if let Some(server) = self.calendar_server().filter(|s| s.dav())
+            && self
+                .calendars()
+                .iter()
+                .any(|c| c.href == href && c.keeps_default_alarms)
+        {
+            caldav::set_default_alarms(
+                &server,
+                &self.calendar_password()?,
+                self.calendar_tls(&server)?,
+                href,
+                alarms,
+            )?;
+            return self.sync_calendar().map(|_| ());
         }
         ensure!(
             alarms.len() <= MAX_DEFAULT_ALARMS,
@@ -205,6 +255,82 @@ impl Backend {
             .with_context(|| t!("manage-calendar-not-a-tuta-calendar"))?;
         self.with_tuta_locked(&a, |s| s.set_default_alarms(group, alarms))?;
         self.sync_calendar().map(|_| ())
+    }
+    /// Calendar `href`'s default reminders for all-day events (seconds
+    /// before the day starts), where its CalDAV server keeps them
+    /// (`default-alarm-vevent-date`).
+    pub fn set_calendar_default_all_day_alarms(&self, href: &str, alarms: &[i64]) -> Result<()> {
+        if let Some(id) = self.route_calendar(href) {
+            return self.in_calendar_source(&id, || {
+                self.set_calendar_default_all_day_alarms(href, alarms)
+            });
+        }
+        let server = self
+            .calendar_server()
+            .filter(|s| s.dav())
+            .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
+        ensure!(
+            self.calendars()
+                .iter()
+                .any(|c| c.href == href && c.keeps_default_alarms),
+            t!("manage-calendar-this-calendar-keeps-no-default-reminders")
+        );
+        caldav::set_default_all_day_alarms(
+            &server,
+            &self.calendar_password()?,
+            self.calendar_tls(&server)?,
+            href,
+            alarms,
+        )?;
+        self.sync_calendar().map(|_| ())
+    }
+    /// Reads the invitations to calendars account `a` hasn't answered and
+    /// keeps them for Settings. A failure keeps those read before: they
+    /// are a nicety beside the calendars.
+    pub(super) fn read_tuta_invitations(&self, a: &Account) {
+        let Ok(read) = self.with_tuta_locked(a, |s| s.received_invitations()) else {
+            return;
+        };
+        let kept: Vec<CalendarInvitation> = read.into_iter().map(Into::into).collect();
+        if let Ok(json) = serde_json::to_string(&kept)
+            && self.cal_pref(INVITATIONS).as_deref() != Some(json.as_str())
+        {
+            let _ = self.set_cal_pref(INVITATIONS, &json);
+        }
+    }
+    /// The invitations to other people's Tuta calendars not answered, as
+    /// last read (with the first source's calendars).
+    pub fn tuta_calendar_invitations(&self) -> Vec<CalendarInvitation> {
+        let read = || -> Vec<CalendarInvitation> {
+            self.cal_pref(INVITATIONS)
+                .and_then(|v| serde_json::from_str(&v).ok())
+                .unwrap_or_default()
+        };
+        match self.route_first() {
+            Some(id) => self.in_calendar_source(&id, read),
+            None => read(),
+        }
+    }
+    /// Accepts (`accept`) or declines invitation `id` to a Tuta calendar;
+    /// an accepted one's calendar is read with the rest.
+    pub fn answer_tuta_calendar_invitation(&self, id: &str, accept: bool) -> Result<usize> {
+        if let Some(source) = self.route_first() {
+            return self
+                .in_calendar_source(&source, || self.answer_tuta_calendar_invitation(id, accept));
+        }
+        let parsed = crate::sync::tuta::parse_key(id)
+            .filter(|_| id.len() <= 256)
+            .with_context(|| t!("manage-calendar-tuta-invitation-gone"))?;
+        let a = self.tuta_calendar_account()?;
+        let found = self.with_tuta_locked(&a, |s| s.answer_invitation(&parsed, accept))?;
+        // Answered, or gone: off the list at once, whether or not reading
+        // again works.
+        let mut kept = self.tuta_calendar_invitations();
+        kept.retain(|i| i.id != id);
+        self.set_cal_pref(INVITATIONS, &serde_json::to_string(&kept)?)?;
+        let read = self.sync_calendar();
+        ensure!(found, t!("manage-calendar-tuta-invitation-gone"));
+        read
     }
     /// Forgets account `id`'s subscribed calendars' copying (it is removed).
     pub(crate) fn forget_tuta_subscriptions(&self, id: &str) {

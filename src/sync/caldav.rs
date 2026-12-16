@@ -4,14 +4,21 @@
 use crate::sync::{dav, ical, jcal, tzdist};
 use anyhow::{Context, Result, bail, ensure};
 
+mod expansion;
 mod journal;
+pub mod proxy;
 mod share;
 pub use journal::{
-    Journal, JournalRead, MAX_ENTRIES as MAX_JOURNAL_ENTRIES, create_notebook, delete_journal,
-    journal_notebooks, parse as parse_journal, read_journals, save_journal,
-    to_text as journal_text,
+    Journal, JournalRead, MAX_ENTRIES as MAX_JOURNAL_ENTRIES, Occurrence as JournalOccurrence,
+    create_notebook, delete_journal, journal_notebooks, occurrences as journal_occurrences,
+    parse as parse_journal, read_journals, repeat_rule as journal_repeat_rule, save_journal,
+    to_text as journal_text, with_occurrence as journal_with_occurrence,
 };
-pub use share::{Share, availability, find_people, set_availability, share, shares};
+pub use share::{
+    Share, answer_invitation, availability, find_people, invitations, set_availability, share,
+    shares,
+};
+pub(crate) use share::{answer_at, collection_shares, invitations_at, share_collection};
 
 /// Where and how to reach a CalDAV server.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -165,18 +172,54 @@ pub struct Calendar {
     /// (Google's below `owner`, Microsoft 365's without `canShare`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_sharing: bool,
+    /// Someone else's, shared with the account by invitation (Tuta's):
+    /// deleting it leaves it, and it stays its owner's.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub joined: bool,
     /// Left out of free/busy by its owner (RFC 6638 §9.1
     /// `schedule-calendar-transp`): its events don't make the account busy.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub transparent: bool,
     /// Reminders new events in it start with (seconds before the start),
-    /// where the server keeps them for the calendar (Tuta's).
+    /// where the server keeps them for the calendar (Tuta's; a CalDAV
+    /// server's `default-alarm-vevent-datetime`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub default_alarms: Vec<i64>,
+    /// New all-day events' (`default-alarm-vevent-date`): seconds before
+    /// their day starts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub default_all_day_alarms: Vec<i64>,
+    /// The CalDAV server keeps its default reminders (draft-daboo-valarm-
+    /// extensions §11): they can be changed there, and stand in for those
+    /// its events were given as defaults (`DEFAULT-ALARM`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keeps_default_alarms: bool,
     /// The address its events are copied from, for a calendar subscribed
     /// to on the server (Tuta's); read-only here.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub subscribed_from: String,
+    /// Someone else's that the account is a delegate of (calendar proxy):
+    /// their principal. Used as they let it be; never renamed, deleted or
+    /// shared from here.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub delegated_by: String,
+    /// Where the account's apps list it (Apple's `calendar-order`), lowest
+    /// first; `None` where the server doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<i64>,
+    /// The server answered a query asking it to expand repeats (RFC 4791
+    /// §9.6.5 `expand`) with them unexpanded, or refused it: not asked
+    /// again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_expand: bool,
+    /// The server refused a query asking for only the changed occurrences
+    /// in a range (§9.6.6 `limit-recurrence-set`): not asked again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_limit_set: bool,
+    /// What its owner says it's for (`calendar-description`, RFC 4791
+    /// §5.2.1), where it says.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
 }
 fn is_unlimited(l: &dav::CalendarLimits) -> bool {
     *l == dav::CalendarLimits::default()
@@ -202,6 +245,16 @@ pub struct Stored {
     /// edit is refused only for a change that matters.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub schedule_tag: String,
+}
+
+/// The calendar server's DAV client, for what works on any collection
+/// (WebDAV Push, `dav::push`).
+pub fn dav_client(
+    server: &Server,
+    password: &str,
+    tls: crate::sync::trust::Tls,
+) -> Result<dav::Client> {
+    client(server, password, tls)
 }
 
 fn client(server: &Server, password: &str, tls: crate::sync::trust::Tls) -> Result<dav::Client> {
@@ -258,7 +311,7 @@ pub fn calendars(
     tls: crate::sync::trust::Tls,
 ) -> Result<Vec<Calendar>> {
     let c = client(server, password, tls)?;
-    Ok(dav::discover(
+    let mut cals: Vec<Calendar> = dav::discover(
         &c,
         &server.url,
         "caldav",
@@ -267,14 +320,32 @@ pub fn calendars(
         dav::CALDAV,
     )?
     .into_iter()
-    // Calendars for tasks or notes only have no events to show or take,
-    // nor those that take neither iCalendar 2.0 nor its JSON or XML form
-    // (RFC 4791 §5.2.4, RFC 7265, RFC 6321).
-    .filter(|c| {
-        (c.components.is_empty() || c.components.iter().any(|k| k == "VEVENT" || k == "VTODO"))
-            && data_type_of(&c.limits).is_some()
-    })
-    .map(|c| Calendar {
+    .filter(shows_items)
+    .map(from_collection)
+    .collect();
+    in_order(&mut cals);
+    Ok(cals)
+}
+
+/// Calendars in the order the account's apps list them (Apple's
+/// `calendar-order`, lowest first), those without one after them as the
+/// server listed them.
+pub fn in_order(cals: &mut [Calendar]) {
+    cals.sort_by_key(|c| (c.order.is_none(), c.order));
+}
+
+/// Calendars for tasks or notes only have no events to show or take, nor
+/// those that take neither iCalendar 2.0 nor its JSON or XML form (RFC 4791
+/// §5.2.4, RFC 7265, RFC 6321).
+fn shows_items(c: &dav::Collection) -> bool {
+    (c.components.is_empty() || c.components.iter().any(|k| k == "VEVENT" || k == "VTODO"))
+        && data_type_of(&c.limits).is_some()
+}
+
+/// A calendar as the server described it. One shared with the account is
+/// its owner's: left rather than deleted, and not shared on.
+fn from_collection(c: dav::Collection) -> Calendar {
+    Calendar {
         data_type: data_type_of(&c.limits).unwrap_or_default().to_owned(),
         add_member: c
             .add_member
@@ -295,12 +366,30 @@ pub fn calendars(
         max_size: c.max_size,
         limits: c.limits,
         primary: false,
-        no_sharing: false,
+        no_sharing: c.shared_in,
+        joined: c.shared_in,
         transparent: c.transparent,
-        default_alarms: Vec::new(),
+        default_alarms: c
+            .default_alarms
+            .timed
+            .as_deref()
+            .map(ical::alarms::default_alarms_in)
+            .unwrap_or_default(),
+        default_all_day_alarms: c
+            .default_alarms
+            .all_day
+            .as_deref()
+            .map(ical::alarms::default_alarms_in)
+            .unwrap_or_default(),
+        keeps_default_alarms: c.default_alarms.timed.is_some()
+            || c.default_alarms.all_day.is_some(),
         subscribed_from: String::new(),
-    })
-    .collect())
+        delegated_by: String::new(),
+        order: c.order,
+        no_expand: false,
+        no_limit_set: false,
+        description: c.description,
+    }
 }
 
 /// The form a calendar's data is read and written in: iCalendar text
@@ -523,12 +612,41 @@ pub fn sort_tasks(tasks: &mut [Stored]) {
     });
 }
 
-/// A resource's task (VTODO), if it holds one.
+/// The task (VTODO) in a calendar object, if it holds one, as `stored_task`
+/// shows it, with its changed occurrences.
+pub fn task_of(data: &str) -> Option<(ical::Event, Vec<ical::Event>)> {
+    let mut all = ical::parse_tasks(data);
+    let at = all
+        .iter()
+        .position(|e| e.recurrence_id.is_none())
+        .unwrap_or(0);
+    if at >= all.len() {
+        return None;
+    }
+    let series = all.remove(at);
+    if !ical::task_repeats(&series) {
+        return Some((series, Vec::new()));
+    }
+    let overrides: Vec<ical::Event> = all
+        .into_iter()
+        .filter(|o| o.recurrence_id.is_some() && o.uid == series.uid)
+        .collect();
+    let now = chrono::Utc::now().timestamp();
+    let event = ical::task_occurrence(&series, &overrides, now).unwrap_or(ical::Event {
+        completed: true,
+        ..series
+    });
+    Some((event, overrides))
+}
+
+/// A resource's task (VTODO), if it holds one. A repeating task is its
+/// occurrence to do now (`ical::task_occurrence`), its changed occurrences
+/// beside it; one with every occurrence finished is done.
 fn stored_task(cal: &str, resource: dav::Resource) -> Option<Stored> {
-    let event = ical::parse_tasks(&resource.data).into_iter().next()?;
+    let (event, overrides) = task_of(&resource.data)?;
     Some(Stored {
         event,
-        overrides: Vec::new(),
+        overrides,
         calendar: cal.to_owned(),
         href: resource.href.to_string(),
         etag: resource.etag,
@@ -780,10 +898,19 @@ pub fn sync(
             continue;
         }
         let href = url::Url::parse(&cal.href)?;
-        let before = previous
-            .iter()
-            .find(|p| p.href == cal.href)
-            .filter(|p| p.read_until >= to);
+        let last = previous.iter().find(|p| p.href == cal.href);
+        // What the server refused before isn't asked again.
+        let mut cal = Calendar {
+            no_expand: cal.no_expand || last.is_some_and(|p| p.no_expand),
+            no_limit_set: cal.no_limit_set || last.is_some_and(|p| p.no_limit_set),
+            ..cal.clone()
+        };
+        // A calendar that may be written now but was read with only some
+        // changed occurrences (`expansion::limits`) is read whole: what's
+        // written back must keep them all.
+        let before = last
+            .filter(|p| p.read_until >= to)
+            .filter(|p| !cal.writable || p.writable || p.no_limit_set);
         let kept_events: Vec<&Stored> = known.iter().filter(|s| s.calendar == cal.href).collect();
         let collection = dav::Collection {
             href: href.clone(),
@@ -800,11 +927,38 @@ pub fn sync(
             timezone_id: String::new(),
             address_types: Vec::new(),
             transparent: false,
+            default_alarms: Default::default(),
+            shared_in: false,
+            order: None,
+            directory: false,
+            description: String::new(),
         };
         // RFC 4791 §5.2.6–§5.2.7: a time range outside the calendar's
         // dates is refused (min-date-time, max-date-time).
         let (q_from, q_to) = cal.limits.clamp(from, to + MARGIN);
-        let query = query_for(cal, &range_query(q_from, q_to));
+        let limit = expansion::limit_range(&cal, q_from);
+        // Asked with `limit-recurrence-set` until the server refuses it.
+        let limited = std::cell::Cell::new(expansion::limits(&cal));
+        let element = |limited: bool| {
+            expansion::data_element(
+                &cal,
+                &if limited {
+                    expansion::limit_element(limit)
+                } else {
+                    String::new()
+                },
+            )
+        };
+        let range = range_query(q_from, q_to);
+        let ask = |run: &dyn Fn(&str) -> Result<Vec<dav::Resource>>| {
+            if limited.get() {
+                match run(&element(true)) {
+                    Err(e) if expansion::refused(&e) => limited.set(false),
+                    other => return other,
+                }
+            }
+            run(&element(false))
+        };
         let read = dav::read_collection(
             &c,
             &collection,
@@ -813,30 +967,50 @@ pub fn sync(
                 .iter()
                 .map(|s| (s.href.clone(), s.etag.clone()))
                 .collect::<Vec<_>>(),
-            |c| c.list(&href, &query, "calendar-data"),
+            |c| {
+                ask(&|data: &str| {
+                    let query = range.replace("<c:calendar-data/>", data);
+                    c.list(&href, &query, "calendar-data")
+                })
+            },
             |c, hrefs| {
-                c.multiget_as(
-                    &href,
-                    "calendar-multiget",
-                    dav::CALDAV,
-                    "calendar-data",
-                    &cal.data_type,
-                    hrefs,
-                )
+                ask(&|data: &str| {
+                    c.multiget_element(
+                        &href,
+                        "calendar-multiget",
+                        dav::CALDAV,
+                        "calendar-data",
+                        data,
+                        hrefs,
+                    )
+                })
             },
         )?;
+        if expansion::limits(&cal) && !limited.get() {
+            cal.no_limit_set = true;
+        }
         let whole = read.whole;
-        out.extend(
-            kept_events
-                .into_iter()
-                .filter(|s| read.kept.contains(&s.href))
-                .cloned(),
-        );
-        out.extend(
-            read.fetched
-                .into_iter()
-                .filter_map(|r| stored(&cal.href, zones.prepare(cal, r))),
-        );
+        let mut events: Vec<Stored> = kept_events
+            .into_iter()
+            .filter(|s| read.kept.contains(&s.href))
+            .cloned()
+            .collect();
+        let mut fetched: Vec<Stored> = read
+            .fetched
+            .into_iter()
+            .filter_map(|r| stored(&cal.href, zones.prepare(&cal, r)))
+            .collect();
+        if limited.get() {
+            expansion::mark_limited(&mut fetched, limit);
+        }
+        events.extend(fetched);
+        // Series no expander here reads, expanded by the server.
+        if !cal.no_expand
+            && !expansion::expand_series(&c, &zones, &cal, &mut events, (q_from, q_to))
+        {
+            cal.no_expand = true;
+        }
+        out.extend(events);
         cals.push(Calendar {
             state: read.state,
             read_until: if whole {
@@ -844,7 +1018,7 @@ pub fn sync(
             } else {
                 before.map_or(0, |p| p.read_until)
             },
-            ..cal.clone()
+            ..cal
         });
     }
     out.sort_by_key(|s| s.event.start);
@@ -875,7 +1049,19 @@ pub fn create_calendar(
             .is_ok_and(|classes| classes.iter().any(|k| k == "calendar-no-timezone"));
     }
     c.make_collection_with(&href, true, name, color, &setup)?;
+    // Listed after the others in apps that keep an order. Set apart from
+    // MKCALENDAR, which fails whole where one property is refused: a
+    // server that won't keep it has the calendar all the same.
+    if let Some(order) = setup.order {
+        let _ = c.set_property_text(
+            &href,
+            "calendar-order",
+            "http://apple.com/ns/ical/",
+            Some(&order.to_string()),
+        );
+    }
     Ok(Calendar {
+        order: setup.order,
         href: href.to_string(),
         name: name.to_owned(),
         writable: true,
@@ -977,8 +1163,9 @@ pub fn save(
         url::Url::parse(&stored.href)?
     };
     let text = if stored.event.task {
-        // Changed in place, keeping what other apps set on it.
-        ical::task_to_store(&stored.event)
+        // Changed in place, keeping what other apps set on it; a
+        // repeating one's occurrence in its own override.
+        ical::tasks_to_store(&stored.event, &stored.overrides)
     } else if stored.overrides.is_empty() {
         ical::to_store(&stored.event)
     } else {
@@ -1004,6 +1191,9 @@ pub fn save(
     }
     // A calendar taking only jCal or xCal (RFC 7265, RFC 6321) is
     // written in that form.
+    // A task is read back from what was written, where the server doesn't
+    // send it: a repeating one's occurrence to do may be another now.
+    let written_text = stored.event.task.then(|| text.clone());
     let (content_type, body) = if data_type.is_empty() {
         ("text/calendar; charset=utf-8", text)
     } else {
@@ -1039,6 +1229,9 @@ pub fn save(
     let kept = written.stored.as_deref().and_then(|data| {
         let data = jcal::to_text(content_type, data).ok()?;
         stored_any(calendar, &href, &data, stored.event.task)
+    });
+    let kept = kept.or_else(|| {
+        written_text.and_then(|text| stored_any(calendar, &href, &text, stored.event.task))
     });
     let (event, overrides) = match kept {
         Some((event, overrides)) => (event, overrides),
@@ -1096,6 +1289,53 @@ pub fn rename_calendar(
         t!("sync-caldav-give-the-calendar-a-name")
     );
     client(server, password, tls)?.rename_collection(&url::Url::parse(href)?, name.trim(), color)
+}
+
+/// The most default reminders a calendar keeps.
+pub const MAX_DEFAULT_ALARMS: usize = 10;
+
+/// Sets the reminders the server gives new events at a time in calendar
+/// `href` (`default-alarm-vevent-datetime`, draft-daboo-valarm-extensions
+/// §11.1): `alarms` in seconds before the start; none for none.
+pub fn set_default_alarms(
+    server: &Server,
+    password: &str,
+    tls: crate::sync::trust::Tls,
+    href: &str,
+    alarms: &[i64],
+) -> Result<()> {
+    ensure!(
+        alarms.len() <= MAX_DEFAULT_ALARMS,
+        t!("sync-tuta-too-many-reminders")
+    );
+    client(server, password, tls)?.set_property_text(
+        &url::Url::parse(href)?,
+        "default-alarm-vevent-datetime",
+        dav::CALDAV,
+        Some(&ical::alarms::default_alarms_text(alarms)),
+    )
+}
+
+/// Sets the reminders the server gives new all-day events in calendar
+/// `href` (`default-alarm-vevent-date`, §11.1): `alarms` in seconds before
+/// the day starts (negative: after midnight, on the day); none for none.
+pub fn set_default_all_day_alarms(
+    server: &Server,
+    password: &str,
+    tls: crate::sync::trust::Tls,
+    href: &str,
+    alarms: &[i64],
+) -> Result<()> {
+    ensure!(
+        alarms.len() <= MAX_DEFAULT_ALARMS,
+        t!("sync-tuta-too-many-reminders")
+    );
+    client(server, password, tls)?.set_property_text(
+        &url::Url::parse(href)?,
+        "default-alarm-vevent-date",
+        dav::CALDAV,
+        Some(&ical::alarms::default_alarms_text(alarms)),
+    )
 }
 
 /// Deletes a calendar and its events from the server.
@@ -1375,213 +1615,19 @@ pub fn move_event(
 /// Whether the server at `url` binds (RFC 5842 §8.1), asked once per
 /// server in a run.
 fn binds(c: &dav::Client, url: &url::Url) -> bool {
-    classes(c, url).is_some_and(|k| k.iter().any(|c| c == "bind"))
-}
-
-/// The compliance classes of the server at `url` (its DAV header), asked
-/// once per server in a run; `None` where it couldn't be asked (asked
-/// again next time).
-fn classes(c: &dav::Client, url: &url::Url) -> Option<Vec<String>> {
-    use std::collections::HashMap;
-    use std::sync::{LazyLock, Mutex};
-    /// The most servers remembered: past them, all are asked again.
-    const MOST: usize = 64;
-    static KNOWN: LazyLock<Mutex<HashMap<String, Vec<String>>>> = LazyLock::new(Default::default);
-    let origin = url.origin().ascii_serialization();
-    if let Some(known) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).get(&origin) {
-        return Some(known.clone());
-    }
-    let found = c.compliance(url).ok()?;
-    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
-    if known.len() >= MOST {
-        known.clear();
-    }
-    known.insert(origin, found.clone());
-    Some(found)
-}
-
-/// What a calendar's server lets an event's editor do besides saving it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct EditSupport {
-    /// Lock it while it's edited (RFC 4918 §18.2, class 2).
-    pub locks: bool,
-    /// Show it in more than one calendar (RFC 5842 §8.1, BIND).
-    pub binds: bool,
-}
-
-/// What the server of `calendar` lets an editor do (`EditSupport`).
-pub fn edit_support(
-    server: &Server,
-    password: &str,
-    tls: crate::sync::trust::Tls,
-    calendar: &str,
-) -> Result<EditSupport> {
-    let at = url::Url::parse(calendar)?;
-    let c = client(server, password, tls)?;
-    let found = classes(&c, &at).with_context(|| {
-        t!(
-            "sync-dav-couldnt-reach",
-            host = at.host_str().unwrap_or(t!("sync-dav-the-server"))
-        )
-    })?;
-    Ok(EditSupport {
-        locks: found.iter().any(|k| k == "2"),
-        binds: found.iter().any(|k| k == "bind"),
-    })
-}
-
-/// What locking an event while it's edited came to (`lock_event`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Locking {
-    /// Held here: requests to it submit the lock (`dav::locks`).
-    Held(dav::Lock),
-    /// Someone else holds a lock on it.
-    Taken,
-    /// The server doesn't lock it.
-    Unsupported,
-}
-
-/// Locks the event at `href` for writing while it's edited (RFC 4918
-/// §9.10) for `seconds`, `owner` telling other clients who holds it; once
-/// held, every request to it here submits the lock.
-pub fn lock_event(
-    server: &Server,
-    password: &str,
-    tls: crate::sync::trust::Tls,
-    href: &str,
-    owner: &str,
-    seconds: u32,
-) -> Result<Locking> {
-    let at = url::Url::parse(href)?;
-    let c = client(server, password, tls)?;
-    match c.lock(&at, owner, seconds) {
-        Ok(lock) => {
-            dav::locks::hold(&at, &lock.token);
-            Ok(Locking::Held(lock))
-        }
-        Err(e) if e.is::<dav::Locked>() => Ok(Locking::Taken),
-        // RFC 4918 §9.10: a resource that can't be locked.
-        Err(e)
-            if e.downcast_ref::<dav::Answered>()
-                .is_some_and(|a| matches!(a.status().as_u16(), 405 | 501)) =>
-        {
-            Ok(Locking::Unsupported)
-        }
-        Err(e) => Err(e),
-    }
-}
-
-/// Keeps the lock `token` on the event at `href` for `seconds` more,
-/// returning how long the server keeps it. A lock the server no longer
-/// has (`lock_lost`) is no longer submitted.
-pub fn refresh_event_lock(
-    server: &Server,
-    password: &str,
-    tls: crate::sync::trust::Tls,
-    href: &str,
-    token: &str,
-    seconds: u32,
-) -> Result<Option<u32>> {
-    let at = url::Url::parse(href)?;
-    let c = client(server, password, tls)?;
-    c.refresh_lock(&at, token, seconds).inspect_err(|e| {
-        if lock_lost(e) {
-            dav::locks::forget(&at, token);
-        }
-    })
-}
-
-/// Whether a lock's refresh failing says the server answered (it no longer
-/// has the lock), rather than that it couldn't be reached now or was busy
-/// (the lock may still be there, and is still submitted).
-pub fn lock_lost(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<reqwest::Error>().is_none() && !e.is::<dav::Busy>()
-}
-
-/// Releases the lock `token` on the event at `href` (RFC 4918 §9.11),
-/// which requests here stop submitting first. One the server no longer
-/// has is released already.
-pub fn unlock_event(
-    server: &Server,
-    password: &str,
-    tls: crate::sync::trust::Tls,
-    href: &str,
-    token: &str,
-) -> Result<()> {
-    let at = url::Url::parse(href)?;
-    dav::locks::forget(&at, token);
-    let c = client(server, password, tls)?;
-    match c.unlock(&at, token) {
-        Ok(()) => Ok(()),
-        Err(e)
-            if e.is::<dav::NotFound>()
-                || e.downcast_ref::<dav::Answered>()
-                    .is_some_and(|a| a.status().as_u16() == 409) =>
-        {
-            Ok(())
-        }
-        Err(e) => Err(e),
-    }
-}
-
-/// Shows the event `stored` in the calendar `target` too, on the same
-/// server (BIND, RFC 5842 §4): the same resource in both, so a change in
-/// one is the other's; nothing is copied. Returns it as listed there.
-pub fn bind_event(
-    server: &Server,
-    password: &str,
-    tls: crate::sync::trust::Tls,
-    stored: &Stored,
-    target: &str,
-) -> Result<Stored> {
-    let from = url::Url::parse(&stored.href)?;
-    let collection = url::Url::parse(target)?;
-    ensure!(
-        matches!(collection.scheme(), "https" | "http") && from.origin() == collection.origin(),
-        t!("sync-dav-a-copy-or-move-stays-on")
-    );
-    let c = client(server, password, tls)?;
-    let segment = dav::last_segment(&from)?;
-    let bound = c.bind(&collection, &segment, &from).map_err(|e| {
-        // RFC 5842 §8.1: a server that doesn't bind.
-        if e.downcast_ref::<dav::Answered>()
-            .is_some_and(|a| matches!(a.status().as_u16(), 405 | 501))
-        {
-            anyhow::anyhow!(t!("sync-caldav-this-calendar-server-cant-show-one-event"))
-        } else {
-            e
-        }
-    })?;
-    // The same resource: the same ETag, where the server doesn't say.
-    let (etag, schedule_tag) = c.etag_of(&bound).unwrap_or_default();
-    Ok(Stored {
-        calendar: target.to_owned(),
-        href: bound.to_string(),
-        etag: if etag.is_empty() {
-            stored.etag.clone()
-        } else {
-            etag
-        },
-        schedule_tag: if schedule_tag.is_empty() {
-            stored.schedule_tag.clone()
-        } else {
-            schedule_tag
-        },
-        ..stored.clone()
-    })
+    dav::edit::binds(c, url)
 }
 
 /// Whether two listings of an event (the same UID) look like bindings of
 /// one resource without asking the server: the same strong ETag, which
 /// separate copies (another resource each) don't share.
 pub fn same_version(a: &Stored, b: &Stored) -> bool {
-    !a.etag.is_empty() && !a.etag.starts_with("W/") && a.etag == b.etag
+    dav::edit::same_version(&a.etag, &b.etag)
 }
 
 /// Which of `others` (listings of `first`'s UID in other calendars) are
-/// bindings of `first`'s resource (RFC 5842), rather than separate copies:
-/// by `resource-id` (§3.1) where the server binds and says, else by
-/// `same_version`. A server that doesn't bind has no bindings.
+/// bindings of `first`'s resource (RFC 5842), rather than separate copies
+/// (`dav::edit::bindings`).
 pub fn bindings_of(
     server: &Server,
     password: &str,
@@ -1592,60 +1638,13 @@ pub fn bindings_of(
     if others.is_empty() {
         return Vec::new();
     }
-    let by_version = || others.iter().map(|o| same_version(first, o)).collect();
-    let (Ok(at), Ok(c)) = (url::Url::parse(&first.href), client(server, password, tls)) else {
-        return by_version();
-    };
-    match classes(&c, &at) {
-        Some(k) if !k.iter().any(|c| c == "bind") => return vec![false; others.len()],
-        None => return by_version(),
-        Some(_) => {}
-    }
-    let id = |s: &Stored| {
-        url::Url::parse(&s.href)
-            .ok()
-            .filter(|u| u.origin() == at.origin())
-            .and_then(|u| c.resource_id(&u).ok().flatten())
-    };
-    let Some(mine) = id(first) else {
-        return by_version();
-    };
-    others
+    let listed: Vec<(&str, &str)> = others
         .iter()
-        .map(|o| match id(o) {
-            Some(theirs) => theirs == mine,
-            None => same_version(first, o),
-        })
-        .collect()
-}
-
-/// Takes the event `stored` out of its calendar alone (UNBIND, RFC 5842
-/// §5), where it is in others too: the resource stays in those.
-pub fn unbind_event(
-    server: &Server,
-    password: &str,
-    tls: crate::sync::trust::Tls,
-    stored: &Stored,
-) -> Result<()> {
-    let at = url::Url::parse(&stored.href)?;
-    let collection = url::Url::parse(&stored.calendar)?;
-    let segment = dav::last_segment(&at)?;
-    // Listed in its calendar as that calendar's member, by that name: its
-    // address is the calendar's, and the name (as decoded, however each
-    // was encoded).
-    let decoded = |path: &str| {
-        percent_encoding::percent_decode_str(path.trim_end_matches('/'))
-            .decode_utf8_lossy()
-            .into_owned()
-    };
-    let parent = at.path().rsplit_once('/').map(|(p, _)| decoded(p));
-    ensure!(
-        at.origin() == collection.origin() && parent == Some(decoded(collection.path())),
-        t!("sync-caldav-this-event-has-no-resource-name")
-    );
-    match client(server, password, tls)?.unbind(&collection, &segment) {
-        Err(e) if e.is::<dav::NotFound>() => Ok(()),
-        done => done,
+        .map(|o| (o.href.as_str(), o.etag.as_str()))
+        .collect();
+    match client(server, password, tls) {
+        Ok(c) => dav::edit::bindings(&c, (&first.href, &first.etag), &listed),
+        Err(_) => others.iter().map(|o| same_version(first, o)).collect(),
     }
 }
 
@@ -1661,6 +1660,16 @@ pub fn delete(
     }
     client(server, password, tls)?.delete(&url::Url::parse(&stored.href)?, &stored.etag)
 }
+
+#[cfg(test)]
+#[path = "caldav/default_alarms_tests.rs"]
+mod default_alarms_tests;
+#[cfg(test)]
+#[path = "caldav/order_tests.rs"]
+mod order_tests;
+#[cfg(test)]
+#[path = "caldav/repeating_tasks_tests.rs"]
+mod repeating_tasks_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2409,6 +2418,7 @@ mod tests {
             timezone: zone.map(str::to_owned),
             timezone_by_id: false,
             components: Vec::new(),
+            order: None,
         };
         let a = create_calendar(
             &srv,

@@ -136,6 +136,27 @@ fn settings_finds_settings_on_every_page_and_opens_the_one_chosen(cx: &mut TestA
         "an account's own settings"
     );
 
+    // Each setting is in its own group, though Privacy builds every
+    // group's rows before the groups.
+    let group_of = |title: String| {
+        index
+            .iter()
+            .find(|e| e.kind == Kind::Setting && e.title == title)
+            .map(|e| e.group.clone())
+    };
+    assert_eq!(
+        group_of(t!("sender-pictures-icons").into()),
+        Some(t!("bimi-senders").into())
+    );
+    assert_eq!(
+        group_of(t!("bimi-check-senders-when-messages-open").into()),
+        Some(t!("bimi-senders").into())
+    );
+    assert_eq!(
+        group_of(t!("applock-hide-mail-outside-picacho").into()),
+        Some(t!("applock-notifications-widgets").into())
+    );
+
     // Results in place of the page, found on a page that isn't open.
     search(&view, "hide mail outside", cx);
     assert!(cx.debug_bounds("settings-page").is_none());

@@ -2793,6 +2793,7 @@ for line in sys.argv[2:]:
                 action: Some("reply".into()),
                 join: None,
                 link: None,
+                reminder: None,
             })
             .unwrap()
         );

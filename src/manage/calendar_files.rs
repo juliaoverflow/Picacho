@@ -58,8 +58,7 @@ impl Backend {
                 )
             );
             let bytes = std::fs::read(path)?;
-            let text = crate::sync::carddav::files::decode(&bytes);
-            read.extend(ical::parse(&text).events);
+            read.extend(ical::parse_file(&bytes).events);
         }
         ensure!(!read.is_empty(), t!("manage-calendar-files-no-events"));
         self.import_events(read, calendar, None)

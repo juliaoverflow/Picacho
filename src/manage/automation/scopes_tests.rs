@@ -379,8 +379,9 @@ fn mail_kept_in_memory_is_told_without_its_source() {
     let (store, dir) = temp_store();
     let proton = account(Provider::Proton, "ana@proton.me", "Proton");
     let imap = account(Provider::Imap, "ana@work.example", "Work");
-    let zero = zero_access_accounts(&[proton.clone(), imap.clone()]);
-    assert!(zero.contains(&proton.id) && !zero.contains(&imap.id));
+    let tuta = account(Provider::Tuta, "ana@tuta.com", "Tuta");
+    let zero = zero_access_accounts(&[proton.clone(), tuta.clone(), imap.clone()]);
+    assert!(zero.contains(&proton.id) && zero.contains(&tuta.id) && !zero.contains(&imap.id));
     let plain = Mail {
         id: "m1".into(),
         account: imap.id.as_str().into(),

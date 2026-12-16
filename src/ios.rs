@@ -446,7 +446,8 @@ pub fn register_categories() {
                     "title": label,
                     "destructive": *key == "trash",
                     // Reply opens Picacho to write; the others act without.
-                    "foreground": display::notify::quick_change(key).is_none(),
+                    "foreground": display::notify::quick_change(key).is_none()
+                        && !display::notify::is_reminder_action(key),
                 })).collect::<Vec<_>>(),
             })
         })
@@ -622,6 +623,34 @@ pub unsafe extern "C" fn picacho_ios_notification_action(
         // A button of a notification shown before the lock went on (or mail
         // was hidden) just opens Picacho, behind its lock.
         let quick = crate::manage::applock::quick_actions();
+        // A reminder's Dismiss or Snooze: acted on without opening
+        // Picacho, unless the lock is on (it then opens, and acts once
+        // unlocked).
+        if quick && display::notify::is_reminder_action(&action) {
+            if display::notify::window_listening() {
+                display::notify::quick(&json, &action);
+                return done.finish(true);
+            }
+            let _ = std::thread::Builder::new()
+                .name("picacho-reminder".into())
+                .spawn(move || {
+                    let acted = backend().and_then(|b| {
+                        if display::notify::locked(&b) {
+                            target.action = Some(action.clone());
+                            if let Ok(json) = serde_json::to_string(&target) {
+                                display::notify::clicked(&json);
+                            }
+                            return Ok(());
+                        }
+                        display::notify::act_on_reminder(&b, &target, &action)
+                    });
+                    if let Err(e) = &acted {
+                        log::warn!("a reminder's button couldn't act: {e:#}");
+                    }
+                    done.finish(acted.is_ok());
+                });
+            return;
+        }
         let Some(change) = display::notify::quick_change(&action).filter(|_| quick) else {
             if quick {
                 target.action = Some(action);

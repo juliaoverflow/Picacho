@@ -687,7 +687,7 @@ impl Backend {
                 } else if a.graph() {
                     self.graph_conversation(a, conversation)?
                 } else if a.tuta() {
-                    self.tuta_conversation(a, conversation)?
+                    self.tuta_conversation(a, conversation, super::server_thread::MOST)?
                 } else {
                     self.ews_conversation(a, conversation)?
                 };

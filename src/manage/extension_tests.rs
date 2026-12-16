@@ -3163,6 +3163,77 @@ fn imap_acts_as_another_identity_and_writes_metadata_as_literals() -> Result<()>
     Ok(())
 }
 
+/// RFC 5034 and RFC 4616: a POP3 account acting as another identity
+/// signs in with PLAIN carrying it, never USER/PASS (which can't); a
+/// server offering only USER is refused with nothing sent.
+#[test]
+fn pop3_acts_as_another_identity() -> Result<()> {
+    let (cert, acceptor) = tls_fixture()?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let server = std::thread::spawn(move || {
+        let mut seen = Vec::new();
+        for sasl in [true, false] {
+            let Ok((socket, _)) = listener.accept() else {
+                break;
+            };
+            socket
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut r = BufReader::new(acceptor.accept(socket).unwrap());
+            r.get_mut().write_all(b"+OK ready\r\n").unwrap();
+            let mut line = String::new();
+            while r.read_line(&mut line).unwrap_or(0) > 0 {
+                let command = line.trim_end().to_owned();
+                line.clear();
+                let reply = if command == "CAPA" {
+                    if sasl {
+                        "+OK\r\nUSER\r\nSASL PLAIN\r\nUIDL\r\n.\r\n"
+                    } else {
+                        "+OK\r\nUSER\r\nUIDL\r\n.\r\n"
+                    }
+                } else if command == "AUTH" {
+                    if sasl {
+                        "+OK\r\nPLAIN\r\n.\r\n"
+                    } else {
+                        "-ERR no SASL\r\n"
+                    }
+                } else if let Some(first) = command.strip_prefix("AUTH PLAIN ") {
+                    use base64::Engine as _;
+                    let answer = base64::engine::general_purpose::STANDARD
+                        .decode(first)
+                        .unwrap_or_default();
+                    seen.push(String::from_utf8_lossy(&answer).into_owned());
+                    "+OK signed in\r\n"
+                } else if command == "QUIT" {
+                    let _ = r.get_mut().write_all(b"+OK bye\r\n");
+                    break;
+                } else {
+                    seen.push(command.clone());
+                    "-ERR no\r\n"
+                };
+                if r.get_mut().write_all(reply.as_bytes()).is_err() {
+                    break;
+                }
+            }
+        }
+        seen
+    });
+    let (b, mut a, path) = backend(&cert)?;
+    a.provider = Provider::Pop3;
+    a.incoming_port = port;
+    a.act_as = "desk".into();
+    let mut session = b.pop_login(&a, "fixture-password")?;
+    session.quit()?;
+    let error = format!("{:#}", b.pop_login(&a, "fixture-password").err().unwrap());
+    assert!(error.contains("act as desk"), "{error}");
+    let seen = server.join().unwrap();
+    assert_eq!(seen, ["desk\0qa@example.com\0fixture-password"]);
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
 /// RFC 5464, 6785, 5257, 5466: the server's notes and what it offers;
 /// the filter run on Junk (found by its special use); a message's note;
 /// a search kept on the server; folders' notes, asked folder by folder

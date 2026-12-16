@@ -14,10 +14,16 @@
 //! - Invitations sent and not yet answered (sys#195, listed from the
 //!   calendar group's sys#228), each taken back as Tuta's apps cancel them
 //!   (`groupinvitationservice` DELETE of the receiver's invitation).
-use super::{Explained, Session, TutaError, block_on};
+//! - Invitations received (sys#1602, from the user group root's list),
+//!   accepted (`groupinvitationservice` PUT) or declined (DELETE), and
+//!   calendars shared with the user left (`membershipservice` DELETE of
+//!   their own membership), as Tuta's apps do: never `calendarservice`
+//!   DELETE, which is the owner's and deletes the calendar.
+use super::{Explained, Session, ShareCapability, TutaError, block_on, capability_of};
 use anyhow::{Context, Result, ensure};
 use safe_email_bridge::entity::Entity;
 use safe_email_bridge::ids::IdTuple;
+use safe_email_bridge::keys::GroupType;
 
 /// Group settings and their parts ({M}).
 const GROUP_SETTINGS: u64 = 979;
@@ -34,16 +40,29 @@ const SHARED_GROUP: u64 = 203;
 const INVITEE: u64 = 1600;
 const CAPABILITY: u64 = 1601;
 const RECEIVED_INVITATION: u64 = 1617;
+/// Invitations received: the user group root (sys#1618) lists them
+/// (sys#1602), each with its shared group, the group's key and its version,
+/// names, capability and group type.
+const USER_GROUP_ROOT: u64 = 1618;
+const ROOT_INVITATIONS: u64 = 1624;
+const RECEIVED_TYPE: u64 = 1602;
+const R_SHARED_GROUP: u64 = 1615;
+const R_GROUP_KEY: u64 = 1609;
+const R_GROUP_KEY_VERSION: u64 = 2280;
+const R_GROUP_NAME: u64 = 1610;
+const R_INVITER_ADDRESS: u64 = 1611;
+const R_INVITER_NAME: u64 = 1612;
+const R_INVITEE_ADDRESS: u64 = 1613;
+const R_CAPABILITY: u64 = 1614;
+const R_GROUP_TYPE: u64 = 1868;
 /// The most default reminders a calendar keeps, and invitations listed.
 pub const MAX_DEFAULT_ALARMS: usize = 10;
-const MAX_INVITATIONS: usize = 200;
+pub const MAX_INVITATIONS: usize = 200;
 /// The longest name and address kept.
-const MAX_NAME: usize = 256;
+pub const MAX_NAME: usize = 256;
 const MAX_URL: usize = 4096;
 /// The most events a subscribed calendar copies.
 pub const MAX_EXTERNAL_EVENTS: usize = 5000;
-/// What Tuta's capability says of an invitation: read only (else write).
-const READ_ONLY: u64 = 0;
 
 /// What the user's settings keep of one calendar.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -64,7 +83,63 @@ pub struct GroupSetting {
 pub struct SentInvitation {
     pub id: IdTuple,
     pub address: String,
-    pub writes: bool,
+    pub capability: ShareCapability,
+}
+
+/// An invitation to someone else's calendar, received and not answered.
+/// Its key stays in the session: answering reads it again.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReceivedInvitation {
+    pub id: IdTuple,
+    /// The calendar's group.
+    pub group: String,
+    /// The calendar's name, as its owner gave it.
+    pub name: String,
+    pub inviter_address: String,
+    pub inviter_name: String,
+    pub capability: ShareCapability,
+}
+
+/// Text another Tuta user wrote, as shown here: without control or
+/// direction-changing characters (which could make a name read as
+/// another), trimmed, at most `most` bytes cut at a character.
+pub fn shown_text(text: &str, most: usize) -> String {
+    let clean: String = text
+        .chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+        })
+        .collect();
+    let clean = clean.trim();
+    let mut end = clean.len().min(most);
+    while !clean.is_char_boundary(end) {
+        end -= 1;
+    }
+    clean[..end].trim_end().to_owned()
+}
+
+/// An invitation to a group of `kind` (calendars, contact lists; templates
+/// are shared the same way).
+fn to_a(i: &safe_email_bridge::groups::ReceivedInvitation, kind: GroupType) -> bool {
+    i.group_type == Some(kind) && !i.shared_group.is_empty()
+}
+
+fn received_of(
+    i: safe_email_bridge::groups::ReceivedInvitation,
+    kind: GroupType,
+) -> Option<ReceivedInvitation> {
+    if !to_a(&i, kind) {
+        return None;
+    }
+    Some(ReceivedInvitation {
+        id: i.id,
+        group: i.shared_group,
+        name: shown_text(&i.shared_group_name, MAX_NAME),
+        inviter_address: shown_text(&i.inviter_address, MAX_NAME),
+        inviter_name: shown_text(&i.inviter_name, MAX_NAME),
+        capability: i.capability.unwrap_or(ShareCapability::Read),
+    })
 }
 
 /// A reminder (seconds before) as Tuta writes it: the largest whole unit.
@@ -252,7 +327,7 @@ impl Session {
                         Some(SentInvitation {
                             id,
                             address,
-                            writes: i.unsigned(CAPABILITY).unwrap_or(READ_ONLY) != READ_ONLY,
+                            capability: capability_of(i.unsigned(CAPABILITY)),
                         })
                     })
                     .take(MAX_INVITATIONS)
@@ -289,6 +364,160 @@ impl Session {
             safe_email_bridge::groups::GroupClient::new(&self.ctx.entities)
                 .decline(&received)
                 .await
+        })
+        .explained()
+    }
+    /// The invitations to other people's calendars the user hasn't
+    /// answered, at most `MAX_INVITATIONS`.
+    pub fn received_invitations(&self) -> Result<Vec<ReceivedInvitation>> {
+        self.received_of_kind(GroupType::Calendar)
+    }
+    /// The invitations to other people's contact lists the user hasn't
+    /// answered, at most `MAX_INVITATIONS`.
+    pub fn received_list_invitations(&self) -> Result<Vec<ReceivedInvitation>> {
+        self.received_of_kind(GroupType::ContactList)
+    }
+    fn received_of_kind(&self, kind: GroupType) -> Result<Vec<ReceivedInvitation>> {
+        Ok(self
+            .received()?
+            .into_iter()
+            .filter_map(|i| received_of(i, kind))
+            .take(MAX_INVITATIONS)
+            .collect())
+    }
+    /// As `GroupClient::received_invitations` reads them, but one that
+    /// can't be decrypted or lacks a part is left out rather than failing
+    /// the rest.
+    fn received(&self) -> Result<Vec<safe_email_bridge::groups::ReceivedInvitation>> {
+        use safe_email_bridge::crypto::AesKey;
+        block_on(async {
+            let entities = &self.ctx.entities;
+            let models = entities.models();
+            let root_model = models.require("sys", USER_GROUP_ROOT)?.clone();
+            let root = entities
+                .rest()
+                .load_root(entities.keys().user_group_id(), &root_model)
+                .await?;
+            let Some(list) = root.single_ref(ROOT_INVITATIONS) else {
+                return Ok(Vec::new());
+            };
+            let model = models.require("sys", RECEIVED_TYPE)?.clone();
+            let mut out = Vec::new();
+            for d in entities.load_all(&model, &list).await? {
+                if d.has_errors() {
+                    continue;
+                }
+                let e = d.entity;
+                let (Some(id), Some(shared_group)) =
+                    (e.id_tuple(&model), e.single_ref(R_SHARED_GROUP))
+                else {
+                    continue;
+                };
+                let Some(key) = e
+                    .bytes(R_GROUP_KEY)
+                    .ok()
+                    .flatten()
+                    .and_then(|k| AesKey::from_bytes(&k).ok())
+                else {
+                    continue;
+                };
+                out.push(safe_email_bridge::groups::ReceivedInvitation {
+                    id,
+                    shared_group,
+                    shared_group_key: key,
+                    shared_group_key_version: e.unsigned(R_GROUP_KEY_VERSION).unwrap_or(0),
+                    shared_group_name: e.string(R_GROUP_NAME),
+                    inviter_address: e.string(R_INVITER_ADDRESS),
+                    inviter_name: e.string(R_INVITER_NAME),
+                    invitee_address: e.string(R_INVITEE_ADDRESS),
+                    capability: e
+                        .unsigned(R_CAPABILITY)
+                        .and_then(ShareCapability::from_number),
+                    group_type: e.unsigned(R_GROUP_TYPE).and_then(GroupType::from_number),
+                });
+            }
+            Ok::<_, TutaError>(out)
+        })
+        .explained()
+    }
+    /// Accepts (`accept`) or declines received invitation `id`, one to a
+    /// calendar. `false` where there's no such invitation (answered
+    /// already, or taken back).
+    pub fn answer_invitation(&self, id: &IdTuple, accept: bool) -> Result<bool> {
+        self.answer_of_kind(id, accept, GroupType::Calendar)
+    }
+    /// `answer_invitation`, for an invitation to a contact list.
+    pub fn answer_list_invitation(&self, id: &IdTuple, accept: bool) -> Result<bool> {
+        self.answer_of_kind(id, accept, GroupType::ContactList)
+    }
+    fn answer_of_kind(&self, id: &IdTuple, accept: bool, kind: GroupType) -> Result<bool> {
+        let Some(invitation) = self
+            .received()?
+            .into_iter()
+            .find(|i| &i.id == id && to_a(i, kind))
+        else {
+            return Ok(false);
+        };
+        let client = safe_email_bridge::groups::GroupClient::new(&self.ctx.entities);
+        let answered = if accept {
+            if self
+                .ctx
+                .entities
+                .keys()
+                .membership(&invitation.shared_group)
+                .is_some()
+            {
+                // A member already: only the invitation goes.
+                return block_on(client.decline(&invitation.id))
+                    .explained()
+                    .map(|_| true);
+            }
+            block_on(async {
+                client.accept(&invitation).await?;
+                self.ctx
+                    .entities
+                    .keys()
+                    .refresh_memberships()
+                    .await
+                    .map(|_| ())
+            })
+            .explained()
+        } else {
+            block_on(client.decline(&invitation.id)).explained()
+        };
+        answered.map(|_| true)
+    }
+    /// Whether calendar `group` is the user's own (else shared with them).
+    pub fn owns_calendar(&self, group: &str) -> Result<bool> {
+        let keys = self.ctx.entities.keys();
+        let membership = match keys.membership(group) {
+            Some(m) => m,
+            None => {
+                block_on(keys.refresh_memberships()).explained()?;
+                keys.membership(group)
+                    .with_context(|| t!("sync-tuta-that-calendar-no-longer-exists"))?
+            }
+        };
+        Ok(membership.capability.is_none())
+    }
+    /// Leaves calendar `group`, shared with the user: their membership
+    /// goes, the calendar stays its owner's. Their own can't be left.
+    pub fn leave_calendar(&self, group: &str) -> Result<()> {
+        ensure!(
+            !self.owns_calendar(group)?,
+            t!("sync-tuta-cant-leave-own-calendar")
+        );
+        let me = self.ctx.entities.keys().user_id().to_owned();
+        block_on(async {
+            safe_email_bridge::groups::GroupClient::new(&self.ctx.entities)
+                .remove_member(&me, group)
+                .await?;
+            self.ctx
+                .entities
+                .keys()
+                .refresh_memberships()
+                .await
+                .map(|_| ())
         })
         .explained()
     }

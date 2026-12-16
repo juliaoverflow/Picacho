@@ -8,21 +8,56 @@ use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
-struct Memory {
+pub(super) struct Memory {
     /// collection → name → (etag, text)
-    items: BTreeMap<String, BTreeMap<String, (String, String)>>,
+    pub items: BTreeMap<String, BTreeMap<String, (String, String)>>,
     version: u64,
     /// Snapshots by token: name → etag.
     tokens: BTreeMap<String, BTreeMap<String, String>>,
-    read_only: bool,
+    pub read_only: bool,
     made: Vec<Collection>,
+    /// (collection, name or "") → dead properties.
+    pub dead: BTreeMap<(String, String), Vec<DeadProp>>,
+    /// collection → (name, colour) given by PROPPATCH.
+    pub titles: BTreeMap<String, (Option<String>, Option<String>)>,
+    /// (collection, name) → the (collection, name) it's bound to.
+    pub bindings: BTreeMap<(String, String), (String, String)>,
+    /// The other apps, whether they may be shared with, and what's shared.
+    pub apps: Vec<Principal>,
+    pub sharing: bool,
+    pub shares: BTreeMap<(String, String), Access>,
+    pub addresses: Vec<String>,
+    /// address → busy periods.
+    pub busy: BTreeMap<String, Vec<(i64, i64)>>,
+    pub files: BTreeMap<String, Attachment>,
+    /// What's written is scheduled; the messages sent, and the addresses
+    /// they can't reach.
+    pub scheduling: bool,
+    pub sent: Vec<Outgoing>,
+    pub unreachable: Vec<String>,
 }
 
+/// A repository in memory: what it holds, the server's locks, and the app
+/// asking.
 #[derive(Default, Clone)]
-struct Repo(Arc<Mutex<Memory>>);
+pub(super) struct Repo(pub Arc<Mutex<Memory>>, pub Arc<locks::Locks>, pub String);
 
 impl Repo {
-    fn with(items: &[(&str, &str, &str)]) -> Self {
+    /// The same repository, asked by app `user`.
+    pub(super) fn as_app(&self, user: &str) -> Self {
+        Repo(self.0.clone(), self.1.clone(), user.to_owned())
+    }
+    /// Where a name in a collection is: what it's bound to, else itself.
+    fn resolve(&self, collection: &str, name: &str) -> (String, String) {
+        self.0
+            .lock()
+            .unwrap()
+            .bindings
+            .get(&(collection.to_owned(), name.to_owned()))
+            .cloned()
+            .unwrap_or_else(|| (collection.to_owned(), name.to_owned()))
+    }
+    pub(super) fn with(items: &[(&str, &str, &str)]) -> Self {
         let r = Repo::default();
         {
             let mut m = r.0.lock().unwrap();
@@ -44,6 +79,13 @@ impl Repo {
 impl Repository for Repo {
     fn collections(&self) -> Result<Vec<Collection>> {
         let m = self.0.lock().unwrap();
+        let titled = |mut c: Collection| {
+            if let Some((name, color)) = m.titles.get(&c.id) {
+                c.name = name.clone().unwrap_or(c.name);
+                c.color = color.clone().unwrap_or(c.color);
+            }
+            c
+        };
         Ok(vec![
             Collection {
                 id: "cal1".into(),
@@ -52,6 +94,10 @@ impl Repository for Repo {
                 color: "#336699".into(),
                 components: vec!["VEVENT".into(), "VTODO".into()],
                 writable: !m.read_only,
+                order: Some(3),
+                description: "Plans & errands".into(),
+                timezone: "Europe/Berlin".into(),
+                transparent: false,
             },
             Collection {
                 id: "book1".into(),
@@ -60,10 +106,15 @@ impl Repository for Repo {
                 color: String::new(),
                 components: Vec::new(),
                 writable: !m.read_only,
+                order: None,
+                description: String::new(),
+                timezone: String::new(),
+                transparent: false,
             },
         ]
         .into_iter()
         .chain(m.made.iter().cloned())
+        .map(titled)
         .collect())
     }
     fn make(&self, kind: Kind, id: &str, name: &str, components: &[String]) -> Result<()> {
@@ -76,25 +127,47 @@ impl Repository for Repo {
             color: String::new(),
             components: components.to_vec(),
             writable: true,
+            order: None,
+            description: String::new(),
+            timezone: String::new(),
+            transparent: false,
         });
         Ok(())
     }
     fn items(&self, collection: &str) -> Result<Vec<Listed>> {
         let m = self.0.lock().unwrap();
-        Ok(m.items[collection]
+        let mut out: Vec<Listed> = m.items[collection]
             .iter()
             .map(|(n, (e, _))| Listed {
                 name: n.clone(),
                 etag: e.clone(),
             })
-            .collect())
+            .collect();
+        for ((c, n), (from, from_name)) in &m.bindings {
+            if c == collection
+                && let Some((e, _)) = m.items[from].get(from_name)
+            {
+                out.push(Listed {
+                    name: n.clone(),
+                    etag: e.clone(),
+                });
+            }
+        }
+        Ok(out)
     }
     fn read(&self, collection: &str, name: &str) -> Result<Option<(String, String)>> {
-        Ok(self.0.lock().unwrap().items[collection].get(name).cloned())
+        let (collection, name) = self.resolve(collection, name);
+        Ok(self.0.lock().unwrap().items[&collection]
+            .get(&name)
+            .cloned())
     }
     fn write(&self, collection: &str, name: &str, text: &str, when: &Condition) -> Result<String> {
+        let (collection, name) = self.resolve(collection, name);
         let mut m = self.0.lock().unwrap();
-        let now = m.items[collection].get(name).map(|(e, _)| e.clone());
+        if m.read_only {
+            return Err(Forbidden("read only".into()).into());
+        }
+        let now = m.items[&collection].get(&name).map(|(e, _)| e.clone());
         match (when, &now) {
             (Condition::Match(e), Some(n)) if e != n => return Err(Precondition.into()),
             (Condition::Match(_), None) => return Err(Precondition.into()),
@@ -104,18 +177,23 @@ impl Repository for Repo {
         m.version += 1;
         let etag = format!("\"v{}\"", m.version);
         m.items
-            .get_mut(collection)
+            .get_mut(&collection)
             .unwrap()
-            .insert(name.into(), (etag.clone(), text.into()));
+            .insert(name, (etag.clone(), text.into()));
         Ok(etag)
     }
     fn remove(&self, collection: &str, name: &str, if_match: Option<&str>) -> Result<()> {
         let mut m = self.0.lock().unwrap();
+        let key = (collection.to_owned(), name.to_owned());
+        if m.bindings.remove(&key).is_some() {
+            return Ok(());
+        }
         let now = m.items[collection].get(name).map(|(e, _)| e.clone());
         if if_match.is_some_and(|e| now.as_deref() != Some(e)) {
             return Err(Precondition.into());
         }
         m.items.get_mut(collection).unwrap().remove(name);
+        m.dead.remove(&key);
         Ok(())
     }
     fn sync_token(&self, collection: &str) -> Result<String> {
@@ -152,13 +230,202 @@ impl Repository for Repo {
             removed,
         }))
     }
+    fn locks(&self) -> &locks::Locks {
+        &self.1
+    }
+    fn me(&self) -> &str {
+        &self.2
+    }
+    fn retitle(&self, collection: &str, name: Option<&str>, color: Option<&str>) -> Result<()> {
+        if name == Some("Refused") {
+            return Err(Forbidden("not here".into()).into());
+        }
+        let mut m = self.0.lock().unwrap();
+        let t = m.titles.entry(collection.to_owned()).or_default();
+        if let Some(n) = name {
+            t.0 = Some(n.to_owned());
+        }
+        if let Some(c) = color {
+            t.1 = Some(c.to_owned());
+        }
+        Ok(())
+    }
+    fn dead_props(&self, collection: &str, name: Option<&str>) -> Result<Vec<DeadProp>> {
+        let key = (collection.to_owned(), name.unwrap_or_default().to_owned());
+        Ok(self
+            .0
+            .lock()
+            .unwrap()
+            .dead
+            .get(&key)
+            .cloned()
+            .unwrap_or_default())
+    }
+    fn set_dead_props(
+        &self,
+        collection: &str,
+        name: Option<&str>,
+        props: Vec<DeadProp>,
+    ) -> Result<()> {
+        let key = (collection.to_owned(), name.unwrap_or_default().to_owned());
+        let mut m = self.0.lock().unwrap();
+        if props.is_empty() {
+            m.dead.remove(&key);
+        } else {
+            m.dead.insert(key, props);
+        }
+        Ok(())
+    }
+    fn bind(&self, collection: &str, name: &str, from: &str, from_name: &str) -> Result<()> {
+        let origin = self.resolve(from, from_name);
+        self.0
+            .lock()
+            .unwrap()
+            .bindings
+            .insert((collection.to_owned(), name.to_owned()), origin);
+        Ok(())
+    }
+    fn bound(&self, collection: &str, name: &str) -> Result<Option<Bound>> {
+        let origin = self.resolve(collection, name);
+        let m = self.0.lock().unwrap();
+        let mut parents = vec![origin.clone()];
+        parents.extend(
+            m.bindings
+                .iter()
+                .filter(|(_, o)| **o == origin)
+                .map(|(at, _)| at.clone()),
+        );
+        Ok(Some(Bound {
+            resource_id: format!("urn:test:{}/{}", origin.0, origin.1),
+            parents,
+        }))
+    }
+    fn principals(&self) -> Result<Vec<Principal>> {
+        let m = self.0.lock().unwrap();
+        Ok(m.apps
+            .iter()
+            .filter(|p| p.user != self.2)
+            .cloned()
+            .collect())
+    }
+    fn may_share(&self) -> bool {
+        self.0.lock().unwrap().sharing
+    }
+    fn grants(&self, collection: &str) -> Result<Vec<Grant>> {
+        let m = self.0.lock().unwrap();
+        Ok(m.apps
+            .iter()
+            .filter(|p| p.user != self.2)
+            .map(|p| Grant {
+                user: p.user.clone(),
+                access: m
+                    .shares
+                    .get(&(collection.to_owned(), p.user.clone()))
+                    .copied(),
+            })
+            .collect())
+    }
+    fn grant(&self, collection: &str, grants: &[Grant]) -> Result<()> {
+        let mut m = self.0.lock().unwrap();
+        for g in grants {
+            let key = (collection.to_owned(), g.user.clone());
+            match g.access {
+                Some(a) => m.shares.insert(key, a),
+                None => m.shares.remove(&key),
+            };
+        }
+        Ok(())
+    }
+    fn addresses(&self) -> Vec<String> {
+        self.0.lock().unwrap().addresses.clone()
+    }
+    fn free_busy(
+        &self,
+        _organizer: &str,
+        attendees: &[String],
+        _from: i64,
+        _to: i64,
+    ) -> Result<Vec<Busy>> {
+        let m = self.0.lock().unwrap();
+        Ok(attendees
+            .iter()
+            .map(|a| Busy {
+                attendee: a.clone(),
+                busy: m.busy.get(a).cloned(),
+                away: Vec::new(),
+            })
+            .collect())
+    }
+    fn put_attachment(
+        &self,
+        collection: &str,
+        _name: &str,
+        file: &str,
+        media_type: &str,
+        data: &[u8],
+    ) -> Result<String> {
+        let id = post::new_attachment_id();
+        self.0.lock().unwrap().files.insert(
+            id.clone(),
+            Attachment {
+                collection: collection.to_owned(),
+                file: file.to_owned(),
+                media_type: media_type.to_owned(),
+                data: data.to_vec(),
+            },
+        );
+        Ok(id)
+    }
+    fn attachment(&self, id: &str) -> Result<Option<Attachment>> {
+        Ok(self.0.lock().unwrap().files.get(id).cloned())
+    }
+    fn drop_attachment(&self, id: &str) -> Result<()> {
+        self.0.lock().unwrap().files.remove(id);
+        Ok(())
+    }
+    fn quota(&self, collection: &str) -> Result<Option<Quota>> {
+        let m = self.0.lock().unwrap();
+        let used = m.items[collection]
+            .values()
+            .map(|(_, t)| t.len() as u64)
+            .sum();
+        Ok(Some(Quota {
+            used,
+            available: (!m.read_only).then_some(1_000_000),
+        }))
+    }
+    fn schedules(&self) -> bool {
+        self.0.lock().unwrap().scheduling
+    }
+    fn deliver(&self, _collection: &str, message: &Outgoing) -> Result<Vec<(String, String)>> {
+        let mut m = self.0.lock().unwrap();
+        m.sent.push(message.clone());
+        Ok(message
+            .to
+            .iter()
+            .map(|t| {
+                let status = if m.unreachable.contains(t) {
+                    schedule::FAILED
+                } else {
+                    schedule::SENT
+                };
+                (t.clone(), status.to_owned())
+            })
+            .collect())
+    }
 }
 
-const EVENT: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:e1\r\nSUMMARY:Lunch <& talk>\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
-const TODO: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:t1\r\nSUMMARY:Stamps\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
-const CARD: &str = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:c1\r\nFN:Amy\r\nEND:VCARD\r\n";
+pub(super) const EVENT: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:e1\r\nSUMMARY:Lunch <& talk>\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+pub(super) const TODO: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:t1\r\nSUMMARY:Stamps\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+pub(super) const CARD: &str = "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:c1\r\nFN:Amy\r\nEND:VCARD\r\n";
 
-fn ask(repo: &Repo, method: &str, path: &str, depth: Option<u8>, body: &str) -> Response {
+pub(super) fn ask(
+    repo: &Repo,
+    method: &str,
+    path: &str,
+    depth: Option<u8>,
+    body: &str,
+) -> Response {
     handle(
         repo,
         &Request {
@@ -171,7 +438,7 @@ fn ask(repo: &Repo, method: &str, path: &str, depth: Option<u8>, body: &str) -> 
     )
 }
 
-fn body(r: &Response) -> String {
+pub(super) fn body(r: &Response) -> String {
     String::from_utf8(r.body.clone()).unwrap()
 }
 
@@ -201,7 +468,7 @@ fn clients_find_the_principal_homes_and_collections() {
     assert!(b.contains("<card:addressbook-home-set><d:href>/dav/addressbooks/</d:href>"));
     assert!(b.contains("<x0:unknown xmlns:x0=\"urn:x\"/>") && b.contains("404 Not Found"));
 
-    let list = r#"<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:ic="http://apple.com/ns/ical/"><d:prop><d:resourcetype/><d:displayname/><c:supported-calendar-component-set/><cs:getctag/><d:sync-token/><ic:calendar-color/><d:current-user-privilege-set/></d:prop></d:propfind>"#;
+    let list = r#"<d:propfind xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav" xmlns:cs="http://calendarserver.org/ns/" xmlns:ic="http://apple.com/ns/ical/"><d:prop><d:resourcetype/><d:displayname/><c:supported-calendar-component-set/><cs:getctag/><d:sync-token/><ic:calendar-color/><ic:calendar-order/><d:current-user-privilege-set/></d:prop></d:propfind>"#;
     let b = body(&ask(&repo, "PROPFIND", "/dav/calendars/", Some(1), list));
     assert!(b.contains("<d:href>/dav/calendars/cal1/</d:href>"));
     assert!(b.contains("<c:calendar/>"));
@@ -209,6 +476,10 @@ fn clients_find_the_principal_homes_and_collections() {
     assert!(b.contains("<c:comp name=\"VEVENT\"/><c:comp name=\"VTODO\"/>"));
     assert!(b.contains("<cs:getctag>tok-cal1-1</cs:getctag>"));
     assert!(b.contains("<ic:calendar-color>#336699</ic:calendar-color>"));
+    assert!(
+        b.contains("<ic:calendar-order>3</ic:calendar-order>"),
+        "{b}"
+    );
     assert!(b.contains("<d:write/>"));
     assert!(!b.contains("book1"), "address books are in their own home");
 
@@ -608,10 +879,194 @@ fn queries_keep_to_the_time_range_asked_never_giving_less() {
     assert!(!b.contains("b.ics"), "after it");
     assert!(b.contains("c.ics"), "a repeating event may fall in it");
     assert!(!b.contains("t1.ics"), "not an event");
-    assert!(
-        within(TODO, Some(0), Some(1)),
-        "tasks aren't left out by their dates"
+    // A repeating event whose repeats ended before the range is left out.
+    let ended = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:d\r\nDTSTART:20250101T100000Z\r\nDTEND:20250101T110000Z\r\nRRULE:FREQ=DAILY;COUNT=2\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    repo.write("cal1", "d.ics", ended, &Condition::None)
+        .unwrap();
+    let b = body(&ask(
+        &repo,
+        "REPORT",
+        "/dav/calendars/cal1/",
+        Some(1),
+        query,
+    ));
+    assert!(!b.contains("d.ics"), "{b}");
+    // A filter not read is refused with its precondition.
+    let bad = query.replace("20270101T000000Z", "later");
+    let r = ask(&repo, "REPORT", "/dav/calendars/cal1/", Some(1), &bad);
+    assert_eq!(r.status, 403);
+    assert!(body(&r).contains("<c:valid-filter/>"));
+    // Each query in its own kind of collection.
+    assert_eq!(
+        ask(&repo, "REPORT", "/dav/addressbooks/book1/", Some(1), query).status,
+        403
     );
+}
+
+#[test]
+fn options_say_what_the_server_does() {
+    let repo = Repo::with(&[]);
+    for path in ["/dav/", "/dav/calendars/", "/dav/calendars/cal1/"] {
+        let r = ask(&repo, "OPTIONS", path, None, "");
+        let header = |name: &str| {
+            r.headers
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default()
+        };
+        assert!(header("Allow").contains("MKCALENDAR, MKCOL"), "{path}");
+        assert!(header("DAV").contains("extended-mkcol"), "{path}");
+        assert!(
+            header("DAV").contains("calendar-access, addressbook"),
+            "{path}"
+        );
+    }
+}
+
+const QUERY_CARDS: &str = r#"<card:addressbook-query xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav"><d:prop><d:getetag/></d:prop><card:filter><card:prop-filter name="EMAIL"><card:text-match match-type="ends-with">@example.com</card:text-match></card:prop-filter></card:filter>LIMIT</card:addressbook-query>"#;
+
+#[test]
+fn address_book_queries_keep_to_their_filter_and_limit() {
+    let card = |uid: &str, email: &str| {
+        format!(
+            "BEGIN:VCARD\r\nVERSION:4.0\r\nUID:{uid}\r\nFN:{uid}\r\nEMAIL:{email}\r\nEND:VCARD\r\n"
+        )
+    };
+    let (a, b, c) = (
+        card("a", "a@example.com"),
+        card("b", "b@elsewhere.org"),
+        card("c", "c@example.com"),
+    );
+    let repo = Repo::with(&[
+        ("book1", "a.vcf", &a),
+        ("book1", "b.vcf", &b),
+        ("book1", "c.vcf", &c),
+    ]);
+    let all = body(&ask(
+        &repo,
+        "REPORT",
+        "/dav/addressbooks/book1/",
+        Some(1),
+        &QUERY_CARDS.replace("LIMIT", ""),
+    ));
+    assert!(all.contains("a.vcf") && all.contains("c.vcf") && !all.contains("b.vcf"));
+    assert!(!all.contains("507"));
+    let one = body(&ask(
+        &repo,
+        "REPORT",
+        "/dav/addressbooks/book1/",
+        Some(1),
+        &QUERY_CARDS.replace(
+            "LIMIT",
+            "<card:limit><card:nresults>1</card:nresults></card:limit>",
+        ),
+    ));
+    assert!(one.contains("a.vcf") && !one.contains("c.vcf"), "{one}");
+    assert!(one.contains(
+        "<d:href>/dav/addressbooks/book1/</d:href><d:status>HTTP/1.1 507 Insufficient Storage</d:status><d:error><d:number-of-matches-within-limits/></d:error>"
+    ));
+    // Just enough: not cut short.
+    let two = body(&ask(
+        &repo,
+        "REPORT",
+        "/dav/addressbooks/book1/",
+        Some(1),
+        &QUERY_CARDS.replace(
+            "LIMIT",
+            "<card:limit><card:nresults>2</card:nresults></card:limit>",
+        ),
+    ));
+    assert!(two.contains("c.vcf") && !two.contains("507"));
+    let r = ask(
+        &repo,
+        "REPORT",
+        "/dav/addressbooks/book1/",
+        Some(1),
+        &QUERY_CARDS
+            .replace("i;", "")
+            .replace("match-type=\"ends-with\"", "collation=\"i;klingon\""),
+    );
+    assert_eq!(r.status, 403);
+    assert!(body(&r).contains("<card:supported-collation/>"));
+}
+
+/// The hrefs answered (found or removed), and the sync token given.
+fn synced(text: &str) -> (Vec<String>, String) {
+    let hrefs = text
+        .split("<d:href>")
+        .skip(1)
+        .filter_map(|p| p.split("</d:href>").next())
+        .filter(|h| h.ends_with(".ics"))
+        .map(|h| h.rsplit('/').next().unwrap().to_owned())
+        .collect();
+    let token = text
+        .split("<d:sync-token>")
+        .nth(1)
+        .and_then(|p| p.split('<').next())
+        .unwrap_or_default()
+        .to_owned();
+    (hrefs, token)
+}
+
+#[test]
+fn sync_collection_answers_in_parts_as_limited() {
+    let names = ["a.ics", "b.ics", "c.ics", "d.ics", "e.ics"];
+    let seed: Vec<(&str, &str, &str)> = names.iter().map(|n| ("cal1", *n, EVENT)).collect();
+    let repo = Repo::with(&seed);
+    let sync = |token: &str, limit: usize| {
+        let report = format!(
+            r#"<d:sync-collection xmlns:d="DAV:"><d:sync-token>{token}</d:sync-token><d:sync-level>1</d:sync-level><d:limit><d:nresults>{limit}</d:nresults></d:limit><d:prop><d:getetag/></d:prop></d:sync-collection>"#
+        );
+        ask(&repo, "REPORT", "/dav/calendars/cal1/", Some(0), &report)
+    };
+    // The first sync, two at a time; a change while it goes on.
+    let first = body(&sync("", 2));
+    assert!(first.contains("507 Insufficient Storage"));
+    let (got, token) = synced(&first);
+    assert_eq!(got, ["a.ics", "b.ics"]);
+    repo.write("cal1", "a.ics", EVENT, &Condition::None)
+        .unwrap();
+    repo.remove("cal1", "d.ics", None).unwrap();
+    // The last part: just enough left, not cut short, and the token the
+    // parts began at.
+    let last = body(&sync(&token, 2));
+    let (got, token) = synced(&last);
+    assert_eq!(got, ["c.ics", "e.ics"]);
+    assert!(!last.contains("507"), "{last}");
+    assert_eq!(token, "tok-cal1-5");
+    // From the token the parts ended at, what changed meanwhile.
+    let after = body(&sync(&token, 10));
+    let (got, _) = synced(&after);
+    assert_eq!(got, ["a.ics", "d.ics"]);
+    assert!(after.contains("<d:href>/dav/calendars/cal1/d.ics</d:href><d:status>HTTP/1.1 404"));
+    // Changes since a token, one at a time.
+    let (_, now) = synced(&after);
+    repo.write("cal1", "b.ics", EVENT, &Condition::None)
+        .unwrap();
+    repo.remove("cal1", "c.ics", None).unwrap();
+    let (got, part) = synced(&body(&sync(&now, 1)));
+    assert_eq!(got, ["b.ics"]);
+    let (got, end) = synced(&body(&sync(&part, 1)));
+    assert_eq!(got, ["c.ics"]);
+    let (got, _) = synced(&body(&sync(&end, 1)));
+    assert!(got.is_empty());
+    // Tokens not made here, or made for nothing, aren't taken.
+    for forged in [
+        "urn:picacho:part:!!".to_owned(),
+        format!("urn:picacho:part:{}", "A".repeat(MAX_TOKEN)),
+        Resume {
+            since: String::new(),
+            until: Some("tok".into()),
+            after: Some("../x".into()),
+        }
+        .write(),
+    ] {
+        let r = sync(&forged, 2);
+        assert_eq!(r.status, 403, "{forged}");
+        assert!(body(&r).contains("valid-sync-token"));
+    }
+    assert_eq!(sync("", 0).status, 403);
 }
 
 /// The `(href, ETag)` pairs of a multistatus answer, and its sync tokens
@@ -696,6 +1151,7 @@ fn recorded_apps_get_the_answers_they_got() {
                 if_match: x["if_match"].as_str().map(swap),
                 if_none_match: x["if_none_match"].as_str().map(swap),
                 body: swap(x["body"].as_str().unwrap()).into_bytes(),
+                ..Default::default()
             };
             let answer = handle(&repo, &request);
             let body = String::from_utf8_lossy(&answer.body).into_owned();

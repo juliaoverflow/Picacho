@@ -1019,9 +1019,9 @@ pub(crate) fn store_annotation(
 
 /// Signs out without closing the connection (UNAUTHENTICATE, RFC 8437 §3),
 /// then signs in again as `user` (acting as `authzid`, where it isn't
-/// empty) with `password` as a new connection to
-/// `host`:`port` would (`sign_in_session`: SCRAM, LOGIN, PLAIN, NTLM… as
-/// the server now offers): new credentials on the same TLS connection,
+/// empty) with `password` as a new connection to the same server (a
+/// login referral's, where one was followed) would (`sign_in_session`:
+/// SCRAM, LOGIN, PLAIN, NTLM… as the server now offers): new credentials on the same TLS connection,
 /// without a new handshake. Everything the session had turned on (ENABLE,
 /// LANGUAGE, the selected mailbox) is gone after, for the caller to turn
 /// on again; COMPRESS stays (§3).
@@ -1031,13 +1031,11 @@ pub(crate) fn sign_in_again(
     user: &str,
     authzid: &str,
     password: &str,
-    host: &str,
-    port: u16,
 ) -> Result<()> {
     session
         .run_command_and_check_ok("UNAUTHENTICATE")
         .context(t!("sync-imap-extra-the-server-didnt-sign-out"))?;
-    super::imap::sign_in_session(session, user, authzid, password, host, port)
+    super::imap::sign_in_session(session, user, authzid, password)
 }
 
 // ----- IMAPSIEVE (RFC 6785) -----

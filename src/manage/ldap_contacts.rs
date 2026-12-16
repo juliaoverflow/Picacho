@@ -6,7 +6,8 @@
 //! of them; anyone else is found by searching (`search_server_contacts`)
 //! and, while a recipient is typed, asked for (`directory_suggestions`).
 //! A card from it edited here becomes a copy kept on this computer; the
-//! directory itself is never written to.
+//! directory itself is never written to. A CardDAV server's directories
+//! (`carddav::directory`) are asked while typing the same way.
 use super::*;
 use crate::sync::ldap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -129,7 +130,7 @@ impl Backend {
     }
 
     /// The directory's people matching `text`, at most `most`.
-    pub(super) fn ldap_search(
+    pub(crate) fn ldap_search(
         &self,
         server: &carddav::Server,
         dir: &ldap::Directory,
@@ -165,10 +166,18 @@ impl Backend {
         self.sync_contacts()
     }
 
-    /// Whether a directory is asked for people as recipients are typed.
+    /// Whether a directory (LDAP, or a CardDAV server's) is asked for
+    /// people as recipients are typed.
     pub fn set_ldap_live(&self, live: bool) -> Result<()> {
         if let Some(id) = self.route_first_book() {
             return self.in_contacts_source(&id, || self.set_ldap_live(live));
+        }
+        if let Some(mut server) = self
+            .contacts_server()
+            .filter(|s| s.ldap.is_none() && !s.directories.is_empty())
+        {
+            server.directory_quiet = !live;
+            return self.set_card_pref(SERVER, &serde_json::to_string(&server)?);
         }
         self.change_directory(|dir| dir.live = live)
     }
@@ -181,9 +190,7 @@ impl Backend {
             .filter(|id| {
                 shown(id)
                     && self.in_contacts_source(id, || {
-                        self.contacts_server()
-                            .and_then(|s| s.ldap)
-                            .is_some_and(|d| d.live)
+                        self.contacts_server().is_some_and(|s| asked_as_typed(&s))
                     })
             })
             .collect()
@@ -217,13 +224,11 @@ impl Backend {
             .filter(|id| shown(id))
         {
             let found = self.in_contacts_source(&id, || -> Result<Vec<(String, String)>> {
-                let Some(server) = self.contacts_server() else {
+                let Some(server) = self.contacts_server().filter(asked_as_typed) else {
                     return Ok(Vec::new());
                 };
-                let Some(dir) = server.ldap.as_ref().filter(|d| d.live) else {
-                    return Ok(Vec::new());
-                };
-                let key = format!("{}\n{}\n{}\n{}", server.url, dir.base, server.user, text);
+                let base = server.ldap.as_ref().map_or("", |d| d.base.as_str());
+                let key = format!("{}\n{}\n{}\n{}", server.url, base, server.user, text);
                 {
                     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
                     kept.retain(|(_, when, _)| when.elapsed() < SUGGESTIONS_KEPT_FOR);
@@ -231,9 +236,20 @@ impl Backend {
                         return Ok(people.clone());
                     }
                 }
-                let cards = self.with_ldap_login(&server, dir, |login, tls| {
-                    ldap::suggest(&server.url, dir, login, tls, &text, SUGGESTIONS)
-                })?;
+                let cards = match &server.ldap {
+                    Some(dir) => self.with_ldap_login(&server, dir, |login, tls| {
+                        ldap::suggest(&server.url, dir, login, tls, &text, SUGGESTIONS)
+                    })?,
+                    // A CardDAV server's directories, by the start of a
+                    // name or address.
+                    None => carddav::suggest(
+                        &server,
+                        &self.contacts_password()?,
+                        self.contacts_tls(&server)?,
+                        &text,
+                        SUGGESTIONS as u32,
+                    )?,
+                };
                 let people = super::people(&cards);
                 let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
                 if kept.len() >= SUGGESTIONS_KEPT {
@@ -258,6 +274,16 @@ impl Backend {
             Some(e) if out.is_empty() => Err(e),
             _ => Ok(out),
         }
+    }
+}
+
+/// Whether `server`'s directory is asked as recipients are typed: an
+/// LDAP directory set to be, or a CardDAV server's directories unless
+/// turned off.
+fn asked_as_typed(server: &carddav::Server) -> bool {
+    match &server.ldap {
+        Some(dir) => dir.live,
+        None => !server.directories.is_empty() && !server.directory_quiet,
     }
 }
 

@@ -5,8 +5,10 @@
 //!
 //! Each hue has an `ink` for text and icons (4.5:1 on the surfaces and on
 //! its own tint), a `solid` for dots and bars (3:1 on the surfaces), and a
-//! `tint` worked out from the palette's raised color, so a theme's
-//! background carries through.
+//! `tint` worked out from the palette's raised color. They live in
+//! `Colors::hues` (a [`Palette`]), so a theme can give any of them
+//! (`theme::Token::Hue*`): it gives the solid, and the ink is worked out
+//! from it ([`Palette::settle`]).
 use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,7 +40,6 @@ const PEOPLE: [Hue; 9] = [
 ];
 
 impl Hue {
-    #[cfg(test)]
     pub(super) const ALL: [Self; 10] = [
         Self::Green,
         Self::Teal,
@@ -52,8 +53,8 @@ impl Hue {
         Self::Amber,
     ];
 
-    /// (ink, solid) on light and on dark backgrounds.
-    fn pair(self, dark: bool) -> (u32, u32) {
+    /// Picacho's own (ink, solid) on light and on dark backgrounds.
+    fn builtin(self, dark: bool) -> (u32, u32) {
         match (self, dark) {
             (Self::Green, false) => (0x1d6f45, 0x2f9a62),
             (Self::Green, true) => (0x86d7a8, 0x4cbf80),
@@ -80,23 +81,75 @@ impl Hue {
 
     /// Text and icons in this hue.
     pub(super) fn ink(self, c: Colors) -> u32 {
-        self.pair(c.dark).0
+        c.hues.ink[self as usize]
     }
 
     /// Dots, bars and stripes in this hue.
     pub(super) fn solid(self, c: Colors) -> u32 {
-        self.pair(c.dark).1
+        c.hues.solid[self as usize]
     }
 
     /// A background in this hue, for a chip, a badge or an icon's circle.
     pub(super) fn tint(self, c: Colors) -> u32 {
-        theme::mix(c.raised, self.solid(c), if c.dark { 0.26 } else { 0.14 })
+        tint_of(self.solid(c), c.raised, c.dark)
     }
 
     /// The hue for the `index`th person (see `avatar`, `person_index`).
     pub(super) fn person(index: usize) -> Self {
         PEOPLE[index % PEOPLE.len()]
     }
+}
+
+fn tint_of(solid: u32, raised: u32, dark: bool) -> u32 {
+    theme::mix(raised, solid, if dark { 0.26 } else { 0.14 })
+}
+
+/// Every hue's ink and solid, by `Hue as usize`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Palette {
+    pub(super) ink: [u32; Hue::ALL.len()],
+    pub(super) solid: [u32; Hue::ALL.len()],
+}
+
+impl Palette {
+    pub(super) fn builtin(dark: bool) -> Self {
+        let pairs = Hue::ALL.map(|h| h.builtin(dark));
+        Self {
+            ink: pairs.map(|p| p.0),
+            solid: pairs.map(|p| p.1),
+        }
+    }
+
+    /// Works each hue's ink out again where a theme changed what it's
+    /// drawn on or gave its solid (`given`): the solid itself where it
+    /// reads, else moved toward `text` until it does.
+    pub(super) fn settle(&mut self, given: impl Fn(Hue) -> bool, c: &Colors) {
+        for hue in Hue::ALL {
+            let i = hue as usize;
+            let start = if given(hue) {
+                self.solid[i]
+            } else {
+                self.ink[i]
+            };
+            let backs = [
+                c.bg,
+                c.surface,
+                c.raised,
+                tint_of(self.solid[i], c.raised, c.dark),
+            ];
+            self.ink[i] = readable(start, &backs, c.text);
+        }
+    }
+}
+
+/// `color`, or the least of it moved toward `toward` that reads at 4.5:1
+/// on every one of `backs`.
+fn readable(color: u32, backs: &[u32], toward: u32) -> u32 {
+    let reads = |fore: u32| backs.iter().all(|&b| theme::contrast(fore, b) >= 4.5);
+    (0..=20)
+        .map(|step| theme::mix(color, toward, step as f32 / 20.))
+        .find(|&c| reads(c))
+        .unwrap_or(toward)
 }
 
 /// A person's index for `Hue::person`, the same for the same name or
@@ -132,6 +185,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_hue_a_theme_gives_is_made_to_read() {
+        for dark in [false, true] {
+            let mut c = Colors::builtin(dark, Accent::Green);
+            // Too pale on light surfaces, too dark on dark ones.
+            let given = if dark { 0x202060 } else { 0xc8d0ff };
+            c.hues.solid[Hue::Blue as usize] = given;
+            let mut hues = c.hues;
+            hues.settle(|h| h == Hue::Blue, &c);
+            c.hues = hues;
+            assert_eq!(Hue::Blue.solid(c), given);
+            for back in [c.bg, c.surface, c.raised, Hue::Blue.tint(c)] {
+                assert!(
+                    theme::contrast(Hue::Blue.ink(c), back) >= 4.5,
+                    "dark {dark}"
+                );
+            }
+            // The others keep Picacho's own.
+            assert_eq!(
+                c.hues.ink[Hue::Red as usize],
+                Palette::builtin(dark).ink[Hue::Red as usize]
+            );
+        }
+        // A solid that reads already is its own ink.
+        let mut c = Colors::builtin(false, Accent::Green);
+        c.hues.solid[Hue::Teal as usize] = 0x0d4d4b;
+        let mut hues = c.hues;
+        hues.settle(|h| h == Hue::Teal, &c);
+        assert_eq!(hues.ink[Hue::Teal as usize], 0x0d4d4b);
     }
 
     #[test]

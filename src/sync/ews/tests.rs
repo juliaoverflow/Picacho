@@ -691,6 +691,34 @@ impl Fake {
             };
             return xml(200, body);
         }
+        // GetUserPhoto answers without response messages, and only to
+        // Exchange 2013's schema.
+        if name == "GetUserPhoto" {
+            let version = find(doc.root(), "RequestServerVersion")
+                .and_then(|v| v.attribute("Version"))
+                .unwrap_or_default();
+            let wanted = super::text(op, "Email").to_lowercase();
+            let inner = if version != "Exchange2013" {
+                r#"<m:ResponseCode>ErrorInvalidServerVersion</m:ResponseCode>"#.to_owned()
+            } else if self.people.iter().any(|(_, e)| *e == wanted) {
+                r#"<m:ResponseCode>NoError</m:ResponseCode><m:HasChanged>true</m:HasChanged><m:PictureData>iVBO
+Rw0K</m:PictureData>"#
+                    .to_owned()
+            } else {
+                r#"<m:ResponseCode>ErrorItemNotFound</m:ResponseCode>"#.to_owned()
+            };
+            let class = if inner.contains("NoError") {
+                "Success"
+            } else {
+                "Error"
+            };
+            return xml(
+                200,
+                format!(
+                    r#"<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="{SOAP}"><s:Body><m:GetUserPhotoResponse ResponseClass="{class}" xmlns:m="{MESSAGES}">{inner}</m:GetUserPhotoResponse></s:Body></s:Envelope>"#
+                ),
+            );
+        }
         let inner = self.operation(&name, op);
         xml(
             200,
@@ -1640,6 +1668,21 @@ fn signs_in_with_ntlm_and_reads_folders_and_mail() -> Result<()> {
     // Imported as delivered mail, not a draft.
     let id = s.import(b"Subject: Old\r\n\r\nx\r\n", "inbox", true)?;
     assert_eq!(fake.lock().unwrap().item(&id).unwrap().flags, 1);
+    Ok(())
+}
+
+#[test]
+fn directory_pictures_are_asked_with_exchange_2013s_schema() -> Result<()> {
+    let mut fake = Fake::new("secret");
+    fake.people
+        .push(("Bo Berg".into(), "bo@corp.example".into()));
+    let (server, _fake) = serve(fake);
+    let s = session(&server, "secret");
+    assert_eq!(
+        s.user_photo("Bo@Corp.example ")?.as_deref(),
+        Some(&b"\x89PNG\r\n"[..])
+    );
+    assert_eq!(s.user_photo("ana@corp.example")?, None);
     Ok(())
 }
 

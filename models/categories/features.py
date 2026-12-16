@@ -33,8 +33,9 @@ OTP = _otp_features()
 words = OTP.words
 fnv1a = OTP.fnv1a
 
-# Hashed feature space (a power of two), and how much is read.
-DIM = 1 << 15
+# Hashed feature space (a power of two, <= 65536 for Learned's u16 compact form),
+# and how much of each field is read.
+DIM = 1 << 16
 SUBJECT_WORDS = 16
 PREVIEW_CHARS = 400
 PREVIEW_WORDS = 60
@@ -46,14 +47,18 @@ LOCAL_TOKENS = 4
 # whole word, "^" one a word must start with, and a stem with a space is
 # looked for across words ("free shipping").
 LEXICON = json.loads((HERE / "lexicon.json").read_text(encoding="utf-8"))
-# Marketing services (seen in List-Unsubscribe or the sender's domain), and
-# what the addresses no one reads have in them.
+# Marketing services, automated local parts, personal mail providers,
+# newsletter platforms, and mailing list hosts.
 SENDERS = json.loads((HERE / "senders.json").read_text(encoding="utf-8"))
 
-# Emoji shops put in subjects.
-PROMO_EMOJI = "🛍🎁💸💰🏷🤑🛒🔥⚡🎉⏰💥"
+PROMO_EMOJI = "🛍🎁💸💰🏷🤑🛒🔥⚡🎉⏰💥✨🌟🎊🎀🥳📣🚨⏳"
+TRAVEL_EMOJI = "✈🛫🛬🚂🚆🏨🧳🚗🗺"
 CURRENCY = "$€£¥₹₽₩₺₫฿₪₴৳₱"
-REPLY_PREFIXES = ("re:", "aw:", "sv:", "fw:", "fwd:", "wg:", "tr:", "rv:", "odp:", "回复:", "答复:")
+REPLY_PREFIXES = ("re:", "aw:", "sv:", "odp:", "antw:", "回复:", "答复:", "rif:")
+FWD_PREFIXES = ("fw:", "fwd:", "wg:", "tr:", "rv:", "转发:", "轉寄:", "vs:", "vl:")
+TWO_PART_SLDS = {"co", "com", "org", "net", "ac", "gov", "edu", "ne", "or", "go", "gr", "mil", "sch"}
+NAME_PARTICLES = {"de", "da", "di", "do", "dos", "das", "van", "von", "der", "den", "la", "le", "del", "bin", "al"}
+QUOTE_MARKERS = (" wrote:", " schrieb:", " escribió:", " a écrit", "-----original message", "\n>")
 
 
 def concepts(ws):
@@ -108,12 +113,17 @@ def tokens(text):
 
 
 def priced(text):
-    """A currency sign beside a digit ("$20", "20 €" does not count, "20€")."""
+    """A currency sign beside a digit, allowing one space ("$20", "20€", "20 €", "R$ 49")."""
+    n = len(text)
     for i, c in enumerate(text):
         if c in CURRENCY:
-            before = text[i - 1] if i > 0 else ""
-            after = text[i + 1] if i + 1 < len(text) else ""
-            if is_digit(before) or is_digit(after):
+            if i > 0 and is_digit(text[i - 1]):
+                return True
+            if i + 1 < n and is_digit(text[i + 1]):
+                return True
+            if i > 1 and text[i - 1] == " " and is_digit(text[i - 2]):
+                return True
+            if i + 2 < n and text[i + 1] == " " and is_digit(text[i + 2]):
                 return True
     return False
 
@@ -125,13 +135,59 @@ def percent(text):
     return False
 
 
+def has_hash_num(text):
+    n = len(text)
+    for i, c in enumerate(text):
+        if c in "#№" and i + 1 < n and is_digit(text[i + 1]):
+            return True
+    return False
+
+
 def person(name):
-    """A name like a person's: two or three words, each starting with an
-    uppercase letter, without digits or an "@"."""
-    parts = name.split()
-    if not 2 <= len(parts) <= 3 or "@" in name or any(is_digit(c) for c in name):
+    """A name like a person's: two or three capitalized words (allowing
+    lowercase particles like 'de' or 'van'), without digits, '@' or role markers."""
+    lower = name.lower()
+    if "@" in name or any(is_digit(c) for c in name):
         return False
-    return all(p[0].isupper() for p in parts)
+    if " via " in lower or " at " in lower or " from " in lower:
+        return False
+    parts = name.split()
+    if not 2 <= len(parts) <= 4:
+        return False
+    if not (parts[0][0].isupper() and parts[-1][0].isupper()):
+        return False
+    non_particle = 0
+    for p in parts:
+        if p[0].isupper():
+            non_particle += 1
+        elif p.lower() in NAME_PARTICLES:
+            continue
+        else:
+            return False
+    return 2 <= non_particle <= 3
+
+
+def domain_matches(domain, patterns):
+    if not domain:
+        return False
+    for pat in patterns:
+        if domain == pat or domain.endswith("." + pat):
+            return True
+    return False
+
+
+def strip_subject_prefixes(s):
+    """Strips leading Re:/Fwd:/etc. prefixes to inspect any leading [tag]."""
+    while True:
+        s = s.lstrip()
+        matched = False
+        for p in REPLY_PREFIXES + FWD_PREFIXES:
+            if s.startswith(p):
+                s = s[len(p):]
+                matched = True
+                break
+        if not matched:
+            return s
 
 
 def features(name, address, subject, preview, unsubscribe, list_id, list_post):
@@ -144,27 +200,41 @@ def features(name, address, subject, preview, unsubscribe, list_id, list_post):
     local, domain = address_parts(address)
     lt = tokens(local)[:LOCAL_TOKENS]
     f = ["S:" + w for w in sw]
+    f += ["SP:" + w[:4] for w in sw if len(w) >= 5 and w[0].isalpha()]
     f += [f"SB:{a}_{b}" for a, b in zip(sw, sw[1:])]
     f += ["P:" + w for w in pw]
     pp = pw[:PREVIEW_PAIRS]
+    f += ["PP:" + w[:4] for w in pp if len(w) >= 5 and w[0].isalpha()]
     f += [f"PB:{a}_{b}" for a, b in zip(pp, pp[1:])]
     f += ["N:" + w for w in nw]
     f += ["L:" + t for t in lt]
     if lt:
         f.append("LW:" + lt[0])
     labels = [l for l in domain.split(".") if l]
+    reg_label = ""
+    reg_domain = ""
     if len(labels) >= 2:
-        f.append("D:" + labels[-2])
-        f.append("DT:" + labels[-1])
-        f.append("R:" + labels[-2] + "." + labels[-1])
-        for sub in labels[:-2]:
+        if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in TWO_PART_SLDS:
+            reg_label = labels[-3]
+            tld = labels[-2] + "." + labels[-1]
+            subs = labels[:-3]
+        else:
+            reg_label = labels[-2]
+            tld = labels[-1]
+            subs = labels[:-2]
+        reg_domain = reg_label + "." + tld
+        f.append("D:" + reg_label)
+        f.append("DT:" + tld)
+        f.append("R:" + reg_domain)
+        for sub in subs:
             for t in tokens(sub)[:1]:
                 f.append("DS:" + t)
-        f.append(f"sub:{min(len(labels) - 2, 2)}")
+        f.append(f"sub:{min(len(subs), 2)}")
     f += ["C:" + c for c in concepts(words(subject + "\n" + preview, False))]
     f += ["CS:" + c for c in concepts(words(subject, False))]
     lower_unsub = unsubscribe.lower()
-    if unsubscribe.strip():
+    has_unsub = bool(unsubscribe.strip())
+    if has_unsub:
         f.append("unsub")
         if "mailto:" in lower_unsub:
             f.append("unsub:mailto")
@@ -172,13 +242,22 @@ def features(name, address, subject, preview, unsubscribe, list_id, list_post):
             f.append("unsub:http")
     if any(s in lower_unsub or s in domain for s in SENDERS["services"]):
         f.append("esp")
+    if domain_matches(domain, SENDERS["freemail"]):
+        f.append("freemail")
+    if domain_matches(domain, SENDERS["newsletters"]):
+        f.append("nlhost")
+    lower_list = list_id.lower()
+    if domain_matches(domain, SENDERS["forums"]) or domain_matches(lower_list, SENDERS["forums"]):
+        f.append("forumhost")
     if list_id:
         f.append("listid")
-        for l in list_id.lower().split(".")[:-1]:
+        for l in lower_list.split(".")[:-1]:
             for t in tokens(l)[:1]:
                 f.append("LI:" + t)
     if list_post:
         f.append("listpost")
+    if not has_unsub and not list_id and not list_post:
+        f.append("noheaders")
     squeezed = "".join(c for c in local if c.isascii() and c.isalnum())
     if any(a in squeezed for a in SENDERS["automated"]):
         f.append("auto")
@@ -187,25 +266,48 @@ def features(name, address, subject, preview, unsubscribe, list_id, list_post):
         f.append("pct")
     if priced(text):
         f.append("money")
+    if has_hash_num(text):
+        f.append("hashnum")
     if any(e in subject for e in PROMO_EMOJI):
         f.append("emoji")
+    if any(e in subject for e in TRAVEL_EMOJI):
+        f.append("temoji")
     s = subject.strip().lower()
     if s.startswith(REPLY_PREFIXES):
         f.append("re")
-    if s.startswith("[") and "]" in s:
-        f.append("tag")
+    if s.startswith(FWD_PREFIXES):
+        f.append("fwd")
+    stripped = strip_subject_prefixes(s)
+    if stripped.startswith("[") and "]" in stripped:
+        bracket = stripped[1:stripped.index("]")]
+        if "/" in bracket:
+            f.append("repotag")
+        else:
+            f.append("tag")
+    if "?" in subject or "？" in subject or "؟" in subject:
+        f.append("qmark")
+    if "!" in subject or "！" in subject:
+        f.append("exclam")
     if any(len(w) >= 3 and w.isascii() and w.isalpha() and w.isupper() for w in subject.split()):
         f.append("caps")
     f.append(f"digits:{min(sum(is_digit(c) for c in subject), 9) // 3}")
-    brand = labels[-2].replace("-", "") if len(labels) >= 2 else ""
+    brand = reg_label.replace("-", "")
     squashed = "".join(name.lower().split())
     if len(brand) >= 3 and squashed and (brand in squashed or squashed in brand):
         f.append("brand")
+    if " via " in name.lower():
+        f.append("via")
     if person(name):
         f.append("person")
     if not name or name.lower() in (address.strip().lower(), local):
         f.append("noname")
+    lower_prev = preview.lower()
+    if not preview.strip():
+        f.append("noprev")
+    elif lower_prev.lstrip().startswith(">") or any(m in lower_prev for m in QUOTE_MARKERS):
+        f.append("quoted")
     f.append(f"slen:{min(len(sw) // 4, 4)}")
+    f.append(f"plen:{min(len(pw) // 10, 4)}")
     return f
 
 

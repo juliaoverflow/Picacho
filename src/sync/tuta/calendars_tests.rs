@@ -58,3 +58,85 @@ fn subscription_addresses_are_checked() {
     assert!(source_address("file:///etc/passwd").is_err());
     assert!(source_address(&format!("https://example.org/{}", "a".repeat(MAX_URL))).is_err());
 }
+
+fn invitation(
+    group_type: Option<safe_email_bridge::keys::GroupType>,
+    capability: Option<ShareCapability>,
+) -> safe_email_bridge::groups::ReceivedInvitation {
+    safe_email_bridge::groups::ReceivedInvitation {
+        id: IdTuple::new("list", "inv1"),
+        shared_group: "grp1".into(),
+        shared_group_key: safe_email_bridge::crypto::AesKey::generate(),
+        shared_group_key_version: 0,
+        shared_group_name: "  Team\u{202E}gnp.exe \n".into(),
+        inviter_address: "bo@tuta.com".into(),
+        inviter_name: "Bo\u{0007}".into(),
+        invitee_address: "ana@tuta.com".into(),
+        capability,
+        group_type,
+    }
+}
+
+#[test]
+fn received_invitations_are_calendars_shown_safely() {
+    use safe_email_bridge::keys::GroupType;
+    let cal = GroupType::Calendar;
+    let r = received_of(
+        invitation(Some(GroupType::Calendar), Some(ShareCapability::Invite)),
+        cal,
+    )
+    .unwrap();
+    assert_eq!(r.id, IdTuple::new("list", "inv1"));
+    assert_eq!(r.group, "grp1");
+    assert_eq!(r.name, "Teamgnp.exe", "no direction overrides or controls");
+    assert_eq!(r.inviter_name, "Bo");
+    assert_eq!(r.inviter_address, "bo@tuta.com");
+    assert_eq!(r.capability, ShareCapability::Invite);
+    let unknown = received_of(invitation(Some(GroupType::Calendar), None), cal).unwrap();
+    assert_eq!(unknown.capability, ShareCapability::Read, "the least");
+    for other in [
+        Some(GroupType::Template),
+        Some(GroupType::ContactList),
+        None,
+    ] {
+        assert!(
+            received_of(invitation(other, None), cal).is_none(),
+            "{other:?}"
+        );
+    }
+    let mut no_group = invitation(Some(GroupType::Calendar), None);
+    no_group.shared_group.clear();
+    assert!(received_of(no_group, cal).is_none());
+}
+
+/// Invitations to contact lists are read apart from calendars'.
+#[test]
+fn received_list_invitations_are_lists_alone() {
+    use safe_email_bridge::keys::GroupType;
+    let list = GroupType::ContactList;
+    let r = received_of(
+        invitation(Some(GroupType::ContactList), Some(ShareCapability::Write)),
+        list,
+    )
+    .unwrap();
+    assert_eq!(r.capability, ShareCapability::Write);
+    assert_eq!(r.name, "Teamgnp.exe");
+    assert!(received_of(invitation(Some(GroupType::Calendar), None), list).is_none());
+}
+
+#[test]
+fn shown_text_is_cut_at_a_character() {
+    assert_eq!(shown_text("  plain  ", 64), "plain");
+    assert_eq!(shown_text("ééé", 5), "éé", "a two-byte character not split");
+    assert_eq!(shown_text("a\u{2066}b\u{200F}c", 64), "abc");
+    assert_eq!(shown_text(&"x".repeat(1000), MAX_NAME).len(), MAX_NAME);
+}
+
+#[test]
+fn capabilities_read_from_tutas_numbers() {
+    assert_eq!(capability_of(Some(0)), ShareCapability::Read);
+    assert_eq!(capability_of(Some(1)), ShareCapability::Write);
+    assert_eq!(capability_of(Some(2)), ShareCapability::Invite);
+    assert_eq!(capability_of(Some(9)), ShareCapability::Read);
+    assert_eq!(capability_of(None), ShareCapability::Read);
+}

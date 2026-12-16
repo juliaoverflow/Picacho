@@ -1772,3 +1772,35 @@ fn kept_sessions_that_fail_or_are_spent_arent_used() -> Result<()> {
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
+
+/// Mail taken from a relay that the inbox couldn't take is kept and put in
+/// first next time; while the inbox can't be reached it stays, and the
+/// relay isn't asked for more.
+#[test]
+fn relayed_mail_the_inbox_cant_take_waits() -> Result<()> {
+    let (b, mut a, path) = backend(&[])?;
+    // Nothing listens on either port.
+    let closed = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    a.incoming_port = closed;
+    a.smtp_port = closed;
+    let queue = b.relayed_queue(&a.id);
+    super::write_queued(&queue, b"Subject: 1\r\n\r\nOne\r\n")?;
+    super::write_queued(&queue, b"Subject: 2\r\n\r\nTwo\r\n")?;
+    let e = b.retrieve_relayed(&a, &["example.com".into()]).unwrap_err();
+    assert!(
+        format!("{e:#}").contains(&t!("manage-extras-relayed-mail-waits", count = 2)),
+        "{e:#}"
+    );
+    let mut files: Vec<_> = std::fs::read_dir(&queue)?
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    files.sort();
+    assert_eq!(files.len(), 2);
+    assert_eq!(std::fs::read(&files[0])?, b"Subject: 1\r\n\r\nOne\r\n");
+    b.remove_account(&a.id)?;
+    assert!(!queue.exists());
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}

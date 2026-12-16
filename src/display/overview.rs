@@ -56,8 +56,9 @@ pub(super) struct Activity {
     /// The last seven days', and the seven before's.
     pub(super) this_week: usize,
     pub(super) last_week: usize,
-    /// Who sent most these two weeks, most first, and how many.
-    pub(super) senders: Vec<(String, usize)>,
+    /// Who sent most these two weeks, most first: their name, how many,
+    /// and their address.
+    pub(super) senders: Vec<(String, usize, String)>,
 }
 
 /// Activity of `rows` (any order), of the `ACTIVITY_DAYS` up to `today`,
@@ -71,7 +72,7 @@ pub(super) fn activity(
         .checked_sub_days(chrono::Days::new(ACTIVITY_DAYS as u64 - 1))
         .unwrap_or(today);
     let mut days = vec![0usize; ACTIVITY_DAYS];
-    let mut senders: HashMap<String, (String, usize)> = HashMap::new();
+    let mut senders: HashMap<String, (String, usize, String)> = HashMap::new();
     for row in rows {
         let Some(day) = day_of(row.date) else {
             continue;
@@ -87,13 +88,13 @@ pub(super) fn activity(
         if key.is_empty() {
             continue;
         }
-        let entry = senders.entry(key).or_insert_with(|| (name, 0));
+        let entry = senders.entry(key.clone()).or_insert_with(|| (name, 0, key));
         entry.1 += 1;
     }
     let half = ACTIVITY_DAYS - 7;
     let this_week = days[half..].iter().sum();
     let last_week = days[half.saturating_sub(7)..half].iter().sum();
-    let mut senders: Vec<(String, usize)> = senders.into_values().collect();
+    let mut senders: Vec<(String, usize, String)> = senders.into_values().collect();
     senders.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     senders.truncate(TOP_SENDERS);
     Activity {
@@ -968,8 +969,10 @@ impl MailApp {
                 .cursor_pointer()
                 .when(i > 0, |d| d.border_t_1().border_color(rgb(c.border)))
                 .hover(move |s| s.bg(rgb(c.soft)))
-                .child(avatar(
+                .child(sender_picture(
                     &crate::manage::model::initials(&to),
+                    crate::manage::sender_pictures::sender_address(&f.to)
+                        .and_then(|address| self.address_mark(&address)),
                     28.,
                     person_index(&to),
                     c,
@@ -1203,7 +1206,7 @@ impl MailApp {
                     .border_color(rgb(c.border))
                     .pb_2()
                     .child(self.overview_subhead(t!("overview-top-senders").to_owned()))
-                    .children(a.senders.iter().enumerate().map(|(i, (name, n))| {
+                    .children(a.senders.iter().enumerate().map(|(i, (name, n, address))| {
                         let share = *n as f32 / top as f32;
                         div()
                             .id(SharedString::from(format!("overview-sender-{i}")))
@@ -1213,8 +1216,9 @@ impl MailApp {
                             .flex()
                             .items_center()
                             .gap_3()
-                            .child(avatar(
+                            .child(sender_picture(
                                 &crate::manage::model::initials(name),
+                                self.address_mark(address),
                                 24.,
                                 person_index(name),
                                 c,
@@ -1447,9 +1451,13 @@ mod tests {
         assert_eq!(a.days[0], 1);
         assert_eq!((a.this_week, a.last_week), (4, 2));
         // By address, whatever the name or case; named as first seen.
-        assert_eq!(a.senders[0], ("Ana".into(), 3));
-        assert_eq!(a.senders[1], ("Bo".into(), 2));
-        assert_eq!(a.senders[2], ("news".into(), 1), "no name: the address's");
+        assert_eq!((a.senders[0].0.as_str(), a.senders[0].1), ("Ana", 3));
+        assert_eq!((a.senders[1].0.as_str(), a.senders[1].1), ("Bo", 2));
+        assert_eq!(
+            (a.senders[2].0.as_str(), a.senders[2].1),
+            ("news", 1),
+            "no name: the address's"
+        );
         assert!(a.senders.len() <= TOP_SENDERS);
     }
 

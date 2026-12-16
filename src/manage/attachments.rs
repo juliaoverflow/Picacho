@@ -95,7 +95,13 @@ impl Kind {
             m if m.starts_with("video/") => Some(Self::Video),
             "application/pdf" => Some(Self::Pdf),
             "message/rfc822" | "message/global" | "application/vnd.ms-outlook" => Some(Self::Email),
-            "text/calendar" | "application/ics" | "text/vcard" | "text/x-vcard"
+            "text/calendar"
+            | "application/ics"
+            | "text/x-vcalendar"
+            | "text/vcalendar"
+            | "application/x-vcalendar"
+            | "text/vcard"
+            | "text/x-vcard"
             | "text/directory" => Some(Self::Calendar),
             "text/csv" | "text/tab-separated-values" | "application/vnd.ms-excel" => {
                 Some(Self::Spreadsheet)
@@ -607,6 +613,8 @@ mod tests {
         assert_eq!(kind("deck.pptx", ""), Kind::Presentation);
         assert_eq!(kind("figures.csv", "text/plain"), Kind::Spreadsheet);
         assert_eq!(kind("invite.ics", "text/calendar"), Kind::Calendar);
+        assert_eq!(kind("meeting", "text/x-vcalendar"), Kind::Calendar);
+        assert_eq!(kind("meeting.vcs", "text/plain"), Kind::Calendar);
         assert_eq!(kind("notes.txt", "text/plain"), Kind::Document);
         assert_eq!(kind("fwd.eml", "message/rfc822"), Kind::Email);
         assert_eq!(kind("src.tar.gz", "application/gzip"), Kind::Archive);

@@ -118,9 +118,10 @@ fn ahead_of_time_nothing_is_decrypted_or_downloaded_unasked() {
 }
 
 #[test]
-fn proton_and_encrypted_pinal_mailboxes_are_zero_access() {
+fn proton_tuta_and_encrypted_pinal_mailboxes_are_zero_access() {
     let (b, p) = backend();
     assert!(zero_access(&b, &Account::new(Provider::Proton)));
+    assert!(zero_access(&b, &Account::new(Provider::Tuta)));
     assert!(!zero_access(&b, &Account::new(Provider::Imap)));
     // A zero-access Pinal Mail account (read through its REST API), whose
     // keys aren't a mail bundle.

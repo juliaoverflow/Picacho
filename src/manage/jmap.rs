@@ -884,6 +884,12 @@ impl Backend {
                 m.set_spam_report(crate::manage::junk::from_headers(&|name| {
                     e.spam_header(name)
                 }));
+                m.set_sender_auth(
+                    e.authentication_results
+                        .as_ref()
+                        .and_then(|all| all.first())
+                        .and_then(|first| crate::sync::mime::sender_authenticated(&m.from, first)),
+                );
                 m
             }
         };

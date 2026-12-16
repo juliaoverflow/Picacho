@@ -6,9 +6,13 @@
 //! before (BACKWARD), or after (FORWARD). `RSCALE=GREGORIAN` gives the
 //! Gregorian calendar SKIP (29 February's anniversary on 1 March).
 //!
-//! The dates are worked out with ICU4X's calendars (`icu_calendar`).
+//! Every FREQ is expanded, SECONDLY to YEARLY, with WKST, BYWEEKNO (weeks
+//! of the rule's calendar year), BYYEARDAY, BYHOUR, BYMINUTE, BYSECOND
+//! and BYSETPOS as RFC 5545 §3.3.10 has them. Days are worked out as rata
+//! die (the same day count as chrono's `num_days_from_ce`), with ICU4X's
+//! calendars (`icu_calendar`) asked only for where months begin.
 use super::{Event, parse_time, weekday};
-use chrono::{Datelike, NaiveDate, NaiveDateTime, TimeZone};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Weekday};
 use icu_calendar::types::{Month, RataDie, YearInput};
 use icu_calendar::{AnyCalendar, AnyCalendarKind, Date, Ref};
 
@@ -37,9 +41,10 @@ fn kind_of(name: &str) -> Option<AnyCalendarKind> {
     })
 }
 
-/// Whether Picacho repeats by this calendar system.
-pub fn known_scale(name: &str) -> bool {
-    kind_of(name).is_some()
+/// Whether `text` is an RSCALE rule this expander reads: a known
+/// calendar and a FREQ.
+pub(super) fn readable(text: &str) -> bool {
+    parse_rule(text).is_some()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,46 +54,108 @@ enum Skip {
     Forward,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Freq {
+    Secondly,
+    Minutely,
+    Hourly,
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+}
+impl Freq {
+    fn seconds(self) -> i64 {
+        match self {
+            Self::Secondly => 1,
+            Self::Minutely => 60,
+            Self::Hourly => 3600,
+            _ => 86_400,
+        }
+    }
+}
+
+/// A month of the rule's calendar: its number (and whether it's the
+/// leap one, `5L`), its first day as rata die, and how many days it has.
+#[derive(Clone, Copy, Debug)]
+struct MonthSpan {
+    code: (u8, bool),
+    first: i64,
+    len: i64,
+}
+impl MonthSpan {
+    fn days(&self) -> std::ops::Range<i64> {
+        self.first..self.first + self.len
+    }
+}
+
 /// The parts of an RSCALE rule this expands.
 #[derive(Debug)]
 struct ScaleRule {
     scale: AnyCalendarKind,
-    freq: String,
+    freq: Freq,
     interval: u32,
     count: Option<u32>,
     until: Option<i64>,
     /// (number, leap): `5L` is (5, true).
     by_month: Vec<(u8, bool)>,
-    by_month_day: Vec<i32>,
-    by_day: Vec<(i32, chrono::Weekday)>,
+    by_week_no: Vec<i32>,
     by_year_day: Vec<i32>,
+    by_month_day: Vec<i32>,
+    by_day: Vec<(i32, Weekday)>,
+    by_hour: Vec<u32>,
+    by_minute: Vec<u32>,
+    by_second: Vec<u32>,
     by_set_pos: Vec<i32>,
+    wkst: Weekday,
     skip: Skip,
 }
 
 fn parse_rule(text: &str) -> Option<ScaleRule> {
     let mut rule = ScaleRule {
         scale: AnyCalendarKind::Gregorian,
-        freq: String::new(),
+        freq: Freq::Yearly,
         interval: 1,
         count: None,
         until: None,
         by_month: Vec::new(),
+        by_week_no: Vec::new(),
+        by_year_day: Vec::new(),
         by_month_day: Vec::new(),
         by_day: Vec::new(),
-        by_year_day: Vec::new(),
+        by_hour: Vec::new(),
+        by_minute: Vec::new(),
+        by_second: Vec::new(),
         by_set_pos: Vec::new(),
+        wkst: Weekday::Mon,
         skip: Skip::Omit,
     };
+    if text.len() > MAX_RULE_TEXT {
+        return None;
+    }
     let mut scale = None;
+    let mut freq = None;
     for part in text.trim().split(';') {
         let Some((k, v)) = part.split_once('=') else {
             continue;
         };
         let list = || v.split(',').map(str::trim).filter(|x| !x.is_empty());
+        let numbers = || list().filter_map(|d| d.parse().ok()).collect::<Vec<i32>>();
+        let times = || list().filter_map(|d| d.parse().ok()).collect::<Vec<u32>>();
         match k.trim().to_ascii_uppercase().as_str() {
             "RSCALE" => scale = Some(kind_of(v)?),
-            "FREQ" => rule.freq = v.trim().to_ascii_uppercase(),
+            "FREQ" => {
+                freq = Some(match v.trim().to_ascii_uppercase().as_str() {
+                    "SECONDLY" => Freq::Secondly,
+                    "MINUTELY" => Freq::Minutely,
+                    "HOURLY" => Freq::Hourly,
+                    "DAILY" => Freq::Daily,
+                    "WEEKLY" => Freq::Weekly,
+                    "MONTHLY" => Freq::Monthly,
+                    "YEARLY" => Freq::Yearly,
+                    _ => return None,
+                })
+            }
             // A step each period may take, one month or day at a time:
             // bounded, so a rule can't ask billions of them.
             "INTERVAL" => {
@@ -110,9 +177,13 @@ fn parse_rule(text: &str) -> Option<ScaleRule> {
                     rule.by_month.push((n.parse().ok()?, leap));
                 }
             }
-            "BYMONTHDAY" => rule.by_month_day = list().filter_map(|d| d.parse().ok()).collect(),
-            "BYYEARDAY" => rule.by_year_day = list().filter_map(|d| d.parse().ok()).collect(),
-            "BYSETPOS" => rule.by_set_pos = list().filter_map(|d| d.parse().ok()).collect(),
+            "BYWEEKNO" => rule.by_week_no = numbers(),
+            "BYMONTHDAY" => rule.by_month_day = numbers(),
+            "BYYEARDAY" => rule.by_year_day = numbers(),
+            "BYHOUR" => rule.by_hour = times(),
+            "BYMINUTE" => rule.by_minute = times(),
+            "BYSECOND" => rule.by_second = times(),
+            "BYSETPOS" => rule.by_set_pos = numbers(),
             "BYDAY" => {
                 for d in list() {
                     let d = d.to_ascii_uppercase();
@@ -126,6 +197,7 @@ fn parse_rule(text: &str) -> Option<ScaleRule> {
                     ));
                 }
             }
+            "WKST" => rule.wkst = weekday(&v.trim().to_ascii_uppercase())?,
             "SKIP" => {
                 rule.skip = match v.trim().to_ascii_uppercase().as_str() {
                     "BACKWARD" => Skip::Backward,
@@ -146,6 +218,11 @@ fn parse_rule(text: &str) -> Option<ScaleRule> {
     }
     tidy(&mut rule.by_month, |(m, _)| (1..=14).contains(m), 28);
     tidy(
+        &mut rule.by_week_no,
+        |w| *w != 0 && (-56..=56).contains(w),
+        112,
+    );
+    tidy(
         &mut rule.by_month_day,
         |d| *d != 0 && (-31..=31).contains(d),
         62,
@@ -157,29 +234,58 @@ fn parse_rule(text: &str) -> Option<ScaleRule> {
     );
     tidy(
         &mut rule.by_set_pos,
-        |d| *d != 0 && (-390..=390).contains(d),
+        |d| *d != 0 && (-MAX_SET_POS..=MAX_SET_POS).contains(d),
         780,
     );
+    // RFC 5545 allows a leap second (60); chrono's times have none.
+    tidy(&mut rule.by_hour, |h| *h < 24, 24);
+    tidy(&mut rule.by_minute, |m| *m < 60, 60);
+    tidy(&mut rule.by_second, |s| *s < 60, 60);
     rule.by_day.retain(|(n, _)| (-53..=53).contains(n));
     rule.by_day
         .sort_by_key(|(n, w)| (*n, w.num_days_from_monday()));
     rule.by_day.dedup();
     rule.by_day.truncate(7 * 107);
     rule.scale = scale?;
-    matches!(
-        rule.freq.as_str(),
-        "DAILY" | "WEEKLY" | "MONTHLY" | "YEARLY"
-    )
-    .then_some(rule)
+    rule.freq = freq?;
+    Some(rule)
 }
 
 /// The longest INTERVAL taken: a thousand years of months, weeks or
 /// days, or ten thousand years.
 const MAX_INTERVAL: u32 = 12_000;
+/// The longest rule read; RRULEs written by people are far shorter.
+const MAX_RULE_TEXT: usize = 4096;
+/// The furthest BYSETPOS read: past a year of seconds no set reaches.
+const MAX_SET_POS: i32 = 366 * 86_400;
+/// The most candidate times gone through for one expansion, those before
+/// the range asked for included: a rule repeating every second for a
+/// century stops here rather than counting billions.
+const MAX_STEPS: usize = 500_000;
+/// The most start times returned at once.
+const MAX_STARTS: usize = 5000;
 
 type CalDate<'a> = Date<Ref<'a, AnyCalendar>>;
 
-/// Converts between Gregorian dates and the rule's calendar.
+fn rd_of(d: &CalDate) -> i64 {
+    d.to_rata_die().to_i64_date()
+}
+fn naive_of(rd: i64) -> Option<NaiveDate> {
+    NaiveDate::from_num_days_from_ce_opt(i32::try_from(rd).ok()?)
+}
+fn rd_of_naive(d: NaiveDate) -> i64 {
+    i64::from(d.num_days_from_ce())
+}
+/// Day 1 (1 January of year 1) was a Monday.
+fn weekday_of(rd: i64) -> Weekday {
+    Weekday::try_from((rd - 1).rem_euclid(7) as u8).unwrap_or(Weekday::Mon)
+}
+/// Days from `wkst` back to the start of `rd`'s week.
+fn into_week(rd: i64, wkst: Weekday) -> i64 {
+    i64::from((7 + weekday_of(rd).num_days_from_monday() - wkst.num_days_from_monday()) % 7)
+}
+
+/// Converts between rata die and the rule's calendar.
 struct Scale {
     cal: AnyCalendar,
 }
@@ -189,133 +295,388 @@ impl Scale {
             cal: AnyCalendar::new(kind),
         }
     }
-    fn date(&self, d: NaiveDate) -> Option<CalDate<'_>> {
-        let iso = Date::try_new_iso(d.year(), d.month() as u8, d.day() as u8).ok()?;
-        Some(iso.to_calendar(Ref(&self.cal)))
+    fn at(&self, rd: i64) -> CalDate<'_> {
+        Date::from_rata_die(RataDie::new(rd), Ref(&self.cal))
     }
-    fn naive(&self, d: &CalDate) -> Option<NaiveDate> {
-        let iso = d.to_calendar(icu_calendar::Iso);
-        NaiveDate::from_ymd_opt(
-            iso.year().extended_year(),
-            u32::from(iso.month().ordinal),
-            u32::from(iso.day_of_month().0),
-        )
+    fn first_of(&self, year: i32, month: Month) -> Option<i64> {
+        Date::try_new(YearInput::from(year), month, 1, Ref(&self.cal))
+            .ok()
+            .map(|d| rd_of(&d))
     }
-    fn plus(&self, d: &CalDate, days: i64) -> CalDate<'_> {
-        Date::from_rata_die(
-            RataDie::new(d.to_rata_die().to_i64_date() + days),
-            Ref(&self.cal),
-        )
-    }
-    fn first_of(&self, year: i32, month: Month) -> Option<CalDate<'_>> {
-        Date::try_new(YearInput::from(year), month, 1, Ref(&self.cal)).ok()
-    }
-    /// The first day of `month` in `year`, or where it doesn't exist that
-    /// year (a leap month), the month SKIP moves it to.
-    fn month_start(&self, year: i32, (n, leap): (u8, bool), skip: Skip) -> Option<CalDate<'_>> {
-        let month = if leap { Month::leap(n) } else { Month::new(n) };
-        if let Some(d) = self.first_of(year, month) {
-            return Some(d);
-        }
-        match (skip, leap) {
-            (Skip::Omit, _) => None,
-            // RFC 7529 §4.1: an invalid month becomes the one before or
-            // after it (5L, Adar I: Shevat 5 or Adar 6 in a common year).
-            (Skip::Backward, true) => self.first_of(year, Month::new(n)),
-            (Skip::Forward, true) => self.first_of(year, Month::new(n + 1)),
-            (Skip::Backward, false) => self.first_of(year, Month::new(n.checked_sub(1)?)),
-            (Skip::Forward, false) => self.first_of(year, Month::new(n + 1)),
+    /// The month starting on day `first`.
+    fn span(&self, first: i64) -> MonthSpan {
+        let d = self.at(first);
+        let m = d.month().to_input();
+        MonthSpan {
+            code: (m.number(), m.is_leap()),
+            first,
+            len: i64::from(d.days_in_month()),
         }
     }
-    /// Day `day` (negative: from the end) of the month starting at
-    /// `first`, or where it has no such day, as SKIP says.
-    fn day_in<'a>(&'a self, first: &CalDate<'a>, day: i32, skip: Skip) -> Option<CalDate<'a>> {
-        let length = i32::from(first.days_in_month());
-        let n = if day < 0 { length + 1 + day } else { day };
-        if (1..=length).contains(&n) {
-            return Some(self.plus(first, i64::from(n - 1)));
-        }
-        match skip {
-            Skip::Omit => None,
-            Skip::Backward => Some(self.plus(first, i64::from(if n < 1 { 0 } else { length - 1 }))),
-            // The first day of the next month.
-            Skip::Forward => Some(self.plus(first, i64::from(if n < 1 { 0 } else { length }))),
-        }
+    /// The month `rd` is in.
+    fn span_of(&self, rd: i64) -> MonthSpan {
+        let d = self.at(rd);
+        self.span(rd - i64::from(d.day_of_month().0) + 1)
     }
-    /// Every day of the month starting at `first`.
-    fn month_days<'a>(&'a self, first: &CalDate<'a>) -> Vec<CalDate<'a>> {
-        (0..i64::from(first.days_in_month()))
-            .map(|i| self.plus(first, i))
-            .collect()
+    /// The months of `year`, in order.
+    fn months(&self, year: i32) -> Option<Vec<MonthSpan>> {
+        let first = self.first_of(year, Month::new(1))?;
+        let count = self.at(first).months_in_year();
+        let mut out = Vec::with_capacity(usize::from(count));
+        let mut at = first;
+        for _ in 0..count {
+            let span = self.span(at);
+            at += span.len;
+            out.push(span);
+        }
+        Some(out)
+    }
+    /// Where week 1 of `year` begins: the week (from `wkst`) with at least
+    /// four of the year's days (RFC 5545 §3.3.10, BYWEEKNO).
+    fn week_one(&self, year: i32, wkst: Weekday) -> Option<i64> {
+        let first = self.first_of(year, Month::new(1))?;
+        let back = into_week(first, wkst);
+        Some(if back > 3 {
+            first - back + 7
+        } else {
+            first - back
+        })
     }
 }
 
-fn weekday_of(scale: &Scale, d: &CalDate) -> Option<chrono::Weekday> {
-    scale.naive(d).map(|n| n.weekday())
+/// The month of `code` among `months`, or where the year lacks it (a leap
+/// month), the one SKIP moves it to (RFC 7529 §4.1: 5L, Adar I, is
+/// Shevat 5 or Adar 6 in a common year).
+fn month_in(months: &[MonthSpan], (n, leap): (u8, bool), skip: Skip) -> Option<MonthSpan> {
+    let find = |code: (u8, bool)| months.iter().find(|m| m.code == code).copied();
+    if let Some(m) = find((n, leap)) {
+        return Some(m);
+    }
+    match (skip, leap) {
+        (Skip::Omit, _) => None,
+        (Skip::Backward, true) => find((n, false)),
+        (Skip::Forward, true) => find((n + 1, false)),
+        (Skip::Backward, false) => find((n.checked_sub(1)?, false)),
+        (Skip::Forward, false) => find((n + 1, false)),
+    }
+}
+
+/// Day `day` (negative: from the end) of `month`, or where it has no such
+/// day, as SKIP says.
+fn day_in(month: &MonthSpan, day: i32, skip: Skip) -> Option<i64> {
+    let len = month.len;
+    let n = if day < 0 {
+        len + 1 + i64::from(day)
+    } else {
+        i64::from(day)
+    };
+    if (1..=len).contains(&n) {
+        return Some(month.first + n - 1);
+    }
+    match skip {
+        Skip::Omit => None,
+        Skip::Backward => Some(month.first + if n < 1 { 0 } else { len - 1 }),
+        // The first day of the next month.
+        Skip::Forward => Some(month.first + if n < 1 { 0 } else { len }),
+    }
+}
+
+/// Whether `rd` is the `nth` of its weekday from `first` to `last`
+/// (negative: from the end).
+fn nth_in(rd: i64, nth: i32, first: i64, last: i64) -> bool {
+    match nth {
+        0 => true,
+        n if n > 0 => (rd - first) / 7 + 1 == i64::from(n),
+        n => (last - rd) / 7 + 1 == i64::from(n.unsigned_abs()),
+    }
+}
+
+/// Whether day `n` of `len` is in a BYMONTHDAY or BYYEARDAY list.
+fn numbered(list: &[i32], n: i64, len: i64) -> bool {
+    list.is_empty()
+        || list
+            .iter()
+            .any(|x| i64::from(*x) == n || i64::from(*x) == n - len - 1)
 }
 
 /// The days of one month the rule picks (BYMONTHDAY, BYDAY with or
-/// without ordinals, else the start's day).
-fn days_of_month<'a>(
-    scale: &'a Scale,
-    rule: &ScaleRule,
-    first: &CalDate<'a>,
-    start_day: u8,
-) -> Vec<CalDate<'a>> {
-    let mut out: Vec<CalDate<'a>> = if !rule.by_month_day.is_empty() {
+/// without ordinals, else the start's day), with SKIP.
+fn days_of_month(rule: &ScaleRule, month: &MonthSpan, start_day: i32) -> Vec<i64> {
+    let mut out: Vec<i64> = if !rule.by_month_day.is_empty() {
         rule.by_month_day
             .iter()
-            .filter_map(|d| scale.day_in(first, *d, rule.skip))
+            .filter_map(|d| day_in(month, *d, rule.skip))
             .collect()
     } else if !rule.by_day.is_empty() {
-        let all = scale.month_days(first);
-        let mut picked = Vec::new();
-        for (nth, wd) in &rule.by_day {
-            let matching: Vec<&CalDate> = all
-                .iter()
-                .filter(|d| weekday_of(scale, d) == Some(*wd))
-                .collect();
-            match *nth {
-                0 => picked.extend(matching.into_iter().copied()),
-                n if n > 0 => picked.extend(matching.get(n as usize - 1).map(|d| **d)),
-                n => picked.extend(
-                    matching
-                        .len()
-                        .checked_sub(n.unsigned_abs() as usize)
-                        .and_then(|i| matching.get(i))
-                        .map(|d| **d),
-                ),
-            }
-        }
-        picked
-    } else {
-        scale
-            .day_in(first, i32::from(start_day), rule.skip)
-            .into_iter()
+        let last = month.first + month.len - 1;
+        month
+            .days()
+            .filter(|d| {
+                rule.by_day
+                    .iter()
+                    .any(|(n, w)| weekday_of(*d) == *w && nth_in(*d, *n, month.first, last))
+            })
             .collect()
+    } else {
+        day_in(month, start_day, rule.skip).into_iter().collect()
     };
     // BYDAY with BYMONTHDAY narrows the days (RFC 5545 §3.3.10).
     if !rule.by_month_day.is_empty() && !rule.by_day.is_empty() {
-        out.retain(|d| {
-            weekday_of(scale, d).is_some_and(|w| rule.by_day.iter().any(|(_, x)| *x == w))
-        });
+        out.retain(|d| rule.by_day.iter().any(|(_, w)| weekday_of(*d) == *w));
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+/// The days of one year of the rule's calendar it picks.
+fn days_of_year(
+    scale: &Scale,
+    rule: &ScaleRule,
+    year: i32,
+    start_month: (u8, bool),
+    start_day: i32,
+) -> Vec<i64> {
+    let Some(months) = scale.months(year) else {
+        return Vec::new();
+    };
+    let (Some(first), Some(last_month)) = (months.first(), months.last()) else {
+        return Vec::new();
+    };
+    let year_first = first.first;
+    let year_last = last_month.first + last_month.len - 1;
+    let year_len = year_last - year_first + 1;
+    // Weeks, days of the year, or weekdays counted through the year: each
+    // day is tried against every part. Otherwise month by month, where
+    // SKIP moves the dates a month lacks.
+    let whole_year = !rule.by_week_no.is_empty()
+        || !rule.by_year_day.is_empty()
+        || (!rule.by_day.is_empty() && rule.by_month.is_empty() && rule.by_month_day.is_empty());
+    if !whole_year {
+        let chosen: Vec<MonthSpan> = if !rule.by_month.is_empty() {
+            rule.by_month
+                .iter()
+                .filter_map(|m| month_in(&months, *m, rule.skip))
+                .collect()
+        } else if !rule.by_month_day.is_empty() || !rule.by_day.is_empty() {
+            months.clone()
+        } else {
+            month_in(&months, start_month, rule.skip)
+                .into_iter()
+                .collect()
+        };
+        let mut out: Vec<i64> = chosen
+            .iter()
+            .flat_map(|m| days_of_month(rule, m, start_day))
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        return out;
+    }
+    // Week numbers: a day may be in the last week of the year before or
+    // the first of the next.
+    let weeks = if rule.by_week_no.is_empty() {
+        None
+    } else {
+        let one = |y: i32| scale.week_one(y, rule.wkst);
+        match (one(year - 1), one(year), one(year + 1), one(year + 2)) {
+            (Some(a), Some(b), Some(c), Some(d)) => Some([a, b, c, d]),
+            _ => return Vec::new(),
+        }
+    };
+    let week_ok = |rd: i64| -> bool {
+        let Some(w) = weeks else { return true };
+        let (from, next) = if rd < w[1] {
+            (w[0], w[1])
+        } else if rd < w[2] {
+            (w[1], w[2])
+        } else {
+            (w[2], w[3])
+        };
+        let n = (rd - from) / 7 + 1;
+        let count = (next - from) / 7;
+        rule.by_week_no
+            .iter()
+            .any(|x| i64::from(*x) == n || i64::from(*x) == n - count - 1)
+    };
+    let mut out = Vec::new();
+    for m in &months {
+        if !rule.by_month.is_empty() && !rule.by_month.contains(&m.code) {
+            continue;
+        }
+        let last = m.first + m.len - 1;
+        for rd in m.days() {
+            let day_ok = rule.by_day.is_empty()
+                || rule.by_day.iter().any(|(n, w)| {
+                    weekday_of(rd) == *w
+                        && (!rule.by_week_no.is_empty()
+                            || if rule.by_month.is_empty() {
+                                nth_in(rd, *n, year_first, year_last)
+                            } else {
+                                nth_in(rd, *n, m.first, last)
+                            })
+                });
+            if day_ok
+                && numbered(&rule.by_year_day, rd - year_first + 1, year_len)
+                && numbered(&rule.by_month_day, rd - m.first + 1, m.len)
+                && week_ok(rd)
+            {
+                out.push(rd);
+            }
+        }
     }
     out
 }
 
-fn set_pos<T: Clone>(list: Vec<T>, positions: &[i32]) -> Vec<T> {
-    if positions.is_empty() {
-        return list;
+/// Whether day `rd` passes the rule's day parts as limits (DAILY and
+/// shorter: RFC 5545 §3.3.10's table).
+fn day_allowed(scale: &Scale, rule: &ScaleRule, rd: i64) -> bool {
+    if rule.by_month.is_empty()
+        && rule.by_month_day.is_empty()
+        && rule.by_year_day.is_empty()
+        && rule.by_day.is_empty()
+    {
+        return true;
     }
-    let n = list.len() as i32;
-    let mut out = Vec::new();
-    for p in positions {
-        let i = if *p > 0 { p - 1 } else { n + p };
-        if (0..n).contains(&i) {
-            out.push(list[i as usize].clone());
+    let d = scale.at(rd);
+    let m = d.month().to_input();
+    (rule.by_month.is_empty() || rule.by_month.contains(&(m.number(), m.is_leap())))
+        && numbered(
+            &rule.by_month_day,
+            i64::from(d.day_of_month().0),
+            i64::from(d.days_in_month()),
+        )
+        && numbered(
+            &rule.by_year_day,
+            i64::from(d.day_of_year().0),
+            i64::from(d.days_in_year()),
+        )
+        && (rule.by_day.is_empty() || rule.by_day.iter().any(|(_, w)| weekday_of(rd) == *w))
+}
+
+/// Every pairing of hours, minutes and seconds, in order.
+fn times(hours: &[u32], minutes: &[u32], seconds: &[u32]) -> Vec<NaiveTime> {
+    let mut out = Vec::with_capacity(hours.len() * minutes.len() * seconds.len());
+    for h in hours {
+        for m in minutes {
+            for s in seconds {
+                out.extend(NaiveTime::from_hms_opt(*h, *m, *s));
+            }
         }
     }
     out
+}
+
+/// Takes the occurrences in order, keeping those in the range asked for,
+/// until the rule ends (COUNT, UNTIL), the range does, or a bound is met.
+struct Sink<'a> {
+    start: NaiveDateTime,
+    instant: &'a dyn Fn(NaiveDateTime) -> Option<i64>,
+    count: Option<u64>,
+    until: Option<i64>,
+    to: i64,
+    keep_from: i64,
+    /// Days before this can't be kept, and with no COUNT, needn't be
+    /// counted either.
+    skip_before: Option<NaiveDate>,
+    taken: u64,
+    steps: usize,
+    last: Option<NaiveDateTime>,
+    seen_first: bool,
+    out: Vec<i64>,
+    done: bool,
+}
+impl Sink<'_> {
+    fn take(&mut self, at: NaiveDateTime) -> bool {
+        self.steps += 1;
+        if self.steps > MAX_STEPS {
+            self.done = true;
+            return false;
+        }
+        if at < self.start || self.last.is_some_and(|l| at <= l) {
+            return true;
+        }
+        self.last = Some(at);
+        if !self.seen_first {
+            self.seen_first = true;
+            // RFC 5545: DTSTART is the first occurrence, counted by COUNT
+            // even where the rule doesn't pick it.
+            if at != self.start {
+                self.taken += 1;
+            }
+        }
+        if self.count.is_some_and(|c| self.taken >= c) {
+            self.done = true;
+            return false;
+        }
+        let Some(t) = (self.instant)(at) else {
+            return true;
+        };
+        if self.until.is_some_and(|u| t > u) || t > self.to {
+            self.done = true;
+            return false;
+        }
+        self.taken += 1;
+        if t >= self.keep_from {
+            self.out.push(t);
+            if self.out.len() >= MAX_STARTS {
+                self.done = true;
+                return false;
+            }
+        }
+        true
+    }
+    /// One period's occurrences: each day at each time, in order, those
+    /// BYSETPOS picks where it's given.
+    fn period(&mut self, days: &[i64], times: &[NaiveTime], set_pos: &[i32]) -> bool {
+        let at = |rd: i64, t: NaiveTime| naive_of(rd).map(|d| d.and_time(t));
+        if set_pos.is_empty() {
+            for rd in days {
+                if let Some(before) = self.skip_before
+                    && naive_of(*rd).is_some_and(|d| d < before)
+                {
+                    continue;
+                }
+                for t in times {
+                    if let Some(a) = at(*rd, *t)
+                        && !self.take(a)
+                    {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+        // Positions in the period's days × times without listing them all
+        // (a day of every second is 86,400 of them).
+        let n = (days.len() * times.len()) as i64;
+        if n == 0 {
+            return true;
+        }
+        let mut picked: Vec<i64> = set_pos
+            .iter()
+            .map(|p| {
+                if *p > 0 {
+                    i64::from(*p) - 1
+                } else {
+                    n + i64::from(*p)
+                }
+            })
+            .filter(|i| (0..n).contains(i))
+            .collect();
+        picked.sort_unstable();
+        picked.dedup();
+        let per_day = times.len() as i64;
+        for i in picked {
+            let (d, t) = (i / per_day, i % per_day);
+            if let Some(a) = at(days[d as usize], times[t as usize])
+                && !self.take(a)
+            {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 /// The start times of a series whose RRULE has RSCALE (RFC 7529), from
@@ -338,199 +699,221 @@ pub(super) fn rscale_starts(series: &Event, from: i64, to: i64) -> Option<Vec<i6
             None => utc.with_timezone(&chrono::Local).naive_local(),
         })
     };
-    let instant = |d: NaiveDate| -> Option<i64> {
-        let at = d.and_time(local(series.start)?.time());
-        match zone {
-            Some(z) => z.from_local_datetime(&at).earliest().map(|t| t.timestamp()),
-            None if series.all_day || series.utc => Some(at.and_utc().timestamp()),
-            None => chrono::Local
-                .from_local_datetime(&at)
+    // A wall time a clock change skips is the same time after it (RFC
+    // 5545 §3.3.5: by the offset before the gap).
+    let instant = |at: NaiveDateTime| -> Option<i64> {
+        fn by<Z: TimeZone>(z: &Z, at: NaiveDateTime) -> Option<i64> {
+            z.from_local_datetime(&at)
                 .earliest()
-                .map(|t| t.timestamp()),
+                .or_else(|| {
+                    z.from_local_datetime(&(at + chrono::TimeDelta::hours(1)))
+                        .earliest()
+                })
+                .map(|t| t.timestamp())
+        }
+        match zone {
+            Some(z) => by(&z, at),
+            None if series.all_day || series.utc => Some(at.and_utc().timestamp()),
+            None => by(&chrono::Local, at),
         }
     };
     let start_local = local(series.start)?;
-    let start = scale.date(start_local.date())?;
-    let start_month = start.month().to_input();
+    let start_rd = rd_of_naive(start_local.date());
+    let start_date = scale.at(start_rd);
+    let start_month = start_date.month().to_input();
     let start_key = (start_month.number(), start_month.is_leap());
-    let start_day = start.day_of_month().0;
+    let start_day = i32::from(start_date.day_of_month().0);
     let to = to.min(series.start + 100 * 366 * 86_400);
-    let last_day = local(to)?.date() + chrono::Days::new(1);
-    let mut dates: Vec<NaiveDate> = Vec::new();
-    let push = |d: &CalDate, dates: &mut Vec<NaiveDate>| -> bool {
-        match scale.naive(d) {
-            Some(n) if n > last_day => false,
-            Some(n) => {
-                if n >= start_local.date() {
-                    dates.push(n);
-                }
-                true
-            }
-            None => true,
+    let interval = i64::from(rule.interval);
+    // Without COUNT, the periods before `from` needn't be gone through
+    // (a day's margin for clock changes).
+    let from_local = local(from).filter(|_| rule.count.is_none() && from > series.start);
+    let ahead = |period: i64| -> i64 {
+        from_local.map_or(0, |f| {
+            ((f - start_local).num_seconds() - 86_400).max(0) / (period * interval)
+        })
+    };
+    let mut sink = Sink {
+        start: start_local,
+        instant: &instant,
+        count: rule.count.map(u64::from),
+        until: rule.until,
+        to,
+        keep_from: from.max(series.start) - 1,
+        skip_before: from_local.map(|f| f.date() - chrono::Days::new(1)),
+        taken: 0,
+        steps: 0,
+        last: None,
+        seen_first: false,
+        out: Vec::new(),
+        done: false,
+    };
+    // All-day events have no time of day to repeat at.
+    let pick = |by: &[u32], own: u32| -> Vec<u32> {
+        if by.is_empty() || series.all_day {
+            vec![own]
+        } else {
+            by.to_vec()
         }
     };
-    // Bounded: each period yields its days in order, and periods go on
-    // until past `to` or the count is reached, at most this many.
-    const PERIODS: usize = 20_000;
-    let enough = |dates: &Vec<NaiveDate>| rule.count.is_some_and(|c| dates.len() > c as usize);
-    let year0 = start.year().extended_year();
-    match rule.freq.as_str() {
-        "YEARLY" => {
-            for i in 0..PERIODS {
-                let Some(year) = (i as i32)
-                    .checked_mul(rule.interval as i32)
+    let day_times = times(
+        &pick(&rule.by_hour, start_local.hour()),
+        &pick(&rule.by_minute, start_local.minute()),
+        &pick(&rule.by_second, start_local.second()),
+    );
+    let past = |rd: i64, sink: &Sink| -> bool {
+        naive_of(rd).is_none_or(|d| {
+            (instant)(d.and_time(NaiveTime::MIN)).is_none_or(|t| t > sink.to + 86_400)
+        })
+    };
+    match rule.freq {
+        Freq::Yearly => {
+            let year0 = start_date.year().extended_year();
+            for i in 0..MAX_STEPS as i64 {
+                let Some(year) = i32::try_from(i * interval)
+                    .ok()
                     .and_then(|n| n.checked_add(year0))
                 else {
                     break;
                 };
-                let mut period: Vec<CalDate> = Vec::new();
-                if !rule.by_year_day.is_empty() {
-                    let Some(first) = scale.first_of(year, Month::new(1)) else {
-                        continue;
-                    };
-                    let length = i32::from(first.days_in_year());
-                    for d in &rule.by_year_day {
-                        let n = if *d < 0 { length + 1 + d } else { *d };
-                        if (1..=length).contains(&n) {
-                            period.push(scale.plus(&first, i64::from(n - 1)));
-                        }
-                    }
-                } else {
-                    let months = if rule.by_month.is_empty() {
-                        vec![start_key]
-                    } else {
-                        rule.by_month.clone()
-                    };
-                    for m in months {
-                        if let Some(first) = scale.month_start(year, m, rule.skip) {
-                            period.extend(days_of_month(&scale, &rule, &first, start_day));
-                        }
-                    }
+                let days = days_of_year(&scale, &rule, year, start_key, start_day);
+                if !sink.period(&days, &day_times, &rule.by_set_pos) || sink.done {
+                    break;
                 }
-                period.sort_by_key(|d| d.to_rata_die().to_i64_date());
-                let mut past = false;
-                for d in set_pos(period, &rule.by_set_pos) {
-                    past |= !push(&d, &mut dates);
-                }
-                if past || enough(&dates) {
+                // Past the end once a whole year starts after it.
+                if scale
+                    .first_of(year.saturating_add(1), Month::new(1))
+                    .is_none_or(|next| past(next, &sink))
+                {
                     break;
                 }
             }
         }
-        "MONTHLY" => {
-            let mut first = scale.plus(&start, -i64::from(start_day - 1));
-            for i in 0..PERIODS {
+        Freq::Monthly => {
+            let mut month = scale.span_of(start_rd);
+            for i in 0..MAX_STEPS {
                 if i > 0 {
                     for _ in 0..rule.interval {
-                        first = scale.plus(&first, i64::from(first.days_in_month()));
+                        month = scale.span(month.first + month.len);
                         // Past the end already: no need to step further.
-                        if scale.naive(&first).is_some_and(|n| n > last_day) {
+                        if past(month.first, &sink) {
                             break;
                         }
                     }
                 }
-                let m = first.month().to_input();
-                if !rule.by_month.is_empty() && !rule.by_month.contains(&(m.number(), m.is_leap()))
+                if past(month.first, &sink) {
+                    break;
+                }
+                if !rule.by_month.is_empty() && !rule.by_month.contains(&month.code) {
+                    continue;
+                }
+                let days = days_of_month(&rule, &month, start_day);
+                if !sink.period(&days, &day_times, &rule.by_set_pos) || sink.done {
+                    break;
+                }
+            }
+        }
+        Freq::Weekly | Freq::Daily => {
+            let weekly = rule.freq == Freq::Weekly;
+            let step = if weekly { 7 } else { 1 };
+            let first = if weekly {
+                start_rd - into_week(start_rd, rule.wkst)
+            } else {
+                start_rd
+            };
+            let wanted: Vec<Weekday> = if rule.by_day.is_empty() {
+                vec![weekday_of(start_rd)]
+            } else {
+                rule.by_day.iter().map(|(_, w)| *w).collect()
+            };
+            let skip = ahead(step * 86_400);
+            for i in skip..skip + MAX_STEPS as i64 {
+                let base = first + i * step * interval;
+                if past(base, &sink) {
+                    break;
+                }
+                let days: Vec<i64> = if weekly {
+                    (base..base + 7)
+                        .filter(|d| wanted.contains(&weekday_of(*d)))
+                        .filter(|d| day_allowed(&scale, &rule, *d))
+                        .collect()
+                } else if day_allowed(&scale, &rule, base) {
+                    vec![base]
+                } else {
+                    Vec::new()
+                };
+                if !sink.period(&days, &day_times, &rule.by_set_pos) || sink.done {
+                    break;
+                }
+            }
+        }
+        Freq::Hourly | Freq::Minutely | Freq::Secondly => {
+            let unit = rule.freq.seconds();
+            let skip = ahead(unit);
+            let minutes_kept = rule.freq <= Freq::Minutely;
+            let seconds_kept = rule.freq == Freq::Secondly;
+            let mut allowed: Option<(i64, bool)> = None;
+            for i in skip..skip + MAX_STEPS as i64 {
+                let Some(base) = i
+                    .checked_mul(unit * interval)
+                    .and_then(|s| start_local.checked_add_signed(chrono::TimeDelta::seconds(s)))
+                else {
+                    break;
+                };
+                let rd = rd_of_naive(base.date());
+                if past(rd, &sink) {
+                    break;
+                }
+                let day_ok = match allowed {
+                    Some((d, ok)) if d == rd => ok,
+                    _ => {
+                        let ok = day_allowed(&scale, &rule, rd);
+                        allowed = Some((rd, ok));
+                        ok
+                    }
+                };
+                // Limits: the hour always, the minute for MINUTELY and
+                // SECONDLY, the second for SECONDLY; the rest expand.
+                let limited = |by: &[u32], v: u32| by.is_empty() || by.contains(&v);
+                if !day_ok
+                    || !limited(&rule.by_hour, base.hour())
+                    || (minutes_kept && !limited(&rule.by_minute, base.minute()))
+                    || (seconds_kept && !limited(&rule.by_second, base.second()))
                 {
-                    if scale.naive(&first).is_some_and(|n| n > last_day) {
+                    // An unmatched period still counts toward the budget.
+                    sink.steps += 1;
+                    if sink.steps > MAX_STEPS {
                         break;
                     }
                     continue;
                 }
-                let mut past = false;
-                for d in set_pos(
-                    days_of_month(&scale, &rule, &first, start_day),
-                    &rule.by_set_pos,
-                ) {
-                    past |= !push(&d, &mut dates);
-                }
-                if past || enough(&dates) {
-                    break;
-                }
-            }
-        }
-        "WEEKLY" | "DAILY" => {
-            let step = if rule.freq == "WEEKLY" { 7 } else { 1 };
-            let week_start = if step == 7 {
-                scale.plus(
-                    &start,
-                    -i64::from(start_local.weekday().num_days_from_monday()),
-                )
-            } else {
-                start
-            };
-            for i in 0..PERIODS * 5 {
-                let base = scale.plus(&week_start, i as i64 * step * i64::from(rule.interval));
-                let days: Vec<CalDate> = if step == 7 {
-                    let wanted: Vec<chrono::Weekday> = if rule.by_day.is_empty() {
-                        vec![start_local.weekday()]
-                    } else {
-                        rule.by_day.iter().map(|(_, w)| *w).collect()
-                    };
-                    (0..7)
-                        .map(|k| scale.plus(&base, k))
-                        .filter(|d| weekday_of(&scale, d).is_some_and(|w| wanted.contains(&w)))
-                        .collect()
+                let minutes = if minutes_kept {
+                    vec![base.minute()]
                 } else {
-                    vec![base]
+                    pick(&rule.by_minute, base.minute())
                 };
-                let mut past = false;
-                for d in days {
-                    let m = d.month().to_input();
-                    let day = i32::from(d.day_of_month().0);
-                    let length = i32::from(d.days_in_month());
-                    let month_ok = rule.by_month.is_empty()
-                        || rule.by_month.contains(&(m.number(), m.is_leap()));
-                    let day_ok = rule.by_month_day.is_empty()
-                        || rule
-                            .by_month_day
-                            .iter()
-                            .any(|x| *x == day || *x == day - length - 1);
-                    let wd_ok = step == 7
-                        || rule.by_day.is_empty()
-                        || weekday_of(&scale, &d)
-                            .is_some_and(|w| rule.by_day.iter().any(|(_, x)| *x == w));
-                    if month_ok && day_ok && wd_ok {
-                        past |= !push(&d, &mut dates);
-                    } else if scale.naive(&d).is_some_and(|n| n > last_day) {
-                        past = true;
-                    }
-                }
-                if past || enough(&dates) {
+                let seconds = if seconds_kept {
+                    vec![base.second()]
+                } else {
+                    pick(&rule.by_second, base.second())
+                };
+                let in_period = times(&[base.hour()], &minutes, &seconds);
+                if !sink.period(&[rd], &in_period, &rule.by_set_pos) || sink.done {
                     break;
                 }
             }
         }
-        _ => return None,
     }
-    dates.dedup();
-    let mut starts: Vec<i64> = Vec::new();
-    // The first time counts (RFC 5545: DTSTART is an occurrence), and
-    // COUNT counts from it.
-    let mut all: Vec<i64> = dates.into_iter().filter_map(instant).collect();
-    if !all.contains(&series.start) {
-        all.insert(0, series.start);
-    }
-    all.sort_unstable();
-    all.dedup();
-    if let Some(c) = rule.count {
-        all.truncate(c as usize);
-    }
-    if let Some(u) = rule.until {
-        all.retain(|t| *t <= u);
-    }
+    let mut all = sink.out;
     all.extend(series.rdates.iter().copied());
     all.sort_unstable();
     all.dedup();
     let after = from.max(series.start) - 1;
-    for t in all {
-        if t > to {
-            break;
-        }
-        if t >= after {
-            starts.push(t);
-        }
-    }
+    let mut starts: Vec<i64> = all
+        .into_iter()
+        .filter(|t| *t >= after && *t <= to)
+        .collect();
+    // The first time counts (RFC 5545: DTSTART is an occurrence).
     if series.start >= from && series.start < to && !starts.contains(&series.start) {
         starts.insert(0, series.start);
     }
@@ -538,119 +921,5 @@ pub(super) fn rscale_starts(series: &Event, from: i64, to: i64) -> Option<Vec<i6
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn day(t: i64) -> String {
-        chrono::DateTime::from_timestamp(t, 0)
-            .unwrap()
-            .format("%Y%m%d")
-            .to_string()
-    }
-    fn at(d: &str) -> i64 {
-        NaiveDate::parse_from_str(d, "%Y%m%d")
-            .unwrap()
-            .and_hms_opt(0, 0, 0)
-            .unwrap()
-            .and_utc()
-            .timestamp()
-    }
-    fn series(start: &str, rule: &str) -> Event {
-        Event {
-            start: at(start),
-            end: at(start) + 86_400,
-            all_day: true,
-            recurrence: rule.into(),
-            ..Default::default()
-        }
-    }
-    fn first(e: &Event, n: usize) -> Vec<String> {
-        rscale_starts(e, e.start, e.start + 20 * 366 * 86_400)
-            .unwrap()
-            .into_iter()
-            .take(n)
-            .map(day)
-            .collect()
-    }
-
-    #[test]
-    fn rfc_7529_examples() {
-        // §4.3.1: Chinese New Year.
-        assert_eq!(
-            first(&series("20130210", "RSCALE=CHINESE;FREQ=YEARLY"), 5),
-            ["20130210", "20140131", "20150219", "20160208", "20170128"]
-        );
-        // §4.3.2: the first day of the Ethiopic 13th month.
-        assert_eq!(
-            first(
-                &series("20130906", "RSCALE=ETHIOPIC;FREQ=MONTHLY;BYMONTH=13"),
-                5
-            ),
-            ["20130906", "20140906", "20150906", "20160906", "20170906"]
-        );
-        // §4.3.3: an anniversary in Adar I, moved to Adar in common years.
-        assert_eq!(
-            first(
-                &series(
-                    "20140208",
-                    "RSCALE=HEBREW;FREQ=YEARLY;BYMONTH=5L;BYMONTHDAY=8;SKIP=FORWARD"
-                ),
-                5
-            ),
-            ["20140208", "20150227", "20160217", "20170306", "20180223"]
-        );
-        // §4.3.4: 29 February, on 1 March in common years.
-        assert_eq!(
-            first(
-                &series("20120229", "RSCALE=GREGORIAN;FREQ=YEARLY;SKIP=FORWARD"),
-                6
-            ),
-            [
-                "20120229", "20130301", "20140301", "20150301", "20160229", "20170301"
-            ]
-        );
-        // The same without SKIP only in leap years.
-        assert_eq!(
-            first(&series("20120229", "RSCALE=GREGORIAN;FREQ=YEARLY"), 2),
-            ["20120229", "20160229"]
-        );
-        // BACKWARD: 28 February.
-        assert_eq!(
-            first(
-                &series(
-                    "20120229",
-                    "RSCALE=GREGORIAN;FREQ=YEARLY;SKIP=BACKWARD;COUNT=3"
-                ),
-                9
-            ),
-            ["20120229", "20130228", "20140228"]
-        );
-    }
-
-    /// An interval of billions isn't stepped through a month at a time:
-    /// refused, and the longest taken ends at once.
-    #[test]
-    fn huge_intervals_cost_nothing() {
-        let started = std::time::Instant::now();
-        let huge = series("20130210", "RSCALE=HEBREW;FREQ=MONTHLY;INTERVAL=4294967295");
-        assert!(rscale_starts(&huge, huge.start, huge.start + 400 * 86_400).is_none());
-        let long = series("20130210", "RSCALE=HEBREW;FREQ=MONTHLY;INTERVAL=12000");
-        assert_eq!(first(&long, 3), ["20130210"]);
-        let yearly = series("20130210", "RSCALE=CHINESE;FREQ=YEARLY;INTERVAL=12000");
-        assert_eq!(first(&yearly, 3), ["20130210"]);
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
-    }
-
-    #[test]
-    fn unknown_calendars_are_left_to_others() {
-        assert!(
-            rscale_starts(
-                &series("20130210", "RSCALE=MARTIAN;FREQ=YEARLY"),
-                0,
-                i64::MAX / 4
-            )
-            .is_none()
-        );
-        assert!(known_scale("islamic-umalqura") && !known_scale("martian"));
-    }
-}
+#[path = "rscale_tests.rs"]
+mod tests;

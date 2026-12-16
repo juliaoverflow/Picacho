@@ -22,6 +22,8 @@ pub(super) struct Note<'a> {
     /// with the action's key ("default" for a click); empty for a
     /// notification no click is heard on.
     pub target: String,
+    /// A picture shown with it (the sender's), a file.
+    pub image: Option<&'a std::path::Path>,
 }
 
 /// Shows `note`; its click and buttons reach `respond`.
@@ -45,6 +47,10 @@ pub(super) fn show(
     }
     if note.sound {
         n.default_sound();
+    }
+    let image = note.image.map(|p| p.to_string_lossy().into_owned());
+    if let Some(image) = &image {
+        n.content_image(image);
     }
     if note.target.is_empty() {
         n.asynchronous(true);

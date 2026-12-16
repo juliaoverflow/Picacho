@@ -125,6 +125,8 @@ struct Noting {
     under: Vec<String>,
     /// Developer's subtab being built, where it isn't the one shown.
     tab: Option<DevTab>,
+    /// The pieces before this one are a `Rows`' already (`claim`).
+    claimed: usize,
 }
 
 impl Noting {
@@ -223,13 +225,37 @@ pub(super) fn chosen(label: &str) {
     }
 }
 
-/// Puts what was noted since the last group into `title`'s group: a
-/// group's rows are built before it is.
-pub(super) fn grouped(title: &str) {
+/// The pieces noted since a `Rows` last took its own, for a `Rows` adding
+/// a row: they're that row's.
+pub(super) fn claim() -> Vec<usize> {
+    NOTING.with_borrow_mut(|noting| match noting {
+        Some(n) => {
+            let from = n.claimed;
+            n.claimed = n.pieces.len();
+            (from..n.claimed).collect()
+        }
+        None => Vec::new(),
+    })
+}
+
+/// Puts a group's rows (`rows`, the pieces they took) into `title`'s
+/// group, with what was noted since the last row (its title). A page may
+/// build all its groups' rows before the groups themselves, so the rows
+/// say which pieces are theirs.
+pub(super) fn grouped(title: &str, rows: &[usize]) {
     NOTING.with_borrow_mut(|noting| {
         if let Some(n) = noting {
+            for &i in rows {
+                if let Some(piece) = n.pieces.get_mut(i) {
+                    let group = piece.group_mut();
+                    if group.is_none() {
+                        *group = Some(title.to_owned());
+                    }
+                }
+            }
             let tab = n.tab;
-            for piece in n.pieces.iter_mut().rev() {
+            let from = n.claimed.min(n.pieces.len());
+            for piece in n.pieces[from..].iter_mut().rev() {
                 // Not into another of Developer's subtabs.
                 if piece.tab() != tab {
                     break;
@@ -246,18 +272,19 @@ pub(super) fn grouped(title: &str) {
 
 /// Builds what a setting called `parent` shows, while it's hidden, so
 /// what it offers is noted as under that setting.
-fn noting_under(parent: &str, build: impl FnOnce()) {
+fn noting_under<T>(parent: &str, build: impl FnOnce() -> T) -> T {
     NOTING.with_borrow_mut(|noting| {
         if let Some(n) = noting {
             n.under.push(parent.to_owned());
         }
     });
-    build();
+    let built = build();
     NOTING.with_borrow_mut(|noting| {
         if let Some(n) = noting {
             n.under.pop();
         }
     });
+    built
 }
 
 /// Builds Developer's subtab `tab`, not the one shown, so what it offers
@@ -509,12 +536,20 @@ pub(super) fn matching<'a>(entries: &'a [Entry], query: &str) -> Vec<&'a Entry> 
 }
 
 /// What `shown_with` adds hidden rows to, to see what they'd offer.
-pub(super) trait Fresh {
+pub(super) trait Fresh: Sized {
     fn fresh() -> Self;
+    /// Takes in what hidden rows offered (`hidden`, built only to be
+    /// searched), so it goes in the same group.
+    fn adopt(self, _hidden: Self) -> Self {
+        self
+    }
 }
 impl Fresh for Rows {
     fn fresh() -> Self {
         Rows::new()
+    }
+    fn adopt(self, hidden: Self) -> Self {
+        self.adopt_noted(hidden)
     }
 }
 impl<T> Fresh for Vec<T> {
@@ -688,7 +723,8 @@ impl MailApp {
             add(rows)
         } else {
             if gathering() {
-                noting_under(parent, || drop(add(T::fresh())));
+                let hidden = noting_under(parent, || add(T::fresh()));
+                return rows.adopt(hidden);
             }
             rows
         }

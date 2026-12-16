@@ -1,7 +1,9 @@
 //! A Proton message's own options, from the composer's More menu: a
 //! password for recipients Proton can't write to encrypted (they read it
 //! on Proton's site, Encrypt-Outside) with its hint, and when it deletes
-//! itself for every recipient (expiration).
+//! itself for every recipient (expiration). A Tuta message has the
+//! password alone: recipients without Tuta keys read it in a mailbox of
+//! their own at Tuta.
 use super::*;
 use crate::manage::model::MessagePassword;
 
@@ -33,6 +35,17 @@ impl Composer {
             .find(|a| a.id == self.draft.account)
             .is_some_and(|a| a.provider == Provider::Proton)
     }
+    /// Whether the message goes through Tuta's API, which has a password.
+    pub(super) fn sends_through_tuta(&self) -> bool {
+        self.accounts
+            .iter()
+            .find(|a| a.id == self.draft.account)
+            .is_some_and(|a| a.tuta())
+    }
+    /// Whether the message can have a password for outside recipients.
+    pub(super) fn takes_message_password(&self) -> bool {
+        self.sends_through_proton() || self.sends_through_tuta()
+    }
 
     pub(in crate::display::ui) fn open_proton_options(
         &mut self,
@@ -47,7 +60,11 @@ impl Composer {
         let password = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
-                .placeholder(t!("composer-proton-password"))
+                .placeholder(if self.sends_through_tuta() {
+                    t!("composer-tuta-password")
+                } else {
+                    t!("composer-proton-password")
+                })
         });
         let hint = cx.new(|cx| InputState::new(window, cx).placeholder(t!("composer-proton-hint")));
         let shown = self
@@ -97,6 +114,10 @@ impl Composer {
     /// Why the Proton options can't be sent, if they can't (as last
     /// read, `snapshot`).
     pub(super) fn proton_problem(&self) -> Option<String> {
+        if self.sends_through_tuta() {
+            let password = self.draft.message_password.get()?;
+            return crate::sync::tuta::sending::password_problem(password);
+        }
         if !self.sends_through_proton() {
             return None;
         }
@@ -109,17 +130,19 @@ impl Composer {
     /// The options' bar while open; otherwise, while the message has some,
     /// a line saying so that opens it.
     pub(super) fn proton_bar(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
-        if !self.sends_through_proton() {
+        if !self.takes_message_password() {
             return None;
         }
+        let tuta = self.sends_through_tuta();
         let c = self.colors;
         let Some(editor) = &self.proton_options else {
             let protected = self.draft.message_password.is_set();
-            let expires = self.draft.expires_after.is_some();
+            let expires = !tuta && self.draft.expires_after.is_some();
             if !protected && !expires {
                 return None;
             }
             let said = match (protected, expires) {
+                (true, _) if tuta => t!("composer-tuta-summary-password"),
                 (true, true) => t!("composer-proton-summary-both"),
                 (true, false) => t!("composer-proton-summary-password"),
                 _ => t!("composer-proton-summary-expires"),
@@ -129,7 +152,11 @@ impl Composer {
                     .id("compose-proton-summary")
                     .debug_selector(|| "compose-proton-summary".into())
                     .role(Role::Button)
-                    .aria_label(t!("composer-proton-options"))
+                    .aria_label(if tuta {
+                        t!("composer-tuta-options")
+                    } else {
+                        t!("composer-proton-options")
+                    })
                     .flex_shrink_0()
                     .px_4()
                     .py_1()
@@ -212,7 +239,11 @@ impl Composer {
                                 .min_w_0()
                                 .text_size(px(12.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(t!("composer-proton-options")),
+                                .child(if tuta {
+                                    t!("composer-tuta-options")
+                                } else {
+                                    t!("composer-proton-options")
+                                }),
                         )
                         .child(self.icon_button(
                             "proton-options-close",
@@ -229,31 +260,36 @@ impl Composer {
                         .flex_wrap()
                         .gap_2()
                         .child(field(&editor.password))
-                        .child(field(&editor.hint)),
+                        // Tuta has no hint, nor expiration.
+                        .when(!tuta, |d| d.child(field(&editor.hint))),
                 )
                 .child(
                     div()
                         .text_size(px(11.))
                         .text_color(rgb(if problem.is_some() { c.danger } else { c.muted }))
-                        .child(
-                            problem.unwrap_or_else(|| {
+                        .child(problem.unwrap_or_else(|| {
+                            if tuta {
+                                t!("composer-tuta-password-caption").to_owned()
+                            } else {
                                 t!("composer-proton-password-caption").to_owned()
-                            }),
-                        ),
+                            }
+                        })),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(rgb(c.muted))
-                                .child(t!("composer-proton-expires")),
-                        )
-                        .child(choices),
-                ),
+                .when(!tuta, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(rgb(c.muted))
+                                    .child(t!("composer-proton-expires")),
+                            )
+                            .child(choices),
+                    )
+                }),
         )
     }
 }

@@ -866,6 +866,7 @@ impl MailApp {
                     Token::OnStatus,
                 ],
             ))
+            .child(color_section(t!("theme-group-hues"), &Token::HUES))
             .child(section(t!("theme-corners"), radii.into_any_element()))
             .child(section(t!("theme-fonts"), fonts.into_any_element()));
         let footer = div()

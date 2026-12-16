@@ -2383,6 +2383,90 @@ fn dictated_words_are_typed_where_the_caret_is(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn tuta_messages_take_a_password_and_hold_the_end_of_the_undo_delay(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    // The first account is Tuta's.
+    view.update(cx, |this, _| this.accounts[0].provider = Provider::Tuta);
+    view.update_in(cx, |this, w, cx| this.new_compose(0, w, cx));
+    let composer = view.read_with(cx, |this, _| this.composers[0].clone());
+    type_into(&composer, "ana@example.com", "Secret", cx);
+    composer.update_in(cx, |c, w, cx| c.open_proton_options(w, cx));
+    frame(cx);
+    assert!(cx.debug_bounds("compose-proton").is_some());
+    // A password alone: Tuta has no expiration.
+    assert!(cx.debug_bounds("proton-expiry-3600").is_none());
+    composer.update_in(cx, |c, w, cx| c.type_message_password("short", w, cx));
+    cx.run_until_parked();
+    composer.update_in(cx, |c, w, cx| c.request_send(w, cx));
+    cx.run_until_parked();
+    composer.read_with(cx, |c, _| {
+        assert!(c.error.is_some(), "refused before sending");
+    });
+    composer.update_in(cx, |c, w, cx| c.type_message_password("long enough", w, cx));
+    cx.run_until_parked();
+    let saved = composer.read_with(cx, |c, _| serde_json::to_string(&c.draft).unwrap());
+    assert!(!saved.contains("long enough"));
+    composer.update(cx, |c, cx| c.close_proton_options(cx));
+    frame(cx);
+    assert!(cx.debug_bounds("compose-proton-summary").is_some());
+    // Tuta holds the last of the undo delay; Picacho waits the rest.
+    view.update(cx, |this, _| this.compose_options.undo_send_seconds = 30);
+    let hold = view.read_with(cx, |this, cx| this.server_hold(&composer, cx));
+    assert_eq!(hold, crate::sync::tuta::sending::UNDO_SECONDS);
+    view.update(cx, |this, _| this.compose_options.undo_send_seconds = 5);
+    let hold = view.read_with(cx, |this, cx| this.server_hold(&composer, cx));
+    assert_eq!(hold, 5);
+    view.update(cx, |this, _| this.compose_options.undo_send_seconds = 0);
+    let hold = view.read_with(cx, |this, cx| this.server_hold(&composer, cx));
+    assert_eq!(hold, 0);
+    // Elsewhere, Picacho waits all of it.
+    view.update(cx, |this, _| {
+        this.compose_options.undo_send_seconds = 30;
+        this.accounts[0].provider = Provider::Imap;
+    });
+    let hold = view.read_with(cx, |this, cx| this.server_hold(&composer, cx));
+    assert_eq!(hold, 0);
+}
+
+#[gpui::test]
+fn the_reader_offers_tutas_scheduled_and_protected_mail(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    view.update(cx, |this, _| this.accounts[0].provider = Provider::Tuta);
+    let account = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+    let scheduled = Mail {
+        id: format!("{account}:tuta:l/e"),
+        account: account.as_str().into(),
+        folder: Folder::Other,
+        remote_folder: "Scheduled".into(),
+        ..Default::default()
+    };
+    let shown = view.update(cx, |this, cx| this.proton_banners(&scheduled, cx).len());
+    assert_eq!(shown, 1, "Take back");
+    // Elsewhere in the account: nothing to take back.
+    let filed = Mail {
+        id: format!("{account}:tuta:l/f"),
+        remote_folder: "Work".into(),
+        ..scheduled.clone()
+    };
+    let shown = view.update(cx, |this, cx| this.proton_banners(&filed, cx).len());
+    assert_eq!(shown, 0);
+    // A Tuta link to a password-protected message, in any account's mail.
+    let link = "https://app.tuta.com/mail#mail/Lk3mF7------AAECAwQFBgcICQoLDA0ODw1";
+    let notice = Mail {
+        id: "other:1".into(),
+        account: "other".into(),
+        body: format!("Read it at {link}").into(),
+        ..Default::default()
+    };
+    let shown = view.update(cx, |this, cx| this.proton_banners(&notice, cx).len());
+    assert_eq!(shown, 1, "the password field and Open");
+    let kept = view.read_with(cx, |this, _| {
+        this.proton_ui.eo_links.borrow().get("other:1").cloned()
+    });
+    assert_eq!(kept, Some(Some((link.to_owned(), true))));
+}
+
+#[gpui::test]
 fn proton_messages_take_a_password_and_an_expiration(cx: &mut TestAppContext) {
     let (view, cx, _) = two_accounts(cx);
     // The first account is Proton's.

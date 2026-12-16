@@ -148,24 +148,21 @@ fn part_of_longer_number(text: &Text, start: usize, end: usize) -> bool {
         || (after.is_some_and(|c| "-./:,".contains(c)) && digit(after2))
 }
 
-/// The tracking numbers in a message's text: each candidate the rule
-/// accepts, and with the model, those it confirms besides.
+/// The tracking numbers in a message's text: confirmed by the local model when
+/// installed, or else by the stricter rule.
 pub fn from_text(subject: &str, body: &str, model: Option<&Confirmer>) -> Vec<Parcel> {
     let text = Text::new(subject, body);
+    let cands = candidates(&text);
+    let nc = cands.len();
     let mut out: Vec<Parcel> = Vec::new();
-    for c in candidates(&text) {
+    for c in cands {
         if out.iter().any(|p| p.tracking_number == c.number) {
             continue;
         }
-        // The model finds what the rule can't (a number given without a
-        // parcel word beside it); what the rule takes stays taken, as the
-        // model reads short previews less well than whole messages.
-        let source = if rule_confirms(&text, subject, &c) {
-            Source::Rule
-        } else if model.is_some_and(|m| m.confirms(&text, subject, c.start, c.end)) {
-            Source::Model
-        } else {
-            continue;
+        let source = match model {
+            Some(m) if m.confirms(&text, subject, c.start, c.end, nc) => Source::Model,
+            None if rule_confirms(&text, subject, &c) => Source::Rule,
+            _ => continue,
         };
         out.push(Parcel {
             tracking_url: known_url(&c.known),

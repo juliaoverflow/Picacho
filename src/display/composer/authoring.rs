@@ -1124,8 +1124,21 @@ impl Composer {
                 icon: "template",
                 words: format!("template {}", t.subject),
             });
+        let tuta = self.tuta_texts();
+        let tuta = tuta.iter().enumerate().map(|(i, t)| SlashItem {
+            command: SlashCommand::TutaText(i),
+            label: t.label.clone(),
+            detail: if t.detail.is_empty() {
+                t!("composer-slash-template").to_owned()
+            } else {
+                t.detail.chars().take(60).collect()
+            },
+            icon: if t.entry { "text" } else { "template" },
+            words: t.words.clone(),
+        });
         snippets
             .chain(templates)
+            .chain(tuta)
             .chain(self.assist_slash_items())
             .collect()
     }
@@ -1221,6 +1234,7 @@ impl Composer {
                 self.type_at_caret(&text, window, cx);
             }
             SlashCommand::Snippet(i) => self.insert_snippet(*i, window, cx),
+            SlashCommand::TutaText(i) => self.insert_tuta_text(*i, window, cx),
             SlashCommand::AvailableTimes => {
                 if self.available.is_none() {
                     self.toggle_available(window, cx);
@@ -1857,12 +1871,16 @@ impl Composer {
                 t.toggle_delivery_receipt(cx);
             })),
         )
-        .when(self.sends_through_proton(), |menu| {
+        .when(self.takes_message_password(), |menu| {
             menu.child(
                 row(
                     "more-proton",
                     "lock",
-                    t!("composer-proton-options").to_owned(),
+                    if self.sends_through_tuta() {
+                        t!("composer-tuta-options").to_owned()
+                    } else {
+                        t!("composer-proton-options").to_owned()
+                    },
                 )
                 .on_click(cx.listener(|t, _, w, cx| {
                     t.more_open = false;

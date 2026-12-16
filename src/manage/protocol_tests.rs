@@ -2172,7 +2172,7 @@ fn caldav_task_reminders_are_shown() -> Result<()> {
         .set_preference("calendar_tasks", &serde_json::to_string(&[task])?)?;
     let reminders = b.due_reminders(now);
     assert_eq!(reminders.len(), 1, "{reminders:?}");
-    assert_eq!(reminders[0].0.summary, "Taxes");
+    assert_eq!(reminders[0].event.summary, "Taxes");
     // Once.
     assert!(b.due_reminders(now + 60).is_empty());
     std::fs::remove_dir_all(path)?;

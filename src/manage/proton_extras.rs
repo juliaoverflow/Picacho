@@ -716,8 +716,9 @@ fn forget_held(draft: &str) {
         .retain(|(d, _, _)| d != draft);
 }
 
-/// One-click unsubscribe addresses planned for Proton accounts, with the
-/// message (Proton's id) that offered each: (address, account, message).
+/// One-click unsubscribe addresses planned for Proton and Tuta accounts,
+/// with the message (Proton's id, Tuta's `list/element` key) that offered
+/// each: (address, account, message).
 static ONE_CLICK: std::sync::LazyLock<Mutex<Vec<(String, String, String)>>> =
     std::sync::LazyLock::new(|| Mutex::new(Vec::new()));
 

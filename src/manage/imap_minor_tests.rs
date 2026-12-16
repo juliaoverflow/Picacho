@@ -289,6 +289,8 @@ fn offline_changes_keep_what_changed_elsewhere() -> Result<()> {
     // Read elsewhere? No: starred elsewhere, and still unread there.
     let eight = b.store.message(&eight.id)?.unwrap();
     assert!(eight.unread && eight.starred);
+    // The queue is empty: what the replay changed isn't kept.
+    assert_eq!(b.store.preference(&offline::replayed_key(&a.id)), None);
     b.disconnect(&a.id);
     let seen = server.join().unwrap();
     assert!(
@@ -650,6 +652,116 @@ fn ntlm_signs_in_where_nothing_else_is_offered() -> Result<()> {
     b.with_imap(&a, |_| Ok(()))?;
     b.disconnect(&a.id);
     assert_eq!(server.join().unwrap().len(), 1);
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// A replay cut short keeps what it changed (`offline::replayed_key`):
+/// resumed, a later change to such a message is the replay's own doing,
+/// not another app's, and is stored though the server says it changed.
+#[test]
+fn a_resumed_replay_knows_what_it_changed_before() -> Result<()> {
+    let (b, a, path, server) = fixture(
+        "* CAPABILITY IMAP4rev1 CONDSTORE UIDPLUS\r\n",
+        |p, tag, command, _| {
+            let upper = command.to_ascii_uppercase();
+            if upper.starts_with("LIST") {
+                p.send("* LIST () \"/\" INBOX\r\n");
+            } else if upper.starts_with("SELECT") {
+                p.send(
+                    "* 1 EXISTS\r\n* OK [UIDVALIDITY 5] ok\r\n* OK [UIDNEXT 9] ok\r\n\
+                     * OK [HIGHESTMODSEQ 20] ok\r\n",
+                );
+            } else if command == "UID STORE 7 (UNCHANGEDSINCE 10) +FLAGS.SILENT (\\Flagged)" {
+                p.send(&format!(
+                    "{tag} OK [MODIFIED 7] Conditional STORE failed\r\n"
+                ));
+                return true;
+            } else if command != "UID STORE 7 +FLAGS.SILENT (\\Flagged)" {
+                panic!("Unexpected IMAP command: {command}");
+            }
+            false
+        },
+    )?;
+    let seven = mail(&a, "INBOX", 5, 7);
+    b.store.save_messages(std::slice::from_ref(&seven))?;
+    b.store.save_mailbox_state(
+        &a.id,
+        "INBOX",
+        Some(&crate::manage::store::MailboxState {
+            validity: 5,
+            uid_next: 9,
+            exists: 1,
+            modseq: Some(10),
+            days: a.sync.days,
+            ..Default::default()
+        }),
+    )?;
+    {
+        let lock = b.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        b.queue_offline(&a, std::slice::from_ref(&seven), &Change::Star(true))?;
+    }
+    // An earlier run marked it read before the connection dropped.
+    let key = offline::replayed_key(&a.id);
+    b.store.set_preference(&key, r#"["INBOX:5:7"]"#)?;
+    b.with_imap(&a, |c| b.replay_offline(c, &a))?;
+    assert!(b.store.message(&seven.id)?.unwrap().starred);
+    assert_eq!(b.store.preference(&key), None);
+    b.disconnect(&a.id);
+    let seen = server.join().unwrap();
+    assert!(
+        seen.iter()
+            .any(|c| c == "UID STORE 7 +FLAGS.SILENT (\\Flagged)"),
+        "{seen:?}"
+    );
+    drop(b);
+    std::fs::remove_dir_all(path)?;
+    Ok(())
+}
+
+/// Signing in again after UNAUTHENTICATE goes to the server the connection
+/// is to (a login referral's, where one was followed), whatever the
+/// account's setting says now: NTLM's answer names that one.
+#[test]
+fn signing_in_again_names_the_connections_own_server() -> Result<()> {
+    let names = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let heard = names.clone();
+    let (b, mut a, path, server) = fixture(
+        "* CAPABILITY IMAP4rev1 UNAUTHENTICATE SASL-IR LOGINDISABLED AUTH=NTLM\r\n",
+        move |p, tag, command, _| {
+            if command == "UNAUTHENTICATE" {
+                return false;
+            }
+            assert!(command.starts_with("AUTHENTICATE NTLM "), "{command}");
+            let mut challenge = b"NTLMSSP\0".to_vec();
+            challenge.extend_from_slice(&2u32.to_le_bytes());
+            challenge.extend_from_slice(&[0; 8]);
+            challenge.extend_from_slice(&0x0008_8201u32.to_le_bytes());
+            challenge.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+            challenge.extend_from_slice(&[0; 16]);
+            p.send(&format!("+ {}\r\n", crate::sync::sasl::encode(&challenge)));
+            let answer = p.line().unwrap();
+            let answer = crate::sync::sasl::decode(answer.trim_end()).unwrap();
+            let utf16 =
+                |s: &str| -> Vec<u8> { s.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+            let spn = utf16("imap/localhost");
+            heard
+                .lock()
+                .unwrap()
+                .push(answer.windows(spn.len()).any(|w| w == spn.as_slice()));
+            p.send(&format!("{tag} OK signed in\r\n"));
+            true
+        },
+    )?;
+    b.with_imap(&a, |_| Ok(()))?;
+    // The setting changed since the connection was made.
+    a.incoming_host = "elsewhere.example".into();
+    assert!(b.sign_in_again(&a, "new secret"));
+    b.disconnect(&a.id);
+    server.join().unwrap();
+    assert_eq!(*names.lock().unwrap(), [true, true]);
     drop(b);
     std::fs::remove_dir_all(path)?;
     Ok(())

@@ -175,8 +175,49 @@ pub fn event_of(v: &Value) -> Event {
         } else {
             "CONFIRMED".into()
         },
+        kept: shown_as(v["showAs"].as_str().unwrap_or_default()),
         ..Default::default()
     }
+}
+
+/// Exchange's `showAs` as the lines an iCalendar event says it with:
+/// TRANSP, and Outlook's own busy status, which keeps tentative, away and
+/// working elsewhere apart (written back as they were, `show_as`).
+fn shown_as(show_as: &str) -> String {
+    let (transp, status) = match show_as {
+        "free" => ("TRANSPARENT", "FREE"),
+        "tentative" => ("OPAQUE", "TENTATIVE"),
+        "busy" => ("OPAQUE", "BUSY"),
+        "oof" => ("OPAQUE", "OOF"),
+        "workingElsewhere" => ("OPAQUE", "WORKINGELSEWHERE"),
+        _ => return String::new(),
+    };
+    format!("TRANSP:{transp}\r\nX-MICROSOFT-CDO-BUSYSTATUS:{status}\r\n")
+}
+
+/// An event's TRANSP (and Outlook's busy status) as Exchange's `showAs`:
+/// free when transparent, else the busy status it was read with, else
+/// busy. `None` where it says neither.
+fn show_as(e: &Event) -> Option<&'static str> {
+    let free = e.transparency()?;
+    if free {
+        return Some("free");
+    }
+    let status = e
+        .kept
+        .split("\r\n")
+        .find_map(|l| {
+            let (name, value) = l.split_once(':')?;
+            name.eq_ignore_ascii_case("X-MICROSOFT-CDO-BUSYSTATUS")
+                .then(|| value.trim().to_ascii_uppercase())
+        })
+        .unwrap_or_default();
+    Some(match status.as_str() {
+        "TENTATIVE" => "tentative",
+        "OOF" => "oof",
+        "WORKINGELSEWHERE" => "workingElsewhere",
+        _ => "busy",
+    })
 }
 
 /// An event here as Exchange takes it. `new` events may repeat (from the
@@ -198,6 +239,9 @@ pub fn event_json(e: &Event, new: bool) -> Value {
     });
     if let Some(before) = e.alarms.first() {
         v["reminderMinutesBeforeStart"] = (before / 60).max(0).into();
+    }
+    if let Some(show_as) = show_as(e) {
+        v["showAs"] = show_as.into();
     }
     if new && let Some(r) = recurrence(&e.recurrence, e.start) {
         v["recurrence"] = r;
@@ -679,6 +723,23 @@ impl Session {
             other => other,
         }
     }
+    /// Dismisses event `id`'s reminder (an occurrence's, for one repeat),
+    /// so Outlook stops reminding of it everywhere.
+    pub fn dismiss_reminder(&self, id: &str) -> Result<()> {
+        self.rest.post(
+            &Self::p(&format!("/me/events/{}/dismissReminder", escape(id))),
+            &json!({}),
+        )?;
+        Ok(())
+    }
+    /// Snoozes event `id`'s reminder until `until` (Unix seconds).
+    pub fn snooze_reminder(&self, id: &str, until: i64) -> Result<()> {
+        self.rest.post(
+            &Self::p(&format!("/me/events/{}/snoozeReminder", escape(id))),
+            &json!({"newReminderTime": {"dateTime": graph_time(until).trim_end_matches('Z'), "timeZone": "UTC"}}),
+        )?;
+        Ok(())
+    }
     /// Answers an invitation in the calendar (accepted, maybe, declined),
     /// without Exchange sending the organizer a reply of its own.
     pub fn respond_event(&self, id: &str, status: PartStat) -> Result<()> {
@@ -779,6 +840,33 @@ impl Session {
         {
             Err(e) if crate::sync::rest::not_found(&e) => Ok(()),
             other => other,
+        }
+    }
+    /// The photo of Outlook contact `id` (a card's `graph:` href without
+    /// it): `None` where it has none.
+    pub fn contact_photo(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        match self.rest.get_bytes(&Self::p(&format!(
+            "/me/contacts/{}/photo/$value",
+            escape(id)
+        ))) {
+            Ok(bytes) if !bytes.is_empty() => Ok(Some(bytes)),
+            Ok(_) => Ok(None),
+            Err(e) if crate::sync::rest::not_found(&e) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+    /// The picture the organization's directory has of the person at
+    /// `address` (needs `oauth::GRAPH_PEOPLE_PHOTOS`): `None` where there
+    /// is none.
+    pub fn person_photo(&self, address: &str) -> Result<Option<Vec<u8>>> {
+        match self.rest.get_bytes(&Self::p(&format!(
+            "/users/{}/photos/96x96/$value",
+            escape(address.trim())
+        ))) {
+            Ok(bytes) if !bytes.is_empty() => Ok(Some(bytes)),
+            Ok(_) => Ok(None),
+            Err(e) if crate::sync::rest::not_found(&e) => Ok(None),
+            Err(e) => Err(e),
         }
     }
     /// People whose name or address has `text`: those you work with and,
@@ -952,6 +1040,24 @@ pub(crate) mod tests {
                     answer(204, Value::Null)
                 }
             }
+            (
+                "POST",
+                [
+                    "me",
+                    "events",
+                    id,
+                    action @ ("dismissReminder" | "snoozeReminder"),
+                ],
+            ) => {
+                if !f.events.iter().any(|e| e["id"] == *id) {
+                    return missing();
+                }
+                if *action == "snoozeReminder" {
+                    assert!(r.json()["newReminderTime"]["dateTime"].is_string());
+                }
+                f.reminders.push(((*id).to_owned(), (*action).to_owned()));
+                answer(202, Value::Null)
+            }
             ("POST", ["me", "calendar", "getSchedule"]) => ok(
                 json!({"value": r.json()["schedules"].as_array().unwrap().iter().map(|s| json!({
                 "scheduleId": s, "scheduleItems": [{"status": "busy", "start": {"dateTime": "2026-12-01T10:00:00.0000000", "timeZone": "UTC"}, "end": {"dateTime": "2026-12-01T11:00:00.0000000", "timeZone": "UTC"}}],
@@ -1116,5 +1222,26 @@ pub(crate) mod tests {
             (back.birthday.as_str(), back.href.as_str()),
             ("1990-04-02", "graph:ct1")
         );
+    }
+
+    /// Exchange's showAs reads as TRANSP (with Outlook's busy status, so
+    /// tentative and away are written back as they were) and is written
+    /// from it; an event marked free here shows as free there.
+    #[test]
+    fn show_as_is_transp() {
+        let e = event_of(&serde_json::json!({"id": "1", "showAs": "oof"}));
+        assert_eq!(e.transparency(), Some(false));
+        assert_eq!(event_json(&e, false)["showAs"], "oof");
+        let free = event_of(&serde_json::json!({"id": "2", "showAs": "free"}));
+        assert!(!free.shows_busy());
+        assert_eq!(event_json(&free, false)["showAs"], "free");
+        let mut marked = e.clone();
+        marked.set_busy(false);
+        assert_eq!(event_json(&marked, false)["showAs"], "free");
+        marked.set_busy(true);
+        assert_eq!(event_json(&marked, false)["showAs"], "busy");
+        // Not said: not sent, so Exchange keeps its own.
+        let plain = event_of(&serde_json::json!({"id": "3"}));
+        assert!(event_json(&plain, false).get("showAs").is_none());
     }
 }

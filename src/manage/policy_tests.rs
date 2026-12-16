@@ -220,6 +220,7 @@ fn cloud_storage_can_be_turned_off_altogether() {
         CloudKind::S3,
         CloudKind::ICloudDrive,
         CloudKind::ProtonDrive,
+        CloudKind::TutaDrive,
     ] {
         assert!(!policy.cloud_allowed(kind), "{kind:?}");
     }
@@ -227,6 +228,14 @@ fn cloud_storage_can_be_turned_off_altogether() {
     // An empty list allows none too.
     let none = parse(json!({ "AllowedCloudStorage": [] }), &no_files);
     assert!(!none.cloud_allowed(CloudKind::Nextcloud));
+}
+
+#[test]
+fn tuta_drive_is_named_in_the_policy() {
+    let policy = parse(json!({ "AllowedCloudStorage": ["tuta-drive"] }), &no_files);
+    assert!(policy.problems.is_empty(), "{:?}", policy.problems);
+    assert!(policy.cloud_allowed(CloudKind::TutaDrive));
+    assert!(!policy.cloud_allowed(CloudKind::ProtonDrive));
 }
 
 #[test]

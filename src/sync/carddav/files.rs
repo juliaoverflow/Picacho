@@ -8,6 +8,7 @@
 //! parts are kept (N), and its UID is made from its addresses the same way.
 use super::{
     Card, components, escape, fold, parse_vcards, property, split_content, unescape, unfold,
+    vcard_text,
 };
 use std::collections::HashMap;
 
@@ -15,6 +16,9 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     VCard,
+    /// vCard 2.1, written for devices that read nothing newer; read as any
+    /// vCard file is.
+    VCard21,
     Csv,
     Ldif,
 }
@@ -50,11 +54,6 @@ impl Format {
             Self::Csv
         }
     }
-
-    /// The file named `path` holding `text`: by its name, else by its text.
-    pub fn of(path: &std::path::Path, text: &str) -> Self {
-        Self::of_path(path).unwrap_or_else(|| Self::sniff(text))
-    }
 }
 
 /// A file's bytes as text: UTF-8 (a byte order mark left out), UTF-16
@@ -76,10 +75,26 @@ pub fn decode(bytes: &[u8]) -> String {
     }
 }
 
+/// Every card in a file's bytes, read as `format`: vCard values in the
+/// CHARSET each names (`parse_vcard_bytes`), the others as `decode` reads
+/// the file.
+pub fn parse_bytes(bytes: &[u8], format: Format) -> Vec<Card> {
+    match format {
+        Format::VCard | Format::VCard21 => super::parse_vcard_bytes(bytes),
+        _ => parse(&decode(bytes), format),
+    }
+}
+
+/// A file's format by its name, else by how its first bytes read
+/// (`Format::sniff`).
+pub fn format_of(path: &std::path::Path, bytes: &[u8]) -> Format {
+    Format::of_path(path).unwrap_or_else(|| Format::sniff(&decode(&bytes[..bytes.len().min(4096)])))
+}
+
 /// Every card in `text`, read as `format`.
 pub fn parse(text: &str, format: Format) -> Vec<Card> {
     match format {
-        Format::VCard => parse_vcards(text),
+        Format::VCard | Format::VCard21 => parse_vcards(text),
         Format::Csv => parse_csv(text),
         Format::Ldif => parse_ldif(text),
     }
@@ -89,6 +104,7 @@ pub fn parse(text: &str, format: Format) -> Vec<Card> {
 pub fn write(cards: &[Card], format: Format) -> String {
     match format {
         Format::VCard => super::write_vcards(cards),
+        Format::VCard21 => super::write_vcards21(cards),
         Format::Csv => write_csv(cards),
         Format::Ldif => write_ldif(cards),
     }
@@ -788,7 +804,7 @@ fn csv_field(value: &str) -> String {
 /// A card's name parts from its vCard's N (family, given, additional,
 /// prefix, suffix), where it has one.
 fn name_parts(card: &Card) -> Option<[String; 5]> {
-    for line in unfold(&card.vcard) {
+    for line in unfold(&vcard_text(card)) {
         let Some((head, value)) = split_content(&line) else {
             continue;
         };

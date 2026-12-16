@@ -70,6 +70,16 @@ impl Method {
         }
         &[Self::SecurityKey, Self::Phone]
     }
+    /// The ways offered for a site whose page isn't its relying party's
+    /// own (Tuta's, at app.tuta.com): Android's Credential Manager only
+    /// signs for apps a site names, so there it's a security key alone.
+    pub fn offered_for_site() -> &'static [Self] {
+        if cfg!(target_os = "android") {
+            &[Self::SecurityKey]
+        } else {
+            Self::offered()
+        }
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::SecurityKey => t!("sync-fido-use-a-security-key"),
@@ -337,6 +347,93 @@ pub async fn assert(
     prompt: Arc<Mutex<Prompt>>,
     cancel: &AtomicBool,
 ) -> Result<Assertion> {
+    assert_at(
+        method,
+        options,
+        None,
+        client_data_json,
+        client_data_hash,
+        pin,
+        prompt,
+        cancel,
+    )
+    .await
+}
+
+/// Signs `client_data_json` (hashed: `client_data_hash`) for a site whose
+/// page, `origin`, isn't its relying party's own address: Tuta's keys are
+/// registered for tuta.com and signed at app.tuta.com. A U2F key's AppID
+/// (the request's `appid` extension) is what a key signs for over CTAP2,
+/// which hashes it as a relying party; Windows Hello takes the extension.
+#[allow(clippy::too_many_arguments)]
+pub async fn assert_for_site(
+    method: Method,
+    mut options: PublicKeyCredentialRequestOptions,
+    origin: &str,
+    client_data_json: &[u8],
+    client_data_hash: &[u8],
+    pin: Option<String>,
+    prompt: Arc<Mutex<Prompt>>,
+    cancel: &AtomicBool,
+) -> Result<Assertion> {
+    anyhow::ensure!(
+        Method::offered_for_site().contains(&method),
+        t!("sync-fido-use-a-security-key-here")
+    );
+    #[cfg(windows)]
+    let by_hello = method == Method::Windows;
+    #[cfg(not(windows))]
+    let by_hello = false;
+    if !by_hello && let Some(appid) = options.extensions.as_mut().and_then(|e| e.appid.take()) {
+        options.rp_id = appid;
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        assert_at(
+            method,
+            options,
+            Some(origin),
+            client_data_json,
+            client_data_hash,
+            pin,
+            prompt,
+            cancel,
+        )
+        .await
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        let _ = origin;
+        assert(
+            method,
+            options,
+            client_data_json,
+            client_data_hash,
+            pin,
+            prompt,
+            cancel,
+        )
+        .await
+    }
+}
+
+/// `assert`, with the page the client data names where it isn't the
+/// relying party's own (`None`: `https://` and the relying party), for
+/// Windows Hello, which writes its own client data.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[allow(clippy::too_many_arguments)]
+async fn assert_at(
+    method: Method,
+    options: PublicKeyCredentialRequestOptions,
+    origin: Option<&str>,
+    client_data_json: &[u8],
+    client_data_hash: &[u8],
+    pin: Option<String>,
+    prompt: Arc<Mutex<Prompt>>,
+    cancel: &AtomicBool,
+) -> Result<Assertion> {
+    #[cfg(not(windows))]
+    let _ = origin;
     let answers = Answers::new(pin, prompt);
     let result = match method {
         Method::SecurityKey => {
@@ -358,7 +455,7 @@ pub async fn assert(
             Err(anyhow!(t!("sync-fido-windows-hello-isnt-available-on-this")).into())
         }
         #[cfg(windows)]
-        Method::Windows => windows(options, cancel).await,
+        Method::Windows => windows(options, origin, cancel).await,
     };
     answers.show(Prompt::Idle);
     let (credential, own_client_data) = result.map_err(|e| match e {
@@ -632,10 +729,17 @@ async fn phone(
 /// (`Win10::cancellable`, webauthn.dll's WebAuthNCancelCurrentOperation)
 /// and stops waiting at once. The thread owns everything it uses.
 #[cfg(windows)]
-async fn windows(options: PublicKeyCredentialRequestOptions, cancel: &AtomicBool) -> Signed {
+async fn windows(
+    options: PublicKeyCredentialRequestOptions,
+    origin: Option<&str>,
+    cancel: &AtomicBool,
+) -> Signed {
     use webauthn_authenticator_rs::{AuthenticatorBackend, win10::Win10};
-    let origin = url::Url::parse(&format!("https://{}", options.rp_id))
-        .map_err(|_| anyhow!(t!("sync-fido-proton-named-itself-oddly-for-the")))?;
+    let origin = match origin {
+        Some(o) => url::Url::parse(o),
+        None => url::Url::parse(&format!("https://{}", options.rp_id)),
+    }
+    .map_err(|_| anyhow!(t!("sync-fido-proton-named-itself-oddly-for-the")))?;
     let stop = Arc::new(AtomicBool::new(false));
     let stopper = stop.clone();
     let hello = tokio::task::spawn_blocking(move || {

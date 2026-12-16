@@ -428,7 +428,7 @@ pub struct Account {
     /// address (some hosts use a plain user name). Empty: the address.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub username: String,
-    /// An IMAP account: the identity to act as once signed in, where it
+    /// An IMAP or POP3 account: the identity to act as once signed in, where it
     /// isn't the sign-in's own (a shared or delegated mailbox the sign-in
     /// may use): SASL's authorization identity (RFC 4422 §2), sent to the
     /// incoming, outgoing and filter servers. Only ways of signing in that
@@ -496,6 +496,11 @@ pub struct Account {
     /// HOLDUNTIL), where it can.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub server_send_later: bool,
+    /// Tuta: mail to recipients without Tuta keys goes password-protected
+    /// with the passwords kept with their contacts at Tuta, where every
+    /// such recipient has one and the message has no password of its own.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tuta_contact_passwords: bool,
     /// Signs in to the incoming, outgoing and filter servers with Kerberos
     /// (SASL GSSAPI, RFC 4752) using the ticket this computer already has,
     /// instead of a password. For IMAP and POP3 accounts at organizations
@@ -709,9 +714,9 @@ impl Account {
         self.identities.iter().find(|i| i.id == id)
     }
     /// The identity to act as once signed in (`act_as`), or "" for the
-    /// sign-in's own. IMAP accounts only.
+    /// sign-in's own. IMAP and POP3 accounts only.
     pub fn authzid(&self) -> &str {
-        if self.provider == Provider::Imap {
+        if matches!(self.provider, Provider::Imap | Provider::Pop3) {
             self.act_as.trim()
         } else {
             ""
@@ -780,6 +785,7 @@ impl Account {
             jmap_account: String::new(),
             credentials_of: String::new(),
             server_send_later: false,
+            tuta_contact_passwords: false,
             kerberos: false,
             client_certificate: String::new(),
             sso: None,
@@ -1580,6 +1586,13 @@ pub struct MailExtra {
     /// the star. Pins kept only on this computer are in the store's
     /// `message_pins`, not here.
     pinned: bool,
+    /// Whether end-to-end encrypted mail proved who sent it, where its
+    /// provider says (Tuta's `encryptionAuthStatus`).
+    encryption_auth: Option<EncryptionAuth>,
+    /// Whether the receiving server found its From domain authentic (its
+    /// topmost Authentication-Results: DMARC, aligned DKIM, Microsoft's
+    /// compauth); `None` where it didn't say.
+    sender_auth: Option<bool>,
 }
 impl MailExtra {
     fn is_empty(&self) -> bool {
@@ -1602,6 +1615,8 @@ impl MailExtra {
             && self.spam_report.is_none()
             && self.priority.is_normal()
             && !self.pinned
+            && self.encryption_auth.is_none()
+            && self.sender_auth.is_none()
     }
 }
 
@@ -1789,6 +1804,22 @@ impl Mail {
     pub fn set_pinned(&mut self, pinned: bool) {
         self.change_extra(!pinned, |e| e.pinned = pinned);
     }
+    /// Whether its end-to-end encryption proved who sent it; `None` where
+    /// that isn't known or doesn't apply.
+    pub fn encryption_auth(&self) -> Option<EncryptionAuth> {
+        self.extra.as_ref().and_then(|e| e.encryption_auth)
+    }
+    pub fn set_encryption_auth(&mut self, auth: Option<EncryptionAuth>) {
+        self.change_extra(auth.is_none(), |e| e.encryption_auth = auth);
+    }
+    /// Whether the receiving server found the From domain authentic
+    /// (`MailExtra::sender_auth`).
+    pub fn sender_auth(&self) -> Option<bool> {
+        self.extra.as_ref().and_then(|e| e.sender_auth)
+    }
+    pub fn set_sender_auth(&mut self, auth: Option<bool>) {
+        self.change_extra(auth.is_none(), |e| e.sender_auth = auth);
+    }
     /// Takes the attachments out, leaving none.
     pub fn take_attachments(&mut self) -> Vec<Attachment> {
         let taken = self
@@ -1894,6 +1925,26 @@ struct MailRecord {
     priority: Priority,
     #[serde(default)]
     pinned: bool,
+    #[serde(default, deserialize_with = "lenient_encryption_auth")]
+    encryption_auth: Option<EncryptionAuth>,
+    #[serde(default)]
+    sender_auth: Option<bool>,
+}
+/// A saved sender check, or none where what was saved can't be read (a
+/// later version's): a message's row is never lost over it.
+fn lenient_encryption_auth<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<EncryptionAuth>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Lenient {
+        Read(EncryptionAuth),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Option::<Lenient>::deserialize(d)? {
+        Some(Lenient::Read(v)) => Some(v),
+        _ => None,
+    })
 }
 /// A saved priority, or normal where what was saved can't be read (a
 /// later version's level, a damaged row): a message's row is never lost
@@ -2004,6 +2055,10 @@ struct MailRecordRef<'a> {
     // (`store_pins.rs`) is on `json_extract(data,'$.pinned')`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pinned: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    encryption_auth: Option<EncryptionAuth>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sender_auth: Option<bool>,
 }
 fn no_text(s: &&str) -> bool {
     s.is_empty()
@@ -2035,6 +2090,8 @@ impl From<MailRecord> for Mail {
                 .and_then(crate::manage::junk::ServerVerdict::sanitized),
             priority: r.priority,
             pinned: r.pinned,
+            encryption_auth: r.encryption_auth,
+            sender_auth: r.sender_auth,
         };
         Mail {
             id: r.id,
@@ -2128,6 +2185,8 @@ impl Mail {
             spam_report: self.spam_report(),
             priority: self.priority(),
             pinned: self.pinned(),
+            encryption_auth: self.encryption_auth(),
+            sender_auth: self.sender_auth(),
         }
     }
 }
@@ -2595,8 +2654,9 @@ pub struct Draft {
     /// which `git am` applies only as they were.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub verbatim: bool,
-    /// Proton: recipients it can't be sent to encrypted otherwise read it
-    /// with this password, on Proton's site (Encrypt-Outside). Never kept
+    /// Proton and Tuta: recipients it can't be sent to encrypted otherwise
+    /// read it with this password, on the service's site (Proton's
+    /// Encrypt-Outside, Tuta's mailbox for outside recipients). Never kept
     /// with the draft: in memory, and in the keychain while it waits to be
     /// sent later (`proton_extras::keep_message_password`).
     #[serde(skip)]
@@ -2608,9 +2668,10 @@ pub struct Draft {
     /// is sent (seconds).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_after: Option<i64>,
-    /// Set only while sending: Proton holds it this many seconds before
-    /// delivering it, so Undo takes it back from Proton (`cancel_send`)
-    /// rather than Picacho waiting before sending.
+    /// Set only while sending: Proton (or Tuta) holds it this many seconds
+    /// before delivering it, so Undo takes it back from the service
+    /// (`cancel_send`, `unschedule`) rather than Picacho waiting before
+    /// sending.
     #[serde(skip)]
     pub server_undo: u32,
 }
@@ -2687,6 +2748,19 @@ impl DsnOptions {
     pub fn ret(&self) -> &'static str {
         if self.return_full { "FULL" } else { "HDRS" }
     }
+}
+/// Whether a message's end-to-end encryption proved who sent it (Tuta's
+/// `encryptionAuthStatus`, §7.8.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EncryptionAuth {
+    /// The sender's key pair at the time is the one that encrypted it.
+    Verified,
+    /// It names a sender whose key didn't encrypt it: perhaps not theirs.
+    Failed,
+    /// Sent with older encryption though the recipient has TutaCrypt keys,
+    /// which proves nothing about the sender.
+    Downgraded,
 }
 /// A message's urgency.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -480,7 +480,7 @@ impl MailApp {
         } else {
             sender_picture(
                 &m.initials(),
-                self.brand_marks.get(&m.id),
+                self.sender_mark(m, cx),
                 40.,
                 person_index(&m.from),
                 c,

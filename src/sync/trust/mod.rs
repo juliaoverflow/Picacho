@@ -1056,12 +1056,12 @@ where
         port,
         bogus,
     };
-    let answer = match crate::sync::dane::policy(&normalized, port) {
+    let (answer, names) = match crate::sync::dane::policy(&normalized, port) {
         crate::sync::dane::Policy::Usual => {
             return usual_handshake(active, tls, client, host, port, upgrade, stream, record);
         }
         crate::sync::dane::Policy::Bogus => return Err(refused(true)),
-        crate::sync::dane::Policy::Match(answer) => answer,
+        crate::sync::dane::Policy::Match { answer, names } => (answer, names),
     };
     let lenient =
         answer.authenticates() && client.is_none() && active.pin(&normalized, port).is_none();
@@ -1085,7 +1085,8 @@ where
         let chain = peer_chain(&secured);
         (secured, excepted, chain, !excepted)
     };
-    match crate::sync::dane::verdict(&answer, &chain, pkix, &normalized) {
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    match crate::sync::dane::verdict(&answer, &chain, pkix, &names) {
         crate::sync::dane::Verdict::Matched { .. } => Ok((secured, excepted)),
         _ => {
             // Looked up again next time: the records may have changed

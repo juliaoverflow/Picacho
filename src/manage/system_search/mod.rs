@@ -353,14 +353,14 @@ fn follow_index(store: &Store) -> Result<()> {
 }
 
 /// The accounts whose mail never goes to the system's search: those whose
-/// mailbox keeps it encrypted (Proton, zero-access Pinal Mail), whose
+/// mailbox keeps it encrypted (Proton, Tuta, zero-access Pinal Mail), whose
 /// decrypted mail stays in memory.
 pub fn kept_out(store: &Store) -> Result<Vec<String>> {
     use crate::manage::model::Provider;
     Ok(store
         .accounts()?
         .into_iter()
-        .filter(|a| a.provider == Provider::Proton || a.zero_access())
+        .filter(|a| a.provider == Provider::Proton || a.tuta() || a.zero_access())
         .map(|a| a.id)
         .collect())
 }
@@ -672,6 +672,30 @@ mod tests {
                 message_id: "<m1@example.org>".into(),
             },
         }
+    }
+
+    #[test]
+    fn encrypted_mailboxes_are_kept_out() {
+        use crate::manage::model::{Account, Provider};
+        let dir = std::env::temp_dir().join(format!("picacho-kept-out-{}", uuid::Uuid::new_v4()));
+        let keys: std::sync::Arc<crate::manage::vault::MemoryKeys> = Default::default();
+        let store = Store::open_with_keys(&dir, keys).unwrap();
+        let mut ids = Vec::new();
+        for (i, provider) in [Provider::Imap, Provider::Proton, Provider::Tuta]
+            .into_iter()
+            .enumerate()
+        {
+            let mut a = Account::new(provider);
+            a.email = format!("ana{i}@example.org");
+            a.name = a.email.clone();
+            store.save_account(&a).unwrap();
+            ids.push(a.id);
+        }
+        let kept = kept_out(&store).unwrap();
+        assert!(!kept.contains(&ids[0]));
+        assert!(kept.contains(&ids[1]) && kept.contains(&ids[2]), "{kept:?}");
+        drop(store);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

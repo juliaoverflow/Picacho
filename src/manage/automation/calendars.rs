@@ -768,35 +768,7 @@ fn times(
 /// `kept` (an event's properties Picacho doesn't edit) without its
 /// `TRANSP`, and with `busy`'s (`OPAQUE` or `TRANSPARENT`) where given.
 fn with_transparency(kept: &str, busy: Option<bool>) -> String {
-    let Some(busy) = busy else {
-        return kept.to_owned();
-    };
-    let mut depth = 0;
-    let mut lines: Vec<&str> = Vec::new();
-    for line in kept.split("\r\n").filter(|l| !l.is_empty()) {
-        let upper = line.to_ascii_uppercase();
-        if upper.starts_with("BEGIN:") {
-            depth += 1;
-        } else if upper.starts_with("END:") {
-            depth -= 1;
-        } else if depth == 0 && (upper.starts_with("TRANSP:") || upper.starts_with("TRANSP;")) {
-            continue;
-        }
-        lines.push(line);
-    }
-    let transp = if busy {
-        "TRANSP:OPAQUE"
-    } else {
-        "TRANSP:TRANSPARENT"
-    };
-    let mut out = String::with_capacity(kept.len() + 24);
-    out.push_str(transp);
-    out.push_str("\r\n");
-    for line in lines {
-        out.push_str(line);
-        out.push_str("\r\n");
-    }
-    out
+    crate::sync::ical::with_transparency(kept, busy)
 }
 
 /// The fingerprint of a new event's request kept in it with an idempotency

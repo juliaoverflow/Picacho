@@ -562,7 +562,7 @@ fn settings_list_the_tabs_and_sorted_senders(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_model_sorts_learns_and_forgets(cx: &mut TestAppContext) {
     use crate::manage::local_ai;
-    let model = local_ai::local_dir(&local_ai::CATEGORIES).join("categories-v1.bin");
+    let model = local_ai::local_dir(&local_ai::CATEGORIES).join(local_ai::CATEGORIES.file);
     if !model.exists() {
         eprintln!(
             "skipping: {} isn't there (run models/categories/train.py)",

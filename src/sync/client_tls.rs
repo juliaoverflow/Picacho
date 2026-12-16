@@ -174,6 +174,18 @@ pub(crate) fn trust_in_tests(pem: &[u8]) {
 /// Certificates in use, by owner (an account, or a calendar or contacts
 /// source): read from the keychain once.
 static KEPT: Mutex<Option<HashMap<String, Arc<ClientCert>>>> = Mutex::new(None);
+/// Counted each time an account's certificate in use is replaced or let
+/// go, so sessions signed in with the old one (`smtp::pool`) aren't used
+/// again.
+static TURN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How many times certificates in use have changed in this process.
+pub(crate) fn turn() -> u64 {
+    TURN.load(std::sync::atomic::Ordering::Acquire)
+}
+fn turned() {
+    TURN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+}
 
 /// The certificate the account (by id) presents, if it has one
 /// (`chosen`: its `Account::client_certificate` names one).
@@ -211,6 +223,7 @@ pub(crate) fn try_out(account: &str, imported: &Imported) -> Result<()> {
         .unwrap_or_else(|e| e.into_inner())
         .get_or_insert_with(HashMap::new)
         .insert(account.to_owned(), cert);
+    turned();
     Ok(())
 }
 
@@ -219,7 +232,9 @@ pub(crate) fn keep(account: &str, imported: &Imported) -> Result<()> {
     keychain::write(
         &secret_id(account),
         &serde_json::to_string(&imported.saved)?,
-    )
+    )?;
+    turned();
+    Ok(())
 }
 
 /// Lets go of the certificate in use for the account: the one kept, if
@@ -228,6 +243,7 @@ pub(crate) fn let_go(account: &str) {
     if let Some(kept) = KEPT.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
         kept.remove(account);
     }
+    turned();
 }
 
 /// Removes the account's certificate from the keychain.

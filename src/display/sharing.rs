@@ -52,11 +52,12 @@ pub(super) struct Sharing {
     pub error: Option<String>,
 }
 
-fn access_label(a: Access) -> &'static str {
+pub(super) fn access_label(a: Access) -> &'static str {
     match a {
         Access::FreeBusy => t!("sharing-free-busy"),
         Access::Read => t!("sharing-read"),
         Access::ReadWrite => t!("sharing-read-and-write"),
+        Access::Share => t!("sharing-read-write-and-share"),
     }
 }
 

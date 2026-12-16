@@ -205,13 +205,11 @@ pub(super) fn without_own(
     merged(out)
 }
 
-/// Whether event `e` makes you busy: not cancelled, not a task, and not
-/// shown as free (TRANSP:TRANSPARENT).
+/// Whether event `e` makes you busy: not cancelled, not a task, and
+/// shown as busy (`Event::shows_busy`: TRANSP, else not all day), as the
+/// free/busy Picacho works out elsewhere has it.
 fn makes_busy(e: &crate::sync::ical::Event) -> bool {
-    !e.cancelled
-        && !e.task
-        && e.end > e.start
-        && !e.kept.to_ascii_uppercase().contains("TRANSP:TRANSPARENT")
+    !e.cancelled && !e.task && e.end > e.start && e.shows_busy()
 }
 
 /// Times `length` long, `step` apart from `from`, that fit before `to`, are

@@ -1267,8 +1267,6 @@ impl Backend {
                         a.login(),
                         a.authzid(),
                         password,
-                        &a.incoming_host,
-                        a.incoming_port,
                     )
                     .is_ok()
                     // What was learned and turned on for the other sign-in
@@ -1365,6 +1363,10 @@ impl Backend {
     /// Takes the mail waiting at the account's relay for `domains` (ODMR,
     /// on the outgoing server's host, port 366) and puts it in the account's
     /// inbox on its IMAP server. Returns how many messages came.
+    ///
+    /// The relay lets go of each message it handed over, so one the inbox
+    /// can't take now is kept as a file (`relayed_queue`) and put in first
+    /// the next time, before the relay is asked again; never dropped.
     pub fn retrieve_relayed(&self, a: &Account, domains: &[String]) -> Result<usize> {
         ensure!(a.imap(), t!("manage-extras-relayed-mail-goes-to-an-imap"));
         let s = self.credentials(a)?;
@@ -1373,24 +1375,88 @@ impl Backend {
         } else {
             s.password.clone()
         };
+        let queue = self.relayed_queue(&a.id);
+        // What an earlier turn couldn't file goes first; while it can't,
+        // the relay keeps the rest.
+        let earlier = self.file_queued_relayed(a, &queue)?;
         let mut endpoint = crate::sync::smtp::Endpoint::of(a);
         endpoint.port = crate::sync::smtp::odmr::PORT;
         endpoint.implicit_tls = false;
         let relayed =
             crate::sync::smtp::odmr::retrieve(&endpoint, &secret, &self.tls_connector()?, domains)?;
         if relayed.is_empty() {
+            return Ok(earlier);
+        }
+        let count = relayed.len();
+        let mut pending = relayed.into_iter().map(|m| m.data);
+        let filed = {
+            let lock = self.account_lock(&a.id);
+            let _operation = lock.lock().unwrap();
+            self.with_imap(a, |c| {
+                let inbox =
+                    crate::sync::transport::resolve_in(c.names(false)?, a.provider, Folder::Inbox)?;
+                let wire = c.wire(&inbox);
+                for data in pending.by_ref() {
+                    if let Err(e) = c.append_heard(&wire, &data, &[]) {
+                        super::write_queued(&queue, &data)?;
+                        return Err(e.into());
+                    }
+                }
+                Ok(())
+            })
+        };
+        if let Err(e) = filed {
+            // Those not tried (the connection failed, or one before them
+            // did) wait with the one refused.
+            for data in pending {
+                super::write_queued(&queue, &data)?;
+            }
+            let waiting = Self::relayed_files(&queue).len();
+            return Err(e.context(t!("manage-extras-relayed-mail-waits", count = waiting)));
+        }
+        Ok(earlier + count)
+    }
+    /// The relayed messages waiting in `queue`, oldest first.
+    fn relayed_files(queue: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(queue)
+            .map(|d| {
+                d.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().is_some_and(|x| x == "eml"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        files.sort();
+        files
+    }
+    /// Puts the relayed messages waiting in `queue` in the inbox, oldest
+    /// first, one at a time (each file read alone). Returns how many; an
+    /// error where any is still waiting.
+    fn file_queued_relayed(&self, a: &Account, queue: &std::path::Path) -> Result<usize> {
+        let files = Self::relayed_files(queue);
+        if files.is_empty() {
             return Ok(0);
         }
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
-        self.with_imap(a, |c| {
+        let mut filed = 0;
+        let done = self.with_imap(a, |c| {
             let inbox =
                 crate::sync::transport::resolve_in(c.names(false)?, a.provider, Folder::Inbox)?;
             let wire = c.wire(&inbox);
-            for m in &relayed {
-                c.append_heard(&wire, &m.data, &[])?;
+            for path in &files {
+                let data = std::fs::read(path)?;
+                c.append_heard(&wire, &data, &[])?;
+                let _ = std::fs::remove_file(path);
+                filed += 1;
             }
-            Ok(relayed.len())
+            Ok(())
+        });
+        done.map(|()| filed).map_err(|e| {
+            e.context(t!(
+                "manage-extras-relayed-mail-waits",
+                count = files.len() - filed
+            ))
         })
     }
 }

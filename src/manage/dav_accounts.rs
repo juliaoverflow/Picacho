@@ -80,6 +80,48 @@ impl Backend {
         Ok(if a.oauth { s.access_token } else { s.password })
     }
 
+    /// The access token a DAV server signed in to in the browser (OAuth,
+    /// `sync::oauth::dav`) takes, from its tokens in the keychain entry
+    /// `entry`: renewed first where it expires soon, and kept again. One
+    /// renewal at a time, so a refresh token the server replaces with each
+    /// renewal isn't spent twice.
+    pub(super) fn dav_access_token(&self, entry: &str) -> Result<String> {
+        static RENEWING: Mutex<()> = Mutex::new(());
+        let read = || {
+            store::read_secret_text(entry)?
+                .as_deref()
+                .and_then(crate::sync::oauth::dav::DavTokens::parse)
+                .ok_or_else(|| {
+                    anyhow::anyhow!(t!("sync-oauth-dav-sign-in-to-the-server-again"))
+                        .context(crate::manage::status::AccessFailure::Authentication)
+                })
+        };
+        // A token still good is used without waiting for another renewal.
+        let tokens = read()?;
+        if !tokens.expiring(chrono::Utc::now().timestamp()) {
+            return Ok(tokens.access_token);
+        }
+        let _one = RENEWING.lock().unwrap_or_else(|e| e.into_inner());
+        // Read again: another renewal may have just kept new ones.
+        let mut tokens = read()?;
+        if crate::sync::oauth::dav::renew(&mut tokens)? {
+            store::write_secret_text(entry, &tokens.to_text()?)?;
+        }
+        Ok(tokens.access_token)
+    }
+
+    /// Gives up the tokens of a DAV server signed in to in the browser,
+    /// kept in `entry`, as it's disconnected. Best effort: they expire at
+    /// the server anyway.
+    #[cfg_attr(test, allow(dead_code))]
+    pub(super) fn give_up_dav_tokens(&self, entry: &str) {
+        if let Ok(Some(text)) = store::read_secret_text(entry)
+            && let Some(tokens) = crate::sync::oauth::dav::DavTokens::parse(&text)
+        {
+            let _ = crate::sync::oauth::dav::give_up(&tokens);
+        }
+    }
+
     /// The server calendars would use with `a` as their provider: where it
     /// is and how to sign in.
     fn mail_caldav(&self, a: &Account) -> Result<caldav::Server> {
@@ -150,11 +192,25 @@ impl Backend {
         scope: &str,
         cancel: Arc<AtomicBool>,
     ) -> Result<()> {
-        if self.granted(a, scope) {
+        self.grant_google_all(a, &[scope], cancel)
+    }
+    /// `grant_google` for several scopes, asked for in one go.
+    pub(super) fn grant_google_all(
+        &self,
+        a: &Account,
+        scopes: &[&str],
+        cancel: Arc<AtomicBool>,
+    ) -> Result<()> {
+        let mut granted = self.granted_scopes(a);
+        let before = granted.len();
+        for scope in scopes {
+            if !granted.iter().any(|g| g == scope) {
+                granted.push((*scope).to_owned());
+            }
+        }
+        if granted.len() == before {
             return Ok(());
         }
-        let mut granted = self.granted_scopes(a);
-        granted.push(scope.to_owned());
         let asked: Vec<&str> = granted.iter().map(String::as_str).collect();
         let grant = crate::sync::oauth::authorize_with(a, &asked, cancel)?;
         let (secret, _) = crate::sync::oauth::redeem(a, &grant)?;
@@ -260,6 +316,10 @@ fn mail_domain(a: &Account) -> Result<String> {
         .with_context(|| t!("manage-dav-accounts-this-accounts-address-has-no-domain"))?;
     Ok(domain.to_owned())
 }
+
+#[cfg(test)]
+#[path = "dav_oauth_tests.rs"]
+mod dav_oauth_tests;
 
 #[cfg(test)]
 mod tests {

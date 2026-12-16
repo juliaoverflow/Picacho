@@ -14,7 +14,7 @@ Reference for building, checking and releasing. For the code map, see `ARCHITECT
 
 ## Patched crates
 
-`[patch]` in `Cargo.toml` points at `../Picacho-Patches/<crate>/crate`. Each entry's comment says why it is patched. `scripts/check-patches.sh` (CI and release) refuses `path = "../…"` and git dependencies without a 40-hex `rev`. To change a patch: push Picacho-Patches, set `rev`, then run `cargo update -p <crate>`. `Cargo.lock` pins `command-fds` 0.3.1 and `libc` 0.2.183 because GPUI's `xattr` uses Linux's removed `ENOATTR`.
+`[patch]` in `Cargo.toml` takes each patched crate (and `gpui-mobile`) from [pinaltech/Picacho-Patches](https://github.com/pinaltech/Picacho-Patches) at one pinned commit of its `vendor-split-dev` branch. Each entry's comment says why it is patched. `scripts/check-patches.sh` (CI and release) refuses `path = "../…"` and git dependencies without a 40-hex `rev`. To change a patch: get it merged into Picacho-Patches' `vendor-split-dev` (with a merge commit, so the commit pinned stays on the branch), set every `rev` to it, then run `cargo update -p <crate>`. To try a patch before then, point a `[patch]` entry at a local checkout for the build only; `check-patches.sh` refuses it. `Cargo.lock` pins `command-fds` 0.3.1 and `libc` 0.2.183 because GPUI's `xattr` uses Linux's removed `ENOATTR`.
 
 ## Features
 
@@ -64,7 +64,7 @@ These scripts load `.env` (keys documented in `.env.example`).
   scripts/dev-desktop.sh start --sample          # builds with sample-data; --mobile for the phone UI, --no-build to skip
   scripts/dev-desktop.sh do 'size 1400 900' 'action alltab' 'select 0'
   scripts/dev-desktop.sh snap inbox              # prints the PNG's path
-  scripts/dev-desktop.sh do 'action light'       # also: dark, summary, calendar-view, tasks, notes, settings…
+  scripts/dev-desktop.sh do 'action light'       # also: dark, summary, calendar-view, tasks, notes, settings, theme-editor…
   scripts/dev-desktop.sh stop
   ```
 - Stalls: build with `--features stalls` and `CARGO_PROFILE_RELEASE_STRIP=false CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`, run with `PICACHO_STALLS=1`, and read `stalls.txt` in the logs folder (needs `eu-stack`).

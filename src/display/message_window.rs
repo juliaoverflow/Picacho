@@ -612,16 +612,17 @@ impl Render for MessageWindow {
                         .flex()
                         .items_center()
                         .gap_3()
-                        .child(sender_picture(
-                            &m.initials(),
-                            self.app
-                                .upgrade()
-                                .and_then(|app| app.read(cx).brand_marks.get(&m.id).cloned())
-                                .as_ref(),
-                            40.,
-                            person_index(&m.from),
-                            c,
-                        ))
+                        .child({
+                            let app = self.app.upgrade();
+                            let app = app.as_ref().map(|app| app.read(cx));
+                            sender_picture(
+                                &m.initials(),
+                                app.and_then(|app| app.known_sender_mark(m)),
+                                40.,
+                                person_index(&m.from),
+                                c,
+                            )
+                        })
                         .child(
                             div()
                                 .flex_1()

@@ -152,6 +152,20 @@ pub(super) fn calendar_defaults(backend: &Backend, href: &str) -> Vec<i64> {
     crate::manage::backend::calendar::tuta_calendars::default_alarms_of(&backend.calendars(), href)
 }
 
+/// Calendar `href`'s default reminders for events at a time and all-day
+/// ones, where a CalDAV server keeps them (draft-daboo-valarm-extensions
+/// §11): its events' defaults are marked so (DEFAULT-ALARM).
+pub(super) fn calendar_keeps_defaults(
+    backend: &Backend,
+    href: &str,
+) -> Option<(Vec<i64>, Vec<i64>)> {
+    backend
+        .calendars()
+        .into_iter()
+        .find(|c| c.href == href && c.keeps_default_alarms)
+        .map(|c| (c.default_alarms, c.default_all_day_alarms))
+}
+
 /// A time zone as typed: an IANA name ("Europe/Berlin", any case), or a
 /// city alone where only one zone has it ("berlin", "New York").
 pub(super) fn find_zone(text: &str) -> Option<chrono_tz::Tz> {
@@ -204,11 +218,35 @@ impl Repeat {
     }
 }
 
+/// The event editor's travel times: none, a few common ones, and the
+/// event's own where it's another.
+fn travel_choices(current: Option<i64>) -> Vec<(String, Option<i64>)> {
+    let minutes = |m: i64| t!("sync-ical-travel-minutes", minutes = m);
+    let mut out = vec![(t!("calendar-travel-none").to_owned(), None)];
+    out.extend([15, 30, 60].map(|m| (minutes(m), Some(m * 60))));
+    if let Some(t) = current.filter(|t| ![900, 1800, 3600].contains(t)) {
+        out.push((minutes((t + 59) / 60), Some(t)));
+    }
+    out
+}
+
 /// An invitation found in a message, for the reader's card.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Invitation {
     pub method: String,
     pub event: Event,
+    /// A poll to vote on (VPOLL) in place of an event, the votes chosen in
+    /// the card, and those sent before (read with it).
+    pub poll: Option<ical::vpoll::Poll>,
+    pub votes: Vec<(u32, ical::vpoll::Choice)>,
+    pub sent: Option<crate::manage::backend::meeting_polls::VotesSent>,
+    /// In place of an event: a task (VTODO), a journal entry (VJOURNAL) or
+    /// free/busy (VFREEBUSY) sent by mail.
+    pub task: Option<Event>,
+    pub note: Option<crate::sync::caldav::Journal>,
+    pub free_busy: Option<ical::imip::BusyTimes>,
+    /// That task or note is kept here (for a cancellation, to take out).
+    pub kept: bool,
 }
 
 impl MailApp {
@@ -224,11 +262,11 @@ impl MailApp {
             self.invitations = HashMap::new();
         }
         // Calendar parts are attachments, or the message says it's an invitation.
-        let likely = m.attachments().iter().any(|a| {
-            a.mime.eq_ignore_ascii_case("text/calendar")
-                || a.mime.eq_ignore_ascii_case("application/ics")
-                || a.name.to_ascii_lowercase().ends_with(".ics")
-        }) || m.has_attachments
+        let likely = m
+            .attachments()
+            .iter()
+            .any(|a| crate::sync::ical::is_calendar_part(&a.mime, &a.name))
+            || m.has_attachments
             || m.body
                 .as_deref()
                 .is_some_and(|b| b.contains("BEGIN:VCALENDAR"));
@@ -241,28 +279,329 @@ impl MailApp {
         let (id, mail) = (m.id.clone(), m.clone());
         self.task(
             cx,
-            move |b| b.invitation(&a, &mail),
-            move |this, result, cx| {
-                if let Ok(Some(cal)) = result
-                    && let Some(event) = cal.events.into_iter().next()
-                {
-                    this.invitations.insert(
-                        id,
-                        Some(Invitation {
+            move |b| {
+                let cal = b.invitation(&a, &mail)?;
+                // Votes sent before in a poll, read here off the window's
+                // thread.
+                let sent = cal
+                    .as_ref()
+                    .and_then(|c| c.polls.first())
+                    .and_then(|p| b.poll_votes(&p.uid));
+                // Whether a cancelled task or note is still kept, to offer
+                // taking it out: looked up off the window's thread too.
+                let kept = cal
+                    .as_ref()
+                    .filter(|c| c.method == "CANCEL" && c.events.is_empty())
+                    .is_some_and(|c| b.mailed_item_kept(c));
+                Ok((cal, sent, kept))
+            },
+            move |this, result: Result<_>, cx| {
+                let Ok((Some(cal), sent, kept)) = result else {
+                    return;
+                };
+                let mut other = Invitation {
+                    method: cal.method.clone(),
+                    kept,
+                    ..Default::default()
+                };
+                let found = match cal.events.into_iter().next() {
+                    Some(event) => Some(Invitation {
+                        method: cal.method,
+                        event,
+                        ..Default::default()
+                    }),
+                    None if cal.polls.is_empty() => {
+                        other.task = cal.tasks.into_iter().next();
+                        other.note = cal.journals.into_iter().next();
+                        other.free_busy = cal.free_busy.into_iter().next();
+                        (other.task.is_some() || other.note.is_some() || other.free_busy.is_some())
+                            .then_some(other)
+                    }
+                    None => cal.polls.into_iter().next().map(|poll| {
+                        // The votes sent before, chosen again.
+                        let votes = sent
+                            .as_ref()
+                            .filter(|s| s.uid == poll.uid)
+                            .map(|s| {
+                                s.votes
+                                    .iter()
+                                    .map(|&(i, r)| (i, ical::vpoll::Choice::of(r)))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        Invitation {
                             method: cal.method,
-                            event,
-                        }),
-                    );
+                            poll: Some(poll),
+                            votes,
+                            sent,
+                            ..Default::default()
+                        }
+                    }),
+                };
+                if let Some(found) = found {
+                    this.invitations.insert(id, Some(found));
                     cx.notify();
                 }
             },
         );
     }
 
+    /// Votes in the poll in message `id` (a VPOLL REQUEST): a REPLY to its
+    /// owner with the choices made in its card.
+    pub(super) fn send_poll_votes(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(m) = self.messages.find(&id).cloned() else {
+            return;
+        };
+        let Some(a) = self.account_of(&m) else { return };
+        let Some(votes) = self
+            .invitations
+            .get(&id)
+            .and_then(|i| i.as_ref())
+            .map(|i| i.votes.clone())
+        else {
+            return;
+        };
+        if self.invitation_busy.is_some() {
+            return;
+        }
+        self.invitation_busy = Some(id.clone());
+        self.task(
+            cx,
+            move |b| b.vote_in_poll(&a, &m, &votes),
+            move |this, result, cx| {
+                this.invitation_busy = None;
+                match result {
+                    Ok(sent) => {
+                        if let Some(Some(inv)) = this.invitations.get_mut(&id) {
+                            inv.sent = Some(sent);
+                        }
+                        this.notice(t!("calendar-poll-votes-sent"), false, cx);
+                    }
+                    Err(e) => this.notice(format!("{e:#}"), true, cx),
+                }
+            },
+        );
+    }
+
+    /// A poll's card above a message's text (VPOLL, draft-ietf-calext-vpoll):
+    /// what it's about, who runs it, when voting ends, each choice with
+    /// how the votes in it stand, and, for a poll asking one of your
+    /// addresses that's still open, yes, maybe and no for each and Send
+    /// Votes.
+    fn poll_card(
+        &self,
+        m: &Mail,
+        inv: &Invitation,
+        poll: &ical::vpoll::Poll,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        use ical::vpoll::Choice;
+        let c = self.colors();
+        let busy = self.invitation_busy.as_deref() == Some(m.id.as_str());
+        let cancelled = inv.method == "CANCEL" || poll.status == "CANCELLED";
+        let title = match inv.method.as_str() {
+            _ if cancelled => t!("calendar-poll-cancelled"),
+            "REPLY" => t!("calendar-poll-votes"),
+            "STATUS" => t!("calendar-poll-standing"),
+            _ if poll.winner.is_some() && poll.closed() => t!("calendar-poll-decided"),
+            _ if poll.closed() => t!("calendar-poll-closed"),
+            _ => t!("calendar-poll"),
+        };
+        let mine = |address: &str| {
+            self.accounts.iter().any(|a| {
+                a.email.eq_ignore_ascii_case(address)
+                    || a.identities
+                        .iter()
+                        .any(|i| i.email.trim().eq_ignore_ascii_case(address))
+            })
+        };
+        let asked = inv.method == "REQUEST"
+            && !cancelled
+            && !poll.closed()
+            && poll.voters.iter().any(|v| mine(&v.address));
+        let row = |label: &'static str, text: String| {
+            div()
+                .flex()
+                .gap_2()
+                .text_size(c.ts(12.5))
+                .child(
+                    div()
+                        .w(px(72.))
+                        .flex_shrink_0()
+                        .text_color(rgb(c.muted))
+                        .child(label),
+                )
+                .child(div().flex_1().min_w_0().child(text))
+        };
+        let owner = poll.owner.as_ref().map(|o| {
+            if o.name.is_empty() {
+                o.email.clone()
+            } else {
+                format!("{} <{}>", o.name, o.email)
+            }
+        });
+        let closes = poll.closes.map(|t| {
+            chrono::DateTime::from_timestamp(t, 0)
+                .unwrap_or_default()
+                .with_timezone(&chrono::Local)
+                .local(t!("dates-weekday-month-day-time"))
+        });
+        let voted = poll.voters.iter().any(|v| !v.votes.is_empty());
+        let mut choices = div().flex().flex_col().gap_2();
+        for item in &poll.items {
+            let (yes, maybe, no) = poll.tally(item.id);
+            let won = poll.winner == Some(item.id);
+            let chosen = inv
+                .votes
+                .iter()
+                .find(|(i, _)| *i == item.id)
+                .map(|(_, c)| *c);
+            let mut line = div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(c.ts(12.5))
+                        .when(won, |d| d.font_weight(FontWeight::SEMIBOLD))
+                        .child(if won {
+                            t!("calendar-poll-winner", when = event_when(&item.event))
+                        } else {
+                            event_when(&item.event)
+                        }),
+                )
+                .when(
+                    !item.event.location.is_empty()
+                        && poll.properties.iter().any(|p| p == "LOCATION"),
+                    |d| {
+                        d.child(
+                            div()
+                                .text_size(c.ts(11.5))
+                                .text_color(rgb(c.muted))
+                                .child(item.event.location.clone()),
+                        )
+                    },
+                )
+                .when(voted, |d| {
+                    d.child(
+                        div()
+                            .text_size(c.ts(11.5))
+                            .text_color(rgb(c.muted))
+                            .child(t!("calendar-poll-tally", yes = yes, maybe = maybe, no = no)),
+                    )
+                });
+            if asked {
+                let id = m.id.clone();
+                line = line.child(
+                    self.segmented(
+                        &format!("poll-{}", item.id),
+                        [
+                            (t!("calendar-poll-yes"), Choice::Yes),
+                            (t!("calendar-poll-maybe"), Choice::Maybe),
+                            (t!("calendar-poll-no"), Choice::No),
+                        ]
+                        .into_iter()
+                        .map(|(label, choice)| {
+                            (
+                                label.to_owned(),
+                                Action::PollChoice(id.clone(), item.id, choice),
+                                chosen == Some(choice),
+                            )
+                        })
+                        .collect(),
+                        cx,
+                    ),
+                );
+            }
+            choices = choices.child(line);
+        }
+        div()
+            .id("invitation")
+            .role(Role::Region)
+            .aria_label(format!("{title}: {}", poll.summary))
+            .debug_selector(|| "poll".into())
+            .mb_4()
+            .p_4()
+            .rounded(px(radius_lg()))
+            .border_1()
+            .border_color(rgb(if cancelled { c.danger } else { c.border }))
+            .bg(rgb(c.raised))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(icon_el(
+                        "calendar",
+                        16.,
+                        if cancelled { c.danger } else { c.accent },
+                    ))
+                    .child(
+                        div()
+                            .text_size(c.ts(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(c.muted))
+                            .child(title.to_uppercase()),
+                    ),
+            )
+            .child(
+                div()
+                    .text_size(c.ts(16.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .when(cancelled, |d| d.line_through())
+                    .child(if poll.summary.is_empty() {
+                        t!("calendar-no-title").to_owned()
+                    } else {
+                        poll.summary.clone()
+                    }),
+            )
+            .when(!poll.description.is_empty(), |d| {
+                d.child(div().text_size(c.ts(12.5)).child(poll.description.clone()))
+            })
+            .when_some(owner, |d, o| d.child(row(t!("calendar-organizer"), o)))
+            .when_some(closes.filter(|_| !poll.closed()), |d, when| {
+                d.child(row(t!("calendar-poll-closes"), when))
+            })
+            .child(choices)
+            .when(asked, |d| {
+                d.child(
+                    div().mt_2().flex().child(
+                        self.button(
+                            "poll-send",
+                            t!("calendar-poll-send"),
+                            "send",
+                            Action::SendPollVotes(m.id.clone()),
+                            true,
+                            cx,
+                        )
+                        .when(busy || inv.votes.is_empty(), |d| d.opacity(0.6)),
+                    ),
+                )
+            })
+            .when_some(inv.sent.as_ref().filter(|_| asked), |d, _| {
+                d.child(
+                    div()
+                        .text_size(c.ts(11.5))
+                        .text_color(rgb(c.muted))
+                        .child(t!("calendar-poll-you-voted")),
+                )
+            })
+            .into_any_element()
+    }
+
     /// The invitation card above a message's text.
     pub(super) fn invitation_card(&self, m: &Mail, cx: &Context<Self>) -> Option<AnyElement> {
         let c = self.colors();
         let inv = self.invitations.get(&m.id)?.as_ref()?;
+        if let Some(poll) = &inv.poll {
+            return Some(self.poll_card(m, inv, poll, cx));
+        }
+        if let Some(card) = self.mailed_item_card(m, inv, cx) {
+            return Some(card);
+        }
         let e = &inv.event;
         let answered = self.backend.invitation_answer(&e.uid);
         let busy = self.invitation_busy.as_deref() == Some(m.id.as_str());
@@ -664,6 +1003,13 @@ impl MailApp {
     ) {
         match action {
             Action::AnswerInvitation(id, status) => self.answer_invitation(id, status, cx),
+            Action::PollChoice(id, item, choice) => {
+                if let Some(Some(inv)) = self.invitations.get_mut(&id) {
+                    inv.votes.retain(|(i, _)| *i != item);
+                    inv.votes.push((item, choice));
+                }
+            }
+            Action::SendPollVotes(id) => self.send_poll_votes(id, cx),
             Action::RemoveCancelled(id) => {
                 let Some(m) = self.messages.find(&id).cloned() else {
                     return;
@@ -792,6 +1138,27 @@ impl MailApp {
                     Ok(t!("calendar-read-events", n = n))
                 });
             }
+            Action::ConnectCalendarInBrowser => {
+                let url = self.calendar_url.read(cx).value().trim().to_owned();
+                if url.is_empty() {
+                    self.calendar_error = Some(t!("calendar-write-the-servers-address").into());
+                    cx.notify();
+                    return;
+                }
+                let user = self.calendar_user.read(cx).value().trim().to_owned();
+                let another = self.backend.primary_calendar_server().is_some();
+                self.calendar_run(cx, move |b| {
+                    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    let n = if another {
+                        b.add_calendar_source(|| {
+                            b.connect_calendar_in_browser(&url, &user, cancel)
+                        })?
+                    } else {
+                        b.connect_calendar_in_browser(&url, &user, cancel)?
+                    };
+                    Ok(t!("calendar-read-events", n = n))
+                });
+            }
             Action::SyncCalendar => {
                 self.calendar_run(cx, |b| {
                     let _ = b.sync_tasks();
@@ -826,6 +1193,10 @@ impl MailApp {
             Action::EventScope(all) => self.event_all_repeats = all,
             Action::EventRepeat(r) => self.event_repeat = r,
             Action::EventAlarm(a) => self.event_alarm = a,
+            Action::EventBusy(busy) => self.event_busy = busy,
+            Action::EventTravel(travel) => self.event_travel = travel,
+            Action::EventMore => self.event_extras.open = !self.event_extras.open,
+            Action::LoadFormattedNotes => self.load_formatted_notes(cx),
             Action::NewEvent => {
                 // Where new events go, unless another is chosen.
                 self.item_editors.event_calendar = self
@@ -839,6 +1210,8 @@ impl MailApp {
                         .first()
                         .copied();
                 self.free_busy = None;
+                self.event_busy = true;
+                self.event_travel = None;
                 self.event_occurrence = None;
                 self.event_repeat = Repeat::Never;
                 let here = crate::manage::backend::calendar::local_zone().unwrap_or_default();
@@ -849,10 +1222,11 @@ impl MailApp {
                 let end = (chrono::Local::now() + chrono::Duration::hours(2))
                     .format("%Y-%m-%d %H:00")
                     .to_string();
+                self.show_event_extras(&Event::default(), w, cx);
                 self.edit_event(String::new(), vec![], "", &start, &end, "", "", w, cx);
             }
             Action::EditEvent(uid, occurrence) => {
-                let Some(s) = self
+                let Some(mut s) = self
                     .backend
                     .calendar_events()
                     .into_iter()
@@ -860,10 +1234,16 @@ impl MailApp {
                 else {
                     return;
                 };
+                // Its default reminders as its calendar's are now
+                // (draft-daboo-valarm-extensions §11.2).
+                self.backend.with_current_default_alarms(&mut s);
+                // The series' further details (a repeat is copied without).
+                self.show_event_extras(&s.event, w, cx);
                 // In its calendar, unless moved to another.
                 self.item_editors.event_calendar = s.calendar.clone();
                 self.event_repeat = Repeat::of(&s.event.recurrence);
                 self.event_alarm = s.event.alarms.first().copied();
+                self.event_busy = s.event.shows_busy();
                 self.free_busy = None;
                 // One repeat: as it is now (changed on its own, or as the series has it).
                 let e = match occurrence {
@@ -873,6 +1253,7 @@ impl MailApp {
                         .unwrap_or_else(|| s.event.clone()),
                     None => s.event,
                 };
+                self.event_travel = e.travel_time();
                 self.event_occurrence = occurrence;
                 self.event_all_repeats = false;
                 let end = if e.all_day { e.end - 86_400 } else { e.end };
@@ -973,11 +1354,17 @@ impl MailApp {
                         return;
                     }
                 };
+                // With its default reminders as its calendar's are now, as
+                // the editor showed them.
                 let stored = self
                     .backend
                     .calendar_events()
                     .into_iter()
-                    .find(|s| !uid.is_empty() && s.event.uid == uid);
+                    .find(|s| !uid.is_empty() && s.event.uid == uid)
+                    .map(|mut s| {
+                        self.backend.with_current_default_alarms(&mut s);
+                        s
+                    });
                 let location = value(self.event_location.get(w, cx), cx);
                 let Some(description) = Self::notes_value(&self.event_notes, cx) else {
                     self.calendar_error = Some(t!("calendar-notes-too-long").into());
@@ -1034,24 +1421,66 @@ impl MailApp {
                 }
                 event.location = location;
                 event.description = description;
+                // Its further details, where its calendar keeps them.
+                if self.event_extras_shown() {
+                    let typed = event.description.clone();
+                    if let Err(e) = self.read_event_extras(&mut event, &typed, w, cx) {
+                        self.calendar_error = Some(e);
+                        cx.notify();
+                        return;
+                    }
+                }
+                let had_defaults = event.has_default_alarms();
                 // The first reminder is the one chosen; others stay.
                 match (self.event_alarm, event.alarms.is_empty()) {
                     (Some(a), true) => event.alarms.push(a),
                     (Some(a), false) => event.alarms[0] = a,
                     (None, _) => event.alarms.clear(),
                 }
+                let keeps =
+                    calendar_keeps_defaults(&self.backend, &self.item_editors.event_calendar);
                 // A new event with its calendar's first default reminder
-                // gets the others too.
+                // gets the others too, marked as its defaults where the
+                // server keeps them (DEFAULT-ALARM).
                 if stored.is_none() {
                     let defaults =
                         calendar_defaults(&self.backend, &self.item_editors.event_calendar);
                     if !defaults.is_empty() && self.event_alarm == defaults.first().copied() {
-                        event.alarms = defaults;
+                        event.alarms = match &keeps {
+                            Some((_, all_day_defaults)) if all_day => all_day_defaults.clone(),
+                            _ => defaults,
+                        };
+                        if keeps.is_some() {
+                            event.mark_default_alarms();
+                        }
+                    }
+                }
+                // Its default reminder taken off: said so, or the
+                // calendar's defaults would stand in again (draft-daboo-
+                // valarm-extensions §11.3); one chosen again unsays it.
+                if keeps.is_some() {
+                    let defaults_given = stored.is_none()
+                        && !calendar_defaults(&self.backend, &self.item_editors.event_calendar)
+                            .is_empty();
+                    if self.event_alarm.is_none() && (had_defaults || defaults_given) {
+                        event.set_no_default_alarm(true);
+                    } else if self.event_alarm.is_some() && event.no_default_alarm() {
+                        event.set_no_default_alarm(false);
                     }
                 }
                 event.recurrence = self.event_repeat.rule();
                 if event.recurrence.is_empty() {
                     event.exdates.clear();
+                    event.exrules.clear();
+                }
+                // Show As, where it would otherwise say another (a new
+                // all-day event shown busy, a choice made): what's kept
+                // stays as it was otherwise (Outlook's away or tentative).
+                if event.shows_busy() != self.event_busy {
+                    event.set_busy(self.event_busy);
+                }
+                if event.travel_time() != self.event_travel {
+                    event.set_travel_time(self.event_travel);
                 }
                 // Guests: invited by mail, from the account they're organized from.
                 // A guest a field.
@@ -1210,7 +1639,7 @@ impl MailApp {
             }
             Action::ProtonTasks(id, on) => {
                 self.calendar_run(cx, move |b| {
-                    b.set_proton_tasks(&id, on)?;
+                    b.set_drive_tasks(&id, on)?;
                     if !on {
                         return Ok(t!("calendar-proton-tasks-off").into());
                     }
@@ -1244,30 +1673,14 @@ impl MailApp {
                     Ok(t!("calendar-renamed-the-calendar", name = name))
                 });
             }
-            Action::AttachToEvent(uid) => {
-                let picker = cx.prompt_for_paths(PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: false,
-                    prompt: Some(t!("calendar-attach").into()),
-                });
-                cx.spawn(async move |this, cx| {
-                    if let Ok(Ok(Some(paths))) = picker.await
-                        && let Some(path) = paths.into_iter().next()
-                    {
-                        let _ = this.update(cx, |this, cx| {
-                            this.calendar_run(cx, move |b| {
-                                b.attach_to_event(&uid, &path)?;
-                                Ok(t!("calendar-attached-the-file-to-the-event").into())
-                            });
-                        });
-                    }
-                })
-                .detach();
+            Action::AttachToEvent(uid) => self.pick_event_attachment(uid, None, cx),
+            Action::ReplaceEventAttachment(uid, managed_id) => {
+                self.pick_event_attachment(uid, Some(managed_id), cx)
             }
             Action::RemoveEventAttachment(uid, managed_id) => {
+                let occurrence = self.attachment_occurrence();
                 self.calendar_run(cx, move |b| {
-                    b.remove_event_attachment(&uid, &managed_id)?;
+                    b.remove_event_attachment(&uid, &managed_id, occurrence)?;
                     Ok(t!("calendar-removed-the-attachment").into())
                 });
             }
@@ -1330,9 +1743,19 @@ impl MailApp {
                 });
             }
             Action::DeleteCalendar(href) => {
+                let joined = self
+                    .backend
+                    .calendars()
+                    .iter()
+                    .any(|c| c.href == href && c.joined);
                 self.calendar_run(cx, move |b| {
                     b.delete_calendar(&href)?;
-                    Ok(t!("calendar-deleted-the-calendar").into())
+                    Ok(if joined {
+                        t!("calendar-left-the-calendar")
+                    } else {
+                        t!("calendar-deleted-the-calendar")
+                    }
+                    .into())
                 });
             }
             Action::CreateCalendar => {
@@ -1555,35 +1978,26 @@ impl MailApp {
         }
         self.task(
             cx,
-            |b| {
-                let due = b.due_reminders(chrono::Utc::now().timestamp());
-                // Which calendar each is from, for the workspace on.
-                let calendars = if due.is_empty() {
-                    Default::default()
-                } else {
-                    b.event_calendars()
-                };
-                Ok(due
-                    .into_iter()
-                    .map(|(e, _)| {
-                        let calendar = calendars.get(&e.uid).cloned();
-                        (e, calendar)
-                    })
-                    .collect())
-            },
-            |this, result: anyhow::Result<Vec<(Event, Option<String>)>>, _| {
-                for (e, calendar) in result.unwrap_or_default() {
-                    if !this.workspace_reminds(calendar.as_deref()) {
+            |b| Ok(b.due_reminders(chrono::Utc::now().timestamp())),
+            |this,
+             result: anyhow::Result<
+                Vec<crate::manage::backend::calendar::reminders::DueReminder>,
+            >,
+             _| {
+                for due in result.unwrap_or_default() {
+                    if !this.workspace_reminds(Some(due.calendar.as_str())) {
                         continue;
                     }
+                    let e = &due.event;
                     let body = if e.location.is_empty() {
-                        event_when(&e)
+                        event_when(e)
                     } else {
-                        format!("{} · {}", event_when(&e), e.location)
+                        format!("{} · {}", event_when(e), e.location)
                     };
                     let meeting = e.meeting().filter(|_| !e.cancelled);
                     crate::display::notify::reminder(
-                        &reminded(&e),
+                        &reminded(e),
+                        Some(&due.reminder),
                         &e.summary,
                         &body,
                         meeting.as_ref().map(|m| m.url.as_str()),
@@ -1669,7 +2083,7 @@ impl MailApp {
     /// The switches keeping tasks and notes in a source's account where it
     /// can (each off until turned on): a zero-access Pinal account's sealed
     /// calendars keep notes; a Proton account's Proton Drive tasks and
-    /// notes.
+    /// notes; a Tuta account's Tuta Drive tasks.
     fn account_switches(
         &self,
         id: &str,
@@ -1679,8 +2093,20 @@ impl MailApp {
         let mut rows = Vec::new();
         let notes_caption = if !server.pinal_account.is_empty() {
             t!("calendar-pinal-notes-caption")
+        } else if !server.tuta_account.is_empty() && !server.feed {
+            // Tasks alone: notebooks aren't kept in Tuta Drive.
+            let on = self.backend.drive_tasks(id);
+            rows.push(self.switch_setting(
+                t!("calendar-proton-tasks"),
+                t!("calendar-tuta-tasks-caption"),
+                format!("calendar-proton-tasks-{id}"),
+                on,
+                Action::ProtonTasks(id.to_owned(), !on),
+                cx,
+            ));
+            return rows;
         } else if !server.proton_account.is_empty() {
-            let on = self.backend.proton_tasks(id);
+            let on = self.backend.drive_tasks(id);
             rows.push(self.switch_setting(
                 t!("calendar-proton-tasks"),
                 t!("calendar-proton-tasks-caption"),
@@ -1837,21 +2263,26 @@ impl MailApp {
                         &self.calendar_password,
                     ))
                     .child(
-                        div().flex().child(
-                            self.button(
-                                "calendar-connect",
-                                if busy {
-                                    t!("calendar-connecting")
-                                } else {
-                                    t!("calendar-add-calendars")
-                                },
-                                "plus",
-                                Action::ConnectCalendar,
-                                false,
-                                cx,
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                self.button(
+                                    "calendar-connect",
+                                    if busy {
+                                        t!("calendar-connecting")
+                                    } else {
+                                        t!("calendar-add-calendars")
+                                    },
+                                    "plus",
+                                    Action::ConnectCalendar,
+                                    false,
+                                    cx,
+                                )
+                                .when(busy, |d| d.opacity(0.6)),
                             )
-                            .when(busy, |d| d.opacity(0.6)),
-                        ),
+                            .child(self.calendar_browser_sign_in(busy, cx)),
                     ),
             );
         }
@@ -1977,10 +2408,79 @@ impl MailApp {
         )
     }
 
+    /// Signing in to the CalDAV server in the form in the browser (OAuth),
+    /// for servers that take no password.
+    fn calendar_browser_sign_in(&self, busy: bool, cx: &Context<Self>) -> Stateful<Div> {
+        self.button(
+            "calendar-connect-browser",
+            t!("calendar-sign-in-with-browser"),
+            "",
+            Action::ConnectCalendarInBrowser,
+            false,
+            cx,
+        )
+        .when(busy, |d| d.opacity(0.6))
+    }
+
+    /// Asks for a file and attaches it to event `uid` (in place of the
+    /// attachment `replacing`, where given), for the repeat opened alone
+    /// where only it is changed (`attachment_occurrence`).
+    fn pick_event_attachment(
+        &mut self,
+        uid: String,
+        replacing: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let occurrence = self.attachment_occurrence();
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(
+                if replacing.is_some() {
+                    t!("calendar-replace")
+                } else {
+                    t!("calendar-attach")
+                }
+                .into(),
+            ),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picker.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |this, cx| {
+                    this.calendar_run(cx, move |b| {
+                        b.attach_to_event(&uid, &path, replacing.as_deref(), occurrence)?;
+                        Ok(if replacing.is_some() {
+                            t!("calendar-replaced-the-attachment")
+                        } else {
+                            t!("calendar-attached-the-file-to-the-event")
+                        }
+                        .into())
+                    });
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// The repeat of a repeating event that attachment changes are for
+    /// (RFC 8607 §3.4 `rid`): the one opened, where only it is changed;
+    /// `None` for the whole event.
+    pub(super) fn attachment_occurrence(&self) -> Option<i64> {
+        self.event_occurrence
+            .filter(|_| !self.event_all_repeats && self.event_repeat != Repeat::Never)
+    }
+
     fn event_attachments(&self, uid: &str, cx: &Context<Self>) -> Option<AnyElement> {
         let c = self.colors();
-        let stored = self.backend.stored_event(uid).filter(|_| !uid.is_empty())?;
-        let files = stored.event.attachments();
+        if uid.is_empty() {
+            return None;
+        }
+        let files = self
+            .backend
+            .event_attachments(uid, self.attachment_occurrence());
         if files.is_empty() {
             return None;
         }
@@ -2011,6 +2511,14 @@ impl MailApp {
                     )
                     .when(!f.managed_id.is_empty(), |d| {
                         d.child(self.button(
+                            format!("event-attachment-replace-{i}"),
+                            t!("calendar-replace"),
+                            "",
+                            Action::ReplaceEventAttachment(uid.to_owned(), f.managed_id.clone()),
+                            false,
+                            cx,
+                        ))
+                        .child(self.button(
                             format!("event-attachment-remove-{i}"),
                             t!("calendar-remove"),
                             "",
@@ -2280,7 +2788,7 @@ impl MailApp {
     }
 
     /// Runs `job` for the invitation in message `id`, and says how it went.
-    fn on_invitation(
+    pub(super) fn on_invitation(
         &mut self,
         id: &str,
         cx: &mut Context<Self>,
@@ -2620,6 +3128,9 @@ impl MailApp {
                 cx,
             )))
             .children(self.find_time_panel(cx))
+            .when(self.event_extras_shown(), |d| {
+                d.child(self.event_extras_rows(busy, cx))
+            })
             .child(
                 div()
                     .flex()
@@ -2650,6 +3161,60 @@ impl MailApp {
                                 )
                             })
                             .collect(),
+                            cx,
+                        ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(c.ts(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(c.muted))
+                            .child(t!("calendar-show-as")),
+                    )
+                    .child(self.segmented(
+                        "event-busy",
+                        vec![
+                            (
+                                t!("calendar-show-as-busy").into(),
+                                Action::EventBusy(true),
+                                self.event_busy,
+                            ),
+                            (
+                                t!("calendar-show-as-free").into(),
+                                Action::EventBusy(false),
+                                !self.event_busy,
+                            ),
+                        ],
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(c.ts(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(c.muted))
+                            .child(t!("calendar-travel-time")),
+                    )
+                    .child(
+                        self.segmented(
+                            "event-travel",
+                            travel_choices(self.event_travel)
+                                .into_iter()
+                                .map(|(label, t)| {
+                                    (label, Action::EventTravel(t), self.event_travel == t)
+                                })
+                                .collect(),
                             cx,
                         ),
                     ),
@@ -2876,21 +3441,26 @@ impl MailApp {
                             &self.calendar_password,
                         ))
                         .child(
-                            div().flex().child(
-                                self.button(
-                                    "calendar-connect",
-                                    if busy {
-                                        t!("calendar-connecting")
-                                    } else {
-                                        t!("calendar-connect")
-                                    },
-                                    "plus",
-                                    Action::ConnectCalendar,
-                                    true,
-                                    cx,
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .gap_2()
+                                .child(
+                                    self.button(
+                                        "calendar-connect",
+                                        if busy {
+                                            t!("calendar-connecting")
+                                        } else {
+                                            t!("calendar-connect")
+                                        },
+                                        "plus",
+                                        Action::ConnectCalendar,
+                                        true,
+                                        cx,
+                                    )
+                                    .when(busy, |d| d.opacity(0.6)),
                                 )
-                                .when(busy, |d| d.opacity(0.6)),
-                            ),
+                                .child(self.calendar_browser_sign_in(busy, cx)),
                         ),
                 )
                 .rows(self.calendar_error.clone().map(|e| {
@@ -2945,6 +3515,8 @@ impl MailApp {
                             "jmap"
                         } else if account.is_some() {
                             "account"
+                        } else if server.bearer {
+                            "browser"
                         } else {
                             "password"
                         },
@@ -3056,6 +3628,8 @@ impl MailApp {
         }
         server_rows = server_rows.rows(self.working_hours_setting(cx));
         server_rows = self.tuta_calendar_rows(server_rows, &server, cx);
+        server_rows = self.dav_default_alarm_rows(server_rows, &server, cx);
+        server_rows = self.dav_calendar_rows(server_rows, &server, cx);
         server_rows = server_rows.rows(self.calendar_error.clone().map(|e| {
             div()
                 .id("calendar-error")
@@ -3127,9 +3701,29 @@ impl MailApp {
                             div()
                                 .flex_1()
                                 .min_w(px(120.))
-                                .truncate()
-                                .text_size(c.ts(13.))
-                                .child(cal.name.clone()),
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(c.ts(13.))
+                                        .child(cal.name.clone()),
+                                )
+                                // What its owner says it's for, where the
+                                // server keeps that (RFC 4791 §5.2.1).
+                                .when(!cal.description.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "calendar-description-{}",
+                                                cal.href
+                                            )))
+                                            .truncate()
+                                            .text_size(c.ts(11.5))
+                                            .text_color(rgb(c.muted))
+                                            .child(cal.description.clone()),
+                                    )
+                                }),
                         )
                         .child(self.button(
                             format!("calendar-import-{}", cal.href),
@@ -3182,25 +3776,43 @@ impl MailApp {
                             false,
                             cx,
                         ))
-                        .child(
-                            self.button(
-                                format!("calendar-delete-{}", cal.href),
-                                t!("calendar-delete"),
-                                "",
-                                Self::ask(
+                        .child({
+                            // Someone else's shared with the account is left,
+                            // not deleted.
+                            let (label, title, body) = if cal.joined {
+                                (
+                                    t!("calendar-leave"),
+                                    t!("calendar-leave-calendar-title"),
+                                    t!(
+                                        "calendar-leave-calendar-body",
+                                        name = Self::named(&cal.name)
+                                    ),
+                                )
+                            } else {
+                                (
+                                    t!("calendar-delete"),
                                     t!("calendar-delete-calendar-title"),
                                     t!(
                                         "calendar-delete-calendar-body",
                                         name = Self::named(&cal.name)
                                     ),
-                                    t!("calendar-delete"),
+                                )
+                            };
+                            self.button(
+                                format!("calendar-delete-{}", cal.href),
+                                label,
+                                "",
+                                Self::ask(
+                                    title,
+                                    body,
+                                    label,
                                     Action::DeleteCalendar(cal.href.clone()),
                                 ),
                                 false,
                                 cx,
                             )
-                            .text_color(rgb(c.danger)),
-                        ),
+                            .text_color(rgb(c.danger))
+                        }),
                 );
                 list = list
                     .children(self.sharing_panel(sharing::ShareKind::Calendar, &cal.href, cx))
@@ -3698,6 +4310,7 @@ mod tests {
                 Some(Invitation {
                     method: "REQUEST".into(),
                     event,
+                    ..Default::default()
                 }),
             );
             cx.notify();
@@ -3720,6 +4333,40 @@ mod tests {
             );
         });
         act(&view, Action::CancelProposal, cx);
+        // A poll (VPOLL) asking you shows its choices, each to vote on.
+        let poll = ical::parse(&format!(
+            "BEGIN:VCALENDAR\nMETHOD:REQUEST\nBEGIN:VPOLL\nUID:poll-1\nSUMMARY:Offsite\nORGANIZER:mailto:ana@example.org\nBEGIN:PARTICIPANT\nPARTICIPANT-TYPE:VOTER\nCALENDAR-ADDRESS:mailto:{me}\nEND:PARTICIPANT\nBEGIN:VEVENT\nPOLL-ITEM-ID:1\nDTSTART:20261124T090000Z\nDTEND:20261124T100000Z\nEND:VEVENT\nBEGIN:VEVENT\nPOLL-ITEM-ID:2\nDTSTART:20261125T090000Z\nDTEND:20261125T100000Z\nEND:VEVENT\nEND:VPOLL\nEND:VCALENDAR\n"
+        ))
+        .polls
+        .remove(0);
+        view.update(cx, |this, cx| {
+            this.invitations.insert(
+                id.clone(),
+                Some(Invitation {
+                    method: "REQUEST".into(),
+                    poll: Some(poll),
+                    ..Default::default()
+                }),
+            );
+            cx.notify();
+        });
+        frame(cx);
+        assert!(cx.debug_bounds("poll").is_some());
+        assert!(cx.debug_bounds("poll-send").is_some());
+        act(
+            &view,
+            Action::PollChoice(id.clone(), 2, ical::vpoll::Choice::Maybe),
+            cx,
+        );
+        act(
+            &view,
+            Action::PollChoice(id.clone(), 2, ical::vpoll::Choice::Yes),
+            cx,
+        );
+        view.read_with(cx, |this, _| {
+            let votes = &this.invitations[&id].as_ref().unwrap().votes;
+            assert_eq!(votes, &[(2, ical::vpoll::Choice::Yes)]);
+        });
         // An event's editor has its time zone; one elsewhere says what time it is here.
         act(&view, Action::Settings, cx);
         view.update(cx, |this, _| {

@@ -230,6 +230,30 @@ async fn respond(
     });
     let if_match = header("if-match");
     let if_none_match = header("if-none-match");
+    let query = req.uri().query().unwrap_or_default().to_owned();
+    let host = header("host");
+    let content_type = header("content-type");
+    let content_disposition = header("content-disposition");
+    let destination = header("destination");
+    let overwrite = header("overwrite");
+    let if_header = header("if");
+    let lock_token = header("lock-token");
+    let timeout = header("timeout");
+    // Every one sent, as one list (RFC 9110 §5.3).
+    let all = |name: &str| {
+        let values: Vec<&str> = req
+            .headers()
+            .get_all(name)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect();
+        (!values.is_empty()).then(|| values.join(", "))
+    };
+    let accept = all("accept");
+    let prefer = all("prefer");
+    let brief = header("brief");
+    let schedule_reply = header("schedule-reply");
+    let if_schedule_tag_match = header("if-schedule-tag-match");
     let body = match Limited::new(req.into_body(), MAX_BODY).collect().await {
         Ok(b) => b.to_bytes().to_vec(),
         Err(_) => return Ok(plain(413, t!("sync-dav-server-too-large"))),
@@ -241,6 +265,20 @@ async fn respond(
         if_match,
         if_none_match,
         body,
+        query,
+        host,
+        content_type,
+        content_disposition,
+        destination,
+        overwrite,
+        if_header,
+        lock_token,
+        timeout,
+        accept,
+        prefer,
+        brief,
+        schedule_reply,
+        if_schedule_tag_match,
     };
     let answered = tokio::task::spawn_blocking(move || {
         let repo = gate.open(&user, &password)?;

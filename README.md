@@ -396,7 +396,7 @@ Beyond reading, writing and organizing mail, Picacho has:
   a CardDAV server (Fastmail, iCloud, Nextcloud, Radicale and others; RFC
   6352), and adds, edits and deletes contacts there. It keeps what other
   apps store on a card, such as photos and birthdays, as it was. Without a
-  server, contacts stay on this computer. vCard files (`.vcf`) can be
+  server, contacts stay on this computer. vCard files (`.vcf`, 2.1 to 4.0) can be
   imported and exported. The composer suggests these people first, then
   people from your mail.
 - **Export and import.** A mailbox's menu (right-click it in the sidebar)

@@ -1287,12 +1287,23 @@ impl MailApp {
         let act = |a: TaskAction| Action::Tasks(a);
         let today = chrono::Local::now().date_naive();
         let busy = self.tasks.busy;
-        // The workspace's lists' tasks.
+        // The workspace's lists' tasks. One shown in several of them (bound
+        // there, RFC 5842) is listed once, as the agenda lists an event.
+        let mut seen = HashSet::new();
         let open: Vec<Stored> = self
             .backend
             .cached_tasks()
             .iter()
             .filter(|t| self.shows_calendar(&t.calendar))
+            .filter(|t| {
+                t.event.uid.is_empty()
+                    || seen.insert((
+                        t.event.uid.as_str(),
+                        t.event.start,
+                        t.event.end,
+                        t.event.recurrence.as_str(),
+                    ))
+            })
             .cloned()
             .collect();
         let lists = self.backend.task_list_choices();
@@ -3439,7 +3450,10 @@ impl MailApp {
             .flex()
             .flex_col()
             .gap_4()
+            .children(self.item_lock_note(super::event_server::Editor::Task))
             .child(labelled(t!("tasks-title"), "task-title", &self.tasks.title))
+            // The task's server's other task lists: shown in, or copied to.
+            .children(self.item_server_rows(super::event_server::Editor::Task, cx))
             .child(
                 div()
                     .flex()

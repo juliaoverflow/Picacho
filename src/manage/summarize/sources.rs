@@ -57,17 +57,19 @@ pub fn ciphertext(m: &Mail) -> bool {
 }
 
 /// Whether `a`'s mailbox keeps its mail encrypted at the provider (a
-/// zero-access or encrypted Pinal mailbox, Proton): what it writes of it
-/// stays in memory. Asks the keychain for Pinal's (one that can't be read
+/// zero-access or encrypted Pinal mailbox, Proton, Tuta): what it writes
+/// of it stays in memory. Asks the keychain for Pinal's (one that can't be read
 /// counts as encrypted): off the window's thread.
 pub fn zero_access(b: &Backend, a: &Account) -> bool {
     a.provider == Provider::Proton
+        || a.tuta()
         || a.zero_access()
         || (a.service == AccountService::Pinal && b.maybe_encrypted(a))
 }
 
 /// Whether `m`'s summary must stay in memory (`summarize::memory_only`):
-/// kept encrypted by its mailbox (`zero_access`: Pinal's, Proton's), or
+/// kept encrypted by its mailbox (`zero_access`: Pinal's, Proton's,
+/// Tuta's), or
 /// encrypted end to end (OpenPGP, S/MIME) and decrypted only here. Reads
 /// its saved source: off the window's thread.
 pub fn keep_in_memory(b: &Backend, m: &Mail, zero_access: bool) -> bool {

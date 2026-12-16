@@ -193,7 +193,7 @@ fn xdg_state_dir(dirs: &directories::ProjectDirs) -> PathBuf {
 }
 
 /// The folders under the cache directory (see `cache_dir_for`).
-const CACHED: [&str; 3] = ["attachments", "bimi", "crls-fetched"];
+const CACHED: [&str; 4] = ["attachments", "bimi", "crls-fetched", "senders"];
 
 #[cfg_attr(test, allow(dead_code))]
 fn same_path(a: &Path, b: &Path) -> bool {

@@ -3,7 +3,7 @@
 //! runs), so a toast waiting for one holds no thread: any number wait at
 //! once, as many as Windows keeps.
 
-use tauri_winrt_notification::{Duration, Sound, Toast};
+use tauri_winrt_notification::{Duration, IconCrop, Sound, Toast};
 
 /// A toast to show.
 pub(super) struct Note<'a> {
@@ -20,6 +20,8 @@ pub(super) struct Note<'a> {
     /// with the action's key ("default" for a click); empty for a toast
     /// no click is heard on.
     pub target: String,
+    /// A picture shown with it (the sender's), a file.
+    pub image: Option<&'a std::path::Path>,
 }
 
 /// Shows `note`; its click and buttons reach `respond`.
@@ -33,6 +35,10 @@ pub(super) fn show(
         .text2(note.body)
         .sound(note.sound.and_then(|s| s.parse::<Sound>().ok()))
         .duration(Duration::Short);
+    // Kept round or rounded already (`manage::sender_pictures`).
+    if let Some(image) = note.image {
+        toast = toast.icon(image, IconCrop::Square, "");
+    }
     if !note.target.is_empty() {
         for (key, label) in note.buttons {
             toast = toast.add_button(label, key);

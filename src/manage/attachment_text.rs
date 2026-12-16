@@ -511,7 +511,7 @@ fn kind(mime: &str, name: &str) -> Kind {
         (
             _,
             "txt" | "text" | "csv" | "tsv" | "md" | "markdown" | "log" | "json" | "xml" | "ics"
-            | "vcf" | "yaml" | "yml" | "ini" | "conf" | "srt" | "vtt",
+            | "vcs" | "vcf" | "yaml" | "yml" | "ini" | "conf" | "srt" | "vtt",
         ) => Kind::Text,
         (_, "png" | "jpg" | "jpeg" | "jpe" | "jfif" | "gif" | "webp" | "bmp" | "tif" | "tiff")
         | (

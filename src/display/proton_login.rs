@@ -7,8 +7,9 @@
 //! "Proton Mail" in the service list has two tabs: Direct (Proton's API,
 //! these steps) and Bridge (Proton Mail Bridge's password).
 //!
-//! Tuta Mail signs in with the same steps: the password, then an
-//! authenticator's code where the account has one.
+//! Tuta Mail signs in with the same steps: the password, then where the
+//! account has one a second factor: an authenticator's code, a security
+//! key, or the sign-in approved in Tuta on another device.
 use super::*;
 use crate::manage::backend::{KeyMethod, KeyPrompt, NeedsPin, ProtonNext};
 
@@ -132,9 +133,29 @@ impl MailApp {
             _ => return,
         };
         self.key_method = Some(method);
+        let tuta = self.stepping_tuta(reconnect.as_deref());
         self.start_proton(reconnect, cx, move |b, cancel| {
-            b.proton_key(method, pin, cancel)
+            if tuta {
+                b.tuta_key(method, pin, cancel)
+            } else {
+                b.proton_key(method, pin, cancel)
+            }
         });
+    }
+    /// Waits for a Tuta sign-in to be approved in Tuta on another device.
+    pub(super) fn tuta_wait_for_approval(
+        &mut self,
+        reconnect: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.connecting
+            || !self.stepping_tuta(reconnect.as_deref())
+            || !matches!(self.proton_stage, Some(ProtonStage::SecondFactor { .. }))
+        {
+            return;
+        }
+        self.start_proton(reconnect, cx, |b, cancel| b.tuta_wait_for_approval(cancel));
+        self.tuta_approving = true;
     }
     /// Back to the password: the sign-in in progress is given up.
     pub(super) fn proton_back(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -156,6 +177,7 @@ impl MailApp {
         }
         self.key_method = None;
         self.key_prompt = KeyPrompt::Idle;
+        self.tuta_approving = false;
         // A Proton Pass sign-in (Forwarding settings) ends with it.
         self.fwd_pass_login = None;
         self.fwd_pass_again = None;
@@ -225,6 +247,7 @@ impl MailApp {
                 this.connecting = false;
                 this.key_method = None;
                 this.key_prompt = KeyPrompt::Idle;
+                this.tuta_approving = false;
                 match result {
                     Ok(ProtonNext::SecondFactor { code, key }) => {
                         this.proton_stage = Some(ProtonStage::SecondFactor {
@@ -271,6 +294,9 @@ impl MailApp {
     /// when the step has only its own choices (a security key, no code).
     pub(super) fn proton_submit_label(&self) -> Option<&'static str> {
         if self.connecting {
+            if self.tuta_approving {
+                return Some(t!("proton-login-waiting-for-approval"));
+            }
             return Some(match (self.key_method, self.sign_in_step) {
                 (Some(_), _) => t!("proton-login-waiting-for-your-key"),
                 (None, SignInStep::Verifying) => t!("proton-login-waiting-for-protons-check"),
@@ -286,7 +312,21 @@ impl MailApp {
     }
     /// The title and explanation of the Proton step on screen.
     pub(super) fn proton_heading(&self) -> Option<(&'static str, &'static str)> {
-        Some(match self.proton_stage? {
+        let stage = self.proton_stage?;
+        if let ProtonStage::SecondFactor { code, key, .. } = stage
+            && self.stepping_tuta(self.proton_reconnecting().as_deref())
+        {
+            return Some((
+                t!("proton-login-two-factor-authentication"),
+                match (code, key) {
+                    (true, true) => t!("proton-login-tuta-code-key-or-approve"),
+                    (true, false) => t!("proton-login-tuta-code-or-approve"),
+                    (false, true) => t!("proton-login-tuta-key-or-approve"),
+                    (false, false) => t!("proton-login-tuta-approve"),
+                },
+            ));
+        }
+        Some(match stage {
             ProtonStage::SecondFactor {
                 code: true,
                 key: true,
@@ -360,6 +400,7 @@ impl MailApp {
                     ),
             );
         }
+        let tuta = self.stepping_tuta(self.proton_reconnecting().as_deref());
         match stage {
             ProtonStage::SecondFactor { code, key, pin } => {
                 if code {
@@ -384,7 +425,12 @@ impl MailApp {
                         content =
                             content.child(self.field(t!("proton-login-security-key-pin"), KEY_PIN));
                     }
-                    content = content.children(KeyMethod::offered().iter().map(|m| {
+                    let offered = if tuta {
+                        KeyMethod::offered_for_site()
+                    } else {
+                        KeyMethod::offered()
+                    };
+                    content = content.children(offered.iter().map(|m| {
                         let busy = self.connecting && self.key_method == Some(*m);
                         self.button(
                             format!("proton-key-{m:?}"),
@@ -399,6 +445,33 @@ impl MailApp {
                     }));
                     if self.connecting && self.key_method.is_some() {
                         content = content.child(self.key_prompt_view());
+                    }
+                }
+                // Tuta's apps approve a sign-in for any second factor.
+                if tuta {
+                    content = content.child(
+                        self.button(
+                            "tuta-approve",
+                            t!("proton-login-approve-on-another-device"),
+                            "monitor",
+                            Action::TutaApprove,
+                            !code && !key,
+                            cx,
+                        )
+                        .w_full()
+                        .when(self.connecting && !self.tuta_approving, |d| d.opacity(0.5)),
+                    );
+                    if self.connecting && self.tuta_approving {
+                        content = content.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .text_size(c.ts(13.))
+                                .text_color(rgb(c.muted))
+                                .child(spinner(16., c.accent))
+                                .child(t!("proton-login-approve-it-in-tuta")),
+                        );
                     }
                 }
             }
@@ -463,32 +536,51 @@ impl MailApp {
     }
 }
 
-/// A QR code, black on white, `size` wide.
-pub(super) fn qr_code(text: &str, size: f32) -> AnyElement {
+/// A code's width and which of its modules are dark.
+pub(super) type QrModules = (usize, std::rc::Rc<Vec<bool>>);
+thread_local! {
     // Made once for its text, not on every frame (encoding a QR code is
     // the most work a frame of these sheets does).
-    /// A code's width and which of its modules are dark.
-    type Code = (usize, std::rc::Rc<Vec<bool>>);
-    thread_local! {
-        static MADE: std::cell::RefCell<Option<(String, Option<Code>)>> =
-            const { std::cell::RefCell::new(None) };
+    static QR_MADE: std::cell::RefCell<Option<(String, Option<QrModules>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Forgets the last QR code drawn, its text wiped: one that carried a
+/// secret (an authenticator's) isn't kept after it's done with.
+pub(super) fn forget_qr_code() {
+    use zeroize::Zeroize;
+    if let Some((mut text, _)) = QR_MADE.with(|made| made.borrow_mut().take()) {
+        text.zeroize();
     }
-    let made = MADE.with(|made| {
+}
+
+/// The modules of a QR code of `text`: made off the frame, for a code
+/// kept with what it shows rather than `qr_code`'s one.
+pub(super) fn qr_modules(text: &str) -> Option<QrModules> {
+    let code = qrcode::QrCode::new(text.as_bytes()).ok()?;
+    let dark: Vec<bool> = code
+        .to_colors()
+        .into_iter()
+        .map(|c| c == qrcode::Color::Dark)
+        .collect();
+    Some((code.width(), std::rc::Rc::new(dark)))
+}
+
+/// A QR code, black on white, `size` wide.
+pub(super) fn qr_code(text: &str, size: f32) -> AnyElement {
+    let made = QR_MADE.with(|made| {
         let mut made = made.borrow_mut();
         if made.as_ref().is_none_or(|(t, _)| t != text) {
-            let code = qrcode::QrCode::new(text.as_bytes()).ok().map(|code| {
-                let dark: Vec<bool> = code
-                    .to_colors()
-                    .into_iter()
-                    .map(|c| c == qrcode::Color::Dark)
-                    .collect();
-                (code.width(), std::rc::Rc::new(dark))
-            });
-            *made = Some((text.to_owned(), code));
+            *made = Some((text.to_owned(), qr_modules(text)));
         }
         made.as_ref().and_then(|(_, code)| code.clone())
     });
-    let Some((width, dark)) = made else {
+    qr_canvas(made, size)
+}
+
+/// `modules` drawn black on white, `size` wide; a note where there are none.
+pub(super) fn qr_canvas(modules: Option<QrModules>, size: f32) -> AnyElement {
+    let Some((width, dark)) = modules else {
         return div()
             .child(t!("proton-login-the-qr-code-couldnt-be-made"))
             .into_any_element();

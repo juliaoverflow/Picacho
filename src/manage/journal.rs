@@ -57,6 +57,14 @@ const MAX_TAGS: usize = 32;
 const MAX_TAG: usize = 128;
 /// The most notebooks kept of one server.
 const MAX_NOTEBOOKS: usize = 200;
+/// How far before and past now a repeating note's entries are listed.
+const ENTRIES_BEHIND: i64 = 2 * 366 * 86_400;
+const ENTRIES_AHEAD: i64 = 366 * 86_400;
+/// The most series of entries extended in one notebook at a sync.
+const MAX_SERIES_EXTENDED: usize = 20;
+
+/// An entry of a repeating note (`Backend::note_entries`).
+pub use crate::sync::caldav::JournalOccurrence as NoteEntry;
 
 /// Held while notes are changed here and while a write to a server is
 /// settled, so an edit made during a sync isn't marked written unseen.
@@ -597,6 +605,124 @@ impl Backend {
         self.keep_note(&nb, &note)?;
         Ok(note)
     }
+    /// The entries of repeating note `note` (a journal entry with RRULE or
+    /// RDATE, as other journal apps write them): its rule (empty where
+    /// only RDATEs give its times) and its entries from two years before
+    /// `now` to a year after, the latest 400 at most. `None` for a note
+    /// that doesn't repeat.
+    pub fn note_entries(note: &UserNote, now: i64) -> Option<(String, Vec<NoteEntry>)> {
+        let rule = caldav::journal_repeat_rule(&note.journal)?;
+        let entries =
+            caldav::journal_occurrences(&note.journal, now - ENTRIES_BEHIND, now + ENTRIES_AHEAD);
+        Some((rule, entries))
+    }
+    /// Gives entry `at` (its RECURRENCE-ID) of repeating note `uid` in
+    /// `notebook` the title and text written in the Notes view, as an
+    /// override of its own (its tags, link and notebook are the note's).
+    /// Kept here at once and written to its server with the next sync.
+    pub fn edit_note_entry(
+        &self,
+        notebook: &str,
+        uid: &str,
+        at: i64,
+        d: &NoteDraft,
+    ) -> Result<UserNote> {
+        d.check()?;
+        let _held = EDITS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut note = self
+            .user_note(notebook, uid)
+            .with_context(|| t!("manage-journal-that-note-is-no-longer-there"))?;
+        let nb = self.writable_notebook(notebook)?;
+        let mut entry = Journal::default();
+        d.apply(&mut entry);
+        note.journal = caldav::journal_with_occurrence(
+            &note.journal,
+            at,
+            &entry.summary,
+            &entry.description,
+            now(),
+        )?;
+        note.waiting = !nb.local();
+        self.keep_note(&nb, &note)?;
+        Ok(note)
+    }
+    /// Makes the next members of the series of entries mastered in
+    /// notebook `nb` (draft-ietf-calext-icalendar-series §8.2), as notes
+    /// waiting to be written, and moves each master's LAST-SERIES-ID on.
+    /// A master with a change of its own still to write is left for the
+    /// next sync. Members get the UIDs `series::member_uid` gives, so each
+    /// is made once wherever it's worked out.
+    fn extend_journal_series(&self, nb: &Notebook) -> Result<()> {
+        use crate::sync::ical::series;
+        let now = now();
+        let rows = self.store.journal_notes_all(&nb.id);
+        let notes: Vec<(UserNote, bool)> = rows
+            .iter()
+            .filter(|r| r.state != JournalState::Deleted)
+            .filter_map(|r| note_of(r).map(|n| (n, r.state == JournalState::Clean)))
+            .collect();
+        let mut made: HashMap<String, Vec<i64>> = HashMap::new();
+        let mut known: HashSet<&str> = HashSet::new();
+        for (n, _) in &notes {
+            known.insert(n.uid());
+            if let Some(m) =
+                series::first_component(&n.journal.source).and_then(|c| series::member_in(&c))
+            {
+                made.entry(m.master).or_default().push(m.id);
+            }
+        }
+        let mut extended = 0;
+        let _held = EDITS.lock().unwrap_or_else(|e| e.into_inner());
+        for (n, clean) in &notes {
+            if !clean || extended >= MAX_SERIES_EXTENDED {
+                continue;
+            }
+            let Some(component) = series::first_component(&n.journal.source) else {
+                continue;
+            };
+            let Some(master) = series::master_in(&component)
+                .filter(|m| !m.split && m.uid == n.journal.uid && m.kind == "VJOURNAL")
+            else {
+                continue;
+            };
+            let existing = made.get(&master.uid).cloned().unwrap_or_default();
+            let at = series::next_members(&master, &existing, now);
+            let Some(&last) = at.last() else { continue };
+            extended += 1;
+            for t in at {
+                let uid = series::member_uid(&master.uid, t);
+                if known.contains(uid.as_str()) {
+                    continue;
+                }
+                let text = format!(
+                    "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Pinal Technologies//Picacho//EN\r\n{}END:VCALENDAR\r\n",
+                    series::member_text(&component, &master, t, &uid, now)
+                );
+                let Some(mut journal) = caldav::parse_journal(&text) else {
+                    continue;
+                };
+                journal.created = now;
+                journal.modified = now;
+                self.keep_note(
+                    nb,
+                    &UserNote {
+                        notebook: nb.id.clone(),
+                        journal,
+                        waiting: true,
+                        ..Default::default()
+                    },
+                )?;
+            }
+            let mut moved_on = n.clone();
+            moved_on.journal.source = series::replace_first_component(
+                &n.journal.source,
+                &series::with_last_series_id(&component, last, now),
+            );
+            moved_on.waiting = true;
+            self.keep_note(nb, &moved_on)?;
+        }
+        Ok(())
+    }
     /// Keeps note entry `j` as another app wrote it (the local CalDAV
     /// server's apps), every property of its kept (`Journal::source`): in
     /// place of the note of its UID in `notebook`, or new there. Written to
@@ -961,6 +1087,11 @@ impl Backend {
         };
         nb.writable = cal.writable;
         nb.color = cal.color.clone();
+        // Series of entries made ahead (draft-ietf-calext-icalendar-series)
+        // get their next members, written with the rest just below.
+        if cal.writable && nb.read {
+            self.extend_journal_series(&nb)?;
+        }
         // Written first, so what's read next has it.
         let conflicted = if cal.writable {
             self.push_notebook(ns, &cal, &nb.id)?

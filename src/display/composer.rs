@@ -32,6 +32,10 @@ mod rules;
 pub(super) use rules::RulesState;
 #[path = "composer/spelling.rs"]
 mod spelling;
+#[path = "composer/tuta_keys.rs"]
+mod tuta_keys;
+#[path = "composer/tuta_texts.rs"]
+mod tuta_texts;
 pub(super) use spelling::{IgnoreSpelling, LearnSpelling, UseSpelling};
 #[path = "composer/voice.rs"]
 mod voice;
@@ -307,6 +311,12 @@ pub(super) struct Composer {
     /// Autocrypt's encryption recommendation for the draft (Autocrypt 1.1
     /// §2.3), as last worked out.
     autocrypt: autocrypt::AutocryptHint,
+    /// Recipients Tuta won't send to until their changed keys are
+    /// accepted (`tuta_keys`).
+    tuta_keys: tuta_keys::TutaKeys,
+    /// The sending account's Tuta templates and entries as last made
+    /// (`tuta_texts`), with what they were made from.
+    tuta_texts: std::cell::RefCell<Option<tuta_texts::Made>>,
     /// The recipient rules as applied to the draft (`rules`).
     pub(super) rules: rules::RulesState,
     /// Writing help (`assist`): whether it's on, its menu and its task.
@@ -598,6 +608,8 @@ impl Composer {
             typeset_preview: Default::default(),
             preview_highlighter: Default::default(),
             autocrypt: Default::default(),
+            tuta_keys: Default::default(),
+            tuta_texts: Default::default(),
             rules: Default::default(),
             assist: Default::default(),
             _subscriptions: subscriptions,
@@ -2218,7 +2230,8 @@ impl Composer {
                     .text_color(rgb(c.muted))
                     .child(t!("composer-templates-heading")),
             );
-        if self.options.templates.is_empty() {
+        let tuta = self.tuta_texts();
+        if self.options.templates.is_empty() && tuta.is_empty() {
             menu = menu.child(
                 div()
                     .px_2()
@@ -2238,6 +2251,37 @@ impl Composer {
                     },
                 )),
             );
+        }
+        for (entries, heading) in [
+            (false, t!("composer-tuta-templates")),
+            (true, t!("composer-tuta-knowledge-base")),
+        ] {
+            let mut listed = tuta
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.entry == entries)
+                .peekable();
+            if listed.peek().is_none() {
+                continue;
+            }
+            menu = menu.child(
+                div()
+                    .px_2()
+                    .pt_2()
+                    .pb_1()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(c.muted))
+                    .child(heading),
+            );
+            for (i, t) in listed {
+                menu = menu.child(row(format!("tuta-text-{i}"), t.label.clone()).on_click(
+                    cx.listener(move |this, _, w, cx| {
+                        this.templates_open = false;
+                        this.insert_tuta_text(i, w, cx);
+                    }),
+                ));
+            }
         }
         if !self.options.snippets.is_empty() {
             menu = menu.child(
@@ -4735,6 +4779,7 @@ impl Render for Composer {
         }
         self.sync_spelling(cx);
         self.refresh_autocrypt(cx);
+        self.refresh_tuta_keys(cx);
         self.reapply_rules_if_changed(window, cx);
         self.refresh_rules_readiness(cx);
         root = root.children(self.schedule_banner(cx));
@@ -4755,6 +4800,7 @@ impl Render for Composer {
         }
         root = root.children(self.rules_banner());
         root = root.children(self.autocrypt_banner(cx));
+        root = root.children(self.tuta_keys_banner(cx));
         if self.draft.formatted {
             let (look, sending, files) = (
                 look_of(c, self.mobile),

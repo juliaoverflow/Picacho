@@ -4,7 +4,8 @@
 //! A Tuta mail keeps its id wherever it goes, so it is one row here
 //! (`{account}:tuta:{list}/{element}`), in the mailbox its folder says, with
 //! Tuta's labels as the row's labels. Moving a mail moves it at Tuta and
-//! changes its row. Tuta has no starred state: stars stay on this computer.
+//! changes its row. Tuta has no starred state: stars are its `Starred`
+//! label (`tuta_stars.rs`).
 //!
 //! Opened mails are decrypted on this computer and cached as standard MIME,
 //! so search, attachments and offline reading work as for other accounts.
@@ -24,6 +25,14 @@ pub(super) struct TutaLogin {
 
 /// The most messages of one mailbox a server search goes through.
 const SEARCH_MOST: usize = 20_000;
+/// The most messages a server search decrypts to look through what they
+/// say (Tuta can't search it), newest first; each is kept, so the next
+/// search finds it here.
+const SEARCH_DECRYPT_MOST: usize = 300;
+/// How many are decrypted at once.
+const SEARCH_DECRYPT_AT_ONCE: usize = 8;
+/// The longest text searched once decrypted, in bytes.
+const SEARCH_TEXT_MOST: usize = 1024 * 1024;
 
 pub(super) fn tuta_id(a: &Account, m: &Mail) -> Option<IdTuple> {
     tuta::parse_key(m.id.strip_prefix(&a.id)?.strip_prefix(":tuta:")?)
@@ -43,7 +52,7 @@ fn tuta_remote(id: &IdTuple) -> RemoteDraft {
 fn tuta_draft(r: &RemoteDraft) -> Option<IdTuple> {
     tuta::parse_key(r.mailbox.strip_prefix("tuta:")?)
 }
-fn ids(a: &Account, mails: &[Mail]) -> Vec<IdTuple> {
+pub(super) fn ids(a: &Account, mails: &[Mail]) -> Vec<IdTuple> {
     mails.iter().filter_map(|m| tuta_id(a, m)).collect()
 }
 
@@ -82,6 +91,37 @@ pub(super) fn folder_for(folders: &[tuta::Folder], mailbox: &Mailbox) -> Result<
     })
 }
 
+/// The Tuta folder a mailbox is listed from: as `folder_for`, and Tuta's
+/// Scheduled folder (which nothing is moved to) unless a folder of the
+/// account's own has its name.
+pub(super) fn listed_folder_for(folders: &[tuta::Folder], mailbox: &Mailbox) -> Result<IdTuple> {
+    let found = folder_for(folders, mailbox);
+    if found.is_err()
+        && let Mailbox::Remote(name) = mailbox
+        && name == super::tuta_send::SCHEDULED
+        && let Some(f) = scheduled_folder(folders)
+    {
+        return Ok(f.id.clone());
+    }
+    found
+}
+
+/// The account's own Scheduled folder, where Tuta holds mail to send later.
+fn scheduled_folder(folders: &[tuta::Folder]) -> Option<&tuta::Folder> {
+    folders
+        .iter()
+        .find(|f| f.kind == Some(MailSetKind::Scheduled) && f.shared.is_none())
+}
+
+/// Whether a folder of the account's own is named as Tuta's Scheduled is
+/// listed, so that one isn't.
+fn scheduled_name_taken(folders: &[tuta::Folder]) -> bool {
+    folders.iter().any(|f| {
+        f.kind == Some(MailSetKind::Custom)
+            && f.path.eq_ignore_ascii_case(super::tuta_send::SCHEDULED)
+    })
+}
+
 /// Where a mail is, from its sets: (folder, its name).
 pub(super) fn location(sets: &[IdTuple], folders: &[tuta::Folder]) -> (Folder, String) {
     let folder = sets
@@ -95,6 +135,9 @@ pub(super) fn location(sets: &[IdTuple], folders: &[tuta::Folder]) -> (Folder, S
         Some((MailSetKind::Trash, _)) => (Folder::Trash, "Trash".into()),
         Some((MailSetKind::Spam, _)) => (Folder::Junk, "Spam".into()),
         Some((MailSetKind::Custom, f)) => (Folder::Other, f.path.clone()),
+        Some((MailSetKind::Scheduled, _)) if !scheduled_name_taken(folders) => {
+            (Folder::Other, super::tuta_send::SCHEDULED.into())
+        }
         _ => (Folder::Archive, "Archive".into()),
     }
 }
@@ -110,13 +153,17 @@ pub(super) fn mailbox_of(f: &tuta::Folder) -> Option<Mailbox> {
         MailSetKind::Spam => Mailbox::Standard(Folder::Junk),
         MailSetKind::Archive => Mailbox::Standard(Folder::Archive),
         MailSetKind::Custom => Mailbox::Remote(f.path.clone()),
+        MailSetKind::Scheduled if f.shared.is_none() => {
+            Mailbox::Remote(super::tuta_send::SCHEDULED.into())
+        }
         _ => return None,
     })
 }
 
-/// The account's own folders, as the folder list shows them.
+/// The account's own folders, as the folder list shows them, with Tuta's
+/// Scheduled among them as Proton's is.
 pub(super) fn remote_folders(folders: &[tuta::Folder]) -> Vec<RemoteFolder> {
-    folders
+    let mut out: Vec<RemoteFolder> = folders
         .iter()
         .filter(|f| f.kind == Some(MailSetKind::Custom))
         .map(|f| RemoteFolder {
@@ -127,7 +174,18 @@ pub(super) fn remote_folders(folders: &[tuta::Folder]) -> Vec<RemoteFolder> {
             nestable: !f.system,
             subscribed: None,
         })
-        .collect()
+        .collect();
+    if scheduled_folder(folders).is_some() && !scheduled_name_taken(folders) {
+        let name = super::tuta_send::SCHEDULED.to_owned();
+        out.push(RemoteFolder {
+            label: name.clone(),
+            name,
+            depth: 0,
+            nestable: false,
+            subscribed: None,
+        });
+    }
+    out
 }
 
 fn address(a: &safe_email_bridge::mail::MailAddress) -> String {
@@ -188,18 +246,60 @@ impl Backend {
         }
         self.tuta_advance(p, &cancel)
     }
+    /// A security key (step two), signed as Tuta's web app would. Fails
+    /// with `NeedsPin` when the key wants its PIN.
+    pub fn tuta_key(
+        &self,
+        method: KeyMethod,
+        pin: Option<String>,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<ProtonNext> {
+        let mut p = self
+            .tuta_login
+            .lock()
+            .unwrap()
+            .take()
+            .with_context(|| t!("manage-proton-this-sign-in-has-ended-start"))?;
+        let _route = crate::sync::proxy::scope(&p.account.id);
+        let result = p
+            .login
+            .submit_key(method, pin, self.proton_prompt.clone(), &cancel);
+        *self.proton_prompt.lock().unwrap() = KeyPrompt::Idle;
+        if let Err(e) = result {
+            if !p.login.ended() {
+                *self.tuta_login.lock().unwrap() = Some(p);
+            }
+            return Err(e);
+        }
+        self.tuta_advance(p, &cancel)
+    }
+    /// Waits for the sign-in to be approved in Tuta on another device
+    /// (step two, whatever second factor the account has).
+    pub fn tuta_wait_for_approval(&self, cancel: Arc<AtomicBool>) -> Result<ProtonNext> {
+        let mut p = self
+            .tuta_login
+            .lock()
+            .unwrap()
+            .take()
+            .with_context(|| t!("manage-proton-this-sign-in-has-ended-start"))?;
+        let _route = crate::sync::proxy::scope(&p.account.id);
+        if let Err(e) = p.login.wait_for_approval(&cancel) {
+            if !p.login.ended() && !cancel.load(Ordering::Relaxed) {
+                *self.tuta_login.lock().unwrap() = Some(p);
+            }
+            return Err(e);
+        }
+        self.tuta_advance(p, &cancel)
+    }
     /// Gives up on the sign-in in progress, ending its session at Tuta.
     pub fn tuta_abandon(&self) {
         drop(self.tuta_login.lock().unwrap().take());
     }
     fn tuta_advance(&self, mut p: TutaLogin, cancel: &AtomicBool) -> Result<ProtonNext> {
         match p.login.next()? {
-            tuta::Next::Code => {
+            tuta::Next::SecondFactor { code, key } => {
                 *self.tuta_login.lock().unwrap() = Some(p);
-                Ok(ProtonNext::SecondFactor {
-                    code: true,
-                    key: false,
-                })
+                Ok(ProtonNext::SecondFactor { code, key })
             }
             tuta::Next::Ready => {
                 let signed = p.login.finish()?;
@@ -243,6 +343,11 @@ impl Backend {
             }
             account.email = signed.addresses[0].clone();
         }
+        // Its aliases send as it, with the names Tuta's apps give them.
+        super::tuta_addresses::merge_identities(
+            &mut account,
+            &super::tuta_addresses::signed_in_addresses(&signed.addresses, &signed.sender_names),
+        );
         if account.name.is_empty() || account.name == account.email {
             account.name = if signed.name.is_empty() {
                 account.email.clone()
@@ -346,6 +451,7 @@ impl Backend {
         // Its push identifier first, while the session can still remove it.
         self.tuta_push_forget(a);
         self.forget_tuta_subscriptions(&a.id);
+        self.forget_tuta_templates(&a.id);
         self.tuta.lock().unwrap().remove(&a.id);
         if let Ok(secret) = self.saved_credentials(&a.id) {
             tuta::sign_out(&secret.tuta());
@@ -394,9 +500,15 @@ impl Backend {
         mail.unread = m.unread;
         mail.answered = m.reply_type & 1 != 0;
         mail.forwarded = m.reply_type & 2 != 0;
+        // The `Starred` label is the star, not a label of its own.
+        let star = super::tuta_stars::starred_label(folders);
+        if self.stars_at_tuta(a, folders) && super::tuta_stars::in_own_mailbox(folders, &mail) {
+            mail.starred = m.sets.iter().any(|s| super::tuta_stars::is_star(star, s));
+        }
         let mut labels: Vec<String> = m
             .sets
             .iter()
+            .filter(|s| !super::tuta_stars::is_star(star, s))
             .filter_map(|s| {
                 folders
                     .iter()
@@ -409,11 +521,18 @@ impl Backend {
         if let Some(entry) = &m.conversation_entry {
             mail.set_thread_id(format!("tuta:{}", entry.list_id));
         }
+        // Not decided yet (the inbox's processing does it): what's known stays.
+        if m.encryption_auth_status.is_some() {
+            mail.set_encryption_auth(super::tuta_security::encryption_auth(
+                m.encryption_auth_status,
+                m.confidential,
+            ));
+        }
         Ok(mail)
     }
     /// The rows of mails by id, as Tuta has them now (and saved so); those
     /// gone are left out.
-    fn tuta_rows(&self, a: &Account, ids: &[IdTuple]) -> Result<Vec<Mail>> {
+    pub(super) fn tuta_rows(&self, a: &Account, ids: &[IdTuple]) -> Result<Vec<Mail>> {
         let rows = self.with_tuta(a, |s| {
             let folders = s.folders();
             s.mails(ids)?
@@ -424,12 +543,17 @@ impl Backend {
         self.store.save_messages(&rows)?;
         Ok(rows)
     }
-    /// The mails of a Tuta conversation, as rows (not saved), for
-    /// follow-up reminders.
-    pub(super) fn tuta_conversation(&self, a: &Account, list: &str) -> Result<Vec<Mail>> {
+    /// The newest `most` mails of a Tuta conversation, as rows (not
+    /// saved): for follow-up reminders and the whole conversation.
+    pub(super) fn tuta_conversation(
+        &self,
+        a: &Account,
+        list: &str,
+        most: usize,
+    ) -> Result<Vec<Mail>> {
         self.with_tuta(a, |s| {
             let folders = s.folders();
-            s.conversation(list)?
+            s.conversation(list, most)?
                 .iter()
                 .map(|m| self.tuta_mail(a, &folders, m, None))
                 .collect()
@@ -448,15 +572,25 @@ impl Backend {
             return Ok(vec![]);
         }
         self.replay_offline_tuta(a)?;
+        // With the inbox's check, which runs whatever else is synced.
+        if mailbox.folder() == Folder::Inbox {
+            self.refresh_due_tuta_templates(a);
+        }
         self.with_tuta(a, |s| {
             s.reload_folders()?;
             let folders = s.folders();
             let _ = self.store.save_folders(&a.id, &remote_folders(&folders));
+            self.migrate_tuta_stars(a, s, &folders);
             // Starred and All Mail are assembled from the other mailboxes.
             if mailbox.folder().is_virtual() {
                 return self.store.newest(&a.id, mailbox.clone(), limit);
             }
-            let folder = folder_for(&folders, mailbox)?;
+            let folder = listed_folder_for(&folders, mailbox)?;
+            // Key rotations Tuta scheduled, once a session, as its apps do
+            // after signing in.
+            if mailbox.folder() == Folder::Inbox {
+                s.rotate_if_scheduled();
+            }
             let since = (a.sync.days > 0)
                 .then(|| chrono::Utc::now().timestamp() - i64::from(a.sync.days) * 86_400);
             let (mut listed, mut complete) = s.list_all(&folder, limit, since)?;
@@ -544,7 +678,7 @@ impl Backend {
                 });
             }
             let folders = s.folders();
-            let folder = folder_for(&folders, mailbox)?;
+            let folder = listed_folder_for(&folders, mailbox)?;
             let since = (a.sync.days > 0)
                 .then(|| chrono::Utc::now().timestamp() - i64::from(a.sync.days) * 86_400);
             let (listed, complete) = s.list_all(&folder, cached + batch, since)?;
@@ -635,7 +769,18 @@ impl Backend {
     pub(super) fn read_tuta_parts(&self, a: &Account, m: &Mail) -> Result<Mail> {
         let id = tuta_id(a, m).with_context(|| t!("manage-tuta-this-message-isnt-from-tuta"))?;
         let (text, attachments) = self.with_tuta(a, |s| s.text_only(&id))?;
-        let mut next = parse_message(&text, a, &m.id, m.folder, &m.remote_folder, m.uid)?;
+        self.tuta_parts_row(a, m, &text, attachments)
+    }
+    /// Row `m` with its text (`text`, MIME without attachments) and its
+    /// attachments listed, each to be downloaded when saved.
+    fn tuta_parts_row(
+        &self,
+        a: &Account,
+        m: &Mail,
+        text: &[u8],
+        attachments: Vec<tuta::AttachmentInfo>,
+    ) -> Result<Mail> {
+        let mut next = parse_message(text, a, &m.id, m.folder, &m.remote_folder, m.uid)?;
         next.set_attachments(
             attachments
                 .into_iter()
@@ -714,10 +859,27 @@ impl Backend {
                         label = other.label()
                     )),
                 };
-                s.move_to_kind(kind, &ids)
+                s.move_to_kind(kind, &ids)?;
+                if *folder == Folder::Junk {
+                    self.report_moved_tuta(s, &ids);
+                }
+                Ok(())
             }
             Change::MoveTo(name) => {
-                let target = folder_for(&s.folders(), &Mailbox::Remote(name.clone()))?;
+                let folders = s.folders();
+                let target = match folder_for(&folders, &Mailbox::Remote(name.clone())) {
+                    Ok(target) => target,
+                    // Mail gets to Scheduled by being sent later only.
+                    Err(_)
+                        if listed_folder_for(&folders, &Mailbox::Remote(name.clone())).is_ok() =>
+                    {
+                        bail!(t!(
+                            "manage-tuta-tuta-doesnt-move-mail-to",
+                            label = name.clone()
+                        ))
+                    }
+                    Err(e) => return Err(e),
+                };
                 s.move_to(&target, &ids)
             }
             Change::Label(name, add) => {
@@ -742,9 +904,10 @@ impl Backend {
                 let forwarded = matches!(change, Change::Mark(Mark::Forwarded));
                 s.set_reply_type(&mails, !forwarded, forwarded)
             }
-            // Tuta has no starred state, no flag for read receipts, nor
-            // pins: these stay on this computer.
-            Change::Star(_) | Change::Mark(_) | Change::Pin(_) => Ok(()),
+            Change::Star(on) => self.star_tuta(a, s, current, *on),
+            // Tuta has no flag for read receipts, nor pins: pins are
+            // Picacho's own (`pins::PINS_LIST`).
+            Change::Mark(_) | Change::Pin(_) => Ok(()),
         })
     }
     /// Sends queued changes to Tuta, oldest first. Callers hold the lock.
@@ -783,7 +946,10 @@ impl Backend {
         Ok(count)
     }
     /// Server search: Tuta's server can't read mail, so every mail of the
-    /// mailbox is listed (up to `SEARCH_MOST`) and matched here.
+    /// mailbox is listed (up to `SEARCH_MOST`) and matched here. A search
+    /// for what mail says looks in the text of mail downloaded already,
+    /// and decrypts the newest of the rest (`SEARCH_DECRYPT_MOST`, kept
+    /// for the local full-text index) to look in theirs.
     pub(super) fn search_tuta(
         &self,
         a: &Account,
@@ -795,21 +961,60 @@ impl Backend {
             crate::manage::search::Search::parse(query).with_accounts(std::slice::from_ref(a));
         self.with_tuta(a, |s| {
             let folders = s.folders();
-            let folder = folder_for(&folders, mailbox)?;
+            let folder = listed_folder_for(&folders, mailbox)?;
             let (listed, _) = s.list_all(&folder, SEARCH_MOST, None)?;
+            let reads = search.reads_contents();
             let mut out = ServerResults::default();
+            let mut unread_text = Vec::new();
+            let found = |row: Mail, out: &mut ServerResults| {
+                out.total += 1;
+                if out.mails.len() < limit {
+                    out.mails.push(row);
+                }
+            };
             for page in listed.chunks(PREFETCH_PAGE) {
                 let pre =
                     Prefetched::new(&self.store, page.iter().map(|m| row_id(a, &m.id)).collect())?;
                 for m in page {
                     let row = self.tuta_mail(a, &folders, m, Some(&pre))?;
-                    if search.matches(&row) {
-                        out.total += 1;
-                        if out.mails.len() < limit {
-                            out.mails.push(row);
-                        }
+                    if search.matches_in_text(&row) {
+                        found(row, &mut out);
+                    } else if reads
+                        && row.body.is_none()
+                        && unread_text.len() < SEARCH_DECRYPT_MOST
+                        && search.matches_besides_text(&row)
+                    {
+                        unread_text.push(row);
                     }
                 }
+            }
+            for chunk in unread_text.chunks(SEARCH_DECRYPT_AT_ONCE) {
+                // Kept a batch at a time: texts aren't all held at once.
+                let mut kept = Vec::with_capacity(chunk.len());
+                let ids: Vec<IdTuple> = chunk.iter().filter_map(|m| tuta_id(a, m)).collect();
+                if ids.len() != chunk.len() {
+                    continue;
+                }
+                for (row, read) in chunk.iter().zip(s.texts_only(&ids)) {
+                    let Ok((text, attachments)) = read else {
+                        continue;
+                    };
+                    if text.len() > SEARCH_TEXT_MOST {
+                        continue;
+                    }
+                    let Some(next) = self
+                        .tuta_parts_row(a, row, &text, attachments)
+                        .ok()
+                        .and_then(|next| text_only_row(row, next))
+                    else {
+                        continue;
+                    };
+                    if search.matches_in_text(&next) {
+                        found(next.clone(), &mut out);
+                    }
+                    kept.push(next);
+                }
+                self.store.save_messages(&kept)?;
             }
             self.store.save_messages(&out.mails)?;
             out.mails.sort_by(Mail::newest_first);
@@ -820,7 +1025,7 @@ impl Backend {
     pub(super) fn mark_all_read_tuta(&self, a: &Account, mailbox: &Mailbox) -> Result<()> {
         if !mailbox.folder().is_virtual() {
             self.with_tuta(a, |s| {
-                let folder = folder_for(&s.folders(), mailbox)?;
+                let folder = listed_folder_for(&s.folders(), mailbox)?;
                 let (listed, _) = s.list_all(&folder, usize::MAX, None)?;
                 let unread: Vec<IdTuple> = listed
                     .into_iter()
@@ -843,9 +1048,9 @@ impl Backend {
         })
     }
     /// Keeps the account's drafts and Tuta's Drafts in step, as Proton's
-    /// are: drafts written here are uploaded (replacing their earlier copy),
-    /// drafts written elsewhere appear here, and drafts sent or deleted on
-    /// either side go from the other. A draft changed here since its last
+    /// are: drafts written here are uploaded (their earlier copy changed in
+    /// place, keeping its id), drafts written elsewhere appear here, and
+    /// drafts sent or deleted on either side go from the other. A draft changed here since its last
     /// upload is never thrown away. Returns how many drafts changed here.
     pub(super) fn sync_drafts_tuta(&self, a: &Account) -> Result<usize> {
         // Copies for Sent that couldn't be filed when sent go first; a
@@ -927,10 +1132,11 @@ impl Backend {
                     continue;
                 }
                 let raw = crate::sync::smtp::build(a, d, true)?.formatted()?;
-                let id = s.save_draft(&raw)?;
-                if let Some(old) = d.remote.as_ref().and_then(tuta_draft) {
-                    let _ = s.delete(&[old]);
-                }
+                // Changed in place: other apps keep the same draft open.
+                let id = match d.remote.as_ref().and_then(tuta_draft) {
+                    Some(old) => s.update_draft(&old, &raw)?,
+                    None => s.save_draft(&raw)?,
+                };
                 if !self.finish_draft_upload(d, tuta_remote(&id), fingerprint)?
                     && s.delete(std::slice::from_ref(&id)).is_err()
                 {
@@ -941,7 +1147,7 @@ impl Backend {
             Ok(changed)
         })
     }
-    /// Sends a finished message through Tuta, which files it in Sent.
+    /// Sends a finished message through Tuta now, which files it in Sent.
     pub(super) fn send_tuta(
         &self,
         a: &Account,
@@ -949,21 +1155,8 @@ impl Backend {
         to: &[String],
         raw: &[u8],
     ) -> Result<()> {
-        ensure!(
-            !to.is_empty(),
-            t!("manage-proton-add-at-least-one-recipient")
-        );
-        let chosen = message_id_of(raw);
-        let wanted = crate::manage::patch_series::sent_id_wanted(&chosen);
-        self.with_tuta(a, |s| {
-            let sent = s.send(from, to, raw)?;
-            // Tuta writes its own Message-ID; a patch series answers its
-            // first message by it. Sent already: not knowing isn't a failure.
-            if wanted && let Ok(id) = s.sent_message_id(&sent) {
-                crate::manage::patch_series::note_sent_id(&chosen, &id);
-            }
-            Ok(())
-        })
+        let now = crate::sync::tuta::sending::SendHow::default();
+        self.send_tuta_with(a, from, to, raw, &now, "")
     }
 
     pub(super) fn create_folder_tuta(
@@ -1000,14 +1193,7 @@ impl Backend {
             s.rename(&id, leaf)?;
             s.reload_folders()?;
             let after = s.folders();
-            let moved: Vec<(String, String)> = before
-                .iter()
-                .filter(|f| f.kind == Some(MailSetKind::Custom))
-                .filter_map(|old| {
-                    let new = after.iter().find(|n| n.id == old.id)?;
-                    (new.path != old.path).then(|| (old.path.clone(), new.path.clone()))
-                })
-                .collect();
+            let moved = super::tuta_labels::moved_folders(&before, &after);
             let folders = remote_folders(&after);
             self.store.save_folders(&a.id, &folders)?;
             Ok(FolderChange { moved, folders })

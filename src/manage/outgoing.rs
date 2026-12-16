@@ -21,6 +21,10 @@ use std::time::Duration;
 
 /// The keychain entry with the cloud storage's password.
 pub const CLOUD_SECRET: &str = "cloud-storage";
+/// The keychain entry with the password Tuta Drive's links need, apart
+/// from the storage's own so another storage's password never protects
+/// links nobody was told it for.
+pub const CLOUD_LINK_SECRET: &str = "cloud-link-password";
 
 /// A file shared as a link in place of its attachment.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1278,6 +1282,7 @@ pub enum Sharer<'a> {
     Dropbox(crate::manage::cloud::dropbox::Dropbox),
     ICloud(crate::manage::cloud::icloud::ICloud),
     ProtonDrive(Box<crate::manage::backend::ProtonDriveSharer<'a>>),
+    TutaDrive(Box<crate::manage::backend::TutaDriveSharer<'a>>),
 }
 
 impl Sharer<'_> {
@@ -1289,6 +1294,7 @@ impl Sharer<'_> {
             Sharer::Dropbox(c) => c.share(local, name),
             Sharer::ICloud(c) => c.share(local, name),
             Sharer::ProtonDrive(c) => c.share(local, name),
+            Sharer::TutaDrive(c) => c.share(local, name),
         }
     }
     /// Uploads a backup file to `folder` as `name` (`backup_schedule`).
@@ -1300,6 +1306,7 @@ impl Sharer<'_> {
             Sharer::Dropbox(c) => c.put(local, folder, name),
             Sharer::ICloud(c) => c.put(local, folder, name),
             Sharer::ProtonDrive(c) => c.put(local, folder, name),
+            Sharer::TutaDrive(c) => c.put(local, folder, name),
         }
     }
     /// The names of the files in `folder`.
@@ -1311,6 +1318,7 @@ impl Sharer<'_> {
             Sharer::Dropbox(c) => c.list(folder),
             Sharer::ICloud(c) => c.list(folder),
             Sharer::ProtonDrive(c) => c.list(folder),
+            Sharer::TutaDrive(c) => c.list(folder),
         }
     }
     /// Deletes the file `name` in `folder`.
@@ -1322,6 +1330,7 @@ impl Sharer<'_> {
             Sharer::Dropbox(c) => c.delete(folder, name),
             Sharer::ICloud(c) => c.delete(folder, name),
             Sharer::ProtonDrive(c) => c.delete(folder, name),
+            Sharer::TutaDrive(c) => c.delete(folder, name),
         }
     }
     pub fn check(&self) -> Result<()> {
@@ -1332,6 +1341,7 @@ impl Sharer<'_> {
             Sharer::Dropbox(c) => c.check().map(|_| ()),
             Sharer::ICloud(c) => c.check(),
             Sharer::ProtonDrive(c) => c.check(),
+            Sharer::TutaDrive(c) => c.check(),
         }
     }
 }

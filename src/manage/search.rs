@@ -685,6 +685,17 @@ impl Search {
                 }
         })
     }
+    /// Whether `m` matches, its words looked for in its text too, where
+    /// the row has it: for mail whose server can't search what it says
+    /// (Tuta's, end-to-end encrypted), decrypted here to be searched.
+    pub fn matches_in_text(&self, m: &Mail) -> bool {
+        let Some(body) = m.body.as_deref() else {
+            return self.matches(m);
+        };
+        self.test_by(&self.root, &|t| {
+            t.matches(m, self) || (t.field == Field::Any && holds_text(body, &t.value))
+        })
+    }
     /// Whether `m` matches `node`, everything known.
     fn test(&self, node: &Node, m: &Mail) -> bool {
         self.test_by(node, &|t| t.matches(m, self))
@@ -2223,6 +2234,25 @@ fn term(raw: &str, phrase: bool) -> Option<Node> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Mail decrypted here to be searched (Tuta's): its words are looked
+    /// for in its text as well, and excluded words there rule it out.
+    #[test]
+    fn words_are_found_in_text_decrypted_here() {
+        let mut m = Mail {
+            subject: "Lunch".into(),
+            from: "ana@example.org".into(),
+            ..Mail::default()
+        };
+        let s = Search::parse("invoice from:ana");
+        assert!(!s.matches_in_text(&m));
+        m.body = Some("The INVOICE for March".to_owned()).into();
+        assert!(s.matches_in_text(&m));
+        assert!(!s.matches(&m));
+        assert!(!Search::parse("-march").matches_in_text(&m));
+        assert!(!Search::parse("invoice from:bo").matches_in_text(&m));
+        assert!(Search::parse("body:march").matches_in_text(&m));
+    }
 
     /// RFC 8474 §6: `thread:` searches the server's conversation by
     /// THREADID where OBJECTID is offered, X-GM-THRID on Gmail, and by

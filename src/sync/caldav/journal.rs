@@ -10,7 +10,7 @@
 //! properties Picacho edits are replaced.
 use super::{Calendar, Server, client, data_type_of, query_for, refuses_name};
 use crate::sync::{dav, ical, jcal};
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 
 /// The largest entry read, in octets of iCalendar: a note is text, and a
 /// larger resource (one carrying inline attachments) isn't worth parsing.
@@ -154,6 +154,218 @@ pub fn parse(text: &str) -> Option<Journal> {
         }
     }
     None
+}
+
+/// The most entries of a repeating note listed at once.
+pub const MAX_OCCURRENCES: usize = 400;
+
+/// One entry of a repeating journal entry (RRULE, RDATE): when it is (its
+/// RECURRENCE-ID), and its title and text, its own where it was changed
+/// on its own (an override), else the series'.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Occurrence {
+    pub at: i64,
+    /// The series' DTSTART is a date.
+    pub all_day: bool,
+    pub summary: String,
+    pub description: String,
+    pub changed: bool,
+}
+
+/// The entry's series and its changed occurrences, read as events (a
+/// VJOURNAL repeats as a VEVENT does, RFC 5545 §3.8.5), where it repeats.
+fn series_of(source: &str) -> Option<(ical::Event, Vec<ical::Event>)> {
+    if source.len() > MAX_RESOURCE {
+        return None;
+    }
+    let mut lines = Vec::new();
+    let mut other = 0usize;
+    for line in ical::unfold(source) {
+        let upper = line.trim_end().to_ascii_uppercase();
+        // Only the entries: other components in it aren't its occurrences.
+        if matches!(upper.as_str(), "BEGIN:VEVENT" | "BEGIN:VTODO") {
+            other += 1;
+        }
+        if other > 0 {
+            if matches!(upper.as_str(), "END:VEVENT" | "END:VTODO") {
+                other -= 1;
+            }
+            continue;
+        }
+        lines.push(match upper.as_str() {
+            "BEGIN:VJOURNAL" => "BEGIN:VEVENT".to_owned(),
+            "END:VJOURNAL" => "END:VEVENT".to_owned(),
+            _ => line,
+        });
+    }
+    let mut events = ical::parse(&lines.join("\r\n")).events;
+    let at = events.iter().position(|e| e.recurrence_id.is_none())?;
+    let series = events.remove(at);
+    if series.recurrence.trim().is_empty() && series.rdates.is_empty() {
+        return None;
+    }
+    let overrides = events
+        .into_iter()
+        .filter(|e| e.uid == series.uid && e.recurrence_id.is_some())
+        .collect();
+    Some((series, overrides))
+}
+
+/// Whether entry `j` repeats, and by what rule (its RRULE, empty where
+/// only RDATEs give its times).
+pub fn repeat_rule(j: &Journal) -> Option<String> {
+    series_of(&j.source).map(|(s, _)| s.recurrence)
+}
+
+/// The entries of repeating entry `j` from `from` to `to`, oldest first,
+/// at most `MAX_OCCURRENCES` (the latest kept); none for one that doesn't
+/// repeat.
+pub fn occurrences(j: &Journal, from: i64, to: i64) -> Vec<Occurrence> {
+    let Some((series, overrides)) = series_of(&j.source) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Occurrence> = ical::occurrences(&series, &overrides, from, to)
+        .into_iter()
+        .filter_map(|o| {
+            let at = o.recurrence_id?;
+            let changed = overrides.iter().find(|c| c.recurrence_id == Some(at));
+            Some(match changed {
+                Some(c) => Occurrence {
+                    at,
+                    all_day: series.all_day,
+                    summary: bounded(c.summary.clone(), MAX_TEXT),
+                    description: bounded(c.description.clone(), MAX_TEXT),
+                    changed: true,
+                },
+                None => Occurrence {
+                    at,
+                    all_day: series.all_day,
+                    summary: j.summary.clone(),
+                    description: j.description.clone(),
+                    changed: false,
+                },
+            })
+        })
+        .collect();
+    out.sort_by_key(|o| o.at);
+    if out.len() > MAX_OCCURRENCES {
+        out.drain(..out.len() - MAX_OCCURRENCES);
+    }
+    out
+}
+
+/// Entry `j` with its occurrence `at` (a RECURRENCE-ID of it) given its
+/// own title and text, written at `now`: the override already there for
+/// it changed, else one added (its RECURRENCE-ID and DTSTART written as
+/// the series' DTSTART is). Everything else of its source stays.
+pub fn with_occurrence(
+    j: &Journal,
+    at: i64,
+    summary: &str,
+    description: &str,
+    now: i64,
+) -> Result<Journal> {
+    ensure!(
+        series_of(&j.source).is_some(),
+        t!("sync-caldav-journal-not-repeating")
+    );
+    let lines = ical::unfold(&j.source);
+    let mut start: Option<(Vec<(String, String)>, String)> = None;
+    // Each entry's lines: where it begins and ends, its RECURRENCE-ID.
+    let mut entries: Vec<(usize, usize, Option<i64>)> = Vec::new();
+    let mut inside: Option<(usize, Option<i64>)> = None;
+    let mut depth = 0usize;
+    for (i, line) in lines.iter().enumerate() {
+        let upper = line.trim_end().to_ascii_uppercase();
+        match inside.as_mut() {
+            None if upper == "BEGIN:VJOURNAL" => {
+                inside = Some((i, None));
+                depth = 0;
+            }
+            None => {}
+            Some(_) if upper.starts_with("BEGIN:") => depth += 1,
+            Some(_) if upper.starts_with("END:") && depth > 0 => depth -= 1,
+            Some((first, id)) if upper == "END:VJOURNAL" => {
+                entries.push((*first, i, *id));
+                inside = None;
+            }
+            Some((_, id)) if depth == 0 => {
+                if let Some((name, params, value)) = ical::split_line(line) {
+                    match name.as_str() {
+                        "RECURRENCE-ID" => {
+                            *id = ical::parse_time(&value, &params).map(|(t, _)| t);
+                        }
+                        "DTSTART" if start.is_none() => start = Some((params, value)),
+                        _ => {}
+                    }
+                }
+            }
+            Some(_) => {}
+        }
+    }
+    let (params, value) = start.with_context(|| t!("sync-caldav-journal-not-repeating"))?;
+    let own = |out: &mut Vec<String>| {
+        out.push(format!("DTSTAMP:{}", stamp(now)));
+        out.push(format!("LAST-MODIFIED:{}", stamp(now)));
+        if !summary.trim().is_empty() {
+            out.push(format!("SUMMARY:{}", ical::escape(summary.trim())));
+        }
+        if !description.is_empty() {
+            out.push(format!("DESCRIPTION:{}", ical::escape(description)));
+        }
+    };
+    let mut out: Vec<String> = Vec::with_capacity(lines.len() + 8);
+    match entries.iter().find(|(_, _, id)| *id == Some(at)) {
+        Some(&(first, last, _)) => {
+            let mut depth = 0usize;
+            for (i, line) in lines.iter().enumerate() {
+                if i > first && i < last {
+                    let upper = line.to_ascii_uppercase();
+                    if upper.starts_with("BEGIN:") {
+                        depth += 1;
+                    } else if upper.starts_with("END:") {
+                        depth = depth.saturating_sub(1);
+                    } else if depth == 0
+                        && ical::split_line(line).is_some_and(|(n, ..)| {
+                            matches!(
+                                n.as_str(),
+                                "DTSTAMP" | "LAST-MODIFIED" | "SUMMARY" | "DESCRIPTION"
+                            )
+                        })
+                    {
+                        continue;
+                    }
+                }
+                if i == last {
+                    own(&mut out);
+                }
+                out.push(line.clone());
+            }
+        }
+        None => {
+            // After the last entry, so it stays inside the VCALENDAR.
+            let after = entries.last().map_or(lines.len(), |(_, last, _)| last + 1);
+            out.extend(lines[..after].iter().cloned());
+            out.push("BEGIN:VJOURNAL".to_owned());
+            out.push(format!("UID:{}", clean_uid(&j.uid)));
+            out.push(ical::series::property_like(
+                "RECURRENCE-ID",
+                &params,
+                &value,
+                at,
+            ));
+            out.push(ical::series::property_like("DTSTART", &params, &value, at));
+            out.push(format!("SEQUENCE:{}", j.sequence));
+            own(&mut out);
+            out.push("END:VJOURNAL".to_owned());
+            out.extend(lines[after..].iter().cloned());
+        }
+    }
+    Ok(Journal {
+        source: out.iter().map(|l| ical::fold(l)).collect(),
+        modified: now.max(j.modified + 1),
+        ..j.clone()
+    })
 }
 
 fn stamp(t: i64) -> String {
@@ -344,6 +556,7 @@ pub fn journal_notebooks(
         components: c.components,
         max_size: c.max_size,
         limits: c.limits,
+        description: c.description,
         ..Default::default()
     })
     .collect())
@@ -377,6 +590,11 @@ pub fn read_journals(
         timezone_id: String::new(),
         address_types: Vec::new(),
         transparent: false,
+        default_alarms: Default::default(),
+        shared_in: false,
+        order: None,
+        directory: false,
+        description: String::new(),
     };
     let query = query_for(cal, QUERY);
     let read = dav::read_collection(
@@ -698,3 +916,7 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "journal_entries_tests.rs"]
+mod entries_tests;

@@ -152,13 +152,13 @@ const OTP_COREML: Model = Model {
     repo: "pinaltech/veil-otp",
     revision: "main",
     kind: Kind::Scorer,
-    file: "otp-v1.mlmodel",
+    file: "otp-v2.mlmodel",
     local: false,
-    installed: "otp-v1.mlmodelc",
-    sha256: "309484159aa766e287f9a0bffcc0f2d990ba524eaaed374ab63b25b3b0194c8a",
-    size: 1_049_025,
+    installed: "otp-v2.mlmodelc",
+    sha256: "6fdb940c2ec3eb2fb69e5d0dd410baabba06151b7818b56b54a655243906afdc",
+    size: 4_194_892,
     dim: otp::DIM,
-    threshold: 0.3,
+    threshold: 0.5,
 };
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 const OTP_NATIVE: Model = Model {
@@ -168,13 +168,13 @@ const OTP_NATIVE: Model = Model {
     repo: "pinaltech/veil-otp",
     revision: "main",
     kind: Kind::Scorer,
-    file: "otp-v1.bin",
+    file: "otp-v2.bin",
     local: false,
-    installed: "otp-v1.bin",
-    sha256: "7667b357195ca20d04e3505700ca5db72d335befbafc7e1dbe803eb765347bc6",
-    size: 1_048_728,
+    installed: "otp-v2.bin",
+    sha256: "7a08e7aa401e9f8e89d0a9c247f290230382c42c4c2a03f7b38dbeea274a89f3",
+    size: 4_194_584,
     dim: otp::DIM,
-    threshold: 0.3,
+    threshold: 0.5,
 };
 
 /// Epoch TBS, the date and time model (see `models/tbs/train.py`): the
@@ -212,11 +212,11 @@ const PARCEL_COREML: Model = Model {
     repo: "pinaltech/vast-parcel",
     revision: "main",
     kind: Kind::Scorer,
-    file: "parcel-v1.mlmodel",
+    file: "parcel-v2.mlmodel",
     local: false,
-    installed: "parcel-v1.mlmodelc",
-    sha256: "f48915c0952f34c7a844fb95acca333f243b858bd43ab1fb64f6b6c46efa7f2b",
-    size: 524_674,
+    installed: "parcel-v2.mlmodelc",
+    sha256: "879eff48a99e95773029941ce3eb8c28787fe1b0ab3211a448f8d1e12dd547ca",
+    size: 4_194_893,
     dim: parcel::DIM,
     threshold: 0.5,
 };
@@ -228,11 +228,11 @@ const PARCEL_NATIVE: Model = Model {
     repo: "pinaltech/vast-parcel",
     revision: "main",
     kind: Kind::Scorer,
-    file: "parcel-v1.bin",
+    file: "parcel-v2.bin",
     local: false,
-    installed: "parcel-v1.bin",
-    sha256: "3afb6727202b9c5399adc18da800f9fb7d9f26ec1052aa9e757d3f4a54aa1585",
-    size: 524_376,
+    installed: "parcel-v2.bin",
+    sha256: "be356d4e950411be8f863f101d82afbffaed44fb7a46e30e4744dec2dbfd1cf9",
+    size: 4_194_584,
     dim: parcel::DIM,
     threshold: 0.5,
 };
@@ -247,11 +247,11 @@ pub const REPLIES: Model = Model {
     repo: "pinaltech/echo-replies",
     revision: "main",
     kind: Kind::Tagger,
-    file: "replies-v1.bin",
+    file: "replies-v2.bin",
     local: false,
-    installed: "replies-v1.bin",
-    sha256: "2e70213172b99b6537baf5a4b1c4594a5db1c6a2642c3e215ab0ffc144b27d2b",
-    size: 1_187_716,
+    installed: "replies-v2.bin",
+    sha256: "513859aa33dae62b7466ba03648ff8ccb5b2b918a9dfbcca4c3f058674c84312",
+    size: 8_928_772,
     dim: replies::DIM,
     threshold: 0.,
 };
@@ -266,11 +266,11 @@ pub const CATEGORIES: Model = Model {
     repo: "pinaltech/sift-categories",
     revision: "main",
     kind: Kind::Tagger,
-    file: "categories-v1.bin",
+    file: "categories-v2.bin",
     local: false,
-    installed: "categories-v1.bin",
-    sha256: "29b1da62cddc59c0a02bfc8c669ac76ef5e16464bea0dc4db7c9372ef96dd6ea",
-    size: 1_180_984,
+    installed: "categories-v2.bin",
+    sha256: "f5127299e74be63c14369e3f5ee62bf1ca415e2794038b7380e226e800ab7022",
+    size: 4_459_064,
     dim: categories::DIM,
     threshold: 0.,
 };
@@ -1241,8 +1241,8 @@ mod tests {
         // As install leaves it, without the download.
         std::fs::create_dir_all(models_dir(&store))?;
         std::fs::copy(
-            test_model("otp-v1.bin"),
-            models_dir(&store).join("otp-v1.bin"),
+            test_model("otp-v2.bin"),
+            models_dir(&store).join("otp-v2.bin"),
         )?;
         #[cfg(not(target_os = "macos"))]
         {
@@ -1261,14 +1261,14 @@ mod tests {
         // An older version's file and an unfinished download go; the
         // current model stays.
         std::fs::copy(
-            test_model("otp-v1.bin"),
+            test_model("otp-v2.bin"),
             models_dir(&store).join(OTP.installed),
         )?;
-        std::fs::write(models_dir(&store).join("otp-v0.bin"), b"old")?;
-        std::fs::write(models_dir(&store).join("otp-v1.bin.partial"), b"half")?;
+        std::fs::write(models_dir(&store).join("otp-v1.bin"), b"old")?;
+        std::fs::write(models_dir(&store).join("otp-v2.bin.partial"), b"half")?;
         remove_stale(&store)?;
-        assert!(!models_dir(&store).join("otp-v0.bin").exists());
-        assert!(!models_dir(&store).join("otp-v1.bin.partial").exists());
+        assert!(!models_dir(&store).join("otp-v1.bin").exists());
+        assert!(!models_dir(&store).join("otp-v2.bin.partial").exists());
         assert!(OTP.is_installed(&store) || cfg!(target_os = "macos"));
         assert!(installed_size(&store) > 0 || cfg!(not(target_os = "macos")));
         remove_all(&store)?;

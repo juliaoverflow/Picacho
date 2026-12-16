@@ -9,8 +9,9 @@
 //! unused or `MAX_AGE` open, and never kept once it has carried its
 //! server's MAILMAX (RFC 9422) or `MAX_TRANSACTIONS` transactions. A kept
 //! session must answer RSET within `PROBE_WAIT` before it is used again,
-//! and is let go unused once the trust or network settings change, since
-//! it was verified and routed under the old ones.
+//! and is let go unused once the trust or network settings or the client
+//! certificate change, since it was verified, routed and signed in under
+//! the old ones.
 use super::{Endpoint, Patience, ServerLimits, Session, open};
 use crate::sync::wire::Wire;
 use anyhow::Result;
@@ -42,7 +43,7 @@ const QUIT_WAIT: Duration = Duration::from_secs(2);
 
 /// What a session can be used again for: the same server, signed in the
 /// same way with the same secret, under the same trust and network
-/// settings.
+/// settings, presenting the same client certificate.
 #[derive(Clone, PartialEq, Eq)]
 struct Key {
     host: String,
@@ -58,6 +59,9 @@ struct Key {
     secret: [u8; 32],
     trust: u64,
     network: u64,
+    /// Client certificates' turn (`client_tls::turn`): one replaced since
+    /// isn't the one this session presented.
+    certificates: u64,
 }
 impl Key {
     /// `None` for an endpoint whose connection takes the thread's network
@@ -79,13 +83,22 @@ impl Key {
             route,
             act_as: endpoint.act_as.clone(),
             secret: hash.finish(),
-            trust: crate::sync::trust::generation(),
-            network: crate::sync::proxy::turn(),
+            trust: settings_turns().0,
+            network: settings_turns().1,
+            // Only where one is presented: other accounts' changes don't
+            // matter to it.
+            certificates: if endpoint.client_certificate.is_some() {
+                crate::sync::client_tls::turn()
+            } else {
+                0
+            },
         })
     }
     /// Made under the trust and network settings in effect now.
     fn current(&self) -> bool {
-        self.trust == crate::sync::trust::generation() && self.network == crate::sync::proxy::turn()
+        (self.trust, self.network) == settings_turns()
+            && (self.client_certificate.is_none()
+                || self.certificates == crate::sync::client_tls::turn())
     }
 }
 
@@ -321,6 +334,26 @@ fn reap() {
     }
 }
 
+/// The trust settings' generation and the network settings' turn.
+#[cfg(not(test))]
+fn settings_turns() -> (u64, u64) {
+    (crate::sync::trust::generation(), crate::sync::proxy::turn())
+}
+/// Fixed while a test has pooling on: tests running beside it load
+/// settings of their own all the while, which would let every kept
+/// session go. `Key::current`'s certificate turn is tested apart.
+#[cfg(test)]
+static PINNED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+fn settings_turns() -> (u64, u64) {
+    // Process-wide: the reaper thread checks keys too.
+    if PINNED.load(std::sync::atomic::Ordering::Acquire) > 0 {
+        (0, 0)
+    } else {
+        (crate::sync::trust::generation(), crate::sync::proxy::turn())
+    }
+}
+
 #[cfg(not(test))]
 fn enabled() -> bool {
     true
@@ -337,6 +370,42 @@ fn enabled() -> bool {
 }
 
 #[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A session that presented a client certificate isn't used once the
+    /// account's certificate changes.
+    #[test]
+    fn a_changed_certificate_lets_kept_sessions_go() {
+        let endpoint = Endpoint {
+            host: "smtp.example.com".into(),
+            port: 587,
+            user: "ana".into(),
+            oauth: false,
+            implicit_tls: false,
+            kerberos: false,
+            client_certificate: Some("pool-cert-test".into()),
+            route: Some("pool-cert-test".into()),
+            act_as: String::new(),
+            submitter: "ana@example.com".into(),
+        };
+        let key = Key::of(&endpoint, "secret").unwrap();
+        crate::sync::client_tls::let_go("pool-cert-test");
+        assert!(!key.current());
+        // The secret is never kept as itself, and differs by secret.
+        let other = Key::of(&endpoint, "other").unwrap();
+        assert_ne!(key.secret, other.secret);
+        assert!(!key.secret.windows(6).any(|w| w == b"secret"));
+        // No account route: never kept.
+        let unrouted = Endpoint {
+            route: None,
+            ..endpoint
+        };
+        assert!(Key::of(&unrouted, "secret").is_none());
+    }
+}
+
+#[cfg(test)]
 pub(crate) mod testing {
     use super::*;
 
@@ -344,11 +413,13 @@ pub(crate) mod testing {
     pub(crate) struct Pooling(());
     pub(crate) fn pooling() -> Pooling {
         ENABLED.with(|e| e.set(true));
+        PINNED.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         Pooling(())
     }
     impl Drop for Pooling {
         fn drop(&mut self) {
             ENABLED.with(|e| e.set(false));
+            PINNED.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
         }
     }
     /// How many sessions to `port` are kept.

@@ -9,7 +9,7 @@
 //!
 //! The library is asynchronous; Picacho's account work runs on its own
 //! background threads, so every call here blocks on the shared runtime.
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use safe_email_bridge::{
     Error as TutaError, ErrorAction,
     account::{PasswordArchive, PersistedAccount, StateStore},
@@ -22,7 +22,7 @@ use safe_email_bridge::{
     keys::identity::TrustDatabase,
     mail::{Mail as TutaMail, MailSet, MailSetKind, MailState},
     rest::{ClientConfig, ClientPlatform, RestClient, transport::TransportOptions},
-    smtp::pipeline::{self, Submission},
+    smtp::pipeline,
 };
 use std::sync::{Arc, Mutex};
 use zeroize::Zeroizing;
@@ -86,6 +86,12 @@ const MAX_PAGES: usize = 1_000_000 / PAGE;
 /// How long importing a message may take before Tuta's answer is given up
 /// on; the import goes on at Tuta, and the mail arrives with a later sync.
 const IMPORT_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+/// The mail type ({M}#97) and the mail-set type ({M}#429).
+const MAIL_TYPE: u64 = 97;
+const MAIL_SET_TYPE: u64 = 429;
+/// The most attachments a draft updated in place may have had; one with
+/// more (another app's) is saved again as a new draft instead.
+const MAX_DRAFT_ATTACHMENTS: usize = 1_000;
 
 /// A platform by the name `PICACHO_TUTA_PLATFORM_OVERRIDE` takes.
 pub(crate) fn platform_named(name: &str) -> Option<ClientPlatform> {
@@ -233,10 +239,37 @@ fn explain_sign_in(e: TutaError) -> anyhow::Error {
     explain(e)
 }
 
+/// The account's addresses, sender names, signatures, mail-account
+/// properties and custom domains.
+pub mod addresses;
+/// The user's own reminders on events, read with them.
+mod alarms;
+/// The birthday calendar made from the contacts.
+pub mod birthdays;
 /// Calendars' settings of the user's own, subscriptions and invitations.
 pub mod calendars;
+/// Tuta Drive: files for large attachments, shared by links.
+pub mod drive;
 /// Inbox rules, the out-of-office reply and inbox processing.
 pub mod inbox;
+/// Labels' colours, names and deletion, and folders moved under another.
+pub mod labels;
+/// Contact lists: named lists of addresses, kept as group cards.
+pub mod lists;
+/// Spam and phishing reports, and one-click unsubscribing through Tuta.
+pub mod reports;
+/// Sessions, second factors, the recovery code and key rotation.
+pub mod security;
+/// Scheduled sending, undo, and password-protected mail to outside
+/// recipients.
+pub mod sending;
+/// Email templates and the knowledge base.
+pub mod templates;
+/// Identity keys: the account's fingerprint and QR code, and contacts'
+/// keys verified, trusted and changed.
+pub mod verification;
+/// Security keys signed for Tuta's own sites.
+pub mod webauthn;
 
 trait Explained<T> {
     fn explained(self) -> Result<T>;
@@ -287,11 +320,19 @@ impl Saved {
 /// What a Tuta sign-in needs next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Next {
-    /// The code from an authenticator app.
-    Code,
+    /// A second factor: the code from an authenticator app (`code`), a
+    /// security key (`key`), or, whatever the account has, the sign-in
+    /// approved in Tuta on another device.
+    SecondFactor { code: bool, key: bool },
     /// Nothing more.
     Ready,
 }
+
+/// How long a sign-in waits to be approved on another device.
+const APPROVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// The longest one ask of whether it was approved is waited on (Tuta holds
+/// the request open until something changes).
+const APPROVAL_POLL: std::time::Duration = std::time::Duration::from_secs(70);
 
 /// A finished sign-in.
 pub struct SignedIn {
@@ -299,6 +340,8 @@ pub struct SignedIn {
     pub name: String,
     /// The mailbox's addresses, the primary one first.
     pub addresses: Vec<String>,
+    /// Their sender names, where Tuta has them: (address, name).
+    pub sender_names: Vec<(String, String)>,
     /// The session, ready for use.
     pub session: Session,
 }
@@ -335,8 +378,8 @@ impl Login {
     pub fn ended(&self) -> bool {
         self.pending.is_none()
     }
-    /// What Tuta needs next. Security keys aren't offered: Tuta checks
-    /// them against its own web address, which Picacho can't sign for.
+    /// What Tuta needs next. A security key is offered where one is
+    /// registered for Tuta's own sites (`webauthn::key_request`).
     pub fn next(&self) -> Result<Next> {
         let p = self.pending()?;
         if !p.needs_second_factor() {
@@ -346,8 +389,112 @@ impl Login {
             .challenges
             .iter()
             .any(|c| c.kind == SecondFactorType::Totp as u64);
-        ensure!(code, t!("sync-tuta-this-account-asks-for-a-security"));
-        Ok(Next::Code)
+        let key = webauthn::has_usable_key(&p.challenges, &api_origin());
+        Ok(Next::SecondFactor { code, key })
+    }
+    /// Signs Tuta's challenge with a security key (`method`), as Tuta's web
+    /// app would at its own address. Fails with `fido::NeedsPin` where the
+    /// key wants its PIN.
+    pub fn submit_key(
+        &mut self,
+        method: crate::sync::fido::Method,
+        pin: Option<String>,
+        prompt: Arc<Mutex<crate::sync::fido::Prompt>>,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<()> {
+        let pending = self
+            .pending
+            .as_mut()
+            .with_context(|| t!("sync-tuta-this-sign-in-has-ended"))?;
+        let request = webauthn::key_request(&pending.challenges, &api_origin())?;
+        block_on(async {
+            let signed = crate::sync::fido::assert_for_site(
+                method,
+                request.options,
+                &request.origin,
+                &request.client_data_json,
+                &request.client_data_hash,
+                pin,
+                prompt,
+                cancel,
+            )
+            .await?;
+            let response = auth::WebAuthnResponse {
+                key_handle: signed.credential_id,
+                client_data: signed.client_data_json,
+                authenticator_data: signed.authenticator_data,
+                signature: signed.signature,
+            };
+            pending.submit_webauthn(&response).await.map_err(|e| {
+                if matches!(e.status(), Some(400 | 401 | 403 | 404)) {
+                    anyhow!(t!("sync-tuta-tuta-didnt-accept-that-security-key"))
+                } else {
+                    explain(e)
+                }
+            })
+        })?;
+        pending.challenges.clear();
+        Ok(())
+    }
+    /// Waits, up to `APPROVAL_WAIT` or until `cancel`, for the sign-in to
+    /// be approved in Tuta on a device signed in to the account: Tuta's
+    /// apps offer that for every second factor, a security key Picacho
+    /// can't reach included. Declined there, the sign-in ends.
+    pub fn wait_for_approval(&mut self, cancel: &std::sync::atomic::AtomicBool) -> Result<()> {
+        use std::sync::atomic::Ordering;
+        let deadline = std::time::Instant::now() + APPROVAL_WAIT;
+        let mut failures = 0;
+        loop {
+            ensure!(
+                !cancel.load(Ordering::Relaxed),
+                t!("sync-fido-sign-in-cancelled")
+            );
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            ensure!(!left.is_zero(), t!("sync-tuta-not-approved-in-time"));
+            let pending = self
+                .pending
+                .as_ref()
+                .with_context(|| t!("sync-tuta-this-sign-in-has-ended"))?;
+            let asked = block_on(async {
+                let stop = async {
+                    while !cancel.load(Ordering::Relaxed) {
+                        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                    }
+                };
+                tokio::select! {
+                    r = tokio::time::timeout(left.min(APPROVAL_POLL), pending.poll_second_factor()) => Some(r),
+                    () = stop => None,
+                }
+            });
+            match asked {
+                None => bail!(t!("sync-fido-sign-in-cancelled")),
+                // Asked again: the wait is Tuta's to end.
+                Some(Err(_)) => {}
+                Some(Ok(Ok(false))) => {
+                    if let Some(p) = self.pending.as_mut() {
+                        p.challenges.clear();
+                    }
+                    return Ok(());
+                }
+                Some(Ok(Ok(true))) => {
+                    // Answered at once: not more than once a second.
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                }
+                Some(Ok(Err(e))) if matches!(e.status(), Some(401 | 403 | 404 | 410)) => {
+                    // Declined on the other device, or the session ended:
+                    // nothing left to cancel.
+                    drop(self.pending.take());
+                    bail!(t!("sync-tuta-the-sign-in-was-declined"));
+                }
+                Some(Ok(Err(e))) => {
+                    failures += 1;
+                    if failures > 10 {
+                        return Err(explain(e));
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                }
+            }
+        }
     }
     /// The code from an authenticator app.
     pub fn submit_code(&mut self, code: &str) -> Result<()> {
@@ -391,12 +538,15 @@ impl Login {
             key: safe_email_bridge::encoding::b64(&persisted.encrypted_passphrase_key),
             trust: String::new(),
         };
-        let session = Session::install(&session, &saved, &self.address)?;
+        let session = Session::install(Arc::new(session), &saved, &self.address)?;
         let mbx = session.mailbox.clone();
+        // Signed in without them: Settings reads them again.
+        let sender_names = session.sender_names().unwrap_or_default();
         Ok(SignedIn {
             saved,
             name: mbx.display_name.trim().to_owned(),
             addresses: mbx.addresses.clone(),
+            sender_names,
             session,
         })
     }
@@ -583,6 +733,9 @@ fn folders_of(
 
 /// A signed-in Tuta account with its keys unlocked, held in memory.
 pub struct Session {
+    /// The signed-in session itself: its passphrase key proves the password
+    /// to Tuta for the recovery code and runs scheduled key rotations.
+    auth: Arc<auth::Session>,
     ctx: Arc<AccountContext>,
     /// The account's own mailbox.
     mailbox: Arc<MailboxContext>,
@@ -596,6 +749,16 @@ pub struct Session {
     /// The spam classifier trained from the mailbox's training data, and
     /// when (`tuta/inbox.rs`).
     spam: Mutex<Option<inbox::Trained>>,
+    /// Whether the plan has scheduled mail, once asked (`tuta/sending.rs`).
+    schedules: Mutex<Option<bool>>,
+    /// Whether the key rotations Tuta scheduled were looked at since the
+    /// session opened (`tuta/security.rs`).
+    rotations_checked: std::sync::atomic::AtomicBool,
+    /// Addresses whose keys changed since trusted, found while sending or
+    /// checking (`tuta/verification.rs`).
+    key_changes: Mutex<std::collections::BTreeSet<String>>,
+    /// The report-moved-mails setting, once read (`tuta/reports.rs`).
+    report_moved: Mutex<Option<reports::ReportMoved>>,
 }
 
 /// An attachment of a mail: its file id (`list/element`), name, size and type.
@@ -612,9 +775,9 @@ impl Session {
         })?;
         let rest = rest_client(crate::sync::proxy::Route::ambient())?;
         let session = block_on(auth::Session::resume(rest, &persisted)).explained()?;
-        Self::install(&session, saved, address)
+        Self::install(Arc::new(session), saved, address)
     }
-    fn install(session: &auth::Session, saved: &Saved, address: &str) -> Result<Self> {
+    fn install(session: Arc<auth::Session>, saved: &Saved, address: &str) -> Result<Self> {
         let entities = EntityClient::new(session.keys().clone());
         entities.set_aead(session.entities().aead());
         let settings = GatewaySettings {
@@ -645,12 +808,17 @@ impl Session {
             .cloned()
             .collect();
         Ok(Self {
+            auth: session,
             ctx,
             mailbox,
             shared,
             kept,
             leader: Mutex::new(None),
             spam: Mutex::new(None),
+            schedules: Mutex::new(None),
+            rotations_checked: Default::default(),
+            key_changes: Default::default(),
+            report_moved: Mutex::new(None),
         })
     }
     /// The shared mailboxes: the name each is listed by, and its addresses.
@@ -797,39 +965,46 @@ impl Session {
     /// A mail's text alone, as MIME, and its attachments, each downloaded
     /// by itself when saved (`attachment`).
     pub fn text_only(&self, id: &IdTuple) -> Result<(Vec<u8>, Vec<AttachmentInfo>)> {
-        block_on(async {
-            let client = self.ctx.mail();
-            let (mail, keys) = client.mail(id).await.map_err(gone)?;
-            if mail.decryption_errors {
-                return Ok((
-                    safe_email_bridge::literal::placeholder_literal(
-                        &mail,
-                        "the mail could not be decrypted",
-                        None,
-                    ),
-                    Vec::new(),
-                ));
-            }
-            let details = client.mail_details(&mail, &keys).await.explained()?;
-            let attachments = client
-                .attachments(&mail, &keys)
-                .await
-                .explained()?
-                .into_iter()
-                .map(|a| {
-                    (
-                        file_id(&a.id),
-                        a.name,
-                        usize::try_from(a.size).unwrap_or(usize::MAX),
-                        a.mime_type
-                            .unwrap_or_else(|| "application/octet-stream".into()),
-                    )
-                })
-                .collect();
-            let literal =
-                safe_email_bridge::literal::build_literal(&mail, &details, Vec::new(), None);
-            Ok((literal, attachments))
-        })
+        block_on(self.text_only_async(id))
+    }
+    /// Several mails as `text_only` gives each, asked for at once: each
+    /// its own result, in order.
+    pub fn texts_only(&self, ids: &[IdTuple]) -> Vec<Result<(Vec<u8>, Vec<AttachmentInfo>)>> {
+        block_on(futures::future::join_all(
+            ids.iter().map(|id| self.text_only_async(id)),
+        ))
+    }
+    async fn text_only_async(&self, id: &IdTuple) -> Result<(Vec<u8>, Vec<AttachmentInfo>)> {
+        let client = self.ctx.mail();
+        let (mail, keys) = client.mail(id).await.map_err(gone)?;
+        if mail.decryption_errors {
+            return Ok((
+                safe_email_bridge::literal::placeholder_literal(
+                    &mail,
+                    "the mail could not be decrypted",
+                    None,
+                ),
+                Vec::new(),
+            ));
+        }
+        let details = client.mail_details(&mail, &keys).await.explained()?;
+        let attachments = client
+            .attachments(&mail, &keys)
+            .await
+            .explained()?
+            .into_iter()
+            .map(|a| {
+                (
+                    file_id(&a.id),
+                    a.name,
+                    usize::try_from(a.size).unwrap_or(usize::MAX),
+                    a.mime_type
+                        .unwrap_or_else(|| "application/octet-stream".into()),
+                )
+            })
+            .collect();
+        let literal = safe_email_bridge::literal::build_literal(&mail, &details, Vec::new(), None);
+        Ok((literal, attachments))
     }
     /// One attachment of a mail, decrypted; `file` is its `list/element` id.
     pub fn attachment(&self, id: &IdTuple, file: &str) -> Result<Vec<u8>> {
@@ -927,12 +1102,16 @@ impl Session {
             !self.is_shared_system(folder),
             t!("sync-tuta-shared-folder-fixed")
         );
+        // A label's name changes through the label service, with its colour.
+        if self.set(folder)?.kind == Some(MailSetKind::Label) {
+            return self.update_label(folder, Some(name), None);
+        }
         block_on(async {
             let client = self.ctx.mail();
             let model = client
                 .entities
                 .models()
-                .require(&mail_namespace(), 429)?
+                .require(&mail_namespace(), MAIL_SET_TYPE)?
                 .clone();
             let wire = client
                 .entities
@@ -984,11 +1163,14 @@ impl Session {
             .map(|(entry, m)| format!("{entry}:{}", m.unread))
             .unwrap_or_default())
     }
-    /// The mails of a conversation (by its conversation list), oldest first.
-    pub fn conversation(&self, list: &str) -> Result<Vec<TutaMail>> {
+    /// The newest `most` mails of a conversation (by its conversation
+    /// list), oldest first.
+    pub fn conversation(&self, list: &str, most: usize) -> Result<Vec<TutaMail>> {
         block_on(async {
             let client = self.ctx.mail();
-            let entries = client.conversation_entries(list).await?;
+            let mut entries = client.conversation_entries(list).await?;
+            // In the order they were added: only the newest are decrypted.
+            entries.drain(..entries.len().saturating_sub(most));
             let mails = client.conversation_mails(&entries).await?;
             Ok(mails.into_iter().map(|(m, _)| m).collect())
         })
@@ -997,6 +1179,70 @@ impl Session {
     /// Saves a draft written here (a whole MIME message) as a new draft at
     /// Tuta. Returns its id.
     pub fn save_draft(&self, raw: &[u8]) -> Result<IdTuple> {
+        let (mailbox, content, conversation, previous) = self.draft_parts(raw)?;
+        block_on(self.ctx.mail().create_draft(
+            &mailbox.mail_group,
+            &content,
+            conversation,
+            previous.as_deref(),
+        ))
+        .explained()
+    }
+    /// Writes a draft written here over Tuta's draft `id`, which keeps its
+    /// id, conversation and session key (`draftservice` PUT); its old
+    /// attachments are replaced by the message's. A draft that moved to
+    /// another mailbox's address, or that Tuta no longer has, is saved as
+    /// a new one, and the old one deleted. Returns the draft's id now.
+    pub fn update_draft(&self, id: &IdTuple, raw: &[u8]) -> Result<IdTuple> {
+        let (mailbox, mut content, _, _) = self.draft_parts(raw)?;
+        let client = self.ctx.mail();
+        let updated = block_on(async {
+            let model = client
+                .entities
+                .models()
+                .require(&mail_namespace(), MAIL_TYPE)?
+                .clone();
+            let wire = match client
+                .entities
+                .rest()
+                .load(&model, Some(&id.list_id), &id.element_id)
+                .await
+            {
+                Ok(wire) => wire,
+                Err(e) if matches!(e.status(), Some(404 | 410)) => return Ok(false),
+                Err(e) => return Err(e),
+            };
+            let (mail, _) = client.decrypt_mail(&wire).await?;
+            if mail.owner_group.as_deref() != Some(mailbox.mail_group.as_str())
+                || mail.attachments.len() > MAX_DRAFT_ATTACHMENTS
+            {
+                return Ok(false);
+            }
+            content.removed_attachments = mail.attachments.clone();
+            client.update_draft(&wire, &content).await?;
+            Ok(true)
+        })
+        .explained()?;
+        if updated {
+            return Ok(id.clone());
+        }
+        let new = self.save_draft(raw)?;
+        // Gone already, or another mailbox's: either way not kept twice.
+        let _ = self.delete(std::slice::from_ref(id));
+        Ok(new)
+    }
+    /// A whole MIME draft as Tuta's draft content, with the mailbox its
+    /// sender is an address of and the conversation it continues.
+    #[allow(clippy::type_complexity)]
+    fn draft_parts(
+        &self,
+        raw: &[u8],
+    ) -> Result<(
+        &Arc<MailboxContext>,
+        safe_email_bridge::mail::send::DraftContent,
+        safe_email_bridge::mail::send::ConversationType,
+        Option<String>,
+    )> {
         let m = safe_email_bridge::smtp::parse::parse_message(raw, true).explained()?;
         // A draft from a shared mailbox's address is that mailbox's.
         let mailbox = m
@@ -1021,18 +1267,24 @@ impl Session {
         } else {
             safe_email_bridge::mail::send::ConversationType::New
         };
-        block_on(self.ctx.mail().create_draft(
-            &mailbox.mail_group,
-            &content,
-            conversation,
-            previous.as_deref(),
-        ))
-        .explained()
+        Ok((mailbox, content, conversation, previous))
     }
     /// Adds a finished message to a folder (Sent, say) without sending it.
     /// Tuta files it on its own time: the new mail's id when it did so
     /// within `IMPORT_WAIT`, else `None` (it arrives with a later sync).
     pub fn import(&self, raw: &[u8], folder: &IdTuple, sent: bool) -> Result<Option<IdTuple>> {
+        self.import_as(raw, folder, sent, false, 0)
+    }
+    /// `import`, the mail unread or not and with its reply type (1
+    /// answered, 2 forwarded, 3 both).
+    pub fn import_as(
+        &self,
+        raw: &[u8],
+        folder: &IdTuple,
+        sent: bool,
+        unread: bool,
+        reply_type: u64,
+    ) -> Result<Option<IdTuple>> {
         let folder = self.set(folder)?;
         let mut root = safe_email_bridge::mime::Part::parse(raw)
             .with_context(|| t!("sync-tuta-the-message-couldnt-be-read"))?;
@@ -1051,7 +1303,7 @@ impl Session {
         } else {
             MailState::Received
         };
-        let message = ImportMessage::new(parsed, state, false, 0, received);
+        let message = ImportMessage::new(parsed, state, unread, reply_type & 3, received);
         let group = self
             .mailbox_with(&folder.id.element_id)
             .map_or(&self.mailbox.mail_group, |m| &m.mail_group);
@@ -1066,34 +1318,6 @@ impl Session {
             ),
         )
         .explained()
-    }
-    /// Sends a finished MIME message from one of the mailbox's addresses.
-    /// Tuta encrypts it end to end for other Tuta users; other mail leaves
-    /// Tuta as it would from Tuta's own apps. It's filed in Sent.
-    /// Sends a finished message; the sent mail's id at Tuta.
-    pub fn send(&self, from: &str, recipients: &[String], raw: &[u8]) -> Result<IdTuple> {
-        // A shared mailbox's address sends from that mailbox.
-        let mailbox = self
-            .mailbox_of(from)
-            .with_context(|| t!("sync-tuta-isnt-one-of-this-tuta", from = from))?;
-        let submission = Submission {
-            reverse_path: from.to_owned(),
-            recipients: recipients.to_vec(),
-            data: raw.to_vec(),
-        };
-        block_on(pipeline::submit(
-            Some(&self.ctx),
-            Some(mailbox),
-            from,
-            submission,
-        ))
-        .map_err(|e| match e {
-            pipeline::SubmitError::RecipientsDoNotExist(who) => anyhow!(t!(
-                "sync-tuta-these-addresses-dont-exist",
-                addresses = who.join(", ")
-            )),
-            e => anyhow!("{e}"),
-        })
     }
     /// The Message-ID Tuta sent mail `sent` with (it writes its own), from
     /// its conversation entry; empty where that has none yet.
@@ -1180,14 +1404,22 @@ pub struct Heard {
     /// Calendar events or contacts changed (by anyone, here included).
     pub calendars: bool,
     pub contacts: bool,
+    /// Templates or knowledge base entries changed.
+    pub templates: bool,
     /// This client was named the leader, which processes new mail.
     pub lead: bool,
 }
 
 /// The types whose changes mean calendars or contacts changed: calendar
-/// events ({M}#933) and contacts ({M}#64).
+/// events ({M}#933), invitations to share a calendar received (sys#1602)
+/// and contacts ({M}#64), whose birthdays are a calendar; contact list
+/// entries ({M}#1325); templates ({M}#1158) and knowledge base entries
+/// ({M}#1171).
 const EVENT_TYPE: u64 = 933;
+const RECEIVED_INVITATION_TYPE: u64 = 1602;
 const CONTACT_TYPE: u64 = 64;
+const CONTACT_LIST_ENTRY_TYPE: u64 = 1325;
+const TEMPLATE_TYPES: [u64; 2] = [1158, 1171];
 
 /// How long the event channel waits between checks that it should stop.
 const STOP_CHECK: std::time::Duration = std::time::Duration::from_millis(500);
@@ -1197,7 +1429,9 @@ impl Session {
     /// Follows the event channel until `stop` (then `Ok`) or until it
     /// closes or fails (`Err`; the caller reconnects). `state` carries the
     /// last batch of each group across reconnections, so those missed
-    /// meanwhile come first. Each batch's mail changes go to `heard`.
+    /// meanwhile come first. Each batch's mail changes go to `heard`. When
+    /// the user's groups change (a calendar shared with them accepted or
+    /// left), it connects again for the groups they have now.
     pub fn follow_events(
         &self,
         state: &mut safe_email_bridge::events::SyncState,
@@ -1214,92 +1448,119 @@ impl Session {
                 *state = Default::default();
             }
             let keys = self.ctx.entities.keys();
-            let mut groups: Vec<String> = keys.memberships().into_iter().map(|m| m.group).collect();
-            groups.push(keys.user_group_id().to_owned());
-            state.initialise_groups(&groups, now);
-            let origin = rest.config().api_origin.clone();
-            let token = rest.access_token().unwrap_or_default();
-            let url = events::event_url(
-                rest.config(),
-                &events::ConnectParams {
-                    event_origin: &origin,
-                    sys_version: rest.models().version("sys").unwrap_or(0),
-                    mail_version: rest.models().version(&namespace).unwrap_or(0),
-                    user_id: keys.user_id(),
-                    access_token: &token,
-                    last_phishing_markers_id: None,
-                    sync: state,
-                },
-            );
-            let mut conn = EventConnection::connect_with(rest.transport(), &url)
-                .await
-                .explained()?;
-            loop {
-                if stop.load(Ordering::Acquire) {
-                    let _ = conn.close().await;
-                    return Ok(());
-                }
-                let next = match tokio::time::timeout(STOP_CHECK, conn.next()).await {
-                    Err(_) => continue,
-                    Ok(next) => next.explained()?,
-                };
-                match next {
-                    Some((EventMessage::EntityUpdate(batch), hash)) => {
-                        if let Some(h) = hash {
-                            rest.note_schema_hash(&h);
-                        }
-                        state.record(&batch, rest.clock().now_ms());
-                        let calendars = batch.of_type(&namespace, EVENT_TYPE).next().is_some();
-                        let contacts = batch.of_type(&namespace, CONTACT_TYPE).next().is_some();
-                        let c = batch.mail_changes(&namespace);
-                        let mut mails = c.changed;
-                        mails.extend(c.deleted);
-                        let mut entry_lists: Vec<String> = c
-                            .entries_added
-                            .into_iter()
-                            .map(|(list, _, _)| list)
-                            .chain(c.entries_removed.into_iter().map(|(list, _)| list))
-                            .collect();
-                        entry_lists.sort();
-                        entry_lists.dedup();
-                        if c.sets_changed
-                            || calendars
-                            || contacts
-                            || !mails.is_empty()
-                            || !entry_lists.is_empty()
-                        {
-                            heard(Heard {
-                                entry_lists,
-                                mails,
-                                sets_changed: c.sets_changed,
-                                calendars,
-                                contacts,
-                                lead: false,
-                            });
-                        }
+            let groups_now = || {
+                let mut groups: Vec<String> =
+                    keys.memberships().into_iter().map(|m| m.group).collect();
+                groups.push(keys.user_group_id().to_owned());
+                groups.sort();
+                groups
+            };
+            'connect: loop {
+                let groups = groups_now();
+                // A group left (a shared calendar) isn't asked for again.
+                state.last_batch_ids.retain(|g, _| groups.contains(g));
+                state.initialise_groups(&groups, rest.clock().now_ms());
+                let origin = rest.config().api_origin.clone();
+                let token = rest.access_token().unwrap_or_default();
+                let url = events::event_url(
+                    rest.config(),
+                    &events::ConnectParams {
+                        event_origin: &origin,
+                        sys_version: rest.models().version("sys").unwrap_or(0),
+                        mail_version: rest.models().version(&namespace).unwrap_or(0),
+                        user_id: keys.user_id(),
+                        access_token: &token,
+                        last_phishing_markers_id: None,
+                        sync: state,
+                    },
+                );
+                let mut conn = EventConnection::connect_with(rest.transport(), &url)
+                    .await
+                    .explained()?;
+                loop {
+                    if stop.load(Ordering::Acquire) {
+                        let _ = conn.close().await;
+                        return Ok(());
                     }
-                    Some((EventMessage::LeaderStatus(leader), _)) => {
-                        self.set_leader(leader);
-                        // Named the leader: mail waiting to be processed is
-                        // looked at now, through the inbox's check.
-                        if leader {
-                            heard(Heard {
-                                lead: true,
-                                ..Heard::default()
-                            });
-                        }
+                    if groups_now() != groups {
+                        let _ = conn.close().await;
+                        continue 'connect;
                     }
-                    Some(_) => {}
-                    None => {
-                        return Err(match conn.close_code() {
-                            // 4000 + an HTTP status: 401 means the session ended.
-                            Some(4401) => {
-                                explain(TutaError::Status(safe_email_bridge::StatusError::new(401)))
+                    let next = match tokio::time::timeout(STOP_CHECK, conn.next()).await {
+                        Err(_) => continue,
+                        Ok(next) => next.explained()?,
+                    };
+                    match next {
+                        Some((EventMessage::EntityUpdate(batch), hash)) => {
+                            if let Some(h) = hash {
+                                rest.note_schema_hash(&h);
                             }
-                            code => anyhow::Error::new(crate::sync::retry::Unreachable(format!(
-                                "Tuta's event channel closed ({code:?})"
-                            ))),
-                        });
+                            state.record(&batch, rest.clock().now_ms());
+                            let calendars = batch.of_type(&namespace, EVENT_TYPE).next().is_some()
+                                || batch
+                                    .of_type("sys", RECEIVED_INVITATION_TYPE)
+                                    .next()
+                                    .is_some();
+                            let contacts = [CONTACT_TYPE, CONTACT_LIST_ENTRY_TYPE]
+                                .iter()
+                                .any(|t| batch.of_type(&namespace, *t).next().is_some());
+                            let calendars = calendars
+                                || batch.of_type(&namespace, CONTACT_TYPE).next().is_some();
+                            let templates = TEMPLATE_TYPES
+                                .iter()
+                                .any(|t| batch.of_type(&namespace, *t).next().is_some());
+                            let c = batch.mail_changes(&namespace);
+                            let mut mails = c.changed;
+                            mails.extend(c.deleted);
+                            let mut entry_lists: Vec<String> = c
+                                .entries_added
+                                .into_iter()
+                                .map(|(list, _, _)| list)
+                                .chain(c.entries_removed.into_iter().map(|(list, _)| list))
+                                .collect();
+                            entry_lists.sort();
+                            entry_lists.dedup();
+                            if c.sets_changed
+                                || calendars
+                                || contacts
+                                || templates
+                                || !mails.is_empty()
+                                || !entry_lists.is_empty()
+                            {
+                                heard(Heard {
+                                    entry_lists,
+                                    mails,
+                                    sets_changed: c.sets_changed,
+                                    calendars,
+                                    contacts,
+                                    templates,
+                                    lead: false,
+                                });
+                            }
+                        }
+                        Some((EventMessage::LeaderStatus(leader), _)) => {
+                            self.set_leader(leader);
+                            // Named the leader: mail waiting to be processed is
+                            // looked at now, through the inbox's check.
+                            if leader {
+                                heard(Heard {
+                                    lead: true,
+                                    ..Heard::default()
+                                });
+                            }
+                        }
+                        Some(_) => {}
+                        None => {
+                            return Err(match conn.close_code() {
+                                // 4000 + an HTTP status: 401 means the session ended.
+                                Some(4401) => explain(TutaError::Status(
+                                    safe_email_bridge::StatusError::new(401),
+                                )),
+                                code => anyhow::Error::new(crate::sync::retry::Unreachable(
+                                    format!("Tuta's event channel closed ({code:?})"),
+                                )),
+                            });
+                        }
                     }
                 }
             }
@@ -1313,8 +1574,11 @@ pub struct TutaCalendar {
     pub group: String,
     pub name: String,
     pub writable: bool,
-    /// The user's own, which it may share (not one shared with it).
+    /// The user's own (not one shared with it).
     pub owned: bool,
+    /// The user may share it: their own, or shared with them with the
+    /// invite capability.
+    pub shares: bool,
 }
 
 /// Someone a calendar is shared with: their user, address and access.
@@ -1322,8 +1586,16 @@ pub struct TutaCalendar {
 pub struct Member {
     pub user: String,
     pub address: String,
-    /// Changes it (else only reads it).
-    pub writes: bool,
+    pub capability: ShareCapability,
+}
+
+pub use safe_email_bridge::groups::ShareCapability;
+
+/// A share capability as Tuta numbers it; one Picacho doesn't know reads
+/// as read-only, the least it can be.
+pub fn capability_of(n: Option<u64>) -> ShareCapability {
+    n.and_then(ShareCapability::from_number)
+        .unwrap_or(ShareCapability::Read)
 }
 
 /// An event as read: its id (the series' where it repeats), version, and
@@ -1497,9 +1769,6 @@ impl Session {
     }
 }
 
-/// The share capability that only reads (Appendix A.46).
-const READ_ONLY: u64 = 0;
-
 // Calendars: the calendar groups the user is a member of.
 impl Session {
     fn calendar_client(&self) -> safe_email_bridge::calendar::store::CalendarClient<'_> {
@@ -1533,11 +1802,14 @@ impl Session {
                 .unwrap_or_default(),
                 None => String::new(),
             };
+            // Without a capability: the user's own.
+            let capability = m.capability.map(|c| capability_of(Some(c)));
             out.push(TutaCalendar {
                 group: m.group.clone(),
                 name,
-                writable: m.capability != Some(READ_ONLY),
-                owned: m.capability.is_none(),
+                writable: capability != Some(ShareCapability::Read),
+                owned: capability.is_none(),
+                shares: matches!(capability, None | Some(ShareCapability::Invite)),
             });
         }
         Ok(out)
@@ -1550,6 +1822,7 @@ impl Session {
             name: name.to_owned(),
             writable: true,
             owned: true,
+            shares: true,
         })
     }
     /// Renames a calendar: its group info's name.
@@ -1580,7 +1853,29 @@ impl Session {
     /// Who else is a member of calendar `group`, with their access. (The
     /// member list and the addresses in it aren't encrypted.)
     pub fn members(&self, group: &str) -> Result<Vec<Member>> {
-        /// A calendar's members read at most, past any real one's.
+        // Without a capability: an owner, not someone it's shared with.
+        Ok(self
+            .group_members(group, Option::is_some)?
+            .into_iter()
+            .filter_map(|(user, address, capability)| {
+                Some(Member {
+                    user,
+                    address,
+                    capability: capability_of(Some(capability?)),
+                })
+            })
+            .collect())
+    }
+    /// Group `group`'s members but the user whose capability (none for an
+    /// owner) `wanted` takes: (user, address, capability). The member list
+    /// and the addresses in it aren't encrypted; only those taken have
+    /// their address read.
+    fn group_members(
+        &self,
+        group: &str,
+        wanted: impl Fn(&Option<u64>) -> bool,
+    ) -> Result<Vec<(String, String, Option<u64>)>> {
+        /// A group's members read at most, past any real one's.
         const MAX_MEMBERS: usize = 1000;
         let me = self.ctx.entities.keys().user_id().to_owned();
         block_on(async {
@@ -1605,10 +1900,10 @@ impl Session {
                 let Some(user) = m.single_ref(223).filter(|u| *u != me) else {
                     continue;
                 };
-                // Without a capability: an owner, not someone it's shared with.
-                let Some(capability) = m.unsigned(1625) else {
+                let capability = m.unsigned(1625);
+                if !wanted(&capability) {
                     continue;
-                };
+                }
                 let address = match m.single_ref_tuple(221) {
                     Some(info) => rest
                         .load(&info_model, Some(&info.list_id), &info.element_id)
@@ -1618,15 +1913,41 @@ impl Session {
                         .to_owned(),
                     None => String::new(),
                 };
-                out.push(Member {
-                    user,
-                    address,
-                    writes: capability != READ_ONLY,
-                });
+                out.push((user, address, capability));
             }
             Ok::<_, safe_email_bridge::Error>(out)
         })
         .explained()
+    }
+    /// The owners' addresses of each calendar shared with the user (one it
+    /// is a member of with a capability): (group, addresses). Tuta has no
+    /// free/busy; what their shared calendars hold says when they're busy.
+    pub fn calendar_owners(&self) -> Result<Vec<(String, Vec<String>)>> {
+        use safe_email_bridge::keys::GroupType;
+        /// The most shared calendars asked about.
+        const MAX_SHARED_CALENDARS: usize = 64;
+        let keys = self.ctx.entities.keys();
+        block_on(keys.refresh_memberships()).explained()?;
+        let shared: Vec<String> = keys
+            .memberships()
+            .into_iter()
+            .filter(|m| m.group_type == Some(GroupType::Calendar) && m.capability.is_some())
+            .map(|m| m.group)
+            .take(MAX_SHARED_CALENDARS)
+            .collect();
+        let mut out = Vec::with_capacity(shared.len());
+        for group in shared {
+            let owners: Vec<String> = self
+                .group_members(&group, Option::is_none)?
+                .into_iter()
+                .filter(|(_, address, _)| !address.is_empty())
+                .map(|(_, address, _)| address)
+                .collect();
+            if !owners.is_empty() {
+                out.push((group, owners));
+            }
+        }
+        Ok(out)
     }
     /// Whether `address` is a Tuta user's, who a calendar can be shared with.
     pub fn is_tuta_user(&self, address: &str) -> Result<bool> {
@@ -1634,22 +1955,17 @@ impl Session {
             .explained()?
             .is_some())
     }
-    /// Invites `address` to calendar `group`, to read it or (`writes`)
-    /// change it too. Someone already a member is invited again with the
-    /// new access.
+    /// Invites `address` to calendar `group` with `capability`: to read
+    /// it, change it too, or also share it with others. Someone already a
+    /// member is invited again with the new access.
     pub fn share_calendar(
         &self,
         group: &str,
         name: &str,
         address: &str,
-        writes: bool,
+        capability: ShareCapability,
     ) -> Result<()> {
-        use safe_email_bridge::groups::{GroupClient, ShareCapability};
-        let capability = if writes {
-            ShareCapability::Write
-        } else {
-            ShareCapability::Read
-        };
+        use safe_email_bridge::groups::GroupClient;
         let inviter = if self.mailbox.display_name.trim().is_empty() {
             self.mailbox.addresses.first().cloned().unwrap_or_default()
         } else {
@@ -1660,7 +1976,7 @@ impl Session {
             .into_iter()
             .find(|m| m.address.eq_ignore_ascii_case(address))
         {
-            if m.writes == writes {
+            if m.capability == capability {
                 return Ok(());
             }
             self.unshare_calendar(group, &m.user)?;
@@ -1697,19 +2013,22 @@ impl Session {
     }
     /// A calendar's events between `from` and `to` (seconds; repeating and
     /// long events whenever they are), each series with its changed
-    /// occurrences.
+    /// occurrences and the user's reminders on them.
     pub fn events(&self, group: &str, from: i64, to: i64) -> Result<Vec<TutaEvent>> {
         use std::collections::BTreeMap;
         let client = self.calendar_client();
         let stored = block_on(async {
             let root = client.root(group).await?;
-            client.events(&root, from * 1000, to * 1000).await
+            let mut stored = client.events(&root, from * 1000, to * 1000).await?;
+            stored.retain(|e| !e.decryption_errors);
+            self.fill_alarms(&mut stored).await?;
+            Ok::<_, TutaError>(stored)
         })
         .explained()?;
         // By UID: the series first, then its changed occurrences.
         let mut by_uid: BTreeMap<String, Vec<&safe_email_bridge::calendar::store::StoredEvent>> =
             BTreeMap::new();
-        for e in stored.iter().filter(|e| !e.decryption_errors) {
+        for e in &stored {
             let uid = e.event.uid.clone().unwrap_or_else(|| mail_key(&e.id));
             by_uid.entry(uid).or_default().push(e);
         }

@@ -39,7 +39,8 @@ fn role_of(access: Access) -> &'static str {
     match access {
         Access::FreeBusy => "freeBusyReader",
         Access::Read => "reader",
-        Access::ReadWrite => "writer",
+        // Offered for Tuta alone: never more here than read and write.
+        Access::ReadWrite | Access::Share => "writer",
     }
 }
 

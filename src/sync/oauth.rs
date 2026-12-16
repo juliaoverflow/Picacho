@@ -1252,6 +1252,14 @@ pub const GRAPH_FILES: &str = "https://graph.microsoft.com/Files.ReadWrite";
 /// large or scheduled message goes as there.
 pub const GRAPH_SEND_SHARED: &str = "https://graph.microsoft.com/Mail.Send.Shared";
 pub const GRAPH_MAIL_SHARED: &str = "https://graph.microsoft.com/Mail.ReadWrite.Shared";
+/// Pictures of the people in a work or school account's organization
+/// (`/users/{address}/photo`), for senders; asked only when chosen in
+/// Settings → Privacy. Needs no administrator's consent.
+pub const GRAPH_PEOPLE_PHOTOS: &str = "https://graph.microsoft.com/User.ReadBasic.All";
+/// The people a Google account's owner wrote to, kept apart from their
+/// contacts ("other contacts"), for their pictures; asked only when chosen
+/// in Settings → Privacy.
+pub const GOOGLE_OTHER_CONTACTS: &str = "https://www.googleapis.com/auth/contacts.other.readonly";
 /// Google Tasks (`sync/google/tasks.rs`); asked only when chosen.
 pub const GOOGLE_TASKS: &str = "https://www.googleapis.com/auth/tasks";
 /// Microsoft To Do through Microsoft Graph (`sync/graph/todo.rs`); asked
@@ -2135,6 +2143,8 @@ pub fn refresh(account: &Account, secret: &mut Secret) -> Result<bool> {
     }
     Ok(true)
 }
+
+pub mod dav;
 
 #[cfg(test)]
 mod tests {

@@ -1322,8 +1322,9 @@ impl MailApp {
         self.outbox_generation += 1;
         let id = self.outbox_generation;
         // Proton holds the message for the undo delay itself (its
-        // DelaySendSeconds): it goes at once, and Undo takes it back.
-        let server_undo = self.proton_holds(&composer, cx);
+        // DelaySendSeconds), Tuta for the end of it (its undo job): it goes
+        // that much sooner, and Undo takes it back.
+        let server_hold = self.server_hold(&composer, cx);
         self.outbox.push(Outgoing {
             id,
             composer,
@@ -1333,11 +1334,11 @@ impl MailApp {
         });
         // The composer is gone from where focus was: what became of it.
         announce::announce(cx, t!("compose-sending"), announce::Politeness::Polite);
-        let delay = if server_undo {
-            Duration::ZERO
-        } else {
-            Duration::from_secs(u64::from(self.compose_options.undo_send_seconds))
-        };
+        let delay = Duration::from_secs(u64::from(
+            self.compose_options
+                .undo_send_seconds
+                .saturating_sub(server_hold),
+        ));
         let timer = cx.background_executor().timer(delay);
         cx.spawn(async move |this, cx| {
             timer.await;
@@ -1371,11 +1372,7 @@ impl MailApp {
             );
             return;
         };
-        let server_undo = if self.proton_holds(&composer, cx) {
-            self.compose_options.undo_send_seconds
-        } else {
-            0
-        };
+        let server_undo = self.server_hold(&composer, cx);
         let draft = Draft {
             account: a.id.clone(),
             server_undo,
@@ -1419,9 +1416,11 @@ impl MailApp {
                 match (result, gone) {
                     (Ok(_), _)
                         if server_undo > 0
-                            && crate::manage::backend::proton_extras::held(&draft_id).is_some() =>
+                            && (crate::manage::backend::proton_extras::held(&draft_id)
+                                .is_some()
+                                || crate::manage::backend::tuta_send::held(&draft_id)) =>
                     {
-                        this.held_by_proton(id, server_undo, cx);
+                        this.held_by_server(id, server_undo, cx);
                     }
                     (Ok(notes), _) => {
                         // Sent as an alias: its routed addresses are known now.
@@ -1955,21 +1954,22 @@ impl MailApp {
         self.restore_composer(out, cx);
     }
 
-    /// Whether the message in `composer` goes through Proton, which holds
-    /// it for the undo delay.
-    fn proton_holds(&self, composer: &Entity<Composer>, cx: &App) -> bool {
+    /// How long of the undo delay the service the message in `composer`
+    /// goes through holds it for, in seconds: Proton all of it, Tuta the
+    /// end of it (as long as its undo job holds mail), others none.
+    pub(super) fn server_hold(&self, composer: &Entity<Composer>, cx: &App) -> u32 {
         let account = &composer.read(cx).draft.account;
-        self.compose_options.undo_send_seconds > 0
-            && self
-                .accounts
-                .iter()
-                .find(|a| &a.id == account)
-                .is_some_and(|a| a.provider == Provider::Proton)
+        let seconds = self.compose_options.undo_send_seconds;
+        match self.accounts.iter().find(|a| &a.id == account) {
+            Some(a) if a.provider == Provider::Proton => seconds,
+            Some(a) if a.tuta() => seconds.min(crate::sync::tuta::sending::UNDO_SECONDS),
+            _ => 0,
+        }
     }
 
-    /// A message Proton sent and holds for `seconds`: Undo is offered until
-    /// then, and it's said to be sent after.
-    fn held_by_proton(&mut self, id: u64, seconds: u32, cx: &mut Context<Self>) {
+    /// A message Proton or Tuta sent and holds for `seconds`: Undo is
+    /// offered until then, and it's said to be sent after.
+    fn held_by_server(&mut self, id: u64, seconds: u32, cx: &mut Context<Self>) {
         let Some(out) = self.outbox.iter_mut().find(|o| o.id == id) else {
             return;
         };
@@ -1998,13 +1998,13 @@ impl MailApp {
             return;
         };
         if self.outbox[i].held_until.is_some() {
-            // Taken back from Proton first; the composer comes back once
-            // it is.
+            // Taken back from Proton or Tuta first; the composer comes
+            // back once it is.
             self.outbox[i].delivering = true;
             let draft = self.outbox[i].composer.read(cx).draft.id.clone();
             self.task(
                 cx,
-                move |b| b.proton_undo_send(&draft),
+                move |b| b.undo_held_send(&draft),
                 move |this, result, cx| {
                     let Some(i) = this.outbox.iter().position(|o| o.id == id) else {
                         return;

@@ -1236,7 +1236,11 @@ fn the_overview_shows_the_calendars_next_events_and_the_inboxs_activity(cx: &mut
         // The demo mail counts too: at least what was added here.
         assert!(a.this_week >= 3);
         assert!(a.days[ACTIVITY_DAYS_FOR_TESTS - 1] >= 2, "today's");
-        assert!(a.senders.iter().any(|(name, n)| name == "ana" && *n == 2));
+        assert!(
+            a.senders
+                .iter()
+                .any(|(name, n, _)| name == "ana" && *n == 2)
+        );
     });
     // An event opens the Calendar.
     click(cx, "overview-event-0");

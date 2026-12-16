@@ -121,6 +121,8 @@ const NOT_BACKED_UP: &[&str] = &[
     // Fetched again: senders' logos.
     "bimi_logos",
     "bimi_marks",
+    "sender_pictures",
+    "sender_icons",
     // The app lock is this computer's (its biometrics, its tries).
     "app_lock",
     // The commands rules may run here: a backup's rules ask again.

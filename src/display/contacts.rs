@@ -220,6 +220,8 @@ impl MailApp {
                                 "account"
                             } else if directory.as_ref().is_some_and(|d| d.kerberos) {
                                 "kerberos"
+                            } else if server.bearer {
+                                "browser"
                             } else if server.user.is_empty() {
                                 "anonymous"
                             } else {
@@ -261,6 +263,9 @@ impl MailApp {
                 // A directory is read-only: no books to make or rename.
                 .when_some(directory.as_ref(), |rows, dir| {
                     rows.row(self.ldap_rows("", dir, cx))
+                })
+                .when_some(self.carddav_directory_row("", &server, cx), |rows, row| {
+                    rows.row(row)
                 })
                 .when(directory.is_none(), |rows| {
                     rows.row(
@@ -339,21 +344,36 @@ impl MailApp {
                     ))
                     .children(self.contacts_kerberos_switch(cx))
                     .child(
-                        div().flex().child(
-                            self.button(
-                                "contacts-connect",
-                                if busy {
-                                    t!("contacts-connecting")
-                                } else {
-                                    t!("contacts-connect")
-                                },
-                                "plus",
-                                Action::ConnectContacts,
-                                true,
-                                cx,
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                self.button(
+                                    "contacts-connect",
+                                    if busy {
+                                        t!("contacts-connecting")
+                                    } else {
+                                        t!("contacts-connect")
+                                    },
+                                    "plus",
+                                    Action::ConnectContacts,
+                                    true,
+                                    cx,
+                                )
+                                .when(busy, |d| d.opacity(0.6)),
                             )
-                            .when(busy, |d| d.opacity(0.6)),
-                        ),
+                            .child(
+                                self.button(
+                                    "contacts-connect-browser",
+                                    t!("contacts-sign-in-with-browser"),
+                                    "",
+                                    Action::ConnectContactsInBrowser,
+                                    false,
+                                    cx,
+                                )
+                                .when(busy, |d| d.opacity(0.6)),
+                            ),
                     ),
             )
         };
@@ -403,6 +423,14 @@ impl MailApp {
                         t!("contacts-export-ldif"),
                         "download",
                         Action::ExportContactsLdif,
+                        false,
+                        cx,
+                    ))
+                    .child(self.button(
+                        "contacts-export-vcard21",
+                        t!("contacts-export-vcard21"),
+                        "download",
+                        Action::ExportContactsVcard21,
                         false,
                         cx,
                     ))
@@ -602,6 +630,9 @@ impl MailApp {
             if let Some(dir) = &server.ldap {
                 rows = rows.row(self.ldap_rows(&id, dir, cx));
             }
+            if let Some(row) = self.carddav_directory_row(&id, &server, cx) {
+                rows = rows.row(row);
+            }
         }
         if first {
             let labelled = |text: &'static str, id: &'static str, input: &Entity<InputState>| {
@@ -653,21 +684,36 @@ impl MailApp {
                     ))
                     .children(self.contacts_kerberos_switch(cx))
                     .child(
-                        div().flex().child(
-                            self.button(
-                                "contacts-connect",
-                                if busy {
-                                    t!("contacts-connecting")
-                                } else {
-                                    t!("contacts-add-address-books")
-                                },
-                                "plus",
-                                Action::ConnectContacts,
-                                false,
-                                cx,
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                self.button(
+                                    "contacts-connect",
+                                    if busy {
+                                        t!("contacts-connecting")
+                                    } else {
+                                        t!("contacts-add-address-books")
+                                    },
+                                    "plus",
+                                    Action::ConnectContacts,
+                                    false,
+                                    cx,
+                                )
+                                .when(busy, |d| d.opacity(0.6)),
                             )
-                            .when(busy, |d| d.opacity(0.6)),
-                        ),
+                            .child(
+                                self.button(
+                                    "contacts-connect-browser",
+                                    t!("contacts-sign-in-with-browser"),
+                                    "",
+                                    Action::ConnectContactsInBrowser,
+                                    false,
+                                    cx,
+                                )
+                                .when(busy, |d| d.opacity(0.6)),
+                            ),
                     ),
             );
         }
@@ -712,6 +758,27 @@ impl MailApp {
                     Ok(t!("contacts-read-contacts", n = n))
                 });
             }
+            Action::ConnectContactsInBrowser => {
+                let url = self.contacts_url.read(cx).value().trim().to_owned();
+                if url.is_empty() {
+                    self.contacts_error = Some(t!("contacts-write-the-servers-address").into());
+                    cx.notify();
+                    return;
+                }
+                let user = self.contacts_user.read(cx).value().trim().to_owned();
+                let another = self.backend.primary_contacts_server().is_some();
+                self.contacts_run(cx, move |b| {
+                    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    let n = if another {
+                        b.add_contacts_source(|| {
+                            b.connect_contacts_in_browser(&url, &user, cancel)
+                        })?
+                    } else {
+                        b.connect_contacts_in_browser(&url, &user, cancel)?
+                    };
+                    Ok(t!("contacts-read-contacts", n = n))
+                });
+            }
             Action::SyncContacts => {
                 self.contacts_run(cx, |b| {
                     b.sync_contacts()
@@ -749,16 +816,26 @@ impl MailApp {
                 })
                 .detach();
             }
-            Action::ExportContacts | Action::ExportContactsCsv | Action::ExportContactsLdif => {
+            Action::ExportContacts
+            | Action::ExportContactsCsv
+            | Action::ExportContactsLdif
+            | Action::ExportContactsVcard21 => {
+                use crate::sync::carddav::files::Format;
                 let start = self.save_start();
                 let name = match action {
                     Action::ExportContactsCsv => t!("contacts-contacts-csv"),
                     Action::ExportContactsLdif => t!("contacts-contacts-ldif"),
                     _ => t!("contacts-contacts-vcf"),
                 };
+                // vCard 2.1 whatever the file is named; the others by its name.
+                let v21 = matches!(action, Action::ExportContactsVcard21);
                 self.ask_save_file(start, name, cx, move |this, mut target, cx| {
                     this.contacts_run(cx, move |b| {
-                        let n = b.export_contacts(target.path())?;
+                        let n = if v21 {
+                            b.export_contacts_as(target.path(), Format::VCard21)?
+                        } else {
+                            b.export_contacts(target.path())?
+                        };
                         target.commit()?;
                         Ok(t!("contacts-exported-contacts", n = n))
                     });
@@ -899,6 +976,19 @@ impl MailApp {
                     Ok(t!("contacts-renamed-the-address-book", name = name))
                 });
             }
+            Action::TutaListInvitation(id, accept) => {
+                self.contacts_run(cx, move |b| {
+                    b.answer_tuta_list_invitation(&id, accept)?;
+                    Ok(if accept {
+                        t!("contacts-tuta-list-accepted")
+                    } else {
+                        t!("tuta-calendars-declined")
+                    }
+                    .to_owned())
+                });
+                // Read again: the accepted list is one to share on.
+                self.address_books = None;
+            }
             Action::DeleteAddressBook(href) => {
                 if let Some(books) = &mut self.address_books {
                     books.retain(|b| b.0 != href);
@@ -935,13 +1025,17 @@ impl MailApp {
                     .into_iter()
                     .find(|c| !uid.is_empty() && c.uid == uid)
                     .unwrap_or_default();
+                crate::sync::carddav::upgrade(&mut card);
                 card.name = value(self.contact_name.get(w, cx), cx);
-                // A value a field, as written.
-                card.emails = self.contact_emails.values(cx);
-                card.phones = self.contact_phones.values(cx);
+                // A value a field, as written, its labels before it.
+                (card.emails, card.email_types) =
+                    contact_fields::read_typed_rows(self.contact_emails.values(cx));
+                (card.phones, card.phone_types) =
+                    contact_fields::read_typed_rows(self.contact_phones.values(cx));
                 card.org = value(self.contact_org.get(w, cx), cx).trim().to_owned();
                 card.note = value(self.contact_note.get(w, cx), cx).trim().to_owned();
-                card.addresses = self.contact_addresses.values(cx);
+                (card.addresses, card.address_types) =
+                    contact_fields::read_typed_rows(self.contact_addresses.values(cx));
                 card.birthday = value(self.contact_birthday.get(w, cx), cx)
                     .trim()
                     .to_owned();
@@ -987,20 +1081,34 @@ impl MailApp {
                     .trim()
                     .to_owned();
                 card.contact_uris = self.contact_uris.values(cx);
-                // A group's members, by address: the UIDs of those people.
+                if let Err(e) = self.read_contact_extras(&mut card, w, cx) {
+                    self.contacts_error = Some(e);
+                    cx.notify();
+                    return;
+                }
+                // A group's members, by address: the UIDs of those people,
+                // and an address of no one's as a `mailto:` (RFC 6350
+                // §6.6.5). Tuta's contact lists hold addresses: each as
+                // typed.
                 let members = self.contact_members.values(cx);
+                let tuta_list = crate::sync::tuta::lists::list_group(&card.href).is_some();
                 if !members.is_empty() || card.group {
                     let all = self.backend.contacts();
-                    card.group = !members.is_empty();
+                    card.group = !members.is_empty() || tuta_list;
                     card.members = members
                         .iter()
                         .filter_map(|m| {
+                            let address = crate::sync::tuta::lists::clean_address(m);
+                            if tuta_list && let Some(a) = &address {
+                                return Some(format!("mailto:{a}"));
+                            }
                             all.iter()
                                 .find(|c| {
                                     c.emails.iter().any(|e| e.eq_ignore_ascii_case(m))
                                         || c.name.eq_ignore_ascii_case(m)
                                 })
                                 .map(|c| c.uid.clone())
+                                .or_else(|| address.map(|a| format!("mailto:{a}")))
                         })
                         .collect();
                 }
@@ -1084,6 +1192,27 @@ impl MailApp {
             ))
     }
 
+    /// A CardDAV server's directories (`carddav::directory`): whether
+    /// they're asked as recipients are typed. None without one.
+    fn carddav_directory_row(
+        &self,
+        id: &str,
+        server: &crate::sync::carddav::Server,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        (server.ldap.is_none() && !server.directories.is_empty()).then(|| {
+            let live = !server.directory_quiet;
+            self.switch_setting(
+                t!("contacts-ldap-live"),
+                t!("contacts-ldap-live-hint"),
+                format!("contacts-carddav-live-{id}"),
+                live,
+                Action::LdapLive(id.to_owned(), !live),
+                cx,
+            )
+        })
+    }
+
     /// How many of directory `id`'s people are kept for offline use, as
     /// a choice.
     fn ldap_offline_row(&self, id: &str, offline: u32, cx: &Context<Self>) -> Div {
@@ -1130,9 +1259,12 @@ impl MailApp {
                 .into_any_element();
         };
         let shares = self.backend.shares_address_books();
+        // Tuta shares its contact lists, never its contacts.
+        let tuta = !server.tuta_account.is_empty();
         let mut list = div().id("address-books").flex().flex_col().gap_2();
         for (href, name, writable) in books {
             let default = server.book == *href;
+            let shares = shares && (!tuta || crate::sync::tuta::lists::list_group(href).is_some());
             list = list.child(
                 div()
                     .flex()
@@ -1142,13 +1274,31 @@ impl MailApp {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_size(c.ts(13.))
-                            .child(if default {
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().text_size(c.ts(13.)).child(if default {
                                 t!("contacts-new-contacts-go-here", name = name)
                             } else {
                                 name.clone()
-                            }),
+                            }))
+                            // What its owner says it's for (RFC 6352 §6.2.1).
+                            .children(
+                                server
+                                    .books
+                                    .get(href)
+                                    .map(|l| l.description.as_str())
+                                    .filter(|d| !d.is_empty())
+                                    .map(|d| {
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "address-book-description-{href}"
+                                            )))
+                                            .truncate()
+                                            .text_size(c.ts(11.5))
+                                            .text_color(rgb(c.muted))
+                                            .child(d.to_owned())
+                                    }),
+                            ),
                     )
                     .when(*writable && shares, |d| {
                         d.child(self.button(
@@ -1196,6 +1346,10 @@ impl MailApp {
             );
             list = list.children(self.sharing_panel(sharing::ShareKind::AddressBook, href, cx));
         }
+        if tuta {
+            list = list.child(self.tuta_list_invitations_view(cx));
+        }
+        list = list.children(self.dav_book_invitations_view(cx));
         let storage = self.contacts_quota.map(|(used, left)| {
             let mb = |b: u64| b as f64 / 1_048_576.0;
             t!(
@@ -1217,7 +1371,78 @@ impl MailApp {
         )
         .into_any_element()
     }
-    fn contacts_run(
+    /// Tuta: what's shared, and the invitations to other people's contact
+    /// lists, each to accept or decline.
+    fn tuta_list_invitations_view(&self, cx: &Context<Self>) -> Div {
+        let c = self.colors();
+        let muted = |text: String| {
+            div()
+                .text_size(c.ts(12.))
+                .text_color(rgb(c.muted))
+                .child(text)
+        };
+        let mut out = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(muted(t!("contacts-tuta-shares-lists").to_owned()));
+        let invitations = self.backend.tuta_list_invitations();
+        if invitations.is_empty() {
+            return out;
+        }
+        out = out.child(
+            div()
+                .text_size(c.ts(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(t!("contacts-tuta-list-invitations")),
+        );
+        for (i, inv) in invitations.into_iter().enumerate() {
+            out = out.child(
+                div()
+                    .id(SharedString::from(format!("tuta-list-invitation-{i}")))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().text_size(c.ts(13.)).child(t!(
+                        "tuta-calendars-invitation",
+                        name = inv.name.clone(),
+                        from = inv.from.clone()
+                    )))
+                    .when(inv.address != inv.from, |d| {
+                        d.child(muted(inv.address.clone()))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(muted(t!(
+                                "tuta-calendars-invitation-access",
+                                access = sharing::access_label(inv.access)
+                            )))
+                            .child(self.button(
+                                format!("tuta-list-accept-{i}"),
+                                t!("tuta-calendars-accept"),
+                                "check",
+                                Action::TutaListInvitation(inv.id.clone(), true),
+                                false,
+                                cx,
+                            ))
+                            .child(self.button(
+                                format!("tuta-list-decline-{i}"),
+                                t!("tuta-calendars-decline"),
+                                "",
+                                Action::TutaListInvitation(inv.id.clone(), false),
+                                false,
+                                cx,
+                            )),
+                    ),
+            );
+        }
+        out
+    }
+    pub(super) fn contacts_run(
         &mut self,
         cx: &mut Context<Self>,
         job: impl FnOnce(Arc<Backend>) -> anyhow::Result<String> + Send + 'static,
@@ -1260,7 +1485,8 @@ impl MailApp {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let card = card.unwrap_or_default();
+        let mut card = card.unwrap_or_default();
+        crate::sync::carddav::upgrade(&mut card);
         for (input, text) in [
             (&self.contact_name, card.name.clone()),
             (&self.contact_org, card.org.clone()),
@@ -1282,7 +1508,12 @@ impl MailApp {
             card.members
                 .iter()
                 .filter_map(|uid| {
-                    let c = all.iter().find(|c| &c.uid == uid)?;
+                    let Some(c) = all.iter().find(|c| &c.uid == uid) else {
+                        return uid
+                            .get(..7)
+                            .filter(|p| p.eq_ignore_ascii_case("mailto:"))
+                            .map(|_| uid[7..].to_owned());
+                    };
                     c.emails.first().cloned().or_else(|| Some(c.name.clone()))
                 })
                 .collect()
@@ -1292,10 +1523,22 @@ impl MailApp {
             .iter()
             .map(|(service, profile)| write_social(service, profile));
         let links = card.urls.iter().chain(&card.impps).cloned();
-        self.contact_emails.set_values(card.emails.clone(), w, cx);
-        self.contact_phones.set_values(card.phones.clone(), w, cx);
-        self.contact_addresses
-            .set_values(card.addresses.clone(), w, cx);
+        let emails = card
+            .emails
+            .iter()
+            .map(|e| contact_fields::write_labelled(card.email_types_of(e), e));
+        self.contact_emails.set_values(emails, w, cx);
+        let phones = card
+            .phones
+            .iter()
+            .map(|p| contact_fields::write_labelled(card.phone_types_of(p), p));
+        self.contact_phones.set_values(phones, w, cx);
+        let addresses = card
+            .addresses
+            .iter()
+            .map(|a| contact_fields::write_labelled(card.address_types_of(a), a));
+        self.contact_addresses.set_values(addresses, w, cx);
+        self.show_contact_extras(&card, w, cx);
         self.contact_nicknames
             .set_values(card.nicknames.clone(), w, cx);
         self.contact_links.set_values(links, w, cx);
@@ -1453,11 +1696,16 @@ impl MailApp {
             .flex()
             .flex_col()
             .gap_4()
+            .children(self.item_lock_note(super::event_server::Editor::Contact))
+            // The contact's server's other address books: shown in, or
+            // copied to.
+            .children(self.item_server_rows(super::event_server::Editor::Contact, cx))
             .child(labelled(
                 t!("contacts-name"),
                 "contact-name",
                 self.contact_name.shown(cx),
             ))
+            .child(multi(MultiField::ContactAltNames, t!("contacts-alt-names")))
             .children(self.contact_book_row(uid, cx))
             .child(multi(
                 MultiField::ContactEmails,
@@ -1469,6 +1717,12 @@ impl MailApp {
                 MultiField::ContactPhones,
                 t!("contacts-phone-numbers"),
             ))
+            .child(
+                div()
+                    .text_size(c.ts(11.5))
+                    .text_color(rgb(c.muted))
+                    .child(t!("contacts-labels-hint")),
+            )
             .child(pair(
                 labelled(
                     t!("contacts-organization"),
@@ -1537,6 +1791,7 @@ impl MailApp {
                 "contact-death-date",
                 self.contact_death_date.shown(cx),
             ))
+            .child(self.contact_extras_rows(busy, cx))
             .child(labelled(
                 t!("contacts-note"),
                 "contact-note",
@@ -2199,16 +2454,14 @@ fn photo_key(photo: &str) -> u64 {
     h.finish()
 }
 
-/// A contact's embedded photo (a `data:` URI) as a square avatar to draw,
-/// where it decodes.
-fn photo_avatar(photo: &str) -> Option<Arc<RenderImage>> {
-    let bytes = crate::sync::carddav::photo_data(photo)?;
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(&bytes))
+/// A contact's photo's bytes as a square avatar to draw, where they
+/// decode.
+fn photo_avatar(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
     reader.limits(super::tools::preview_limits());
     let image = reader.decode().ok()?;
-    drop(bytes);
     let image = image.resize_to_fill(
         PHOTO_SIDE,
         PHOTO_SIDE,
@@ -2248,10 +2501,22 @@ impl MailApp {
         drop(photos);
         let uid = card.uid.clone();
         let photo = card.photo.clone();
+        // One given by address is fetched on threads of its own first.
+        let fetching = self.backend.fetch_contact_photo(&photo);
         cx.spawn(async move |this, cx| {
-            let decoding = cx
-                .background_executor()
-                .spawn(async move { photo_avatar(&photo) });
+            let remote = match fetching {
+                Some(fetching) => match fetching.await {
+                    Ok(Some(bytes)) => Some(bytes),
+                    _ => return,
+                },
+                None => None,
+            };
+            let decoding = cx.background_executor().spawn(async move {
+                match remote {
+                    Some(bytes) => photo_avatar(&bytes),
+                    None => photo_avatar(&crate::sync::carddav::photo_data(&photo)?),
+                }
+            });
             let Some(image) = decoding.await else {
                 return;
             };
@@ -2305,6 +2570,55 @@ impl MailApp {
 mod tests {
     use super::*;
     use std::prelude::v1::test;
+
+    /// A Tuta contact list's members are addresses: shown as they are,
+    /// and kept as typed when saved, contact or not.
+    #[gpui::test]
+    fn contact_list_members_stay_addresses(cx: &mut gpui::TestAppContext) {
+        use super::super::tests::{act, frame, open, store};
+        let (view, cx) = open(store(), cx);
+        view.update(cx, |this, _| {
+            this.backend
+                .save_contact(crate::sync::carddav::Card {
+                    uid: "ana".into(),
+                    name: "Ana".into(),
+                    emails: vec!["ana@home.example".into(), "ana@work.example".into()],
+                    ..Default::default()
+                })
+                .unwrap();
+            this.backend
+                .save_contact(crate::sync::tuta::lists::list_card(
+                    "grp",
+                    "Team",
+                    &["ana@work.example".into(), "cy@example.org".into()],
+                ))
+                .unwrap();
+        });
+        act(&view, Action::EditContact("tuta-list-grp".into()), cx);
+        frame(cx);
+        view.update(cx, |this, cx| {
+            assert_eq!(
+                this.contact_members.values(cx),
+                ["ana@work.example", "cy@example.org"]
+            );
+        });
+        act(&view, Action::SaveContact, cx);
+        cx.run_until_parked();
+        view.update(cx, |this, _| {
+            let list = this
+                .backend
+                .contacts()
+                .into_iter()
+                .find(|c| c.href == "tuta-list:grp")
+                .unwrap();
+            assert!(list.group);
+            assert_eq!(
+                list.members,
+                ["mailto:ana@work.example", "mailto:cy@example.org"],
+                "not Ana's first address"
+            );
+        });
+    }
 
     #[test]
     fn social_profiles_read_as_written() {

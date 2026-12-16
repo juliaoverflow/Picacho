@@ -37,6 +37,10 @@ const SNIPPET: usize = 220;
 const MOST_BACKLINKS: usize = 20;
 /// How long typing pauses before Link To… searches.
 const LINK_PAUSE: Duration = Duration::from_millis(150);
+/// A repeating note's entries listed: the last ones up to now, and the
+/// next ones.
+const SHOWN_ENTRIES_BEFORE: usize = 6;
+const SHOWN_ENTRIES_AFTER: usize = 2;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum NoteAction {
@@ -46,6 +50,9 @@ pub(super) enum NoteAction {
     New,
     /// Opens the editor on a note: (notebook, UID).
     Edit(String, String),
+    /// Opens the editor on one entry of a repeating note: (notebook, UID,
+    /// the entry's RECURRENCE-ID).
+    EditEntry(String, String, i64),
     /// The notebook the edited note goes to (its id).
     Target(String),
     Save,
@@ -120,6 +127,8 @@ pub(super) enum NotebookNaming {
 pub(super) enum NoteEditing {
     New,
     Note(String, String),
+    /// One entry of a repeating note: (notebook, UID, its RECURRENCE-ID).
+    Entry(String, String, i64),
 }
 
 pub(super) struct NotesView {
@@ -143,6 +152,9 @@ pub(super) struct NotesView {
     pub(super) link_found: Option<std::rc::Rc<everywhere::Found>>,
     link_search: u64,
     pub(super) editing: Option<NoteEditing>,
+    /// The rule and entries of the repeating note being edited, read when
+    /// it opened (`Backend::note_entries`).
+    pub(super) entries: Option<(String, Vec<model::NoteEntry>)>,
     /// The notebook the edited note goes to, and its link.
     pub(super) target: String,
     pub(super) url: String,
@@ -213,6 +225,7 @@ impl NotesView {
             link_found: None,
             link_search: 0,
             editing: None,
+            entries: None,
             target: String::new(),
             url: String::new(),
             naming: None,
@@ -368,6 +381,7 @@ impl MailApp {
                     .filter(|id| self.backend.notebook(id).is_some_and(|nb| nb.writable))
                     .unwrap_or_else(|| self.backend.default_notebook());
                 self.notes.error = None;
+                self.notes.entries = None;
                 self.notes.editing = Some(NoteEditing::New);
             }
             NoteAction::Edit(notebook, uid) => {
@@ -386,7 +400,43 @@ impl MailApp {
                 self.notes.url = n.journal.url.clone();
                 self.notes.target = notebook.clone();
                 self.notes.error = None;
+                self.notes.entries = crate::manage::backend::Backend::note_entries(
+                    &n,
+                    chrono::Utc::now().timestamp(),
+                );
                 self.notes.editing = Some(NoteEditing::Note(notebook, uid));
+            }
+            NoteAction::EditEntry(notebook, uid, at) => {
+                if self.notes.editing != Some(NoteEditing::Entry(notebook.clone(), uid.clone(), at))
+                {
+                    self.keep_open_note(w, cx);
+                }
+                let Some(n) = self.backend.user_note(&notebook, &uid) else {
+                    return;
+                };
+                let entries = crate::manage::backend::Backend::note_entries(
+                    &n,
+                    chrono::Utc::now().timestamp(),
+                );
+                let Some(entry) = entries
+                    .as_ref()
+                    .and_then(|(_, all)| all.iter().find(|e| e.at == at))
+                    .cloned()
+                else {
+                    return;
+                };
+                Self::set(&self.notes.title, entry.summary.clone(), w, cx);
+                self.load_note_text(entry.description.clone(), cx);
+                // An entry's tags, link and notebook are the note's.
+                let tags = n.journal.categories.join(", ");
+                Self::set(&self.notes.tags, tags.clone(), w, cx);
+                self.notes.loaded_title = entry.summary;
+                self.notes.loaded_tags = tags;
+                self.notes.url = n.journal.url.clone();
+                self.notes.target = notebook.clone();
+                self.notes.error = None;
+                self.notes.entries = entries;
+                self.notes.editing = Some(NoteEditing::Entry(notebook, uid, at));
             }
             NoteAction::Target(id) => self.notes.target = id,
             NoteAction::Cancel => {
@@ -409,6 +459,9 @@ impl MailApp {
                 let saved = match &editing {
                     NoteEditing::New => self.backend.add_user_note(&draft),
                     NoteEditing::Note(nb, uid) => self.backend.edit_user_note(nb, uid, &draft),
+                    NoteEditing::Entry(nb, uid, at) => {
+                        self.backend.edit_note_entry(nb, uid, *at, &draft)
+                    }
                 };
                 match saved {
                     Ok(n) => {
@@ -1310,6 +1363,7 @@ impl MailApp {
                 .aria_label(match editing {
                     NoteEditing::New => t!("notes-new-note"),
                     NoteEditing::Note(..) => t!("notes-edit-note"),
+                    NoteEditing::Entry(..) => t!("notes-edit-entry"),
                 })
                 .p_3()
                 .flex()
@@ -1319,12 +1373,16 @@ impl MailApp {
                 .border_1()
                 .border_color(rgb(c.border))
                 .bg(rgb(c.raised))
+                .children(self.item_lock_note(super::event_server::Editor::Note))
                 .child(
                     div()
                         .id("notes-editor-title")
                         .debug_selector(|| "notes-editor-title".into())
                         .child(field(Input::new(&self.notes.title), c, false)),
                 )
+                // The note's server's other notebooks: shown in, or copied to.
+                .children(self.item_server_rows(super::event_server::Editor::Note, cx))
+                .children(self.note_entries_row(&editing, cx))
                 .child(self.note_toolbar(cx))
                 .children(self.caret_link(cx))
                 .children(self.link_picker(cx))
@@ -1401,7 +1459,7 @@ impl MailApp {
                         .when_some(
                             match &editing {
                                 NoteEditing::Note(nb, uid) => Some((nb.clone(), uid.clone())),
-                                NoteEditing::New => None,
+                                NoteEditing::New | NoteEditing::Entry(..) => None,
                             },
                             |d, (nb, uid)| {
                                 d.child(self.button(
@@ -1616,6 +1674,86 @@ pub(super) fn linked_icon(url: &str) -> &'static str {
 
 impl MailApp {
     /// The note editor's formatting buttons, and Link To….
+    /// A repeating note's rule and entries (the last ones up to now and the
+    /// next), each opening it alone; on an entry, the way back to the
+    /// whole note.
+    fn note_entries_row(&self, editing: &NoteEditing, cx: &Context<Self>) -> Option<AnyElement> {
+        let (nb, uid, open) = match editing {
+            NoteEditing::Note(nb, uid) => (nb, uid, None),
+            NoteEditing::Entry(nb, uid, at) => (nb, uid, Some(*at)),
+            NoteEditing::New => return None,
+        };
+        let (rule, entries) = self.notes.entries.as_ref()?;
+        let c = self.colors();
+        let act = |a: NoteAction| Action::Notes(a);
+        let repeats = match crate::sync::ical::Rule::parse(rule) {
+            Some(r) if crate::sync::ical::Rule::understood(rule) => r.describe(),
+            _ if rule.is_empty() => t!("notes-repeats-on-dates").to_owned(),
+            _ => t!("calendar-yes-on-a-schedule-of-its").to_owned(),
+        };
+        let now = chrono::Utc::now().timestamp();
+        let past = entries.iter().filter(|e| e.at <= now).count();
+        let shown = &entries[past.saturating_sub(SHOWN_ENTRIES_BEFORE)
+            ..(past + SHOWN_ENTRIES_AFTER).min(entries.len())];
+        let day = |e: &model::NoteEntry| {
+            let at = chrono::DateTime::from_timestamp(e.at, 0).unwrap_or_default();
+            let text = if e.all_day {
+                at.local(t!("dates-weekday-month-day"))
+            } else {
+                at.with_timezone(&chrono::Local)
+                    .local(t!("dates-weekday-month-day-time"))
+            };
+            if e.changed {
+                t!("notes-entry-written", date = text)
+            } else {
+                text
+            }
+        };
+        let mut links = div().flex().flex_wrap().gap_2();
+        for e in shown {
+            let label = day(e);
+            links = links.child(if open == Some(e.at) {
+                div()
+                    .text_size(c.ts(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(label)
+                    .into_any_element()
+            } else {
+                self.link(
+                    &format!("notes-entry-{}", e.at),
+                    &label,
+                    act(NoteAction::EditEntry(nb.clone(), uid.clone(), e.at)),
+                    cx,
+                )
+                .into_any_element()
+            });
+        }
+        if open.is_some() {
+            links = links.child(self.link(
+                "notes-entry-whole",
+                t!("notes-whole-note"),
+                act(NoteAction::Edit(nb.clone(), uid.clone())),
+                cx,
+            ));
+        }
+        Some(
+            div()
+                .id("notes-entries")
+                .debug_selector(|| "notes-entries".into())
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(c.ts(12.))
+                        .text_color(rgb(c.muted))
+                        .child(t!("notes-repeats", rule = repeats)),
+                )
+                .child(links)
+                .into_any_element(),
+        )
+    }
+
     fn note_toolbar(&self, cx: &Context<Self>) -> Stateful<Div> {
         let c = self.colors();
         let active = self.notes.editor.read(cx).active();
@@ -1842,7 +1980,9 @@ impl MailApp {
                 })
                 .collect();
         let back: Vec<&links::NoteRef> = match editing {
-            NoteEditing::Note(_, uid) => index.linking(&[Linked::Note(uid.clone())]),
+            NoteEditing::Note(_, uid) | NoteEditing::Entry(_, uid, _) => {
+                index.linking(&[Linked::Note(uid.clone())])
+            }
             NoteEditing::New => Vec::new(),
         };
         if out.is_empty() && back.is_empty() && titled.is_empty() {

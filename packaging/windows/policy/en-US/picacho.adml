@@ -27,9 +27,9 @@ Disabled or not configured: each person chooses in Settings → Privacy.</string
       <string id="ModelServersLoopback">This computer only</string>
       <string id="ModelServersNetwork">This computer and private networks</string>
       <string id="DisableCloudStorage">Turn off cloud storage for large attachments</string>
-      <string id="DisableCloudStorage_Explain">Enabled: large attachments are never shared as links from cloud storage (Nextcloud, WebDAV, Google Drive, OneDrive, Proton Drive, Dropbox, S3, iCloud Drive), and backups don't go there.</string>
+      <string id="DisableCloudStorage_Explain">Enabled: large attachments are never shared as links from cloud storage (Nextcloud, WebDAV, Google Drive, OneDrive, Proton Drive, Tuta Drive, Dropbox, S3, iCloud Drive), and backups don't go there.</string>
       <string id="AllowedCloudStorage">Cloud storages allowed for large attachments</string>
-      <string id="AllowedCloudStorage_Explain">Only the cloud storages listed are offered for large attachments and backups. Names: nextcloud, webdav, google_drive, onedrive, proton_drive, dropbox, s3, icloud_drive. An empty list allows none.</string>
+      <string id="AllowedCloudStorage_Explain">Only the cloud storages listed are offered for large attachments and backups. Names: nextcloud, webdav, google_drive, onedrive, proton_drive, tuta_drive, dropbox, s3, icloud_drive. An empty list allows none.</string>
       <string id="DisableCliAutomation">Turn off the command line's access to mail</string>
       <string id="DisableCliAutomation_Explain">Enabled: the command line (picacho unread, search, sync, compose) answers nothing about mail. picacho lock and picacho capabilities still work.</string>
       <string id="DisableMcp">Turn off AI agents' access to mail</string>

@@ -83,6 +83,12 @@ pub struct QueuedChange {
     pub email_state: Option<String>,
 }
 
+/// Where the messages an IMAP replay changed are kept between runs
+/// (`mailbox:validity:uid`), until its queue is empty.
+pub(super) fn replayed_key(account: &str) -> String {
+    format!("offline_replayed:{account}")
+}
+
 /// A queued change's replay, sent conditionally (UNCHANGEDSINCE): how
 /// far the cache had seen its mailboxes when it was made, and the
 /// messages the replay changed already (`mailbox:validity:uid`).
@@ -1038,22 +1044,52 @@ impl Backend {
     /// Stops (keeping the rest) if the connection fails again; drops
     /// changes the server can't take any more. Callers hold the lock.
     pub(super) fn replay_offline(&self, c: &mut Connection, a: &Account) -> Result<()> {
-        // Messages this replay changed already: their HIGHESTMODSEQ is past
-        // what a later change saw, by this replay's own doing.
-        let mut ours = std::collections::HashSet::new();
-        self.replay_queue(&a.id, Some(a), |row| match row {
-            Queued::Change(q) => self.change_remote_since(
-                c,
-                a,
-                &q.mails,
-                q.change.clone(),
-                Some(Since {
-                    seen: &q.seen,
-                    ours: &mut ours,
-                }),
-            ),
+        // Messages replaying this queue changed already: their
+        // HIGHESTMODSEQ is past what a later change saw, by the replay's
+        // own doing. Kept until the queue is empty, so a replay cut short
+        // (the connection dropped, Picacho quit) resumes knowing them.
+        let key = replayed_key(&a.id);
+        let mut ours: std::collections::HashSet<String> = self
+            .store
+            .preference(&key)
+            .and_then(|v| serde_json::from_str(&v).ok())
+            .unwrap_or_default();
+        let result = self.replay_queue(&a.id, Some(a), |row| match row {
+            Queued::Change(q) => {
+                let before = ours.len();
+                let result = self.change_remote_since(
+                    c,
+                    a,
+                    &q.mails,
+                    q.change.clone(),
+                    Some(Since {
+                        seen: &q.seen,
+                        ours: &mut ours,
+                    }),
+                );
+                if ours.len() != before {
+                    self.keep_replayed(&key, &ours)?;
+                }
+                result
+            }
             Queued::Action(q) => self.apply_action_imap(c, a, &q.action),
-        })
+        });
+        // Drained: nothing later can be mistaken for the replay's own.
+        if result.is_ok() && !ours.is_empty() {
+            self.store.remove_preference(&key)?;
+        }
+        result
+    }
+    /// Keeps what the replay changed (`replayed_key`), at most as many as
+    /// the queue holds: past that, none are kept (a later change to one
+    /// of them is then taken for another app's, and the server's state
+    /// wins, as before this was kept).
+    fn keep_replayed(&self, key: &str, ours: &std::collections::HashSet<String>) -> Result<()> {
+        if ours.len() > MOST_COUNTED {
+            return self.store.remove_preference(key);
+        }
+        self.store
+            .set_preference(key, &serde_json::to_string(ours)?)
     }
     /// Sends an API account's queued changes (none for IMAP and POP3, which
     /// replay on their connection). Callers hold the lock.
@@ -1160,7 +1196,7 @@ impl Backend {
                 provisional,
                 separator,
             } => {
-                let change = self.move_folder_jmap(a, name, parent.as_deref())?;
+                let change = self.move_folder_api(a, name, parent.as_deref())?;
                 self.forget_moved_layouts(a, &change.moved);
                 self.after_folder_renamed(a, name, provisional, separator, &change)
             }
@@ -1391,7 +1427,7 @@ impl Backend {
             folders: self.store.folders(&a.id),
         })
     }
-    /// Shows a JMAP folder moved offline at once and queues moving it.
+    /// Shows a JMAP or Tuta folder moved offline at once and queues moving it.
     /// Callers hold the lock.
     pub(super) fn move_folder_offline(
         &self,

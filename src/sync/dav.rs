@@ -7,8 +7,13 @@ use std::time::Duration;
 
 mod acl;
 mod bind;
+pub mod edit;
+pub mod expand;
 pub mod locks;
-pub use acl::{Access, AcePrincipal, FoundPrincipal, plain_address};
+pub mod proxy;
+pub mod push;
+pub mod sharing;
+pub use acl::{Access, AcePrincipal, FoundPrincipal, PrincipalKind, plain_address};
 pub use bind::last_segment;
 
 pub const DAV: &str = "DAV:";
@@ -63,7 +68,73 @@ pub struct Collection {
     /// A calendar its owner left out of free/busy (RFC 6638 §9.1
     /// `schedule-calendar-transp` set to `transparent`).
     pub transparent: bool,
+    /// The reminders the server gives new events in it (CalDAV's
+    /// `default-alarm-vevent-*`), its home's where it has none of its own.
+    pub default_alarms: DefaultAlarms,
+    /// Someone else's, shared with the account by invitation
+    /// (`sharing::shared_in`).
+    pub shared_in: bool,
+    /// Apple's `calendar-order`: where the account's apps list it, lowest
+    /// first; `None` where it isn't set.
+    pub order: Option<i64>,
+    /// A directory (CardDAV's `directory` resource type, as Apple's
+    /// CalendarServer marks one): searched, never read whole.
+    pub directory: bool,
+    /// What its owner says it's for: `calendar-description` (RFC 4791
+    /// §5.2.1) or `addressbook-description` (RFC 6352 §6.2.1), at most
+    /// `MAX_DESCRIPTION` octets; empty where it has none.
+    pub description: String,
 }
+
+/// The longest collection description kept, in octets: a sentence or a
+/// paragraph, not a document.
+pub const MAX_DESCRIPTION: usize = 4 * 1024;
+
+/// A collection's description as kept: trimmed, at most `MAX_DESCRIPTION`
+/// octets (cut at a character), its control characters but line breaks
+/// and tabs taken out.
+fn description_of(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.trim().chars() {
+        if c.is_control() && !matches!(c, '\n' | '\t') {
+            continue;
+        }
+        if out.len() + c.len_utf8() > MAX_DESCRIPTION {
+            break;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A `calendar-order` value: an integer as Apple writes it, or a decimal
+/// some servers keep, rounded; `None` for anything else.
+fn parse_order(text: &str) -> Option<i64> {
+    let text = text.trim();
+    if text.is_empty() || text.len() > 32 {
+        return None;
+    }
+    text.parse::<i64>().ok().or_else(|| {
+        text.parse::<f64>()
+            .ok()
+            .filter(|f| f.is_finite() && f.abs() < 9e15)
+            .map(|f| f.round() as i64)
+    })
+}
+
+/// A calendar's default reminders as the server keeps them
+/// (draft-daboo-valarm-extensions §11.1): VALARMs, as text. `None` where
+/// the server doesn't keep them; an empty text for none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DefaultAlarms {
+    /// `default-alarm-vevent-datetime`: for events at a time.
+    pub timed: Option<String>,
+    /// `default-alarm-vevent-date`: for all-day events.
+    pub all_day: Option<String>,
+}
+
+/// The longest default-alarm property read: a few VALARMs.
+const MAX_DEFAULT_ALARMS: usize = 16 * 1024;
 
 /// What a calendar collection takes (RFC 4791 §5.2.4–§5.2.9); each
 /// field empty or `None` where the server doesn't say.
@@ -499,6 +570,67 @@ impl Digest {
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
+/// The parameters of each Bearer challenge (RFC 6750 §3) in a
+/// `WWW-Authenticate` value, which may hold other schemes' challenges
+/// too (RFC 9110 §11.6.1): those after `Bearer`, up to the next scheme.
+pub(crate) fn bearer_challenges(header: &str) -> Vec<Vec<(String, String)>> {
+    /// The longest header value read: challenges are short.
+    const MAX_CHALLENGE: usize = 8 * 1024;
+    if header.len() > MAX_CHALLENGE {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut rest = header;
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        // A scheme starts the value or follows a comma.
+        let Some(at) = lower.match_indices("bearer").map(|(i, _)| i).find(|&i| {
+            let before = lower[..i].trim_end();
+            (before.is_empty() || before.ends_with(','))
+                && lower[i + 6..]
+                    .chars()
+                    .next()
+                    .is_none_or(|c| c == ' ' || c == ',')
+        }) else {
+            break;
+        };
+        let after = &rest[at + 6..];
+        // Up to another scheme: a token followed by a space, not `=`.
+        let mut end = after.len();
+        let mut quoted = false;
+        let bytes = after.as_bytes();
+        let mut i = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'"' => quoted = !quoted,
+                b'\\' if quoted => i += 1,
+                b',' if !quoted => {
+                    let next = after[i + 1..].trim_start();
+                    let token: String = next
+                        .chars()
+                        .take_while(|c| {
+                            c.is_ascii_alphanumeric() || "-._~+/!#$%&'*^`|".contains(*c)
+                        })
+                        .collect();
+                    let tail = next[token.len()..].trim_start();
+                    if !token.is_empty() && !tail.starts_with('=') && !tail.is_empty() {
+                        end = i;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        out.push(auth_params(&after[..end]));
+        rest = &after[end..];
+        if out.len() >= 4 {
+            break;
+        }
+    }
+    out
+}
+
 /// The `name=value` pairs of an authentication challenge (RFC 9110
 /// §11.2), values unquoted.
 fn auth_params(text: &str) -> Vec<(String, String)> {
@@ -632,6 +764,9 @@ fn namespace_of(name: &str) -> Option<&'static str> {
         | "schedule-calendar-transp"
         | "transparent"
         | "opaque"
+        // draft-daboo-valarm-extensions §11.1, as Apple's servers keep them.
+        | "default-alarm-vevent-datetime"
+        | "default-alarm-vevent-date"
         // RFC 7529 §10.1.
         | "supported-rscale-set"
         | "supported-rscale" => CALDAV,
@@ -640,7 +775,10 @@ fn namespace_of(name: &str) -> Option<&'static str> {
         | "addressbook-home-set"
         | "supported-address-data"
         | "address-data-type"
-        | "addressbook-description" => CARDDAV,
+        | "addressbook-description"
+        // draft-daboo-carddav-directory-gateway §3–§4.
+        | "directory"
+        | "directory-gateway" => CARDDAV,
         _ => return None,
     })
 }
@@ -751,10 +889,8 @@ impl Client {
             digest: Default::default(),
         })
     }
-    // Backend-only until the UI calls it: no CalDAV/CardDAV sign-in yields
-    // an access token yet (needs calendar/contacts OAuth scopes).
-    #[allow(dead_code)]
-    /// A client signing in with an OAuth access token (RFC 6750 §2.1).
+    /// A client signing in with an OAuth access token (RFC 6750 §2.1): a
+    /// server signed in to in the browser (`sync::oauth::dav`).
     pub fn with_token(user: &str, token: &str, tls: crate::sync::trust::Tls) -> Result<Self> {
         Ok(Self {
             scheme: Scheme::Bearer,
@@ -910,6 +1046,14 @@ impl Client {
             bail!(t!("sync-dav-the-server-is-out-of-storage"));
         }
         if status == reqwest::StatusCode::UNAUTHORIZED {
+            // A token the server no longer takes (revoked, or its sign-in
+            // changed) is signed in again for, in the browser.
+            if self.scheme == Scheme::Bearer {
+                return Err(
+                    anyhow::anyhow!(t!("sync-oauth-dav-sign-in-to-the-server-again"))
+                        .context(crate::manage::status::AccessFailure::Authentication),
+                );
+            }
             bail!(t!("sync-dav-the-server-didnt-accept-the-user"));
         }
         if status == reqwest::StatusCode::PRECONDITION_FAILED {
@@ -1051,30 +1195,63 @@ impl Client {
     }
     /// Every href of a property at `url` (Depth 0), in the server's order.
     fn find_hrefs(&self, url: &url::Url, property: &str, namespace: &str) -> Result<Vec<url::Url>> {
+        Ok(self
+            .find_hrefs_of(url, &[property], namespace)?
+            .pop()
+            .unwrap_or_default())
+    }
+    /// `find_hrefs` for several properties in one PROPFIND: their hrefs,
+    /// in the order asked.
+    fn find_hrefs_of(
+        &self,
+        url: &url::Url,
+        properties: &[&str],
+        namespace: &str,
+    ) -> Result<Vec<Vec<url::Url>>> {
+        let asked: String = properties.iter().map(|p| format!("<c:{p}/>")).collect();
         let body = format!(
-            "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\" xmlns:c=\"{namespace}\"><d:prop><c:{property}/></d:prop></d:propfind>"
+            "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\" xmlns:c=\"{namespace}\"><d:prop>{asked}</d:prop></d:propfind>"
         );
         let text = self.xml("PROPFIND", url, "0", &body)?;
         let doc = parse(&text)?;
-        let mut out: Vec<url::Url> = Vec::new();
-        for h in hrefs_in(doc.root(), property) {
-            if let Ok(u) = url.join(&h)
-                && same_site(&u, url)
-                && !out.contains(&u)
-            {
-                out.push(u);
-            }
-        }
-        Ok(out)
+        Ok(properties
+            .iter()
+            .map(|property| {
+                let mut out: Vec<url::Url> = Vec::new();
+                for h in hrefs_in(doc.root(), property)
+                    .into_iter()
+                    .take(MAX_PROPERTY_HREFS)
+                {
+                    if let Ok(u) = url.join(&h)
+                        && same_site(&u, url)
+                        && !out.contains(&u)
+                    {
+                        out.push(u);
+                    }
+                }
+                out
+            })
+            .collect())
     }
 
     /// The collections of kind `kind` (`addressbook` or `calendar`) at
     /// `home` (Depth 1), or `home` itself if it is one.
     fn collections(&self, home: &url::Url, kind: &str) -> Result<Vec<Collection>> {
-        let body = "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:r=\"urn:ietf:params:xml:ns:carddav\" xmlns:a=\"http://apple.com/ns/ical/\" xmlns:cs=\"http://calendarserver.org/ns/\"><d:prop><d:resourcetype/><d:displayname/><d:current-user-privilege-set/><c:supported-calendar-component-set/><a:calendar-color/><d:sync-token/><cs:getctag/><c:max-resource-size/><r:max-resource-size/><r:supported-address-data/><c:supported-calendar-data/><c:min-date-time/><c:max-date-time/><c:max-instances/><c:max-attendees-per-instance/><d:add-member/><c:calendar-timezone-id/><c:supported-rscale-set/><c:schedule-calendar-transp/></d:prop></d:propfind>";
+        let body = "<?xml version=\"1.0\"?><d:propfind xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\" xmlns:r=\"urn:ietf:params:xml:ns:carddav\" xmlns:a=\"http://apple.com/ns/ical/\" xmlns:cs=\"http://calendarserver.org/ns/\"><d:prop><d:resourcetype/><d:displayname/><d:current-user-privilege-set/><c:supported-calendar-component-set/><a:calendar-color/><a:calendar-order/><d:sync-token/><cs:getctag/><c:max-resource-size/><r:max-resource-size/><r:supported-address-data/><c:supported-calendar-data/><c:min-date-time/><c:max-date-time/><c:max-instances/><c:max-attendees-per-instance/><d:add-member/><c:calendar-timezone-id/><c:supported-rscale-set/><c:schedule-calendar-transp/><c:default-alarm-vevent-datetime/><c:default-alarm-vevent-date/><d:share-access/><c:calendar-description/><r:addressbook-description/></d:prop></d:propfind>";
         let text = self.xml("PROPFIND", home, "1", body)?;
         let doc = parse(&text)?;
         let mut out = Vec::new();
+        let defaults_of = |response: roxmltree::Node| DefaultAlarms {
+            timed: text_of(response, "default-alarm-vevent-datetime")
+                .filter(|t| t.len() <= MAX_DEFAULT_ALARMS),
+            all_day: text_of(response, "default-alarm-vevent-date")
+                .filter(|t| t.len() <= MAX_DEFAULT_ALARMS),
+        };
+        // The home's own, for calendars without theirs (§11.1).
+        let home_defaults = responses(&doc)
+            .find(|(href, _)| home.join(href).is_ok_and(|u| u.path() == home.path()))
+            .map(|(_, r)| defaults_of(r))
+            .unwrap_or_default();
         for (href, response) in responses(&doc) {
             let is_kind = response
                 .descendants()
@@ -1201,6 +1378,23 @@ impl Client {
                     .descendants()
                     .filter(|n| is(n, "schedule-calendar-transp") && !failed_propstat(*n))
                     .any(|n| n.children().any(|c| is(&c, "transparent"))),
+                default_alarms: {
+                    let own = defaults_of(response);
+                    DefaultAlarms {
+                        timed: own.timed.or_else(|| home_defaults.timed.clone()),
+                        all_day: own.all_day.or_else(|| home_defaults.all_day.clone()),
+                    }
+                },
+                shared_in: sharing::shared_in(response),
+                order: parse_order(&found("calendar-order")),
+                directory: response.descendants().any(|n| {
+                    is(&n, "directory") && n.parent().is_some_and(|p| is(&p, "resourcetype"))
+                }),
+                description: description_of(&if kind == "calendar" {
+                    found("calendar-description")
+                } else {
+                    found("addressbook-description")
+                }),
             });
         }
         Ok(out)
@@ -1356,6 +1550,18 @@ impl Client {
         hrefs: &[url::Url],
     ) -> Result<Vec<Resource>> {
         let element = data_element(data, content_type);
+        self.multiget_element(collection, report, namespace, data, &element, hrefs)
+    }
+    /// As `multiget`, with the data element as given (`data_element_with`).
+    pub fn multiget_element(
+        &self,
+        collection: &url::Url,
+        report: &str,
+        namespace: &str,
+        data: &str,
+        element: &str,
+        hrefs: &[url::Url],
+    ) -> Result<Vec<Resource>> {
         let mut out = Vec::new();
         for chunk in hrefs.chunks(100) {
             let refs: String = chunk
@@ -1790,6 +1996,11 @@ impl Client {
         if !etag.is_empty() && !etag.starts_with("W/") {
             request = request.header("If-Match", etag);
         }
+        // A change to the event itself (§3.3): a lock held on it here goes
+        // with it, as with any other write (`locks`).
+        if let Some((resource, token)) = locks::held(&url) {
+            request = request.header("If", format!("<{resource}> (<{token}>)"));
+        }
         let response = request.send().with_context(|| {
             t!(
                 "sync-dav-couldnt-reach",
@@ -1799,6 +2010,9 @@ impl Client {
         let status = response.status();
         if status == reqwest::StatusCode::PRECONDITION_FAILED {
             bail!(t!("sync-dav-this-was-changed-on-the-server"));
+        }
+        if status == reqwest::StatusCode::LOCKED {
+            bail!(Locked);
         }
         if status == reqwest::StatusCode::INSUFFICIENT_STORAGE
             || status == reqwest::StatusCode::PAYLOAD_TOO_LARGE
@@ -2031,11 +2245,30 @@ impl Client {
 /// The data element of a query (`calendar-data`, `address-data`), asking
 /// for `content_type` where given (RFC 4791 §9.6, RFC 6352 §10.4).
 pub fn data_element(data: &str, content_type: &str) -> String {
-    if content_type.is_empty() {
-        return format!("<c:{data}/>");
+    data_element_with(data, content_type, "", "")
+}
+
+/// `data_element` with a `version` (empty: 4.0 for `address-data`, whose
+/// JSON and XML forms are vCard 4.0 alone, and 2.0 for `calendar-data`)
+/// and `inner` elements: CalDAV's `expand` or `limit-recurrence-set`
+/// (RFC 4791 §9.6.5–§9.6.6). `version` and `inner` are Picacho's own
+/// text, never a server's.
+pub fn data_element_with(data: &str, content_type: &str, version: &str, inner: &str) -> String {
+    let attributes = if content_type.is_empty() {
+        String::new()
+    } else {
+        let version = match version {
+            "" if data == "address-data" => "4.0",
+            "" => "2.0",
+            v => v,
+        };
+        format!(" content-type=\"{content_type}\" version=\"{version}\"")
+    };
+    if inner.is_empty() {
+        format!("<c:{data}{attributes}/>")
+    } else {
+        format!("<c:{data}{attributes}>{inner}</c:{data}>")
     }
-    let version = if data == "address-data" { "4.0" } else { "2.0" };
-    format!("<c:{data} content-type=\"{content_type}\" version=\"{version}\"/>")
 }
 
 /// A lock taken (`Client::lock`).
@@ -2189,6 +2422,9 @@ pub struct CollectionSetup {
     /// The kinds of item a new calendar takes (`VEVENT`, `VTODO`,
     /// `VJOURNAL`: RFC 4791 §5.2.3); empty: events and tasks.
     pub components: Vec<&'static str>,
+    /// A new calendar's place among the account's (Apple's
+    /// `calendar-order`), set once it's made.
+    pub order: Option<i64>,
 }
 
 /// A conditional write or removal found the resource changed on the
@@ -2391,13 +2627,35 @@ pub fn discover(
     home_set: &str,
     namespace: &str,
 ) -> Result<Vec<Collection>> {
+    Ok(discover_with(client, given, service, kind, home_set, namespace, None)?.0)
+}
+
+/// `discover`, also reading the principal's href-valued property `also`
+/// (named in `namespace`) in the same PROPFIND as its home set: CardDAV's
+/// `directory-gateway`. Its hrefs (same site only) come second. Where the
+/// address given is itself a home or a collection, no principal is read,
+/// and there are none: the person chose what is read.
+pub fn discover_with(
+    client: &Client,
+    given: &str,
+    service: &str,
+    kind: &str,
+    home_set: &str,
+    namespace: &str,
+    also: Option<&str>,
+) -> Result<(Vec<Collection>, Vec<url::Url>)> {
     let start = start_url(given, service)?;
     let mut found = client.collections(&start, kind).unwrap_or_default();
+    let mut extra = Vec::new();
     if found.is_empty() {
         let (_, principal) = client.principal(&start)?;
         // RFC 4791 §6.2.1, RFC 6352 §7.1.1: a home set may list several
         // homes; the collections in each are the account's.
-        let homes = client.find_hrefs(&principal, home_set, namespace)?;
+        let mut asked = vec![home_set];
+        asked.extend(also);
+        let mut lists = client.find_hrefs_of(&principal, &asked, namespace)?;
+        let homes = lists.remove(0);
+        extra = lists.pop().filter(|_| also.is_some()).unwrap_or_default();
         ensure!(
             !homes.is_empty(),
             t!("sync-dav-this-server-doesnt-list-any-for")
@@ -2423,11 +2681,18 @@ pub fn discover(
         }
     }
     ensure!(
-        !found.is_empty(),
+        !found.is_empty() || !extra.is_empty(),
         t!("sync-dav-nothing-was-found-on-the-server")
     );
-    Ok(found)
+    extra.truncate(MAX_GATEWAYS);
+    Ok((found, extra))
 }
+
+/// The most hrefs read from one href-valued property (`find_hrefs`): a
+/// home set or gateway list names a few.
+const MAX_PROPERTY_HREFS: usize = 256;
+/// The most hrefs of `discover_with`'s extra property kept.
+const MAX_GATEWAYS: usize = 16;
 
 /// Where a domain's SRV and TXT records (RFC 6764 §3–4) say its CalDAV or
 /// CardDAV service starts. As with JMAP's records, DNS isn't authenticated,
@@ -2567,6 +2832,14 @@ fn test_server_with(
                 // "ana:secret", base64; or a Digest answer, which the test
                 // checks itself (it's passed on with the body).
                 auth |= line.contains("Basic YW5hOnNlY3JldA==") || line.contains("Bearer secret");
+                // A token, for tests of servers that take only some
+                // requests without one.
+                if line
+                    .to_ascii_lowercase()
+                    .starts_with("authorization: bearer ")
+                {
+                    conditions.push_str(&line);
+                }
                 if line
                     .to_ascii_lowercase()
                     .starts_with("authorization: digest ")
@@ -2592,6 +2865,9 @@ fn test_server_with(
                 (format!("WWW-Authenticate: {text}\r\n"), String::new())
             } else if status.starts_with('3') {
                 (format!("Location: {text}\r\n"), String::new())
+            } else if text.starts_with("Location: ") {
+                // Headers the test gives (a registration's place).
+                (format!("{text}\r\n"), String::new())
             } else if method == "OPTIONS" && text.starts_with("DAV:") {
                 // The classes the test gives.
                 (format!("{text}\r\n"), String::new())
@@ -2708,6 +2984,11 @@ mod tests {
             timezone_id: String::new(),
             address_types: Vec::new(),
             transparent: false,
+            default_alarms: Default::default(),
+            shared_in: false,
+            order: None,
+            directory: false,
+            description: String::new(),
         };
         let known = vec![
             (at("a.ics"), "\"a1\"".to_owned()),
@@ -3004,14 +3285,18 @@ mod tests {
             )
         });
         let url = url::Url::parse(&format!("http://127.0.0.1:{port}/"))?;
+        let err = Client::with_token(
+            "ana",
+            "secret",
+            crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
+        )?
+        .quota(&url)
+        .unwrap_err();
+        // A token refused is signed in again for, in the browser.
         assert!(
-            Client::with_token(
-                "ana",
-                "secret",
-                crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?)
-            )?
-            .quota(&url)
-            .is_err()
+            err.downcast_ref::<crate::manage::status::AccessFailure>()
+                .is_some(),
+            "{err:#}"
         );
         assert_eq!(server.join().unwrap().len(), 1);
         Ok(())
@@ -3230,3 +3515,7 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+#[path = "dav/description_tests.rs"]
+mod description_tests;

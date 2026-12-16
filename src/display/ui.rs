@@ -49,10 +49,17 @@ mod compose_assist;
 #[cfg(test)]
 #[path = "compose_assist_tests.rs"]
 mod compose_assist_tests;
+/// The contact editor's further fields, as text and back.
+#[path = "contact_fields.rs"]
+mod contact_fields;
 #[path = "contacts.rs"]
 mod contacts;
 #[path = "encryption.rs"]
 mod encryption;
+/// The event editor's further details (RFC 9073, RFC 9253, RFC 9074's
+/// reminders at places), as text and back.
+#[path = "event_fields.rs"]
+mod event_fields;
 #[path = "hues.rs"]
 mod hues;
 #[path = "junk.rs"]
@@ -127,6 +134,8 @@ mod compose_tests;
 mod composer;
 #[path = "contact_panel.rs"]
 mod contact_panel;
+#[path = "dav_calendars.rs"]
+mod dav_calendars;
 /// Settings → Connected Apps: the CalDAV/CardDAV server for apps on this device.
 #[path = "dav_server.rs"]
 mod dav_server;
@@ -144,6 +153,9 @@ mod event_server;
 mod event_server_tests;
 #[path = "extensions.rs"]
 mod extensions;
+/// The reader's card for a task, note or free/busy sent by mail.
+#[path = "imip_cards.rs"]
+mod imip_cards;
 #[path = "item_editors.rs"]
 mod item_editors;
 #[cfg(test)]
@@ -204,6 +216,15 @@ mod team_tests;
 /// Settings → Calendar for Tuta: subscriptions, default reminders.
 #[path = "tuta_calendars.rs"]
 mod tuta_calendars;
+/// Settings → the account → Tuta security: sessions, second factors,
+/// the recovery code, key rotation.
+#[path = "tuta_security.rs"]
+mod tuta_security;
+/// Settings → the account → Tuta: addresses, signatures, domains.
+#[path = "tuta_settings.rs"]
+mod tuta_settings;
+#[path = "tuta_templates.rs"]
+mod tuta_templates;
 use composer::{Composer, ComposerDrag, Placement};
 #[path = "ask_inbox.rs"]
 mod ask_inbox;
@@ -297,6 +318,9 @@ mod calendar_print;
 mod calendar_views;
 #[path = "cloud_settings.rs"]
 mod cloud_settings;
+#[cfg(test)]
+#[path = "dav_calendars_tests.rs"]
+mod dav_calendars_tests;
 #[path = "find_time.rs"]
 mod find_time;
 #[cfg(test)]
@@ -394,6 +418,9 @@ mod read_aloud_tests;
 mod reading_tests;
 #[path = "receipts.rs"]
 mod receipts;
+#[path = "sender_pictures.rs"]
+mod sender_pictures;
+use sender_pictures::sender_picture;
 /// Settings → Composing → Recipient rules.
 #[path = "recipient_rules.rs"]
 mod recipient_rules;
@@ -759,6 +786,8 @@ struct Colors {
     touch: bool,
     /// The dark appearance's palette (a theme's colors laid over it).
     dark: bool,
+    /// The colors things are told apart by (`hues.rs`).
+    hues: hues::Palette,
 }
 impl Colors {
     /// A text size given at the desktop's scale, as drawn here. A phone's
@@ -808,6 +837,7 @@ impl Colors {
                 on_status: 0x1c1f26,
                 touch: false,
                 dark: true,
+                hues: hues::Palette::builtin(true),
             }
         } else {
             Self {
@@ -827,6 +857,7 @@ impl Colors {
                 on_status: 0xffffff,
                 touch: false,
                 dark: false,
+                hues: hues::Palette::builtin(false),
             }
         }
     }
@@ -1329,6 +1360,8 @@ enum Action {
     Confirmed,
     /// Proton sign-in: a security key or passkey, this way.
     ProtonKey(KeyMethod),
+    /// Tuta sign-in: wait for it to be approved on another device.
+    TutaApprove,
     /// Proton sign-in: Direct (its API) or Bridge.
     ProtonMode(Service),
     /// Proton sign-in: back to the password.
@@ -1363,14 +1396,19 @@ enum Action {
     ImportMail(String, Mailbox),
     /// Contacts settings: sign in to the CardDAV server in the form.
     ConnectContacts,
+    /// Contacts settings: sign in to the CardDAV server in the form in the
+    /// browser (OAuth), instead of with a password.
+    ConnectContactsInBrowser,
     /// Reads the address book from its server again.
     SyncContacts,
     DisconnectContacts,
     ImportContacts,
     ExportContacts,
-    /// Writes every contact to a CSV file, or an LDIF file.
+    /// Writes every contact to a CSV file, or an LDIF file, or a vCard 2.1
+    /// file for devices that read nothing newer.
     ExportContactsCsv,
     ExportContactsLdif,
+    ExportContactsVcard21,
     ClearImportedContacts,
     /// Looks through the address books for people kept twice.
     FindDuplicateContacts,
@@ -1431,10 +1469,27 @@ enum Action {
     RemoveCertificate(String),
     /// Answers the invitation in this message.
     AnswerInvitation(String, crate::sync::ical::PartStat),
+    /// A vote on one choice of the poll in this message: (message, its
+    /// POLL-ITEM-ID, the vote).
+    PollChoice(String, u32, crate::sync::ical::vpoll::Choice),
+    /// Sends the votes chosen in the poll in this message.
+    SendPollVotes(String),
     /// Takes the cancelled event in this message out of the calendar.
     RemoveCancelled(String),
     /// Adds the event in this message to the calendar.
     AddEventFromMail(String),
+    /// Answers the task assigned in this message.
+    AnswerTask(String, crate::sync::ical::PartStat),
+    /// Adds the task in this message to the task list.
+    AddTaskFromMail(String),
+    /// Takes the cancelled task in this message out of the task list.
+    RemoveCancelledTask(String),
+    /// Adds the note (journal entry) in this message to the notes.
+    AddNoteFromMail(String),
+    /// Takes the withdrawn note in this message out of the notes.
+    RemoveCancelledNote(String),
+    /// Sends your free/busy to who asked for it in this message.
+    SendFreeBusy(String),
     /// Opens the form for proposing another time for this invitation.
     ProposeTime(String),
     CancelProposal,
@@ -1454,6 +1509,9 @@ enum Action {
     TakeAddedOccurrences(String),
     /// Calendar settings: sign in to the CalDAV server in the form.
     ConnectCalendar,
+    /// Calendar settings: sign in to the CalDAV server in the form in the
+    /// browser (OAuth), instead of with a password.
+    ConnectCalendarInBrowser,
     SyncCalendar,
     DisconnectCalendar,
     /// Clears what the JMAP calendar server said about shared calendars.
@@ -1476,6 +1534,14 @@ enum Action {
     DeleteEvent(String),
     /// The event editor's reminder (seconds before; none).
     EventAlarm(Option<i64>),
+    /// The event editor's Show As: busy (TRANSP:OPAQUE) or free.
+    EventBusy(bool),
+    /// The event editor's travel time (seconds before it; none).
+    EventTravel(Option<i64>),
+    /// The event editor's "More details": shown or hidden.
+    EventMore,
+    /// Reads the event's formatted description given by address, asked.
+    LoadFormattedNotes,
     /// Calendar settings: use this JMAP account's calendars (its id).
     ConnectJmapCalendar(String),
     /// Calendar settings: subscribes to the calendar feed in the form, read
@@ -1510,6 +1576,9 @@ enum Action {
     /// Takes a file the calendar server keeps off an event: (UID,
     /// MANAGED-ID), RFC 8607 §3.6.
     RemoveEventAttachment(String, String),
+    /// Puts another file in place of one the calendar server keeps on an
+    /// event: (UID, MANAGED-ID), RFC 8607 §3.5.
+    ReplaceEventAttachment(String, String),
     /// Adds the task in the form; marks a task (its UID) done.
     AddTask,
     CompleteTask(String),
@@ -1572,6 +1641,8 @@ enum Action {
     CreateAddressBook,
     /// Lists the server's address books; renames one (its href) as in the
     /// form, deletes one, or makes it where new contacts go.
+    /// Accepts (`true`) or declines an invitation to a Tuta contact list.
+    TutaListInvitation(String, bool),
     ListAddressBooks,
     /// Asks the contacts server for those matching the filter (RFC 6352
     /// addressbook-query), for books it doesn't list whole.
@@ -1591,6 +1662,14 @@ enum Action {
     ProtonPass(proton_pass::PassAction),
     /// Tuta's calendar settings (`tuta_calendars`).
     TutaCalendar(tuta_calendars::TutaCalendarAction),
+    /// CalDAV and CardDAV invitations and delegates (`dav_calendars`).
+    DavCalendar(dav_calendars::DavCalendarAction),
+    /// A Tuta account's addresses, signatures and domains (`tuta_settings`).
+    Tuta(tuta_settings::TutaAction),
+    /// A Tuta account's security (`tuta_security`).
+    TutaSecurity(tuta_security::TutaSecurityAction),
+    /// A Tuta account's email templates and knowledge base (`tuta_templates`).
+    TutaTemplates(tuta_templates::TutaTemplatesAction),
     /// Team inboxes (`team`).
     Team(team::TeamAction),
     /// Opens (or closes) who a calendar or address book is shared with:
@@ -1984,6 +2063,9 @@ enum Action {
     ToggleSetupSso,
     /// Turns handing scheduled messages to the server on or off.
     ToggleServerSendLater(String),
+    /// Turns a Tuta account's use of its contacts' passwords for outside
+    /// recipients on or off.
+    ToggleTutaContactPasswords(String),
     /// Starts adding a sending address to an account.
     AddIdentity(String),
     /// Edits one of an account's sending addresses: (account, identity).
@@ -2123,6 +2205,20 @@ enum Action {
     /// Settings → Privacy: checks each message's sender (DKIM, SPF, DMARC
     /// and its brand logo) as it opens.
     SetBrandAuto(bool),
+    /// Settings → Privacy: shows senders' pictures from a source, or not.
+    SetSenderPictures(crate::manage::sender_pictures::Source, bool),
+    /// Asks for an account's organization's pictures (its id).
+    AllowDirectoryPictures(String),
+    /// Settings → Privacy: how website icons are fetched.
+    SetIconRoute(sender_pictures::RouteChoice),
+    /// Uses the icon service typed.
+    SaveIconService,
+    /// Looks a sender (their address) up again.
+    RefreshSenderPicture(String),
+    /// Hides (or shows again) a sender's picture.
+    HideSenderPicture(String, bool),
+    /// Settings → Privacy: forgets every sender's picture.
+    ClearSenderPictures,
     /// Opens the sign-in to Proton Pass for a Proton service (its id).
     PassSignIn(String),
     /// Continues that sign-in with what its step asks for.
@@ -2442,6 +2538,8 @@ pub struct MailApp {
     brand_checked: HashSet<String>,
     /// Settings → Privacy: check senders (and their logos) as messages open.
     brand_auto: bool,
+    /// Senders' pictures (contacts, directories, Gravatar, website icons).
+    senders: sender_pictures::SenderPictures,
     menu: Option<PopupMenu>,
     filter_anchor: Rc<Cell<Bounds<Pixels>>>,
     selecting: bool,
@@ -2563,6 +2661,8 @@ pub struct MailApp {
     key_method: Option<KeyMethod>,
     /// What that key or phone waits for, followed from the backend.
     key_prompt: KeyPrompt,
+    /// A Tuta sign-in waits to be approved on another device.
+    tuta_approving: bool,
     cancel: Arc<AtomicBool>,
     onboarding: bool,
     step: Step,
@@ -3346,6 +3446,13 @@ pub struct MailApp {
     drive_ui: proton_drive::DriveUi,
     pass_ui: proton_pass::PassUi,
     tuta_calendars: tuta_calendars::TutaCalendarsUi,
+    dav_calendars: dav_calendars::DavCalendarsUi,
+    /// When invitations on CalDAV and CardDAV servers were last looked
+    /// for (`dav_invitations_tick`).
+    dav_invitations_asked: Option<std::time::Instant>,
+    tuta_ui: tuta_settings::TutaSettingsUi,
+    tuta_security: tuta_security::TutaSecurityUi,
+    tuta_templates: tuta_templates::TutaTemplatesUi,
     junk_filter_input: LazyInput,
     relay_domains_input: LazyInput,
     /// A storage limit to set on the server, in MB (SETQUOTA).
@@ -3401,6 +3508,10 @@ pub struct MailApp {
     contact_death_place: LazyInput,
     contact_death_date: LazyInput,
     contact_uris: multi_input::MultiInput,
+    /// The contact's further properties: role, gender, position, time
+    /// zone, logo, sound, names in other languages, tags, languages, keys,
+    /// calendars, expertise, hobbies, interests and directories.
+    contact_extras: contact_fields::ContactExtras,
     contact_filter: Entity<InputState>,
     /// Encryption settings: the passphrase of a key being imported.
     key_passphrase: LazyInput,
@@ -3459,6 +3570,8 @@ pub struct MailApp {
     event_location: LazyInput,
     event_notes: Entity<TextareaState>,
     event_guests: multi_input::MultiInput,
+    /// The event editor's further details (`event_fields.rs`).
+    event_extras: event_fields::EventExtras,
     /// Calendar and Contacts settings: a name for a new calendar, address
     /// book or task, what the free/busy lookup found, and messages a JMAP
     /// server holds to send later (account id, and what it holds).
@@ -3476,9 +3589,17 @@ pub struct MailApp {
     task_notes: Entity<TextareaState>,
     /// The event editor's reminder: seconds before the start, if any.
     event_alarm: Option<i64>,
+    /// The event editor's Show As (`Event::shows_busy` when it opened).
+    event_busy: bool,
+    /// The event editor's travel time (`Event::travel_time` when it opened).
+    event_travel: Option<i64>,
     /// The event editor's dealings with the event's server: its lock, and
     /// the calendars it's in (`event_server.rs`).
-    event_server: event_server::EventServer,
+    event_server: event_server::ItemServer,
+    /// The same for the task, contact and note editors.
+    task_server: event_server::ItemServer,
+    contact_server: event_server::ItemServer,
+    note_server: event_server::ItemServer,
     /// The event editor's Find a Time grid, while it's open.
     free_busy: Option<find_time::FindTime>,
     /// Meeting polls and booking links, as last read (`meetings.rs`).
@@ -3685,6 +3806,7 @@ impl MailApp {
         apply_layout_direction(cx);
         let brand_marks = backend.brand_marks();
         let brand_auto = backend.brand_auto();
+        let senders = sender_pictures::SenderPictures::load(&backend);
         let motion = motion::Motion::from_key(
             &store
                 .preference(motion::Motion::PREFERENCE)
@@ -3893,6 +4015,7 @@ impl MailApp {
             },
         ));
         let templates = templates::TemplatesUi::new(window, cx);
+        let tuta_templates = tuta_templates::TutaTemplatesUi::new(window, cx);
         let recipient_rules = recipient_rules::RulesUi::new(window, cx);
         let lock = applock::LockUi::new(&backend.store, window, cx);
         subscriptions.extend(lock.subscribe(window, cx));
@@ -4747,6 +4870,7 @@ impl MailApp {
             brand_marks,
             brand_checked: HashSet::new(),
             brand_auto,
+            senders,
             menu: None,
             filter_anchor: Rc::new(Cell::new(Bounds::default())),
             selecting: false,
@@ -4817,6 +4941,7 @@ impl MailApp {
             proton_stage: None,
             key_method: None,
             key_prompt: KeyPrompt::Idle,
+            tuta_approving: false,
             cancel: Arc::new(AtomicBool::new(false)),
             onboarding,
             step: Step::Welcome,
@@ -5102,6 +5227,11 @@ impl MailApp {
             drive_ui: Default::default(),
             pass_ui: Default::default(),
             tuta_calendars: Default::default(),
+            dav_calendars: Default::default(),
+            dav_invitations_asked: None,
+            tuta_ui: Default::default(),
+            tuta_security: Default::default(),
+            tuta_templates,
             junk_filter_input: LazyInput::new(
                 || (t!("server-extras-filter-name")).to_string(),
                 false,
@@ -5180,6 +5310,7 @@ impl MailApp {
                 window,
                 cx,
             ),
+            contact_extras: contact_fields::ContactExtras::new(window, cx),
             contact_filter,
             key_passphrase,
             key_error: None,
@@ -5216,6 +5347,7 @@ impl MailApp {
             event_location,
             event_notes,
             event_guests,
+            event_extras: event_fields::EventExtras::new(window, cx),
             collection_name: LazyInput::new(|| (t!("ui-name")).to_string(), false),
             task_editing: None,
             tasks,
@@ -5225,7 +5357,12 @@ impl MailApp {
             task_due: LazyInput::new(|| (t!("ui-2026-11-24-17-00-a")).to_string(), false),
             task_notes: notes_field::notes_area(t!("ui-notes"), window, cx),
             event_alarm: None,
+            event_busy: true,
+            event_travel: None,
             event_server: Default::default(),
+            task_server: Default::default(),
+            contact_server: Default::default(),
+            note_server: Default::default(),
             free_busy: None,
             meetings: Default::default(),
             public_links: Default::default(),
@@ -5366,6 +5503,7 @@ impl MailApp {
         this.pack_saved_sources(cx);
         this.index_texts(cx);
         this.fill_first_heard(cx);
+        this.find_directory_permissions(cx);
         // Interrupted downloads and Sent copies a crash left, off this thread.
         this.task(
             cx,
@@ -5442,6 +5580,7 @@ impl MailApp {
                     this.refresh_aliases_due(views::ALIAS_REFRESH, cx);
                     this.show_due_reminders(cx);
                     this.refresh_pushed_pim(cx);
+                    this.dav_invitations_tick(cx);
                     this.refresh_jmap_threads(cx);
                     // A workspace's schedule may have turned.
                     this.apply_workspace(true, cx);
@@ -6034,7 +6173,13 @@ impl MailApp {
                 .chain(self.security_ui.inputs())
                 .chain(self.drive_ui.inputs())
                 .chain(self.pass_ui.inputs())
-                .chain(self.tuta_calendars.inputs()),
+                .chain(self.tuta_calendars.inputs())
+                .chain(self.dav_calendars.inputs())
+                .chain(self.tuta_ui.inputs())
+                .chain(self.tuta_security.inputs())
+                .chain(self.tuta_templates.inputs())
+                .chain(self.contact_extras.lazy())
+                .chain(self.event_extras.lazy()),
             w,
             cx,
         );
@@ -6902,13 +7047,17 @@ impl MailApp {
         if let Some(latest) = fresh.iter().max_by_key(|m| m.date) {
             let subject = self.announced_subject(latest);
             let ids: Vec<&str> = fresh.iter().map(|m| m.id.as_str()).collect();
-            crate::display::notify::new_mail(
+            let picture = self
+                .known_sender_mark(latest)
+                .map(|mark| mark.path().clone());
+            crate::display::notify::new_mail_pictured(
                 &a.email,
                 &a.id,
                 &latest.id,
                 &ids,
                 (&latest.sender, &subject),
                 fresh.len(),
+                picture,
             );
         }
     }
@@ -7795,6 +7944,7 @@ impl MailApp {
                 Action::Apply(ids.clone(), Change::Move(Folder::Trash)),
             ));
         }
+        entries.extend(self.tuta_report_entries(m));
         if self
             .account_of(m)
             .is_some_and(|a| a.provider != Provider::Pop3)
@@ -7912,6 +8062,7 @@ impl MailApp {
                 "search",
                 Action::SearchFor(search_term("from", &m.from)),
             ));
+            entries.extend(self.sender_picture_entries(m));
         }
         // Lists and alias services send from one address and take replies
         // at another: find everything that replies there.
@@ -8467,6 +8618,8 @@ impl MailApp {
                         let first = !this.known.contains_key(&id);
                         let (arrived, held) = this.note_inbox(&id, &messages);
                         arrived_here = arrived.len();
+                        // Their senders' pictures, ready before their rows.
+                        this.look_up_arrivals(&arrived, cx);
                         // What waits for its delivery is announced then.
                         this.hold_arrivals(&arrived, cx);
                         // Their threads are summarized ahead of time,
@@ -8895,6 +9048,7 @@ impl MailApp {
             || (reminded.is_none()
                 && meeting.is_none()
                 && !touch
+                && target.reminder_ref().is_none()
                 && !self.accounts.iter().any(|a| a.id == target.account))
         {
             return;
@@ -8914,8 +9068,34 @@ impl MailApp {
             cx.open_url(&page);
             return;
         }
+        // A reminder's Dismiss or Snooze pressed where the system opens
+        // Picacho for it (iOS, or with the app lock on).
+        if let Some(action) = target
+            .action
+            .clone()
+            .filter(|a| crate::display::notify::is_reminder_action(a))
+        {
+            self.quick_action(target, &action, w, cx);
+            return;
+        }
         if let Some(reminded) = reminded {
             w.activate_window();
+            // Seen: dismissed here and on the account's other devices
+            // (RFC 9074 §6).
+            if target.reminder_ref().is_some() {
+                let tapped = target.clone();
+                self.task(
+                    cx,
+                    move |b| {
+                        crate::display::notify::act_on_reminder(
+                            &b,
+                            &tapped,
+                            crate::display::notify::DISMISS,
+                        )
+                    },
+                    |_, _: anyhow::Result<()>, _| {},
+                );
+            }
             self.open_reminded(reminded, w, cx);
             return;
         }
@@ -11773,12 +11953,14 @@ impl MailApp {
             Action::ExportMailbox(id, mailbox) => self.export_mailbox(id, mailbox, cx),
             Action::ImportMail(id, mailbox) => self.import_mail(id, mailbox, cx),
             action @ (Action::ConnectContacts
+            | Action::ConnectContactsInBrowser
             | Action::SyncContacts
             | Action::DisconnectContacts
             | Action::ImportContacts
             | Action::ExportContacts
             | Action::ExportContactsCsv
             | Action::ExportContactsLdif
+            | Action::ExportContactsVcard21
             | Action::FindDuplicateContacts
             | Action::MergeContacts(_)
             | Action::MergeAllDuplicates
@@ -11797,6 +11979,7 @@ impl MailApp {
             | Action::ToggleContactsKerberos
             | Action::CreateAddressBook
             | Action::ListAddressBooks
+            | Action::TutaListInvitation(..)
             | Action::SearchServerContacts
             | Action::RenameAddressBook(_)
             | Action::DeleteAddressBook(_)) => self.contacts_action(action, w, cx),
@@ -11806,6 +11989,10 @@ impl MailApp {
             Action::ProtonDrive(action) => self.drive_action(action, w, cx),
             Action::ProtonPass(action) => self.pass_action(action, w, cx),
             Action::TutaCalendar(action) => self.tuta_calendar_action(action, w, cx),
+            Action::DavCalendar(action) => self.dav_calendar_action(action, w, cx),
+            Action::Tuta(action) => self.tuta_action(action, w, cx),
+            Action::TutaSecurity(action) => self.tuta_security_action(action, w, cx),
+            Action::TutaTemplates(action) => self.tuta_templates_action(action, w, cx),
             Action::Team(action) => self.team_action(action, w, cx),
             action @ (Action::OpenSharing(..)
             | Action::CloseSharing
@@ -11847,7 +12034,15 @@ impl MailApp {
             | Action::AddCrls
             | Action::RemoveCrl(_)
             | Action::RemoveCertificate(_)) => self.encryption_action(action, w, cx),
+            action @ (Action::AnswerTask(..)
+            | Action::AddTaskFromMail(_)
+            | Action::RemoveCancelledTask(_)
+            | Action::AddNoteFromMail(_)
+            | Action::RemoveCancelledNote(_)
+            | Action::SendFreeBusy(_)) => self.imip_action(action, cx),
             action @ (Action::AnswerInvitation(..)
+            | Action::PollChoice(..)
+            | Action::SendPollVotes(_)
             | Action::RemoveCancelled(_)
             | Action::AddEventFromMail(_)
             | Action::ProposeTime(_)
@@ -11860,6 +12055,7 @@ impl MailApp {
             | Action::AnswerRefresh(_)
             | Action::TakeAddedOccurrences(_)
             | Action::ConnectCalendar
+            | Action::ConnectCalendarInBrowser
             | Action::SyncCalendar
             | Action::DismissCalendarNotices
             | Action::DisconnectCalendar
@@ -11872,6 +12068,10 @@ impl MailApp {
             | Action::CancelEventEdit
             | Action::DeleteEvent(_)
             | Action::EventAlarm(_)
+            | Action::EventBusy(_)
+            | Action::EventTravel(_)
+            | Action::EventMore
+            | Action::LoadFormattedNotes
             | Action::ConnectJmapCalendar(_)
             | Action::SubscribeCalendarFeed
             | Action::NewFeedInterval(_)
@@ -11887,6 +12087,7 @@ impl MailApp {
             | Action::ExportCalendarFile(_)
             | Action::AttachToEvent(_)
             | Action::RemoveEventAttachment(..)
+            | Action::ReplaceEventAttachment(..)
             | Action::AddTask
             | Action::CompleteTask(_)
             | Action::EditTask(_)
@@ -12141,6 +12342,11 @@ impl MailApp {
             Action::ToggleServerSendLater(id) => {
                 self.edit_account(&id, |a| a.server_send_later = !a.server_send_later, cx)
             }
+            Action::ToggleTutaContactPasswords(id) => self.edit_account(
+                &id,
+                |a| a.tuta_contact_passwords = !a.tuta_contact_passwords,
+                cx,
+            ),
             Action::ToggleRequireTls(id) => {
                 self.edit_account(&id, |a| a.require_tls = !a.require_tls, cx)
             }
@@ -12641,6 +12847,10 @@ impl MailApp {
                 let reconnect = self.proton_reconnecting();
                 self.proton_use_key(method, reconnect, cx)
             }
+            Action::TutaApprove => {
+                let reconnect = self.proton_reconnecting();
+                self.tuta_wait_for_approval(reconnect, cx)
+            }
             Action::ProtonMode(service) => {
                 if !self.connecting
                     && self.service != service
@@ -13132,6 +13342,7 @@ impl MailApp {
                     action: None,
                     join: None,
                     link: None,
+                    reminder: None,
                 },
                 w,
                 cx,
@@ -13392,6 +13603,13 @@ impl MailApp {
                 Ok(()) => self.brand_auto = on,
                 Err(e) => self.notice(format!("{e:#}"), true, cx),
             },
+            Action::SetSenderPictures(source, on) => self.set_sender_source(source, on, cx),
+            Action::AllowDirectoryPictures(id) => self.allow_directory_pictures(id, cx),
+            Action::SetIconRoute(choice) => self.choose_icon_route(choice, w, cx),
+            Action::SaveIconService => self.save_icon_service(cx),
+            Action::RefreshSenderPicture(address) => self.refresh_sender_picture(address, cx),
+            Action::HideSenderPicture(address, hide) => self.hide_sender_picture(address, hide, cx),
+            Action::ClearSenderPictures => self.clear_sender_pictures(cx),
             Action::PassSignIn(id) => self.open_pass_sign_in(id, w, cx),
             Action::SubmitPassSignIn(id) => self.submit_pass_sign_in(id, w, cx),
             Action::RefreshAliases(id) => self.refresh_aliases(id, false, cx),
@@ -15857,7 +16075,7 @@ impl MailApp {
                 div()
                     .child(sender_picture(
                         &m.initials(),
-                        self.brand_marks.get(&m.id),
+                        self.sender_mark(m, cx),
                         36.,
                         person_index(&m.from),
                         c,
@@ -19619,31 +19837,6 @@ fn notice_box(text: impl Into<SharedString>, c: Colors) -> Div {
         .child(div().pt(px(1.)).child(icon_el("info", 14., c.accent)))
         .child(div().flex_1().min_w_0().child(text))
 }
-/// A message's sender: its brand logo, where a check of this message
-/// verified one (BIMI), else initials.
-fn sender_picture(
-    initials: &str,
-    logo: Option<&std::path::PathBuf>,
-    size: f32,
-    index: usize,
-    c: Colors,
-) -> AnyElement {
-    match logo {
-        Some(path) => div()
-            .size(px(size))
-            .flex_shrink_0()
-            .rounded_full()
-            .overflow_hidden()
-            .bg(rgb(0xffffff))
-            .child(
-                img(path.clone())
-                    .size(px(size))
-                    .object_fit(ObjectFit::Contain),
-            )
-            .into_any_element(),
-        None => avatar(initials, size, index, c).into_any_element(),
-    }
-}
 fn avatar(initials: &str, size: f32, index: usize, c: Colors) -> Div {
     let hue = Hue::person(index);
     let (bg, fg) = (hue.tint(c), hue.ink(c));
@@ -22447,6 +22640,7 @@ mod tests {
                     action: None,
                     join: None,
                     link: None,
+                    reminder: None,
                 },
                 w,
                 cx,

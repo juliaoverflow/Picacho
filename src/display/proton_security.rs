@@ -3,7 +3,8 @@
 //! latest entries, the sessions signed in (each signed out, or all others),
 //! Key Transparency (Proton's `KT` setting and the self-audit), and each
 //! address's keys (made, made primary, marked compromised or obsolete,
-//! deleted, imported from a file, their public keys copied).
+//! deleted, imported from a file, their public keys copied), and turning
+//! on post-quantum keys.
 //!
 //! Changes Proton keeps for a recently confirmed password take the
 //! password (and authenticator code) typed in the panel's own fields; they
@@ -66,6 +67,7 @@ pub(super) enum SecurityAction {
     CopyKey(String, String, String),
     /// Imports a private key from a file, for an address (account, address).
     ImportKey(String, String),
+    PostQuantum(String),
 }
 
 impl MailApp {
@@ -111,6 +113,19 @@ impl MailApp {
         job: impl FnOnce(Arc<Backend>, Account) -> anyhow::Result<()> + Send + 'static,
         done: &'static str,
     ) {
+        self.security_job_said(id, cx, move |b, a| {
+            job(b, a).map(|()| (done.to_owned(), false))
+        });
+    }
+
+    /// `security_job` whose notice (and whether it's a warning) comes from
+    /// the job.
+    fn security_job_said(
+        &mut self,
+        id: &str,
+        cx: &mut Context<Self>,
+        job: impl FnOnce(Arc<Backend>, Account) -> anyhow::Result<(String, bool)> + Send + 'static,
+    ) {
         let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
             return;
         };
@@ -126,9 +141,9 @@ impl MailApp {
             move |this, result, cx| {
                 this.security_ui.panels.entry(key.clone()).or_default().busy = false;
                 match result {
-                    Ok(()) => {
+                    Ok((done, warn)) => {
                         if !done.is_empty() {
-                            this.notice(done, false, cx);
+                            this.notice(done, warn, cx);
                         }
                         this.load_security(&key, cx);
                     }
@@ -230,6 +245,21 @@ impl MailApp {
                     move |b, a| b.proton_delete_key(&a, &address, &key, reauth),
                     t!("proton-security-key-deleted"),
                 );
+            }
+            S::PostQuantum(id) => {
+                let reauth = self.take_reauth(w, cx);
+                self.security_job_said(&id, cx, move |b, a| {
+                    let done = b.proton_enable_post_quantum(&a, reauth)?;
+                    let mut said = vec![if done.failed == 0 {
+                        t!("proton-security-pq-done").to_owned()
+                    } else {
+                        t!("proton-security-pq-failed", count = done.failed)
+                    }];
+                    if done.phrase_outdated {
+                        said.push(t!("proton-security-pq-phrase").to_owned());
+                    }
+                    Ok((said.join(" "), done.failed > 0 || done.phrase_outdated))
+                });
             }
             S::CopyKey(id, address, key) => {
                 let Some(a) = self.accounts.iter().find(|a| a.id == id).cloned() else {
@@ -407,6 +437,7 @@ impl MailApp {
                 ),
             ));
         }
+        rows = rows.row(self.post_quantum_row(a, &s.post_quantum, cx));
         // Sessions.
         let mut sessions = div().flex().flex_col().gap_1();
         for (i, session) in s.sessions.iter().take(SHOWN_SESSIONS).enumerate() {
@@ -696,6 +727,56 @@ impl MailApp {
             t!("proton-security-keys-caption"),
             keys,
         ))
+    }
+}
+
+impl MailApp {
+    fn post_quantum_row(
+        &self,
+        a: &Account,
+        pq: &crate::sync::proton::security::PostQuantum,
+        cx: &Context<Self>,
+    ) -> Div {
+        let id = a.id.clone();
+        if pq.on && pq.missing == 0 {
+            return self.setting_row(t!("proton-security-pq"), t!("proton-security-pq-on"), div());
+        }
+        let mut body = t!("proton-security-pq-confirm-body").to_owned();
+        if !pq.forwardings.is_empty() {
+            body.push_str("\n\n");
+            body.push_str(&t!(
+                "proton-security-pq-forwardings",
+                addresses = pq.forwardings.join(", ")
+            ));
+        }
+        let (caption, label) = if pq.on {
+            (
+                t!("proton-security-pq-missing", count = pq.missing),
+                t!("proton-security-pq-retry"),
+            )
+        } else {
+            (
+                t!("proton-security-pq-caption").to_owned(),
+                t!("proton-security-pq-turn-on"),
+            )
+        };
+        self.setting_row(
+            t!("proton-security-pq"),
+            &caption,
+            self.button(
+                format!("proton-pq-{id}"),
+                label,
+                "",
+                Self::ask(
+                    t!("proton-security-pq-confirm-title"),
+                    body,
+                    label,
+                    Action::ProtonSecurity(SecurityAction::PostQuantum(id.clone())),
+                ),
+                false,
+                cx,
+            ),
+        )
     }
 }
 

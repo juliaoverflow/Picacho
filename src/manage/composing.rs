@@ -201,6 +201,10 @@ pub enum CloudKind {
     /// The Proton Drive of a Proton account (`account`), over its own
     /// session: files encrypted here, shared with public links.
     ProtonDrive,
+    /// The Tuta Drive of a Tuta account (`account`), over its own session:
+    /// files encrypted here, shared with public links that can need a
+    /// password (`link_password`).
+    TutaDrive,
 }
 
 impl CloudKind {
@@ -208,7 +212,10 @@ impl CloudKind {
     pub fn uses_account(self) -> bool {
         matches!(
             self,
-            CloudKind::GoogleDrive | CloudKind::OneDrive | CloudKind::ProtonDrive
+            CloudKind::GoogleDrive
+                | CloudKind::OneDrive
+                | CloudKind::ProtonDrive
+                | CloudKind::TutaDrive
         )
     }
     /// Storage signed in to with an address, a user name and a password
@@ -227,14 +234,16 @@ impl CloudKind {
             CloudKind::Dropbox => Some("Dropbox"),
             CloudKind::ICloudDrive => Some("iCloud Drive"),
             CloudKind::ProtonDrive => Some("Proton Drive"),
+            CloudKind::TutaDrive => Some("Tuta Drive"),
             _ => None,
         }
     }
     /// Whether this device can use it: iCloud Drive is Apple's, and the
     /// organization's policy may allow only some storages, or none
-    /// (`manage::policy`).
+    /// (`manage::policy`). Tuta Drive needs a build that offers Tuta.
     pub fn available_here(self) -> bool {
         (self != CloudKind::ICloudDrive || cfg!(any(target_os = "macos", target_os = "ios")))
+            && (self != CloudKind::TutaDrive || crate::sync::tuta::available())
             && crate::manage::policy::current().cloud_allowed(self)
     }
 }
@@ -254,13 +263,16 @@ pub struct CloudStorage {
     /// WebDAV: the address the folder's files are seen at publicly, if
     /// not their WebDAV address.
     pub public_url: String,
-    /// Days a Nextcloud, OneDrive, Dropbox or Proton Drive link works
-    /// for; 0 for no end (Proton Drive: at most 90). S3's signed links: at
-    /// most 7 (0 is 7).
+    /// Days a Nextcloud, OneDrive, Dropbox, Proton Drive or Tuta Drive
+    /// link works for; 0 for no end (Proton Drive: at most 90). S3's signed
+    /// links: at most 7 (0 is 7).
     pub expire_days: u32,
-    /// Google Drive, OneDrive and Proton Drive: the mail account (its id)
-    /// whose storage it is.
+    /// Google Drive, OneDrive, Proton Drive and Tuta Drive: the mail
+    /// account (its id) whose storage it is.
     pub account: String,
+    /// Tuta Drive: links need the password kept in the keychain
+    /// (`outgoing::CLOUD_LINK_SECRET`).
+    pub link_password: bool,
     /// S3: the bucket.
     pub bucket: String,
     /// S3: the region requests are signed for; empty to tell it from the

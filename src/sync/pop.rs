@@ -5,7 +5,7 @@ use super::{
     wire::Wire,
 };
 use crate::manage::model::*;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 /// The server answered -ERR. `code` is its extended response code (RFC
@@ -722,6 +722,17 @@ fn pop_login_inner(
                 .collect()
         };
     let offered: Vec<&str> = mechanisms.iter().map(String::as_str).collect();
+    // The identity acted as (a shared mailbox), where the account sets
+    // one: only SASL mechanisms that carry it, never USER/PASS or APOP.
+    let authzid = a.authzid();
+    let acting = !authzid.is_empty();
+    let cant_act = || {
+        anyhow::anyhow!(t!(
+            "sync-sasl-no-sign-in-can-act-as",
+            host = a.incoming_host.as_str(),
+            name = authzid
+        ))
+    };
     let credentials = sasl::Credentials {
         user: a.login().to_owned(),
         secret: password.to_owned(),
@@ -731,18 +742,21 @@ fn pop_login_inner(
         service: "pop",
     };
     // The client certificate signs in where the server takes it (RFC 4422
-    // Appendix A), as itself: no authorization identity, and no password.
+    // Appendix A), as itself (or the identity acted as), and no password.
     if !a.client_certificate.is_empty()
         && Mechanism::choose(&[Mechanism::External], offered.iter().copied()).is_some()
     {
-        s.authenticate(&mut sasl::Exchange::new(
-            Mechanism::External,
-            sasl::Credentials {
-                user: String::new(),
-                secret: String::new(),
-                ..credentials
-            },
-        ))
+        s.authenticate(
+            &mut sasl::Exchange::new(
+                Mechanism::External,
+                sasl::Credentials {
+                    user: String::new(),
+                    secret: String::new(),
+                    ..credentials
+                },
+            )
+            .acting_as(authzid),
+        )
         .map_err(rejected)?;
         s.capabilities_after_login();
         return Ok(s);
@@ -750,24 +764,35 @@ fn pop_login_inner(
     if a.oauth {
         // An access token (single sign-on): OAUTHBEARER, else XOAUTH2;
         // never the token as a password.
-        let mechanism = Mechanism::choose(&sasl::TOKEN_ORDER, offered.iter().copied())
-            .with_context(|| {
-                t!(
-                    "sync-pop-doesnt-take-sign-in-tokens-sasl",
-                    host = a.incoming_host
-                )
-            })?;
-        s.authenticate(&mut sasl::Exchange::new(
-            mechanism,
-            sasl::Credentials {
-                user: if a.sso.is_some() {
-                    a.login().to_owned()
-                } else {
-                    a.email.clone()
+        let mechanism = match Mechanism::choose(
+            &Mechanism::acting_order(&sasl::TOKEN_ORDER, acting),
+            offered.iter().copied(),
+        ) {
+            Some(mechanism) => mechanism,
+            None if acting
+                && Mechanism::choose(&sasl::TOKEN_ORDER, offered.iter().copied()).is_some() =>
+            {
+                return Err(cant_act());
+            }
+            None => bail!(t!(
+                "sync-pop-doesnt-take-sign-in-tokens-sasl",
+                host = a.incoming_host
+            )),
+        };
+        s.authenticate(
+            &mut sasl::Exchange::new(
+                mechanism,
+                sasl::Credentials {
+                    user: if a.sso.is_some() {
+                        a.login().to_owned()
+                    } else {
+                        a.email.clone()
+                    },
+                    ..credentials
                 },
-                ..credentials
-            },
-        ))
+            )
+            .acting_as(authzid),
+        )
         .map_err(rejected)?;
         s.capabilities_after_login();
         return Ok(s);
@@ -777,7 +802,7 @@ fn pop_login_inner(
         // Bound to the TLS channel (GS2-KRB5-PLUS) where there is one, as
         // SMTP and ManageSieve do.
         let mechanism = Mechanism::choose_bound(
-            &sasl::KERBEROS_ORDER,
+            &Mechanism::acting_order(&sasl::KERBEROS_ORDER, acting),
             offered.iter().copied(),
             !binding.is_empty(),
         )
@@ -787,19 +812,36 @@ fn pop_login_inner(
                 host = a.incoming_host
             )
         })?;
-        s.authenticate(&mut sasl::Exchange::new(
-            mechanism,
-            sasl::Credentials {
-                secret: String::new(),
-                ..credentials
-            },
-        ))
+        s.authenticate(
+            &mut sasl::Exchange::new(
+                mechanism,
+                sasl::Credentials {
+                    secret: String::new(),
+                    ..credentials
+                },
+            )
+            .acting_as(authzid),
+        )
         .map_err(rejected)?;
         s.capabilities_after_login();
         return Ok(s);
     }
     // SCRAM where offered; else USER/PASS (unless the server lists
-    // capabilities without USER), else another SASL mechanism.
+    // capabilities without USER), else another SASL mechanism. Acting as
+    // another identity: SCRAM, else PLAIN, which carry it.
+    if acting {
+        let mechanism = Mechanism::choose_bound(
+            &sasl::SCRAM_ORDER,
+            offered.iter().copied(),
+            !binding.is_empty(),
+        )
+        .or_else(|| Mechanism::choose(&[Mechanism::Plain], offered.iter().copied()))
+        .ok_or_else(cant_act)?;
+        s.authenticate(&mut sasl::Exchange::new(mechanism, credentials).acting_as(authzid))
+            .map_err(rejected)?;
+        s.capabilities_after_login();
+        return Ok(s);
+    }
     let user_pass = caps.is_empty() || caps.iter().any(|c| c == "USER");
     let mechanism = Mechanism::choose_bound(
         &sasl::SCRAM_ORDER,

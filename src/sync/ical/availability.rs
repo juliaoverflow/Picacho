@@ -225,8 +225,17 @@ pub fn write_availability(list: &[Availability]) -> String {
             for x in &e.exdates {
                 lines.push(format!("EXDATE{}", when(*x)));
             }
+            let period_ends: std::collections::HashMap<i64, i64> =
+                e.rdate_periods.iter().copied().collect();
             for r in &e.rdates {
-                lines.push(format!("RDATE{}", when(*r)));
+                match period_ends.get(r) {
+                    Some(end) => {
+                        let end = when(*end);
+                        let end = end.split_once(':').map_or("", |(_, v)| v);
+                        lines.push(format!("RDATE;VALUE=PERIOD{}/{end}", when(*r)));
+                    }
+                    None => lines.push(format!("RDATE{}", when(*r))),
+                }
             }
             if !p.summary.is_empty() {
                 lines.push(format!("SUMMARY:{}", escape(&p.summary)));

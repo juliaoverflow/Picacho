@@ -34,6 +34,10 @@ const TYPES: &str = "http://schemas.microsoft.com/exchange/services/2006/types";
 const MESSAGES: &str = "http://schemas.microsoft.com/exchange/services/2006/messages";
 /// The oldest Exchange whose answers Picacho reads.
 const VERSION: &str = "Exchange2010_SP2";
+/// The schema GetUserPhoto needs (Exchange 2013 and later).
+const PHOTO_VERSION: &str = "Exchange2013";
+/// The largest directory picture read.
+const MAX_PHOTO_BYTES: usize = 1024 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(90);
 const TRANSFER_TIMEOUT: Duration = Duration::from_secs(600);
 /// The most of an answer read into memory.
@@ -1130,6 +1134,46 @@ impl Session {
         });
         (HEAD.as_str(), "</soap:Body></soap:Envelope>")
     }
+    fn photo_envelope_head() -> &'static str {
+        static HEAD: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+            format!(
+                r#"<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="{SOAP}" xmlns:t="{TYPES}" xmlns:m="{MESSAGES}"><soap:Header><t:RequestServerVersion Version="{PHOTO_VERSION}"/></soap:Header><soap:Body>"#
+            )
+        });
+        HEAD.as_str()
+    }
+
+    /// The picture the organization's directory has of the person at
+    /// `address` (GetUserPhoto, Exchange 2013 and later): `None` where
+    /// there is none.
+    pub fn user_photo(&self, address: &str) -> Result<Option<Vec<u8>>> {
+        let (_, tail) = Self::envelope_parts();
+        let answer = self.send_envelope(
+            Self::photo_envelope_head(),
+            &format!(
+                r#"<m:GetUserPhoto><m:Email>{}</m:Email><m:SizeRequested>HR96x96</m:SizeRequested></m:GetUserPhoto>"#,
+                esc(address.trim())
+            ),
+            &[],
+            tail,
+            &[],
+        )?;
+        let doc = roxmltree::Document::parse(&answer)?;
+        let Some(response) = find(doc.root(), "GetUserPhotoResponse")
+            .filter(|r| r.attribute("ResponseClass") == Some("Success"))
+        else {
+            return Ok(None);
+        };
+        let data = text(response, "PictureData");
+        if data.trim().is_empty() {
+            return Ok(None);
+        }
+        ensure!(
+            data.len() / 4 * 3 <= MAX_PHOTO_BYTES,
+            t!("sync-rest-the-answer-was-too-large")
+        );
+        Ok(Some(unb64(&data)?))
+    }
 
     /// Sends one EWS operation (`body`, the SOAP body's content) and
     /// returns the answer's body, its response messages checked: one in
@@ -1151,18 +1195,29 @@ impl Session {
         allow: &[&str],
     ) -> Result<String> {
         let (head, tail) = Self::envelope_parts();
+        self.send_envelope(head, before, mime, &format!("{after}{tail}"), allow)
+    }
+
+    /// Sends `head`, `before`, `mime` in base64 and `after` (the envelope's
+    /// end with it) as one request; the answer checked as `call`'s.
+    fn send_envelope(
+        &self,
+        head: &str,
+        before: &str,
+        mime: &[u8],
+        after: &str,
+        allow: &[&str],
+    ) -> Result<String> {
         let mut envelope = Vec::with_capacity(
             head.len()
                 + before.len()
                 + base64::encoded_len(mime.len(), true).unwrap_or(0)
-                + after.len()
-                + tail.len(),
+                + after.len(),
         );
         envelope.extend_from_slice(head.as_bytes());
         envelope.extend_from_slice(before.as_bytes());
         b64_into(&mut envelope, mime);
         envelope.extend_from_slice(after.as_bytes());
-        envelope.extend_from_slice(tail.as_bytes());
         let (status, bytes) = {
             // Only NTLM's sign-in is the connection's; other sign-ins go
             // with each request, which may then go side by side.
@@ -1627,6 +1682,33 @@ impl Session {
             .next()
             .map(|(_, p)| p)
             .ok_or_else(|| anyhow::Error::new(crate::sync::rest::NotFound))
+    }
+    /// The photo of contact `id` (its file marked `IsContactPhoto`):
+    /// `None` where it has none.
+    pub fn contact_photo(&self, id: &str) -> Result<Option<Vec<u8>>> {
+        let answer = self.call(
+            &format!(r#"<m:GetItem><m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:AdditionalProperties><t:FieldURI FieldURI="item:Attachments"/></t:AdditionalProperties></m:ItemShape><m:ItemIds><t:ItemId Id="{}"/></m:ItemIds></m:GetItem>"#, esc(id)),
+            &["ErrorItemNotFound"],
+        )?;
+        let doc = roxmltree::Document::parse(&answer)?;
+        let photo = doc
+            .descendants()
+            .filter(|n| named(*n, "FileAttachment"))
+            .find(|n| text(*n, "IsContactPhoto").eq_ignore_ascii_case("true"))
+            .and_then(|n| child(n, "AttachmentId"))
+            .and_then(|n| n.attribute("Id"))
+            .map(str::to_owned);
+        match photo {
+            Some(attachment) => {
+                let bytes = self.attachment(&attachment)?;
+                ensure!(
+                    bytes.len() <= MAX_PHOTO_BYTES,
+                    t!("sync-rest-the-answer-was-too-large")
+                );
+                Ok(Some(bytes))
+            }
+            None => Ok(None),
+        }
     }
     /// One file an item carries, by its attachment id (`parts_of`): a
     /// file's bytes, or an attached item's MIME.

@@ -13,6 +13,155 @@ same version in `Cargo.toml`.
 
 ### Added
 
+- **Post-quantum encryption for Proton accounts.** Settings → the account
+  → Proton security → Post-quantum encryption → Turn on adds ML-KEM and
+  ML-DSA keys to the account and each address, beside the current ones.
+  It warns first about encrypted forwardings that stop working, and
+  retries addresses that didn't get a key.
+- **Pictures for senders.** Message rows, headers, conversations, the
+  Summary, receipts and new-mail notifications show who wrote: a contact's
+  photo (Outlook's and Exchange's too), your own account's picture, a
+  colleague's picture from Microsoft 365, Exchange, Google Workspace or an
+  LDAP directory, the people your Google account wrote to, and the
+  sender's website icon, fetched through DuckDuckGo so websites don't see
+  your address. Settings → Privacy → Senders can use your own icon
+  service, ask websites directly, turn on Gravatar or Libravatar, or clear
+  the pictures kept. Mail your server found forged, or took for spam,
+  shows initials. Right-click a message to refresh or hide its sender's
+  picture. Verified brand logos (BIMI) now carry a check mark badge.
+- **Apps connected to Picacho do more with your calendars and contacts.**
+  Apps using Settings → Connected Apps can rename calendars and address
+  books, change a calendar's color, keep their own properties, copy and
+  move items, show one item in several collections, lock what they edit,
+  keep files on events, tasks and notes, and ask when you're free. With
+  **Let apps share with each other** on, an app can let other apps see a
+  collection or take it away.
+- **Connected apps send invitations through Picacho.** An event or task
+  with guests that an app on your device saves in a calendar you organize
+  invites them by mail from your account, and changing or deleting it
+  tells them. Accepting or declining an invitation in the app answers the
+  organizer. Apps also see when one calendar is busy, read items as
+  JSON or XML where they ask for that, and see each calendar's
+  description, time zone and how much room it takes.
+- **Sign in to CalDAV and CardDAV servers in the browser.** Settings →
+  Calendar and Settings → Contacts have **Sign In with Browser** beside
+  Connect, for servers that sign you in on their own page (OAuth) instead
+  of taking a password. The sign-in is kept in the keychain and renewed.
+- **Replace event files, or change one repeat's.** A file the calendar
+  server keeps on an event has **Replace** beside Remove, and with one
+  repeat of a repeating event opened, attaching, replacing and removing
+  change that repeat alone.
+- **Lock, show in several places and copy tasks, notes and contacts.**
+  As events already were, tasks, notes on a server and CardDAV contacts are
+  locked on the server while you edit them, can be shown in more of the
+  server's lists, notebooks or address books (**Also In**), and every
+  editor has **Copy To** to copy the item to another of them.
+- **Calendar and address book descriptions.** A description the server
+  keeps shows under the calendar's or address book's name in Settings.
+- **Calendars in your order.** CalDAV calendars are listed in the order
+  you set in Apple Calendar and other apps that keep it on the server.
+  Apps on this device reading Picacho's calendars get Picacho's order.
+- **Repeats the server works out.** A repeating event whose rule Picacho
+  can't read (an unknown calendar system, for one) shows every time the
+  CalDAV server says it happens, instead of its first time alone.
+  Calendars you can only read download a long-running meeting's changed
+  occurrences from a month back only, not all of them.
+- **Company directories on CardDAV.** A CardDAV server's directory of
+  people is searched with **Search the server** and asked as you type a
+  recipient (Settings → Contacts → **Look up as you type**). It is never
+  downloaded whole, and editing someone from it keeps a copy here.
+- **Custom repeats in other calendars.** Custom repeat… sets a monthly or
+  yearly repeat in the Hebrew, Chinese, Islamic, Persian or another
+  calendar, with leap months such as Adar I, and says whether a date a
+  year lacks (29 February) is skipped or moved to the day before or after.
+  Such repeats made in other apps open in the editor as they are.
+- **More repeats in other calendars.** Events repeating hourly, by the
+  minute or second, by week number, at several times a day, or with weeks
+  starting on another day are shown as often as they happen when they
+  repeat in another calendar system.
+- **Extra dates with their own length.** An extra date of a repeating
+  event given with its own end or duration lasts that long in the
+  calendar, and keeps it when the event is saved.
+- **Dismiss and snooze reminders.** A calendar reminder's notification has
+  Dismiss and Snooze 10 Minutes. Dismissing it, or tapping it, tells
+  CalDAV, Pinal, JMAP and Microsoft 365 calendars it was seen, so your
+  other devices stop reminding; a snooze reminds again there too. A
+  reminder dismissed on another device no longer goes off here.
+- **More event details, editable.** The event editor's More Details shows
+  and changes who takes part, places, equipment and rooms, formatted notes,
+  links, topics, groups, related events and data for apps, on CalDAV and
+  Pinal calendars. Formatted notes kept at an address load when you ask.
+- **Reminders at a place.** Reminders on arriving at or leaving a place
+  show in the event's details and can be added in More Details for your
+  phone's calendar app.
+- **Default reminders on CalDAV.** Settings → Calendar sets the reminders
+  a CalDAV server gives new events, and new all-day events. Events made
+  with the old defaults remind with the new ones.
+- **Share CalDAV calendars and address books by invitation.** On
+  Nextcloud, SabreDAV, Baïkal and Apple's Calendar Server, **Share** sends
+  the server's own invitation, and the person shows as invited until they
+  accept.
+- **Accept shared calendars and address books.** Invitations to calendars
+  and address books on your CalDAV or CardDAV server show in Settings →
+  Calendar and Settings → Contacts, with **Accept** and **Decline**.
+- **Calendar delegates.** Settings → Calendar → **Delegates** lets people
+  on your CalDAV server read or change your calendars, and shows the
+  calendars of people who made you their delegate.
+- **Instant calendar and contact updates.** CalDAV and CardDAV servers
+  with WebDAV Push tell Picacho when something changes, through the same
+  push service as instant mail notifications.
+
+- **Tasks, notes and free/busy that come by mail.** A task someone assigns
+  you shows its card with **Accept** and **Decline**; accepted, it goes to
+  your tasks. Published tasks and notes have **Add to Tasks** and **Add to
+  Notes**, cancelled ones **Remove**. Free/busy sent to you lists when that
+  person is busy, and a request for yours has **Send When I'm Busy**, which
+  tells only when you're busy, and only to the person who asked.
+- **Travel time.** Events with Apple Calendar's travel time show it, the
+  event editor sets it, and the time to get there counts as busy.
+- **More of a contact, shown and editable.** Labels on addresses and
+  numbers (`work: …`, `cell, pref: …`), names in other languages, role,
+  gender, tags, languages, time zone, position, keys and certificates,
+  calendars and free/busy addresses, expertise, hobbies, interests,
+  directories, logo and sound. Unchanged lines stay exactly as written,
+  and a line changed in place keeps its PID. The contact panel shows their
+  role, phone labels and their time now.
+- **Vote in meeting polls from your inbox.** A meeting poll sent from a
+  calendar app that uses iCalendar polls (VPOLL) shows its times above the
+  message, with how the votes stand. Pick **Yes**, **Maybe** or **No** for
+  each time and **Send Votes**; send again to change them. Polls you start
+  in Settings → Calendar → **New poll** carry the poll too, so people can
+  vote from such apps, and their votes count with the ones made by reply.
+- **Show me as Busy or Free.** The event editor has **Show me as**: a free
+  event doesn't make you busy in Find a Time, meeting polls or your
+  free/busy. It's saved on CalDAV, Google, Microsoft 365 and JMAP calendars,
+  and Microsoft 365's tentative and away stay as they were.
+- **Repeating CalDAV tasks.** A task that repeats on a CalDAV server shows
+  the occurrence to do. Marking it done finishes that occurrence alone and
+  shows the next; undo opens it again. A new name or notes apply to every
+  occurrence, a new due date to that one.
+- **Repeating notes.** A note another journal app made to repeat lists its
+  entries (the last few and the next) under its title. Open an entry to
+  give it its own title and text.
+- **Event series.** Series of events, tasks and notes made ahead of time
+  (iCalendar series) get their next members on CalDAV calendars you can
+  write to, as far ahead as the series asks. Moving the first event of a
+  series ends it there.
+
+- **vCard 2.1 contacts.** Contact files from older phones, Outlook and car
+  kits import with their accented names, home and work numbers, preferred
+  address and photos read correctly, whatever character set each line is
+  in, and are saved to your server as vCard 3.0. Settings → Contacts →
+  **Export vCard 2.1…** writes your contacts for devices that read nothing
+  newer.
+- **Contact photos by address.** A contact whose photo is a web address
+  (Google contacts, many CardDAV servers) now shows it in Contacts. It is
+  fetched over HTTPS from servers on the internet only, at most 5 MB, and
+  kept in memory, never added to the card.
+- **vCalendar 1.0 invitations and files.** Events and tasks in `.vcs` files and
+  `text/x-vcalendar` mail parts, as older phones, Palm and Lotus Notes send
+  them, show an invitation card and can be imported like `.ics` files, with
+  accented text, time zones, reminders and repeats read correctly.
 - **Proton account security.** Settings → the account → Proton security
   turns Proton Sentinel on and off, lists the apps signed in to the
   account (sign one out, or all but Picacho), shows the sign-in log and
@@ -50,6 +199,119 @@ same version in `Cargo.toml`.
   directly, Picacho finds Proton's relays as Proton's apps do (Settings →
   the account → **Reach Proton through its relays when blocked**, on by
   default; never used with a proxy or Tor).
+- **Security keys for Tuta sign-in.** A Tuta account with a security key
+  (FIDO2 or U2F) signs in with it: Picacho asks the key itself, as Tuta's
+  web app would at app.tuta.com, over USB, NFC, a phone's passkey by QR
+  code, or Windows Hello. Any Tuta account can instead **Approve on
+  another device**, in Tuta's app where you're signed in.
+- **Tuta stars on every device.** A star on Tuta mail is Tuta's
+  **Starred** label (made with the first star, or the one you have), so
+  stars show in Tuta's apps and on your other devices. Stars kept on this
+  device before are added to it.
+- **Search what Tuta mail says.** Searching a Tuta mailbox on the server
+  looks in the text of mail already downloaded and decrypts the 300 newest
+  others to look in theirs; they're kept, so the next search finds them
+  here.
+- **Find a Time with Tuta calendars.** Your busy time comes from your Tuta
+  calendars and working hours, and someone who shared a Tuta calendar
+  with you is shown busy as it says. Tuta has no free/busy of its own.
+- **Tuta invitation answers applied for you.** A guest's answer to your
+  event, an organizer's change, or a cancellation that reaches a Tuta
+  inbox updates the event in your Tuta calendar, with a note in Calendar,
+  as a calendar server with scheduling would. Mail from another Tuta user
+  whose key Tuta verified counts as from them.
+- **Tasks in Tuta Drive.** Settings → Calendar → **Tasks** for a Tuta
+  account keeps task lists in its Tuta Drive, end-to-end encrypted, a file
+  per task in Picacho/Tasks. Tuta has no tasks of its own.
+- **Share Tuta contact lists.** Settings → Contacts → Address books for a
+  Tuta account lists its contact lists beside its contacts: **Share**
+  gives other Tuta users one to read, to change, or to share on, and
+  invitations to other people's lists are accepted or declined there. Tuta
+  doesn't share the address book itself.
+- **Tuta sends scheduled mail itself.** With Settings → the account →
+  **Let the server send scheduled messages** on, Send Later hands a Tuta
+  message to Tuta, which keeps it in its Scheduled folder and sends it on
+  time with Picacho closed (on plans with scheduled mail; otherwise
+  Picacho sends it). **Take back** on a message in Scheduled returns it
+  to Drafts.
+- **Undo Send through Tuta.** A Tuta message goes to Tuta before the end
+  of the undo delay and Tuta holds the last seconds of it, so it still
+  goes if Picacho quits; Undo takes it back from Tuta.
+- **Password-protected Tuta mail to anyone.** The composer's **More →
+  Password for recipients outside Tuta** sends end-to-end encrypted mail
+  to people without Tuta: they read it at Tuta with the password you give
+  them another way. Settings → the account → **Use contacts' passwords
+  for recipients outside Tuta** does the same with the passwords saved
+  with their Tuta contacts.
+- **Open password-protected Tuta mail.** Mail with a link to a
+  password-protected Tuta message shows a password field: **Open** reads
+  the message in a window of its own, keeping nothing.
+- **Tuta aliases, sender names, signatures and custom domains.** Signing
+  in to Tuta adds the account's aliases as its sending addresses, with the
+  sender names Tuta's apps use. Settings → the account → Tuta adds aliases,
+  turns them off and on, changes the primary address and each address's
+  sender name, chooses and edits the signatures Tuta's apps write with
+  (**Use** makes one this account's signature here), and, for
+  administrators, adds, checks and removes custom domains and sets their
+  catch-all mailbox.
+- **Tuta labels and folders.** Settings → the account → Tuta → Labels
+  gives each Tuta label a colour (shown in Tuta's apps and in Picacho),
+  renames it and removes it. A Tuta folder's menu has **Move Folder
+  To…**, which moves it under another folder of its mailbox or to the top,
+  with its subfolders and mail.
+- **Report Tuta mail as spam or phishing.** A Tuta message's menu has
+  **Report spam** and **Report phishing**, which tell Tuta and move it to
+  Spam. With Tuta's **Mail moved to Spam** set to **Always report**
+  (Settings → the account → Tuta), moving mail to Spam reports it too.
+- **Unsubscribe through Tuta.** One-click unsubscribing from a Tuta
+  account's mail is done by Tuta's servers, so the sender doesn't see your
+  device.
+- **Tuta account security.** Settings → the account → Tuta security lists
+  the apps signed in (sign one out, or all but Picacho), adds and removes
+  authenticator apps for two-step sign-in, shows or replaces the recovery
+  code after checking your password, and replaces the keys Tuta asked to
+  be replaced, which Picacho also does once each time it opens the account.
+- **Verify Tuta contacts' keys.** Settings → the account → Tuta security
+  shows your identity key's fingerprint and its QR code for Tuta's apps
+  to scan, lists the contacts' keys trusted on this device, looks one up
+  to compare fingerprints, and verifies one from the text a QR reader
+  read from their code. A contact whose key changed is marked, and
+  **Accept new key** takes it. An account without an identity key can
+  make one.
+- **Changed keys before sending through Tuta.** The composer warns when a
+  recipient's Tuta key changed since you last wrote to them, which Tuta
+  refuses to send to, with **Accept new keys**.
+- **Tuta sender checks.** A Tuta message whose sender TutaCrypt couldn't
+  verify, or that came with older encryption than your keys ask for,
+  shows a warning with **Check key**; the message details say when Tuta
+  verified the sender.
+- **Whole Tuta conversations.** Opening a Tuta message brings in the
+  rest of its conversation, and Show Whole Conversation finds it, from
+  Tuta's own conversation.
+- **Remove attachments from Tuta mail.** Delete and Detach Attachments
+  work on Tuta mail: the copy without them is imported where the
+  original was, read or unread, answered or forwarded and labelled as it
+  was, before the original is deleted.
+- **Large attachments from Tuta Drive.** Settings → Composing → Large
+  attachments → Tuta Drive shares large files from a Tuta account's
+  Tuta Drive, encrypted on this device, with links that end after 7 to
+  90 days or never. Turn on **Links need a password** and links open only
+  with the password you set; give it to recipients another way.
+- **Tuta birthday calendar.** Calendars kept on a Tuta account show a
+  read-only Birthdays calendar made from your Tuta contacts' birthdays,
+  each an all-day event every year, left out of free/busy. Change a
+  birthday on the contact.
+- **Tuta contact lists.** A Tuta account's contact lists, yours and those
+  shared with you, show in Contacts as groups of their addresses. A group
+  made, changed or deleted in a Tuta address book is a Tuta contact list,
+  so an address that isn't anyone's contact can be a member too; deleting
+  a list someone shared with you leaves it.
+- **Tuta templates and knowledge base.** Settings → the account → Tuta
+  templates lists your Tuta template groups with their templates and
+  knowledge base entries, and adds, changes and removes them (a template
+  one language at a time). New mail from the account offers them in the
+  Templates menu and the "/" menu, in the language Picacho shows where the
+  template has it.
 - **Subscribe to calendars in Tuta.** Settings → Calendar → Subscribe in
   Tuta makes a calendar in your Tuta account whose events are copied from
   an iCalendar address, as Tuta's apps do, also while only Picacho's
@@ -62,6 +324,16 @@ same version in `Cargo.toml`.
 - **Pending Tuta calendar invitations.** Share lists the people invited to
   a Tuta calendar who haven't answered yet; their invitation can be taken
   back or sent again with other access.
+- **Accept Tuta calendar invitations.** Settings → Calendar → Invitations
+  to calendars lists calendars other Tuta users shared with you, with who
+  sent each and the access it gives; **Accept** adds one, **Decline** turns
+  it down.
+- **Let others share your Tuta calendars.** Share offers **Read, write &
+  share**, which lets someone invite others too; a calendar shared with you
+  that way can be shared from Picacho.
+- **Leave shared Tuta calendars.** A Tuta calendar someone shared with you
+  has **Leave** in place of Delete: it goes from your calendars and stays
+  with its owner.
 
 - **Share Proton calendars.** Settings → Calendar → Share on a Proton
   calendar you own invites other Proton users to see it or change it,
@@ -171,7 +443,7 @@ same version in `Cargo.toml`.
   the software such a server says it runs and its log lines.
 
 - **Act as a shared mailbox.** Settings → account → **Act as** names a
-  mailbox your IMAP sign-in may use. Picacho signs in to the incoming,
+  mailbox your IMAP or POP3 sign-in may use. Picacho signs in to the incoming,
   outgoing and filter servers as you, acting as it, and only with sign-in
   methods that can say so.
 - **IMAP folder subscriptions.** A server folder's menu has a
@@ -2347,6 +2619,12 @@ same version in `Cargo.toml`.
 
 ### Changed
 
+- **vCard 4.0 stays 4.0.** Address books that take vCard 4.0 are read as
+  4.0, so a server keeping 4.0 cards no longer hands them over as 3.0 and
+  drops what 3.0 can't hold.
+- **Tuta drafts change in place.** Saving a Tuta draft again changes
+  Tuta's copy instead of replacing it with a new one, so a draft open in
+  Tuta's apps stays open and keeps its conversation.
 - **Proton's check no longer signs you out.** When Proton wants to check
   it's you in the middle of using an account, its check opens at once and
   what you were doing goes on once it's passed, instead of asking you to
@@ -2376,7 +2654,9 @@ same version in `Cargo.toml`.
   (ODMR) now takes the relay's mail in pipelined batches and chunks, and
   says the largest message it takes. Mail already taken is kept when the
   relay drops the connection, and a turn with more mail than fits leaves
-  the rest at the relay for next time.
+  the rest at the relay for next time. Relayed mail your inbox can't take
+  right away is kept on this device and put in your inbox the next time,
+  never lost.
 - **Scheduled mail leaves the server at its exact time.** A server that
   holds mail for later (FUTURERELEASE) is given the moment you chose
   (HOLDUNTIL), not a delay counted from when it got the message.
@@ -2393,6 +2673,9 @@ same version in `Cargo.toml`.
   blue, tasks under way and low priority blue, and a calendar without a
   color of its own blue. Green, the default theme color, is a little
   cleaner, and selection in dark mode calmer.
+  Themes can change each of these colors (`hue_green` to `hue_amber`,
+  under **Other colors** in the theme editor); text drawn in one is
+  adjusted until it reads.
 
 - **New notebooks and task lists are made from a button at the top of
   the page,** beside Read Now and New Note (or New Task), instead of a
@@ -2505,6 +2788,42 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Connected apps get what their queries ask for.** Searches and
+  time ranges from apps using Picacho's calendars and contacts (Settings
+  → Connected Apps) now leave out repeating events, tasks and notes
+  outside the range, and match by property, parameter and text; contact
+  searches keep to their filter and result limit, and syncs to their
+  limit. Apps also see that they can make calendars and address books.
+- **Sharing address books on contacts-only servers.** Finding people to
+  share an address book with no longer asks a CardDAV server about
+  calendar addresses: it searches by name and the addresses the server
+  keeps for contacts, and asks by name alone where it won't search those.
+- **Event files while the event is locked.** Attaching or removing a file
+  on an event you have open no longer fails because of your own lock.
+- **Times in time zones an invitation defines itself.** Zones that change
+  clocks every few years, for a set number of years, on "the second
+  Sunday" written as a Sunday from the 8th to the 14th, or on the last of
+  several days, now give the right time, as do zones that moved their
+  offset once, years ago.
+- **Reminders of repeating events after one was dismissed elsewhere.**
+  A reminder another app had dismissed once no longer stays silent for
+  every later repeat, and reminders at a time or sounded (not only those
+  shown) go off.
+- **Social profile services with quotes or line breaks.** A service name
+  with a quote, a caret or a line break is now written with vCard's caret
+  escapes, so it reads back as typed rather than losing those characters.
+- **A card's other-language forms aren't read as values.** A title, address
+  or number given again in another language (ALTID) no longer replaces the
+  card's own or shows twice.
+- **Events left out by an exception rule.** Repeating events with an
+  exception rule (EXRULE), from older apps and servers, no longer show
+  the times the rule leaves out, and keep the rule when edited.
+- **Free/busy and all-day events.** Find a Time now counts an all-day event
+  only when it's marked busy, as the rest of Picacho does.
+- **Tuta events keep their reminders.** Events from a Tuta calendar now
+  show your reminders, and editing an event here no longer removes them.
+- **Tuta's scheduled mail isn't shown as archived.** Mail in Tuta's
+  Scheduled folder is listed in a Scheduled folder of its own.
 - **JMAP away replies keep their formatting.** Saving the away reply no
   longer removes the formatted version another app set; changing the
   text updates it to match.
@@ -2699,6 +3018,10 @@ same version in `Cargo.toml`.
 
 ### Security
 
+- **Tuta mail stays out of programs and the system's search.** Tuta
+  mail is now kept from the system's search, from programs reading mail
+  (the CLI and MCP tools), and summaries of it are kept in memory only, as
+  Proton's are.
 - **Proton connections are pinned.** Every connection to Proton's API,
   including Picacho's own for contacts and calendars and Proton Drive's
   file storage, must show one of
@@ -2706,9 +3029,11 @@ same version in `Cargo.toml`.
   so, and reported to Proton through the account's own proxy settings.
 
 - **DANE is enforced.** Where a mail server's DANE records are signed
-  with DNSSEC, IMAP, POP3, SMTP, filter and directory connections are
-  refused unless the server's certificate matches them, and records that
-  fail DNSSEC refuse the connection. A self-signed server that publishes
+  with DNSSEC, IMAP, POP3, SMTP, filter and directory connections, and
+  JMAP, Exchange, CalDAV and CardDAV connections to your account's
+  servers, are refused unless the server's certificate matches them, and
+  records that fail DNSSEC refuse the connection. Signed CNAMEs are
+  followed to the records where they lead. A self-signed server that publishes
   its key this way connects without an exception.
 - **OpenPGP keys and messages are read more strictly.** Armored text
   whose checksum doesn't match what it holds is refused, a key that
@@ -2903,6 +3228,8 @@ same version in `Cargo.toml`.
 
 ### Performance
 
+- **Delegates load faster.** On servers that can, the people you're a
+  delegate of, and your delegates, come with their names in one request.
 - **Sending several messages is quicker.** The connection to your
   outgoing server stays open for 45 seconds after a send, so the next
   message to it skips connecting and signing in again. At most four are

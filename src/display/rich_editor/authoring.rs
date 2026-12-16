@@ -22,6 +22,9 @@ pub(in crate::display::ui) enum SlashCommand {
     Template(usize),
     /// The composer's: snippet `n`, at the caret.
     Snippet(usize),
+    /// The composer's: the sending account's Tuta template or knowledge
+    /// base entry `n`, at the caret.
+    TutaText(usize),
     /// The composer's: Insert Available Times.
     AvailableTimes,
     /// The composer's: writing help (`manage::compose_assist`), on the
@@ -534,6 +537,7 @@ impl RichEditor {
                 | SlashCommand::Assist(_)
                 | SlashCommand::Template(_)
                 | SlashCommand::Snippet(_)
+                | SlashCommand::TutaText(_)
                 | SlashCommand::LinkTo
         ) {
             cx.emit(RichEvent::Slash(item.command));

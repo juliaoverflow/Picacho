@@ -127,9 +127,12 @@ pub(super) enum ItemAction {
     RemoveRow(MultiField, usize),
     /// The calendar the event being edited is saved in (href).
     EventCalendar(String),
-    /// Shows the event being edited in another calendar of its server too
-    /// (href, true), or takes it out of it (false).
-    EventAlsoIn(String, bool),
+    /// Shows the item being edited in another collection of its server
+    /// too (href, true), or takes it out of it (false).
+    AlsoIn(super::event_server::Editor, String, bool),
+    /// Copies the item being edited to another collection of its server
+    /// (href).
+    CopyTo(super::event_server::Editor, String),
     /// The address book a new contact goes to (source, href).
     ContactBook(String, String),
     /// A Proton contact's sending preferences, as chosen.
@@ -320,7 +323,8 @@ impl MailApp {
                 }
                 self.item_editors.event_calendar = href;
             }
-            ItemAction::EventAlsoIn(href, on) => self.bind_open_event(href, on, cx),
+            ItemAction::AlsoIn(editor, href, on) => self.bind_open_item(editor, href, on, cx),
+            ItemAction::CopyTo(editor, href) => self.copy_open_item(editor, href, cx),
             ItemAction::ContactBook(source, href) => {
                 let pgp = self.item_editors.contact_pgp.take().unwrap_or_default();
                 self.item_editors.contact_pgp = self
@@ -346,8 +350,8 @@ impl MailApp {
     /// of those back from a window of their own again. Before each drawing
     /// of the main window.
     pub(super) fn sync_item_editors(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        // The event's lock on its server, taken and let go of with it.
-        self.follow_event_editor(cx);
+        // Each item's lock on its server, taken and let go of with it.
+        self.follow_item_editors(cx);
         // Done: their windows close.
         let (open, done): (Vec<Placed>, Vec<Placed>) =
             std::mem::take(&mut self.item_editors.placed)
@@ -573,57 +577,74 @@ impl MailApp {
             Vec<&'a mut MultiInput>,
         );
         let (lazy, fields, notes, multis): Fields = match kind {
-            ItemKind::Contact => (
-                vec![
-                    &mut self.contact_name,
-                    &mut self.contact_org,
-                    &mut self.contact_note,
-                    &mut self.contact_birthday,
-                    &mut self.contact_title,
-                    &mut self.contact_anniversary,
-                    &mut self.contact_gender,
-                    &mut self.contact_language,
-                    &mut self.contact_birth_place,
-                    &mut self.contact_death_place,
-                    &mut self.contact_death_date,
-                ],
-                Vec::new(),
-                None,
-                vec![
-                    &mut self.contact_emails,
-                    &mut self.contact_phones,
-                    &mut self.contact_addresses,
-                    &mut self.contact_nicknames,
-                    &mut self.contact_links,
-                    &mut self.contact_members,
-                    &mut self.contact_pronouns,
-                    &mut self.contact_social,
-                    &mut self.contact_uris,
-                ],
-            ),
+            ItemKind::Contact => {
+                let (extra_lazy, extra_multis) = self.contact_extras.fields_mut();
+                (
+                    vec![
+                        &mut self.contact_name,
+                        &mut self.contact_org,
+                        &mut self.contact_note,
+                        &mut self.contact_birthday,
+                        &mut self.contact_title,
+                        &mut self.contact_anniversary,
+                        &mut self.contact_gender,
+                        &mut self.contact_language,
+                        &mut self.contact_birth_place,
+                        &mut self.contact_death_place,
+                        &mut self.contact_death_date,
+                    ]
+                    .into_iter()
+                    .chain(extra_lazy)
+                    .collect(),
+                    Vec::new(),
+                    None,
+                    vec![
+                        &mut self.contact_emails,
+                        &mut self.contact_phones,
+                        &mut self.contact_addresses,
+                        &mut self.contact_nicknames,
+                        &mut self.contact_links,
+                        &mut self.contact_members,
+                        &mut self.contact_pronouns,
+                        &mut self.contact_social,
+                        &mut self.contact_uris,
+                    ]
+                    .into_iter()
+                    .chain(extra_multis)
+                    .collect(),
+                )
+            }
             ItemKind::Task => (
                 Vec::new(),
                 vec![&mut self.tasks.title, &mut self.tasks.due],
                 Some(&mut self.tasks.notes),
                 vec![&mut self.tasks.tags],
             ),
-            ItemKind::Event => (
-                vec![
-                    &mut self.event_title,
-                    &mut self.event_start,
-                    &mut self.event_end,
-                    &mut self.event_location,
-                ],
-                vec![
-                    &mut self.event_zone,
-                    &mut self.cal.interval,
-                    &mut self.cal.month_day,
-                    &mut self.cal.count,
-                    &mut self.cal.until,
-                ],
-                Some(&mut self.event_notes),
-                vec![&mut self.event_guests],
-            ),
+            ItemKind::Event => {
+                let (extra_lazy, extra_multis) = self.event_extras.fields_mut();
+                (
+                    vec![
+                        &mut self.event_title,
+                        &mut self.event_start,
+                        &mut self.event_end,
+                        &mut self.event_location,
+                    ]
+                    .into_iter()
+                    .chain(extra_lazy)
+                    .collect(),
+                    vec![
+                        &mut self.event_zone,
+                        &mut self.cal.interval,
+                        &mut self.cal.month_day,
+                        &mut self.cal.count,
+                        &mut self.cal.until,
+                    ],
+                    Some(&mut self.event_notes),
+                    std::iter::once(&mut self.event_guests)
+                        .chain(extra_multis)
+                        .collect(),
+                )
+            }
         };
         for multi in multis {
             multi.rehome(window, cx);

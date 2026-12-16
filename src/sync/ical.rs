@@ -3,22 +3,37 @@
 //!
 //! Only what Picacho shows and answers is read: an event's summary, time,
 //! place, organizer, attendees and description, and the method (REQUEST,
-//! CANCEL, REPLY…) of the object it came in.
+//! CANCEL, REPLY…) of the object it came in; from mail, tasks, journal
+//! entries and free/busy too (`imip`).
 use anyhow::{Result, ensure};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Utc};
 
+/// Reminders' RFC 9074 extensions: dismissing, snoozing, places and the
+/// calendar's defaults.
+pub mod alarms;
 mod availability;
-mod extended;
+/// Event Publishing Extensions (RFC 9073) and Relationships (RFC 9253).
+pub mod extended;
 /// Calendars as one `.ics` file (export), and one read in parts (import).
 pub mod files;
+/// Tasks, journal entries and free/busy sent by mail (iMIP).
+pub mod imip;
 /// Video meetings to join: `Event::meeting`.
 pub mod meeting;
 mod rscale;
+/// Series of events, tasks and journal entries made ahead of time
+/// (draft-ietf-calext-icalendar-series).
+pub mod series;
+/// Travel time before an event (Apple's `X-APPLE-TRAVEL-DURATION`).
+pub mod travel;
+/// vCalendar 1.0 (`.vcs`, `text/x-vcalendar`) read as iCalendar.
+pub mod vcal;
+/// Consensus scheduling polls (VPOLL, draft-ietf-calext-vpoll).
+pub mod vpoll;
 pub use availability::{
     Availability, WorkWeek, availability_busy, away_from_work, outside, parse_availability,
     working_hours, write_availability,
 };
-pub use rscale::known_scale;
 
 /// How an attendee answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -154,13 +169,39 @@ pub struct Event {
     /// Extra times a repeating event happens (RDATE), as start times.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rdates: Vec<i64>,
+    /// The RDATEs given as a PERIOD (RFC 5545 §3.8.5.2), as (start, end):
+    /// those repeats last their own time rather than the series'. Each
+    /// start is in `rdates` too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rdate_periods: Vec<(i64, i64)>,
+    /// Rules whose times are left out of a repeating event (EXRULE, RFC
+    /// 2445 §4.8.5.2), as written: RFC 5545 deprecates them, but older
+    /// apps and servers still send them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exrules: Vec<String>,
     /// For a changed occurrence of a repeating event: which occurrence it
     /// replaces (RECURRENCE-ID), as its original start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recurrence_id: Option<i64>,
+    /// A series' occurrences as its CalDAV server expanded them (RFC 4791
+    /// §9.6.5 `expand`), by original start, where Picacho can't expand its
+    /// rule itself; they cover `served_within` alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub served_starts: Option<Vec<i64>>,
+    /// The range a series' server answered for (`served_starts`, or RFC
+    /// 4791 §9.6.6 `limit-recurrence-set`, which leaves out the changed
+    /// occurrences outside it): occurrences outside it aren't known, so
+    /// aren't given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub served_within: Option<(i64, i64)>,
     /// Reminders (VALARM), as seconds before the start (negative: after).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub alarms: Vec<i64>,
+    /// What RFC 9074 adds to the reminders of `alarms` (their UID, when
+    /// they were last dismissed, whether they're the calendar's defaults),
+    /// by `AlarmState::before`; a reminder without any has no entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub alarm_states: Vec<AlarmState>,
     /// A task (VTODO) rather than an event: `start` is when it is due
     /// (`end` the same), and `completed` whether it is done.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -295,6 +336,30 @@ pub struct Conference {
     pub extra: String,
 }
 
+/// A plain reminder's RFC 9074 properties (`Event::alarm_states`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct AlarmState {
+    /// The reminder's `Event::alarms` entry: seconds before the start.
+    pub before: i64,
+    /// UID (RFC 9074 §4; Apple's X-WR-ALARMUID before it).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub uid: String,
+    /// ACKNOWLEDGED (§6): when it was last dismissed, Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acknowledged: Option<i64>,
+    /// DEFAULT-ALARM:TRUE (draft-daboo-valarm-extensions §11.4, Apple's
+    /// X-APPLE-DEFAULT-ALARM): the calendar's default reminder, which its
+    /// current defaults stand in for (`alarms::apply_defaults`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub default: bool,
+}
+
+impl AlarmState {
+    fn is_empty(&self) -> bool {
+        self.uid.is_empty() && self.acknowledged.is_none() && !self.default
+    }
+}
+
 /// A reminder in full (VALARM, RFC 5545 §3.6.6), as `Event::reminders`
 /// reads it: the plain ones of `Event::alarms` and those kept whole.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -315,6 +380,20 @@ pub struct Alarm {
     pub attendees: Vec<String>,
     /// ACKNOWLEDGED (RFC 9074 §6): it was dismissed.
     pub acknowledged: bool,
+    /// When it was last dismissed.
+    pub acknowledged_at: Option<i64>,
+    /// UID (RFC 9074 §4).
+    pub uid: String,
+    /// PROXIMITY (RFC 9074 §8.1): ARRIVE, DEPART, CONNECT, DISCONNECT or
+    /// another, uppercase; empty for a reminder at a time.
+    pub proximity: String,
+    /// The places a proximity reminder is about (its VLOCATIONs).
+    pub places: Vec<extended::Place>,
+    /// A snoozed reminder's original (RELATED-TO;RELTYPE=SNOOZE, §7): its
+    /// UID.
+    pub snooze_of: String,
+    /// DEFAULT-ALARM:TRUE: one of the calendar's defaults.
+    pub default: bool,
 }
 
 /// A file attached to an event (ATTACH, RFC 5545 §3.8.1.1), as
@@ -378,6 +457,53 @@ impl Event {
         }
         out
     }
+    /// TRANSP (RFC 5545 §3.8.2.7) as kept: `Some(true)` for TRANSPARENT
+    /// (the time stays free), `Some(false)` for OPAQUE (busy), `None`
+    /// where it isn't said. Outlook's X-MICROSOFT-CDO-BUSYSTATUS stands in
+    /// where TRANSP is missing: FREE is transparent, the rest opaque.
+    pub fn transparency(&self) -> Option<bool> {
+        let mut depth = 0usize;
+        let mut outlook = None;
+        for line in self.kept.split("\r\n").filter(|l| !l.is_empty()) {
+            let upper = line.to_ascii_uppercase();
+            if upper.starts_with("BEGIN:") {
+                depth += 1;
+                continue;
+            }
+            if upper.starts_with("END:") {
+                depth = depth.saturating_sub(1);
+                continue;
+            }
+            if depth > 0 {
+                continue;
+            }
+            let Some((name, _, value)) = split_line(line) else {
+                continue;
+            };
+            match name.as_str() {
+                "TRANSP" => match value.trim().to_ascii_uppercase().as_str() {
+                    "TRANSPARENT" => return Some(true),
+                    "OPAQUE" => return Some(false),
+                    _ => {}
+                },
+                "X-MICROSOFT-CDO-BUSYSTATUS" if outlook.is_none() => {
+                    outlook = Some(value.trim().eq_ignore_ascii_case("FREE"));
+                }
+                _ => {}
+            }
+        }
+        outlook
+    }
+    /// Whether it makes its time busy as it's marked: as TRANSP says,
+    /// else busy unless it lasts all day (a holiday or a birthday is shown
+    /// as free until marked busy).
+    pub fn shows_busy(&self) -> bool {
+        self.transparency().map_or(!self.all_day, |free| !free)
+    }
+    /// Marks it busy (OPAQUE) or free (TRANSPARENT).
+    pub fn set_busy(&mut self, busy: bool) {
+        self.kept = with_transparency(&self.kept, Some(busy));
+    }
     /// GEO's latitude and longitude, where it holds two numbers in range.
     pub fn coordinates(&self) -> Option<(f64, f64)> {
         let (lat, lon) = self.geo.split_once(';')?;
@@ -411,6 +537,12 @@ impl Event {
         if !self.categories.is_empty() {
             out.push((t!("sync-ical-categories"), self.categories.join(", ")));
         }
+        if let Some(travel) = self.travel_time() {
+            out.push((
+                t!("sync-ical-travel-time"),
+                t!("sync-ical-travel-minutes", minutes = (travel + 59) / 60),
+            ));
+        }
         match self.class.as_str() {
             "" | "PUBLIC" => {}
             "CONFIDENTIAL" => {
@@ -418,10 +550,16 @@ impl Event {
             }
             _ => out.push((t!("sync-ical-privacy"), t!("sync-ical-private").into())),
         }
-        let others: Vec<String> = self
-            .reminders()
+        let reminders = self.reminders();
+        let others: Vec<String> = reminders
             .iter()
-            .filter(|a| a.action != "DISPLAY" && a.action != "NONE" && !a.acknowledged)
+            .filter(|a| {
+                a.action != "DISPLAY"
+                    && a.action != "NONE"
+                    && !a.acknowledged
+                    && a.proximity.is_empty()
+                    && a.snooze_of.is_empty()
+            })
             .map(|a| {
                 let how = match a.action.as_str() {
                     "EMAIL" => "email",
@@ -448,76 +586,85 @@ impl Event {
         if !others.is_empty() {
             out.push((t!("sync-ical-reminders"), others.join("; ")));
         }
+        // RFC 9074 §8: reminders on arriving or leaving, which go off on
+        // a device that knows where it is.
+        let near: Vec<String> = reminders
+            .iter()
+            .filter(|a| !a.proximity.is_empty() && a.action != "NONE")
+            .map(alarms::describe_proximity)
+            .collect();
+        if !near.is_empty() {
+            out.push((t!("sync-ical-location-reminders"), near.join("; ")));
+        }
         out.extend(self.extended_details());
         out
     }
     /// Every reminder in full: the plain ones Picacho edits (`alarms`)
-    /// and the others kept as they came (an email, a sound, repeats).
+    /// and the others kept as they came (an email, a sound, repeats, a
+    /// place, a snooze).
     pub fn reminders(&self) -> Vec<Alarm> {
         let mut out: Vec<Alarm> = self
             .alarms
             .iter()
-            .map(|before| Alarm {
-                action: "DISPLAY".into(),
-                before: *before,
-                description: self.summary.clone(),
-                ..Default::default()
+            .map(|before| {
+                let state = self.alarm_state(*before);
+                Alarm {
+                    action: "DISPLAY".into(),
+                    before: *before,
+                    description: self.summary.clone(),
+                    acknowledged: state.is_some_and(|s| s.acknowledged.is_some()),
+                    acknowledged_at: state.and_then(|s| s.acknowledged),
+                    uid: state.map(|s| s.uid.clone()).unwrap_or_default(),
+                    default: state.is_some_and(|s| s.default),
+                    ..Default::default()
+                }
             })
             .collect();
-        let length = (self.end - self.start).max(0);
-        let mut current: Option<Alarm> = None;
-        let mut depth = 0;
-        for line in unfold(&self.kept) {
-            let upper = line.to_ascii_uppercase();
-            if upper.starts_with("BEGIN:") {
-                depth += 1;
-                if upper == "BEGIN:VALARM" && depth == 1 {
-                    current = Some(Alarm::default());
-                }
-                continue;
-            }
-            if upper.starts_with("END:") {
-                depth -= 1;
-                if upper == "END:VALARM" && depth == 0 {
-                    out.extend(current.take());
-                }
-                continue;
-            }
-            let (Some(a), Some((name, params, value))) = (current.as_mut(), split_line(&line))
-            else {
-                continue;
-            };
-            if depth != 1 {
-                continue;
-            }
-            match name.as_str() {
-                "ACTION" => a.action = value.trim().to_ascii_uppercase(),
-                "TRIGGER" => {
-                    a.before = if param(&params, "VALUE")
-                        .is_some_and(|v| v.eq_ignore_ascii_case("DATE-TIME"))
-                    {
-                        parse_time(&value, &[]).map_or(0, |(t, _)| self.start - t)
-                    } else {
-                        let d = parse_duration(&value).unwrap_or(0);
-                        if param(&params, "RELATED").is_some_and(|r| r.eq_ignore_ascii_case("END"))
-                        {
-                            -(d + length)
-                        } else {
-                            -d
-                        }
-                    }
-                }
-                "REPEAT" => a.repeat = value.trim().parse().unwrap_or(0),
-                "DURATION" => a.interval = parse_duration(&value).unwrap_or(0),
-                "DESCRIPTION" => a.description = unescape(&value),
-                "SUMMARY" => a.summary = unescape(&value),
-                "ATTENDEE" => a.attendees.push(attendee(&line, &value, &params).email),
-                "ACKNOWLEDGED" => a.acknowledged = true,
-                _ => {}
-            }
-        }
+        let lines = unfold(&self.kept);
+        out.extend(
+            alarms::valarm_blocks(&lines)
+                .into_iter()
+                .map(|b| alarms::Valarm::read(b).to_alarm(self.start, self.end)),
+        );
         out
     }
+    /// The RFC 9074 state of the plain reminder `before` seconds before
+    /// the start, where it has any.
+    pub fn alarm_state(&self, before: i64) -> Option<&AlarmState> {
+        self.alarm_states.iter().find(|s| s.before == before)
+    }
+}
+
+/// `kept` (an event's properties Picacho doesn't edit) without its
+/// TRANSP (and Outlook's busy status, which would say otherwise), and with
+/// `busy`'s (`OPAQUE` or `TRANSPARENT`) where given.
+pub fn with_transparency(kept: &str, busy: Option<bool>) -> String {
+    let Some(busy) = busy else {
+        return kept.to_owned();
+    };
+    let mut depth = 0usize;
+    let mut out = String::with_capacity(kept.len() + 24);
+    out.push_str(if busy {
+        "TRANSP:OPAQUE\r\n"
+    } else {
+        "TRANSP:TRANSPARENT\r\n"
+    });
+    for line in kept.split("\r\n").filter(|l| !l.is_empty()) {
+        let upper = line.to_ascii_uppercase();
+        if upper.starts_with("BEGIN:") {
+            depth += 1;
+        } else if upper.starts_with("END:") {
+            depth = depth.saturating_sub(1);
+        } else if depth == 0
+            && split_line(line)
+                .is_some_and(|(n, ..)| n == "TRANSP" || n == "X-MICROSOFT-CDO-BUSYSTATUS")
+        {
+            continue;
+        }
+        out.push_str(line);
+        out.push_str("\r\n");
+    }
+    out
 }
 
 /// Properties `write_event` writes from an event's fields; others are
@@ -527,7 +674,8 @@ impl Event {
 /// RELATED-TO is too, where it names the parent (`names_parent`). URL is
 /// read (`Event::url`) but kept as it came, with its parameters, unless
 /// it was changed (`url_kept`).
-const MODELLED: [&str; 32] = [
+const MODELLED: [&str; 33] = [
+    "EXRULE",
     "COMMENT",
     TASK_STATUS,
     "BEGIN",
@@ -589,15 +737,32 @@ fn kept_lines(lines: &[String]) -> String {
                 j += 1;
             }
             let block = &lines[i..=j.min(lines.len() - 1)];
-            // A display reminder with only a trigger is in `alarms`.
+            // A display reminder with only a trigger is in `alarms`, its
+            // RFC 9074 UID, ACKNOWLEDGED and DEFAULT-ALARM in
+            // `alarm_states`.
             let simple = kind == "VALARM"
                 && block.iter().all(|l| {
                     let n = split_line(l).map(|(n, ..)| n).unwrap_or_default();
                     matches!(
                         n.as_str(),
-                        "BEGIN" | "END" | "TRIGGER" | "DESCRIPTION" | "UID" | "X-WR-ALARMUID"
+                        "BEGIN"
+                            | "END"
+                            | "TRIGGER"
+                            | "DESCRIPTION"
+                            | "UID"
+                            | "X-WR-ALARMUID"
+                            | "ACKNOWLEDGED"
+                            | "DEFAULT-ALARM"
+                            | "X-APPLE-DEFAULT-ALARM"
                     ) || (n == "ACTION" && l.to_ascii_uppercase().ends_with(":DISPLAY"))
-                });
+                })
+                // Exactly one BEGIN: a VALARM with sub-components (a
+                // place) is kept whole.
+                && block
+                    .iter()
+                    .filter(|l| l.to_ascii_uppercase().starts_with("BEGIN:"))
+                    .count()
+                    == 1;
             if !simple {
                 out.extend(block.iter().cloned());
             }
@@ -717,6 +882,14 @@ pub fn free_busy_request(organizer: &str, attendees: &[String], from: i64, to: i
 pub struct Calendar {
     pub method: String,
     pub events: Vec<Event>,
+    /// Polls to vote on (VPOLL), whose choices aren't among `events`.
+    pub polls: Vec<vpoll::Poll>,
+    /// Read from mail only (`from_message`): tasks (VTODO, which `events`
+    /// then leaves out), journal entries (VJOURNAL) and free/busy
+    /// (VFREEBUSY), RFC 5546 §3.3–§3.5.
+    pub tasks: Vec<Event>,
+    pub journals: Vec<crate::sync::caldav::Journal>,
+    pub free_busy: Vec<imip::BusyTimes>,
     /// The whole object as text, unfolded lines joined by CRLF.
     pub text: String,
 }
@@ -1093,7 +1266,7 @@ pub fn iana_zone(name: &str) -> Option<String> {
 
 /// The IANA name of a TZID parameter's zone, if it is one chrono-tz knows
 /// (Outlook's Windows names are translated).
-fn zone_name(params: &[(String, String)]) -> Option<String> {
+pub(crate) fn zone_name(params: &[(String, String)]) -> Option<String> {
     let tzid = param(params, "TZID")?.trim_start_matches('/');
     if tzid.parse::<chrono_tz::Tz>().is_ok() {
         return Some(tzid.to_owned());
@@ -1103,65 +1276,215 @@ fn zone_name(params: &[(String, String)]) -> Option<String> {
 
 /// One observance of a calendar's own VTIMEZONE (STANDARD or DAYLIGHT):
 /// from its start (local wall time), the offset in force, repeating
-/// yearly where its RRULE says (`BYMONTH`, `BYDAY` such as `-1SU` or
-/// `2SU`, or `BYMONTHDAY`), else once (and at its RDATEs).
+/// where its RRULE says, else once (and at its RDATEs).
 #[derive(Clone, Debug, Default)]
 struct Observance {
     start: NaiveDateTime,
     offset_to: i32,
     offset_from: i32,
-    month: Option<u32>,
-    /// (nth, weekday): -1 the last.
-    day: Option<(i32, chrono::Weekday)>,
-    month_day: Option<i32>,
-    until: Option<NaiveDateTime>,
+    rule: Option<ZoneRule>,
     rdates: Vec<NaiveDateTime>,
 }
+
+/// An observance's RRULE (RFC 5545 §3.6.5: yearly), as far as zones use
+/// it: every INTERVAL years, in BYMONTH (else the start's month), on
+/// BYDAY (`-1SU`, `2SU`, or `SU` with BYMONTHDAY `8,…,14` as older
+/// Outlook and Lotus Notes write "the second Sunday") or BYMONTHDAY, the
+/// year's BYSETPOS, until UNTIL. COUNT is worked out once when read
+/// (`Zones::read`), as RDATEs.
+#[derive(Clone, Debug)]
+struct ZoneRule {
+    interval: i32,
+    count: Option<u32>,
+    until: Option<NaiveDateTime>,
+    months: Vec<u32>,
+    /// (nth, weekday): 0 every such day, -1 the last.
+    days: Vec<(i32, chrono::Weekday)>,
+    month_days: Vec<i32>,
+    set_pos: Vec<i32>,
+}
+impl ZoneRule {
+    fn parse(value: &str) -> Self {
+        let mut rule = ZoneRule {
+            interval: 1,
+            count: None,
+            until: None,
+            months: Vec::new(),
+            days: Vec::new(),
+            month_days: Vec::new(),
+            set_pos: Vec::new(),
+        };
+        fn numbers<T: std::str::FromStr + Ord>(v: &str, keep: impl Fn(&T) -> bool) -> Vec<T> {
+            let mut out: Vec<T> = v
+                .split(',')
+                .filter_map(|n| n.trim().parse().ok())
+                .filter(|n| keep(n))
+                .take(MAX_ZONE_RULE_LIST)
+                .collect();
+            out.sort();
+            out.dedup();
+            out
+        }
+        for part in value.split(';') {
+            let Some((k, v)) = part.split_once('=') else {
+                continue;
+            };
+            match k.trim().to_ascii_uppercase().as_str() {
+                "INTERVAL" => {
+                    rule.interval = v.trim().parse().ok().filter(|n| *n >= 1).unwrap_or(1)
+                }
+                "COUNT" => rule.count = v.trim().parse().ok(),
+                "BYMONTH" => rule.months = numbers(v, |m| (1..=12).contains(m)),
+                "BYMONTHDAY" => rule.month_days = numbers(v, |d| *d != 0 && (-31..=31).contains(d)),
+                "BYSETPOS" => rule.set_pos = numbers(v, |p| *p != 0 && (-366..=366).contains(p)),
+                "UNTIL" => {
+                    let v = v.trim().trim_end_matches(['Z', 'z']);
+                    rule.until = NaiveDateTime::parse_from_str(v, "%Y%m%dT%H%M%S")
+                        .ok()
+                        .or_else(|| {
+                            NaiveDate::parse_from_str(v, "%Y%m%d")
+                                .ok()
+                                .and_then(|d| d.and_hms_opt(23, 59, 59))
+                        })
+                }
+                "BYDAY" => {
+                    for d in v.split(',').take(MAX_ZONE_RULE_LIST) {
+                        let d = d.trim().to_ascii_uppercase();
+                        if d.len() < 2 || !d.is_ascii() {
+                            continue;
+                        }
+                        let (n, code) = d.split_at(d.len() - 2);
+                        let n = if n.is_empty() {
+                            Some(0)
+                        } else {
+                            n.parse().ok()
+                        };
+                        if let (Some(n), Some(w)) =
+                            (n.filter(|n: &i32| (-5..=5).contains(n)), weekday(code))
+                        {
+                            rule.days.push((n, w));
+                        }
+                    }
+                    rule.days
+                        .sort_by_key(|(n, w)| (*n, w.num_days_from_monday()));
+                    rule.days.dedup();
+                }
+                _ => {}
+            }
+        }
+        rule
+    }
+}
+
+/// The most values of one RRULE list a zone is read with.
+const MAX_ZONE_RULE_LIST: usize = 64;
+
 impl Observance {
     /// When it begins in `year`, as local wall time (by the offset before).
-    fn onset_in(&self, year: i32) -> Option<NaiveDateTime> {
+    fn onsets_in(&self, year: i32) -> Vec<NaiveDateTime> {
         use chrono::Datelike;
-        if year < self.start.year() {
-            return None;
+        let first_year = self.start.year();
+        if year < first_year {
+            return Vec::new();
+        }
+        let Some(rule) = &self.rule else {
+            return if year == first_year {
+                vec![self.start]
+            } else {
+                Vec::new()
+            };
+        };
+        if (year - first_year) % rule.interval != 0 {
+            return Vec::new();
         }
         let time = self.start.time();
-        let at = match (self.month, self.day, self.month_day) {
-            (Some(month), Some((nth, weekday)), _) => {
-                let first = NaiveDate::from_ymd_opt(year, month, 1)?;
-                let days = first
-                    .with_month(month % 12 + 1)
-                    .and_then(|d| {
-                        if month == 12 {
-                            d.with_year(year + 1)
-                        } else {
-                            Some(d)
-                        }
-                    })
-                    .map_or(31, |next| (next - first).num_days() as u32);
-                let matching: Vec<NaiveDate> = (0..days)
-                    .filter_map(|d| first.checked_add_days(chrono::Days::new(d.into())))
-                    .filter(|d| d.weekday() == weekday)
-                    .collect();
-                let pick = if nth < 0 {
-                    matching.len().checked_sub(nth.unsigned_abs() as usize)?
-                } else {
-                    (nth as usize).checked_sub(1)?
-                };
-                matching.get(pick)?.and_time(time)
-            }
-            (Some(month), None, Some(day)) => {
-                NaiveDate::from_ymd_opt(year, month, day as u32)?.and_time(time)
-            }
-            _ if year == self.start.year() => self.start,
-            _ => return None,
+        let months = if rule.months.is_empty() {
+            vec![self.start.month()]
+        } else {
+            rule.months.clone()
         };
-        (at >= self.start && self.until.is_none_or(|u| at <= u)).then_some(at)
+        let mut days: Vec<NaiveDate> = Vec::new();
+        for month in months {
+            let Some(first) = NaiveDate::from_ymd_opt(year, month, 1) else {
+                continue;
+            };
+            let all: Vec<NaiveDate> = first
+                .iter_days()
+                .take_while(|d| d.month() == month)
+                .collect();
+            let len = all.len() as i32;
+            let weekday_ok = |d: &NaiveDate, nth: i32, w: chrono::Weekday| {
+                if d.weekday() != w {
+                    return false;
+                }
+                let i = d.day() as i32;
+                match nth {
+                    0 => true,
+                    n if n > 0 => (i - 1) / 7 + 1 == n,
+                    n => (len - i) / 7 + 1 == -n,
+                }
+            };
+            if !rule.month_days.is_empty() {
+                days.extend(all.iter().filter(|d| {
+                    let i = d.day() as i32;
+                    rule.month_days.iter().any(|m| *m == i || *m == i - len - 1)
+                        && (rule.days.is_empty()
+                            || rule.days.iter().any(|(_, w)| d.weekday() == *w))
+                }));
+            } else if !rule.days.is_empty() {
+                days.extend(
+                    all.iter()
+                        .filter(|d| rule.days.iter().any(|(n, w)| weekday_ok(d, *n, *w))),
+                );
+            } else {
+                days.extend(NaiveDate::from_ymd_opt(year, month, self.start.day()));
+            }
+        }
+        days.sort_unstable();
+        days.dedup();
+        if !rule.set_pos.is_empty() {
+            let n = days.len() as i32;
+            let mut picked: Vec<NaiveDate> = rule
+                .set_pos
+                .iter()
+                .filter_map(|p| {
+                    let i = if *p > 0 { p - 1 } else { n + p };
+                    (0..n).contains(&i).then(|| days[i as usize])
+                })
+                .collect();
+            picked.sort_unstable();
+            picked.dedup();
+            days = picked;
+        }
+        days.into_iter()
+            .map(|d| d.and_time(time))
+            .filter(|at| *at >= self.start && rule.until.is_none_or(|u| *at <= u))
+            .take(MAX_ONSETS_PER_YEAR)
+            .collect()
     }
-    /// Its onsets around `year`, as UTC instants.
+    /// Its onsets around `year`, as UTC instants: this year's and last,
+    /// and its latest before them (a rule every few years, or one that
+    /// ended; one without a rule begins once, at its start).
     fn onsets(&self, year: i32) -> Vec<(i64, i32)> {
+        use chrono::Datelike;
         let mut out = Vec::new();
-        for y in [year - 1, year] {
-            if let Some(at) = self.onset_in(y) {
+        let first = self.start.year();
+        let mut years = vec![year - 1, year];
+        if let Some(rule) = &self.rule {
+            let top = rule.until.map_or(year, |u| u.year().min(year));
+            if top >= first {
+                let aligned = top - (top - first) % rule.interval;
+                years.extend([aligned, aligned - rule.interval]);
+            }
+        } else if first <= year {
+            years = vec![first];
+        } else {
+            years.clear();
+        }
+        years.sort_unstable();
+        years.dedup();
+        for y in years {
+            for at in self.onsets_in(y) {
                 out.push((
                     at.and_utc().timestamp() - i64::from(self.offset_from),
                     self.offset_to,
@@ -1176,7 +1499,42 @@ impl Observance {
         }
         out
     }
+    /// A rule with COUNT as the onsets it gives, among the RDATEs: the
+    /// first COUNT, DTSTART the first of them (RFC 5545 §3.8.5.3), going
+    /// through at most `years` years and adding at most `room` onsets.
+    fn count_out(&mut self, years: &mut usize, room: &mut usize) {
+        use chrono::Datelike;
+        let Some(rule) = &self.rule else { return };
+        let Some(count) = rule.count else { return };
+        let interval = rule.interval;
+        let mut left = (count as usize).min(*room);
+        let mut onsets: Vec<NaiveDateTime> = Vec::new();
+        let mut year = self.start.year();
+        while left > 0 && *years > 0 && year <= MAX_ZONE_YEAR {
+            *years -= 1;
+            for at in self.onsets_in(year) {
+                if onsets.is_empty() && at != self.start {
+                    // DTSTART isn't one the rule picks: it counts anyway.
+                    left -= 1;
+                }
+                if left == 0 {
+                    break;
+                }
+                onsets.push(at);
+                left -= 1;
+            }
+            year = year.saturating_add(interval);
+        }
+        *room -= onsets.len();
+        self.rdates.extend(onsets);
+        self.rule = None;
+    }
 }
+
+/// The years COUNT rules of one calendar's zones are worked out through,
+/// and the latest year they reach.
+const MAX_ZONE_COUNT_YEARS: usize = 20_000;
+const MAX_ZONE_YEAR: i32 = 9999;
 
 /// `+0130`/`-05` style UTC offset in seconds.
 fn parse_offset(text: &str) -> Option<i32> {
@@ -1194,13 +1552,24 @@ fn parse_offset(text: &str) -> Option<i32> {
 /// their observances, and their RDATE onsets (UTC, the offset from then)
 /// sorted once, as each time read looks them up.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Zones(std::collections::HashMap<String, Zone>);
+pub(crate) struct Zones(
+    std::collections::HashMap<String, Zone>,
+    /// The rules' onsets around a year, by zone and year: worked out once
+    /// for all the times a calendar has in that year.
+    std::cell::RefCell<OnsetCache>,
+);
+type OnsetCache = std::collections::HashMap<(String, i32), Vec<(i64, i32)>>;
 /// A zone's observances, and its RDATE onsets (UTC, the offset from then).
 type Zone = (Vec<Observance>, Vec<(i64, i32)>);
 /// The most observances, and RDATE onsets, a zone is read with: past
 /// these a calendar is made to be slow, not to say when clocks change.
 const MAX_OBSERVANCES: usize = 1000;
 const MAX_ZONE_RDATES: usize = 10_000;
+/// The most (zone, year) onset lists kept while a calendar is read.
+const MAX_ZONE_CACHE: usize = 64;
+/// The most onsets an observance's rule gives in a year: clocks change
+/// at most a few times a year (four, around Ramadan in Morocco).
+const MAX_ONSETS_PER_YEAR: usize = 4;
 /// The furthest a UTC offset may be (RFC 5545 allows up to ±23:59:59).
 const MAX_OFFSET: i64 = 24 * 3600;
 impl Zones {
@@ -1256,47 +1625,22 @@ impl Zones {
                                     .take(room),
                             )
                         }
-                        "RRULE" => {
-                            for part in value.split(';') {
-                                let Some((k, v)) = part.split_once('=') else {
-                                    continue;
-                                };
-                                match k.to_ascii_uppercase().as_str() {
-                                    "BYMONTH" => o.month = v.parse().ok(),
-                                    "BYMONTHDAY" => o.month_day = v.parse().ok(),
-                                    "UNTIL" => {
-                                        o.until = NaiveDateTime::parse_from_str(
-                                            v.trim_end_matches('Z'),
-                                            "%Y%m%dT%H%M%S",
-                                        )
-                                        .ok()
-                                    }
-                                    "BYDAY" => {
-                                        let v = v.split(',').next().unwrap_or(v);
-                                        if v.len() >= 2 && v.is_ascii() {
-                                            let (n, d) = v.split_at(v.len() - 2);
-                                            let n = if n.is_empty() {
-                                                1
-                                            } else {
-                                                n.parse().unwrap_or(1)
-                                            };
-                                            o.day =
-                                                weekday(&d.to_ascii_uppercase()).map(|w| (n, w));
-                                        }
-                                    }
-                                    _ => {}
-                                }
-                            }
-                        }
+                        "RRULE" => o.rule = Some(ZoneRule::parse(&value)),
                         _ => {}
                     }
                 }
             }
         }
+        let mut years = MAX_ZONE_COUNT_YEARS;
         Self(
             zones
                 .into_iter()
                 .map(|(tzid, mut observances)| {
+                    let mut room = MAX_ZONE_RDATES
+                        .saturating_sub(observances.iter().map(|o| o.rdates.len()).sum());
+                    for o in &mut observances {
+                        o.count_out(&mut years, &mut room);
+                    }
                     let mut rdates: Vec<(i64, i32)> = observances
                         .iter()
                         .flat_map(|o| {
@@ -1317,6 +1661,7 @@ impl Zones {
                     (tzid, (observances, rdates))
                 })
                 .collect(),
+            Default::default(),
         )
     }
     /// The UTC instant of local time `t` in the zone `tzid`, if this
@@ -1325,6 +1670,13 @@ impl Zones {
         use chrono::Datelike;
         let (observances, rdates) = self.0.get(tzid)?;
         let year = t.year();
+        let mut cache = self.1.borrow_mut();
+        if cache.len() >= MAX_ZONE_CACHE {
+            cache.clear();
+        }
+        let onsets = cache
+            .entry((tzid.to_owned(), year))
+            .or_insert_with(|| observances.iter().flat_map(|o| o.onsets(year)).collect());
         let wall = t.and_utc().timestamp();
         // The offset in force: the last onset before, tried with each
         // candidate offset (the result must agree with it). The rules'
@@ -1337,7 +1689,7 @@ impl Zones {
                 last = Some((at, to));
             }
         };
-        for onset in observances.iter().flat_map(|o| o.onsets(year)) {
+        for onset in onsets.iter().copied() {
             consider(onset);
         }
         // Past the first that agrees, going back, none later can: those
@@ -1360,7 +1712,7 @@ thread_local! {
     static ZONES: std::cell::RefCell<Zones> = Default::default();
 }
 /// Runs `f` with the time zones `lines` define in force for `parse_time`.
-fn with_zones<T>(lines: &[String], f: impl FnOnce() -> T) -> T {
+pub(crate) fn with_zones<T>(lines: &[String], f: impl FnOnce() -> T) -> T {
     let zones = Zones::read(lines);
     let before = ZONES.with(|z| std::mem::replace(&mut *z.borrow_mut(), zones));
     let out = f();
@@ -1533,6 +1885,9 @@ pub fn extra_param(extra: &str, name: &str) -> Option<String> {
 /// too (`start` 0). A task's DUE is when it's due even where it also has
 /// a DTSTART (when work on it starts).
 pub fn parse_tasks(text: &str) -> Vec<Event> {
+    if vcal::is_vcal(text) {
+        return parse_tasks(&vcal::from_text(text));
+    }
     let lines = unfold(text);
     with_zones(&lines, || parse_task_lines(&lines))
 }
@@ -1610,7 +1965,7 @@ fn parse_task_lines(lines: &[String]) -> Vec<Event> {
 
 /// The most times one VALARM's REPEAT is followed: a reminder every
 /// minute for a day isn't one to show 1440 times.
-const MOST_REPEATS: u32 = 10;
+pub(super) const MOST_REPEATS: u32 = 10;
 
 /// A task's reminders as `Event::alarms` holds a task's: seconds before
 /// it's `due` (none without a due date), from the VALARMs of its VTODO
@@ -1911,10 +2266,307 @@ pub fn task_to_store(e: &Event) -> String {
     with_timezones(&out)
 }
 
-/// Reads an iCalendar object. Events without a start are left out.
+/// How far past now a repeating task's occurrences are looked for, and
+/// how far back at first (an occurrence due long ago is looked for again
+/// over the whole series when none is found nearer).
+const TASK_AHEAD: i64 = 2 * 366 * 86_400;
+const TASK_BEHIND: i64 = 2 * 366 * 86_400;
+
+/// A component's own DTSTART (not a sub-component's) in `source`: its
+/// time, whether it's a date, its zone and whether it's in UTC.
+fn own_start(source: &str) -> Option<(i64, bool, String, bool)> {
+    let mut depth = 0usize;
+    for line in unfold(source) {
+        let upper = line.to_ascii_uppercase();
+        if upper.starts_with("BEGIN:") {
+            depth += 1;
+        } else if upper.starts_with("END:") {
+            depth = depth.saturating_sub(1);
+        } else if depth == 1
+            && let Some((name, params, value)) = split_line(&line)
+            && name == "DTSTART"
+        {
+            let (t, date) = parse_time(&value, &params)?;
+            return Some((
+                t,
+                date,
+                zone_name(&params).unwrap_or_default(),
+                value.trim().ends_with('Z'),
+            ));
+        }
+    }
+    None
+}
+
+/// Whether a task repeats (RRULE or RDATE), as read from its VTODO.
+pub fn task_repeats(e: &Event) -> bool {
+    e.task && e.recurrence_id.is_none() && (!e.recurrence.is_empty() || !e.rdates.is_empty())
+}
+
+/// The occurrence of a repeating task to do at `now` (RFC 5545 §3.8.5.3:
+/// each occurrence is done on its own, in an override with its
+/// RECURRENCE-ID), as JMAP tasks are shown: of the occurrences after the
+/// last one finished (done or cancelled) and not left out (EXDATE,
+/// EXRULE), the latest already due, else the next. Occurrences missed
+/// before it aren't listed one by one.
+///
+/// `series` is the VTODO as read (its own `source`), `overrides` its
+/// changed occurrences. The occurrence is the series with that
+/// occurrence's due date (or its override's fields), `recurrence_id` its
+/// RECURRENCE-ID and the series' source, so saving it writes the series
+/// and that occurrence apart (`tasks_to_store`). The series is counted from
+/// its DTSTART where it has one (RECURRENCE-IDs are its occurrences),
+/// each occurrence due as long after as the series' DUE is. `None` once
+/// every occurrence is finished, or the series itself is.
+pub fn task_occurrence(series: &Event, overrides: &[Event], now: i64) -> Option<Event> {
+    if series.completed || series.cancelled {
+        return None;
+    }
+    let start = own_start(&series.source);
+    let (anchor, all_day, tzid, utc) = match &start {
+        Some((t, date, zone, utc)) => (*t, *date, zone.clone(), *utc),
+        None => (
+            series.start,
+            series.all_day,
+            series.tzid.clone(),
+            series.utc,
+        ),
+    };
+    if anchor == 0 {
+        return Some(series.clone());
+    }
+    // How long after its start each occurrence is due (none: at its start).
+    let due_after = match start {
+        Some((t, ..)) if series.start != 0 => series.start - t,
+        _ => 0,
+    };
+    let floating = !all_day && !utc && tzid.is_empty();
+    let probe = Event {
+        start: anchor,
+        end: anchor,
+        all_day,
+        tzid,
+        utc,
+        floating,
+        recurrence: series.recurrence.clone(),
+        rdates: series.rdates.clone(),
+        exdates: series.exdates.clone(),
+        exrules: series.exrules.clone(),
+        ..Default::default()
+    };
+    let changed = |t: i64| overrides.iter().find(|o| o.recurrence_id == Some(t));
+    let finished = |t: i64| changed(t).is_some_and(|o| o.completed || o.cancelled);
+    let last_finished = overrides
+        .iter()
+        .filter(|o| o.completed || o.cancelled)
+        .filter_map(|o| o.recurrence_id)
+        .max();
+    let earliest = last_finished.map_or(anchor, |t| (t + 1).max(anchor));
+    let horizon = now.max(anchor) + TASK_AHEAD;
+    let due_of = |t: i64| changed(t).map_or(t + due_after, |o| o.start);
+    // The open occurrences from `from` to `to`: the latest already due,
+    // and the first.
+    let open_in = |from: i64, to: i64| {
+        let open: Vec<i64> = occurrences(&probe, &[], from, to)
+            .into_iter()
+            .filter_map(|o| o.recurrence_id)
+            .filter(|t| *t >= earliest && *t < to && !finished(*t))
+            .collect();
+        let due = open.iter().rev().find(|t| due_of(**t) <= now).copied();
+        (due, open.first().copied())
+    };
+    // Looked for near now first, then further back: a dense rule's
+    // occurrences since long ago would be too many to go through, and
+    // its latest due is near now anyway.
+    let mut to = horizon;
+    let mut next = None;
+    let mut at = None;
+    for from in [now - 31 * 86_400, now - TASK_BEHIND, i64::MIN] {
+        let from = from.max(earliest);
+        if from >= to {
+            continue;
+        }
+        let (due, first) = open_in(from, to);
+        next = first.or(next);
+        if due.is_some() {
+            at = due;
+            break;
+        }
+        to = from;
+        if from == earliest {
+            break;
+        }
+    }
+    let at = at.or(next)?;
+    let mut view = match changed(at) {
+        Some(o) => Event {
+            uid: series.uid.clone(),
+            recurrence: series.recurrence.clone(),
+            rdates: series.rdates.clone(),
+            rdate_periods: series.rdate_periods.clone(),
+            exdates: series.exdates.clone(),
+            exrules: series.exrules.clone(),
+            sequence: series.sequence,
+            source: series.source.clone(),
+            kept: series.kept.clone(),
+            ..o.clone()
+        },
+        None => Event {
+            start: at + due_after,
+            end: at + due_after,
+            ..series.clone()
+        },
+    };
+    // Reminders are as long before each occurrence as before the series'
+    // (an override's own, where it has them).
+    view.recurrence_id = Some(at);
+    view.task = true;
+    Some(view)
+}
+
+/// The fields of a repeating task that are the whole series' (an edit of
+/// one occurrence's changes them for every one), and those that are each
+/// occurrence's own (its due date, and whether it's done).
+fn series_fields_differ(a: &Event, b: &Event) -> bool {
+    a.summary != b.summary
+        || a.description != b.description
+        || a.priority != b.priority
+        || a.categories != b.categories
+        || a.parent != b.parent
+        || a.url != b.url
+}
+fn occurrence_fields_differ(a: &Event, b: &Event) -> bool {
+    a.start != b.start
+        || a.all_day != b.all_day
+        || a.completed != b.completed
+        || a.cancelled != b.cancelled
+        || a.status != b.status
+}
+
+/// A task as a whole calendar object for its server, with its changed
+/// occurrences (`overrides`). An occurrence of a repeating task
+/// (`task_occurrence`) is written as JMAP tasks are: what is the whole
+/// series' (title, notes, priority, tags, parent, link) on the series, and
+/// its due date and whether it's done in that occurrence's override, made
+/// where it has none; the series' own lines (its rule, DTSTART, alarms,
+/// other apps' properties) and the other overrides as they were.
+pub fn tasks_to_store(task: &Event, overrides: &[Event]) -> String {
+    let mut overrides: Vec<Event> = overrides
+        .iter()
+        .filter(|o| o.recurrence_id.is_some() && o.uid == task.uid)
+        .cloned()
+        .collect();
+    let series = task.recurrence_id.filter(|_| task.task).and_then(|at| {
+        parse_tasks(&task.source)
+            .into_iter()
+            .find(|e| e.recurrence_id.is_none())
+            .filter(task_repeats)
+            .map(|s| (at, s))
+    });
+    let Some((at, mut series)) = series else {
+        if overrides.is_empty() || task.recurrence_id.is_some() {
+            return task_to_store(task);
+        }
+        // A series as a whole (one imported), with its overrides.
+        return whole_task(task, &overrides);
+    };
+    // The occurrence as it was: its override's, else the series'.
+    let due_after = match own_start(&series.source) {
+        Some((t, ..)) if series.start != 0 => series.start - t,
+        _ => 0,
+    };
+    let index = overrides.iter().position(|o| o.recurrence_id == Some(at));
+    let before = match index {
+        Some(i) => overrides[i].clone(),
+        None => Event {
+            start: at + due_after,
+            end: at + due_after,
+            ..series.clone()
+        },
+    };
+    if series_fields_differ(task, &before) {
+        series.summary = task.summary.clone();
+        series.description = task.description.clone();
+        series.priority = task.priority;
+        series.categories = task.categories.clone();
+        series.parent = task.parent.clone();
+        series.url = task.url.clone();
+        // Each override says them again: the change is the series'.
+        for o in &mut overrides {
+            o.summary = task.summary.clone();
+            o.description = task.description.clone();
+            o.priority = task.priority;
+            o.categories = task.categories.clone();
+            o.parent = task.parent.clone();
+            o.url = task.url.clone();
+        }
+    }
+    series.sequence = task.sequence;
+    if occurrence_fields_differ(task, &before) {
+        let index = index.unwrap_or_else(|| {
+            overrides.push(Event {
+                source: String::new(),
+                recurrence: String::new(),
+                rdates: Vec::new(),
+                rdate_periods: Vec::new(),
+                exdates: Vec::new(),
+                exrules: Vec::new(),
+                recurrence_id: Some(at),
+                ..series.clone()
+            });
+            overrides.len() - 1
+        });
+        let o = &mut overrides[index];
+        o.start = task.start;
+        o.end = task.start;
+        o.all_day = task.all_day;
+        o.completed = task.completed;
+        o.completed_at = task.completed_at;
+        o.cancelled = task.cancelled;
+        o.status = task.status.clone();
+        o.sequence = task.sequence;
+    }
+    whole_task(&series, &overrides)
+}
+
+/// A task and its changed occurrences as one calendar object.
+fn whole_task(series: &Event, overrides: &[Event]) -> String {
+    let mut out = String::from("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n");
+    out.push_str(concat!(
+        "PRODID:-//Pinal Technologies//Picacho ",
+        env!("CARGO_PKG_VERSION"),
+        "//EN\r\n"
+    ));
+    out.push_str(&update_task(series));
+    for o in overrides {
+        out.push_str(&update_task(o));
+    }
+    out.push_str("END:VCALENDAR\r\n");
+    with_timezones(&out)
+}
+
+/// Reads an iCalendar object, or a vCalendar 1.0 one (`vcal`). Events
+/// without a start are left out.
 pub fn parse(text: &str) -> Calendar {
+    if vcal::is_vcal(text) {
+        return parse(&vcal::from_text(text));
+    }
     let lines = unfold(text);
-    with_zones(&lines, || parse_lines(lines.clone()))
+    with_zones(&lines, || {
+        // Most objects have no poll: not read through twice for one.
+        let polls = if lines
+            .iter()
+            .any(|l| l.trim_end().eq_ignore_ascii_case("BEGIN:VPOLL"))
+        {
+            vpoll::polls_in(&lines)
+        } else {
+            Vec::new()
+        };
+        Calendar {
+            polls,
+            ..parse_lines(lines.clone())
+        }
+    })
 }
 fn parse_lines(lines: Vec<String>) -> Calendar {
     let mut cal = Calendar {
@@ -1929,7 +2581,9 @@ fn parse_lines(lines: Vec<String>) -> Calendar {
     // made relative to the start only once the event's times are known
     // (a VALARM may come before DTSTART and DTEND).
     let mut alarm: Option<Option<Trigger>> = None;
-    let mut triggers: Vec<Trigger> = Vec::new();
+    // Its RFC 9074 properties, `before` set once the trigger is known.
+    let mut alarm_meta = AlarmState::default();
+    let mut triggers: Vec<(Trigger, AlarmState)> = Vec::new();
     // Where the current alarm's lines start in `source`.
     let mut alarm_at = 0;
     // The component says it waits on others (`TASK_STATUS`).
@@ -1956,6 +2610,7 @@ fn parse_lines(lines: Vec<String>) -> Calendar {
                 // A reminder: when, relative to the start.
                 if kind == "VALARM" {
                     alarm = Some(None);
+                    alarm_meta = AlarmState::default();
                     alarm_at = source.len();
                 }
                 depth.push(kind);
@@ -1982,7 +2637,7 @@ fn parse_lines(lines: Vec<String>) -> Calendar {
                     )
                     .is_empty();
                     if simple {
-                        triggers.push(t);
+                        triggers.push((t, std::mem::take(&mut alarm_meta)));
                     }
                 }
                 if (kind == "VEVENT" || kind == "VTODO")
@@ -2025,7 +2680,7 @@ fn parse_lines(lines: Vec<String>) -> Calendar {
                         };
                     }
                     let length = (e.end - e.start).max(0);
-                    for t in triggers.drain(..) {
+                    for (t, mut state) in triggers.drain(..) {
                         let before = match t {
                             Trigger::At(at) => e.start - at,
                             Trigger::FromStart(d) => -d,
@@ -2033,6 +2688,10 @@ fn parse_lines(lines: Vec<String>) -> Calendar {
                         };
                         if !e.alarms.contains(&before) {
                             e.alarms.push(before);
+                            state.before = before;
+                            if !state.is_empty() {
+                                e.alarm_states.push(state);
+                            }
                         }
                     }
                     // Without a start it isn't an event to show; an iTIP
@@ -2054,6 +2713,20 @@ fn parse_lines(lines: Vec<String>) -> Calendar {
         // so it is written back whole (the END:VEVENT line is added above).
         if event.is_some() && depth.len() >= 2 && (depth[1] == "VEVENT" || depth[1] == "VTODO") {
             source.push(line.clone());
+        }
+        if depth.last().is_some_and(|d| d == "VALARM") && alarm.is_some() {
+            match name.as_str() {
+                "UID" => alarm_meta.uid = value.trim().to_owned(),
+                // Apple's, before RFC 9074 named it UID.
+                "X-WR-ALARMUID" if alarm_meta.uid.is_empty() => {
+                    alarm_meta.uid = value.trim().to_owned()
+                }
+                "ACKNOWLEDGED" => alarm_meta.acknowledged = parse_time(&value, &[]).map(|(t, _)| t),
+                "DEFAULT-ALARM" | "X-APPLE-DEFAULT-ALARM" => {
+                    alarm_meta.default |= value.trim().eq_ignore_ascii_case("TRUE")
+                }
+                _ => {}
+            }
         }
         if name == "TRIGGER"
             && depth.last().is_some_and(|d| d == "VALARM")
@@ -2100,17 +2773,32 @@ fn parse_lines(lines: Vec<String>) -> Calendar {
                     }
                 }
                 "RDATE" => {
-                    // A PERIOD (start/end or start/duration): its start;
-                    // its length is the series'.
-                    for v in value.split(',') {
-                        let v = v.split('/').next().unwrap_or(v);
-                        let plain: Vec<(String, String)> = params
-                            .iter()
-                            .filter(|(k, _)| k != "VALUE")
-                            .cloned()
-                            .collect();
-                        if let Some((t, _)) = parse_time(v, &plain) {
-                            e.rdates.push(t);
+                    // A PERIOD (start/end or start/duration) keeps its own
+                    // length (RFC 5545 §3.3.9).
+                    let plain: Vec<(String, String)> = params
+                        .iter()
+                        .filter(|(k, _)| k != "VALUE")
+                        .cloned()
+                        .collect();
+                    let room = MAX_RDATES.saturating_sub(e.rdates.len());
+                    for v in value.split(',').take(room) {
+                        let (begin, period_end) = match v.split_once('/') {
+                            Some((b, end)) => (b, Some(end.trim())),
+                            None => (v, None),
+                        };
+                        let Some((t, _)) = parse_time(begin, &plain) else {
+                            continue;
+                        };
+                        e.rdates.push(t);
+                        let end = period_end.and_then(|end| {
+                            if end.trim_start_matches(['+', '-']).starts_with('P') {
+                                parse_duration(end).and_then(|d| t.checked_add(d))
+                            } else {
+                                parse_time(end, &plain).map(|(x, _)| x)
+                            }
+                        });
+                        if let Some(end) = end.filter(|end| *end >= t) {
+                            e.rdate_periods.push((t, end));
                         }
                     }
                 }
@@ -2129,6 +2817,12 @@ fn parse_lines(lines: Vec<String>) -> Calendar {
                 "ATTENDEE" => e.attendees.push(attendee(line, &value, &params)),
                 "SEQUENCE" => e.sequence = value.trim().parse().unwrap_or(0),
                 "RRULE" => e.recurrence = value.trim().to_owned(),
+                "EXRULE" if e.exrules.len() < MAX_EXRULES => {
+                    let rule = value.trim();
+                    if !rule.is_empty() && rule.len() <= MAX_RULE_TEXT {
+                        e.exrules.push(rule.to_owned());
+                    }
+                }
                 "STATUS" => {
                     e.status = value.trim().to_ascii_uppercase();
                     e.cancelled |= e.status == "CANCELLED";
@@ -2198,8 +2892,12 @@ fn parse_lines(lines: Vec<String>) -> Calendar {
     cal
 }
 
+/// The most RDATEs read of one component: past these a calendar is made
+/// to be slow, not to say when the event happens.
+const MAX_RDATES: usize = 10_000;
+
 /// A DURATION value (P1DT2H30M, PT45M, P1W) in seconds.
-fn parse_duration(value: &str) -> Option<i64> {
+pub(crate) fn parse_duration(value: &str) -> Option<i64> {
     let value = value.trim();
     let (sign, rest) = match value.strip_prefix('-') {
         Some(r) => (-1, r),
@@ -2216,7 +2914,7 @@ fn parse_duration(value: &str) -> Option<i64> {
             unit => {
                 let n: i64 = number.parse().ok()?;
                 number.clear();
-                total += n * match (unit, in_time) {
+                let seconds: i64 = match (unit, in_time) {
                     ('W', _) => 604_800,
                     ('D', _) => 86_400,
                     ('H', true) => 3_600,
@@ -2224,37 +2922,84 @@ fn parse_duration(value: &str) -> Option<i64> {
                     ('S', true) => 1,
                     _ => return None,
                 };
+                // A huge count is refused rather than wrapped around.
+                total = n.checked_mul(seconds).and_then(|s| total.checked_add(s))?;
             }
         }
     }
     Some(sign * total)
 }
 
-/// The calendar parts of a message: `text/calendar` parts anywhere in it,
-/// and `.ics` attachments.
+/// Reads a calendar file's bytes: iCalendar, or vCalendar 1.0 (`.vcs`)
+/// with each value in the character set it names.
+pub fn parse_file(bytes: &[u8]) -> Calendar {
+    if vcal::is_vcal_bytes(bytes) {
+        return parse(&vcal::to_icalendar(bytes, None));
+    }
+    parse(&crate::sync::carddav::files::decode(bytes))
+}
+
+/// Whether a MIME part, by its type and file name, holds a calendar:
+/// iCalendar (`text/calendar`, `application/ics`, `.ics`) or vCalendar
+/// 1.0 (`text/x-vcalendar`, `.vcs`).
+pub fn is_calendar_part(mime: &str, name: &str) -> bool {
+    let mime = mime
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    let name = name.trim().to_ascii_lowercase();
+    matches!(
+        mime.as_str(),
+        "text/calendar"
+            | "application/ics"
+            | "text/x-vcalendar"
+            | "text/vcalendar"
+            | "application/x-vcalendar"
+    ) || name.ends_with(".ics")
+        || name.ends_with(".vcs")
+}
+
+/// The calendar parts of a message: iCalendar and vCalendar 1.0 parts
+/// anywhere in it (`is_calendar_part`).
 pub fn from_message(raw: &[u8]) -> Option<Calendar> {
     let parsed = mailparse::parse_mail(raw).ok()?;
     let mut leaves = Vec::new();
     crate::sync::mime::collect_leaves(&parsed, &mut leaves);
     for leaf in leaves {
-        let mime = leaf.ctype.mimetype.to_ascii_lowercase();
-        let named_ics = leaf
+        let name = leaf
             .get_content_disposition()
             .params
             .get("filename")
             .or_else(|| leaf.ctype.params.get("name"))
-            .is_some_and(|n| n.to_ascii_lowercase().ends_with(".ics"));
-        if mime == "text/calendar" || mime == "application/ics" || named_ics {
-            let text = leaf.get_body().ok()?;
-            let mut cal = parse(&text);
-            // Invitations are to events; a task sent by mail isn't one.
-            cal.events.retain(|e| !e.task);
+            .cloned()
+            .unwrap_or_default();
+        if is_calendar_part(&leaf.ctype.mimetype, &name) {
+            let body = leaf.get_body_raw().ok()?;
+            // vCalendar's values name their own character sets; the
+            // part's is for those that don't.
+            let mut cal = if vcal::is_vcal_bytes(&body) {
+                parse(&vcal::to_icalendar(
+                    &body,
+                    leaf.ctype.params.get("charset").map(String::as_str),
+                ))
+            } else {
+                parse(&leaf.get_body().ok()?)
+            };
+            let lines = unfold(&cal.text);
+            imip::read_other_components(&mut cal, &lines);
             if cal.method.is_empty()
                 && let Some(method) = leaf.ctype.params.get("method")
             {
-                cal.method = method.to_ascii_uppercase();
+                cal.method = method.trim().to_ascii_uppercase();
             }
-            if !cal.events.is_empty() {
+            if !cal.events.is_empty()
+                || !cal.polls.is_empty()
+                || !cal.tasks.is_empty()
+                || !cal.journals.is_empty()
+                || !cal.free_busy.is_empty()
+            {
                 return Some(cal);
             }
         }
@@ -2335,6 +3080,11 @@ pub struct Rule {
     /// RSCALE (RFC 7529 §4): the calendar system it repeats in,
     /// uppercase; empty for Gregorian as RFC 5545 has it.
     pub rscale: String,
+    /// BYMONTH's leap months (RFC 7529 §4.2, `5L`), by number.
+    pub leap_months: Vec<u32>,
+    /// SKIP (RFC 7529 §4.1): BACKWARD or FORWARD, uppercase; empty for
+    /// OMIT, RFC 5545's way.
+    pub skip: String,
 }
 
 impl Rule {
@@ -2368,12 +3118,24 @@ impl Rule {
                     rule.by_month_day = v.split(',').filter_map(|d| d.trim().parse().ok()).collect()
                 }
                 "BYMONTH" => {
-                    rule.by_month = v.split(',').filter_map(|d| d.trim().parse().ok()).collect()
+                    for m in v.split(',') {
+                        let m = m.trim();
+                        match m.strip_suffix(['L', 'l']) {
+                            Some(n) => rule.leap_months.extend(n.parse::<u32>().ok()),
+                            None => rule.by_month.extend(m.parse::<u32>().ok()),
+                        }
+                    }
                 }
                 "BYSETPOS" => {
                     rule.by_set_pos = v.split(',').filter_map(|d| d.trim().parse().ok()).collect()
                 }
                 "RSCALE" => rule.rscale = v.trim().to_ascii_uppercase(),
+                "SKIP" => {
+                    rule.skip = match v.trim().to_ascii_uppercase().as_str() {
+                        s @ ("BACKWARD" | "FORWARD") => s.to_owned(),
+                        _ => String::new(),
+                    }
+                }
                 // WKST and the rest change nothing Picacho expands.
                 _ => {}
             }
@@ -2389,9 +3151,9 @@ impl Rule {
     pub fn understood(text: &str) -> bool {
         let upper = text.to_ascii_uppercase();
         Rule::parse(text).is_some()
-            // RFC 7529: months and days of another calendar aren't the
-            // Gregorian ones Picacho's repeat editor offers.
-            && !upper.contains("RSCALE=")
+            // RFC 7529: another calendar's months and days, as its own
+            // expander reads them.
+            && (!upper.contains("RSCALE=") || rscale::readable(text))
             && ![
                 "BYSETPOS",
                 "BYYEARDAY",
@@ -2408,11 +3170,8 @@ impl Rule {
     /// expander), even if `describe` only says it repeats.
     pub fn expandable(text: &str) -> bool {
         let upper = text.to_ascii_uppercase();
-        if let Some(scale) = upper
-            .split(';')
-            .find_map(|p| p.trim().strip_prefix("RSCALE="))
-        {
-            return known_scale(scale);
+        if upper.split(';').any(|p| p.trim().starts_with("RSCALE=")) {
+            return rscale::readable(text);
         }
         text.parse::<rrule::RRule<rrule::Unvalidated>>().is_ok()
     }
@@ -2454,6 +3213,27 @@ impl Rule {
             if !months.is_empty() {
                 text = detail(text, t!("sync-ical-in-months", months = months.join(", ")));
             }
+        } else if !gregorian && (!self.by_month.is_empty() || !self.leap_months.is_empty()) {
+            // Another calendar's months have no names here: by number,
+            // a leap month said so.
+            let mut months: Vec<(u32, bool)> = self
+                .by_month
+                .iter()
+                .map(|m| (*m, false))
+                .chain(self.leap_months.iter().map(|m| (*m, true)))
+                .collect();
+            months.sort_unstable();
+            let months: Vec<String> = months
+                .into_iter()
+                .map(|(m, leap)| {
+                    t!(
+                        "sync-ical-numbered-month",
+                        month = m,
+                        leap = if leap { "yes" } else { "no" }
+                    )
+                })
+                .collect();
+            text = detail(text, t!("sync-ical-in-months", months = months.join(", ")));
         }
         let weekdays_only = self.by_day.len() == 5
             && self.by_day.iter().all(|(n, d)| {
@@ -2504,6 +3284,12 @@ impl Rule {
                 })
                 .collect();
             text = detail(text, t!("sync-ical-on-days", days = days.join(", ")));
+        }
+        if !self.skip.is_empty() {
+            text = detail(
+                text,
+                t!("sync-ical-skip", skip = self.skip.to_ascii_lowercase()),
+            );
         }
         if let Some(n) = self.count {
             text = end(text, t!("sync-ical-times", count = n));
@@ -2675,7 +3461,22 @@ fn dates(rule: &Rule, start: NaiveDate, to: NaiveDate, limit: usize) -> Vec<Naiv
 /// matched by RECURRENCE-ID) are shown changed. An event that doesn't
 /// repeat is itself, if it falls in the range.
 pub fn occurrences(series: &Event, overrides: &[Event], from: i64, to: i64) -> Vec<Event> {
+    let (from, to) = match series.served_within {
+        Some((a, b)) => (from.max(a), to.min(b)),
+        None => (from, to),
+    };
+    if from >= to {
+        return Vec::new();
+    }
     let length = series.end - series.start;
+    // RDATE periods last their own time, so one begun before `from` by
+    // more than the series' length may still be on.
+    let periods: std::collections::HashMap<i64, i64> = series
+        .rdate_periods
+        .iter()
+        .map(|(s, e)| (*s, e - s))
+        .collect();
+    let reach = periods.values().copied().fold(length, i64::max).max(0);
     let overlaps = |e: &Event| e.end.max(e.start + 1) > from && e.start < to;
     if series.recurrence.trim().is_empty() && series.rdates.is_empty() {
         return overlaps(series)
@@ -2686,12 +3487,26 @@ pub fn occurrences(series: &Event, overrides: &[Event], from: i64, to: i64) -> V
     // RFC 7529: a rule in another calendar system (or Gregorian with SKIP)
     // is expanded in it; the RFC 5545 expanders don't know RSCALE.
     let scaled = series.recurrence.to_ascii_uppercase().contains("RSCALE=");
+    // A rule no expander here reads: the server's expansion, where it
+    // gave one (before reading a calendar system not known here as
+    // Gregorian), else the first time alone.
+    let served = || {
+        series.served_starts.as_ref().map(|s| {
+            s.iter()
+                .copied()
+                .filter(|t| *t >= from.saturating_sub(reach) && *t < to)
+                .collect()
+        })
+    };
     let starts = scaled
-        .then(|| rscale::rscale_starts(series, from - length.max(0), to))
+        .then(|| rscale::rscale_starts(series, from.saturating_sub(reach), to))
         .flatten()
-        .or_else(|| full_starts(series, from - length.max(0), to))
+        .or_else(|| scaled.then(served).flatten())
+        .or_else(|| full_starts(series, from.saturating_sub(reach), to, true))
         .or_else(|| simple_starts(series, to))
+        .or_else(served)
         .unwrap_or_else(|| vec![series.start]);
+    let excluded = excluded_by_rules(series, from.saturating_sub(reach), to);
     // The series without its source text, to copy for each repeat: each had
     // a copy of it (thousands, for a large invitation), and an occurrence is
     // shown, never saved from (saving reads the series).
@@ -2720,6 +3535,8 @@ pub fn occurrences(series: &Event, overrides: &[Event], from: i64, to: i64) -> V
             kept: String::new(),
             exdates: Vec::new(),
             rdates: Vec::new(),
+            rdate_periods: Vec::new(),
+            exrules: Vec::new(),
             images: e
                 .images
                 .iter()
@@ -2742,7 +3559,7 @@ pub fn occurrences(series: &Event, overrides: &[Event], from: i64, to: i64) -> V
     let exdates: std::collections::HashSet<i64> = series.exdates.iter().copied().collect();
     let mut out = Vec::new();
     for start in starts {
-        if exdates.contains(&start) {
+        if exdates.contains(&start) || excluded.contains(&start) {
             continue;
         }
         // The latest THISANDFUTURE change at or before this one applies
@@ -2769,7 +3586,7 @@ pub fn occurrences(series: &Event, overrides: &[Event], from: i64, to: i64) -> V
                 }
                 None => Event {
                     start,
-                    end: start + length,
+                    end: start + periods.get(&start).copied().unwrap_or(length),
                     recurrence_id: Some(start),
                     ..bare.clone()
                 },
@@ -2789,10 +3606,28 @@ pub fn occurrences(series: &Event, overrides: &[Event], from: i64, to: i64) -> V
     out
 }
 
+/// Whether Picacho can say when a repeating event's occurrences fall
+/// (an event that doesn't repeat, too). One whose rule none of its
+/// expanders reads (or in a calendar system the RSCALE one doesn't know)
+/// is shown at its first time alone (or as if Gregorian), unless its
+/// CalDAV server expands it (`served_starts`).
+pub fn expands_here(series: &Event) -> bool {
+    if series.recurrence.trim().is_empty() {
+        return true;
+    }
+    let (from, to) = (series.start, series.start.saturating_add(1));
+    // RFC 7529: a calendar system the RSCALE expander doesn't know isn't
+    // Gregorian, whatever the others make of the rule.
+    if series.recurrence.to_ascii_uppercase().contains("RSCALE=") {
+        return rscale::rscale_starts(series, from, to).is_some();
+    }
+    full_starts(series, from, to, true).is_some() || simple_starts(series, to).is_some()
+}
+
 /// The start times of a repeating event between `from` and `to`, by the
 /// full RFC 5545 expander (BYSETPOS, BYWEEKNO, BYYEARDAY, BYHOUR… and
 /// RDATE included). `None` when the rule can't be read that way.
-fn full_starts(series: &Event, from: i64, to: i64) -> Option<Vec<i64>> {
+fn full_starts(series: &Event, from: i64, to: i64, with_start: bool) -> Option<Vec<i64>> {
     use chrono::TimeZone;
     let zone: rrule::Tz = if series.all_day || series.utc {
         rrule::Tz::UTC
@@ -2835,10 +3670,47 @@ fn full_starts(series: &Event, from: i64, to: i64) -> Option<Vec<i64>> {
             }
         }
     }
-    if series.start >= from && series.start < to && !starts.contains(&series.start) {
+    if with_start && series.start >= from && series.start < to && !starts.contains(&series.start) {
         starts.insert(0, series.start);
     }
     Some(starts)
+}
+
+/// The most EXRULEs read of one component, and the longest one kept.
+const MAX_EXRULES: usize = 8;
+const MAX_RULE_TEXT: usize = 1024;
+
+/// The starts `series`' EXRULEs leave out between `from` and `to`: each
+/// rule's own times counted from the series' start, which is left out
+/// only where a rule picks it (RFC 2445 §4.8.5.2, as iCalendar libraries
+/// read it), never just for being the first.
+fn excluded_by_rules(series: &Event, from: i64, to: i64) -> std::collections::HashSet<i64> {
+    let mut out = std::collections::HashSet::new();
+    for rule in series.exrules.iter().take(MAX_EXRULES) {
+        let probe = Event {
+            recurrence: rule.clone(),
+            start: series.start,
+            end: series.start,
+            all_day: series.all_day,
+            tzid: series.tzid.clone(),
+            utc: series.utc,
+            floating: series.floating,
+            ..Default::default()
+        };
+        let starts = if rule.to_ascii_uppercase().contains("RSCALE=") {
+            // The RSCALE expander always counts the start: taken back out.
+            rscale::rscale_starts(&probe, from, to)
+                .map(|s| s.into_iter().filter(|t| *t != series.start).collect())
+        } else {
+            full_starts(&probe, from, to, false)
+        };
+        out.extend(
+            starts
+                .or_else(|| simple_starts(&probe, to))
+                .unwrap_or_default(),
+        );
+    }
+    out
 }
 
 /// The start times by Picacho's own expander, for rules the full one
@@ -2972,7 +3844,8 @@ pub fn request(series: &Event, overrides: &[Event], cancel: bool) -> String {
     with_timezones(&out)
 }
 
-/// The iMIP REPLY to an invitation: `me` answers `status` (RFC 5546 §3.2.3).
+/// The iMIP REPLY to an invitation: `me` answers `status` (RFC 5546 §3.2.3;
+/// for a task, §3.4.3: a VTODO with its DUE, where it has one).
 pub fn reply(event: &Event, me: &str, my_name: &str, status: PartStat) -> Result<String> {
     ensure!(
         !event.uid.is_empty(),
@@ -2983,6 +3856,7 @@ pub fn reply(event: &Event, me: &str, my_name: &str, status: PartStat) -> Result
         .as_ref()
         .filter(|o| !o.email.is_empty())
         .ok_or_else(|| anyhow::anyhow!(t!("sync-ical-this-invitation-doesnt-say-who-to")))?;
+    let component = if event.task { "VTODO" } else { "VEVENT" };
     let mut out = String::new();
     for line in [
         "BEGIN:VCALENDAR".to_owned(),
@@ -2994,14 +3868,19 @@ pub fn reply(event: &Event, me: &str, my_name: &str, status: PartStat) -> Result
         .to_owned(),
         "VERSION:2.0".to_owned(),
         "METHOD:REPLY".to_owned(),
-        "BEGIN:VEVENT".to_owned(),
+        format!("BEGIN:{component}"),
         format!("UID:{}", event.uid),
         format!("DTSTAMP:{}", stamp(Utc::now().timestamp())),
         format!("SEQUENCE:{}", event.sequence),
-        format!(
-            "DTSTART;{}",
-            when(event.start, event.all_day).trim_start_matches(';')
-        ),
+        // A task's answer needs no times (RFC 5546 §3.4.3).
+        if event.task {
+            String::new()
+        } else {
+            format!(
+                "DTSTART;{}",
+                when(event.start, event.all_day).trim_start_matches(';')
+            )
+        },
         // An answer for one occurrence names it (RFC 5546 §3.2.3).
         match event.recurrence_id {
             Some(id) => format!(
@@ -3042,7 +3921,7 @@ pub fn reply(event: &Event, me: &str, my_name: &str, status: PartStat) -> Result
                 )
             }
         ),
-        "END:VEVENT".to_owned(),
+        format!("END:{component}"),
         "END:VCALENDAR".to_owned(),
     ] {
         if line.is_empty() {
@@ -3527,8 +4406,22 @@ pub fn write_event(e: &Event) -> String {
     for x in &e.exdates {
         lines.push(at("EXDATE", *x));
     }
+    let period_ends: std::collections::HashMap<i64, i64> =
+        e.rdate_periods.iter().copied().collect();
     for x in &e.rdates {
-        lines.push(at("RDATE", *x));
+        let line = at("RDATE", *x);
+        // A period is of date-times: an all-day event's repeats are days.
+        match period_ends.get(x) {
+            Some(end) if !e.all_day => {
+                let end = at("RDATE", *end);
+                let end = end.split_once(':').map_or("", |(_, v)| v);
+                lines.push(format!(
+                    "RDATE;VALUE=PERIOD{}/{end}",
+                    &line["RDATE".len()..]
+                ));
+            }
+            _ => lines.push(line),
+        }
     }
     if e.cancelled {
         lines.push("STATUS:CANCELLED".to_owned());
@@ -3549,6 +4442,11 @@ pub fn write_event(e: &Event) -> String {
     }
     if !e.recurrence.is_empty() {
         lines.push(format!("RRULE:{}", e.recurrence));
+    }
+    if !e.recurrence.is_empty() || !e.rdates.is_empty() {
+        for rule in &e.exrules {
+            lines.push(format!("EXRULE:{}", rule.replace(['\r', '\n'], "")));
+        }
     }
     if !e.class.is_empty() {
         lines.push(format!("CLASS:{}", e.class));
@@ -3665,6 +4563,10 @@ pub fn write_event(e: &Event) -> String {
     }
     for before in &e.alarms {
         lines.push("BEGIN:VALARM".to_owned());
+        let state = e.alarm_state(*before);
+        if let Some(uid) = state.map(|s| s.uid.as_str()).filter(|u| !u.is_empty()) {
+            lines.push(format!("UID:{}", uid.replace(['\r', '\n'], "")));
+        }
         lines.push("ACTION:DISPLAY".to_owned());
         lines.push(format!("DESCRIPTION:{}", escape(&e.summary)));
         // A task's are before it's due (`task_alarms`): relative to DUE,
@@ -3673,6 +4575,14 @@ pub fn write_event(e: &Event) -> String {
             lines.push(format!("TRIGGER;RELATED=END:{}", trigger(*before)));
         } else {
             lines.push(format!("TRIGGER:{}", trigger(*before)));
+        }
+        if let Some(at) = state.and_then(|s| s.acknowledged) {
+            lines.push(format!("ACKNOWLEDGED:{}", stamp(at)));
+        }
+        // Apple's calendars read their own name for it.
+        if state.is_some_and(|s| s.default) {
+            lines.push("DEFAULT-ALARM:TRUE".to_owned());
+            lines.push("X-APPLE-DEFAULT-ALARM:TRUE".to_owned());
         }
         lines.push("END:VALARM".to_owned());
     }
@@ -3689,8 +4599,8 @@ pub fn write_event(e: &Event) -> String {
 }
 
 /// A VALARM's TRIGGER as written, before the event's times are known.
-#[derive(Clone, Copy)]
-enum Trigger {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trigger {
     /// At that moment (Unix seconds).
     At(i64),
     /// That long after the start (negative: before).
@@ -3717,6 +4627,13 @@ fn trigger(before: i64) -> String {
         format!("{sign}PT{s}S")
     }
 }
+
+#[cfg(test)]
+#[path = "ical/recurrence_tests.rs"]
+mod recurrence_tests;
+#[cfg(test)]
+#[path = "ical/vtimezone_tests.rs"]
+mod vtimezone_tests;
 
 #[cfg(test)]
 mod tests {
@@ -3944,10 +4861,14 @@ mod tests {
         assert!(google[0].kept.contains("CREATED:20261020T080000Z"));
         assert_eq!(google[1].recurrence_id, Some(google[0].start + 7 * 86_400));
         let icloud = parse(ICLOUD).events;
-        assert_eq!(icloud[0].alarms, [1800], "{:?}", icloud[0].alarms);
-        // The sound, the never-firing default and the acknowledged one
-        // are kept whole.
-        assert_eq!(icloud[0].kept.matches("BEGIN:VALARM").count(), 3);
+        assert_eq!(icloud[0].alarms, [1800, 86_400], "{:?}", icloud[0].alarms);
+        // The acknowledged one is a plain one too, dismissed (RFC 9074 §6),
+        // its UID kept.
+        let acknowledged = icloud[0].alarm_state(86_400).unwrap();
+        assert!(acknowledged.acknowledged.is_some());
+        assert_eq!(acknowledged.uid, "ABCDEF01-2345-6789-ABCD-EF0123456789");
+        // The sound and the never-firing default are kept whole.
+        assert_eq!(icloud[0].kept.matches("BEGIN:VALARM").count(), 2);
         let nextcloud = parse(NEXTCLOUD).events;
         assert_eq!(nextcloud[0].alarms, [900]);
         assert_eq!(nextcloud[0].status, "TENTATIVE");

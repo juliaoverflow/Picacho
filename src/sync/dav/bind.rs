@@ -303,7 +303,7 @@ impl Client {
 
 /// The address of the member named `segment` (one path segment, as
 /// decoded) of `collection`.
-fn member_url(collection: &url::Url, segment: &str) -> Result<url::Url> {
+pub(super) fn member_url(collection: &url::Url, segment: &str) -> Result<url::Url> {
     ensure!(
         !segment.is_empty() && !segment.contains('/') && segment != "." && segment != "..",
         t!("sync-dav-that-name-cant-be-used")

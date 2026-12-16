@@ -7,8 +7,14 @@
 //! the owner is busy.
 //!
 //! People are found among the server's principals by a
-//! principal-property-search (§9.4) over their names and addresses.
-use super::{CALDAV, CARDDAV, Client, DAV, Forbidden, parse, responses, same_site, xml_escape};
+//! principal-property-search (§9.4) over their names and addresses: a
+//! calendar server's by CalDAV's `calendar-user-address-set` (RFC 6638
+//! §2.4.1), a contacts server's by the address properties principals have
+//! there (`PrincipalKind`), as a CardDAV-only server knows nothing of
+//! CalDAV's.
+use super::{
+    Answered, CALDAV, CARDDAV, Client, DAV, Forbidden, parse, responses, same_site, xml_escape,
+};
 use anyhow::{Result, bail};
 
 /// A privilege: its namespace and name (`DAV:` `read`, CalDAV's
@@ -78,6 +84,10 @@ pub enum Access {
     Read,
     /// Reading and changing it.
     ReadWrite,
+    /// Reading, changing and sharing it with others (Tuta's invite
+    /// capability); WebDAV has no such grant, so it's granted as
+    /// `ReadWrite` there.
+    Share,
 }
 impl Access {
     /// The privileges this access is granted as.
@@ -85,7 +95,9 @@ impl Access {
         match self {
             Self::FreeBusy => vec![Privilege::caldav("read-free-busy")],
             Self::Read => vec![Privilege::dav("read")],
-            Self::ReadWrite => vec![Privilege::dav("read"), Privilege::dav("write")],
+            Self::ReadWrite | Self::Share => {
+                vec![Privilege::dav("read"), Privilege::dav("write")]
+            }
         }
     }
     /// The access a set of granted privileges amounts to, if any.
@@ -113,6 +125,53 @@ pub struct FoundPrincipal {
     pub href: String,
     pub name: String,
     pub addresses: Vec<String>,
+}
+
+/// Which server's principals are asked about: a calendar server's, whose
+/// addresses are CalDAV's `calendar-user-address-set`, or a contacts
+/// server's, which may serve no CalDAV at all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrincipalKind {
+    Calendars,
+    Contacts,
+}
+
+/// SabreDAV's (Nextcloud, Baïkal) principal address, a property it
+/// searches by.
+const SABRE: &str = "http://sabredav.org/ns";
+/// Apple's CalendarServer's principal addresses (`email-address-set`).
+const CALENDARSERVER: &str = "http://calendarserver.org/ns/";
+/// The most principals read from one answer: a search narrowed by a few
+/// letters lists far fewer.
+const MAX_PRINCIPALS: usize = 500;
+/// The most addresses kept for one principal.
+const MAX_ADDRESSES: usize = 32;
+
+impl PrincipalKind {
+    /// The namespaces a request declares, and the properties its answer
+    /// lists for each principal (name and addresses).
+    fn namespaces(self) -> String {
+        match self {
+            Self::Calendars => format!("xmlns:d=\"DAV:\" xmlns:c=\"{CALDAV}\""),
+            Self::Contacts => {
+                format!("xmlns:d=\"DAV:\" xmlns:s=\"{SABRE}\" xmlns:cs=\"{CALENDARSERVER}\"")
+            }
+        }
+    }
+    fn listed(self) -> &'static str {
+        match self {
+            Self::Calendars => "<d:displayname/><c:calendar-user-address-set/>",
+            Self::Contacts => "<d:displayname/><s:email-address/><cs:email-address-set/>",
+        }
+    }
+    /// The address property searched besides the name, where there is one
+    /// to search by.
+    fn searched_address(self) -> &'static str {
+        match self {
+            Self::Calendars => "<c:calendar-user-address-set/>",
+            Self::Contacts => "<s:email-address/>",
+        }
+    }
 }
 
 /// The longest address shared with (RFC 5321 §4.5.3.1.3's path, less its
@@ -296,7 +355,7 @@ pub(crate) fn write_acl(aces: &[Ace]) -> String {
 fn found_principals(base: &url::Url, text: &str) -> Result<Vec<FoundPrincipal>> {
     let doc = parse(text)?;
     let mut out = Vec::new();
-    for (href, response) in responses(&doc) {
+    for (href, response) in responses(&doc).take(MAX_PRINCIPALS) {
         let Ok(at) = base.join(&href) else { continue };
         if !same_site(&at, base) {
             continue;
@@ -308,21 +367,33 @@ fn found_principals(base: &url::Url, text: &str) -> Result<Vec<FoundPrincipal>> 
             .unwrap_or_default()
             .trim()
             .to_owned();
-        let addresses = response
-            .descendants()
-            .filter(|n| {
-                n.tag_name().name() == "calendar-user-address-set"
-                    && n.tag_name().namespace() == Some(CALDAV)
-            })
-            .flat_map(|set| set.descendants().filter(|h| in_dav(h, "href")))
-            .filter_map(|h| h.text())
-            .filter_map(|h| {
-                let h = h.trim();
-                h.get(..7)
-                    .filter(|p| p.eq_ignore_ascii_case("mailto:"))
-                    .map(|_| h[7..].to_owned())
-            })
-            .collect();
+        let mut addresses: Vec<String> = Vec::new();
+        for node in response.descendants().filter(|n| is_address_property(n)) {
+            // An address set lists hrefs (`mailto:…`); SabreDAV's
+            // `email-address` is the address as text.
+            let texts: Vec<&str> = if node.tag_name().namespace() == Some(SABRE) {
+                node.text().into_iter().collect()
+            } else {
+                node.descendants()
+                    .filter(|h| in_dav(h, "href"))
+                    .filter_map(|h| h.text())
+                    .collect()
+            };
+            for text in texts {
+                let text = text.trim();
+                let address = match text.get(..7) {
+                    Some(p) if p.eq_ignore_ascii_case("mailto:") => &text[7..],
+                    _ if node.tag_name().namespace() == Some(SABRE) => text,
+                    _ => continue,
+                };
+                if let Some(address) = plain_address(address)
+                    && addresses.len() < MAX_ADDRESSES
+                    && !addresses.iter().any(|a| a.eq_ignore_ascii_case(&address))
+                {
+                    addresses.push(address);
+                }
+            }
+        }
         out.push(FoundPrincipal {
             href,
             name,
@@ -330,6 +401,19 @@ fn found_principals(base: &url::Url, text: &str) -> Result<Vec<FoundPrincipal>> 
         });
     }
     Ok(out)
+}
+
+/// Whether `node` is one of the properties principals' addresses are in:
+/// CalDAV's `calendar-user-address-set`, SabreDAV's `email-address` or
+/// CalendarServer's `email-address-set`.
+fn is_address_property(node: &roxmltree::Node) -> bool {
+    let tag = node.tag_name();
+    matches!(
+        (tag.namespace(), tag.name()),
+        (Some(CALDAV), "calendar-user-address-set")
+            | (Some(SABRE), "email-address")
+            | (Some(CALENDARSERVER), "email-address-set")
+    )
 }
 
 /// A refused ACL request's reason (RFC 3744 §8.1.1's preconditions).
@@ -417,10 +501,17 @@ impl Client {
     }
 
     /// The principals a resource's ACL names, with their names and
-    /// addresses (the acl-principal-prop-set REPORT, RFC 3744 §9.2).
-    pub fn acl_principals(&self, url: &url::Url) -> Result<Vec<FoundPrincipal>> {
+    /// addresses (the acl-principal-prop-set REPORT, RFC 3744 §9.2), as
+    /// `kind`'s server keeps them.
+    pub fn acl_principals(
+        &self,
+        url: &url::Url,
+        kind: PrincipalKind,
+    ) -> Result<Vec<FoundPrincipal>> {
         let body = format!(
-            "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:acl-principal-prop-set xmlns:d=\"DAV:\" xmlns:c=\"{CALDAV}\"><d:prop><d:displayname/><c:calendar-user-address-set/></d:prop></d:acl-principal-prop-set>"
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:acl-principal-prop-set {}><d:prop>{}</d:prop></d:acl-principal-prop-set>",
+            kind.namespaces(),
+            kind.listed()
         );
         found_principals(url, &self.xml("REPORT", url, "0", &body)?)
     }
@@ -428,13 +519,43 @@ impl Client {
     /// Principals whose name or address contains `text` (the
     /// principal-property-search REPORT, RFC 3744 §9.4), searched in the
     /// server's principal collections (§9.4.1
-    /// `apply-to-principal-collection-set`).
-    pub fn search_principals(&self, url: &url::Url, text: &str) -> Result<Vec<FoundPrincipal>> {
+    /// `apply-to-principal-collection-set`). A server that refuses to
+    /// search by the address property `kind` names (§9.4: one it can't
+    /// search by) is asked again by name alone.
+    pub fn search_principals(
+        &self,
+        url: &url::Url,
+        text: &str,
+        kind: PrincipalKind,
+    ) -> Result<Vec<FoundPrincipal>> {
         let text = xml_escape(text.trim());
-        let body = format!(
-            "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:principal-property-search xmlns:d=\"DAV:\" xmlns:c=\"{CALDAV}\" test=\"anyof\"><d:property-search><d:prop><d:displayname/></d:prop><d:match>{text}</d:match></d:property-search><d:property-search><d:prop><c:calendar-user-address-set/></d:prop><d:match>{text}</d:match></d:property-search><d:prop><d:displayname/><c:calendar-user-address-set/></d:prop><d:apply-to-principal-collection-set/></d:principal-property-search>"
-        );
-        found_principals(url, &self.xml("REPORT", url, "0", &body)?)
+        let by = |prop: &str| {
+            format!(
+                "<d:property-search><d:prop>{prop}</d:prop><d:match>{text}</d:match></d:property-search>"
+            )
+        };
+        let body = |searched: String| {
+            format!(
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:principal-property-search {} test=\"anyof\">{searched}<d:prop>{}</d:prop><d:apply-to-principal-collection-set/></d:principal-property-search>",
+                kind.namespaces(),
+                kind.listed()
+            )
+        };
+        let both = body(by("<d:displayname/>") + &by(kind.searched_address()));
+        match self.xml("REPORT", url, "0", &both) {
+            Ok(answer) => found_principals(url, &answer),
+            Err(e)
+                if kind == PrincipalKind::Contacts
+                    && (e.is::<Forbidden>()
+                        || e.downcast_ref::<Answered>().is_some_and(|a| {
+                            matches!(a.status().as_u16(), 400 | 403 | 409 | 422 | 501)
+                        })) =>
+            {
+                let named = body(by("<d:displayname/>"));
+                found_principals(url, &self.xml("REPORT", url, "0", &named)?)
+            }
+            Err(e) => Err(e),
+        }
     }
 }
 
@@ -542,7 +663,7 @@ mod tests {
         let home = url::Url::parse(&format!("http://127.0.0.1:{port}/cal/ana/home/"))?;
         c.grant(&home, "/p/cy/", &Access::ReadWrite.privileges())?;
         c.revoke(&home, "/p/bo")?;
-        let found = c.search_principals(&home, "bo")?;
+        let found = c.search_principals(&home, "bo", PrincipalKind::Calendars)?;
         assert_eq!(
             found,
             vec![FoundPrincipal {
@@ -551,6 +672,48 @@ mod tests {
                 addresses: vec!["bo@example.se".into()],
             }]
         );
+        server.join().unwrap();
+        Ok(())
+    }
+
+    /// A contacts server is asked by name and by the address its
+    /// principals have there, never by CalDAV's properties; one that won't
+    /// search by that address is asked by name alone.
+    #[test]
+    fn contacts_servers_are_searched_without_caldav() -> Result<()> {
+        let (port, server) = test_server(3, |method, path, body| {
+            assert!(!body.contains("caldav"), "{body}");
+            match (method, path) {
+                ("REPORT", "/p/ana/") if body.contains("<s:email-address/></d:prop><d:match>") => {
+                    if body.contains("<d:match>cy</d:match>") {
+                        return ("403 Forbidden", String::new());
+                    }
+                    ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\" xmlns:s=\"http://sabredav.org/ns\" xmlns:cs=\"http://calendarserver.org/ns/\"><d:response><d:href>/p/bo/</d:href><d:propstat><d:prop><d:displayname>Bo Ek</d:displayname><s:email-address>bo@example.se</s:email-address><cs:email-address-set><d:href>mailto:BO@example.se</d:href><d:href>mailto:bo.ek@example.se</d:href><d:href>mailto:not an address</d:href></cs:email-address-set></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into())
+                }
+                ("REPORT", "/p/ana/") => {
+                    assert!(body.contains("<d:match>cy</d:match>"), "{body}");
+                    ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/p/cy/</d:href><d:propstat><d:prop><d:displayname>Cy</d:displayname></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into())
+                }
+                _ => ("404 Not Found", String::new()),
+            }
+        });
+        let c = Client::new(
+            "ana",
+            "secret",
+            crate::sync::trust::Tls::new(native_tls::TlsConnector::new()?),
+        )?;
+        let me = url::Url::parse(&format!("http://127.0.0.1:{port}/p/ana/"))?;
+        assert_eq!(
+            c.search_principals(&me, "bo", PrincipalKind::Contacts)?,
+            vec![FoundPrincipal {
+                href: "/p/bo/".into(),
+                name: "Bo Ek".into(),
+                addresses: vec!["bo@example.se".into(), "bo.ek@example.se".into()],
+            }]
+        );
+        let named = c.search_principals(&me, "cy", PrincipalKind::Contacts)?;
+        assert_eq!(named.len(), 1);
+        assert_eq!(named[0].name, "Cy");
         server.join().unwrap();
         Ok(())
     }

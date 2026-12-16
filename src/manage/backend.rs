@@ -50,6 +50,8 @@ mod undo;
 pub use undo::Moved;
 #[path = "calendar_edits.rs"]
 pub mod calendar_edits;
+#[path = "imip_items.rs"]
+mod imip_items;
 #[path = "remote_search.rs"]
 mod remote_search;
 #[path = "retention.rs"]
@@ -139,11 +141,32 @@ mod proton_contacts;
 pub mod proton_extras;
 #[path = "proton_security.rs"]
 pub mod proton_security;
+#[path = "sender_pictures.rs"]
+pub mod sender_pictures;
 #[path = "tuta.rs"]
 mod tuta;
+#[path = "tuta_addresses.rs"]
+mod tuta_addresses;
+#[path = "tuta_drive.rs"]
+mod tuta_drive;
 #[path = "tuta_filters.rs"]
 mod tuta_filters;
+#[path = "tuta_labels.rs"]
+mod tuta_labels;
+#[path = "tuta_lists.rs"]
+mod tuta_lists;
+#[path = "tuta_reports.rs"]
+pub mod tuta_reports;
+#[path = "tuta_security.rs"]
+pub mod tuta_security;
+#[path = "tuta_send.rs"]
+pub mod tuta_send;
+#[path = "tuta_stars.rs"]
+mod tuta_stars;
+#[path = "tuta_templates.rs"]
+pub mod tuta_templates;
 pub use proton::ProtonDriveSharer;
+pub use tuta_drive::TutaDriveSharer;
 #[path = "proton_push.rs"]
 mod proton_push;
 /// Proton's pushes through a self-hosted push relay that takes them.
@@ -173,6 +196,9 @@ fn parse_pop(raw: &[u8], a: &Account, id: &str, folder: Folder, number: u32) -> 
     }
     Ok(m)
 }
+/// WebDAV Push for CalDAV and CardDAV sources, through the same distributor.
+#[path = "dav_push.rs"]
+pub mod dav_push;
 #[path = "ews.rs"]
 mod ews;
 #[path = "gmail.rs"]
@@ -289,6 +315,9 @@ fn pop_secret<'a>(a: &Account, s: &'a Secret) -> &'a str {
 pub(crate) fn protocol_tests_tls() -> Result<(Vec<u8>, native_tls::TlsAcceptor)> {
     protocol_tests::tls_fixture()
 }
+#[cfg(test)]
+#[path = "carddav_directory_tests.rs"]
+mod carddav_directory_tests;
 #[cfg(test)]
 #[path = "compose_rules_tests.rs"]
 mod compose_rules_tests;
@@ -1508,6 +1537,7 @@ impl Backend {
             .map(|a| a.identities)
             .unwrap_or_default();
         let _ = std::fs::remove_dir_all(self.sent_queue(id));
+        let _ = std::fs::remove_dir_all(self.relayed_queue(id));
         // Its drafts' own files (attachments, perhaps large) and picture go
         // with their rows; nothing else refers to them.
         let drafts = self.store.drafts(id).unwrap_or_default();
@@ -2325,6 +2355,14 @@ impl Backend {
         // What after-sending rules do to a sent copy, once it is listed.
         if result.is_ok() {
             crate::manage::rule_effects::apply_pending_sent(self, a);
+        }
+        // Tuta's servers don't schedule: its guests' answers, and changes
+        // and cancellations from organizers, are applied here.
+        if let Ok(rows) = &result
+            && a.tuta()
+            && mailbox.folder() == Folder::Inbox
+        {
+            self.apply_tuta_itip(a, rows);
         }
         result
     }
@@ -4791,9 +4829,22 @@ impl Backend {
     }
     /// Whether the account's server can move one of its folders under
     /// another, or to the top, keeping its mail: JMAP (RFC 8621 §2:
-    /// `parentId`), whose messages keep their ids wherever their folder goes.
+    /// `parentId`) and Tuta (`mailfolderservice`), whose messages keep
+    /// their ids wherever their folder goes.
     pub fn can_move_folders(a: &Account) -> bool {
-        a.provider == Provider::Jmap
+        a.provider == Provider::Jmap || a.tuta()
+    }
+    /// `move_remote_folder` through the account's API. Callers hold the lock.
+    pub(super) fn move_folder_api(
+        &self,
+        a: &Account,
+        name: &str,
+        parent: Option<&str>,
+    ) -> Result<FolderChange> {
+        if a.tuta() {
+            return self.move_folder_tuta(a, name, parent);
+        }
+        self.move_folder_jmap(a, name, parent)
     }
     /// Whether the account's server keeps a subscription on each folder
     /// that is read and changed folder by folder: JMAP (RFC 8621 §2:
@@ -4823,7 +4874,7 @@ impl Backend {
             let result = self.online(
                 a,
                 |_| bail!(t!("manage-jmap-only-jmap-folders-are-moved-this")),
-                || self.move_folder_jmap(a, name, parent),
+                || self.move_folder_api(a, name, parent),
             );
             match result {
                 Err(e) if crate::sync::retry::later(&e) => {
@@ -6408,13 +6459,20 @@ impl Backend {
             .enumerate()
             .find_map(|(i, p)| p.map(|p| (i, p)))
         {
-            // Proton asks the sender itself, from its own servers.
-            if a.provider == Provider::Proton
-                && let crate::manage::subscriptions::Method::OneClick(url) = &plan.method
+            // Proton and Tuta ask the sender themselves, from their own
+            // servers.
+            if let crate::manage::subscriptions::Method::OneClick(url) = &plan.method
                 && let Some(m) = messages.get(i)
-                && let Some(id) = proton::proton_id(a, m)
             {
-                proton_extras::note_one_click(url, &a.id, id);
+                if a.provider == Provider::Proton
+                    && let Some(id) = proton::proton_id(a, m)
+                {
+                    proton_extras::note_one_click(url, &a.id, id);
+                } else if a.tuta()
+                    && let Some(id) = tuta::tuta_id(a, m)
+                {
+                    proton_extras::note_one_click(url, &a.id, &crate::sync::tuta::mail_key(&id));
+                }
             }
             return Ok(plan);
         }
@@ -6431,15 +6489,20 @@ impl Backend {
         plan: &crate::manage::subscriptions::Plan,
     ) -> Result<crate::manage::subscriptions::Outcome> {
         let _route = crate::sync::proxy::scope(&a.id);
-        // A one-click request Proton makes from its servers, so the sender
-        // doesn't see this device; asked from here where Proton can't.
-        if a.provider == Provider::Proton
-            && plan.verified
+        // A one-click request Proton or Tuta makes from its servers, so the
+        // sender doesn't see this device; asked from here where it can't.
+        if plan.verified
             && let crate::manage::subscriptions::Method::OneClick(url) = &plan.method
             && let Some(message) = proton_extras::one_click_message(url, &a.id)
-            && self.proton_unsubscribe(a, &message).is_ok()
         {
-            return Ok(crate::manage::subscriptions::Outcome::Done);
+            let done = if a.provider == Provider::Proton {
+                self.proton_unsubscribe(a, &message).is_ok()
+            } else {
+                a.tuta() && self.tuta_unsubscribe(a, &message, url).is_ok()
+            };
+            if done {
+                return Ok(crate::manage::subscriptions::Outcome::Done);
+            }
         }
         crate::manage::subscriptions::unsubscribe(plan, &a.id, |d| self.send(a, d))
     }
@@ -6526,9 +6589,9 @@ impl Backend {
         let Some(at) = d.send_at.filter(|t| *t > now + 60) else {
             return Ok(false);
         };
-        // Exchange and Proton hold scheduled mail (deferred delivery);
-        // Gmail's API and Tuta's can't.
-        if !a.server_send_later || a.tuta() || a.gmail_api() {
+        // Exchange, Proton and Tuta (on plans with scheduled mail) hold
+        // scheduled mail (deferred delivery); Gmail's API can't.
+        if !a.server_send_later || a.gmail_api() {
             return Ok(false);
         }
         match self.send_held(a, &d, Some(at)) {
@@ -6637,14 +6700,19 @@ impl Backend {
                 count = names.len(),
                 names = names.join(", ")
             ));
+            if options.cloud.kind == crate::manage::composing::CloudKind::TutaDrive
+                && options.cloud.link_password
+            {
+                notes.push(t!("manage-backend-links-need-password").to_owned());
+            }
         }
         Ok(notes)
     }
     /// What uploads large attachments to `storage`: a Nextcloud or WebDAV
     /// folder or an S3 bucket, signed in with `password` (the one kept,
     /// without); a mail account's Google Drive or OneDrive, with its
-    /// sign-in; a Proton account's Proton Drive, over its session; the
-    /// Dropbox connected; or iCloud Drive.
+    /// sign-in; a Proton account's Proton Drive or a Tuta account's Tuta
+    /// Drive, over its session; the Dropbox connected; or iCloud Drive.
     pub fn cloud_sharer(
         &self,
         storage: &crate::manage::composing::CloudStorage,
@@ -6676,6 +6744,11 @@ impl Backend {
             CloudKind::ProtonDrive => {
                 return Ok(Sharer::ProtonDrive(Box::new(
                     self.proton_drive_sharer(storage)?,
+                )));
+            }
+            CloudKind::TutaDrive => {
+                return Ok(Sharer::TutaDrive(Box::new(
+                    self.tuta_drive_sharer(storage)?,
                 )));
             }
             CloudKind::Dropbox => {
@@ -6809,6 +6882,10 @@ impl Backend {
                     t!("manage-outgoing-cloud-not-this-account")
                 );
                 self.with_proton(a, |s| s.drive_check())
+            }
+            CloudKind::TutaDrive => {
+                ensure!(a.tuta(), t!("manage-outgoing-cloud-not-this-account"));
+                self.with_tuta(a, |s| s.drive_check())
             }
             _ => Ok(()),
         }
@@ -7090,7 +7167,8 @@ impl Backend {
                     self.send_za(a, &from, &to, &raw, hold_until)?;
                     false
                 } else if a.tuta() {
-                    self.send_tuta(a, &from, &to, &raw)?;
+                    let how = tuta_send::send_how(d, hold_until, a.tuta_contact_passwords);
+                    self.send_tuta_with(a, &from, &to, &raw, &how, &d.id)?;
                     false
                 } else {
                     let options = proton_extras::send_options(d, hold_until)?;
@@ -7463,6 +7541,15 @@ impl Backend {
     }
     /// Where copies for Sent that couldn't be saved yet wait, per account.
     fn sent_queue(&self, account: &str) -> std::path::PathBuf {
+        self.file_queue("sent-copies", account)
+    }
+    /// Where mail taken from the account's relay (ODMR) that couldn't be
+    /// put in its inbox yet waits: the relay no longer has it.
+    pub(super) fn relayed_queue(&self, account: &str) -> std::path::PathBuf {
+        self.file_queue(RELAYED_QUEUE, account)
+    }
+    /// The account's directory in a queue of messages kept as files.
+    fn file_queue(&self, queue: &str, account: &str) -> std::path::PathBuf {
         let safe: String = account
             .chars()
             .map(|c| {
@@ -7473,26 +7560,10 @@ impl Backend {
                 }
             })
             .collect();
-        self.store.path.join("sent-copies").join(safe)
+        self.store.path.join(queue).join(safe)
     }
     pub(super) fn queue_sent_copy(&self, account: &str, raw: &[u8]) -> Result<()> {
-        let dir = self.sent_queue(account);
-        std::fs::create_dir_all(&dir)?;
-        // Named by when, so they are saved in the order they were sent.
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let name = format!("{nanos:020}-{}.eml", uuid::Uuid::new_v4());
-        // Written whole, then named, so a half-written file is never filed.
-        // One that fails is removed: queues read only `.eml` files, so it
-        // would otherwise stay (see `tidy_files` for one a crash left).
-        let partial = dir.join(format!("{name}.partial"));
-        let written =
-            std::fs::write(&partial, raw).and_then(|()| std::fs::rename(&partial, dir.join(name)));
-        if written.is_err() {
-            let _ = std::fs::remove_file(&partial);
-        }
-        Ok(written?)
+        write_queued(&self.sent_queue(account), raw)
     }
     /// Files left behind by work that was interrupted: downloads not
     /// resumed in a week, and copies for Sent whose writing a crash cut
@@ -7500,13 +7571,17 @@ impl Backend {
     pub fn tidy_files(&self) {
         self.remove_stale_partials();
         self.tidy_opened_attachments();
-        let Ok(queues) = std::fs::read_dir(self.store.path.join("sent-copies")) else {
-            return;
-        };
-        for queue in queues.flatten() {
-            large::remove_older_than(&queue.path(), std::time::Duration::from_secs(86_400), |p| {
-                p.extension().is_some_and(|x| x == "partial")
-            });
+        for kind in ["sent-copies", RELAYED_QUEUE] {
+            let Ok(queues) = std::fs::read_dir(self.store.path.join(kind)) else {
+                continue;
+            };
+            for queue in queues.flatten() {
+                large::remove_older_than(
+                    &queue.path(),
+                    std::time::Duration::from_secs(86_400),
+                    |p| p.extension().is_some_and(|x| x == "partial"),
+                );
+            }
         }
     }
     /// How many copies for Sent are waiting to be saved for an account.
@@ -8738,6 +8813,30 @@ impl Arrival for MailRow {
     fn arrival_remote(&self) -> &str {
         &self.remote_folder
     }
+}
+
+/// The queue of relayed mail waiting for the inbox (`relayed_queue`).
+const RELAYED_QUEUE: &str = "relayed-mail";
+
+/// Writes `raw` to the queue directory `dir`, named so the queue is read
+/// in the order it was written.
+pub(super) fn write_queued(dir: &std::path::Path, raw: &[u8]) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
+    // Named by when, so they are read in the order they were written.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let name = format!("{nanos:020}-{}.eml", uuid::Uuid::new_v4());
+    // Written whole, then named, so a half-written file is never filed.
+    // One that fails is removed: queues read only `.eml` files, so it
+    // would otherwise stay (see `tidy_files` for one a crash left).
+    let partial = dir.join(format!("{name}.partial"));
+    let written =
+        std::fs::write(&partial, raw).and_then(|()| std::fs::rename(&partial, dir.join(name)));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    Ok(written?)
 }
 
 #[cfg(test)]

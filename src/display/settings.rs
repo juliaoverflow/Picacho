@@ -34,21 +34,29 @@ pub(super) struct SharedMailboxes {
     pub(super) found: Option<Result<Vec<crate::sync::ews::SharedMailbox>, String>>,
 }
 
-/// The rows of a settings group, in order.
+/// The rows of a settings group, in order, and (while Settings' search
+/// gathers) the pieces of the page they offered.
 #[derive(Default)]
-pub(super) struct Rows(Vec<AnyElement>);
+pub(super) struct Rows(Vec<AnyElement>, Vec<usize>);
 
 impl Rows {
     pub(super) fn new() -> Self {
         Self::default()
     }
     pub(super) fn row(mut self, row: impl IntoElement) -> Self {
+        self.1.extend(settings_search::claim());
         self.0.push(row.into_any_element());
         self
     }
     pub(super) fn rows<E: IntoElement>(mut self, rows: impl IntoIterator<Item = E>) -> Self {
         self.0
             .extend(rows.into_iter().map(IntoElement::into_any_element));
+        self.1.extend(settings_search::claim());
+        self
+    }
+    /// Takes what `hidden` (rows built only to be searched) offered.
+    pub(super) fn adopt_noted(mut self, hidden: Rows) -> Self {
+        self.1.extend(hidden.1);
         self
     }
 }
@@ -473,7 +481,7 @@ impl MailApp {
     /// without any.
     pub(super) fn settings_group(&self, title: &str, rows: Rows) -> Div {
         let c = self.colors();
-        settings_search::grouped(title);
+        settings_search::grouped(title, &rows.1);
         if rows.0.is_empty() {
             return div();
         }
@@ -1989,10 +1997,11 @@ impl MailApp {
                     text_field("account-login", &self.login_input),
                 ))
             })
-            // SASL's authorization identity: IMAP accounts reaching a
+            // SASL's authorization identity: IMAP and POP3 accounts reaching a
             // shared mailbox with their own sign-in.
             .when(
-                a.provider == Provider::Imap && a.service != Service::Pinal,
+                matches!(a.provider, Provider::Imap | Provider::Pop3)
+                    && a.service != Service::Pinal,
                 |rows| {
                     rows.row(self.setting_row(
                         t!("settings-act-as"),
@@ -2549,13 +2558,27 @@ impl MailApp {
                     ))
                 },
             )
-            .when(!a.tuta() && !a.gmail_api(), |rows| {
+            .when(!a.gmail_api(), |rows| {
                 rows.row(self.switch_setting(
                     t!("settings-let-the-server-send-scheduled-messages"),
-                    "",
+                    if a.tuta() {
+                        t!("settings-tuta-sends-scheduled-messages")
+                    } else {
+                        ""
+                    },
                     format!("server-send-later-{}", a.id),
                     a.server_send_later,
                     Action::ToggleServerSendLater(a.id.clone()),
+                    cx,
+                ))
+            })
+            .when(a.tuta(), |rows| {
+                rows.row(self.switch_setting(
+                    t!("settings-tuta-contact-passwords"),
+                    t!("settings-tuta-contact-passwords-caption"),
+                    format!("tuta-contact-passwords-{}", a.id),
+                    a.tuta_contact_passwords,
+                    Action::ToggleTutaContactPasswords(a.id.clone()),
                     cx,
                 ))
             });
@@ -2577,6 +2600,9 @@ impl MailApp {
             rows.row(self.filters_setting(a, cx))
         });
         let proton = self.proton_settings_rows(a, cx);
+        let tuta = self.tuta_settings_rows(a, cx);
+        let tuta_templates = self.tuta_templates_rows(a, cx);
+        let tuta_security = self.tuta_security_rows(a, cx);
         let security = self.proton_security_rows(a, cx);
         let drive = self.proton_drive_rows(a, cx);
         let pass = self.proton_pass_rows(a, cx);
@@ -2614,6 +2640,11 @@ impl MailApp {
                     .child(self.settings_group(t!("proton-security-group"), security))
                     .child(self.settings_group("Proton Drive", drive))
                     .child(self.settings_group("Proton Pass", pass))
+            })
+            .when(a.tuta(), |page| {
+                page.child(self.settings_group("Tuta", tuta))
+                    .child(self.settings_group(t!("tuta-security-group"), tuta_security))
+                    .child(self.settings_group(t!("tuta-templates-group"), tuta_templates))
             })
             .child(self.settings_group("", remove))
             .into_any_element()

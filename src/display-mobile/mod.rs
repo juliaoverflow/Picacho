@@ -1523,10 +1523,57 @@ impl MailApp {
                 add(state, Keys::Url);
             }
         }
+        let extras = &self.contact_extras;
+        for (field, keys) in [
+            (&extras.role, Keys::Text),
+            (&extras.gender, Keys::Text),
+            (&extras.geo, Keys::Text),
+            (&extras.tz, Keys::Text),
+            (&extras.logo, Keys::Url),
+            (&extras.sound, Keys::Url),
+        ] {
+            if let Some(state) = field.made() {
+                add(state, keys);
+            }
+        }
+        for (i, multi) in extras.multis().into_iter().enumerate() {
+            // Addresses: keys, calendars and directories (`multis`' order).
+            let keys = if matches!(i, 3..=6 | 10) {
+                Keys::Url
+            } else {
+                Keys::Text
+            };
+            for state in multi.rows() {
+                add(state, keys);
+            }
+        }
         for multi in [&self.event_guests, &self.contact_emails] {
             for state in multi.rows() {
                 add(state, Keys::Email);
             }
+        }
+        // The event editor's More Details: concepts are addresses, the
+        // rest text with what it is in front.
+        let more = &self.event_extras;
+        if let Some(state) = more.styled.made() {
+            add(state, Keys::Text);
+        }
+        for multi in [
+            &more.participants,
+            &more.places,
+            &more.resources,
+            &more.links,
+            &more.groups,
+            &more.relations,
+            &more.data,
+            &more.nearby,
+        ] {
+            for state in multi.rows() {
+                add(state, Keys::Text);
+            }
+        }
+        for state in more.concepts.rows() {
+            add(state, Keys::Url);
         }
         add(&self.contact_filter, Keys::Search);
         add(&self.everywhere.input, Keys::Search);

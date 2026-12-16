@@ -102,17 +102,24 @@ pub(crate) enum Policy {
     Usual,
     /// DNSSEC says the records are bogus: no connection (RFC 6698 §4.1).
     Bogus,
-    /// Secure records, some usable: the chain must match one.
-    Match(Arc<Answer>),
+    /// Secure records, some usable: the chain must match one. `names`
+    /// are the names the certificate may be for (DANE-TA): the server's,
+    /// and the one its secure CNAMEs lead to where the records were
+    /// found there (RFC 7671 §7).
+    Match {
+        answer: Arc<Answer>,
+        names: Arc<[String]>,
+    },
 }
 
 impl Policy {
-    fn of(answer: Answer) -> Self {
+    fn of(answer: Answer, names: Vec<String>) -> Self {
         match answer.validation {
             Validation::Bogus => Self::Bogus,
-            Validation::Secure if answer.records.iter().any(Record::understood) => {
-                Self::Match(Arc::new(answer))
-            }
+            Validation::Secure if answer.records.iter().any(Record::understood) => Self::Match {
+                answer: Arc::new(answer),
+                names: names.into(),
+            },
             _ => Self::Usual,
         }
     }
@@ -125,6 +132,13 @@ impl Answer {
         self.records
             .iter()
             .any(|r| r.understood() && matches!(r.tlsa.usage, 2 | 3))
+    }
+    /// Whether one of its usable records names an authority (DANE-TA,
+    /// PKIX-TA), which takes the chain to it to match.
+    pub(crate) fn names_authority(&self) -> bool {
+        self.records
+            .iter()
+            .any(|r| r.understood() && matches!(r.tlsa.usage, 0 | 2))
     }
     /// Whether one of its usable records needs the usual verification too
     /// (PKIX-TA, PKIX-EE).
@@ -170,7 +184,7 @@ pub(crate) fn policy(host: &str, port: u16) -> Policy {
     }
     let policy = look_up(host, port);
     let lasts = match policy {
-        Policy::Match(_) => KEPT_FOR,
+        Policy::Match { .. } => KEPT_FOR,
         Policy::Usual | Policy::Bogus => FAILED_FOR,
     };
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
@@ -202,31 +216,70 @@ pub(crate) fn forget(host: &str, port: u16) {
     }
 }
 
-/// The lookup `policy` makes. A failed one (no DNS, Tor, a timeout) is
-/// no records. Run on a thread of its own where this one drives an async
-/// runtime, whose thread the lookup's own runtime can't block.
-#[cfg(not(test))]
+/// The lookup `policy` makes (RFC 7671 §7): where `host`'s CNAMEs lead
+/// elsewhere, every one signed, the records at the name they lead to
+/// first, and the certificate may be for either name; where there are
+/// none usable there, the records at `host` itself. Bogus records at
+/// either refuse. A failed lookup (no DNS, Tor, a timeout) is no records.
+/// Run on a thread of its own where this one drives an async runtime,
+/// whose thread the lookup's own runtime can't block.
 fn look_up(host: &str, port: u16) -> Policy {
-    let lookup = || lookup(host, port).map(Policy::of).unwrap_or(Policy::Usual);
-    if tokio::runtime::Handle::try_current().is_ok() {
-        std::thread::scope(|scope| scope.spawn(lookup).join().unwrap_or(Policy::Usual))
+    let work = || {
+        let expanded = cname_of(host).filter(|t| t != host && applies(t));
+        if let Some(target) = &expanded {
+            let names = vec![host.to_owned(), target.clone()];
+            match tlsa_of(target, port).map(|a| Policy::of(a, names)) {
+                Ok(Policy::Usual) | Err(_) => {}
+                Ok(found) => return found,
+            }
+        }
+        tlsa_of(host, port)
+            .map(|a| Policy::of(a, vec![host.to_owned()]))
+            .unwrap_or(Policy::Usual)
+    };
+    if cfg!(not(test)) && tokio::runtime::Handle::try_current().is_ok() {
+        std::thread::scope(|scope| scope.spawn(work).join().unwrap_or(Policy::Usual))
     } else {
-        lookup()
+        work()
     }
+}
+
+/// Where `host`'s CNAMEs lead, where DNSSEC vouches for every one.
+#[cfg(not(test))]
+fn cname_of(host: &str) -> Option<String> {
+    super::auth::secure_cname_target(host).ok().flatten()
+}
+
+#[cfg(not(test))]
+fn tlsa_of(host: &str, port: u16) -> Result<Answer> {
+    lookup(host, port)
 }
 
 /// The answers tests give (`host`, `port`, answer); tests never ask DNS.
 #[cfg(test)]
 pub(crate) static FAKE: Mutex<Vec<(String, u16, Answer)>> = Mutex::new(Vec::new());
+/// The secure CNAME targets tests give (`host`, where it leads).
+#[cfg(test)]
+pub(crate) static FAKE_CNAMES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
 #[cfg(test)]
-fn look_up(host: &str, port: u16) -> Policy {
+fn cname_of(host: &str) -> Option<String> {
+    FAKE_CNAMES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(h, _)| h == host)
+        .map(|(_, target)| target.clone())
+}
+
+#[cfg(test)]
+fn tlsa_of(host: &str, port: u16) -> Result<Answer> {
     FAKE.lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
         .find(|(h, p, _)| h == host && *p == port)
         .map(|(_, _, answer)| answer.clone())
-        .map_or(Policy::Usual, Policy::of)
+        .ok_or_else(|| anyhow::anyhow!("no answer"))
 }
 
 /// The TLSA records of `host`:`port` (TCP), validated.
@@ -262,11 +315,18 @@ fn selected(der: &[u8], selector: u8) -> Option<Vec<u8>> {
 /// anchor (an intermediate one too: RFC 7671 §5.2), signatures, dates and
 /// key usages checked as for a TLS server. Names are the caller's.
 fn issued_by(chain: &[Vec<u8>], authority: usize) -> bool {
+    issued_through(chain, &chain[authority])
+}
+
+/// Whether the server's certificate (`chain[0]`) was issued through the
+/// chain it showed by `anchor` (DER), which stands as the only trust
+/// anchor, whether or not the server showed it.
+fn issued_through(chain: &[Vec<u8>], anchor: &[u8]) -> bool {
     use openssl::x509::store::X509StoreBuilder;
     use openssl::x509::verify::X509VerifyFlags;
     use openssl::x509::{X509, X509PurposeId, X509StoreContext};
     let check = || -> Result<bool> {
-        let anchor = X509::from_der(&chain[authority])?;
+        let anchor = X509::from_der(anchor)?;
         let mut store = X509StoreBuilder::new()?;
         store.add_cert(anchor)?;
         store.set_flags(X509VerifyFlags::PARTIAL_CHAIN)?;
@@ -283,6 +343,33 @@ fn issued_by(chain: &[Vec<u8>], authority: usize) -> bool {
     check().unwrap_or(false)
 }
 
+/// Whether a DANE-TA or PKIX-TA `record` that holds its authority whole
+/// (matching type 0) vouches for `chain`, the authority not among what the
+/// server showed (RFC 7671 §5.2.2): its certificate (selector 0) stands
+/// as the trust anchor; its public key (selector 1) must have signed one
+/// of the chain's certificates, which then stands as the anchor (its dates
+/// checked with the rest).
+fn anchored_by_record(record: &Record, chain: &[Vec<u8>]) -> bool {
+    if record.tlsa.matching != 0 {
+        return false;
+    }
+    match record.tlsa.selector {
+        0 => issued_through(chain, &record.data),
+        1 => {
+            let Ok(key) = openssl::pkey::PKey::public_key_from_der(&record.data) else {
+                return false;
+            };
+            chain.iter().enumerate().any(|(at, der)| {
+                openssl::x509::X509::from_der(der)
+                    .and_then(|c| c.verify(&key))
+                    .unwrap_or(false)
+                    && issued_by(chain, at)
+            })
+        }
+        _ => false,
+    }
+}
+
 /// Whether `record` names the certificate `der`.
 pub(crate) fn names(record: &Record, der: &[u8]) -> bool {
     use sha2::Digest as _;
@@ -297,17 +384,24 @@ pub(crate) fn names(record: &Record, der: &[u8]) -> bool {
     }
 }
 
-/// What `answer` says of `chain` (DER, the server's own first) shown by
-/// `host`, which `pkix_valid` says verifies as usual (for the PKIX usages,
-/// 0 and 1).
+/// What `answer` says of `chain` (DER, the server's own first) shown by a
+/// server known by `hosts` (its name, and where its secure CNAMEs lead),
+/// which `pkix_valid` says verifies as usual (for the PKIX usages, 0 and
+/// 1).
 ///
 /// - DANE-EE (3) and PKIX-EE (1) name the server's own certificate.
 /// - DANE-TA (2) and PKIX-TA (0) name an authority in the chain, which
 ///   must have issued the server's certificate (`issued_by`); for DANE-TA
-///   it must also be for `host` (RFC 7671 §5.2.2). A self-issued
-///   certificate counts as its own authority, as servers that publish
-///   their own root do.
-pub(crate) fn verdict(answer: &Answer, chain: &[Vec<u8>], pkix_valid: bool, host: &str) -> Verdict {
+///   it must also be for one of `hosts` (RFC 7671 §5.2.2, §7). A
+///   self-issued certificate counts as its own authority, as servers that
+///   publish their own root do. An authority given whole in the record
+///   need not be shown (`anchored_by_record`).
+pub(crate) fn verdict(
+    answer: &Answer,
+    chain: &[Vec<u8>],
+    pkix_valid: bool,
+    hosts: &[&str],
+) -> Verdict {
     match answer.validation {
         Validation::Bogus => return Verdict::Bogus,
         Validation::Insecure if answer.records.is_empty() => return Verdict::NoRecords,
@@ -325,7 +419,8 @@ pub(crate) fn verdict(answer: &Answer, chain: &[Vec<u8>], pkix_valid: bool, host
     let self_issued = x509_parser::parse_x509_certificate(leaf)
         .map(|(_, c)| c.subject() == c.issuer())
         .unwrap_or(false);
-    let for_host = super::trust::CertInfo::parse(leaf).is_ok_and(|info| info.matches_host(host));
+    let for_host = super::trust::CertInfo::parse(leaf)
+        .is_ok_and(|info| hosts.iter().any(|host| info.matches_host(host)));
     for (index, record) in answer.records.iter().enumerate() {
         if !record.understood() {
             continue;
@@ -334,11 +429,12 @@ pub(crate) fn verdict(answer: &Answer, chain: &[Vec<u8>], pkix_valid: bool, host
             1 | 3 => names(record, leaf),
             usage => {
                 (usage == 0 || for_host)
-                    && chain
+                    && (chain
                         .iter()
                         .enumerate()
                         .filter(|(at, _)| *at > 0 || self_issued)
                         .any(|(at, der)| names(record, der) && issued_by(chain, at))
+                        || anchored_by_record(record, chain))
             }
         };
         let pkix = matches!(record.tlsa.usage, 0 | 1);
@@ -420,7 +516,7 @@ mod tests {
                 &answer(vec![], Validation::Secure),
                 &chain,
                 true,
-                "mail.example.com"
+                &["mail.example.com"]
             ),
             Verdict::NoRecords
         );
@@ -429,7 +525,7 @@ mod tests {
                 &answer(vec![ee.clone()], Validation::Insecure),
                 &chain,
                 true,
-                "mail.example.com"
+                &["mail.example.com"]
             ),
             Verdict::Unsigned
         );
@@ -438,7 +534,7 @@ mod tests {
                 &answer(vec![ee.clone()], Validation::Bogus),
                 &chain,
                 true,
-                "mail.example.com"
+                &["mail.example.com"]
             ),
             Verdict::Bogus
         );
@@ -447,7 +543,7 @@ mod tests {
                 &answer(vec![ee.clone()], Validation::Secure),
                 &chain,
                 false,
-                "mail.example.com"
+                &["mail.example.com"]
             ),
             Verdict::Matched { index: 0 }
         );
@@ -464,7 +560,7 @@ mod tests {
                 &answer(vec![pkix.clone()], Validation::Secure),
                 &chain,
                 false,
-                "mail.example.com"
+                &["mail.example.com"]
             ),
             Verdict::Mismatch
         );
@@ -473,7 +569,7 @@ mod tests {
                 &answer(vec![pkix], Validation::Secure),
                 &chain,
                 true,
-                "mail.example.com"
+                &["mail.example.com"]
             ),
             Verdict::Matched { index: 0 }
         );
@@ -484,7 +580,7 @@ mod tests {
                 &answer(vec![ta], Validation::Secure),
                 &chain,
                 false,
-                "mail.example.com"
+                &["mail.example.com"]
             ),
             Verdict::Matched { index: 0 }
         );
@@ -494,7 +590,7 @@ mod tests {
                 &answer(vec![wrong], Validation::Secure),
                 &chain,
                 true,
-                "mail.example.com"
+                &["mail.example.com"]
             ),
             Verdict::Mismatch
         );
@@ -504,7 +600,7 @@ mod tests {
                 &answer(vec![unknown], Validation::Secure),
                 &chain,
                 true,
-                "mail.example.com"
+                &["mail.example.com"]
             ),
             Verdict::Unusable
         );

@@ -146,6 +146,9 @@ pub const LIST_PROPERTIES: &[&str] = &[
     "header:X-Spamd-Result:asText:all",
     "header:X-Rspamd-Score:asText:all",
     "header:X-Spam:asText:all",
+    // Its verdict on the sender (`mime::sender_authenticated`): the first,
+    // the server's own, as with the spam headers.
+    "header:Authentication-Results:asText:all",
 ];
 
 /// What a listing asks besides, where the server checks S/MIME
@@ -346,6 +349,8 @@ pub struct Email {
     pub x_rspamd_score: Option<Vec<String>>,
     #[serde(default, rename = "header:X-Spam:asText:all")]
     pub x_spam: Option<Vec<String>>,
+    #[serde(default, rename = "header:Authentication-Results:asText:all")]
+    pub authentication_results: Option<Vec<String>>,
     /// RFC 9219 §4.1: the server's verdict on its S/MIME signature
     /// (`signed/verified`, `signed/failed`, `signed`, `unknown`…), where
     /// it checks them; `None` unsigned or not asked.

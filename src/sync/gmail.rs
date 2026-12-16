@@ -58,6 +58,8 @@ const LIST_HEADERS: &[&str] = &[
     "X-MSMail-Priority",
     "MT-Priority",
     "Content-Type",
+    // Gmail's verdict on the sender (`mime::sender_authenticated`).
+    "Authentication-Results",
 ];
 
 /// Gmail's system labels Picacho uses.

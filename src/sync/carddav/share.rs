@@ -1,6 +1,7 @@
-//! Who else may see an address book: WebDAV access control (RFC 3744),
-//! as calendars are shared (`caldav::shares`): an entry granting a
-//! principal `read`, or `read` and `write`.
+//! Who else may see an address book, as calendars are shared
+//! (`caldav::shares`): by invitation where the server shares so
+//! (`dav::sharing`), else WebDAV access control (RFC 3744), an entry
+//! granting a principal `read`, or `read` and `write`.
 use super::{Server, client};
 use crate::sync::{caldav, dav};
 use anyhow::Result;
@@ -15,37 +16,12 @@ pub fn book_shares(
     let c = client(server, password, tls)?;
     let url = url::Url::parse(book)?;
     let (_, me) = c.principal(&dav::start_url(&server.url, "carddav")?)?;
-    let people = c.acl_principals(&url).unwrap_or_default();
-    Ok(c.acl(&url)?
-        .into_iter()
-        .filter(|a| !a.invert && !a.protected && a.inherited.is_none() && a.deny.is_empty())
-        .filter_map(|a| {
-            let dav::AcePrincipal::Href(href) = a.principal else {
-                return None;
-            };
-            // Free-busy is a calendar's; an address book is read or written.
-            let access = dav::Access::of(&a.grant).filter(|x| *x != dav::Access::FreeBusy)?;
-            let at = url.join(&href).ok()?;
-            if at.path().trim_end_matches('/') == me.path().trim_end_matches('/') {
-                return None;
-            }
-            let found = people.iter().find(|p| {
-                url.join(&p.href).is_ok_and(|u| {
-                    u.path().trim_end_matches('/') == at.path().trim_end_matches('/')
-                })
-            });
-            Some(caldav::Share {
-                principal: href,
-                name: found.map(|f| f.name.clone()).unwrap_or_default(),
-                addresses: found.map(|f| f.addresses.clone()).unwrap_or_default(),
-                access,
-            })
-        })
-        .collect())
+    caldav::collection_shares(&c, &url, &me, false)
 }
 
 /// People on the contacts server whose name or address contains `text`,
-/// to share an address book with (RFC 3744 §9.4, as `caldav::find_people`).
+/// to share an address book with (RFC 3744 §9.4, as `caldav::find_people`,
+/// by the addresses a contacts server keeps: `dav::PrincipalKind`).
 pub fn find_people(
     server: &Server,
     password: &str,
@@ -58,13 +34,14 @@ pub fn find_people(
     );
     let c = client(server, password, tls)?;
     let (_, me) = c.principal(&dav::start_url(&server.url, "carddav")?)?;
-    let mut found = c.search_principals(&me, text)?;
+    let mut found = c.search_principals(&me, text, dav::PrincipalKind::Contacts)?;
     found.retain(|p| me.join(&p.href).is_ok_and(|u| u.path() != me.path()));
     Ok(found)
 }
 
 /// Shares the address book `book` with `principal`, reading or reading
-/// and writing; `None` stops sharing it with them.
+/// and writing; `None` (or free-busy, which is a calendar's) stops sharing
+/// it with them.
 pub fn share_book(
     server: &Server,
     password: &str,
@@ -75,10 +52,35 @@ pub fn share_book(
 ) -> Result<()> {
     let c = client(server, password, tls)?;
     let url = url::Url::parse(book)?;
-    match access {
-        Some(dav::Access::FreeBusy) | None => c.revoke(&url, principal),
-        Some(a) => c.grant(&url, principal, &a.privileges()),
-    }
+    let access = access.filter(|a| *a != dav::Access::FreeBusy);
+    caldav::share_collection(&c, &url, principal, access, false)
+}
+
+/// Invitations to others' address books (and calendars) on the contacts
+/// server.
+pub fn invitations(
+    server: &Server,
+    password: &str,
+    tls: crate::sync::trust::Tls,
+) -> Result<Vec<dav::sharing::Invitation>> {
+    caldav::invitations_at(&client(server, password, tls)?, &server.url, "carddav")
+}
+
+/// Answers invitation `id` on the contacts server.
+pub fn answer_invitation(
+    server: &Server,
+    password: &str,
+    tls: crate::sync::trust::Tls,
+    id: &str,
+    accept: bool,
+) -> Result<dav::sharing::Invitation> {
+    caldav::answer_at(
+        &client(server, password, tls)?,
+        &server.url,
+        "carddav",
+        id,
+        accept,
+    )
 }
 
 #[cfg(test)]
@@ -87,7 +89,7 @@ mod tests {
 
     #[test]
     fn address_books_are_shared_by_acl() -> Result<()> {
-        let (port, server) = dav::test_server(2, |method, path, body| {
+        let (port, server) = dav::test_server(3, |method, path, body| {
             match (method, path) {
             ("PROPFIND", "/ab/ana/") => ("207 Multi-Status", "<d:multistatus xmlns:d=\"DAV:\"><d:response><d:href>/ab/ana/</d:href><d:propstat><d:prop><d:acl/></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>".into()),
             ("ACL", "/ab/ana/") => {

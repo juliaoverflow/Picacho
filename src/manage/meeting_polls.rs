@@ -26,13 +26,24 @@
 //! invitation goes by mail alone. With it off, the poll waits for you to
 //! pick.
 //!
+//! The poll's message also carries it as a VPOLL (draft-ietf-calext-vpoll,
+//! `poll.ics`, `Poll::vpoll`): calendar apps that know polls let people
+//! vote there, and their REPLY (each time's RESPONSE, its POLL-ITEM-ID the
+//! time's number) counts as a ballot where the reply's text has none, for
+//! the voter who sent it alone.
+//!
+//! Polls others send (a VPOLL REQUEST) are voted on from the reader's card
+//! (`vote_in_poll`): a REPLY to the poll's owner with a VOTE for each
+//! choice, the last votes sent remembered by the poll's UID
+//! (`poll_votes`).
+//!
 //! The window and the background monitor may both check: every change is
 //! one transaction under the database's write lock (`update_polls`), and a
 //! poll being scheduled is claimed there first (`State::Scheduling`), so
 //! only one process sends it; a claim older than `CLAIM_FOR` is left for
 //! the person to pick.
 use super::*;
-use crate::sync::ical::{self, Event};
+use crate::sync::ical::{self, Event, vpoll};
 use serde::{Deserialize, Serialize};
 
 /// Preference holding the polls (JSON).
@@ -55,6 +66,10 @@ const MOST_REPLIES: usize = 500;
 const CLAIM_FOR: i64 = 10 * 60;
 /// Clocks differ: replies dated a little before the poll still count.
 const SKEW: i64 = 10 * 60;
+/// Preference holding the votes sent in others' polls (JSON, by poll UID).
+const VOTES_SENT: &str = "meeting_poll_votes";
+/// Most polls whose votes are remembered: the oldest go first.
+const MOST_VOTES_SENT: usize = 200;
 /// Letters of a poll's id: no look-alikes (0/o, 1/l).
 const ID_LETTERS: &[u8] = b"abcdefghijkmnpqrstuvwxyz23456789";
 const ID_LENGTH: usize = 6;
@@ -584,6 +599,86 @@ impl Poll {
         (plain.join("\r\n"), html)
     }
 
+    /// Its UID as a VPOLL: the same each time it's written, so replies
+    /// are matched to it.
+    pub fn vpoll_uid(&self) -> String {
+        format!("picacho-poll-{}-{}", self.id, self.created)
+    }
+
+    /// The poll as a VPOLL (draft-ietf-calext-vpoll) for `organizer`
+    /// (named `name`): a choice (`POLL-ITEM-ID` its number, 1 up) for each
+    /// time, a voter for each person asked.
+    pub fn vpoll(&self, organizer: &str, name: &str) -> vpoll::Poll {
+        let zone = self
+            .zone()
+            .map(|z| z.name().to_owned())
+            .or_else(calendar::local_zone)
+            .unwrap_or_default();
+        vpoll::Poll {
+            uid: self.vpoll_uid(),
+            summary: self.title.clone(),
+            description: self.notes.clone(),
+            owner: Some(ical::Attendee {
+                email: organizer.to_owned(),
+                name: name.to_owned(),
+                ..Default::default()
+            }),
+            status: "IN-PROCESS".into(),
+            mode: "BASIC".into(),
+            closes: Some(self.closes),
+            items: self
+                .slots
+                .iter()
+                .enumerate()
+                .map(|(i, &start)| vpoll::Item {
+                    id: i as u32 + 1,
+                    event: Event {
+                        uid: format!("{}-{}", self.vpoll_uid(), i + 1),
+                        summary: self.title.clone(),
+                        location: self.location.clone(),
+                        start,
+                        end: start + self.length,
+                        tzid: zone.clone(),
+                        ..Default::default()
+                    },
+                })
+                .collect(),
+            voters: self
+                .attendees
+                .iter()
+                .map(|a| vpoll::Voter {
+                    address: a.clone(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    /// The answers a VPOLL REPLY from `voter` gives this poll: each time's
+    /// vote, by its number; `None` where the reply isn't one to it, isn't
+    /// the voter's own, or votes on nothing.
+    pub fn ballot_in(&self, reply: &vpoll::Poll, voter: &str) -> Option<Vec<Option<Answer>>> {
+        if reply.uid != self.vpoll_uid() {
+            return None;
+        }
+        // A voter answers for themselves alone (§4.3): another's votes in
+        // their reply don't count.
+        let theirs = reply.voter(voter)?;
+        let answers: Vec<Option<Answer>> = (0..self.slots.len())
+            .map(|i| {
+                theirs
+                    .vote_on(i as u32 + 1)
+                    .map(|v| match vpoll::Choice::of(v.response) {
+                        vpoll::Choice::Yes => Answer::Yes,
+                        vpoll::Choice::Maybe => Answer::Maybe,
+                        vpoll::Choice::No => Answer::No,
+                    })
+            })
+            .collect();
+        answers.iter().any(Option::is_some).then_some(answers)
+    }
+
     /// The event the poll became, at time `slot`.
     fn event(&self, slot: usize, organizer: &Account) -> Event {
         let start = self.slots[slot];
@@ -614,6 +709,17 @@ impl Poll {
             ..Default::default()
         }
     }
+}
+
+/// Votes sent in a poll someone else runs: the poll's UID and SEQUENCE,
+/// and each choice's RESPONSE.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VotesSent {
+    pub uid: String,
+    pub sequence: u32,
+    /// (POLL-ITEM-ID, RESPONSE).
+    pub votes: Vec<(u32, u8)>,
+    pub at: i64,
 }
 
 /// The oldest finished polls go first, past `MOST_POLLS`.
@@ -738,7 +844,7 @@ impl Backend {
         };
         let (subject, (body, html)) =
             crate::i18n::in_outgoing(|| (poll.subject(), poll.message(&a.email, &a.name)));
-        let draft = Draft {
+        let mut draft = Draft {
             id: uuid::Uuid::new_v4().to_string(),
             account: a.id.clone(),
             to: poll.attendees.join(", "),
@@ -748,7 +854,18 @@ impl Backend {
             html,
             ..Draft::default()
         };
-        self.send(&a, &draft)?;
+        // The poll for calendar apps that let people vote (VPOLL), as a
+        // file beside the text, gone once sent.
+        let files = self.draft_files(&draft.id);
+        let ics = files.join("poll.ics");
+        let request = vpoll::request(&poll.vpoll(&a.email, &a.name), false);
+        std::fs::create_dir_all(&files)?;
+        let sent = crate::manage::sealed_files::write(&ics, request.as_bytes()).and_then(|()| {
+            draft.attachments.push(ics.clone());
+            self.send(&a, &draft)
+        });
+        let _ = std::fs::remove_dir_all(&files);
+        sent?;
         let kept = poll.clone();
         self.update_polls(|polls| polls.push(kept))?;
         Ok(poll)
@@ -910,6 +1027,137 @@ impl Backend {
         Ok(check)
     }
 
+    /// The votes last sent in poll `uid` from here, if any.
+    pub fn poll_votes(&self, uid: &str) -> Option<VotesSent> {
+        let all: Vec<VotesSent> = self
+            .store
+            .preference(VOTES_SENT)
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        all.into_iter().find(|v| v.uid == uid)
+    }
+
+    /// Votes in the poll (a VPOLL REQUEST) message `m` brought to account
+    /// `a`: a REPLY to its owner, from whichever of the account's addresses
+    /// it asks (else the account's own), with `votes` (POLL-ITEM-ID, yes,
+    /// maybe or no) on its choices. A RESPONSE sent before for a choice
+    /// whose answer is the same is kept as it was (§5.4.7). Remembered,
+    /// and returned as remembered.
+    pub fn vote_in_poll(
+        &self,
+        a: &Account,
+        m: &Mail,
+        votes: &[(u32, vpoll::Choice)],
+    ) -> Result<VotesSent> {
+        let cal = self
+            .invitation(a, m)?
+            .with_context(|| t!("meetings-no-poll-in-message"))?;
+        let poll = cal
+            .polls
+            .into_iter()
+            .next()
+            .with_context(|| t!("meetings-no-poll-in-message"))?;
+        ensure!(
+            !matches!(poll.status.as_str(), "CANCELLED") && cal.method != "CANCEL",
+            t!("meetings-poll-was-cancelled")
+        );
+        ensure!(!poll.closed(), t!("meetings-poll-is-closed"));
+        ensure!(!votes.is_empty(), t!("meetings-vote-first"));
+        let owner = poll
+            .owner
+            .clone()
+            .filter(|o| o.email.contains('@'))
+            .with_context(|| t!("manage-calendar-this-invitation-doesnt-say-who-to"))?;
+        let mut mine: Vec<(String, String)> = vec![(a.email.clone(), a.name.clone())];
+        mine.extend(
+            a.identities
+                .iter()
+                .map(|i| (i.email.trim().to_owned(), i.name.clone())),
+        );
+        let (me, my_name) = mine
+            .iter()
+            .find(|(e, _)| poll.voter(e).is_some())
+            .cloned()
+            .unwrap_or_else(|| mine[0].clone());
+        let before = self.poll_votes(&poll.uid);
+        let kept: Vec<(u32, u8)> = votes
+            .iter()
+            .filter(|(id, _)| poll.item(*id).is_some())
+            .take(vpoll::MAX_ITEMS)
+            .map(|&(id, choice)| {
+                let earlier = before
+                    .as_ref()
+                    .and_then(|b| b.votes.iter().find(|(i, _)| *i == id))
+                    .map(|(_, r)| *r)
+                    .filter(|r| vpoll::Choice::of(*r) == choice);
+                (id, earlier.unwrap_or_else(|| choice.response()))
+            })
+            .collect();
+        ensure!(!kept.is_empty(), t!("meetings-vote-first"));
+        let reply = vpoll::reply(
+            &poll,
+            &me,
+            &my_name,
+            &kept
+                .iter()
+                .map(|&(item, response)| vpoll::Vote {
+                    item,
+                    response,
+                    ..Default::default()
+                })
+                .collect::<Vec<_>>(),
+        )?;
+        let (subject, text) = crate::i18n::in_outgoing(|| {
+            (
+                t!("outgoing-poll-votes", poll = poll.summary.as_str()),
+                format!(
+                    "{}\r\n",
+                    t!(
+                        "outgoing-voted-in-poll",
+                        name = if my_name.trim().is_empty() {
+                            me.as_str()
+                        } else {
+                            my_name.as_str()
+                        },
+                        poll = poll.summary.as_str()
+                    )
+                ),
+            )
+        });
+        let raw = calendar::imip(
+            &me,
+            &my_name,
+            std::slice::from_ref(&owner.email),
+            &subject,
+            &text,
+            "REPLY",
+            &reply,
+            &m.message_id,
+        );
+        self.send_raw(a, &me, &owner.email, &raw)?;
+        let sent = VotesSent {
+            uid: poll.uid.clone(),
+            sequence: poll.sequence,
+            votes: kept,
+            at: chrono::Utc::now().timestamp(),
+        };
+        let kept = sent.clone();
+        self.store.update_preference(VOTES_SENT, |current| {
+            let mut all: Vec<VotesSent> = current
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_default();
+            all.retain(|v| v.uid != kept.uid);
+            all.push(kept);
+            if all.len() > MOST_VOTES_SENT {
+                all.sort_by_key(|v| std::cmp::Reverse(v.at));
+                all.truncate(MOST_VOTES_SENT);
+            }
+            (serde_json::to_string(&all).ok().or(current), ())
+        })?;
+        Ok(sent)
+    }
+
     /// Ballots in the replies to `p` downloaded to account `a`: (voter,
     /// when, answers), oldest first.
     fn poll_replies(&self, a: &Account, p: &Poll) -> Result<Vec<Reply>> {
@@ -941,6 +1189,29 @@ impl Backend {
                     .unwrap_or_default(),
             };
             if let Some(answers) = read_ballot(&text, p.slots.len()) {
+                out.push((from, m.date, answers));
+                continue;
+            }
+            // A calendar app's vote (a VPOLL REPLY), where the text says
+            // none: looked for only in mail with a calendar part, as the
+            // reader does, since it may mean downloading the message.
+            let likely = m.has_attachments
+                || m.attachments()
+                    .iter()
+                    .any(|x| ical::is_calendar_part(&x.mime, &x.name))
+                || m.body
+                    .as_deref()
+                    .is_some_and(|b| b.contains("BEGIN:VCALENDAR"));
+            if !likely {
+                continue;
+            }
+            let voted = self
+                .invitation(a, &m)
+                .ok()
+                .flatten()
+                .filter(|cal| cal.method == "REPLY")
+                .and_then(|cal| cal.polls.iter().find_map(|v| p.ballot_in(v, &from)));
+            if let Some(answers) = voted {
                 out.push((from, m.date, answers));
             }
         }

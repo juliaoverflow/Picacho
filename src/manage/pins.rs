@@ -13,7 +13,7 @@
 //!   pins (PR_RENEW_TIME in 4500, `sync::graph::PIN_PROPERTY`), so pins
 //!   made in Outlook show here and the other way.
 //! - Pinal's zero-access mail: its flags' `$Pinned`.
-//! - The Gmail API and Proton, which have no keywords, and IMAP mailboxes
+//! - The Gmail API, Proton and Tuta, which have no keywords, and IMAP mailboxes
 //!   that refuse them: Picacho keeps the pin, by the message's Message-ID
 //!   and folder (`store_pins.rs`'s `shared_pins`), and shares the list with
 //!   the account's other computers through its server (`PINS_LIST`, as

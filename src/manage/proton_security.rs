@@ -1,5 +1,5 @@
 //! A Proton account's security (`sync/proton/security.rs`, `kt.rs`):
-//! Sentinel, sessions, the sign-in log, address keys, and Key
+//! Sentinel, sessions, the sign-in log, address keys, post-quantum keys, and Key
 //! Transparency, whose self-audit also runs in the background once a day
 //! while the account's events are followed (`proton_audit_if_due`), its
 //! failure told as Proton's notices are.
@@ -10,7 +10,7 @@
 //! account, bounded.
 use super::*;
 use crate::sync::proton::kt::{AddressState, Audit};
-pub use crate::sync::proton::security::{KeyMark, Reauth, SecurityShown};
+pub use crate::sync::proton::security::{KeyMark, PostQuantumDone, Reauth, SecurityShown};
 use base64::Engine;
 use protected_email_bridge::manage::kt::pending::CommitmentStore;
 
@@ -249,6 +249,15 @@ impl Backend {
         self.proton_secured(a, |s| {
             s.import_address_key(address, armored, passphrase, reauth, Some(store))
         })
+    }
+    /// Turns on post-quantum keys for the account and its addresses.
+    pub fn proton_enable_post_quantum(
+        &self,
+        a: &Account,
+        reauth: Reauth,
+    ) -> Result<PostQuantumDone> {
+        let store = self.commitments(a);
+        self.proton_secured(a, |s| s.enable_post_quantum(reauth, Some(store)))
     }
     pub fn proton_export_key(&self, a: &Account, address: &str, key: &str) -> Result<String> {
         self.proton_secured(a, |s| s.export_public_key(address, key))

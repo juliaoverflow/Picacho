@@ -9,8 +9,8 @@ use regex::Regex;
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
-/// The hashed feature space (a power of two).
-pub const DIM: usize = 1 << 14;
+/// The hashed feature space for Veil OTP v2 (a power of two).
+pub const DIM: usize = 1 << 15;
 pub(crate) const WINDOW: usize = 200;
 pub(crate) const CONTEXT: usize = 8;
 pub(crate) const NEAR: usize = 3;
@@ -22,26 +22,21 @@ const MAX_TEXT: usize = 20_000;
 /// than standing out as a large black circle (●) does.
 pub const BULLET: char = '•';
 
-/// 2-4 groups of 3-6 uppercase letters and digits split by hyphens, with a
-/// letter in them (Bluesky's "BAJ6K-654XM"), or two groups of 3-4 digits split
-/// by a space or hyphen, or 4-10 uppercase letters and digits (at least one
-/// digit), or 4-10 digits in any script (fullwidth, Arabic-Indic...);
-/// optionally after a short uppercase prefix and hyphen, as in Google's
-/// "G-123456". The candidate is the group: what comes before it is the start
-/// of the text or a character that isn't an ASCII letter or digit, so it can
-/// follow Chinese or Japanese without a space.
+/// Standard and grouped candidates: hyphenated alphanumeric groups, three
+/// 2-digit groups, two 3-4 digit or alphanumeric groups, or 4-10 uppercase
+/// letters/digits in any script, with an optional short uppercase prefix.
 static CANDIDATE: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
     || {
         Regex::new(
-        r"(?:^|[^A-Za-z0-9])((?:[A-Z]{1,3}-)?(?:[A-Z0-9]{3,6}(?:-[A-Z0-9]{3,6}){1,3}|\d{3,4}[ \-]\d{3,4}|[A-Z0-9]{4,10}|\d{4,10}))",
-    )
-    .expect("pattern")
+            r"(?:^|[^A-Za-z0-9])((?:[A-Z]{1,3}-)?(?:[A-Z0-9]{3,6}(?:-[A-Z0-9]{3,6}){1,3}|\d{2}[ \u{00a0}]\d{2}[ \u{00a0}]\d{2}|\d{3,4}[ \-\u{00a0}]\d{3,4}|(?:\d[A-Z0-9]{2,3}|[A-Z]\d[A-Z0-9]{1,2}|[A-Z]{2}\d[A-Z0-9]?|[A-Z]{3}\d)[ \u{00a0}](?:\d[A-Z0-9]{2,3}|[A-Z]\d[A-Z0-9]{1,2}|[A-Z]{2}\d[A-Z0-9]?|[A-Z]{3}\d)|[A-Z0-9]{4,10}|\d{4,10}))",
+        )
+        .expect("pattern")
     },
     crate::manage::memory::REGEX_IDLE,
 );
 /// The two digit groups a code may be split into.
 static DIGIT_GROUPS: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex::new(
-    || Regex::new(r"^\d{3,4}[ \-]\d{3,4}$").expect("pattern"),
+    || Regex::new(r"^\d{3,4}[ \-\u{00a0}]\d{3,4}$").expect("pattern"),
     crate::manage::memory::REGEX_IDLE,
 );
 /// Letters, marks, digits and underscores make words.
@@ -50,18 +45,113 @@ static WORD: crate::manage::memory::IdleRegex = crate::manage::memory::IdleRegex
     crate::manage::memory::REGEX_IDLE,
 );
 
-/// Concepts that carry across languages ("code", "verify", "order"...), each
-/// with the word stems that name it; "=" marks a stem that must be the whole
-/// word and "^" one the word must start with ("^order" names "orders" but not
-/// German "angefordert", requested). The model was trained with this same
-/// file.
+/// v1 concept lexicon kept intact for `mail_kinds` and `parcels` rules.
 static LEXICON: LazyLock<Vec<(String, Vec<String>)>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../models/otp/lexicon.json")).expect("lexicon")
 });
+/// v2 concept lexicon for Veil OTP v2.
+static LEXICON_V2: LazyLock<Vec<(String, Vec<String>)>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../models/otp/lexicon_v2.json")).expect("lexicon_v2")
+});
 
-/// The concepts named by any of the words, in lexicon order.
-pub(crate) fn concepts(words: &[String]) -> Vec<&'static str> {
-    LEXICON
+const US_STATES: &[&str] = &[
+    "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS",
+    "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY",
+    "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV",
+    "WI", "WY", "DC", "PR",
+];
+
+const ZIP_LABEL_WORDS: &[&str] = &[
+    "zip",
+    "zipcode",
+    "postcode",
+    "postal",
+    "plz",
+    "postleitzahl",
+    "cep",
+    "郵便番号",
+    "邮编",
+    "邮政编码",
+    "郵遞區號",
+    "우편번호",
+];
+
+const NON_OTP_CODE_PHRASES: &[&str] = &[
+    "zip code",
+    "postal code",
+    "post code",
+    "area code",
+    "country code",
+    "promo code",
+    "promotional code",
+    "coupon code",
+    "discount code",
+    "voucher code",
+    "gift code",
+    "offer code",
+    "referral code",
+    "error code",
+    "status code",
+    "exit code",
+    "http code",
+    "source code",
+    "dress code",
+    "color code",
+    "colour code",
+    "product code",
+    "item code",
+    "tracking code",
+    "qr code",
+    "bar code",
+    "swift code",
+    "bic code",
+    "sort code",
+    "routing code",
+    "branch code",
+    "bank code",
+    "airport code",
+    "course code",
+    "tax code",
+    "building code",
+    "redeem code",
+    "partner code",
+    "código postal",
+    "code postal",
+    "codice postale",
+    "código promocional",
+    "código de descuento",
+    "code promo",
+    "gutscheincode",
+    "rabattcode",
+    "промокод",
+    "код ошибки",
+    "クーポンコード",
+    "优惠码",
+    "할인코드",
+    "kode pos",
+];
+
+const CURRENCY_CODES: &[&str] = &[
+    "usd", "eur", "gbp", "cad", "aud", "chf", "jpy", "cny", "inr", "krw", "pln", "sek", "nok",
+    "dkk", "brl", "mxn",
+];
+
+const DIGEST_DOC_MARKERS: &[&str] = &[
+    "digest",
+    "quora",
+    "newsletter",
+    "substack",
+    "roundup",
+    "daily brief",
+    "weekly summary",
+    "weekly recap",
+    "daily recap",
+    "дайджест",
+    "ダイジェスト",
+];
+
+fn concepts_from(words: &[String], lexicon: &'static [(String, Vec<String>)]) -> Vec<&'static str> {
+    lexicon
         .iter()
         .filter(|(_, stems)| {
             stems.iter().any(|st| {
@@ -78,8 +168,16 @@ pub(crate) fn concepts(words: &[String]) -> Vec<&'static str> {
         .collect()
 }
 
-/// Whether any of the words names the concept `name` (as `concepts`
-/// would list it), looking at its stems alone.
+/// The v1 concepts named by any of the words, in lexicon order.
+pub(crate) fn concepts(words: &[String]) -> Vec<&'static str> {
+    concepts_from(words, &LEXICON)
+}
+
+fn concepts_v2(words: &[String]) -> Vec<&'static str> {
+    concepts_from(words, &LEXICON_V2)
+}
+
+/// Whether any of the words names the v1 concept `name`.
 pub(crate) fn names(words: &[String], name: &str) -> bool {
     LEXICON
         .iter()
@@ -98,8 +196,7 @@ pub(crate) fn names(words: &[String], name: &str) -> bool {
 }
 
 /// Scripts written without spaces between words: Hiragana, Katakana, CJK
-/// ideographs, Thai, Lao, Khmer and Myanmar. Their words are taken as
-/// overlapping pairs of characters.
+/// ideographs, Thai, Lao, Khmer and Myanmar.
 fn dense(c: char) -> bool {
     matches!(
         u32::from(c),
@@ -111,6 +208,32 @@ fn dense(c: char) -> bool {
             | 0x4E00..=0x9FFF
             | 0xF900..=0xFAFF
             | 0xFF66..=0xFF9F
+    )
+}
+
+fn is_hsep(c: char) -> bool {
+    matches!(
+        c,
+        ' ' | '\t' | '\u{00a0}' | '\u{2009}' | '\u{200a}' | '\u{202f}'
+    )
+}
+
+fn is_split_char(c: char) -> bool {
+    c.is_ascii_uppercase() || c.is_numeric()
+}
+
+fn is_joined(c: char) -> bool {
+    let o = u32::from(c);
+    c.is_ascii_alphanumeric()
+        || c.is_numeric()
+        || ((0x00C0..=0x024F).contains(&o) && c.is_alphabetic())
+        || ((0x1E00..=0x1EFF).contains(&o) && c.is_alphabetic())
+}
+
+fn is_currency_symbol(c: char) -> bool {
+    matches!(
+        c,
+        '$' | '€' | '£' | '¥' | '₹' | '₩' | '₽' | '฿' | '₫' | '₱' | '₺' | '₴'
     )
 }
 
@@ -143,6 +266,131 @@ impl Text {
         self.chars.get(i).copied()
     }
 
+    fn is_long_number_boundary(&self, s: usize, e: usize) -> bool {
+        let digit = |c: Option<char>| c.is_some_and(char::is_numeric);
+        let before = s.checked_sub(1).and_then(|i| self.at(i));
+        let before2 = s.checked_sub(2).and_then(|i| self.at(i));
+        let after = self.at(e);
+        let after2 = self.at(e + 1);
+        if before.is_some_and(|c| "-./:,+".contains(c)) && digit(before2) {
+            return true;
+        }
+        if after.is_some_and(|c| "-./:,".contains(c)) && digit(after2) {
+            return true;
+        }
+        before == Some('+')
+    }
+
+    fn scan_horiz_split(&self) -> Vec<(usize, usize)> {
+        let n = self.chars.len();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < n {
+            let c = self.chars[i];
+            if !is_split_char(c)
+                || (i > 0 && is_joined(self.chars[i - 1]))
+                || (i + 1 < n && is_joined(self.chars[i + 1]))
+            {
+                i += 1;
+                continue;
+            }
+            let mut positions = vec![i];
+            let mut cur = i + 1;
+            while cur < n {
+                let mut j = cur;
+                let mut hcount = 0;
+                while j < n && is_hsep(self.chars[j]) && hcount < 4 {
+                    j += 1;
+                    hcount += 1;
+                }
+                if j < n && self.chars[j] == '-' && hcount <= 2 {
+                    j += 1;
+                    let mut h2 = 0;
+                    while j < n && is_hsep(self.chars[j]) && h2 < 2 {
+                        j += 1;
+                        h2 += 1;
+                    }
+                } else if hcount == 0 {
+                    break;
+                }
+                if j < n
+                    && is_split_char(self.chars[j])
+                    && (j + 1 == n || !is_joined(self.chars[j + 1]))
+                {
+                    positions.push(j);
+                    cur = j + 1;
+                } else {
+                    break;
+                }
+            }
+            if (4..=8).contains(&positions.len()) {
+                let s = positions[0];
+                let e = *positions.last().unwrap() + 1;
+                if positions.iter().any(|&p| self.chars[p].is_numeric())
+                    && !self.is_long_number_boundary(s, e)
+                {
+                    out.push((s, e));
+                }
+            }
+            i = *positions.last().unwrap() + 1;
+        }
+        out
+    }
+
+    fn scan_vert_split(&self) -> Vec<(usize, usize)> {
+        let n = self.chars.len();
+        let mut out = Vec::new();
+        let mut run: Vec<usize> = Vec::new();
+        let mut blanks = 0usize;
+        let mut flush = |run: &mut Vec<usize>| {
+            if (4..=8).contains(&run.len()) && run.iter().any(|&p| self.chars[p].is_numeric()) {
+                out.push((run[0], *run.last().unwrap() + 1));
+            }
+            run.clear();
+        };
+
+        let mut pos = 0;
+        while pos <= n {
+            let line_end = self.chars[pos..]
+                .iter()
+                .position(|&c| c == '\n')
+                .map_or(n, |off| pos + off);
+            let mut l = pos;
+            let mut r = line_end;
+            while l < r && (is_hsep(self.chars[l]) || self.chars[l] == '\r') {
+                l += 1;
+            }
+            while r > l && (is_hsep(self.chars[r - 1]) || self.chars[r - 1] == '\r') {
+                r -= 1;
+            }
+            if l == r {
+                if !run.is_empty() {
+                    blanks += 1;
+                    if blanks > 1 {
+                        flush(&mut run);
+                        blanks = 0;
+                    }
+                }
+            } else if r - l == 1 && is_split_char(self.chars[l]) {
+                run.push(l);
+                blanks = 0;
+            } else {
+                if !run.is_empty() {
+                    flush(&mut run);
+                }
+                blanks = 0;
+            }
+            if line_end == n {
+                break;
+            }
+            pos = line_end + 1;
+        }
+        if !run.is_empty() {
+            flush(&mut run);
+        }
+        out
+    }
+
     /// (start, end) of each candidate, in characters: the first
     /// `MAX_CANDIDATES`, which is what the model scores.
     fn candidates(&self) -> Vec<(usize, usize)> {
@@ -151,7 +399,6 @@ impl Text {
     /// (start, end) of each candidate, in characters, the first `most`.
     fn candidates_within(&self, most: usize) -> Vec<(usize, usize)> {
         let text: String = self.chars.iter().collect();
-        // Byte offset of each character, to turn matches into characters.
         let starts: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
         let char_at = |byte: usize| starts.partition_point(|&b| b < byte);
         let mut out = Vec::new();
@@ -159,7 +406,6 @@ impl Text {
             let Some(m) = caps.get(1) else { continue };
             let (s, e) = (char_at(m.start()), char_at(m.end()));
             let code = m.as_str();
-            // Ends where a word would: not before an ASCII letter or digit.
             if self.at(e).is_some_and(|c| c.is_ascii_alphanumeric()) {
                 continue;
             }
@@ -184,31 +430,159 @@ impl Text {
             {
                 continue;
             }
-            // Part of a longer number: a phone number, a date, an amount.
-            let digit = |c: Option<char>| c.is_some_and(char::is_numeric);
-            let before = s.checked_sub(1).and_then(|i| self.at(i));
-            let before2 = s.checked_sub(2).and_then(|i| self.at(i));
-            let after = self.at(e);
-            let after2 = self.at(e + 1);
-            if before.is_some_and(|c| "-./:,+".contains(c)) && digit(before2) {
+            if core.contains([' ', '\u{00a0}'])
+                && core.bytes().any(|b| b.is_ascii_uppercase())
+                && !core
+                    .split([' ', '\u{00a0}'])
+                    .all(|part| part.chars().any(char::is_numeric))
+            {
                 continue;
             }
-            if after.is_some_and(|c| "-./:,".contains(c)) && digit(after2) {
+            if self.is_long_number_boundary(s, e) {
                 continue;
             }
-            if before == Some('+') {
-                continue;
+            if core.contains([' ', '\u{00a0}']) {
+                let digit = |c: Option<char>| c.is_some_and(char::is_numeric);
+                let before = s.checked_sub(1).and_then(|i| self.at(i));
+                let before2 = s.checked_sub(2).and_then(|i| self.at(i));
+                let after = self.at(e);
+                let after2 = self.at(e + 1);
+                if matches!(before, Some(' ' | '\u{00a0}')) && digit(before2) {
+                    continue;
+                }
+                if matches!(after, Some(' ' | '\u{00a0}')) && digit(after2) {
+                    continue;
+                }
             }
             out.push((s, e));
-            if out.len() == most {
-                break;
+        }
+
+        for (s, e) in self
+            .scan_horiz_split()
+            .into_iter()
+            .chain(self.scan_vert_split())
+        {
+            if !out.iter().any(|&(ps, pe)| s < pe && ps < e) {
+                out.push((s, e));
             }
         }
+        out.sort_by_key(|&(s, _)| s);
+        out.truncate(most);
         out
     }
 
-    /// The feature strings of the candidate at (start, end).
-    pub(crate) fn features(&self, subject: &str, start: usize, end: usize) -> Vec<String> {
+    fn is_us_state_zip(&self, start: usize, code: &str) -> bool {
+        if code.len() != 5 || !code.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        let mut i = start;
+        let mut spaces = 0usize;
+        while i > 0 && matches!(self.chars[i - 1], ' ' | '\u{00a0}') && spaces < 2 {
+            i -= 1;
+            spaces += 1;
+        }
+        if spaces == 0 || i < 2 {
+            return false;
+        }
+        let st: String = self.chars[i - 2..i].iter().collect();
+        if !US_STATES.contains(&st.as_str()) {
+            return false;
+        }
+        if i > 2 && self.chars[i - 3].is_ascii_alphabetic() {
+            return false;
+        }
+        true
+    }
+
+    fn is_in_url(&self, start: usize) -> bool {
+        let limit = start.saturating_sub(120);
+        let mut i = start;
+        while i > limit {
+            let c = self.chars[i - 1];
+            if c.is_whitespace() || matches!(c, '<' | '>' | '"' | '\'' | '(' | ')' | '[' | ']') {
+                break;
+            }
+            i -= 1;
+        }
+        if i == start {
+            return false;
+        }
+        let tok = self.slice(i, start).to_lowercase();
+        if tok.contains("http://") || tok.contains("https://") || tok.contains("www.") {
+            return true;
+        }
+        tok.contains('/') && tok.contains(['?', '=', '&', '.'])
+    }
+
+    fn is_currency(&self, start: usize, end: usize) -> bool {
+        let mut i = start;
+        if i > 0 && matches!(self.chars[i - 1], ' ' | '\u{00a0}') {
+            i -= 1;
+        }
+        if i > 0 && is_currency_symbol(self.chars[i - 1]) {
+            return true;
+        }
+        if i >= 3 {
+            let w = self.slice(i - 3, i).to_lowercase();
+            if CURRENCY_CODES.contains(&w.as_str())
+                && (i == 3 || !self.chars[i - 4].is_alphabetic())
+            {
+                return true;
+            }
+        }
+        let mut j = end;
+        if j < self.chars.len() && matches!(self.chars[j], ' ' | '\u{00a0}') {
+            j += 1;
+        }
+        if j < self.chars.len() && (self.chars[j] == '%' || is_currency_symbol(self.chars[j])) {
+            return true;
+        }
+        if j + 3 <= self.chars.len() {
+            let w = self.slice(j, j + 3).to_lowercase();
+            if CURRENCY_CODES.contains(&w.as_str())
+                && (j + 3 == self.chars.len() || !self.chars[j + 3].is_alphabetic())
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn sentence_left(&self, start: usize) -> String {
+        let lo = start.saturating_sub(WINDOW);
+        let mut i = start;
+        while i > lo {
+            if matches!(
+                self.chars[i - 1],
+                '\n' | '.' | '!' | '?' | '。' | '！' | '？'
+            ) {
+                break;
+            }
+            i -= 1;
+        }
+        self.slice(i, start)
+    }
+
+    fn sentence_right(&self, end: usize) -> String {
+        let hi = self.chars.len().min(end + WINDOW);
+        let mut i = end;
+        while i < hi {
+            if matches!(self.chars[i], '\n' | '.' | '!' | '?' | '。' | '！' | '？') {
+                break;
+            }
+            i += 1;
+        }
+        self.slice(end, i)
+    }
+
+    /// v2 feature strings of the candidate at `(start, end)`.
+    pub(crate) fn features(
+        &self,
+        subject: &str,
+        start: usize,
+        end: usize,
+        num_cands: usize,
+    ) -> Vec<String> {
         let code = self.slice(start, end);
         let left = self.slice(start.saturating_sub(WINDOW), start);
         let right = self.slice(end, end + WINDOW);
@@ -231,11 +605,19 @@ impl Text {
         for (i, w) in rw.iter().take(NEAR).enumerate() {
             f.push(format!("R{i}:{w}"));
         }
+        let lw_tail = &lw[lw.len().saturating_sub(4)..];
+        for pair in lw_tail.windows(2) {
+            f.push(format!("LB:{}_{}", pair[0], pair[1]));
+        }
         if lw.len() >= 2 {
-            f.push(format!("LB:{}_{}", lw[lw.len() - 2], lw[lw.len() - 1]));
+            f.push(format!("LB0:{}_{}", lw[lw.len() - 2], lw[lw.len() - 1]));
+        }
+        let rw_head = &rw[..rw.len().min(4)];
+        for pair in rw_head.windows(2) {
+            f.push(format!("RB:{}_{}", pair[0], pair[1]));
         }
         if rw.len() >= 2 {
-            f.push(format!("RB:{}_{}", rw[0], rw[1]));
+            f.push(format!("RB0:{}_{}", rw[0], rw[1]));
         }
         let lower = |c: Option<char>| -> String {
             c.map(|c| c.to_lowercase().collect()).unwrap_or_default()
@@ -247,15 +629,55 @@ impl Text {
             "len:{}",
             code.chars().filter(|c| c.is_alphanumeric()).count()
         ));
-        let core: String = code.chars().filter(|&c| c != ' ' && c != '-').collect();
-        f.push(if !core.is_empty() && core.chars().all(char::is_numeric) {
+        let core: String = code
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '-')
+            .collect();
+        let all_digits = !core.is_empty() && core.chars().all(char::is_numeric);
+        f.push(if all_digits {
             "kind:digits".into()
         } else {
             "kind:mixed".into()
         });
-        if code.contains([' ', '-']) {
+        let has_sep = code.chars().any(|c| c.is_whitespace() || c == '-');
+        if has_sep {
             f.push("sep".into());
+            let parts: Vec<&str> = code
+                .split(|c: char| c.is_whitespace() || c == '-')
+                .filter(|p| !p.is_empty())
+                .collect();
+            if parts.len() >= 4 && parts.iter().all(|p| p.chars().count() == 1) {
+                f.push("split:chars".into());
+            } else if parts.len() >= 2 {
+                f.push("split:groups".into());
+            }
         }
+        if code.contains('\n') {
+            f.push("split:lines".into());
+        }
+        if let Some(p) = code.find('-')
+            && (1..=3).contains(&p)
+            && code[..p].bytes().all(|b| b.is_ascii_uppercase())
+        {
+            f.push("has_prefix".into());
+        }
+        if all_digits && core.is_ascii() {
+            if core.len() == 4
+                && let Ok(yr) = core.parse::<u32>()
+                && (1900..=2099).contains(&yr)
+            {
+                f.push("is_year".into());
+            }
+            if core.len() >= 4 && core.ends_with("000") {
+                f.push("round:000".into());
+            } else if core.len() >= 4 && core.ends_with("00") {
+                f.push("round:00".into());
+            }
+            if core.starts_with('0') {
+                f.push("leading_zero".into());
+            }
+        }
+
         let line_start = self.chars[..start]
             .iter()
             .rposition(|&c| c == '\n')
@@ -270,16 +692,60 @@ impl Text {
             f.push("ownline".into());
         }
         f.push(format!("line:{}", (line.chars().count() / 10).min(10)));
-        if start < self.subject_len {
+
+        let subj_len = self.subject_len;
+        let body_start = self.chars.len().min(subj_len + 1);
+        let body_len = self.chars.len() - body_start;
+        if start < subj_len {
             f.push("insubject".into());
+            f.push("pos_abs:0".into());
+        } else {
+            let off = start - body_start;
+            f.push(
+                match off {
+                    0..100 => "pos_abs:1",
+                    100..300 => "pos_abs:2",
+                    300..700 => "pos_abs:3",
+                    700..1500 => "pos_abs:4",
+                    _ => "pos_abs:5",
+                }
+                .into(),
+            );
+            if let Some(q) = (off * 5).checked_div(body_len) {
+                f.push(format!("pos_rel:{}", q.min(4)));
+            }
         }
+
+        f.push(
+            match body_len {
+                0 => "body_len:0",
+                1..250 => "body_len:1",
+                250..700 => "body_len:2",
+                700..1800 => "body_len:3",
+                _ => "body_len:4",
+            }
+            .into(),
+        );
+        f.push(
+            match num_cands {
+                0..=1 => "ncands:1",
+                2..=3 => "ncands:2-3",
+                4..=7 => "ncands:4-7",
+                _ => "ncands:8+",
+            }
+            .into(),
+        );
+
         let sw = words(subject, true);
         let sw = &sw[..sw.len().min(SUBJECT_WORDS)];
         for w in sw {
             f.push(format!("S:{w}"));
             f.push(format!("SP:{}", prefix(w)));
         }
-        // What the nearby words are about, whatever the language.
+        for pair in sw[..sw.len().min(8)].windows(2) {
+            f.push(format!("SB:{}_{}", pair[0], pair[1]));
+        }
+
         let near_left = &lw[lw.len().saturating_sub(NEAR)..];
         let near_right = &rw[..rw.len().min(NEAR)];
         for (region, ws) in [
@@ -289,23 +755,78 @@ impl Text {
             ("CNL", near_left),
             ("CNR", near_right),
         ] {
-            for name in concepts(ws) {
+            for name in concepts_v2(ws) {
                 f.push(format!("{region}:{name}"));
             }
         }
-        // And what the whole window on each side, and the subject, are
-        // about, with words in scripts written without spaces kept whole: a
-        // code often sits far from the words that say what it is ("dies ist
-        // ein einmaliger Roblox-Code, der für ein Konto angefordert wurde,
-        // ...: 456360", or "293393は、...ワンタイムコードです").
-        for (region, t) in [
+
+        let line_left = self.slice(line_start, start);
+        let line_right = self.slice(end, line_end);
+        let sent_left = self.sentence_left(start);
+        let sent_right = self.sentence_right(end);
+        let mut prev_line = String::new();
+        if line_left.trim().is_empty() && line_start > 0 {
+            let mut p_end = line_start - 1;
+            while p_end > 0
+                && matches!(self.chars[p_end - 1], ' ' | '\t' | '\r' | '\n' | '\u{00a0}')
+            {
+                p_end -= 1;
+            }
+            let p_start = self.chars[..p_end]
+                .iter()
+                .rposition(|&c| c == '\n')
+                .map_or(0, |i| i + 1);
+            prev_line = self.slice(p_start.max(p_end.saturating_sub(120)), p_end);
+        }
+        let mut regions: Vec<(&str, &str)> = vec![
             ("CWL", left.as_str()),
             ("CWR", right.as_str()),
             ("CWS", subject),
-        ] {
-            for name in concepts(&words(t, false)) {
+            ("CLL", line_left.as_str()),
+            ("CLR", line_right.as_str()),
+            ("CSL", sent_left.as_str()),
+            ("CSR", sent_right.as_str()),
+        ];
+        if !prev_line.is_empty() {
+            regions.push(("CPL", prev_line.as_str()));
+        }
+        for (region, t) in regions {
+            for name in concepts_v2(&words(t, false)) {
                 f.push(format!("{region}:{name}"));
             }
+        }
+
+        if self.is_us_state_zip(start, &code) {
+            f.push("ctx:us_state_zip".into());
+        }
+        let near_left_text = self.slice(start.saturating_sub(45), start).to_lowercase();
+        if words(&near_left_text, false)
+            .iter()
+            .any(|w| ZIP_LABEL_WORDS.contains(&w.as_str()))
+        {
+            f.push("ctx:zip_label".into());
+        }
+        if NON_OTP_CODE_PHRASES
+            .iter()
+            .any(|phrase| near_left_text.contains(phrase))
+        {
+            f.push("ctx:non_otp_code".into());
+        }
+        if self.is_in_url(start) {
+            f.push("ctx:in_url".into());
+        }
+        let near_copy = self.slice(start.saturating_sub(14), start).to_lowercase();
+        if near_copy.contains('©') || near_copy.contains("(c)") || near_copy.contains("copyright")
+        {
+            f.push("ctx:copyright".into());
+        }
+        if self.is_currency(start, end) {
+            f.push("ctx:currency".into());
+        }
+        let doc_head =
+            format!("{subject}\n{}", self.slice(body_start, body_start + 300)).to_lowercase();
+        if DIGEST_DOC_MARKERS.iter().any(|m| doc_head.contains(m)) {
+            f.push("ctx:digest_doc".into());
         }
         f
     }
@@ -326,7 +847,6 @@ pub(crate) fn words(text: &str, pairs: bool) -> Vec<String> {
     let mut out = Vec::new();
     for run in WORD.get().find_iter(&lower) {
         let chars: Vec<char> = run.as_str().chars().collect();
-        // Split the run where it moves in or out of a dense script.
         let mut start = 0;
         for i in 1..=chars.len() {
             if i < chars.len() && dense(chars[i]) == dense(chars[start]) {
@@ -349,17 +869,26 @@ fn prefix(w: &str) -> String {
 }
 
 fn shape(code: &str) -> String {
-    code.chars()
-        .map(|c| {
-            if c.is_numeric() {
-                '9'
-            } else if c.is_ascii_uppercase() {
-                'A'
-            } else {
-                c
+    let mut out = String::new();
+    let mut in_ws = false;
+    for c in code.chars() {
+        if c.is_numeric() {
+            out.push('9');
+            in_ws = false;
+        } else if c.is_ascii_uppercase() {
+            out.push('A');
+            in_ws = false;
+        } else if c.is_whitespace() {
+            if !in_ws {
+                out.push(' ');
+                in_ws = true;
             }
-        })
-        .collect()
+        } else {
+            out.push(c);
+            in_ws = false;
+        }
+    }
+    out
 }
 
 fn fnv1a(s: &str) -> u32 {
@@ -408,10 +937,12 @@ impl Detector {
     /// message's code.
     pub fn scores(&self, subject: &str, body: &str) -> Vec<(String, f32)> {
         let text = Text::new(subject, body);
-        text.candidates()
+        let cands = text.candidates();
+        let nc = cands.len();
+        cands
             .into_iter()
             .filter_map(|(s, e)| {
-                let x = vector(&text.features(subject, s, e));
+                let x = vector(&text.features(subject, s, e, nc));
                 let score = self.scorer.score(&x).ok()?;
                 Some((text.slice(s, e), score))
             })
@@ -432,7 +963,7 @@ impl Detector {
     }
 }
 
-/// A code as it is typed into a sign-in form: without the spaces or hyphens
+/// A code as it is typed into a sign-in form: without the whitespace or hyphens
 /// that split it for reading, without a prefix before digits (Google's
 /// "G-123456" is entered as "123456"), and in ASCII digits (forms take
 /// "482913" for "４８２９１３" or "٤٨٢٩١٣").
@@ -440,23 +971,24 @@ pub fn copyable(code: &str) -> String {
     let code = code.trim();
     let code = match code.split_once('-') {
         Some((prefix, rest))
-            if (1..=3).contains(&prefix.len())
-                && prefix.bytes().all(|b| b.is_ascii_uppercase())
-                && rest.chars().all(|c| c.is_numeric() || c == ' ' || c == '-') =>
+            if (1..=3).contains(&prefix.trim().len())
+                && prefix.trim().bytes().all(|b| b.is_ascii_uppercase())
+                && rest
+                    .chars()
+                    .all(|c| c.is_numeric() || c.is_whitespace() || c == '-') =>
         {
             rest
         }
         _ => code,
     };
     code.chars()
-        .filter(|&c| c != ' ' && c != '-')
+        .filter(|c| !c.is_whitespace() && *c != '-')
         .map(ascii_digit)
         .collect()
 }
 
 /// A digit of another script as its ASCII digit; other characters as they are.
 fn ascii_digit(c: char) -> char {
-    /// The zero of each script's digits.
     const ZEROS: [u32; 19] = [
         0x0660, 0x06F0, 0x07C0, 0x0966, 0x09E6, 0x0A66, 0x0AE6, 0x0B66, 0x0BE6, 0x0C66, 0x0CE6,
         0x0D66, 0x0E50, 0x0ED0, 0x0F20, 0x1040, 0x17E0, 0x1810, 0xFF10,
@@ -475,9 +1007,6 @@ fn ascii_digit(c: char) -> char {
 /// before the model has read the message. No model is needed.
 pub fn candidates(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    // All of it, however long and however many: read in pieces of whole
-    // lines within what one reading takes (a line longer than that, at a
-    // space), every candidate of each.
     for piece in pieces(text, MAX_TEXT / 2) {
         let t = Text::new(piece, "");
         for (s, e) in t.candidates_within(usize::MAX) {
@@ -492,8 +1021,7 @@ pub fn candidates(text: &str) -> Vec<String> {
 }
 
 /// `text` cut into pieces of at most about `most` characters, at line
-/// breaks, or at spaces within a line longer than that (a candidate never
-/// spans either).
+/// breaks, or at spaces within a line longer than that.
 fn pieces(text: &str, most: usize) -> Vec<&str> {
     let mut out = Vec::new();
     let mut rest = text;
@@ -552,38 +1080,245 @@ pub fn mask<'a>(text: &'a str, codes: &[String]) -> Cow<'a, str> {
     replace_whole(text, &pairs)
 }
 
-/// HTML with each code hidden in its text, but not in tags or attributes
-/// (a link's address keeps working). Codes split by a space may be written
-/// with `&nbsp;` there.
+struct VisChar {
+    ch: char,
+    start: usize,
+    end: usize,
+    sep_before: bool,
+}
+
+fn is_invisible_html_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00ad}'
+            | '\u{034f}'
+            | '\u{061c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{feff}'
+    )
+}
+
+fn decode_html_entity(ent: &str) -> Option<char> {
+    if let Some(num) = ent.strip_prefix('#') {
+        let val = if let Some(hex) = num.strip_prefix(['x', 'X']) {
+            u32::from_str_radix(hex, 16).ok()?
+        } else {
+            num.parse::<u32>().ok()?
+        };
+        return char::from_u32(val);
+    }
+    match ent.to_ascii_lowercase().as_str() {
+        "nbsp" | "ensp" | "emsp" | "thinsp" | "hairsp" | "numsp" | "punctsp" => Some(' '),
+        "zwnj" | "zwj" | "shy" => Some('\u{200b}'),
+        "hyphen" | "dash" => Some('-'),
+        _ => None,
+    }
+}
+
+/// Collect visible non-whitespace characters and their byte spans in `html`,
+/// skipping comments, tags, attributes, and hidden `<style>`/`<script>`/`<head>`
+/// blocks so codes split across separate elements (`<span>4</span><span>8</span>...`,
+/// `<td>4</td><td width="8">&nbsp;</td><td>8</td>...`) can be veiled in place.
+fn visible_html_chars(html: &str) -> Vec<VisChar> {
+    const HIDDEN: &[&str] = &["style", "script", "head", "title"];
+    let mut vis = Vec::new();
+    let mut hidden: Vec<String> = Vec::new();
+    let mut sep_before = true;
+    let bytes = html.as_bytes();
+    let mut i = 0;
+    while i < html.len() {
+        if bytes[i] == b'<' {
+            if html[i..].starts_with("<!--") {
+                i = html[i + 4..]
+                    .find("-->")
+                    .map_or(html.len(), |off| i + 4 + off + 3);
+                continue;
+            }
+            let next_b = bytes.get(i + 1).copied();
+            if next_b.is_some_and(|b| b.is_ascii_alphabetic() || matches!(b, b'/' | b'!' | b'?'))
+                && let Some(off) = html[i..].find('>')
+            {
+                let tag = &html[i + 1..i + off];
+                let closing = tag.starts_with('/');
+                let name: String = tag
+                    .trim_start_matches('/')
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == ':' || *c == '-')
+                    .collect::<String>()
+                    .to_ascii_lowercase();
+                let base = name.rsplit(':').next().unwrap_or(&name).to_owned();
+                if !closing
+                    && base == "body"
+                    && let Some(at) = hidden.iter().position(|h| h == "head")
+                {
+                    hidden.truncate(at);
+                }
+                if HIDDEN.contains(&base.as_str()) {
+                    if closing {
+                        if let Some(at) = hidden.iter().rposition(|h| *h == base) {
+                            hidden.truncate(at);
+                        }
+                    } else if !tag.trim_end().ends_with('/') && hidden.len() < 64 {
+                        hidden.push(base);
+                    }
+                } else {
+                    sep_before = true;
+                }
+                i += off + 1;
+                continue;
+            }
+        }
+        if !hidden.is_empty() {
+            i = html[i + 1..]
+                .find('<')
+                .map_or(html.len(), |off| i + 1 + off);
+            continue;
+        }
+        if bytes[i] == b'&'
+            && let Some(semi) = html[i + 1..html.len().min(i + 16)].find(';')
+        {
+            let ent = &html[i + 1..i + 1 + semi];
+            if !ent.is_empty() && !ent.contains(['<', '&', ' ', '\n', '\t']) {
+                let end = i + 1 + semi + 1;
+                match decode_html_entity(ent) {
+                    Some(c) if c.is_whitespace() || is_invisible_html_char(c) => {
+                        sep_before = true;
+                    }
+                    Some(c) => {
+                        vis.push(VisChar {
+                            ch: c,
+                            start: i,
+                            end,
+                            sep_before,
+                        });
+                        sep_before = false;
+                    }
+                    None => {
+                        // Named entity like `&amp;` or `&copy;`: non-alnum boundary.
+                        vis.push(VisChar {
+                            ch: '\u{FFFD}',
+                            start: i,
+                            end,
+                            sep_before,
+                        });
+                        sep_before = false;
+                    }
+                }
+                i = end;
+                continue;
+            }
+        }
+        let ch = html[i..].chars().next().unwrap();
+        let next = i + ch.len_utf8();
+        if ch.is_whitespace() || is_invisible_html_char(ch) {
+            sep_before = true;
+        } else {
+            vis.push(VisChar {
+                ch,
+                start: i,
+                end: next,
+                sep_before,
+            });
+            sep_before = false;
+        }
+        i = next;
+    }
+    vis
+}
+
+/// HTML with each code hidden in its text, but not in tags, attributes, or
+/// `<style>`/`<script>` blocks (link addresses keep working). Handles codes
+/// split across whitespace, `&nbsp;`, HTML comments, or separate elements
+/// styled with CSS margin/padding (`<span>4</span><span>8</span>...`,
+/// `<td>4</td><td>8</td>...`, `<div>4</div><div>8</div>...`).
 pub fn mask_html<'a>(html: &'a str, codes: &[String]) -> Cow<'a, str> {
     if codes.is_empty() {
         return html.into();
     }
-    let mut pairs: Vec<(String, String)> = Vec::new();
-    for c in codes {
-        pairs.push((c.clone(), bullets(c)));
-        if c.contains(' ') {
-            pairs.push((c.replace(' ', "&nbsp;"), bullets(c).replace(' ', "&nbsp;")));
+    let vis = visible_html_chars(html);
+    if vis.is_empty() {
+        return html.into();
+    }
+    let mut masked = vec![false; vis.len()];
+    let mut any_masked = false;
+
+    let mut patterns: Vec<Vec<char>> = Vec::new();
+    for code in codes {
+        let pat: Vec<char> = code.chars().filter(|c| !c.is_whitespace()).collect();
+        if pat.len() >= 4 && !patterns.contains(&pat) {
+            patterns.push(pat);
         }
+        // If plain text used a hyphen between digits ("482-913") while HTML
+        // split each digit into its own element without the hyphen, match the
+        // digit sequence too.
+        if code.contains('-') {
+            let no_dash: Vec<char> = code
+                .chars()
+                .filter(|c| !c.is_whitespace() && *c != '-')
+                .collect();
+            if no_dash.len() >= 4
+                && no_dash.iter().all(|c| c.is_numeric())
+                && !patterns.contains(&no_dash)
+            {
+                patterns.push(no_dash);
+            }
+        }
+    }
+
+    const MAX_GAP_BYTES: usize = 2048;
+    for pat in &patterns {
+        let m = pat.len();
+        if vis.len() < m {
+            continue;
+        }
+        for idx in 0..=vis.len() - m {
+            if vis[idx].ch != pat[0] {
+                continue;
+            }
+            let left_ok = idx == 0 || vis[idx].sep_before || !is_joined(vis[idx - 1].ch);
+            if !left_ok {
+                continue;
+            }
+            let right_ok =
+                idx + m == vis.len() || vis[idx + m].sep_before || !is_joined(vis[idx + m].ch);
+            if !right_ok {
+                continue;
+            }
+            let mut matched = true;
+            for k in 1..m {
+                if vis[idx + k].ch != pat[k]
+                    || vis[idx + k].start.saturating_sub(vis[idx + k - 1].end) > MAX_GAP_BYTES
+                {
+                    matched = false;
+                    break;
+                }
+            }
+            if matched {
+                for k in 0..m {
+                    if vis[idx + k].ch.is_alphanumeric() {
+                        masked[idx + k] = true;
+                        any_masked = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if !any_masked {
+        return html.into();
     }
     let mut out = String::with_capacity(html.len());
-    let mut changed = false;
-    let mut rest = html;
-    while !rest.is_empty() {
-        // Text up to the next tag, then the tag itself.
-        let text_end = rest.find('<').unwrap_or(rest.len());
-        let masked = replace_whole(&rest[..text_end], &pairs);
-        changed |= matches!(masked, Cow::Owned(_));
-        out.push_str(&masked);
-        rest = &rest[text_end..];
-        if rest.is_empty() {
-            break;
+    let mut last = 0;
+    for (vc, is_masked) in vis.iter().zip(&masked) {
+        if *is_masked {
+            out.push_str(&html[last..vc.start]);
+            out.push(BULLET);
+            last = vc.end;
         }
-        let tag_end = rest.find('>').map_or(rest.len(), |i| i + 1);
-        out.push_str(&rest[..tag_end]);
-        rest = &rest[tag_end..];
     }
-    if changed { out.into() } else { html.into() }
+    out.push_str(&html[last..]);
+    out.into()
 }
 
 fn replace_whole<'a>(text: &'a str, pairs: &[(String, String)]) -> Cow<'a, str> {
@@ -597,10 +1332,7 @@ fn replace_whole<'a>(text: &'a str, pairs: &[(String, String)]) -> Cow<'a, str> 
         for (at, _) in current.match_indices(from.as_str()) {
             let before = current[..at].chars().next_back();
             let after = current[at + from.len()..].chars().next();
-            // As candidates are found: a code can touch Chinese or
-            // Japanese text, but not another Latin letter or any digit.
-            let joined = |c: char| c.is_ascii_alphanumeric() || c.is_numeric();
-            let whole = !before.is_some_and(joined) && !after.is_some_and(joined);
+            let whole = !before.is_some_and(is_joined) && !after.is_some_and(is_joined);
             if whole && at >= last {
                 out.push_str(&current[last..at]);
                 out.push_str(to);
@@ -621,13 +1353,10 @@ mod tests {
     use crate::manage::local_ai::runtime::NativeModel;
 
     fn model() -> NativeModel {
-        NativeModel::load(&super::super::test_model("otp-v1.bin")).expect("the published model")
+        NativeModel::load(&super::super::test_model(super::super::OTP_NATIVE.file))
+            .expect("the OTP model")
     }
 
-    /// The candidates, features, vectors and scores the training code
-    /// computed for its examples come out the same here.
-    /// Outside the app: the model's codes when it is loaded, else every
-    /// string shaped like a code, in the subject and the preview alike.
     #[test]
     fn codes_to_hide_use_the_model_else_the_pattern() {
         let detector = Detector::new(Box::new(model()), super::super::OTP.threshold);
@@ -645,9 +1374,6 @@ mod tests {
         assert!(codes_to_hide(None, subject, body).contains(&"482913".to_owned()));
     }
 
-    /// Where a code must never show, every string shaped like one is
-    /// hidden without the model: however long the text, however many there
-    /// are, and across lines cut at any character (a no-break space too).
     #[test]
     fn every_code_shaped_string_is_hidden_without_the_model() {
         assert_eq!(
@@ -685,10 +1411,11 @@ mod tests {
             let found = text.candidates();
             let want = case["candidates"].as_array().unwrap();
             assert_eq!(found.len(), want.len(), "candidates in {subject:?}");
+            let nc = found.len();
             for ((s, e), w) in found.into_iter().zip(want) {
                 assert_eq!(s as u64, w["start"].as_u64().unwrap(), "{subject:?}");
                 assert_eq!(e as u64, w["end"].as_u64().unwrap(), "{subject:?}");
-                let features = text.features(subject, s, e);
+                let features = text.features(subject, s, e, nc);
                 let expected: Vec<String> = w["features"]
                     .as_array()
                     .unwrap()
@@ -737,6 +1464,107 @@ mod tests {
             "Total: $45.10. Tracking number 9400111899223. Delivery on 2026-03-04.",
         );
         assert!(none.is_empty(), "{none:?}");
+    }
+
+    #[test]
+    fn ignores_quora_digests_zip_codes_and_codeless_auth_links() {
+        let detector = Detector::new(Box::new(model()), super::super::OTP.threshold);
+        let negatives = [
+            (
+                "Quora Digest: Why do programmers write so much boilerplate code?",
+                "Top stories for you\n\nWhy do programmers write so much boilerplate code?\nAnswered by Alex Chen · 2024\nIn modern software design, sharing code across teams requires careful verification. 14200 views · 1250 upvotes · Share\n\nThis email was sent by Quora (605 Castro Street, Mountain View, CA 94041).",
+            ),
+            (
+                "Quora Digest",
+                "Why does zip code 90210 sound so famous?\nAnswered by Bob\nThe postal code 90210 became iconic in the 1990s.\n\nSent by Quora, Inc., 605 Castro St, Mountain View, CA 94041.",
+            ),
+            (
+                "Verify your address",
+                "Hi Sam,\nTo verify your billing address, please confirm your ZIP code: 85140.",
+            ),
+            (
+                "Your location",
+                "Enter your ZIP code:\n94041\nTo find stores near you.",
+            ),
+            ("Update for zip code 85140", ""),
+            (
+                "Sign in to Notion",
+                "Click the link below to sign in to your Notion account. This link is valid for 10 minutes and can only be used once.\n\nhttps://notion.test/auth?uid=482913\n\nNotion Labs, Inc.\n2300 Harrison Street, San Francisco, CA 94110",
+            ),
+            (
+                "Quick feedback survey",
+                "How easy was it to sign in today? Pick a rating from 1 to 5:\n\n1 2 3 4 5\n\nThanks!",
+            ),
+        ];
+        for (subject, body) in negatives {
+            let found = detector.codes(subject, body);
+            assert!(found.is_empty(), "false positive in {subject:?}: {found:?}");
+        }
+        // Real OTP alongside a US ZIP code: veils ONLY the OTP.
+        assert_eq!(
+            detector.codes("Sign in code", "Code: 482913\nMesa, AZ 85201"),
+            ["482913"]
+        );
+    }
+
+    #[test]
+    fn finds_and_veils_split_codes_across_whitespace_and_html_elements() {
+        let detector = Detector::new(Box::new(model()), super::super::OTP.threshold);
+
+        // Plain text with spaces and newlines.
+        assert_eq!(
+            detector.codes(
+                "Your verification code",
+                "Enter this code to sign in:\n\n4 8 2 9 1 3\n\nExpires in 10 minutes.",
+            ),
+            ["4 8 2 9 1 3"]
+        );
+        assert_eq!(
+            detector.codes(
+                "Your login code",
+                "Use this code to verify your account:\n\nA B 1 2 C D\n\nExpires in 15 minutes.",
+            ),
+            ["A B 1 2 C D"]
+        );
+
+        // Separate <span> elements styled with CSS margin (no whitespace between tags).
+        let span_html = r#"<p>Your verification code is:</p><div><span style="margin-right:8px">4</span><span style="margin-right:8px">8</span><span style="margin-right:8px">2</span><span style="margin-right:8px">9</span><span style="margin-right:8px">1</span><span>3</span></div><p>Expires in 10 minutes.</p>"#;
+        let span_text = crate::sync::mime::html_to_text(span_html);
+        let codes = detector.codes("Your verification code", &span_text);
+        assert_eq!(codes, ["482913"]);
+        assert_eq!(
+            mask_html(span_html, &codes),
+            r#"<p>Your verification code is:</p><div><span style="margin-right:8px">•</span><span style="margin-right:8px">•</span><span style="margin-right:8px">•</span><span style="margin-right:8px">•</span><span style="margin-right:8px">•</span><span>•</span></div><p>Expires in 10 minutes.</p>"#
+        );
+
+        // Separate <td> cells with spacer cells in between.
+        let td_html = r#"<p>Enter this code to sign in:</p><table><tr><td style="padding:8px">A</td><td width="8">&nbsp;</td><td style="padding:8px">B</td><td width="8">&nbsp;</td><td style="padding:8px">1</td><td width="8">&nbsp;</td><td style="padding:8px">2</td><td width="8">&nbsp;</td><td style="padding:8px">C</td><td width="8">&nbsp;</td><td style="padding:8px">D</td></tr></table>"#;
+        let td_text = crate::sync::mime::html_to_text(td_html);
+        let codes = detector.codes("Your login code", &td_text);
+        assert_eq!(codes, ["A B 1 2 C D"]);
+        assert_eq!(copyable(&codes[0]), "AB12CD");
+        assert_eq!(
+            mask_html(td_html, &codes),
+            r#"<p>Enter this code to sign in:</p><table><tr><td style="padding:8px">•</td><td width="8">&nbsp;</td><td style="padding:8px">•</td><td width="8">&nbsp;</td><td style="padding:8px">•</td><td width="8">&nbsp;</td><td style="padding:8px">•</td><td width="8">&nbsp;</td><td style="padding:8px">•</td><td width="8">&nbsp;</td><td style="padding:8px">•</td></tr></table>"#
+        );
+
+        // Separate inline-block <div> elements (html_to_text puts each digit on its own line).
+        let div_html = r#"<p>Use this verification code:</p><div style="display:inline-block;margin:4px">4</div><div style="display:inline-block;margin:4px">8</div><div style="display:inline-block;margin:4px">2</div><div style="display:inline-block;margin:4px">9</div><div style="display:inline-block;margin:4px">1</div><div style="display:inline-block;margin:4px">3</div><p>Valid for 10 minutes.</p>"#;
+        let div_text = crate::sync::mime::html_to_text(div_html);
+        let codes = detector.codes("Sign in to Stripe", &div_text);
+        assert_eq!(codes, ["4\n8\n2\n9\n1\n3"]);
+        assert_eq!(copyable(&codes[0]), "482913");
+        assert_eq!(
+            mask_html(div_html, &codes),
+            r#"<p>Use this verification code:</p><div style="display:inline-block;margin:4px">•</div><div style="display:inline-block;margin:4px">•</div><div style="display:inline-block;margin:4px">•</div><div style="display:inline-block;margin:4px">•</div><div style="display:inline-block;margin:4px">•</div><div style="display:inline-block;margin:4px">•</div><p>Valid for 10 minutes.</p>"#
+        );
+
+        // Style block untouched and multipart mismatch (contiguous code in plain text, split in HTML).
+        let style_html = r#"<style>.c { color: #482913; }</style><p><span>4</span><!-- --><span>8</span><span>2</span><span>9</span><span>1</span><span>3</span></p>"#;
+        assert_eq!(
+            mask_html(style_html, &["482913".to_owned()]),
+            r#"<style>.c { color: #482913; }</style><p><span>•</span><!-- --><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span></p>"#
+        );
     }
 
     #[test]
@@ -790,7 +1618,6 @@ mod tests {
         );
     }
 
-    /// Codes far from the words that say what they are, as Roblox writes.
     #[test]
     fn finds_codes_far_from_the_words_naming_them() {
         let detector = Detector::new(Box::new(model()), super::super::OTP.threshold);
@@ -810,7 +1637,6 @@ mod tests {
         }
     }
 
-    /// Codes in hyphenated groups of letters and digits, as Bluesky sends.
     #[test]
     fn finds_codes_in_hyphenated_groups() {
         let detector = Detector::new(Box::new(model()), super::super::OTP.threshold);
@@ -827,10 +1653,15 @@ mod tests {
         assert_eq!(copyable("482913"), "482913");
         assert_eq!(copyable("482 913"), "482913");
         assert_eq!(copyable("482-913"), "482913");
+        assert_eq!(copyable("4 8 2 9 1 3"), "482913");
+        assert_eq!(copyable("4\n8\n2\n9\n1\n3"), "482913");
+        assert_eq!(copyable("A B 1 2 C D"), "AB12CD");
         assert_eq!(copyable("G-551203"), "551203");
+        assert_eq!(copyable("G-4 8 2 9 1 3"), "482913");
         assert_eq!(copyable("AB12CD"), "AB12CD");
         assert_eq!(copyable("AB-12CD"), "AB12CD");
         assert_eq!(copyable("４８２９１３"), "482913");
+        assert_eq!(copyable("４ ８ ２ ９ １ ３"), "482913");
         assert_eq!(copyable("١٢٣ ٤٥٦"), "123456");
         assert_eq!(copyable("۸۲۵۶"), "8256");
     }

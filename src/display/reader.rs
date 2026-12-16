@@ -614,7 +614,7 @@ impl MailApp {
                     .mb_6()
                     .child(sender_picture(
                         &m.initials(),
-                        self.brand_marks.get(&m.id),
+                        self.sender_mark(m, cx),
                         40.,
                         person_index(&m.from),
                         c,
@@ -683,6 +683,7 @@ impl MailApp {
             )
             .when(self.details_open, |d| d.child(self.details_panel(m, cx)))
             .children(self.impersonation_banner(m, cx))
+            .children(self.tuta_auth_banner(m, cx))
             .children(self.server_spam_banner(m, cx))
             .children(self.snooze_banner(m, cx))
             .children(self.follow_up_banner(m, cx))
@@ -1813,6 +1814,32 @@ impl MailApp {
             )
             .into_any_element(),
         );
+        // TutaCrypt's own check of who encrypted it (Tuta's mail).
+        if let Some(auth) = m.encryption_auth() {
+            use crate::manage::model::EncryptionAuth;
+            let (icon, color, said) = match auth {
+                EncryptionAuth::Verified => ("lock", 0x1e8e3e, t!("reader-tuta-sender-verified")),
+                EncryptionAuth::Failed => ("warning", c.danger, t!("reader-tuta-sender-failed")),
+                EncryptionAuth::Downgraded => {
+                    ("warning", c.warning, t!("reader-tuta-sender-downgraded"))
+                }
+            };
+            panel_rows.push(
+                row(
+                    "sender:",
+                    div()
+                        .id("tuta-sender-check")
+                        .debug_selector(|| "tuta-sender-check".into())
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(icon_el(icon, 13., color))
+                        .child(div().min_w_0().text_color(rgb(c.text)).child(said))
+                        .into_any_element(),
+                )
+                .into_any_element(),
+            );
+        }
         match info.and_then(|i| i.result.as_ref()) {
             None => panel_rows.push(
                 row(
@@ -3001,7 +3028,13 @@ impl MailApp {
                         .cursor_pointer()
                         .hover(move |s| s.bg(rgb(c.raised)))
                 })
-                .child(avatar(&x.initials(), 28., person_index(&x.from), c))
+                .child(sender_picture(
+                    &x.initials(),
+                    self.sender_mark(x, cx),
+                    28.,
+                    person_index(&x.from),
+                    c,
+                ))
                 .child(
                     div()
                         .flex_1()

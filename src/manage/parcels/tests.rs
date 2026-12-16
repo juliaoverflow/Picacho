@@ -226,7 +226,7 @@ fn the_summary_lists_each_parcel_once_by_its_last_update() {
 }
 
 /// The model takes tracking numbers given as such, and not the same
-/// kind of number given as an order, invoice or phone number.
+/// kind of number given as an order, invoice, phone, promo or legal-ID number.
 #[test]
 fn the_model_confirms_tracking_numbers_by_their_context() {
     let model = crate::manage::local_ai::parcel::tests::confirmer();
@@ -246,6 +246,56 @@ fn the_model_confirms_tracking_numbers_by_their_context() {
             "Thanks for your payment. Invoice number 3318810025, account 986578788855.",
             vec![],
         ),
+        (
+            "DHL Express",
+            "Waybill 3318810025 picked up in Leipzig.",
+            vec!["3318810025"],
+        ),
+        (
+            "Sent the laptop",
+            "Hey Sam, I dropped the box off at UPS today. Number is 1Z5R89390357567127, should arrive Thursday.",
+            vec!["1Z5R89390357567127"],
+        ),
+        (
+            "Your order has shipped",
+            "Carrier\nUPS\nTracking\n1Z5R89390357567127\nOrder\n986578788855",
+            vec!["1Z5R89390357567127"],
+        ),
+        (
+            "Your order has shipped",
+            "Order #: 477179081230 | Tracking #: 986578788855",
+            vec!["986578788855"],
+        ),
+        (
+            "Your order has shipped",
+            "Your parcel is on its way!\nTracking: 1Z5R89390357567127\n\nAcme Store\n500 Main St\n3318810025\nsupport@acme.test",
+            vec!["1Z5R89390357567127"],
+        ),
+        (
+            "Free shipping this weekend!",
+            "Shop our sale and get free delivery on every order. Questions? Call 3318810025.",
+            vec![],
+        ),
+        (
+            "Wire transfer dispatched",
+            "Your wire transfer 986578788855 has been sent to account 477179081230.",
+            vec![],
+        ),
+        (
+            "Je pakket is onderweg",
+            "PostNL bezorgt vandaag: 3318810025",
+            vec!["3318810025"],
+        ),
+        (
+            "顺丰速运派件通知",
+            "您的快件 986578788855 正在派送，快递员将在今日送达。",
+            vec!["986578788855"],
+        ),
+        (
+            "CJ대한통운 배송 안내",
+            "상품이 오늘 도착 예정입니다. 986578788855",
+            vec!["986578788855"],
+        ),
     ];
     for (subject, body, want) in cases {
         let found = from_text(subject, body, Some(&model));
@@ -254,6 +304,37 @@ fn the_model_confirms_tracking_numbers_by_their_context() {
             found
                 .iter()
                 .all(|p| matches!(p.source, Source::Model | Source::Rule))
+        );
+    }
+
+    // Directly check the model rejects non-parcel distractors even inside
+    // shipping-worded messages or support-tracking subjects.
+    for (subject, body, num) in [
+        (
+            "Votre colis a été expédié",
+            "Numéro de suivi : RB123456785GB\n\nBoutique SAS - SIRET 60120172242323 - Paris",
+            "60120172242323",
+        ),
+        (
+            "Track your support request",
+            "We received your message. Track support ticket 986578788855 in our help portal.",
+            "986578788855",
+        ),
+        (
+            "Shipment notification",
+            "PO #477179081230 has been dispatched via UPS.\nTracking: 1Z5R89390357567127",
+            "477179081230",
+        ),
+    ] {
+        let text = Text::new(subject, body);
+        let cands = candidates(&text);
+        let c = cands
+            .iter()
+            .find(|c| c.number == num)
+            .unwrap_or_else(|| panic!("missing candidate {num} in {subject}"));
+        assert!(
+            !model.confirms(&text, subject, c.start, c.end, cands.len()),
+            "model falsely confirmed {num} in {subject:?}"
         );
     }
 }

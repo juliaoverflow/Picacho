@@ -212,6 +212,7 @@ impl Process {
             .spawn(move || {
                 loop {
                     pushing.jmap_push_register();
+                    pushing.dav_push_register();
                     std::thread::sleep(std::time::Duration::from_secs(6 * 3600));
                 }
             });

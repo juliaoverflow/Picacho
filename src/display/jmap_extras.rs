@@ -548,7 +548,7 @@ impl MailApp {
     /// Brings in the rest of an open message's conversation from its
     /// server (`Backend::server_conversation`: a JMAP server's Thread/get,
     /// an IMAP server's THREADID or Gmail's X-GM-THRID search, Gmail's,
-    /// Microsoft's and Exchange's own conversations): messages in other
+    /// Microsoft's, Exchange's and Tuta's own conversations): messages in other
     /// mailboxes, or not listed yet, so the conversation shows whole. Once
     /// per conversation, until the list is replaced.
     pub(super) fn complete_server_thread(&mut self, m: &Mail, cx: &mut Context<Self>) {

@@ -27,10 +27,24 @@ servers can't push to a device's distributor themselves
 | Gmail (its API) | relay → APNs | relay → the distributor | relay → FCM |
 | Proton Mail (Direct) | relay (its FCM connection for the device) → APNs | relay (the same) → the distributor | Picacho's own FCM connection to Proton's project |
 | Tuta Mail | relay (Tuta's stream it follows) → APNs | relay (the same) → the distributor; Tuta's event channel while Picacho runs | Tuta's event channel while Picacho runs; relay → FCM |
+| CalDAV, CardDAV with WebDAV Push (draft-bitfire-webdav-push) | relay → APNs | the distributor | relay → FCM (Windows, macOS); read at start and when asked (Android, Linux) |
 | IMAP, POP3, Exchange | — | IMAP IDLE, Exchange's streaming, polling | the same |
 
 The pushes only say that something changed; the account is then checked
 as every check does it (rules, junk filter, Screener, VIPs, quiet hours).
+
+CalDAV and CardDAV sources whose server offers WebDAV Push
+(`src/manage/dav_push.rs`, `src/sync/dav/push.rs`) are an instance each
+with the same distributor, keys and relay as JMAP accounts: each calendar
+and address book that lists Web Push among its `transports` is registered
+(`push-register`, its `Location` kept to remove it, a week at a time,
+renewed when two days are left) with the instance's endpoint and the
+server's VAPID key. A push names a collection's `topic`; its source is
+noted (`dav_push_pushed`, in the store, so a push handled by another
+process counts) and read again with the window's next 20-second tick
+(`Backend::refresh_pushed_pim`). Pushes are only accepted encrypted to
+this installation's keys. On iPhone and iPad the extension notes the push
+and the app reads the source when it next runs.
 
 ## On iPhone and iPad
 

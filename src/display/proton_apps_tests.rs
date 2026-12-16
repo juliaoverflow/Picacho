@@ -7,7 +7,7 @@ use crate::manage::backend::proton_security::SecurityPanel;
 use crate::sync::proton::drive::browse::DriveEntry;
 use crate::sync::proton::pass_items::Field;
 use crate::sync::proton::security::{
-    AddressKeys, KeyShown, SecurityShown, SignInEvent, SignedInSession,
+    AddressKeys, KeyShown, PostQuantum, SecurityShown, SignInEvent, SignedInSession,
 };
 use std::prelude::v1::test;
 
@@ -83,6 +83,7 @@ fn security() -> SecurityPanel {
             }],
             kt: true,
             two_factor: true,
+            post_quantum: Default::default(),
         },
         kt_data: (crate::sync::proton::kt::data_taken(), true),
         audit: None,
@@ -146,6 +147,52 @@ fn security_shows_sessions_log_and_keys(cx: &mut gpui::TestAppContext) {
         cx.debug_bounds(sel(format!("proton-sentinel-{}", a.id)))
             .is_some()
     );
+}
+
+/// Post-quantum keys are offered while the account or an address lacks
+/// them, and not once every address has one.
+#[gpui::test]
+fn post_quantum_is_offered_until_every_address_has_a_key(cx: &mut gpui::TestAppContext) {
+    let store = store();
+    let a = proton_account(&store);
+    let (view, cx) = open(store, cx);
+    act(&view, Action::Settings, cx);
+    act(&view, Action::SettingsPage(Page::Account(a.id.clone())), cx);
+    let shown = |pq: PostQuantum| {
+        let mut p = security();
+        p.shown.post_quantum = pq;
+        p
+    };
+    let button = sel(format!("proton-pq-{}", a.id));
+    for (pq, offered) in [
+        (PostQuantum::default(), true),
+        (
+            PostQuantum {
+                on: true,
+                missing: 1,
+                forwardings: Vec::new(),
+            },
+            true,
+        ),
+        (
+            PostQuantum {
+                on: true,
+                missing: 0,
+                forwardings: Vec::new(),
+            },
+            false,
+        ),
+    ] {
+        view.update(cx, |this, _| {
+            this.security_ui
+                .panels
+                .entry(a.id.clone())
+                .or_default()
+                .panel = Some(Ok(shown(pq.clone())));
+        });
+        frame(cx);
+        assert_eq!(cx.debug_bounds(button).is_some(), offered, "{pq:?}");
+    }
 }
 
 /// A folder lists its folders and files; opening a folder adds it to the
@@ -408,4 +455,180 @@ fn tuta_calendars_offer_subscriptions_and_default_reminders(cx: &mut gpui::TestA
     assert!(cx.debug_bounds("tuta-refresh-0").is_none());
     act(&view, Action::NewEvent, cx);
     view.read_with(cx, |this, _| assert_eq!(this.event_alarm, Some(600)));
+}
+
+/// Settings → Calendar for Tuta lists invitations to other people's
+/// calendars to accept or decline, and one shared with the account (by
+/// someone who let it invite others) gets a name of its own and Share.
+#[gpui::test]
+fn tuta_calendar_invitations_are_answered_in_settings(cx: &mut gpui::TestAppContext) {
+    use crate::manage::backend::calendar::tuta_calendars::CalendarInvitation;
+    use crate::sync::caldav::{Calendar, Server};
+    let store = store();
+    let mut a = Account::new(crate::manage::model::Provider::Tuta);
+    a.email = "ana@tuta.com".into();
+    store.save_account(&a).unwrap();
+    for (key, value) in [
+        (
+            "calendar_server",
+            serde_json::to_string(&Server {
+                url: "https://app.tuta.com".into(),
+                user: a.email.clone(),
+                tuta_account: a.id.clone(),
+                ..Default::default()
+            })
+            .unwrap(),
+        ),
+        (
+            "calendars",
+            serde_json::to_string(&[
+                Calendar {
+                    href: "tuta:own".into(),
+                    name: "Work".into(),
+                    writable: true,
+                    ..Default::default()
+                },
+                Calendar {
+                    href: "tuta:joined".into(),
+                    name: "Team".into(),
+                    writable: true,
+                    joined: true,
+                    ..Default::default()
+                },
+            ])
+            .unwrap(),
+        ),
+        (
+            "calendar_tuta_invitations",
+            serde_json::to_string(&[CalendarInvitation {
+                id: "list/inv1".into(),
+                name: "Family".into(),
+                from: "Bo".into(),
+                address: "bo@tuta.com".into(),
+                access: crate::sync::dav::Access::Share,
+            }])
+            .unwrap(),
+        ),
+    ] {
+        store.set_preference(key, &value).unwrap();
+    }
+    let (view, cx) = open(store, cx);
+    act(&view, Action::Settings, cx);
+    act(&view, Action::SettingsPage(Page::Calendar), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("tuta-accept-0").is_some());
+    assert!(cx.debug_bounds("tuta-decline-0").is_some());
+    assert!(cx.debug_bounds("tuta-name-1").is_some(), "the joined one");
+    assert!(cx.debug_bounds("tuta-name-0").is_none());
+    assert!(cx.debug_bounds("calendar-share-tuta:joined").is_some());
+}
+
+/// A Tuta account's second step offers its security key, signed here as
+/// Tuta's web app would, and approving the sign-in on another device,
+/// whatever second factor it has.
+#[gpui::test]
+fn tuta_sign_in_offers_keys_and_approval_elsewhere(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = open(store(), cx);
+    act(&view, Action::Start, cx);
+    act(&view, Action::ChooseService(Service::Tuta), cx);
+    view.update(cx, |this, cx| {
+        this.proton_stage = Some(ProtonStage::SecondFactor {
+            code: false,
+            key: true,
+            pin: false,
+        });
+        cx.notify();
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("tuta-approve").is_some());
+    assert!(cx.debug_bounds("proton-key-SecurityKey").is_some());
+    view.read_with(cx, |this, _| {
+        assert_eq!(
+            this.proton_heading().map(|(_, about)| about),
+            Some(t!("proton-login-tuta-key-or-approve"))
+        );
+    });
+    // Neither a code nor a key Picacho can use: approval still is.
+    view.update(cx, |this, cx| {
+        this.proton_stage = Some(ProtonStage::SecondFactor {
+            code: false,
+            key: false,
+            pin: false,
+        });
+        cx.notify();
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("tuta-approve").is_some());
+    assert!(cx.debug_bounds("proton-key-SecurityKey").is_none());
+}
+
+/// Settings for a Tuta account's calendars offers tasks in its Tuta Drive,
+/// and for its contacts shares its contact lists (never its contacts) and
+/// answers invitations to other people's.
+#[gpui::test]
+fn tuta_tasks_and_contact_lists_in_settings(cx: &mut gpui::TestAppContext) {
+    use crate::manage::backend::calendar::tuta_calendars::CalendarInvitation;
+    let store = store();
+    let mut a = Account::new(crate::manage::model::Provider::Tuta);
+    a.email = "ana@tuta.com".into();
+    store.save_account(&a).unwrap();
+    for (key, value) in [
+        (
+            "calendar_server",
+            serde_json::to_string(&crate::sync::caldav::Server {
+                url: "https://app.tuta.com".into(),
+                user: a.email.clone(),
+                tuta_account: a.id.clone(),
+                ..Default::default()
+            })
+            .unwrap(),
+        ),
+        (
+            "contacts_server",
+            serde_json::to_string(&crate::sync::carddav::Server {
+                url: "https://app.tuta.com".into(),
+                user: a.email.clone(),
+                tuta_account: a.id.clone(),
+                ..Default::default()
+            })
+            .unwrap(),
+        ),
+        (
+            "contacts_tuta_list_invitations",
+            serde_json::to_string(&[CalendarInvitation {
+                id: "list/inv1".into(),
+                name: "Neighbours".into(),
+                from: "Bo".into(),
+                address: "bo@tuta.com".into(),
+                access: crate::sync::dav::Access::Read,
+            }])
+            .unwrap(),
+        ),
+    ] {
+        store.set_preference(key, &value).unwrap();
+    }
+    let (view, cx) = open(store, cx);
+    act(&view, Action::Settings, cx);
+    act(&view, Action::SettingsPage(Page::Calendar), cx);
+    frame(cx);
+    assert!(cx.debug_bounds("calendar-proton-tasks-").is_some());
+    act(&view, Action::SettingsPage(Page::Contacts), cx);
+    view.update(cx, |this, cx| {
+        this.address_books = Some(vec![
+            ("tuta:contacts".into(), "Contacts".into(), true),
+            ("tuta-list:grp1".into(), "Team".into(), true),
+        ]);
+        cx.notify();
+    });
+    frame(cx);
+    assert!(
+        cx.debug_bounds("address-book-share-tuta-list:grp1")
+            .is_some()
+    );
+    assert!(
+        cx.debug_bounds("address-book-share-tuta:contacts")
+            .is_none()
+    );
+    assert!(cx.debug_bounds("tuta-list-accept-0").is_some());
+    assert!(cx.debug_bounds("tuta-list-decline-0").is_some());
 }

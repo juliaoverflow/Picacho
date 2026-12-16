@@ -321,3 +321,44 @@ fn a_poll_another_process_claimed_isnt_sent_again() -> Result<()> {
     let _ = std::fs::remove_dir_all(dir);
     Ok(())
 }
+
+/// The poll goes out as a VPOLL too; a calendar app's REPLY counts as the
+/// voter's ballot, its votes by the times' numbers, only for that voter.
+#[test]
+fn a_vpoll_reply_is_a_ballot() {
+    let p = poll(3);
+    let v = p.vpoll("me@example.org", "Me");
+    assert_eq!(v.uid, p.vpoll_uid());
+    assert_eq!(v.items.len(), 3);
+    assert_eq!(v.items[1].id, 2);
+    assert_eq!(v.items[1].event.start, p.slots[1]);
+    assert_eq!(v.items[1].event.end, p.slots[1] + H);
+    let text = ical::vpoll::request(&v, false);
+    let sent = ical::parse(&text).polls.remove(0);
+    assert_eq!(sent.voters.len(), 3);
+    let votes = [
+        ical::vpoll::Vote {
+            item: 1,
+            response: 90,
+            ..Default::default()
+        },
+        ical::vpoll::Vote {
+            item: 3,
+            response: 10,
+            ..Default::default()
+        },
+    ];
+    let reply = ical::vpoll::reply(&sent, "ana@example.org", "Ana", &votes).unwrap();
+    let answer = ical::parse(&reply).polls.remove(0);
+    assert_eq!(
+        p.ballot_in(&answer, "ana@example.org"),
+        Some(vec![Some(Answer::Yes), None, Some(Answer::No)])
+    );
+    // Sent by someone else, or about another poll: not a ballot.
+    assert_eq!(p.ballot_in(&answer, "bo@example.org"), None);
+    let other = ical::vpoll::Poll {
+        uid: "elsewhere".into(),
+        ..answer
+    };
+    assert_eq!(p.ballot_in(&other, "ana@example.org"), None);
+}

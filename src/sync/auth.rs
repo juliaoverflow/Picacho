@@ -716,6 +716,65 @@ pub(crate) fn tlsa_records(name: &str) -> anyhow::Result<TlsaAnswer> {
     })
 }
 
+/// The most CNAMEs followed from one name (RFC 7671 §7's chain).
+const MOST_CNAMES: usize = 8;
+
+/// Where `host`'s CNAMEs lead (lowercase, without the final dot), where
+/// each one in the chain is signed with a chain of trust from the root
+/// (RFC 7671 §7: only then is the name they lead to the server's). `None`
+/// where `host` is no CNAME, or one of the chain isn't secure.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn secure_cname_target(host: &str) -> anyhow::Result<Option<String>> {
+    use anyhow::Context as _;
+    use mail_auth::hickory_resolver::proto::rr::{RData, RecordType};
+    let checker = checker().with_context(|| t!("sync-auth-dns-isnt-available"))?;
+    let resolver =
+        validating().ok_or_else(|| anyhow::anyhow!(t!("sync-auth-dns-isnt-available")))?;
+    let name = format!("{}.", host.trim().trim_end_matches('.'));
+    checker.runtime.block_on(async {
+        tokio::time::timeout(TIMEOUT, async {
+            let mut links = Vec::new();
+            for kind in [RecordType::A, RecordType::AAAA] {
+                let Ok(found) = resolver.lookup(name.as_str(), kind).await else {
+                    continue;
+                };
+                for record in found.answers().iter().take(MOST_CNAMES * 4) {
+                    if let RData::CNAME(target) = &record.data {
+                        links.push((
+                            record.name.to_ascii(),
+                            target.0.to_ascii(),
+                            record.proof.is_secure(),
+                        ));
+                    }
+                }
+                break;
+            }
+            Ok(follow_cnames(host, &links))
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!(t!("sync-auth-dns-didnt-answer-in-time")))?
+    })
+}
+
+/// Where `host` leads through `links` (owner, target, signed), every link
+/// on the way signed; `None` where it leads nowhere else, a link isn't
+/// signed, or the chain is longer than `MOST_CNAMES` (or loops).
+pub(crate) fn follow_cnames(host: &str, links: &[(String, String, bool)]) -> Option<String> {
+    let norm = |n: &str| n.trim().trim_end_matches('.').to_ascii_lowercase();
+    let start = norm(host);
+    let mut at = start.clone();
+    for _ in 0..=MOST_CNAMES {
+        let Some((_, target, secure)) = links.iter().find(|(owner, ..)| norm(owner) == at) else {
+            return (at != start).then_some(at);
+        };
+        if !secure {
+            return None;
+        }
+        at = norm(target);
+    }
+    None
+}
+
 /// A domain's MX records as (preference, host), validated with DNSSEC,
 /// and what DNSSEC says of them.
 pub(crate) fn validated_mx(domain: &str) -> anyhow::Result<(Vec<(u16, String)>, Validation)> {

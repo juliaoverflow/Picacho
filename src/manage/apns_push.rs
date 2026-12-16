@@ -244,6 +244,7 @@ pub fn reconcile(backend: &Arc<Backend>) {
     backend.reconcile_proton_push();
     if enabled(store) && available(store) {
         backend.jmap_push_register();
+        backend.dav_push_register();
         // Graph's and Gmail's accounts, without a distributor of JMAP
         // push's: queued here (once the token is known).
         if let Some(shared) = SHARED.get()
@@ -282,6 +283,7 @@ pub fn reconcile(backend: &Arc<Backend>) {
         }
     } else {
         backend.jmap_push_disable_all();
+        backend.dav_push_disable_all();
         backend.graph_push_disable_all();
         backend.gmail_push_disable_all();
         backend.tuta_push_disable_all();
@@ -445,10 +447,13 @@ pub fn receive(
         _ if backend.is_proton_relay(&pushed.instance) => {
             backend.proton_relayed_account(pushed.body.as_deref())?
         }
-        Some(body) => match backend.jmap_push_message(&pushed.instance, body)? {
+        Some(body) => match backend.web_push_message(&pushed.instance, body)? {
             Some(account) => account,
             None => return Ok(Received::Quiet),
         },
+        // A calendar or contacts source's, too large to carry: read again
+        // when Picacho next runs.
+        None if backend.dav_push_unread(&pushed.instance) => return Ok(Received::Quiet),
         // Too large to carry (JMAP), or Graph's and Gmail's, which carry
         // none.
         None => backend

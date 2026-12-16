@@ -766,6 +766,16 @@ impl Backend {
         // Parents before their subtasks, so each subtask's parent is there.
         let mut read = read;
         read.sort_by_key(|t| !t.parent.is_empty());
+        // A repeating task's changed occurrences go with it, written in
+        // one object, not each over the series.
+        let series: std::collections::HashSet<String> = read
+            .iter()
+            .filter(|t| t.recurrence_id.is_none())
+            .map(|t| t.uid.clone())
+            .collect();
+        let (changed, read): (Vec<Event>, Vec<Event>) = read
+            .into_iter()
+            .partition(|t| t.recurrence_id.is_some() && series.contains(&t.uid));
         let mut done = crate::manage::backend::calendar_files::Imported::default();
         for mut task in read {
             if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
@@ -794,16 +804,23 @@ impl Backend {
                 continue;
             }
             let replacing = existing.is_some();
+            let overrides: Vec<Event> = changed
+                .iter()
+                .filter(|o| o.uid == task.uid)
+                .cloned()
+                .collect();
             let stored = match existing {
                 Some(s) => Stored {
                     event: Event {
                         sequence: s.event.sequence + 1,
                         ..task
                     },
+                    overrides,
                     ..s
                 },
                 None => Stored {
                     event: task,
+                    overrides,
                     calendar: list.clone(),
                     ..Default::default()
                 },
@@ -884,7 +901,8 @@ impl Backend {
         task.event.sequence += 1;
         let calendar = task.calendar.clone();
         *task = self.calendar_save(&server, &calendar, task)?;
-        if due_changed && !task.event.source.is_empty() {
+        // A repeating task's occurrence was read back with its own.
+        if due_changed && !task.event.source.is_empty() && task.event.recurrence_id.is_none() {
             task.event.alarms = ical::task_alarms(&task.event.source, d.due);
         }
         let saved = task.clone();
@@ -1048,7 +1066,7 @@ impl Backend {
         } else if !server.pinal_account.is_empty() {
             // Read with the sealed calendars' events (`sync_pinal_calendar`).
             self.pinal_done_tasks(since)
-        } else if !server.proton_account.is_empty() {
+        } else if !server.proton_account.is_empty() || !server.tuta_account.is_empty() {
             // Read with the tasks still to do (`sync_drive_tasks`).
             self.drive_done_tasks(since)
         } else if server.dav() {
@@ -1241,7 +1259,7 @@ impl Backend {
                 components: vec!["VTODO".into()],
                 ..Default::default()
             }
-        } else if let Some(a) = self.calendar_proton(&server)? {
+        } else if let Some(a) = self.source_drive_account()? {
             self.drive_create_task_list(&a, &name)?
         } else {
             bail!(t!("manage-tasks-this-account-cant-make-task-lists"));
@@ -1285,7 +1303,7 @@ impl Backend {
                 .strip_prefix("gtasks:")
                 .with_context(|| t!("manage-tasks-not-a-task-list"))?;
             self.with_google(&a, |s| s.rename_task_list(id, &name))?;
-        } else if let Some(a) = self.calendar_proton(&server)? {
+        } else if let Some(a) = self.source_drive_account()? {
             self.drive_rename_task_list(&a, href, &name)?;
         } else {
             bail!(t!("manage-tasks-this-list-cant-be-changed"));
@@ -1414,7 +1432,7 @@ impl Backend {
                 .strip_prefix("gtasks:")
                 .with_context(|| t!("manage-tasks-not-a-task-list"))?;
             self.with_google(&a, |s| s.delete_task_list(id))?;
-        } else if let Some(a) = self.calendar_proton(&server)? {
+        } else if let Some(a) = self.source_drive_account()? {
             self.drive_delete_task_list(&a, href)?;
         } else {
             bail!(t!("manage-tasks-this-list-cant-be-changed"));
@@ -1717,7 +1735,12 @@ impl Backend {
     }
     /// Microsoft Graph: asks, in the browser, for `scope` on top of what the
     /// account was given, and keeps the sign-in that covers it all.
-    fn grant_graph(&self, a: &Account, scope: &str, cancel: Arc<AtomicBool>) -> Result<()> {
+    pub(crate) fn grant_graph(
+        &self,
+        a: &Account,
+        scope: &str,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<()> {
         ensure!(
             a.graph() && a.oauth,
             t!("manage-tasks-only-outlook-and-google")

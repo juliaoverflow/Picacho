@@ -143,6 +143,17 @@ pub fn keeper(cards: &[Card]) -> usize {
 /// where it hasn't them, what it leaves empty filled in from the others,
 /// and their notes added to its own.
 pub fn merged(cards: &[Card]) -> Card {
+    // Every card's properties as its vCard has them, kept from before
+    // they were read or not.
+    let cards: Vec<Card> = cards
+        .iter()
+        .cloned()
+        .map(|mut c| {
+            crate::sync::carddav::upgrade(&mut c);
+            c
+        })
+        .collect();
+    let cards = cards.as_slice();
     let k = keeper(cards);
     let mut out = cards.get(k).cloned().unwrap_or_default();
     fn add_all(to: &mut Vec<String>, from: &[String], same: impl Fn(&str, &str) -> bool) {
@@ -186,6 +197,39 @@ pub fn merged(cards: &[Card]) -> Card {
         add_all(&mut out.contact_uris, &other.contact_uris, exact);
         add_pairs(&mut out.related, &other.related);
         add_pairs(&mut out.social, &other.social);
+        // Labels go with the values merged; a value's own stay.
+        for (list, from) in [
+            (&mut out.email_types, &other.email_types),
+            (&mut out.phone_types, &other.phone_types),
+            (&mut out.address_types, &other.address_types),
+        ] {
+            for (value, types) in from {
+                if !list.iter().any(|(v, _)| v.eq_ignore_ascii_case(value)) {
+                    list.push((value.clone(), types.clone()));
+                }
+            }
+        }
+        add_pairs(&mut out.alt_names, &other.alt_names);
+        add_all(&mut out.keys, &other.keys, exact);
+        add_all(&mut out.categories, &other.categories, caseless);
+        add_all(&mut out.langs, &other.langs, caseless);
+        add_all(&mut out.fb_urls, &other.fb_urls, exact);
+        add_all(&mut out.cal_uris, &other.cal_uris, exact);
+        add_all(&mut out.cal_adr_uris, &other.cal_adr_uris, caseless);
+        add_all(&mut out.org_directories, &other.org_directories, exact);
+        add_pairs(&mut out.expertise, &other.expertise);
+        add_pairs(&mut out.hobbies, &other.hobbies);
+        add_pairs(&mut out.interests, &other.interests);
+        add_pairs(&mut out.js_props, &other.js_props);
+        fill(&mut out.logo, &other.logo);
+        fill(&mut out.sound, &other.sound);
+        fill(&mut out.role, &other.role);
+        fill(&mut out.geo, &other.geo);
+        fill(&mut out.tz, &other.tz);
+        if out.gender.is_empty() && out.gender_identity.is_empty() {
+            out.gender = other.gender.clone();
+            out.gender_identity = other.gender_identity.clone();
+        }
         fill(&mut out.org, &other.org);
         fill(&mut out.title, &other.title);
         fill(&mut out.birthday, &other.birthday);

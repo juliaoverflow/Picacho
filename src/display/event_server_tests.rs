@@ -76,7 +76,7 @@ fn the_editor_says_the_events_lock_and_offers_its_servers_other_calendars(cx: &m
     act(&view, Action::EditEvent("dentist".into(), None), cx);
     frame(cx);
     view.read_with(cx, |this, _| {
-        assert_eq!(this.event_server.uid.as_deref(), Some("dentist"));
+        assert_eq!(this.event_server.uid(), Some("dentist"));
     });
     // Its server locks and binds: the lock said, Work offered.
     answered(
@@ -84,12 +84,14 @@ fn the_editor_says_the_events_lock_and_offers_its_servers_other_calendars(cx: &m
         EditSession {
             lock: EditLock::Held { seconds: 300 },
             binds: true,
+            copies: true,
         },
         cx,
     );
     assert!(cx.debug_bounds("event-lock").is_some());
     assert!(cx.debug_bounds("event-also-in").is_some());
     assert!(cx.debug_bounds("event-also-in-0").is_some());
+    assert!(cx.debug_bounds("event-copy-to-0").is_some());
     assert!(
         cx.debug_bounds("event-also-in-1").is_none(),
         "Home, where it is, isn't offered"
@@ -100,6 +102,7 @@ fn the_editor_says_the_events_lock_and_offers_its_servers_other_calendars(cx: &m
         EditSession {
             lock: EditLock::Taken,
             binds: false,
+            copies: false,
         },
         cx,
     );
@@ -111,6 +114,7 @@ fn the_editor_says_the_events_lock_and_offers_its_servers_other_calendars(cx: &m
         EditSession {
             lock: EditLock::Unsupported,
             binds: false,
+            copies: false,
         },
         cx,
     );
@@ -119,14 +123,99 @@ fn the_editor_says_the_events_lock_and_offers_its_servers_other_calendars(cx: &m
     act(&view, Action::CancelEventEdit, cx);
     frame(cx);
     view.read_with(cx, |this, _| {
-        assert!(this.event_server.uid.is_none());
+        assert!(this.event_server.uid().is_none());
         assert!(this.event_server.session.is_none());
         assert!(this.event_server.choices.is_empty());
     });
     // A new event has nothing on a server yet.
     act(&view, Action::NewEvent, cx);
     frame(cx);
-    view.read_with(cx, |this, _| assert!(this.event_server.uid.is_none()));
+    view.read_with(cx, |this, _| assert!(this.event_server.uid().is_none()));
+}
+
+/// The contact editor, as the event's: its lock said, and its server's
+/// other address book offered to show it in and to copy it to; closed, it's
+/// let go of.
+#[gpui::test]
+fn the_contact_editor_says_its_lock_and_offers_other_address_books(cx: &mut TestAppContext) {
+    use crate::sync::carddav::{BookLimits, Card};
+    let store = super::tests::store();
+    let mut a = Account::new(Provider::Imap);
+    a.email = "ana@example.org".into();
+    store.save_account(&a).unwrap();
+    let book = |name: &str| {
+        (
+            format!("http://127.0.0.1:9/ab/{name}/"),
+            BookLimits {
+                name: name.into(),
+                writable: true,
+                ..Default::default()
+            },
+        )
+    };
+    store
+        .set_preference(
+            "contacts_server",
+            &serde_json::to_string(&crate::sync::carddav::Server {
+                url: "http://127.0.0.1:9".into(),
+                user: "ana".into(),
+                books: [book("home"), book("work")].into_iter().collect(),
+                ..Default::default()
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    store
+        .set_preference(
+            "contacts",
+            &serde_json::to_string(&[Card {
+                uid: "bo".into(),
+                name: "Bo Ek".into(),
+                href: "http://127.0.0.1:9/ab/home/bo.vcf".into(),
+                ..Default::default()
+            }])
+            .unwrap(),
+        )
+        .unwrap();
+    let (view, cx) = open(store, cx);
+    act(&view, Action::EditContact("bo".into()), cx);
+    frame(cx);
+    view.update(cx, |this, _| {
+        assert_eq!(this.contact_server.uid(), Some("bo"));
+        let item = this.contact_server.item.clone().unwrap();
+        this.contact_server.session = Some(EditSession {
+            lock: EditLock::Held { seconds: 300 },
+            binds: true,
+            copies: true,
+        });
+        this.contact_server.choices = this.backend.item_bind_choices(&item);
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("contact-lock").is_some());
+    assert!(cx.debug_bounds("contact-also-in-0").is_some());
+    assert!(cx.debug_bounds("contact-copy-to-0").is_some());
+    assert!(
+        cx.debug_bounds("contact-also-in-1").is_none(),
+        "Home, where it is, isn't offered"
+    );
+    // A server that only copies: no Also In.
+    view.update(cx, |this, _| {
+        this.contact_server.session = Some(EditSession {
+            lock: EditLock::Unsupported,
+            binds: false,
+            copies: true,
+        });
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("contact-lock").is_none());
+    assert!(cx.debug_bounds("contact-also-in").is_none());
+    assert!(cx.debug_bounds("contact-copy-to").is_some());
+    act(&view, Action::CancelContactEdit, cx);
+    frame(cx);
+    view.read_with(cx, |this, _| {
+        assert!(this.contact_server.item.is_none());
+        assert!(this.contact_server.session.is_none());
+    });
 }
 
 #[gpui::test]
@@ -137,7 +226,7 @@ fn saving_takes_the_events_lock_off_the_editor(cx: &mut TestAppContext) {
     view.update(cx, |this, _| {
         assert_eq!(this.hand_over_event_lock().as_deref(), Some("dentist"));
         // No longer followed: the editor's closing doesn't race the save.
-        assert!(this.event_server.uid.is_none());
+        assert!(this.event_server.uid().is_none());
         assert!(this.hand_over_event_lock().is_none());
     });
 }

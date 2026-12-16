@@ -1777,6 +1777,7 @@ impl MailApp {
             Action::SetBrandAuto(!self.brand_auto),
             cx,
         ));
+        let senders = self.sender_picture_rows(senders, cx);
         self.settings_column()
             .children(self.policy_group(&policy, cx))
             .child(self.settings_group(t!("applock-app-lock"), app_lock))

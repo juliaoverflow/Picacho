@@ -39,6 +39,8 @@ pub(super) enum DavAction {
     AppSeesAll(String, bool),
     /// Whether an app sees a collection (`Offered::id`).
     AppSees(String, String, bool),
+    /// Whether apps may share collections with each other.
+    SetAppSharing(bool),
     /// The phone's own apps (Android): on or off, and where a collection
     /// goes there (None: nowhere).
     BridgeEnabled(bool),
@@ -223,6 +225,9 @@ impl MailApp {
             }
             DavAction::SetRefuseLocked(on) => {
                 self.dav_change(cx, move |b| b.set_dav_refuse_locked(on));
+            }
+            DavAction::SetAppSharing(on) => {
+                self.dav_change(cx, move |b| b.set_dav_app_sharing(on));
             }
             DavAction::SetServed(id, on) => {
                 self.dav_change(cx, move |b| b.set_dav_served(&id, on));
@@ -436,6 +441,14 @@ impl MailApp {
                 Action::Dav(DavAction::SetRefuseLocked(!s.refuse_locked)),
                 cx,
             ))
+            .row(self.switch_setting(
+                t!("dav-server-app-sharing"),
+                t!("dav-server-app-sharing-caption"),
+                "dav-server-app-sharing".into(),
+                s.app_sharing,
+                Action::Dav(DavAction::SetAppSharing(!s.app_sharing)),
+                cx,
+            ))
         });
         let mut page = self
             .settings_column()
@@ -567,10 +580,11 @@ impl MailApp {
             } else {
                 t!("dav-server-app-read-write", user = app.user.as_str())
             };
-            let sees = if app.collections.is_empty() {
+            let sees = if app.collections.is_empty() && app.withheld.is_empty() {
                 t!("dav-server-app-sees-all").to_owned()
             } else {
-                t!("dav-server-app-sees-some", n = app.collections.len())
+                let n = s.served.iter().filter(|id| app.sees(id)).count();
+                t!("dav-server-app-sees-some", n = n)
             };
             apps = apps.row(
                 self.setting_row(
@@ -615,10 +629,15 @@ impl MailApp {
                     ));
                 if !all {
                     for o in ui.offered.iter().filter(|o| s.served.contains(&o.id)) {
-                        let on = app.collections.contains(&o.id);
+                        let on = app.sees(&o.id);
+                        let place = if on && app.read_only_in.contains(&o.id) {
+                            format!("{} · {}", o.place, t!("dav-server-shared-read-only"))
+                        } else {
+                            o.place.clone()
+                        };
                         choose = choose.child(self.switch_setting(
                             &o.name,
-                            &o.place,
+                            &place,
                             format!("dav-server-sees-{}-{}", app.id, o.id),
                             on,
                             Action::Dav(DavAction::AppSees(app.id.clone(), o.id.clone(), !on)),

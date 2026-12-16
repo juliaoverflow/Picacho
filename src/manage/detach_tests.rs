@@ -370,3 +370,30 @@ fn encrypted_mail_and_drafts_are_refused() -> Result<()> {
     std::fs::remove_dir_all(dir)?;
     Ok(())
 }
+
+/// Tuta's mail goes through Tuta's own import, not "isn't available": with
+/// no session to ask, nothing is taken out here either.
+#[test]
+fn tuta_mail_is_rewritten_through_tuta() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("picacho-detach-{}", uuid::Uuid::new_v4()));
+    let mut b = Backend::new(Arc::new(crate::manage::store::Store::open(
+        &dir.join("db"),
+    )?));
+    b.test_secret = Some(Secret::default());
+    let mut a = Account::new(Provider::Tuta);
+    a.id = "tuta".into();
+    let id = "tuta:tuta:L1/E1";
+    let m = cached(&b, &a, id, 0)?;
+    assert_eq!(b.attachments_removable(&a, &m), None);
+    let e = b.delete_attachments(&a, &m, &[]).unwrap_err();
+    let said = format!("{e:#}");
+    assert!(
+        said.contains(t!("sync-tuta-tuta-ended-this-session-sign-in")),
+        "{said}"
+    );
+    assert_eq!(b.store.raw(id)?.as_deref(), Some(RAW));
+    assert!(b.store.message(id)?.is_some());
+    drop(b);
+    std::fs::remove_dir_all(dir)?;
+    Ok(())
+}

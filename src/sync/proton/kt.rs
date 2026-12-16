@@ -158,7 +158,7 @@ pub struct Audit {
 pub type Contradicted = (String, String);
 
 impl Session {
-    fn kt_client(&self) -> KtClient {
+    pub(super) fn kt_client(&self) -> KtClient {
         KtClient::new(
             self.ctx.client.clone(),
             Arc::new(config(chrono::Utc::now().timestamp())),

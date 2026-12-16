@@ -1,11 +1,11 @@
 //! Settings → Composing → Large attachments: the cloud storage (Nextcloud,
-//! any WebDAV folder, a mail account's Google Drive or OneDrive, Dropbox,
-//! an S3-compatible bucket, or a Mac's iCloud Drive) that attachments too
-//! large to send by mail are uploaded to and shared from as links
-//! (`manage::outgoing`, `manage::cloud`).
+//! any WebDAV folder, a mail account's Google Drive, OneDrive, Proton Drive
+//! or Tuta Drive, Dropbox, an S3-compatible bucket, or a Mac's iCloud
+//! Drive) that attachments too large to send by mail are uploaded to and
+//! shared from as links (`manage::outgoing`, `manage::cloud`).
 use super::*;
 use crate::manage::composing::{CloudKind, CloudStorage};
-use crate::manage::outgoing::CLOUD_SECRET;
+use crate::manage::outgoing::{CLOUD_LINK_SECRET, CLOUD_SECRET};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum CloudAction {
@@ -13,6 +13,8 @@ pub(super) enum CloudAction {
     /// The mail account whose Drive or OneDrive it is.
     Account(String),
     Expire(u32),
+    /// Tuta Drive: whether links need a password.
+    LinkPassword(bool),
     Save,
     Check,
     Remove,
@@ -22,6 +24,8 @@ pub(super) struct CloudUi {
     url: Entity<InputState>,
     user: Entity<InputState>,
     password: Entity<InputState>,
+    /// Tuta Drive: the links' password, typed to set or change it.
+    link_secret: Entity<InputState>,
     folder: Entity<InputState>,
     public_url: Entity<InputState>,
     /// S3: the bucket, and the region (empty: told from the endpoint).
@@ -34,6 +38,7 @@ pub(super) struct CloudUi {
     /// Waiting for the browser's sign-in.
     connecting: bool,
     expire_days: u32,
+    link_password: bool,
     /// What the last check found: whether it worked, and what it said.
     status: Option<(bool, String)>,
     checking: bool,
@@ -64,6 +69,7 @@ impl CloudUi {
                 cx,
             ),
             password: field(t!("cloud-settings-app-password"), "", true, window, cx),
+            link_secret: field(t!("cloud-settings-link-password"), "", true, window, cx),
             folder: field(
                 t!("cloud-settings-folder"),
                 &saved.folder,
@@ -98,6 +104,7 @@ impl CloudUi {
                 saved.kind
             },
             expire_days: saved.expire_days,
+            link_password: saved.link_password,
             account: saved.account.clone(),
             connecting: false,
             status: None,
@@ -150,6 +157,7 @@ impl MailApp {
             } else {
                 String::new()
             },
+            link_password: ui.kind == CloudKind::TutaDrive && ui.link_password,
         }
     }
 
@@ -160,7 +168,8 @@ impl MailApp {
             CloudKind::Nextcloud
             | CloudKind::OneDrive
             | CloudKind::Dropbox
-            | CloudKind::ProtonDrive => &[0, 7, 30, 90],
+            | CloudKind::ProtonDrive
+            | CloudKind::TutaDrive => &[0, 7, 30, 90],
             _ => &[],
         }
     }
@@ -213,6 +222,7 @@ impl MailApp {
                 }
                 CloudKind::OneDrive => a.provider == Provider::Outlook && a.graph() && a.oauth,
                 CloudKind::ProtonDrive => a.provider == Provider::Proton,
+                CloudKind::TutaDrive => a.tuta(),
                 _ => false,
             })
             .collect()
@@ -253,8 +263,29 @@ impl MailApp {
             }
             CloudAction::Account(id) => self.cloud.account = id,
             CloudAction::Expire(days) => self.cloud.expire_days = days,
+            CloudAction::LinkPassword(on) => self.cloud.link_password = on,
             CloudAction::Save if self.cloud.kind.uses_account() => {
                 let storage = self.typed_cloud(cx);
+                // Tuta Drive's link password: typed to set or change it,
+                // else the one kept; links that need one never go without.
+                let typed = zeroize::Zeroizing::new(Self::value(&self.cloud.link_secret, cx));
+                let kept = self.compose_options.cloud.kind == CloudKind::TutaDrive
+                    && self.compose_options.cloud.link_password;
+                let link_secret = if storage.link_password {
+                    if typed.is_empty() && !kept {
+                        self.notice(t!("cloud-settings-needs-link-password"), true, cx);
+                        return;
+                    }
+                    if !typed.is_empty()
+                        && let Err(e) = crate::sync::tuta::drive::check_link_password(&typed)
+                    {
+                        self.notice(format!("{e:#}"), true, cx);
+                        return;
+                    }
+                    (!typed.is_empty()).then_some(typed)
+                } else {
+                    None
+                };
                 let Some(a) = self
                     .accounts
                     .iter()
@@ -264,11 +295,13 @@ impl MailApp {
                     self.notice(t!("cloud-settings-choose-an-account"), true, cx);
                     return;
                 };
+                Self::set(&self.cloud.link_secret, "", w, cx);
                 // Access to the storage, asked for in the browser where not
                 // given yet; saved once given.
                 self.cloud.connecting = true;
                 self.cloud.status = None;
                 let kind = storage.kind;
+                let storage_links_protected = storage.link_password;
                 self.task(
                     cx,
                     move |b| {
@@ -276,7 +309,18 @@ impl MailApp {
                             &a,
                             kind,
                             Arc::new(std::sync::atomic::AtomicBool::new(false)),
-                        )
+                        )?;
+                        match link_secret {
+                            Some(p) => {
+                                crate::manage::store::write_secret_text(CLOUD_LINK_SECRET, &p)
+                            }
+                            // No longer needed; one that can't be removed is never read.
+                            None if !storage_links_protected => {
+                                let _ = crate::manage::store::delete_secret(CLOUD_LINK_SECRET);
+                                Ok(())
+                            }
+                            None => Ok(()),
+                        }
                     },
                     move |this, result, cx| {
                         this.cloud.connecting = false;
@@ -378,6 +422,7 @@ impl MailApp {
                     &self.cloud.url,
                     &self.cloud.user,
                     &self.cloud.password,
+                    &self.cloud.link_secret,
                     &self.cloud.folder,
                     &self.cloud.public_url,
                     &self.cloud.bucket,
@@ -392,6 +437,7 @@ impl MailApp {
                         if dropbox {
                             b.disconnect_dropbox();
                         }
+                        let _ = crate::manage::store::delete_secret(CLOUD_LINK_SECRET);
                         crate::manage::store::delete_secret(CLOUD_SECRET)
                     },
                     |_, _, _| {},
@@ -416,6 +462,7 @@ impl MailApp {
                     ("Google Drive", CloudKind::GoogleDrive),
                     ("OneDrive", CloudKind::OneDrive),
                     ("Proton Drive", CloudKind::ProtonDrive),
+                    ("Tuta Drive", CloudKind::TutaDrive),
                     ("Dropbox", CloudKind::Dropbox),
                     ("S3", CloudKind::S3),
                     ("iCloud Drive", CloudKind::ICloudDrive),
@@ -503,6 +550,7 @@ impl MailApp {
                         match kind {
                             CloudKind::GoogleDrive => t!("cloud-settings-no-google-account"),
                             CloudKind::ProtonDrive => t!("cloud-settings-no-proton-account"),
+                            CloudKind::TutaDrive => t!("cloud-settings-no-tuta-account"),
                             _ => t!("cloud-settings-no-graph-account"),
                         },
                     ))
@@ -525,10 +573,10 @@ impl MailApp {
                         .max_w(px(460.));
                     rows.row(self.setting_row(
                         t!("cloud-settings-account"),
-                        if kind == CloudKind::ProtonDrive {
-                            t!("cloud-settings-proton-account-caption")
-                        } else {
-                            t!("cloud-settings-account-caption")
+                        match kind {
+                            CloudKind::ProtonDrive => t!("cloud-settings-proton-account-caption"),
+                            CloudKind::TutaDrive => t!("cloud-settings-tuta-account-caption"),
+                            _ => t!("cloud-settings-account-caption"),
                         },
                         choices,
                     ))
@@ -538,6 +586,32 @@ impl MailApp {
                     "",
                     text_field("cloud-folder", &ui.folder),
                 ));
+                if kind == CloudKind::TutaDrive {
+                    rows = rows.row(self.switch_setting(
+                        t!("cloud-settings-link-password-on"),
+                        t!("cloud-settings-link-password-on-caption"),
+                        "cloud-link-password-on".into(),
+                        ui.link_password,
+                        act(CloudAction::LinkPassword(!ui.link_password)),
+                        cx,
+                    ));
+                    rows = self.shown_with(
+                        rows,
+                        ui.link_password,
+                        t!("cloud-settings-link-password-on"),
+                        |rows| {
+                            rows.row(self.setting_row(
+                                t!("cloud-settings-link-password"),
+                                if saved.kind == CloudKind::TutaDrive && saved.link_password {
+                                    t!("cloud-settings-password-kept")
+                                } else {
+                                    ""
+                                },
+                                text_field("cloud-link-password", &ui.link_secret),
+                            ))
+                        },
+                    );
+                }
             } else if kind == CloudKind::Dropbox {
                 let connected = (saved.kind == CloudKind::Dropbox && saved.configured())
                     .then(|| saved.user.clone());
@@ -699,6 +773,7 @@ impl MailApp {
             CloudKind::GoogleDrive,
             CloudKind::OneDrive,
             CloudKind::ProtonDrive,
+            CloudKind::TutaDrive,
             CloudKind::Dropbox,
             CloudKind::S3,
             CloudKind::ICloudDrive,
@@ -710,8 +785,11 @@ impl MailApp {
             }
         }
         let status = match (&ui.status, ui.checking || ui.connecting) {
-            // Proton Drive: no browser, only a check over the session.
-            (_, true) if ui.connecting && ui.kind != CloudKind::ProtonDrive => {
+            // Proton and Tuta Drive: no browser, only a check over the session.
+            (_, true)
+                if ui.connecting
+                    && !matches!(ui.kind, CloudKind::ProtonDrive | CloudKind::TutaDrive) =>
+            {
                 Some((c.muted, t!("cloud-settings-connecting").to_owned()))
             }
             (_, true) => Some((c.muted, t!("cloud-settings-checking").to_owned())),
@@ -771,3 +849,7 @@ impl MailApp {
         )
     }
 }
+
+#[cfg(test)]
+#[path = "cloud_settings_tests.rs"]
+mod tests;

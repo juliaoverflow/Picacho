@@ -48,6 +48,12 @@ impl Backend {
             }
         }
         card.vcard = contact_pgp::apply(&written, pgp, &pins);
+        // The keys pinned are the card's own now, as any of its keys.
+        card.keys = carddav::parse_vcards(&card.vcard)
+            .into_iter()
+            .next()
+            .map(|c| c.keys)
+            .unwrap_or_default();
         Ok(card)
     }
 }

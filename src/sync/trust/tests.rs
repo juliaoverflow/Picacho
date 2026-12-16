@@ -1445,3 +1445,209 @@ fn dane_ta_and_pkix_records_need_the_chain_they_name() {
     .expect("PKIX-EE with the usual verification");
     assert_eq!(hello(stream), "hello\n");
 }
+
+/// A DANE-TA record holding `made` whole: its certificate (selector 0) or
+/// its public key (selector 1), matching type 0.
+fn tlsa_whole(made: &Made, selector: u8) -> crate::sync::dane::Record {
+    let der = made.der();
+    let data = match selector {
+        0 => der,
+        _ => {
+            let (_, cert) = x509_parser::parse_x509_certificate(&der).unwrap();
+            cert.tbs_certificate.subject_pki.raw.to_vec()
+        }
+    };
+    crate::sync::dane::Record {
+        tlsa: crate::sync::auth::Tlsa {
+            usage: 2,
+            selector,
+            matching: 0,
+        },
+        data,
+    }
+}
+
+/// RFC 7671 §5.2.2: an authority its DANE-TA record holds whole (its
+/// certificate or its key) vouches for a server that doesn't show it; one
+/// named by a hash must be shown.
+#[test]
+fn dane_ta_authorities_held_whole_need_not_be_shown() {
+    use crate::sync::auth::Validation;
+    let root = make("Unshown Root", &[], true, None, -1, 365);
+    let leaf = make("whole", &["whole.dane.test"], false, Some(&root), -1, 30);
+    let server = Server::start(acceptor(&leaf, &[]), Speaks::Hello);
+    let host = "whole.dane.test";
+    for selector in [0, 1] {
+        publish(
+            host,
+            server.port,
+            vec![tlsa_whole(&root, selector)],
+            Validation::Secure,
+        );
+        let (stream, _) =
+            dane_connect(host, server.port).unwrap_or_else(|e| panic!("selector {selector}: {e}"));
+        assert_eq!(hello(stream), "hello\n");
+    }
+    // By its hash: not shown, so nothing to match.
+    publish(
+        host,
+        server.port,
+        vec![tlsa_for(&root, 2)],
+        Validation::Secure,
+    );
+    assert!(matches!(
+        dane_connect(host, server.port),
+        Err(TlsError::Dane { .. })
+    ));
+    // Another authority's key: refused.
+    let other = make("Other Root", &[], true, None, -1, 365);
+    publish(
+        host,
+        server.port,
+        vec![tlsa_whole(&other, 1)],
+        Validation::Secure,
+    );
+    assert!(matches!(
+        dane_connect(host, server.port),
+        Err(TlsError::Dane { .. })
+    ));
+}
+
+/// RFC 7671 §7: a name whose signed CNAME leads elsewhere is held to the
+/// records there, and the certificate may be for the name it leads to.
+#[test]
+fn dane_follows_signed_cnames() {
+    use crate::sync::auth::Validation;
+    let root = make("Cname Root", &[], true, None, -1, 365);
+    let leaf = make(
+        "target",
+        &["target.cname-dane.test"],
+        false,
+        Some(&root),
+        -1,
+        30,
+    );
+    let server = Server::start(acceptor(&leaf, &[&root]), Speaks::Hello);
+    crate::sync::dane::FAKE_CNAMES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((
+            "alias.cname-dane.test".into(),
+            "target.cname-dane.test".into(),
+        ));
+    publish(
+        "target.cname-dane.test",
+        server.port,
+        vec![tlsa_for(&root, 2)],
+        Validation::Secure,
+    );
+    crate::sync::dane::forget("alias.cname-dane.test", server.port);
+    let (stream, _) =
+        dane_connect("alias.cname-dane.test", server.port).expect("for the name it leads to");
+    assert_eq!(hello(stream), "hello\n");
+}
+
+fn get_named(client: &reqwest::blocking::Client, host: &str, port: u16) -> Result<String, String> {
+    client
+        .get(format!("https://{host}:{port}/"))
+        .send()
+        .and_then(|r| r.text())
+        .map_err(|e| super::http::chain_text_for_tests(&e))
+}
+
+/// Web clients for the account's servers are held to DANE too: DANE-EE
+/// lets a self-signed server through without a second handshake where the
+/// client checks connections itself; records naming another key refuse
+/// even a server that verifies as usual; bogus ones refuse.
+#[test]
+fn web_clients_are_held_to_dane() {
+    use crate::sync::auth::Validation;
+    let own = make("web", &["ee.web-dane.test"], false, None, -1, 30);
+    let self_signed = Server::start(acceptor(&own, &[]), Speaks::Http);
+    let root = make("Web Root", &[], true, None, -1, 365);
+    let leaf = make("web", &["ta.web-dane.test"], false, Some(&root), -1, 30);
+    let verified = Server::start(acceptor(&leaf, &[]), Speaks::Http);
+    let local = |port| std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    // An exception elsewhere: connections are checked by the layer.
+    let elsewhere = make("x", &["x.test"], false, None, -1, 30);
+    let mut s = Settings::default();
+    s.add_exception("x.test", 1, &elsewhere.der()).unwrap();
+    s.add_authorities(&root.pem(), true, false).unwrap();
+    let settings = active(s);
+    let usual = connector_for(&settings).unwrap();
+    let client = super::http::client_with(usual.clone(), settings.clone())
+        .resolve("ee.web-dane.test", local(self_signed.port))
+        .resolve("ta.web-dane.test", local(verified.port))
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap();
+    publish(
+        "ee.web-dane.test",
+        self_signed.port,
+        vec![tlsa_for(&own, 3)],
+        Validation::Secure,
+    );
+    assert_eq!(
+        get_named(&client, "ee.web-dane.test", self_signed.port).unwrap(),
+        "ok"
+    );
+    assert_eq!(
+        self_signed.secured.load(Ordering::SeqCst),
+        1,
+        "no second handshake"
+    );
+    let other = make("web", &["ee.web-dane.test"], false, None, -1, 30);
+    publish(
+        "ee.web-dane.test",
+        self_signed.port,
+        vec![tlsa_for(&other, 3)],
+        Validation::Secure,
+    );
+    let error = get_named(&client, "ee.web-dane.test", self_signed.port).unwrap_err();
+    assert!(error.contains("DANE"), "{error}");
+    // Verified as usual, without exceptions: still held to the records.
+    let plain = super::http::client_with(
+        usual,
+        active({
+            let mut s = Settings::default();
+            s.add_authorities(&root.pem(), true, false).unwrap();
+            s
+        }),
+    )
+    .resolve("ta.web-dane.test", local(verified.port))
+    .timeout(Duration::from_secs(10))
+    .build()
+    .unwrap();
+    publish(
+        "ta.web-dane.test",
+        verified.port,
+        vec![tlsa_for(&other, 3)],
+        Validation::Secure,
+    );
+    let error = get_named(&plain, "ta.web-dane.test", verified.port).unwrap_err();
+    assert!(error.contains("DANE"), "{error}");
+    // DANE-TA naming the authority, which the server doesn't show: the
+    // chain is had from another connection, the certificate checked
+    // against it.
+    publish(
+        "ta.web-dane.test",
+        verified.port,
+        vec![tlsa_for(&root, 2)],
+        Validation::Secure,
+    );
+    let error = get_named(&plain, "ta.web-dane.test", verified.port).unwrap_err();
+    assert!(error.contains("DANE"), "not shown: {error}");
+    publish(
+        "ta.web-dane.test",
+        verified.port,
+        vec![tlsa_whole(&root, 1)],
+        Validation::Secure,
+    );
+    assert_eq!(
+        get_named(&plain, "ta.web-dane.test", verified.port).unwrap(),
+        "ok"
+    );
+    publish("ta.web-dane.test", verified.port, vec![], Validation::Bogus);
+    let error = get_named(&plain, "ta.web-dane.test", verified.port).unwrap_err();
+    assert!(error.contains("DANE"), "{error}");
+}

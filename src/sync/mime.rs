@@ -340,8 +340,82 @@ fn parse_message_with(
         use mailparse::MailHeaderMap;
         p.headers.get_first_value(name)
     }));
+    // Likewise its verdict on the sender, from the topmost
+    // Authentication-Results.
+    mail.set_sender_auth(sender_authenticated(
+        &header("From"),
+        &header("Authentication-Results"),
+    ));
     Ok(mail)
 }
+
+/// Whether the receiving server's `Authentication-Results` (RFC 8601; the
+/// topmost, which it wrote) found the From domain authentic: DMARC for
+/// that domain, else Microsoft's composite authentication, else a DKIM
+/// signature of the same organization's domain. `None` where it doesn't
+/// say. Only that server's word, as the spam verdict is: it decides
+/// whether senders' pictures show, never whether a sender is proven.
+pub(crate) fn sender_authenticated(from: &str, results: &str) -> Option<bool> {
+    let address = crate::manage::sender_pictures::sender_address(from)?;
+    let organization = |d: &str| {
+        let d = d.trim().to_ascii_lowercase();
+        let d = d.rsplit_once('@').map_or(d.as_str(), |(_, d)| d).to_owned();
+        psl::domain_str(&d).map(str::to_owned).unwrap_or(d)
+    };
+    let ours = organization(&address);
+    // Comments (RFC 5322 §3.2.2) may hold anything, `;` too.
+    let mut plain = String::with_capacity(results.len());
+    let mut depth = 0usize;
+    for c in results.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => plain.push(c),
+            _ => {}
+        }
+    }
+    let (mut dmarc, mut compauth, mut dkim) = (None, None, None);
+    for part in plain.split(';') {
+        let mut words = part.split_whitespace();
+        let Some((method, result)) = words.next().and_then(|w| w.split_once('=')) else {
+            continue;
+        };
+        let result = result.to_ascii_lowercase();
+        let props: Vec<(String, String)> = words
+            .filter_map(|w| w.split_once('='))
+            .map(|(k, v)| (k.to_ascii_lowercase(), v.trim_matches('"').to_owned()))
+            .collect();
+        let prop = |name: &str| props.iter().find(|(k, _)| k == name).map(|(_, v)| v);
+        match method.to_ascii_lowercase().as_str() {
+            "dmarc" => {
+                if prop("header.from").is_some_and(|f| organization(f) != ours) {
+                    continue;
+                }
+                match result.as_str() {
+                    "pass" => dmarc = dmarc.or(Some(true)),
+                    "fail" => dmarc = Some(false),
+                    _ => {}
+                }
+            }
+            "compauth" => match result.as_str() {
+                "pass" => compauth = compauth.or(Some(true)),
+                "fail" => compauth = Some(false),
+                _ => {}
+            },
+            "dkim"
+                if result == "pass"
+                    && prop("header.d")
+                        .or_else(|| prop("header.i"))
+                        .is_some_and(|d| organization(d) == ours) =>
+            {
+                dkim = Some(true);
+            }
+            _ => {}
+        }
+    }
+    dmarc.or(compauth).or(dkim)
+}
+
 /// Whether a message's headers say a machine sent it: Auto-Submitted other
 /// than "no" (RFC 3834), the X-Autoreply and X-Autorespond that vacation
 /// responders add, or Precedence: auto_reply.
@@ -1877,6 +1951,28 @@ pub fn details(raw: &[u8], decrypted: bool) -> Details {
 #[cfg(test)]
 mod details_tests {
     use super::*;
+
+    #[test]
+    fn the_receiving_servers_verdict_on_the_sender_is_read() {
+        let from = "Shop <news@mail.shop.com>";
+        let pass = "mx.google.com; dkim=pass header.i=@shop.com header.s=s1; spf=pass smtp.mailfrom=bounce.esp.example; dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=mail.shop.com";
+        assert_eq!(sender_authenticated(from, pass), Some(true));
+        let fail = "mx.google.com; spf=softfail smtp.mailfrom=x.example; dmarc=fail (p=NONE; sp=NONE) header.from=shop.com";
+        assert_eq!(sender_authenticated(from, fail), Some(false));
+        // Microsoft's: no authserv-id, and its composite verdict.
+        let microsoft = "spf=fail (sender IP is 192.0.2.1) smtp.mailfrom=x.example; dkim=none (message not signed) header.d=none;dmarc=none action=none header.from=shop.com;compauth=fail reason=601";
+        assert_eq!(sender_authenticated(from, microsoft), Some(false));
+        // Another domain's DKIM says nothing of this one.
+        let esp = "mx.example; dkim=pass header.d=esp.example; spf=pass";
+        assert_eq!(sender_authenticated(from, esp), None);
+        let aligned = "mx.example; dkim=pass header.d=shop.com";
+        assert_eq!(sender_authenticated(from, aligned), Some(true));
+        // DMARC for another From domain is passed over.
+        let other = "mx.example; dmarc=pass header.from=other.example";
+        assert_eq!(sender_authenticated(from, other), None);
+        assert_eq!(sender_authenticated(from, ""), None);
+        assert_eq!(sender_authenticated("", pass), None);
+    }
 
     /// RFC 4141 §8, §9: a part a server converted says so.
     #[test]

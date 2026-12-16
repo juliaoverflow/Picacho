@@ -292,6 +292,30 @@ fn exchange_calendars_contacts_and_directory_through_graph() -> Result<()> {
             .unwrap();
         assert_eq!(made["recurrence"]["range"]["numberOfOccurrences"], 4);
     }
+    // Its reminder dismissed, and snoozed: at Exchange, so Outlook stops
+    // reminding too; the snooze also waits here.
+    let reminder = crate::manage::backend::calendar::reminders::ReminderRef {
+        uid: "uid-standup".into(),
+        start: standup.event.start,
+        end: standup.event.end,
+        fires: standup.event.start - 600,
+        ..Default::default()
+    };
+    b.dismiss_reminder(&reminder)?;
+    let until = chrono::Utc::now().timestamp() + 600;
+    b.snooze_reminder(&reminder, until)?;
+    assert_eq!(
+        fake.lock().unwrap().reminders,
+        [
+            ("ev1".to_owned(), "dismissReminder".to_owned()),
+            ("ev1".to_owned(), "snoozeReminder".to_owned())
+        ]
+    );
+    assert!(
+        b.due_reminders(until)
+            .iter()
+            .any(|r| r.reminder.uid == "uid-standup" && r.reminder.fires == until)
+    );
     // An occurrence deleted: that one, at Exchange.
     b.delete_event("uid-standup")?;
     assert!(fake.lock().unwrap().events.iter().all(|e| e["id"] != "ev1"));

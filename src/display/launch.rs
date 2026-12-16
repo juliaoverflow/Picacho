@@ -384,6 +384,7 @@ mod tests {
                 action: None,
                 join: None,
                 link: None,
+                reminder: None,
             })
             .unwrap()
         );
@@ -442,6 +443,7 @@ mod tests {
                     action: action.map(str::to_owned),
                     join: None,
                     link: None,
+                    reminder: None,
                 })
                 .unwrap()
             )

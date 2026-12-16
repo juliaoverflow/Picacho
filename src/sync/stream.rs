@@ -120,6 +120,9 @@ impl Tap {
 
 pub(crate) struct ImapStream {
     tls: native_tls::TlsStream<Wire>,
+    /// The server this connects to, host and port, as signed in to: a
+    /// login referral's (RFC 2221) where one was followed.
+    server: (String, u16),
     deflate: Option<Box<Deflate>>,
     tap: Tap,
     /// Set once the server accepted COMPRESS; compression starts with the
@@ -199,10 +202,11 @@ pub(crate) enum Part<'a> {
     Literal8(&'a [u8]),
 }
 impl ImapStream {
-    pub(crate) fn new(tls: native_tls::TlsStream<Wire>) -> Self {
+    pub(crate) fn new(tls: native_tls::TlsStream<Wire>, host: &str, port: u16) -> Self {
         let literals: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
         Self {
             tls,
+            server: (host.to_owned(), port),
             deflate: None,
             tap: Tap(Arc::default(), Literals(literals.clone()), Arc::default()),
             compressing: Arc::new(AtomicBool::new(false)),
@@ -278,6 +282,10 @@ impl ImapStream {
         held.append(&mut self.unread);
         self.unread = held;
         result
+    }
+    /// The server this connects to (see `server`).
+    pub(crate) fn server(&self) -> (&str, u16) {
+        (&self.server.0, self.server.1)
     }
     /// The TLS channel binding, for SCRAM-PLUS.
     pub(crate) fn binding(&self) -> Vec<u8> {

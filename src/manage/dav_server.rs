@@ -32,8 +32,8 @@
 use super::*;
 use crate::sync::caldav;
 use crate::sync::dav_server::{
-    self as dav, Changes, Collection, Condition, Forbidden, Invalid, Kind, Listed, Precondition,
-    Repository,
+    self as dav, Access, Bound, Busy, Changes, Collection, Condition, DeadProp, Forbidden, Full,
+    Grant, Invalid, Kind, Listed, Precondition, Principal, Repository,
 };
 use crate::sync::ical;
 use std::collections::BTreeMap;
@@ -82,6 +82,10 @@ pub struct Settings {
     /// Where apps made collections (`make`): collection id → path segment.
     #[serde(default)]
     pub aliases: BTreeMap<String, String>,
+    /// Apps may share the collections they may change with each other
+    /// (WebDAV ACL, resource sharing).
+    #[serde(default)]
+    pub app_sharing: bool,
 }
 
 /// An app given a password.
@@ -98,6 +102,25 @@ pub struct App {
     pub collections: Vec<String>,
     #[serde(default)]
     pub created: i64,
+    /// Collections another app took from it by sharing, though it sees
+    /// every one served (`collections` empty).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub withheld: Vec<String>,
+    /// Collections another app shared with it to read only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub read_only_in: Vec<String>,
+}
+
+impl App {
+    /// Whether it sees collection `id` (`Offered::id`), where served.
+    pub fn sees(&self, id: &str) -> bool {
+        (self.collections.is_empty() || self.collections.iter().any(|c| c == id))
+            && !self.withheld.iter().any(|c| c == id)
+    }
+    /// Whether it may only read collection `id`.
+    pub fn reads_only(&self, id: &str) -> bool {
+        self.read_only || self.read_only_in.iter().any(|c| c == id)
+    }
 }
 
 impl Settings {
@@ -138,6 +161,11 @@ pub struct Offered {
     components: Vec<String>,
     source: String,
     href: String,
+    /// What its account says it's for, its time zone (an IANA name) and
+    /// whether it's left out of free/busy, served as its properties.
+    description: String,
+    timezone: String,
+    transparent: bool,
 }
 
 impl Offered {
@@ -162,6 +190,10 @@ impl Offered {
             color: self.color.clone(),
             components: self.components.clone(),
             writable: self.writable && !read_only,
+            order: None,
+            description: self.description.clone(),
+            timezone: self.timezone.clone(),
+            transparent: self.transparent,
         }
     }
     fn kind(&self) -> Kind {
@@ -341,6 +373,9 @@ struct Item {
     etag: String,
     text: String,
     what: What,
+    /// Where it's bound here from another collection (RFC 5842): the
+    /// collection it's kept in (`Offered::id`).
+    from: Option<String>,
 }
 
 /// The app passwords' hashes: app id → SHA-256 (hex).
@@ -406,6 +441,16 @@ impl Backend {
     /// (with their tasks), task lists, notebooks and address books.
     pub fn dav_offered(&self) -> Vec<Offered> {
         let mut out = Vec::new();
+        // Picacho keeps new events in this computer's zone: a calendar
+        // that names none is in it.
+        let here = super::calendar::local_zone().unwrap_or_default();
+        let zone_of = |c: &caldav::Calendar| {
+            if c.timezone_id.is_empty() {
+                here.clone()
+            } else {
+                c.timezone_id.clone()
+            }
+        };
         for source in self.calendar_source_ids() {
             let place = self.calendar_source_label(&source);
             self.in_calendar_source(&source, || {
@@ -446,6 +491,9 @@ impl Backend {
                         components,
                         source: source.clone(),
                         href: c.href.clone(),
+                        description: c.description.clone(),
+                        timezone: zone_of(&c),
+                        transparent: c.transparent,
                     });
                 }
                 for l in self.task_lists() {
@@ -463,6 +511,9 @@ impl Backend {
                         components: vec!["VTODO".into()],
                         source: source.clone(),
                         href: l.href.clone(),
+                        description: l.description.clone(),
+                        timezone: zone_of(&l),
+                        transparent: l.transparent,
                     });
                 }
             });
@@ -485,14 +536,27 @@ impl Backend {
                 components: vec!["VJOURNAL".into()],
                 source: nb.source.clone(),
                 href: nb.id.clone(),
+                description: nb
+                    .calendar
+                    .as_ref()
+                    .map(|c| c.description.clone())
+                    .unwrap_or_default(),
+                timezone: nb.calendar.as_ref().map_or_else(|| here.clone(), zone_of),
+                transparent: false,
             });
         }
         for b in self.address_book_list() {
-            let sealed = self.in_contacts_source(&b.source, || {
-                self.contacts_server().is_some_and(|s| {
-                    !s.pinal_account.is_empty()
-                        || !s.proton_account.is_empty()
-                        || !s.tuta_account.is_empty()
+            let (sealed, description) = self.in_contacts_source(&b.source, || {
+                self.contacts_server().map_or((false, String::new()), |s| {
+                    (
+                        !s.pinal_account.is_empty()
+                            || !s.proton_account.is_empty()
+                            || !s.tuta_account.is_empty(),
+                        s.books
+                            .get(&b.href)
+                            .map(|l| l.description.clone())
+                            .unwrap_or_default(),
+                    )
                 })
             });
             out.push(Offered {
@@ -510,6 +574,9 @@ impl Backend {
                 components: Vec::new(),
                 source: b.source.clone(),
                 href: b.href.clone(),
+                description,
+                timezone: String::new(),
+                transparent: false,
             });
         }
         out
@@ -665,6 +732,7 @@ impl Backend {
                 read_only,
                 collections,
                 created: chrono::Utc::now().timestamp(),
+                ..Default::default()
             };
             let mut h = hashes(&self.store)?;
             h.insert(made.id.clone(), hex(&sha256(&password)));
@@ -684,6 +752,19 @@ impl Backend {
                 .find(|a| a.id == id)
                 .with_context(|| t!("manage-dav-server-no-such-app"))?;
             app.collections = collections;
+            // Chosen here, they're chosen anew: what other apps shared or
+            // took away goes.
+            app.withheld.clear();
+            app.read_only_in.clear();
+            Ok(())
+        })?;
+        Ok(())
+    }
+    /// Lets apps share the collections they may change with each other, or
+    /// stops them (what they shared stays as it is).
+    pub fn set_dav_app_sharing(&self, on: bool) -> Result<()> {
+        self.change_dav(|s| {
+            s.app_sharing = on;
             Ok(())
         })?;
         Ok(())
@@ -803,6 +884,7 @@ impl Backend {
             uid,
             text,
             what,
+            from: None,
         };
         let mut out = Vec::new();
         match o.holds {
@@ -829,7 +911,10 @@ impl Backend {
                     if t.calendar != o.href || !seen.insert(t.event.uid.clone()) {
                         continue;
                     }
-                    let text = stable_stamps(&ical::task_to_store(&t.event), &t.event.source);
+                    let text = stable_stamps(
+                        &ical::tasks_to_store(&t.event, &t.overrides),
+                        &t.event.source,
+                    );
                     out.push(item(t.event.uid.clone(), text, What::Task(finished)));
                 }
             }),
@@ -1050,6 +1135,108 @@ impl Backend {
         }
     }
 
+    /// Sends an app's scheduling message (`dav::schedule`) by iMIP from
+    /// the account of its address, as Picacho's own invitations go
+    /// (`invite`): each recipient's SCHEDULE-STATUS code.
+    fn dav_deliver(&self, m: &dav::Outgoing) -> Vec<(String, String)> {
+        use dav::schedule::{FAILED, INVALID, SENT, deliverable};
+        let from = m.from.trim();
+        let all = |status: &str| -> Vec<(String, String)> {
+            m.to.iter()
+                .map(|t| (t.clone(), status.to_owned()))
+                .collect()
+        };
+        let account = self
+            .store
+            .accounts()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|a| {
+                a.email.trim().eq_ignore_ascii_case(from)
+                    || a.identities
+                        .iter()
+                        .any(|i| i.email.trim().eq_ignore_ascii_case(from))
+            })
+            .or_else(|| self.organizing_account(from));
+        let Some(a) = account.filter(|_| deliverable(from)) else {
+            return all(FAILED);
+        };
+        let (to, invalid): (Vec<String>, Vec<String>) =
+            m.to.iter().cloned().partition(|t| deliverable(t));
+        let parsed = ical::parse(&m.text);
+        let tasks;
+        let event = match parsed.events.first() {
+            Some(e) => e,
+            None => {
+                tasks = ical::parse_tasks(&m.text);
+                match tasks.first() {
+                    Some(t) => t,
+                    None => return all(FAILED),
+                }
+            }
+        };
+        let when = ical::describe_when(event);
+        let (subject, text) = crate::i18n::in_outgoing(|| match m.method.as_str() {
+            "CANCEL" => (
+                t!("outgoing-cancelled", event = event.summary),
+                format!(
+                    "{}\r\n\r\n{when}\r\n",
+                    t!("outgoing-was-cancelled", event = event.summary)
+                ),
+            ),
+            "REPLY" => {
+                let status = event
+                    .attendees
+                    .iter()
+                    .find(|g| g.email.trim().eq_ignore_ascii_case(from))
+                    .and_then(|g| g.status)
+                    .unwrap_or(ical::PartStat::NeedsAction);
+                let line = format!("{}: {}", status.verb(), event.summary);
+                (line.clone(), format!("{line}\r\n"))
+            }
+            _ => (
+                t!("outgoing-invitation", event = event.summary),
+                format!(
+                    "{}\r\n\r\n{when}\r\n",
+                    t!(
+                        "outgoing-invites-you",
+                        name = a.label(),
+                        event = event.summary
+                    )
+                ),
+            ),
+        });
+        let calendar = if a.provider == Provider::Proton {
+            crate::sync::proton::with_proton_prodid(&m.text)
+        } else {
+            m.text.clone()
+        };
+        let raw = super::calendar::imip(
+            from, &a.name, &to, &subject, &text, &m.method, &calendar, "",
+        );
+        let mut out: Vec<(String, String)> = invalid
+            .into_iter()
+            .map(|t| (t, INVALID.to_owned()))
+            .collect();
+        // Where a recipient rule requires encrypting to some, each must be
+        // encrypted to before it goes to anyone (as `invite`).
+        if self.check_rules_sendable(&a, from, &to).is_err() {
+            out.extend(to.into_iter().map(|t| (t, FAILED.to_owned())));
+            return out;
+        }
+        for guest in to {
+            let status = match self.send_raw(&a, from, &guest, &raw) {
+                Ok(()) => SENT,
+                Err(e) => {
+                    eprintln!("Picacho: an app's invitation wasn't sent: {e:#}");
+                    FAILED
+                }
+            };
+            out.push((guest, status.to_owned()));
+        }
+        out
+    }
+
     fn dav_remove(&self, o: &Offered, item: &Item) -> Result<()> {
         match item.what {
             What::Event => self.delete_event(&item.uid),
@@ -1123,6 +1310,199 @@ fn record(store: &Store, id: &str, now: &BTreeMap<String, String>) -> Result<Syn
     })
 }
 
+/// Bindings apps made (RFC 5842), kept in the store: each a name in a
+/// collection for an item kept in another, by its UID; and the items whose
+/// own name was taken away while bound elsewhere (`hidden`), left out of
+/// their collection but there for their bindings, removed with the last.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Bindings {
+    #[serde(default)]
+    bound: Vec<Binding>,
+    #[serde(default)]
+    hidden: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Binding {
+    /// The collection it's in (`Offered::id`), and its name there.
+    to: String,
+    name: String,
+    /// The collection the item is kept in, and its UID.
+    from: String,
+    uid: String,
+}
+
+const BINDINGS: &str = "dav_server_bindings";
+/// The most bindings kept, of every collection.
+const MAX_BINDINGS: usize = 5_000;
+
+fn load_bindings(store: &Store) -> Bindings {
+    store
+        .preference(BINDINGS)
+        .and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or_default()
+}
+
+/// Changes the bindings in one transaction (another process may change
+/// them too).
+fn change_bindings(store: &Store, change: impl FnOnce(&mut Bindings) -> Result<()>) -> Result<()> {
+    store.update_preference(BINDINGS, |kept| {
+        let mut b: Bindings = kept
+            .as_deref()
+            .and_then(|j| serde_json::from_str(j).ok())
+            .unwrap_or_default();
+        if let Err(e) = change(&mut b) {
+            return (kept, Err(e));
+        }
+        if b == Bindings::default() {
+            return (None, Ok(()));
+        }
+        match serde_json::to_string(&b) {
+            Ok(j) => (Some(j), Ok(())),
+            Err(e) => (kept, Err(e.into())),
+        }
+    })?
+}
+
+/// The dead properties of a collection's items and itself (`""`), by UID.
+type Dead = BTreeMap<String, Vec<DeadProp>>;
+const PROPS: &str = "dav_server_props@";
+/// The most octets of dead properties a collection keeps.
+const MAX_PROP_BYTES: usize = 1024 * 1024;
+
+fn load_dead(store: &Store, id: &str) -> Dead {
+    store
+        .preference(&format!("{PROPS}{id}"))
+        .and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or_default()
+}
+
+/// The files apps keep on items (RFC 8607), by id: which collection's item
+/// has it, its name, type and size. Each file's octets are a preference
+/// of their own (`ATTACHMENT` and the id), read only when it's asked for.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Kept {
+    collection: String,
+    file: String,
+    media_type: String,
+    size: u64,
+}
+const ATTACHMENTS: &str = "dav_server_attachments";
+const ATTACHMENT: &str = "dav_server_attachment:";
+/// The most files kept, and octets, of every app.
+const MAX_ATTACHMENTS: usize = 1_000;
+const MAX_ATTACHMENT_BYTES: u64 = 256 * 1024 * 1024;
+
+fn load_files(store: &Store) -> BTreeMap<String, Kept> {
+    store
+        .preference(ATTACHMENTS)
+        .and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or_default()
+}
+
+fn change_files<T>(
+    store: &Store,
+    change: impl FnOnce(&mut BTreeMap<String, Kept>) -> Result<T>,
+) -> Result<T> {
+    store.update_preference(ATTACHMENTS, |kept| {
+        let mut files: BTreeMap<String, Kept> = kept
+            .as_deref()
+            .and_then(|j| serde_json::from_str(j).ok())
+            .unwrap_or_default();
+        let answer = match change(&mut files) {
+            Ok(a) => a,
+            Err(e) => return (kept, Err(e)),
+        };
+        if files.is_empty() {
+            return (None, Ok(answer));
+        }
+        match serde_json::to_string(&files) {
+            Ok(j) => (Some(j), Ok(answer)),
+            Err(e) => (kept, Err(e.into())),
+        }
+    })?
+}
+
+/// An item's UID, as the collection's kind writes it.
+fn uid_in(holds: Holds, text: &str) -> String {
+    match holds {
+        Holds::Contacts => crate::sync::carddav::parse_vcards(text)
+            .into_iter()
+            .next()
+            .map(|c| c.uid)
+            .unwrap_or_default(),
+        _ => super::zero_access::dav_uid(text),
+    }
+}
+
+/// Whether collection `o` takes an item of what `what` is.
+fn takes(o: &Offered, what: &What) -> bool {
+    match what {
+        What::Event => o.holds == Holds::Calendar,
+        What::Task(_) => o.components.iter().any(|k| k == "VTODO"),
+        What::Note => o.holds == Holds::Notes,
+        What::Card => o.holds == Holds::Contacts,
+    }
+}
+
+/// A resource id (RFC 5842 §3.1) for item `uid` kept in collection `id`.
+fn resource_id(id: &str, uid: &str) -> String {
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&sha256(&format!("{id}\n{uid}"))[..16]);
+    format!(
+        "urn:uuid:{}",
+        uuid::Builder::from_sha1_bytes(bytes).into_uuid()
+    )
+}
+
+/// The octets free to this user on the file system holding `dir`.
+fn free_space(dir: &std::path::Path) -> Option<u64> {
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "android",
+        target_os = "macos",
+        target_os = "ios"
+    ))]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+        let mut stats = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
+        // SAFETY: `path` is a NUL-terminated string and `stats` room for
+        // the one structure statvfs fills.
+        let done = unsafe { libc::statvfs(path.as_ptr(), stats.as_mut_ptr()) };
+        if done != 0 {
+            return None;
+        }
+        // SAFETY: statvfs succeeded, so it filled `stats`.
+        let stats = unsafe { stats.assume_init() };
+        #[allow(clippy::unnecessary_cast)]
+        return (stats.f_bavail as u64).checked_mul(stats.f_frsize as u64);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let wide: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+        let mut free = 0u64;
+        // SAFETY: `wide` is NUL-terminated, `free` a u64 the call writes;
+        // the totals it may also write aren't asked for (null).
+        let done = unsafe {
+            windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+                wide.as_ptr(),
+                &mut free,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        return (done != 0).then_some(free);
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = dir;
+        None
+    }
+}
+
 /// What one app sees, for one request.
 struct AppRepo {
     backend: Arc<Backend>,
@@ -1130,20 +1510,58 @@ struct AppRepo {
     served: HashSet<String>,
     /// The path segments apps made collections at (`make`), by id.
     aliases: BTreeMap<String, String>,
+    /// Every app given a password, and whether they may share.
+    apps: Vec<App>,
+    sharing: bool,
+    locks: Arc<dav::locks::Locks>,
     offered: std::cell::OnceCell<Vec<Offered>>,
+    /// Every collection served, this app's or not: bindings' items.
+    everything: std::cell::OnceCell<Vec<Offered>>,
     items: std::cell::RefCell<HashMap<String, Vec<Item>>>,
+    /// Each collection's items as Picacho keeps them, by `Offered::id`.
+    raw: std::cell::RefCell<HashMap<String, Vec<Item>>>,
+    bindings: std::cell::RefCell<Option<Bindings>>,
+    dead: std::cell::RefCell<HashMap<String, Dead>>,
 }
 
 impl AppRepo {
+    fn new(
+        backend: Arc<Backend>,
+        app: App,
+        settings: Settings,
+        locks: Arc<dav::locks::Locks>,
+    ) -> Self {
+        Self {
+            backend,
+            app,
+            served: settings.served.into_iter().collect(),
+            aliases: settings.aliases,
+            apps: settings.apps,
+            sharing: settings.app_sharing,
+            locks,
+            offered: Default::default(),
+            everything: Default::default(),
+            items: Default::default(),
+            raw: Default::default(),
+            bindings: Default::default(),
+            dead: Default::default(),
+        }
+    }
     fn offered(&self) -> &[Offered] {
         self.offered.get_or_init(|| {
+            self.everything()
+                .iter()
+                .filter(|o| self.app.sees(&o.id))
+                .cloned()
+                .collect()
+        })
+    }
+    fn everything(&self) -> &[Offered] {
+        self.everything.get_or_init(|| {
             self.backend
                 .dav_offered()
                 .into_iter()
-                .filter(|o| {
-                    self.served.contains(&o.id)
-                        && (self.app.collections.is_empty() || self.app.collections.contains(&o.id))
-                })
+                .filter(|o| self.served.contains(&o.id))
                 .collect()
         })
     }
@@ -1157,12 +1575,73 @@ impl AppRepo {
             .find(|o| self.shown_id(o) == shown)
             .ok_or_else(|| Forbidden(t!("manage-dav-server-no-such-collection").to_owned()).into())
     }
+    fn origin(&self, id: &str) -> Result<Offered> {
+        self.everything()
+            .iter()
+            .find(|o| o.id == id)
+            .cloned()
+            .ok_or_else(|| Forbidden(t!("manage-dav-server-no-such-collection").to_owned()).into())
+    }
+    fn may_write(&self, o: &Offered) -> bool {
+        o.writable && !self.app.reads_only(&o.id)
+    }
+    fn read_only() -> anyhow::Error {
+        Forbidden(t!("manage-dav-server-read-only").to_owned()).into()
+    }
+    fn raw_items(&self, o: &Offered) -> Vec<Item> {
+        if let Some(i) = self.raw.borrow().get(&o.id) {
+            return i.clone();
+        }
+        let items = self.backend.dav_items(o);
+        self.raw.borrow_mut().insert(o.id.clone(), items.clone());
+        items
+    }
+    fn bindings(&self) -> Bindings {
+        self.bindings
+            .borrow_mut()
+            .get_or_insert_with(|| load_bindings(&self.backend.store))
+            .clone()
+    }
+    /// What was read is read again after a change.
+    fn forget(&self) {
+        self.items.borrow_mut().clear();
+        self.raw.borrow_mut().clear();
+        *self.bindings.borrow_mut() = None;
+        self.dead.borrow_mut().clear();
+    }
     fn listed(&self, shown: &str) -> Result<Vec<Item>> {
         if let Some(i) = self.items.borrow().get(shown) {
             return Ok(i.clone());
         }
-        let o = self.find(shown)?;
-        let items = self.backend.dav_items(o);
+        let o = self.find(shown)?.clone();
+        let b = self.bindings();
+        let mut items: Vec<Item> = self
+            .raw_items(&o)
+            .into_iter()
+            .filter(|i| !b.hidden.iter().any(|(c, u)| *c == o.id && *u == i.uid))
+            .collect();
+        for bound in b.bound.iter().filter(|x| x.to == o.id) {
+            if items
+                .iter()
+                .any(|i| i.name == bound.name || i.uid == bound.uid)
+            {
+                continue;
+            }
+            let Ok(origin) = self.origin(&bound.from) else {
+                continue;
+            };
+            if let Some(i) = self
+                .raw_items(&origin)
+                .into_iter()
+                .find(|i| i.uid == bound.uid)
+            {
+                items.push(Item {
+                    name: bound.name.clone(),
+                    from: Some(origin.id.clone()),
+                    ..i
+                });
+            }
+        }
         self.items
             .borrow_mut()
             .insert(shown.to_owned(), items.clone());
@@ -1177,6 +1656,108 @@ impl AppRepo {
         let id = self.find(shown)?.id.clone();
         record(&self.backend.store, &id, &now)
     }
+    /// Item `name` of collection `shown`, and the collection it's kept in.
+    fn located(&self, shown: &str, name: &str) -> Result<Option<(Offered, Item)>> {
+        let o = self.find(shown)?.clone();
+        let Some(item) = self.listed(shown)?.into_iter().find(|i| i.name == name) else {
+            return Ok(None);
+        };
+        let kept_in = match &item.from {
+            Some(id) => self.origin(id)?,
+            None => o,
+        };
+        Ok(Some((kept_in, item)))
+    }
+    fn etag_now(&self, shown: &str, name: &str, uid: &str, text: &str) -> Result<String> {
+        let items = self.listed(shown)?;
+        Ok(items
+            .iter()
+            .find(|i| i.name == name)
+            .or_else(|| items.iter().find(|i| i.uid == uid))
+            .map(|i| i.etag.clone())
+            .unwrap_or_else(|| etag_of(text)))
+    }
+    fn dead_of(&self, id: &str) -> Dead {
+        self.dead
+            .borrow_mut()
+            .entry(id.to_owned())
+            .or_insert_with(|| load_dead(&self.backend.store, id))
+            .clone()
+    }
+    fn save_dead(&self, id: &str, key: &str, props: Vec<DeadProp>) -> Result<()> {
+        let store = &self.backend.store;
+        store.update_preference(
+            &format!("{PROPS}{id}"),
+            |kept| -> (Option<String>, Result<()>) {
+                let mut all: Dead = kept
+                    .as_deref()
+                    .and_then(|j| serde_json::from_str(j).ok())
+                    .unwrap_or_default();
+                if props.is_empty() {
+                    all.remove(key);
+                } else {
+                    all.insert(key.to_owned(), props);
+                }
+                let bytes: usize = all
+                    .values()
+                    .flatten()
+                    .map(|d| d.value.len() + d.name.len() + d.ns.len())
+                    .sum();
+                if bytes > MAX_PROP_BYTES {
+                    return (
+                        kept,
+                        Err(Full(t!("manage-dav-server-full").to_owned()).into()),
+                    );
+                }
+                if all.is_empty() {
+                    return (None, Ok(()));
+                }
+                match serde_json::to_string(&all) {
+                    Ok(j) => (Some(j), Ok(())),
+                    Err(e) => (kept, Err(e.into())),
+                }
+            },
+        )??;
+        self.dead.borrow_mut().remove(id);
+        Ok(())
+    }
+    /// Files no item of `o` names any longer, among `ids`, forgotten.
+    fn drop_files(&self, o: &Offered, ids: &[String]) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let files = load_files(&self.backend.store);
+        let named: Vec<String> = self
+            .raw_items(o)
+            .iter()
+            .flat_map(|i| dav::managed_ids(&i.text))
+            .collect();
+        for id in ids {
+            if files.get(id).is_some_and(|k| k.collection == o.id) && !named.contains(id) {
+                self.forget_file(id)?;
+            }
+        }
+        Ok(())
+    }
+    fn forget_file(&self, id: &str) -> Result<()> {
+        change_files(&self.backend.store, |files| {
+            files.remove(id);
+            Ok(())
+        })?;
+        self.backend
+            .store
+            .remove_preference(&format!("{ATTACHMENT}{id}"))
+    }
+    /// Item `item` of `o` removed for good, with what was kept for it.
+    fn destroy(&self, o: &Offered, item: &Item) -> Result<()> {
+        self.backend.dav_remove(o, item)?;
+        overlay::put(&self.backend.store, &o.id, &item.uid, None)?;
+        if self.dead_of(&o.id).contains_key(&item.uid) {
+            self.save_dead(&o.id, &item.uid, Vec::new())?;
+        }
+        self.raw.borrow_mut().remove(&o.id);
+        self.drop_files(o, &dav::managed_ids(&item.text))
+    }
 }
 
 impl Repository for AppRepo {
@@ -1184,9 +1765,11 @@ impl Repository for AppRepo {
         Ok(self
             .offered()
             .iter()
-            .map(|o| {
-                let mut c = o.collection(self.app.read_only);
+            .enumerate()
+            .map(|(i, o)| {
+                let mut c = o.collection(self.app.reads_only(&o.id));
                 c.id = self.shown_id(o).to_owned();
+                c.order = u32::try_from(i).ok();
                 c
             })
             .collect())
@@ -1202,21 +1785,69 @@ impl Repository for AppRepo {
             .collect())
     }
     fn read(&self, collection: &str, name: &str) -> Result<Option<(String, String)>> {
+        // From what's listed already, cloning the one item alone: queries
+        // read every item of a collection in turn.
+        if !self.items.borrow().contains_key(collection) {
+            self.listed(collection)?;
+        }
+        Ok(self.items.borrow().get(collection).and_then(|items| {
+            items
+                .iter()
+                .find(|i| i.name == name)
+                .map(|i| (i.etag.clone(), i.text.clone()))
+        }))
+    }
+    fn contents(&self, collection: &str) -> Result<Vec<(Listed, String)>> {
         Ok(self
             .listed(collection)?
             .into_iter()
-            .find(|i| i.name == name)
-            .map(|i| (i.etag, i.text)))
+            .map(|i| {
+                (
+                    Listed {
+                        name: i.name,
+                        etag: i.etag,
+                    },
+                    i.text,
+                )
+            })
+            .collect())
+    }
+    fn quota(&self, collection: &str) -> Result<Option<dav::Quota>> {
+        let o = self.find(collection)?.clone();
+        let items: u64 = if self.items.borrow().contains_key(collection) {
+            self.items.borrow()[collection]
+                .iter()
+                .map(|i| i.text.len() as u64)
+                .sum()
+        } else {
+            self.listed(collection)?
+                .iter()
+                .map(|i| i.text.len() as u64)
+                .sum()
+        };
+        let files: u64 = load_files(&self.backend.store)
+            .values()
+            .filter(|k| k.collection == o.id)
+            .map(|k| k.size)
+            .sum();
+        // What the device has left where Picacho keeps its data; nothing
+        // for a collection this app may only read.
+        let available = if self.may_write(&o) {
+            free_space(&self.backend.store.path)
+        } else {
+            Some(0)
+        };
+        Ok(Some(dav::Quota {
+            used: items + files,
+            available,
+        }))
     }
     fn write(&self, collection: &str, name: &str, text: &str, when: &Condition) -> Result<String> {
         let o = self.find(collection)?.clone();
-        ensure!(
-            o.writable && !self.app.read_only,
-            Forbidden(t!("manage-dav-server-read-only").to_owned())
-        );
+        ensure!(self.may_write(&o), Self::read_only());
         let items = self.listed(collection)?;
-        let current = items.iter().find(|i| i.name == name);
-        match (when, current) {
+        let current = items.iter().find(|i| i.name == name).cloned();
+        match (when, &current) {
             (Condition::Match(e), Some(c)) if *e != c.etag => return Err(Precondition.into()),
             (Condition::Match(_), None) | (Condition::New, Some(_)) => {
                 return Err(Precondition.into());
@@ -1224,44 +1855,96 @@ impl Repository for AppRepo {
             _ => {}
         }
         // The UID it carries mustn't be another name's item.
-        let uid = match o.holds {
-            Holds::Contacts => crate::sync::carddav::parse_vcards(text)
-                .into_iter()
-                .next()
-                .map(|c| c.uid)
-                .unwrap_or_default(),
-            _ => super::zero_access::dav_uid(text),
-        };
+        let uid = uid_in(o.holds, text);
         if items.iter().any(|i| i.uid == uid && i.name != name) {
             return Err(Forbidden(t!("manage-dav-server-uid-elsewhere").to_owned()).into());
         }
-        let uid = self.backend.dav_write(&o, text)?;
-        self.backend.name_dav_item(&o.id, &uid, name, o.kind())?;
-        self.backend.keep_aside(&o, &uid, text)?;
-        self.items.borrow_mut().remove(collection);
-        Ok(self
-            .listed(collection)?
-            .into_iter()
-            .find(|i| i.uid == uid)
-            .map(|i| i.etag)
-            .unwrap_or_else(|| etag_of(text)))
+        // A name bound here writes the item where it's kept, as itself.
+        let kept_in = match current.as_ref().and_then(|c| c.from.as_deref()) {
+            Some(from) => {
+                let origin = self.origin(from)?;
+                ensure!(
+                    current.as_ref().is_some_and(|c| c.uid == uid),
+                    Forbidden(t!("manage-dav-server-uid-elsewhere").to_owned())
+                );
+                ensure!(origin.writable && !self.app.read_only, Self::read_only());
+                origin
+            }
+            None => o.clone(),
+        };
+        let bound = kept_in.id != o.id;
+        let written = self.backend.dav_write(&kept_in, text)?;
+        if !bound {
+            self.backend
+                .name_dav_item(&o.id, &written, name, o.kind())?;
+            if self
+                .bindings()
+                .hidden
+                .iter()
+                .any(|(c, u)| *c == o.id && *u == written)
+            {
+                change_bindings(&self.backend.store, |b| {
+                    b.hidden.retain(|(c, u)| !(*c == o.id && *u == written));
+                    Ok(())
+                })?;
+            }
+        }
+        self.backend.keep_aside(&kept_in, &written, text)?;
+        self.forget();
+        if let Some(c) = &current {
+            let now = dav::managed_ids(text);
+            let gone: Vec<String> = dav::managed_ids(&c.text)
+                .into_iter()
+                .filter(|id| !now.contains(id))
+                .collect();
+            self.drop_files(&kept_in, &gone)?;
+        }
+        self.etag_now(collection, name, &written, text)
     }
     fn remove(&self, collection: &str, name: &str, if_match: Option<&str>) -> Result<()> {
         let o = self.find(collection)?.clone();
-        ensure!(
-            o.writable && !self.app.read_only,
-            Forbidden(t!("manage-dav-server-read-only").to_owned())
-        );
+        ensure!(self.may_write(&o), Self::read_only());
         let items = self.listed(collection)?;
-        let Some(item) = items.iter().find(|i| i.name == name) else {
+        let Some(item) = items.iter().find(|i| i.name == name).cloned() else {
             return Ok(());
         };
         if if_match.is_some_and(|e| e != item.etag) {
             return Err(Precondition.into());
         }
-        self.backend.dav_remove(&o, item)?;
-        overlay::put(&self.backend.store, &o.id, &item.uid, None)?;
-        self.items.borrow_mut().remove(collection);
+        let store = &self.backend.store;
+        if let Some(from) = item.from.clone() {
+            // A binding taken away; the item goes with its last one where
+            // its own name went first (RFC 5842 §2.6).
+            let mut last = false;
+            change_bindings(store, |b| {
+                b.bound.retain(|x| !(x.to == o.id && x.name == name));
+                let hidden = b.hidden.iter().any(|(c, u)| *c == from && *u == item.uid);
+                last = hidden && !b.bound.iter().any(|x| x.from == from && x.uid == item.uid);
+                if last {
+                    b.hidden.retain(|(c, u)| !(*c == from && *u == item.uid));
+                }
+                Ok(())
+            })?;
+            if last {
+                let origin = self.origin(&from)?;
+                self.destroy(&origin, &item)?;
+            }
+        } else if self
+            .bindings()
+            .bound
+            .iter()
+            .any(|x| x.from == o.id && x.uid == item.uid)
+        {
+            change_bindings(store, |b| {
+                if !b.hidden.iter().any(|(c, u)| *c == o.id && *u == item.uid) {
+                    b.hidden.push((o.id.clone(), item.uid.clone()));
+                }
+                Ok(())
+            })?;
+        } else {
+            self.destroy(&o, &item)?;
+        }
+        self.forget();
         Ok(())
     }
     fn sync_token(&self, collection: &str) -> Result<String> {
@@ -1295,10 +1978,7 @@ impl Repository for AppRepo {
         }))
     }
     fn make(&self, kind: Kind, id: &str, name: &str, components: &[String]) -> Result<()> {
-        ensure!(
-            !self.app.read_only,
-            Forbidden(t!("manage-dav-server-read-only").to_owned())
-        );
+        ensure!(!self.app.read_only, Self::read_only());
         let made = self.backend.dav_make(kind, name, components).map_err(|e| {
             match e.downcast::<Forbidden>() {
                 Ok(f) => anyhow::Error::new(f),
@@ -1306,6 +1986,501 @@ impl Repository for AppRepo {
             }
         })?;
         self.backend.dav_adopt(&made, id, &self.app.id)
+    }
+    fn locks(&self) -> &dav::locks::Locks {
+        &self.locks
+    }
+    fn me(&self) -> &str {
+        &self.app.user
+    }
+    fn retitle(&self, collection: &str, name: Option<&str>, color: Option<&str>) -> Result<()> {
+        let o = self.find(collection)?.clone();
+        ensure!(self.may_write(&o), Self::read_only());
+        let refused = |e: anyhow::Error| match e.downcast::<Forbidden>() {
+            Ok(f) => anyhow::Error::new(f),
+            Err(e) => anyhow::Error::new(Forbidden(format!("{e:#}"))),
+        };
+        let b = &self.backend;
+        let renamed = match o.holds {
+            Holds::Calendar => b.in_calendar_source(&o.source, || {
+                b.rename_calendar(&o.href, name.unwrap_or(&o.name), color.unwrap_or(""))
+            }),
+            _ if color.is_some() => {
+                Err(Forbidden(t!("manage-dav-server-no-color").to_owned()).into())
+            }
+            Holds::Tasks => match name {
+                Some(n) => b.in_calendar_source(&o.source, || b.rename_task_list(&o.href, n)),
+                None => Ok(()),
+            },
+            Holds::Notes => match name {
+                Some(n) => b.rename_notebook(&o.href, n),
+                None => Ok(()),
+            },
+            Holds::Contacts => match name {
+                Some(n) => b.in_contacts_source(&o.source, || b.rename_address_book(&o.href, n)),
+                None => Ok(()),
+            },
+        };
+        renamed.map_err(refused)
+    }
+    fn dead_props(&self, collection: &str, name: Option<&str>) -> Result<Vec<DeadProp>> {
+        // Most collections keep none: their items aren't each looked for.
+        let o = self.find(collection)?.clone();
+        if name.is_some()
+            && self.dead_of(&o.id).is_empty()
+            && !self.bindings().bound.iter().any(|b| b.to == o.id)
+        {
+            return Ok(Vec::new());
+        }
+        let (id, key) = match name {
+            None => (self.find(collection)?.id.clone(), String::new()),
+            Some(n) => match self.located(collection, n)? {
+                Some((kept_in, item)) => (kept_in.id, item.uid),
+                None => return Ok(Vec::new()),
+            },
+        };
+        Ok(self.dead_of(&id).remove(&key).unwrap_or_default())
+    }
+    fn set_dead_props(
+        &self,
+        collection: &str,
+        name: Option<&str>,
+        props: Vec<DeadProp>,
+    ) -> Result<()> {
+        let o = self.find(collection)?.clone();
+        ensure!(self.may_write(&o), Self::read_only());
+        let (id, key) = match name {
+            None => (o.id.clone(), String::new()),
+            Some(n) => match self.located(collection, n)? {
+                Some((kept_in, item)) => (kept_in.id, item.uid),
+                None => return Err(Invalid(t!("manage-dav-server-no-such-item").to_owned()).into()),
+            },
+        };
+        self.save_dead(&id, &key, props)
+    }
+    fn write_copy(
+        &self,
+        from: &str,
+        collection: &str,
+        name: &str,
+        text: &str,
+        when: &Condition,
+    ) -> Result<String> {
+        let source = self.find(from)?.source.clone();
+        let o = self.find(collection)?.clone();
+        // An account keeps one item a UID: a copy within one gets its own.
+        if o.source == source {
+            return self.write(collection, name, &with_new_uid(text), when);
+        }
+        self.write(collection, name, text, when)
+    }
+    fn relocate(
+        &self,
+        from: &str,
+        from_name: &str,
+        collection: &str,
+        name: &str,
+        _when: &Condition,
+    ) -> Result<String> {
+        let src = self.find(from)?.clone();
+        let dst = self.find(collection)?.clone();
+        ensure!(
+            self.may_write(&src) && self.may_write(&dst),
+            Self::read_only()
+        );
+        let Some(item) = self.listed(from)?.into_iter().find(|i| i.name == from_name) else {
+            return Err(Invalid(t!("manage-dav-server-no-such-item").to_owned()).into());
+        };
+        let store = &self.backend.store;
+        let uid_elsewhere = || -> anyhow::Error {
+            Forbidden(t!("manage-dav-server-uid-elsewhere").to_owned()).into()
+        };
+        if let Some(origin) = item.from.clone() {
+            // A binding moved (REBIND, MOVE of a bound name).
+            if dst.id == origin {
+                let hidden = self
+                    .bindings()
+                    .hidden
+                    .iter()
+                    .any(|(c, u)| *c == origin && *u == item.uid);
+                ensure!(hidden, uid_elsewhere());
+                change_bindings(store, |b| {
+                    b.bound.retain(|x| !(x.to == src.id && x.name == from_name));
+                    b.hidden.retain(|(c, u)| !(*c == origin && *u == item.uid));
+                    Ok(())
+                })?;
+                self.backend
+                    .name_dav_item(&dst.id, &item.uid, name, dst.kind())?;
+            } else {
+                ensure!(
+                    !self.listed(collection)?.iter().any(|i| i.uid == item.uid),
+                    uid_elsewhere()
+                );
+                change_bindings(store, |b| {
+                    for x in b.bound.iter_mut() {
+                        if x.to == src.id && x.name == from_name {
+                            x.to = dst.id.clone();
+                            x.name = name.to_owned();
+                        }
+                    }
+                    Ok(())
+                })?;
+            }
+            self.forget();
+            return self.etag_now(collection, name, &item.uid, &item.text);
+        }
+        if src.id == dst.id {
+            self.backend
+                .name_dav_item(&src.id, &item.uid, name, src.kind())?;
+            self.forget();
+            return self.etag_now(collection, name, &item.uid, &item.text);
+        }
+        ensure!(
+            takes(&dst, &item.what),
+            Invalid(t!("manage-dav-server-wrong-kind").to_owned())
+        );
+        ensure!(
+            !self.listed(collection)?.iter().any(|i| i.uid == item.uid),
+            uid_elsewhere()
+        );
+        let moved = if src.source == dst.source {
+            // Its account keeps one item a UID: out of one collection, then
+            // into the other, back where it was if that fails.
+            self.backend.dav_remove(&src, &item)?;
+            match self.backend.dav_write(&dst, &item.text) {
+                Ok(uid) => uid,
+                Err(e) => {
+                    if let Err(back) = self.backend.dav_write(&src, &item.text) {
+                        eprintln!(
+                            "Picacho: an item moved by an app couldn't be put back: {back:#}"
+                        );
+                    }
+                    self.forget();
+                    return Err(e);
+                }
+            }
+        } else {
+            let uid = self.backend.dav_write(&dst, &item.text)?;
+            self.backend.dav_remove_within(&src, &item)?;
+            uid
+        };
+        self.backend
+            .name_dav_item(&dst.id, &moved, name, dst.kind())?;
+        self.backend.keep_aside(&dst, &moved, &item.text)?;
+        overlay::put(store, &src.id, &item.uid, None)?;
+        if self.dead_of(&src.id).contains_key(&item.uid) {
+            self.save_dead(&src.id, &item.uid, Vec::new())?;
+        }
+        change_bindings(store, |b| {
+            for x in b.bound.iter_mut() {
+                if x.from == src.id && x.uid == item.uid {
+                    x.from = dst.id.clone();
+                    x.uid = moved.clone();
+                }
+            }
+            b.hidden.retain(|(c, u)| !(*c == src.id && *u == item.uid));
+            Ok(())
+        })?;
+        let ids = dav::managed_ids(&item.text);
+        if !ids.is_empty() {
+            change_files(store, |files| {
+                for id in &ids {
+                    if let Some(k) = files.get_mut(id).filter(|k| k.collection == src.id) {
+                        k.collection = dst.id.clone();
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        self.forget();
+        self.etag_now(collection, name, &moved, &item.text)
+    }
+    fn bind(&self, collection: &str, name: &str, from: &str, from_name: &str) -> Result<()> {
+        let o = self.find(collection)?.clone();
+        ensure!(self.may_write(&o), Self::read_only());
+        let Some((kept_in, item)) = self.located(from, from_name)? else {
+            return Err(Invalid(t!("manage-dav-server-no-such-item").to_owned()).into());
+        };
+        ensure!(
+            kept_in.id != o.id && takes(&o, &item.what),
+            Forbidden(t!("manage-dav-server-cant-bind").to_owned())
+        );
+        ensure!(
+            !self.listed(collection)?.iter().any(|i| i.uid == item.uid),
+            Forbidden(t!("manage-dav-server-uid-elsewhere").to_owned())
+        );
+        change_bindings(&self.backend.store, |b| {
+            if b.bound.len() >= MAX_BINDINGS {
+                return Err(Full(t!("manage-dav-server-full").to_owned()).into());
+            }
+            b.bound.retain(|x| !(x.to == o.id && x.name == name));
+            b.bound.push(Binding {
+                to: o.id.clone(),
+                name: name.to_owned(),
+                from: kept_in.id.clone(),
+                uid: item.uid.clone(),
+            });
+            Ok(())
+        })?;
+        self.forget();
+        Ok(())
+    }
+    fn bound(&self, collection: &str, name: &str) -> Result<Option<Bound>> {
+        let Some((kept_in, item)) = self.located(collection, name)? else {
+            return Ok(None);
+        };
+        let b = self.bindings();
+        let mut parents = Vec::new();
+        let hidden = b
+            .hidden
+            .iter()
+            .any(|(c, u)| *c == kept_in.id && *u == item.uid);
+        if !hidden
+            && let Some(o) = self.offered().iter().find(|o| o.id == kept_in.id)
+            && let Some(own) = self.raw_items(o).into_iter().find(|i| i.uid == item.uid)
+        {
+            parents.push((self.shown_id(o).to_owned(), own.name));
+        }
+        for x in b
+            .bound
+            .iter()
+            .filter(|x| x.from == kept_in.id && x.uid == item.uid)
+        {
+            if let Some(o) = self.offered().iter().find(|o| o.id == x.to) {
+                parents.push((self.shown_id(o).to_owned(), x.name.clone()));
+            }
+        }
+        Ok(Some(Bound {
+            resource_id: resource_id(&kept_in.id, &item.uid),
+            parents,
+        }))
+    }
+    fn principals(&self) -> Result<Vec<Principal>> {
+        if !self.sharing {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .apps
+            .iter()
+            .filter(|a| a.id != self.app.id)
+            .map(|a| Principal {
+                user: a.user.clone(),
+                name: a.name.clone(),
+            })
+            .collect())
+    }
+    fn may_share(&self) -> bool {
+        self.sharing && !self.app.read_only
+    }
+    fn grants(&self, collection: &str) -> Result<Vec<Grant>> {
+        if !self.sharing {
+            return Ok(Vec::new());
+        }
+        let o = self.find(collection)?;
+        Ok(self
+            .apps
+            .iter()
+            .filter(|a| a.id != self.app.id)
+            .map(|a| Grant {
+                user: a.user.clone(),
+                access: a.sees(&o.id).then(|| {
+                    if o.writable && !a.reads_only(&o.id) {
+                        Access::ReadWrite
+                    } else {
+                        Access::Read
+                    }
+                }),
+            })
+            .collect())
+    }
+    fn grant(&self, collection: &str, grants: &[Grant]) -> Result<()> {
+        let o = self.find(collection)?.clone();
+        ensure!(
+            self.may_share() && self.may_write(&o),
+            Forbidden(t!("manage-dav-server-sharing-off").to_owned())
+        );
+        let me = self.app.id.clone();
+        self.backend.change_dav(|s| {
+            for g in grants {
+                let a = s
+                    .apps
+                    .iter_mut()
+                    .find(|a| a.user == g.user && a.id != me)
+                    .ok_or_else(|| Forbidden(t!("manage-dav-server-no-such-app").to_owned()))?;
+                a.withheld.retain(|c| *c != o.id);
+                a.read_only_in.retain(|c| *c != o.id);
+                match g.access {
+                    Some(access) => {
+                        ensure!(
+                            access == Access::Read || !a.read_only,
+                            Forbidden(t!("manage-dav-server-read-only").to_owned())
+                        );
+                        if !a.collections.is_empty() && !a.collections.contains(&o.id) {
+                            a.collections.push(o.id.clone());
+                        }
+                        if access == Access::Read {
+                            a.read_only_in.push(o.id.clone());
+                        }
+                    }
+                    None => {
+                        a.collections.retain(|c| *c != o.id);
+                        a.withheld.push(o.id.clone());
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+    fn addresses(&self) -> Vec<String> {
+        let mut out = self.backend.my_addresses();
+        out.sort_by_key(|a| a.to_lowercase());
+        out.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        out
+    }
+    fn schedules(&self) -> bool {
+        !self.app.read_only
+    }
+    fn deliver(&self, collection: &str, message: &dav::Outgoing) -> Result<Vec<(String, String)>> {
+        let o = self.find(collection)?.clone();
+        ensure!(
+            self.may_write(&o) && matches!(o.holds, Holds::Calendar | Holds::Tasks),
+            Self::read_only()
+        );
+        Ok(self.backend.dav_deliver(message))
+    }
+    fn free_busy(
+        &self,
+        organizer: &str,
+        attendees: &[String],
+        from: i64,
+        to: i64,
+    ) -> Result<Vec<Busy>> {
+        ensure!(
+            self.offered().iter().any(|o| o.holds == Holds::Calendar),
+            Forbidden(t!("manage-dav-server-no-calendars").to_owned())
+        );
+        let mine = self.addresses();
+        let (own, others): (Vec<String>, Vec<String>) = attendees
+            .iter()
+            .cloned()
+            .partition(|a| mine.iter().any(|m| m.eq_ignore_ascii_case(a)));
+        let mut out = Vec::new();
+        if !own.is_empty() {
+            // Only the calendars this app sees say when you're busy.
+            let shown: HashSet<String> = self
+                .offered()
+                .iter()
+                .filter(|o| o.holds == Holds::Calendar)
+                .map(|o| o.href.clone())
+                .collect();
+            let busy = self
+                .backend
+                .busy_between_in(from, to, |href| shown.contains(href));
+            out.extend(own.into_iter().map(|a| Busy {
+                attendee: a,
+                busy: Some(busy.clone()),
+                away: Vec::new(),
+            }));
+        }
+        if !others.is_empty() {
+            let asked = self.backend.free_busy(organizer, &others, from, to);
+            let known = asked.unwrap_or_default();
+            for a in others {
+                let found = known.iter().find(|f| {
+                    let f = f.attendee.trim();
+                    f.strip_prefix("mailto:")
+                        .unwrap_or(f)
+                        .eq_ignore_ascii_case(&a)
+                });
+                out.push(Busy {
+                    attendee: a,
+                    busy: found.map(|f| f.busy.clone()),
+                    away: found.map(|f| f.away.clone()).unwrap_or_default(),
+                });
+            }
+        }
+        Ok(out)
+    }
+    fn put_attachment(
+        &self,
+        collection: &str,
+        name: &str,
+        file: &str,
+        media_type: &str,
+        data: &[u8],
+    ) -> Result<String> {
+        let o = self.find(collection)?.clone();
+        ensure!(self.may_write(&o), Self::read_only());
+        let kept_in = match self.located(collection, name)? {
+            Some((k, _)) => k.id,
+            None => o.id,
+        };
+        let id = dav::new_attachment_id();
+        let size = data.len() as u64;
+        change_files(&self.backend.store, |files| {
+            let used: u64 = files.values().map(|k| k.size).sum();
+            if files.len() >= MAX_ATTACHMENTS || used + size > MAX_ATTACHMENT_BYTES {
+                return Err(Full(t!("manage-dav-server-full").to_owned()).into());
+            }
+            files.insert(
+                id.clone(),
+                Kept {
+                    collection: kept_in,
+                    file: file.to_owned(),
+                    media_type: media_type.to_owned(),
+                    size,
+                },
+            );
+            Ok(())
+        })?;
+        let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, data);
+        if let Err(e) = self
+            .backend
+            .store
+            .set_preference(&format!("{ATTACHMENT}{id}"), &encoded)
+        {
+            let _ = self.forget_file(&id);
+            return Err(e);
+        }
+        Ok(id)
+    }
+    fn attachment(&self, id: &str) -> Result<Option<dav::Attachment>> {
+        let Some(kept) = load_files(&self.backend.store).remove(id) else {
+            return Ok(None);
+        };
+        let sees = |c: &str| self.offered().iter().any(|o| o.id == c);
+        let seen = sees(&kept.collection)
+            || self
+                .bindings()
+                .bound
+                .iter()
+                .any(|b| b.from == kept.collection && sees(&b.to));
+        if !seen {
+            return Ok(None);
+        }
+        let Some(encoded) = self.backend.store.preference(&format!("{ATTACHMENT}{id}")) else {
+            return Ok(None);
+        };
+        let data = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded)?;
+        let collection = self
+            .offered()
+            .iter()
+            .find(|o| o.id == kept.collection)
+            .map(|o| self.shown_id(o).to_owned())
+            .unwrap_or(kept.collection);
+        Ok(Some(dav::Attachment {
+            collection,
+            file: kept.file,
+            media_type: kept.media_type,
+            data,
+        }))
+    }
+    fn drop_attachment(&self, id: &str) -> Result<()> {
+        if load_files(&self.backend.store).contains_key(id) {
+            self.forget_file(id)?;
+        }
+        Ok(())
     }
 }
 
@@ -1318,28 +2493,36 @@ pub(super) fn bridge_repo(
     app: &str,
     served: Vec<String>,
 ) -> Box<dyn Repository> {
-    Box::new(AppRepo {
+    static BRIDGE_LOCKS: std::sync::LazyLock<Arc<dav::locks::Locks>> =
+        std::sync::LazyLock::new(Default::default);
+    Box::new(AppRepo::new(
         backend,
-        app: App {
+        App {
             id: app.to_lowercase(),
             name: app.into(),
             ..Default::default()
         },
-        served: served.into_iter().collect(),
-        aliases: BTreeMap::new(),
-        offered: Default::default(),
-        items: Default::default(),
-    })
+        Settings {
+            served,
+            ..Default::default()
+        },
+        BRIDGE_LOCKS.clone(),
+    ))
 }
 
-/// Who may ask, by the settings as they are at each request.
+/// Who may ask, by the settings as they are at each request; and the
+/// locks apps hold, as long as it serves.
 pub struct Doors {
     backend: Arc<Backend>,
+    locks: Arc<dav::locks::Locks>,
 }
 
 impl Doors {
     pub fn new(backend: Arc<Backend>) -> Self {
-        Self { backend }
+        Self {
+            backend,
+            locks: Default::default(),
+        }
     }
 }
 
@@ -1357,14 +2540,12 @@ impl dav::http::Gate for Doors {
         if !same(&want, &hex(&sha256(password))) {
             return None;
         }
-        Some(Box::new(AppRepo {
-            backend: self.backend.clone(),
+        Some(Box::new(AppRepo::new(
+            self.backend.clone(),
             app,
-            served: settings.served.into_iter().collect(),
-            aliases: settings.aliases,
-            offered: Default::default(),
-            items: Default::default(),
-        }))
+            settings,
+            self.locks.clone(),
+        )))
     }
     fn refusal(&self) -> Option<String> {
         let settings = Settings::load(&self.backend.store);

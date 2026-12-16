@@ -26,18 +26,37 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
 
-/// The hashed feature space (a power of two).
-pub const DIM: usize = 1 << 15;
+/// The hashed feature space (a power of two, <= 65536 for `Learned`'s u16 compact form).
+pub const DIM: usize = 1 << 16;
 const SUBJECT_WORDS: usize = 16;
 const PREVIEW_CHARS: usize = 400;
 const PREVIEW_WORDS: usize = 60;
 const PREVIEW_PAIRS: usize = 30;
 const NAME_WORDS: usize = 4;
 const LOCAL_TOKENS: usize = 4;
-const PROMO_EMOJI: &str = "🛍🎁💸💰🏷🤑🛒🔥⚡🎉⏰💥";
+const PROMO_EMOJI: &str = "🛍🎁💸💰🏷🤑🛒🔥⚡🎉⏰💥✨🌟🎊🎀🥳📣🚨⏳";
+const TRAVEL_EMOJI: &str = "✈🛫🛬🚂🚆🏨🧳🚗🗺";
 const CURRENCY: &str = "$€£¥₹₽₩₺₫฿₪₴৳₱";
-const REPLY_PREFIXES: [&str; 11] = [
-    "re:", "aw:", "sv:", "fw:", "fwd:", "wg:", "tr:", "rv:", "odp:", "回复:", "答复:",
+const REPLY_PREFIXES: [&str; 8] = [
+    "re:", "aw:", "sv:", "odp:", "antw:", "回复:", "答复:", "rif:",
+];
+const FWD_PREFIXES: [&str; 9] = [
+    "fw:", "fwd:", "wg:", "tr:", "rv:", "转发:", "轉寄:", "vs:", "vl:",
+];
+const TWO_PART_SLDS: [&str; 13] = [
+    "co", "com", "org", "net", "ac", "gov", "edu", "ne", "or", "go", "gr", "mil", "sch",
+];
+const NAME_PARTICLES: [&str; 15] = [
+    "de", "da", "di", "do", "dos", "das", "van", "von", "der", "den", "la", "le", "del", "bin",
+    "al",
+];
+const QUOTE_MARKERS: [&str; 6] = [
+    " wrote:",
+    " schrieb:",
+    " escribió:",
+    " a écrit",
+    "-----original message",
+    "\n>",
 ];
 /// How many classes the model scores: one per category.
 pub const CLASSES: usize = Category::ALL.len();
@@ -50,6 +69,9 @@ static LEXICON: LazyLock<Vec<(String, Vec<String>)>> = LazyLock::new(|| {
 struct Senders {
     services: Vec<String>,
     automated: Vec<String>,
+    freemail: Vec<String>,
+    newsletters: Vec<String>,
+    forums: Vec<String>,
 }
 static SENDERS: LazyLock<Senders> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../../models/categories/senders.json")).expect("senders")
@@ -111,12 +133,15 @@ fn tokens(text: &str) -> Vec<String> {
     out
 }
 
-/// A currency sign beside a digit.
+/// A currency sign beside a digit, allowing one space ("$20", "20€", "20 €", "R$ 49").
 fn priced(text: &[char]) -> bool {
     text.iter().enumerate().any(|(i, c)| {
         CURRENCY.contains(*c)
             && ((i > 0 && text[i - 1].is_ascii_digit())
-                || text.get(i + 1).is_some_and(char::is_ascii_digit))
+                || text.get(i + 1).is_some_and(char::is_ascii_digit)
+                || (i > 1 && text[i - 1] == ' ' && text[i - 2].is_ascii_digit())
+                || (text.get(i + 1) == Some(&' ')
+                    && text.get(i + 2).is_some_and(char::is_ascii_digit)))
     })
 }
 
@@ -126,16 +151,74 @@ fn percent(text: &[char]) -> bool {
         .any(|(i, c)| (*c == '%' || *c == '％') && i > 0 && text[i - 1].is_ascii_digit())
 }
 
-/// A name like a person's: two or three words, each starting with an
-/// uppercase letter, without digits or an "@".
+fn has_hash_num(text: &[char]) -> bool {
+    text.iter()
+        .enumerate()
+        .any(|(i, c)| (*c == '#' || *c == '№') && text.get(i + 1).is_some_and(char::is_ascii_digit))
+}
+
+/// A name like a person's: two or three capitalized words (allowing lowercase
+/// particles like "de" or "van"), without digits, "@", or role markers.
 fn person(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    if name.contains('@')
+        || name.chars().any(|c| c.is_ascii_digit())
+        || lower.contains(" via ")
+        || lower.contains(" at ")
+        || lower.contains(" from ")
+    {
+        return false;
+    }
     let parts: Vec<&str> = name.split_whitespace().collect();
-    (2..=3).contains(&parts.len())
-        && !name.contains('@')
-        && !name.chars().any(|c| c.is_ascii_digit())
-        && parts
-            .iter()
-            .all(|p| p.chars().next().is_some_and(char::is_uppercase))
+    if !(2..=4).contains(&parts.len()) {
+        return false;
+    }
+    if !(parts[0].chars().next().is_some_and(char::is_uppercase)
+        && parts[parts.len() - 1]
+            .chars()
+            .next()
+            .is_some_and(char::is_uppercase))
+    {
+        return false;
+    }
+    let mut non_particle = 0usize;
+    for p in parts {
+        if p.chars().next().is_some_and(char::is_uppercase) {
+            non_particle += 1;
+        } else if NAME_PARTICLES.contains(&p.to_lowercase().as_str()) {
+            continue;
+        } else {
+            return false;
+        }
+    }
+    (2..=3).contains(&non_particle)
+}
+
+fn domain_matches(domain: &str, patterns: &[String]) -> bool {
+    !domain.is_empty()
+        && patterns.iter().any(|pat| {
+            domain == pat
+                || domain
+                    .strip_suffix(pat.as_str())
+                    .is_some_and(|rest| rest.ends_with('.'))
+        })
+}
+
+fn strip_subject_prefixes(mut s: &str) -> &str {
+    loop {
+        s = s.trim_start();
+        let mut matched = false;
+        for p in REPLY_PREFIXES.iter().chain(&FWD_PREFIXES) {
+            if let Some(rest) = s.strip_prefix(p) {
+                s = rest;
+                matched = true;
+                break;
+            }
+        }
+        if !matched {
+            return s;
+        }
+    }
 }
 
 /// The feature strings of a message.
@@ -156,9 +239,21 @@ pub(crate) fn features(i: &Input) -> Vec<String> {
     };
     let lt = take(tokens(&local), LOCAL_TOKENS);
     let mut f: Vec<String> = sw.iter().map(|w| format!("S:{w}")).collect();
+    for w in &sw {
+        if w.chars().count() >= 5 && w.chars().next().is_some_and(char::is_alphabetic) {
+            let p: String = w.chars().take(4).collect();
+            f.push(format!("SP:{p}"));
+        }
+    }
     f.extend(sw.windows(2).map(|p| format!("SB:{}_{}", p[0], p[1])));
     f.extend(pw.iter().map(|w| format!("P:{w}")));
     let pp = &pw[..pw.len().min(PREVIEW_PAIRS)];
+    for w in pp {
+        if w.chars().count() >= 5 && w.chars().next().is_some_and(char::is_alphabetic) {
+            let p: String = w.chars().take(4).collect();
+            f.push(format!("PP:{p}"));
+        }
+    }
     f.extend(pp.windows(2).map(|p| format!("PB:{}_{}", p[0], p[1])));
     f.extend(nw.iter().map(|w| format!("N:{w}")));
     f.extend(lt.iter().map(|t| format!("L:{t}")));
@@ -166,17 +261,33 @@ pub(crate) fn features(i: &Input) -> Vec<String> {
         f.push(format!("LW:{first}"));
     }
     let labels: Vec<&str> = domain.split('.').filter(|l| !l.is_empty()).collect();
+    let mut reg_label = "";
     if labels.len() >= 2 {
-        let (name_label, tld) = (labels[labels.len() - 2], labels[labels.len() - 1]);
-        f.push(format!("D:{name_label}"));
+        let (tld, subs) = if labels.len() >= 3
+            && labels[labels.len() - 1].chars().count() == 2
+            && TWO_PART_SLDS.contains(&labels[labels.len() - 2])
+        {
+            reg_label = labels[labels.len() - 3];
+            (
+                format!("{}.{}", labels[labels.len() - 2], labels[labels.len() - 1]),
+                &labels[..labels.len() - 3],
+            )
+        } else {
+            reg_label = labels[labels.len() - 2];
+            (
+                labels[labels.len() - 1].to_owned(),
+                &labels[..labels.len() - 2],
+            )
+        };
+        f.push(format!("D:{reg_label}"));
         f.push(format!("DT:{tld}"));
-        f.push(format!("R:{name_label}.{tld}"));
-        for sub in &labels[..labels.len() - 2] {
+        f.push(format!("R:{reg_label}.{tld}"));
+        for sub in subs {
             if let Some(t) = tokens(sub).into_iter().next() {
                 f.push(format!("DS:{t}"));
             }
         }
-        f.push(format!("sub:{}", (labels.len() - 2).min(2)));
+        f.push(format!("sub:{}", subs.len().min(2)));
     }
     let text = format!("{}\n{preview}", i.subject);
     f.extend(
@@ -190,7 +301,8 @@ pub(crate) fn features(i: &Input) -> Vec<String> {
             .map(|c| format!("CS:{c}")),
     );
     let unsub = i.unsubscribe.to_lowercase();
-    if !i.unsubscribe.trim().is_empty() {
+    let has_unsub = !i.unsubscribe.trim().is_empty();
+    if has_unsub {
         f.push("unsub".into());
         if unsub.contains("mailto:") {
             f.push("unsub:mailto".into());
@@ -206,10 +318,19 @@ pub(crate) fn features(i: &Input) -> Vec<String> {
     {
         f.push("esp".into());
     }
+    if domain_matches(&domain, &SENDERS.freemail) {
+        f.push("freemail".into());
+    }
+    if domain_matches(&domain, &SENDERS.newsletters) {
+        f.push("nlhost".into());
+    }
+    let lower_list = i.list_id.to_lowercase();
+    if domain_matches(&domain, &SENDERS.forums) || domain_matches(&lower_list, &SENDERS.forums) {
+        f.push("forumhost".into());
+    }
     if !i.list_id.is_empty() {
         f.push("listid".into());
-        let lower = i.list_id.to_lowercase();
-        let parts: Vec<&str> = lower.split('.').collect();
+        let parts: Vec<&str> = lower_list.split('.').collect();
         for l in &parts[..parts.len() - 1] {
             if let Some(t) = tokens(l).into_iter().next() {
                 f.push(format!("LI:{t}"));
@@ -218,6 +339,9 @@ pub(crate) fn features(i: &Input) -> Vec<String> {
     }
     if i.list_post {
         f.push("listpost".into());
+    }
+    if !has_unsub && i.list_id.is_empty() && !i.list_post {
+        f.push("noheaders".into());
     }
     let squeezed: String = local.chars().filter(char::is_ascii_alphanumeric).collect();
     if SENDERS
@@ -234,15 +358,37 @@ pub(crate) fn features(i: &Input) -> Vec<String> {
     if priced(&chars) {
         f.push("money".into());
     }
+    if has_hash_num(&chars) {
+        f.push("hashnum".into());
+    }
     if PROMO_EMOJI.chars().any(|e| i.subject.contains(e)) {
         f.push("emoji".into());
+    }
+    if TRAVEL_EMOJI.chars().any(|e| i.subject.contains(e)) {
+        f.push("temoji".into());
     }
     let s = i.subject.trim().to_lowercase();
     if REPLY_PREFIXES.iter().any(|p| s.starts_with(p)) {
         f.push("re".into());
     }
-    if s.starts_with('[') && s.contains(']') {
-        f.push("tag".into());
+    if FWD_PREFIXES.iter().any(|p| s.starts_with(p)) {
+        f.push("fwd".into());
+    }
+    let stripped = strip_subject_prefixes(&s);
+    if let Some(rest) = stripped.strip_prefix('[')
+        && let Some(end) = rest.find(']')
+    {
+        if rest[..end].contains('/') {
+            f.push("repotag".into());
+        } else {
+            f.push("tag".into());
+        }
+    }
+    if i.subject.contains(['?', '？', '؟']) {
+        f.push("qmark".into());
+    }
+    if i.subject.contains(['!', '！']) {
+        f.push("exclam".into());
     }
     if i.subject
         .split_whitespace()
@@ -252,11 +398,7 @@ pub(crate) fn features(i: &Input) -> Vec<String> {
     }
     let digits = i.subject.chars().filter(char::is_ascii_digit).count();
     f.push(format!("digits:{}", digits.min(9) / 3));
-    let brand = if labels.len() >= 2 {
-        labels[labels.len() - 2].replace('-', "")
-    } else {
-        String::new()
-    };
+    let brand = reg_label.replace('-', "");
     let squashed: String = name.to_lowercase().split_whitespace().collect();
     if brand.chars().count() >= 3
         && !squashed.is_empty()
@@ -264,14 +406,26 @@ pub(crate) fn features(i: &Input) -> Vec<String> {
     {
         f.push("brand".into());
     }
+    let lower_name = name.to_lowercase();
+    if lower_name.contains(" via ") {
+        f.push("via".into());
+    }
     if person(name) {
         f.push("person".into());
     }
-    let lower_name = name.to_lowercase();
     if name.is_empty() || lower_name == address || lower_name == local {
         f.push("noname".into());
     }
+    let lower_prev = preview.to_lowercase();
+    if preview.trim().is_empty() {
+        f.push("noprev".into());
+    } else if lower_prev.trim_start().starts_with('>')
+        || QUOTE_MARKERS.iter().any(|m| lower_prev.contains(m))
+    {
+        f.push("quoted".into());
+    }
     f.push(format!("slen:{}", (sw.len() / 4).min(4)));
+    f.push(format!("plen:{}", (pw.len() / 10).min(4)));
     f
 }
 

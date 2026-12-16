@@ -66,6 +66,8 @@ pub(super) struct Note<'a> {
     /// What its actions act on (`Target`'s JSON), handed back with the
     /// action's key; empty for a notification no click is heard on.
     pub target: String,
+    /// A picture shown with it (the sender's), a file.
+    pub image: Option<&'a std::path::Path>,
 }
 
 /// Something a notification's server said of it.
@@ -313,6 +315,14 @@ impl Notifier {
             Sound::Silent => {
                 hints.insert("suppress-sound", Value::from(true));
             }
+        }
+        // The specification's `image-path`: a file's URI.
+        let image = note
+            .image
+            .and_then(|p| url::Url::from_file_path(p).ok())
+            .map(String::from);
+        if let Some(image) = &image {
+            hints.insert("image-path", Value::from(image.as_str()));
         }
         // A click is only heard with a target to open.
         let actions: Vec<&str> = if note.target.is_empty() {
@@ -585,6 +595,7 @@ mod tests {
                     sound: Sound::Silent,
                     actions: &[("default", "Open"), ("trash", "Delete")],
                     target: format!("target-{i}"),
+                    image: None,
                 },
                 record,
             )

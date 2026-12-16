@@ -3859,6 +3859,7 @@ fn jmap_calendars_contacts_and_held_messages() -> Result<()> {
         "@type": "Event", "id": "E0", "uid": "dentist@x", "title": "Dentist",
         "start": "2099-11-24T10:00:00", "timeZone": "Europe/Berlin", "duration": "PT1H",
         "calendarIds": { "c1": true },
+        "alerts": { "ten": { "@type": "Alert", "trigger": { "@type": "OffsetTrigger", "offset": "-PT10M" } } },
     }));
     fixture.cards.push(json!({
         "@type": "Card", "id": "K0", "uid": "bo", "name": { "full": "Bo Lindqvist" },
@@ -3892,6 +3893,31 @@ fn jmap_calendars_contacts_and_held_messages() -> Result<()> {
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].event.summary, "Dentist");
     assert_eq!(events[0].href, "jmap:E0");
+    // Its reminder dismissed (RFC 8984 §4.5.2): `acknowledged` on its
+    // alert, by the alert's key.
+    let dentist = &events[0].event;
+    assert_eq!(dentist.alarm_state(600).unwrap().uid, "ten");
+    b.dismiss_reminder(&crate::manage::backend::calendar::reminders::ReminderRef {
+        uid: "dentist@x".into(),
+        start: dentist.start,
+        end: dentist.end,
+        fires: dentist.start - 600,
+        alarm: "ten".into(),
+        ..Default::default()
+    })?;
+    {
+        let s = server.lock().unwrap();
+        let e = s.events.iter().find(|e| e["id"] == "E0").unwrap();
+        assert!(e["alerts"]["ten"]["acknowledged"].is_string(), "{e}");
+    }
+    assert!(
+        b.calendar_events()[0]
+            .event
+            .alarm_state(600)
+            .unwrap()
+            .acknowledged
+            .is_some()
+    );
     let mut lunch = crate::sync::ical::Event {
         summary: "Lunch".into(),
         start: 4_100_000_000,
@@ -4271,8 +4297,34 @@ fn jmap_tasks_follow_changes_repeat_remind_and_notify() -> Result<()> {
     // The task alert an hour before it's due, half an hour ago: a reminder.
     let reminders = b.due_reminders(now);
     assert!(
-        reminders.iter().any(|(e, _)| e.summary == "Taxes"),
+        reminders.iter().any(|r| r.event.summary == "Taxes"),
         "{reminders:?}"
+    );
+    // Snoozed from its notification (RFC 9074 §7, draft-ietf-jmap-tasks
+    // §5): the alert dismissed on the server, a snooze of it added.
+    let taxes = reminders
+        .iter()
+        .find(|r| r.event.summary == "Taxes")
+        .unwrap()
+        .reminder
+        .clone();
+    b.snooze_reminder(&taxes, now + 600)?;
+    {
+        let s = server.lock().unwrap();
+        let t = s.tasks.iter().find(|t| t["id"] == "T1").unwrap();
+        let alerts = t["alerts"].as_object().unwrap();
+        assert!(alerts["a1"]["acknowledged"].is_string(), "{alerts:?}");
+        let snooze = alerts
+            .values()
+            .find(|a| a["relatedTo"]["a1"].is_object())
+            .unwrap();
+        assert_eq!(snooze["trigger"]["@type"], "AbsoluteTrigger");
+    }
+    // It goes off again then, not before.
+    assert!(
+        !b.due_reminders(now + 60)
+            .iter()
+            .any(|r| r.event.summary == "Taxes")
     );
     // Changed on the server: read by Task/changes, not all again.
     {

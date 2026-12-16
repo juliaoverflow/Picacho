@@ -228,16 +228,16 @@ fn file_names_tell_nothing_and_are_the_same_everywhere() {
 fn proton_tasks_live_in_proton_drive_once_turned_on() -> Result<()> {
     let (b, drive, path) = setup()?;
     // Off until turned on: nowhere to put a task.
-    assert_eq!(b.proton_task_sources(), [""]);
-    assert!(!b.proton_tasks(""));
+    assert_eq!(b.drive_task_sources(), [""]);
+    assert!(!b.drive_tasks(""));
     assert!(b.task_calendar().is_none());
     assert!(b.task_list_sources().is_empty());
     assert!(b.create_task_list("", "Errands").is_err());
     assert!(drive.folders(Area::Tasks)?.is_empty());
 
     // On: a first list, where Drive has none.
-    b.set_proton_tasks("", true)?;
-    assert!(b.proton_tasks(""));
+    b.set_drive_tasks("", true)?;
+    assert!(b.drive_tasks(""));
     let first = drive
         .folder_named(Area::Tasks, "Tasks")
         .expect("a first list");
@@ -317,8 +317,8 @@ fn proton_tasks_live_in_proton_drive_once_turned_on() -> Result<()> {
 
     // Off: the lists and tasks leave this device; Drive keeps them.
     b.add_task("Water plants", 0)?;
-    b.set_proton_tasks("", false)?;
-    assert!(!b.proton_tasks(""));
+    b.set_drive_tasks("", false)?;
+    assert!(!b.drive_tasks(""));
     assert!(b.task_lists().is_empty());
     assert!(b.calendar_tasks().is_empty());
     assert!(
@@ -328,6 +328,57 @@ fn proton_tasks_live_in_proton_drive_once_turned_on() -> Result<()> {
     );
     assert!(b.add_task("Anything", 0).is_err());
     assert_eq!(drive.files_in(&first).len(), 2);
+    let _ = std::fs::remove_dir_all(path);
+    Ok(())
+}
+
+/// Tuta has no tasks either: a Tuta account's are kept in its Tuta Drive
+/// as Proton's are in Proton Drive, off until turned on; its calendar
+/// source keeps events as before.
+#[test]
+fn tuta_tasks_live_in_tuta_drive_once_turned_on() -> Result<()> {
+    let path = std::env::temp_dir().join(format!("picacho-tuta-pim-{}", uuid::Uuid::new_v4()));
+    let store =
+        Store::open_with_keys(&path, Arc::new(crate::manage::vault::MemoryKeys::default()))?;
+    let b = Backend::new(Arc::new(store));
+    let mut a = Account::new(Provider::Tuta);
+    a.id = "tuta1".into();
+    a.email = "ana@tuta.com".into();
+    b.store.save_account(&a)?;
+    b.start_source(&caldav::Server {
+        url: "https://app.tuta.com".into(),
+        user: a.email.clone(),
+        tuta_account: a.id.clone(),
+        ..Default::default()
+    })?;
+    let drive = Arc::new(FakeDrive::default());
+    *b.test_drive.lock().unwrap() = Some(drive.clone());
+
+    assert_eq!(b.drive_task_sources(), [""]);
+    assert!(!b.drive_tasks(""));
+    let off = b.add_task("Anything", 0).unwrap_err().to_string();
+    assert!(!off.contains("Proton"), "{off}");
+
+    b.set_drive_tasks("", true)?;
+    assert!(b.drive_tasks(""));
+    let first = drive
+        .folder_named(Area::Tasks, "Tasks")
+        .expect("a first list");
+    assert_eq!(b.sync_tasks()?, 0);
+    assert_eq!(b.task_lists()[0].href, format!("pdrive:{first}"));
+    let added = b.add_task("Renew passport", 0)?;
+    let files = drive.files_in(&first);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].1, item_name(&added.event.uid));
+    assert!(drive.text(&files[0].0).contains("SUMMARY:Renew passport"));
+    assert_eq!(b.sync_tasks()?, 1);
+    b.complete_task(&added.event.uid, true)?;
+    assert!(drive.text(&files[0].0).contains("STATUS:COMPLETED"));
+    assert_eq!(b.sync_tasks()?, 0);
+
+    b.set_drive_tasks("", false)?;
+    assert!(b.task_lists().is_empty() && b.calendar_tasks().is_empty());
+    assert_eq!(drive.files_in(&first).len(), 1, "Drive keeps them");
     let _ = std::fs::remove_dir_all(path);
     Ok(())
 }
@@ -426,7 +477,7 @@ fn apps_on_this_device_read_and_write_proton_tasks_over_caldav() -> Result<()> {
     use crate::sync::dav_server::{self as dav, http::Gate};
     let (b, drive, path) = setup()?;
     let b = Arc::new(b);
-    b.set_proton_tasks("", true)?;
+    b.set_drive_tasks("", true)?;
     b.sync_tasks()?;
     let list = drive.folder_named(Area::Tasks, "Tasks").unwrap();
     b.add_task("Buy stamps", 0)?;
@@ -537,7 +588,7 @@ fn real_dav_clients_sync_with_it() -> Result<()> {
     let command = std::env::var("PICACHO_DAV_CLIENTS").expect("PICACHO_DAV_CLIENTS");
     let (b, drive, path) = setup()?;
     let b = Arc::new(b);
-    b.set_proton_tasks("", true)?;
+    b.set_drive_tasks("", true)?;
     b.sync_tasks()?;
     b.set_dav_enabled(true)?;
     for o in b.dav_offered() {

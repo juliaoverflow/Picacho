@@ -4,7 +4,7 @@
 //! `snap <name> <window-number>` saves `<dir>/<name>.png` of this window,
 //! `size <w> <h>`, `syncing` (toggles the sync spinner), `action <name>`, `select <index>`, `scroll <index>`,
 //! `drag <sidebar|reader> <from-x> <to-x>`, `log <name>`,
-//! `rscroll <y|end>`, `mouse <move|down|up|click|dclick|rclick|drag> <x> <y>` (window coordinates)
+//! `rscroll <y|end>`, `sscroll <y|end>` (Settings), `mouse <move|down|up|click|dclick|rclick|drag> <x> <y>` (window coordinates)
 //! and `eml <path>` (opens a message file at the top of the list). End a line with
 //! ` &` to run the next one without waiting. Capturing its own window needs no
 //! screen-recording permission. Release builds do not include this module.
@@ -125,6 +125,15 @@ fn run(
                 this.reader_scroll.set_offset(point(px(0.), px(-number(1))));
             }
         }
+        Some("sscroll") => {
+            // Scrolls the Settings page; `end` goes to the bottom.
+            if words.get(1) == Some(&"end") {
+                this.settings_scroll.scroll_to_bottom();
+            } else {
+                this.settings_scroll
+                    .set_offset(point(px(0.), px(-number(1))));
+            }
+        }
         Some("drag") => {
             let pane = if words.get(1) == Some(&"reader") {
                 Pane::Reader
@@ -163,6 +172,13 @@ fn run(
                 Some("calendar") => Action::SettingsPage(Page::Calendar),
                 Some("encryption") => Action::SettingsPage(Page::Encryption),
                 Some("privacy") => Action::SettingsPage(Page::Privacy),
+                Some("sendericons") => {
+                    use crate::manage::sender_pictures::Source;
+                    Action::SetSenderPictures(
+                        Source::Icon,
+                        !this.senders.on.contains(&Source::Icon),
+                    )
+                }
                 Some("network") => Action::SettingsPage(Page::Network),
                 Some("translation") => Action::SettingsPage(Page::Translation),
                 Some("developer") => Action::SettingsPage(Page::Developer),
@@ -191,6 +207,7 @@ fn run(
                     None => return,
                 },
                 Some("theme") => Action::Theme,
+                Some("theme-editor") => Action::CustomTheme(super::theme_editor::ThemeAction::New),
                 Some("light") => Action::SetAppearance(Appearance::Light),
                 Some("dark") => Action::SetAppearance(Appearance::Dark),
                 Some("accent") => {

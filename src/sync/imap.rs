@@ -139,12 +139,13 @@ pub(crate) fn imap_login_interruptible(
         upgrade,
         socket,
     );
-    let mut stream = ImapStream::new(secured.map_err(|e| {
+    let secured = secured.map_err(|e| {
         anyhow::anyhow!(t!(
             "sync-imap-imap-tls-handshake-failed",
             error = e.to_string()
         ))
-    })?);
+    })?;
+    let mut stream = ImapStream::new(secured, &a.incoming_host, a.incoming_port);
     let compressing = stream.compression_switch();
     let interrupter = stream.interrupter()?;
     let tap = stream.tap();
@@ -534,15 +535,13 @@ fn authenticate(
 /// new connection would: what the server offers now (CAPABILITY, which
 /// may differ once signed out), the same choice of mechanism
 /// (`password_sign_in`), SASL-IR where offered, and the connection's own
-/// channel binding for SCRAM-PLUS and NTLM; acting as `authzid` where it
-/// isn't empty.
+/// server and channel binding for SCRAM-PLUS and NTLM; acting as
+/// `authzid` where it isn't empty.
 pub(crate) fn sign_in_session(
     session: &mut ImapSession,
     user: &str,
     authzid: &str,
     password: &str,
-    host: &str,
-    port: u16,
 ) -> Result<()> {
     let caps: Vec<String> = session
         .capabilities()?
@@ -554,6 +553,11 @@ pub(crate) fn sign_in_session(
         })
         .collect();
     let binding = session.get_ref().binding();
+    // The server signed in to, a login referral's where one was followed:
+    // NTLM's target, not the account's setting.
+    let (host, port) = session.get_ref().server();
+    let (host, port) = (host.to_owned(), port);
+    let host = host.as_str();
     let sign_in = password_sign_in(user, &caps, !binding.is_empty(), !authzid.is_empty())
         .with_context(|| {
             if authzid.is_empty() {
@@ -1878,7 +1882,7 @@ fn starttls(socket: &mut Wire) -> Result<()> {
 /// how urgent it is (`mime::PRIORITY_HEADERS`), for sorting by priority.
 /// The spam filter's headers (`junk::headers::NAMES`) give the server's
 /// verdict, for the junk filter's trust rules, before the body downloads.
-pub(crate) const LIST_HEADERS: &str = "BODY.PEEK[HEADER.FIELDS (FROM REPLY-TO TO CC BCC SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO CONTENT-TYPE LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST DISPOSITION-NOTIFICATION-TO LIST-ID LIST-HELP LIST-SUBSCRIBE LIST-POST LIST-OWNER LIST-ARCHIVE AUTO-SUBMITTED X-AUTOREPLY X-AUTORESPOND PRECEDENCE X-PRIORITY IMPORTANCE PRIORITY X-MSMAIL-PRIORITY MT-PRIORITY DELIVERED-TO DOWNGRADED-MESSAGE-ID DOWNGRADED-IN-REPLY-TO DOWNGRADED-REFERENCES X-SPAM-STATUS X-SPAM-FLAG X-SPAM-SCORE X-SPAM-LEVEL X-SPAM X-SPAMD-RESULT X-RSPAMD-SCORE X-RSPAMD-ACTION X-MS-EXCHANGE-ORGANIZATION-SCL X-FOREFRONT-ANTISPAM-REPORT X-SPAM-VERDICT)]";
+pub(crate) const LIST_HEADERS: &str = "BODY.PEEK[HEADER.FIELDS (FROM REPLY-TO TO CC BCC SUBJECT DATE MESSAGE-ID REFERENCES IN-REPLY-TO CONTENT-TYPE LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST DISPOSITION-NOTIFICATION-TO LIST-ID LIST-HELP LIST-SUBSCRIBE LIST-POST LIST-OWNER LIST-ARCHIVE AUTO-SUBMITTED X-AUTOREPLY X-AUTORESPOND PRECEDENCE X-PRIORITY IMPORTANCE PRIORITY X-MSMAIL-PRIORITY MT-PRIORITY DELIVERED-TO DOWNGRADED-MESSAGE-ID DOWNGRADED-IN-REPLY-TO DOWNGRADED-REFERENCES X-SPAM-STATUS X-SPAM-FLAG X-SPAM-SCORE X-SPAM-LEVEL X-SPAM X-SPAMD-RESULT X-RSPAMD-SCORE X-RSPAMD-ACTION X-MS-EXCHANGE-ORGANIZATION-SCL X-FOREFRONT-ANTISPAM-REPORT X-SPAM-VERDICT AUTHENTICATION-RESULTS)]";
 
 /// Extensions beyond IMAP4rev1 that the app uses where a server has them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

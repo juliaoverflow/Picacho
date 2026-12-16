@@ -1,0 +1,163 @@
+//! A Tuta account's security from Settings (`sync::tuta::security`): its
+//! sessions (others ended), second factors (an authenticator app added,
+//! any removed), the recovery code (shown, or made new) and the key
+//! rotations Tuta scheduled (run once a session from the inbox's check,
+//! or from Settings).
+//!
+//! The password Settings asks for is checked against the session's key and
+//! used for that one request; the recovery code comes back to the window
+//! to be shown, never stored. A new authenticator's secret is held by the
+//! window between showing it and the code that confirms it.
+//!
+//! Key verification (`sync::tuta::verification`): the account's own
+//! identity key (fingerprint and QR code), contacts' keys verified by
+//! fingerprint or QR code, changed keys found and accepted. The trust kept
+//! goes to the keychain with the session (`with_tuta`). A mail's
+//! `encryption_auth` says whether TutaCrypt proved its sender.
+use super::*;
+use crate::manage::model::EncryptionAuth;
+pub use crate::sync::tuta::security::{Enrolment, FactorKind, Rotated, Security};
+pub use crate::sync::tuta::verification::{
+    ContactKey, OwnKey, Scanned, Trust, TrustedContact, shown_fingerprint,
+};
+use safe_email_bridge::ids::IdTuple;
+use zeroize::Zeroizing;
+
+impl Backend {
+    fn tuta_secured<T>(
+        &self,
+        a: &Account,
+        work: impl FnOnce(&crate::sync::tuta::Session) -> Result<T>,
+    ) -> Result<T> {
+        ensure!(a.tuta(), t!("manage-tuta-not-tuta"));
+        self.with_tuta_locked(a, work)
+    }
+    /// What Settings shows of the account's security.
+    pub fn tuta_security(&self, a: &Account) -> Result<Security> {
+        self.tuta_secured(a, |s| s.security())
+    }
+    /// Ends another of the account's sessions.
+    pub fn tuta_close_session(&self, a: &Account, id: &IdTuple) -> Result<()> {
+        self.tuta_secured(a, |s| s.close_session(id))
+    }
+    /// Ends every session but Picacho's; how many.
+    pub fn tuta_close_other_sessions(&self, a: &Account) -> Result<usize> {
+        self.tuta_secured(a, |s| s.close_other_sessions())
+    }
+    /// A new secret for an authenticator app.
+    pub fn tuta_begin_authenticator(&self, a: &Account) -> Result<Enrolment> {
+        self.tuta_secured(a, |s| Ok(s.begin_authenticator()))
+    }
+    /// Adds the authenticator once a code from it matches.
+    pub fn tuta_add_authenticator(
+        &self,
+        a: &Account,
+        name: &str,
+        enrolment: &Enrolment,
+        code: &str,
+    ) -> Result<()> {
+        self.tuta_secured(a, |s| s.add_authenticator(name, enrolment, code))
+    }
+    pub fn tuta_remove_factor(&self, a: &Account, id: &IdTuple, password: &str) -> Result<()> {
+        self.tuta_secured(a, |s| s.remove_factor(id, password))
+    }
+    /// The recovery code (`renew`: a new one, the old one stops working).
+    pub fn tuta_recovery_code(
+        &self,
+        a: &Account,
+        password: &str,
+        renew: bool,
+    ) -> Result<Zeroizing<String>> {
+        self.tuta_secured(a, |s| {
+            if renew {
+                s.new_recovery_code(password)
+            } else {
+                s.recovery_code(password)
+            }
+        })
+    }
+    /// Runs the key rotations Tuta scheduled now.
+    pub fn tuta_rotate_keys(&self, a: &Account) -> Result<Rotated> {
+        self.tuta_secured(a, |s| s.rotate_keys())
+    }
+    /// The account's identity key; `None` where it has none yet.
+    pub fn tuta_own_key(&self, a: &Account) -> Result<Option<OwnKey>> {
+        self.tuta_secured(a, |s| s.own_identity_key(&a.email))
+    }
+    /// Makes the account's identity key.
+    pub fn tuta_create_own_key(&self, a: &Account) -> Result<OwnKey> {
+        self.tuta_secured(a, |s| s.create_identity_key(&a.email))
+    }
+    /// Contacts' keys trusted on this device, changed ones first.
+    pub fn tuta_trusted_contacts(&self, a: &Account) -> Result<Vec<TrustedContact>> {
+        self.tuta_secured(a, |s| Ok(s.trusted_contacts()))
+    }
+    /// Checks every trusted contact's key with Tuta.
+    pub fn tuta_check_contacts(&self, a: &Account) -> Result<Vec<TrustedContact>> {
+        self.tuta_secured(a, |s| s.check_trusted_contacts())
+    }
+    /// A contact's key at Tuta, beside the one trusted here.
+    pub fn tuta_contact_key(&self, a: &Account, address: &str) -> Result<ContactKey> {
+        self.tuta_secured(a, |s| s.contact_key(address))
+    }
+    /// Verifies a contact's key, compared by its fingerprint.
+    pub fn tuta_verify_contact(&self, a: &Account, address: &str, fingerprint: &str) -> Result<()> {
+        self.tuta_secured(a, |s| s.verify_contact(address, fingerprint))
+    }
+    /// Takes Tuta's new key for each of `addresses`.
+    pub fn tuta_accept_keys(&self, a: &Account, addresses: &[String]) -> Result<()> {
+        self.tuta_secured(a, |s| {
+            addresses
+                .iter()
+                .take(crate::sync::tuta::verification::MAX_LISTED)
+                .try_for_each(|address| s.accept_new_key(address))
+        })
+    }
+    pub fn tuta_forget_contact_key(&self, a: &Account, address: &str) -> Result<()> {
+        self.tuta_secured(a, |s| s.forget_contact_key(address))
+    }
+    /// Checks a contact's key QR code, as read by a QR reader.
+    pub fn tuta_scan_key_code(&self, a: &Account, text: &str) -> Result<Scanned> {
+        self.tuta_secured(a, |s| s.scan_key_code(text))
+    }
+    /// The recipients of `addresses` whose keys changed since trusted, as
+    /// the composer warns of them.
+    pub fn tuta_key_changes(&self, a: &Account, addresses: &[String]) -> Result<Vec<String>> {
+        self.tuta_secured(a, |s| s.key_changes(addresses))
+    }
+}
+
+/// What Tuta's `encryptionAuthStatus` says of a mail's sender (§7.8.6).
+/// TutaCrypt mail from outside Tuta (`confidential` off) is encrypted by
+/// Tuta's own system sender, so its proving that says nothing of the
+/// person: only a failure is kept for it.
+pub fn encryption_auth(status: Option<u64>, confidential: bool) -> Option<EncryptionAuth> {
+    use safe_email_bridge::mail::EncryptionAuthStatus as S;
+    match status? {
+        s if s == S::HybridAuthenticationSucceeded as u64 && confidential => {
+            Some(EncryptionAuth::Verified)
+        }
+        s if s == S::HybridAuthenticationFailed as u64 => Some(EncryptionAuth::Failed),
+        s if s == S::RsaDespitePq as u64 && confidential => Some(EncryptionAuth::Downgraded),
+        _ => None,
+    }
+}
+
+/// A recovery code as shown: groups of four hex digits, eight a line.
+pub fn shown_recovery_code(code: &str) -> Zeroizing<String> {
+    // Written straight into one buffer, so no copy is left unzeroed.
+    let mut out = Zeroizing::new(String::with_capacity(code.len() * 5 / 4 + 1));
+    for (i, c) in code.chars().filter(|c| !c.is_whitespace()).enumerate() {
+        if i > 0 && i % 32 == 0 {
+            out.push('\n');
+        } else if i > 0 && i % 4 == 0 {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[cfg(test)]
+#[path = "tuta_security_tests.rs"]
+mod tests;

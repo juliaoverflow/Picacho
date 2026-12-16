@@ -105,10 +105,11 @@ fn build(
                                 generation: usual_generation,
                                 source,
                                 in_handshake: true,
-                                route,
+                                route: route.clone(),
                             })),
                             refusal: None,
                             notes: noted.then_some(Notes { client_certificate }),
+                            dane: exceptions.then(|| route.clone()),
                         })
                 }
                 // Never quietly without it: every connection fails instead.
@@ -125,10 +126,11 @@ fn build(
                         generation: usual_generation,
                         source,
                         in_handshake: false,
-                        route,
+                        route: route.clone(),
                     })),
                     refusal: None,
                     notes: noted.then_some(Notes { client_certificate }),
+                    dane: exceptions.then(|| route.clone()),
                 });
         }
     }
@@ -137,6 +139,7 @@ fn build(
             verifier: None,
             refusal: None,
             notes: noted.then_some(Notes { client_certificate }),
+            dane: exceptions.then_some(route),
         })
 }
 
@@ -149,6 +152,7 @@ fn refusing(
         verifier: None,
         refusal: Some(Arc::from(error)),
         notes: None,
+        dane: None,
     })
 }
 
@@ -424,6 +428,10 @@ struct TrustLayer {
     /// Its connections' handshakes are noted (`health`); `None`: they
     /// aren't.
     notes: Option<Notes>,
+    /// Its connections are held to their servers' DANE records (the
+    /// account's own servers), looked up by this route; `None`: they
+    /// aren't (servers others name).
+    dane: Option<crate::sync::proxy::Route>,
 }
 
 impl<S> tower_layer::Layer<S> for TrustLayer {
@@ -434,6 +442,7 @@ impl<S> tower_layer::Layer<S> for TrustLayer {
             verifier: self.verifier.clone(),
             refusal: self.refusal.clone(),
             notes: self.notes,
+            dane: self.dane.clone(),
         }
     }
 }
@@ -444,6 +453,57 @@ struct TrustService<S> {
     verifier: Option<Arc<Verifier>>,
     refusal: Option<Arc<str>>,
     notes: Option<Notes>,
+    dane: Option<crate::sync::proxy::Route>,
+}
+
+/// What `host`:`port`'s DANE records ask of a web connection, looked up
+/// off the client's runtime (the lookup blocks), by `route`.
+async fn dane_policy(
+    route: crate::sync::proxy::Route,
+    host: &str,
+    port: u16,
+) -> crate::sync::dane::Policy {
+    let host = normalize_host(host);
+    tokio::task::spawn_blocking(move || {
+        let _route = route.enter();
+        crate::sync::dane::policy(&host, port)
+    })
+    .await
+    .unwrap_or(crate::sync::dane::Policy::Usual)
+}
+
+/// The certificates `host`:`port` shows a connection made for them (its
+/// own first), for the authorities a web connection's DANE records name;
+/// empty where none can be made (an HTTPS proxy, which only reqwest
+/// tunnels through). Nothing is sent on it. Blocks.
+fn shown_chain(route: &crate::sync::proxy::Route, host: &str, port: u16) -> Vec<Vec<u8>> {
+    let Ok(wire) = crate::sync::imap::tcp_for(route, crate::sync::proxy::Service::Web, host, port)
+    else {
+        return Vec::new();
+    };
+    let Ok(lenient) = super::unverified() else {
+        return Vec::new();
+    };
+    match lenient.connect(host.trim_matches(['[', ']']), wire) {
+        Ok(secured) => super::peer_chain(&secured),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Whether `chain` matches the DANE records `policy` names (`Usual`:
+/// none to match), `pkix` saying whether it verified as usual.
+fn dane_matches(policy: &crate::sync::dane::Policy, chain: &[Vec<u8>], pkix: bool) -> bool {
+    match policy {
+        crate::sync::dane::Policy::Usual => true,
+        crate::sync::dane::Policy::Bogus => false,
+        crate::sync::dane::Policy::Match { answer, names } => {
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            matches!(
+                crate::sync::dane::verdict(answer, chain, pkix, &names),
+                crate::sync::dane::Verdict::Matched { .. }
+            )
+        }
+    }
 }
 
 /// A TLS version as `health` names it.
@@ -489,6 +549,7 @@ where
         let connecting = self.inner.call(request);
         let verifier = self.verifier.clone();
         let notes = self.notes;
+        let dane = self.dane.clone();
         let started = Instant::now();
         Box::pin(async move {
             let conn = match connecting.await {
@@ -523,7 +584,66 @@ where
             } else {
                 None
             };
+            // The server's DANE records, where they count: its chain must
+            // match one before anything is sent (RFC 6698 §4.1).
+            let policy = match (&dane, &target) {
+                (Some(route), Some((_, host, port))) if https => {
+                    dane_policy(route.clone(), host, *port).await
+                }
+                _ => crate::sync::dane::Policy::Usual,
+            };
+            let mut chain: Vec<Vec<u8>> = info
+                .as_ref()
+                .and_then(|info| info.peer_certificate())
+                .map(<[u8]>::to_vec)
+                .into_iter()
+                .collect();
+            // reqwest gives the server's own certificate alone; where an
+            // authority's record needs the chain to it, the certificates
+            // the server shows another connection go after it. Their
+            // signatures are checked up to the record's authority from
+            // this connection's certificate, so wherever they came from,
+            // only a chain that really leads there matches.
+            if let (
+                crate::sync::dane::Policy::Match { answer, .. },
+                Some(route),
+                Some((_, host, port)),
+            ) = (&policy, &dane, &target)
+                && answer.names_authority()
+                && !chain.is_empty()
+                && !dane_matches(&policy, &chain, true)
+            {
+                let (route, host, port) = (route.clone(), host.clone(), *port);
+                let shown = tokio::task::spawn_blocking(move || shown_chain(&route, &host, port))
+                    .await
+                    .unwrap_or_default();
+                chain.extend(shown.into_iter().skip(1));
+            }
+            // DANE-EE and DANE-TA authenticate the server on their own
+            // (RFC 7671 §5), on a connection whose handshake took whatever
+            // it showed and that no exception decides: no second handshake.
+            let dane_alone = match (&verifier, &target, &policy) {
+                (
+                    Some(v),
+                    Some((_, host, port)),
+                    crate::sync::dane::Policy::Match { answer, .. },
+                ) => {
+                    !v.in_handshake
+                        && answer.authenticates()
+                        && v.source.get().pin(&normalize_host(host), *port).is_none()
+                        && dane_matches(&policy, &chain, false)
+                }
+                _ => false,
+            };
+            // Records nothing shown matches, however it verifies (or
+            // bogus ones): refused without the usual check's second
+            // handshake.
+            let dane_refused = !matches!(policy, crate::sync::dane::Policy::Usual)
+                && !dane_alone
+                && !dane_matches(&policy, &chain, true);
             let checked = match (&verifier, &target) {
+                _ if dane_alone => Ok(false),
+                _ if dane_refused => Ok(false),
                 (None, _) => Ok(false),
                 // Unchecked connections are never handed on.
                 (Some(_), None) => Err(BoxError::from(t!("trust-unknown-destination"))),
@@ -550,6 +670,24 @@ where
                         }
                     }
                 }
+            };
+            // Verified as usual (or by an exception, `true`): then the
+            // records must match too; bogus ones refuse every connection.
+            let checked = match (checked, &target) {
+                (Ok(exception), Some((_, host, port)))
+                    if dane_refused
+                        || (!dane_alone && !dane_matches(&policy, &chain, !exception)) =>
+                {
+                    let bogus = matches!(policy, crate::sync::dane::Policy::Bogus);
+                    let normalized = normalize_host(host);
+                    crate::sync::dane::forget(&normalized, *port);
+                    Err(BoxError::from(TlsError::Dane {
+                        host: normalized,
+                        port: *port,
+                        bogus,
+                    }))
+                }
+                (checked, _) => checked,
             };
             if let (Some(notes), true, Some((_, host, port))) = (notes, https, &target) {
                 match &checked {
