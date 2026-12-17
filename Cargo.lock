@@ -10768,7 +10768,7 @@ dependencies = [
 [[package]]
 name = "protected_email_bridge"
 version = "0.1.0"
-source = "git+https://github.com/pinaltech/Protected-Email-Bridge?rev=c4b573c1fdc9bf2c4187e864a46a0ea5ef5e76dc#c4b573c1fdc9bf2c4187e864a46a0ea5ef5e76dc"
+source = "git+https://github.com/pinaltech/Protected-Email-Bridge?rev=84c72f95df1c8b0023c373fbbe8222852e410433#84c72f95df1c8b0023c373fbbe8222852e410433"
 dependencies = [
  "aes-gcm 0.11.1",
  "argon2 0.6.0",
@@ -11995,6 +11995,7 @@ dependencies = [
 [[package]]
 name = "safe_email_bridge"
 version = "0.1.0"
+source = "git+https://github.com/pinaltech/Protected-Email-Bridge?rev=84c72f95df1c8b0023c373fbbe8222852e410433#84c72f95df1c8b0023c373fbbe8222852e410433"
 dependencies = [
  "aes 0.9.4",
  "aes-gcm 0.11.1",

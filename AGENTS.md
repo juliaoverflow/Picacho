@@ -22,6 +22,10 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked          # slow: run a subset first, e.g. `cargo test --locked i18n::`
 ```
 
+## Our own libraries
+
+`safe_email_bridge` and `protected_email_bridge` (Tuta and Proton) are ours, in `../ProtectedEmailBridge` (`pinaltech/Protected-Email-Bridge`). Change them there, never by patching: commit and push the library, then point both `rev`s in `Cargo.toml` at the new commit. No `[patch]`, path override or vendored copy in Picacho-Patches for them. Picacho-Patches is for third-party crates only.
+
 ## Don't
 
 - Edit `[patch]` or switch path/git deps in `Cargo.toml` unless asked

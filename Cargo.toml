@@ -220,12 +220,12 @@ x509-parser = "0.18"
 # `tls-cipher`: its connection observer (`api::observe`, fed to
 # sync/health.rs for Settings → Developer → Sync Diagnostics) hears each
 # connection's cipher suite through the patched reqwest below.
-protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "c4b573c1fdc9bf2c4187e864a46a0ea5ef5e76dc", features = ["tls-cipher"] }
+protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "84c72f95df1c8b0023c373fbbe8222852e410433", features = ["tls-cipher"] }
 # Tuta Mail through Tuta's API (sync/tuta.rs): sign-in, keys, mail sets,
 # mails, sending. The same repository's other crate; its IMAP/SMTP
 # listeners are not started. `tls-cipher`: its connection observer hears
 # each HTTPS connection's cipher suite through the patched reqwest.
-safe_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "c4b573c1fdc9bf2c4187e864a46a0ea5ef5e76dc", features = ["tls-cipher"] }
+safe_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "84c72f95df1c8b0023c373fbbe8222852e410433", features = ["tls-cipher"] }
 # Picacho's own FCM connection to a self-hosted push relay's Firebase
 # project, where no other push service reaches the device
 # (sync/relay_fcm.rs): the same crate and revision Proton's push uses, with
@@ -865,12 +865,3 @@ boa_parser = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e994
 # Without its unused rodio (patch 0003), whose ALSA link held Picacho's own
 # rodio and cpal back.
 fcm_receiver_rs = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
-
-[patch."https://github.com/pinaltech/Protected-Email-Bridge"]
-# Tuta Drive (sync/tuta/drive.rs): uploads streamed a blob at a time (patch
-# 0002), share links written and read as Tuta's web app does them and read
-# back by their owner (0003), received calendar invitations read in
-# bounded pages and one by its id (0004); 0001 makes the crate build
-# outside its workspace. A path until Picacho-Patches with this folder is
-# pushed; then its rev, as the others'.
-safe_email_bridge = { path = "../Picacho-Patches/safe_email_bridge/crate" }
