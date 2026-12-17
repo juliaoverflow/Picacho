@@ -117,7 +117,7 @@ hmac = "0.13"
 # Tokio runs mail-auth's DNS lookups (hickory) for checking senders.
 # `sync`: the channel that feeds an attachment to Proton Drive's upload
 # (sync/proton/drive.rs) as it is read.
-tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "net", "time"] }
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "net", "time", "io-util"] }
 # IMAP's protocol flows (literals, AUTHENTICATE, IDLE) without I/O, run
 # over Picacho's own stream (sync/imap_session.rs); patched below.
 imap-next = { version = "=0.3.4", default-features = false }
@@ -188,7 +188,8 @@ new_mime_guess = "4"
 # The public suffix list: a trusted link site is never a shared suffix such
 # as blogspot.com, whose subdomains belong to different people.
 psl = "2"
-native-tls = "0.2"
+# `alpn`: web clients offer HTTP/2 (`trust::web_connector`).
+native-tls = { version = "0.2", features = ["alpn"] }
 open = "5"
 pgp = "0.22"
 # S/MIME (manage/smime.rs): PKCS#7 and PKCS#12, from the OpenSSL already
@@ -219,12 +220,12 @@ x509-parser = "0.18"
 # `tls-cipher`: its connection observer (`api::observe`, fed to
 # sync/health.rs for Settings → Developer → Sync Diagnostics) hears each
 # connection's cipher suite through the patched reqwest below.
-protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "44e6f0850cd615e4147d36df1c48410743c8b40f", features = ["tls-cipher"] }
+protected_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "c4b573c1fdc9bf2c4187e864a46a0ea5ef5e76dc", features = ["tls-cipher"] }
 # Tuta Mail through Tuta's API (sync/tuta.rs): sign-in, keys, mail sets,
 # mails, sending. The same repository's other crate; its IMAP/SMTP
 # listeners are not started. `tls-cipher`: its connection observer hears
 # each HTTPS connection's cipher suite through the patched reqwest.
-safe_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "44e6f0850cd615e4147d36df1c48410743c8b40f", features = ["tls-cipher"] }
+safe_email_bridge = { git = "https://github.com/pinaltech/Protected-Email-Bridge", rev = "c4b573c1fdc9bf2c4187e864a46a0ea5ef5e76dc", features = ["tls-cipher"] }
 # Picacho's own FCM connection to a self-hosted push relay's Firebase
 # project, where no other push service reaches the device
 # (sync/relay_fcm.rs): the same crate and revision Proton's push uses, with
@@ -245,8 +246,9 @@ regex = "1"
 # (manage/spy_pixels.rs). Already in the tree, through regex.
 aho-corasick = "1"
 # `socks`: SOCKS4a/5 proxies (Settings → Network), through hyper-util's own
-# tunnel; no extra crates.
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "form", "json", "native-tls", "system-proxy", "socks"] }
+# tunnel; no extra crates. `http2`: web connections use HTTP/2 where the
+# server offers it, and JMAP's WebSocket rides it (RFC 8441, patch 0002).
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "form", "json", "native-tls", "system-proxy", "socks", "http2"] }
 # Proxy auto-configuration (PAC) files (sync/proxy/pac.rs): JavaScript, run
 # in a pure-Rust engine on a thread of its own, with loop and recursion
 # limits. No Intl or Temporal: PAC files use neither.
@@ -263,7 +265,7 @@ tower-service = "0.3"
 http = "1"
 # The CalDAV/CardDAV server for apps on this device (manage/dav_server,
 # off by default): HTTP/1.1 served on loopback, the versions reqwest links.
-hyper = { version = "1", default-features = false, features = ["server", "http1"] }
+hyper = { version = "1", default-features = false, features = ["server", "http1", "http2"] }
 http-body-util = "0.1"
 # fallible_uint: sizes and counts bind as integers, failing rather than wrapping when too large.
 # SQLCipher rather than plain SQLite, for the optional encrypted database
@@ -324,6 +326,10 @@ icu_calendar = { version = "2.4", default-features = false, features = ["compile
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }
+# A loopback HTTP/2 server over TLS for the JMAP tests (`manage/jmap_h2_tests.rs`):
+# the server's side of ALPN, and TLS for hyper; the versions reqwest links.
+native-tls = { version = "0.2", features = ["alpn", "alpn-accept"] }
+tokio-native-tls = "0.3"
 
 [features]
 # Offers a fictional sample inbox from onboarding, for development and screenshots.
@@ -839,8 +845,11 @@ native-tls = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e994
 schannel = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
 # The same for web connections (JMAP, Exchange, CalDAV, CardDAV): its
 # `TlsInfo` says the version (`version`, which native-tls left unset) and
-# the cipher suite (`cipher`) each connection settled on.
-reqwest = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
+# the cipher suite (`cipher`) each connection settled on. Patch 0002:
+# Extended CONNECT (RFC 8441) and blocking upgrades, for JMAP's WebSocket
+# over HTTP/2. A path until Picacho-Patches with patch 0002 is pushed; then
+# its rev again.
+reqwest = { path = "../Picacho-Patches/reqwest/crate" }
 
 # PAC files' JavaScript engine (sync/proxy/pac.rs): ICU4X 2.4 accepted
 # (upstream pins ~2.3), the version parley (Blitz) needs, so there is one.
@@ -857,3 +866,11 @@ boa_parser = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e994
 # rodio and cpal back.
 fcm_receiver_rs = { git = "https://github.com/pinaltech/Picacho-Patches", rev = "e9942a47e98f52a35a68cc83083c5101c57cc1fd" }
 
+[patch."https://github.com/pinaltech/Protected-Email-Bridge"]
+# Tuta Drive (sync/tuta/drive.rs): uploads streamed a blob at a time (patch
+# 0002), share links written and read as Tuta's web app does them and read
+# back by their owner (0003), received calendar invitations read in
+# bounded pages and one by its id (0004); 0001 makes the crate build
+# outside its workspace. A path until Picacho-Patches with this folder is
+# pushed; then its rev, as the others'.
+safe_email_bridge = { path = "../Picacho-Patches/safe_email_bridge/crate" }

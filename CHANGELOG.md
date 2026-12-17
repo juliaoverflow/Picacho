@@ -246,6 +246,13 @@ same version in `Cargo.toml`.
 - **Open password-protected Tuta mail.** Mail with a link to a
   password-protected Tuta message shows a password field: **Open** reads
   the message in a window of its own, keeping nothing.
+- **Reply to password-protected Tuta mail.** The same banner takes a
+  reply: **Send Reply** answers the sender from your mailbox at Tuta,
+  encrypted end to end, in the message's conversation, with the message
+  quoted below it.
+- **Files and longer replies to password-protected mail.** Replies to
+  password-protected Proton and Tuta messages take several lines, and
+  **Attach Files…** adds up to 10 files (25 MB together).
 - **Tuta aliases, sender names, signatures and custom domains.** Signing
   in to Tuta adds the account's aliases as its sending addresses, with the
   sender names Tuta's apps use. Settings → the account → Tuta adds aliases,
@@ -253,7 +260,10 @@ same version in `Cargo.toml`.
   sender name, chooses and edits the signatures Tuta's apps write with
   (**Use** makes one this account's signature here), and, for
   administrators, adds, checks and removes custom domains and sets their
-  catch-all mailbox.
+  catch-all mailbox. Aliases made or turned off in Tuta's apps show up
+  here by the next inbox check, an alias already taken is refused before
+  it's added, and new messages start from Tuta's default sender and, with
+  **Write plain text only**, as plain text.
 - **Tuta labels and folders.** Settings → the account → Tuta → Labels
   gives each Tuta label a colour (shown in Tuta's apps and in Picacho),
   renames it and removes it. A Tuta folder's menu has **Move Folder
@@ -294,9 +304,12 @@ same version in `Cargo.toml`.
   was, before the original is deleted.
 - **Large attachments from Tuta Drive.** Settings → Composing → Large
   attachments → Tuta Drive shares large files from a Tuta account's
-  Tuta Drive, encrypted on this device, with links that end after 7 to
-  90 days or never. Turn on **Links need a password** and links open only
-  with the password you set; give it to recipients another way.
+  Tuta Drive, encrypted on this device as they upload, with links that
+  open in Tuta's web app and end after 7 to 90 days or never. Turn on
+  **Links need a password** and links open only with the password you
+  set; give it to recipients another way. **Links sent** lists what you
+  shared: copy a link again, change when it ends, add or remove its
+  password, or stop sharing it.
 - **Tuta birthday calendar.** Calendars kept on a Tuta account show a
   read-only Birthdays calendar made from your Tuta contacts' birthdays,
   each an all-day event every year, left out of free/busy. Change a
@@ -338,25 +351,32 @@ same version in `Cargo.toml`.
 - **Share Proton calendars.** Settings → Calendar → Share on a Proton
   calendar you own invites other Proton users to see it or change it,
   lists who has it and who hasn't answered yet, and changes or stops it.
-- **Proton calendar links.** Settings → Calendar → Links makes, copies and
-  deletes a Proton calendar's public links, with busy times only or every
-  event's details.
+- **Proton calendar links.** Settings → Calendar → Links makes, labels,
+  copies and deletes a Proton calendar's public links, with busy times
+  only or every event's details.
 - **When Proton users are busy.** With Proton calendars, the event editor
   and Find a Time show when guests who use Proton are busy.
+- **Proton Meet links for events.** An event in a Proton calendar can
+  get a Proton Meet link when it's saved, for its guests to join.
+  Renaming the event renames the meeting.
+- **Accept Proton calendars shared with you.** Settings → Calendar lists
+  calendars other Proton users share with you, to accept or decline;
+  accepting checks the invitation against the key pinned for the sharer.
 - **Answer one repeat of a Proton invitation.** Answering one repeat of a
   series makes it an event of its own in your Proton calendar with your
   answer, instead of keeping the series' answer.
 - **More from Proton booking pages.** A Proton booking page can add a
   Proton Meet link to each booking, says how soon people may book, and
-  takes busy time from the calendars you choose. Edit changes these on a
-  page already made.
+  takes busy time from the calendars you choose. Pages have notes and a
+  place, and a Proton page the calendar its bookings go in. Edit changes
+  these on a page already made.
 - **Proton contact groups.** A Proton account's contact groups show as
   groups in Contacts; members added or taken out, renames and deletions
   change them at Proton.
 - **Encryption settings for Proton contacts.** A Proton contact's editor
-  sets whether mail to them is encrypted and signed through Proton, and
-  as PGP/MIME or inline; turning encryption on pins the key Picacho has
-  for them.
+  sets whether mail to them is encrypted and signed through Proton, as
+  PGP/MIME or inline, and as plain text or HTML, for each address or all
+  at once; turning encryption on pins the key Picacho has for them.
 - **Proton filters and automatic reply.** For Proton accounts signed in
   without Bridge, Settings → Filters & vacation edits Proton's server
   filters, as rules or a Sieve script Proton checks, and Proton's
@@ -373,7 +393,10 @@ same version in `Cargo.toml`.
   and catch-all, mail settings, folder and label colors, labels,
   newsletters, Easy Switch imports and Proton Scribe for writing help.
 - **Password-protected Proton messages.** A message linking to one shows
-  a password field that opens it in a window of its own.
+  a password field that opens it in a window of its own, and a reply
+  field that answers it through Proton.
+- **Filters on Cc or Bcc alone.** Filter rules can test the Cc or Bcc
+  address, for Sieve servers, Gmail, Tuta and (Cc only) Microsoft 365.
 - **Tuta shared mailboxes.** Mailboxes shared with you at Tuta show with
   the account's folders, and you can send from their addresses.
 - **Tuta inbox rules and out-of-office reply.** Settings → Filters &
@@ -381,8 +404,13 @@ same version in `Cargo.toml`.
   the rules and its spam filter when Tuta asks it to.
 
 - **JMAP over a WebSocket.** Where a JMAP server offers it, requests go
-  over a WebSocket kept open rather than one HTTPS request each. If the
-  WebSocket fails, Picacho uses HTTPS for a while.
+  over a WebSocket kept open rather than one HTTPS request each, several
+  at a time. Changes the server pushes come over that same connection.
+  If the WebSocket fails, Picacho uses HTTPS for a while.
+- **HTTP/2 for mail, calendar and contacts servers.** JMAP, Exchange,
+  CalDAV and CardDAV connections use HTTP/2 where the server offers it, so
+  many requests share one connection. On HTTP/2, a JMAP server's
+  WebSocket, downloads and pushed changes share it too.
 - **JMAP servers without mail.** A JMAP account with calendars, contacts
   or tasks and no mail can be added. It shows no folders and serves as
   the source for Settings → Calendar and Settings → Contacts.
@@ -400,7 +428,7 @@ same version in `Cargo.toml`.
   lists and address books are named with their owner's name where the
   server says who that is.
 - **JMAP calendar defaults and invitation addresses.** Settings → Calendar
-  lists the addresses a JMAP calendar server knows as yours in events:
+  lists, for each JMAP calendar server, the addresses it knows as yours in events:
   add one, rename it, remove it or make it the default. New events go to
   the server's default calendar until you choose one, and a calendar you
   choose is saved on the server too.
@@ -423,7 +451,10 @@ same version in `Cargo.toml`.
   time.
 - **JMAP away reply beside filters.** Where a JMAP server has Sieve
   filters and keeps an away reply of its own (set by another app), Filters
-  & vacation shows that reply with **Edit Here** and **Turn Off**.
+  & vacation shows that reply with **Edit Here** and **Turn Off**. A reply
+  limited to dates stays the server's where its filters can't tell dates.
+- **Formatted JMAP away replies.** The formatted version of a JMAP away
+  reply shows beside its text, to edit or empty.
 - **S/MIME checks over time.** Where a JMAP server checks S/MIME
   signatures, the message details say what it found when the message
   arrived, if that differs, and when it last checked.
@@ -433,13 +464,16 @@ same version in `Cargo.toml`.
 - **Switch an IMAP account to JMAP.** Where the IMAP server names a JMAP
   server for the same mailbox in its own domain, Settings → account has
   **Switch to JMAP**: the account keeps its settings and signs in the
-  same way, and its mail is read again over JMAP.
+  same way, and its mail is read again over JMAP. Favorites, virtual
+  folders, cleanup rules and snoozed mail follow its folders.
 - **Keep attachments in JMAP files.** Where a JMAP server keeps files, an
   attachment has **Keep on Server**, which puts it in a Mail Attachments
-  folder there.
+  folder there and copies its link, where the server has one. The
+  composer's **Attach from Server Files** attaches one of the server's
+  files.
 - **Simpler JMAP servers.** Servers that take one method a request, have
-  no download or upload address, or take requests as REST calls (the
-  JMAP Essential and REST drafts) can be used. Sync Diagnostics names
+  no download or upload address, refuse paging, or take requests as REST
+  calls (the JMAP Essential and REST drafts) can be used. Sync Diagnostics names
   the software such a server says it runs and its log lines.
 
 - **Act as a shared mailbox.** Settings → account → **Act as** names a
@@ -488,11 +522,11 @@ same version in `Cargo.toml`.
   (MAILBOX-REFERRALS), and under **Only subscribed folders** a folder
   holding subscribed ones stays to hold them.
 
-- **Reading: newsletters as one stream.** Subscriptions has **Read**,
-  which gathers the newsletters in your Inbox into a column of articles,
-  newest first, with the sender, date, headline and opening lines. Open
-  one to read it on its own; **Archive** takes it out of the Inbox and
-  the stream. Reading is in the sidebar under Subscriptions.
+- **Reading: newsletters as one stream.** The **Reading** switch at the
+  top of Subscriptions gathers the newsletters in your Inbox into a column
+  of articles, newest first, with the sender, date, headline and opening
+  lines. Open one to read it on its own; **Archive** takes it out of the
+  Inbox and the stream.
   **Hide newsletters from the Inbox** (off by default, in Reading and in
   Settings → Rules & Layout) keeps them in Reading only.
 - **Company pages and Keep in Touch.** Contacts has **Companies**: every
@@ -563,8 +597,8 @@ same version in `Cargo.toml`.
   insurance renew?", "Compare the three contractor quotes from last
   month") from the command palette, and get an answer from your mail,
   attachments, calendar and notes on this device, each fact linked to
-  the message, PDF page, event or note it comes from. Turn it on in
-  Settings → Local AI. Mail is handed to the model as untrusted content,
+  the message, PDF page, event or note it comes from, shown as pills
+  under the answer. Turn it on in Settings → Local AI. Mail is handed to the model as untrusted content,
   the way `picacho message get` hands it to AI agents.
 - **Your own model server for Ask Your Inbox.** Ollama, llama.cpp, LM
   Studio or another OpenAI-compatible server on this computer or your own
@@ -2619,6 +2653,13 @@ same version in `Cargo.toml`.
 
 ### Changed
 
+- **Picacho names itself plainly to servers.** Your accounts' servers and
+  the services you set up see `Picacho/<version> (<system>)`
+  (`Picacho/0.2.0 (Linux)`), Proton's and Tuta's included. Servers that
+  strangers chose (images and unsubscribe links in mail, senders' logos and
+  avatars, others' keys and certificates) see only `Picacho`, so a sender
+  learns neither your version nor your system. The push relay sends
+  `PicachoRelay/<version> (<system>; +https://github.com/pinaltech/Picacho)`.
 - **macOS notifications use Notification Center's current system.**
   Picacho asks once whether it may notify. A notification's buttons are
   under its Options menu, and clicking one still works after Picacho
@@ -2638,10 +2679,12 @@ same version in `Cargo.toml`.
   sign in again.
 - **JMAP changes don't overwrite changes made elsewhere.** Moving or
   deleting mail, changing folders, sending identities, filters and the
-  away reply over JMAP checks nothing changed on the server since Picacho
-  read it. A message moved elsewhere meanwhile isn't moved back, and a
-  message restored from Trash elsewhere isn't deleted. Otherwise Picacho
-  says it changed meanwhile.
+  away reply over JMAP first checks that what it would undo hasn't
+  changed on the server since Picacho read it. A message moved elsewhere
+  meanwhile isn't moved back, and a message restored from Trash elsewhere
+  isn't deleted, even in a folder not synced yet. Filters and the away
+  reply are only refused when they themselves changed elsewhere. Picacho
+  says when something changed meanwhile.
 - **JMAP mail is made from its parts.** Sent mail and drafts reach a JMAP
   server as headers, texts and attachments, and the server writes the
   message. Signed or encrypted mail, redirects and replies to invitations
@@ -2795,6 +2838,17 @@ same version in `Cargo.toml`.
 
 ### Fixed
 
+- **Some marketing mail no longer crashes Picacho when opened.** HTML
+  padded with invisible characters (as in some event invitations) closed
+  the app while it looked for one-time codes to hide.
+- **Fewer "TLS handshake failed" warnings when checking mail.** When an
+  IMAP or POP server hangs up during the handshake, Picacho tries again
+  once instead of showing an error, and changes made meanwhile wait for
+  the next connection.
+- **Accounts no longer fail with "DANE records failed DNSSEC checks".**
+  On some networks (systemd-resolved, slow DNS) mail servers with no DANE
+  records, such as Gmail's, were refused at startup. They now connect
+  with the usual certificate check.
 - **Connected apps get what their queries ask for.** Searches and
   time ranges from apps using Picacho's calendars and contacts (Settings
   → Connected Apps) now leave out repeating events, tasks and notes
@@ -2832,8 +2886,8 @@ same version in `Cargo.toml`.
 - **Tuta's scheduled mail isn't shown as archived.** Mail in Tuta's
   Scheduled folder is listed in a Scheduled folder of its own.
 - **JMAP away replies keep their formatting.** Saving the away reply no
-  longer removes the formatted version another app set; changing the
-  text updates it to match.
+  longer removes the formatted version another app set, also when saved
+  offline; changing the text updates it to match.
 - **JMAP contact photos are uploaded.** A photo added to a JMAP contact
   is uploaded as a file rather than written into the card.
 - **JMAP lists don't skip mail that arrives while they load.** Each page

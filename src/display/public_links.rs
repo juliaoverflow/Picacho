@@ -1,9 +1,13 @@
 //! A Proton calendar's public links (Settings → Calendar, a calendar's
 //! Links): addresses that serve it as a calendar feed to whoever has them,
 //! with busy times only or every event's details. Each is listed with its
-//! label, to copy or delete; a new one is made with the access and label
-//! chosen. The addresses are secrets: they're shown and copied, never
-//! written to the log.
+//! label, to copy, label again or delete; a new one is made with the access
+//! and label chosen. The addresses are secrets: they're shown and copied,
+//! never written to the log.
+//!
+//! And the calendars other Proton users share with your Proton accounts,
+//! waiting to be accepted or declined (Settings → Calendar, read when the
+//! page opens).
 use super::*;
 use crate::sync::proton::PublicLink;
 
@@ -17,6 +21,11 @@ pub(super) enum PublicLinksAction {
     Create,
     /// Deletes a link (its id).
     Delete(String),
+    /// Labels a link (its id) as written in the label field.
+    Label(String),
+    /// Accepts (true) or declines a calendar shared with you: (calendar
+    /// source, invitation id).
+    Answer(String, String, bool),
 }
 
 pub(super) struct PublicLinksUi {
@@ -28,6 +37,10 @@ pub(super) struct PublicLinksUi {
     busy: bool,
     error: Option<String>,
     pub(super) purpose: LazyInput,
+    /// Calendars shared with your Proton accounts, waiting: (calendar
+    /// source, invitation); `None` until read.
+    pub(super) invitations: Option<Vec<(String, crate::sync::proton::SharedInvitation)>>,
+    answering: bool,
 }
 
 impl Default for PublicLinksUi {
@@ -39,6 +52,8 @@ impl Default for PublicLinksUi {
             busy: false,
             error: None,
             purpose: LazyInput::new(|| t!("public-links-purpose-hint").into(), false),
+            invitations: None,
+            answering: false,
         }
     }
 }
@@ -53,6 +68,7 @@ impl PublicLinksUi {
 enum Change {
     Create { full: bool, purpose: String },
     Delete(String),
+    Label { id: String, purpose: String },
 }
 
 impl MailApp {
@@ -86,8 +102,128 @@ impl MailApp {
                 self.public_links_job(cx, Some(Change::Create { full, purpose }));
             }
             A::Delete(id) => self.public_links_job(cx, Some(Change::Delete(id))),
+            A::Answer(source, id, accept) => self.answer_shared_calendar(source, id, accept, cx),
+            A::Label(id) => {
+                let purpose = p.purpose.text(cx);
+                p.purpose.update(w, cx, |s, w, cx| s.set_value("", w, cx));
+                self.public_links_job(cx, Some(Change::Label { id, purpose }));
+            }
         }
         cx.notify();
+    }
+
+    /// Reads the calendars shared with your Proton accounts, where a
+    /// calendar source is a Proton account's.
+    pub(super) fn load_shared_calendars(&mut self, cx: &mut Context<Self>) {
+        if !self.backend.has_proton_calendars() {
+            self.public_links.invitations = None;
+            return;
+        }
+        self.task(
+            cx,
+            |b| Ok(b.proton_calendar_invitations()),
+            |this, result, cx| {
+                if let Ok(list) = result {
+                    this.public_links.invitations = Some(list);
+                    cx.notify();
+                }
+            },
+        );
+    }
+
+    fn answer_shared_calendar(
+        &mut self,
+        source: String,
+        id: String,
+        accept: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.public_links.answering {
+            return;
+        }
+        self.public_links.answering = true;
+        self.task(
+            cx,
+            move |b| {
+                let verified = b.answer_proton_calendar_invitation(&source, &id, accept)?;
+                Ok((verified, b.proton_calendar_invitations()))
+            },
+            move |this, result, cx| {
+                this.public_links.answering = false;
+                match result {
+                    Ok((verified, list)) => {
+                        this.public_links.invitations = Some(list);
+                        let said = match (accept, verified) {
+                            (false, _) => t!("public-links-declined"),
+                            (true, Some(true)) => t!("public-links-accepted-verified"),
+                            (true, _) => t!("public-links-accepted-unverified"),
+                        };
+                        this.notice(said, false, cx);
+                    }
+                    Err(e) => this.notice(format!("{e:#}"), true, cx),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// Settings → Calendar: calendars shared with you, to accept or
+    /// decline; none shown while there are none.
+    pub(super) fn shared_calendars_group(&self, cx: &Context<Self>) -> Option<Div> {
+        let list = self
+            .public_links
+            .invitations
+            .as_ref()
+            .filter(|l| !l.is_empty())?;
+        let mut rows = Rows::new();
+        for (i, (source, inv)) in list.iter().enumerate() {
+            let access = if inv.writes {
+                t!("public-links-shared-writes")
+            } else {
+                t!("public-links-shared-reads")
+            };
+            let caption = t!(
+                "public-links-shared-from",
+                from = inv.from.clone(),
+                to = inv.to.clone(),
+                access = access
+            );
+            let controls = div()
+                .flex()
+                .gap_2()
+                .child(self.button(
+                    SharedString::from(format!("shared-calendar-accept-{i}")),
+                    t!("public-links-accept"),
+                    "check",
+                    Action::PublicLinks(PublicLinksAction::Answer(
+                        source.clone(),
+                        inv.id.clone(),
+                        true,
+                    )),
+                    true,
+                    cx,
+                ))
+                .child(self.button(
+                    SharedString::from(format!("shared-calendar-decline-{i}")),
+                    t!("public-links-decline"),
+                    "close",
+                    Action::PublicLinks(PublicLinksAction::Answer(
+                        source.clone(),
+                        inv.id.clone(),
+                        false,
+                    )),
+                    false,
+                    cx,
+                ))
+                .when(self.public_links.answering, |d| d.opacity(0.6));
+            let name = if inv.name.is_empty() {
+                t!("public-links-shared-calendar").to_owned()
+            } else {
+                inv.name.clone()
+            };
+            rows = rows.row(self.setting_row(&name, &caption, controls));
+        }
+        Some(self.settings_group(t!("public-links-shared-with-you"), rows))
     }
 
     /// Reads the open calendar's links, after making or deleting one.
@@ -111,6 +247,9 @@ impl MailApp {
                         b.create_public_link(&job_href, full, &purpose)?;
                     }
                     Some(Change::Delete(id)) => b.delete_public_link(&job_href, &id)?,
+                    Some(Change::Label { id, purpose }) => {
+                        b.set_public_link_purpose(&job_href, &id, &purpose)?
+                    }
                     None => {}
                 }
                 b.public_links(&job_href)
@@ -182,7 +321,14 @@ impl MailApp {
                         cx,
                     )),
             )
-            .child(muted(t!("public-links-about")));
+            .child(muted(t!("public-links-about")))
+            .child(
+                div()
+                    .id("public-link-purpose")
+                    .w(px(220.))
+                    .max_w_full()
+                    .child(field(Input::new(p.purpose.shown(cx)), c, p.busy)),
+            );
         match &p.links {
             None if p.busy => panel = panel.child(muted(t!("sharing-reading"))),
             None => {}
@@ -234,6 +380,14 @@ impl MailApp {
                                     cx,
                                 ))
                             })
+                            .child(self.button(
+                                SharedString::from(format!("public-link-label-{i}")),
+                                t!("public-links-label"),
+                                "pencil",
+                                act(PublicLinksAction::Label(l.id.clone())),
+                                false,
+                                cx,
+                            ))
                             .child(
                                 self.button(
                                     SharedString::from(format!("public-link-delete-{i}")),
@@ -293,13 +447,6 @@ impl MailApp {
                         .flex_wrap()
                         .items_center()
                         .gap_2()
-                        .child(
-                            div()
-                                .id("public-link-purpose")
-                                .w(px(220.))
-                                .max_w_full()
-                                .child(field(Input::new(p.purpose.shown(cx)), c, p.busy)),
-                        )
                         .child(self.button(
                             "public-link-make",
                             t!("public-links-make"),

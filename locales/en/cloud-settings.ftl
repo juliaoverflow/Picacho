@@ -114,6 +114,63 @@ cloud-settings-link-password = Link password
 
 cloud-settings-needs-link-password = Type a password for the links.
 
+cloud-settings-links = Links sent
+
+cloud-settings-links-caption = Copy, change or end the links to files you sent from Tuta Drive.
+
+cloud-settings-links-show = Show
+
+cloud-settings-links-refresh = Refresh
+
+cloud-settings-links-loading = Loading…
+
+cloud-settings-links-none = No links sent yet.
+
+# $count: how many older links aren't listed
+cloud-settings-links-more = { $count ->
+        [one] { $count } older link isn’t shown.
+       *[other] { $count } older links aren’t shown.
+    }
+
+# $date: when the file was sent
+cloud-settings-link-sent = Sent { $date }
+
+# $date: when the link stops working
+cloud-settings-link-ends = Ends { $date }
+
+cloud-settings-link-no-end = Doesn’t end
+
+cloud-settings-link-protected = Needs the password
+
+cloud-settings-link-copy = Copy link
+
+cloud-settings-link-copied = Link copied
+
+# Before a menu: Never, 7 days, 30 days, 90 days (from now)
+cloud-settings-link-new-end = Stops working after
+
+cloud-settings-link-add-password = Add password
+
+cloud-settings-link-remove-password = Remove password
+
+cloud-settings-link-password-title = Change the link?
+
+# $name: the file's name
+cloud-settings-link-password-body = { $name } gets a new link and the old one stops working. Picacho copies the new link for you to send.
+
+cloud-settings-link-new-copied = New link copied. The old one no longer works.
+
+cloud-settings-link-changed = Link changed
+
+cloud-settings-link-stop = Stop sharing
+
+# $name: the file's name
+cloud-settings-link-stop-title = Stop sharing { $name }?
+
+cloud-settings-link-stop-body = The link stops working. The file stays in Tuta Drive.
+
+cloud-settings-link-stopped = Link ended
+
 cloud-settings-not-allowed = { $host } is set up, but your organization doesn’t allow it: large attachments are sent by mail.
 
 cloud-settings-turned-off-by-organization = Your organization doesn’t allow sharing large attachments from cloud storage.

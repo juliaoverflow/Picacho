@@ -967,7 +967,7 @@ impl Session {
             .timeout(std::time::Duration::from_secs(600))
             .connect_timeout(std::time::Duration::from_secs(12))
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::sync::USER_AGENT)
             .https_only(!cfg!(test))
             // `vouched_reaches_inside` checks addresses and proxies; a name
             // that leads inside is caught as it is looked up.

@@ -444,6 +444,42 @@ fn settings_are_saved_in_the_store() {
     let _ = std::fs::remove_dir_all(&path);
 }
 
+#[test]
+fn a_server_hanging_up_mid_handshake_is_tried_again() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        let mut hello = [0u8; 16];
+        let _ = s.read(&mut hello);
+    });
+    let settings = active(Settings::default());
+    let tls = connector_for(&settings, false).unwrap();
+    let error = connect_with(
+        &settings,
+        &tls,
+        "127.0.0.1",
+        port,
+        Upgrade::None,
+        tcp(port),
+        false,
+    )
+    .expect_err("hung up");
+    server.join().unwrap();
+    assert!(error.dropped(), "{error}");
+    let error = error.into_anyhow("failed".into());
+    assert!(crate::sync::retry::transient(&error));
+    assert_eq!(error.to_string(), "failed");
+
+    let refused = TlsError::Handshake {
+        error: "unexpected eof".into(),
+        certificate: true,
+    };
+    assert!(!crate::sync::retry::transient(
+        &refused.into_anyhow("failed".into())
+    ));
+}
+
 /// A self-signed server: refused (and remembered) as usual; accepted
 /// with an exception for its exact certificate; refused with an exception
 /// for another certificate.
@@ -451,7 +487,7 @@ fn settings_are_saved_in_the_store() {
 fn exceptions_accept_exactly_their_certificate() {
     let own = make("nas", &["nas.home.test"], false, None, -1, 30);
     let server = Server::start(acceptor(&own, &[]), Speaks::Hello);
-    let usual = connector_for(&active(Settings::default())).unwrap();
+    let usual = connector_for(&active(Settings::default()), false).unwrap();
     let error = connect_with(
         &active(Settings::default()),
         &usual,
@@ -551,7 +587,7 @@ fn authorities_vouch_for_their_servers() {
     assert!(
         connect_with(
             &none,
-            &connector_for(&none).unwrap(),
+            &connector_for(&none, false).unwrap(),
             "localhost",
             server.port,
             Upgrade::None,
@@ -566,7 +602,7 @@ fn authorities_vouch_for_their_servers() {
     assert!(
         connect_with(
             &smime_only,
-            &connector_for(&smime_only).unwrap(),
+            &connector_for(&smime_only, false).unwrap(),
             "localhost",
             server.port,
             Upgrade::None,
@@ -579,7 +615,7 @@ fn authorities_vouch_for_their_servers() {
     let trusted = active(s);
     let (stream, excepted) = connect_with(
         &trusted,
-        &connector_for(&trusted).unwrap(),
+        &connector_for(&trusted, false).unwrap(),
         "localhost",
         server.port,
         Upgrade::None,
@@ -595,7 +631,7 @@ fn authorities_vouch_for_their_servers() {
     assert!(
         connect_with(
             &trusted,
-            &connector_for(&trusted).unwrap(),
+            &connector_for(&trusted, false).unwrap(),
             "localhost",
             other.port,
             Upgrade::None,
@@ -644,7 +680,7 @@ fn an_organizations_authorities_vouch_beside_the_profiles() {
     assert!(with.settings.authorities.is_empty(), "not the profile's");
     let (stream, excepted) = connect_with(
         &with,
-        &connector_for(&with).unwrap(),
+        &connector_for(&with, false).unwrap(),
         "localhost",
         server.port,
         Upgrade::None,
@@ -663,7 +699,7 @@ fn an_organizations_authorities_vouch_beside_the_profiles() {
     assert!(
         connect_with(
             &smime_only,
-            &connector_for(&smime_only).unwrap(),
+            &connector_for(&smime_only, false).unwrap(),
             "localhost",
             server.port,
             Upgrade::None,
@@ -699,7 +735,7 @@ fn web_clients_take_exceptions_and_verify_the_rest() {
         .unwrap();
     s.add_authorities(&root.pem(), true, false).unwrap();
     let settings = active(s);
-    let usual = connector_for(&settings).unwrap();
+    let usual = connector_for(&settings, false).unwrap();
     let client = super::http::client_with(usual.clone(), settings.clone())
         .timeout(Duration::from_secs(10))
         .build()
@@ -782,7 +818,7 @@ fn examining_a_server_shows_its_problems() {
     let none = active(Settings::default());
     let probe = probe::probe_with(
         &none,
-        &connector_for(&none).unwrap(),
+        &connector_for(&none, false).unwrap(),
         "127.0.0.1",
         server.port,
         Upgrade::Imap,
@@ -814,7 +850,7 @@ fn examining_a_server_shows_its_problems() {
     let excepted = active(s);
     let again = probe::probe_with(
         &excepted,
-        &connector_for(&excepted).unwrap(),
+        &connector_for(&excepted, false).unwrap(),
         "127.0.0.1",
         server.port,
         Upgrade::Imap,
@@ -828,7 +864,7 @@ fn examining_a_server_shows_its_problems() {
     let server = Server::start(acceptor(&old, &[&root]), Speaks::Hello);
     let probe = probe::probe_with(
         &none,
-        &connector_for(&none).unwrap(),
+        &connector_for(&none, false).unwrap(),
         "127.0.0.1",
         server.port,
         Upgrade::None,
@@ -855,7 +891,7 @@ fn examining_a_server_shows_its_problems() {
     let trusted = active(s);
     let probe = probe::probe_with(
         &trusted,
-        &connector_for(&trusted).unwrap(),
+        &connector_for(&trusted, false).unwrap(),
         "127.0.0.1",
         server.port,
         Upgrade::None,
@@ -867,7 +903,7 @@ fn examining_a_server_shows_its_problems() {
     assert!(
         probe::probe_with(
             &none,
-            &connector_for(&none).unwrap(),
+            &connector_for(&none, false).unwrap(),
             "not a host",
             993,
             Upgrade::None
@@ -877,7 +913,7 @@ fn examining_a_server_shows_its_problems() {
     assert!(
         probe::probe_with(
             &none,
-            &connector_for(&none).unwrap(),
+            &connector_for(&none, false).unwrap(),
             "example.com",
             0,
             Upgrade::None
@@ -997,7 +1033,7 @@ fn client_certificates_are_presented_when_asked() {
     let mut trusting = Settings::default();
     trusting.add_authority_der(&ca.der()).unwrap();
     let trusting = active(trusting);
-    let usual = connector_for(&trusting).unwrap();
+    let usual = connector_for(&trusting, false).unwrap();
     let connect = |active: &Active, client: Option<&ClientCert>| {
         connect_inner(
             active,
@@ -1118,7 +1154,7 @@ fn client_certificates_go_only_to_the_excepted_certificate() {
             .add_exception("127.0.0.1", port, &real.der())
             .unwrap();
         let settings = active(settings);
-        let usual = connector_for(&settings).unwrap();
+        let usual = connector_for(&settings, false).unwrap();
         let result = connect_inner(
             &settings,
             &usual,
@@ -1149,7 +1185,7 @@ fn client_certificates_go_only_to_the_excepted_certificate() {
             &client.key.private_key_to_pem_pkcs8().unwrap(),
         )
         .unwrap();
-        let tls = Tls::new(connector_for(&settings).unwrap())
+        let tls = Tls::new(connector_for(&settings, false).unwrap())
             .with_client(Some(Arc::new(ClientCert::new(identity))));
         super::http::client_with(tls, settings)
             .timeout(Duration::from_secs(10))
@@ -1214,7 +1250,7 @@ fn web_clients_present_client_certificates() {
     let mut trusting = Settings::default();
     trusting.add_authority_der(&ca.der()).unwrap();
     let trusting = active(trusting);
-    let usual = connector_for(&trusting).unwrap();
+    let usual = connector_for(&trusting, false).unwrap();
     let tls = Tls::new(usual.clone()).with_client(Some(Arc::new(ClientCert::new(identity))));
     assert!(tls.presents());
     assert!(!tls.public().presents());
@@ -1307,7 +1343,7 @@ fn dane_connect(
     let none = active(Settings::default());
     connect_with(
         &none,
-        &connector_for(&none).unwrap(),
+        &connector_for(&none, false).unwrap(),
         host,
         port,
         Upgrade::None,
@@ -1353,7 +1389,7 @@ fn dane_ee_records_authenticate_and_refuse() {
     let excepted = active(s);
     let error = connect_with(
         &excepted,
-        &connector_for(&excepted).unwrap(),
+        &connector_for(&excepted, false).unwrap(),
         host,
         port,
         Upgrade::None,
@@ -1435,7 +1471,7 @@ fn dane_ta_and_pkix_records_need_the_chain_they_name() {
     let trusted = active(s);
     let (stream, _) = connect_with(
         &trusted,
-        &connector_for(&trusted).unwrap(),
+        &connector_for(&trusted, false).unwrap(),
         host,
         server.port,
         Upgrade::None,
@@ -1574,7 +1610,7 @@ fn web_clients_are_held_to_dane() {
     s.add_exception("x.test", 1, &elsewhere.der()).unwrap();
     s.add_authorities(&root.pem(), true, false).unwrap();
     let settings = active(s);
-    let usual = connector_for(&settings).unwrap();
+    let usual = connector_for(&settings, false).unwrap();
     let client = super::http::client_with(usual.clone(), settings.clone())
         .resolve("ee.web-dane.test", local(self_signed.port))
         .resolve("ta.web-dane.test", local(verified.port))

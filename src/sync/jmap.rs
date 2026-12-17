@@ -31,6 +31,7 @@ use std::{
 };
 
 mod filenode;
+mod link;
 mod mail_sharing;
 mod push;
 pub(crate) mod states;
@@ -78,7 +79,7 @@ pub const BACKEND_INFO: &str = "urn:ietf:params:jmap:backendinfo";
 /// Log lines with responses (draft-ietf-jmap-portability-extensions
 /// §1.2.2), asked for only while Sync Diagnostics record.
 pub const DEBUG: &str = "urn:ietf:params:jmap:debug";
-pub use filenode::{FILENODE, FileAccount, SavedFile};
+pub use filenode::{FILENODE, FileAccount, SavedFile, ServerFile};
 /// The server snoozes mail itself (draft-ietf-extra-email-snooze §4): a
 /// mailbox with the `snoozed` role, and each message's `snoozed` details.
 pub const SNOOZE: &str = "urn:ietf:params:jmap:mail:snooze";
@@ -166,19 +167,13 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(600);
 /// How often the event stream is asked to send a ping, so a stopped watch
 /// notices within this long and a dead connection is found.
 const PING_SECONDS: u32 = 30;
-/// How long a WebSocket kept for requests may sit unused and still be
-/// used: servers and proxies close idle connections, and one closed just
-/// as a request goes out loses it.
-const SOCKET_IDLE: Duration = Duration::from_secs(45);
 /// How long requests go over HTTP after the WebSocket failed (it couldn't
 /// be opened, or broke mid-request) before it is tried again.
 const SOCKET_REST: Duration = Duration::from_secs(10 * 60);
-/// How long a socket waits for a frame before it pings the server, while
-/// a request is answered.
-const SOCKET_WAIT: Duration = Duration::from_secs(15);
-/// The most messages other than the request's answer read while waiting
-/// for it (a server pushing, although that wasn't asked of this socket).
-const MAX_SOCKET_STRAYS: usize = 64;
+/// `Session::socket_way`'s values.
+const SOCKET_UNTRIED: u8 = 0;
+const SOCKET_OVER_H2: u8 = 1;
+const SOCKET_OVER_H1: u8 = 2;
 
 /// A JMAP mailbox (a folder), as the server describes it.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -517,9 +512,6 @@ enum Auth {
     Bearer,
 }
 
-/// A WebSocket carrying requests (RFC 8887).
-type ApiSocket = super::websocket::Socket<native_tls::TlsStream<std::net::TcpStream>>;
-
 /// A signed-in JMAP session.
 pub struct Session {
     http: reqwest::blocking::Client,
@@ -574,15 +566,15 @@ pub struct Session {
     /// accounts): `stale` is set, and the session is read again.
     session_state: String,
     stale: std::sync::atomic::AtomicBool,
-    /// Where pushed changes arrive over a WebSocket, where the server has
-    /// one (RFC 8887) and it pushes there (`supportsPush`).
-    websocket_url: String,
-    /// Where requests go over a WebSocket (RFC 8887 §4.1), whether or not
-    /// it pushes; empty: over HTTP.
-    api_socket_url: String,
-    /// Sockets open for requests and not in use, with when each was last
-    /// used; at most `max_concurrent_requests` of them.
-    sockets: Mutex<Vec<(ApiSocket, std::time::Instant)>>,
+    /// The server's WebSocket (RFC 8887 §4.1), for requests and, where it
+    /// pushes there (`supportsPush`), pushed changes; empty: none.
+    socket_url: String,
+    socket_pushes: bool,
+    /// The one WebSocket open to it, carrying both (`link.rs`).
+    link: Mutex<Option<std::sync::Arc<link::Link>>>,
+    /// How the WebSocket opens: not tried yet, as an HTTP/2 stream, or
+    /// over HTTP/1.1 (`SOCKET_*`).
+    socket_way: std::sync::atomic::AtomicU8,
     /// Until when requests go over HTTP, after the WebSocket failed.
     socket_rest_until: Mutex<Option<std::time::Instant>>,
     /// The next request's id over the WebSocket (RFC 8887 §4.3.1).
@@ -652,6 +644,12 @@ pub struct Session {
     /// read in for showing, by type: what writes of them are conditional
     /// on (`ifInState`, `states.rs`).
     seen_states: Mutex<HashMap<String, String>>,
+    /// The Sieve scripts and the away reply as they were when their state
+    /// was noted: a write refused for its `ifInState` compares them with
+    /// what's there now, and goes again where nothing it would undo
+    /// changed (`sieve_unchanged`, the reply itself).
+    shown_scripts: Mutex<Option<Vec<SieveScript>>>,
+    shown_vacation: Mutex<Option<VacationResponse>>,
     /// The quotas as last read, and the Quota state then (Quota/changes).
     quotas: Mutex<(Option<String>, Vec<Value>)>,
     /// The account's name for itself (the session's `username`).
@@ -679,6 +677,9 @@ pub struct Session {
     /// The server refused a /query's `anchor` (a JMAP Essential server):
     /// pages are asked for by position.
     anchors_refused: std::sync::atomic::AtomicBool,
+    /// The server refused a /query's paging or a /get's `properties` (JMAP
+    /// Essential): those are left out and done here (`request_bare`).
+    bare: std::sync::atomic::AtomicBool,
     /// The sign-in's account with files (draft-ietf-jmap-filenode), where
     /// the server has one.
     files: Option<FileAccount>,
@@ -949,6 +950,19 @@ fn session_account(v: &Value, chosen: &str) -> Result<(String, bool)> {
     }
 }
 
+/// Whether the `wss://` address `socket` is on the same server (host and
+/// port) as the `https://` address `at`.
+fn same_origin(socket: &str, at: &str) -> bool {
+    match (url::Url::parse(socket), url::Url::parse(at)) {
+        (Ok(a), Ok(b)) => {
+            a.host_str().is_some()
+                && a.host_str() == b.host_str()
+                && a.port_or_known_default() == b.port_or_known_default()
+        }
+        _ => false,
+    }
+}
+
 fn usize_of(v: &Value, default: usize) -> usize {
     v.as_u64()
         .and_then(|n| usize::try_from(n).ok())
@@ -1008,7 +1022,7 @@ impl Session {
             .connect_timeout(Duration::from_secs(12))
             // Redirects are followed here, keeping credentials on one host.
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::sync::USER_AGENT)
             .https_only(!cfg!(test))
             .build()?;
         let mut tried = Vec::new();
@@ -1017,10 +1031,19 @@ impl Session {
                 break;
             }
             match Self::fetch_session(&http, start, auth, login, password) {
-                Ok((resource, at)) => {
+                Ok((resource, at, version)) => {
                     let mut session = Self::from_resource(
                         http, tls, auth, login, password, account, &resource, &at,
                     )?;
+                    // A WebSocket on the server the session came from over
+                    // HTTP/1.1 can't be an HTTP/2 stream: not tried, which
+                    // would cost a connection to find out.
+                    if version != reqwest::Version::HTTP_2 && same_origin(&session.socket_url, &at)
+                    {
+                        session
+                            .socket_way
+                            .store(SOCKET_OVER_H1, std::sync::atomic::Ordering::Release);
+                    }
                     session.resource_url = at;
                     return Ok(session);
                 }
@@ -1039,7 +1062,7 @@ impl Session {
         auth: Auth,
         login: &str,
         password: &str,
-    ) -> Result<(Value, String)> {
+    ) -> Result<(Value, String, reqwest::Version)> {
         let mut url = url::Url::parse(start)?;
         let host = url.host_str().unwrap_or_default().to_owned();
         let first = url.clone();
@@ -1051,6 +1074,7 @@ impl Session {
                 .send()
                 .map_err(|e| transport(e, "sign-in"))?;
             let status = response.status();
+            let version = response.version();
             if status.is_redirection() {
                 let next = response
                     .headers()
@@ -1078,7 +1102,7 @@ impl Session {
             }
             let resource = serde_json::from_str(&body)
                 .with_context(|| t!("sync-jmap-the-jmap-servers-session-isnt-json"))?;
-            return Ok((resource, url.to_string()));
+            return Ok((resource, url.to_string(), version));
         }
         bail!(t!("sync-jmap-the-jmap-server-redirected-too-many"))
     }
@@ -1265,22 +1289,17 @@ impl Session {
             uploads: Slots::new(usize_of(&core["maxConcurrentUpload"], 4)),
             session_state: v["state"].as_str().unwrap_or_default().to_owned(),
             stale: std::sync::atomic::AtomicBool::new(false),
-            // RFC 8887 §4.2: `supportsPush` false means the WebSocket takes
-            // requests but pushes nothing; it's no use for following changes.
-            websocket_url: caps[WEBSOCKET]["url"]
-                .as_str()
-                .filter(|u| u.starts_with("wss://") || cfg!(test))
-                .filter(|u| url::Url::parse(u).is_ok())
-                .filter(|_| caps[WEBSOCKET]["supportsPush"].as_bool() != Some(false))
-                .unwrap_or_default()
-                .to_owned(),
-            api_socket_url: caps[WEBSOCKET]["url"]
+            socket_url: caps[WEBSOCKET]["url"]
                 .as_str()
                 .filter(|u| u.starts_with("wss://"))
                 .filter(|u| url::Url::parse(u).is_ok_and(|u| u.host_str().is_some()))
                 .unwrap_or_default()
                 .to_owned(),
-            sockets: Mutex::new(Vec::new()),
+            // RFC 8887 §4.2: `supportsPush` false means the WebSocket takes
+            // requests but pushes nothing; it's no use for following changes.
+            socket_pushes: caps[WEBSOCKET]["supportsPush"].as_bool() != Some(false),
+            link: Mutex::new(None),
+            socket_way: std::sync::atomic::AtomicU8::new(SOCKET_UNTRIED),
             socket_rest_until: Mutex::new(None),
             next_request: std::sync::atomic::AtomicU64::new(0),
             mail,
@@ -1340,6 +1359,7 @@ impl Session {
                 && (account.get(SMIME_VERIFY).is_some() || account.is_null()),
             health_note: Mutex::new(health_note),
             anchors_refused: std::sync::atomic::AtomicBool::new(false),
+            bare: std::sync::atomic::AtomicBool::new(false),
             files,
             vapid_key: caps[WEBPUSH_VAPID]["applicationServerKey"]
                 .as_str()
@@ -1391,6 +1411,8 @@ impl Session {
                 .map(str::to_owned),
             mailbox_state: Mutex::new(String::new()),
             seen_states: Mutex::new(HashMap::new()),
+            shown_scripts: Mutex::new(None),
+            shown_vacation: Mutex::new(None),
             quotas: Mutex::new((None, Vec::new())),
         })
     }
@@ -1554,7 +1576,7 @@ impl Session {
     }
     /// Whether the server pushes changes (an event source or a WebSocket).
     pub fn pushes(&self) -> bool {
-        !self.event_source_url.is_empty() || !self.websocket_url.is_empty()
+        !self.event_source_url.is_empty() || (!self.socket_url.is_empty() && self.socket_pushes)
     }
 
     /// Sends method calls in one request, returning what the server
@@ -1614,6 +1636,56 @@ impl Session {
     /// `createdIds` and replaced by the server's (RFC 8620 §3.3), so the
     /// next request can name what this one made.
     fn request(
+        &self,
+        calls: &[(&str, Value)],
+        created: &mut Option<Map<String, Value>>,
+    ) -> Result<Vec<Answer>> {
+        use std::sync::atomic::Ordering;
+        if self.bare.load(Ordering::Relaxed) {
+            return self.request_bare(calls, created);
+        }
+        let answers = self.send_request(calls, created)?;
+        // A server of JMAP Essential's simplest profiles refuses a /query's
+        // paging and a /get's `properties` (draft-ietf-jmap-essential
+        // §3.2.1): from then on they're left out and done here. Only a
+        // request changing nothing is sent again.
+        let refused = calls
+            .iter()
+            .zip(&answers)
+            .any(|((name, args), answer)| bare_refusal(name, args, answer));
+        if refused && !calls.iter().any(|(name, _)| writes(name)) {
+            self.bare.store(true, Ordering::Relaxed);
+            return self.request_bare(calls, created);
+        }
+        Ok(answers)
+    }
+    /// `request` for a server that takes no paging in /query nor
+    /// `properties` in /get: those are left out, and each /query's page
+    /// (`position` or `anchor`, `limit`) and `total` worked out here from
+    /// the whole list it gives. Calls naming results go one at a time, so
+    /// each names the page rather than the whole list.
+    fn request_bare(
+        &self,
+        calls: &[(&str, Value)],
+        created: &mut Option<Map<String, Value>>,
+    ) -> Result<Vec<Answer>> {
+        if calls.len() > 1 && calls.iter().any(|(_, args)| uses_result_references(args)) {
+            return self.call_one_by_one(calls);
+        }
+        let bare: Vec<(&str, Value)> = calls
+            .iter()
+            .map(|(name, args)| (*name, bare_arguments(name, args)))
+            .collect();
+        let mut answers = self.send_request(&bare, created)?;
+        for ((name, args), answer) in calls.iter().zip(&mut answers) {
+            if name.ends_with("/query") {
+                page_here(name, args, answer);
+            }
+        }
+        Ok(answers)
+    }
+    /// One request of `calls` as they are.
+    fn send_request(
         &self,
         calls: &[(&str, Value)],
         created: &mut Option<Map<String, Value>>,
@@ -1750,7 +1822,10 @@ impl Session {
             list.push(json!(DEBUG));
         }
         let text = match self.over_socket(&mut request, changes) {
-            Some(answer) => answer?,
+            Some(answer) => {
+                let v = answer?;
+                return self.read_reply(calls, created, v);
+            }
             None if self.api_url.is_empty() => {
                 // A REST call is one method (draft-ietf-jmap-rest §2).
                 ensure!(
@@ -1766,11 +1841,21 @@ impl Session {
             }
             None => self.post_request(&self.api_url, &request)?,
         };
-        let mut v: Value = serde_json::from_str(&text)
+        let v: Value = serde_json::from_str(&text)
             .with_context(|| t!("sync-jmap-the-jmap-servers-reply-isnt-json"))?;
         // Parsed: the text (up to `REPLY_LIMIT`) goes before the answers
         // are taken out of the value.
         drop(text);
+        self.read_reply(calls, created, v)
+    }
+    /// Each call's answer from a request's reply, noting what it says of
+    /// the session and the ids it made.
+    fn read_reply(
+        &self,
+        calls: &[(&str, Value)],
+        created: &mut Option<Map<String, Value>>,
+        mut v: Value,
+    ) -> Result<Vec<Answer>> {
         if !v["logs"].is_null() {
             self.note_logs(&v["logs"]);
         }
@@ -1798,16 +1883,8 @@ impl Session {
             return;
         }
         let lines = log_lines(logs);
-        if lines.is_empty() {
-            return;
-        }
-        let noted = self
-            .health_note
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        if let Some(server) = noted {
-            crate::sync::health::note_server(server.detail("server log", lines.join("\n")));
+        if !lines.is_empty() {
+            self.note_detail("server log", &lines.join("\n"));
         }
     }
     /// A request POSTed to `url` (`apiUrl`, or a REST call's address):
@@ -1840,15 +1917,15 @@ impl Session {
         }
         Ok(text)
     }
-    /// A request sent over a WebSocket (RFC 8887 §4.3): the Response's
-    /// text, which reads as an HTTP reply's does. `None` where it should
-    /// go over HTTP instead: the server has no WebSocket, it failed a
-    /// short while ago, or it failed with this request before the server
-    /// could have acted on it, or (`changes` false) at all, as a request
-    /// that changes nothing may be repeated.
-    fn over_socket(&self, request: &mut Value, changes: bool) -> Option<Result<String>> {
+    /// A request sent over the session's WebSocket (RFC 8887 §4.3): the
+    /// Response, which reads as an HTTP reply does. `None` where it should
+    /// go over HTTP instead: the server has no WebSocket, it failed a short
+    /// while ago, or it failed with this request before the server could
+    /// have acted on it, or (`changes` false) at all, as a request that
+    /// changes nothing may be repeated.
+    fn over_socket(&self, request: &mut Value, changes: bool) -> Option<Result<Value>> {
         use std::sync::atomic::Ordering;
-        if self.api_socket_url.is_empty() {
+        if self.socket_url.is_empty() {
             return None;
         }
         {
@@ -1882,112 +1959,119 @@ impl Session {
                 max_request = self.max_request
             ))));
         }
-        let (mut socket, reused) = match self.idle_socket() {
-            Some(socket) => (socket, true),
-            None => match self.open_socket() {
-                Ok(socket) => (socket, false),
-                Err(_) => {
-                    self.rest_socket();
-                    return None;
-                }
-            },
-        };
-        // A failed write sent no whole message: the server acted on nothing.
-        if socket.send_text(&body).is_err() {
-            if !reused {
-                self.rest_socket();
-            }
+        let Ok(link) = self.link() else {
+            self.rest_socket();
             return None;
-        }
-        let deadline = std::time::Instant::now() + REQUEST_TIMEOUT;
-        let mut strays = 0;
-        let failed = loop {
-            if std::time::Instant::now() >= deadline {
-                break anyhow::Error::new(std::io::Error::from(std::io::ErrorKind::TimedOut));
-            }
-            match socket.receive() {
-                Ok(super::websocket::Incoming::Text(text)) => match socket_answer(text, &id) {
-                    Some(answer) => {
-                        self.keep_socket(socket);
-                        return Some(answer);
-                    }
-                    None if strays < MAX_SOCKET_STRAYS => strays += 1,
-                    None => {
-                        break anyhow::Error::new(std::io::Error::from(
-                            std::io::ErrorKind::InvalidData,
-                        ));
-                    }
-                },
-                Ok(super::websocket::Incoming::Pong) => {}
-                Ok(super::websocket::Incoming::Idle) => {
-                    if let Err(e) = socket.ping() {
-                        break e;
-                    }
-                }
-                Ok(super::websocket::Incoming::Closed) => {
-                    break anyhow::Error::new(std::io::Error::from(
-                        std::io::ErrorKind::ConnectionAborted,
-                    ));
-                }
-                Err(e) => break e,
-            }
         };
-        // A kept socket the server closed meanwhile is the server's
-        // housekeeping, not a fault in its WebSocket.
-        if !reused {
+        let failed = match link.request(&id, body, REQUEST_TIMEOUT) {
+            link::Outcome::Answer(v) => match socket_answer(v, &id) {
+                Some(answer) => return Some(answer),
+                None => "an answer of another kind".to_owned(),
+            },
+            link::Outcome::NotSent => {
+                if link.faulty() {
+                    self.rest_socket();
+                }
+                return None;
+            }
+            link::Outcome::Broken(why) => why,
+        };
+        // One that never worked, or answered what can't be followed: HTTP
+        // for a while. One that worked and closed is the server's
+        // housekeeping; the next request opens another.
+        if link.faulty() {
             self.rest_socket();
         }
         if changes {
             // Whether the server made the changes can't be told: said as
             // a broken connection, as over HTTP.
-            let kind = failed
-                .downcast_ref::<std::io::Error>()
-                .map_or(std::io::ErrorKind::ConnectionAborted, std::io::Error::kind);
             return Some(Err(anyhow::Error::new(std::io::Error::new(
-                kind,
-                format!("{failed:#}"),
+                std::io::ErrorKind::ConnectionAborted,
+                failed,
             ))
             .context(t!("sync-jmap-jmap-failed", what = "request"))));
         }
         None
     }
-    /// A socket kept from an earlier request that is still open, if any.
-    fn idle_socket(&self) -> Option<ApiSocket> {
-        let mut sockets = self.sockets.lock().unwrap_or_else(|e| e.into_inner());
-        while let Some((mut socket, used)) = sockets.pop() {
-            if used.elapsed() < SOCKET_IDLE && !socket.peer_closed() {
-                return Some(socket);
+    /// The session's WebSocket, opened where none is (or the last ended).
+    /// Opened one at a time: callers wait for the one being opened.
+    fn link(&self) -> Result<std::sync::Arc<link::Link>> {
+        let mut kept = self.link.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(l) = kept.as_ref().filter(|l| l.alive()) {
+            return Ok(l.clone());
+        }
+        *kept = None;
+        let socket = self.open_websocket()?;
+        let l = std::sync::Arc::new(link::Link::start(socket)?);
+        *kept = Some(l.clone());
+        Ok(l)
+    }
+    /// Opens the WebSocket: as a stream of the HTTP/2 connection the
+    /// session's other requests use (RFC 8441), where it can be, so
+    /// requests, pushes, uploads, downloads and the event stream share one
+    /// connection; else over HTTP/1.1 on a connection of its own. Which one
+    /// worked is kept for the session's next.
+    fn open_websocket(&self) -> Result<super::websocket::AnySocket> {
+        use std::sync::atomic::Ordering;
+        // The handshake's wait; the link's thread polls far shorter.
+        const OPENING: Duration = Duration::from_secs(15);
+        if self.socket_way.load(Ordering::Acquire) != SOCKET_OVER_H1 {
+            match super::websocket::connect_h2(
+                &self.http,
+                &self.socket_url,
+                "jmap",
+                &self.authorization(),
+                OPENING,
+                REPLY_LIMIT,
+            ) {
+                Ok(socket) => {
+                    if self.socket_way.swap(SOCKET_OVER_H2, Ordering::AcqRel) != SOCKET_OVER_H2 {
+                        self.note_detail("websocket", "HTTP/2 stream (RFC 8441)");
+                    }
+                    return Ok(socket);
+                }
+                Err(e)
+                    if e.downcast_ref::<super::websocket::NoExtendedConnect>()
+                        .is_some() =>
+                {
+                    self.socket_way.store(SOCKET_OVER_H1, Ordering::Release);
+                }
+                Err(e) => return Err(e),
             }
         }
-        None
-    }
-    fn open_socket(&self) -> Result<ApiSocket> {
-        super::websocket::connect(
-            &self.api_socket_url,
+        let socket = super::websocket::connect(
+            &self.socket_url,
             "jmap",
             &self.authorization(),
             &self.tls,
-            SOCKET_WAIT,
+            OPENING,
             REPLY_LIMIT,
-        )
+        )?;
+        self.note_detail("websocket", "HTTP/1.1 Upgrade");
+        Ok(socket)
     }
-    fn keep_socket(&self, socket: ApiSocket) {
-        let mut sockets = self.sockets.lock().unwrap_or_else(|e| e.into_inner());
-        if sockets.len() < self.max_concurrent_requests.max(1) {
-            sockets.push((socket, std::time::Instant::now()));
+    /// Notes `value` as the session's server's `key` for Sync Diagnostics,
+    /// while they record.
+    fn note_detail(&self, key: &str, value: &str) {
+        if !crate::sync::health::enabled() {
+            return;
+        }
+        let noted = self
+            .health_note
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(server) = noted {
+            crate::sync::health::note_server(server.detail(key, value));
         }
     }
-    /// Requests go over HTTP for a while (`SOCKET_REST`), and the sockets
-    /// kept are closed.
+    /// Requests go over HTTP for a while (`SOCKET_REST`). The WebSocket
+    /// stays for pushes, if a listener uses it.
     fn rest_socket(&self) {
         *self
             .socket_rest_until
             .lock()
             .unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now() + SOCKET_REST);
-        self.sockets
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
     }
     /// The `Authorization` header's value, for connections made outside
     /// `http` (the WebSockets).
@@ -2836,7 +2920,9 @@ impl Session {
         self.update_if(patches, None, &HashMap::new())
     }
     /// `update`, sent only while the account's Email state is `seen` (the
-    /// state the messages were read in; RFC 8620 §5.3 `ifInState`). Where
+    /// state the messages were read in; RFC 8620 §5.3 `ifInState`), or,
+    /// without one, the state now once the messages a patch moves were
+    /// checked to be still where `expected` says (`precheck_emails`). Where
     /// it moved on, a message changed since that a patch replaces the
     /// mailboxes of is a `StateConflict` unless it's still in the mailbox
     /// `expected` names for it; the rest goes again from the newer state.
@@ -2884,8 +2970,23 @@ impl Session {
                 }
             }
         }
-        let all: Vec<(String, Value)> = patches.into_iter().collect();
+        let mut patches = patches;
         let mut state = seen.map(str::to_owned);
+        // Never synced where they were seen: checked against the state now,
+        // all at once, before the first piece changes it.
+        let replaces = patches.values().any(|p| {
+            p.as_object()
+                .is_some_and(|p| p.keys().any(|k| !k.contains('/')))
+        });
+        if state.is_none() && !expected.is_empty() && replaces {
+            let mut args = json!({ "update": Value::Object(patches) });
+            state = self.precheck_emails(&mut args, "update", expected)?;
+            patches = match args["update"].take() {
+                Value::Object(m) => m,
+                _ => Map::new(),
+            };
+        }
+        let all: Vec<(String, Value)> = patches.into_iter().collect();
         for chunk in all.chunks(self.max_set) {
             let update: Map<String, Value> = chunk.iter().cloned().collect();
             let v = self.set_in_state(
@@ -2922,8 +3023,10 @@ impl Session {
     /// `destroy`, sent only while the account's Email state is `seen`
     /// (`ifInState`). Where it moved on, a message changed since that is
     /// no longer in the mailbox `expected` names for it (moved out of
-    /// Trash elsewhere, say) is left alone; gone ones need nothing. The
-    /// Email state after the last deletion, where `seen` was given.
+    /// Trash elsewhere, say) is left alone; gone ones need nothing. Without
+    /// `seen`, messages with an `expected` mailbox are checked against the
+    /// state now first (`precheck_emails`). The Email state after the last
+    /// deletion, where one was used.
     pub fn destroy_if(
         &self,
         ids: &[String],
@@ -2931,6 +3034,18 @@ impl Session {
         expected: &HashMap<String, String>,
     ) -> Result<Option<String>> {
         let mut state = seen.map(str::to_owned);
+        let mut ids = ids.to_vec();
+        // Never synced where they were seen: those moved since are left.
+        if state.is_none() && !expected.is_empty() {
+            let mut args = json!({ "destroy": ids });
+            state = self.precheck_emails(&mut args, "destroy", expected)?;
+            ids = args["destroy"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|i| i.as_str().map(str::to_owned))
+                .collect();
+        }
         for chunk in ids.chunks(self.max_set) {
             let v = self.set_in_state(
                 "Email/set",
@@ -3149,7 +3264,7 @@ impl Session {
                         crate::sync::trust::http_client_public(self.tls.clone())
                             .connect_timeout(Duration::from_secs(12))
                             .redirect(reqwest::redirect::Policy::none())
-                            .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+                            .user_agent(crate::sync::USER_AGENT)
                             .https_only(!cfg!(test))
                             .dns_resolver(std::sync::Arc::new(crate::sync::public_net::PublicOnly))
                             .build()?,
@@ -4571,13 +4686,18 @@ impl Session {
             "VacationResponse/get",
             json!({ "accountId": self.account_id, "ids": ["singleton"] }),
         )?;
-        // What setting it again is conditional on.
-        self.note_state("VacationResponse", v["state"].as_str().unwrap_or_default());
-        v["list"]
+        let reply: Option<VacationResponse> = v["list"]
             .get(0)
             .map(|r| serde_json::from_value(r.clone()))
             .transpose()
-            .with_context(|| t!("sync-jmap-the-jmap-servers-away-reply-isnt"))
+            .with_context(|| t!("sync-jmap-the-jmap-servers-away-reply-isnt"))?;
+        // What setting it again is conditional on.
+        self.note_state("VacationResponse", v["state"].as_str().unwrap_or_default());
+        *self
+            .shown_vacation
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = reply.clone();
+        Ok(reply)
     }
     /// Turns off the automatic reply while away, leaving what it says.
     pub fn turn_off_vacation(&self) -> Result<()> {
@@ -4613,8 +4733,26 @@ impl Session {
                 } },
             }),
             self.known_state("VacationResponse"),
-            // Its one object changed: there's nothing else to tell apart.
-            &mut |_, _| Ok(Recheck::Conflict),
+            // The state moved on: a conflict only where the reply itself
+            // isn't as it was read (or as this would make it).
+            &mut |_, _| {
+                let shown = self
+                    .shown_vacation
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                let v = self.one(
+                    "VacationResponse/get",
+                    json!({ "accountId": self.account_id, "ids": ["singleton"] }),
+                )?;
+                let now: Option<VacationResponse> = v["list"]
+                    .get(0)
+                    .and_then(|r| serde_json::from_value(r.clone()).ok());
+                Ok(match (shown, now) {
+                    (Some(shown), Some(now)) if now == shown || now == *reply => Recheck::Again,
+                    _ => Recheck::Conflict,
+                })
+            },
         )?;
         if let Some(e) = v["notUpdated"].get("singleton") {
             bail!(t!(
@@ -4625,6 +4763,10 @@ impl Session {
         if let Some(state) = v["newState"].as_str() {
             self.note_state("VacationResponse", state);
         }
+        *self
+            .shown_vacation
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(reply.clone());
         Ok(())
     }
 
@@ -5175,7 +5317,7 @@ impl Session {
         let (list, state) = self.read_sieve_scripts()?;
         // Saving is conditional on what was shown, else on this read.
         if self.known_state("SieveScript").is_none() {
-            self.note_state("SieveScript", &state);
+            self.note_scripts(&list, &state);
         }
         Ok(list)
     }
@@ -5183,8 +5325,23 @@ impl Session {
     /// conditional on their being as read now (`ifInState`).
     pub fn sieve_scripts_shown(&self) -> Result<Vec<SieveScript>> {
         let (list, state) = self.read_sieve_scripts()?;
-        self.note_state("SieveScript", &state);
+        self.note_scripts(&list, &state);
         Ok(list)
+    }
+    fn note_scripts(&self, list: &[SieveScript], state: &str) {
+        self.note_state("SieveScript", state);
+        *self.shown_scripts.lock().unwrap_or_else(|e| e.into_inner()) = Some(list.to_vec());
+    }
+    /// The scripts as shown, changed as a write of this session left them.
+    fn shown_scripts_after(&self, change: impl FnOnce(&mut Vec<SieveScript>)) {
+        if let Some(list) = self
+            .shown_scripts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            change(list);
+        }
     }
     fn read_sieve_scripts(&self) -> Result<(Vec<SieveScript>, String)> {
         self.require_sieve()?;
@@ -5197,15 +5354,28 @@ impl Session {
         Ok((list, v["state"].as_str().unwrap_or_default().to_owned()))
     }
     /// A SieveScript/set sent while the scripts are as last shown
-    /// (`ifInState`): a script saved or turned on elsewhere since is a
-    /// `StateConflict`, not overwritten.
-    fn sieve_set(&self, args: Value) -> Result<Value> {
+    /// (`ifInState`). Where they changed since, it goes again unless what
+    /// it would undo did (`sieve_unchanged`: which script is active, and
+    /// the script `name` it writes); else it's a `StateConflict`.
+    fn sieve_set(&self, args: Value, name: Option<&str>) -> Result<Value> {
         let v = self.set_in_state(
             "SieveScript/set",
             args,
             self.known_state("SieveScript"),
             &mut |since, _| {
-                Ok(if since.nothing() {
+                if since.nothing() {
+                    return Ok(Recheck::Again);
+                }
+                let shown = self
+                    .shown_scripts
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                let Some(shown) = shown else {
+                    return Ok(Recheck::Conflict);
+                };
+                let (now, _) = self.read_sieve_scripts()?;
+                Ok(if sieve_unchanged(&shown, &now, name) {
                     Recheck::Again
                 } else {
                     Recheck::Conflict
@@ -5288,7 +5458,7 @@ impl Session {
         let mut args = args;
         args["accountId"] = json!(self.account_id);
         args["onSuccessActivateScript"] = json!(activate);
-        let v = self.sieve_set(args)?;
+        let v = self.sieve_set(args, Some(name))?;
         for failed in ["notCreated", "notUpdated"] {
             if let Some(e) = v[failed].get(&key) {
                 bail!(t!(
@@ -5296,6 +5466,24 @@ impl Session {
                     error = set_error(e)
                 ));
             }
+        }
+        let id = match existing {
+            Some(id) => Some(id.to_owned()),
+            None => v["created"]["s"]["id"].as_str().map(str::to_owned),
+        };
+        if let Some(id) = id {
+            self.shown_scripts_after(|list| {
+                list.retain(|x| x.id != id && x.name.as_deref() != Some(name));
+                for x in list.iter_mut() {
+                    x.is_active = false;
+                }
+                list.push(SieveScript {
+                    id,
+                    name: Some(name.to_owned()),
+                    blob_id: blob.to_owned(),
+                    is_active: true,
+                });
+            });
         }
         Ok(())
     }
@@ -5307,13 +5495,20 @@ impl Session {
             Some(id) => args["onSuccessActivateScript"] = json!(id),
             None => args["onSuccessDeactivateScript"] = json!(true),
         }
-        self.sieve_set(args).map(|_| ())
+        self.sieve_set(args, None)?;
+        self.shown_scripts_after(|list| {
+            for x in list.iter_mut() {
+                x.is_active = Some(x.id.as_str()) == id;
+            }
+        });
+        Ok(())
     }
 }
 
 impl Session {
-    /// Follows pushed changes over a WebSocket (RFC 8887), where the server
-    /// has no event source: as `listen_for`.
+    /// Follows pushed changes over the session's WebSocket (RFC 8887),
+    /// the one its requests use, where the server has no event source: as
+    /// `listen_for`.
     fn listen_websocket(
         &self,
         push: &Push,
@@ -5321,14 +5516,8 @@ impl Session {
         heard: &mut dyn FnMut(Heard) -> Result<()>,
     ) -> Result<()> {
         use std::sync::atomic::Ordering;
-        let mut socket = super::websocket::connect(
-            &self.websocket_url,
-            "jmap",
-            &self.authorization(),
-            &self.tls,
-            Duration::from_secs(u64::from(PING_SECONDS) * 2),
-            super::websocket::MAX_PUSH_MESSAGE,
-        )?;
+        let link = self.link()?;
+        let pushed = link.listen();
         // RFC 8887 §4.3.5: `dataTypes` null means every type; `pushState`,
         // where one was given before, has the server send what changed
         // since at once.
@@ -5344,67 +5533,50 @@ impl Session {
         if !since.is_empty() {
             enable["pushState"] = json!(since);
         }
-        socket.send_text(&enable.to_string())?;
-        // RFC 8887 §4.3.5: pushes stop before the socket closes, so none is
-        // lost in flight.
-        let finish = |socket: &mut super::websocket::Socket<_>| {
-            let _ = socket.send_text(r#"{"@type":"WebSocketPushDisable"}"#);
-            let _ = socket.close();
-        };
-        // Reconnected now and then, as servers and proxies end long
-        // connections anyway.
+        if let Err(e) = link.send(enable.to_string()) {
+            link.unlisten();
+            return Err(e.into());
+        }
+        // Followed anew now and then, as `listen_for`'s callers expect it
+        // to end.
         let until = std::time::Instant::now() + Duration::from_secs(10 * 60);
-        // Pings unanswered in a row: past a few, the link is taken for dead.
-        let mut unanswered = 0;
-        while std::time::Instant::now() < until {
-            if stop.load(Ordering::Acquire) {
-                finish(&mut socket);
-                return Ok(());
-            }
-            match socket.receive()? {
-                super::websocket::Incoming::Text(text) => {
-                    unanswered = 0;
-                    if let Some(state) = push_state_of(&text) {
-                        *self.push_state.lock().unwrap_or_else(|e| e.into_inner()) = state;
-                    }
-                    let h = self.heard(&text, push);
-                    if h.any() {
-                        heard(h)?;
-                        if push.close_after_state {
-                            finish(&mut socket);
-                            return Ok(());
-                        }
-                    }
+        let result = (|| -> Result<()> {
+            while std::time::Instant::now() < until && !stop.load(Ordering::Acquire) {
+                let text = match pushed.recv_timeout(Duration::from_secs(1)) {
+                    Ok(text) => text,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+                    // The connection ended.
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+                };
+                if let Some(state) = push_state_of(&text) {
+                    *self.push_state.lock().unwrap_or_else(|e| e.into_inner()) = state;
                 }
-                super::websocket::Incoming::Pong => unanswered = 0,
-                super::websocket::Incoming::Idle => {
-                    unanswered += 1;
-                    if unanswered > 2 {
-                        finish(&mut socket);
+                let h = self.heard(&text, push);
+                if h.any() {
+                    heard(h)?;
+                    if push.close_after_state {
                         return Ok(());
                     }
-                    socket.ping()?
                 }
-                super::websocket::Incoming::Closed => return Ok(()),
             }
-        }
-        finish(&mut socket);
-        Ok(())
+            Ok(())
+        })();
+        // RFC 8887 §4.3.5: pushes stop, while the requests' connection
+        // stays.
+        link.unlisten();
+        let _ = link.send(r#"{"@type":"WebSocketPushDisable"}"#.to_owned());
+        result
     }
 }
 
-/// What a message on a request's WebSocket says of request `id` (RFC 8887
-/// §4.3.3, §4.3.4): its Response (the text, as HTTP's reply), or the
+/// What a message on the WebSocket says of request `id` (RFC 8887 §4.3.3,
+/// §4.3.4): its Response (as HTTP's reply), or the
 /// RequestError refusing it, as HTTP's problem details would. `None`: a
 /// message about something else.
-fn socket_answer(text: String, id: &str) -> Option<Result<String>> {
-    let v: Value = serde_json::from_str(&text).ok()?;
+fn socket_answer(v: Value, id: &str) -> Option<Result<Value>> {
     match v["@type"].as_str()? {
-        "Response" if v["requestId"] == id => Some(Ok(text)),
-        // RFC 8887 §4.3.4: the id is there where the server could read
-        // it; one without refuses what was just sent, as only one request
-        // is in flight on a socket here.
-        "RequestError" if v["requestId"] == id || v["requestId"].is_null() => {
+        "Response" if v["requestId"] == id => Some(Ok(v)),
+        "RequestError" if v["requestId"] == id => {
             let status = v["status"]
                 .as_u64()
                 .and_then(|s| u16::try_from(s).ok())
@@ -5416,7 +5588,7 @@ fn socket_answer(text: String, id: &str) -> Option<Result<String>> {
                 return Some(Err(anyhow::Error::new(AccessFailure::Authentication)
                     .context(t!("sync-jmap-the-jmap-server-no-longer-accepts"))));
             }
-            Some(Err(problem(status, &text)))
+            Some(Err(problem(status, &v.to_string())))
         }
         _ => None,
     }
@@ -5533,6 +5705,83 @@ fn uses_result_references(args: &Value) -> bool {
         }
     }
     refers(args)
+}
+
+/// What a /query is paged by, and a /get narrowed by, which a JMAP
+/// Essential server may refuse (draft-ietf-jmap-essential §3.2.1).
+const QUERY_PAGING: [&str; 5] = [
+    "position",
+    "anchor",
+    "anchorOffset",
+    "limit",
+    "calculateTotal",
+];
+
+/// Whether `answer` refuses (`invalidArguments`) what JMAP Essential's
+/// simplest profiles refuse: a /query's paging, a /get's `properties`.
+fn bare_refusal(name: &str, args: &Value, answer: &Answer) -> bool {
+    let refused = answer
+        .error
+        .as_ref()
+        .is_some_and(|e| e.is("invalidArguments"));
+    refused
+        && ((name.ends_with("/query") && QUERY_PAGING.iter().any(|k| args.get(*k).is_some()))
+            || (narrowed_get(name) && args.get("properties").is_some()))
+}
+/// A /get whose `properties` only narrow what it gives: not Blob/get's,
+/// which say how the data comes (RFC 9404 §4.2).
+fn narrowed_get(name: &str) -> bool {
+    name.ends_with("/get") && name != "Blob/get"
+}
+/// A call's arguments without what `bare_refusal` names.
+fn bare_arguments(name: &str, args: &Value) -> Value {
+    let mut args = args.clone();
+    if let Some(fields) = args.as_object_mut() {
+        if name.ends_with("/query") {
+            for k in QUERY_PAGING {
+                fields.remove(k);
+            }
+        } else if narrowed_get(name) {
+            fields.remove("properties");
+        }
+    }
+    args
+}
+/// The page `args` asked of a /query (RFC 8620 §5.5: `anchor` and
+/// `anchorOffset`, else `position`, a negative one from the end; `limit`)
+/// cut from the whole list in `answer`, with its `position` and `total`;
+/// an anchor not in it is `anchorNotFound`, as the server would say.
+fn page_here(name: &str, args: &Value, answer: &mut Answer) {
+    let Some((_, v)) = answer.responses.iter_mut().find(|(n, _)| n == name) else {
+        return;
+    };
+    let ids = std::mem::take(v["ids"].as_array_mut().unwrap_or(&mut Vec::new()));
+    let total = ids.len();
+    let start = match args["anchor"].as_str() {
+        Some(anchor) => {
+            let Some(at) = ids.iter().position(|i| i.as_str() == Some(anchor)) else {
+                answer.responses.clear();
+                answer.error = Some(MethodError::from_response(
+                    name.to_owned(),
+                    &json!({ "type": "anchorNotFound" }),
+                ));
+                return;
+            };
+            let offset = args["anchorOffset"].as_i64().unwrap_or(0);
+            (at as i64).saturating_add(offset).max(0) as usize
+        }
+        None => match args["position"].as_i64().unwrap_or(0) {
+            p if p < 0 => total.saturating_sub(p.unsigned_abs() as usize),
+            p => p as usize,
+        },
+    };
+    let limit = args["limit"]
+        .as_u64()
+        .map_or(usize::MAX, |l| usize::try_from(l).unwrap_or(usize::MAX));
+    let page: Vec<Value> = ids.into_iter().skip(start).take(limit).collect();
+    v["ids"] = Value::Array(page);
+    v["position"] = json!(start.min(total));
+    v["total"] = json!(total);
 }
 
 /// The most a result reference's path is followed through (`*` over
@@ -5854,7 +6103,7 @@ impl Receipt {
             disposition: "displayed".into(),
             automatic: false,
             include_original: false,
-            reporting_ua: concat!("Picacho/", env!("CARGO_PKG_VERSION")).into(),
+            reporting_ua: crate::sync::USER_AGENT.into(),
             final_recipient: String::new(),
             original_recipient: String::new(),
             extension: HashMap::new(),
@@ -6019,6 +6268,18 @@ fn imported(v: &Value, key: &str) -> Result<String> {
         .as_str()
         .with_context(|| t!("sync-jmap-the-server-didnt-say-where-the"))?
         .to_owned())
+}
+/// Whether a Sieve write over `shown` (the scripts as shown) undoes
+/// nothing made since (`now`): the same script is active, and the script
+/// `name` it writes, if any, is the same one with the same text.
+fn sieve_unchanged(shown: &[SieveScript], now: &[SieveScript], name: Option<&str>) -> bool {
+    let active = |l: &[SieveScript]| l.iter().find(|x| x.is_active).map(|x| x.id.clone());
+    let named = |l: &[SieveScript], n: &str| {
+        l.iter()
+            .find(|x| x.name.as_deref() == Some(n))
+            .map(|x| (x.id.clone(), x.blob_id.clone()))
+    };
+    active(shown) == active(now) && name.is_none_or(|n| named(shown, n) == named(now, n))
 }
 /// A refused identity write's look at what changed since: the identity
 /// `id` itself changed (or the server can't say) is a conflict.
@@ -6248,6 +6509,9 @@ impl std::fmt::Display for MethodError {
     }
 }
 impl std::error::Error for MethodError {}
+
+#[cfg(test)]
+mod h2_tests;
 
 #[cfg(test)]
 mod tests {
@@ -6657,21 +6921,35 @@ mod tests {
         );
     }
 
+    /// A WebSocket on the session's own server (host and port) is known
+    /// to speak what the session came over; another server isn't.
+    #[test]
+    fn websockets_on_the_sessions_server_are_told_apart() {
+        let at = "https://jmap.example.com/.well-known/jmap";
+        assert!(same_origin("wss://jmap.example.com/ws", at));
+        assert!(same_origin("wss://jmap.example.com:443/ws", at));
+        assert!(!same_origin("wss://jmap.example.com:8443/ws", at));
+        assert!(!same_origin("wss://push.example.com/ws", at));
+        assert!(!same_origin("", at));
+    }
+
     /// RFC 8887 §4.3: a request's Response is its reply; a RequestError
-    /// is the server's problem; messages about other things are passed.
+    /// naming it is the server's problem; messages about other things, or
+    /// other requests, aren't its answer. (A RequestError naming no
+    /// request ends the connection in `link.rs`.)
     #[test]
     fn websocket_answers_are_matched_to_their_request() {
+        let v = |text: &str| serde_json::from_str::<Value>(text).unwrap();
         let response =
-            r#"{"@type":"Response","requestId":"r1","methodResponses":[],"sessionState":"s"}"#;
+            v(r#"{"@type":"Response","requestId":"r1","methodResponses":[],"sessionState":"s"}"#);
         assert_eq!(
-            socket_answer(response.into(), "r1").unwrap().unwrap(),
+            socket_answer(response.clone(), "r1").unwrap().unwrap(),
             response
         );
-        assert!(socket_answer(response.into(), "r2").is_none());
-        assert!(socket_answer(r#"{"@type":"StateChange","changed":{}}"#.into(), "r1").is_none());
-        assert!(socket_answer("not json".into(), "r1").is_none());
+        assert!(socket_answer(response, "r2").is_none());
+        assert!(socket_answer(v(r#"{"@type":"StateChange","changed":{}}"#), "r1").is_none());
         let refused = socket_answer(
-            r#"{"@type":"RequestError","requestId":"r1","status":400,"type":"urn:ietf:params:jmap:error:notRequest","detail":"Not a request"}"#.into(),
+            v(r#"{"@type":"RequestError","requestId":"r1","status":400,"type":"urn:ietf:params:jmap:error:notRequest","detail":"Not a request"}"#),
             "r1",
         )
         .unwrap()
@@ -6681,15 +6959,14 @@ mod tests {
             "{refused:#}"
         );
         let busy = socket_answer(
-            r#"{"@type":"RequestError","status":429,"type":"urn:ietf:params:jmap:error:limit"}"#
-                .into(),
+            v(r#"{"@type":"RequestError","requestId":"r1","status":429,"type":"urn:ietf:params:jmap:error:limit"}"#),
             "r1",
         )
         .unwrap()
         .unwrap_err();
         assert!(busy.to_string().starts_with("[THROTTLED]"), "{busy}");
         let signed_out = socket_answer(
-            r#"{"@type":"RequestError","requestId":"r1","status":401}"#.into(),
+            v(r#"{"@type":"RequestError","requestId":"r1","status":401}"#),
             "r1",
         )
         .unwrap()
@@ -6729,6 +7006,72 @@ mod tests {
             follow_pointer(&json!({ "a/b": { "~": 1 } }), "/a~1b/~0"),
             Some(json!(1))
         );
+    }
+
+    /// JMAP Essential's simplest profiles: what they refuse is told
+    /// apart, and the page asked for is cut here from the whole list.
+    #[test]
+    fn pages_are_cut_here_where_the_server_cant() {
+        let refused = |kind: &str| Answer {
+            method: "Email/query".into(),
+            responses: Vec::new(),
+            error: Some(MethodError::from_response(
+                "Email/query".into(),
+                &json!({ "type": kind }),
+            )),
+        };
+        let paged = json!({ "accountId": "u1", "limit": 2 });
+        assert!(bare_refusal(
+            "Email/query",
+            &paged,
+            &refused("invalidArguments")
+        ));
+        assert!(!bare_refusal(
+            "Email/query",
+            &paged,
+            &refused("unsupportedFilter")
+        ));
+        assert!(!bare_refusal(
+            "Email/query",
+            &json!({}),
+            &refused("invalidArguments")
+        ));
+        assert!(bare_refusal(
+            "Email/get",
+            &json!({ "properties": [] }),
+            &refused("invalidArguments")
+        ));
+        assert!(!bare_refusal(
+            "Blob/get",
+            &json!({ "properties": [] }),
+            &refused("invalidArguments")
+        ));
+        assert_eq!(
+            bare_arguments(
+                "Email/query",
+                &json!({ "filter": 1, "position": 3, "anchor": "x" })
+            ),
+            json!({ "filter": 1 })
+        );
+        let page = |args: Value| {
+            let mut a = answers(
+                &[("Email/query", json!({}))],
+                vec![json!(["Email/query", { "ids": ["a", "b", "c", "d", "e"] }, "c0"])],
+            )
+            .remove(0);
+            page_here("Email/query", &args, &mut a);
+            a
+        };
+        let v = page(json!({ "position": 1, "limit": 2 }));
+        assert_eq!(v.value().unwrap()["ids"], json!(["b", "c"]));
+        assert_eq!(v.value().unwrap()["total"], 5);
+        let v = page(json!({ "anchor": "c", "anchorOffset": 1, "limit": 10 }));
+        assert_eq!(v.value().unwrap()["ids"], json!(["d", "e"]));
+        assert_eq!(v.value().unwrap()["position"], 3);
+        let v = page(json!({ "position": -2 }));
+        assert_eq!(v.value().unwrap()["ids"], json!(["d", "e"]));
+        let lost = page(json!({ "anchor": "z" }));
+        assert!(anchor_lost(&lost.value().unwrap_err()));
     }
 
     /// draft-ietf-jmap-rest: the call's address from the template, each

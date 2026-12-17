@@ -68,6 +68,8 @@ pub(super) enum MeetingsAction {
     /// busy time counts or not, and a Proton Meet link for each booking.
     LinkNotice(i64),
     LinkConflict(String),
+    /// Proton: the calendar a new page's bookings go in (its id).
+    LinkCalendar(String),
     LinkMeet(bool),
     SaveLink,
     HideLink(String, String, bool),
@@ -107,10 +109,15 @@ pub(super) struct MeetingsUi {
     link_conflicts: Vec<String>,
     link_meet: bool,
     /// The Proton account's calendars (id, name); `None` while read.
-    link_calendars: Option<Vec<(String, String)>>,
+    link_calendars: Option<Vec<crate::sync::proton::booking::BookingCalendar>>,
+    /// The calendar a new Proton page's bookings go in; empty: the first
+    /// that can take them.
+    link_book_in: String,
     link_lookup: u64,
     pub(super) link_title: LazyInput,
     pub(super) link_url: LazyInput,
+    pub(super) link_description: LazyInput,
+    pub(super) link_location: LazyInput,
 }
 
 impl Default for MeetingsUi {
@@ -146,15 +153,18 @@ impl Default for MeetingsUi {
             link_conflicts: Vec::new(),
             link_meet: false,
             link_calendars: None,
+            link_book_in: String::new(),
             link_lookup: 0,
             link_title: LazyInput::new(|| t!("meetings-booking-title-hint").into(), false),
             link_url: LazyInput::new(|| "https://".into(), false),
+            link_description: LazyInput::new(|| t!("meetings-booking-notes-hint").into(), false),
+            link_location: LazyInput::new(|| t!("meetings-booking-place-hint").into(), false),
         }
     }
 }
 
 impl MeetingsUi {
-    pub(super) fn inputs(&self) -> [&LazyInput; 8] {
+    pub(super) fn inputs(&self) -> [&LazyInput; 10] {
         [
             &self.poll_title,
             &self.poll_people,
@@ -164,6 +174,8 @@ impl MeetingsUi {
             &self.service_secret,
             &self.link_title,
             &self.link_url,
+            &self.link_description,
+            &self.link_location,
         ]
     }
 }
@@ -414,7 +426,11 @@ impl MailApp {
                 m.link_notice = NOTICES[1];
                 m.link_conflicts.clear();
                 m.link_meet = false;
+                m.link_book_in.clear();
                 m.error = None;
+                for field in [&m.link_description, &m.link_location] {
+                    field.update(w, cx, |s, w, cx| s.set_value("", w, cx));
+                }
                 self.load_link_calendars(id, cx);
             }
             A::EditLink(id, link) => {
@@ -433,9 +449,15 @@ impl MailApp {
                 m.link_notice = l.notice;
                 m.link_conflicts = l.conflicts.clone();
                 m.link_meet = l.meet;
+                m.link_book_in = l.calendar.clone();
                 m.error = None;
-                m.link_title
-                    .update(w, cx, |s, w, cx| s.set_value(l.title.clone(), w, cx));
+                for (field, text) in [
+                    (&m.link_title, &l.title),
+                    (&m.link_description, &l.description),
+                    (&m.link_location, &l.location),
+                ] {
+                    field.update(w, cx, |s, w, cx| s.set_value(text.clone(), w, cx));
+                }
                 self.load_link_calendars(id, cx);
             }
             A::CloseLinkForm => {
@@ -453,6 +475,7 @@ impl MailApp {
                 }
             }
             A::LinkMeet(on) => m.link_meet = on,
+            A::LinkCalendar(id) => m.link_book_in = id,
             A::SaveLink => self.save_link(w, cx),
             A::HideLink(id, link, hidden) => self.meetings_run(
                 w,
@@ -607,10 +630,12 @@ impl MailApp {
             title: m.link_title.text(cx),
             minutes: m.link_minutes,
             url: m.link_url.text(cx),
+            description: m.link_description.text(cx),
+            location: m.link_location.text(cx),
+            calendar: m.link_book_in.clone(),
             notice: m.link_notice,
             conflicts: m.link_conflicts.clone(),
             meet: m.link_meet,
-            ..Default::default()
         };
         let editing = m.link_editing.clone();
         self.meetings_run(
@@ -626,7 +651,12 @@ impl MailApp {
                 let m = &mut this.meetings;
                 m.link_form = None;
                 m.link_editing = None;
-                for field in [&m.link_title, &m.link_url] {
+                for field in [
+                    &m.link_title,
+                    &m.link_url,
+                    &m.link_description,
+                    &m.link_location,
+                ] {
                     field.update(w, cx, |s, w, cx| s.set_value("", w, cx));
                 }
             },
@@ -1232,6 +1262,20 @@ impl MailApp {
                     cx,
                 ))
             })
+            .when(s.kind != BookingKind::Kept, |d| {
+                d.child(self.meetings_field(
+                    "booking-link-notes",
+                    t!("meetings-booking-notes"),
+                    &m.link_description,
+                    cx,
+                ))
+                .child(self.meetings_field(
+                    "booking-link-place",
+                    t!("meetings-booking-place"),
+                    &m.link_location,
+                    cx,
+                ))
+            })
             .child(self.setting(t!("meetings-poll-length"), "", lengths))
             .when(s.kind == BookingKind::Proton, |d| {
                 d.child(self.proton_link_options(cx))
@@ -1308,23 +1352,51 @@ impl MailApp {
                 )
             }
             Some(list) => {
-                for (i, (id, name)) in list.iter().enumerate() {
+                for (i, cal) in list.iter().enumerate() {
                     calendars = calendars.child(self.choice_chip(
                         format!("booking-calendar-{i}"),
-                        name.clone(),
+                        cal.name.clone(),
                         String::new(),
                         None,
-                        m.link_conflicts.contains(id),
-                        act(MeetingsAction::LinkConflict(id.clone())),
+                        m.link_conflicts.contains(&cal.id),
+                        act(MeetingsAction::LinkConflict(cal.id.clone())),
                         cx,
                     ));
                 }
             }
         }
+        // Where a new page's bookings go; a page made stays where it is.
+        let book_in: Vec<(String, Action, bool)> = m
+            .link_calendars
+            .iter()
+            .flatten()
+            .filter(|c| c.takes_bookings)
+            .enumerate()
+            .map(|(i, c)| {
+                let on = if m.link_book_in.is_empty() {
+                    i == 0
+                } else {
+                    m.link_book_in == c.id
+                };
+                (
+                    c.name.clone(),
+                    act(MeetingsAction::LinkCalendar(c.id.clone())),
+                    on,
+                )
+            })
+            .collect();
+        let choose_calendar = m.link_editing.is_none() && book_in.len() > 1;
         div()
             .flex()
             .flex_col()
             .gap_3()
+            .when(choose_calendar, |d| {
+                d.child(self.setting(
+                    t!("meetings-booking-calendar"),
+                    t!("meetings-booking-calendar-caption"),
+                    self.dropdown("booking-book-in", book_in, cx),
+                ))
+            })
             .child(self.setting(
                 t!("meetings-booking-notice"),
                 t!("meetings-booking-notice-caption"),

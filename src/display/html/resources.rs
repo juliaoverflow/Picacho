@@ -28,13 +28,9 @@ const MAX_REDIRECTS: usize = 5;
 /// one at a time, a newsletter's images came in one by one, each slow
 /// server holding up all the rest.
 const FETCHERS: usize = 6;
-/// What the fetches say they are and accept. A generic name: the app, not
-/// the person reading.
-const USER_AGENT: &str = concat!(
-    "Mozilla/5.0 (compatible; Picacho/",
-    env!("CARGO_PKG_VERSION"),
-    ")"
-);
+/// What the fetches say they are and accept: the app's name alone, not the
+/// person reading, nor their system or version.
+const USER_AGENT: &str = crate::sync::PUBLIC_USER_AGENT;
 const ACCEPT: &str = "image/webp,image/png,image/jpeg,image/gif,image/svg+xml,text/css,font/woff2,font/woff,*/*;q=0.5";
 /// The most pixels one image may have once decoded, and all of an email's
 /// together. Images are decoded whole (4 bytes a pixel) and kept while the

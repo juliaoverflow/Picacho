@@ -140,7 +140,7 @@ impl Http {
                 .connect_timeout(Duration::from_secs(15))
                 // The credentials stay with the server they're for.
                 .redirect(reqwest::redirect::Policy::none())
-                .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+                .user_agent(crate::sync::USER_AGENT)
                 .https_only(!cfg!(test))
                 .build()?,
             label,

@@ -143,6 +143,7 @@ fn rest_client(route: crate::sync::proxy::Route) -> Result<Arc<RestClient>> {
         // The event channel goes the same way as the requests.
         connector: Some(Arc::new(ProxyConnector(route))),
         observer: Some(Arc::new(HealthObserver)),
+        user_agent: Some(crate::sync::USER_AGENT.to_owned()),
         ..Default::default()
     };
     Ok(Arc::new(
@@ -340,8 +341,9 @@ pub struct SignedIn {
     pub name: String,
     /// The mailbox's addresses, the primary one first.
     pub addresses: Vec<String>,
-    /// Their sender names, where Tuta has them: (address, name).
-    pub sender_names: Vec<(String, String)>,
+    /// Every address with its state and sender name, and the mail-account
+    /// properties, where Tuta gave them.
+    pub state: Option<(Vec<addresses::Address>, addresses::Properties)>,
     /// The session, ready for use.
     pub session: Session,
 }
@@ -540,13 +542,13 @@ impl Login {
         };
         let session = Session::install(Arc::new(session), &saved, &self.address)?;
         let mbx = session.mailbox.clone();
-        // Signed in without them: Settings reads them again.
-        let sender_names = session.sender_names().unwrap_or_default();
+        // Signed in without them: the next check or Settings reads them.
+        let state = session.account_state().ok();
         Ok(SignedIn {
             saved,
             name: mbx.display_name.trim().to_owned(),
             addresses: mbx.addresses.clone(),
-            sender_names,
+            state,
             session,
         })
     }
@@ -751,6 +753,8 @@ pub struct Session {
     spam: Mutex<Option<inbox::Trained>>,
     /// Whether the plan has scheduled mail, once asked (`tuta/sending.rs`).
     schedules: Mutex<Option<bool>>,
+    /// Mails sent lately with their duplicate check (`tuta/sending.rs`).
+    sent_keys: Mutex<Vec<(IdTuple, safe_email_bridge::smtp::dedup::DedupKey)>>,
     /// Whether the key rotations Tuta scheduled were looked at since the
     /// session opened (`tuta/security.rs`).
     rotations_checked: std::sync::atomic::AtomicBool,
@@ -816,6 +820,7 @@ impl Session {
             leader: Mutex::new(None),
             spam: Mutex::new(None),
             schedules: Mutex::new(None),
+            sent_keys: Mutex::new(Vec::new()),
             rotations_checked: Default::default(),
             key_changes: Default::default(),
             report_moved: Mutex::new(None),
@@ -1417,9 +1422,19 @@ pub struct Heard {
 /// ({M}#1171).
 const EVENT_TYPE: u64 = 933;
 const RECEIVED_INVITATION_TYPE: u64 = 1602;
+/// The user (sys#84), whose memberships are the groups they're in.
+const USER_TYPE: u64 = 84;
 const CONTACT_TYPE: u64 = 64;
 const CONTACT_LIST_ENTRY_TYPE: u64 = 1325;
 const TEMPLATE_TYPES: [u64; 2] = [1158, 1171];
+
+/// Whether `batch` changes user `user` (sys#84), whose memberships may then
+/// have changed.
+fn user_changed(batch: &safe_email_bridge::events::EventBatch, user: &str) -> bool {
+    batch
+        .of_type("sys", USER_TYPE)
+        .any(|u| u.instance_id == user)
+}
 
 /// How long the event channel waits between checks that it should stop.
 const STOP_CHECK: std::time::Duration = std::time::Duration::from_millis(500);
@@ -1430,8 +1445,9 @@ impl Session {
     /// closes or fails (`Err`; the caller reconnects). `state` carries the
     /// last batch of each group across reconnections, so those missed
     /// meanwhile come first. Each batch's mail changes go to `heard`. When
-    /// the user's groups change (a calendar shared with them accepted or
-    /// left), it connects again for the groups they have now.
+    /// the user's groups change (a calendar shared with them accepted, left
+    /// or taken away, here or elsewhere), it connects again for the groups
+    /// they have now.
     pub fn follow_events(
         &self,
         state: &mut safe_email_bridge::events::SyncState,
@@ -1509,6 +1525,17 @@ impl Session {
                             let templates = TEMPLATE_TYPES
                                 .iter()
                                 .any(|t| batch.of_type(&namespace, *t).next().is_some());
+                            // The user changed: their groups may have (a calendar
+                            // shared with them taken away by its owner, or one
+                            // accepted in another app). Read again, a change
+                            // reads what groups hold again and reconnects for
+                            // the groups they have now.
+                            let groups_changed = user_changed(&batch, keys.user_id())
+                                && keys.refresh_memberships().await.is_ok()
+                                && groups_now() != groups;
+                            let calendars = calendars || groups_changed;
+                            let contacts = contacts || groups_changed;
+                            let templates = templates || groups_changed;
                             let c = batch.mail_changes(&namespace);
                             let mut mails = c.changed;
                             mails.extend(c.deleted);
@@ -2442,5 +2469,39 @@ mod tests {
             trust: String::new(),
         };
         assert!(saved.session().is_none());
+    }
+
+    /// Only a change to the user themselves makes their groups read again.
+    #[test]
+    fn groups_are_read_again_when_the_user_changes() {
+        use safe_email_bridge::events::{EntityUpdate, EventBatch, Operation};
+        let update = |app: &str, type_id: u64, id: &str| EntityUpdate {
+            app: app.into(),
+            type_id,
+            list_id: String::new(),
+            instance_id: id.into(),
+            operation: Operation::Update,
+            instance: None,
+            blob_instance: None,
+            patches: None,
+        };
+        let batch = |updates| EventBatch {
+            batch_id: "B".into(),
+            owner_group: "UG".into(),
+            updates,
+        };
+        assert!(user_changed(
+            &batch(vec![update("sys", USER_TYPE, "U")]),
+            "U"
+        ));
+        assert!(!user_changed(
+            &batch(vec![update("sys", USER_TYPE, "OTHER")]),
+            "U"
+        ));
+        assert!(!user_changed(
+            &batch(vec![update("tutanota", USER_TYPE, "U")]),
+            "U"
+        ));
+        assert!(!user_changed(&batch(vec![update("sys", 5, "U")]), "U"));
     }
 }

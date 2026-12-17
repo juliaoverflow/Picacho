@@ -1116,15 +1116,13 @@ impl MailApp {
                 // A new one in the address book chosen.
                 let (source, book) = self.item_editors.contact_book.clone();
                 let new = uid.is_empty();
-                // Written where chosen or set: a card left at Proton's
-                // defaults is saved as it was.
-                let before = self.backend.proton_contact_pgp(&card, &book);
-                let pgp = self.item_editors.contact_pgp.take().filter(|p| {
-                    Some(*p) != before
-                        || p.encrypt.is_some()
-                        || p.sign.is_some()
-                        || p.scheme.is_some()
-                });
+                // Written where something was chosen: a card left as it
+                // was is saved as it was.
+                let pgp = self
+                    .item_editors
+                    .contact_pgp
+                    .take()
+                    .and_then(|e| e.for_save(&card.emails));
                 self.contacts_run(cx, move |b| {
                     let card = match pgp {
                         Some(pgp) if !card.group => b.with_contact_pgp(card, &pgp)?,
@@ -1561,8 +1559,9 @@ impl MailApp {
     /// A Proton contact's sending preferences: whether mail to them is
     /// encrypted and signed, and how, when it goes through Proton.
     fn contact_pgp_rows(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
-        use crate::sync::proton::contact_pgp::Scheme;
-        let pgp = self.item_editors.contact_pgp?;
+        use crate::sync::proton::contact_pgp::{Mime, Scheme};
+        let edit = self.item_editors.contact_pgp.as_ref()?;
+        let pgp = edit.shown();
         let c = self.colors();
         let pick = |choice: ContactPgpChoice| Action::Items(ItemAction::ContactPgp(choice));
         let three = |id: &str,
@@ -1604,6 +1603,43 @@ impl MailApp {
                 cx,
             )
             .w_auto();
+        let mimes = self
+            .segmented(
+                "contact-pgp-mime",
+                [
+                    (t!("contacts-pgp-default"), None),
+                    (t!("contacts-pgp-plain"), Some(Mime::Plain)),
+                    (t!("contacts-pgp-html"), Some(Mime::Html)),
+                ]
+                .into_iter()
+                .map(|(label, v)| {
+                    (
+                        label.to_owned(),
+                        pick(ContactPgpChoice::Mime(v)),
+                        pgp.mime == v,
+                    )
+                })
+                .collect(),
+                cx,
+            )
+            .w_auto();
+        // Each address apart, where there are several.
+        let addresses = (edit.each.len() > 1).then(|| {
+            let options = std::iter::once((t!("contacts-pgp-all").to_owned(), None))
+                .chain(
+                    edit.each
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (email, _))| (email.clone(), Some(i))),
+                )
+                .map(|(label, i)| (label, pick(ContactPgpChoice::Address(i)), edit.chosen == i))
+                .collect();
+            self.setting(
+                t!("contacts-pgp-for"),
+                "",
+                self.dropdown("contact-pgp-address", options, cx),
+            )
+        });
         let note = if pgp.pinned > 0 {
             t!("contacts-pgp-pinned")
         } else {
@@ -1623,6 +1659,7 @@ impl MailApp {
                         .text_color(rgb(c.muted))
                         .child(t!("contacts-pgp")),
                 )
+                .children(addresses)
                 .child(self.setting(
                     t!("contacts-pgp-encrypt"),
                     note,
@@ -1645,7 +1682,12 @@ impl MailApp {
                         ContactPgpChoice::Sign,
                     ),
                 ))
-                .child(self.setting(t!("contacts-pgp-scheme"), "", schemes)),
+                .child(self.setting(t!("contacts-pgp-scheme"), "", schemes))
+                .child(self.setting(
+                    t!("contacts-pgp-mime-type"),
+                    t!("contacts-pgp-mime-type-caption"),
+                    mimes,
+                )),
         )
     }
 

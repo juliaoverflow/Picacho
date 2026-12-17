@@ -3,7 +3,7 @@
 //! Set `PICACHO_DEV_DIR` to a folder, then append lines to `<dir>/cmd`:
 //! `snap <name> <window-number>` saves `<dir>/<name>.png` of this window,
 //! `size <w> <h>`, `syncing` (toggles the sync spinner), `action <name>`, `select <index>`, `scroll <index>`,
-//! `drag <sidebar|reader> <from-x> <to-x>`, `log <name>`,
+//! `drag <sidebar|reader> <from-x> <to-x>`, `log <name>`, `tutadrive`,
 //! `rscroll <y|end>`, `sscroll <y|end>` (Settings), `mouse <move|down|up|click|dclick|rclick|drag> <x> <y>` (window coordinates)
 //! and `eml <path>` (opens a message file at the top of the list). End a line with
 //! ` &` to run the next one without waiting. Capturing its own window needs no
@@ -242,6 +242,9 @@ fn run(
             };
             this.handle(action, w, cx);
         }
+        // Tuta Drive set up for the first account with two links sent, in
+        // memory only, to look at Settings → Composing without Tuta.
+        Some("tutadrive") => this.stage_tuta_drive(),
         Some("eml") => {
             let Some(raw) = words.get(1).and_then(|p| std::fs::read(p).ok()) else {
                 return;

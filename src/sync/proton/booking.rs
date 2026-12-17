@@ -97,6 +97,15 @@ pub struct NewBookingPage {
     pub calendar: String,
 }
 
+/// One of the account's calendars, for a page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BookingCalendar {
+    pub id: String,
+    pub name: String,
+    /// A page's bookings can go in it: its own, and it may write to it.
+    pub takes_bookings: bool,
+}
+
 /// A notice mode as Proton takes it.
 fn notice_mode(mode: i64) -> Result<i64> {
     ensure!(
@@ -273,14 +282,18 @@ impl Session {
         Ok(out)
     }
 
-    /// The account's calendars a page may take busy time from: (id, name),
-    /// Proton's holidays aside.
-    pub fn booking_calendars(&self) -> Result<Vec<(String, String)>> {
+    /// The account's calendars a page may take busy time from, Proton's
+    /// holidays aside, each saying whether bookings can go in it.
+    pub fn booking_calendars(&self) -> Result<Vec<BookingCalendar>> {
         Ok(self
             .calendars()?
             .into_iter()
             .filter(|c| sane_id(&c.id) && !c.holidays())
-            .map(|c| (c.id, c.name))
+            .map(|c| BookingCalendar {
+                takes_bookings: c.writable && c.owned,
+                id: c.id,
+                name: c.name,
+            })
             .collect())
     }
 

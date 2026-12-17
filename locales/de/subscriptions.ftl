@@ -130,11 +130,6 @@ subscriptions-last-email = Letzte E-Mail { $date }
 # The stream of newsletters from the Inbox, read one article at a time
 subscriptions-reading = Lesen
 
-# Button over the subscriptions that opens Reading
-subscriptions-read = Lesen
-
-subscriptions-read-newsletters = Newsletter lesen
-
 subscriptions-back-to-reading = @Zurück zu Lesen
 
 subscriptions-reading-archive = @Archivieren

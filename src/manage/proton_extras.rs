@@ -676,6 +676,19 @@ impl Backend {
         let id = px::eo_id(link).with_context(|| t!("manage-proton-extras-not-eo"))?;
         px::open_eo(&id, password)
     }
+    /// Answers a password-protected message sent through Proton (its
+    /// link, the password the sender gave) with `text` and the files at
+    /// `files`.
+    pub fn reply_proton_eo(
+        link: &str,
+        password: &str,
+        text: &str,
+        files: &[std::path::PathBuf],
+    ) -> Result<()> {
+        let id = px::eo_id(link).with_context(|| t!("manage-proton-extras-not-eo"))?;
+        let files = super::reply_files::read_reply_files(files)?;
+        px::reply_eo(&id, password, text, &files)
+    }
     /// One-click unsubscribing done by Proton for a message's sender (its
     /// Proton id).
     pub(super) fn proton_unsubscribe(&self, a: &Account, message: &str) -> Result<()> {

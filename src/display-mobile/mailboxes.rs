@@ -599,10 +599,7 @@ impl MailApp {
     fn mobile_subscriptions_cell(&self, id: &str, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
         // Only beside an open list (a wide screen) is the open one marked.
-        let active = self.mobile.split
-            && self.subs_open
-            && !self.subs_stream
-            && self.account.as_deref() == Some(id);
+        let active = self.mobile.split && self.subs_open && self.account.as_deref() == Some(id);
         self.cell(
             format!("mobile-subscriptions-{id}"),
             icon_el("subscriptions", 22., c.accent).into_any_element(),
@@ -611,26 +608,6 @@ impl MailApp {
             true,
             active,
             super::chrome::push(Action::OpenSubscriptions(id.to_owned())),
-            cx,
-        )
-        .into_any_element()
-    }
-
-    /// The row opening an account's Reading, or every account's.
-    fn mobile_reading_cell(&self, id: &str, cx: &Context<Self>) -> AnyElement {
-        let c = self.colors();
-        let active = self.mobile.split
-            && self.subs_open
-            && self.subs_stream
-            && self.account.as_deref() == Some(id);
-        self.cell(
-            format!("mobile-reading-{id}"),
-            icon_el("book-open", 22., c.accent).into_any_element(),
-            t!("subscriptions-reading"),
-            None,
-            true,
-            active,
-            super::chrome::push(Action::OpenReading(id.to_owned())),
             cx,
         )
         .into_any_element()
@@ -718,7 +695,6 @@ impl MailApp {
         }
         if a.provider != Provider::Pop3 {
             rows.push(self.mobile_subscriptions_cell(&id, cx));
-            rows.push(self.mobile_reading_cell(&id, cx));
         }
         rows.extend(self.mobile_waiting_cell(&id, cx));
         let menu_id = id.clone();
@@ -825,7 +801,6 @@ impl MailApp {
                 .map_or(0, |i| i + 1);
             rows.insert(inbox.min(rows.len()), self.mobile_summary_cell(id, cx));
             rows.push(self.mobile_subscriptions_cell(id, cx));
-            rows.push(self.mobile_reading_cell(id, cx));
             rows.extend(self.mobile_waiting_cell(id, cx));
         }
         let menu_id = id.to_owned();

@@ -54,6 +54,8 @@ pub(super) struct FilterInputs {
     pub(super) act_text: Entity<InputState>,
     pub(super) subject: Entity<InputState>,
     pub(super) body: Entity<TextareaState>,
+    /// The formatted version a JMAP server keeps beside the text, as HTML.
+    pub(super) html: Entity<TextareaState>,
     pub(super) from: Entity<InputState>,
     pub(super) until: Entity<InputState>,
     /// Picacho's script, written by hand.
@@ -69,6 +71,7 @@ impl FilterInputs {
             act_text: input(t!("filters-address-reason-or-label"), false, window, cx),
             subject: input(t!("filters-out-of-office"), false, window, cx),
             body: textarea(t!("filters-im-away-until-monday-and-will"), window, cx),
+            html: textarea(t!("filters-vacation-html-placeholder"), window, cx),
             from: input(t!("filters-2026-12-20-optional"), false, window, cx),
             until: input(t!("filters-2026-12-31-optional"), false, window, cx),
             script: textarea(t!("filters-script-placeholder"), window, cx),
@@ -216,6 +219,12 @@ impl MailApp {
         let script = ui.draft.raw.clone().unwrap_or_default();
         self.filter_inputs.shows = Some(id.to_owned());
         Self::set(&self.filter_inputs.body, &v.body, w, cx);
+        Self::set(
+            &self.filter_inputs.html,
+            v.html.clone().unwrap_or_default(),
+            w,
+            cx,
+        );
         Self::set(&self.filter_inputs.script, script, w, cx);
         let inputs = [
             (self.filter_inputs.subject.clone(), v.subject),
@@ -234,6 +243,7 @@ impl MailApp {
     fn read_vacation(&mut self, id: &str, cx: &App) {
         let subject = Self::value(&self.filter_inputs.subject, cx);
         let body = Self::value(&self.filter_inputs.body, cx);
+        let html = Self::value(&self.filter_inputs.html, cx);
         let from = Self::value(&self.filter_inputs.from, cx).trim().to_owned();
         let until = Self::value(&self.filter_inputs.until, cx).trim().to_owned();
         if self.filter_inputs.shows.as_deref() != Some(id) {
@@ -251,6 +261,15 @@ impl MailApp {
         if let Some(ui) = self.filters.get_mut(id) {
             let v = &mut ui.draft.vacation;
             v.subject = subject;
+            // The formatted version as edited is kept as it is, for this
+            // text; emptied, there's none. Left alone, it's made again
+            // from the text where that changed (`manage::jmap`).
+            if let Some(kept) = &v.html
+                && *kept != html
+            {
+                v.html = (!html.trim().is_empty()).then(|| html.clone());
+                v.html_for = body.clone();
+            }
             v.body = body;
             v.from = (!from.is_empty()).then_some(from);
             v.until = (!until.is_empty()).then_some(until);
@@ -1517,17 +1536,29 @@ impl MailApp {
                     .child(
                         self.setting(
                             t!("filters-message"),
-                            if v.html.is_some() {
-                                t!("filters-vacation-formatted-kept")
-                            } else {
-                                ""
-                            },
+                            "",
                             div().h(px(110.)).child(
                                 textarea_field(Textarea::new(&self.filter_inputs.body), c, false)
                                     .h_full(),
                             ),
                         ),
                     )
+                    .when(v.html.is_some(), |page| {
+                        page.child(
+                            self.setting(
+                                t!("filters-vacation-formatted"),
+                                t!("filters-vacation-formatted-caption"),
+                                div().h(px(110.)).child(
+                                    textarea_field(
+                                        Textarea::new(&self.filter_inputs.html),
+                                        c,
+                                        false,
+                                    )
+                                    .h_full(),
+                                ),
+                            ),
+                        )
+                    })
                     .when(!state.vacation_only && !state.reply_apart, |page| {
                         page.child(
                             self.setting(

@@ -40,21 +40,6 @@ const SHARED_GROUP: u64 = 203;
 const INVITEE: u64 = 1600;
 const CAPABILITY: u64 = 1601;
 const RECEIVED_INVITATION: u64 = 1617;
-/// Invitations received: the user group root (sys#1618) lists them
-/// (sys#1602), each with its shared group, the group's key and its version,
-/// names, capability and group type.
-const USER_GROUP_ROOT: u64 = 1618;
-const ROOT_INVITATIONS: u64 = 1624;
-const RECEIVED_TYPE: u64 = 1602;
-const R_SHARED_GROUP: u64 = 1615;
-const R_GROUP_KEY: u64 = 1609;
-const R_GROUP_KEY_VERSION: u64 = 2280;
-const R_GROUP_NAME: u64 = 1610;
-const R_INVITER_ADDRESS: u64 = 1611;
-const R_INVITER_NAME: u64 = 1612;
-const R_INVITEE_ADDRESS: u64 = 1613;
-const R_CAPABILITY: u64 = 1614;
-const R_GROUP_TYPE: u64 = 1868;
 /// The most default reminders a calendar keeps, and invitations listed.
 pub const MAX_DEFAULT_ALARMS: usize = 10;
 pub const MAX_INVITATIONS: usize = 200;
@@ -368,77 +353,26 @@ impl Session {
         .explained()
     }
     /// The invitations to other people's calendars the user hasn't
-    /// answered, at most `MAX_INVITATIONS`.
+    /// answered: of the first `MAX_INVITATIONS` read, those to calendars.
+    /// One that can't be read is left out.
     pub fn received_invitations(&self) -> Result<Vec<ReceivedInvitation>> {
         self.received_of_kind(GroupType::Calendar)
     }
     /// The invitations to other people's contact lists the user hasn't
-    /// answered, at most `MAX_INVITATIONS`.
+    /// answered, as `received_invitations` reads them.
     pub fn received_list_invitations(&self) -> Result<Vec<ReceivedInvitation>> {
         self.received_of_kind(GroupType::ContactList)
     }
     fn received_of_kind(&self, kind: GroupType) -> Result<Vec<ReceivedInvitation>> {
-        Ok(self
-            .received()?
+        let read = block_on(
+            safe_email_bridge::groups::GroupClient::new(&self.ctx.entities)
+                .received_invitations_up_to(MAX_INVITATIONS),
+        )
+        .explained()?;
+        Ok(read
             .into_iter()
             .filter_map(|i| received_of(i, kind))
-            .take(MAX_INVITATIONS)
             .collect())
-    }
-    /// As `GroupClient::received_invitations` reads them, but one that
-    /// can't be decrypted or lacks a part is left out rather than failing
-    /// the rest.
-    fn received(&self) -> Result<Vec<safe_email_bridge::groups::ReceivedInvitation>> {
-        use safe_email_bridge::crypto::AesKey;
-        block_on(async {
-            let entities = &self.ctx.entities;
-            let models = entities.models();
-            let root_model = models.require("sys", USER_GROUP_ROOT)?.clone();
-            let root = entities
-                .rest()
-                .load_root(entities.keys().user_group_id(), &root_model)
-                .await?;
-            let Some(list) = root.single_ref(ROOT_INVITATIONS) else {
-                return Ok(Vec::new());
-            };
-            let model = models.require("sys", RECEIVED_TYPE)?.clone();
-            let mut out = Vec::new();
-            for d in entities.load_all(&model, &list).await? {
-                if d.has_errors() {
-                    continue;
-                }
-                let e = d.entity;
-                let (Some(id), Some(shared_group)) =
-                    (e.id_tuple(&model), e.single_ref(R_SHARED_GROUP))
-                else {
-                    continue;
-                };
-                let Some(key) = e
-                    .bytes(R_GROUP_KEY)
-                    .ok()
-                    .flatten()
-                    .and_then(|k| AesKey::from_bytes(&k).ok())
-                else {
-                    continue;
-                };
-                out.push(safe_email_bridge::groups::ReceivedInvitation {
-                    id,
-                    shared_group,
-                    shared_group_key: key,
-                    shared_group_key_version: e.unsigned(R_GROUP_KEY_VERSION).unwrap_or(0),
-                    shared_group_name: e.string(R_GROUP_NAME),
-                    inviter_address: e.string(R_INVITER_ADDRESS),
-                    inviter_name: e.string(R_INVITER_NAME),
-                    invitee_address: e.string(R_INVITEE_ADDRESS),
-                    capability: e
-                        .unsigned(R_CAPABILITY)
-                        .and_then(ShareCapability::from_number),
-                    group_type: e.unsigned(R_GROUP_TYPE).and_then(GroupType::from_number),
-                });
-            }
-            Ok::<_, TutaError>(out)
-        })
-        .explained()
     }
     /// Accepts (`accept`) or declines received invitation `id`, one to a
     /// calendar. `false` where there's no such invitation (answered
@@ -446,46 +380,33 @@ impl Session {
     pub fn answer_invitation(&self, id: &IdTuple, accept: bool) -> Result<bool> {
         self.answer_of_kind(id, accept, GroupType::Calendar)
     }
-    /// `answer_invitation`, for an invitation to a contact list.
+    /// As `answer_invitation`, for an invitation to a contact list.
     pub fn answer_list_invitation(&self, id: &IdTuple, accept: bool) -> Result<bool> {
         self.answer_of_kind(id, accept, GroupType::ContactList)
     }
     fn answer_of_kind(&self, id: &IdTuple, accept: bool, kind: GroupType) -> Result<bool> {
-        let Some(invitation) = self
-            .received()?
-            .into_iter()
-            .find(|i| &i.id == id && to_a(i, kind))
+        let client = safe_email_bridge::groups::GroupClient::new(&self.ctx.entities);
+        // Read alone by its id: one answered already, or not the user's, is
+        // `None`.
+        let Some(invitation) = block_on(client.received_invitation(id))
+            .explained()?
+            .filter(|i| to_a(i, kind))
         else {
             return Ok(false);
         };
-        let client = safe_email_bridge::groups::GroupClient::new(&self.ctx.entities);
-        let answered = if accept {
-            if self
-                .ctx
-                .entities
-                .keys()
-                .membership(&invitation.shared_group)
-                .is_some()
-            {
-                // A member already: only the invitation goes.
-                return block_on(client.decline(&invitation.id))
-                    .explained()
-                    .map(|_| true);
-            }
-            block_on(async {
-                client.accept(&invitation).await?;
-                self.ctx
-                    .entities
-                    .keys()
-                    .refresh_memberships()
-                    .await
-                    .map(|_| ())
-            })
-            .explained()
-        } else {
-            block_on(client.decline(&invitation.id)).explained()
-        };
-        answered.map(|_| true)
+        let keys = self.ctx.entities.keys();
+        // A member already: only the invitation goes.
+        if !accept || keys.membership(&invitation.shared_group).is_some() {
+            return block_on(client.decline(&invitation.id))
+                .explained()
+                .map(|_| true);
+        }
+        block_on(async {
+            client.accept(&invitation).await?;
+            keys.refresh_memberships().await.map(|_| ())
+        })
+        .explained()
+        .map(|_| true)
     }
     /// Whether calendar `group` is the user's own (else shared with them).
     pub fn owns_calendar(&self, group: &str) -> Result<bool> {

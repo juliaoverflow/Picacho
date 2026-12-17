@@ -478,6 +478,13 @@ contacts-pgp-mime = PGP/MIME
 contacts-pgp-inline = Inline
 contacts-pgp-pinned = A public key is pinned for them.
 contacts-pgp-pins = Encrypting pins the public key Picacho has for them.
+# Chooses which of the contact's addresses the settings below change
+contacts-pgp-for = Settings for
+contacts-pgp-all = All addresses
+contacts-pgp-mime-type = Send as
+contacts-pgp-mime-type-caption = Used where mail to them isn't signed or encrypted.
+contacts-pgp-plain = Plain text
+contacts-pgp-html = HTML
 
 contacts-tuta-shares-lists = Tuta shares contact lists with other Tuta users, not your contacts.
 contacts-tuta-list-invitations = Contact lists shared with you

@@ -197,6 +197,7 @@ impl Fcm {
             self.account.assertion(now)?
         );
         let request = hyper::Request::post(&self.account.token_uri)
+            .header("user-agent", crate::USER_AGENT)
             .header("content-type", "application/x-www-form-urlencoded")
             .body(Full::new(Bytes::from(form)))
             .map_err(|e| e.to_string())?;
@@ -250,6 +251,7 @@ impl Fcm {
                 Err(e) => return Outcome::Unavailable(e),
             };
             let Ok(request) = hyper::Request::post(&url)
+                .header("user-agent", crate::USER_AGENT)
                 .header("authorization", format!("Bearer {access}"))
                 .header("content-type", "application/json")
                 .body(Full::new(Bytes::from(body.clone())))

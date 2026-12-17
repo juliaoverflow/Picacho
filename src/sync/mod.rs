@@ -1,6 +1,91 @@
 //! Sync: provider discovery, authentication, and incoming/outgoing protocols.
 //! Protocol helpers never depend on Display and never mutate the message database.
 /// A message's text read apart from its attachments (Gmail's API, Graph, EWS).
+/// The system Picacho was built for, as its user agent names it.
+#[cfg(target_os = "linux")]
+macro_rules! os_name {
+    () => {
+        "Linux"
+    };
+}
+#[cfg(target_os = "macos")]
+macro_rules! os_name {
+    () => {
+        "macOS"
+    };
+}
+#[cfg(target_os = "windows")]
+macro_rules! os_name {
+    () => {
+        "Windows"
+    };
+}
+#[cfg(target_os = "android")]
+macro_rules! os_name {
+    () => {
+        "Android"
+    };
+}
+#[cfg(target_os = "ios")]
+macro_rules! os_name {
+    () => {
+        "iOS"
+    };
+}
+#[cfg(target_os = "freebsd")]
+macro_rules! os_name {
+    () => {
+        "FreeBSD"
+    };
+}
+#[cfg(target_os = "openbsd")]
+macro_rules! os_name {
+    () => {
+        "OpenBSD"
+    };
+}
+#[cfg(target_os = "netbsd")]
+macro_rules! os_name {
+    () => {
+        "NetBSD"
+    };
+}
+#[cfg(target_os = "dragonfly")]
+macro_rules! os_name {
+    () => {
+        "DragonFly"
+    };
+}
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "windows",
+    target_os = "android",
+    target_os = "ios",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+)))]
+macro_rules! os_name {
+    () => {
+        "Unknown"
+    };
+}
+/// The system's name in `USER_AGENT`.
+#[cfg(test)]
+pub(crate) const OS_NAME: &str = os_name!();
+/// What Picacho calls itself to the servers its accounts and services use:
+/// `Picacho/<version> (<system>)`, a product and a comment (RFC 9110
+/// §10.1.5), nothing of the person.
+pub(crate) const USER_AGENT: &str =
+    concat!("Picacho/", env!("CARGO_PKG_VERSION"), " (", os_name!(), ")");
+/// What Picacho calls itself to hosts strangers chose (images and links in
+/// mail, senders' domains, others' keys and certificates): the name alone,
+/// so a sender's server learns neither the version nor the system of
+/// whoever opened their mail.
+pub(crate) const PUBLIC_USER_AGENT: &str = "Picacho";
+
 pub(crate) mod apart;
 /// Values builds take from `.env`, set in Settings → Developer → Config.
 pub mod app_config;

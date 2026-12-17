@@ -146,7 +146,6 @@ impl MailApp {
         self.subs_open = true;
         self.subs_sender = None;
         self.subs_stream = false;
-        self.reading_direct = false;
         self.subs.clear();
         self.subs_scroll.scroll_to_item(0, ScrollStrategy::Top);
         self.load_subscriptions(cx);
@@ -751,7 +750,7 @@ impl MailApp {
     /// "Subscriptions" under an account, or "All Subscriptions" under All Accounts.
     pub(super) fn subscriptions_nav(&self, id: &str, cx: &Context<Self>) -> Stateful<Div> {
         let c = self.colors();
-        let active = self.subs_open && !self.subs_stream && self.account.as_deref() == Some(id);
+        let active = self.subs_open && self.account.as_deref() == Some(id);
         let action = Action::OpenSubscriptions(id.to_owned());
         let selector = format!("nav-{id}-subscriptions");
         div()
@@ -791,7 +790,7 @@ impl MailApp {
     /// The same in the collapsed sidebar.
     pub(super) fn subscriptions_rail(&self, id: &str, cx: &Context<Self>) -> Stateful<Div> {
         let c = self.colors();
-        let active = self.subs_open && !self.subs_stream && self.account.as_deref() == Some(id);
+        let active = self.subs_open && self.account.as_deref() == Some(id);
         self.rail_button(
             format!("rail-{id}-subscriptions"),
             t!("subscriptions-subscriptions").into(),
@@ -874,17 +873,6 @@ impl MailApp {
                 .text_color(rgb(c.muted))
                 .child(icon_el("subscriptions", 36., c.border))
                 .child(t!("subscriptions-choose-a-subscription-to-see-its"))
-                .child(
-                    self.button(
-                        "subs-reading-empty",
-                        t!("subscriptions-read-newsletters"),
-                        "book-open",
-                        Action::OpenReadingStream,
-                        false,
-                        cx,
-                    )
-                    .h(px(30.)),
-                )
                 .into_any_element();
         };
         if self.selected_ref().is_some() {

@@ -136,3 +136,94 @@ fn opening_needs_a_password_and_a_link() {
     assert!(open_external(&link, "", 0).is_err());
     assert!(open_external("https://evil.example/", "password", 0).is_err());
 }
+
+#[test]
+fn replies_are_plain_text_kept_to_their_bounds() {
+    assert_eq!(
+        reply_text("  Thanks!\r\nSee you\rsoon\u{7}  ", false).unwrap(),
+        "Thanks!\nSee you\nsoon"
+    );
+    assert_eq!(reply_text("a\tb", false).unwrap(), "a\tb");
+    assert!(reply_text(" \r\n\t ", false).is_err());
+    // Files alone are a reply.
+    assert_eq!(reply_text(" ", true).unwrap(), "");
+    assert!(reply_text(&"x".repeat(MAX_REPLY_CHARS), false).is_ok());
+    assert!(reply_text(&"x".repeat(MAX_REPLY_CHARS + 1), true).is_err());
+}
+
+#[test]
+fn replies_answer_the_subject_once() {
+    assert_eq!(reply_subject("Contract"), "Re: Contract");
+    assert_eq!(reply_subject(" RE: Contract "), "RE: Contract");
+    assert_eq!(reply_subject("Re: Re: x"), "Re: Re: x");
+    assert_eq!(reply_subject(""), "Re: ");
+    // Not a prefix: "Rent" isn't answered already.
+    assert_eq!(reply_subject("Rent"), "Re: Rent");
+    // Cut inside a character isn't a panic.
+    assert_eq!(reply_subject("Ré"), "Re: Ré");
+}
+
+#[test]
+fn replies_go_as_escaped_html_with_their_lines() {
+    assert_eq!(
+        text_as_html("<b>&\"'\nnext"),
+        "<div>&lt;b&gt;&amp;&quot;&#39;<br>next</div>"
+    );
+}
+
+#[test]
+fn replying_needs_a_reply_a_password_and_a_link() {
+    let link = format!("https://app.tuta.com/mail#{FRAGMENT}");
+    // Each refused before anything goes to Tuta.
+    assert!(reply_external(&link, "password", 0, "  ", &[]).is_err());
+    assert!(reply_external(&link, "", 0, "Thanks", &[]).is_err());
+    assert!(reply_external("https://evil.example/", "password", 0, "Thanks", &[]).is_err());
+    let file = |n: usize| crate::sync::mime::ReplyFile {
+        name: format!("{n}.txt"),
+        mime_type: "text/plain".into(),
+        data: vec![0; 1],
+    };
+    let many: Vec<_> = (0..=crate::sync::mime::MAX_REPLY_FILES).map(file).collect();
+    assert!(reply_external(&link, "password", 0, "Thanks", &many).is_err());
+}
+
+#[test]
+fn replies_carry_their_files_within_bounds() {
+    use crate::sync::mime::{MAX_REPLY_FILE_BYTES, MAX_REPLY_FILES, ReplyFile, reply_files_fit};
+    let file = |size: usize| ReplyFile {
+        name: "a.bin".into(),
+        mime_type: "application/octet-stream".into(),
+        data: vec![0; size],
+    };
+    assert!(reply_files_fit(&[]).is_ok());
+    assert!(reply_files_fit(&vec![file(1); MAX_REPLY_FILES]).is_ok());
+    assert!(reply_files_fit(&vec![file(1); MAX_REPLY_FILES + 1]).is_err());
+    assert!(reply_files_fit(&[file(MAX_REPLY_FILE_BYTES)]).is_ok());
+    assert!(reply_files_fit(&[file(MAX_REPLY_FILE_BYTES), file(1)]).is_err());
+    // Only names and sizes in logs.
+    let shown = format!(
+        "{:?}",
+        ReplyFile {
+            data: b"secret".to_vec(),
+            ..file(0)
+        }
+    );
+    assert!(!shown.contains("115, 101"), "{shown}");
+}
+
+#[test]
+fn the_message_answered_is_quoted_cleaned() {
+    let quoted = quote_html("<p>Hello <script>alert(1)</script><b>there</b></p>");
+    assert!(
+        quoted.starts_with("<blockquote class=\"tutanota_quote\">"),
+        "{quoted}"
+    );
+    assert!(quoted.contains("<b>there</b>"), "{quoted}");
+    assert!(!quoted.contains("script"), "{quoted}");
+    // Plain text is escaped, its lines kept.
+    assert_eq!(
+        quote_html("a < b\nc"),
+        "<blockquote class=\"tutanota_quote\"><div>a &lt; b<br>c</div></blockquote>"
+    );
+    assert_eq!(quote_html("  "), "");
+}

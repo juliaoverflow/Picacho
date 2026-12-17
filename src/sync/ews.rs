@@ -727,7 +727,7 @@ fn client_timing(
         .pool_max_idle_per_host(1)
         .redirect(reqwest::redirect::Policy::none())
         .tls_info(true)
-        .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+        .user_agent(crate::sync::USER_AGENT)
         .https_only(!cfg!(test))
         .build()?)
 }
@@ -2951,7 +2951,7 @@ fn autodiscover_with(
         .pool_max_idle_per_host(1)
         .redirect(reqwest::redirect::Policy::none())
         .tls_info(true)
-        .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+        .user_agent(crate::sync::USER_AGENT)
         .https_only(!cfg!(test))
         .dns_resolver(std::sync::Arc::new(crate::sync::public_net::PublicOnly))
         .build()?;

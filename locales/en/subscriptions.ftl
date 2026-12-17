@@ -128,13 +128,8 @@ subscriptions-subscriptions-2 = Subscriptions › { $name }
 # When the latest email came, after how many there are
 subscriptions-last-email = Last email { $date }
 
-# The stream of newsletters from the Inbox, read one article at a time
+# The stream of newsletters from the Inbox, read one article at a time; also the switch over the subscriptions that shows it
 subscriptions-reading = Reading
-
-# Button over the subscriptions that opens Reading
-subscriptions-read = Read
-
-subscriptions-read-newsletters = Read Newsletters
 
 subscriptions-back-to-reading = @Back to Reading
 

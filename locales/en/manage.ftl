@@ -1790,6 +1790,8 @@ manage-cloud-proton-drive-upload-failed = Proton Drive didn’t take the file
 
 manage-cloud-tuta-link-password-missing = Tuta Drive links need a password, but none is kept. Set it again in Settings → Composing → Large attachments.
 
+manage-cloud-tuta-links-not-tuta-drive = Large attachments aren't shared from Tuta Drive.
+
 # src/manage/vault_keys.rs: the database key wrapped by security keys.
 
 manage-vault-keys-the-local-database-is-locked-with = Picacho's local database is locked with a security key. Plug one in that was set up for it, and touch it.
@@ -1884,6 +1886,7 @@ manage-tuta-the-folder-no-longer-exists-at = The folder “{ $name }” no longe
 manage-tuta-enter-your-tuta-password = Enter your Tuta password.
 manage-tuta-that-tuta-account-doesnt-have = That Tuta account doesn't have { $email }. Sign in to the account it belongs to.
 manage-tuta-this-message-isnt-from-tuta = This message isn't from Tuta.
+manage-reply-file-unreadable = Couldn't read { $name }.
 manage-tuta-tuta-doesnt-move-mail-to = Tuta doesn't move mail to { $label }.
 manage-tuta-a-draft-at-tuta-is-too = A draft at Tuta is too large to open here.
 manage-tuta-filters-not = a test that doesn't match

@@ -342,14 +342,27 @@ impl MailApp {
     /// Settings → Calendar: the addresses a JMAP calendar server knows as
     /// yours in invitations (ParticipantIdentity), to add, name, remove
     /// and choose the default of.
-    pub(super) fn participant_identities_setting(&self, cx: &Context<Self>) -> AnyElement {
+    /// `source` is the calendar source's id (`""` the first).
+    pub(super) fn participant_identities_setting(
+        &self,
+        source: &str,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let c = self.colors();
-        let people = self.backend.participant_identities();
-        let mut list = div().id("participant-identities").flex().flex_col().gap_2();
+        let people = self.backend.participant_identities(source);
+        let mut list = div()
+            .id(SharedString::from(format!(
+                "participant-identities-{source}"
+            )))
+            .flex()
+            .flex_col()
+            .gap_2();
         for (i, p) in people.iter().enumerate() {
             list = list.child(
                 div()
-                    .id(SharedString::from(format!("participant-identity-{i}")))
+                    .id(SharedString::from(format!(
+                        "participant-identity-{source}-{i}"
+                    )))
                     .flex()
                     .flex_wrap()
                     .items_center()
@@ -383,27 +396,29 @@ impl MailApp {
                     )
                     .when(!p.is_default, |d| {
                         d.child(self.button(
-                            SharedString::from(format!("participant-identity-default-{i}")),
+                            SharedString::from(format!(
+                                "participant-identity-default-{source}-{i}"
+                            )),
                             t!("jmap-extras-make-default"),
                             "check",
-                            Action::DefaultParticipantIdentity(p.id.clone()),
+                            Action::DefaultParticipantIdentity(source.to_owned(), p.id.clone()),
                             false,
                             cx,
                         ))
                     })
                     .child(self.button(
-                        SharedString::from(format!("participant-identity-name-{i}")),
+                        SharedString::from(format!("participant-identity-name-{source}-{i}")),
                         t!("jmap-extras-use-name-below"),
                         "compose",
-                        Action::RenameParticipantIdentity(p.id.clone()),
+                        Action::RenameParticipantIdentity(source.to_owned(), p.id.clone()),
                         false,
                         cx,
                     ))
                     .child(self.button(
-                        SharedString::from(format!("participant-identity-remove-{i}")),
+                        SharedString::from(format!("participant-identity-remove-{source}-{i}")),
                         t!("jmap-extras-remove"),
                         "trash",
-                        Action::RemoveParticipantIdentity(p.id.clone()),
+                        Action::RemoveParticipantIdentity(source.to_owned(), p.id.clone()),
                         false,
                         cx,
                     )),
@@ -417,10 +432,10 @@ impl MailApp {
                 t!("jmap-extras-addresses-for-invitations"),
                 t!("jmap-extras-addresses-for-invitations-explained"),
                 self.button(
-                    "participant-identity-add",
+                    SharedString::from(format!("participant-identity-add-{source}")),
                     t!("jmap-extras-add-address-in-field"),
                     "plus",
-                    Action::AddParticipantIdentity,
+                    Action::AddParticipantIdentity(source.to_owned()),
                     false,
                     cx,
                 ),
@@ -510,7 +525,7 @@ impl MailApp {
                     }
                 }
             }
-            Action::AddParticipantIdentity => {
+            Action::AddParticipantIdentity(source) => {
                 let name = self
                     .accounts
                     .iter()
@@ -519,24 +534,24 @@ impl MailApp {
                     .unwrap_or_default();
                 self.collection_name
                     .update(w, cx, |i, w, cx| i.set_text("", w, cx));
-                self.participant_identity_job(cx, move |s| {
+                self.participant_identity_job(source, cx, move |s| {
                     crate::sync::jscal::create_participant_identity(s, &name, &typed).map(drop)
                 });
             }
-            Action::RenameParticipantIdentity(id) => {
+            Action::RenameParticipantIdentity(source, id) => {
                 self.collection_name
                     .update(w, cx, |i, w, cx| i.set_text("", w, cx));
-                self.participant_identity_job(cx, move |s| {
+                self.participant_identity_job(source, cx, move |s| {
                     crate::sync::jscal::rename_participant_identity(s, &id, &typed)
                 });
             }
-            Action::RemoveParticipantIdentity(id) => {
-                self.participant_identity_job(cx, move |s| {
+            Action::RemoveParticipantIdentity(source, id) => {
+                self.participant_identity_job(source, cx, move |s| {
                     crate::sync::jscal::destroy_participant_identity(s, &id)
                 });
             }
-            Action::DefaultParticipantIdentity(id) => {
-                self.participant_identity_job(cx, move |s| {
+            Action::DefaultParticipantIdentity(source, id) => {
+                self.participant_identity_job(source, cx, move |s| {
                     crate::sync::jscal::set_calendar_default(s, None, Some(&id))
                 });
             }
@@ -822,11 +837,23 @@ impl MailApp {
             cx,
             move |b| b.save_attachment_to_server(&a, &m, part),
             |this, result, cx| match result {
-                Ok(saved) => this.notice(
-                    t!("jmap-extras-kept-in-server-files", name = saved.name),
-                    false,
-                    cx,
-                ),
+                // Where the server shows files on the web, the link is
+                // copied, to share.
+                Ok(saved) => match saved.web_url {
+                    Some(url) => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(url));
+                        this.notice(
+                            t!("jmap-extras-kept-in-server-files-link", name = saved.name),
+                            false,
+                            cx,
+                        );
+                    }
+                    None => this.notice(
+                        t!("jmap-extras-kept-in-server-files", name = saved.name),
+                        false,
+                        cx,
+                    ),
+                },
                 Err(e) => this.notice(format!("{e:#}"), true, cx),
             },
         );
@@ -1040,12 +1067,13 @@ impl MailApp {
     /// window's thread; what went wrong shows as the calendar's error.
     fn participant_identity_job(
         &mut self,
+        source: String,
         cx: &mut Context<Self>,
         work: impl FnOnce(&crate::sync::jmap::Session) -> anyhow::Result<()> + Send + 'static,
     ) {
         self.task(
             cx,
-            move |b| b.change_participant_identities(work),
+            move |b| b.change_participant_identities(&source, work),
             |this, result, cx| {
                 this.calendar_error = result.err().map(|e| format!("{e:#}"));
                 cx.notify();

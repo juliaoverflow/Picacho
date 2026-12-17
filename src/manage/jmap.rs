@@ -404,6 +404,52 @@ pub(super) fn html_of_text(text: &str) -> String {
         .collect()
 }
 
+/// The IMAP folders `imap` (as listed: names in the server's own form,
+/// each with its leaf name and depth) as the same JMAP server lists them
+/// (`places`): (IMAP name, JMAP path) for each found under another name.
+/// A folder is the same where its path matches with the hierarchy
+/// delimiter taken as `/` and a personal namespace's `INBOX.` taken off
+/// (Cyrus keeps folders inside INBOX), case aside.
+fn imap_to_jmap_paths(imap: &[RemoteFolder], places: &[Place]) -> Vec<(String, String)> {
+    let delimiter_of = |f: &RemoteFolder| -> Option<char> {
+        if f.depth == 0 || f.label.is_empty() || !f.name.ends_with(&f.label) {
+            return None;
+        }
+        f.name[..f.name.len() - f.label.len()].chars().next_back()
+    };
+    let mut counts: HashMap<char, usize> = HashMap::new();
+    for d in imap.iter().filter_map(delimiter_of) {
+        *counts.entry(d).or_default() += 1;
+    }
+    let delimiter = counts
+        .into_iter()
+        .max_by_key(|(_, n)| *n)
+        .map_or('/', |(d, _)| d);
+    let own: Vec<&Place> = places
+        .iter()
+        .filter(|p| p.folder.is_none() && !p.collection)
+        .collect();
+    let mut out = Vec::new();
+    for f in imap {
+        let mut name = f.name.as_str();
+        let inbox = format!("INBOX{delimiter}");
+        if name.len() > inbox.len() && name[..inbox.len()].eq_ignore_ascii_case(&inbox) {
+            name = &name[inbox.len()..];
+        }
+        let wanted: String = name.split(delimiter).collect::<Vec<_>>().join("/");
+        let found = own
+            .iter()
+            .find(|p| p.path == wanted)
+            .or_else(|| own.iter().find(|p| p.path.eq_ignore_ascii_case(&wanted)));
+        if let Some(p) = found
+            && p.path != f.name
+        {
+            out.push((f.name.clone(), p.path.clone()));
+        }
+    }
+    out
+}
+
 /// Where a JMAP session an IMAP server named (GETJMAPACCESS) is: its host
 /// and port, where the account's password may go there: https, within the
 /// IMAP server's registrable domain (as sign-in redirects are), and no
@@ -652,11 +698,45 @@ impl Backend {
                 return Err(e);
             }
         };
+        let imap_folders = self.store.listed_folders(&a.id);
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         self.jmap.lock().unwrap().remove(&a.id);
         self.forget_reached_mail(&saved)?;
+        // What names the IMAP folders (cleanup rules, favorites, virtual
+        // folders, offline choices, snoozed mail) names the same folders
+        // over JMAP. Not worth failing the switch over: the folders are
+        // still there, under their JMAP names.
+        if let Ok(places) = self.with_jmap(&saved, |s| self.jmap_places(&saved, s, true)) {
+            let moved = imap_to_jmap_paths(&imap_folders, &places);
+            let _ = self.follow_switched_folders(&saved, &moved);
+        }
         Ok(saved)
+    }
+    /// After a switch to JMAP: what named the IMAP folders `moved` from
+    /// (old, new) now names them by their JMAP paths.
+    fn follow_switched_folders(&self, a: &Account, moved: &[(String, String)]) -> Result<()> {
+        if moved.is_empty() {
+            return Ok(());
+        }
+        self.store.rename_remotes(&a.id, moved)?;
+        let mut retention = super::retention::RetentionSettings::load(&self.store);
+        if retention.follow_renames(&a.id, moved) {
+            retention.save(&self.store)?;
+        }
+        crate::manage::offline_policy::follow_renames(&self.store, &a.id, moved)?;
+        let mut snoozed = self.snoozed(&a.id);
+        let mut changed = false;
+        for s in &mut snoozed {
+            if let Some((_, new)) = moved.iter().find(|(old, _)| *old == s.folder) {
+                s.folder = new.clone();
+                changed = true;
+            }
+        }
+        if changed {
+            self.save_snoozed(None, &a.id, &snoozed)?;
+        }
+        Ok(())
     }
     /// Whether `a`'s JMAP server keeps files (draft-ietf-jmap-filenode),
     /// as far as known without asking it: from the session open, if any.
@@ -690,6 +770,22 @@ impl Backend {
         self.with_jmap(a, |s| {
             s.save_file(&attachment.name, &attachment.mime, reader, len)
         })
+    }
+    /// The newest files `a`'s JMAP server keeps, to attach from.
+    pub fn jmap_server_files(&self, a: &Account) -> Result<Vec<jmap::ServerFile>> {
+        self.with_jmap(a, |s| s.recent_files())
+    }
+    /// Attaches a file `a`'s JMAP server keeps to draft `draft`: copied
+    /// among the draft's own files (sealed where the database is), which
+    /// last as long as it does. Returns the file.
+    pub fn attach_server_file(
+        &self,
+        a: &Account,
+        draft: &str,
+        file: &jmap::ServerFile,
+    ) -> Result<std::path::PathBuf> {
+        let bytes = self.with_jmap(a, |s| s.file_bytes(file))?;
+        self.save_pasted(draft, &file.name, &bytes)
     }
     /// The name the server's session gives the account (its address, on
     /// most servers), for a browser sign-in that didn't say.
@@ -2782,11 +2878,28 @@ impl Backend {
                 s.sieve_extensions().is_some(),
                 t!("manage-jmap-this-jmap-server-doesnt-offer-server")
             );
-            // The server's own reply was taken into Picacho's: it stops,
-            // so mail isn't answered twice.
-            if filters.server_reply_off && s.has_vacation() {
+            let has = |e: &str| extensions.iter().any(|x| x.eq_ignore_ascii_case(e));
+            // The server's own reply taken into Picacho's: it stops, so mail
+            // isn't answered twice. One limited to dates Sieve can't tell
+            // (no `date` and `relational`) stays the server's own, which
+            // keeps dates, and Picacho's script has none.
+            let dated = filters.vacation.from.is_some() || filters.vacation.until.is_some();
+            let stays_on_server = filters.server_reply_off
+                && s.has_vacation()
+                && dated
+                && !(has("date") && has("relational"));
+            let mut filters = filters.clone();
+            let mut server_reply = None;
+            if stays_on_server {
+                let reply = vacation_response(&filters.vacation);
+                s.set_vacation(&reply)?;
+                server_reply = Some(vacation_state(&reply).filters.vacation).filter(|v| v.on);
+                filters.vacation.on = false;
+            } else if filters.server_reply_off && s.has_vacation() {
                 s.turn_off_vacation()?;
             }
+            filters.server_reply_off = false;
+            let filters = &filters;
             let text = sieve::script(filters, &extensions, addresses)?;
             let scripts = s.sieve_scripts()?;
             let own = scripts
@@ -2814,15 +2927,13 @@ impl Backend {
                 .and_then(|x| x.name.clone())
                 .filter(|_| empty);
             Ok(sieve::State {
-                filters: sieve::Filters {
-                    server_reply_off: false,
-                    ..filters.clone()
-                },
+                filters: filters.clone(),
                 extensions,
                 other_active: other,
                 active: !empty,
                 vacation_only: false,
                 scripted: true,
+                server_reply,
                 ..Default::default()
             })
         })
@@ -3026,6 +3137,51 @@ mod tests {
             mailbox_ids: mailboxes.iter().map(|m| ((*m).to_owned(), true)).collect(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn imap_folders_are_found_by_their_jmap_paths() {
+        let imap = |name: &str, label: &str, depth: usize| RemoteFolder {
+            name: name.into(),
+            label: label.into(),
+            depth,
+            nestable: true,
+            subscribed: None,
+        };
+        let place = |id: &str, path: &str| Place {
+            id: id.into(),
+            path: path.into(),
+            depth: path.matches('/').count(),
+            folder: None,
+            collection: false,
+            nestable: true,
+            subscribed: None,
+        };
+        let listed = [
+            imap("INBOX.Work", "Work", 0),
+            imap("INBOX.Work.Clients", "Clients", 1),
+            imap("INBOX.Picacho.Snoozed", "Snoozed", 1),
+            imap("Gone", "Gone", 0),
+        ];
+        let places = [
+            place("w", "Work"),
+            place("c", "Work/Clients"),
+            place("s", "picacho/Snoozed"),
+        ];
+        assert_eq!(
+            imap_to_jmap_paths(&listed, &places),
+            [
+                ("INBOX.Work".to_owned(), "Work".to_owned()),
+                ("INBOX.Work.Clients".to_owned(), "Work/Clients".to_owned()),
+                (
+                    "INBOX.Picacho.Snoozed".to_owned(),
+                    "picacho/Snoozed".to_owned()
+                ),
+            ]
+        );
+        // The same names already: nothing to move.
+        let slash = [imap("Work/Clients", "Clients", 1)];
+        assert!(imap_to_jmap_paths(&slash, &places).is_empty());
     }
 
     #[test]

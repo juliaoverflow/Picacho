@@ -19,6 +19,7 @@ use super::{Explained, Session, TutaError, block_on, explain};
 use anyhow::{Result, anyhow, ensure};
 use safe_email_bridge::entity::Entity;
 use safe_email_bridge::ids::IdTuple;
+use safe_email_bridge::mail::settings::MailAccountProperties;
 use safe_email_bridge::mail::signatures::{SignatureSettings, SignatureType};
 use safe_email_bridge::manage::{AccountManager, AliasCounts, DomainCheck};
 
@@ -187,6 +188,26 @@ impl AccountSettings {
             },
         }
     }
+}
+
+pub(crate) fn properties_of(p: &MailAccountProperties) -> Properties {
+    Properties {
+        default_sender: p
+            .default_sender
+            .as_deref()
+            .map(|a| a.trim().to_lowercase())
+            .filter(|a| !a.is_empty()),
+        plaintext_only: p.send_plaintext_only,
+        automatic_contacts: !p.no_automatic_contacts,
+    }
+}
+
+/// What a sys#2033 answer says of `address`.
+pub(crate) fn availability_of(out: &Entity, address: &str) -> Option<bool> {
+    out.aggregates(2035)
+        .iter()
+        .find(|a| a.string(2028).trim().eq_ignore_ascii_case(address))
+        .map(|a| a.bool(2029))
 }
 
 fn choice_of(kind: SignatureType, custom: Option<IdTuple>) -> SignatureChoice {
@@ -395,11 +416,7 @@ impl Session {
         Ok(AccountSettings {
             addresses: addresses_of(&info, &names),
             aliases,
-            properties: Properties {
-                default_sender: properties.default_sender.clone(),
-                plaintext_only: properties.send_plaintext_only,
-                automatic_contacts: !properties.no_automatic_contacts,
-            },
+            properties: properties_of(&properties),
             for_new: choice_of(settings.for_new, settings.default_custom_for_new.clone()),
             for_replies: settings
                 .for_replies
@@ -455,22 +472,63 @@ impl Session {
         }
     }
 
-    /// The account's addresses with their sender names, as Tuta has them
-    /// now.
-    pub fn addresses(&self) -> Result<Vec<Address>> {
+    /// The addresses with their sender names, and the mail-account
+    /// properties: what the account's sending addresses follow.
+    pub fn account_state(&self) -> Result<(Vec<Address>, Properties)> {
         let mail = self.ctx.mail();
-        let (info, names) = block_on(async {
+        let (info, names, properties) = block_on(async {
             futures::join!(
                 self.user_group_info(),
-                mail.sender_names(&self.mailbox.mailbox)
+                mail.sender_names(&self.mailbox.mailbox),
+                mail.account_properties(),
             )
         });
-        Ok(addresses_of(&info?, &names.explained()?))
+        Ok((
+            addresses_of(&info?, &names.explained()?),
+            properties_of(&properties.explained()?),
+        ))
     }
 
-    /// Sender names by address; empty where none were set.
-    pub fn sender_names(&self) -> Result<Vec<(String, String)>> {
-        block_on(self.ctx.mail().sender_names(&self.mailbox.mailbox)).explained()
+    /// The addresses this session's mailbox was opened with: sending from
+    /// another needs the session opened again.
+    pub fn own_addresses(&self) -> &[String] {
+        &self.mailbox.addresses
+    }
+
+    /// Whether an address is free to be added as an alias; `None` where
+    /// Tuta won't say (adding it then is Tuta's check).
+    pub fn address_available(&self, address: &str) -> Result<Option<bool>> {
+        use safe_email_bridge::rest::http::Method;
+        let address = address.trim().to_lowercase();
+        let domain = address.rsplit_once('@').map(|(_, d)| d).unwrap_or_default();
+        let read = if TUTA_DOMAINS.contains(&domain) {
+            let rest = self.ctx.entities.rest();
+            block_on(async {
+                // Signed in, the signup token is left out (sys#2030 [2612]).
+                let mut get = Entity::new();
+                get.set_null(2612)
+                    .set_aggregates(2032, vec![Entity::new().with(730, address.clone())]);
+                let body = rest.dto("sys", 2030, get)?;
+                let req = rest.service_request(
+                    Method::Get,
+                    "sys",
+                    "multiplemailaddressavailabilityservice",
+                    Some(2030),
+                    Some(2033),
+                );
+                let out = rest.service(req, Some(body)).await?.unwrap_or_default();
+                Ok::<_, TutaError>(availability_of(&out, &address))
+            })
+        } else {
+            block_on(AccountManager::new(&self.ctx.entities).domain_address_available(&address))
+                .map(Some)
+        };
+        match read {
+            Ok(available) => Ok(available),
+            // Not asked of this user, or too often.
+            Err(e) if matches!(e.status(), Some(400 | 401 | 403 | 404 | 429 | 473)) => Ok(None),
+            Err(e) => Err(explain(e)),
+        }
     }
 
     /// Adds an alias to the account's mailbox.

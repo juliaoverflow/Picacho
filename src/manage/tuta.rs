@@ -344,10 +344,16 @@ impl Backend {
             account.email = signed.addresses[0].clone();
         }
         // Its aliases send as it, with the names Tuta's apps give them.
-        super::tuta_addresses::merge_identities(
-            &mut account,
-            &super::tuta_addresses::signed_in_addresses(&signed.addresses, &signed.sender_names),
-        );
+        match &signed.state {
+            Some((addresses, properties)) => {
+                super::tuta_addresses::merge_state(&mut account, addresses, Some(properties))
+            }
+            None => super::tuta_addresses::merge_state(
+                &mut account,
+                &super::tuta_addresses::signed_in_addresses(&signed.addresses),
+                None,
+            ),
+        };
         if account.name.is_empty() || account.name == account.email {
             account.name = if signed.name.is_empty() {
                 account.email.clone()
@@ -590,6 +596,8 @@ impl Backend {
             // after signing in.
             if mailbox.folder() == Folder::Inbox {
                 s.rotate_if_scheduled();
+                // Aliases made or turned off in Tuta's apps.
+                self.recheck_tuta_addresses(a, s);
             }
             let since = (a.sync.days > 0)
                 .then(|| chrono::Utc::now().timestamp() - i64::from(a.sync.days) * 86_400);

@@ -64,11 +64,17 @@ pub enum Field {
     SmallerThan,
     /// It has attachments (no value; Sieve's `mime` extension, RFC 5703).
     Attachment,
+    /// The Cc header alone.
+    Cc,
+    /// The Bcc header alone (where mail arrives with one; Tuta keeps it).
+    Bcc,
 }
 impl Field {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::From,
         Self::To,
+        Self::Cc,
+        Self::Bcc,
         Self::Recipients,
         Self::Subject,
         Self::List,
@@ -84,6 +90,8 @@ impl Field {
             Self::From => t!("sync-sieve-from"),
             Self::To => t!("sync-sieve-to"),
             Self::Recipients => t!("sync-sieve-to-or-cc"),
+            Self::Cc => t!("sync-sieve-cc"),
+            Self::Bcc => t!("sync-sieve-bcc"),
             Self::Subject => t!("sync-sieve-subject"),
             Self::List => t!("sync-sieve-mailing-list"),
             Self::Body => t!("sync-sieve-text"),
@@ -302,10 +310,11 @@ pub struct Vacation {
     /// The formatted reply a JMAP server keeps beside the text
     /// (VacationResponse's `htmlBody`, RFC 8621 §8), and the text it was
     /// read with: while `body` is still that, the HTML stays as it is.
-    /// Never in a script's JSON line: Sieve's reply here is text.
-    #[serde(skip)]
+    /// Kept when the filters wait offline; never in a script's JSON line
+    /// (`script`): Sieve's reply here is text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub html: Option<String>,
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub html_for: String,
 }
 /// Everything Picacho's script says.
@@ -323,8 +332,9 @@ pub struct Filters {
     #[serde(skip)]
     pub raw: Option<String>,
     /// Turn off the JMAP server's own away reply (VacationResponse) when
-    /// these are saved: its reply was taken into Picacho's.
-    #[serde(skip)]
+    /// these are saved: its reply was taken into Picacho's. Kept when the
+    /// filters wait offline; never in a script's JSON line.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub server_reply_off: bool,
 }
 impl Filters {
@@ -583,7 +593,18 @@ pub fn script(filters: &Filters, extensions: &[String], addresses: &[String]) ->
     }
     require.sort_unstable();
     require.dedup();
-    let mut out = format!("{MARKER}{}\r\n", serde_json::to_string(filters)?);
+    // What only the JMAP server's own away reply uses stays out of the
+    // script, which every app reading it would see.
+    let line = Filters {
+        vacation: Vacation {
+            html: None,
+            html_for: String::new(),
+            ..filters.vacation.clone()
+        },
+        server_reply_off: false,
+        ..filters.clone()
+    };
+    let mut out = format!("{MARKER}{}\r\n", serde_json::to_string(&line)?);
     out.push_str("# Made by Picacho. Changes made here are replaced when it saves.\r\n");
     if !require.is_empty() {
         let list: Vec<String> = require.iter().map(|r| string(r)).collect();
@@ -702,6 +723,8 @@ fn sieve_test(
         Field::From => format!("address {m} \"from\" {}", string(value)),
         Field::To => format!("address {m} \"to\" {}", string(value)),
         Field::Recipients => format!("address {m} [\"to\", \"cc\"] {}", string(value)),
+        Field::Cc => format!("address {m} \"cc\" {}", string(value)),
+        Field::Bcc => format!("address {m} \"bcc\" {}", string(value)),
         Field::Subject => format!("header {m} \"subject\" {}", string(value)),
         Field::List => format!("header {m} \"list-id\" {}", string(value)),
         Field::Body => format!("body :text {m} {}", string(value)),
@@ -1636,6 +1659,46 @@ pub fn check(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What only a JMAP server's own away reply uses travels with filters
+    /// waiting offline, but never into the script other apps read.
+    #[test]
+    fn the_away_replys_html_waits_offline_but_stays_out_of_the_script() {
+        let filters = Filters {
+            vacation: Vacation {
+                on: true,
+                subject: "Away".into(),
+                body: "Back soon.".into(),
+                days: 7,
+                html: Some("<p><b>Back</b> soon.</p>".into()),
+                html_for: "Back soon.".into(),
+                ..Default::default()
+            },
+            server_reply_off: true,
+            ..Default::default()
+        };
+        let queued: Filters =
+            serde_json::from_str(&serde_json::to_string(&filters).unwrap()).unwrap();
+        assert_eq!(
+            queued,
+            Filters {
+                raw: None,
+                ..filters.clone()
+            }
+        );
+        let text = script(&filters, &["vacation".into()], &[]).unwrap();
+        assert!(
+            !text.contains("<b>") && !text.contains("server_reply_off"),
+            "{text}"
+        );
+        let state = loaded(
+            vec!["vacation".into()],
+            &[(SCRIPT.into(), true)],
+            Some(&text),
+        );
+        assert_eq!(state.filters.vacation.html, None);
+        assert_eq!(state.filters.vacation.body, "Back soon.");
+    }
 
     #[test]
     fn several_tests_and_actions_in_one_rule() {

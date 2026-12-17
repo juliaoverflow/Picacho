@@ -160,3 +160,27 @@ fn opened_eo_messages_become_mime() -> Result<()> {
     assert!(eo_message(&nameless, b"x", &[]).is_err());
     Ok(())
 }
+
+#[test]
+fn replies_to_password_protected_messages_are_escaped_html() {
+    assert_eq!(
+        reply_html("Hi <b>\r\nthanks & bye"),
+        "<div>Hi &lt;b&gt;<br>thanks &amp; bye</div>"
+    );
+    assert!(reply_eo("id", "", "text", &[]).is_err(), "a password first");
+    assert!(
+        reply_eo("id", "password", "  ", &[]).is_err(),
+        "nothing to send"
+    );
+    assert!(reply_eo("id", "password", &"x".repeat(MAX_EO_REPLY + 1), &[]).is_err());
+    let file = crate::sync::mime::ReplyFile {
+        name: "a.txt".into(),
+        mime_type: "text/plain".into(),
+        data: vec![1],
+    };
+    let many = vec![file; crate::sync::mime::MAX_REPLY_FILES + 1];
+    assert!(
+        reply_eo("id", "password", "text", &many).is_err(),
+        "too many files"
+    );
+}

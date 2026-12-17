@@ -60,11 +60,6 @@ subscriptions-last-email = 最後一封郵件：{ $date }
 # The stream of newsletters from the Inbox, read one article at a time
 subscriptions-reading = 閱讀
 
-# Button over the subscriptions that opens Reading
-subscriptions-read = 閱讀
-
-subscriptions-read-newsletters = 閱讀電子報
-
 subscriptions-back-to-reading = @返回閱讀
 
 subscriptions-reading-archive = @封存

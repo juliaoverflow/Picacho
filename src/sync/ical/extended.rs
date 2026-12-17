@@ -288,7 +288,7 @@ pub fn fetch_styled(url: &url::Url, tls: native_tls::TlsConnector) -> anyhow::Re
         .https_only(!cfg!(test))
         .dns_resolver(std::sync::Arc::new(crate::sync::public_net::PublicOnly))
         .redirect(crate::sync::public_net::public_redirects(STYLED_REDIRECTS))
-        .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+        .user_agent(crate::sync::PUBLIC_USER_AGENT)
         .build()?;
     let response = client
         .get(url.clone())

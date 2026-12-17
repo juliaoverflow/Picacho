@@ -56,8 +56,7 @@ impl Backend {
             let owner = calendar_certificate_owner();
             // Presented by what the check does: as if kept, without being.
             client_tls::try_out(&owner, &imported)?;
-            let tried = crate::sync::trust::Tls::new(self.tls_connector()?)
-                .with_client(client_tls::of(&owner, true)?);
+            let tried = self.usual_tls()?.with_client(client_tls::of(&owner, true)?);
             let kept = self
                 .try_calendar_server(&server, tried)
                 .and_then(|()| client_tls::keep(&owner, &imported))
@@ -117,8 +116,7 @@ impl Backend {
             let imported = client_tls::import(der, password)?;
             let owner = contacts_certificate_owner();
             client_tls::try_out(&owner, &imported)?;
-            let tried = crate::sync::trust::Tls::new(self.tls_connector()?)
-                .with_client(client_tls::of(&owner, true)?);
+            let tried = self.usual_tls()?.with_client(client_tls::of(&owner, true)?);
             let kept = self
                 .try_contacts_server(&server, tried)
                 .and_then(|()| client_tls::keep(&owner, &imported))

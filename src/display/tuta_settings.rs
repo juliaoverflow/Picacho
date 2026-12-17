@@ -330,7 +330,7 @@ impl MailApp {
             TutaAction::Property(id, change) => self.tuta_job(
                 &id,
                 cx,
-                move |b, a| b.tuta_set_property(&a, &change).map(|_| None),
+                move |b, a| b.tuta_set_property(&a, &change).map(Some),
                 "",
             ),
             TutaAction::ChooseSignature(id, reply, choice) => self.tuta_job(
@@ -966,7 +966,7 @@ impl MailApp {
         rows = rows
             .row(self.switch_setting(
                 t!("tuta-settings-plaintext"),
-                t!("tuta-settings-apps-caption"),
+                t!("tuta-settings-plaintext-caption"),
                 format!("tuta-plaintext-{id}"),
                 p.plaintext_only,
                 act(TutaAction::Property(

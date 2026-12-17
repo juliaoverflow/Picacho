@@ -588,8 +588,30 @@ fn base_builder() -> native_tls::TlsConnectorBuilder {
     builder
 }
 
-fn connector_for(active: &Active) -> Result<native_tls::TlsConnector> {
+/// The application protocols web connections offer (ALPN, RFC 7301):
+/// HTTP/2, then HTTP/1.1; HTTP/1.1 alone where `PICACHO_HTTP1_ONLY` is set
+/// (a server or middlebox whose HTTP/2 misbehaves). Only web clients offer
+/// them: IMAP, POP3, SMTP and the like never name HTTP.
+pub(crate) fn web_alpn() -> &'static [&'static str] {
+    static HTTP1_ONLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *HTTP1_ONLY.get_or_init(|| {
+        std::env::var_os("PICACHO_HTTP1_ONLY").is_some_and(|v| !v.is_empty() && v != "0")
+    }) {
+        &["http/1.1"]
+    } else {
+        &["h2", "http/1.1"]
+    }
+}
+
+/// `base_builder`, for web clients: offering `web_alpn`'s protocols.
+fn web_builder() -> native_tls::TlsConnectorBuilder {
     let mut builder = base_builder();
+    builder.request_alpns(web_alpn());
+    builder
+}
+
+fn connector_for(active: &Active, web: bool) -> Result<native_tls::TlsConnector> {
+    let mut builder = if web { web_builder() } else { base_builder() };
     for root in &active.tls_roots {
         builder.add_root_certificate(root.clone());
     }
@@ -602,14 +624,28 @@ fn connector_for(active: &Active) -> Result<native_tls::TlsConnector> {
 /// CPU, for every connection and retry).
 pub fn connector() -> Result<native_tls::TlsConnector> {
     static KEPT: Mutex<Option<(u64, native_tls::TlsConnector)>> = Mutex::new(None);
+    kept_connector(&KEPT, false)
+}
+
+/// `connector`, for web clients (`Tls::with_web`): the same trust,
+/// offering HTTP/2 (`web_alpn`).
+pub fn web_connector() -> Result<native_tls::TlsConnector> {
+    static KEPT: Mutex<Option<(u64, native_tls::TlsConnector)>> = Mutex::new(None);
+    kept_connector(&KEPT, true)
+}
+
+fn kept_connector(
+    kept: &Mutex<Option<(u64, native_tls::TlsConnector)>>,
+    web: bool,
+) -> Result<native_tls::TlsConnector> {
     let active = current();
-    if let Some((generation, connector)) = &*KEPT.lock().unwrap_or_else(|e| e.into_inner())
+    if let Some((generation, connector)) = &*kept.lock().unwrap_or_else(|e| e.into_inner())
         && *generation == active.generation
     {
         return Ok(connector.clone());
     }
-    let connector = connector_for(&active)?;
-    *KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some((active.generation, connector.clone()));
+    let connector = connector_for(&active, web)?;
+    *kept.lock().unwrap_or_else(|e| e.into_inner()) = Some((active.generation, connector.clone()));
     Ok(connector)
 }
 
@@ -622,6 +658,20 @@ fn unverified() -> Result<native_tls::TlsConnector> {
         return Ok(c.clone());
     }
     let connector = base_builder()
+        .danger_accept_invalid_certs(true)
+        .danger_accept_invalid_hostnames(true)
+        .build()?;
+    Ok(KEPT.get_or_init(|| connector).clone())
+}
+
+/// `unverified`, for web clients: offering HTTP/2 (`web_alpn`). The
+/// connection is checked before anything is sent on it, as `unverified`'s.
+fn unverified_web() -> Result<native_tls::TlsConnector> {
+    static KEPT: std::sync::OnceLock<native_tls::TlsConnector> = std::sync::OnceLock::new();
+    if let Some(c) = KEPT.get() {
+        return Ok(c.clone());
+    }
+    let connector = web_builder()
         .danger_accept_invalid_certs(true)
         .danger_accept_invalid_hostnames(true)
         .build()?;
@@ -698,6 +748,40 @@ impl std::fmt::Display for TlsError {
 }
 impl std::error::Error for TlsError {}
 
+impl TlsError {
+    /// The server hung up mid-handshake (OpenSSL's "unexpected eof while
+    /// reading", a reset). Busy servers do this when a client opens too many
+    /// connections at once; a moment later it usually works.
+    pub(crate) fn dropped(&self) -> bool {
+        let Self::Handshake {
+            error,
+            certificate: false,
+        } = self
+        else {
+            return false;
+        };
+        let error = error.to_ascii_lowercase();
+        [
+            "unexpected eof",
+            "connection reset",
+            "broken pipe",
+            "connection aborted",
+        ]
+        .iter()
+        .any(|needle| error.contains(needle))
+    }
+
+    /// `message` as an error that `retry::transient` counts as a lost
+    /// connection when the server hung up mid-handshake.
+    pub(crate) fn into_anyhow(self, message: String) -> anyhow::Error {
+        if self.dropped() {
+            std::io::Error::new(std::io::ErrorKind::UnexpectedEof, message).into()
+        } else {
+            anyhow::anyhow!(message)
+        }
+    }
+}
+
 /// Whether an error from a TLS library is about the server's certificate:
 /// OpenSSL's "certificate verify failed", Secure Transport's and
 /// SChannel's "certificate … not trusted" and the like.
@@ -733,6 +817,8 @@ where
 pub struct ClientCert {
     identity: native_tls::Identity,
     verified: Mutex<Option<(u64, native_tls::TlsConnector)>>,
+    /// `verified`, offering HTTP/2 (web clients).
+    verified_web: Mutex<Option<(u64, native_tls::TlsConnector)>>,
     with_exceptions: Mutex<Option<(u64, native_tls::TlsConnector)>>,
     /// Extra roots the server is verified with (tests' own authorities,
     /// without touching the process's settings).
@@ -745,6 +831,7 @@ impl ClientCert {
         Self {
             identity,
             verified: Mutex::new(None),
+            verified_web: Mutex::new(None),
             with_exceptions: Mutex::new(None),
             #[cfg(test)]
             roots: Vec::new(),
@@ -762,13 +849,30 @@ impl ClientCert {
         }
     }
     fn verified(&self, active: &Active) -> Result<native_tls::TlsConnector, native_tls::Error> {
-        let mut kept = self.verified.lock().unwrap_or_else(|e| e.into_inner());
+        self.verified_as(active, false)
+    }
+    /// `verified`, for web clients: offering HTTP/2 (`web_alpn`).
+    fn verified_web(&self, active: &Active) -> Result<native_tls::TlsConnector, native_tls::Error> {
+        self.verified_as(active, true)
+    }
+    fn verified_as(
+        &self,
+        active: &Active,
+        web: bool,
+    ) -> Result<native_tls::TlsConnector, native_tls::Error> {
+        let mut kept = if web {
+            &self.verified_web
+        } else {
+            &self.verified
+        }
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
         if let Some((generation, connector)) = &*kept
             && *generation == active.generation
         {
             return Ok(connector.clone());
         }
-        let mut builder = base_builder();
+        let mut builder = if web { web_builder() } else { base_builder() };
         for root in &active.tls_roots {
             builder.add_root_certificate(root.clone());
         }
@@ -780,7 +884,7 @@ impl ClientCert {
         *kept = Some((active.generation, connector.clone()));
         Ok(connector)
     }
-    /// Verifying as `verified` does, with the exceptions' certificates
+    /// Verifying as `verified_web` does, with the exceptions' certificates
     /// as further roots (`Active::exception_roots`), names checked: for web
     /// clients, whose servers aren't known when the connector is made. An
     /// exception's server is then verified within the handshake, before
@@ -799,7 +903,7 @@ impl ClientCert {
         {
             return Ok(connector.clone());
         }
-        let mut builder = base_builder();
+        let mut builder = web_builder();
         for root in active
             .tls_roots
             .iter()
@@ -848,6 +952,9 @@ impl ClientCert {
 #[derive(Clone)]
 pub struct Tls {
     base: native_tls::TlsConnector,
+    /// `base`'s trust, offering HTTP/2 to web servers (`web_connector`);
+    /// `None`: web clients use `base`, HTTP/1.1 alone.
+    web: Option<native_tls::TlsConnector>,
     /// The trust settings' generation when it was made: the authorities
     /// `base` trusts are that generation's (`http::Verifier`).
     generation: u64,
@@ -861,6 +968,7 @@ impl Tls {
     pub fn new(base: native_tls::TlsConnector) -> Self {
         Self {
             base,
+            web: None,
             generation: generation(),
             client: None,
             route: crate::sync::proxy::Route::default(),
@@ -869,6 +977,19 @@ impl Tls {
     /// The trust settings' generation `base` was made in.
     pub(crate) fn generation(&self) -> u64 {
         self.generation
+    }
+    /// These settings, with `web` (`base`'s trust, offering HTTP/2) for
+    /// web clients.
+    pub fn with_web(self, web: native_tls::TlsConnector) -> Self {
+        Self {
+            web: Some(web),
+            ..self
+        }
+    }
+    /// The connector web clients verify servers with: `with_web`'s, else
+    /// `base`.
+    pub(crate) fn web(&self) -> &native_tls::TlsConnector {
+        self.web.as_ref().unwrap_or(&self.base)
     }
     /// These settings, presenting `client` where there is one.
     pub fn with_client(self, client: Option<Arc<ClientCert>>) -> Self {
@@ -887,12 +1008,6 @@ impl Tls {
             crate::sync::proxy::Route::ambient()
         }
     }
-    /// The connector without the certificate: for connections where the
-    /// server is verified and nothing more (and for what isn't the
-    /// account's own server).
-    pub fn base(&self) -> &native_tls::TlsConnector {
-        &self.base
-    }
     /// The certificate presented, if any.
     pub fn client(&self) -> Option<&ClientCert> {
         self.client.as_deref()
@@ -907,6 +1022,7 @@ impl Tls {
     pub fn public(&self) -> Self {
         Self {
             base: self.base.clone(),
+            web: self.web.clone(),
             generation: self.generation,
             client: None,
             route: self.route.clone(),

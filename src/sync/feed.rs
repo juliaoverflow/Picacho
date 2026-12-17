@@ -95,7 +95,7 @@ pub fn fetch(
         .timeout(Duration::from_secs(90))
         .connect_timeout(Duration::from_secs(15))
         .redirect(redirects)
-        .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+        .user_agent(crate::sync::USER_AGENT)
         .build()?;
     let (etag, modified) = validators.split_once('\n').unwrap_or((validators, ""));
     let mut request = client

@@ -148,6 +148,8 @@ fn proton_booking_pages_open_with_their_options(cx: &mut gpui::TestAppContext) {
     assert!(cx.debug_bounds("booking-link-form").is_some());
     assert!(cx.debug_bounds("booking-calendars").is_some());
     assert!(cx.debug_bounds("booking-meet").is_some());
+    assert!(cx.debug_bounds("booking-link-notes").is_some());
+    assert!(cx.debug_bounds("booking-link-place").is_some());
     let title = view.read_with(cx, |this, cx| this.meetings.link_title.text(cx));
     assert_eq!(title, "Intro");
 }
@@ -181,8 +183,8 @@ fn proton_contacts_have_sending_preferences(cx: &mut gpui::TestAppContext) {
     act(&view, Action::EditContact("bo".into()), cx);
     frame(cx);
     assert!(cx.debug_bounds("contact-pgp").is_some());
-    let pgp = view.read_with(cx, |this, _| this.item_editors.contact_pgp);
-    assert_eq!(pgp.and_then(|p| p.sign), Some(true));
+    let pgp = view.read_with(cx, |this, _| this.item_editors.contact_pgp.clone());
+    assert_eq!(pgp.and_then(|p| p.shown().sign), Some(true));
     act(
         &view,
         Action::Items(ItemAction::ContactPgp(ContactPgpChoice::Scheme(Some(
@@ -190,10 +192,89 @@ fn proton_contacts_have_sending_preferences(cx: &mut gpui::TestAppContext) {
         )))),
         cx,
     );
-    let pgp = view.read_with(cx, |this, _| this.item_editors.contact_pgp);
-    assert_eq!(pgp.and_then(|p| p.scheme), Some(Scheme::Inline));
+    let pgp = view.read_with(cx, |this, _| this.item_editors.contact_pgp.clone());
+    assert_eq!(pgp.and_then(|p| p.shown().scheme), Some(Scheme::Inline));
     act(&view, Action::CancelContactEdit, cx);
     act(&view, Action::EditContact("cy".into()), cx);
     frame(cx);
     assert!(cx.debug_bounds("contact-pgp").is_none());
+}
+
+/// A Proton calendar's event editor offers a Proton Meet link; another
+/// calendar's doesn't. An event that has one opens with it on, its block
+/// kept out of the notes.
+#[gpui::test]
+fn proton_events_offer_a_proton_meet_link(cx: &mut gpui::TestAppContext) {
+    use crate::sync::caldav::Stored;
+    let (store, _) = proton_store();
+    let mut with_meet = crate::sync::ical::Event {
+        uid: "m1".into(),
+        summary: "Planning".into(),
+        description: "Agenda".into(),
+        start: 1_900_000_000,
+        end: 1_900_003_600,
+        ..Default::default()
+    };
+    crate::sync::proton::meet::set_event_meet(
+        &mut with_meet,
+        Some(&crate::sync::proton::meet::ProtonMeet {
+            id: "Ab3dE5gH9k".into(),
+            url: "https://meet.proton.me/join/id-Ab3dE5gH9k#pwd-Q7wErT9yUi0p".into(),
+            host: "ana@proton.me".into(),
+        }),
+    );
+    store
+        .set_records(
+            "calendar_events",
+            &[Stored {
+                event: with_meet,
+                calendar: "proton:own".into(),
+                href: "proton:e1".into(),
+                ..Default::default()
+            }],
+        )
+        .unwrap();
+    let (view, cx) = open(store, cx);
+    act(&view, Action::NewEvent, cx);
+    view.update(cx, |this, _| {
+        this.item_editors.event_calendar = "proton:own".into();
+        this.offer_proton_meet();
+    });
+    frame(cx);
+    assert!(view.read_with(cx, |this, _| this.event_meet_offered));
+    act(&view, Action::EventProtonMeet(true), cx);
+    assert!(view.read_with(cx, |this, _| this.event_proton_meet));
+    // Another calendar: not offered.
+    view.update(cx, |this, _| {
+        this.item_editors.event_calendar = "https://dav.example/cal/".into();
+        this.offer_proton_meet();
+    });
+    assert!(!view.read_with(cx, |this, _| this.event_meet_offered));
+    act(&view, Action::CancelEventEdit, cx);
+}
+
+/// Calendars shared with you are listed to accept or decline.
+#[gpui::test]
+fn calendars_shared_with_you_are_listed(cx: &mut gpui::TestAppContext) {
+    let (store, _) = proton_store();
+    let (view, cx) = open(store, cx);
+    act(&view, Action::Settings, cx);
+    act(&view, Action::SettingsPage(Page::Calendar), cx);
+    view.update(cx, |this, cx| {
+        this.public_links.invitations = Some(vec![(
+            String::new(),
+            crate::sync::proton::SharedInvitation {
+                id: "i1".into(),
+                calendar: "c9".into(),
+                name: "Family".into(),
+                from: "bo@proton.me".into(),
+                to: "ana@proton.me".into(),
+                writes: false,
+            },
+        )]);
+        cx.notify();
+    });
+    frame(cx);
+    assert!(cx.debug_bounds("shared-calendar-accept-0").is_some());
+    assert!(cx.debug_bounds("shared-calendar-decline-0").is_some());
 }

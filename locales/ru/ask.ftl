@@ -62,13 +62,6 @@ ask-inbox-sources = Источники
 
 ask-inbox-page = стр. { $page }
 
-ask-inbox-answered-by = { $count ->
-    [one] Ответил { $model } по { $count } элементу на этом устройстве.
-    [few] Ответил { $model } по { $count } элементам на этом устройстве.
-    [many] Ответил { $model } по { $count } элементам на этом устройстве.
-   *[other] Ответил { $model } по { $count } элемента на этом устройстве.
-}
-
 ask-inbox-check = Письмо может пытаться обмануть модель. Проверяйте важное в источниках.
 
 ask-inbox-withheld = { $count ->

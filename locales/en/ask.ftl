@@ -75,12 +75,6 @@ ask-inbox-sources = Sources
 # A PDF attachment's page a source is on.
 ask-inbox-page = page { $page }
 
-# $model: the model's name; $count: how many emails, pages, events and notes it read.
-ask-inbox-answered-by = { $count ->
-    [one] Answered by { $model } from 1 item on this device.
-   *[other] Answered by { $model } from { $count } items on this device.
-}
-
 ask-inbox-check = Mail can try to mislead a model. Check what matters in the sources.
 
 # For a model server on another computer.

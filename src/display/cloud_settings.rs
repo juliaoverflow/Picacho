@@ -4,8 +4,13 @@
 //! Drive) that attachments too large to send by mail are uploaded to and
 //! shared from as links (`manage::outgoing`, `manage::cloud`).
 use super::*;
+use crate::manage::backend::tuta_drive::LinkEdit;
 use crate::manage::composing::{CloudKind, CloudStorage};
 use crate::manage::outgoing::{CLOUD_LINK_SECRET, CLOUD_SECRET};
+use crate::sync::tuta::drive::SharedLink;
+
+/// The most links sent listed at once, newest first.
+const LINKS_SHOWN: usize = 50;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum CloudAction {
@@ -15,6 +20,14 @@ pub(super) enum CloudAction {
     Expire(u32),
     /// Tuta Drive: whether links need a password.
     LinkPassword(bool),
+    /// Tuta Drive: the links sent, read (again).
+    LoadLinks,
+    /// Copies the link of a file sent (its `list/element`).
+    CopyLink(String),
+    /// Changes the link of a file sent.
+    EditLink(String, LinkEdit),
+    /// Ends the link of a file sent.
+    Unshare(String),
     Save,
     Check,
     Remove,
@@ -39,6 +52,11 @@ pub(super) struct CloudUi {
     connecting: bool,
     expire_days: u32,
     link_password: bool,
+    /// Tuta Drive's links sent, once read; whether they're being read, and
+    /// the file whose link is being changed.
+    links: Option<Vec<SharedLink>>,
+    links_loading: bool,
+    link_busy: Option<String>,
     /// What the last check found: whether it worked, and what it said.
     status: Option<(bool, String)>,
     checking: bool,
@@ -105,6 +123,9 @@ impl CloudUi {
             },
             expire_days: saved.expire_days,
             link_password: saved.link_password,
+            links: None,
+            links_loading: false,
+            link_busy: None,
             account: saved.account.clone(),
             connecting: false,
             status: None,
@@ -264,6 +285,63 @@ impl MailApp {
             CloudAction::Account(id) => self.cloud.account = id,
             CloudAction::Expire(days) => self.cloud.expire_days = days,
             CloudAction::LinkPassword(on) => self.cloud.link_password = on,
+            CloudAction::LoadLinks => self.load_links(cx),
+            CloudAction::CopyLink(file) => {
+                let storage = self.compose_options.cloud.clone();
+                self.cloud.link_busy = Some(file.clone());
+                self.task(
+                    cx,
+                    move |b| b.tuta_drive_link(&storage, &file),
+                    |this, result, cx| {
+                        this.cloud.link_busy = None;
+                        match result {
+                            Ok(link) => {
+                                cx.write_to_clipboard(ClipboardItem::new_string(link));
+                                this.notice(t!("cloud-settings-link-copied"), false, cx);
+                            }
+                            Err(e) => this.notice(format!("{e:#}"), true, cx),
+                        }
+                    },
+                );
+            }
+            CloudAction::EditLink(file, edit) => {
+                let storage = self.compose_options.cloud.clone();
+                self.cloud.link_busy = Some(file.clone());
+                let new_link = !matches!(edit, LinkEdit::Expire(_));
+                self.task(
+                    cx,
+                    move |b| b.tuta_drive_change_link(&storage, &file, edit),
+                    move |this, result, cx| {
+                        this.cloud.link_busy = None;
+                        match result {
+                            // A new password makes a new link: it's the one to send.
+                            Ok(link) if new_link => {
+                                cx.write_to_clipboard(ClipboardItem::new_string(link));
+                                this.notice(t!("cloud-settings-link-new-copied"), false, cx);
+                            }
+                            Ok(_) => this.notice(t!("cloud-settings-link-changed"), false, cx),
+                            Err(e) => this.notice(format!("{e:#}"), true, cx),
+                        }
+                        this.load_links(cx);
+                    },
+                );
+            }
+            CloudAction::Unshare(file) => {
+                let storage = self.compose_options.cloud.clone();
+                self.cloud.link_busy = Some(file.clone());
+                self.task(
+                    cx,
+                    move |b| b.tuta_drive_unshare(&storage, &file),
+                    |this, result, cx| {
+                        this.cloud.link_busy = None;
+                        match result {
+                            Ok(()) => this.notice(t!("cloud-settings-link-stopped"), false, cx),
+                            Err(e) => this.notice(format!("{e:#}"), true, cx),
+                        }
+                        this.load_links(cx);
+                    },
+                );
+            }
             CloudAction::Save if self.cloud.kind.uses_account() => {
                 let storage = self.typed_cloud(cx);
                 // Tuta Drive's link password: typed to set or change it,
@@ -445,6 +523,240 @@ impl MailApp {
             }
         }
         cx.notify();
+    }
+
+    /// Tuta Drive set up for the first account (one made where there's
+    /// none), as a Tuta account, with two links sent; in memory only (the
+    /// dev driver's `tutadrive`).
+    #[cfg(all(debug_assertions, any(target_os = "macos", target_os = "linux")))]
+    pub(super) fn stage_tuta_drive(&mut self) {
+        if self.accounts.is_empty() {
+            let mut a = Account::new(Provider::Tuta);
+            a.id = "sample-tuta".into();
+            a.email = "alex@tuta.com".into();
+            a.name = "Alex Kim".into();
+            self.accounts.push(a);
+        }
+        let a = &mut self.accounts[0];
+        a.provider = Provider::Tuta;
+        let account = a.id.clone();
+        self.compose_options.cloud = CloudStorage {
+            kind: CloudKind::TutaDrive,
+            account: account.clone(),
+            link_password: true,
+            expire_days: 30,
+            ..Default::default()
+        };
+        let now = chrono::Utc::now().timestamp_millis();
+        let link = |file: &str, name: &str, days: i64, protected: bool| SharedLink {
+            file: file.into(),
+            name: name.into(),
+            size: 48 << 20,
+            folder: "2026-12-16-0a1b2c3d".into(),
+            created_ms: now - days * 86_400_000,
+            expires_ms: protected.then_some(now + 30 * 86_400_000),
+            protected,
+        };
+        self.cloud.kind = CloudKind::TutaDrive;
+        self.cloud.account = account;
+        self.cloud.link_password = true;
+        self.cloud.expire_days = 30;
+        self.cloud.links = Some(vec![
+            link("l/1", "Site survey.mov", 1, true),
+            link("l/2", "Quarterly report.pdf", 9, false),
+        ]);
+    }
+
+    /// Reads Tuta Drive's links sent from the storage set up.
+    fn load_links(&mut self, cx: &mut Context<Self>) {
+        let storage = self.compose_options.cloud.clone();
+        self.cloud.links_loading = true;
+        self.task(
+            cx,
+            move |b| b.tuta_drive_links(&storage),
+            |this, result, cx| {
+                this.cloud.links_loading = false;
+                match result {
+                    Ok(links) => this.cloud.links = Some(links),
+                    Err(e) => this.notice(format!("{e:#}"), true, cx),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// The links sent from the Tuta Drive set up: each copied again, given
+    /// another end or password, or ended.
+    fn tuta_links_rows(&self, mut rows: Rows, cx: &Context<Self>) -> Rows {
+        let c = self.colors();
+        let ui = &self.cloud;
+        let saved = &self.compose_options.cloud;
+        let act = |a: CloudAction| Action::Cloud(a);
+        let muted = |text: String| div().text_color(rgb(c.muted)).child(text);
+        let day = |ms: i64| {
+            chrono::DateTime::from_timestamp_millis(ms)
+                .map(|d| {
+                    crate::i18n::dates::format(
+                        &d.with_timezone(&chrono::Local),
+                        t!("dates-month-day-year"),
+                    )
+                })
+                .unwrap_or_default()
+        };
+        rows = rows.row(self.setting_row(
+            t!("cloud-settings-links"),
+            t!("cloud-settings-links-caption"),
+            self.button(
+                "cloud-links-load",
+                if ui.links_loading {
+                    t!("cloud-settings-links-loading")
+                } else if ui.links.is_some() {
+                    t!("cloud-settings-links-refresh")
+                } else {
+                    t!("cloud-settings-links-show")
+                },
+                "refresh",
+                act(CloudAction::LoadLinks),
+                false,
+                cx,
+            ),
+        ));
+        let Some(links) = &ui.links else {
+            return rows;
+        };
+        if links.is_empty() {
+            return rows
+                .row(muted(t!("cloud-settings-links-none").to_owned()).text_size(c.ts(12.)));
+        }
+        let mut list = div().id("cloud-links").flex().flex_col().gap_2();
+        for (i, link) in links.iter().take(LINKS_SHOWN).enumerate() {
+            let busy = ui.link_busy.as_deref() == Some(link.file.as_str());
+            let mut about = vec![t!("cloud-settings-link-sent", date = day(link.created_ms))];
+            about.push(match link.expires_ms {
+                Some(ms) => t!("cloud-settings-link-ends", date = day(ms)),
+                None => t!("cloud-settings-link-no-end").to_owned(),
+            });
+            if link.protected {
+                about.push(t!("cloud-settings-link-protected").to_owned());
+            }
+            let ends = self
+                .dropdown(
+                    &format!("cloud-link-end-{i}"),
+                    [0, 7, 30, 90]
+                        .into_iter()
+                        .map(|days| {
+                            (
+                                if days == 0 {
+                                    t!("cloud-settings-never").to_owned()
+                                } else {
+                                    t!("cloud-settings-days", days = days)
+                                },
+                                act(CloudAction::EditLink(
+                                    link.file.clone(),
+                                    LinkEdit::Expire(days),
+                                )),
+                                false,
+                            )
+                        })
+                        .collect(),
+                    cx,
+                )
+                .max_w(px(160.));
+            let ask_new_link = |label: &str, edit: LinkEdit| {
+                Self::ask(
+                    t!("cloud-settings-link-password-title"),
+                    t!(
+                        "cloud-settings-link-password-body",
+                        name = link.name.clone()
+                    ),
+                    label,
+                    act(CloudAction::EditLink(link.file.clone(), edit)),
+                )
+            };
+            let mut controls = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(self.button(
+                    format!("cloud-link-copy-{i}"),
+                    t!("cloud-settings-link-copy"),
+                    "copy",
+                    act(CloudAction::CopyLink(link.file.clone())),
+                    false,
+                    cx,
+                ))
+                .child(muted(t!("cloud-settings-link-new-end").to_owned()))
+                .child(ends);
+            if link.protected {
+                controls = controls.child(self.button(
+                    format!("cloud-link-unprotect-{i}"),
+                    t!("cloud-settings-link-remove-password"),
+                    "",
+                    ask_new_link(
+                        t!("cloud-settings-link-remove-password"),
+                        LinkEdit::NoPassword,
+                    ),
+                    false,
+                    cx,
+                ));
+            } else if saved.link_password {
+                controls = controls.child(self.button(
+                    format!("cloud-link-protect-{i}"),
+                    t!("cloud-settings-link-add-password"),
+                    "",
+                    ask_new_link(
+                        t!("cloud-settings-link-add-password"),
+                        LinkEdit::UsePassword,
+                    ),
+                    false,
+                    cx,
+                ));
+            }
+            controls = controls.child(self.button(
+                format!("cloud-link-stop-{i}"),
+                t!("cloud-settings-link-stop"),
+                "trash",
+                Self::ask(
+                    &t!("cloud-settings-link-stop-title", name = link.name.clone()),
+                    t!("cloud-settings-link-stop-body").to_owned(),
+                    t!("cloud-settings-link-stop"),
+                    act(CloudAction::Unshare(link.file.clone())),
+                ),
+                false,
+                cx,
+            ));
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("cloud-link-{i}")))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .text_size(c.ts(12.))
+                    .when(busy, |d| d.opacity(0.5))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(link.name.clone()),
+                            )
+                            .child(muted(human_size(link.size))),
+                    )
+                    .child(muted(about.join(" · ")))
+                    .child(controls),
+            );
+        }
+        if links.len() > LINKS_SHOWN {
+            list = list.child(muted(t!(
+                "cloud-settings-links-more",
+                count = links.len() - LINKS_SHOWN
+            )));
+        }
+        rows.row(list)
     }
 
     /// The Large attachments group of Settings → Composing.
@@ -762,6 +1074,13 @@ impl MailApp {
                     },
                     expire,
                 ));
+            }
+            // After what new links are made with: the links already sent.
+            if kind == CloudKind::TutaDrive {
+                let managed = saved.kind == CloudKind::TutaDrive && saved.configured();
+                rows = self.shown_with(rows, managed, t!("cloud-settings-kind"), |rows| {
+                    self.tuta_links_rows(rows, cx)
+                });
             }
             rows
         };

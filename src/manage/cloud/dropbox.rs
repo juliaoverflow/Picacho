@@ -64,7 +64,7 @@ pub fn client(tls: native_tls::TlsConnector) -> Result<reqwest::blocking::Client
         .timeout(Duration::from_secs(600))
         .connect_timeout(Duration::from_secs(15))
         .redirect(reqwest::redirect::Policy::none())
-        .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+        .user_agent(crate::sync::USER_AGENT)
         .https_only(!cfg!(test))
         .build()?)
 }

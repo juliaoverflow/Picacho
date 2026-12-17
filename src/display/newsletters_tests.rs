@@ -112,29 +112,33 @@ fn reading_gathers_inbox_newsletters(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("reading-count").is_none());
 }
 
-/// The sidebar opens Reading by itself, marked apart from Subscriptions.
+/// Reading has no sidebar entry of its own: the switch over the
+/// subscriptions shows the stream and hides it again.
 #[gpui::test]
-fn sidebar_opens_reading(cx: &mut TestAppContext) {
+fn the_subscriptions_switch_shows_reading(cx: &mut TestAppContext) {
     let (view, cx, store) = two_accounts(cx);
     let work = store.accounts().unwrap()[0].id.clone();
     frame(cx);
-    let nav: &'static str = format!("nav-{work}-reading").leak();
-    let at = cx.debug_bounds(nav).expect("Reading is in the sidebar");
-    let subscriptions = cx
-        .debug_bounds(format!("nav-{work}-subscriptions").leak())
-        .unwrap();
     assert!(
-        at.top() >= subscriptions.bottom(),
-        "{subscriptions:?} {at:?}"
+        cx.debug_bounds(format!("nav-{work}-reading").leak())
+            .is_none()
     );
-    cx.simulate_click(at.center(), Modifiers::none());
+    act(&view, Action::OpenSubscriptions(work.clone()), cx);
+    frame(cx);
+    let switch = cx.debug_bounds("subs-reading").expect("the switch");
+    cx.simulate_click(switch.center(), Modifiers::none());
     frame(cx);
     view.read_with(cx, |this, _| {
-        assert!(this.subs_open && this.subs_stream && this.reading_direct);
+        assert!(this.subs_open && this.subs_stream);
         assert_eq!(this.account.as_deref(), Some(work.as_str()));
         assert!(!this.messages.is_empty());
     });
     assert!(cx.debug_bounds("reading-count").is_some());
+    let switch = cx.debug_bounds("subs-reading").unwrap();
+    cx.simulate_click(switch.center(), Modifiers::none());
+    frame(cx);
+    view.read_with(cx, |this, _| assert!(this.subs_open && !this.subs_stream));
+    assert!(cx.debug_bounds("reading-count").is_none());
 }
 
 /// Off at first; on, the Inbox leaves out what Reading lists (not mail
@@ -194,7 +198,8 @@ fn inbox_can_leave_newsletters_to_reading(cx: &mut TestAppContext) {
     );
 
     // Reading still lists them.
-    act(&view, Action::OpenReading(ALL_MAIL.into()), cx);
+    act(&view, Action::OpenSubscriptions(ALL_MAIL.into()), cx);
+    act(&view, Action::OpenReadingStream, cx);
     frame(cx);
     view.read_with(cx, |this, _| {
         let hidden_one = newsletters

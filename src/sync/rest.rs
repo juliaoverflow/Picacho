@@ -103,7 +103,7 @@ impl Rest {
             .connect_timeout(Duration::from_secs(12))
             // The token goes to the API's own host only.
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::sync::USER_AGENT)
             .https_only(!cfg!(test))
             .build()?;
         Ok(Self {

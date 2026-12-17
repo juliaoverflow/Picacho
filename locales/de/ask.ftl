@@ -62,11 +62,6 @@ ask-inbox-sources = Quellen
 
 ask-inbox-page = Seite { $page }
 
-ask-inbox-answered-by = { $count ->
-    [one] Beantwortet von { $model } aus 1 Element auf diesem Gerät.
-   *[other] Beantwortet von { $model } aus { $count } Elementen auf diesem Gerät.
-}
-
 ask-inbox-check = E-Mails können versuchen, ein Modell zu täuschen. Prüfe Wichtiges in den Quellen.
 
 ask-inbox-withheld = { $count ->

@@ -58,6 +58,7 @@ These scripts load `.env` (keys documented in `.env.example`).
 ## Debugging
 
 - `PICACHO_DEV_DIR=<dir>` (debug builds, macOS and Linux): drive the window from `<dir>/cmd` (see `src/display/devdriver.rs`).
+- `PICACHO_HTTP1_ONLY=1`: web connections offer HTTP/1.1 alone (no `h2` in ALPN, `trust::web_alpn`), so JMAP's WebSocket opens over HTTP/1.1 too; for telling an HTTP/2 problem from another.
 - Visual checks on Linux without touching your session: `scripts/dev-desktop.sh` (needs KDE's `kwin_wayland` and `spectacle`) runs a debug build on a headless KWin desktop with a fresh profile, so screenshots never catch your other windows:
 
   ```sh

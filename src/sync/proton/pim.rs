@@ -364,12 +364,11 @@ impl Session {
         let url = format!("{base}{path}");
         for attempt in 0..2 {
             let tokens = block_on(client.tokens());
-            let agent = block_on(client.user_agent());
             let mut request = http
                 .request(method.clone(), &url)
                 .header("x-pm-appversion", client.config().app_version_header())
                 .header("x-pm-uid", &tokens.uid)
-                .header(reqwest::header::USER_AGENT, agent)
+                .header(reqwest::header::USER_AGENT, crate::sync::USER_AGENT)
                 .bearer_auth(&tokens.access_token)
                 .query(query);
             if let Some(host) = &relayed {

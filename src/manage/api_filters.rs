@@ -85,6 +85,8 @@ fn gmail_query(r: &Test) -> Result<String> {
         Field::From => format!("from:{quoted}"),
         Field::To => format!("to:{quoted}"),
         Field::Recipients => format!("{{to:{quoted} cc:{quoted}}}"),
+        Field::Cc => format!("cc:{quoted}"),
+        Field::Bcc => format!("bcc:{quoted}"),
         Field::Subject => format!("subject:{quoted}"),
         Field::List => format!("list:{quoted}"),
         Field::Body => quoted,
@@ -116,6 +118,8 @@ fn gmail_test(query: &str) -> Test {
     for (prefix, field) in [
         ("from:", Field::From),
         ("to:", Field::To),
+        ("cc:", Field::Cc),
+        ("bcc:", Field::Bcc),
         ("subject:", Field::Subject),
         ("list:", Field::List),
         ("deliveredto:", Field::DeliveredTo),
@@ -479,6 +483,9 @@ fn graph_test(t: &Test) -> Result<(&'static str, Value)> {
         (Field::Subject, _) => ("subjectContains", json!([v])),
         (Field::Body, _) => ("bodyContains", json!([v])),
         (Field::List, _) => ("headerContains", json!([format!("List-Id: {v}")])),
+        // Microsoft has no test of Cc alone but the header's text.
+        (Field::Cc, _) => ("headerContains", json!([format!("Cc: {v}")])),
+        (Field::Bcc, _) => return Err(unsupported(SERVICE, Field::Bcc.label())),
         (Field::Header, _) => (
             "headerContains",
             json!([format!("{}: {v}", t.header.trim())]),
@@ -666,6 +673,10 @@ fn graph_tests(predicates: &Value) -> Option<Vec<Test>> {
             ),
             "headerContains" => {
                 for h in values()? {
+                    if let Some(cc) = h.strip_prefix("Cc: ") {
+                        out.push(test(Field::Cc, Match::Contains, cc.to_owned()));
+                        continue;
+                    }
                     out.push(match h.strip_prefix("List-Id: ") {
                         Some(list) => test(Field::List, Match::Contains, list.to_owned()),
                         None => {
@@ -1296,6 +1307,36 @@ mod tests {
         any.any = false;
         any.more = vec![test(Field::Subject, "receipt")];
         assert!(graph_rules(&[any], &folders).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn cc_and_bcc_alone_cross_to_gmail_and_microsoft() -> Result<()> {
+        let rules = vec![
+            rule(Field::Cc, "boss@example.com", Act::Star),
+            rule(Field::Bcc, "list@example.com", Act::MarkRead),
+        ];
+        let filters = gmail_filters(&rules, &[], &mut Vec::new())?;
+        assert_eq!(filters[0].query, "cc:boss@example.com");
+        assert_eq!(filters[1].query, "bcc:list@example.com");
+        let state = gmail_state(&filters, &[], &gmail::Vacation::default());
+        assert_eq!(state.filters.rules, rules);
+        // Microsoft 365: Cc by its header's text; no Bcc.
+        let cc = vec![rule(Field::Cc, "boss@example.com", Act::MarkRead)];
+        let json = graph_rules(&cc, &[])?;
+        assert_eq!(
+            json[0]["conditions"]["headerContains"][0],
+            "Cc: boss@example.com"
+        );
+        let read = vec![graph::Rule {
+            id: "r".into(),
+            json: json[0].clone(),
+        }];
+        assert_eq!(
+            graph_state(&read, &[], &Default::default()).0.filters.rules,
+            cc
+        );
+        assert!(graph_rules(&rules[1..], &[]).is_err());
         Ok(())
     }
 }

@@ -835,6 +835,7 @@ sync-jmap-this-jmap-server-offers-no-downloads = This JMAP server offers no down
 sync-jmap-this-jmap-server-keeps-no-files = This JMAP server keeps no files.
 sync-jmap-the-server-didnt-keep-the-file = The server didn't keep the file: { $error }
 sync-jmap-the-server-has-no-place-for-files = The server has no folder Picacho may put files in.
+sync-jmap-the-file-is-too-large-to-attach = The file is too large to attach.
 sync-jmap-this-jmap-server-doesnt-snooze = This JMAP server doesn't snooze mail itself.
 sync-jmap-the-server-didnt-snooze = The server didn't snooze the message: { $error }
 
@@ -1657,6 +1658,8 @@ sync-sieve-from = From
 sync-sieve-to = To
 
 sync-sieve-to-or-cc = To or Cc
+sync-sieve-cc = Cc
+sync-sieve-bcc = Bcc
 
 sync-sieve-subject = Subject
 
@@ -2046,6 +2049,11 @@ sync-proton-share-not-with-yourself = This is one of your own addresses.
 sync-proton-share-too-many = A Proton calendar can be shared with { $most } people at most.
 sync-proton-share-not-a-proton-user = { $address } isn't a Proton user. Proton calendars are shared with Proton users only.
 sync-proton-share-too-many-links = A Proton calendar can have { $most } links at most.
+sync-proton-share-invitation-gone = This invitation is no longer there.
+sync-proton-share-not-your-address = This calendar was shared with an address that isn't this account's.
+# $from: the address of the person sharing the calendar
+sync-proton-share-not-verified = The invitation's signature doesn't match the key pinned for { $from }, so it wasn't accepted.
+sync-proton-meet-not-made = Proton Meet didn't make the meeting.
 sync-proton-busy-bad-range = The time asked about ends before it starts.
 sync-proton-group-needs-a-name = Give the group a name.
 sync-proton-group-name-too-long = Keep the group's name to { $most } characters.
@@ -2437,6 +2445,9 @@ sync-proton-schedule-in-the-past = Choose a time in the future.
 sync-proton-signature-too-long = The signature is too long.
 sync-proton-undo-too-late = Too late to undo: the message was sent.
 sync-proton-wrong-password = Wrong password.
+sync-proton-eo-reply-empty = Write a reply first.
+sync-proton-eo-reply-too-long = That reply is too long.
+sync-proton-eo-too-many-replies = Proton takes no more replies to this message.
 # $line, $column: numbers; $message: Proton's words
 sync-proton-sieve-problem = Line { $line }, column { $column }: { $message }
 
@@ -2520,9 +2531,14 @@ sync-tuta-too-late-to-take-back = Too late: Tuta has sent it.
 sync-tuta-wrong-external-password = Tuta didn't accept that password.
 sync-tuta-link-outdated = This link is out of date. Open the newest one you got.
 sync-tuta-not-a-protected-link = That isn't a link to a password-protected Tuta message.
+sync-tuta-reply-empty = Write a reply first.
+sync-tuta-reply-too-long = That reply is too long.
+sync-reply-too-many-files = A reply carries at most { $most } files.
+sync-reply-files-too-large = A reply's files come to at most { $most } MB.
+sync-tuta-cant-reply-from-here = This message can't be answered from its Tuta mailbox.
 sync-tuta-drive-none = This Tuta account has no Tuta Drive.
 sync-tuta-drive-unreadable = Tuta Drive's folders couldn't be decrypted.
-sync-tuta-drive-too-large = Picacho can upload files up to 256 MB to Tuta Drive.
+sync-tuta-drive-link-gone = That file is no longer shared from Tuta Drive.
 sync-tuta-drive-link-password-empty = Type a password for the links.
 sync-tuta-drive-link-password-invalid = Use a shorter link password, without tabs or line breaks.
 # $address: someone's address; $why: what Key Transparency found

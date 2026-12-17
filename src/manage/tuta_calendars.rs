@@ -109,7 +109,7 @@ impl Backend {
             let url = g.source_url.clone().unwrap_or_default();
             let result = (|| -> Result<()> {
                 let _route = crate::sync::proxy::scope(&a.id);
-                let tls = crate::sync::trust::Tls::new(self.tls_connector()?);
+                let tls = self.usual_tls()?;
                 match crate::sync::feed::fetch(&url, &copied.validators, tls)? {
                     crate::sync::feed::Fetched::Unchanged => Ok(()),
                     crate::sync::feed::Fetched::Changed { text, validators } => {

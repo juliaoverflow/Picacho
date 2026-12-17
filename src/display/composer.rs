@@ -30,6 +30,8 @@ mod proton_options;
 #[path = "composer/rules.rs"]
 mod rules;
 pub(super) use rules::RulesState;
+#[path = "composer/server_files.rs"]
+mod server_files;
 #[path = "composer/spelling.rs"]
 mod spelling;
 #[path = "composer/tuta_keys.rs"]
@@ -286,6 +288,8 @@ pub(super) struct Composer {
     merge: Option<authoring::MergePanel>,
     /// Insert Available Times' panel, while open.
     available: Option<available_times::AvailablePanel>,
+    /// Attach from Server Files' panel, while open.
+    server_files: Option<server_files::ServerFilesPanel>,
     /// A mail merge being sent: how many went, of how many.
     pub(super) merge_progress: Option<(usize, usize)>,
     /// The custom headers' editor, while open.
@@ -600,6 +604,7 @@ impl Composer {
             more_open: false,
             merge: None,
             available: None,
+            server_files: None,
             merge_progress: None,
             headers: None,
             proton_options: None,
@@ -4457,6 +4462,16 @@ impl Composer {
                         cx,
                         |t, _, cx| t.attach(cx),
                     ))
+                    .when(self.offers_server_files(), |d| {
+                        d.child(self.icon_button(
+                            "attach-server-file",
+                            "upload",
+                            t!("composer-server-files-title"),
+                            self.server_files.is_some(),
+                            cx,
+                            |t, _, cx| t.toggle_server_files(cx),
+                        ))
+                    })
                     .child(self.icon_button(
                         "templates",
                         "template",
@@ -4827,12 +4842,14 @@ impl Render for Composer {
         root = root.children(self.find_bar(cx));
         let merge = self.merge_panel(cx);
         let available = self.available_panel(cx);
+        let server_files = self.server_files_panel(cx);
         let assist = self.assist_panel(cx);
         root.child(self.body_view(cx))
             .children(self.attachments(cx))
             .child(self.footer(cx))
             .children(merge.map(|m| deferred(m).with_priority(2)))
             .children(available.map(|m| deferred(m).with_priority(2)))
+            .children(server_files.map(|m| deferred(m).with_priority(2)))
             .children(assist.map(|m| deferred(m).with_priority(2)))
             // A phone shows Send Later as a page over the message.
             .when(self.mobile && self.later_open, |d| {

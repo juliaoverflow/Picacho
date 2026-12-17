@@ -111,11 +111,6 @@ subscriptions-last-email = 最終メール: { $date }
 # The stream of newsletters from the Inbox, read one article at a time
 subscriptions-reading = 読み物
 
-# Button over the subscriptions that opens Reading
-subscriptions-read = 読む
-
-subscriptions-read-newsletters = ニュースレターを読む
-
 subscriptions-back-to-reading = @読み物に戻る
 
 subscriptions-reading-archive = @アーカイブ

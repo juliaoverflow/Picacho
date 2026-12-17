@@ -110,7 +110,7 @@ impl Service {
             .redirect(redirects)
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(10))
-            .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::sync::USER_AGENT)
             .https_only(!cfg!(test))
             .build()?;
         let mut service = Self {

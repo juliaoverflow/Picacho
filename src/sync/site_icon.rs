@@ -126,7 +126,7 @@ pub fn fetch_through(
             .connect_timeout(CONNECT_TIMEOUT)
             .https_only(!cfg!(test))
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::sync::PUBLIC_USER_AGENT)
             .build()?)
     })?;
     let response = client
@@ -166,7 +166,7 @@ fn client(tls: native_tls::TlsConnector) -> Result<reqwest::blocking::Client> {
             .https_only(!cfg!(test))
             .dns_resolver(Arc::new(crate::sync::public_net::PublicOnly))
             .redirect(crate::sync::public_net::public_redirects(MAX_REDIRECTS))
-            .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::sync::PUBLIC_USER_AGENT)
             .build()?)
     })
 }

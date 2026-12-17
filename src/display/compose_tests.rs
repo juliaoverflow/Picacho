@@ -2467,6 +2467,35 @@ fn the_reader_offers_tutas_scheduled_and_protected_mail(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn replies_to_protected_mail_keep_their_files_to_their_message(cx: &mut TestAppContext) {
+    use crate::display::ui::proton_settings::ProtonAction;
+    let (view, cx, _) = two_accounts(cx);
+    let (a, b) = (
+        std::path::PathBuf::from("a.pdf"),
+        std::path::PathBuf::from("b.pdf"),
+    );
+    view.update(cx, |this, _| {
+        this.proton_ui.eo_files = vec![a.clone(), b.clone()];
+        this.proton_ui.eo_files_for = "other:1".into();
+    });
+    view.update_in(cx, |this, w, cx| {
+        this.proton_action(ProtonAction::RemoveEoFile(0), w, cx);
+        // Past the end: nothing.
+        this.proton_action(ProtonAction::RemoveEoFile(5), w, cx);
+    });
+    view.read_with(cx, |this, _| {
+        assert_eq!(this.proton_ui.eo_files, vec![b.clone()])
+    });
+    // The reply field is several lines.
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.eo_reply, "Thanks,\nAna", w, cx);
+    });
+    view.read_with(cx, |this, cx| {
+        assert_eq!(MailApp::value(&this.eo_reply, cx), "Thanks,\nAna");
+    });
+}
+
+#[gpui::test]
 fn proton_messages_take_a_password_and_an_expiration(cx: &mut TestAppContext) {
     let (view, cx, _) = two_accounts(cx);
     // The first account is Proton's.
@@ -2496,4 +2525,79 @@ fn proton_messages_take_a_password_and_an_expiration(cx: &mut TestAppContext) {
     composer.update(cx, |c, cx| c.close_proton_options(cx));
     frame(cx);
     assert!(cx.debug_bounds("compose-proton-summary").is_some());
+}
+
+/// An account's default sending address starts its new messages (answers
+/// still go from the address they came to), and an account kept to plain
+/// text starts them plain whatever Settings → Composing says.
+#[gpui::test]
+fn new_messages_start_from_the_default_sender_in_its_format(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    let alias = crate::manage::model::Identity {
+        id: "alias".into(),
+        email: "Alias@Example.org".into(),
+        name: "Alias".into(),
+        ..Default::default()
+    };
+    view.update(cx, |this, _| {
+        let id = this.current_account().unwrap().id;
+        let a = this.accounts.iter_mut().find(|a| a.id == id).unwrap();
+        a.identities.push(alias.clone());
+        a.default_sender = "alias@example.org".into();
+        a.plain_text_only = true;
+        this.compose_options.formatted = true;
+    });
+    view.update_in(cx, |this, w, cx| this.new_compose(0, w, cx));
+    view.read_with(cx, |this, cx| {
+        let draft = &this.composers[0].read(cx).draft;
+        assert_eq!(draft.identity, "alias");
+        assert!(!draft.formatted);
+    });
+    // An answer to mail sent to the account's own address goes from it.
+    let id = view.read_with(cx, |this, _| {
+        let account = this.current_account().unwrap().id;
+        this.messages
+            .iter()
+            .find(|m| *m.account == *account)
+            .unwrap()
+            .id
+            .clone()
+    });
+    act(&view, Action::Select(id), cx);
+    act(&view, Action::Reply(false), cx);
+    view.read_with(cx, |this, cx| {
+        assert_eq!(this.composers.last().unwrap().read(cx).draft.identity, "");
+    });
+    // Without either, as before.
+    view.update(cx, |this, _| {
+        let id = this.current_account().unwrap().id;
+        let a = this.accounts.iter_mut().find(|a| a.id == id).unwrap();
+        a.default_sender.clear();
+        a.plain_text_only = false;
+    });
+    view.update_in(cx, |this, w, cx| this.new_compose(0, w, cx));
+    view.read_with(cx, |this, cx| {
+        let draft = &this.composers.last().unwrap().read(cx).draft;
+        assert_eq!(draft.identity, "");
+        assert!(draft.formatted);
+    });
+}
+
+#[test]
+fn the_default_sender_is_one_of_the_sending_addresses() {
+    let mut a = Account::new(Provider::Tuta);
+    a.email = "ann@tuta.com".into();
+    a.default_sender = "work@tuta.io".into();
+    assert!(compose::default_identity(&a).is_none(), "not one of them");
+    a.identities.push(crate::manage::model::Identity {
+        id: "w".into(),
+        email: "Work@tuta.io ".into(),
+        ..Default::default()
+    });
+    assert_eq!(
+        compose::default_identity(&a).map(|i| i.id.as_str()),
+        Some("w")
+    );
+    a.default_sender.clear();
+    assert!(compose::default_identity(&a).is_none());
 }

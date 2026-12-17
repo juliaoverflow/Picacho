@@ -62,14 +62,6 @@ ask-inbox-sources = المصادر
 
 ask-inbox-page = الصفحة { $page }
 
-ask-inbox-answered-by = { $count ->
-    [one] أجاب { $model } من عنصر واحد على هذا الجهاز.
-    [two] أجاب { $model } من عنصرين على هذا الجهاز.
-    [few] أجاب { $model } من { $count } عناصر على هذا الجهاز.
-    [many] أجاب { $model } من { $count } عنصرًا على هذا الجهاز.
-   *[other] أجاب { $model } من { $count } عنصر على هذا الجهاز.
-}
-
 ask-inbox-check = قد يحاول البريد تضليل النموذج. تحقّق مما يهمّ في المصادر.
 
 ask-inbox-withheld = { $count ->

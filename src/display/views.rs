@@ -1127,17 +1127,11 @@ impl MailApp {
                     div().child(self.stagger(nav, Self::next_row(row))),
                     Self::view_folders(id).len() + 2,
                 ));
-                let nav = self.reading_nav(id, cx);
-                block = block.child(self.reveal(
-                    id,
-                    div().child(self.stagger(nav, Self::next_row(row))),
-                    Self::view_folders(id).len() + 3,
-                ));
                 if let Some(nav) = self.waiting_nav(id, cx) {
                     block = block.child(self.reveal(
                         id,
                         div().child(self.stagger(nav, Self::next_row(row))),
-                        Self::view_folders(id).len() + 4,
+                        Self::view_folders(id).len() + 3,
                     ));
                 }
             }
@@ -1284,17 +1278,11 @@ impl MailApp {
                     div().child(self.stagger(button, Self::next_row(row))),
                     Self::view_folders(id).len() + 1,
                 ));
-                let button = self.reading_rail(id, cx);
-                block = block.child(self.reveal(
-                    id,
-                    div().child(self.stagger(button, Self::next_row(row))),
-                    Self::view_folders(id).len() + 2,
-                ));
                 if let Some(button) = self.waiting_rail(id, cx) {
                     block = block.child(self.reveal(
                         id,
                         div().child(self.stagger(button, Self::next_row(row))),
-                        Self::view_folders(id).len() + 3,
+                        Self::view_folders(id).len() + 2,
                     ));
                 }
             }

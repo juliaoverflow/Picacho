@@ -85,3 +85,4 @@ jmap-extras-read = read
 
 # $name: the file's name on the server (it may have been renamed there)
 jmap-extras-kept-in-server-files = Kept on the server as { $name }, in Mail Attachments.
+jmap-extras-kept-in-server-files-link = Kept on the server as { $name }, in Mail Attachments. Its link is copied.

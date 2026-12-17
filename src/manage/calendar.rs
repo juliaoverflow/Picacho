@@ -1571,6 +1571,52 @@ impl Backend {
         out.overrides = saved.overrides;
         Ok(out)
     }
+    /// Whether event `uid` (empty: a new one) of calendar `href` can have a
+    /// Proton Meet link made for it: one of a Proton account's calendars
+    /// it can write to, and an event organized here.
+    pub fn makes_proton_meet(&self, href: &str, uid: &str) -> bool {
+        let proton = || {
+            href.starts_with("proton:")
+                && self
+                    .calendar_server()
+                    .is_some_and(|s| !s.proton_account.is_empty())
+                && self
+                    .calendars()
+                    .iter()
+                    .any(|c| c.href == href && c.writable)
+                && (uid.is_empty()
+                    || self
+                        .stored_event(uid)
+                        .is_none_or(|s| self.organized_here(&s.event)))
+        };
+        match self.route_calendar(href) {
+            Some(id) => self.in_calendar_source(&id, proton),
+            None => proton(),
+        }
+    }
+    /// Makes a Proton Meet meeting for `event` (its title and times) as
+    /// Proton calendar `href`'s address, and puts its link in the event.
+    pub fn add_proton_meet(&self, event: &mut Event, href: &str) -> Result<()> {
+        if let Some(id) = self.route_calendar(href) {
+            return self.in_calendar_source(&id, || self.add_proton_meet(event, href));
+        }
+        let server = self
+            .calendar_server()
+            .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
+        let a = self
+            .calendar_proton(&server)?
+            .with_context(|| t!("manage-calendar-not-a-proton-calendar"))?;
+        let meet = self.with_proton_calendars(&a, |s| {
+            let cal = Self::proton_calendar(s, href)?;
+            ensure!(
+                cal.writable,
+                t!("sync-proton-pim-this-proton-calendar-is-read-only")
+            );
+            s.create_event_meeting(&cal, &event.summary, event.start, event.end, &event.tzid)
+        })?;
+        crate::sync::proton::meet::set_event_meet(event, Some(&meet));
+        Ok(())
+    }
     fn proton_delete_event(&self, a: &Account, stored: &Stored) -> Result<()> {
         let ids = Self::proton_ids(stored);
         if ids.is_empty() {
@@ -2688,22 +2734,26 @@ impl Backend {
             &serde_json::to_string(people).unwrap_or_default(),
         );
     }
-    /// The first calendar source's participant identities, where its
-    /// server is JMAP's, as last read (the default first).
-    pub fn participant_identities(&self) -> Vec<crate::sync::jscal::ParticipantIdentity> {
-        self.in_calendar_source("", || {
+    /// Calendar source `source`'s participant identities (`""` the first),
+    /// where its server is JMAP's, as last read (the default first).
+    pub fn participant_identities(
+        &self,
+        source: &str,
+    ) -> Vec<crate::sync::jscal::ParticipantIdentity> {
+        self.in_calendar_source(source, || {
             self.cal_pref(PARTICIPANT_IDENTITIES)
                 .and_then(|j| serde_json::from_str(&j).ok())
                 .unwrap_or_default()
         })
     }
-    /// Changes the first calendar source's participant identities at its
+    /// Changes calendar source `source`'s participant identities at its
     /// JMAP server with `work`, then reads them again.
     pub fn change_participant_identities(
         &self,
+        source: &str,
         work: impl FnOnce(&crate::sync::jmap::Session) -> Result<()>,
     ) -> Result<()> {
-        self.in_calendar_source("", || {
+        self.in_calendar_source(source, || {
             let server = self
                 .calendar_server()
                 .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
@@ -6269,6 +6319,78 @@ impl Backend {
             .with_context(|| t!("manage-calendar-no-public-links"))?;
         self.with_proton_calendars(&a, |s| {
             s.create_public_link(&Self::proton_calendar(s, href)?, full, purpose)
+        })
+    }
+    /// Whether a calendar source is a Proton account's.
+    pub fn has_proton_calendars(&self) -> bool {
+        self.calendar_source_ids().iter().any(|id| {
+            self.in_calendar_source(id, || {
+                self.calendar_server()
+                    .is_some_and(|s| !s.proton_account.is_empty())
+            })
+        })
+    }
+    /// The calendars others share with the Proton accounts calendars come
+    /// from, waiting for an answer: (source id, invitation). A source that
+    /// can't be read now lists none.
+    pub fn proton_calendar_invitations(
+        &self,
+    ) -> Vec<(String, crate::sync::proton::SharedInvitation)> {
+        self.calendar_source_ids()
+            .into_iter()
+            .flat_map(|id| {
+                let listed = self.in_calendar_source(&id, || -> Result<Vec<_>> {
+                    let Some(server) = self.calendar_server() else {
+                        return Ok(Vec::new());
+                    };
+                    let Some(a) = self.calendar_proton(&server)? else {
+                        return Ok(Vec::new());
+                    };
+                    self.with_proton_calendars(&a, |s| s.calendar_invitations())
+                });
+                listed
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(move |i| (id.clone(), i))
+            })
+            .collect()
+    }
+    /// Takes up (`accept`) or declines calendar invitation `id` of the
+    /// Proton account of calendar source `source`; taken up, its calendars
+    /// are read again. Says whether the sharer's signature was checked
+    /// (`None`: no key is pinned for them).
+    pub fn answer_proton_calendar_invitation(
+        &self,
+        source: &str,
+        id: &str,
+        accept: bool,
+    ) -> Result<Option<bool>> {
+        self.in_calendar_source(source, || {
+            let server = self
+                .calendar_server()
+                .with_context(|| t!("manage-calendar-no-calendar-server-is-set-up"))?;
+            let a = self
+                .calendar_proton(&server)?
+                .with_context(|| t!("manage-calendar-not-a-proton-calendar"))?;
+            let verified =
+                self.with_proton_calendars(&a, |s| s.answer_calendar_invitation(id, accept))?;
+            if accept {
+                self.sync_calendar()?;
+            }
+            Ok(verified)
+        })
+    }
+    /// Labels public link `link` of calendar `href` `purpose`.
+    pub fn set_public_link_purpose(&self, href: &str, link: &str, purpose: &str) -> Result<()> {
+        if let Some(id) = self.route_calendar(href) {
+            return self
+                .in_calendar_source(&id, || self.set_public_link_purpose(href, link, purpose));
+        }
+        let a = self
+            .proton_shared(href)?
+            .with_context(|| t!("manage-calendar-no-public-links"))?;
+        self.with_proton_calendars(&a, |s| {
+            s.set_public_link_purpose(&Self::proton_calendar(s, href)?, link, purpose)
         })
     }
     /// Deletes public link `link` of calendar `href`.

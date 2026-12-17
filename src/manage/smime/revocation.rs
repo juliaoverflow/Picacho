@@ -79,7 +79,7 @@ impl HttpFetcher {
             .min_tls_version(reqwest::tls::Version::TLS_1_2)
             .timeout(std::time::Duration::from_secs(10))
             .connect_timeout(std::time::Duration::from_secs(5))
-            .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::sync::PUBLIC_USER_AGENT)
             .dns_resolver(std::sync::Arc::new(crate::sync::public_net::PublicOnly))
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() >= 3 || checked_url(attempt.url().as_str()).is_err() {

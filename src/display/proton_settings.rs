@@ -39,6 +39,10 @@ pub(super) struct ProtonUi {
     pub import_password: LazyInput,
     pub import_host: LazyInput,
     pub eo_password: LazyInput,
+    /// Files picked for a reply to a password-protected message, and the
+    /// row of the message with its link.
+    pub eo_files: Vec<std::path::PathBuf>,
+    pub eo_files_for: String,
     /// The address being edited: (account, address id).
     pub editing: Option<(String, String)>,
     /// The label being renamed: (account, its path).
@@ -69,6 +73,8 @@ impl Default for ProtonUi {
             ),
             import_host: LazyInput::new(|| "imap.example.org".to_string(), false),
             eo_password: LazyInput::new(|| t!("proton-extras-eo-password").to_string(), true),
+            eo_files: Vec::new(),
+            eo_files_for: String::new(),
             editing: None,
             renaming: None,
             expiry: HashMap::new(),
@@ -133,9 +139,19 @@ pub(super) enum ProtonAction {
     SendAsShared(String, String),
     /// Opens a password-protected message's link with the password typed.
     OpenEo(String),
+    /// Answers a password-protected Proton message with the reply typed.
+    ReplyEo(String),
     /// Opens the link to a password-protected message sent through Tuta
     /// with the password typed: the link, and when its message came.
     OpenTutaExternal(String, i64),
+    /// Answers that message from its mailbox at Tuta with the reply typed:
+    /// the link, and when its message came.
+    ReplyTutaExternal(String, i64),
+    /// Picks files for a reply to a password-protected message (the row
+    /// of the message with its link).
+    AttachEoFiles(String),
+    /// Leaves a picked file out of that reply (its place).
+    RemoveEoFile(usize),
     /// Takes back a message Proton or Tuta holds to send later (its row id).
     CancelScheduled(String),
     /// Messages stop deleting themselves (the row's id).
@@ -486,6 +502,15 @@ impl MailApp {
                 );
             }
             ProtonAction::OpenEo(link) => self.open_eo(link, None, w, cx),
+            ProtonAction::ReplyEo(link) => self.reply_eo(link, None, w, cx),
+            ProtonAction::ReplyTutaExternal(link, near) => self.reply_eo(link, Some(near), w, cx),
+            ProtonAction::AttachEoFiles(row) => self.attach_eo_files(row, cx),
+            ProtonAction::RemoveEoFile(i) => {
+                if i < self.proton_ui.eo_files.len() {
+                    self.proton_ui.eo_files.remove(i);
+                    cx.notify();
+                }
+            }
             ProtonAction::OpenTutaExternal(link, near) => self.open_eo(link, Some(near), w, cx),
             ProtonAction::CancelScheduled(row) => {
                 let Some(m) = self.selected_ref().filter(|m| m.id == row).cloned() else {
@@ -550,7 +575,7 @@ impl MailApp {
         if password.is_empty() || self.proton_ui.eo_opening {
             return;
         }
-        Self::set(&self.proton_ui.eo_password, "", w, cx);
+        // The password stays typed for a reply, which clears it.
         self.proton_ui.eo_opening = true;
         cx.notify();
         cx.spawn_in(w, async move |this, cx| {
@@ -591,6 +616,106 @@ impl MailApp {
                 }
                 cx.notify();
             });
+        })
+        .detach();
+    }
+
+    /// Answers a password-protected message with the reply typed; the
+    /// password and the reply are cleared once it went. `tuta_near`: the
+    /// link is Tuta's, sent about the message nearest that time, answered
+    /// from its mailbox at Tuta.
+    fn reply_eo(
+        &mut self,
+        link: String,
+        tuta_near: Option<i64>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.proton_ui.eo_opening {
+            return;
+        }
+        let password = Self::value(&self.proton_ui.eo_password, cx);
+        let text = Self::value(&self.eo_reply, cx);
+        // Files picked for this message's reply only.
+        let shown = self.selected.as_deref().unwrap_or_default();
+        let files = if self.proton_ui.eo_files_for == shown {
+            self.proton_ui.eo_files.clone()
+        } else {
+            Vec::new()
+        };
+        if password.is_empty() {
+            self.notice(t!("proton-extras-eo-password-first"), true, cx);
+            return;
+        }
+        self.proton_ui.eo_opening = true;
+        cx.notify();
+        cx.spawn_in(w, async move |this, cx| {
+            let sent = cx
+                .background_executor()
+                .spawn(async move {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match tuta_near {
+                        Some(near) => {
+                            Backend::reply_tuta_external(&link, &password, near, &text, &files)
+                        }
+                        None => Backend::reply_proton_eo(&link, &password, &text, &files),
+                    }))
+                    .unwrap_or_else(|_| {
+                        Err(anyhow::anyhow!(t!(
+                            "ui-something-went-wrong-while-doing-this"
+                        )))
+                    })
+                })
+                .await;
+            let _ = this.update_in(cx, |this, w, cx| {
+                this.proton_ui.eo_opening = false;
+                match sent {
+                    Ok(()) => {
+                        Self::set(&this.eo_reply, "", w, cx);
+                        this.proton_ui.eo_files.clear();
+                        Self::set(&this.proton_ui.eo_password, "", w, cx);
+                        let said = if tuta_near.is_some() {
+                            t!("proton-extras-eo-replied-tuta")
+                        } else {
+                            t!("proton-extras-eo-replied")
+                        };
+                        this.notice(said, false, cx);
+                    }
+                    Err(e) => this.notice(format!("{e:#}"), true, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Picks files for the reply to the password-protected message `row`
+    /// links to; files picked for another message's reply are dropped.
+    fn attach_eo_files(&mut self, row: String, cx: &mut Context<Self>) {
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(t!("composer-attach").into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picker.await {
+                let _ = this.update(cx, |this, cx| {
+                    let ui = &mut this.proton_ui;
+                    if ui.eo_files_for != row {
+                        ui.eo_files.clear();
+                        ui.eo_files_for = row;
+                    }
+                    for p in paths {
+                        if ui.eo_files.len() >= crate::sync::mime::MAX_REPLY_FILES {
+                            break;
+                        }
+                        if p.is_file() && !ui.eo_files.contains(&p) {
+                            ui.eo_files.push(p);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
         })
         .detach();
     }
@@ -722,7 +847,7 @@ impl MailApp {
                 .clone()
         };
         if let Some((link, tuta)) = link {
-            let field = div().w(px(180.)).child(field(
+            let password = div().w(px(180.)).child(field(
                 Input::new(self.proton_ui.eo_password.shown(cx)),
                 c,
                 self.proton_ui.eo_opening,
@@ -732,12 +857,70 @@ impl MailApp {
                 t!("proton-extras-eo-open"),
                 "lock",
                 Action::Proton(if tuta {
-                    ProtonAction::OpenTutaExternal(link, m.date)
+                    ProtonAction::OpenTutaExternal(link.clone(), m.date)
                 } else {
-                    ProtonAction::OpenEo(link)
+                    ProtonAction::OpenEo(link.clone())
                 }),
                 true,
                 cx,
+            );
+            let mut controls = vec![password.into_any_element(), open.into_any_element()];
+            // Proton's and Tuta's pages take replies, with files; so does
+            // this.
+            controls.push(
+                div()
+                    .w(px(320.))
+                    .child(textarea_field(
+                        Textarea::new(&self.eo_reply),
+                        c,
+                        self.proton_ui.eo_opening,
+                    ))
+                    .into_any_element(),
+            );
+            controls.push(
+                self.button(
+                    "proton-eo-attach",
+                    t!("proton-extras-eo-attach"),
+                    "paperclip",
+                    Action::Proton(ProtonAction::AttachEoFiles(m.id.clone())),
+                    false,
+                    cx,
+                )
+                .into_any_element(),
+            );
+            if self.proton_ui.eo_files_for == m.id {
+                for (i, path) in self.proton_ui.eo_files.iter().enumerate() {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    controls.push(
+                        self.button(
+                            SharedString::from(format!("proton-eo-file-{i}")),
+                            &t!("proton-extras-eo-remove-file", name = name),
+                            "close",
+                            Action::Proton(ProtonAction::RemoveEoFile(i)),
+                            false,
+                            cx,
+                        )
+                        .into_any_element(),
+                    );
+                }
+            }
+            controls.push(
+                self.button(
+                    "proton-eo-reply",
+                    t!("proton-extras-eo-send-reply"),
+                    "",
+                    Action::Proton(if tuta {
+                        ProtonAction::ReplyTutaExternal(link, m.date)
+                    } else {
+                        ProtonAction::ReplyEo(link)
+                    }),
+                    false,
+                    cx,
+                )
+                .into_any_element(),
             );
             out.push(
                 self.banner(
@@ -745,7 +928,7 @@ impl MailApp {
                     "lock",
                     BannerStyle::Outlined,
                     t!("proton-extras-eo-banner"),
-                    [field.into_any_element(), open.into_any_element()],
+                    controls,
                 )
                 .into_any_element(),
             );

@@ -146,6 +146,9 @@ pub(super) enum ContactPgpChoice {
     Encrypt(Option<bool>),
     Sign(Option<bool>),
     Scheme(Option<crate::sync::proton::contact_pgp::Scheme>),
+    Mime(Option<crate::sync::proton::contact_pgp::Mime>),
+    /// Which address the choices change (its place); `None`: all.
+    Address(Option<usize>),
 }
 
 /// An open editor's place.
@@ -180,7 +183,7 @@ pub(super) struct ItemEditors {
     pub(super) contact_book: (String, String),
     /// The sending preferences of the Proton contact being edited, as
     /// chosen; `None` for a contact kept elsewhere.
-    pub(super) contact_pgp: Option<crate::sync::proton::contact_pgp::ContactPgp>,
+    pub(super) contact_pgp: Option<crate::manage::backend::proton_contacts::ContactPgpEdit>,
     /// The event editor's fields' scroll, so a part opened below what's
     /// shown (Find a Time) can be brought into view.
     pub(super) event_scroll: ScrollHandle,
@@ -322,6 +325,7 @@ impl MailApp {
                         .or(self.event_alarm);
                 }
                 self.item_editors.event_calendar = href;
+                self.offer_proton_meet();
             }
             ItemAction::AlsoIn(editor, href, on) => self.bind_open_item(editor, href, on, cx),
             ItemAction::CopyTo(editor, href) => self.copy_open_item(editor, href, cx),
@@ -334,11 +338,13 @@ impl MailApp {
                 self.item_editors.contact_book = (source, href);
             }
             ItemAction::ContactPgp(choice) => {
-                if let Some(pgp) = self.item_editors.contact_pgp.as_mut() {
+                if let Some(edit) = self.item_editors.contact_pgp.as_mut() {
                     match choice {
-                        ContactPgpChoice::Encrypt(v) => pgp.encrypt = v,
-                        ContactPgpChoice::Sign(v) => pgp.sign = v,
-                        ContactPgpChoice::Scheme(v) => pgp.scheme = v,
+                        ContactPgpChoice::Encrypt(v) => edit.change(|p| p.encrypt = v),
+                        ContactPgpChoice::Sign(v) => edit.change(|p| p.sign = v),
+                        ContactPgpChoice::Scheme(v) => edit.change(|p| p.scheme = v),
+                        ContactPgpChoice::Mime(v) => edit.change(|p| p.mime = v),
+                        ContactPgpChoice::Address(i) => edit.chosen = i,
                     }
                 }
             }

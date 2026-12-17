@@ -692,3 +692,6 @@ calendar-all-day-reminders = All-day events:
 calendar-all-day-on-the-day = On the day at 9:00
 calendar-all-day-the-day-before = The day before at 9:00
 calendar-all-day-a-week-before = A week before at 9:00
+
+calendar-proton-meet = Add a Proton Meet link
+calendar-proton-meet-caption = Proton makes a video meeting for this event. Guests get its link.

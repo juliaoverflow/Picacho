@@ -282,4 +282,7 @@ filters-server-reply-subject = Subject: { $subject }
 filters-server-reply-edit-here = Edit Here
 filters-server-reply-turn-off = Turn Off
 
-filters-vacation-formatted-kept = The server also keeps a formatted version. It follows the text when you change it.
+# The formatted (HTML) away reply a JMAP server keeps, sent in place of the text.
+filters-vacation-formatted = Formatted version
+filters-vacation-formatted-caption = Sent instead of the text by mail apps that show formatting. Change the text alone and this is made again from it; empty it to send the text only.
+filters-vacation-html-placeholder = <p>I'm away until Monday.</p>

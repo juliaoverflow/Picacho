@@ -1194,6 +1194,7 @@ impl MailApp {
             Action::EventRepeat(r) => self.event_repeat = r,
             Action::EventAlarm(a) => self.event_alarm = a,
             Action::EventBusy(busy) => self.event_busy = busy,
+            Action::EventProtonMeet(on) => self.event_proton_meet = on,
             Action::EventTravel(travel) => self.event_travel = travel,
             Action::EventMore => self.event_extras.open = !self.event_extras.open,
             Action::LoadFormattedNotes => self.load_formatted_notes(cx),
@@ -1212,6 +1213,7 @@ impl MailApp {
                 self.free_busy = None;
                 self.event_busy = true;
                 self.event_travel = None;
+                self.event_proton_meet = false;
                 self.event_occurrence = None;
                 self.event_repeat = Repeat::Never;
                 let here = crate::manage::backend::calendar::local_zone().unwrap_or_default();
@@ -1254,6 +1256,7 @@ impl MailApp {
                     None => s.event,
                 };
                 self.event_travel = e.travel_time();
+                self.event_proton_meet = crate::sync::proton::meet::event_meet(&e).is_some();
                 self.event_occurrence = occurrence;
                 self.event_all_repeats = false;
                 let end = if e.all_day { e.end - 86_400 } else { e.end };
@@ -1273,7 +1276,8 @@ impl MailApp {
                     &format_in(e.start, e.all_day, zone),
                     &format_in(end, e.all_day, zone),
                     &e.location,
-                    &e.description,
+                    // Its Proton Meet block is the link's, kept apart.
+                    &crate::sync::proton::meet::without_meet_block(&e.description),
                     w,
                     cx,
                 );
@@ -1482,6 +1486,15 @@ impl MailApp {
                 if event.travel_time() != self.event_travel {
                     event.set_travel_time(self.event_travel);
                 }
+                // Its Proton Meet link: kept (its block back in the notes),
+                // taken off, or made with the save.
+                let meet = crate::sync::proton::meet::event_meet(&event);
+                let wants_meet = self.event_proton_meet && self.event_meet_offered;
+                crate::sync::proton::meet::set_event_meet(
+                    &mut event,
+                    meet.as_ref().filter(|_| wants_meet),
+                );
+                let make_meet = wants_meet && meet.is_none();
                 // Guests: invited by mail, from the account they're organized from.
                 // A guest a field.
                 let guests: Vec<String> = self
@@ -1526,9 +1539,15 @@ impl MailApp {
                 let calendar = self.item_editors.event_calendar.clone();
                 let held = self.hand_over_event_lock();
                 self.calendar_run(cx, move |b| {
+                    let mut event = event;
+                    let made = if make_meet {
+                        b.add_proton_meet(&mut event, &calendar)
+                    } else {
+                        Ok(())
+                    };
                     // In the calendar chosen: moved there if it was in another.
                     let calendar = (!calendar.is_empty()).then_some(calendar.as_str());
-                    let saved = b.save_event(event, calendar);
+                    let saved = made.and_then(|()| b.save_event(event, calendar));
                     // Its lock, once saved through it (`event_server.rs`).
                     if let Some(uid) = held {
                         let _ = b.end_event_edit(&uid);
@@ -2209,6 +2228,9 @@ impl MailApp {
                 controls,
             ));
             rows = rows.rows(self.account_switches(&id, &server, cx));
+            if !server.jmap_account.is_empty() {
+                rows = rows.row(self.participant_identities_setting(&id, cx));
+            }
         }
         // Another account, beside the first: as the first is set up.
         if first {
@@ -2383,6 +2405,31 @@ impl MailApp {
     /// The event's video meeting, to join in one click: as saved (its
     /// CONFERENCE, its calendar's own properties) with the place and notes
     /// as they are typed now.
+    /// The event editor's Proton Meet switch, for an event of a Proton
+    /// calendar organized here (or a new one), changed as a whole.
+    fn proton_meet_switch(&self, cx: &Context<Self>) -> Option<Div> {
+        let one_repeat = self.event_occurrence.is_some() && !self.event_all_repeats;
+        (self.event_meet_offered && !one_repeat).then(|| {
+            self.switch_setting(
+                t!("calendar-proton-meet"),
+                t!("calendar-proton-meet-caption"),
+                "event-proton-meet".into(),
+                self.event_proton_meet,
+                Action::EventProtonMeet(!self.event_proton_meet),
+                cx,
+            )
+        })
+    }
+
+    /// Whether the event being edited may have a Proton Meet link made,
+    /// in the calendar chosen; read when either changes, not when drawn.
+    pub(super) fn offer_proton_meet(&mut self) {
+        let uid = self.event_editing.clone().unwrap_or_default();
+        self.event_meet_offered = self
+            .backend
+            .makes_proton_meet(&self.item_editors.event_calendar, &uid);
+    }
+
     fn event_meeting(&self, uid: &str, cx: &Context<Self>) -> Option<AnyElement> {
         let mut event = self
             .backend
@@ -2717,6 +2764,7 @@ impl MailApp {
         self.event_guests.set_values(guests, w, cx);
         self.calendar_error = None;
         self.event_editing = Some(uid);
+        self.offer_proton_meet();
     }
 
     pub(super) fn calendar_run(
@@ -3094,6 +3142,7 @@ impl MailApp {
                 self.event_location.shown(cx),
             ))
             .children(self.event_meeting(uid, cx))
+            .children(self.proton_meet_switch(cx))
             // A focus block's email or task (`time_blocks.rs`).
             .children(self.focus_link_row(uid, cx))
             .child(
@@ -3582,7 +3631,7 @@ impl MailApp {
             ));
         }
         if over_jmap {
-            server_rows = server_rows.row(self.participant_identities_setting(cx));
+            server_rows = server_rows.row(self.participant_identities_setting("", cx));
         }
         let calendars: Vec<_> = self
             .backend
@@ -4138,6 +4187,7 @@ impl MailApp {
                     cx,
                 ),
             )
+            .children(self.shared_calendars_group(cx))
             .children(self.meetings_groups(cx))
             .child(self.settings_group(t!("calendar-held-to-send-later"), held_rows))
             .into_any_element()

@@ -62,8 +62,6 @@ ask-inbox-sources = 出典
 
 ask-inbox-page = { $page } ページ
 
-ask-inbox-answered-by = { $model } が、このデバイス上の { $count } 件から回答しました。
-
 ask-inbox-check = メールがモデルを誤らせようとすることがあります。大事な点は出典で確認してください。
 
 ask-inbox-withheld = 暗号化された { $count } 件はモデルサーバーに渡していません。

@@ -405,10 +405,7 @@ impl<D: Deliver> Tuta<D> {
         let mut request = hyper::Request::get(stream.url(&self.origin))
             .header("v", stream.version.to_string())
             .header("cv", stream.client.as_str())
-            .header(
-                "user-agent",
-                concat!("picacho-push-relay/", env!("CARGO_PKG_VERSION")),
-            );
+            .header("user-agent", crate::USER_AGENT);
         if let Some(cp) = stream.platform {
             request = request.header("cp", cp.to_string());
         }
@@ -770,6 +767,11 @@ pub(crate) mod tests {
         let lower = head.to_ascii_lowercase();
         assert!(lower.contains("\r\nv: 160\r\n") && lower.contains("\r\ncv: 300.250901.0\r\n"));
         assert!(lower.contains("\r\ncp: 1\r\n"));
+        let agent = format!(
+            "\r\nuser-agent: {}\r\n",
+            crate::USER_AGENT.to_ascii_lowercase()
+        );
+        assert!(lower.contains(&agent), "{head}");
         let sent = |n: usize| {
             let fake = fake.clone();
             async move {

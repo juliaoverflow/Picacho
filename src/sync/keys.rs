@@ -64,7 +64,7 @@ fn http(tls: native_tls::TlsConnector) -> Result<reqwest::blocking::Client> {
         .https_only(true)
         .dns_resolver(std::sync::Arc::new(super::public_net::PublicOnly))
         .redirect(super::public_net::public_redirects(5))
-        .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+        .user_agent(crate::sync::PUBLIC_USER_AGENT)
         .build()?)
 }
 

@@ -1,5 +1,5 @@
 //! Video meetings an event can be joined at: Zoom, Google Meet, Microsoft
-//! Teams, Jitsi Meet, Webex and BigBlueButton links, found where calendars
+//! Teams, Jitsi Meet, Webex, BigBlueButton and Proton Meet links, found where calendars
 //! and invitations put them. In order: CONFERENCE (RFC 7986 §5.11), the
 //! properties Google, Microsoft and Proton add (`X-GOOGLE-CONFERENCE`…),
 //! then links in LOCATION, URL, DESCRIPTION and its HTML (`X-ALT-DESC`).
@@ -18,6 +18,7 @@ pub enum Service {
     Jitsi,
     Webex,
     BigBlueButton,
+    ProtonMeet,
 }
 
 impl Service {
@@ -30,6 +31,7 @@ impl Service {
             Service::Jitsi => "Jitsi Meet",
             Service::Webex => "Webex",
             Service::BigBlueButton => "BigBlueButton",
+            Service::ProtonMeet => "Proton Meet",
         }
     }
 }
@@ -158,6 +160,15 @@ fn service_of(url: &url::Url) -> Option<Service> {
         // client (wc); not the site's own pages.
         return (matches!(first, "j" | "my" | "w" | "s" | "wc") && !second.is_empty())
             .then_some(Service::Zoom);
+    }
+    if host == "meet.proton.me" {
+        let join = |s: &str| s.starts_with("id-") && s.len() > 3;
+        let meeting = match (first, second) {
+            ("join", id) => join(id),
+            ("guest", "join") => segments.get(2).is_some_and(|id| join(id)),
+            _ => false,
+        };
+        return meeting.then_some(Service::ProtonMeet);
     }
     if host == "meet.google.com" {
         return (code(first, &[3, 4, 3], false) || (first == "lookup" && !second.is_empty()))
@@ -357,6 +368,14 @@ mod tests {
                 Service::Webex,
             ),
             ("https://acme.webex.com/meet/ana", Service::Webex),
+            (
+                "https://meet.proton.me/join/id-Ab3dE5gH9k#pwd-Q7wErT9yUi0p",
+                Service::ProtonMeet,
+            ),
+            (
+                "https://meet.proton.me/guest/join/id-Ab3dE5gH9k#pwd-Q7wErT9yUi0p",
+                Service::ProtonMeet,
+            ),
             (
                 "https://bbb.example.edu/b/ana-x7k-q2p",
                 Service::BigBlueButton,

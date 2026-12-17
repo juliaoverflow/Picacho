@@ -106,7 +106,7 @@ pub(crate) fn backup_folder(folder: &str) -> Vec<String> {
 }
 
 /// The storage's `folder`, its parts made safe; Picacho when none.
-fn storage_folder(folder: &str) -> Vec<String> {
+pub(crate) fn storage_folder(folder: &str) -> Vec<String> {
     let mut segments: Vec<String> = folder
         .split(['/', '\\'])
         .map(|s| {

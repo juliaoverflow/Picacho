@@ -878,7 +878,7 @@ impl Client {
                         attempt.stop()
                     }
                 }))
-                .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+                .user_agent(crate::sync::USER_AGENT)
                 // Hrefs and redirects from the server can name any address:
                 // the password is never sent over plain http.
                 .https_only(!cfg!(test))

@@ -784,10 +784,9 @@ fn remote_resources_load_side_by_side_and_say_what_they_accept() {
         started.elapsed()
     );
     let request = headers.lock().unwrap()[0].to_ascii_lowercase();
-    assert!(
-        request.contains("user-agent: mozilla/5.0 (compatible; picacho/"),
-        "{request}"
-    );
+    // A sender's server learns the app's name alone.
+    let agent = "user-agent: picacho\r\n";
+    assert!(request.contains(agent), "{request}");
     assert!(request.contains("accept: image/webp"), "{request}");
 }
 

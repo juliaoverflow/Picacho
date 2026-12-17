@@ -153,6 +153,12 @@ meetings-booking-insert = Insert { $title }
 # A Proton booking page whose title couldn't be read
 meetings-booking-untitled = Booking page
 meetings-booking-edit = Edit
+meetings-booking-notes = Notes
+meetings-booking-notes-hint = What the meeting is about
+meetings-booking-place = Place
+meetings-booking-place-hint = Where you meet
+meetings-booking-calendar = Bookings go in
+meetings-booking-calendar-caption = The calendar new bookings are added to.
 meetings-booking-save = Save page
 meetings-booking-changed = Page changed.
 # After a Proton booking page's length and link, when each booking gets a Proton Meet link

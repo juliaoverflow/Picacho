@@ -81,6 +81,23 @@ public-links-make = Make link
 public-links-made = Link made. Copy it to share it.
 public-links-copy = Copy link
 public-links-delete = Delete
+# Gives a link the label written in the label field
+public-links-label = Use label
 public-links-delete-title = Delete this link?
 public-links-delete-body = Apps that use it stop getting this calendar.
 public-links-unreadable = This link can't be opened here.
+
+## Calendars other Proton users share with you
+
+public-links-shared-with-you = Calendars shared with you
+# A shared calendar whose name couldn't be read
+public-links-shared-calendar = Shared calendar
+# $from: who shares it; $to: your address it's shared with; $access: public-links-shared-reads or -writes
+public-links-shared-from = From { $from } to { $to } · { $access }
+public-links-shared-reads = see events
+public-links-shared-writes = see and change events
+public-links-accept = Accept
+public-links-decline = Decline
+public-links-declined = Calendar declined.
+public-links-accepted-verified = Calendar added. The sharer's signature matches their pinned key.
+public-links-accepted-unverified = Calendar added. No key is pinned for the sharer, so their signature couldn't be checked.

@@ -87,11 +87,6 @@ subscriptions-last-email = ההודעה האחרונה { $date }
 # The stream of newsletters from the Inbox, read one article at a time
 subscriptions-reading = קריאה
 
-# Button over the subscriptions that opens Reading
-subscriptions-read = קריאה
-
-subscriptions-read-newsletters = קריאת ניוזלטרים
-
 subscriptions-back-to-reading = @חזרה לקריאה
 
 subscriptions-reading-archive = @העברה לארכיון

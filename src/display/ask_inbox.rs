@@ -49,8 +49,7 @@ pub(super) struct AskInbox {
     /// Where the question being answered has got to, as last looked at.
     stage: Option<Stage>,
     generation: u64,
-    /// The question answered, and its answer or why there's none.
-    asked: String,
+    /// The answer to the question, or why there's none.
     answer: Option<Rc<Answer>>,
     error: Option<String>,
     /// Who wrote the answer being written (its model's name).
@@ -82,7 +81,6 @@ impl AskInbox {
             running: None,
             stage: None,
             generation: 0,
-            asked: String::new(),
             answer: None,
             error: None,
             writer: String::new(),
@@ -329,7 +327,6 @@ impl MailApp {
             stage: stage.clone(),
         });
         self.ask_inbox.stage = Some(Stage::Searching);
-        self.ask_inbox.asked = question.clone();
         self.ask_inbox.answer = None;
         self.ask_inbox.error = None;
         self.ask_inbox.writer.clear();
@@ -578,13 +575,6 @@ impl MailApp {
                 .child(small(t!("ask-inbox-caption").to_owned()))
                 .into_any_element();
         };
-        body = body.child(
-            div()
-                .text_size(c.ts(12.))
-                .text_color(rgb(c.muted))
-                .truncate()
-                .child(a.asked.clone()),
-        );
         if answer.nothing_found {
             body = body.child(
                 div()
@@ -614,11 +604,6 @@ impl MailApp {
                     .child(self.section(t!("ask-inbox-sources")))
                     .child(self.ask_inbox_sources(&answer, cx));
             }
-            body = body.child(small(t!(
-                "ask-inbox-answered-by",
-                model = answer.engine.as_str(),
-                count = answer.read
-            )));
             body = body.child(small(t!("ask-inbox-check").to_owned()));
         }
         if answer.withheld > 0 {
@@ -672,16 +657,16 @@ impl MailApp {
             .into_any_element()
     }
 
-    /// The sources cited, numbered as the answer cites them, each opening
-    /// what it is.
+    /// The sources cited, as pills numbered as the answer cites them, each
+    /// opening what it is.
     fn ask_inbox_sources(&self, answer: &Answer, cx: &Context<Self>) -> AnyElement {
         let c = self.colors();
         let mut list = div()
             .id("ask-inbox-source-list")
             .debug_selector(|| "ask-inbox-source-list".into())
             .flex()
-            .flex_col()
-            .gap_1();
+            .flex_wrap()
+            .gap_2();
         for (i, s) in answer.sources.iter().enumerate() {
             let (icon, what) = match &s.target {
                 Target::Message { .. } => ("mail", String::new()),
@@ -703,6 +688,7 @@ impl MailApp {
                 s.title.clone()
             };
             let label = format!("{} {title}, {detail}", i + 1);
+            let tip: SharedString = format!("{title}\n{detail}").into();
             let open = cx.listener(move |this, _, w, cx| {
                 this.handle(Action::AskInbox(AskInboxAction::Cite(i)), w, cx)
             });
@@ -714,37 +700,38 @@ impl MailApp {
                     .aria_label(label)
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .px_2()
-                    .py_1()
-                    .rounded(px(radius_sm()))
+                    .gap_1p5()
+                    .max_w(px(260.))
+                    .h(px(if self.mobile.on { mobile::TOUCH } else { 28. }))
+                    .pl_1()
+                    .pr_3()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(c.border))
+                    .bg(rgb(c.soft))
                     .cursor_pointer()
-                    .hover(move |d| d.bg(rgb(c.soft)))
+                    .hover(move |d| d.border_color(rgb(c.accent)))
+                    .tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
                     .on_click(open)
                     .child(
                         div()
-                            .w(px(22.))
                             .flex_shrink_0()
-                            .text_size(c.ts(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(c.accent))
-                            .child(format!("[{}]", i + 1)),
+                            .size(px(20.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(rgb(c.surface))
+                            .child(icon_el(icon, 12., c.muted)),
                     )
-                    .child(icon_el(icon, 13., c.muted))
+                    .child(div().min_w_0().truncate().text_size(c.ts(12.)).child(title))
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(div().text_size(c.ts(13.)).truncate().child(title))
-                            .child(
-                                div()
-                                    .text_size(c.ts(11.))
-                                    .text_color(rgb(c.muted))
-                                    .truncate()
-                                    .child(detail),
-                            ),
+                            .flex_shrink_0()
+                            .text_size(c.ts(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(c.accent))
+                            .child((i + 1).to_string()),
                     ),
             );
         }

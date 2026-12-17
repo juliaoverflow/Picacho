@@ -361,6 +361,14 @@ proton-extras-taken-back = Taken back to Drafts.
 proton-extras-eo-banner = This message links to a password-protected message.
 proton-extras-eo-password = Password
 proton-extras-eo-open = Open
+proton-extras-eo-reply = Reply
+proton-extras-eo-send-reply = Send Reply
+proton-extras-eo-attach = Attach Files…
+# $name: a file picked for the reply. The button leaves it out.
+proton-extras-eo-remove-file = Remove { $name }
+proton-extras-eo-replied = Reply sent through Proton.
+proton-extras-eo-replied-tuta = Reply sent through Tuta.
+proton-extras-eo-password-first = Type the message's password first.
 tuta-report-spam = Report spam
 tuta-report-phishing = Report phishing
 tuta-reported-spam = Reported to Tuta as spam.

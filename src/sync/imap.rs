@@ -139,10 +139,8 @@ pub(crate) fn imap_login_interruptible(
         socket,
     );
     let secured = secured.map_err(|e| {
-        anyhow::anyhow!(t!(
-            "sync-imap-imap-tls-handshake-failed",
-            error = e.to_string()
-        ))
+        let message = t!("sync-imap-imap-tls-handshake-failed", error = e.to_string());
+        e.into_anyhow(message)
     })?;
     let mut stream = ImapStream::new(secured, &a.incoming_host, a.incoming_port);
     let compressing = stream.compression_switch();

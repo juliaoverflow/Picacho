@@ -5,10 +5,12 @@
 //! A Tuta rule is a set of conditions that must all match (an address, a
 //! domain, words in the subject or the headers, attachments, each value
 //! plain or a `/regular expression/`) and actions: move to a folder, add a
-//! label, mark read. Only the first matching rule runs. Rules Picacho has
-//! no words for (Cc or Bcc alone, "exclude from the spam filter") are left
-//! as they are, after Picacho's, and counted (`State::kept_elsewhere`);
-//! what Tuta can't do with a rule is refused when it is saved.
+//! label, mark read, keep out of Spam (Picacho's "keep in the inbox",
+//! as for Gmail). Only the first matching rule runs. Rules Picacho has no
+//! words for (a target folder gone, a regular expression with other
+//! flags) are left as they are, after Picacho's, and counted
+//! (`State::kept_elsewhere`); what Tuta can't do with a rule is refused
+//! when it is saved.
 //!
 //! Tuta's server doesn't run the rules: the client its event channel
 //! names the leader does (`sync::tuta::inbox`), Picacho among them.
@@ -131,6 +133,8 @@ fn condition(t: &Test) -> Result<(ConditionType, String)> {
         Field::From => addressed(ConditionType::FromEquals),
         Field::To => addressed(ConditionType::ToEquals),
         Field::Recipients => addressed(ConditionType::AnyRecipientEquals),
+        Field::Cc => addressed(ConditionType::CcEquals),
+        Field::Bcc => addressed(ConditionType::BccEquals),
         Field::Subject => {
             ensure!(!t.negate, unsupported(t!("manage-tuta-filters-not")));
             Ok((
@@ -229,7 +233,8 @@ fn test_of(kind: ConditionType, value: &str) -> Option<Test> {
             negate: true,
             ..test(Field::Attachment, String::new(), Match::Contains)
         }),
-        ConditionType::CcEquals | ConditionType::BccEquals => None,
+        ConditionType::CcEquals => addressed(Field::Cc),
+        ConditionType::BccEquals => addressed(Field::Bcc),
     }
 }
 
@@ -328,10 +333,16 @@ pub(super) fn tuta_rules(
             unsupported(t!("filters-any-of-these-tests"))
         );
         let conditions = tests.iter().map(condition).collect::<Result<Vec<_>>>()?;
-        let actions = r
-            .acts()
-            .map(|a| action(a, folders, labels_made))
-            .collect::<Result<Vec<_>>>()?;
+        let mut actions = Vec::new();
+        for a in r.acts() {
+            // Kept in the inbox: never to Spam (as Gmail's filters say
+            // it), and moved back there should the spam filter have
+            // chosen Spam.
+            if *a == Act::Inbox {
+                actions.push((ActionType::ExcludeFromSpamFilter, None));
+            }
+            actions.push(action(a, folders, labels_made)?);
+        }
         let name: String = r.value.trim().chars().take(60).collect();
         out.push(InboxRule {
             id: None,
@@ -374,9 +385,17 @@ fn rule_of(rule: &InboxRule, folders: &[tuta::Folder]) -> Option<Rule> {
             }
             ActionType::Label => Act::Label(set.filter(|f| !f.exclusive())?.path.clone()),
             ActionType::MarkRead => Act::MarkRead,
-            ActionType::ExcludeFromSpamFilter => return None,
+            ActionType::ExcludeFromSpamFilter => Act::Inbox,
         });
     }
+    // "Keep in the inbox" is written as two of Tuta's actions.
+    let mut once: Vec<Act> = Vec::with_capacity(acts.len());
+    for a in acts {
+        if !once.contains(&a) {
+            once.push(a);
+        }
+    }
+    let acts = once;
     let mut r = Rule {
         // Only the first matching rule runs.
         stop: true,

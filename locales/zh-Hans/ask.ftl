@@ -62,8 +62,6 @@ ask-inbox-sources = 来源
 
 ask-inbox-page = 第 { $page } 页
 
-ask-inbox-answered-by = 由 { $model } 根据本设备上的 { $count } 项内容回答。
-
 ask-inbox-check = 邮件可能试图误导模型。重要内容请在来源中核实。
 
 ask-inbox-withheld = 有 { $count } 项加密内容没有交给模型服务器。

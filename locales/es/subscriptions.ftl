@@ -129,11 +129,6 @@ subscriptions-last-email = Último correo { $date }
 # The stream of newsletters from the Inbox, read one article at a time
 subscriptions-reading = Lectura
 
-# Button over the subscriptions that opens Reading
-subscriptions-read = Leer
-
-subscriptions-read-newsletters = Leer boletines
-
 subscriptions-back-to-reading = @Volver a Lectura
 
 subscriptions-reading-archive = @Archivar

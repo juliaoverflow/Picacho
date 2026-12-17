@@ -164,7 +164,7 @@ fn fetch(domain: &str) -> Result<Policy> {
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())
             .dns_resolver(std::sync::Arc::new(super::public_net::PublicOnly))
-            .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::sync::PUBLIC_USER_AGENT)
             .build()?)
     })?;
     let url = format!("https://mta-sts.{domain}/.well-known/mta-sts.txt");

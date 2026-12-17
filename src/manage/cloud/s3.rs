@@ -206,7 +206,7 @@ impl S3 {
             .connect_timeout(Duration::from_secs(15))
             // A signed request is for its own address: never followed.
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::sync::USER_AGENT)
             .https_only(!(cfg!(test) || loopback))
             .build()?;
         Ok(Self {

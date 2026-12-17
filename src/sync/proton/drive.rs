@@ -84,8 +84,25 @@ impl Session {
         if let Some(d) = kept.as_ref() {
             return Ok(d.clone());
         }
-        let api = self.ctx.client.clone();
-        self.check_drive_scope(&api)?;
+        self.check_drive_scope(&self.ctx.client)?;
+        let mobile = self.mobile_session()?;
+        let client = Arc::new(
+            DriveClient::new(mobile, Arc::new(drive_config()))
+                .map_err(explained)?
+                .with_client_uid(client_uid()),
+        );
+        *kept = Some(client.clone());
+        Ok(client)
+    }
+
+    /// The account's session as the library's other clients (Drive's,
+    /// Meet's) take it, made on first use and kept: its keys unlocked with
+    /// the salted key passphrase kept, its addresses and keys read.
+    pub(super) fn mobile_session(&self) -> Result<Arc<MobileSession>> {
+        let mut kept = self.mobile.lock().unwrap();
+        if let Some(m) = kept.as_ref() {
+            return Ok(m.clone());
+        }
         let salted = zeroize::Zeroizing::new(
             base64::Engine::decode(
                 &base64::engine::general_purpose::STANDARD,
@@ -94,7 +111,7 @@ impl Session {
             .map_err(|_| anyhow!(t!("sync-proton-sign-in-to-proton-again")))?,
         );
         let mobile = MobileSession::open(
-            api,
+            self.ctx.client.clone(),
             Arc::new(MobileConfig {
                 sig_context_notation: SIG_CONTEXT_NOTATION.into(),
                 ..Default::default()
@@ -104,15 +121,10 @@ impl Session {
             None,
         )
         .map_err(explained)?;
-        // The account's addresses and keys, which sign what is uploaded.
+        // The account's addresses and keys, which sign what is made.
         block_on(protected_email_bridge::mobile::core::refresh(&mobile)).map_err(explained)?;
-        let client = Arc::new(
-            DriveClient::new(mobile, Arc::new(drive_config()))
-                .map_err(explained)?
-                .with_client_uid(client_uid()),
-        );
-        *kept = Some(client.clone());
-        Ok(client)
+        *kept = Some(mobile.clone());
+        Ok(mobile)
     }
 
     /// Whether the session may use Drive (`Scopes` includes `drive`); when

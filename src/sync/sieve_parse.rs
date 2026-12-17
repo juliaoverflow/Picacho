@@ -677,6 +677,8 @@ fn rule_test(t: &Test) -> Option<Rule> {
                 (_, ["from"]) => Field::From,
                 (_, ["to"]) => Field::To,
                 (_, ["cc", "to"]) => Field::Recipients,
+                (_, ["cc"]) => Field::Cc,
+                (_, ["bcc"]) => Field::Bcc,
                 ("header", ["subject"]) => Field::Subject,
                 ("header", ["list-id"]) => Field::List,
                 ("header", [name]) => {
@@ -1193,5 +1195,35 @@ I'm away.
         assert_eq!(read.filters.vacation.days, 3);
         assert_eq!(read.filters.vacation.body, "I'm away.\n.Really.\n");
         assert!(super::read("if header { ").is_err());
+    }
+
+    #[test]
+    fn cc_and_bcc_alone_read_back() {
+        let filters = crate::sync::sieve::Filters {
+            rules: vec![
+                crate::sync::sieve::Rule {
+                    field: Field::Cc,
+                    value: "boss@example.com".into(),
+                    act: crate::sync::sieve::Act::MarkRead,
+                    ..Default::default()
+                },
+                crate::sync::sieve::Rule {
+                    field: Field::Bcc,
+                    value: "list@example.com".into(),
+                    act: crate::sync::sieve::Act::Discard,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let text = crate::sync::sieve::editable(&filters, &["imap4flags".into()], &[]).unwrap();
+        assert!(
+            text.contains("address :contains \"cc\" \"boss@example.com\""),
+            "{text}"
+        );
+        assert!(text.contains("\"bcc\""), "{text}");
+        let read = super::read(&text).unwrap();
+        assert_eq!(read.filters.rules, filters.rules);
+        assert_eq!(read.left_out, 0);
     }
 }

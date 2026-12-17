@@ -54,7 +54,7 @@ impl Token {
             .min_tls_version(reqwest::tls::Version::TLS_1_2)
             .timeout(Duration::from_secs(20))
             .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::sync::USER_AGENT)
             .build()?;
         let response = http
             .get(&session_url)

@@ -1122,3 +1122,51 @@ fn an_organizations_settings_default_or_replace_the_persons() {
     assert_eq!(effective_profile(&own, Some(&locked)).mode, Mode::Pac);
     assert!(effective_accounts(&accounts, Some(&locked)).is_empty());
 }
+
+/// Every web client says it is `Picacho/<version> (<system>)`, built from
+/// `http_client` alone, without asking for it.
+#[test]
+fn web_clients_name_picacho_and_its_version() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = std::thread::spawn(move || {
+        let (socket, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(socket);
+        let mut agent = String::new();
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line == "\r\n" || line.is_empty() {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':')
+                && name.eq_ignore_ascii_case("user-agent")
+            {
+                agent = value.trim().to_owned();
+            }
+        }
+        let _ = reader
+            .get_mut()
+            .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+        agent
+    });
+    let client = super::http_client_for(super::Route::default())
+        .no_proxy()
+        .build()
+        .unwrap();
+    client
+        .get(format!("http://127.0.0.1:{port}/"))
+        .send()
+        .unwrap();
+    let expected = format!(
+        "Picacho/{} ({})",
+        env!("CARGO_PKG_VERSION"),
+        crate::sync::OS_NAME
+    );
+    assert_eq!(server.join().unwrap(), expected);
+    assert_eq!(crate::sync::USER_AGENT, expected);
+    #[cfg(target_os = "linux")]
+    assert_eq!(crate::sync::OS_NAME, "Linux");
+    // To hosts strangers chose, the name alone.
+    assert_eq!(crate::sync::PUBLIC_USER_AGENT, "Picacho");
+}

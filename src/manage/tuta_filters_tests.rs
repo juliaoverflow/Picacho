@@ -165,33 +165,63 @@ fn what_tuta_cant_do_is_refused_and_what_picacho_cant_say_is_kept() {
     let new = rule(Field::From, "a", Match::Is, Act::Label("Receipts".into()));
     tuta_rules(&[new], &f, &mut made).unwrap();
     assert_eq!(made, ["Receipts"]);
-    // Cc alone, or "exclude from the spam filter": left as they are.
+    // Cc, Bcc, and "exclude from the spam filter" read as Picacho's; a
+    // folder that's gone, or a pattern with flags Picacho can't say,
+    // is left as it is.
+    let rule_of_tuta = |conditions, actions| InboxRule {
+        id: None,
+        name: "theirs".into(),
+        enabled: true,
+        conditions,
+        actions,
+    };
     let theirs = stored(vec![
-        InboxRule {
-            id: None,
-            name: "cc".into(),
-            enabled: true,
-            conditions: vec![(ConditionType::CcEquals, "a@example.com".into())],
-            actions: vec![(ActionType::MarkRead, None)],
-        },
-        InboxRule {
-            id: None,
-            name: "trusted".into(),
-            enabled: true,
-            conditions: vec![(ConditionType::FromEquals, "b@example.com".into())],
-            actions: vec![(ActionType::ExcludeFromSpamFilter, None)],
-        },
-        InboxRule {
-            id: None,
-            name: "mine".into(),
-            enabled: true,
-            conditions: vec![(ConditionType::FromEquals, "c@example.com".into())],
-            actions: vec![(ActionType::MarkRead, None)],
-        },
+        rule_of_tuta(
+            vec![(ConditionType::CcEquals, "a@example.com".into())],
+            vec![(ActionType::MarkRead, None)],
+        ),
+        rule_of_tuta(
+            vec![(ConditionType::BccEquals, "/^list@/i".into())],
+            vec![(ActionType::ExcludeFromSpamFilter, None)],
+        ),
+        rule_of_tuta(
+            vec![(ConditionType::FromEquals, "c@example.com".into())],
+            vec![(ActionType::Move, Some(IdTuple::new("sets", "gone")))],
+        ),
+        rule_of_tuta(
+            vec![(ConditionType::SubjectContains, "/x/g".into())],
+            vec![(ActionType::MarkRead, None)],
+        ),
     ]);
     let (state, shown) = tuta_state(&theirs, &f, None);
     assert_eq!(state.kept_elsewhere, 2);
-    assert_eq!(shown, [2]);
+    assert_eq!(shown, [0, 1]);
+    assert_eq!(state.filters.rules[0].field, Field::Cc);
+    assert_eq!(state.filters.rules[1].field, Field::Bcc);
+    assert_eq!(state.filters.rules[1].matching, Match::Regex);
+    assert_eq!(state.filters.rules[1].value, "^list@");
+    assert_eq!(state.filters.rules[1].act, Act::Inbox);
+}
+
+#[test]
+fn keeping_mail_in_the_inbox_keeps_it_out_of_spam() -> Result<()> {
+    let f = folders();
+    let kept = rule(Field::Cc, "boss@example.com", Match::Is, Act::Inbox);
+    let tuta = tuta_rules(std::slice::from_ref(&kept), &f, &mut Vec::new())?;
+    assert_eq!(
+        tuta[0].conditions,
+        [(ConditionType::CcEquals, "boss@example.com".to_owned())]
+    );
+    assert_eq!(
+        tuta[0].actions,
+        [
+            (ActionType::ExcludeFromSpamFilter, None),
+            (ActionType::Move, Some(IdTuple::new("sets", "in"))),
+        ]
+    );
+    let (state, _) = tuta_state(&stored(tuta), &f, None);
+    assert_eq!(state.filters.rules, [kept], "read back as one action");
+    Ok(())
 }
 
 #[test]

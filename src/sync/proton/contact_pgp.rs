@@ -1,20 +1,20 @@
 //! A Proton contact's sending preferences, as Proton's apps keep them in
 //! its vCard: per address (each `EMAIL` in a group, `item1.EMAIL`), the
 //! group's `X-PM-ENCRYPT` (and `X-PM-ENCRYPT-UNTRUSTED`, for keys Proton
-//! finds itself), `X-PM-SIGN` and `X-PM-SCHEME` (PGP/MIME or inline), and
-//! the keys pinned for it (`KEY`). These go in the contact's signed card
-//! (`pim::split_vcard`), the only one Proton reads them from, so mail
-//! sent through Proton, from here or its apps, follows them.
-//!
-//! Picacho sets them for the whole contact: every address alike.
+//! finds itself), `X-PM-SIGN`, `X-PM-SCHEME` (PGP/MIME or inline),
+//! `X-PM-MIMETYPE` (plain text or HTML) and the keys pinned for it
+//! (`KEY`). These go in the contact's signed card (`pim::split_vcard`),
+//! the only one Proton reads them from, so mail sent through Proton, from
+//! here or its apps, follows them.
 use super::pim::unfold;
 
 /// The properties a setting is written as, besides pinned keys.
-const SETTINGS: [&str; 4] = [
+const SETTINGS: [&str; 5] = [
     "X-PM-ENCRYPT",
     "X-PM-ENCRYPT-UNTRUSTED",
     "X-PM-SIGN",
     "X-PM-SCHEME",
+    "X-PM-MIMETYPE",
 ];
 /// The most keys pinned for one address here.
 const MAX_PIN: usize = 1;
@@ -28,8 +28,33 @@ pub struct ContactPgp {
     pub encrypt: Option<bool>,
     pub sign: Option<bool>,
     pub scheme: Option<Scheme>,
-    /// Keys pinned for the contact's first address (read only).
+    /// The format of mail to them, where it isn't signed or encrypted.
+    pub mime: Option<Mime>,
+    /// Keys pinned for the address (read only).
     pub pinned: usize,
+}
+
+/// The format of mail to a contact (`X-PM-MIMETYPE`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mime {
+    Plain,
+    Html,
+}
+
+impl Mime {
+    fn value(self) -> &'static str {
+        match self {
+            Self::Plain => "text/plain",
+            Self::Html => "text/html",
+        }
+    }
+    fn parse(v: &str) -> Option<Self> {
+        match v.trim().to_ascii_lowercase().as_str() {
+            "text/plain" => Some(Self::Plain),
+            "text/html" => Some(Self::Html),
+            _ => None,
+        }
+    }
 }
 
 /// How a signed or encrypted message is put together for them.
@@ -109,16 +134,10 @@ fn card_lines(vcard: &str) -> Vec<String> {
     out
 }
 
-/// The contact's settings: those of its first address that has any (its
-/// first address's where none has).
-pub fn read(vcard: &str) -> ContactPgp {
+/// Each address's settings, in the card's order (addresses lowercase).
+pub fn read_each(vcard: &str) -> Vec<(String, ContactPgp)> {
     let lines = card_lines(vcard);
     let parsed: Vec<_> = lines.iter().filter_map(|l| parts(l)).collect();
-    let groups: Vec<String> = parsed
-        .iter()
-        .filter(|(g, n, _)| n == "EMAIL" && g.is_some())
-        .filter_map(|(g, _, _)| g.clone())
-        .collect();
     let of = |group: &str| {
         let mut pgp = ContactPgp::default();
         let mut untrusted = None;
@@ -128,6 +147,7 @@ pub fn read(vcard: &str) -> ContactPgp {
                 "X-PM-ENCRYPT-UNTRUSTED" => untrusted = boolean(value),
                 "X-PM-SIGN" => pgp.sign = boolean(value),
                 "X-PM-SCHEME" => pgp.scheme = Scheme::parse(value),
+                "X-PM-MIMETYPE" => pgp.mime = Mime::parse(value),
                 "KEY" => pgp.pinned += 1,
                 _ => {}
             }
@@ -135,12 +155,19 @@ pub fn read(vcard: &str) -> ContactPgp {
         pgp.encrypt = pgp.encrypt.or(untrusted);
         pgp
     };
-    groups
-        .iter()
-        .map(|g| of(g))
-        .find(|p| p.encrypt.is_some() || p.sign.is_some() || p.scheme.is_some())
-        .or_else(|| groups.first().map(|g| of(g)))
-        .unwrap_or_default()
+    let mut out: Vec<(String, ContactPgp)> = Vec::new();
+    for (group, name, value) in &parsed {
+        if name != "EMAIL" {
+            continue;
+        }
+        let email = address(value);
+        if email.is_empty() || out.iter().any(|(e, _)| *e == email) {
+            continue;
+        }
+        let pgp = group.as_deref().map(of).unwrap_or_default();
+        out.push((email, pgp));
+    }
+    out
 }
 
 /// Whether `email` has a key pinned in `vcard`.
@@ -157,10 +184,11 @@ pub fn pinned(vcard: &str, email: &str) -> bool {
         })
 }
 
-/// `vcard` with `pgp` set for every address (each put in a group where it
-/// had none), and each key of `pins` (an address and its key, binary)
-/// pinned for its address where none is. Unset settings are taken off.
-pub fn apply(vcard: &str, pgp: &ContactPgp, pins: &[(String, Vec<u8>)]) -> String {
+/// `vcard` with each address of `each` given its settings (every address
+/// put in a group where it had none; those not in `each` keep theirs), and
+/// each key of `pins` (an address and its key, binary) pinned for its
+/// address where none is. Unset settings are taken off.
+pub fn apply(vcard: &str, each: &[(String, ContactPgp)], pins: &[(String, Vec<u8>)]) -> String {
     use base64::Engine as _;
     let lines = card_lines(vcard);
     let mut used: Vec<String> = lines
@@ -213,7 +241,12 @@ pub fn apply(vcard: &str, pgp: &ContactPgp, pins: &[(String, Vec<u8>)]) -> Strin
         if name == "VERSION" {
             wrote_version = true;
         }
-        if SETTINGS.contains(&name.as_str()) && emails.iter().any(|(e, _)| same(&group, e)) {
+        let replaced = |g: &Option<String>| {
+            emails
+                .iter()
+                .any(|(e, a)| same(g, e) && each.iter().any(|(x, _)| address(x) == *a))
+        };
+        if SETTINGS.contains(&name.as_str()) && replaced(&group) {
             continue;
         }
         out.push_str(&crate::sync::ical::fold(line));
@@ -221,7 +254,14 @@ pub fn apply(vcard: &str, pgp: &ContactPgp, pins: &[(String, Vec<u8>)]) -> Strin
             continue;
         }
         let Some(group) = group else { continue };
+        let email = address(value);
         let mut set = Vec::new();
+        let chosen = each
+            .iter()
+            .find(|(x, _)| address(x) == email)
+            .map(|(_, p)| p);
+        let none = ContactPgp::default();
+        let pgp = chosen.unwrap_or(&none);
         if let Some(e) = pgp.encrypt {
             set.push(format!("{group}.X-PM-ENCRYPT:{e}"));
             set.push(format!("{group}.X-PM-ENCRYPT-UNTRUSTED:{e}"));
@@ -232,8 +272,10 @@ pub fn apply(vcard: &str, pgp: &ContactPgp, pins: &[(String, Vec<u8>)]) -> Strin
         if let Some(s) = pgp.scheme {
             set.push(format!("{group}.X-PM-SCHEME:{}", s.value()));
         }
+        if let Some(m) = pgp.mime {
+            set.push(format!("{group}.X-PM-MIMETYPE:{}", m.value()));
+        }
         if !has_key(&group, &grouped) {
-            let email = address(value);
             for (_, key) in pins
                 .iter()
                 .filter(|(e, k)| address(e) == email && !k.is_empty() && k.len() <= MAX_KEY)

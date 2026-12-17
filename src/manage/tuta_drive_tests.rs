@@ -32,9 +32,37 @@ fn links_asked_to_need_a_password_never_go_without_one() {
 }
 
 #[test]
-fn files_over_the_limit_are_refused_before_reading() {
-    assert!(check_size(MAX_FILE).is_ok());
-    assert!(check_size(MAX_FILE + 1).is_err());
+fn link_edits_become_changes() {
+    let kept = || Some(Zeroizing::new("open sesame".to_owned()));
+    let change = link_change(LinkEdit::Expire(30), None).unwrap();
+    assert_eq!(change.expire_days, Some(30));
+    assert!(matches!(change.password, LinkPassword::Keep));
+    let change = link_change(LinkEdit::UsePassword, kept()).unwrap();
+    assert_eq!(change.expire_days, None);
+    assert!(matches!(&change.password, LinkPassword::Set(p) if p.as_str() == "open sesame"));
+    assert!(matches!(
+        link_change(LinkEdit::NoPassword, kept()).unwrap().password,
+        LinkPassword::Remove
+    ));
+    // Asked to use the kept password with none kept: refused, not opened.
+    assert!(link_change(LinkEdit::UsePassword, None).is_err());
+}
+
+#[test]
+fn links_are_managed_only_for_a_tuta_drive_set_up() {
+    let dir = std::env::temp_dir().join(format!("picacho-tuta-links-{}", uuid::Uuid::new_v4()));
+    let keys: Arc<crate::manage::vault::MemoryKeys> = Default::default();
+    let backend = Backend::new(Arc::new(Store::open_with_keys(&dir, keys).unwrap()));
+    let proton = CloudStorage {
+        kind: CloudKind::ProtonDrive,
+        account: "x".into(),
+        ..Default::default()
+    };
+    assert!(backend.tuta_drive_links(&proton).is_err());
+    // A Tuta Drive whose account is gone.
+    assert!(backend.tuta_drive_links(&storage(false)).is_err());
+    drop(backend);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -59,10 +87,11 @@ fn tuta_drive_is_an_accounts_own_storage() {
 }
 
 #[test]
-fn a_tuta_drive_file_is_read_whole() {
+fn a_tuta_drive_file_is_opened_to_be_read_as_it_goes() {
+    use safe_email_bridge::blob::UploadSource;
     let path = std::env::temp_dir().join(format!("picacho-tuta-drive-{}", uuid::Uuid::new_v4()));
     std::fs::write(&path, b"hello").unwrap();
-    let read = read_upload(&path);
+    let opened = source(&path);
     let _ = std::fs::remove_file(&path);
-    assert_eq!(read.unwrap(), b"hello");
+    assert_eq!(opened.unwrap().len(), 5);
 }

@@ -102,6 +102,21 @@ impl FileAccount {
     }
 }
 
+/// The most files listed to attach from, the newest first.
+pub const MAX_LISTED_FILES: usize = 200;
+/// The largest file attached from the server, in bytes.
+pub const MAX_ATTACHED_FILE: usize = 64 * 1024 * 1024;
+
+/// A file on the server, as listed to attach.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServerFile {
+    pub id: String,
+    pub name: String,
+    pub size: u64,
+    pub media_type: String,
+    pub blob: String,
+}
+
 /// A file kept on the server.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SavedFile {
@@ -177,6 +192,102 @@ impl Session {
             id,
             name,
         })
+    }
+
+    /// The newest files of the files account (FileNode/query for files,
+    /// newest changed first where the server sorts so, §3.6.2), at most
+    /// `MAX_LISTED_FILES`; those the sign-in can't read (no name or blob,
+    /// §6) left out.
+    pub fn recent_files(&self) -> Result<Vec<ServerFile>> {
+        let files = self
+            .file_account()
+            .with_context(|| t!("sync-jmap-this-jmap-server-keeps-no-files"))?
+            .clone();
+        let query = |sort: bool| {
+            let mut args = json!({
+                "accountId": files.account,
+                "filter": { "nodeType": "File" },
+                "limit": MAX_LISTED_FILES,
+            });
+            if sort {
+                args["sort"] = json!([{ "property": "modified", "isAscending": false }]);
+            }
+            self.one("FileNode/query", args)
+        };
+        let v = match query(true) {
+            Err(e)
+                if e.downcast_ref::<MethodError>()
+                    .is_some_and(|m| m.is("unsupportedSort")) =>
+            {
+                query(false)?
+            }
+            other => other?,
+        };
+        let ids: Vec<String> = v["ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| i.as_str().filter(|i| i.len() <= 255).map(str::to_owned))
+            .take(MAX_LISTED_FILES)
+            .collect();
+        let mut out = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(self.max_get()) {
+            let v = self.one(
+                "FileNode/get",
+                json!({
+                    "accountId": files.account,
+                    "ids": chunk,
+                    "properties": ["id", "name", "size", "mediaType", "blobId"],
+                }),
+            )?;
+            for n in v["list"].as_array().into_iter().flatten() {
+                let text = |k: &str, most: usize| {
+                    n[k].as_str()
+                        .map(|t| {
+                            t.chars()
+                                .filter(|c| !c.is_control())
+                                .take(most)
+                                .collect::<String>()
+                        })
+                        .filter(|t| !t.is_empty())
+                };
+                let (Some(id), Some(name), Some(blob)) =
+                    (text("id", 255), text("name", 1024), text("blobId", 255))
+                else {
+                    continue;
+                };
+                out.push(ServerFile {
+                    id,
+                    name,
+                    size: n["size"].as_u64().unwrap_or(0),
+                    media_type: text("mediaType", 127)
+                        .filter(|t| valid_media_type(t))
+                        .unwrap_or_else(|| "application/octet-stream".into()),
+                    blob,
+                });
+            }
+        }
+        // In the query's order (a /get may answer in its own).
+        out.sort_by_key(|f| ids.iter().position(|i| *i == f.id));
+        Ok(out)
+    }
+
+    /// A file's bytes, refused past `MAX_ATTACHED_FILE`.
+    pub fn file_bytes(&self, file: &ServerFile) -> Result<Vec<u8>> {
+        let files = self
+            .file_account()
+            .with_context(|| t!("sync-jmap-this-jmap-server-keeps-no-files"))?;
+        ensure!(
+            file.size as usize <= MAX_ATTACHED_FILE,
+            t!("sync-jmap-the-file-is-too-large-to-attach")
+        );
+        self.download_in(
+            &files.account,
+            &file.blob,
+            &file.name,
+            &file.media_type,
+            MAX_ATTACHED_FILE,
+        )
     }
 
     /// The attachments directory's id, made where it's missing.

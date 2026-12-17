@@ -215,3 +215,44 @@ fn signatures_are_checked() {
     assert!(check_signature(&"n".repeat(MAX_NAME + 1), "x").is_err());
     assert!(check_signature("Work", &"x".repeat(MAX_SIGNATURE + 1)).is_err());
 }
+
+#[test]
+fn availability_is_read_for_the_address_asked() {
+    let mut out = Entity::new();
+    let mut taken = Entity::new().with(2028, "ann@tuta.com");
+    taken.set_bool(2029, false);
+    let mut free = Entity::new().with(2028, "Ann.Work@tuta.io");
+    free.set_bool(2029, true);
+    out.set_aggregates(2035, vec![taken, free]);
+    assert_eq!(availability_of(&out, "ann@tuta.com"), Some(false));
+    assert_eq!(availability_of(&out, "ann.work@tuta.io"), Some(true));
+    assert_eq!(availability_of(&out, "other@tuta.io"), None);
+}
+
+#[test]
+fn properties_read_as_picacho_uses_them() {
+    let p = safe_email_bridge::mail::settings::MailAccountProperties {
+        default_sender: Some(" Work@Tuta.io ".into()),
+        default_unconfidential: false,
+        send_plaintext_only: true,
+        no_automatic_contacts: true,
+        signature_type_new: 0,
+        signature_type_replies: None,
+        notification_language: None,
+        inbox_rules: Vec::new(),
+        wire: Entity::new(),
+    };
+    assert_eq!(
+        properties_of(&p),
+        Properties {
+            default_sender: Some("work@tuta.io".into()),
+            plaintext_only: true,
+            automatic_contacts: false,
+        }
+    );
+    let empty = safe_email_bridge::mail::settings::MailAccountProperties {
+        default_sender: Some(" ".into()),
+        ..p
+    };
+    assert_eq!(properties_of(&empty).default_sender, None);
+}

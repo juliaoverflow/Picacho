@@ -366,8 +366,11 @@ pub(crate) async fn relay_for(host: &str) -> anyhow::Result<(String, Vec<SocketA
     let addrs = match kept {
         Some((_, addrs)) => addrs,
         None => {
-            let doh = DohResolver::new(transport::DOH_RESOLVERS)
-                .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+            let doh = DohResolver::with_user_agent(
+                transport::DOH_RESOLVERS,
+                Some(crate::sync::USER_AGENT),
+            )
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
             doh.resolve_indirect(&indirect)
                 .await
                 .map_err(|e| anyhow::anyhow!(e.to_string()))?

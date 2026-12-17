@@ -785,9 +785,7 @@ impl MailApp {
             return false;
         }
         match self.mobile_screen() {
-            Screen::Subscriptions
-                if self.selected.is_none() && (!self.subs_mail_open() || self.reading_direct) =>
-            {
+            Screen::Subscriptions if self.selected.is_none() && !self.subs_mail_open() => {
                 // Subscriptions were opened from the mailboxes.
                 self.open_mailbox(self.account.clone(), Folder::Inbox.into(), w, cx);
                 self.mobile.mailboxes = true;
@@ -1154,9 +1152,7 @@ impl MailApp {
             Screen::Settings => {
                 self.fwd_reverse.is_none() && !matches!(self.page, Page::Workspace(_))
             }
-            Screen::Subscriptions => {
-                self.selected.is_none() && (!self.subs_mail_open() || self.reading_direct)
-            }
+            Screen::Subscriptions => self.selected.is_none() && !self.subs_mail_open(),
             // Not while going back stays within the view.
             Screen::AppView(view) => self.mobile_app_view_back(view).is_none(),
             Screen::Summary => true,
@@ -1585,6 +1581,7 @@ impl MailApp {
             Keys::Text,
         ));
         out.push((self.team.note_input.read(cx).focus_handle(cx), Keys::Text));
+        out.push((self.eo_reply.read(cx).focus_handle(cx), Keys::Text));
         out.push((self.notes.editor.read(cx).focus_handle_ref(), Keys::Text));
         // Events' and tasks' notes (multi-line: Return starts a line).
         for notes in [&self.event_notes, &self.tasks.notes, &self.task_notes] {

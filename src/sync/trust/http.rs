@@ -85,12 +85,12 @@ fn build(
     // With a client certificate, the connector verifying servers as usual
     // is the certificate's own (the same roots, and its identity).
     let (usual, usual_generation) = match tls.client() {
-        Some(client) => match client.verified(&active) {
+        Some(client) => match client.verified_web(&active) {
             Ok(connector) => (connector, active.generation),
             // Never quietly without it: every connection fails instead.
             Err(e) => return refusing(base, e.to_string()),
         },
-        None => (tls.base().clone(), tls.generation()),
+        None => (tls.web().clone(), tls.generation()),
     };
     if exceptions && active.has_exceptions() {
         // With a client certificate: verified within the handshake, the
@@ -117,7 +117,7 @@ fn build(
             };
         }
         // Without one, nothing is sent before the layer's check.
-        if let Ok(lenient) = super::unverified() {
+        if let Ok(lenient) = super::unverified_web() {
             return base
                 .use_preconfigured_tls(lenient)
                 .connector_layer(TrustLayer {

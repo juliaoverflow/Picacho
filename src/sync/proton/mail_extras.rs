@@ -1216,6 +1216,75 @@ pub fn open_eo(id: &str, password: &str) -> Result<Vec<u8>> {
     })
 }
 
+/// The longest reply to a password-protected message, in bytes.
+const MAX_EO_REPLY: usize = 64 * 1024;
+
+/// Plain text as the HTML of a reply: escaped, line breaks kept.
+fn reply_html(text: &str) -> String {
+    let escaped = text
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace("\r\n", "\n");
+    format!("<div>{}</div>", escaped.replace('\n', "<br>"))
+}
+
+/// Answers a password-protected message sent through Proton (its link's
+/// id, `eo_id`) with `text`, as Proton's page for it does: encrypted to
+/// the sender's key as Proton serves it (Proton's page checks it no
+/// further), and with the password, so it shows among the message's
+/// replies. Proton takes at most five replies a message, each with at
+/// most ten `files`, encrypted to the sender's key; files alone are a
+/// reply.
+pub fn reply_eo(
+    id: &str,
+    password: &str,
+    text: &str,
+    files: &[crate::sync::mime::ReplyFile],
+) -> Result<()> {
+    ensure!(
+        !password.is_empty() && password.len() <= 1024,
+        t!("sync-proton-wrong-password")
+    );
+    ensure!(
+        !text.trim().is_empty() || !files.is_empty(),
+        t!("sync-proton-eo-reply-empty")
+    );
+    ensure!(
+        text.len() <= MAX_EO_REPLY,
+        t!("sync-proton-eo-reply-too-long")
+    );
+    crate::sync::mime::reply_files_fit(files)?;
+    let attachments: Vec<eo::ReplyAttachment> = files
+        .iter()
+        .map(|f| eo::ReplyAttachment {
+            filename: f.name.clone(),
+            mime_type: f.mime_type.clone(),
+            content_id: None,
+            data: f.data.clone(),
+        })
+        .collect();
+    let api = api_client_for(config(), crate::sync::proxy::Route::ambient()).explained()?;
+    block_on(async {
+        let session = eo::EoSession::open(&api, id, password.as_bytes())
+            .await
+            .map_err(|e| match e {
+                ProtonError::Auth(_) => anyhow!(t!("sync-proton-wrong-password")),
+                e => super::explain(e),
+            })?;
+        let opened = session.message().await.explained()?;
+        session
+            .reply(&opened, &reply_html(text), &attachments)
+            .await
+            .map_err(|e| match e {
+                ProtonError::Limit(_) => anyhow!(t!("sync-proton-eo-too-many-replies")),
+                e => super::explain(e),
+            })?;
+        Ok(())
+    })
+}
+
 /// An opened EO message as MIME.
 fn eo_message(
     m: &eo::EoMessage,

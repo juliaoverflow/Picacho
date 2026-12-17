@@ -50,70 +50,6 @@ impl MailApp {
         self.filter(cx);
         cx.notify();
     }
-    /// Opens `id`'s Reading (an account's, or All Accounts').
-    pub(super) fn open_reading(&mut self, id: String, w: &mut Window, cx: &mut Context<Self>) {
-        if !(self.subs_open && self.account.as_deref() == Some(id.as_str())) {
-            self.open_subscriptions(id, w, cx);
-        }
-        self.open_reading_stream(cx);
-        self.reading_direct = true;
-    }
-    /// "Reading" under an account, or under All Accounts.
-    pub(super) fn reading_nav(&self, id: &str, cx: &Context<Self>) -> Stateful<Div> {
-        let c = self.colors();
-        let active = self.reading_active(id);
-        let action = Action::OpenReading(id.to_owned());
-        let selector = format!("nav-{id}-reading");
-        div()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(|| selector)
-            .h(px(30.))
-            .pl(px(if self.sidebar_collapsed { 10. } else { 30. }))
-            .pr_2()
-            .rounded(px(radius_sm()))
-            .flex()
-            .items_center()
-            .gap_2()
-            .cursor_pointer()
-            .when(active, |d| d.bg(rgb(c.soft)))
-            .hover(move |s| s.bg(rgb(if active { c.soft } else { c.surface })))
-            .text_color(rgb(if active { c.text } else { c.muted }))
-            .child(icon_el(
-                "book-open",
-                16.,
-                if active { c.accent } else { c.muted },
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(c.ts(13.))
-                    .font_weight(if active {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::MEDIUM
-                    })
-                    .child(t!("subscriptions-reading")),
-            )
-            .on_click(cx.listener(move |this, _, w, cx| this.handle(action.clone(), w, cx)))
-    }
-    /// The same in the collapsed sidebar.
-    pub(super) fn reading_rail(&self, id: &str, cx: &Context<Self>) -> Stateful<Div> {
-        let c = self.colors();
-        let active = self.reading_active(id);
-        self.rail_button(
-            format!("rail-{id}-reading"),
-            t!("subscriptions-reading").into(),
-            icon_el("book-open", 17., if active { c.accent } else { c.muted }).into_any_element(),
-            active,
-            Action::OpenReading(id.to_owned()),
-            cx,
-        )
-    }
-    fn reading_active(&self, id: &str) -> bool {
-        self.subs_open && self.subs_stream && self.account.as_deref() == Some(id)
-    }
     /// Lists the Reading stream in place of a subscription's mail.
     pub(super) fn open_reading_stream(&mut self, cx: &mut Context<Self>) {
         if self.subs_stream && self.subs_sender.is_none() {
@@ -124,7 +60,6 @@ impl MailApp {
         self.read_generation += 1;
         self.subs_sender = None;
         self.subs_stream = true;
-        self.reading_direct = false;
         self.subs_return.set(None);
         self.selected = None;
         self.selection.clear();
@@ -487,20 +422,36 @@ impl MailApp {
                 .h(px(30.)),
             )
     }
-    /// The button that opens the stream, over the subscriptions.
-    pub(super) fn reading_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+    /// The switch over the subscriptions that shows the stream in the
+    /// right pane, or not.
+    pub(super) fn reading_button(&self, cx: &Context<Self>) -> Div {
         let c = self.colors();
-        let on = self.subs_stream;
-        self.button(
-            "subs-reading",
-            t!("subscriptions-read"),
-            "book-open",
-            Action::OpenReadingStream,
-            false,
-            cx,
-        )
-        .h(px(28.))
-        .text_size(c.ts(12.))
-        .when(on, |d| d.bg(rgb(c.soft)).text_color(rgb(c.text)))
+        let on = self.subs_stream && self.subs_sender.is_none();
+        let action = if on {
+            Action::CloseSubscription
+        } else {
+            Action::OpenReadingStream
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .flex_shrink_0()
+            .child(icon_el(
+                "book-open",
+                14.,
+                if on { c.accent } else { c.muted },
+            ))
+            .child(
+                div()
+                    .text_size(c.ts(12.))
+                    .text_color(rgb(if on { c.text } else { c.muted }))
+                    .child(t!("subscriptions-reading")),
+            )
+            .child(
+                self.switch("subs-reading".into(), on, action, cx)
+                    .debug_selector(|| "subs-reading".into())
+                    .aria_label(t!("subscriptions-reading")),
+            )
     }
 }

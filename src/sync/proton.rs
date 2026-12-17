@@ -276,6 +276,8 @@ pub mod drive;
 pub mod kt;
 /// Proton's mail features beyond reading and sending.
 pub mod mail_extras;
+/// Proton Meet links for calendar events.
+pub mod meet;
 mod pim;
 /// Certificate pins, alternative routing and human verification mid-session.
 pub(crate) mod routing;
@@ -284,7 +286,7 @@ pub mod security;
 pub mod spec;
 pub use calendar::{
     CalendarShare, EventWrite, MAX_LINKS, PROTON_INVITE, ProtonCalendar, PublicLink, ShareState,
-    occurrence_id as proton_occurrence_id, with_prodid as with_proton_prodid,
+    SharedInvitation, occurrence_id as proton_occurrence_id, with_prodid as with_proton_prodid,
 };
 
 trait Explained<T> {
@@ -421,6 +423,8 @@ fn client_options(
             route_recovery: Some(Arc::new(routing::Rerouting::new(route.clone())?)),
             human_verifier: verify
                 .then(|| Arc::new(routing::Verifier { route }) as Arc<dyn HumanVerifier>),
+            // Picacho's own name on every request, and Drive storage's.
+            user_agent: Some(crate::sync::USER_AGENT.to_owned()),
             ..Default::default()
         },
     )
@@ -980,8 +984,13 @@ pub struct Session {
     /// New tokens of a Pass session signed in separately (`aliases.rs`),
     /// until `pass_renewed` hands them over to be saved.
     pass_tokens: Arc<Mutex<Option<SessionTokens>>>,
+    /// The account's session as the library's Drive and Meet clients take
+    /// it, made on first use (`drive.rs`).
+    mobile: Mutex<Option<Arc<protected_email_bridge::mobile::MobileSession>>>,
     /// The account's Proton Drive client, made on first use (`drive.rs`).
     drive: Mutex<Option<Arc<protected_email_bridge::drive::DriveClient>>>,
+    /// The account's Proton Meet client, made on first use (`meet.rs`).
+    meet: Mutex<Option<Arc<protected_email_bridge::meet::MeetClient>>>,
     /// Where Picacho's folders for tasks and notes are in it, once found
     /// (`drive_pim.rs`).
     drive_areas: drive::pim::Areas,
@@ -1079,7 +1088,9 @@ impl Session {
             pass_vault: Mutex::new(None),
             pass_unlocked: AtomicBool::new(false),
             pass_tokens: Arc::new(Mutex::new(None)),
+            mobile: Mutex::new(None),
             drive: Mutex::new(None),
+            meet: Mutex::new(None),
             drive_areas: Default::default(),
             calendar_cursors: Mutex::new(Default::default()),
             calendars_followed: Mutex::new(None),

@@ -424,7 +424,7 @@ impl Cloud {
                     attempt.stop()
                 }
             }))
-            .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::sync::USER_AGENT)
             // The password never goes over plain http.
             .https_only(!cfg!(test))
             .build()?;
@@ -765,7 +765,7 @@ impl AccountCloud {
         let http = crate::sync::trust::http_client_public(tls)
             .timeout(Duration::from_secs(600))
             .connect_timeout(Duration::from_secs(15))
-            .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::sync::USER_AGENT)
             .https_only(!cfg!(test))
             .build()?;
         Ok(Self {

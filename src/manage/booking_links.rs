@@ -90,7 +90,10 @@ pub struct BookingLink {
     /// Proton: each booking gets a Proton Meet link.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub meet: bool,
-    /// Proton: what the page says, kept as it is when it's changed here.
+    /// Proton: the calendar its bookings go in (id).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub calendar: String,
+    /// Proton: what the page says.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -183,6 +186,9 @@ pub struct NewLink {
     pub notice: i64,
     pub conflicts: Vec<String>,
     pub meet: bool,
+    /// Proton: the calendar bookings go in (empty: the account's first of
+    /// its own); a page keeps its calendar when changed.
+    pub calendar: String,
 }
 
 /// A Proton page as a link to keep.
@@ -200,6 +206,7 @@ fn proton_link(p: crate::sync::proton::booking::BookingPage) -> BookingLink {
         notice: p.notice,
         conflicts: p.conflicts,
         meet: p.meet,
+        calendar: p.calendar,
         description: p.description,
         location: p.location,
     }
@@ -318,9 +325,7 @@ impl Backend {
     }
 
     fn booking_api(&self, s: &BookingService, secret: &str) -> Result<Api<'_>> {
-        let tls = || -> Result<crate::sync::trust::Tls> {
-            Ok(crate::sync::trust::Tls::new(self.tls_connector()?))
-        };
+        let tls = || -> Result<crate::sync::trust::Tls> { self.usual_tls() };
         Ok(match s.kind {
             BookingKind::CalCom => Api::CalCom(CalCom::new(&s.server, secret, tls()?)?),
             BookingKind::Nextcloud => {
@@ -465,7 +470,7 @@ impl Backend {
                     notice: new.notice,
                     conflicts: new.conflicts.clone(),
                     meet: new.meet,
-                    calendar: String::new(),
+                    calendar: new.calendar.clone(),
                 };
                 ensure!(!page.slots.is_empty(), t!("meetings-booking-no-hours"));
                 proton_link(b.with_proton_account(&account, |s| s.create_booking_page(&page))?)
@@ -493,10 +498,10 @@ impl Backend {
         Ok(made)
     }
 
-    /// Changes a page made at the service (Proton's): its title, length,
-    /// notice, busy calendars and Proton Meet link. Its slots are made
-    /// again from the working hours only where its length changed; its
-    /// description and place stay as they are.
+    /// Changes a page made at the service (Proton's): its title, notes,
+    /// place, length, notice, busy calendars and Proton Meet link. Its
+    /// slots are made again from the working hours only where its length
+    /// changed; it stays in its calendar.
     pub fn update_booking_link(&self, id: &str, link: &str, new: NewLink) -> Result<BookingLink> {
         let s = self.booking_service(id)?;
         ensure!(s.kind.edits_pages(), t!("meetings-booking-cant-change"));
@@ -523,8 +528,8 @@ impl Backend {
         };
         let page = crate::sync::proton::booking::NewBookingPage {
             title,
-            description: kept.description.clone(),
-            location: kept.location.clone(),
+            description: new.description.trim().to_owned(),
+            location: one_line(&new.location),
             zone: calendar::local_zone().unwrap_or_else(|| "UTC".into()),
             slots,
             notice: new.notice,
@@ -545,9 +550,12 @@ impl Backend {
         Ok(changed)
     }
 
-    /// The calendars a service's pages may take busy time from (id, name):
-    /// a Proton account's; none for the others.
-    pub fn booking_calendars(&self, id: &str) -> Result<Vec<(String, String)>> {
+    /// The calendars a service's pages may take busy time from, and those
+    /// bookings may go in: a Proton account's; none for the others.
+    pub fn booking_calendars(
+        &self,
+        id: &str,
+    ) -> Result<Vec<crate::sync::proton::booking::BookingCalendar>> {
         let s = self.booking_service(id)?;
         if s.kind != BookingKind::Proton {
             return Ok(Vec::new());

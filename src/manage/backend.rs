@@ -137,11 +137,13 @@ mod proton;
 #[path = "proton_apps.rs"]
 pub mod proton_apps;
 #[path = "proton_contacts.rs"]
-mod proton_contacts;
+pub mod proton_contacts;
 #[path = "proton_extras.rs"]
 pub mod proton_extras;
 #[path = "proton_security.rs"]
 pub mod proton_security;
+#[path = "reply_files.rs"]
+pub mod reply_files;
 #[path = "sender_pictures.rs"]
 pub mod sender_pictures;
 #[path = "tuta.rs"]
@@ -149,7 +151,7 @@ mod tuta;
 #[path = "tuta_addresses.rs"]
 mod tuta_addresses;
 #[path = "tuta_drive.rs"]
-mod tuta_drive;
+pub mod tuta_drive;
 #[path = "tuta_filters.rs"]
 mod tuta_filters;
 #[path = "tuta_labels.rs"]
@@ -885,12 +887,29 @@ impl Backend {
         // Certificates trusts, TLS 1.2 at least; kept until those change.
         crate::sync::trust::connector()
     }
+    /// `tls_connector`'s trust, for web clients: offering HTTP/2.
+    fn tls_web_connector(&self) -> Result<native_tls::TlsConnector> {
+        #[cfg(test)]
+        if let Some(cert) = &self.test_certificate {
+            return Ok(native_tls::TlsConnector::builder()
+                .add_root_certificate(native_tls::Certificate::from_pem(cert)?)
+                .request_alpns(crate::sync::trust::web_alpn())
+                .build()?);
+        }
+        crate::sync::trust::web_connector()
+    }
+    /// The usual TLS settings, presenting no certificate: `tls_connector`,
+    /// and its web clients offering HTTP/2.
+    pub(super) fn usual_tls(&self) -> Result<crate::sync::trust::Tls> {
+        Ok(crate::sync::trust::Tls::new(self.tls_connector()?).with_web(self.tls_web_connector()?))
+    }
     /// The TLS settings for account `a`'s own servers (JMAP, Exchange, and
     /// the calendars and contacts signing in as it): the usual ones,
     /// presenting its client certificate where it has one.
     pub(super) fn account_tls(&self, a: &Account) -> Result<crate::sync::trust::Tls> {
         let client = crate::sync::client_tls::of(&a.id, !a.client_certificate.is_empty())?;
-        Ok(crate::sync::trust::Tls::new(self.tls_connector()?)
+        Ok(self
+            .usual_tls()?
             .with_client(client)
             // And its network: its own settings in Settings → Network, if any.
             .with_route(crate::sync::proxy::Route::account(&a.id)))
@@ -915,11 +934,11 @@ impl Backend {
                 .find(|a| a.id == mail_account)
             {
                 Some(a) => self.account_tls(&a),
-                None => Ok(crate::sync::trust::Tls::new(self.tls_connector()?)),
+                None => Ok(self.usual_tls()?),
             };
         }
         let client = crate::sync::client_tls::of(owner, own)?;
-        Ok(crate::sync::trust::Tls::new(self.tls_connector()?).with_client(client))
+        Ok(self.usual_tls()?.with_client(client))
     }
     /// What Settings → Network → Certificates trusts, as saved.
     pub fn trust(&self) -> crate::sync::trust::Settings {

@@ -501,6 +501,14 @@ pub struct Account {
     /// such recipient has one and the message has no password of its own.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tuta_contact_passwords: bool,
+    /// The sending address new messages start from, when it isn't the
+    /// account's own: one of `identities`. Tuta: its apps' default sender.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub default_sender: String,
+    /// Messages from this account start as plain text, whatever
+    /// Settings → Composing says. Tuta: its "plain text only" setting.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plain_text_only: bool,
     /// Signs in to the incoming, outgoing and filter servers with Kerberos
     /// (SASL GSSAPI, RFC 4752) using the ticket this computer already has,
     /// instead of a password. For IMAP and POP3 accounts at organizations
@@ -786,6 +794,8 @@ impl Account {
             credentials_of: String::new(),
             server_send_later: false,
             tuta_contact_passwords: false,
+            default_sender: String::new(),
+            plain_text_only: false,
             kerberos: false,
             client_certificate: String::new(),
             sso: None,

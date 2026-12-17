@@ -112,3 +112,64 @@ fn server_identities_edit_their_reply_to_bcc_and_signatures(cx: &mut TestAppCont
     act(&view, Action::CloseServerIdentity, cx);
     view.read_with(cx, |this, _| assert!(this.server_identity_editor.is_none()));
 }
+
+/// A JMAP server's formatted away reply shows beside the text: edited, it
+/// is kept as written for that text; left alone, the text's change makes
+/// it again; emptied, there's none.
+#[gpui::test]
+fn the_formatted_away_reply_is_edited_beside_the_text(cx: &mut TestAppContext) {
+    let (view, cx, _) = two_accounts(cx);
+    let id = view.read_with(cx, |this, _| this.accounts[0].id.clone());
+    let reply = crate::sync::sieve::Vacation {
+        on: true,
+        body: "Away.".into(),
+        html: Some("<p><i>Away.</i></p>".into()),
+        html_for: "Away.".into(),
+        ..Default::default()
+    };
+    let setup = |view: &Entity<MailApp>, cx: &mut VisualTestContext| {
+        let (id, reply) = (id.clone(), reply.clone());
+        view.update_in(cx, |this, w, cx| {
+            let ui = this.filters.entry(id.clone()).or_default();
+            ui.draft.vacation = reply;
+            ui.state = Some(crate::sync::sieve::State {
+                extensions: vec!["vacation".into()],
+                ..Default::default()
+            });
+            ui.populate = true;
+            this.populate_filter_inputs(&id, w, cx);
+        });
+    };
+    let save = |view: &Entity<MailApp>, cx: &mut VisualTestContext| {
+        act(
+            view,
+            Action::Filters(filters::FilterAction::Save(id.clone())),
+            cx,
+        );
+        view.read_with(cx, |this, _| this.filters[&id].draft.vacation.clone())
+    };
+    // The formatted version edited: kept, for the text as it is.
+    setup(&view, cx);
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.filter_inputs.html, "<p><b>Away</b>.</p>", w, cx);
+    });
+    let v = save(&view, cx);
+    assert_eq!(v.html.as_deref(), Some("<p><b>Away</b>.</p>"));
+    assert_eq!(v.html_for, "Away.");
+    // The text alone changed: the formatted version follows it later.
+    setup(&view, cx);
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.filter_inputs.body, "Back Monday.", w, cx);
+    });
+    let v = save(&view, cx);
+    assert_eq!(
+        (v.html_for.as_str(), v.body.as_str()),
+        ("Away.", "Back Monday.")
+    );
+    // Emptied: none.
+    setup(&view, cx);
+    view.update_in(cx, |this, w, cx| {
+        MailApp::set(&this.filter_inputs.html, "", w, cx)
+    });
+    assert_eq!(save(&view, cx).html, None);
+}

@@ -6,6 +6,48 @@ mod downgrade;
 pub(crate) mod strip;
 pub use downgrade::delivered_address;
 
+/// A file sent with a reply to a password-protected message (Proton's or
+/// Tuta's page for outside recipients): its name, type and contents.
+#[derive(Clone)]
+pub struct ReplyFile {
+    pub name: String,
+    pub mime_type: String,
+    pub data: Vec<u8>,
+}
+/// Its name and size only.
+impl std::fmt::Debug for ReplyFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReplyFile")
+            .field("name", &self.name)
+            .field("mime_type", &self.mime_type)
+            .field("size", &self.data.len())
+            .finish()
+    }
+}
+/// The most files a reply to a password-protected message carries (Proton
+/// takes ten).
+pub const MAX_REPLY_FILES: usize = 10;
+/// The most bytes a reply's files come to, together.
+pub const MAX_REPLY_FILE_BYTES: usize = 25 * 1024 * 1024;
+
+/// Whether a reply's files are within `MAX_REPLY_FILES` and
+/// `MAX_REPLY_FILE_BYTES`.
+pub fn reply_files_fit(files: &[ReplyFile]) -> Result<()> {
+    anyhow::ensure!(
+        files.len() <= MAX_REPLY_FILES,
+        t!("sync-reply-too-many-files", most = MAX_REPLY_FILES)
+    );
+    let total: usize = files.iter().map(|f| f.data.len()).sum();
+    anyhow::ensure!(
+        total <= MAX_REPLY_FILE_BYTES,
+        t!(
+            "sync-reply-files-too-large",
+            most = MAX_REPLY_FILE_BYTES / (1024 * 1024)
+        )
+    );
+    Ok(())
+}
+
 pub fn parse_message(
     raw: &[u8],
     account: &Account,

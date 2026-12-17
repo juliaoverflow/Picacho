@@ -22,7 +22,7 @@ fn get(url: &str, max: u64) -> Result<reqwest::blocking::Response> {
         .timeout(WAIT)
         .https_only(true)
         .redirect(reqwest::redirect::Policy::limited(5))
-        .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+        .user_agent(crate::sync::USER_AGENT)
         .build()?;
     let response = client
         .get(url)

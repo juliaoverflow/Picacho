@@ -575,6 +575,17 @@ impl Existing {
             .map(|a| a["Comment"].clone())
             .unwrap_or(Value::Null)
     }
+    /// Its title as its encrypted shared part has it (the line, escaped).
+    fn summary_line(&self) -> Option<String> {
+        self.event
+            .shared_events
+            .iter()
+            .filter(|p| p.is_encrypted())
+            .filter_map(|p| b64_decode(&p.data).ok())
+            .filter_map(|d| self.session.decrypt_data(&d).ok())
+            .flat_map(|t| unfold(&String::from_utf8_lossy(&t)))
+            .find(|l| property(l) == "SUMMARY")
+    }
     /// Its encrypted calendar parts (a guest's note), as they are.
     fn calendar_secrets(&self) -> Vec<Value> {
         self.event
@@ -1238,6 +1249,21 @@ impl Session {
                         .collect::<Vec<_>>()
                 );
             }
+            // Its Proton Meet meeting renamed with it, where its title is
+            // new (Proton's apps send the title only then).
+            if organizes && let Some(m) = super::meet::event_meet(e) {
+                let title_line = |text: &str| {
+                    inside(text, "VEVENT")
+                        .into_iter()
+                        .find(|l| property(l) == "SUMMARY")
+                };
+                let new = title_line(&parts.shared_encrypted);
+                if x.as_ref().is_none_or(|x| x.summary_line() != new)
+                    && let Some(title) = self.meet_title(&m, &e.summary)
+                {
+                    body["VideoConferencingData"] = json!({"MeetEncryptedTitle": title});
+                }
+            }
             if organizes {
                 let now: HashSet<String> = e
                     .attendees
@@ -1639,7 +1665,7 @@ fn event_of(
 mod busy;
 mod share;
 mod split;
-pub use share::{CalendarShare, MAX_LINKS, PublicLink, ShareState};
+pub use share::{CalendarShare, MAX_LINKS, PublicLink, ShareState, SharedInvitation};
 
 #[cfg(test)]
 mod tests;

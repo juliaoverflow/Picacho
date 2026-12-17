@@ -656,3 +656,10 @@ composer-tuta-options = Password for recipients outside Tuta
 composer-tuta-password = Password for recipients outside Tuta
 composer-tuta-password-caption = Recipients without Tuta read it at Tuta with this password. Tell them the password another way.
 composer-tuta-summary-password = Password protected for recipients outside Tuta
+
+# Attaching a file the JMAP mail server keeps (its files).
+composer-server-files-title = Attach from Server Files
+composer-server-files-reading = Reading the server's files…
+composer-server-files-none = The server keeps no files yet.
+# $name: the file's name
+composer-server-files-attach = Attach { $name }

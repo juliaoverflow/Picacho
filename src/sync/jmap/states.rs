@@ -183,6 +183,31 @@ impl Session {
             }
         }
     }
+    /// For a message write without a state the messages were seen in:
+    /// the Email state now, read before the messages are looked at again
+    /// (`recheck_emails` as for a refused write, as if anything might have
+    /// changed), so the write is conditional on what was checked. A
+    /// message moved since it was seen is a `StateConflict` (or, deleted,
+    /// left out of `args`). `None` where the server gives no state.
+    pub(super) fn precheck_emails(
+        &self,
+        args: &mut Value,
+        key: &str,
+        expected: &HashMap<String, String>,
+    ) -> Result<Option<String>> {
+        let state = self.state()?;
+        if state.is_empty() {
+            return Ok(None);
+        }
+        let since = ChangedSince {
+            state: state.clone(),
+            ids: None,
+        };
+        match self.recheck_emails(&since, args, key, expected)? {
+            Recheck::Again => Ok(Some(state)),
+            Recheck::Conflict => bail!(StateConflict),
+        }
+    }
     /// Looks again at messages a refused Email/set (`key`: `update` or
     /// `destroy`) changes, by `expected` (each message's mailbox where it
     /// was seen): one gone is left out; one moved elsewhere since is a

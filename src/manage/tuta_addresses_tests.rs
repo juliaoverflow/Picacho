@@ -20,17 +20,13 @@ fn address(email: &str, enabled: bool, name: &str) -> Address {
 #[test]
 fn signing_in_copies_aliases_with_their_sender_names() {
     let mut a = account();
-    let found = signed_in_addresses(
-        &[
-            "ann@tuta.com".into(),
-            "ann.work@tuta.io".into(),
-            "hi@ann.example".into(),
-        ],
-        &[
-            ("ANN@tuta.com".into(), "Ann".into()),
-            ("ann.work@tuta.io".into(), "Ann at Work".into()),
-        ],
-    );
+    let mut found = signed_in_addresses(&[
+        "ann@tuta.com".into(),
+        "ann.work@tuta.io".into(),
+        "hi@ann.example".into(),
+    ]);
+    found[0].sender_name = "Ann".into();
+    found[1].sender_name = "Ann at Work".into();
     assert!(found[0].primary && !found[1].primary);
     assert!(merge_identities(&mut a, &found));
     assert_eq!(a.name, "Ann");
@@ -146,4 +142,83 @@ fn refused_domains_say_why() {
         let why = domain_refused("x.org", result, record);
         assert!(why.contains("x.org") && !why.contains(record), "{why}");
     }
+}
+
+fn properties(default_sender: Option<&str>, plaintext_only: bool) -> ta::Properties {
+    ta::Properties {
+        default_sender: default_sender.map(String::from),
+        plaintext_only,
+        automatic_contacts: true,
+    }
+}
+
+#[test]
+fn tutas_default_sender_and_plain_text_go_on_the_account() {
+    let mut a = account();
+    let found = [
+        address("ann@tuta.com", true, ""),
+        address("work@tuta.io", true, "Work"),
+    ];
+    assert!(merge_state(
+        &mut a,
+        &found,
+        Some(&properties(Some("work@tuta.io"), true))
+    ));
+    assert_eq!(a.default_sender, "work@tuta.io");
+    assert!(a.plain_text_only);
+    assert!(!merge_state(
+        &mut a,
+        &found,
+        Some(&properties(Some("work@tuta.io"), true))
+    ));
+    // The account's own address, or one it doesn't send as: none.
+    assert!(apply_properties(
+        &mut a,
+        &properties(Some("ANN@tuta.com"), false)
+    ));
+    assert_eq!(a.default_sender, "");
+    assert!(!a.plain_text_only);
+    apply_properties(&mut a, &properties(Some("nobody@tuta.io"), false));
+    assert_eq!(a.default_sender, "");
+}
+
+#[test]
+fn a_default_sender_turned_off_goes_with_its_identity() {
+    let mut a = account();
+    merge_state(
+        &mut a,
+        &[address("work@tuta.io", true, "")],
+        Some(&properties(Some("work@tuta.io"), false)),
+    );
+    assert_eq!(a.default_sender, "work@tuta.io");
+    // Without the properties (a sign-in that couldn't read them).
+    assert!(merge_state(
+        &mut a,
+        &[address("work@tuta.io", false, "")],
+        None
+    ));
+    assert!(a.identities.is_empty());
+    assert_eq!(a.default_sender, "");
+}
+
+#[test]
+fn moved_addresses_reopen_the_session() {
+    let opened = ["ann@tuta.com".to_owned(), "work@tuta.io".to_owned()];
+    let same = [
+        address("Ann@tuta.com", true, ""),
+        address("work@tuta.io", true, "x"),
+        address("old@tuta.io", false, ""),
+    ];
+    assert!(!addresses_moved(&opened, &same));
+    let added = [
+        address("ann@tuta.com", true, ""),
+        address("work@tuta.io", true, ""),
+        address("new@tuta.io", true, ""),
+    ];
+    assert!(addresses_moved(&opened, &added));
+    let off = [
+        address("ann@tuta.com", true, ""),
+        address("work@tuta.io", false, ""),
+    ];
+    assert!(addresses_moved(&opened, &off));
 }

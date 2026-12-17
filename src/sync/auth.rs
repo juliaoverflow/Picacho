@@ -489,26 +489,37 @@ impl Validation {
 /// mail-auth's DKIM, SPF, DMARC and ARC checks keep using unchanged. On the
 /// same runtime.
 fn validating() -> Option<&'static mail_auth::hickory_resolver::TokioResolver> {
+    static RESOLVER: OnceLock<Option<mail_auth::hickory_resolver::TokioResolver>> = OnceLock::new();
+    RESOLVER.get_or_init(|| resolver(true)).as_ref()
+}
+/// `validating`'s twin without DNSSEC, asked whether a bogus answer had
+/// any records to it (`validated_lookup`).
+fn unvalidated() -> Option<&'static mail_auth::hickory_resolver::TokioResolver> {
+    static RESOLVER: OnceLock<Option<mail_auth::hickory_resolver::TokioResolver>> = OnceLock::new();
+    RESOLVER.get_or_init(|| resolver(false)).as_ref()
+}
+fn resolver(validate: bool) -> Option<mail_auth::hickory_resolver::TokioResolver> {
     use mail_auth::hickory_resolver::{TokioResolver, net::runtime::TokioRuntimeProvider};
-    static RESOLVER: OnceLock<Option<TokioResolver>> = OnceLock::new();
-    RESOLVER
-        .get_or_init(|| {
-            let checker = checker()?;
-            let _entered = checker.runtime.enter();
-            let (config, mut options) = system_conf()?;
-            options.timeout = Duration::from_secs(4);
-            options.attempts = 2;
-            options.validate = true;
-            let mut builder =
-                TokioResolver::builder_with_config(config, TokioRuntimeProvider::default());
-            *builder.options_mut() = options;
-            builder.build().ok()
-        })
-        .as_ref()
+    let checker = checker()?;
+    let _entered = checker.runtime.enter();
+    let (config, mut options) = system_conf()?;
+    options.timeout = Duration::from_secs(4);
+    options.attempts = 2;
+    options.validate = validate;
+    let mut builder = TokioResolver::builder_with_config(config, TokioRuntimeProvider::default());
+    *builder.options_mut() = options;
+    builder.build().ok()
 }
 /// The records of `kind` at `name`, validated, through `validating`. None
 /// found, in a zone signed or not, is an empty answer; one DNSSEC finds
 /// bogus is `Bogus` with no records (they mustn't be used).
+///
+/// hickory also calls an answer bogus when a query it makes to prove a
+/// zone unsigned fails (a timeout, or systemd-resolved answering an NS
+/// query with a cached reply to another type). So a bogus answer counts
+/// only where the name has records of `kind` at all (`bogus_or_none`);
+/// otherwise it is as if the lookup had failed, which an attacker on the
+/// path could cause anyway by dropping the answer.
 async fn validated_lookup(
     name: &str,
     kind: mail_auth::hickory_resolver::proto::rr::RecordType,
@@ -535,7 +546,9 @@ async fn validated_lookup(
                 validation,
             ))
         }
-        Err(NetError::Dns(DnsError::DnssecBogus)) => Ok((Vec::new(), Validation::Bogus)),
+        Err(NetError::Dns(DnsError::DnssecBogus)) => {
+            Ok((Vec::new(), bogus_or_none(has_records(name, kind).await)))
+        }
         Err(NetError::Dns(DnsError::Nsec { proof, .. })) => {
             // A proof that there are none: secure or not, as proven.
             Ok((Vec::new(), Validation::of([proof])))
@@ -544,6 +557,30 @@ async fn validated_lookup(
             Ok((Vec::new(), Validation::Insecure))
         }
         Err(e) => anyhow::bail!("{e}"),
+    }
+}
+
+/// Whether `name` has records of `kind`, asked without DNSSEC; `None`
+/// where the lookup failed.
+async fn has_records(
+    name: &str,
+    kind: mail_auth::hickory_resolver::proto::rr::RecordType,
+) -> Option<bool> {
+    match unvalidated()?.lookup(name, kind).await {
+        Ok(found) => Some(found.answers().iter().any(|r| r.record_type() == kind)),
+        Err(e) if e.is_no_records_found() || e.is_nx_domain() => Some(false),
+        Err(_) => None,
+    }
+}
+
+/// What a bogus answer counts as, given whether the name has records
+/// (`has_records`): bogus where it has some; with none, or none that
+/// could be had, no secure answer at all.
+fn bogus_or_none(has_records: Option<bool>) -> Validation {
+    if has_records == Some(true) {
+        Validation::Bogus
+    } else {
+        Validation::Insecure
     }
 }
 
@@ -1162,6 +1199,11 @@ mod tests {
             Validation::Bogus
         );
         assert_eq!(Validation::of([]), Validation::Insecure);
+        // hickory's bogus verdict counts only where there are records:
+        // without, its insecurity proof may just have timed out.
+        assert_eq!(bogus_or_none(Some(true)), Validation::Bogus);
+        assert_eq!(bogus_or_none(Some(false)), Validation::Insecure);
+        assert_eq!(bogus_or_none(None), Validation::Insecure);
         // DNS-published keys: marked validated only when secure, and none
         // at all from a bogus answer.
         let key = vec![vec![1u8, 2, 3]];

@@ -1536,6 +1536,8 @@ enum Action {
     EventAlarm(Option<i64>),
     /// The event editor's Show As: busy (TRANSP:OPAQUE) or free.
     EventBusy(bool),
+    /// The event editor: a Proton Meet link for the event, or none.
+    EventProtonMeet(bool),
     /// The event editor's travel time (seconds before it; none).
     EventTravel(Option<i64>),
     /// The event editor's "More details": shown or hidden.
@@ -1617,13 +1619,13 @@ enum Action {
     EditServerIdentity(String, String),
     SaveServerIdentity,
     CloseServerIdentity,
-    /// A JMAP calendar server's addresses for invitations: adds the one in
-    /// the field, names one (its id) as in the field, removes one, makes
-    /// one the default.
-    AddParticipantIdentity,
-    RenameParticipantIdentity(String),
-    RemoveParticipantIdentity(String),
-    DefaultParticipantIdentity(String),
+    /// A JMAP calendar source's (its id) addresses for invitations: adds
+    /// the one in the field, names one (its id) as in the field, removes
+    /// one, makes one the default.
+    AddParticipantIdentity(String),
+    RenameParticipantIdentity(String, String),
+    RemoveParticipantIdentity(String, String),
+    DefaultParticipantIdentity(String, String),
     /// Contacts settings: use this JMAP account's contacts (its id).
     ConnectJmapContacts(String),
     /// Reads one contacts source (its id) again, or disconnects it.
@@ -2009,8 +2011,6 @@ enum Action {
     CloseSubscription,
     /// Lists the newsletters in the Inbox as one stream to read.
     OpenReadingStream,
-    /// Opens an account's (or All Accounts') Reading from the sidebar.
-    OpenReading(String),
     /// Leaves the newsletters Reading lists out of the Inbox, or not.
     ToggleReadingHidesInbox,
     /// Shows subscribed (false) or unsubscribed (true) senders.
@@ -2877,9 +2877,6 @@ pub struct MailApp {
     subs_stream: bool,
     /// Newsletters Reading lists are left out of the Inbox.
     reading_hides_inbox: bool,
-    /// Reading was opened by itself (the sidebar), not from Subscriptions:
-    /// a phone's Back leaves it for the mailboxes.
-    reading_direct: bool,
     subs_sender_loading: bool,
     /// Subscriptions whose mail is being marked or moved, by key.
     subs_busy: HashSet<String>,
@@ -3462,6 +3459,9 @@ pub struct MailApp {
     message_notes: HashMap<String, server_extras::NoteState>,
     note_editing: Option<String>,
     message_note_input: Entity<TextareaState>,
+    /// A reply to a password-protected message (Proton's or Tuta's), in
+    /// the reader's banner for it.
+    eo_reply: Entity<TextareaState>,
     /// Team inboxes: their folders, the open conversation's notes and who
     /// is replying, and the replies open here (`team`).
     team: team::Team,
@@ -3563,6 +3563,11 @@ pub struct MailApp {
     /// start), whether a change is for every repeat, and how it repeats.
     event_occurrence: Option<i64>,
     event_all_repeats: bool,
+    /// The event editor's Proton Meet link: wanted (made on saving where
+    /// the event has none yet), or not.
+    event_proton_meet: bool,
+    /// Whether the event being edited may have one (`offer_proton_meet`).
+    event_meet_offered: bool,
     event_repeat: calendar::Repeat,
     event_title: LazyInput,
     event_start: LazyInput,
@@ -5046,7 +5051,6 @@ impl MailApp {
             subs_sender: None,
             subs_stream: false,
             reading_hides_inbox,
-            reading_direct: false,
             subs_sender_loading: false,
             subs_busy: HashSet::new(),
             deleting_folders: HashSet::new(),
@@ -5241,6 +5245,7 @@ impl MailApp {
             message_notes: HashMap::new(),
             note_editing: None,
             message_note_input: textarea(t!("server-extras-note"), window, cx),
+            eo_reply: notes_field::notes_area(t!("proton-extras-eo-reply"), window, cx),
             team: team_state,
             note_keys: Default::default(),
             sharing: None,
@@ -5340,6 +5345,8 @@ impl MailApp {
             event_editing: None,
             event_occurrence: None,
             event_all_repeats: false,
+            event_proton_meet: false,
+            event_meet_offered: false,
             event_repeat: calendar::Repeat::Never,
             event_title,
             event_start,
@@ -8567,12 +8574,19 @@ impl MailApp {
                 } else {
                     None
                 };
+                // Sending addresses a Tuta check brought in line.
+                let changed = if a.tuta() {
+                    b.take_tuta_account_change(&a.id)
+                } else {
+                    None
+                };
                 Ok((
                     messages,
                     b.store.folders(&a.id),
                     encrypted,
                     renamed,
                     zero_access,
+                    changed,
                 ))
             },
             move |this, result, cx| {
@@ -8596,9 +8610,12 @@ impl MailApp {
                 if visible {
                     this.syncing = false;
                 }
-                if let Ok((messages, folders, encrypted, renamed, zero_access)) = result {
+                if let Ok((messages, folders, encrypted, renamed, zero_access, changed)) = result {
                     if !this.accounts.iter().any(|a| a.id == id) {
                         return;
+                    }
+                    if let Some(changed) = changed {
+                        this.take_sending_addresses(changed, cx);
                     }
                     if let Some(za) = zero_access
                         && let Some(a) = this.accounts.iter_mut().find(|a| a.id == id)
@@ -12010,10 +12027,10 @@ impl MailApp {
             | Action::EditServerIdentity(..)
             | Action::SaveServerIdentity
             | Action::CloseServerIdentity
-            | Action::AddParticipantIdentity
-            | Action::RenameParticipantIdentity(_)
-            | Action::RemoveParticipantIdentity(_)
-            | Action::DefaultParticipantIdentity(_)) => self.server_identity_action(action, w, cx),
+            | Action::AddParticipantIdentity(_)
+            | Action::RenameParticipantIdentity(..)
+            | Action::RemoveParticipantIdentity(..)
+            | Action::DefaultParticipantIdentity(..)) => self.server_identity_action(action, w, cx),
             action @ (Action::ImportKeys
             | Action::CreateKey
             | Action::SetKeyExpiry(_)
@@ -12069,6 +12086,7 @@ impl MailApp {
             | Action::DeleteEvent(_)
             | Action::EventAlarm(_)
             | Action::EventBusy(_)
+            | Action::EventProtonMeet(_)
             | Action::EventTravel(_)
             | Action::EventMore
             | Action::LoadFormattedNotes
@@ -12322,7 +12340,6 @@ impl MailApp {
             Action::OpenSubscription(sub) => self.open_subscription(sub, cx),
             Action::CloseSubscription => self.close_subscription(w, cx),
             Action::OpenReadingStream => self.open_reading_stream(cx),
-            Action::OpenReading(id) => self.open_reading(id, w, cx),
             Action::ToggleReadingHidesInbox => self.toggle_reading_hides_inbox(cx),
             Action::SubscriptionsTab(unsubscribed) => {
                 self.subs_tab = if unsubscribed {
@@ -12903,6 +12920,7 @@ impl MailApp {
                 }
                 if page == Page::Calendar {
                     self.load_meetings(cx);
+                    self.load_shared_calendars(cx);
                 }
                 if page == Page::Privacy {
                     // What programs asked since it was last shown.
@@ -14172,6 +14190,18 @@ impl MailApp {
         );
     }
     /// Takes an account as the backend saved it, here and in open composers.
+    /// Takes the sending addresses, name, default sender and plain-text
+    /// setting a check saved, keeping what else the window has changed.
+    fn take_sending_addresses(&mut self, saved: Account, cx: &mut Context<Self>) {
+        let Some(mut a) = self.accounts.iter().find(|x| x.id == saved.id).cloned() else {
+            return;
+        };
+        a.name = saved.name;
+        a.identities = saved.identities;
+        a.default_sender = saved.default_sender;
+        a.plain_text_only = saved.plain_text_only;
+        self.account_saved(a, cx);
+    }
     fn account_saved(&mut self, a: Account, cx: &mut Context<Self>) {
         if let Some(existing) = self.accounts.iter_mut().find(|x| x.id == a.id) {
             *existing = a;

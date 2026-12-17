@@ -637,10 +637,8 @@ fn pop_connect(a: &Account, tls: &native_tls::TlsConnector) -> Result<native_tls
         socket,
     )
     .map_err(|e| {
-        anyhow::anyhow!(t!(
-            "sync-pop-pop3-tls-handshake-failed",
-            error = e.to_string()
-        ))
+        let message = t!("sync-pop-pop3-tls-handshake-failed", error = e.to_string());
+        e.into_anyhow(message)
     })
 }
 /// The session after STLS has no greeting; this starts one already past it.

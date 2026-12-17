@@ -393,6 +393,7 @@ pub fn unsubscribe(
                 .timeout(std::time::Duration::from_secs(30))
                 .dns_resolver(std::sync::Arc::new(crate::sync::public_net::PublicOnly))
                 .redirect(reqwest::redirect::Policy::none())
+                .user_agent(crate::sync::PUBLIC_USER_AGENT)
                 .build()?;
             let mut at = target;
             for _ in 0..5 {

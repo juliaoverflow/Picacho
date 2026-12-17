@@ -95,11 +95,6 @@ subscriptions-last-email = آخر رسالة { $date }
 # The stream of newsletters from the Inbox, read one article at a time
 subscriptions-reading = القراءة
 
-# Button over the subscriptions that opens Reading
-subscriptions-read = اقرأ
-
-subscriptions-read-newsletters = قراءة النشرات
-
 subscriptions-back-to-reading = @العودة إلى القراءة
 
 subscriptions-reading-archive = @أرشفة

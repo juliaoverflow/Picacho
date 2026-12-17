@@ -175,3 +175,80 @@ fn invitations_carry_the_passphrase_key_for_the_invitee() {
     assert!(invitee.decrypt_session_key(&packet).is_ok());
     assert!(owner.decrypt_session_key(&packet).is_err());
 }
+
+/// An invitation shows who shares what, one line each, and whether it
+/// may be changed.
+#[test]
+fn invitations_to_shared_calendars_read_as_one_line_each() {
+    use protected_email_bridge::calendar::model::ShareInvitationCalendar;
+    let shown = shared_invitation(ShareInvitation {
+        id: "i1".into(),
+        calendar_id: "c1".into(),
+        email: "ana@proton.me".into(),
+        permissions: permission::EDIT,
+        calendar: Some(ShareInvitationCalendar {
+            name: "Team\r\nX-Evil: 1".into(),
+            sender_email: "bo@proton.me".into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    assert_eq!(shown.name, "Team  X-Evil: 1");
+    assert_eq!(
+        (shown.from.as_str(), shown.to.as_str()),
+        ("bo@proton.me", "ana@proton.me")
+    );
+    assert!(shown.writes);
+    assert_eq!((shown.id.as_str(), shown.calendar.as_str()), ("i1", "c1"));
+    let long = shared_invitation(ShareInvitation {
+        calendar: Some(ShareInvitationCalendar {
+            name: "x".repeat(1_000),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    assert_eq!(long.name.chars().count(), MAX_SHARED_NAME);
+    assert!(!long.writes);
+}
+
+/// Accepting checks the sharer's signature against the keys pinned for
+/// them: another's key is refused; none pinned is said to be unchecked.
+#[test]
+fn accepting_checks_the_sharers_pinned_key() {
+    let owner = ring();
+    let invitee = ring();
+    let p = SessionKey::generate();
+    let ctx = SigContext::new(
+        super::super::super::drive::SIG_CONTEXT_NOTATION,
+        context::SHARING_INVITE,
+        true,
+    );
+    let signature = sharing::invite_signature(&p, owner.first().unwrap(), &ctx).unwrap();
+    // The passphrase as Proton hands it to the invitee: their key packet
+    // joined with the passphrase's data packet.
+    let passphrase = b64(random_passphrase());
+    let data = p.encrypt_data(passphrase.as_bytes()).unwrap();
+    let mut joined = p
+        .encrypt_to(&invitee.first().unwrap().public_key())
+        .unwrap();
+    joined.extend(data);
+    let inv = ShareInvitation {
+        passphrase: pcrypto::armor_message(&joined, None).unwrap(),
+        signature,
+        ..Default::default()
+    };
+    let required = Some((
+        super::super::super::drive::SIG_CONTEXT_NOTATION,
+        context::SHARING_INVITE,
+    ));
+    let accept = |pinned: &[pgp::composed::SignedPublicKey]| {
+        sharing::accept_payload(&inv, &invitee, pinned, required, false).map(|(_, v)| v)
+    };
+    assert_eq!(accept(&owner.public_keys()).unwrap(), Some(true));
+    assert!(accept(&ring().public_keys()).is_err());
+    assert_eq!(accept(&[]).unwrap(), None);
+}
+
+fn random_passphrase() -> Vec<u8> {
+    protected_email_bridge::util::random_bytes(32)
+}

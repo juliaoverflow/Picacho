@@ -10,6 +10,15 @@
 //! (`EDIT`). Taking someone off doesn't change the calendar's key: what
 //! they read before stays readable to them, as in Proton's apps.
 //!
+//! Calendars others share with the account are invitations until taken
+//! up: accepting one opens its passphrase with the invited address's keys
+//! and checks the sharer's signature against the keys pinned in their
+//! Proton contact (over the passphrase's session key in the sharing
+//! context, or over the passphrase, as older apps signed), then signs the
+//! passphrase with the address's own key, as Proton's apps do. Where the
+//! sharer has no pinned key their signature can't be checked, and the
+//! person is told so; where it doesn't verify, the invitation isn't taken.
+//!
 //! A public link serves the calendar as an iCalendar feed to whoever has
 //! its address: busy times only, or every event. The address carries a
 //! cache key Proton never keeps in the clear (it's encrypted to the
@@ -67,6 +76,24 @@ pub struct PublicLink {
     pub url: Option<String>,
     pub created: i64,
 }
+
+/// A calendar someone shares with the account, not taken up yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharedInvitation {
+    pub id: String,
+    pub calendar: String,
+    /// The calendar's name, as the sharer gave it.
+    pub name: String,
+    /// Who shares it.
+    pub from: String,
+    /// The account's address it's shared with.
+    pub to: String,
+    /// It may be changed too, not only seen.
+    pub writes: bool,
+}
+
+/// The longest calendar name shown from an invitation, in characters.
+const MAX_SHARED_NAME: usize = 100;
 
 /// The permissions Proton keeps for those who see a calendar, or also
 /// change its events.
@@ -148,6 +175,27 @@ pub fn share_entries(
         });
     }
     out
+}
+
+/// An invitation as shown: its texts one line each, bounded.
+pub fn shared_invitation(i: ShareInvitation) -> SharedInvitation {
+    let one_line = |s: &str, most: usize| -> String {
+        s.chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(most)
+            .collect::<String>()
+            .trim()
+            .to_owned()
+    };
+    let calendar = i.calendar.clone().unwrap_or_default();
+    SharedInvitation {
+        name: one_line(&calendar.name, MAX_SHARED_NAME),
+        from: one_line(&calendar.sender_email, MAX_ADDRESS),
+        to: one_line(&i.email, MAX_ADDRESS),
+        writes: i.permissions & permission::WRITE != 0,
+        calendar: i.calendar_id,
+        id: i.id,
+    }
 }
 
 /// A link's purpose, decrypted with the address's keys: one line, bounded;
@@ -448,6 +496,121 @@ impl Session {
             created: record.create_time,
             id: record.id,
         })
+    }
+
+    /// Labels a public link `purpose` (empty: no label), encrypted to the
+    /// calendar address's keys as when it was made.
+    pub fn set_public_link_purpose(
+        &self,
+        cal: &ProtonCalendar,
+        link: &str,
+        purpose: &str,
+    ) -> Result<()> {
+        let cal = Self::owned(cal)?;
+        let purpose = clean_purpose(purpose)?;
+        let secret = self.calendar_secret(cal)?;
+        let ring = self.ctx.keyring(&secret.address_id).explained()?;
+        let encrypted = purpose
+            .map(|p| {
+                pcrypto::encrypt_sign_many(p.as_bytes(), &ring.public_keys(), None)
+                    .and_then(|m| pcrypto::armor_message(&m, None))
+                    .explained()
+            })
+            .transpose()?;
+        self.pim(
+            reqwest::Method::PUT,
+            &format!("/calendar/v1/{}/urls/{}", safe_id(&cal.id)?, safe_id(link)?),
+            &[],
+            Some(&json!({"EncryptedPurpose": encrypted})),
+        )
+        .map(drop)
+    }
+
+    fn my_invitations(&self) -> Result<Vec<ShareInvitation>> {
+        let v = self.pim_get("/calendar/v1/invitations", &[])?;
+        let now = chrono::Utc::now().timestamp();
+        Ok(v["Invitations"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(MAX_LISTED)
+            .filter_map(|i| serde_json::from_value::<ShareInvitation>(i.clone()).ok())
+            .filter(|i| i.status == share_status::PENDING && !i.is_expired(now))
+            .filter(|i| safe_id(&i.id).is_ok() && safe_id(&i.calendar_id).is_ok())
+            .collect())
+    }
+
+    /// The calendars others share with the account, waiting for an answer.
+    pub fn calendar_invitations(&self) -> Result<Vec<SharedInvitation>> {
+        Ok(self
+            .my_invitations()?
+            .into_iter()
+            .map(shared_invitation)
+            .collect())
+    }
+
+    /// Takes up (`accept`) or declines a calendar shared with the account.
+    /// Accepted, says whether the sharer's signature was checked against
+    /// a key pinned for them (`None`: none is pinned).
+    pub fn answer_calendar_invitation(&self, id: &str, accept: bool) -> Result<Option<bool>> {
+        let inv = self
+            .my_invitations()?
+            .into_iter()
+            .find(|i| i.id == id)
+            .context(t!("sync-proton-share-invitation-gone"))?;
+        let address = self
+            .ctx
+            .addresses()
+            .into_iter()
+            .find(|a| a.email.eq_ignore_ascii_case(inv.email.trim()))
+            .context(t!("sync-proton-share-not-your-address"))?;
+        let calendar = safe_id(&inv.calendar_id)?;
+        let address_id = safe_id(&address.id)?;
+        if !accept {
+            return self
+                .pim(
+                    reqwest::Method::PUT,
+                    &format!("/calendar/v1/{calendar}/invitations/{address_id}/reject"),
+                    &[],
+                    None,
+                )
+                .map(|_| None);
+        }
+        let ring = self.ctx.keyring(&address.id).explained()?;
+        let sender = inv
+            .calendar
+            .as_ref()
+            .map(|c| c.sender_email.clone())
+            .unwrap_or_default();
+        let pinned = if sender.is_empty() {
+            Vec::new()
+        } else {
+            let mobile = self.mobile_session()?;
+            block_on(protected_email_bridge::mobile::contacts::send_prefs(
+                &mobile, &sender,
+            ))
+            .map(|p| p.pinned_keys)
+            .unwrap_or_default()
+        };
+        let (signature, verified) = sharing::accept_payload(
+            &inv,
+            &ring,
+            &pinned,
+            Some((
+                super::super::drive::SIG_CONTEXT_NOTATION,
+                context::SHARING_INVITE,
+            )),
+            false,
+        )
+        .explained()
+        .context(t!("sync-proton-share-not-verified", from = sender.clone()))?;
+        self.pim(
+            reqwest::Method::PUT,
+            &format!("/calendar/v1/{calendar}/invitations/{address_id}/accept"),
+            &[],
+            Some(&json!({"Signature": signature})),
+        )?;
+        Ok(verified)
     }
 
     /// Deletes a public link: its address stops working.

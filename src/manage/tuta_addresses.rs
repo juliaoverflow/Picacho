@@ -4,9 +4,13 @@
 //! (`sync::tuta::addresses`).
 //!
 //! Tuta writes the From of mail Picacho sends as Picacho wrote it, so an
-//! alias's sender name only goes out when its identity has it: signing in
-//! and reading Settings copy Tuta's enabled addresses into
-//! `Account::identities` with their names, and drop those turned off.
+//! alias's sender name only goes out when its identity has it: signing in,
+//! reading Settings and the inbox's check (at most every `RECHECK`) copy
+//! Tuta's enabled addresses into `Account::identities` with their names,
+//! drop those turned off, and take Tuta's default sender and plain-text
+//! setting (`Account::default_sender`, `plain_text_only`). A check that
+//! changed the account says so (`take_tuta_account_change`), and the
+//! window takes those fields from the stored account.
 use super::*;
 use crate::manage::model::{Delegation, Identity};
 use crate::sync::tuta;
@@ -15,6 +19,16 @@ use crate::sync::tuta::addresses::{
 };
 use safe_email_bridge::ids::IdTuple;
 use safe_email_bridge::manage::DomainCheck;
+use std::collections::{HashMap, HashSet};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+/// How often the inbox's check reads the addresses again.
+const RECHECK: Duration = Duration::from_secs(15 * 60);
+/// When each account's addresses were last read by a check.
+static CHECKED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(Default::default);
+/// Accounts a check changed, until the window takes them.
+static CHANGED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
 /// Brings the account's sending addresses in line with Tuta's: each enabled
 /// address but the account's own becomes an identity (named with its sender
@@ -73,11 +87,9 @@ pub(super) fn merge_identities(a: &mut Account, addresses: &[Address]) -> bool {
     (a.name.clone(), a.identities.clone()) != before
 }
 
-/// The addresses a sign-in found: enabled, the primary one first.
-pub(super) fn signed_in_addresses(
-    addresses: &[String],
-    names: &[(String, String)],
-) -> Vec<Address> {
+/// The addresses a sign-in found, where Tuta didn't give their state:
+/// enabled, the primary one first.
+pub(super) fn signed_in_addresses(addresses: &[String]) -> Vec<Address> {
     addresses
         .iter()
         .take(ta::MAX_LISTED)
@@ -86,13 +98,62 @@ pub(super) fn signed_in_addresses(
             address: address.clone(),
             primary: i == 0,
             enabled: true,
-            sender_name: names
-                .iter()
-                .find(|(a, _)| a.eq_ignore_ascii_case(address))
-                .map(|(_, n)| ta::clean_name(n))
-                .unwrap_or_default(),
+            sender_name: String::new(),
         })
         .collect()
+}
+
+/// Takes Tuta's default sender (where it is one of the account's sending
+/// addresses besides its own) and plain-text setting. Whether anything
+/// changed.
+pub(super) fn apply_properties(a: &mut Account, p: &ta::Properties) -> bool {
+    let sender = p
+        .default_sender
+        .as_deref()
+        .filter(|d| !d.eq_ignore_ascii_case(&a.email))
+        .and_then(|d| {
+            a.identities
+                .iter()
+                .find(|i| i.email.trim().eq_ignore_ascii_case(d))
+        })
+        .map(|i| i.email.trim().to_owned())
+        .unwrap_or_default();
+    let changed = a.default_sender != sender || a.plain_text_only != p.plaintext_only;
+    a.default_sender = sender;
+    a.plain_text_only = p.plaintext_only;
+    changed
+}
+
+/// `merge_identities`, then `apply_properties` where Tuta gave them.
+pub(super) fn merge_state(
+    a: &mut Account,
+    addresses: &[Address],
+    properties: Option<&ta::Properties>,
+) -> bool {
+    let merged = merge_identities(a, addresses);
+    let applied = properties.is_some_and(|p| apply_properties(a, p));
+    // An identity gone takes the default with it.
+    let orphaned = !a.default_sender.is_empty()
+        && !a
+            .identities
+            .iter()
+            .any(|i| i.email.trim().eq_ignore_ascii_case(&a.default_sender));
+    if orphaned {
+        a.default_sender.clear();
+    }
+    merged || applied || orphaned
+}
+
+/// Whether Tuta's enabled addresses differ from those a session opened
+/// with.
+pub(super) fn addresses_moved(opened: &[String], now: &[Address]) -> bool {
+    let enabled: HashSet<String> = now
+        .iter()
+        .filter(|a| a.enabled)
+        .map(|a| a.address.trim().to_lowercase())
+        .collect();
+    let opened: HashSet<String> = opened.iter().map(|a| a.trim().to_lowercase()).collect();
+    enabled != opened
 }
 
 /// Sets an address's sender name on the account: its own name for its own
@@ -147,13 +208,55 @@ impl Backend {
         let lock = self.account_lock(&a.id);
         let _operation = lock.lock().unwrap();
         let settings = self.with_tuta(a, |s| s.account_settings())?;
-        let saved = self.merge_tuta_addresses(&a.id, &settings.addresses)?;
+        let saved = self.edit_stored_account(&a.id, |x| {
+            merge_state(x, &settings.addresses, Some(&settings.properties))
+        })?;
+        CHANGED.lock().unwrap().remove(&a.id);
         Ok((settings, saved))
     }
 
-    /// Copies Tuta's addresses into the stored account (its lock held).
-    fn merge_tuta_addresses(&self, id: &str, addresses: &[Address]) -> Result<Account> {
-        self.edit_stored_account(id, |a| merge_identities(a, addresses))
+    /// Copies Tuta's addresses and properties into the stored account (its
+    /// lock held).
+    fn merge_tuta_state(&self, s: &tuta::Session, id: &str) -> Result<Account> {
+        let (addresses, properties) = s.account_state()?;
+        self.edit_stored_account(id, |a| merge_state(a, &addresses, Some(&properties)))
+    }
+
+    /// The inbox's check: reads the addresses again where `RECHECK` has
+    /// passed, and opens the session again when they moved (sending from
+    /// an alias made elsewhere needs it). Failing isn't the check's
+    /// failure: the next one tries again.
+    pub(super) fn recheck_tuta_addresses(&self, a: &Account, s: &tuta::Session) {
+        {
+            let mut checked = CHECKED.lock().unwrap();
+            if checked.get(&a.id).is_some_and(|t| t.elapsed() < RECHECK) {
+                return;
+            }
+            checked.insert(a.id.clone(), Instant::now());
+        }
+        let Ok((addresses, properties)) = s.account_state() else {
+            return;
+        };
+        if addresses_moved(s.own_addresses(), &addresses) {
+            self.tuta.lock().unwrap().remove(&a.id);
+        }
+        let mut changed = false;
+        let saved = self.edit_stored_account(&a.id, |x| {
+            changed = merge_state(x, &addresses, Some(&properties));
+            changed
+        });
+        if saved.is_ok() && changed {
+            CHANGED.lock().unwrap().insert(a.id.clone());
+        }
+    }
+
+    /// The stored account, where a check changed its sending addresses
+    /// since the window last asked.
+    pub fn take_tuta_account_change(&self, id: &str) -> Option<Account> {
+        if !CHANGED.lock().unwrap().remove(id) {
+            return None;
+        }
+        self.store.accounts().ok()?.into_iter().find(|a| a.id == id)
     }
 
     /// The stored account, changed by `edit` and saved when it says so.
@@ -186,14 +289,19 @@ impl Backend {
         let _operation = lock.lock().unwrap();
         self.with_tuta(a, change)?;
         self.tuta.lock().unwrap().remove(&a.id);
-        let addresses = self.with_tuta(a, |s| s.addresses())?;
-        self.merge_tuta_addresses(&a.id, &addresses)
+        self.with_tuta(a, |s| self.merge_tuta_state(s, &a.id))
     }
 
     /// Adds an alias, `local` at `domain`.
     pub fn tuta_add_alias(&self, a: &Account, local: &str, domain: &str) -> Result<Account> {
         let address = ta::alias_address(local, domain)?;
-        self.tuta_address_change(a, |s| s.add_alias(&address))
+        self.tuta_address_change(a, |s| {
+            ensure!(
+                s.address_available(&address)? != Some(false),
+                t!("sync-tuta-alias-not-available", address = address.clone())
+            );
+            s.add_alias(&address)
+        })
     }
 
     /// Turns an alias off, or on again.
@@ -225,8 +333,28 @@ impl Backend {
         })
     }
 
-    pub fn tuta_set_property(&self, a: &Account, change: &PropertyChange) -> Result<()> {
-        self.tuta_settings_change(a, |s| s.set_property(change))
+    /// Changes a mail-account property at Tuta; the default sender and
+    /// plain text only go on the account too.
+    pub fn tuta_set_property(&self, a: &Account, change: &PropertyChange) -> Result<Account> {
+        ensure!(a.tuta(), t!("manage-tuta-not-tuta"));
+        let lock = self.account_lock(&a.id);
+        let _operation = lock.lock().unwrap();
+        self.with_tuta(a, |s| s.set_property(change))?;
+        self.edit_stored_account(&a.id, |x| {
+            let mut p = ta::Properties {
+                default_sender: Some(x.default_sender.clone()).filter(|d| !d.is_empty()),
+                plaintext_only: x.plain_text_only,
+                automatic_contacts: true,
+            };
+            match change {
+                PropertyChange::DefaultSender(d) => {
+                    p.default_sender = Some(d.trim().to_lowercase())
+                }
+                PropertyChange::PlaintextOnly(on) => p.plaintext_only = *on,
+                PropertyChange::AutomaticContacts(_) => return false,
+            }
+            apply_properties(x, &p)
+        })
     }
 
     /// Which signature Tuta's apps write new mail (or replies) with.

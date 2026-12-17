@@ -326,7 +326,7 @@ fn client(origin: &str) -> Result<reqwest::blocking::Client> {
         // Keys come from Pinal Accounts itself, not wherever it points.
         .redirect(reqwest::redirect::Policy::none())
         .https_only(origin.starts_with("https://"))
-        .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+        .user_agent(crate::sync::USER_AGENT)
         .build()?)
 }
 

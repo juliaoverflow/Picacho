@@ -181,6 +181,19 @@ impl Backend {
         );
         Ok(raw)
     }
+    /// Answers that message (its link, the password, when the message
+    /// with the link came) with `text` and the files at `files`, from the
+    /// outside recipient's mailbox at Tuta, to its sender.
+    pub fn reply_tuta_external(
+        link: &str,
+        password: &str,
+        near: i64,
+        text: &str,
+        files: &[std::path::PathBuf],
+    ) -> Result<()> {
+        let files = super::reply_files::read_reply_files(files)?;
+        sending::reply_external(link, password, near, text, &files)
+    }
 }
 
 /// Whether a row is a message Tuta holds in its Scheduled folder.

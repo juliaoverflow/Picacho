@@ -236,7 +236,7 @@ fn client(origin: &url::Url) -> Result<reqwest::blocking::Client> {
         .timeout(TIMEOUT)
         .connect_timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::none())
-        .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+        .user_agent(crate::sync::USER_AGENT)
         .https_only(origin.scheme() == "https")
         .build()?)
 }

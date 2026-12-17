@@ -6661,7 +6661,7 @@ dependencies = [
  "tokio",
  "tower-service",
  "tracing",
- "windows-registry 0.101.0",
+ "windows-registry 0.4.0",
 ]
 
 [[package]]
@@ -6676,7 +6676,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.62.2",
+ "windows-core 0.57.0",
 ]
 
 [[package]]
@@ -7210,15 +7210,6 @@ name = "itertools"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b1c173a5686ce8bfa551b3563d0c2170bf24ca44da99c7ca4bfdab5418c3fe57"
-dependencies = [
- "either",
-]
-
-[[package]]
-name = "itertools"
-version = "0.12.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba291022dbbd398a455acf126c1e341954079855bc60dfdda641363bd6922569"
 dependencies = [
  "either",
 ]
@@ -10311,6 +10302,7 @@ dependencies = [
  "tauri-winrt-notification",
  "tokenizers",
  "tokio",
+ "tokio-native-tls",
  "tower-layer",
  "tower-service",
  "tracking-numbers",
@@ -10758,7 +10750,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "81bddcdb20abf9501610992b6759a4c888aef7d1a7247ef75e2404275ac24af1"
 dependencies = [
  "anyhow",
- "itertools 0.12.1",
+ "itertools 0.11.0",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -10776,7 +10768,7 @@ dependencies = [
 [[package]]
 name = "protected_email_bridge"
 version = "0.1.0"
-source = "git+https://github.com/pinaltech/Protected-Email-Bridge?rev=44e6f0850cd615e4147d36df1c48410743c8b40f#44e6f0850cd615e4147d36df1c48410743c8b40f"
+source = "git+https://github.com/pinaltech/Protected-Email-Bridge?rev=c4b573c1fdc9bf2c4187e864a46a0ea5ef5e76dc#c4b573c1fdc9bf2c4187e864a46a0ea5ef5e76dc"
 dependencies = [
  "aes-gcm 0.11.1",
  "argon2 0.6.0",
@@ -11483,7 +11475,6 @@ dependencies = [
 [[package]]
 name = "reqwest"
 version = "0.13.5"
-source = "git+https://github.com/pinaltech/Picacho-Patches?rev=e9942a47e98f52a35a68cc83083c5101c57cc1fd#e9942a47e98f52a35a68cc83083c5101c57cc1fd"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -12004,7 +11995,6 @@ dependencies = [
 [[package]]
 name = "safe_email_bridge"
 version = "0.1.0"
-source = "git+https://github.com/pinaltech/Protected-Email-Bridge?rev=44e6f0850cd615e4147d36df1c48410743c8b40f#44e6f0850cd615e4147d36df1c48410743c8b40f"
 dependencies = [
  "aes 0.9.4",
  "aes-gcm 0.11.1",
@@ -12914,7 +12904,7 @@ version = "0.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "287f59010008f0d7cf5e3b03196d666c1acc46c8d3e9cf34c28a1a7157601e72"
 dependencies = [
- "heck 0.5.0",
+ "heck 0.4.1",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -12972,8 +12962,8 @@ version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d204abcbdf8e88729306a8d0ca01a79d8a49969fe1f84696909d6dbc4321c1a"
 dependencies = [
- "foldhash 0.2.0",
- "hashbrown 0.17.2",
+ "foldhash 0.1.5",
+ "hashbrown 0.15.5",
 ]
 
 [[package]]

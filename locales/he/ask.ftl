@@ -62,12 +62,6 @@ ask-inbox-sources = מקורות
 
 ask-inbox-page = עמוד { $page }
 
-ask-inbox-answered-by = { $count ->
-    [one] { $model } ענה מפריט אחד במכשיר הזה.
-    [two] { $model } ענה משני פריטים במכשיר הזה.
-   *[other] { $model } ענה מ־{ $count } פריטים במכשיר הזה.
-}
-
 ask-inbox-check = דואר יכול לנסות להטעות מודל. כדאי לבדוק את מה שחשוב במקורות.
 
 ask-inbox-withheld = { $count ->

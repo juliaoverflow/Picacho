@@ -122,11 +122,6 @@ subscriptions-last-email = Последнее письмо { $date }
 # The stream of newsletters from the Inbox, read one article at a time
 subscriptions-reading = Чтение
 
-# Button over the subscriptions that opens Reading
-subscriptions-read = Читать
-
-subscriptions-read-newsletters = Читать рассылки
-
 subscriptions-back-to-reading = @Назад к чтению
 
 subscriptions-reading-archive = @В архив

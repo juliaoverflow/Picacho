@@ -165,7 +165,7 @@ pub fn fetch_certificate(url: &str) -> Result<Vec<u8>> {
             .min_tls_version(reqwest::tls::Version::TLS_1_2)
             .timeout(std::time::Duration::from_secs(10))
             .connect_timeout(std::time::Duration::from_secs(5))
-            .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+            .user_agent(crate::sync::PUBLIC_USER_AGENT)
             .dns_resolver(std::sync::Arc::new(crate::sync::public_net::PublicOnly))
             .redirect(crate::sync::public_net::public_redirects(3))
             .build()?)

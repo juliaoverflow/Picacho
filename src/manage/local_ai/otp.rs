@@ -1170,13 +1170,16 @@ fn visible_html_chars(html: &str) -> Vec<VisChar> {
             }
         }
         if !hidden.is_empty() {
-            i = html[i + 1..]
-                .find('<')
+            i = bytes[i + 1..]
+                .iter()
+                .position(|&b| b == b'<')
                 .map_or(html.len(), |off| i + 1 + off);
             continue;
         }
         if bytes[i] == b'&'
-            && let Some(semi) = html[i + 1..html.len().min(i + 16)].find(';')
+            && let Some(semi) = bytes[i + 1..html.len().min(i + 16)]
+                .iter()
+                .position(|&b| b == b';')
         {
             let ent = &html[i + 1..i + 1 + semi];
             if !ent.is_empty() && !ent.contains(['<', '&', ' ', '\n', '\t']) {
@@ -1564,6 +1567,16 @@ mod tests {
             mask_html(style_html, &["482913".to_owned()]),
             r#"<style>.c { color: #482913; }</style><p><span>•</span><!-- --><span>•</span><span>•</span><span>•</span><span>•</span><span>•</span></p>"#
         );
+    }
+
+    #[test]
+    fn mask_html_survives_multibyte_text_near_entities_and_hidden_tags() {
+        // Marketing mail pads previews with `&zwnj;` runs, putting a multibyte char
+        // within the entity lookahead window.
+        let html = "<p>a&x\u{200c}\u{200c}\u{200c}\u{200c}\u{200c}\u{200c} 482913</p><style>\u{200c}é</style>";
+        let masked = mask_html(html, &["482913".to_owned()]);
+        assert!(masked.contains("••••••"));
+        assert!(masked.ends_with("<style>\u{200c}é</style>"));
     }
 
     #[test]

@@ -48,6 +48,36 @@ pub const BOOKING_PAGE_BASE_URL: &str = "https://calendar.proton.me";
 /// `packages/calendar/bookings/crypto/bookingEncryptionHelpers.ts`).
 pub const BOOKING_CONFERENCE_FLAG_KEY: &str = "withProtonMeetLink";
 
+/// Proton Meet's origin: meeting links are `<origin>/join/id-<link name>
+/// #pwd-<password>` (`getAppHref(…, APPS.PROTONMEET)`,
+/// `packages/meet/utils/getMeetingLink.ts`).
+pub const MEET_APP_BASE_URL: &str = "https://meet.proton.me";
+/// Proton Meet's name, as the block in an event's notes says it
+/// (`MEET_APP_NAME`, `packages/shared/lib/constants.ts`).
+pub const MEET_APP_NAME: &str = "Proton Meet";
+/// The HKDF info deriving a meeting's metadata key from its session key
+/// (`deriveEncryptionKeyFromSessionKey`, `packages/meet/utils/cryptoUtils.ts`).
+pub const MEET_INFO_METADATA_KEY: &str = "aeskey.link.meet.proton";
+/// The associated data of encrypted meeting names and of participants'
+/// display names (`encryptMetadataWithKey`, `encryptDisplayNameWithKey`).
+pub const MEET_AAD_METADATA: &str = "metadata.meet.proton";
+pub const MEET_AAD_DISPLAY_NAME: &str = "displayname.meet.proton";
+/// The signature context of a meeting's password escrowed to the user's
+/// key (`encryptMeetingPassword`).
+pub const MEET_CTX_PASSWORD: &str = "pw.link.meet.proton";
+/// The create body's flag saying a meeting was made for a Proton Calendar
+/// event (`ProtonCalendar`, `packages/meet/hooks/useSaveMeeting.ts`).
+pub const PROP_HOSTED_CALENDAR_FLAG: &str = "ProtonCalendar";
+/// `X-PM-PROVIDER` of a Proton Meet conference
+/// (`VIDEO_CONFERENCE_PROVIDER.PROTON_MEET`,
+/// `packages/shared/lib/interfaces/calendar/Api.ts`).
+pub const PROTON_MEET_PROVIDER: &str = "2";
+/// What brackets the meeting block in an event's notes
+/// (`SEPARATOR_PROTON_EVENTS`, `packages/calendar-video-conferencing/
+/// videoConferencing/constants.ts`).
+pub const SEPARATOR_PROTON_EVENTS: &str =
+    "~-~-~-~-~-~-~%~!~%~!~%~!~%~!~%~!~%~!~%~!~%~!~%~!~%~!~%~!~%~!~%~!~-~-~-~-~-~-~";
+
 /// The API base for calendar paths (`/calendar/…`): each Proton app calls
 /// the API under its own subdomain, `/api`, as its app configuration says
 /// (`packages/pack/lib/config.ts`); Calendar's is this one.

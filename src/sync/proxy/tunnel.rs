@@ -99,8 +99,8 @@ pub(crate) fn http_connect<S: Read + Write>(
     }
     let target = authority(host, port);
     let mut request = format!(
-        "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\nUser-Agent: Picacho/{}\r\n",
-        env!("CARGO_PKG_VERSION")
+        "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\nUser-Agent: {}\r\n",
+        crate::sync::USER_AGENT
     );
     if let Some(value) = authorization {
         request.push_str("Proxy-Authorization: ");

@@ -1,5 +1,8 @@
 //! A small WebSocket client (RFC 6455) over TLS, for JMAP over WebSocket
 //! (RFC 8887): pushed changes, and method calls in place of HTTP POSTs.
+//! It opens over HTTP/1.1 (`connect`, the Upgrade handshake on a
+//! connection of its own), or as a stream of an HTTP/2 connection the
+//! web client already has (`connect_h2`, Extended CONNECT, RFC 8441).
 //! The opening handshake, text frames out (masked, as clients must send
 //! them), and text, ping and close frames in. The one extension
 //! is permessage-deflate (RFC 7692), offered without context takeover in
@@ -13,9 +16,8 @@ use std::time::Duration;
 
 /// RFC 6455's key suffix, proving the server understood the handshake.
 const GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-/// The largest message read on a socket that only takes pushes: JMAP's
-/// state changes are small. A socket for method calls takes larger ones
-/// (`connect`'s `most`).
+/// The largest message read where the caller hasn't said (`connect`'s
+/// `most`): a state change's size, far above it.
 pub(crate) const MAX_PUSH_MESSAGE: u64 = 1 << 20;
 /// The most frames one message may come in, for every this many bytes
 /// it may hold (at least `MIN_FRAMES`): a server sending empty fragments
@@ -27,6 +29,31 @@ const MIN_FRAMES: u64 = 4096;
 /// Read timeouts within a message wait on until then, since bytes already
 /// read can't be put back.
 const MAX_MESSAGE_TIME: Duration = Duration::from_secs(300);
+
+/// What a WebSocket runs over: a TLS connection of its own, or an HTTP/2
+/// stream (`reqwest::blocking::Upgraded`).
+pub(crate) trait Transport: Read + Write + Send {
+    /// How long a read waits for data before failing with a timeout.
+    fn set_wait(&mut self, wait: Duration) -> std::io::Result<()>;
+}
+impl Transport for native_tls::TlsStream<std::net::TcpStream> {
+    fn set_wait(&mut self, wait: Duration) -> std::io::Result<()> {
+        self.get_ref().set_read_timeout(Some(wait))
+    }
+}
+impl Transport for reqwest::blocking::Upgraded {
+    fn set_wait(&mut self, wait: Duration) -> std::io::Result<()> {
+        self.set_read_timeout(Some(wait));
+        Ok(())
+    }
+}
+impl<T: Transport + ?Sized> Transport for Box<T> {
+    fn set_wait(&mut self, wait: Duration) -> std::io::Result<()> {
+        (**self).set_wait(wait)
+    }
+}
+/// A WebSocket over whichever `Transport` it opened on.
+pub(crate) type AnySocket = Socket<Box<dyn Transport>>;
 
 /// What arrived.
 #[derive(Debug, PartialEq, Eq)]
@@ -169,7 +196,7 @@ pub(crate) fn connect(
     tls: &crate::sync::trust::Tls,
     timeout: Duration,
     most: u64,
-) -> Result<Socket<native_tls::TlsStream<std::net::TcpStream>>> {
+) -> Result<AnySocket> {
     let parsed = url::Url::parse(url)
         .with_context(|| t!("sync-websocket-the-websocket-address-isnt-valid"))?;
     ensure!(
@@ -202,9 +229,112 @@ pub(crate) fn connect(
         Some(p) => format!("{host}:{p}"),
         None => host.to_owned(),
     };
+    let stream: Box<dyn Transport> = Box::new(stream);
     let mut socket = handshake(stream, &authority, &path, protocol, authorization)?;
     socket.most = most;
     Ok(socket)
+}
+
+/// Why `connect_h2` couldn't open the WebSocket on the HTTP/2 connection
+/// (it isn't HTTP/2, the server doesn't take Extended CONNECT, or it
+/// refused this one): it may still open over HTTP/1.1 (`connect`).
+#[derive(Debug)]
+pub(crate) struct NoExtendedConnect(pub(crate) String);
+impl std::fmt::Display for NoExtendedConnect {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for NoExtendedConnect {}
+
+/// Opens the WebSocket at `url` (`wss://`) as a stream of `http`'s HTTP/2
+/// connection to its server (Extended CONNECT, RFC 8441 §4-5): no
+/// connection of its own, and the same server checks (exceptions, DANE,
+/// the client certificate, the proxy) as `http`'s other requests. RFC
+/// 8441 has no Sec-WebSocket-Key: a `2xx` answer agreeing to `protocol`
+/// opens it. `NoExtendedConnect` where the connection can't carry it.
+pub(crate) fn connect_h2(
+    http: &reqwest::blocking::Client,
+    url: &str,
+    protocol: &str,
+    authorization: &str,
+    timeout: Duration,
+    most: u64,
+) -> Result<AnySocket> {
+    let mut target = url::Url::parse(url)
+        .with_context(|| t!("sync-websocket-the-websocket-address-isnt-valid"))?;
+    ensure!(
+        target.scheme() == "wss",
+        t!("sync-websocket-the-websocket-address-doesnt-use-wss")
+    );
+    ensure!(
+        target.host_str().is_some(),
+        t!("sync-websocket-the-websocket-address-has-no-host")
+    );
+    // §5: the `:scheme` is the connection's, https.
+    target
+        .set_scheme("https")
+        .map_err(|()| anyhow::anyhow!(t!("sync-websocket-the-websocket-address-isnt-valid")))?;
+    ensure!(
+        ![protocol, authorization]
+            .iter()
+            .any(|v| v.contains(['\r', '\n'])),
+        t!("sync-websocket-the-jmap-servers-websocket-address-isnt")
+    );
+    let response = http
+        .request(reqwest::Method::CONNECT, target)
+        .version(reqwest::Version::HTTP_2)
+        .extended_connect("websocket")
+        .header("sec-websocket-version", "13")
+        .header("sec-websocket-protocol", protocol)
+        .header("sec-websocket-extensions", OFFER)
+        .header("authorization", authorization)
+        .timeout(timeout)
+        .send()
+        // Not HTTP/2, or no Extended CONNECT there (RFC 8441 §3): the
+        // request goes nowhere.
+        .map_err(|e| NoExtendedConnect(format!("{e:#}")))?;
+    let status = response.status();
+    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+        return Err(
+            anyhow::Error::new(crate::manage::status::AccessFailure::Authentication)
+                .context(t!("sync-websocket-the-jmap-server-no-longer-accepts")),
+        );
+    }
+    if !status.is_success() {
+        return Err(NoExtendedConnect(
+            t!(
+                "sync-websocket-the-jmap-server-didnt-open-the",
+                reply = status.to_string()
+            )
+            .to_owned(),
+        )
+        .into());
+    }
+    let header = |name: &str| {
+        response
+            .headers()
+            .get_all(name)
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    ensure!(
+        header("sec-websocket-protocol") == protocol,
+        t!("sync-websocket-the-jmap-server-didnt-agree-to")
+    );
+    let deflate = agreed_deflate(&header("sec-websocket-extensions"))?;
+    let mut upgraded = response
+        .upgrade()
+        .map_err(|e| NoExtendedConnect(format!("{e:#}")))?;
+    upgraded.set_read_timeout(Some(timeout));
+    upgraded.set_write_timeout(Some(Duration::from_secs(30)));
+    Ok(Socket {
+        stream: BufReader::new(Box::new(upgraded)),
+        deflate,
+        most,
+    })
 }
 
 /// A TCP connection to `host`, through the proxy Settings → Network names
@@ -237,8 +367,8 @@ pub(crate) fn handshake<S: Read + Write>(
     let key = STANDARD.encode(rand::random::<[u8; 16]>());
     let mut stream = BufReader::new(stream);
     let request = format!(
-        "GET {path} HTTP/1.1\r\nHost: {authority}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {protocol}\r\nSec-WebSocket-Extensions: {OFFER}\r\nAuthorization: {authorization}\r\nUser-Agent: Picacho/{}\r\n\r\n",
-        env!("CARGO_PKG_VERSION")
+        "GET {path} HTTP/1.1\r\nHost: {authority}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {protocol}\r\nSec-WebSocket-Extensions: {OFFER}\r\nAuthorization: {authorization}\r\nUser-Agent: {}\r\n\r\n",
+        crate::sync::USER_AGENT
     );
     stream.get_mut().write_all(request.as_bytes())?;
     stream.get_mut().flush()?;
@@ -321,29 +451,12 @@ pub(crate) fn handshake<S: Read + Write>(
     })
 }
 
-impl Socket<native_tls::TlsStream<std::net::TcpStream>> {
-    /// Whether the server has closed the connection (or begun to) while it
-    /// sat unused, looked at without waiting: a socket kept for later
-    /// requests is checked before one is sent on it.
-    pub(crate) fn peer_closed(&mut self) -> bool {
-        let tcp = self.stream.get_ref().get_ref();
-        if tcp.set_nonblocking(true).is_err() {
-            return true;
-        }
-        let state = match self.stream.fill_buf() {
-            Ok([]) => true,
-            // A close frame waiting; anything else (a ping) is read with
-            // the answer.
-            Ok(buf) => buf[0] & 0x0f == 0x8,
-            Err(e) => e.kind() != std::io::ErrorKind::WouldBlock,
-        };
-        let restored = self
-            .stream
-            .get_ref()
-            .get_ref()
-            .set_nonblocking(false)
-            .is_ok();
-        state || !restored
+impl<S: Transport> Socket<S> {
+    /// How long `receive` waits for a message to start before it is
+    /// `Idle`.
+    pub(crate) fn set_wait(&mut self, wait: Duration) -> Result<()> {
+        self.stream.get_mut().set_wait(wait)?;
+        Ok(())
     }
 }
 

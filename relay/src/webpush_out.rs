@@ -322,6 +322,7 @@ impl WebPushOut {
             Err(e) => return Outcome::Unavailable(e),
         };
         let mut request = hyper::Request::post(endpoint.as_str())
+            .header("user-agent", crate::USER_AGENT)
             .header("authorization", self.authorization(&origin))
             .header("ttl", d.ttl.to_string())
             .header("urgency", if d.urgent { "high" } else { "normal" })

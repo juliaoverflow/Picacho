@@ -40,6 +40,18 @@ fn forwards(mode: u8) -> bool {
     matches!(mode, 3 | 4)
 }
 
+/// The sending address an account's new messages start from, where it
+/// isn't the account's own (`Account::default_sender`).
+pub(super) fn default_identity(a: &Account) -> Option<&crate::manage::model::Identity> {
+    let wanted = a.default_sender.trim();
+    if wanted.is_empty() {
+        return None;
+    }
+    a.identities
+        .iter()
+        .find(|i| i.email.trim().eq_ignore_ascii_case(wanted))
+}
+
 /// Part of a message quoted on its own in a reply (a hunk of a patch, to
 /// comment under it): as plain text, each line behind `>`, and as
 /// Markdown for a formatted reply.
@@ -367,9 +379,16 @@ impl MailApp {
                 .as_ref()
                 .map(|a| a.id.clone())
                 .unwrap_or_else(|| "demo".into()),
-            formatted: options.formatted,
+            formatted: options.formatted && !account.as_ref().is_some_and(|a| a.plain_text_only),
             ..Draft::default()
         };
+        // New messages start from the account's default sending address;
+        // answers go from the address they were sent to.
+        if original.is_none()
+            && let Some(i) = account.as_ref().and_then(default_identity)
+        {
+            draft.identity = i.id.clone();
+        }
         // What is written, the signature and the quote, in the order chosen.
         let (signature, quote, forward) = match &original {
             None => (sign(false, &mut draft), String::new(), false),

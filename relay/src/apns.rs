@@ -213,6 +213,7 @@ impl Apns {
             &self.production
         };
         let mut request = hyper::Request::post(format!("{host}/3/device/{}", n.device_token))
+            .header("user-agent", crate::USER_AGENT)
             .header("authorization", format!("bearer {token}"))
             .header("apns-topic", &n.topic)
             .header("apns-push-type", "alert")

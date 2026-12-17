@@ -248,7 +248,7 @@ fn client(
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(timeout)
-        .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")));
+        .user_agent(crate::sync::USER_AGENT);
     if let Some(url::Host::Domain(name)) = endpoint.base.host() {
         builder = builder.resolve_to_addrs(name, addresses);
     }

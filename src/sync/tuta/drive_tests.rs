@@ -1,4 +1,5 @@
 use super::*;
+use safe_email_bridge::blob::UploadSource;
 use safe_email_bridge::crypto::AesKey;
 use safe_email_bridge::drive::{ShareLink, create_share_secrets, share_fragment, share_link};
 
@@ -40,20 +41,55 @@ fn link_passwords_are_checked() {
     assert!(check_link_password(&"x".repeat(MAX_LINK_PASSWORD)).is_ok());
 }
 
+/// Tuta's own apps open links at `<origin>/drivefile` (its
+/// `driveFileShareBaseUrl`).
 #[test]
-fn only_plain_ids_go_in_links() {
-    assert_eq!(link_part("Mx-3_a.b~"), Some("Mx-3_a.b~"));
-    for bad in ["", "a b", "a#b", "a?b", "a&b", "a/b", "ä"] {
-        assert_eq!(link_part(bad), None, "{bad:?}");
-    }
-    assert_eq!(link_part(&"a".repeat(MAX_LINK_PART + 1)), None);
+fn links_are_opened_at_the_deployments_web_app() {
+    assert_eq!(share_base(), format!("{}/drivefile", api_origin()));
+    assert!(share_base().starts_with("https://"));
 }
 
 #[test]
-fn links_are_opened_at_the_deployments_web_app() {
-    let base = share_base();
-    assert!(base.starts_with("https://"));
-    assert!(base.ends_with("/drive/share"));
+fn names_fit_what_tuta_takes() {
+    assert_eq!(fitting_name("report.pdf"), "report.pdf");
+    let long = format!("{}.pdf", "é".repeat(4000));
+    let cut = fitting_name(&long);
+    assert!(cut.len() <= MAX_NAME_BYTES - 64, "room left for a number");
+    assert!(cut.ends_with(".pdf"));
+    assert!(cut.starts_with("é"));
+}
+
+#[test]
+fn only_messages_folders_hold_links() {
+    assert!(is_message_folder("2026-12-16-0a1b2c3d"));
+    for other in [
+        "Backups",
+        "Tasks",
+        "Notes",
+        "2026-12-16",
+        "2026-12-16-0a1b2c3x",
+        "2026-12-16-0a1b2c3d4",
+    ] {
+        assert!(!is_message_folder(other), "{other}");
+    }
+    let made = crate::manage::cloud::message_folder("");
+    assert!(is_message_folder(made.last().unwrap()));
+}
+
+/// A file is read a piece at a time, off the runtime's threads, and no
+/// more than its length.
+#[test]
+fn files_are_read_as_they_are_uploaded() {
+    let mut source = FileSource::new(crate::manage::cloud::Upload::from_bytes(
+        b"abcdefg".to_vec(),
+    ));
+    assert_eq!(source.len(), 7);
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        assert_eq!(source.next_chunk(3).await.unwrap(), b"abc");
+        assert_eq!(source.next_chunk(10).await.unwrap(), b"defg");
+        assert!(source.next_chunk(10).await.unwrap().is_empty());
+    });
 }
 
 /// The link made for a file opens it with the password, and only with it;
@@ -63,10 +99,10 @@ fn a_link_carries_its_key_after_the_hash() {
     let group_key = AesKey::generate();
     let file_key = AesKey::generate();
     let open = create_share_secrets(&group_key, &file_key, None).unwrap();
-    let url = share_link(&share_base(), "S1", "TOKEN", &share_fragment(&open));
+    let url = share_link(&share_base(), "S1", "TO+KEN=", &share_fragment(&open));
     let (before, fragment) = url.split_once('#').unwrap();
-    assert!(before.ends_with("/drive/share/S1?fileShareAccessToken=TOKEN"));
-    assert!(fragment.starts_with("shareKey="));
+    assert!(before.ends_with("/drivefile/S1?fileShareAccessToken=TO%2BKEN%3D"));
+    assert!(fragment.starts_with("shareKey=") && !fragment.contains('+'));
     let parsed = ShareLink::parse(&url).unwrap();
     assert!(parsed.salt.is_none());
     assert!(parsed.share_key(None).is_ok());

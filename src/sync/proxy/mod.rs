@@ -1775,7 +1775,9 @@ pub(crate) fn http_client() -> reqwest::blocking::ClientBuilder {
 /// `http_client` for `route`'s requests.
 pub(crate) fn http_client_for(route: Route) -> reqwest::blocking::ClientBuilder {
     crate::sync::trust::add_web_roots(
-        reqwest::blocking::Client::builder().proxy(reqwest_proxy_for(route)),
+        reqwest::blocking::Client::builder()
+            .proxy(reqwest_proxy_for(route))
+            .user_agent(crate::sync::USER_AGENT),
     )
 }
 

@@ -519,7 +519,7 @@ fn fetch(url: &str) -> Result<String, String> {
                 .timeout(super::FETCH_TIMEOUT)
                 .connect_timeout(Duration::from_secs(5))
                 .redirect(reqwest::redirect::Policy::limited(3))
-                .user_agent(concat!("Picacho/", env!("CARGO_PKG_VERSION")))
+                .user_agent(crate::sync::USER_AGENT)
                 .build()
                 .map_err(|e| e.to_string())?;
             let response = client
